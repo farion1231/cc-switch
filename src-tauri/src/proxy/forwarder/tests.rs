@@ -5807,3 +5807,36 @@ fn no_op_copilot_rewrites_do_not_require_another_privacy_scan() {
         assert_eq!(merged, body);
     }
 }
+    #[test]
+    fn is_count_tokens_endpoint_matches_known_paths() {
+        assert!(is_count_tokens_endpoint("/v1/messages/count_tokens"));
+        assert!(is_count_tokens_endpoint(
+            "/claude-desktop/v1/messages/count_tokens?x=1"
+        ));
+        assert!(is_count_tokens_endpoint("/claude/v1/messages/count_tokens"));
+        assert!(!is_count_tokens_endpoint("/v1/messages"));
+        assert!(!is_count_tokens_endpoint("/v1/messages/count"));
+    }
+
+    #[test]
+    fn rewrite_full_messages_url_to_count_tokens_preserves_query() {
+        assert_eq!(
+            rewrite_full_messages_url_to_count_tokens(
+                "https://relay.example/api/v1/messages",
+                None
+            ),
+            "https://relay.example/api/v1/messages/count_tokens"
+        );
+        assert_eq!(
+            rewrite_full_messages_url_to_count_tokens(
+                "https://relay.example/api/v1/messages?beta=true",
+                Some("x=1")
+            ),
+            "https://relay.example/api/v1/messages/count_tokens?beta=true&x=1"
+        );;
+        assert_eq!(
+            rewrite_full_messages_url_to_count_tokens("https://relay.example/api/v1/messages/", None),
+            "https://relay.example/api/v1/messages/count_tokens"
+        );
+    }
+

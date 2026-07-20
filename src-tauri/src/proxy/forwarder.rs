@@ -1636,6 +1636,10 @@ impl RequestForwarder {
             }
         };
 
+        // Token Count 必须始终按 Anthropic `/v1/messages/count_tokens` 透传：
+        // 不能走 openai/gemini 格式转换，也不能被 media prevention 改写 body。
+        let is_count_tokens = is_count_tokens_endpoint(endpoint);
+
         // 与 CCH 对齐：请求前不做 thinking 主动改写（仅保留兼容入口）
         let mut mapped_body = normalize_thinking_type(mapped_body);
         // 隐私过滤第一遍：必须在 Copilot 分类 / 合并和内容派生的请求 ID 之前
@@ -1914,12 +1918,25 @@ impl RequestForwarder {
                     provider,
                     api_format,
                 );
-                privacy_dirty |= self.apply_media_prevention(&mut mapped_body, provider) > 0;
+                // count_tokens 的 body 结构本身就是计数输入，不能做 media 剥离，
+                // 否则 Desktop 看到的上下文占用会系统性偏低。
+                privacy_dirty |= if !is_count_tokens {
+                    self.apply_media_prevention(&mut mapped_body, provider) > 0
+                } else {
+                    false
+                };
             }
         }
-        let needs_transform = match resolved_claude_api_format.as_deref() {
-            Some(api_format) => super::providers::claude_api_format_needs_transform(api_format),
-            None => adapter.needs_transform(provider),
+        // count_tokens 永远透传：忽略 apiFormat 的 openai/gemini 转换开关。
+        let needs_transform = if is_count_tokens {
+            false
+        } else {
+            match resolved_claude_api_format.as_deref() {
+                Some(api_format) => {
+                    super::providers::claude_api_format_needs_transform(api_format)
+                }
+                None => adapter.needs_transform(provider),
+            }
         };
         // Codex → Anthropic: Claude Code emulation is off by default and only
         // enabled when the user explicitly turns it on in the UI, so requests can
@@ -1974,7 +1991,16 @@ impl RequestForwarder {
                 "/chat/completions" | "/responses" | "/responses/compact"
             );
 
-        let url = if matches!(resolved_claude_api_format.as_deref(), Some("gemini_native")) {
+        let url = if is_count_tokens
+            && (is_full_url || codex_anthropic_base_is_full_endpoint)
+            && base_url_is_full_endpoint(&base_url, "/v1/messages")
+        {
+            // full URL 配成了 `.../v1/messages` 时，count_tokens 要改写到
+            // `.../v1/messages/count_tokens`，避免把计数请求打到 messages 端点。
+            rewrite_full_messages_url_to_count_tokens(&base_url, passthrough_query.as_deref())
+        } else if matches!(resolved_claude_api_format.as_deref(), Some("gemini_native"))
+            && !is_count_tokens
+        {
             super::gemini_url::resolve_gemini_native_url(
                 &base_url,
                 &effective_endpoint,
