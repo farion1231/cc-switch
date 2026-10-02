@@ -4,6 +4,7 @@ use crate::jsonc_document::JsoncDocument;
 use crate::provider::OpenCodeConfigFormat;
 use crate::settings::get_override_dir;
 use indexmap::IndexMap;
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -188,6 +189,29 @@ pub fn get_providers() -> Result<Map<String, Value>, AppError> {
         .into_iter()
         .map(|(id, (value, _))| (id, value))
         .collect())
+}
+
+/// 单个 live 供应商节点及其所在的声明格式。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenCodeLiveProvider {
+    pub settings: Value,
+    /// 节点来自 v1 `provider` 还是 v2 `providers`。前端据此决定表单形态与
+    /// 保存写回位置——只靠内容形状猜不出 `{}` 这类稀疏 V2 节点。
+    pub format: OpenCodeConfigFormat,
+}
+
+/// 获取单个供应商的 live 节点片段（即 DB settingsConfig 的原文）。
+/// 契约对齐 `openclaw_config::get_provider`：节点缺失（含 live 文件尚未写出）
+/// 返回 `Ok(None)`，配置损坏才返回 `Err`。经 `get_providers_with_format()` 的
+/// 合并读取，V1 `provider` 与合法的 V2 `providers` 声明都能命中。
+pub fn get_provider(id: &str) -> Result<Option<OpenCodeLiveProvider>, AppError> {
+    Ok(get_providers_with_format()?
+        .get(id)
+        .map(|(settings, format)| OpenCodeLiveProvider {
+            settings: settings.clone(),
+            format: *format,
+        }))
 }
 
 /// Preserve the declaration's format alongside its JSON, including package-less
@@ -1168,6 +1192,89 @@ mod tests {
         assert!(
             read_opencode_config().is_ok(),
             "a normal object config must still load"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn get_provider_returns_stored_fragment_and_none_for_missing() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+
+        // 稀疏节点（built-in 覆盖形态，无 npm/models）也要原样返回
+        let fragment = json!({"options": {"apiKey": "{env:OPENCODE_API_KEY}"}});
+        set_provider("opencode-go", fragment.clone()).expect("set provider");
+
+        assert_eq!(
+            get_provider("opencode-go").expect("get"),
+            Some(OpenCodeLiveProvider {
+                settings: fragment,
+                format: OpenCodeConfigFormat::V1,
+            })
+        );
+        assert_eq!(
+            get_provider("not-written").expect("get missing"),
+            None,
+            "missing node must be Ok(None), not an error"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn get_provider_hits_valid_v2_native_declaration_and_prefers_it_over_v1() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+
+        // 合法 V2 原生声明（name/package 为字符串，其余已知字段可省略）
+        // 也要经 get_provider 命中，原样返回片段并带上 v2 格式
+        let fragment = json!({"name": "Test", "package": "@test/pkg"});
+        write_config(
+            temp.path(),
+            r#"{"providers":{"oc-v2":{"name":"Test","package":"@test/pkg"}}}"#,
+        );
+        assert_eq!(
+            get_provider("oc-v2").expect("get"),
+            Some(OpenCodeLiveProvider {
+                settings: fragment.clone(),
+                format: OpenCodeConfigFormat::V2,
+            })
+        );
+
+        // 同 id 同时存在 V1 `provider` 与合法 V2 `providers` 时，
+        // 合并读取以 V2 优先（格式也必须是 v2，否则前端会写回 V1 段）
+        write_config(
+            temp.path(),
+            r#"{"provider":{"oc-v2":{"npm":"@ai-sdk/anthropic"}},"providers":{"oc-v2":{"name":"Test","package":"@test/pkg"}}}"#,
+        );
+        assert_eq!(
+            get_provider("oc-v2").expect("get merged"),
+            Some(OpenCodeLiveProvider {
+                settings: fragment,
+                format: OpenCodeConfigFormat::V2,
+            }),
+            "valid V2 native declaration must take precedence over V1 legacy"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn get_provider_treats_missing_file_and_broken_section_as_absent() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+
+        // live 文件尚未写出（如 DB 经网盘同步到新机）→ 空配置 → Ok(None)，
+        // 前端据此回退 DB 快照且允许保存
+        assert_eq!(get_provider("any").expect("no file yet"), None);
+
+        // provider 键损坏（非对象）沿用 get_providers 的宽容语义按"无节点"
+        // 处理——保存路径 set_provider 会自行归一化；只有根不是对象才 Err
+        write_config(temp.path(), "{\"provider\": []}");
+        assert_eq!(get_provider("any").expect("lenient"), None);
+
+        write_config(temp.path(), "[]");
+        assert!(
+            get_provider("any").is_err(),
+            "non-object root must error, mirroring read_opencode_config"
         );
     }
 

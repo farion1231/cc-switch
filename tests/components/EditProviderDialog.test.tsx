@@ -14,6 +14,7 @@ const apiMocks = vi.hoisted(() => ({
   getEditorView: vi.fn(),
   getLiveProviderSettings: vi.fn(),
   getOpenClawLiveProvider: vi.fn(),
+  getOpenCodeLiveProvider: vi.fn(),
 }));
 let mockFormReady = true;
 let mockCodexManagedAccountSelected = false;
@@ -23,6 +24,7 @@ vi.mock("@/lib/api", () => ({
   providersApi: {
     getCurrent: apiMocks.getCurrent,
     getEditorView: apiMocks.getEditorView,
+    getOpenCodeLiveProvider: apiMocks.getOpenCodeLiveProvider,
   },
   vscodeApi: {
     getLiveProviderSettings: apiMocks.getLiveProviderSettings,
@@ -155,6 +157,7 @@ describe("EditProviderDialog", () => {
     );
     apiMocks.getLiveProviderSettings.mockReset();
     apiMocks.getOpenClawLiveProvider.mockReset();
+    apiMocks.getOpenCodeLiveProvider.mockReset();
   });
 
   it.each(["claude", "codex", "gemini", "grokbuild"] as const)(
@@ -804,4 +807,208 @@ describe("EditProviderDialog", () => {
 
     expect(apiMocks.getEditorView).toHaveBeenCalledTimes(1);
   });
+
+  it("OpenCode 编辑时用 live 节点替换数据库快照作为表单初值，且 live 落地前不挂表单", async () => {
+    const provider: Provider = {
+      id: "oc-1",
+      name: "OC",
+      category: "custom",
+      settingsConfig: {
+        npm: "@ai-sdk/openai-compatible",
+        options: { apiKey: "db-key" },
+      },
+    };
+    const liveFragment = {
+      npm: "@ai-sdk/openai-compatible",
+      options: {
+        baseURL: "https://live.example.com/v1",
+        apiKey: "live-key",
+      },
+    };
+    let resolveLive: (value: unknown) => void = () => {};
+    apiMocks.getOpenCodeLiveProvider.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLive = resolve;
+        }),
+    );
+    const handleSubmit = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <EditProviderDialog
+        open
+        provider={provider}
+        onOpenChange={vi.fn()}
+        onSubmit={handleSubmit}
+        appId="opencode"
+      />,
+    );
+
+    // live 未落地前表单不挂载：结构化字段只在挂载时初始化，
+    // 后到的 live 片段会造成 JSON 编辑器与结构化字段不一致
+    expect(screen.queryByTestId("settings-config")).not.toBeInTheDocument();
+    // 面板本身也必须保持关闭。只断言表单不在时，即使 isOpen 误改回 open，
+    // 内部 loading 分支仍会隐藏表单让断言通过，但用户已经看到全屏加载页。
+    expect(screen.queryByText("common.loading")).not.toBeInTheDocument();
+    expect(apiMocks.getOpenCodeLiveProvider).toHaveBeenCalledWith("oc-1");
+
+    await act(async () =>
+      resolveLive({ settings: liveFragment, format: "v1" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
+      ).toEqual(liveFragment);
+    });
+  });
+
+  it("OpenCode live 节点不存在时用数据库快照渲染并允许保存", async () => {
+    const provider: Provider = {
+      id: "oc-1",
+      name: "OC",
+      category: "custom",
+      settingsConfig: {
+        npm: "@ai-sdk/openai-compatible",
+        options: { apiKey: "db-key" },
+      },
+    };
+    apiMocks.getOpenCodeLiveProvider.mockResolvedValue(null);
+    const handleSubmit = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <EditProviderDialog
+        open
+        provider={provider}
+        onOpenChange={vi.fn()}
+        onSubmit={handleSubmit}
+        appId="opencode"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
+      ).toEqual(provider.settingsConfig);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
+    expect(handleSubmit.mock.calls[0][0].provider.settingsConfig).toEqual(
+      provider.settingsConfig,
+    );
+  });
+
+  it("OpenCode live 配置读取失败时静默回退数据库快照并允许保存", async () => {
+    const provider: Provider = {
+      id: "oc-1",
+      name: "OC",
+      category: "custom",
+      settingsConfig: {
+        npm: "@ai-sdk/openai-compatible",
+        options: { apiKey: "db-key" },
+      },
+    };
+    apiMocks.getOpenCodeLiveProvider.mockRejectedValue(new Error("boom"));
+    const handleSubmit = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <EditProviderDialog
+        open
+        provider={provider}
+        onOpenChange={vi.fn()}
+        onSubmit={handleSubmit}
+        appId="opencode"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
+      ).toEqual(provider.settingsConfig);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
+  });
+
+  // live 格式必须覆盖 DB 记录：用户在 live 里把同 ID 从 V1 手工搬到 V2 后，
+  // DB 的 meta 还是旧的 v1 标记；只看 DB 会把表单打开成 V1 结构化编辑器，
+  // 保存时写回 `provider` 段并撞上「V2 已声明」的拒写。
+  it("OpenCode live 节点来自 v2 providers 时用 live 格式覆盖 DB 的 meta 标记", async () => {
+    const provider: Provider = {
+      id: "oc-moved",
+      name: "OC moved",
+      category: "custom",
+      settingsConfig: { npm: "@old/v1-declaration" },
+      // 稀疏 V2 节点：内容形状猜不出格式
+      meta: { opencodeConfigFormat: undefined },
+    };
+    apiMocks.getOpenCodeLiveProvider.mockResolvedValue({
+      settings: {},
+      format: "v2",
+    });
+
+    let submittedMeta: Provider["meta"];
+    const handleSubmit = vi.fn(
+      (payload: { provider: Provider; originalId?: string }) => {
+        submittedMeta = payload.provider.meta;
+        return Promise.resolve();
+      },
+    );
+
+    render(
+      <EditProviderDialog
+        open
+        provider={provider}
+        onOpenChange={vi.fn()}
+        onSubmit={handleSubmit}
+        appId="opencode"
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
+    // live 的 v2 格式必须带进表单并随保存提交，否则写回错误 section
+    expect(submittedMeta?.opencodeConfigFormat).toBe("v2");
+  });
+
+  // 两种 OMO 类别都要落回豁免分支：删掉 omo-slim 判定会让它误入普通分支
+  it.each(["omo", "omo-slim"] as const)(
+    "OpenCode %s 供应商不读取 live 节点，直接用数据库快照",
+    async (category) => {
+      const provider: Provider = {
+        id: `${category}-1`,
+        name: category,
+        category,
+        settingsConfig: { agents: {} },
+      };
+      apiMocks.getOpenCodeLiveProvider.mockResolvedValue({
+        settings: { npm: "x" },
+        format: "v1",
+      });
+      const handleSubmit = vi.fn().mockResolvedValue(undefined);
+
+      render(
+        <EditProviderDialog
+          open
+          provider={provider}
+          onOpenChange={vi.fn()}
+          onSubmit={handleSubmit}
+          appId="opencode"
+        />,
+      );
+
+      await waitFor(() => {
+        expect(
+          JSON.parse(screen.getByTestId("settings-config").textContent ?? "{}"),
+        ).toEqual({ agents: {} });
+      });
+      expect(apiMocks.getOpenCodeLiveProvider).not.toHaveBeenCalled();
+      // 豁免分支不得发起任何 getCurrent IPC：
+      // mockReset 后 getCurrent 默认返回 undefined，若误入通用 getCurrent
+      // 分支会因 falsy 值侥幸落入快照渲染，此断言直接锁死该盲区
+      expect(apiMocks.getCurrent).not.toHaveBeenCalled();
+    },
+  );
 });
