@@ -220,6 +220,7 @@ fn park_other_env(home: &Home, pointer: &str) -> std::path::PathBuf {
         Some(crate::settings::ParkedEnv {
             dir: Some(other.to_string_lossy().into_owned()),
             current_provider: Some(pointer.to_string()),
+            ..Default::default()
         }),
     )
     .unwrap();
@@ -310,6 +311,7 @@ async fn a_newly_connected_env_has_no_provider_in_use_yet() {
         Some(crate::settings::ParkedEnv {
             dir: Some(other.to_string_lossy().into_owned()),
             current_provider: None,
+            ..Default::default()
         }),
     )
     .unwrap();
@@ -384,6 +386,78 @@ async fn startup_swaps_state_back_when_a_switch_stopped_before_the_settings_writ
 
 #[tokio::test]
 #[serial]
+async fn the_current_project_and_enabled_prompt_follow_the_env() {
+    let home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[claude("a", "https://a.example", json!({}))],
+        "a",
+    )
+    .await;
+    state
+        .db
+        .save_prompt(
+            "claude",
+            &crate::prompt::Prompt {
+                id: "windows-prompt".into(),
+                name: "Windows".into(),
+                content: "windows rules".into(),
+                description: None,
+                enabled: true,
+                created_at: None,
+                updated_at: None,
+            },
+        )
+        .unwrap();
+    state
+        .db
+        .set_current_profile_id("claude", Some("project-a"))
+        .unwrap();
+    park_other_env(&home, "a");
+
+    switch_env(&state, &AppType::Claude).await.expect("switch");
+    let marks = crate::app_env::read_env_marks(&state.db, &AppType::Claude).unwrap();
+    assert_eq!(marks, crate::settings::EnvMarks::default());
+    let parked = crate::settings::get_parked_env(&AppType::Claude).unwrap();
+    assert_eq!(parked.current_profile.as_deref(), Some("project-a"));
+    assert_eq!(parked.enabled_prompt.as_deref(), Some("windows-prompt"));
+
+    switch_env(&state, &AppType::Claude).await.expect("back");
+    let marks = crate::app_env::read_env_marks(&state.db, &AppType::Claude).unwrap();
+    assert_eq!(marks.current_profile.as_deref(), Some("project-a"));
+    assert_eq!(marks.enabled_prompt.as_deref(), Some("windows-prompt"));
+}
+
+#[tokio::test]
+#[serial]
+async fn queued_env_switches_each_read_the_envs_after_the_previous_one() {
+    let home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[claude("a", "https://a.example", json!({}))],
+        "a",
+    )
+    .await;
+    park_other_env(&home, "a");
+
+    let (first, second) = tokio::join!(
+        switch_env(&state, &AppType::Claude),
+        switch_env(&state, &AppType::Claude)
+    );
+    first.expect("first");
+    second.expect("second");
+    assert_eq!(crate::settings::active_env_dir(&AppType::Claude), None);
+    let store = DeviceStore::for_device();
+    assert_eq!(
+        state::env_dir(&store, "claude").unwrap().as_deref(),
+        Some("")
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn codex_login_files_follow_a_switch_that_stopped_halfway() {
     let _home = Home::new();
     let store = DeviceStore::for_device();
@@ -402,6 +476,7 @@ async fn codex_login_files_follow_a_switch_that_stopped_halfway() {
         Some(crate::settings::ParkedEnv {
             dir: Some(wsl.to_string()),
             current_provider: None,
+            ..Default::default()
         }),
     )
     .unwrap();
@@ -418,7 +493,7 @@ async fn codex_login_files_follow_a_switch_that_stopped_halfway() {
 
     // 设置写成了、文件没换就崩溃：启动时把文件补完。
     crate::app_env::begin_swap(&store, &app, wsl).unwrap();
-    crate::settings::swap_active_env(&app).unwrap();
+    crate::settings::swap_active_env(&app, crate::settings::EnvMarks::default()).unwrap();
     crate::app_env::reconcile(&store, &app).unwrap();
     assert_eq!(fs::read_to_string(&stash).unwrap(), "wsl login");
     assert_eq!(fs::read_to_string(&parked).unwrap(), "windows login");

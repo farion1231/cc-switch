@@ -1107,11 +1107,12 @@ pub async fn switch_env(state: &AppState, app: &AppType) -> Result<(), String> {
     if !crate::app_env::supports_env(app) {
         return Err(format!("{} 不支持切换运行环境", app.as_str()));
     }
+    let _guard = lock_settled(state, app).await.map_err(err)?;
+    // 拿到锁之后再读两侧环境：排在前面的切换可能刚换过一次。
     let view = crate::app_env::app_env_view(app);
     let Some(target) = view.other else {
         return Err(format!("{} 还没有接入另一个运行环境", app.as_str()));
     };
-    let _guard = lock_settled(state, app).await.map_err(err)?;
     exit_locked(state, app, true)?;
     {
         let _write = crate::live::engine::lock_app(app.as_str());
@@ -1120,13 +1121,26 @@ pub async fn switch_env(state: &AppState, app: &AppType) -> Result<(), String> {
         let active_key = crate::app_env::dir_key(view.active.dir.as_deref());
         let direct = current::provider_for(&state.db, app, Purpose::Direct).map_err(err)?;
         crate::settings::pin_current_provider(app, direct.as_deref()).map_err(err)?;
+        let outgoing = crate::app_env::read_env_marks(&state.db, app).map_err(err)?;
         crate::app_env::begin_swap(&store, app, &target_key).map_err(err)?;
-        if let Err(error) = crate::settings::swap_active_env(app) {
-            // 设置文件没写成：设备状态换回来（换不回来时启动时按 env_dirs 换）。
-            if let Err(revert) = crate::app_env::undo_swap(&store, app, &active_key) {
-                log::error!("切换运行环境失败后换回设备状态也失败: {revert}");
+        let incoming = match crate::settings::swap_active_env(app, outgoing) {
+            Ok(incoming) => incoming,
+            Err(error) => {
+                // 设置文件没写成：设备状态换回来（换不回来时启动时按 env_dirs 换）。
+                if let Err(revert) = crate::app_env::undo_swap(&store, app, &active_key) {
+                    log::error!("切换运行环境失败后换回设备状态也失败: {revert}");
+                }
+                return Err(error.to_string());
             }
-            return Err(error.to_string());
+        };
+        if let Err(error) = crate::app_env::apply_env_marks(&state.db, app, &incoming) {
+            log::error!(
+                "切换 {} 的运行环境时恢复项目 / 提示词标记失败: {error}",
+                app.as_str()
+            );
+            return Err(format!(
+                "已切换运行环境，但恢复当前项目和启用的提示词失败：{error}"
+            ));
         }
         // 换不完的设备文件留着意图：下次操作这个应用（lock_settled）或启动时先补完，补完之前
         // 不写别的。

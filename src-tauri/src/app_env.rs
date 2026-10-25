@@ -18,9 +18,11 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::app_config::AppType;
+use crate::database::Database;
 use crate::error::AppError;
 use crate::live::engine::DeviceStore;
 use crate::mode::state;
+use crate::services::profile::ProfileScope;
 use crate::settings;
 
 /// 有运行环境切换的应用：四个切换式应用。
@@ -182,6 +184,42 @@ pub fn app_env_view(app: &AppType) -> AppEnvView {
 
 pub fn app_env_views() -> Vec<AppEnvView> {
     ENV_APPS.iter().map(app_env_view).collect()
+}
+
+/// 接着的环境在共享数据库里的标记（见 [`settings::EnvMarks`]）。
+pub fn read_env_marks(db: &Database, app: &AppType) -> Result<settings::EnvMarks, AppError> {
+    let current_profile = match ProfileScope::for_app(app) {
+        Some(scope) => db.get_current_profile_id(scope.as_str())?,
+        None => None,
+    };
+    let enabled_prompt = db
+        .get_prompts(app.as_str())?
+        .into_values()
+        .find(|prompt| prompt.enabled)
+        .map(|prompt| prompt.id);
+    Ok(settings::EnvMarks {
+        current_profile,
+        enabled_prompt,
+    })
+}
+
+/// 把换进来的环境的标记写回数据库。只改标记，不写提示词文件（文件本来就是那个环境的）。
+pub fn apply_env_marks(
+    db: &Database,
+    app: &AppType,
+    marks: &settings::EnvMarks,
+) -> Result<(), AppError> {
+    if let Some(scope) = ProfileScope::for_app(app) {
+        db.set_current_profile_id(scope.as_str(), marks.current_profile.as_deref())?;
+    }
+    for mut prompt in db.get_prompts(app.as_str())?.into_values() {
+        let enabled = marks.enabled_prompt.as_deref() == Some(prompt.id.as_str());
+        if prompt.enabled != enabled {
+            prompt.enabled = enabled;
+            db.save_prompt(app.as_str(), &prompt)?;
+        }
+    }
+    Ok(())
 }
 
 /// 「应用」页同时检测的发行版：用户选过的（包括选了不检测）；没选过时取哪个应用已经接着

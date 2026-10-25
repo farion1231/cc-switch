@@ -121,11 +121,10 @@ pub async fn connect_app_wsl(
     }
     settings::set_parked_env(
         &app,
+        // 同一个目录重新接入时留着它的指针和标记；换了发行版就是全新的环境。
         Some(ParkedEnv {
             dir: Some(dir),
-            current_provider: previous
-                .filter(|_| same_dir)
-                .and_then(|parked| parked.current_provider),
+            ..previous.filter(|_| same_dir).unwrap_or_default()
         }),
     )
     .map_err(|e| e.to_string())?;

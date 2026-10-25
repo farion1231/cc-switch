@@ -495,6 +495,21 @@ pub struct ParkedEnv {
     /// 停放环境的直连指针。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider: Option<String>,
+    /// 停放环境的当前项目（见 [`EnvMarks`]）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_profile: Option<String>,
+    /// 停放环境启用的提示词（见 [`EnvMarks`]）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled_prompt: Option<String>,
+}
+
+/// 存在共享数据库里、却只描述接着的那个环境的标记：当前项目（`current_profile_id_<scope>`）
+/// 和启用的提示词（`prompts.enabled`，提示词页会拿它和当前目录里的文件比对、回填）。切换环境时
+/// 跟着目录一起停放，不然另一个环境的文件会被当成这边的外部修改写进模板、项目快照。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvMarks {
+    pub current_profile: Option<String>,
+    pub enabled_prompt: Option<String>,
 }
 
 /// 应用设置结构
@@ -1464,34 +1479,44 @@ pub fn pin_current_provider(app: &AppType, effective: Option<&str>) -> Result<()
 
 /// 接着的环境和停放的环境互换（目录覆盖 + 直连指针），一次写进设置文件。没有停放记录时
 /// 换进来的是默认目录、没有指针的环境：旧版把目录指到 WSL 的用户，Windows 这份就是它。
-pub fn swap_active_env(app: &AppType) -> Result<(), AppError> {
+/// `outgoing` 是切走的环境当前的数据库标记，存进停放记录；返回换进来的环境的标记。
+pub fn swap_active_env(app: &AppType, outgoing: EnvMarks) -> Result<EnvMarks, AppError> {
     if env_fields(&mut AppSettings::default(), app).is_none() {
         return Err(AppError::Message(format!(
             "{} 不支持切换运行环境",
             app.as_str()
         )));
     }
-    mutate_settings(|settings| swap_env_fields(settings, app))
+    let mut incoming = EnvMarks::default();
+    mutate_settings(|settings| incoming = swap_env_fields(settings, app, outgoing))?;
+    Ok(incoming)
 }
 
-fn swap_env_fields(settings: &mut AppSettings, app: &AppType) {
+fn swap_env_fields(settings: &mut AppSettings, app: &AppType, outgoing: EnvMarks) -> EnvMarks {
+    if env_fields(settings, app).is_none() {
+        return EnvMarks::default();
+    }
     let incoming = settings
         .parked_envs
         .remove(app.as_str())
         .unwrap_or_default();
-    let Some((dir, pointer)) = env_fields(settings, app) else {
-        return;
-    };
+    let (dir, pointer) = env_fields(settings, app).expect("checked above");
     // 换进来的环境没选过供应商时记成空串（见 [`get_effective_current_provider`]）：不然会回退到
     // 两个环境共用的数据库 `is_current`，把另一个环境在用的那家显示成这边的「使用中」。
     let incoming_pointer = incoming.current_provider.or_else(|| Some(String::new()));
-    let outgoing = ParkedEnv {
+    let parked = ParkedEnv {
         dir: std::mem::replace(dir, incoming.dir),
         current_provider: std::mem::replace(pointer, incoming_pointer),
+        current_profile: outgoing.current_profile,
+        enabled_prompt: outgoing.enabled_prompt,
     };
     settings
         .parked_envs
-        .insert(app.as_str().to_string(), outgoing);
+        .insert(app.as_str().to_string(), parked);
+    EnvMarks {
+        current_profile: incoming.current_profile,
+        enabled_prompt: incoming.enabled_prompt,
+    }
 }
 
 /// 「应用」页同时检测的发行版：`None` 是没选过，`Some(None)` 是选了不检测。
@@ -1912,10 +1937,11 @@ mod tests {
             ParkedEnv {
                 dir: Some(wsl.clone()),
                 current_provider: Some("deepseek".into()),
+                ..Default::default()
             },
         );
 
-        swap_env_fields(&mut settings, &AppType::Codex);
+        swap_env_fields(&mut settings, &AppType::Codex, EnvMarks::default());
         assert_eq!(settings.codex_config_dir.as_deref(), Some(wsl.as_str()));
         assert_eq!(settings.current_provider_codex.as_deref(), Some("deepseek"));
         assert_eq!(
@@ -1923,10 +1949,11 @@ mod tests {
             Some(&ParkedEnv {
                 dir: None,
                 current_provider: Some("openai".into()),
+                ..Default::default()
             })
         );
 
-        swap_env_fields(&mut settings, &AppType::Codex);
+        swap_env_fields(&mut settings, &AppType::Codex, EnvMarks::default());
         assert_eq!(settings.codex_config_dir, None);
         assert_eq!(settings.current_provider_codex.as_deref(), Some("openai"));
     }
@@ -1940,7 +1967,7 @@ mod tests {
             ..AppSettings::default()
         };
 
-        swap_env_fields(&mut settings, &AppType::Claude);
+        swap_env_fields(&mut settings, &AppType::Claude, EnvMarks::default());
         assert_eq!(settings.claude_config_dir, None);
         assert_eq!(settings.current_provider_claude.as_deref(), Some(""));
         assert_eq!(
@@ -1948,6 +1975,7 @@ mod tests {
             Some(&ParkedEnv {
                 dir: Some(wsl),
                 current_provider: Some("kimi".into()),
+                ..Default::default()
             })
         );
     }
@@ -1955,7 +1983,7 @@ mod tests {
     #[test]
     fn apps_without_env_switching_are_left_alone() {
         let mut settings = AppSettings::default();
-        swap_env_fields(&mut settings, &AppType::OpenCode);
+        swap_env_fields(&mut settings, &AppType::OpenCode, EnvMarks::default());
         assert!(settings.parked_envs.is_empty());
     }
 

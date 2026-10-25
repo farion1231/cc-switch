@@ -542,6 +542,7 @@ mod tests {
             crate::settings::ParkedEnv {
                 dir: Some(r"\\wsl.localhost\Ubuntu\home\a\.codex".to_string()),
                 current_provider: Some("deepseek".to_string()),
+                ..Default::default()
             },
         );
 
