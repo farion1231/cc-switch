@@ -2,6 +2,7 @@ mod agy_config;
 #[cfg(all(test, unix))]
 mod agy_smoke_tests;
 mod app_config;
+pub mod app_env;
 mod app_store;
 mod app_update;
 mod auto_launch;
@@ -1857,6 +1858,12 @@ pub fn run() {
             commands::delete_sessions,
             commands::launch_session_terminal,
             commands::get_tool_versions,
+            commands::get_app_envs,
+            commands::list_wsl_distros,
+            commands::set_wsl_detect_distro,
+            commands::switch_app_env,
+            commands::connect_app_wsl,
+            commands::disconnect_app_env,
             commands::run_tool_lifecycle_action,
             commands::prepare_tool_uninstall,
             commands::probe_tool_installations,

@@ -32,6 +32,14 @@ pub struct LiveState {
     pub version: u32,
     #[serde(default)]
     pub apps: BTreeMap<String, AppLiveState>,
+    /// 停放中的运行环境的状态（键是应用）：和 `settings.json` 的 `parkedEnvs` 成对，切换环境
+    /// 时和 `apps` 里的那份整体互换（[`swap_parked`]）。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parked: BTreeMap<String, AppLiveState>,
+    /// 切换环境时记下 `apps` 里每个应用的状态属于哪个目录（目录覆盖原样，默认目录是空串）。
+    /// 设置文件没跟着写成时，启动时据此把状态换回来。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env_dirs: BTreeMap<String, String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -45,6 +53,8 @@ impl Default for LiveState {
         Self {
             version: STATE_VERSION,
             apps: BTreeMap::new(),
+            parked: BTreeMap::new(),
+            env_dirs: BTreeMap::new(),
             extra: Map::new(),
         }
     }
@@ -339,6 +349,7 @@ pub fn update<R>(
     let mut state = load(store)?;
     let result = change(&mut state);
     state.apps.retain(|_, app| !app.is_empty());
+    state.parked.retain(|_, app| !app.is_empty());
     save(store, &state)?;
     Ok(result)
 }
@@ -409,6 +420,44 @@ pub fn stack_mode(store: &DeviceStore, app: &str) -> Result<bool, AppError> {
         .apps
         .get(app)
         .is_some_and(|state| state.mode == Some(Mode::Proxy) && state.stack.enabled))
+}
+
+/// 切换运行环境：这个应用接着的状态和停放的那份互换，并记下换进来的状态属于哪个目录
+/// （`dir_key`，见 [`LiveState::env_dirs`]）。有未完成的操作时拒绝：它要补写的是现在这个
+/// 环境的文件。
+pub fn swap_parked(store: &DeviceStore, app: &str, dir_key: &str) -> Result<(), AppError> {
+    update(store, |state| {
+        if state.apps.get(app).is_some_and(|s| s.pending.is_some()) {
+            return Err(AppError::Message(format!(
+                "{app} 还有没做完的写入操作，不能切换运行环境"
+            )));
+        }
+        let active = state.apps.remove(app).unwrap_or_default();
+        let parked = state.parked.remove(app).unwrap_or_default();
+        state.apps.insert(app.to_string(), parked);
+        state.parked.insert(app.to_string(), active);
+        state.env_dirs.insert(app.to_string(), dir_key.to_string());
+        Ok(())
+    })?
+}
+
+/// 这个应用接着的状态属于的目录；切换过环境才有。
+pub fn env_dir(store: &DeviceStore, app: &str) -> Result<Option<String>, AppError> {
+    let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
+    Ok(load(store)?.env_dirs.get(app).cloned())
+}
+
+/// 有没有停放的状态。
+pub fn has_parked(store: &DeviceStore, app: &str) -> Result<bool, AppError> {
+    let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
+    Ok(load(store)?.parked.contains_key(app))
+}
+
+/// 丢掉停放的状态（断开那个环境时）。
+pub fn drop_parked(store: &DeviceStore, app: &str) -> Result<(), AppError> {
+    update(store, |state| {
+        state.parked.remove(app);
+    })
 }
 
 /// 有未完成操作的应用。

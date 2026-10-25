@@ -1081,6 +1081,59 @@ pub async fn detach_all(state: &AppState) {
     }
 }
 
+/// 切换应用接着的运行环境（Windows ↔ WSL，见 [`crate::app_env`]）。
+///
+/// 接着代理的环境先分离：写回直连，和退出 CC Switch 时一样，切走之后它照常用直连那家，
+/// 代理也不会再收到它的请求。然后目录、指针、设备状态整体换成停放的那份；换进来的环境是
+/// 代理模式就接上，接不上退回直连。切换本身不写客户端文件。
+pub async fn switch_env(state: &AppState, app: &AppType) -> Result<(), String> {
+    if !crate::app_env::supports_env(app) {
+        return Err(format!("{} 不支持切换运行环境", app.as_str()));
+    }
+    let view = crate::app_env::app_env_view(app);
+    let Some(target) = view.other else {
+        return Err(format!("{} 还没有接入另一个运行环境", app.as_str()));
+    };
+    let _guard = lock_settled(state, app).await.map_err(err)?;
+    exit_locked(state, app, true)?;
+    {
+        let _write = crate::live::engine::lock_app(app.as_str());
+        let store = DeviceStore::for_device();
+        let target_key = crate::app_env::dir_key(target.dir.as_deref());
+        let active_key = crate::app_env::dir_key(view.active.dir.as_deref());
+        super::state::swap_parked(&store, app.as_str(), &target_key).map_err(err)?;
+        if let Err(error) = crate::settings::swap_active_env(app) {
+            // 设置文件没写成：设备状态换回来（换不回来时启动时按 env_dirs 换）。
+            if let Err(revert) = super::state::swap_parked(&store, app.as_str(), &active_key) {
+                log::error!("切换运行环境失败后换回设备状态也失败: {revert}");
+            }
+            return Err(error.to_string());
+        }
+        if let Err(error) = crate::app_env::swap_device_files(app) {
+            log::error!("切换 {} 的运行环境时换设备文件失败: {error}", app.as_str());
+        }
+    }
+
+    let mode = current::mode_state(app);
+    operation::mirror_proxy_flag(&state.db, app.as_str(), mode.is_proxy()).map_err(err)?;
+    if mode.is_proxy() {
+        if let Err(error) = enter_locked(state, app, op::ATTACH, None, None).await {
+            log::error!(
+                "切换运行环境后接上 {} 的代理失败，退回直连: {error}",
+                app.as_str()
+            );
+            exit_locked(state, app, false)?;
+            stop_server_if_unused(state).await;
+            return Err(format!(
+                "已切换运行环境，但接上本地路由失败，已改用直连：{error}"
+            ));
+        }
+    } else {
+        stop_server_if_unused(state).await;
+    }
+    Ok(())
+}
+
 /// What this operation actually applied, computed while holding the per-app switch lock.
 /// A client-config rewrite is separate from the proxy's immediately effective upstream target.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -1764,6 +1817,13 @@ pub async fn record_failover_route(
 /// 有遗留物时以 `enabled` 为准（旧版是最后一个写入者）；没有时以 `live-state.json`
 /// 为准，它还没有值就按 `enabled` 定。
 pub async fn startup(state: &AppState) {
+    // 先认准每个应用接着的是哪个环境，后面补写、接上才写对文件。
+    let store = DeviceStore::for_device();
+    for app in crate::app_env::ENV_APPS {
+        if let Err(error) = crate::app_env::reconcile(&store, &app) {
+            log::error!("启动时核对 {} 的运行环境失败: {error}", app.as_str());
+        }
+    }
     for app in route_mode_apps() {
         let result = match lock_settled(state, &app).await {
             Ok(_guard) => startup_app(state, &app).await,
