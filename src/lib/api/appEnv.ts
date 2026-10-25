@@ -41,7 +41,11 @@ export const ENV_TOOL_APPS: Record<string, string> = {
   grok: "grokbuild",
 };
 
-/** 工具命令里的环境参数：某个 WSL 发行版（`local` 是本机，不传按目录覆盖推） */
+/**
+ * 工具命令里的环境参数（不传按目录覆盖推）。「应用」页主行传 `main`：打开「同时检测 WSL」时
+ * 有运行环境切换的应用固定看本机，其余照旧；发行版里那一行传 `wsl:<发行版>`。
+ */
+export const TOOL_ENV_MAIN = "main";
 export const wslToolEnv = (distro: string) => `wsl:${distro}`;
 
 export const appEnvApi = {

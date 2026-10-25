@@ -727,7 +727,7 @@ pub struct AppSettings {
     /// 前端全量保存设置时沿用现有值。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parked_envs: BTreeMap<String, ParkedEnv>,
-    /// 「应用」页同时检测的 WSL 发行版。
+    /// 「应用」页同时检测的 WSL 发行版；空串是选了不检测，`None` 是没选过（按接入的目录推）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wsl_detect_distro: Option<String>,
 
@@ -1447,6 +1447,21 @@ pub fn set_parked_env(app: &AppType, parked: Option<ParkedEnv>) -> Result<(), Ap
     })
 }
 
+/// 本地直连指针为空（靠数据库 `is_current` 回退）时，把实际生效的那家写进来再停放：回退值
+/// 两个环境共用，停放一个空指针，在另一个环境换了供应商再切回来就成了那边选的那家。
+pub fn pin_current_provider(app: &AppType, effective: Option<&str>) -> Result<(), AppError> {
+    let Some(effective) = effective else {
+        return Ok(());
+    };
+    mutate_settings(|settings| {
+        if let Some((_, pointer)) = env_fields(settings, app) {
+            if pointer.is_none() {
+                *pointer = Some(effective.to_string());
+            }
+        }
+    })
+}
+
 /// 接着的环境和停放的环境互换（目录覆盖 + 直连指针），一次写进设置文件。没有停放记录时
 /// 换进来的是默认目录、没有指针的环境：旧版把目录指到 WSL 的用户，Windows 这份就是它。
 pub fn swap_active_env(app: &AppType) -> Result<(), AppError> {
@@ -1476,16 +1491,16 @@ fn swap_env_fields(settings: &mut AppSettings, app: &AppType) {
         .insert(app.as_str().to_string(), outgoing);
 }
 
-pub fn get_wsl_detect_distro() -> Option<String> {
-    settings_store().read().ok()?.wsl_detect_distro.clone()
+/// 「应用」页同时检测的发行版：`None` 是没选过，`Some(None)` 是选了不检测。
+pub fn get_wsl_detect_choice() -> Option<Option<String>> {
+    let raw = settings_store().read().ok()?.wsl_detect_distro.clone()?;
+    Some(Some(raw).filter(|distro| !distro.is_empty()))
 }
 
+/// 记下用户的选择；`None` 记成空串，表示选了不检测（和没选过区分开）。
 pub fn set_wsl_detect_distro(distro: Option<&str>) -> Result<(), AppError> {
-    let distro = distro
-        .map(str::trim)
-        .filter(|d| !d.is_empty())
-        .map(str::to_string);
-    mutate_settings(|settings| settings.wsl_detect_distro = distro)
+    let distro = distro.map(str::trim).unwrap_or_default().to_string();
+    mutate_settings(|settings| settings.wsl_detect_distro = Some(distro))
 }
 
 pub fn preserve_codex_official_auth_on_switch() -> bool {

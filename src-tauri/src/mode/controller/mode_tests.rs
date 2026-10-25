@@ -270,6 +270,31 @@ async fn switching_env_in_direct_mode_swaps_dir_and_pointer_without_writing_file
 
 #[tokio::test]
 #[serial]
+async fn switching_env_parks_the_pointer_the_db_fallback_resolved_to() {
+    let home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[
+            claude("a", "https://a.example", json!({})),
+            claude("b", "https://b.example", json!({})),
+        ],
+        "a",
+    )
+    .await;
+    crate::settings::set_current_provider(&AppType::Claude, None).unwrap();
+    assert_eq!(direct(&state, &AppType::Claude).as_deref(), Some("a"));
+    park_other_env(&home, "b");
+
+    switch_env(&state, &AppType::Claude).await.expect("switch");
+    assert_eq!(
+        crate::settings::get_parked_env(&AppType::Claude).and_then(|p| p.current_provider),
+        Some("a".to_string())
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn switching_env_detaches_the_proxy_and_reattaches_on_return() {
     let home = Home::new();
     seed_settings(USER_SETTINGS);
@@ -314,7 +339,7 @@ async fn startup_swaps_state_back_when_a_switch_stopped_before_the_settings_writ
     })
     .unwrap();
     // 设备状态已经换到停放的目录，设置文件还没换（切换中途崩溃）。
-    state::swap_parked(&store, "claude", &other.to_string_lossy()).unwrap();
+    state::swap_parked(&store, "claude", &other.to_string_lossy(), Vec::new()).unwrap();
     assert_eq!(mode(&AppType::Claude).mode, None);
 
     crate::app_env::reconcile(&store, &AppType::Claude).unwrap();
@@ -326,6 +351,49 @@ async fn startup_swaps_state_back_when_a_switch_stopped_before_the_settings_writ
     // 核对过一次之后再跑不会来回换。
     crate::app_env::reconcile(&store, &AppType::Claude).unwrap();
     assert_eq!(mode(&AppType::Claude).mode, Some(Mode::Proxy));
+}
+
+#[tokio::test]
+#[serial]
+async fn codex_login_files_follow_a_switch_that_stopped_halfway() {
+    let _home = Home::new();
+    let store = DeviceStore::for_device();
+    let app = AppType::Codex;
+    let stash = store.file(crate::services::provider::codex_login::STASH_FILENAME);
+    let parked = stash.with_file_name(format!(
+        "{}.parked",
+        stash.file_name().unwrap().to_string_lossy()
+    ));
+    fs::create_dir_all(stash.parent().unwrap()).unwrap();
+    fs::write(&stash, "windows login").unwrap();
+    fs::write(&parked, "wsl login").unwrap();
+    let wsl = r"\\wsl.localhost\U\home\a\.codex";
+    crate::settings::set_parked_env(
+        &app,
+        Some(crate::settings::ParkedEnv {
+            dir: Some(wsl.to_string()),
+            current_provider: None,
+        }),
+    )
+    .unwrap();
+
+    // 状态换过去了、设置没写成就崩溃：启动时文件补完再整体换回来。
+    crate::app_env::begin_swap(&store, &app, wsl).unwrap();
+    crate::app_env::reconcile(&store, &app).unwrap();
+    assert_eq!(fs::read_to_string(&stash).unwrap(), "windows login");
+    assert_eq!(fs::read_to_string(&parked).unwrap(), "wsl login");
+    assert_eq!(
+        state::env_dir(&store, "codex").unwrap().as_deref(),
+        Some("")
+    );
+
+    // 设置写成了、文件没换就崩溃：启动时把文件补完。
+    crate::app_env::begin_swap(&store, &app, wsl).unwrap();
+    crate::settings::swap_active_env(&app).unwrap();
+    crate::app_env::reconcile(&store, &app).unwrap();
+    assert_eq!(fs::read_to_string(&stash).unwrap(), "wsl login");
+    assert_eq!(fs::read_to_string(&parked).unwrap(), "windows login");
+    assert!(state::env_file_swap(&store, "codex").unwrap().is_empty());
 }
 
 #[test]

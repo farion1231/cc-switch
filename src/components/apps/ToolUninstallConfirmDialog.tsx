@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
 import { settingsApi } from "@/lib/api";
+import { TOOL_ENV_MAIN } from "@/lib/api/appEnv";
 import type {
   ToolUninstallCandidate,
   ToolUninstallPlan,
@@ -50,19 +51,21 @@ export function ToolUninstallConfirmDialog({
     setCandidates(null);
     setError(null);
     setSelectedPath(null);
-    void settingsApi.prepareToolUninstall(tool, wslShellByTool).then(
-      (result) => {
-        if (cancelled) return;
-        setCandidates(result);
-        // 多处安装时不预选：「错装的那处」不一定是非默认那处，让用户自己挑。
-        if (result.length === 1 && result[0].plan) {
-          setSelectedPath(result[0].path);
-        }
-      },
-      (reason) => {
-        if (!cancelled) setError(extractErrorMessage(reason));
-      },
-    );
+    void settingsApi
+      .prepareToolUninstall(tool, wslShellByTool, TOOL_ENV_MAIN)
+      .then(
+        (result) => {
+          if (cancelled) return;
+          setCandidates(result);
+          // 多处安装时不预选：「错装的那处」不一定是非默认那处，让用户自己挑。
+          if (result.length === 1 && result[0].plan) {
+            setSelectedPath(result[0].path);
+          }
+        },
+        (reason) => {
+          if (!cancelled) setError(extractErrorMessage(reason));
+        },
+      );
     return () => {
       cancelled = true;
     };

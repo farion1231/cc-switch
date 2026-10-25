@@ -40,8 +40,20 @@ pub struct LiveState {
     /// 设置文件没跟着写成时，启动时据此把状态换回来。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env_dirs: BTreeMap<String, String>,
+    /// 切换环境时要换进去的设备文件（键是应用），和状态互换写在同一次更新里：状态换过去了，
+    /// 这里就一定记着文件怎么换。换完清掉；崩溃后启动时按它补完（见 `app_env::reconcile`）。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env_file_swaps: BTreeMap<String, Vec<StagedSwap>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// 一个要换进去的设备文件：`staged` 是备好的临时文件，`None` 是删掉 `path`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagedSwap {
+    pub path: std::path::PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged: Option<std::path::PathBuf>,
 }
 
 fn state_version() -> u32 {
@@ -55,6 +67,7 @@ impl Default for LiveState {
             apps: BTreeMap::new(),
             parked: BTreeMap::new(),
             env_dirs: BTreeMap::new(),
+            env_file_swaps: BTreeMap::new(),
             extra: Map::new(),
         }
     }
@@ -425,7 +438,12 @@ pub fn stack_mode(store: &DeviceStore, app: &str) -> Result<bool, AppError> {
 /// 切换运行环境：这个应用接着的状态和停放的那份互换，并记下换进来的状态属于哪个目录
 /// （`dir_key`，见 [`LiveState::env_dirs`]）。有未完成的操作时拒绝：它要补写的是现在这个
 /// 环境的文件。
-pub fn swap_parked(store: &DeviceStore, app: &str, dir_key: &str) -> Result<(), AppError> {
+pub fn swap_parked(
+    store: &DeviceStore,
+    app: &str,
+    dir_key: &str,
+    files: Vec<StagedSwap>,
+) -> Result<(), AppError> {
     update(store, |state| {
         if state.apps.get(app).is_some_and(|s| s.pending.is_some()) {
             return Err(AppError::Message(format!(
@@ -437,20 +455,35 @@ pub fn swap_parked(store: &DeviceStore, app: &str, dir_key: &str) -> Result<(), 
         state.apps.insert(app.to_string(), parked);
         state.parked.insert(app.to_string(), active);
         state.env_dirs.insert(app.to_string(), dir_key.to_string());
+        if files.is_empty() {
+            state.env_file_swaps.remove(app);
+        } else {
+            state.env_file_swaps.insert(app.to_string(), files);
+        }
         Ok(())
     })?
+}
+
+/// 上次切换环境还没换完的设备文件。
+pub fn env_file_swap(store: &DeviceStore, app: &str) -> Result<Vec<StagedSwap>, AppError> {
+    let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
+    Ok(load(store)?
+        .env_file_swaps
+        .get(app)
+        .cloned()
+        .unwrap_or_default())
+}
+
+pub fn clear_env_file_swap(store: &DeviceStore, app: &str) -> Result<(), AppError> {
+    update(store, |state| {
+        state.env_file_swaps.remove(app);
+    })
 }
 
 /// 这个应用接着的状态属于的目录；切换过环境才有。
 pub fn env_dir(store: &DeviceStore, app: &str) -> Result<Option<String>, AppError> {
     let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
     Ok(load(store)?.env_dirs.get(app).cloned())
-}
-
-/// 有没有停放的状态。
-pub fn has_parked(store: &DeviceStore, app: &str) -> Result<bool, AppError> {
-    let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
-    Ok(load(store)?.parked.contains_key(app))
 }
 
 /// 丢掉停放的状态（断开那个环境时）。

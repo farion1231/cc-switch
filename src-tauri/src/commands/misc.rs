@@ -1121,6 +1121,16 @@ enum ToolEnv {
     MainRow,
 }
 
+/// 「应用」页指定的工具环境，压过按目录覆盖推出来的那个（见 [`wsl_distro_for_tool`]）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ToolEnv {
+    Local,
+    Wsl(String),
+    /// 「应用」页的主行：打开了「同时检测 WSL」时，有运行环境切换的应用固定是本机（发行版里
+    /// 的那份另有一行），其余工具和没打开时照旧按目录覆盖推。
+    MainRow,
+}
+
 thread_local! {
     /// 只在同步代码里设（[`ToolEnvScope`]），不跨 `.await`。
     static FORCED_TOOL_ENV: std::cell::RefCell<Option<ToolEnv>> =

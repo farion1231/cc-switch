@@ -88,6 +88,7 @@ import {
   useWslDetectDistro,
 } from "./WslEnvControls";
 import { ENV_TOOL_APPS } from "@/lib/api/appEnv";
+import { useAppEnvsQuery } from "@/lib/query/appEnv";
 import {
   ENV_BADGE_CONFIG,
   isDesktopManagedTool,
@@ -200,6 +201,11 @@ export function AppsPage() {
   const { t, i18n } = useTranslation();
   const tools = useToolManagement();
   const wslDetectDistro = useWslDetectDistro();
+  const { data: appEnvs } = useAppEnvsQuery();
+  const { syncWslDetectDistro } = tools;
+  useEffect(() => {
+    if (appEnvs) syncWslDetectDistro(appEnvs.detectDistro);
+  }, [appEnvs, syncWslDetectDistro]);
   const { settings, updateSettings, autoSaveSettings } = useSettings();
   const tableRef = useRef<HTMLDivElement>(null);
   const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({

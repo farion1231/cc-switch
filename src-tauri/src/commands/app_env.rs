@@ -106,7 +106,8 @@ pub async fn connect_app_wsl(
         // 换了一个发行版：上一个停放环境的状态和设备文件不属于新目录。
         crate::mode::state::drop_parked(&DeviceStore::for_device(), app.as_str())
             .map_err(|e| e.to_string())?;
-        app_env::set_aside_parked_files(&app).map_err(|e| e.to_string())?;
+        app_env::set_aside_parked_files(&DeviceStore::for_device(), &app)
+            .map_err(|e| e.to_string())?;
     }
     settings::set_parked_env(
         &app,
@@ -118,7 +119,7 @@ pub async fn connect_app_wsl(
         }),
     )
     .map_err(|e| e.to_string())?;
-    if settings::get_wsl_detect_distro().is_none() {
+    if app_env::detect_distro().is_none() {
         settings::set_wsl_detect_distro(Some(&distro)).map_err(|e| e.to_string())?;
     }
     Ok(app_env::app_env_view(&app))
@@ -142,6 +143,6 @@ pub async fn disconnect_app_env(
     settings::set_parked_env(&app, None).map_err(|e| e.to_string())?;
     crate::mode::state::drop_parked(&DeviceStore::for_device(), app.as_str())
         .map_err(|e| e.to_string())?;
-    app_env::set_aside_parked_files(&app).map_err(|e| e.to_string())?;
+    app_env::set_aside_parked_files(&DeviceStore::for_device(), &app).map_err(|e| e.to_string())?;
     Ok(app_env::app_env_view(&app))
 }

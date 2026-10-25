@@ -184,10 +184,10 @@ pub fn app_env_views() -> Vec<AppEnvView> {
     ENV_APPS.iter().map(app_env_view).collect()
 }
 
-/// 「应用」页同时检测的发行版：用户选过的；没选过时取哪个应用已经接着或停放的 WSL 目录
-/// 所在的发行版（旧版把目录指到 WSL 的用户不用再选一次）。
+/// 「应用」页同时检测的发行版：用户选过的（包括选了不检测）；没选过时取哪个应用已经接着
+/// 或停放的 WSL 目录所在的发行版（旧版把目录指到 WSL 的用户不用再选一次）。
 pub fn detect_distro() -> Option<String> {
-    settings::get_wsl_detect_distro().or_else(|| {
+    settings::get_wsl_detect_choice().unwrap_or_else(|| {
         app_env_views().into_iter().find_map(|view| {
             [Some(view.active), view.other]
                 .into_iter()
@@ -199,6 +199,7 @@ pub fn detect_distro() -> Option<String> {
 
 /// 切换到一半崩溃（设备状态换了、设置文件没换）时把设备状态换回来。启动时对每个应用跑一次。
 pub fn reconcile(store: &DeviceStore, app: &AppType) -> Result<(), AppError> {
+    finish_file_swap(store, app)?;
     let Some(tag) = state::env_dir(store, app.as_str())? else {
         return Ok(());
     };
@@ -211,22 +212,23 @@ pub fn reconcile(store: &DeviceStore, app: &AppType) -> Result<(), AppError> {
             .and_then(|parked| parked.dir)
             .as_deref(),
     );
-    if tag == parked_key && state::has_parked(store, app.as_str())? {
+    // 停放的状态是空的（直连、什么都没记）时 live-state 里没有那一条，照样要换：文件跟着换。
+    if tag == parked_key {
         log::warn!(
             "{} 的设备状态属于停放的环境（上次切换环境没做完），换回来",
             app.as_str()
         );
-        state::swap_parked(store, app.as_str(), &active_key)?;
+        swap_state_and_files(store, app, &active_key)?;
     }
     // 其余情况是用户在设置页改了目录覆盖：状态跟着新目录走，和改目录覆盖的老行为一样。
     Ok(())
 }
 
 /// 随环境停放的设备文件（不在客户端目录里、却描述客户端文件的那些）。
-fn device_files(app: &AppType) -> Vec<PathBuf> {
+fn device_files(store: &DeviceStore, app: &AppType) -> Vec<PathBuf> {
     match app {
         AppType::Codex => vec![
-            DeviceStore::for_device().file(crate::services::provider::codex_login::STASH_FILENAME),
+            store.file(crate::services::provider::codex_login::STASH_FILENAME),
             crate::codex_config::get_codex_managed_oauth_live_auth_marker_path(),
         ],
         _ => Vec::new(),
@@ -234,8 +236,12 @@ fn device_files(app: &AppType) -> Vec<PathBuf> {
 }
 
 fn parked_path(path: &Path) -> PathBuf {
+    with_suffix(path, ".parked")
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".parked");
+    name.push(suffix);
     path.with_file_name(name)
 }
 
@@ -243,36 +249,115 @@ fn rename(from: &Path, to: &Path) -> Result<(), AppError> {
     std::fs::rename(from, to).map_err(|source| AppError::io(from, source))
 }
 
-/// `path` 和 `path.parked` 互换，缺哪个都行。
-fn swap_with_parked(path: &Path) -> Result<(), AppError> {
-    let parked = parked_path(path);
-    match (path.exists(), parked.exists()) {
-        (false, false) => Ok(()),
-        (true, false) => rename(path, &parked),
-        (false, true) => rename(&parked, path),
-        (true, true) => {
-            let mut name = path.file_name().unwrap_or_default().to_os_string();
-            name.push(".swapping");
-            let scratch = path.with_file_name(name);
-            rename(path, &scratch)?;
-            rename(&parked, path)?;
-            rename(&scratch, &parked)
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(AppError::io(path, source)),
+    }
+}
+
+/// 备好「`path` 和 `path.parked` 互换」要写的临时文件，一个都还没换。
+fn stage_swap(paths: &[PathBuf]) -> Result<Vec<state::StagedSwap>, AppError> {
+    let mut staged = Vec::new();
+    let result = (|| {
+        for path in paths {
+            let parked = parked_path(path);
+            let active_bytes = read_optional(path)?;
+            let parked_bytes = read_optional(&parked)?;
+            if active_bytes.is_none() && parked_bytes.is_none() {
+                continue;
+            }
+            for (target, bytes) in [(path.clone(), parked_bytes), (parked, active_bytes)] {
+                let tmp = match bytes {
+                    Some(bytes) => {
+                        let tmp = with_suffix(&target, ".env-swap");
+                        crate::config::atomic_write_private(&tmp, &bytes)?;
+                        Some(tmp)
+                    }
+                    None => None,
+                };
+                staged.push(state::StagedSwap {
+                    path: target,
+                    staged: tmp,
+                });
+            }
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(staged),
+        Err(err) => {
+            discard_staged(&staged);
+            Err(err)
         }
     }
 }
 
-pub fn swap_device_files(app: &AppType) -> Result<(), AppError> {
-    for path in device_files(app) {
-        swap_with_parked(&path)?;
+/// 按备好的临时文件换进去。可以重复执行：已经换进去的临时文件不在了，跳过。
+fn publish_staged(files: &[state::StagedSwap]) -> Result<(), AppError> {
+    for file in files {
+        match &file.staged {
+            Some(tmp) if tmp.exists() => rename(tmp, &file.path)?,
+            Some(_) => {}
+            None => match std::fs::remove_file(&file.path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                Err(source) => return Err(AppError::io(&file.path, source)),
+            },
+        }
     }
     Ok(())
 }
 
+fn discard_staged(files: &[state::StagedSwap]) {
+    for tmp in files.iter().filter_map(|file| file.staged.as_ref()) {
+        let _ = std::fs::remove_file(tmp);
+    }
+}
+
+/// 补完上次没换完的设备文件。
+pub fn finish_file_swap(store: &DeviceStore, app: &AppType) -> Result<(), AppError> {
+    let files = state::env_file_swap(store, app.as_str())?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    publish_staged(&files)?;
+    state::clear_env_file_swap(store, app.as_str())
+}
+
+/// 备好要换的设备文件，再把设备状态换成停放的那份（记成属于 `dir_key`）。文件怎么换和状态
+/// 互换写在同一次 live-state 更新里，所以之后哪一步崩溃，启动时都能补完或整体换回来。
+/// 文件还没换进去：调用方写完设置后调 [`finish_file_swap`]，或者用 [`undo_swap`] 撤回。
+pub fn begin_swap(store: &DeviceStore, app: &AppType, dir_key: &str) -> Result<(), AppError> {
+    finish_file_swap(store, app)?;
+    let files = stage_swap(&device_files(store, app))?;
+    if let Err(err) = state::swap_parked(store, app.as_str(), dir_key, files.clone()) {
+        discard_staged(&files);
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// 撤回 [`begin_swap`]：设置没写成时把状态换回来，丢掉备好的文件。
+pub fn undo_swap(store: &DeviceStore, app: &AppType, dir_key: &str) -> Result<(), AppError> {
+    let files = state::env_file_swap(store, app.as_str())?;
+    state::swap_parked(store, app.as_str(), dir_key, Vec::new())?;
+    discard_staged(&files);
+    Ok(())
+}
+
+fn swap_state_and_files(store: &DeviceStore, app: &AppType, dir_key: &str) -> Result<(), AppError> {
+    begin_swap(store, app, dir_key)?;
+    finish_file_swap(store, app)
+}
+
 /// 断开停放的环境时把它的设备文件挪到一旁（`.parked.disconnected-<时间>`），不删：里面可能
 /// 是那个环境的官方登录。
-pub fn set_aside_parked_files(app: &AppType) -> Result<(), AppError> {
+pub fn set_aside_parked_files(store: &DeviceStore, app: &AppType) -> Result<(), AppError> {
+    finish_file_swap(store, app)?;
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
-    for path in device_files(app) {
+    for path in device_files(store, app) {
         let parked = parked_path(&path);
         match std::fs::metadata(&parked) {
             Ok(_) => {
@@ -477,20 +562,32 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let live = dir.path().join("stash.json");
         let parked = parked_path(&live);
+        let swap = || {
+            let staged = stage_swap(std::slice::from_ref(&live)).unwrap();
+            publish_staged(&staged).unwrap();
+            // 重复补一次不改变结果。
+            publish_staged(&staged).unwrap();
+        };
 
         std::fs::write(&live, "windows").unwrap();
-        swap_with_parked(&live).unwrap();
+        swap();
         assert!(!live.exists());
         assert_eq!(std::fs::read_to_string(&parked).unwrap(), "windows");
 
         std::fs::write(&live, "wsl").unwrap();
-        swap_with_parked(&live).unwrap();
+        swap();
         assert_eq!(std::fs::read_to_string(&live).unwrap(), "windows");
         assert_eq!(std::fs::read_to_string(&parked).unwrap(), "wsl");
 
-        swap_with_parked(&live).unwrap();
+        swap();
         assert_eq!(std::fs::read_to_string(&live).unwrap(), "wsl");
         assert_eq!(std::fs::read_to_string(&parked).unwrap(), "windows");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().ends_with(".env-swap"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 
     #[test]
@@ -504,15 +601,20 @@ mod tests {
         })
         .unwrap();
 
-        state::swap_parked(&store, "codex", r"\\wsl.localhost\U\home\a\.codex").unwrap();
+        state::swap_parked(
+            &store,
+            "codex",
+            r"\\wsl.localhost\U\home\a\.codex",
+            Vec::new(),
+        )
+        .unwrap();
         assert_eq!(state::mode_state(&store, "codex").unwrap().mode, None);
-        assert!(state::has_parked(&store, "codex").unwrap());
         assert_eq!(
             state::env_dir(&store, "codex").unwrap().as_deref(),
             Some(r"\\wsl.localhost\U\home\a\.codex")
         );
 
-        state::swap_parked(&store, "codex", "").unwrap();
+        state::swap_parked(&store, "codex", "", Vec::new()).unwrap();
         assert_eq!(
             state::mode_state(&store, "codex").unwrap().mode,
             Some(Mode::Proxy)
@@ -529,7 +631,7 @@ mod tests {
             }),
         )
         .unwrap();
-        assert!(state::swap_parked(&store, "codex", "x").is_err());
+        assert!(state::swap_parked(&store, "codex", "x", Vec::new()).is_err());
         assert_eq!(
             state::mode_state(&store, "codex").unwrap().mode,
             Some(Mode::Proxy)

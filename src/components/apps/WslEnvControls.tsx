@@ -89,7 +89,8 @@ export function WslToolLine({
   const app = ENV_TOOL_APPS[tool];
   const pref = wslShellByTool[tool];
   const { data: distros = [] } = useWslDistrosQuery();
-  const running = distros.find((d) => d.name === distro)?.running ?? true;
+  // 列表还没回来、或列表里没有这个发行版时都按没运行处理。
+  const running = distros.find((d) => d.name === distro)?.running ?? false;
   // 检测会把没运行的发行版拉起来：没运行时等用户点「检测」。
   const [probeRequested, setProbeRequested] = useState(false);
   const shouldProbe = running || probeRequested;

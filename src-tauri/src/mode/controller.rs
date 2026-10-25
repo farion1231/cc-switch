@@ -1101,15 +1101,18 @@ pub async fn switch_env(state: &AppState, app: &AppType) -> Result<(), String> {
         let store = DeviceStore::for_device();
         let target_key = crate::app_env::dir_key(target.dir.as_deref());
         let active_key = crate::app_env::dir_key(view.active.dir.as_deref());
-        super::state::swap_parked(&store, app.as_str(), &target_key).map_err(err)?;
+        let direct = current::provider_for(&state.db, app, Purpose::Direct).map_err(err)?;
+        crate::settings::pin_current_provider(app, direct.as_deref()).map_err(err)?;
+        crate::app_env::begin_swap(&store, app, &target_key).map_err(err)?;
         if let Err(error) = crate::settings::swap_active_env(app) {
             // 设置文件没写成：设备状态换回来（换不回来时启动时按 env_dirs 换）。
-            if let Err(revert) = super::state::swap_parked(&store, app.as_str(), &active_key) {
+            if let Err(revert) = crate::app_env::undo_swap(&store, app, &active_key) {
                 log::error!("切换运行环境失败后换回设备状态也失败: {revert}");
             }
             return Err(error.to_string());
         }
-        if let Err(error) = crate::app_env::swap_device_files(app) {
+        // 换不完的设备文件留着意图，下次启动时补完。
+        if let Err(error) = crate::app_env::finish_file_swap(&store, app) {
             log::error!("切换 {} 的运行环境时换设备文件失败: {error}", app.as_str());
         }
     }
