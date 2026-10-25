@@ -4466,6 +4466,27 @@
       "omp": "公式インストールスクリプトでインストール"
     }
   },
+  "appEnv": {
+    "windows": "Windows",
+    "wsl": "WSL",
+    "switchLabel": "実行環境",
+    "switchFailed": "実行環境を切り替えられませんでした：{{detail}}",
+    "connectFailed": "WSL に接続できませんでした：{{detail}}",
+    "disconnectFailed": "接続を解除できませんでした：{{detail}}",
+    "actionFailed": "WSL での操作に失敗しました：{{detail}}",
+    "detectLabel": "あわせて検出",
+    "detectOff": "WSL を検出しない",
+    "envLabel": "WSL · {{distro}}",
+    "notRunning": "停止中",
+    "detect": "検出",
+    "installToWsl": "WSL にインストール",
+    "connect": "接続",
+    "connectHint": "WSL 内の設定ディレクトリを記録し、プロバイダーページの右上から WSL に切り替えられるようにします。ファイルは変更しません。",
+    "connected": "接続済み",
+    "current": "現在の環境",
+    "activeHint": "プロバイダーページは WSL 内のこの設定を管理しています。接続を解除するには、先にプロバイダーページで Windows に戻してください。",
+    "disconnect": "接続解除"
+  },
   "appPage": {
     "moreActions": "{{name}} のその他の操作",
     "viewSessions": "セッションを見る",

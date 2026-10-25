@@ -89,6 +89,7 @@ import {
 import { WindowControls } from "@/components/shell/WindowControls";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { ProfileSwitcher } from "@/components/profiles/ProfileSwitcher";
+import { AppEnvSwitch } from "@/components/providers/AppEnvSwitch";
 import { ProviderList } from "@/components/providers/ProviderList";
 import {
   hasOpencodeDefinition,
@@ -1530,6 +1531,7 @@ function App() {
       }
       actions={
         <>
+          {currentView === "providers" && <AppEnvSwitch app={activeApp} />}
           {currentView === "providers" &&
             activeApp !== "mcode" &&
             activeApp !== "dsh" &&

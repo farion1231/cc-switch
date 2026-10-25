@@ -4466,6 +4466,27 @@
       "omp": "安装时运行官方安装脚本"
     }
   },
+  "appEnv": {
+    "windows": "Windows",
+    "wsl": "WSL",
+    "switchLabel": "运行环境",
+    "switchFailed": "切换运行环境失败：{{detail}}",
+    "connectFailed": "接入 WSL 失败：{{detail}}",
+    "disconnectFailed": "断开失败：{{detail}}",
+    "actionFailed": "WSL 里的操作失败：{{detail}}",
+    "detectLabel": "同时检测",
+    "detectOff": "不检测 WSL",
+    "envLabel": "WSL · {{distro}}",
+    "notRunning": "未运行",
+    "detect": "检测",
+    "installToWsl": "安装到 WSL",
+    "connect": "接入",
+    "connectHint": "记下 WSL 里的配置目录，之后可以在供应商页右上角切换到 WSL。不会改动任何文件。",
+    "connected": "已接入",
+    "current": "当前环境",
+    "activeHint": "供应商页现在管理的是 WSL 里的这份配置。要断开，先在供应商页切回 Windows。",
+    "disconnect": "断开"
+  },
   "appPage": {
     "moreActions": "{{name}} 的更多操作",
     "viewSessions": "查看会话",

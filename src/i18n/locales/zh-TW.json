@@ -4466,6 +4466,27 @@
       "omp": "安裝時執行官方安裝腳本"
     }
   },
+  "appEnv": {
+    "windows": "Windows",
+    "wsl": "WSL",
+    "switchLabel": "執行環境",
+    "switchFailed": "切換執行環境失敗：{{detail}}",
+    "connectFailed": "接入 WSL 失敗：{{detail}}",
+    "disconnectFailed": "斷開失敗：{{detail}}",
+    "actionFailed": "WSL 中的操作失敗：{{detail}}",
+    "detectLabel": "同時偵測",
+    "detectOff": "不偵測 WSL",
+    "envLabel": "WSL · {{distro}}",
+    "notRunning": "未執行",
+    "detect": "偵測",
+    "installToWsl": "安裝到 WSL",
+    "connect": "接入",
+    "connectHint": "記下 WSL 中的設定目錄，之後可以在供應商頁右上角切換到 WSL。不會變更任何檔案。",
+    "connected": "已接入",
+    "current": "目前環境",
+    "activeHint": "供應商頁現在管理的是 WSL 中的這份設定。要斷開，請先在供應商頁切回 Windows。",
+    "disconnect": "斷開"
+  },
   "appPage": {
     "moreActions": "{{name}} 的更多操作",
     "viewSessions": "查看工作階段",
