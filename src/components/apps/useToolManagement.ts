@@ -289,8 +289,8 @@ let toolVersionRequestSequence = 0;
 // 强制重查另起一次，只有最新的那次可以写入。
 let inflightInstallations: Promise<void> | null = null;
 let installationLoadSequence = 0;
-/** 上次看到的「同时检测 WSL」发行版；`undefined` 是还没看到过（见 `syncWslDetectDistro`） */
-let observedWslDetectDistro: string | null | undefined;
+/** 上次看到的主行环境（见 `syncMainRowEnv`）；`undefined` 是还没看到过 */
+let observedMainRowEnv: string | undefined;
 const latestToolVersionRequests = new Map<string, number>();
 
 /**
@@ -720,13 +720,13 @@ export function useToolManagement() {
     [],
   );
 
-  // 「同时检测 WSL」改了：主行查的那份安装跟着换（见 TOOL_ENV_MAIN），缓存的版本、安装分布
-  // 和冲突诊断都作废重查，免得显示旧环境的结果、点下去却操作另一个环境。
-  const syncWslDetectDistro = useCallback(
-    (distro: string | null) => {
-      const previous = observedWslDetectDistro;
-      observedWslDetectDistro = distro;
-      if (previous === undefined || previous === distro) return;
+  // 主行查的那份安装变了（改了「同时检测 WSL」，或应用切换了运行环境，见 TOOL_ENV_MAIN）：
+  // 缓存的版本、安装分布和冲突诊断都作废重查，免得显示旧环境的结果、点下去却操作另一个环境。
+  const syncMainRowEnv = useCallback(
+    (key: string) => {
+      const previous = observedMainRowEnv;
+      observedMainRowEnv = key;
+      if (previous === undefined || previous === key) return;
       updateToolManagementState({
         toolVersionsCache: null,
         installReports: null,
@@ -1278,6 +1278,6 @@ export function useToolManagement() {
     handleConfirmUpgrade,
     handleCancelUpgrade,
     handleCopyInstallCommands,
-    syncWslDetectDistro,
+    syncMainRowEnv,
   };
 }

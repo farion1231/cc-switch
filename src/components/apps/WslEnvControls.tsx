@@ -91,9 +91,9 @@ export function WslToolLine({
   const { data: distros = [] } = useWslDistrosQuery();
   // 列表还没回来、或列表里没有这个发行版时都按没运行处理。
   const running = distros.find((d) => d.name === distro)?.running ?? false;
-  // 检测会把没运行的发行版拉起来：没运行时等用户点「检测」。
-  const [probeRequested, setProbeRequested] = useState(false);
-  const shouldProbe = running || probeRequested;
+  // 检测会把没运行的发行版拉起来：没运行时等用户点「检测」（只算点的那个发行版）。
+  const [probeApprovedFor, setProbeApprovedFor] = useState<string | null>(null);
+  const shouldProbe = running || probeApprovedFor === distro;
 
   const versionQuery = useQuery({
     queryKey: [
@@ -201,7 +201,7 @@ export function WslToolLine({
           <Button
             variant="neutral"
             size="compact"
-            onClick={() => setProbeRequested(true)}
+            onClick={() => setProbeApprovedFor(distro)}
           >
             {t("appEnv.detect")}
           </Button>

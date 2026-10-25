@@ -202,10 +202,16 @@ export function AppsPage() {
   const tools = useToolManagement();
   const wslDetectDistro = useWslDetectDistro();
   const { data: appEnvs } = useAppEnvsQuery();
-  const { syncWslDetectDistro } = tools;
+  const { syncMainRowEnv } = tools;
+  const mainRowEnvKey = appEnvs
+    ? JSON.stringify([
+        appEnvs.detectDistro,
+        appEnvs.apps.map((view) => [view.app, view.active.dir]),
+      ])
+    : null;
   useEffect(() => {
-    if (appEnvs) syncWslDetectDistro(appEnvs.detectDistro);
-  }, [appEnvs, syncWslDetectDistro]);
+    if (mainRowEnvKey !== null) syncMainRowEnv(mainRowEnvKey);
+  }, [mainRowEnvKey, syncMainRowEnv]);
   const { settings, updateSettings, autoSaveSettings } = useSettings();
   const tableRef = useRef<HTMLDivElement>(null);
   const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({

@@ -295,6 +295,35 @@ async fn switching_env_parks_the_pointer_the_db_fallback_resolved_to() {
 
 #[tokio::test]
 #[serial]
+async fn a_newly_connected_env_has_no_provider_in_use_yet() {
+    let home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[claude("a", "https://a.example", json!({}))],
+        "a",
+    )
+    .await;
+    let other = park_other_env(&home, "a");
+    crate::settings::set_parked_env(
+        &AppType::Claude,
+        Some(crate::settings::ParkedEnv {
+            dir: Some(other.to_string_lossy().into_owned()),
+            current_provider: None,
+        }),
+    )
+    .unwrap();
+
+    switch_env(&state, &AppType::Claude).await.expect("switch");
+    // 不回退到数据库里 Windows 那边在用的那家。
+    assert_eq!(direct(&state, &AppType::Claude), None);
+
+    switch_env(&state, &AppType::Claude).await.expect("back");
+    assert_eq!(direct(&state, &AppType::Claude).as_deref(), Some("a"));
+}
+
+#[tokio::test]
+#[serial]
 async fn switching_env_detaches_the_proxy_and_reattaches_on_return() {
     let home = Home::new();
     seed_settings(USER_SETTINGS);

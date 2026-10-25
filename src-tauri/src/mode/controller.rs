@@ -717,6 +717,23 @@ pub(crate) async fn lock_settled(
             ),
         )
     })?;
+    // 上次切换运行环境没换完的设备文件（Codex 登录暂存等）先补完，补不完就什么都不写：
+    // 不然后面的写入会用到另一个环境的登录。
+    if crate::app_env::supports_env(app) {
+        crate::app_env::finish_file_swap(&DeviceStore::for_device(), app).map_err(|error| {
+            AppError::localized(
+                "mode.envFilesUnsettled",
+                format!(
+                    "{} 上次切换运行环境时登录文件没换完，现在也换不完：{error}。本次什么都没做，请排查后重试",
+                    app.as_str()
+                ),
+                format!(
+                    "{}'s login files were not fully swapped by the last environment switch and still cannot be: {error}. Nothing was done; fix the cause and retry",
+                    app.as_str()
+                ),
+            )
+        })?;
+    }
     Ok(guard)
 }
 
@@ -1111,9 +1128,13 @@ pub async fn switch_env(state: &AppState, app: &AppType) -> Result<(), String> {
             }
             return Err(error.to_string());
         }
-        // 换不完的设备文件留着意图，下次启动时补完。
+        // 换不完的设备文件留着意图：下次操作这个应用（lock_settled）或启动时先补完，补完之前
+        // 不写别的。
         if let Err(error) = crate::app_env::finish_file_swap(&store, app) {
             log::error!("切换 {} 的运行环境时换设备文件失败: {error}", app.as_str());
+            return Err(format!(
+                "已切换运行环境，但登录文件没换完：{error}。下次操作这个应用时会先补完"
+            ));
         }
     }
 

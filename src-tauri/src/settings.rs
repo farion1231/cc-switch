@@ -1482,9 +1482,12 @@ fn swap_env_fields(settings: &mut AppSettings, app: &AppType) {
     let Some((dir, pointer)) = env_fields(settings, app) else {
         return;
     };
+    // 换进来的环境没选过供应商时记成空串（见 [`get_effective_current_provider`]）：不然会回退到
+    // 两个环境共用的数据库 `is_current`，把另一个环境在用的那家显示成这边的「使用中」。
+    let incoming_pointer = incoming.current_provider.or_else(|| Some(String::new()));
     let outgoing = ParkedEnv {
         dir: std::mem::replace(dir, incoming.dir),
-        current_provider: std::mem::replace(pointer, incoming.current_provider),
+        current_provider: std::mem::replace(pointer, incoming_pointer),
     };
     settings
         .parked_envs
@@ -1618,6 +1621,10 @@ pub fn get_effective_current_provider(
 ) -> Result<Option<String>, AppError> {
     // 1. 从本地 settings 读取
     if let Some(local_id) = get_current_provider(app_type) {
+        // 空串：这个运行环境还没选过供应商（见 `swap_env_fields`），不回退到数据库。
+        if local_id.is_empty() {
+            return Ok(None);
+        }
         // 2. 验证该 ID 在数据库中存在
         if db.provider_exists(&local_id, app_type)? {
             // 存在，直接返回
@@ -1935,7 +1942,7 @@ mod tests {
 
         swap_env_fields(&mut settings, &AppType::Claude);
         assert_eq!(settings.claude_config_dir, None);
-        assert_eq!(settings.current_provider_claude, None);
+        assert_eq!(settings.current_provider_claude.as_deref(), Some(""));
         assert_eq!(
             settings.parked_envs.get("claude"),
             Some(&ParkedEnv {

@@ -78,14 +78,20 @@ pub async fn connect_app_wsl(
     if !app_env::is_valid_distro_name(&distro) {
         return Err(format!("发行版名称无效: {distro}"));
     }
-    let view = app_env::app_env_view(&app);
-    if view.active.kind == EnvKind::Wsl {
-        if view.active.distro.as_deref() == Some(distro.as_str()) {
-            return Ok(view);
+    let check_active = || -> Result<Option<AppEnvView>, String> {
+        let view = app_env::app_env_view(&app);
+        if view.active.kind != EnvKind::Wsl {
+            return Ok(None);
         }
-        return Err(format!(
+        if view.active.distro.as_deref() == Some(distro.as_str()) {
+            return Ok(Some(view));
+        }
+        Err(format!(
             "{app_type} 现在接着另一个 WSL 发行版，先切回 Windows 再接入 {distro}"
-        ));
+        ))
+    };
+    if let Some(view) = check_active()? {
+        return Ok(view);
     }
 
     let name = distro.clone();
@@ -98,6 +104,10 @@ pub async fn connect_app_wsl(
     let _guard = crate::mode::controller::lock_settled(state.inner(), &app)
         .await
         .map_err(|e| e.to_string())?;
+    // 等发行版主目录期间可能切换过环境：拿到锁之后再核对一次接着的是 Windows。
+    if let Some(view) = check_active()? {
+        return Ok(view);
+    }
     let previous = settings::get_parked_env(&app);
     let same_dir = previous
         .as_ref()
