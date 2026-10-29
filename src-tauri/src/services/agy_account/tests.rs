@@ -1068,6 +1068,7 @@ async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
         }],
         extra_usage: None,
         reset_credits: None,
+        membership: None,
         credits_balance: None,
         plan_name: None,
         error: None,

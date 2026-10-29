@@ -495,6 +495,7 @@ fn make_quota(tool: &str, success: bool, tiers: Vec<QuotaTier>) -> SubscriptionQ
         tiers,
         extra_usage: None,
         reset_credits: None,
+        membership: None,
         credits_balance: None,
         plan_name: None,
         error: None,
