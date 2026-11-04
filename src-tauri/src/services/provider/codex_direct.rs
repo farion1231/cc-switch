@@ -684,13 +684,7 @@ pub(crate) fn plan(
                     None,
                     auth,
                 ),
-                Route::Official => (
-                    RouteWrite::Official {
-                        dormant_base_url: configured_proxy_base_url(db),
-                    },
-                    None,
-                    auth,
-                ),
+                Route::Official => (RouteWrite::Official, None, auth),
                 Route::Custom {
                     id,
                     table,
