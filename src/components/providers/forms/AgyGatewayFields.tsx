@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -313,7 +313,9 @@ export function AgyGatewayFields({
 }: AgyGatewayFieldsProps) {
   const { t } = useTranslation();
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
+  const [fetchedModelsFrom, setFetchedModelsFrom] = useState("");
   const [isFetching, setIsFetching] = useState(false);
+  const modelFetchGeneration = useRef(0);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   // 请求头和 CA 证书极少用到，收在「高级选项」里；填过的打开时直接展开（只展开，不自动收起）
   const hasAdvancedValue =
@@ -326,11 +328,24 @@ export function AgyGatewayFields({
   const [valueRef, commit] = useCommittableRef(value, onChange);
   const metadataBaseUrl = baseUrl.trim() || GOOGLE_GEMINI_API_URL;
 
+  // 地址、Key 或协议变了，之前拉到的列表和在途请求的结果都不再适用
+  useEffect(() => {
+    setFetchedModels((prev) => (prev.length === 0 ? prev : []));
+    setFetchedModelsFrom("");
+    setIsFetching(false);
+    return () => {
+      modelFetchGeneration.current += 1;
+    };
+  }, [metadataBaseUrl, apiKey, value.wireProtocol]);
+
   const handleFetch = useCallback(() => {
     if (!apiKey.trim()) {
       showFetchModelsError(null, t, { hasApiKey: false, hasBaseUrl: true });
       return;
     }
+    const generation = ++modelFetchGeneration.current;
+    setFetchedModels([]);
+    setFetchedModelsFrom("");
     setIsFetching(true);
     fetchModelsForConfig(
       metadataBaseUrl,
@@ -343,7 +358,9 @@ export function AgyGatewayFields({
         : undefined,
     )
       .then((models) => {
+        if (generation !== modelFetchGeneration.current) return;
         setFetchedModels(models);
+        setFetchedModelsFrom(metadataBaseUrl);
         if (models.length === 0) {
           toast.info(t("providerForm.fetchModelsEmpty"));
         } else {
@@ -353,16 +370,21 @@ export function AgyGatewayFields({
         }
       })
       .catch((err) => {
+        if (generation !== modelFetchGeneration.current) return;
         console.warn("[ModelFetch] Failed:", err);
         showFetchModelsError(err, t);
       })
-      .finally(() => setIsFetching(false));
+      .finally(() => {
+        if (generation === modelFetchGeneration.current) setIsFetching(false);
+      });
   }, [apiKey, metadataBaseUrl, value.wireProtocol, t]);
 
   const fillModelMetadata = useModelMetadataFill({
     baseUrl: metadataBaseUrl,
     presets: () => [],
     prefetch: fetchedModels.length > 0,
+    fetchedModels,
+    fetchedFrom: fetchedModelsFrom,
   });
   const fillRow = (rowId: string, id: string, silent?: boolean) =>
     fillModelMetadata(

@@ -1,15 +1,21 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { Form } from "@/components/ui/form";
 import { useForm } from "react-hook-form";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fetchModelsForConfig } from "@/lib/api/model-fetch";
 import {
   AgyGatewayFields,
   agyGatewayFromSettings,
   agyModelIds,
   type AgyGatewayDraft,
 } from "@/components/providers/forms/AgyGatewayFields";
+
+vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/model-fetch")>()),
+  fetchModelsForConfig: vi.fn(),
+}));
 
 let latest: AgyGatewayDraft | null = null;
 
@@ -135,5 +141,51 @@ describe("Antigravity gateway model rows", () => {
     expect(
       screen.getByRole("textbox", { name: "provider.form.agy.caCertPath" }),
     ).toHaveValue("/ca.pem");
+  });
+
+  it("fills model options from gateway metadata on fetched models", async () => {
+    vi.mocked(fetchModelsForConfig).mockResolvedValueOnce([
+      {
+        id: "gateway-only-model",
+        ownedBy: "relay",
+        metadata: {
+          meta: {
+            models_dev: {
+              limit: { context: 200000, output: 32000 },
+              modalities: { input: ["text", "image"] },
+              reasoning_options: [
+                { type: "effort", values: ["low", "medium", "high"] },
+              ],
+            },
+          },
+        },
+      },
+    ]);
+    render(<Harness models={[]} />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerForm.fetchModels" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("checkbox", { name: /gateway-only-model/ }),
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: "providerForm.modelPicker.apply",
+      }),
+    );
+
+    await vi.waitFor(() =>
+      expect(latest?.models).toEqual([
+        expect.objectContaining({
+          id: "gateway-only-model",
+          maxTokens: "200000",
+          maxOutputTokens: "32000",
+          effortVariants: ["low", "medium", "high"],
+          supportsImages: true,
+        }),
+      ]),
+    );
   });
 });

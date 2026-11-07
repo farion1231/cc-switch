@@ -133,12 +133,14 @@ export function ZCodeFormFields({
   modelsRef.current = models;
 
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
+  const [fetchedModelsFrom, setFetchedModelsFrom] = useState("");
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const modelFetchGeneration = useRef(0);
 
   // 地址、Key、协议变了，之前拉到的列表就不作数了
   useEffect(() => {
     setFetchedModels((prev) => (prev.length === 0 ? prev : []));
+    setFetchedModelsFrom("");
     setIsFetchingModels(false);
     return () => {
       modelFetchGeneration.current += 1;
@@ -153,8 +155,10 @@ export function ZCodeFormFields({
       });
       return;
     }
+    const endpoint = baseUrl.trim();
     const generation = ++modelFetchGeneration.current;
     setFetchedModels([]);
+    setFetchedModelsFrom("");
     setIsFetchingModels(true);
     // Anthropic 协议的模型列表要用 x-api-key 认证，其余按默认的 Bearer
     fetchModelsForConfig(baseUrl, apiKey, undefined, undefined, undefined, {
@@ -166,6 +170,7 @@ export function ZCodeFormFields({
           ...new Map(result.map((model) => [model.id, model])).values(),
         ];
         setFetchedModels(unique);
+        setFetchedModelsFrom(endpoint);
         if (unique.length === 0) {
           toast.info(t("providerForm.fetchModelsEmpty"));
         }
@@ -182,12 +187,14 @@ export function ZCodeFormFields({
       });
   }, [baseUrl, apiKey, kind, t]);
 
-  // 预设不带窗口参数：只从 models.dev 补。手填的在 Model ID 提交（blur）那一刻补，
+  // 预设不带窗口参数：优先网关自带元数据，其次 models.dev。手填的在 Model ID 提交（blur）那一刻补，
   // 从列表选的在加入时补。
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: () => [],
     prefetch: fetchedModels.length > 0,
+    fetchedModels,
+    fetchedFrom: fetchedModelsFrom,
   });
   const fillModelMetadataFor = (key: string, id: string, silent?: boolean) =>
     fillModelMetadata(
