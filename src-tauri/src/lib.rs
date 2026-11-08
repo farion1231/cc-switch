@@ -584,6 +584,10 @@ pub fn run() {
                 } else {
                     api.prevent_close();
                     log::info!("关闭请求已处理：退出应用");
+                    // 退出清理要几百毫秒，窗口一直挂着时 Windows 上 WebView 先被拆掉会白闪
+                    // （#6640）。先趁可见保存窗口状态（隐藏后退出流程不再保存），再藏起来。
+                    save_window_state_before_exit(window.app_handle());
+                    let _ = window.hide();
                     window.app_handle().exit(0);
                 }
             }
