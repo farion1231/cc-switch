@@ -395,4 +395,3 @@ pub(super) fn rewrite_full_messages_url_to_count_tokens(
     let rewritten = format!("{path}/count_tokens{suffix}");
     append_query_to_full_url(&rewritten, extra_query)
 }
-
