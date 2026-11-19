@@ -77,11 +77,8 @@ pub async fn add_provider(
 ) -> Result<bool, String> {
     let app_type = AppType::from_str(&app)?;
     let add_to_live = addToLive.unwrap_or(true);
-    let added_id = provider.id.clone();
-    let app_type_for_task = app_type.clone();
-    let handle_for_task = app_handle.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let state = handle_for_task
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
         if app_type_for_task == AppType::Agy && add_to_live {
@@ -95,7 +92,7 @@ pub async fn add_provider(
         }
         ProviderService::add_from_editor(
             state.inner(),
-            app_type_for_task,
+            app_type,
             provider,
             add_to_live,
             editorSave,
@@ -103,20 +100,7 @@ pub async fn add_provider(
         .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| format!("供应商添加任务执行失败: {e}"))??;
-
-    if result && !added_id.trim().is_empty() {
-        if let Some(state) = app_handle.try_state::<AppState>() {
-            crate::services::provider::aggregation::auto_sync_added_provider_if_enabled(
-                state.inner(),
-                &app_type,
-                &added_id,
-            )
-            .await;
-        }
-    }
-
-    Ok(result)
+    .map_err(|e| format!("供应商添加任务执行失败: {e}"))?
 }
 
 #[tauri::command]
@@ -128,11 +112,8 @@ pub async fn update_provider(
     #[allow(non_snake_case)] editorSave: Option<EditorSave>,
 ) -> Result<bool, String> {
     let app_type = AppType::from_str(&app)?;
-    let sync_id = provider.id.clone();
-    let app_type_for_task = app_type.clone();
-    let app_handle_for_task = app_handle.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let state = app_handle_for_task
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
         if app_type == AppType::Agy && originalId.as_ref().is_none_or(|id| id == &provider.id) {
@@ -146,7 +127,7 @@ pub async fn update_provider(
         }
         ProviderService::update_from_editor(
             state.inner(),
-            app_type_for_task,
+            app_type,
             originalId.as_deref(),
             provider,
             editorSave,
@@ -154,20 +135,7 @@ pub async fn update_provider(
         .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| format!("供应商更新任务执行失败: {e}"))??;
-
-    if result && !sync_id.trim().is_empty() {
-        if let Some(state) = app_handle.try_state::<AppState>() {
-            crate::services::provider::aggregation::auto_sync_added_provider_if_enabled(
-                state.inner(),
-                &app_type,
-                &sync_id,
-            )
-            .await;
-        }
-    }
-
-    Ok(result)
+    .map_err(|e| format!("供应商更新任务执行失败: {e}"))?
 }
 
 /// 供应商编辑器底部 JSON 的显示内容：切到这个供应商之后配置文件会是什么样。
@@ -220,21 +188,6 @@ pub async fn delete_provider(
     })
     .await
     .map_err(|e| format!("供应商删除任务失败: {e}"))??)
-}
-
-#[tauri::command]
-pub async fn add_provider_to_live_config(
-    state: tauri::State<'_, AppState>,
-    app: String,
-    id: String,
-) -> Result<bool, String> {
-    let app_type = AppType::from_str(&app)?;
-    let state = state.inner().clone();
-    Ok(tauri::async_runtime::spawn_blocking(move || {
-        ProviderService::add_to_live_config(&state, app_type, &id).map(|_| true)
-    })
-    .await
-    .map_err(|e| format!("供应商添加到应用任务失败: {e}"))??)
 }
 
 #[tauri::command]

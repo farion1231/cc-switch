@@ -7,6 +7,7 @@ import { AgyOAuthSection } from "@/components/providers/forms/AgyOAuthSection";
 import { ClaudeOfficialSection } from "@/components/providers/forms/ClaudeOfficialSection";
 import { CodebuddyAccountSection } from "@/components/providers/forms/CodebuddyAccountSection";
 import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
+import { McodeAccountLogin } from "@/components/providers/McodeAccountLogin";
 import { DshAccountLogin } from "@/components/providers/DshAccount";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
 import { canSwitchAgyAccount } from "@/lib/authBinding";
@@ -106,6 +107,11 @@ const AUTH_CARDS: readonly AuthCard[] = [
     target: "kimi_oauth",
     apps: ["kimi"],
     render: (helpSide) => <KimiAccountLogin helpSide={helpSide} />,
+  },
+  {
+    target: "mcode_oauth",
+    apps: ["mcode"],
+    render: (helpSide) => <McodeAccountLogin helpSide={helpSide} />,
   },
   {
     target: "dsh_account",

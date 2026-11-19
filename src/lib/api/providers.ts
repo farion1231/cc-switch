@@ -170,7 +170,6 @@ export const providersApi = {
   async addToLiveConfig(id: string, appId: AppId): Promise<boolean> {
     return await invoke("add_provider_to_live_config", { id, app: appId });
   },
-
   /**
    * Remove provider from live config only (for additive mode apps like OpenCode)
    * Does NOT delete from database - provider remains in the list

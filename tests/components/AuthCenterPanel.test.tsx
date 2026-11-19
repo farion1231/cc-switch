@@ -46,6 +46,9 @@ vi.mock("@/components/providers/KimiAccountLogin", () => ({
     <div data-testid="kimi" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/providers/McodeAccountLogin", () => ({
+  McodeAccountLogin: () => <div data-testid="mcode" />,
+}));
 vi.mock("@/components/settings/auth/WorkBuddyAccountSection", () => ({
   WorkBuddyAccountSection: ({ helpSide }: { helpSide?: string }) => (
     <div data-testid="workbuddy" data-help-side={helpSide} />

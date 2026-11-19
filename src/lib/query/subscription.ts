@@ -9,6 +9,7 @@ import {
 import { subscriptionApi } from "@/lib/api/subscription";
 import { kimiOAuthApi } from "@/lib/api/kimiOAuth";
 import { authApi } from "@/lib/api";
+import { mcodeOAuthApi } from "@/lib/api/mcodeOAuth";
 import type { AppId } from "@/lib/api/types";
 import type { ProviderMeta } from "@/types";
 import type {
@@ -467,6 +468,28 @@ export function useCodebuddyAccountQuota(accountId: string, lang: string) {
     return query.refetch();
   };
   return { ...query, refresh, manualIdle: isManualIdle(policy, query) };
+}
+
+/** MiniMax Code 官方账号的剩余额度（Token Plan） */
+export function useMcodeAccountQuota(
+  accountId: string,
+  options: UseCodexOauthQuotaOptions = {},
+) {
+  const {
+    enabled = true,
+    autoQuery = false,
+    autoQueryIntervalMinutes = 5,
+  } = options;
+  const query = useQuery({
+    queryKey: ["mcode_oauth", "quota", accountId],
+    queryFn: () => mcodeOAuthApi.quota(accountId),
+    enabled,
+    ...autoRefetch(autoQuery, autoQueryIntervalMinutes),
+    staleTime: REFETCH_INTERVAL,
+    retry: 1,
+  });
+
+  return useQuotaKeepLastGood(query, accountId);
 }
 
 /**
