@@ -19,10 +19,18 @@ const QUOTA_FAILURE_REUSE: Duration = Duration::from_secs(20);
 
 pub struct AgyAccountState(pub Arc<AgyAccountManager>);
 
-/// 上一次 `/usage` 的结果：查的时候 agy 登着哪个号、什么时候查的。查询期间持锁，
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LiveQueryScope {
+    /// WSL 发行版里的 live `agy -p /usage`（不关联本机钥匙串账号）。
+    Wsl,
+    /// 本机钥匙串上的当前账号（`None` 表示尚未收录到授权中心）。
+    Local(Option<String>),
+}
+
+/// 上一次 `/usage` 的结果：查的时候属于哪个运行环境/账号、什么时候查的。查询期间持锁，
 /// 同时来的请求排队等这一次的结果，不另起 agy。
 struct LiveQuery {
-    account_id: Option<String>,
+    scope: LiveQueryScope,
     at: Instant,
     quota: SubscriptionQuota,
 }
@@ -84,19 +92,74 @@ pub(crate) fn remember_account_quota(
     crate::tray::schedule_tray_refresh(app);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AgyQuotaRoute<'a> {
+    /// 不能切号的平台：直接跑 CLI `/usage`，不碰钥匙串管理器。
+    CliUsage,
+    /// Windows 且配置为 WSL 运行，官方卡查当前登录（`account_id: None`）：
+    /// 走 WSL `/usage` 并独立复用缓存，绝不读写 Windows 钥匙串账号记录。
+    WslCliUsage,
+    /// Windows 且配置为 WSL 运行，授权中心/托盘显式查本机钥匙串账号：
+    /// 仅在它是本机当前号时跑本机 `agy -p /usage`（绝不走 WSL），否则读它上次记录。
+    LocalAccountOnly(&'a str),
+    /// 本地运行（非 WSL）：沿用本机钥匙串账号状态与 `/usage` 查询。
+    LocalManaged(Option<&'a str>),
+}
+
+fn agy_quota_route<'a>(
+    keychain_supported: bool,
+    runs_in_wsl: bool,
+    account_id: Option<&'a str>,
+) -> AgyQuotaRoute<'a> {
+    if !keychain_supported {
+        return AgyQuotaRoute::CliUsage;
+    }
+    if runs_in_wsl {
+        return match account_id {
+            Some(account_id) => AgyQuotaRoute::LocalAccountOnly(account_id),
+            None => AgyQuotaRoute::WslCliUsage,
+        };
+    }
+    AgyQuotaRoute::LocalManaged(account_id)
+}
+
 /// Antigravity 官方登录的额度，只问 agy 自己的 `/usage`（不用 agy 的身份发请求）。
 /// 不指定账号就是 agy 现在登着的号；指定的号不是 agy 当前登录时，返回它最后一次查到的。
 /// `reuse` 内查过同一个号就不再起 agy。查成功的结果按账号记下。
+///
+/// Windows 指向 WSL 目录时：官方卡（`account_id: None`）查 WSL 里的 `agy -p /usage`，
+/// 不读写本机钥匙串账号；授权中心/托盘显式传 `account_id` 时仍查本机钥匙串账号与本机 `agy`。
 pub(crate) async fn agy_quota(
     manager: &AgyAccountManager,
     account_id: Option<&str>,
     reuse: Duration,
 ) -> Result<SubscriptionQuota, String> {
-    if !crate::services::agy_account::keychain::supported() {
-        return crate::services::subscription_agy::get_agy_subscription_quota().await;
-    }
+    let route = agy_quota_route(
+        crate::services::agy_account::keychain::supported(),
+        crate::commands::tool_runs_in_wsl(TOOL),
+        account_id,
+    );
+    let (target_account_id, force_local_cli) = match route {
+        AgyQuotaRoute::CliUsage => {
+            return crate::services::subscription_agy::get_agy_subscription_quota().await;
+        }
+        AgyQuotaRoute::WslCliUsage => {
+            let outcome = query_live_with_cache(
+                &LAST_LIVE_QUERY,
+                LiveQueryScope::Wsl,
+                reuse,
+                crate::services::subscription_agy::get_agy_subscription_quota,
+                || async { true },
+            )
+            .await?;
+            return Ok(outcome.quota);
+        }
+        AgyQuotaRoute::LocalAccountOnly(account_id) => (Some(account_id), true),
+        AgyQuotaRoute::LocalManaged(account_id) => (account_id, false),
+    };
+
     let current = manager.current_account_id().await;
-    if let Some(account_id) = account_id {
+    if let Some(account_id) = target_account_id {
         if current.as_deref() != Some(account_id) {
             return Ok(manager
                 .last_quota(account_id)
@@ -107,15 +170,21 @@ pub(crate) async fn agy_quota(
 
     let outcome = query_live_with_cache(
         &LAST_LIVE_QUERY,
-        current.as_deref(),
+        LiveQueryScope::Local(current.clone()),
         reuse,
-        crate::services::subscription_agy::get_agy_subscription_quota,
+        || async {
+            if force_local_cli {
+                crate::services::subscription_agy::get_local_agy_subscription_quota().await
+            } else {
+                crate::services::subscription_agy::get_agy_subscription_quota().await
+            }
+        },
         || async { manager.current_account_id().await == current },
     )
     .await?;
     if !outcome.still_current {
         // 查询期间已切到别的号：这份实时结果不能归到指定账号上，改回它已保存的上次快照
-        if let Some(account_id) = account_id {
+        if let Some(account_id) = target_account_id {
             return Ok(manager
                 .last_quota(account_id)
                 .await
@@ -138,7 +207,7 @@ struct LiveQueryResult {
 
 async fn query_live_with_cache<F, Fut, C, CFut>(
     cache: &Mutex<Option<LiveQuery>>,
-    current: Option<&str>,
+    scope: LiveQueryScope,
     reuse: Duration,
     fetch: F,
     is_still_current: C,
@@ -156,7 +225,7 @@ where
         } else {
             reuse.min(QUOTA_FAILURE_REUSE)
         };
-        if query.account_id.as_deref() == current && query.at.elapsed() < effective_reuse {
+        if query.scope == scope && query.at.elapsed() < effective_reuse {
             return Ok(LiveQueryResult {
                 quota: query.quota.clone(),
                 should_record: false,
@@ -170,7 +239,7 @@ where
     let should_record = still_current && quota.success;
     if still_current {
         *last = Some(LiveQuery {
-            account_id: current.map(str::to_string),
+            scope,
             at: Instant::now(),
             quota: quota.clone(),
         });
@@ -275,11 +344,12 @@ mod tests {
         let cache = Mutex::new(None);
         let calls = AtomicUsize::new(0);
         let tray_reuse = Duration::from_secs(300);
+        let alice = || LiveQueryScope::Local(Some("alice".to_string()));
 
         // 1. 失败在短 TTL（20s）内复用，防止并发/托盘反复拉起 agy
         let first = query_live_with_cache(
             &cache,
-            Some("alice"),
+            alice(),
             tray_reuse,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
@@ -296,7 +366,7 @@ mod tests {
 
         let cached_fail = query_live_with_cache(
             &cache,
-            Some("alice"),
+            alice(),
             tray_reuse,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
@@ -315,7 +385,7 @@ mod tests {
         cache.lock().await.as_mut().unwrap().at = Instant::now() - Duration::from_secs(25);
         let retried_fail = query_live_with_cache(
             &cache,
-            Some("alice"),
+            alice(),
             tray_reuse,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
@@ -338,7 +408,7 @@ mod tests {
         cache.lock().await.as_mut().unwrap().at = Instant::now() - Duration::from_secs(25);
         let switched = query_live_with_cache(
             &cache,
-            Some("alice"),
+            alice(),
             tray_reuse,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
@@ -357,7 +427,7 @@ mod tests {
         cache.lock().await.as_mut().unwrap().at = Instant::now() - Duration::from_secs(25);
         let ok = query_live_with_cache(
             &cache,
-            Some("alice"),
+            alice(),
             tray_reuse,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
@@ -375,7 +445,7 @@ mod tests {
         cache.lock().await.as_mut().unwrap().at = Instant::now() - Duration::from_secs(25);
         let cached = query_live_with_cache(
             &cache,
-            Some("alice"),
+            alice(),
             tray_reuse,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
@@ -389,6 +459,22 @@ mod tests {
         assert!(!cached.should_record);
         assert!(cached.still_current);
         assert_eq!(calls.load(Ordering::SeqCst), 4);
+
+        // 5. WSL 作用域与本机钥匙串作用域互不复用
+        let wsl = query_live_with_cache(
+            &cache,
+            LiveQueryScope::Wsl,
+            tray_reuse,
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(60.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(wsl.quota.tiers[0].utilization, 60.0);
+        assert_eq!(calls.load(Ordering::SeqCst), 5);
     }
 
     #[test]
@@ -424,6 +510,37 @@ mod tests {
         assert_eq!(
             format_unix_login_command(Some(Path::new("/Users/o'neil/.local/bin/agy"))),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL '/Users/o'\\''neil/.local/bin/agy'"
+        );
+    }
+
+    #[test]
+    fn agy_quota_route_uses_wsl_cli_for_live_cards_while_preserving_auth_center_queries() {
+        // Windows + WSL: live/provider-card quota routes to WSL `/usage` without touching
+        // the Windows keychain account manager, while Auth Center / Tray queries stay local.
+        assert_eq!(
+            agy_quota_route(true, true, None),
+            AgyQuotaRoute::WslCliUsage
+        );
+        assert_eq!(
+            agy_quota_route(true, true, Some("win-acct-a")),
+            AgyQuotaRoute::LocalAccountOnly("win-acct-a")
+        );
+
+        // Local Windows / macOS / Linux with keychain support.
+        assert_eq!(
+            agy_quota_route(true, false, None),
+            AgyQuotaRoute::LocalManaged(None)
+        );
+        assert_eq!(
+            agy_quota_route(true, false, Some("acct-a")),
+            AgyQuotaRoute::LocalManaged(Some("acct-a"))
+        );
+
+        // Platform without keychain support always falls back to CLI `/usage`.
+        assert_eq!(agy_quota_route(false, false, None), AgyQuotaRoute::CliUsage);
+        assert_eq!(
+            agy_quota_route(false, false, Some("acct-a")),
+            AgyQuotaRoute::CliUsage
         );
     }
 }
