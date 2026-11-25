@@ -3114,3 +3114,28 @@ fn demote_mid_conversation_system_messages_leaves_requests_without_mid_system_un
     demote_mid_conversation_system_messages(&mut result);
     assert_eq!(result, original);
 }
+
+#[test]
+fn test_responses_disabled_thinking_respects_required_reasoning_on_both_routes() {
+    for oauth in [false, true] {
+        for model in ["gpt-6-astra", "gpt-6.1-sol"] {
+            for effort in [None, Some("high")] {
+                let mut input = json!({
+                    "model": model,
+                    "max_tokens": 1024,
+                    "thinking": {"type": "disabled"},
+                    "messages": [{"role": "user", "content": "Hello"}]
+                });
+                if let Some(effort) = effort {
+                    input["output_config"] = json!({"effort": effort});
+                }
+                let result = anthropic_to_responses(input, None, oauth, false).unwrap();
+                if effort.is_some() {
+                    assert_eq!(result["reasoning"]["effort"], "low");
+                } else {
+                    assert!(result.get("reasoning").is_none());
+                }
+            }
+        }
+    }
+}
