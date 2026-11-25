@@ -543,30 +543,31 @@ impl RequestForwarder {
 
     async fn record_success_result(
         &self,
-        provider_id: &str,
+        provider: &Provider,
         app_type: &AppType,
         used_half_open_permit: bool,
     ) {
         // 名额本身由这次尝试的 HalfOpenPermitGuard 归还，这里只记结果，所以传 false。
+        let was_queued = provider.in_failover_queue;
         if used_half_open_permit {
             if let Err(e) = self
                 .router
-                .record_result(provider_id, app_type, false, true, None)
+                .record_result(&provider.id, app_type, false, true, None, was_queued)
                 .await
             {
                 log::warn!(
-                    "[{app_type}] 记录 Provider 成功结果失败: provider_id={provider_id}, error={e}"
+                    "[{app_type}] 记录 Provider 成功结果失败: provider_id={}, error={e}", provider.id
                 );
             }
             return;
         }
 
         let router = self.router.clone();
-        let provider_id = provider_id.to_string();
+        let provider_id = provider.id.clone();
         let app_type = app_type.clone();
         tokio::spawn(async move {
             if let Err(e) = router
-                .record_result(&provider_id, &app_type, false, true, None)
+                .record_result(&provider_id, &app_type, false, true, None, was_queued)
                 .await
             {
                 log::warn!(
@@ -659,7 +660,7 @@ impl RequestForwarder {
 
         // 普通闭合熔断状态异步记录，避免阻塞流式首包返回；
         // HalfOpen 探测仍同步等待，保证熔断状态在归还名额前就转回 Closed。
-        self.record_success_result(&provider.id, app_type, used_half_open_permit)
+        self.record_success_result(provider, app_type, used_half_open_permit)
             .await;
 
         {
@@ -720,6 +721,7 @@ impl RequestForwarder {
                 false,
                 false,
                 Some(error.to_string()),
+                provider.in_failover_queue,
             )
             .await;
         self.status.write().await.last_error = Some(last_error);

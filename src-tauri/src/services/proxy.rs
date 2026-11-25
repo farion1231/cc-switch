@@ -720,7 +720,7 @@ mod tests {
     ) {
         for _ in 0..threshold {
             router
-                .record_result(id, app, false, false, None)
+                .record_result(id, app, false, false, None, false)
                 .await
                 .unwrap();
         }
