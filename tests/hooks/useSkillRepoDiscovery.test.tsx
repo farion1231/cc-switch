@@ -282,7 +282,11 @@ describe("useRefreshDiscoverableSkills", () => {
     };
     localStorage.setItem(
       "cc-switch-cache:skills.discoverable.v1",
-      JSON.stringify({ ...cached, repoConfig: skillRepoConfigKey(repos) }),
+      JSON.stringify({
+        ...cached,
+        scanVersion: 2,
+        repoConfig: skillRepoConfigKey(repos),
+      }),
     );
     apiMocks.discoverAvailable.mockResolvedValue({
       skills: [skill("a", "one", "alpha")],
@@ -318,6 +322,7 @@ describe("useRefreshDiscoverableSkills", () => {
       JSON.stringify({
         skills: [skill("a", "one", "removed")],
         failures: [],
+        scanVersion: 2,
         repoConfig: skillRepoConfigKey([repoA]),
       }),
     );
@@ -348,6 +353,7 @@ describe("useRefreshDiscoverableSkills", () => {
         JSON.stringify({
           skills: [skill("a", "one", "old")],
           failures: [],
+          scanVersion: 2,
           repoConfig: skillRepoConfigKey([repoA]),
         }),
       );
@@ -378,6 +384,29 @@ describe("useRefreshDiscoverableSkills", () => {
     queryClient.clear();
   });
 
+  it("rescans a pre-submodule zero-skill cache with an unchanged repo configuration", async () => {
+    apiMocks.getRepos.mockResolvedValue([repoA]);
+    localStorage.setItem(
+      "cc-switch-cache:skills.discoverable.v1",
+      JSON.stringify({
+        skills: [],
+        failures: [],
+        repoConfig: skillRepoConfigKey([repoA]),
+      }),
+    );
+    const child = skill("a", "one", "child");
+    apiMocks.discoverAvailable.mockResolvedValue({
+      skills: [child],
+      failures: [],
+    });
+    const { queryClient, wrapper } = setup();
+    const discovery = renderHook(() => useDiscoverableSkills(), { wrapper });
+    await vi.waitFor(() =>
+      expect(discovery.result.current.data).toEqual([child]),
+    );
+    queryClient.clear();
+  });
+
   it("invalidates repos when a HEAD repo is resolved during discovery", async () => {
     apiMocks.discoverAvailable.mockResolvedValue({
       skills: [skill("alibaba", "open-code-review", "review")],
@@ -404,6 +433,33 @@ describe("useRefreshDiscoverableSkills", () => {
         queryKey: ["skills", "repos"],
       }),
     );
+    queryClient.clear();
+  });
+
+  it("scrubs a cross-host catalog from both caches before discovery remounts", async () => {
+    const { queryClient, wrapper } = setup();
+    const cacheKey = "cc-switch-cache:skills.discoverable.v1";
+    const cached = {
+      skills: [
+        { ...skill("a", "one", "private-child"), repoHost: "github.com" },
+      ],
+      failures: [],
+    };
+    localStorage.setItem(cacheKey, JSON.stringify(cached));
+    queryClient.setQueryData(DISCOVERABLE, cached);
+    apiMocks.deleteRepoToken.mockResolvedValue("git.example.com");
+    const actions = renderHook(() => useSkillRepoTokenActions(), { wrapper });
+    await act(async () => {
+      await actions.result.current.deleteToken("git.example.com");
+    });
+    expect(queryClient.getQueryData(DISCOVERABLE)).toEqual({
+      skills: [],
+      failures: [],
+    });
+    expect(JSON.parse(localStorage.getItem(cacheKey)!)).toEqual({
+      skills: [],
+      failures: [],
+    });
     queryClient.clear();
   });
 

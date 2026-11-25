@@ -14,6 +14,8 @@ struct DiskDiscoveryCacheEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     commit_sha: Option<String>,
     resolved_branch: String,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    submodule_hosts: HashSet<String>,
     skills: Vec<DiscoverableSkill>,
 }
 
@@ -205,6 +207,7 @@ impl SkillService {
                                 None
                             },
                             resolved_branch: entry.resolved_branch,
+                            submodule_hosts: entry.submodule_hosts,
                             skills: entry.skills,
                         });
                     }
@@ -236,6 +239,7 @@ impl SkillService {
                     branch: branch.clone(),
                     commit_sha: value.commit_sha.clone(),
                     resolved_branch: value.resolved_branch.clone(),
+                    submodule_hosts: value.submodule_hosts.clone(),
                     skills: value.skills.clone(),
                 },
             )
@@ -304,6 +308,7 @@ impl SkillService {
                 None,
                 resolved_branch.clone(),
                 skills.clone(),
+                HashSet::new(),
                 false,
                 false,
             );
@@ -355,46 +360,60 @@ impl SkillService {
             }
         }
 
-        // 优先按探测到的不可变 commit SHA 下载归档，确保扫描结果与缓存 SHA 严格对应；
-        // 仅当 commit 归档 404（如探测与下载间隙被 force-push）或未探测到时才回退分支下载，
-        // 且分支回退结果不绑定未校验的 SHA。
-        let (archive_file, resolved_branch, verified_sha, from_head_symref) = match &probed {
-            Some(probed) => match self
-                .download_commit_archive_bounded(repo, platform, &probed.commit_sha, token_ref)
-                .await
-            {
-                Ok(file) => (
-                    file,
-                    probed.branch.clone(),
-                    Some(probed.commit_sha.clone()),
-                    probed.from_head_symref,
-                ),
-                Err(e) if Self::is_branch_not_found(&e) => {
-                    let mut fallback_repo = repo.clone();
-                    fallback_repo.branch = probed.branch.clone();
-                    let (file, branch) = self
-                        .download_repo_archive_bounded(&fallback_repo, platform, token_ref)
-                        .await?;
-                    let trusted_symref = probed.from_head_symref && branch == probed.branch;
-                    (file, branch, None, trusted_symref)
-                }
-                Err(e) => return Err(e),
-            },
-            None => {
-                let (file, branch) = self
-                    .download_repo_archive_bounded(repo, platform, token_ref)
-                    .await?;
-                (file, branch, None, false)
-            }
-        };
-
+        let (archive, resolved_branch, verified_sha, from_head_symref) = self
+            .download_resolved_archive(repo, platform, token_ref, probed.as_ref())
+            .await?;
         let mut resolved_repo = repo.clone();
         resolved_repo.branch = resolved_branch.clone();
-        let skills = tokio::task::spawn_blocking(move || {
-            Self::scan_skills_from_archive(archive_file, &resolved_repo, platform)
-        })
-        .await
-        .map_err(|e| anyhow!("扫描仓库归档任务异常中止: {e}"))??;
+        let (skills, submodule_hosts) = if archive.has_submodules() {
+            let (snapshot, mounts) = timeout(
+                DOWNLOAD_TOTAL_TIMEOUT,
+                self.unpack_with_submodules(
+                    &resolved_repo,
+                    platform,
+                    token_ref,
+                    archive,
+                    verified_sha.as_deref(),
+                ),
+            )
+            .await
+            .map_err(|_| anyhow!(Self::download_timeout_error(repo)))??;
+            let hosts = mounts.iter().map(|mount| mount.repo.host.clone()).collect();
+            let skills = tokio::task::spawn_blocking(move || {
+                let mut skills = Vec::new();
+                let mut scan_bytes = 0;
+                let mut metadata_bytes = 0;
+                Self::scan_skill_tree(
+                    snapshot.path(),
+                    snapshot.path(),
+                    &resolved_repo,
+                    platform,
+                    &mut skills,
+                    |path, directory| {
+                        let content = Self::read_limited_utf8(
+                            &mut fs::File::open(path)?,
+                            MAX_SKILL_MD_BYTES,
+                            &mut scan_bytes,
+                        )?;
+                        let meta = Self::parse_skill_metadata_str(&content);
+                        Self::charge_metadata_budget(&mut metadata_bytes, &meta, directory)?;
+                        Ok(Some(meta))
+                    },
+                )?;
+                Self::apply_submodule_doc_urls(snapshot.path(), &mut skills, &mounts);
+                Self::keep_one_per_install_name(&mut skills);
+                Ok::<_, anyhow::Error>(skills)
+            })
+            .await??;
+            (skills, hosts)
+        } else {
+            let skills = tokio::task::spawn_blocking(move || {
+                Self::scan_skills_from_archive(archive.zip, &resolved_repo, platform)
+            })
+            .await
+            .map_err(|e| anyhow!("扫描仓库归档任务异常中止: {e}"))??;
+            (skills, HashSet::new())
+        };
 
         self.store_discovery_cache(
             repo,
@@ -403,6 +422,7 @@ impl SkillService {
             verified_sha,
             resolved_branch.clone(),
             skills.clone(),
+            submodule_hosts,
             use_disk_cache,
             from_head_symref,
         );
@@ -419,6 +439,7 @@ impl SkillService {
         commit_sha: Option<String>,
         resolved_branch: String,
         skills: Vec<DiscoverableSkill>,
+        submodule_hosts: HashSet<String>,
         persist_disk: bool,
         from_head_symref: bool,
     ) {
@@ -451,6 +472,7 @@ impl SkillService {
                     commit_sha,
                     resolved_branch,
                     skills,
+                    submodule_hosts,
                 },
             );
             true
@@ -464,11 +486,10 @@ impl SkillService {
     ///
     /// 同时解析文件级与目录级符号链接，并对累计解压字节与保留元数据总量施加独立预算。
     pub(super) fn scan_skills_from_archive<R: std::io::Read + std::io::Seek>(
-        reader: R,
+        mut archive: zip::ZipArchive<R>,
         repo: &SkillRepo,
         platform: RepoPlatform,
     ) -> Result<Vec<DiscoverableSkill>> {
-        let mut archive = Self::open_downloaded_archive(reader)?;
         if archive.is_empty() {
             return Err(anyhow!(format_skill_error(
                 "EMPTY_ARCHIVE",
@@ -816,62 +837,55 @@ impl SkillService {
         repo: &SkillRepo,
         skills: &mut Vec<DiscoverableSkill>,
     ) -> Result<()> {
-        let skill_md = current_dir.join("SKILL.md");
-
-        if skill_md.exists() {
-            let directory = if current_dir == base_dir {
-                repo.name.clone()
-            } else {
-                current_dir
-                    .strip_prefix(base_dir)
-                    .unwrap_or(current_dir)
-                    .to_string_lossy()
-                    .replace('\\', "/")
-            };
-
-            let doc_path = skill_md
-                .strip_prefix(base_dir)
-                .unwrap_or(skill_md.as_path())
-                .to_string_lossy()
-                .replace('\\', "/");
-
-            if let Ok(skill) =
-                self.build_skill_from_metadata(&skill_md, &directory, &doc_path, repo)
-            {
-                skills.push(skill);
-            }
-
-            return Ok(());
-        }
-
-        for entry in fs::read_dir(current_dir)? {
-            let entry = entry?;
-            let path = entry.path();
-
-            if path.is_dir() {
-                self.scan_dir_recursive(&path, base_dir, repo, skills)?;
-            }
-        }
-
-        Ok(())
-    }
-
-    /// 从 SKILL.md 构建技能对象
-    pub(super) fn build_skill_from_metadata(
-        &self,
-        skill_md: &Path,
-        directory: &str,
-        doc_path: &str,
-        repo: &SkillRepo,
-    ) -> Result<DiscoverableSkill> {
-        let meta = self.parse_skill_metadata(skill_md)?;
-        Ok(Self::build_skill_from_parsed_metadata(
-            meta,
-            directory,
-            doc_path,
+        Self::scan_skill_tree(
+            current_dir,
+            base_dir,
             repo,
             self.known_platform(&repo.host),
-        ))
+            skills,
+            |path, _| Ok(Self::parse_skill_metadata_static(path).ok()),
+        )
+    }
+
+    fn scan_skill_tree(
+        current_dir: &Path,
+        base_dir: &Path,
+        repo: &SkillRepo,
+        platform: RepoPlatform,
+        skills: &mut Vec<DiscoverableSkill>,
+        mut read_metadata: impl FnMut(&Path, &str) -> Result<Option<SkillMetadata>>,
+    ) -> Result<()> {
+        let mut pending = vec![current_dir.to_owned()];
+        while let Some(dir) = pending.pop() {
+            let skill_md = dir.join("SKILL.md");
+            if skill_md.exists() {
+                let directory = if dir == base_dir {
+                    repo.name.clone()
+                } else {
+                    dir.strip_prefix(base_dir)?
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                };
+                let Some(meta) = read_metadata(&skill_md, &directory)? else {
+                    continue;
+                };
+                let doc_path = skill_md
+                    .strip_prefix(base_dir)?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                skills.push(Self::build_skill_from_parsed_metadata(
+                    meta, &directory, &doc_path, repo, platform,
+                ));
+            } else {
+                for entry in fs::read_dir(dir)? {
+                    let entry = entry?;
+                    if entry.file_type()?.is_dir() {
+                        pending.push(entry.path());
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn build_skill_from_parsed_metadata(
@@ -899,11 +913,6 @@ impl SkillService {
             repo_name: repo.name.clone(),
             repo_branch: repo.branch.clone(),
         }
-    }
-
-    /// 解析技能元数据
-    pub(super) fn parse_skill_metadata(&self, path: &Path) -> Result<SkillMetadata> {
-        Self::parse_skill_metadata_static(path)
     }
 
     /// 静态方法：解析技能元数据

@@ -667,6 +667,7 @@ async fn set_and_delete_repo_token_reprobe_the_platform() {
         service.discovery_cache.lock_recover().insert(
             cached(host),
             CachedRepoDiscovery {
+                submodule_hosts: HashSet::new(),
                 fetched_at: Some(Instant::now()),
                 commit_sha: Some("a".repeat(40)),
                 resolved_branch: "main".to_string(),
@@ -4344,9 +4345,12 @@ fn scan_skills_from_archive_reads_only_skill_md_and_respects_nesting_and_symlink
     }
 
     let r = branch_fallback_repo("main");
-    let skills =
-        SkillService::scan_skills_from_archive(std::io::Cursor::new(buf), &r, RepoPlatform::GitHub)
-            .expect("scan archive");
+    let skills = SkillService::scan_skills_from_archive(
+        SkillService::open_downloaded_archive(std::io::Cursor::new(buf)).unwrap(),
+        &r,
+        RepoPlatform::GitHub,
+    )
+    .expect("scan archive");
 
     let dirs: Vec<&str> = skills.iter().map(|s| s.directory.as_str()).collect();
     assert_eq!(
@@ -4397,7 +4401,7 @@ fn scan_skills_from_archive_preserves_chained_file_and_directory_links() {
 
     let repo = branch_fallback_repo("main");
     let skills = SkillService::scan_skills_from_archive(
-        std::io::Cursor::new(&buf),
+        SkillService::open_downloaded_archive(std::io::Cursor::new(&buf)).unwrap(),
         &repo,
         RepoPlatform::GitHub,
     )
@@ -4455,7 +4459,7 @@ fn scan_skills_from_archive_skips_link_cycles_without_losing_valid_skills() {
         zip.finish().unwrap();
     }
     let skills = SkillService::scan_skills_from_archive(
-        std::io::Cursor::new(buf),
+        SkillService::open_downloaded_archive(std::io::Cursor::new(buf)).unwrap(),
         &branch_fallback_repo("main"),
         RepoPlatform::GitHub,
     )
@@ -4489,7 +4493,7 @@ fn scan_skills_from_archive_bounds_metadata_expanded_through_aliases() {
         zip.finish().unwrap();
     }
     let error = SkillService::scan_skills_from_archive(
-        std::io::Cursor::new(buf),
+        SkillService::open_downloaded_archive(std::io::Cursor::new(buf)).unwrap(),
         &branch_fallback_repo("main"),
         RepoPlatform::GitHub,
     )
@@ -4518,9 +4522,12 @@ fn scan_skills_from_archive_enforces_cumulative_metadata_budget() {
     }
 
     let r = branch_fallback_repo("main");
-    let err =
-        SkillService::scan_skills_from_archive(std::io::Cursor::new(buf), &r, RepoPlatform::GitHub)
-            .unwrap_err();
+    let err = SkillService::scan_skills_from_archive(
+        SkillService::open_downloaded_archive(std::io::Cursor::new(buf)).unwrap(),
+        &r,
+        RepoPlatform::GitHub,
+    )
+    .unwrap_err();
     assert!(
         err.to_string().contains("ARCHIVE_TOO_LARGE"),
         "expected ARCHIVE_TOO_LARGE, got: {err}"
@@ -4597,6 +4604,7 @@ fn discovery_disk_cache_round_trips_and_scrubs_on_token_change() {
         Some("a".repeat(40)),
         "main".to_string(),
         vec![sample_skill.clone()],
+        HashSet::new(),
         true,
         false,
     );
@@ -4607,6 +4615,7 @@ fn discovery_disk_cache_round_trips_and_scrubs_on_token_change() {
         Some("b".repeat(40)),
         "main".to_string(),
         Vec::new(),
+        HashSet::new(),
         true,
         false,
     );
