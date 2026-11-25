@@ -5,14 +5,17 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
+import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import type { AppId } from "@/lib/api";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { useUsageFirstDate, useUsageTrends } from "@/lib/query/usage";
 import { cn } from "@/lib/utils";
-import type { UsageRangeSelection } from "@/types/usage";
+import type { DailyStats, UsageRangeSelection } from "@/types/usage";
 import {
   fmtInt,
   formatHitRatePercent,
@@ -37,6 +40,29 @@ export const HEATMAP_RAW_RETENTION_DAYS = 30;
 /** 0 档用底色，1–4 档是 --heat-1…4（与趋势图同一色相，色阶在 index.css 按深浅色分别定） */
 const LEVELS = [0, 1, 2, 3, 4];
 
+const RUNTIME_COLORS = new Map<string, string>([
+  ["claude", "var(--agent-claude)"],
+  ["codex", "var(--agent-codex)"],
+  ["gemini", "var(--agent-gemini)"],
+  ["opencode", "var(--agent-opencode)"],
+  ["pi", "var(--agent-pi)"],
+  ["agy", "var(--heat-app-agy)"],
+  ["codebuddy", "var(--heat-app-codebuddy)"],
+  ["copilot", "var(--heat-app-copilot)"],
+  ["dsh", "var(--heat-app-dsh)"],
+  ["grokbuild", "var(--heat-app-grokbuild)"],
+  ["kimi", "var(--heat-app-kimi)"],
+  ["mcode", "var(--heat-app-mcode)"],
+  ["omp", "var(--heat-app-omp)"],
+  ["workbuddy", "var(--heat-app-workbuddy)"],
+]);
+
+function runtimeName(app: string): string {
+  return Object.prototype.hasOwnProperty.call(APP_DISPLAY_NAME, app)
+    ? APP_DISPLAY_NAME[app as AppId]
+    : app;
+}
+
 interface UsageHeatmapProps {
   /** 格子深浅按哪个指标分档：由上方指标条选 */
   metric: UsageMetric;
@@ -59,6 +85,7 @@ interface DayCell {
   requests: number;
   cost: number;
   future: boolean;
+  appTypes: string[];
 }
 
 /** 一段 53 周：最新一段右端是今天，更早的段首尾相接往前排 */
@@ -386,12 +413,13 @@ function levelOf(value: number | null, thresholds: number[]): number {
   return 4;
 }
 
-function cellStyle(level: number) {
-  return level === 0
-    ? undefined
-    : {
-        backgroundColor: `var(--heat-${level})`,
-      };
+function cellStyle(level: number, app?: string): CSSProperties {
+  const color = app ? RUNTIME_COLORS.get(app) : undefined;
+  return {
+    "--heat-fill": color
+      ? `color-mix(in srgb, ${color} var(--heat-strength-${level}), transparent)`
+      : `var(--heat-${level})`,
+  } as CSSProperties;
 }
 
 /**
@@ -435,7 +463,7 @@ function useAllSpansDailyTrends(
 /** 把后端按天的数据铺成一段 53 周 × 7 天的格子（周一开头，未来的日子标记出来）。 */
 function buildSpan(
   index: number,
-  byDay: Map<string, UsageTrendStatLike>,
+  byDay: Map<string, DailyStats>,
   metric: UsageMetric,
   today: Date,
 ): SpanGrid {
@@ -457,6 +485,7 @@ function buildSpan(
         requests: stat?.requestCount ?? 0,
         cost: stat ? metricValue(stat, "cost") : 0,
         future: date.getTime() > today.getTime(),
+        appTypes: stat?.appTypes ?? [],
       };
       totals.tokens += cell.tokens;
       totals.requests += cell.requests;
@@ -583,7 +612,7 @@ export function UsageHeatmap({
   );
 
   const heat = useMemo(() => {
-    const byDay = new Map<string, UsageTrendStatLike>();
+    const byDay = new Map<string, DailyStats>();
     for (const stat of trends ?? []) {
       byDay.set(dayKey(new Date(stat.date)), stat);
     }
@@ -658,6 +687,19 @@ export function UsageHeatmap({
 
   const earlierCount = heat.spans.length - 1;
   const visibleSpans = showEarlier ? heat.spans : heat.spans.slice(0, 1);
+  const visibleApps = Array.from(
+    new Set(
+      visibleSpans.flatMap((span) =>
+        span.weeks.flatMap((week) =>
+          week.flatMap((cell) =>
+            !cell.future && cell.value != null && cell.value > 0
+              ? cell.appTypes
+              : [],
+          ),
+        ),
+      ),
+    ),
+  ).sort();
 
   const isDrawerOpen = selectedRange != null;
   const displayedRange = selectedRange ?? closingRange;
@@ -720,6 +762,26 @@ export function UsageHeatmap({
           {t("usage.heatmap.rangeHint")}
         </span>
       </div>
+
+      {!isLoading && visibleApps.length > 0 && (
+        <>
+          <p className="mb-0 mt-1 text-caption text-fg-3">
+            {t("usage.heatmap.runtimeColors")}
+          </p>
+          <ul className="mb-0 mt-1 flex flex-wrap gap-x-3 gap-y-1 p-0 text-badge text-fg-3">
+            {visibleApps.map((app) => (
+              <li key={app} className="flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="usage-heat-fill h-2.5 w-2.5 rounded-[2px]"
+                  style={cellStyle(4, app)}
+                />
+                {runtimeName(app)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       {isLoading ? (
         <div className="flex h-[150px] items-center justify-center">
@@ -835,7 +897,7 @@ export function UsageHeatmap({
                           }
                           onBlur={() => setHover(null)}
                           className={cn(
-                            "relative block aspect-square w-full cursor-pointer appearance-none rounded-[3px] border-0 p-0 transition-transform duration-100 hover:scale-110 focus-visible:z-10 motion-reduce:transition-none",
+                            "relative flex aspect-square w-full cursor-pointer appearance-none rounded-[3px] border-0 p-0 transition-transform duration-100 hover:scale-110 focus-visible:z-10 motion-reduce:transition-none",
                             level === 0 && "bg-subtle",
                             isEndpoint &&
                               "z-10 after:pointer-events-none after:absolute after:-inset-[1px] after:rounded-[4px] after:border-2 after:border-action",
@@ -845,8 +907,17 @@ export function UsageHeatmap({
                             isPreview &&
                               "after:pointer-events-none after:absolute after:inset-0 after:rounded-[3px] after:border after:border-dashed after:border-action",
                           )}
-                          style={cellStyle(level)}
-                        />
+                        >
+                          {level > 0 &&
+                            (cell.appTypes.length ? cell.appTypes : [undefined]).map((app) => (
+                              <span
+                                key={app ?? ""}
+                                aria-hidden="true"
+                                className="usage-heat-fill flex-1 rounded-[3px]"
+                                style={cellStyle(level, app)}
+                              />
+                            ))}
+                        </button>
                       );
                     })}
                   </Fragment>
@@ -876,6 +947,7 @@ export function UsageHeatmap({
         >
           <UsageTooltipCard
             heading={fullDayFormatter.format(hover.cell.date)}
+            detail={hover.cell.appTypes.map(runtimeName).join(" · ")}
             tokens={hover.cell.tokens}
             requests={hover.cell.requests}
             cost={hover.cell.cost}
@@ -912,9 +984,9 @@ export function UsageHeatmap({
             key={level}
             className={cn(
               "h-2.5 w-2.5 rounded-[2px]",
-              level === 0 && "bg-subtle",
+              level === 0 ? "bg-subtle" : "usage-heat-fill",
             )}
-            style={cellStyle(level)}
+            style={level === 0 ? undefined : cellStyle(level)}
           />
         ))}
         {t("usage.heatmap.more")}
