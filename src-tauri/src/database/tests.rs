@@ -1901,3 +1901,112 @@ fn migration_from_dev_v27_fills_skill_repo_host_and_keeps_codebuddy_flag() {
         .expect("skill_repos.host exists");
     assert_eq!(host, "github.com");
 }
+
+#[test]
+fn migration_v28_to_v29_adds_gateway_tables_and_preserves_old_rows() {
+    let conn = Connection::open_in_memory().expect("open memory db");
+    Database::create_tables_on_conn(&conn).expect("create v29 tables");
+
+    // 把库缩回 v28：先删网关日志索引，再删列和网关表，最后放一行旧数据。
+    conn.execute_batch(
+        "DROP INDEX IF EXISTS idx_request_logs_gateway_group;
+         DROP INDEX IF EXISTS idx_request_logs_gateway_model;
+         DROP INDEX IF EXISTS idx_request_logs_gateway_account;",
+    )
+    .expect("drop gateway log indexes");
+    for column in [
+        "gateway_group_id",
+        "gateway_model_id",
+        "gateway_member_id",
+        "gateway_account_id",
+        "route_trace_json",
+    ] {
+        conn.execute(
+            &format!("ALTER TABLE proxy_request_logs DROP COLUMN {column}"),
+            [],
+        )
+        .expect("rewind request log gateway columns");
+    }
+    conn.execute_batch(
+        "DROP TABLE gateway_group_members;
+         DROP TABLE gateway_groups;
+         DROP TABLE gateway_offerings;
+         DROP TABLE gateway_models;
+         DROP TABLE gateway_account_secrets;
+         DROP TABLE gateway_accounts;
+         DROP TABLE gateway_providers;
+         DROP TABLE gateway_agent_routes;
+         DROP TABLE gateway_keys;
+         DROP TABLE gateway_account_state;",
+    )
+    .expect("drop gateway tables");
+    conn.execute_batch(
+        "INSERT INTO providers (id, app_type, name, settings_config, meta)
+         VALUES ('legacy', 'claude', 'Legacy', '{}', '{}');
+         INSERT INTO proxy_request_logs (
+             request_id, provider_id, app_type, model, input_tokens, output_tokens,
+             latency_ms, status_code, created_at
+         ) VALUES ('legacy-request', 'legacy', 'claude', 'legacy-model', 3, 4, 10, 200, 42);",
+    )
+    .expect("seed v28 rows");
+    Database::set_user_version(&conn, 28).expect("set user_version=28");
+
+    Database::apply_schema_migrations_on_conn(&conn).expect("upgrade to v29");
+    assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
+
+    for table in [
+        "gateway_providers",
+        "gateway_accounts",
+        "gateway_account_secrets",
+        "gateway_models",
+        "gateway_offerings",
+        "gateway_groups",
+        "gateway_group_members",
+        "gateway_agent_routes",
+        "gateway_keys",
+        "gateway_account_state",
+    ] {
+        assert!(Database::table_exists(&conn, table).unwrap(), "{table}");
+    }
+    for column in [
+        "gateway_group_id",
+        "gateway_model_id",
+        "gateway_member_id",
+        "gateway_account_id",
+        "route_trace_json",
+    ] {
+        assert!(
+            Database::has_column(&conn, "proxy_request_logs", column).unwrap(),
+            "{column}"
+        );
+    }
+
+    let old_provider: String = conn
+        .query_row(
+            "SELECT name FROM providers WHERE id = 'legacy'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(old_provider, "Legacy");
+    let old_log: (i64, i64) = conn
+        .query_row(
+            "SELECT input_tokens, output_tokens FROM proxy_request_logs WHERE request_id = 'legacy-request'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(old_log, (3, 4));
+    let (group, trace): (Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT gateway_group_id, route_trace_json FROM proxy_request_logs WHERE request_id = 'legacy-request'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((group, trace), (None, None));
+
+    // 重复执行迁移必须幂等，不能因为表或列已存在而失败。
+    Database::apply_schema_migrations_on_conn(&conn).expect("repeat migration");
+    assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
+}

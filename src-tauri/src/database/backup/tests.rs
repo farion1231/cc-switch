@@ -2623,3 +2623,60 @@ fn maintenance_prunes_logs_even_when_backup_destination_is_invalid() -> Result<(
     assert_eq!((logs, rollups), (0, 1));
     Ok(())
 }
+
+#[test]
+#[serial]
+fn sync_snapshot_excludes_gateway_secrets_tokens_and_runtime_state() -> Result<(), AppError> {
+    use crate::gateway::types::GatewayCredentialKind;
+
+    let _test_home = TestHomeGuard::new();
+    let source = Database::memory()?;
+    {
+        let conn = crate::database::lock_conn!(source.conn);
+        conn.execute_batch(
+            r#"INSERT INTO gateway_providers (
+                id, name, protocol, base_url, created_at, updated_at
+             ) VALUES ('provider', 'Provider', 'anthropic_messages', 'https://example.test', 1, 1);
+             INSERT INTO gateway_accounts (
+                id, provider_id, label, kind, credential_key, created_at, updated_at
+             ) VALUES ('account', 'provider', 'Account', 'api_key', 'credential', 1, 1);
+             INSERT INTO gateway_account_secrets (credential_key, kind, secret_json, updated_at)
+             VALUES ('credential', 'api_key', '{"api_key":"local-only"}', 1);
+             INSERT INTO gateway_keys (id, agent_id, token_hash, token_prefix, created_at)
+             VALUES ('key', 'claude', 'hash', 'ccs_gw_claude', 1);
+             INSERT INTO gateway_account_state (account_id, needs_reauth, updated_at)
+             VALUES ('account', 1, 1);"#,
+        )?;
+    }
+    source.gateway_set_secret(
+        "credential",
+        GatewayCredentialKind::ApiKey,
+        &serde_json::json!({"api_key": "local-only"}),
+    )?;
+
+    let remote_sql = source.export_sql_string_for_sync()?;
+    let exported = Connection::open_in_memory()?;
+    exported.execute_batch(&remote_sql)?;
+    let counts: (i64, i64, i64) = exported.query_row(
+        "SELECT
+            (SELECT COUNT(*) FROM gateway_account_secrets),
+            (SELECT COUNT(*) FROM gateway_keys),
+            (SELECT COUNT(*) FROM gateway_account_state)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(counts, (0, 0, 0), "同步快照不得包含本机凭据、令牌或运行态");
+
+    let target = Database::memory()?;
+    target.gateway_set_secret(
+        "credential",
+        GatewayCredentialKind::ApiKey,
+        &serde_json::json!({"api_key": "keep-me"}),
+    )?;
+    target.import_sql_string_for_sync(&remote_sql)?;
+    let kept = target.gateway_get_secret("credential")?.unwrap();
+    assert_eq!(kept["api_key"], "keep-me");
+    let provider = target.gateway_list_providers()?;
+    assert_eq!(provider.len(), 1, "普通网关配置应随同步导入");
+    Ok(())
+}

@@ -353,6 +353,8 @@ pub struct AppSpec {
     pub route_mode: bool,
     /// 支持 Stack 模式（`mode::stack`）
     pub stack: bool,
+    /// 支持统一网关模式（第一版自动接入 Claude Code、Codex）
+    pub gateway: bool,
 }
 
 impl AppType {
@@ -365,6 +367,7 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: true,
+                gateway: true,
             },
             AppType::ClaudeDesktop => AppSpec {
                 id: "claude-desktop",
@@ -372,6 +375,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: true,
                 stack: true,
+                gateway: false,
             },
             AppType::Codex => AppSpec {
                 id: "codex",
@@ -379,6 +383,7 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: true,
+                gateway: true,
             },
             AppType::Gemini => AppSpec {
                 id: "gemini",
@@ -386,6 +391,7 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: false,
+                gateway: false,
             },
             AppType::GrokBuild => AppSpec {
                 id: "grokbuild",
@@ -393,6 +399,7 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: false,
+                gateway: false,
             },
             AppType::OpenCode => AppSpec {
                 id: "opencode",
@@ -400,6 +407,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
             AppType::OpenClaw => AppSpec {
                 id: "openclaw",
@@ -407,6 +415,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
             AppType::Hermes => AppSpec {
                 id: "hermes",
@@ -414,6 +423,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
             AppType::Pi => AppSpec {
                 id: "pi",
@@ -421,6 +431,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
             AppType::Mcode => AppSpec {
                 id: "mcode",
@@ -428,6 +439,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
             AppType::Kimi => AppSpec {
                 id: "kimi",
@@ -435,6 +447,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
             AppType::Dsh => AppSpec {
                 id: "dsh",
@@ -442,6 +455,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
             AppType::Agy => AppSpec {
                 id: "agy",
@@ -449,6 +463,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
             AppType::Omp => AppSpec {
                 id: "omp",
@@ -456,6 +471,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
             AppType::Copilot => AppSpec {
                 id: "copilot",
@@ -463,6 +479,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
             AppType::WorkBuddy => AppSpec {
                 id: "workbuddy",
@@ -470,6 +487,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
             AppType::Codebuddy => AppSpec {
                 id: "codebuddy",
@@ -477,6 +495,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                gateway: false,
             },
         }
     }

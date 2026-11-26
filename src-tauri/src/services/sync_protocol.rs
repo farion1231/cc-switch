@@ -118,6 +118,13 @@ pub(crate) fn should_trigger_auto_sync_for_table(table: &str) -> bool {
             | "profiles"
             | "settings"
             | "proxy_config"
+            | "gateway_providers"
+            | "gateway_accounts"
+            | "gateway_models"
+            | "gateway_offerings"
+            | "gateway_groups"
+            | "gateway_group_members"
+            | "gateway_agent_routes"
     )
 }
 

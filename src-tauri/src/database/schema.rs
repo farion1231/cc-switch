@@ -247,6 +247,8 @@ impl Database {
             request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, app_type TEXT NOT NULL, model TEXT NOT NULL,
             request_model TEXT,
             pricing_model TEXT,
+            gateway_group_id TEXT, gateway_model_id TEXT, gateway_member_id TEXT,
+            gateway_account_id TEXT, route_trace_json TEXT,
             input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
             cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
             input_token_semantics INTEGER NOT NULL DEFAULT 0,
@@ -279,6 +281,10 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
         Self::create_request_logs_usage_indexes_if_supported(conn)?;
+
+        // 10b. 统一网关目录与本机运行态。日志列已在上面建表时包含，
+        // 索引依赖 proxy_request_logs，因此放在日志表之后创建。
+        Self::create_gateway_tables_and_indexes(conn)?;
 
         // 11. Model Pricing 表
         conn.execute(
@@ -483,6 +489,172 @@ impl Database {
             [],
         );
 
+        Ok(())
+    }
+
+    /// 创建网关表与索引。迁移和新建库共用同一份 DDL，保证两条路径一致。
+    fn create_gateway_tables_and_indexes(conn: &Connection) -> Result<(), AppError> {
+        conn.execute_batch(r#"
+            CREATE TABLE IF NOT EXISTS gateway_providers (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                protocol TEXT NOT NULL,
+                base_url TEXT NOT NULL,
+                headers_json TEXT NOT NULL DEFAULT '{}',
+                proxy_url TEXT,
+                extra_body_json TEXT NOT NULL DEFAULT '{}',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                source_kind TEXT,
+                source_ref TEXT,
+                source_fingerprint TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(source_kind, source_ref)
+            );
+            CREATE TABLE IF NOT EXISTS gateway_accounts (
+                id TEXT PRIMARY KEY,
+                provider_id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                credential_key TEXT NOT NULL,
+                auth_provider TEXT,
+                managed_account_id TEXT,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                weight INTEGER NOT NULL DEFAULT 1,
+                draining INTEGER NOT NULL DEFAULT 0,
+                source_kind TEXT,
+                source_ref TEXT,
+                source_fingerprint TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(provider_id, credential_key),
+                FOREIGN KEY (provider_id) REFERENCES gateway_providers(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS gateway_account_secrets (
+                credential_key TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                secret_json TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS gateway_models (
+                id TEXT PRIMARY KEY,
+                client_id TEXT NOT NULL UNIQUE,
+                display_name TEXT NOT NULL,
+                family TEXT,
+                context_window INTEGER,
+                max_output_tokens INTEGER,
+                input_modalities_json TEXT NOT NULL DEFAULT '[]',
+                reasoning_levels_json TEXT NOT NULL DEFAULT '[]',
+                default_reasoning_level TEXT,
+                aliases_json TEXT NOT NULL DEFAULT '[]',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS gateway_offerings (
+                id TEXT PRIMARY KEY,
+                provider_id TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                upstream_model TEXT NOT NULL,
+                protocol_override TEXT,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                context_window_override INTEGER,
+                input_modalities_override_json TEXT,
+                reasoning_levels_override_json TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(provider_id, upstream_model),
+                FOREIGN KEY (provider_id) REFERENCES gateway_providers(id) ON DELETE CASCADE,
+                FOREIGN KEY (model_id) REFERENCES gateway_models(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS gateway_groups (
+                id TEXT PRIMARY KEY,
+                client_id TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT,
+                default_model_id TEXT,
+                model_policy_json TEXT NOT NULL,
+                account_policy_json TEXT NOT NULL,
+                stage_mode TEXT NOT NULL DEFAULT 'separate',
+                auto_generated INTEGER NOT NULL DEFAULT 0,
+                source_model_id TEXT,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS gateway_group_members (
+                id TEXT PRIMARY KEY,
+                group_id TEXT NOT NULL,
+                offering_id TEXT NOT NULL,
+                priority INTEGER NOT NULL DEFAULT 0,
+                weight INTEGER NOT NULL DEFAULT 1,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                account_policy_override_json TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(group_id, offering_id),
+                FOREIGN KEY (group_id) REFERENCES gateway_groups(id) ON DELETE CASCADE,
+                FOREIGN KEY (offering_id) REFERENCES gateway_offerings(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS gateway_agent_routes (
+                agent_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                default_group_id TEXT,
+                default_model_id TEXT,
+                allowed_group_ids_json TEXT NOT NULL DEFAULT '[]',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS gateway_keys (
+                id TEXT PRIMARY KEY,
+                agent_id TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                token_prefix TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                last_used_at INTEGER,
+                revoked_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS gateway_account_state (
+                account_id TEXT PRIMARY KEY,
+                cooldown_until INTEGER,
+                consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                last_success_at INTEGER,
+                last_failure_at INTEGER,
+                last_error TEXT,
+                window_start INTEGER,
+                request_count INTEGER NOT NULL DEFAULT 0,
+                token_count INTEGER NOT NULL DEFAULT 0,
+                weighted_cursor INTEGER NOT NULL DEFAULT 0,
+                round_robin_cursor INTEGER NOT NULL DEFAULT 0,
+                needs_reauth INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_gateway_accounts_provider ON gateway_accounts(provider_id, enabled);
+            CREATE INDEX IF NOT EXISTS idx_gateway_offerings_model ON gateway_offerings(model_id, enabled);
+            CREATE INDEX IF NOT EXISTS idx_gateway_members_group ON gateway_group_members(group_id, priority);
+            CREATE INDEX IF NOT EXISTS idx_gateway_keys_agent ON gateway_keys(agent_id, revoked_at);
+        "#).map_err(|e| AppError::Database(format!("创建网关表失败: {e}")))?;
+        Self::create_gateway_log_indexes(conn)
+    }
+
+    /// 网关请求日志的索引先依赖 v29 新增的五列。单独拆出来，让迁移能先补列再建索引。
+    fn create_gateway_log_indexes(conn: &Connection) -> Result<(), AppError> {
+        // 极早期或测试夹具可能还没有请求日志表。目录表照常建，日志索引等该表存在、
+        // v29 列补齐后再补建，不能为了老库兼容把新库索引也漏掉。
+        if !Self::table_exists(conn, "proxy_request_logs")? {
+            return Ok(());
+        }
+        for column in ["gateway_group_id", "gateway_model_id", "gateway_account_id"] {
+            if !Self::has_column(conn, "proxy_request_logs", column)? {
+                return Ok(());
+            }
+        }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_request_logs_gateway_group ON proxy_request_logs(gateway_group_id);
+             CREATE INDEX IF NOT EXISTS idx_request_logs_gateway_model ON proxy_request_logs(gateway_model_id);
+             CREATE INDEX IF NOT EXISTS idx_request_logs_gateway_account ON proxy_request_logs(gateway_account_id);",
+        )
+        .map_err(|e| AppError::Database(format!("创建网关请求日志索引失败: {e}")))?;
         Ok(())
     }
 
@@ -742,6 +914,11 @@ impl Database {
                         Self::migrate_v27_to_v28(conn)?;
                         Self::set_user_version(conn, 28)?;
                     }
+                    28 => {
+                        log::info!("迁移数据库从 v28 到 v29（统一网关目录与两级路由）");
+                        Self::migrate_v28_to_v29(conn)?;
+                        Self::set_user_version(conn, 29)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -765,6 +942,26 @@ impl Database {
                 Err(e)
             }
         }
+    }
+
+    /// v28 -> v29：新增统一网关目录、本机凭据/令牌、运行态与请求日志选路字段。
+    ///
+    /// 只做加法。全部 DDL 都使用 IF NOT EXISTS，并可重复执行；旧供应商、代理配置和
+    /// 用量行不改写。
+    fn migrate_v28_to_v29(conn: &Connection) -> Result<(), AppError> {
+        if Self::table_exists(conn, "proxy_request_logs")? {
+            for column in [
+                "gateway_group_id",
+                "gateway_model_id",
+                "gateway_member_id",
+                "gateway_account_id",
+                "route_trace_json",
+            ] {
+                Self::add_column_if_missing(conn, "proxy_request_logs", column, "TEXT")?;
+            }
+        }
+        Self::create_gateway_tables_and_indexes(conn)?;
+        Ok(())
     }
 
     /// v27 -> v28 迁移：CodeBuddy 的 MCP 与 Skills 开关。
@@ -4481,7 +4678,7 @@ mod tests {
         Database::create_tables_on_conn(&conn)?;
         Database::apply_schema_migrations_on_conn(&conn)?;
         assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 28);
+        assert_eq!(SCHEMA_VERSION, 29);
         assert!(Database::has_column(&conn, "mcp_servers", "enabled_omp")?);
         for table in ["mcp_servers", "skills"] {
             assert!(Database::has_column(&conn, table, "enabled_dsh")?);

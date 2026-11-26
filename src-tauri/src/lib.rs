@@ -23,6 +23,7 @@ mod dsh_config;
 mod error;
 #[cfg(test)]
 mod frontend_parity_tests;
+mod gateway;
 mod gemini_config;
 mod gemini_mcp;
 mod grok_auth;

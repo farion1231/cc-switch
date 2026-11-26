@@ -4,118 +4,135 @@
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": true
+    "stack": true,
+    "gateway": true
   },
   {
     "id": "claude-desktop",
     "additive": false,
     "localProxy": false,
     "routeMode": true,
-    "stack": true
+    "stack": true,
+    "gateway": false
   },
   {
     "id": "codex",
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": true
+    "stack": true,
+    "gateway": true
   },
   {
     "id": "gemini",
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "grokbuild",
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "opencode",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "openclaw",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "hermes",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "pi",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "mcode",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "kimi",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "dsh",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "agy",
     "additive": false,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "omp",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "copilot",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "workbuddy",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   },
   {
     "id": "codebuddy",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "gateway": false
   }
 ]

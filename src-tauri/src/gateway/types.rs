@@ -1,0 +1,437 @@
+//! 网关目录与两级路由的序列化契约。
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UpstreamProtocol {
+    #[default]
+    AnthropicMessages,
+    OpenAiChat,
+    OpenAiResponses,
+    GeminiNative,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayCredentialKind {
+    #[default]
+    ApiKey,
+    ClaudeOauth,
+    CodexOauth,
+    Copilot,
+    XaiOauth,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelStrategy {
+    #[default]
+    Smart,
+    Order,
+    Weight,
+    LeastUsed,
+    EarliestReset,
+    RoundRobin,
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountStrategy {
+    #[default]
+    Smart,
+    Order,
+    Weight,
+    LeastUsed,
+    EarliestReset,
+    RoundRobin,
+    Drain,
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AffinityMode {
+    Off,
+    #[default]
+    Session,
+    SessionStrict,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelFailover {
+    #[default]
+    NextMember,
+    Stop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountFailover {
+    #[default]
+    NextAccount,
+    NextMember,
+    Stop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StageMode {
+    #[default]
+    Separate,
+    Interleave,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SmartWeights {
+    pub quota: f64,
+    pub reset: f64,
+    pub weight: f64,
+    pub latency: f64,
+    pub failure: f64,
+    pub cost: f64,
+}
+
+impl Default for SmartWeights {
+    fn default() -> Self {
+        Self {
+            quota: 0.35,
+            reset: 0.20,
+            weight: 0.15,
+            latency: 0.15,
+            failure: 0.10,
+            cost: 0.05,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRule {
+    pub id: String,
+    pub member_ids: Vec<String>,
+    #[serde(default)]
+    pub account_ids: Vec<String>,
+    pub min_input_tokens: Option<u64>,
+    pub max_input_tokens: Option<u64>,
+    pub requires_vision: Option<bool>,
+    pub reasoning_effort: Option<String>,
+    pub agent_ids: Vec<String>,
+    pub session_prefixes: Vec<String>,
+    pub time_window: Option<TimeWindow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountRule {
+    pub id: String,
+    #[serde(default)]
+    pub member_ids: Vec<String>,
+    pub kinds: Vec<GatewayCredentialKind>,
+    pub min_quota_percent: Option<f64>,
+    pub max_requests_in_window: Option<u64>,
+    pub exclude_needs_reauth: bool,
+    pub exclude_draining: bool,
+}
+
+impl Default for AccountRule {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            member_ids: Vec::new(),
+            kinds: Vec::new(),
+            min_quota_percent: None,
+            max_requests_in_window: None,
+            exclude_needs_reauth: true,
+            exclude_draining: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeWindow {
+    pub start_minute: u16,
+    pub end_minute: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRoutePolicy {
+    pub strategy: ModelStrategy,
+    pub weights: BTreeMap<String, f64>,
+    pub smart_weights: SmartWeights,
+    pub rules: Vec<ModelRule>,
+    pub affinity: AffinityMode,
+    pub affinity_ttl_seconds: u64,
+    pub failover: ModelFailover,
+    pub max_attempts: u32,
+    pub cooldown_seconds: u64,
+    pub first_token_timeout_ms: u64,
+    pub idle_timeout_ms: u64,
+    pub total_timeout_ms: u64,
+}
+
+impl Default for ModelRoutePolicy {
+    fn default() -> Self {
+        Self {
+            strategy: ModelStrategy::Smart,
+            weights: BTreeMap::new(),
+            smart_weights: SmartWeights::default(),
+            rules: Vec::new(),
+            affinity: AffinityMode::Session,
+            affinity_ttl_seconds: 1800,
+            failover: ModelFailover::NextMember,
+            max_attempts: 3,
+            cooldown_seconds: 60,
+            first_token_timeout_ms: 60_000,
+            idle_timeout_ms: 120_000,
+            total_timeout_ms: 600_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountRoutePolicy {
+    pub strategy: AccountStrategy,
+    pub weights: BTreeMap<String, f64>,
+    pub smart_weights: SmartWeights,
+    pub rules: Vec<AccountRule>,
+    pub affinity: AffinityMode,
+    pub affinity_ttl_seconds: u64,
+    pub failover: AccountFailover,
+    pub max_attempts: u32,
+    pub cooldown_seconds: u64,
+    pub circuit_failure_threshold: u32,
+    pub circuit_success_threshold: u32,
+    pub circuit_timeout_seconds: u64,
+    pub circuit_error_rate_threshold: f64,
+    pub circuit_min_requests: u32,
+    pub max_concurrency: u32,
+    pub rpm_limit: u32,
+    pub queue_limit: u32,
+    pub queue_wait_ms: u64,
+    pub quota_guard_percent: f64,
+    pub usage_window_seconds: u64,
+    pub drain_existing_concurrency: bool,
+    pub first_token_timeout_ms: u64,
+    pub idle_timeout_ms: u64,
+    pub total_timeout_ms: u64,
+}
+
+impl Default for AccountRoutePolicy {
+    fn default() -> Self {
+        Self {
+            strategy: AccountStrategy::Smart,
+            weights: BTreeMap::new(),
+            smart_weights: SmartWeights::default(),
+            rules: Vec::new(),
+            affinity: AffinityMode::Session,
+            affinity_ttl_seconds: 1800,
+            failover: AccountFailover::NextAccount,
+            max_attempts: 3,
+            cooldown_seconds: 60,
+            circuit_failure_threshold: 4,
+            circuit_success_threshold: 2,
+            circuit_timeout_seconds: 60,
+            circuit_error_rate_threshold: 0.6,
+            circuit_min_requests: 10,
+            max_concurrency: 4,
+            rpm_limit: 0,
+            queue_limit: 32,
+            queue_wait_ms: 5000,
+            quota_guard_percent: 95.0,
+            usage_window_seconds: 3600,
+            drain_existing_concurrency: true,
+            first_token_timeout_ms: 60_000,
+            idle_timeout_ms: 120_000,
+            total_timeout_ms: 600_000,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn policy_defaults_match_spec() {
+        let model = ModelRoutePolicy::default();
+        assert_eq!(model.strategy, ModelStrategy::Smart);
+        assert_eq!(model.affinity, AffinityMode::Session);
+        assert_eq!(model.failover, ModelFailover::NextMember);
+        assert_eq!(model.max_attempts, 3);
+        let account = AccountRoutePolicy::default();
+        assert_eq!(account.strategy, AccountStrategy::Smart);
+        assert_eq!(account.failover, AccountFailover::NextAccount);
+        assert_eq!(account.quota_guard_percent, 95.0);
+        assert_eq!(account.max_concurrency, 4);
+    }
+
+    #[test]
+    fn policies_round_trip_through_json() {
+        let model = ModelRoutePolicy::default();
+        let text = serde_json::to_string(&model).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ModelRoutePolicy>(&text).unwrap(),
+            model
+        );
+        let account = AccountRoutePolicy::default();
+        let text = serde_json::to_string(&account).unwrap();
+        assert_eq!(
+            serde_json::from_str::<AccountRoutePolicy>(&text).unwrap(),
+            account
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayProvider {
+    pub id: String,
+    pub name: String,
+    pub protocol: UpstreamProtocol,
+    pub base_url: String,
+    pub headers: BTreeMap<String, String>,
+    pub proxy_url: Option<String>,
+    pub extra_body: serde_json::Value,
+    pub enabled: bool,
+    pub source_kind: Option<String>,
+    pub source_ref: Option<String>,
+    pub source_fingerprint: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayAccount {
+    pub id: String,
+    pub provider_id: String,
+    pub label: String,
+    pub kind: GatewayCredentialKind,
+    pub credential_key: String,
+    pub auth_provider: Option<String>,
+    pub managed_account_id: Option<String>,
+    pub enabled: bool,
+    pub weight: u32,
+    pub draining: bool,
+    pub source_kind: Option<String>,
+    pub source_ref: Option<String>,
+    pub source_fingerprint: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayModel {
+    pub id: String,
+    pub client_id: String,
+    pub display_name: String,
+    pub family: Option<String>,
+    pub context_window: Option<u64>,
+    pub max_output_tokens: Option<u64>,
+    pub input_modalities: Vec<String>,
+    pub reasoning_levels: Vec<String>,
+    pub default_reasoning_level: Option<String>,
+    pub aliases: Vec<String>,
+    pub enabled: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayOffering {
+    pub id: String,
+    pub provider_id: String,
+    pub model_id: String,
+    pub upstream_model: String,
+    pub protocol_override: Option<UpstreamProtocol>,
+    pub enabled: bool,
+    pub context_window_override: Option<u64>,
+    pub input_modalities_override: Option<Vec<String>>,
+    pub reasoning_levels_override: Option<Vec<String>>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayGroup {
+    pub id: String,
+    pub client_id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub default_model_id: Option<String>,
+    pub model_policy: ModelRoutePolicy,
+    pub account_policy: AccountRoutePolicy,
+    pub stage_mode: StageMode,
+    pub auto_generated: bool,
+    pub source_model_id: Option<String>,
+    pub enabled: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayGroupMember {
+    pub id: String,
+    pub group_id: String,
+    pub offering_id: String,
+    pub priority: i64,
+    pub weight: u32,
+    pub enabled: bool,
+    pub account_policy_override: Option<AccountRoutePolicy>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayAgentRoute {
+    pub agent_id: String,
+    pub display_name: String,
+    pub default_group_id: Option<String>,
+    pub default_model_id: Option<String>,
+    pub allowed_group_ids: Vec<String>,
+    pub enabled: bool,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayKey {
+    pub id: String,
+    pub agent_id: String,
+    pub token_hash: String,
+    pub token_prefix: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayAccountState {
+    pub account_id: String,
+    pub cooldown_until: Option<i64>,
+    pub consecutive_failures: u32,
+    pub last_success_at: Option<i64>,
+    pub last_failure_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub window_start: Option<i64>,
+    pub request_count: u64,
+    pub token_count: u64,
+    pub weighted_cursor: i64,
+    pub round_robin_cursor: i64,
+    pub needs_reauth: bool,
+    pub updated_at: i64,
+}

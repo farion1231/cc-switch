@@ -4,6 +4,7 @@
 
 pub mod custom_icons;
 pub mod failover;
+pub mod gateway;
 pub mod mcp;
 pub mod profiles;
 pub mod prompts;
