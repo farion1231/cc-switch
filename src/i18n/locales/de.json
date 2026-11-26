@@ -5599,6 +5599,8 @@
     "validatePolicy": "Beide Richtlinien prüfen",
     "policyValid": "Beide Richtlinien sind gültig",
     "policySaved": "Gespeichert",
-    "groupMissing": "Routing-Gruppe nicht gefunden"
+    "groupMissing": "Routing-Gruppe nicht gefunden",
+    "attachAgent": "{{agent}} verbinden",
+    "detachAgent": "{{agent}} trennen"
   }
 }

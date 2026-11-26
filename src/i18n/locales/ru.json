@@ -5597,6 +5597,8 @@
     "validatePolicy": "Проверить обе политики",
     "policyValid": "Обе политики корректны",
     "policySaved": "Сохранено",
-    "groupMissing": "Группа маршрутизации не найдена"
+    "groupMissing": "Группа маршрутизации не найдена",
+    "attachAgent": "Подключить {{agent}}",
+    "detachAgent": "Отключить {{agent}}"
   }
 }

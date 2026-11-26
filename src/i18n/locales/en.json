@@ -5599,6 +5599,8 @@
     "validatePolicy": "Validate both policies",
     "policyValid": "Both policies are valid",
     "policySaved": "Saved",
-    "groupMissing": "Route group not found"
+    "groupMissing": "Route group not found",
+    "attachAgent": "Attach {{agent}}",
+    "detachAgent": "Detach {{agent}}"
   }
 }

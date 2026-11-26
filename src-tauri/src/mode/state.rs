@@ -50,11 +50,14 @@ impl Default for LiveState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
+    #[default]
     Direct,
     Proxy,
+    /// 统一网关模式：客户端指向 `/gateway`，供应商和账号由全局网关目录决定。
+    Gateway,
 }
 
 /// 进入代理时写进客户端文件的契约。
@@ -91,12 +94,17 @@ fn is_false(value: &bool) -> bool {
 
 impl ModeState {
     pub fn is_proxy(&self) -> bool {
-        self.mode == Some(Mode::Proxy)
+        matches!(self.mode, Some(Mode::Proxy | Mode::Gateway))
+    }
+
+    /// 直连 / 路由 / 网关三种模式里，网关是独立分支。
+    pub fn is_gateway(&self) -> bool {
+        self.mode == Some(Mode::Gateway)
     }
 
     /// 代理模式下路由到的就是 `id` 这家。
     pub fn routes_to(&self, id: &str) -> bool {
-        self.is_proxy() && self.proxy_route.as_deref() == Some(id)
+        self.mode == Some(Mode::Proxy) && self.proxy_route.as_deref() == Some(id)
     }
 }
 
@@ -219,6 +227,10 @@ pub mod op {
     pub const STACK: &str = "stack";
     /// Codex 改用 CC Switch 生成的模型目录（用户在 Stack 提示上点的）：一律重写客户端。
     pub const CATALOG: &str = "catalog";
+    /// 接入统一网关：客户端改指 `/gateway`，模式记为 gateway。
+    pub const GATEWAY_ATTACH: &str = "gateway_attach";
+    /// 断开统一网关：客户端回到直连投影，模式回到直连。
+    pub const GATEWAY_DETACH: &str = "gateway_detach";
 }
 
 /// 一次操作的写前意图。

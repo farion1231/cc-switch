@@ -804,3 +804,31 @@ handlers.push(
     }),
   ),
 );
+
+handlers.push(
+  http.post(`${TAURI_ENDPOINT}/gateway_attach_agent`, async ({ request }) => {
+    const { agentId } = await withJson<{ agentId: string }>(request);
+    return success({
+      agentId,
+      displayName: agentId,
+      allowed: true,
+      tokenConfigured: true,
+      defaultGroupId: "gw-group",
+      enabled: true,
+    });
+  }),
+  http.post(`${TAURI_ENDPOINT}/gateway_detach_agent`, () => success(undefined)),
+  http.post(`${TAURI_ENDPOINT}/gateway_models_json`, () =>
+    success({ data: [{ id: "coding" }] }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/gateway_validate_model_policy`, () =>
+    success(undefined),
+  ),
+  http.post(`${TAURI_ENDPOINT}/gateway_validate_account_policy`, () =>
+    success(undefined),
+  ),
+  http.post(
+    `${TAURI_ENDPOINT}/gateway_upgrade_accounts_from_agent_providers`,
+    () => success([]),
+  ),
+);

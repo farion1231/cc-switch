@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { gatewayApi, type GatewayOverview } from "@/lib/api/gateway";
+import { useQueryClient } from "@tanstack/react-query";
 
 interface Props {
   overview?: GatewayOverview;
@@ -20,6 +21,9 @@ function Metric({ label, value }: { label: string; value: string | number }) {
 
 export function GatewayOverviewPanel({ overview, loading, error }: Props) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [agentBusy, setAgentBusy] = useState<string | null>(null);
+  const [agentError, setAgentError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<{
     count: number;
     shape: string;
@@ -37,6 +41,20 @@ export function GatewayOverviewPanel({ overview, loading, error }: Props) {
       setCatalogError(null);
     } catch (reason) {
       setCatalogError(String(reason));
+    }
+  };
+  const setAgent = async (agentId: string, attached: boolean) => {
+    setAgentBusy(agentId);
+    setAgentError(null);
+    try {
+      if (attached) await gatewayApi.attachAgent(agentId);
+      else await gatewayApi.detachAgent(agentId);
+      await queryClient.invalidateQueries({ queryKey: ["gateway"] });
+      await queryClient.invalidateQueries({ queryKey: ["proxy"] });
+    } catch (reason) {
+      setAgentError(String(reason));
+    } finally {
+      setAgentBusy(null);
     }
   };
   if (loading)
@@ -82,11 +100,40 @@ export function GatewayOverviewPanel({ overview, loading, error }: Props) {
           value={overview.groupCount}
         />
       </div>
-      <div className="rounded-card border border-border bg-surface px-4 py-3 text-caption text-fg-2">
-        {t("gateway.agentsAttached", {
-          defaultValue: "已接入 Agent：{{agents}}",
-          agents: overview.attachedAgents.join("、") || "—",
-        })}
+      <div className="rounded-card border border-border bg-surface px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-caption text-fg-3">
+            {t("gateway.agentsAttached", {
+              defaultValue: "已接入 Agent：{{agents}}",
+              agents: overview.attachedAgents.join("、") || "—",
+            })}
+          </span>
+          {["claude", "codex"].map((agentId) => {
+            const attached = overview.attachedAgents.includes(agentId);
+            return (
+              <Button
+                key={agentId}
+                size="compact"
+                variant="neutral"
+                disabled={agentBusy !== null}
+                onClick={() => void setAgent(agentId, !attached)}
+              >
+                {attached
+                  ? t("gateway.detachAgent", {
+                      defaultValue: "断开 {{agent}}",
+                      agent: agentId,
+                    })
+                  : t("gateway.attachAgent", {
+                      defaultValue: "接入 {{agent}}",
+                      agent: agentId,
+                    })}
+              </Button>
+            );
+          })}
+          {agentError && (
+            <span className="text-caption text-danger">{agentError}</span>
+          )}
+        </div>
       </div>
       <div className="rounded-card border border-border bg-surface px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">

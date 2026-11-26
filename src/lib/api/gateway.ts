@@ -63,6 +63,10 @@ export const gatewayApi = {
     invoke<GatewayAgentStatus>("gateway_ensure_token", { agentId }),
   rotateToken: (agentId: string) =>
     invoke<void>("gateway_rotate_token", { agentId }),
+  attachAgent: (agentId: string) =>
+    invoke<GatewayAgentStatus>("gateway_attach_agent", { agentId }),
+  detachAgent: (agentId: string) =>
+    invoke<void>("gateway_detach_agent", { agentId }),
   modelsJson: (claudeShape: boolean) =>
     invoke<unknown>("gateway_models_json", { claudeShape }),
   validateModelPolicy: (policy: unknown) =>

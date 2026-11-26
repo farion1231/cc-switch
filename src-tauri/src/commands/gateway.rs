@@ -417,3 +417,50 @@ pub async fn gateway_upgrade_accounts_from_agent_providers(
     .await
     .map_err(database_error)
 }
+
+#[tauri::command]
+pub async fn gateway_attach_agent(
+    state: tauri::State<'_, AppState>,
+    agent_id: String,
+) -> Result<GatewayAgentStatus, String> {
+    let app = crate::app_config::AppType::from_str(&agent_id)
+        .map_err(|error| format!("无效的 Agent: {error}"))?;
+    if !matches!(
+        app,
+        crate::app_config::AppType::Claude | crate::app_config::AppType::Codex
+    ) {
+        return Err("第一版只接入 Claude Code 与 Codex".to_string());
+    }
+    crate::mode::gateway::attach(state.inner(), &app).await?;
+    let db = state.db.clone();
+    let agent = agent_id.clone();
+    db.run_blocking(move |db| {
+        let route = db.gateway_get_agent_route(&agent)?;
+        Ok(GatewayAgentStatus {
+            agent_id: agent.clone(),
+            display_name: agent,
+            allowed: true,
+            token_configured: true,
+            default_group_id: route.as_ref().and_then(|r| r.default_group_id.clone()),
+            enabled: route.as_ref().is_some_and(|r| r.enabled),
+        })
+    })
+    .await
+    .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_detach_agent(
+    state: tauri::State<'_, AppState>,
+    agent_id: String,
+) -> Result<(), String> {
+    let app = crate::app_config::AppType::from_str(&agent_id)
+        .map_err(|error| format!("无效的 Agent: {error}"))?;
+    if !matches!(
+        app,
+        crate::app_config::AppType::Claude | crate::app_config::AppType::Codex
+    ) {
+        return Err("第一版只接入 Claude Code 与 Codex".to_string());
+    }
+    crate::mode::gateway::detach(state.inner(), &app).await
+}

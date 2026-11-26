@@ -5599,6 +5599,8 @@
     "validatePolicy": "校验两层策略",
     "policyValid": "两层策略校验通过",
     "policySaved": "已保存",
-    "groupMissing": "路由组不存在"
+    "groupMissing": "路由组不存在",
+    "attachAgent": "接入 {{agent}}",
+    "detachAgent": "断开 {{agent}}"
   }
 }

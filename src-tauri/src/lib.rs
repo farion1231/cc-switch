@@ -1595,6 +1595,8 @@ pub fn run() {
             commands::gateway_validate_model_policy,
             commands::gateway_validate_account_policy,
             commands::gateway_upgrade_accounts_from_agent_providers,
+            commands::gateway_attach_agent,
+            commands::gateway_detach_agent,
             commands::get_providers,
             commands::get_unreadable_providers,
             commands::get_current_provider,

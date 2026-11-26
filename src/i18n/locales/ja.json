@@ -5599,6 +5599,8 @@
     "validatePolicy": "両方のポリシーを検証",
     "policyValid": "両方のポリシーは有効です",
     "policySaved": "保存しました",
-    "groupMissing": "ルーティンググループが見つかりません"
+    "groupMissing": "ルーティンググループが見つかりません",
+    "attachAgent": "{{agent}} を接続",
+    "detachAgent": "{{agent}} を切断"
   }
 }

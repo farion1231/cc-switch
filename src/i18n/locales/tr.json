@@ -5599,6 +5599,8 @@
     "validatePolicy": "İki politikayı doğrula",
     "policyValid": "İki politika geçerli",
     "policySaved": "Kaydedildi",
-    "groupMissing": "Yönlendirme grubu bulunamadı"
+    "groupMissing": "Yönlendirme grubu bulunamadı",
+    "attachAgent": "{{agent}} bağla",
+    "detachAgent": "{{agent}} bağlantısını kes"
   }
 }

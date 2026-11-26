@@ -557,6 +557,25 @@ fn row_auth(provider: &Provider) -> Value {
         .unwrap_or_else(|| Value::Object(Map::new()))
 }
 
+/// 网关行里的 Agent 专属令牌。只用于写客户端 provider 表，不会写进网关目录或日志。
+fn gateway_bearer_token(provider: &Provider) -> Option<String> {
+    provider
+        .settings_config
+        .get("auth")
+        .and_then(|auth| auth.get("OPENAI_API_KEY"))
+        .and_then(|value| value.as_str())
+        .filter(|token| !token.trim().is_empty())
+        .map(ToString::to_string)
+        .or_else(|| {
+            provider
+                .settings_config
+                .pointer("/env/ANTHROPIC_AUTH_TOKEN")
+                .and_then(|value| value.as_str())
+                .filter(|token| !token.trim().is_empty())
+                .map(ToString::to_string)
+        })
+}
+
 /// 在内存里算好的一次 Codex 写入。
 pub(crate) struct Planned {
     config: CodexConfigPatch,
@@ -674,6 +693,16 @@ pub(crate) fn plan(
                 // compaction preference. Preserve the existing UI's OpenAI-name
                 // toggle and Codex's explicit override (including "unsupported").
                 let mut proxy_table = proxy_route_table(ROUTE_ID, base_url, false);
+                // 统一网关使用 Agent 专属令牌，不能沿用本地代理的占位符；否则网关会在
+                // 校验阶段拒绝客户端请求。普通代理仍保留占位符，由本地代理替换上游凭据。
+                if let Some(route_provider) = provider {
+                    if route_provider.category.as_deref() == Some("gateway") {
+                        if let Some(token) = gateway_bearer_token(route_provider) {
+                            proxy_table
+                                .insert("experimental_bearer_token", toml_edit::value(token));
+                        }
+                    }
+                }
                 // 写完后盘上有登录时，改成和官方路由一样的写法（见 `Planned::openai_route`）。
                 // 行里写了内置 openai 表达不了的客户端设置时仍写 custom 表，统一会话历史开着时
                 // 本来就全在 custom 组。
