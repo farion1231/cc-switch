@@ -3,10 +3,10 @@
 //! 目录和策略落 SQLite；这里只保存进程内的、重启后可重算的状态。请求规划读取
 //! [`GatewayPlannerState`]，成功后由执行器把亲和与游标写回。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
-use super::types::{GatewayPlannerState, RouteStage};
+use super::types::{GatewayPlannerState, GatewayTrace, RouteStage};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AffinityEntry {
@@ -21,12 +21,17 @@ struct RuntimeInner {
     model_cursors: HashMap<String, u64>,
     account_cursors: HashMap<String, u64>,
     active_accounts: HashMap<String, u32>,
+    /// 最近完成的路由计划；只保存在内存里，重启后清空。
+    traces: VecDeque<GatewayTrace>,
 }
 
 #[derive(Debug, Default)]
 pub struct GatewayRuntime {
     inner: Mutex<RuntimeInner>,
 }
+
+/// 进程内最多保留的最近路由轨迹数。诊断页只需要看最近一小段，不写数据库。
+const MAX_RECENT_TRACES: usize = 200;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -110,6 +115,25 @@ impl GatewayRuntime {
             *active = active.saturating_sub(1);
         }
     }
+
+    /// 记下一条已经生成的计划轨迹；只保留最近 [`MAX_RECENT_TRACES`] 条。
+    pub fn record_trace(&self, trace: GatewayTrace) {
+        let mut inner = lock(&self.inner);
+        inner.traces.push_front(trace);
+        inner.traces.truncate(MAX_RECENT_TRACES);
+    }
+
+    /// 最近的轨迹，最新在前；可按 Agent 过滤。
+    pub fn recent_traces(&self, agent_id: Option<&str>, limit: usize) -> Vec<GatewayTrace> {
+        let inner = lock(&self.inner);
+        inner
+            .traces
+            .iter()
+            .filter(|trace| agent_id.is_none_or(|agent| trace.agent_id == agent))
+            .take(limit.clamp(1, MAX_RECENT_TRACES))
+            .cloned()
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -145,6 +169,29 @@ mod tests {
         assert_eq!(snapshot.model_cursor, 2);
         assert_eq!(snapshot.account_cursor, 1);
         assert_eq!(runtime.snapshot("other", "s", 1).model_cursor, 0);
+    }
+
+    #[test]
+    fn recent_traces_keep_newest_first_and_filter_by_agent() {
+        let runtime = GatewayRuntime::default();
+        let trace = |request_id: &str, agent: &str| GatewayTrace {
+            request_id: request_id.into(),
+            app: agent.into(),
+            agent_id: agent.into(),
+            group_id: "g".into(),
+            requested_model: "coding".into(),
+            resolved_model: "coding".into(),
+            stage_mode: crate::gateway::types::StageMode::Separate,
+            decisions: vec![],
+            attempts: vec![],
+            final_target: None,
+            errors: vec![],
+            created_at: 1,
+        };
+        runtime.record_trace(trace("first", "claude"));
+        runtime.record_trace(trace("second", "codex"));
+        assert_eq!(runtime.recent_traces(None, 10)[0].request_id, "second");
+        assert_eq!(runtime.recent_traces(Some("claude"), 10).len(), 1);
     }
 
     #[test]

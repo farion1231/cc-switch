@@ -108,6 +108,11 @@ impl ProxyServer {
         }
     }
 
+    /// 网关运行时：网关页读取最近的进程内路由轨迹。
+    pub fn gateway_runtime(&self) -> Arc<crate::gateway::state::GatewayRuntime> {
+        self.state.gateway_runtime.clone()
+    }
+
     pub async fn start(&self) -> Result<ProxyServerInfo, ProxyError> {
         // 检查是否已在运行
         if self.shutdown_tx.read().await.is_some() {

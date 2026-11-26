@@ -793,6 +793,10 @@ handlers.push(
   http.post(`${TAURI_ENDPOINT}/gateway_list_groups`, () =>
     success([gatewayGroup]),
   ),
+  http.post(`${TAURI_ENDPOINT}/gateway_list_group_members`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/gateway_get_agent_route`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/gateway_list_traces`, () => success([])),
+
   http.post(`${TAURI_ENDPOINT}/gateway_ensure_token`, () =>
     success({
       agentId: "claude",

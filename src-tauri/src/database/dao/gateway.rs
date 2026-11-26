@@ -770,6 +770,50 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
     }
+
+    pub fn gateway_delete_model(&self, id: &str) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute("DELETE FROM gateway_models WHERE id = ?1", params![id])
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn gateway_delete_offering(&self, id: &str) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute("DELETE FROM gateway_offerings WHERE id = ?1", params![id])
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn gateway_delete_group(&self, id: &str) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute("DELETE FROM gateway_groups WHERE id = ?1", params![id])
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    /// 组成员按给定顺序重排：列表里的 `(id, priority)` 逐条写入。只改优先级，不增删成员。
+    pub fn gateway_reorder_group_members(
+        &self,
+        group_id: &str,
+        ordered_ids: &[String],
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        for (priority, id) in ordered_ids.iter().enumerate() {
+            conn.execute(
+                "UPDATE gateway_group_members SET priority = ?1, updated_at = ?2
+                 WHERE group_id = ?3 AND id = ?4",
+                params![
+                    priority as i64,
+                    chrono::Utc::now().timestamp(),
+                    group_id,
+                    id
+                ],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        }
+        Ok(())
+    }
 }
 
 impl Database {
@@ -961,6 +1005,18 @@ mod tests {
                 .allowed_group_ids,
             ["g"]
         );
+        db.gateway_reorder_group_members("g", &["gm".into()])
+            .unwrap();
+        assert_eq!(db.gateway_list_group_members("g").unwrap()[0].priority, 0);
+
+        db.gateway_delete_offering("o").unwrap();
+        assert!(db.gateway_list_offerings().unwrap().is_empty());
+        db.gateway_delete_group("g").unwrap();
+        assert!(db.gateway_list_groups().unwrap().is_empty());
+        db.gateway_delete_model("m").unwrap();
+        assert!(db.gateway_list_models().unwrap().is_empty());
+        db.gateway_delete_provider("p").unwrap();
+        assert!(db.gateway_list_providers().unwrap().is_empty());
         assert!(db
             .gateway_get_secret("cred")
             .unwrap()

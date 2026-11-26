@@ -18,8 +18,18 @@ import { GatewayOverviewPanel } from "./GatewayOverviewPanel";
 import { GatewayProviderPanel } from "./GatewayProviderPanel";
 import { GatewayAccountPanel } from "./GatewayAccountPanel";
 import { GatewayGroupPanel } from "./GatewayGroupPanel";
+import { GatewayModelPanel } from "./GatewayModelPanel";
+import { GatewayAgentPanel } from "./GatewayAgentPanel";
+import { GatewayTracePanel } from "./GatewayTracePanel";
 
-type GatewayTab = "overview" | "providers" | "accounts" | "groups";
+type GatewayTab =
+  | "overview"
+  | "providers"
+  | "models"
+  | "accounts"
+  | "groups"
+  | "agents"
+  | "traces";
 
 export function GatewayPage() {
   const { t } = useTranslation();
@@ -77,12 +87,24 @@ export function GatewayPage() {
               label: t("gateway.tab.providers", { defaultValue: "供应商" }),
             },
             {
+              value: "models",
+              label: t("gateway.tab.models", { defaultValue: "模型与映射" }),
+            },
+            {
               value: "accounts",
               label: t("gateway.tab.accounts", { defaultValue: "账号" }),
             },
             {
               value: "groups",
               label: t("gateway.tab.groups", { defaultValue: "路由组" }),
+            },
+            {
+              value: "agents",
+              label: t("gateway.tab.agents", { defaultValue: "Agent 路由" }),
+            },
+            {
+              value: "traces",
+              label: t("gateway.tab.traces", { defaultValue: "路由轨迹" }),
             },
           ]}
         />
@@ -108,6 +130,15 @@ export function GatewayPage() {
               onError={onError}
             />
           )}
+          {tab === "models" && (
+            <GatewayModelPanel
+              models={models.data ?? []}
+              offerings={offerings.data ?? []}
+              providers={providers.data ?? []}
+              loading={models.isLoading || offerings.isLoading}
+              onError={onError}
+            />
+          )}
           {tab === "accounts" && (
             <GatewayAccountPanel
               accounts={accounts.data ?? []}
@@ -116,6 +147,14 @@ export function GatewayPage() {
               onError={onError}
             />
           )}
+          {tab === "agents" && (
+            <GatewayAgentPanel
+              groupIds={(groups.data ?? []).map((group) => group.id)}
+              groups={groups.data ?? []}
+              onError={onError}
+            />
+          )}
+          {tab === "traces" && <GatewayTracePanel />}
           {tab === "groups" && (
             <GatewayGroupPanel
               groups={groups.data ?? []}

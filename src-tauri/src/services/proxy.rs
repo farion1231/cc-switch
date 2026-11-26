@@ -420,6 +420,15 @@ impl ProxyService {
 
     // ==================== 原有方法 ====================
 
+    /// 网关运行时。服务未启动时为 `None`：进程内轨迹也只存在于运行中的服务器。
+    pub async fn gateway_runtime(&self) -> Option<Arc<crate::gateway::state::GatewayRuntime>> {
+        self.server
+            .read()
+            .await
+            .as_ref()
+            .map(|server| server.gateway_runtime())
+    }
+
     /// 获取服务器状态
     pub async fn get_status(&self) -> Result<ProxyStatus, String> {
         if let Some(server) = self.server.read().await.as_ref() {

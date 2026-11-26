@@ -37,6 +37,15 @@ export const gatewayApi = {
   listModels: () => invoke<GatewayModel[]>("gateway_list_models"),
   listOfferings: () => invoke<GatewayOffering[]>("gateway_list_offerings"),
   listGroups: () => invoke<GatewayGroup[]>("gateway_list_groups"),
+  listGroupMembers: (groupId: string) =>
+    invoke<GatewayGroupMember[]>("gateway_list_group_members", { groupId }),
+  getAgentRoute: (agentId: string) =>
+    invoke<GatewayAgentRoute | null>("gateway_get_agent_route", { agentId }),
+  listTraces: (agentId?: string, limit?: number) =>
+    invoke<import("@/types/gateway").GatewayTrace[]>("gateway_list_traces", {
+      agentId,
+      limit,
+    }),
   getGroup: (groupId: string) =>
     invoke<GatewayGroup | null>("gateway_get_group", { groupId }),
   upsertProvider: (provider: GatewayProvider) =>
@@ -51,10 +60,18 @@ export const gatewayApi = {
     invoke<void>("gateway_set_account_secret", { accountId, apiKey }),
   upsertModel: (model: GatewayModel) =>
     invoke<void>("gateway_upsert_model", { model }),
+  deleteModel: (modelId: string) =>
+    invoke<void>("gateway_delete_model", { modelId }),
   upsertOffering: (offering: GatewayOffering) =>
     invoke<void>("gateway_upsert_offering", { offering }),
+  deleteOffering: (offeringId: string) =>
+    invoke<void>("gateway_delete_offering", { offeringId }),
   upsertGroup: (group: GatewayGroup) =>
     invoke<void>("gateway_upsert_group", { group }),
+  deleteGroup: (groupId: string) =>
+    invoke<void>("gateway_delete_group", { groupId }),
+  reorderGroupMembers: (groupId: string, orderedIds: string[]) =>
+    invoke<void>("gateway_reorder_group_members", { groupId, orderedIds }),
   setGroupMember: (member: GatewayGroupMember) =>
     invoke<void>("gateway_set_group_member", { member }),
   setAgentRoute: (route: GatewayAgentRoute) =>

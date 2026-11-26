@@ -31,4 +31,20 @@ describe("GatewayPage", () => {
     expect(await screen.findByText("测试供应商")).toBeInTheDocument();
     expect(screen.getByText(/anthropic_messages/)).toBeInTheDocument();
   });
+
+  it("renders the model catalog and its mappings", async () => {
+    render(<GatewayPage />);
+    fireEvent.click(await screen.findByRole("tab", { name: "模型与映射" }));
+    expect(await screen.findByText("Coding")).toBeInTheDocument();
+    expect(screen.getByText(/coding/)).toBeInTheDocument();
+  });
+
+  it("shows an empty trace state and agent routing tab", async () => {
+    render(<GatewayPage />);
+    fireEvent.click(await screen.findByRole("tab", { name: "路由轨迹" }));
+    expect(await screen.findByText(/还没有路由轨迹/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Agent 路由" }));
+    expect(await screen.findByText("Claude Code")).toBeInTheDocument();
+    expect(screen.getByText("Codex")).toBeInTheDocument();
+  });
 });

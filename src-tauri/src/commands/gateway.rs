@@ -102,6 +102,19 @@ pub async fn gateway_get_status(
     state.proxy_service.get_status().await
 }
 
+/// 最近的网关路由轨迹。只存在运行中的进程内，重启后清空；不落库，也不含密钥。
+#[tauri::command]
+pub async fn gateway_list_traces(
+    state: tauri::State<'_, AppState>,
+    agent_id: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<crate::gateway::types::GatewayTrace>, String> {
+    let Some(runtime) = state.proxy_service.gateway_runtime().await else {
+        return Ok(Vec::new());
+    };
+    Ok(runtime.recent_traces(agent_id.as_deref(), limit.unwrap_or(50)))
+}
+
 #[tauri::command]
 pub async fn gateway_list_providers(
     state: tauri::State<'_, AppState>,
@@ -186,6 +199,73 @@ pub async fn gateway_delete_provider(
 ) -> Result<(), String> {
     let db = state.db.clone();
     db.run_blocking(move |db| db.gateway_delete_provider(&provider_id))
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_delete_model(
+    state: tauri::State<'_, AppState>,
+    model_id: String,
+) -> Result<(), String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| db.gateway_delete_model(&model_id))
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_delete_offering(
+    state: tauri::State<'_, AppState>,
+    offering_id: String,
+) -> Result<(), String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| db.gateway_delete_offering(&offering_id))
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_delete_group(
+    state: tauri::State<'_, AppState>,
+    group_id: String,
+) -> Result<(), String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| db.gateway_delete_group(&group_id))
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_reorder_group_members(
+    state: tauri::State<'_, AppState>,
+    group_id: String,
+    ordered_ids: Vec<String>,
+) -> Result<(), String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| db.gateway_reorder_group_members(&group_id, &ordered_ids))
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_list_group_members(
+    state: tauri::State<'_, AppState>,
+    group_id: String,
+) -> Result<Vec<GatewayGroupMember>, String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| db.gateway_list_group_members(&group_id))
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_get_agent_route(
+    state: tauri::State<'_, AppState>,
+    agent_id: String,
+) -> Result<Option<GatewayAgentRoute>, String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| db.gateway_get_agent_route(&agent_id))
         .await
         .map_err(database_error)
 }

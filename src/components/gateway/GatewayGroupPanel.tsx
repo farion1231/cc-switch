@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useGatewayCatalogMutations } from "@/lib/query/gateway";
 import { GatewayGroupEditor } from "./GatewayGroupEditor";
@@ -198,6 +198,18 @@ export function GatewayGroupPanel({
                     defaultValue: "编辑两层策略",
                   })}
                 </Button>
+                <Button
+                  size="icon-compact"
+                  variant="quiet"
+                  aria-label={t("common.delete")}
+                  onClick={() =>
+                    void mutations.removeGroup
+                      .mutateAsync(group.id)
+                      .catch(onError)
+                  }
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
               </div>
               <div className="mt-2 text-caption text-fg-3">
                 L1 {t("gateway.affinity", { defaultValue: "亲和性" })}{" "}
@@ -210,6 +222,8 @@ export function GatewayGroupPanel({
                 <div className="mt-3">
                   <GatewayGroupEditor
                     groupId={group.id}
+                    models={models}
+                    offerings={offerings}
                     onClose={() => setEditing(null)}
                     onError={onError}
                   />

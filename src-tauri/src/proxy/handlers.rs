@@ -3648,6 +3648,7 @@ fn gateway_prepare_with_model(
         .gateway_runtime
         .snapshot(&snapshot.group.id, session_id, input.now);
     let plan = crate::gateway::planner::plan_with_state(&input, &snapshot, &runtime_state);
+    state.gateway_runtime.record_trace(plan.trace.clone());
     if let Some(error) = &plan.fatal_error {
         return Err(gateway_request_error(error.clone()));
     }

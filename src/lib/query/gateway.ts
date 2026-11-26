@@ -20,6 +20,10 @@ export const gatewayKeys = {
   offerings: ["gateway", "offerings"] as const,
   groups: ["gateway", "groups"] as const,
   group: (id: string) => ["gateway", "group", id] as const,
+  groupMembers: (id: string) => ["gateway", "group", id, "members"] as const,
+  agentRoute: (id: string) => ["gateway", "agent-route", id] as const,
+  traces: (agentId?: string) =>
+    ["gateway", "traces", agentId ?? "all"] as const,
 };
 
 function useGatewayInvalidate() {
@@ -36,6 +40,29 @@ export function useGatewayOverview() {
     queryKey: gatewayKeys.overview,
     queryFn: () => gatewayApi.getOverview(),
     refetchInterval: 5_000,
+  });
+}
+
+export function useGatewayGroupMembers(groupId: string | null) {
+  return useQuery({
+    queryKey: groupId ? gatewayKeys.groupMembers(groupId) : gatewayKeys.groups,
+    queryFn: () => gatewayApi.listGroupMembers(groupId as string),
+    enabled: Boolean(groupId),
+  });
+}
+
+export function useGatewayAgentRoute(agentId: string) {
+  return useQuery({
+    queryKey: gatewayKeys.agentRoute(agentId),
+    queryFn: () => gatewayApi.getAgentRoute(agentId),
+  });
+}
+
+export function useGatewayTraces(agentId?: string) {
+  return useQuery({
+    queryKey: gatewayKeys.traces(agentId),
+    queryFn: () => gatewayApi.listTraces(agentId, 50),
+    refetchInterval: 3_000,
   });
 }
 
@@ -137,13 +164,35 @@ export function useGatewayCatalogMutations() {
       mutationFn: (model: GatewayModel) => gatewayApi.upsertModel(model),
       onSuccess: invalidate,
     }),
+    removeModel: useMutation({
+      mutationFn: (modelId: string) => gatewayApi.deleteModel(modelId),
+      onSuccess: invalidate,
+    }),
     upsertOffering: useMutation({
       mutationFn: (offering: GatewayOffering) =>
         gatewayApi.upsertOffering(offering),
       onSuccess: invalidate,
     }),
+    removeOffering: useMutation({
+      mutationFn: (offeringId: string) => gatewayApi.deleteOffering(offeringId),
+      onSuccess: invalidate,
+    }),
     upsertGroup: useMutation({
       mutationFn: (group: GatewayGroup) => gatewayApi.upsertGroup(group),
+      onSuccess: invalidate,
+    }),
+    removeGroup: useMutation({
+      mutationFn: (groupId: string) => gatewayApi.deleteGroup(groupId),
+      onSuccess: invalidate,
+    }),
+    reorderMembers: useMutation({
+      mutationFn: ({
+        groupId,
+        orderedIds,
+      }: {
+        groupId: string;
+        orderedIds: string[];
+      }) => gatewayApi.reorderGroupMembers(groupId, orderedIds),
       onSuccess: invalidate,
     }),
     setMember: useMutation({
