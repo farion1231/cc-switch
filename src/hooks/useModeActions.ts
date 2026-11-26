@@ -7,6 +7,8 @@ import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
 import { proxyKeys } from "@/lib/query/proxy";
 import type { AppMode } from "@/types/proxy";
+
+type EnterMode = Extract<AppMode, "route" | "stack">;
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 
 /** 这几个客户端只在启动时读配置：改写了客户端文件要提示重启（Claude Code 会自己重读）。 */
@@ -38,11 +40,7 @@ export function useModeActions(app: AppId) {
 
   /** 进入路由 / 聚合模式；已经在另一种代理模式时后端一次写完，不经过直连。抛出错误给确认框显示。 */
   const enter = useCallback(
-    async (
-      mode: Exclude<AppMode, "direct">,
-      route: string | null,
-      routeName?: string,
-    ) => {
+    async (mode: EnterMode, route: string | null, routeName?: string) => {
       setPending(true);
       try {
         await proxyApi.setProxyTakeoverForApp(

@@ -4406,7 +4406,8 @@
     "settingsHasUpdate": "Einstellungen · Eine neue Version von CC Switch ist verfügbar",
     "mode": {
       "route": "Routing",
-      "stack": "Aggregation"
+      "stack": "Aggregation",
+      "gateway": "Gateway"
     },
     "needsAttention": "Erfordert Aufmerksamkeit",
     "back": "Zurück",
@@ -4476,7 +4477,8 @@
     "names": {
       "direct": "Direkt",
       "route": "Routing",
-      "stack": "Aggregation"
+      "stack": "Aggregation",
+      "gateway": "Gateway"
     },
     "active": "aktiv",
     "activeTitle": "{{mode}} ist aktiv",
@@ -4510,7 +4512,9 @@
       "routeLead": "Routing ist aktiv",
       "byQueue": "nach Warteschlange",
       "stackLead": "Aggregation ist aktiv · Standard",
-      "stackValue": "{{name}} · {{count}} weitere mit {{models}} Modellen"
+      "stackValue": "{{name}} · {{count}} weitere mit {{models}} Modellen",
+      "gatewayLead": "Gateway aktiv",
+      "gatewayValue": "Modelle werden aus dem globalen Gateway-Katalog gewählt"
     },
     "activate": {
       "viewing": "Sie sehen „{{view}}“. {{app}} ist derzeit auf {{active}}.",
@@ -4582,7 +4586,8 @@
       "title": "Worin sich die Verbindungsmodi unterscheiden",
       "direct": "Direkt: CC Switch greift nie in Ihre Anfragen ein; der Client spricht selbst mit dem gewählten Anbieter und bietet so das nativste Erlebnis.",
       "route": "Routing: Anfragen laufen über CC Switch auf diesem Rechner und schalten Anbieterwechsel im laufenden Betrieb, Failover, Formatkonvertierung und weitere erweiterte Funktionen frei.",
-      "stack": "Aggregation: Modelle mehrerer Anbieter stehen gemeinsam in /model, sodass Sie im Client nahtlos zwischen ihnen wechseln können."
+      "stack": "Aggregation: Modelle mehrerer Anbieter stehen gemeinsam in /model, sodass Sie im Client nahtlos zwischen ihnen wechseln können.",
+      "gateway": "Gateway: CC Switch ist der einzige Einstiegspunkt und wählt anhand des globalen Katalogs und zweistufiger Richtlinien zwischen Anbietern, Modellen und Konten. Der Client muss den Anbieter nicht wechseln oder neu starten."
     }
   },
   "providerCard": {
@@ -4685,7 +4690,8 @@
     "exitAllTitle": "Alle Apps zurück auf Direkt stellen?",
     "exitAllMessage": "Für Apps im Modus Routing oder Aggregation wird ihre Direkt-Konfiguration zurückgeschrieben, danach wird der Routing-Dienst gestoppt. Routing-Ziele, Warteschlangen und Aggregationslisten bleiben erhalten.",
     "exitAllConfirm": "Alle zurück auf Direkt stellen",
-    "failoverHelp": "Passen Sie hier Timeouts, Wiederholungen und Circuit Breaker jeder App an. Warteschlangen werden auf dem Tab „Routing“ der jeweiligen App verwaltet."
+    "failoverHelp": "Passen Sie hier Timeouts, Wiederholungen und Circuit Breaker jeder App an. Warteschlangen werden auf dem Tab „Routing“ der jeweiligen App verwaltet.",
+    "gatewayDetail": "Modelle stammen aus dem globalen Gateway-Katalog"
   },
   "quota": {
     "tierShort": "{{label}} {{value}} %",
@@ -5602,5 +5608,10 @@
     "groupMissing": "Routing-Gruppe nicht gefunden",
     "attachAgent": "{{agent}} verbinden",
     "detachAgent": "{{agent}} trennen"
+  },
+  "gatewayMode": {
+    "title": "Die Modelle dieser App kommen vom einheitlichen Gateway",
+    "description": "Anbieter, Konten, Modelle und Routing-Gruppen werden auf der globalen Gateway-Seite konfiguriert. Ein hier hinzugefügter Anbieter landet nicht im Gateway-Katalog. Nach dem Verbinden lassen sich Modelle im Client ohne Neustart wechseln.",
+    "open": "Gateway öffnen"
   }
 }

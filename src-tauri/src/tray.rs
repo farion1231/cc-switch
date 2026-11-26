@@ -105,12 +105,17 @@ pub struct TrayTexts {
     pub header_stack: &'static str,
     /// 聚合子菜单标题，写出默认那家：`{name}`
     pub header_stack_default: &'static str,
+    /// 网关子菜单标题：模型和账号由全局网关目录决定，没有单一供应商。
+    pub header_gateway: &'static str,
     pub failover_note: &'static str,
     pub mode_route: &'static str,
     pub mode_stack: &'static str,
+    pub mode_gateway: &'static str,
     pub needs_routing_suffix: &'static str,
     pub official_blocked_suffix: &'static str,
     pub open_app_page: &'static str,
+    /// 网关模式下点进应用页：网关没有单一供应商可切，统一去「网关」页管理。
+    pub open_gateway: &'static str,
     pub add_provider: &'static str,
     pub almost_out: &'static str,
     pub needs_attention: &'static str,
@@ -218,12 +223,15 @@ impl TrayTexts {
                 header_failover: "Routing · Failover on",
                 header_stack: "Aggregation · Default provider",
                 header_stack_default: "Aggregation · Default: {name}",
+                header_gateway: "Gateway · Models and accounts are managed centrally",
                 failover_note: "Picked from the queue automatically; change it on the app page",
                 mode_route: "Routing",
                 mode_stack: "Aggregation",
+                mode_gateway: "Gateway",
                 needs_routing_suffix: " (needs routing)…",
                 official_blocked_suffix: " (official plans don't go through routing)",
                 open_app_page: "Open {app} page",
+                open_gateway: "Manage models and accounts in Gateway",
                 add_provider: "Add provider…",
                 almost_out: "almost out",
                 needs_attention: "needs attention",
@@ -275,12 +283,15 @@ impl TrayTexts {
                 header_failover: "라우팅 · 장애 조치 켜짐",
                 header_stack: "통합 · 기본 공급자",
                 header_stack_default: "통합 · 기본값: {name}",
+                header_gateway: "게이트웨이 · 모델과 계정을 중앙에서 관리",
                 failover_note: "대기열에서 자동으로 선택됩니다. 앱 페이지에서 변경하세요",
                 mode_route: "라우팅",
                 mode_stack: "통합",
+                mode_gateway: "게이트웨이",
                 needs_routing_suffix: " (라우팅 필요)…",
                 official_blocked_suffix: " (공식 요금제는 라우팅을 사용하지 않음)",
                 open_app_page: "{app} 페이지 열기",
+                open_gateway: "게이트웨이에서 모델과 계정 관리",
                 add_provider: "공급자 추가…",
                 almost_out: "거의 소진됨",
                 needs_attention: "확인 필요",
@@ -330,12 +341,15 @@ impl TrayTexts {
                 header_failover: "Routing · Failover aktiv",
                 header_stack: "Aggregation · Standardanbieter",
                 header_stack_default: "Aggregation · Standard: {name}",
+                header_gateway: "Gateway · Modelle und Konten zentral verwaltet",
                 failover_note: "Wird automatisch aus der Warteschlange gewählt; änderbar auf der App-Seite",
                 mode_route: "Routing",
                 mode_stack: "Aggregation",
+                mode_gateway: "Gateway",
                 needs_routing_suffix: " (benötigt Routing)…",
                 official_blocked_suffix: " (offizielle Tarife laufen nicht über Routing)",
                 open_app_page: "Seite von {app} öffnen",
+                open_gateway: "Modelle und Konten im Gateway verwalten",
                 add_provider: "Anbieter hinzufügen…",
                 almost_out: "fast aufgebraucht",
                 needs_attention: "erfordert Aufmerksamkeit",
@@ -387,12 +401,15 @@ impl TrayTexts {
                 header_failover: "Маршрутизация · резервное переключение включено",
                 header_stack: "Агрегация · провайдер по умолчанию",
                 header_stack_default: "Агрегация · по умолчанию: {name}",
+                header_gateway: "Шлюз · модели и аккаунты управляются централизованно",
                 failover_note: "Выбирается из очереди автоматически; изменить можно на странице приложения",
                 mode_route: "Маршрутизация",
                 mode_stack: "Агрегация",
+                mode_gateway: "Шлюз",
                 needs_routing_suffix: " (нужна маршрутизация)…",
                 official_blocked_suffix: " (официальные планы не идут через маршрутизацию)",
                 open_app_page: "Открыть страницу {app}",
+                open_gateway: "Модели и аккаунты — в разделе «Шлюз»",
                 add_provider: "Добавить провайдера…",
                 almost_out: "почти исчерпано",
                 needs_attention: "требует внимания",
@@ -442,12 +459,15 @@ impl TrayTexts {
                 header_failover: "Yönlendirme · Yedek sağlayıcıya geçiş açık",
                 header_stack: "Birleştirme · Varsayılan sağlayıcı",
                 header_stack_default: "Birleştirme · Varsayılan: {name}",
+                header_gateway: "Ağ geçidi · Modeller ve hesaplar merkezi yönetilir",
                 failover_note: "Kuyruktan otomatik seçilir; uygulama sayfasından değiştirebilirsiniz",
                 mode_route: "Yönlendirme",
                 mode_stack: "Birleştirme",
+                mode_gateway: "Ağ geçidi",
                 needs_routing_suffix: " (yönlendirme gerekir)…",
                 official_blocked_suffix: " (resmî abonelikler yönlendirmeyi kullanmaz)",
                 open_app_page: "{app} sayfasını aç",
+                open_gateway: "Modelleri ve hesapları Ağ geçidinde yönet",
                 add_provider: "Sağlayıcı ekle…",
                 almost_out: "bitmek üzere",
                 needs_attention: "ilgilenilmesi gerekiyor",
@@ -497,12 +517,15 @@ impl TrayTexts {
                 header_failover: "ルーティング · フェイルオーバー有効",
                 header_stack: "集約 · デフォルトのプロバイダー",
                 header_stack_default: "集約 · デフォルト：{name}",
+                header_gateway: "ゲートウェイ · モデルとアカウントを一元管理",
                 failover_note: "キューの順に自動で選ばれます（変更はアプリのページで）",
                 mode_route: "ルーティング",
                 mode_stack: "集約",
+                mode_gateway: "ゲートウェイ",
                 needs_routing_suffix: "（ルーティングが必要）…",
                 official_blocked_suffix: "（公式サブスクリプションはルーティングを通りません）",
                 open_app_page: "{app} のページを開く",
+                open_gateway: "ゲートウェイでモデルとアカウントを管理",
                 add_provider: "プロバイダーを追加…",
                 almost_out: "残りわずか",
                 needs_attention: "対応が必要",
@@ -554,12 +577,15 @@ impl TrayTexts {
                 header_failover: "路由 · 故障轉移開啟中",
                 header_stack: "聚合 · 預設供應商",
                 header_stack_default: "聚合 · 預設 {name}",
+                header_gateway: "閘道 · 模型和帳號由全域目錄統一管理",
                 failover_note: "依佇列自動選擇，要調整請到應用頁",
                 mode_route: "路由",
                 mode_stack: "聚合",
+                mode_gateway: "閘道",
                 needs_routing_suffix: "（需要路由）…",
                 official_blocked_suffix: "（官方訂閱不經過路由）",
                 open_app_page: "開啟 {app} 頁面",
+                open_gateway: "在閘道管理模型和帳號",
                 add_provider: "新增供應商…",
                 almost_out: "快用完",
                 needs_attention: "需要處理",
@@ -609,12 +635,15 @@ impl TrayTexts {
                 header_failover: "路由 · 故障转移开启中",
                 header_stack: "聚合 · 默认供应商",
                 header_stack_default: "聚合 · 默认 {name}",
+                header_gateway: "网关 · 模型和账号由全局目录统一管理",
                 failover_note: "按队列自动选择，要调整请到应用页",
                 mode_route: "路由",
                 mode_stack: "聚合",
+                mode_gateway: "网关",
                 needs_routing_suffix: "（需要路由）…",
                 official_blocked_suffix: "（官方订阅不经过路由）",
                 open_app_page: "打开 {app} 页面",
+                open_gateway: "到网关页管理模型和账号",
                 add_provider: "添加供应商…",
                 almost_out: "快用完",
                 needs_attention: "需要处理",
@@ -1318,6 +1347,8 @@ enum TrayMode {
     /// 路由 + 自动故障转移：子菜单只读（#6022）。
     Failover,
     Stack,
+    /// 统一网关：模型和账号由全局目录决定，没有单一当前供应商。
+    Gateway,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1367,7 +1398,7 @@ impl AppSnapshot {
     /// 这个应用现在靠路由服务：路由 / 聚合中。
     fn uses_service(&self) -> bool {
         match self.mode {
-            TrayMode::Route | TrayMode::Failover | TrayMode::Stack => true,
+            TrayMode::Route | TrayMode::Failover | TrayMode::Stack | TrayMode::Gateway => true,
             TrayMode::Direct => false,
         }
     }
@@ -1576,6 +1607,9 @@ fn provider_entry(
 }
 
 fn tray_mode(app_state: &AppState, app: &AppType) -> TrayMode {
+    if crate::mode::current::mode_state(app).is_gateway() {
+        return TrayMode::Gateway;
+    }
     if !crate::mode::current::is_proxy(app) {
         return TrayMode::Direct;
     }
@@ -1854,6 +1888,7 @@ fn switch_feedback(app: &AppType, mode: TrayMode, name: String) -> Option<TrayFe
             app: app.clone(),
             name,
         }),
+        TrayMode::Gateway => None,
         _ => None,
     }
 }
@@ -2028,6 +2063,7 @@ fn app_row_title(texts: &TrayTexts, snapshot: &AppSnapshot) -> String {
     let mode_word = match snapshot.mode {
         TrayMode::Route | TrayMode::Failover => Some(texts.mode_route),
         TrayMode::Stack => Some(texts.mode_stack),
+        TrayMode::Gateway => Some(texts.mode_gateway),
         TrayMode::Direct => None,
     };
     if let Some(word) = mode_word {
@@ -2146,6 +2182,13 @@ fn provider_rows(texts: &TrayTexts, snapshot: &AppSnapshot) -> Vec<TrayEntry> {
             );
             rows
         }
+        TrayMode::Gateway => {
+            // 网关没有单一供应商：只给入口，具体模型和账号在网关页管理。
+            vec![TrayEntry::item(
+                format!("nav:gateway:{}", app.as_str()),
+                texts.open_gateway,
+            )]
+        }
         TrayMode::Stack => {
             // 只列名单里的成员和能做默认的官方卡（Codex 官方卡不能加入聚合，但能做默认）；点一家 = 设为默认。
             let listed: Vec<&ProviderEntry> = snapshot
@@ -2189,6 +2232,7 @@ fn app_children(
             ),
             None => texts.header_stack.to_string(),
         }),
+        TrayMode::Gateway => Some(texts.header_gateway.to_string()),
     };
     if let Some(header) = header {
         children.push(TrayEntry::label(format!("info:{app}:header"), header));
@@ -2686,11 +2730,13 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
                 TrayMode::Direct => texts.header_direct,
                 TrayMode::Route | TrayMode::Failover => texts.mode_route,
                 TrayMode::Stack => texts.mode_stack,
+                TrayMode::Gateway => texts.mode_gateway,
             },
             mode_kind: match snapshot.mode {
                 TrayMode::Direct => "direct",
                 TrayMode::Route | TrayMode::Failover => "route",
                 TrayMode::Stack => "stack",
+                TrayMode::Gateway => "gateway",
             },
             header,
             attention: snapshot.needs_attention.then_some(texts.needs_attention),
@@ -3149,7 +3195,7 @@ pub struct TrayNavigation {
 
 impl TrayNavigation {
     fn is_empty(&self) -> bool {
-        self.app.is_none() && self.section.is_none()
+        self.app.is_none() && self.section.is_none() && self.intent.is_none()
     }
 }
 
@@ -3157,7 +3203,7 @@ impl TrayNavigation {
 static PENDING_NAVIGATION: Mutex<Option<TrayNavigation>> = Mutex::new(None);
 
 /// 解析 `nav:…` 菜单 id：`nav:main`、`nav:settings:<分组>`、`nav:app:<应用>[:…]`、
-/// `nav:add:<应用>`、`nav:needs:<应用>:<供应商 id>`。
+/// `nav:add:<应用>`、`nav:needs:<应用>:<供应商 id>`、`nav:gateway`。
 fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
     let rest = id.strip_prefix("nav:")?;
     let mut parts = rest.splitn(3, ':');
@@ -3189,6 +3235,11 @@ fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
             app: Some(app(target?)?),
             intent: Some("needsRoute".to_string()),
             provider_id: Some(tail.filter(|id| !id.is_empty())?.to_string()),
+            ..Default::default()
+        },
+        "gateway" => TrayNavigation {
+            app: target.and_then(app),
+            intent: Some("gateway".to_string()),
             ..Default::default()
         },
         _ => return None,

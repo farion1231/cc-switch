@@ -108,6 +108,7 @@ function renderPanel(
         onDelete={vi.fn()}
         onDuplicate={vi.fn()}
         onOpenWebsite={vi.fn()}
+        onOpenGateway={vi.fn()}
       />
     </QueryClientProvider>,
   );
@@ -921,6 +922,41 @@ describe("SwitchModePanel — mode layer", () => {
   });
 });
 
+describe("SwitchModePanel — gateway mode", () => {
+  it("shows the gateway tab and opens the gateway page without a provider action", async () => {
+    mockMode("gateway", null);
+    const onOpenGateway = vi.fn();
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SwitchModePanel
+          app="claude"
+          providers={{ kimi: provider("kimi") }}
+          currentProviderId="kimi"
+          isLoading={false}
+          onSwitch={vi.fn()}
+          onOpenRoutingSettings={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onDuplicate={vi.fn()}
+          onOpenWebsite={vi.fn()}
+          onOpenGateway={onOpenGateway}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "mode.names.gateway" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("这个应用的模型由统一网关提供"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "打开网关页" }));
+    expect(onOpenGateway).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("card-kimi")).not.toBeInTheDocument();
+  });
+});
+
 describe("SwitchModePanel — tray needs-route request", () => {
   it("opens the same needs-routing dialog once the provider is there", async () => {
     mockMode("direct", null);
@@ -943,6 +979,7 @@ describe("SwitchModePanel — tray needs-route request", () => {
           onDelete={vi.fn()}
           onDuplicate={vi.fn()}
           onOpenWebsite={vi.fn()}
+          onOpenGateway={vi.fn()}
           needsRouteRequest={{ providerId: "copilot", nonce: 1 }}
           onNeedsRouteHandled={onHandled}
         />

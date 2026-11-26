@@ -43,7 +43,8 @@ import {
 } from "@/components/providers/presentation";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { ModeTabs, MODE_TONE } from "./ModeTabs";
-import { ModeDialog, type ModeDialogState } from "./ModeDialog";
+import { GatewayModePanel } from "./GatewayModePanel";
+import { ModeDialog, type EnterMode, type ModeDialogState } from "./ModeDialog";
 import {
   sameStackSubagent,
   stackSubagentSettings,
@@ -88,11 +89,17 @@ interface SwitchModePanelProps extends ListCallbacks {
   onNeedsRouteHandled?: () => void;
   /** 正在看的那格变了：新增 / 编辑供应商按它选表单布局。需要是稳定的回调 */
   onViewChange?: (app: AppIdWith<"routeMode">, view: AppMode) => void;
+  /** 网关页签里的「打开网关页」 */
+  onOpenGateway: () => void;
 }
 
 /** Gemini CLI、Grok Build、Claude Desktop 没有聚合模式（Q6）：那一格隐藏，前两格位置不变。 */
-const modesFor = (app: AppIdWith<"routeMode">): AppMode[] =>
-  appHas(app, "stack") ? ["direct", "route", "stack"] : ["direct", "route"];
+const modesFor = (app: AppIdWith<"routeMode">): AppMode[] => [
+  "direct",
+  "route",
+  ...(appHas(app, "stack") ? (["stack"] as const) : []),
+  ...(appHas(app, "gateway") ? (["gateway"] as const) : []),
+];
 
 /**
  * 切换式应用的供应商页（v7 S1–S3）：模式行 → 通知槽 → 按查看的模式分区的列表。
@@ -112,6 +119,7 @@ export function SwitchModePanel({
   needsRouteRequest,
   onNeedsRouteHandled,
   onViewChange,
+  onOpenGateway,
   ...listCallbacks
 }: SwitchModePanelProps) {
   const { t } = useTranslation();
@@ -295,21 +303,30 @@ export function SwitchModePanel({
     0,
   );
   const status =
-    active === "direct"
-      ? { lead: t("mode.status.directLead"), value: nameOf(directId) }
-      : active === "route"
-        ? {
-            lead: t("mode.status.routeLead"),
-            value: routeTarget,
-          }
-        : {
-            lead: t("mode.status.stackLead"),
-            value: t("mode.status.stackValue", {
-              name: nameOf(routeId),
-              count: otherMembers.length,
-              models: otherModels,
-            }),
-          };
+    active === "gateway"
+      ? {
+          lead: t("mode.status.gatewayLead", {
+            defaultValue: "网关生效中",
+          }),
+          value: t("mode.status.gatewayValue", {
+            defaultValue: "由全局网关目录选择模型",
+          }),
+        }
+      : active === "direct"
+        ? { lead: t("mode.status.directLead"), value: nameOf(directId) }
+        : active === "route"
+          ? {
+              lead: t("mode.status.routeLead"),
+              value: routeTarget,
+            }
+          : {
+              lead: t("mode.status.stackLead"),
+              value: t("mode.status.stackValue", {
+                name: nameOf(routeId),
+                count: otherMembers.length,
+                models: otherModels,
+              }),
+            };
 
   const handleFailoverChange = (enabled: boolean) => {
     if (enabled && !settings?.failoverConfirmed) {
@@ -338,7 +355,7 @@ export function SwitchModePanel({
   };
 
   const enterMode = async (
-    target: Exclude<AppMode, "direct">,
+    target: EnterMode,
     pick: string,
     subagent?: StackSubagentValue,
   ) => {
@@ -527,11 +544,13 @@ export function SwitchModePanel({
   }
   if (view !== active) {
     const cta =
-      view === "route"
-        ? t("mode.activate.route")
-        : view === "stack"
-          ? t("mode.activate.stack")
-          : t("mode.activate.direct");
+      view === "gateway"
+        ? t("gatewayMode.open", { defaultValue: "打开网关页" })
+        : view === "route"
+          ? t("mode.activate.route")
+          : view === "stack"
+            ? t("mode.activate.stack")
+            : t("mode.activate.direct");
     notices.push(
       <Notice
         key="activate"
@@ -543,15 +562,17 @@ export function SwitchModePanel({
         })}
         actions={
           <Button
-            variant={view}
+            variant={view === "gateway" ? "neutral" : view}
             size="regular"
-            disabled={modeActions.pending}
+            disabled={view !== "gateway" && modeActions.pending}
             onClick={() =>
-              setDialog(
-                view === "direct"
-                  ? { kind: "exit" }
-                  : { kind: "enter", target: view },
-              )
+              view === "gateway"
+                ? onOpenGateway()
+                : setDialog(
+                    view === "direct"
+                      ? { kind: "exit" }
+                      : { kind: "enter", target: view },
+                  )
             }
           >
             {cta}
@@ -581,9 +602,11 @@ export function SwitchModePanel({
                   (
                     active === "direct"
                       ? Boolean(directId && providers[directId])
-                      : serviceRunning &&
-                        modeView?.attached &&
-                        Boolean(routeId && providers[routeId])
+                      : active === "gateway"
+                        ? serviceRunning && modeView?.attached
+                        : serviceRunning &&
+                          modeView?.attached &&
+                          Boolean(routeId && providers[routeId])
                   )
                     ? MODE_TONE[active].dot
                     : "bg-fg-3",
@@ -638,16 +661,20 @@ export function SwitchModePanel({
             {notices}
           </div>
         )}
-        <ProviderList
-          {...listCallbacks}
-          providers={providers}
-          currentProviderId={currentProviderId}
-          appId={app}
-          isLoading={isLoading}
-          onSwitch={(provider) => void onSwitch(provider)}
-          switchMode={switchMode}
-          searchSlot={searchSlot}
-        />
+        {view === "gateway" ? (
+          <GatewayModePanel onOpenGateway={onOpenGateway} />
+        ) : (
+          <ProviderList
+            {...listCallbacks}
+            providers={providers}
+            currentProviderId={currentProviderId}
+            appId={app}
+            isLoading={isLoading}
+            onSwitch={(provider) => void onSwitch(provider)}
+            switchMode={switchMode}
+            searchSlot={searchSlot}
+          />
+        )}
       </div>
 
       <ModeDialog

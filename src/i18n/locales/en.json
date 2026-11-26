@@ -4406,7 +4406,8 @@
     "settingsHasUpdate": "Settings · a new CC Switch version is available",
     "mode": {
       "route": "Routing",
-      "stack": "Aggregation"
+      "stack": "Aggregation",
+      "gateway": "Gateway"
     },
     "needsAttention": "Needs attention",
     "back": "Back",
@@ -4476,7 +4477,8 @@
     "names": {
       "direct": "Direct",
       "route": "Routing",
-      "stack": "Aggregation"
+      "stack": "Aggregation",
+      "gateway": "Gateway"
     },
     "active": "active",
     "activeTitle": "{{mode}} is active",
@@ -4510,7 +4512,9 @@
       "routeLead": "Routing is active",
       "byQueue": "by queue",
       "stackLead": "Aggregation is active · default",
-      "stackValue": "{{name}} · {{count}} more with {{models}} models"
+      "stackValue": "{{name}} · {{count}} more with {{models}} models",
+      "gatewayLead": "Gateway active",
+      "gatewayValue": "Models are chosen from the global gateway catalog"
     },
     "activate": {
       "viewing": "You're viewing “{{view}}”. {{app}} is currently on {{active}}.",
@@ -4582,7 +4586,8 @@
       "title": "How the connection modes differ",
       "direct": "Direct: CC Switch never touches your requests; the client talks to the chosen provider itself for the most native experience.",
       "route": "Routing: requests go through CC Switch on this machine, unlocking hot-switching providers, failover, format conversion, and other advanced features.",
-      "stack": "Aggregation: models from several providers sit together in /model, so you can switch between them seamlessly inside the client."
+      "stack": "Aggregation: models from several providers sit together in /model, so you can switch between them seamlessly inside the client.",
+      "gateway": "Gateway: CC Switch is the single endpoint and selects among providers, models, and accounts using the global catalog and two-level policies; the client does not need to switch providers or restart."
     }
   },
   "providerCard": {
@@ -4685,7 +4690,8 @@
     "exitAllTitle": "Switch every app back to direct?",
     "exitAllMessage": "Apps in routing or Aggregation mode get their direct config written back, then the routing service stops. Route targets, queues and aggregation lists are kept.",
     "exitAllConfirm": "Switch all back to direct",
-    "failoverHelp": "Tune each app's timeouts, retries and circuit breaker here. Queues are managed on each app's Routing tab."
+    "failoverHelp": "Tune each app's timeouts, retries and circuit breaker here. Queues are managed on each app's Routing tab.",
+    "gatewayDetail": "Models come from the global gateway catalog"
   },
   "quota": {
     "tierShort": "{{label}} {{value}}%",
@@ -5602,5 +5608,10 @@
     "groupMissing": "Route group not found",
     "attachAgent": "Attach {{agent}}",
     "detachAgent": "Detach {{agent}}"
+  },
+  "gatewayMode": {
+    "title": "This app gets its models from the unified gateway",
+    "description": "Providers, accounts, models, and routing groups are configured on the global Gateway page. Adding a provider here will not add it to the gateway catalog. Once attached, you can switch models in the client without restarting it.",
+    "open": "Open Gateway"
   }
 }

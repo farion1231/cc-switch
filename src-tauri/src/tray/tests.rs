@@ -2339,6 +2339,14 @@ fn nav_ids_parse_into_navigation_requests() {
             ..Default::default()
         })
     );
+    assert_eq!(
+        parse_nav_id("nav:gateway:claude"),
+        Some(TrayNavigation {
+            app: Some("claude".to_string()),
+            intent: Some("gateway".to_string()),
+            ..Default::default()
+        })
+    );
     assert_eq!(parse_nav_id("nav:main"), Some(TrayNavigation::default()));
     assert_eq!(parse_nav_id("nav:needs:claude"), None);
     assert_eq!(parse_nav_id("nav:app:nope"), None);

@@ -90,6 +90,14 @@ module.exports = {
           on: "var(--stack-on)",
           border: "var(--stack-border)",
         },
+        gateway: {
+          DEFAULT: "var(--gateway-fill)",
+          text: "var(--gateway-text)",
+          soft: "var(--gateway-soft)",
+          solid: "var(--gateway-solid)",
+          on: "var(--gateway-on)",
+          border: "var(--gateway-border)",
+        },
         success: {
           DEFAULT: "var(--success)",
           text: "var(--success-text)",

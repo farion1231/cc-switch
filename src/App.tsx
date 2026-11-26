@@ -1010,6 +1010,10 @@ function App() {
         openSettings(navigation.section);
         return;
       }
+      if (navigation.intent === "gateway") {
+        openPage("gateway");
+        return;
+      }
       if (!navigation.app) return;
       selectApp(navigation.app);
       // 托盘先换应用：新应用那格还没报上来，按它实际生效的模式
@@ -1574,6 +1578,7 @@ function App() {
             </Button>
           )}
           {currentView === "providers" &&
+            currentModeView !== "gateway" &&
             (settingsData?.showProviderSearch ?? true) && (
               <HoverTip
                 content={t("provider.searchButtonTip", {
@@ -1592,7 +1597,7 @@ function App() {
                 </Button>
               </HoverTip>
             )}
-          {currentView === "providers" && (
+          {currentView === "providers" && currentModeView !== "gateway" && (
             <Button
               variant="solid"
               size="regular"
@@ -1694,6 +1699,7 @@ function App() {
           }
           onNeedsRouteHandled={() => setTrayNeedsRoute(null)}
           onViewChange={handleProviderModeViewChange}
+          onOpenGateway={() => openPage("gateway")}
           startupFailure={startupFailure}
           onDismissStartupFailure={() =>
             setStartupFailures((list) =>

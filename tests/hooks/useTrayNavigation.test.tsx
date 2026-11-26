@@ -43,6 +43,9 @@ describe("parseTrayNavigation", () => {
     expect(parseTrayNavigation({ section: "routing" })).toEqual({
       section: "routing",
     });
+    expect(parseTrayNavigation({ intent: "gateway" })).toEqual({
+      intent: "gateway",
+    });
   });
 
   it("drops unknown targets and incomplete needs-route requests", () => {

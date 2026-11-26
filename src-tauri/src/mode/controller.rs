@@ -1970,7 +1970,7 @@ pub fn direct_provider_id(state: &AppState, app: &AppType) -> Result<Option<Stri
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppModeView {
-    /// `direct` / `route` / `stack`
+    /// `direct` / `route` / `stack` / `gateway`
     pub mode: &'static str,
     /// 客户端文件指着代理（CC Switch 运行时为真；退出时分离）
     pub attached: bool,
@@ -1981,7 +1981,9 @@ pub struct AppModeView {
 pub fn app_mode_view(state: &AppState, app: &AppType) -> Result<AppModeView, String> {
     require_proxy_app(app)?;
     let mode = current::mode_state(app);
-    let name = if !mode.is_proxy() {
+    let name = if mode.is_gateway() {
+        "gateway"
+    } else if !mode.is_proxy() {
         "direct"
     } else if app.spec().stack && settled_stack(app)?.enabled {
         "stack"

@@ -4406,7 +4406,8 @@
     "settingsHasUpdate": "设置 · CC Switch 有新版本",
     "mode": {
       "route": "路由",
-      "stack": "聚合"
+      "stack": "聚合",
+      "gateway": "网关"
     },
     "needsAttention": "需要处理",
     "back": "返回",
@@ -4476,7 +4477,8 @@
     "names": {
       "direct": "直连",
       "route": "路由",
-      "stack": "聚合"
+      "stack": "聚合",
+      "gateway": "网关"
     },
     "active": "生效中",
     "activeTitle": "{{mode}}生效中",
@@ -4510,7 +4512,9 @@
       "routeLead": "路由生效中",
       "byQueue": "按队列",
       "stackLead": "聚合生效中 · 默认",
-      "stackValue": "{{name}} · 另有 {{count}} 家共 {{models}} 个模型"
+      "stackValue": "{{name}} · 另有 {{count}} 家共 {{models}} 个模型",
+      "gatewayLead": "网关生效中",
+      "gatewayValue": "由全局网关目录选择模型"
     },
     "activate": {
       "viewing": "你在查看「{{view}}」，{{app}} 目前是{{active}}。",
@@ -4582,7 +4586,8 @@
       "title": "连接模式的区别",
       "direct": "直连：CC Switch 不经手任何请求，客户端直接连所选供应商，体验最原生。",
       "route": "路由：请求经本机 CC Switch 转发，可热切换供应商，并支持故障转移、格式转换等高级功能。",
-      "stack": "聚合：多家供应商的模型同列在 /model，在客户端内即可无感切换。"
+      "stack": "聚合：多家供应商的模型同列在 /model，在客户端内即可无感切换。",
+      "gateway": "网关：CC Switch 作为统一入口，按全局目录和两级策略在多个供应商、模型与账号之间选择，客户端无需切换供应商或重启。"
     }
   },
   "providerCard": {
@@ -4685,7 +4690,8 @@
     "exitAllTitle": "让所有应用回到直连？",
     "exitAllMessage": "在路由和聚合模式下的应用都会写回直连配置，然后停止路由服务。路由目标、队列和聚合名单会保留。",
     "exitAllConfirm": "全部回到直连",
-    "failoverHelp": "这里调各应用的超时、重试和熔断。队列在各应用页的「路由」页签里管理。"
+    "failoverHelp": "这里调各应用的超时、重试和熔断。队列在各应用页的「路由」页签里管理。",
+    "gatewayDetail": "由全局网关目录选择模型"
   },
   "quota": {
     "tierShort": "{{label}} {{value}}%",
@@ -5602,5 +5608,10 @@
     "groupMissing": "路由组不存在",
     "attachAgent": "接入 {{agent}}",
     "detachAgent": "断开 {{agent}}"
+  },
+  "gatewayMode": {
+    "title": "这个应用的模型由统一网关提供",
+    "description": "供应商、账号、模型和路由组都在全局网关页配置；在这里新增供应商不会进入网关目录。接入后可在客户端里直接切换模型，不需要再重启客户端。",
+    "open": "打开网关页"
   }
 }

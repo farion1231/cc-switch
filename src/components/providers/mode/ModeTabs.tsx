@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { Layers, Plug, Route, Settings2, Shuffle } from "lucide-react";
+import { Layers, Network, Plug, Route, Settings2, Shuffle } from "lucide-react";
 import type { AppMode } from "@/types/proxy";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,12 @@ import {
 } from "@/components/ui/sliding-indicator";
 import { cn } from "@/lib/utils";
 
-const MODE_ICON = { direct: Plug, route: Route, stack: Layers } as const;
+const MODE_ICON = {
+  direct: Plug,
+  route: Route,
+  stack: Layers,
+  gateway: Network,
+} as const;
 
 /** 模式色用于页头状态、tab、侧栏标签、当前卡片和激活条的 CTA。 */
 export const MODE_TONE: Record<
@@ -35,6 +40,12 @@ export const MODE_TONE: Record<
     text: "text-stack-text",
     dot: "bg-stack",
     border: "border-stack",
+  },
+  gateway: {
+    soft: "bg-gateway-soft",
+    text: "text-gateway-text",
+    dot: "bg-gateway",
+    border: "border-gateway",
   },
 };
 

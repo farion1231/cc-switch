@@ -109,6 +109,13 @@ async fn claude_attach_writes_gateway_url_and_detach_restores_direct() {
         None,
         "网关模式没有当前供应商，不能让直连指针冒充正在用"
     );
+    assert_eq!(
+        crate::mode::controller::app_mode_view(&state, &AppType::Claude)
+            .unwrap()
+            .mode,
+        "gateway",
+        "模式视图必须把网关作为独立模式返回，不能伪装成路由或直连"
+    );
 
     detach(&state, &AppType::Claude).await.unwrap();
     let settings: serde_json::Value =

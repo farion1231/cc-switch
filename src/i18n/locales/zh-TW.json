@@ -4406,7 +4406,8 @@
     "settingsHasUpdate": "設定 · CC Switch 有新版本",
     "mode": {
       "route": "路由",
-      "stack": "聚合"
+      "stack": "聚合",
+      "gateway": "閘道"
     },
     "needsAttention": "需要處理",
     "back": "返回",
@@ -4476,7 +4477,8 @@
     "names": {
       "direct": "直連",
       "route": "路由",
-      "stack": "聚合"
+      "stack": "聚合",
+      "gateway": "閘道"
     },
     "active": "生效中",
     "activeTitle": "{{mode}}生效中",
@@ -4510,7 +4512,9 @@
       "routeLead": "路由生效中",
       "byQueue": "依佇列",
       "stackLead": "聚合生效中 · 預設",
-      "stackValue": "{{name}} · 另有 {{count}} 家共 {{models}} 個模型"
+      "stackValue": "{{name}} · 另有 {{count}} 家共 {{models}} 個模型",
+      "gatewayLead": "閘道生效中",
+      "gatewayValue": "由全域閘道目錄選擇模型"
     },
     "activate": {
       "viewing": "你在查看「{{view}}」，{{app}} 目前是{{active}}。",
@@ -4582,7 +4586,8 @@
       "title": "連線模式的差別",
       "direct": "直連：CC Switch 不經手任何請求，用戶端直接連所選供應商，體驗最原生。",
       "route": "路由：請求經本機 CC Switch 轉發，可熱切換供應商，並支援故障轉移、格式轉換等進階功能。",
-      "stack": "聚合：多家供應商的模型同列在 /model，在用戶端內即可無感切換。"
+      "stack": "聚合：多家供應商的模型同列在 /model，在用戶端內即可無感切換。",
+      "gateway": "閘道：CC Switch 是統一入口，依全域目錄和兩層策略在多家供應商、模型與帳號之間選擇，用戶端不需切換供應商或重新啟動。"
     }
   },
   "providerCard": {
@@ -4685,7 +4690,8 @@
     "exitAllTitle": "讓所有應用回到直連？",
     "exitAllMessage": "在路由和聚合模式下的應用都會寫回直連設定，然後停止路由服務。路由目標、佇列和聚合名單會保留。",
     "exitAllConfirm": "全部回到直連",
-    "failoverHelp": "這裡調整各應用的逾時、重試和熔斷。佇列在各應用頁的「路由」分頁裡管理。"
+    "failoverHelp": "這裡調整各應用的逾時、重試和熔斷。佇列在各應用頁的「路由」分頁裡管理。",
+    "gatewayDetail": "由全域閘道目錄選擇模型"
   },
   "quota": {
     "tierShort": "{{label}} {{value}}%",
@@ -5602,5 +5608,10 @@
     "groupMissing": "路由組不存在",
     "attachAgent": "接入 {{agent}}",
     "detachAgent": "斷開 {{agent}}"
+  },
+  "gatewayMode": {
+    "title": "這個應用的模型由統一閘道提供",
+    "description": "供應商、帳號、模型和路由群組都在全域閘道頁設定；在這裡新增供應商不會進入閘道目錄。接入後可在用戶端直接切換模型，不需重新啟動用戶端。",
+    "open": "開啟閘道頁"
   }
 }

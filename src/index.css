@@ -111,6 +111,14 @@
     --stack-on: #ffffff;
     --stack-border: var(--stack-fill);
 
+    /* 网关橙：与操作色同族但更深，避免和直连蓝 / 路由青绿 / 聚合紫混淆 */
+    --gateway-fill: #c2410c;
+    --gateway-text: #9a3412;
+    --gateway-soft: #fff1e6;
+    --gateway-solid: #9a3412;
+    --gateway-on: #ffffff;
+    --gateway-border: var(--gateway-fill);
+
     --success: #16a34a;
     --success-text: #007634;
     --success-soft: #e8f7ee;
@@ -198,6 +206,13 @@
     --stack-solid: #6a52bf;
     --stack-on: #ffffff;
     --stack-border: color-mix(in srgb, var(--stack-fill) 50%, transparent);
+
+    --gateway-fill: #ea580c;
+    --gateway-text: #fdba74;
+    --gateway-soft: rgba(234, 88, 12, 0.14);
+    --gateway-solid: #b45309;
+    --gateway-on: #ffffff;
+    --gateway-border: color-mix(in srgb, var(--gateway-fill) 50%, transparent);
 
     --success: #4ade80;
     --success-text: #4ade80;

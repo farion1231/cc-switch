@@ -412,6 +412,12 @@ function modeTag(
       className: "bg-stack-soft text-stack-text",
     };
   }
+  if (status.mode === "gateway") {
+    return {
+      label: t("nav.mode.gateway"),
+      className: "bg-gateway-soft text-gateway-text",
+    };
+  }
   return null;
 }
 
@@ -436,7 +442,9 @@ function AppNavItem({
       ? t("nav.mode.route")
       : status.mode === "stack"
         ? t("nav.mode.stack")
-        : null;
+        : status.mode === "gateway"
+          ? t("nav.mode.gateway")
+          : null;
   const tip = status.alert
     ? `${name} · ${t("nav.needsAttention")}`
     : modeName
@@ -449,9 +457,11 @@ function AppNavItem({
       ? { className: "bg-danger text-action-fg", icon: AlertGlyph }
       : status.mode === "stack"
         ? { className: "bg-stack-solid text-stack-on", icon: Layers }
-        : status.mode === "route"
-          ? { className: "bg-route-solid text-route-on", icon: Route }
-          : null;
+        : status.mode === "gateway"
+          ? { className: "bg-gateway-solid text-gateway-on", icon: Network }
+          : status.mode === "route"
+            ? { className: "bg-route-solid text-route-on", icon: Route }
+            : null;
     return (
       <HoverTip content={tip} side="right" disableHoverableContent>
         <button

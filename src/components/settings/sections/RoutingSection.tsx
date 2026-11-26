@@ -403,9 +403,13 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
                 modeLabel={t(`mode.names.${mode}`)}
                 dotClass={MODE_TONE[mode].dot}
                 detail={
-                  mode === "stack"
-                    ? t("routingSettings.stackDetail", { name: routeName })
-                    : t("routingSettings.routeDetail", { name: routeName })
+                  mode === "gateway"
+                    ? t("routingSettings.gatewayDetail", {
+                        defaultValue: "由全局网关目录选择模型",
+                      })
+                    : mode === "stack"
+                      ? t("routingSettings.stackDetail", { name: routeName })
+                      : t("routingSettings.routeDetail", { name: routeName })
                 }
                 onOpen={() => onOpenApp(app)}
               />

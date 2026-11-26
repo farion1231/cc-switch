@@ -4335,7 +4335,8 @@
     "settingsHasUpdate": "Ayarlar · yeni bir CC Switch sürümü mevcut",
     "mode": {
       "route": "Yönlendirme",
-      "stack": "Birleştirme"
+      "stack": "Birleştirme",
+      "gateway": "Ağ geçidi"
     },
     "needsAttention": "Dikkat edilmesi gerekiyor",
     "back": "Geri",
@@ -4405,7 +4406,8 @@
     "names": {
       "direct": "Doğrudan",
       "route": "Yönlendirme",
-      "stack": "Birleştirme"
+      "stack": "Birleştirme",
+      "gateway": "Ağ geçidi"
     },
     "active": "aktif",
     "activeTitle": "{{mode}} aktif",
@@ -4439,7 +4441,9 @@
       "routeLead": "Yönlendirme etkin",
       "byQueue": "sıraya göre",
       "stackLead": "Birleştirme etkin · varsayılan",
-      "stackValue": "{{name}} · {{count}} sağlayıcı daha, {{models}} model"
+      "stackValue": "{{name}} · {{count}} sağlayıcı daha, {{models}} model",
+      "gatewayLead": "Ağ geçidi etkin",
+      "gatewayValue": "Modeller genel ağ geçidi kataloğundan seçilir"
     },
     "activate": {
       "viewing": "“{{view}}”yi görüntülüyorsunuz. {{app}} şu anda {{active}}'de.",
@@ -4511,7 +4515,8 @@
       "title": "Bağlantı modları nasıl farklılık gösterir?",
       "direct": "Doğrudan: CC Switch isteklerinize müdahale etmez; istemci, seçtiğiniz sağlayıcıyla kendi yerel özelliklerini kullanarak doğrudan iletişim kurar.",
       "route": "Yönlendirme: İstekler bu bilgisayardaki CC Switch üzerinden geçer; anında sağlayıcı değiştirme, yedek sağlayıcıya geçiş, biçim dönüştürme ve diğer gelişmiş özellikleri kullanabilirsiniz.",
-      "stack": "Birleştirme: Farklı sağlayıcıların modelleri /model içinde birlikte listelenir; istemci içinde modeller arasında kesintisiz geçiş yapabilirsiniz."
+      "stack": "Birleştirme: Farklı sağlayıcıların modelleri /model içinde birlikte listelenir; istemci içinde modeller arasında kesintisiz geçiş yapabilirsiniz.",
+      "gateway": "Ağ geçidi: CC Switch tek giriş noktasıdır; genel katalog ve iki katmanlı ilkelerle sağlayıcı, model ve hesaplar arasından seçer. İstemcinin sağlayıcıyı değiştirmesi veya yeniden başlatılması gerekmez."
     }
   },
   "providerCard": {
@@ -4614,7 +4619,8 @@
     "exitAllTitle": "Tüm uygulamalar doğrudan bağlantıya döndürülsün mü?",
     "exitAllMessage": "Yönlendirme veya Birleştirme modundaki uygulamaların doğrudan yapılandırmaları geri yazılır, ardından yönlendirme hizmeti durur. Rota hedefleri, kuyruklar ve birleştirme listeleri tutulur.",
     "exitAllConfirm": "Tümünü doğrudan bağlantıya döndür",
-    "failoverHelp": "Her uygulamanın zaman aşımlarını, yeniden denemelerini ve devre kesicilerini buradan ayarlayın. Kuyruklar her uygulamanın Yönlendirme sekmesinde yönetilir."
+    "failoverHelp": "Her uygulamanın zaman aşımlarını, yeniden denemelerini ve devre kesicilerini buradan ayarlayın. Kuyruklar her uygulamanın Yönlendirme sekmesinde yönetilir.",
+    "gatewayDetail": "Modeller genel ağ geçidi kataloğundan seçilir"
   },
   "quota": {
     "tierShort": "{{label}} {{value}}%",
@@ -5602,5 +5608,10 @@
     "groupMissing": "Yönlendirme grubu bulunamadı",
     "attachAgent": "{{agent}} bağla",
     "detachAgent": "{{agent}} bağlantısını kes"
+  },
+  "gatewayMode": {
+    "title": "Bu uygulamanın modelleri birleşik ağ geçidinden gelir",
+    "description": "Sağlayıcılar, hesaplar, modeller ve yönlendirme grupları genel Ağ geçidi sayfasında yapılandırılır. Burada eklenen sağlayıcı ağ geçidi kataloğuna girmez. Bağlandıktan sonra istemciyi yeniden başlatmadan model değiştirebilirsiniz.",
+    "open": "Ağ geçidini aç"
   }
 }
