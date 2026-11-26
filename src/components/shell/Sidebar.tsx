@@ -16,6 +16,7 @@ import {
   KeyRound,
   Layers,
   LayoutGrid,
+  Network,
   Puzzle,
   Route,
   Server,
@@ -274,6 +275,11 @@ function MainDirectory({
     trailingLabel?: string;
     alert?: string;
   }[] = [
+    {
+      page: "gateway",
+      label: t("nav.gateway", { defaultValue: "网关" }),
+      icon: Network,
+    },
     { page: "mcp", label: "MCP", icon: Server },
     { page: "skills", label: t("nav.skills"), icon: SkillsIcon },
     { page: "plugins", label: t("nav.plugins"), icon: Puzzle },

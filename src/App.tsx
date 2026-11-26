@@ -164,6 +164,11 @@ const UsagePage = lazy(() =>
     default: m.UsagePage,
   })),
 );
+const GatewayPage = lazy(() =>
+  import("@/components/gateway/GatewayPage").then((m) => ({
+    default: m.GatewayPage,
+  })),
+);
 const SessionManagerPage = lazy(() =>
   import("@/components/sessions/SessionManagerPage").then((m) => ({
     default: m.SessionManagerPage,
@@ -1815,6 +1820,12 @@ function App() {
 
   const renderGlobalPage = () => {
     switch (currentView) {
+      case "gateway":
+        return (
+          <Suspense fallback={null}>
+            <GatewayPage />
+          </Suspense>
+        );
       case "usage":
         return (
           <UsagePage
