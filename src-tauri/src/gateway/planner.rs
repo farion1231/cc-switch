@@ -479,100 +479,120 @@ fn qos_blocked(policy: &AccountRoutePolicy, candidate: &AccountCandidate) -> boo
     concurrency_full || rpm_full
 }
 
-/// 按组策略组合两层结果。组合器只展开已排序列表，不能重新排名。
+/// 按各成员自己的 L2 策略组合两层结果。
+///
+/// `NextAccount` 展开成员的账号；`NextMember` 只保留首个账号；`Stop` 保留首个账号并让
+/// 整个尝试序列在此结束。`StageMode` 只决定展开顺序，不能改变成员顺序。
 pub fn compose_attempts(
     stage_mode: StageMode,
     model_policy: &ModelRoutePolicy,
-    account_policy: &AccountRoutePolicy,
+    default_account_policy: &AccountRoutePolicy,
+    member_account_policies: &HashMap<String, AccountRoutePolicy>,
     models: &[RankedModel],
     accounts_by_member: &HashMap<String, Vec<RankedAccount>>,
     max_attempts: usize,
 ) -> (Vec<GatewayAttempt>, Vec<String>) {
-    let mut attempts = Vec::new();
     let mut errors = Vec::new();
     let limit = max_attempts.max(1);
-    let first = |model: &RankedModel| -> Option<GatewayAttempt> {
-        accounts_by_member
-            .get(&model.member_id)
-            .and_then(|accounts| accounts.first())
-            .map(|account| attempt(model, account, model_policy, 0))
+    let policy_for = |member_id: &str| -> &AccountRoutePolicy {
+        member_account_policies
+            .get(member_id)
+            .unwrap_or(default_account_policy)
     };
-    match account_policy.failover {
-        AccountFailover::Stop => {
-            if let Some(first_attempt) = models.first().and_then(first) {
-                attempts.push(first_attempt);
+    let mut allowed_accounts = |model: &RankedModel| -> Vec<&RankedAccount> {
+        let Some(accounts) = accounts_by_member.get(&model.member_id) else {
+            errors.push(format!("成员 {} 没有可用账号", model.member_id));
+            return Vec::new();
+        };
+        if accounts.is_empty() {
+            errors.push(format!("成员 {} 没有可用账号", model.member_id));
+            return Vec::new();
+        }
+        let policy = policy_for(&model.member_id);
+        let take = match policy.failover {
+            AccountFailover::Stop | AccountFailover::NextMember => 1,
+            AccountFailover::NextAccount => (policy.max_attempts as usize).max(1),
+        };
+        for skipped in accounts.iter().skip(take) {
+            let reason = match policy.failover {
+                AccountFailover::Stop => "Stop",
+                AccountFailover::NextMember => "NextMember",
+                AccountFailover::NextAccount => continue,
+            };
+            errors.push(format!(
+                "成员 {} 的账号 {} 因 {reason} 被跳过（skipped_by_policy）",
+                model.member_id, skipped.account_id
+            ));
+        }
+        accounts.iter().take(take).collect()
+    };
+
+    let member_accounts: Vec<(&RankedModel, Vec<&RankedAccount>)> = models
+        .iter()
+        .map(|model| (model, allowed_accounts(model)))
+        .collect();
+
+    let mut ordered: Vec<(&RankedModel, &RankedAccount)> = Vec::new();
+    match stage_mode {
+        StageMode::Separate => {
+            for (model, accounts) in &member_accounts {
+                for account in accounts {
+                    ordered.push((model, account));
+                }
             }
         }
-        AccountFailover::NextMember => {
-            for model in models {
-                if attempts.len() >= limit {
-                    break;
-                }
-                if let Some(first_attempt) = first(model) {
-                    attempts.push(first_attempt);
-                    if let Some(accounts) = accounts_by_member.get(&model.member_id) {
-                        for skipped in accounts.iter().skip(1) {
-                            errors.push(format!(
-                                "成员 {} 的账号 {} 因 NextMember 被跳过",
-                                model.member_id, skipped.account_id
-                            ));
-                        }
+        StageMode::Interleave => {
+            let max_len = member_accounts
+                .iter()
+                .map(|(_, accounts)| accounts.len())
+                .max()
+                .unwrap_or(0);
+            for round in 0..max_len {
+                for (model, accounts) in &member_accounts {
+                    if let Some(account) = accounts.get(round) {
+                        ordered.push((model, account));
                     }
-                }
-                if model_policy.failover == ModelFailover::Stop {
-                    break;
                 }
             }
         }
-        AccountFailover::NextAccount => match stage_mode {
-            StageMode::Separate => {
-                for model in models {
-                    let Some(accounts) = accounts_by_member.get(&model.member_id) else {
-                        errors.push(format!("成员 {} 没有可用账号", model.member_id));
-                        continue;
-                    };
-                    if accounts.is_empty() {
-                        errors.push(format!("成员 {} 没有可用账号", model.member_id));
-                        continue;
-                    }
-                    for account in accounts {
-                        if attempts.len() >= limit {
-                            break;
-                        }
-                        attempts.push(attempt(model, account, model_policy, attempts.len()));
-                    }
-                    if model_policy.failover == ModelFailover::Stop {
-                        break;
-                    }
-                }
-            }
-            StageMode::Interleave => {
-                let mut round = 0usize;
-                loop {
-                    let mut pushed = false;
-                    for model in models {
-                        if attempts.len() >= limit {
-                            break;
-                        }
-                        if let Some(account) = accounts_by_member
-                            .get(&model.member_id)
-                            .and_then(|accounts| accounts.get(round))
-                        {
-                            attempts.push(attempt(model, account, model_policy, attempts.len()));
-                            pushed = true;
-                        }
-                    }
-                    if !pushed || attempts.len() >= limit {
-                        break;
-                    }
-                    round += 1;
-                    if model_policy.failover == ModelFailover::Stop {
-                        break;
-                    }
-                }
-            }
-        },
     }
+
+    // Stop 是成员级终止：排到该成员第一个账号之后，不再尝试任何成员。
+    let stop_member = models.iter().find(|model| {
+        policy_for(&model.member_id).failover == AccountFailover::Stop
+            && accounts_by_member
+                .get(&model.member_id)
+                .is_some_and(|accounts| !accounts.is_empty())
+    });
+    if let Some(stop_member) = stop_member {
+        let position = ordered
+            .iter()
+            .position(|(model, _)| model.member_id == stop_member.member_id)
+            .unwrap_or(ordered.len());
+        ordered.truncate(position.saturating_add(1));
+    }
+    if model_policy.failover == ModelFailover::Stop {
+        if let Some(first_member) = models
+            .iter()
+            .find(|model| {
+                accounts_by_member
+                    .get(&model.member_id)
+                    .is_some_and(|accounts| !accounts.is_empty())
+            })
+            .map(|model| model.member_id.as_str())
+        {
+            // 交错模式里同一成员的账号可能被其他成员隔开，不能按位置截断；
+            // 保留首个成员的全部账号，只移除其他成员。
+            ordered.retain(|(model, _)| model.member_id == first_member);
+        }
+    }
+
+    let attempts = ordered
+        .into_iter()
+        .take(limit)
+        .enumerate()
+        .map(|(index, (model, account))| attempt(model, account, model_policy, index))
+        .collect();
     (attempts, errors)
 }
 
@@ -816,6 +836,7 @@ pub fn plan_with_state(
     }
     let mut account_decisions = HashMap::<String, Vec<GatewayDecision>>::new();
     let mut accounts_by_member = HashMap::new();
+    let mut member_account_policies = HashMap::new();
     let default_account_policy = snapshot.group.account_policy.clone();
     for model in &models {
         let (mut candidates, policy) = account_candidates_for(snapshot, &model.member_id);
@@ -833,6 +854,7 @@ pub fn plan_with_state(
         for (index, account) in accounts.iter_mut().enumerate() {
             account.rank = index as i64;
         }
+        member_account_policies.insert(model.member_id.clone(), policy);
         account_decisions.insert(model.member_id.clone(), account_decision);
         accounts_by_member.insert(model.member_id.clone(), accounts);
     }
@@ -841,14 +863,49 @@ pub fn plan_with_state(
             decisions.extend(decisions_for_member);
         }
     }
-    let (attempts, errors) = compose_attempts(
+    let (attempts, mut errors) = compose_attempts(
         snapshot.group.stage_mode,
         &snapshot.group.model_policy,
         &default_account_policy,
+        &member_account_policies,
         &models,
         &accounts_by_member,
         snapshot.group.model_policy.max_attempts as usize,
     );
+    let mut fatal_error = None;
+    if snapshot.group.model_policy.affinity == crate::gateway::types::AffinityMode::SessionStrict {
+        if let Some(sticky) = &state.model_affinity {
+            if !models.iter().any(|model| &model.member_id == sticky) {
+                fatal_error = Some(format!(
+                    "严格会话亲和：成员 {sticky} 当前不可用，拒绝回退到其他成员"
+                ));
+            }
+        }
+    }
+    let mut attempts = attempts;
+    if fatal_error.is_none() {
+        if let Some(first) = attempts.first() {
+            let member_id = first.member_id.clone();
+            let account_id = first.account_id.clone();
+            let policy = member_account_policies
+                .get(&member_id)
+                .unwrap_or(&default_account_policy);
+            let key = format!("{}:{}:{}", input.group_id, member_id, input.session_id);
+            if policy.affinity == crate::gateway::types::AffinityMode::SessionStrict {
+                if let Some(sticky) = state.account_affinity.get(&key) {
+                    if sticky != &account_id {
+                        fatal_error = Some(format!(
+                            "严格会话亲和：账号 {sticky} 当前不可用，拒绝回退到 {account_id}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(error) = &fatal_error {
+        errors.push(error.clone());
+        attempts.clear();
+    }
     let trace = GatewayTrace {
         request_id: format!("{}-{}", input.agent_id, input.now),
         app: input.app.clone(),
@@ -881,17 +938,20 @@ pub fn plan_with_state(
             });
         }
     }
-    if matches!(
-        snapshot.group.account_policy.affinity,
-        crate::gateway::types::AffinityMode::Session
-            | crate::gateway::types::AffinityMode::SessionStrict
-    ) {
-        if let (Some(member_id), Some(account_id)) = (&selected_member, &selected_account) {
+    if let (Some(member_id), Some(account_id)) = (&selected_member, &selected_account) {
+        let policy = member_account_policies
+            .get(member_id)
+            .unwrap_or(&default_account_policy);
+        if matches!(
+            policy.affinity,
+            crate::gateway::types::AffinityMode::Session
+                | crate::gateway::types::AffinityMode::SessionStrict
+        ) {
             affinity_updates.push(GatewayAffinityUpdate {
                 stage: RouteStage::Account,
                 key: format!("{}:{}:{}", input.group_id, member_id, input.session_id),
                 target_id: account_id.clone(),
-                expires_at: now + snapshot.group.account_policy.affinity_ttl_seconds as i64,
+                expires_at: now + policy.affinity_ttl_seconds as i64,
             });
         }
     }
@@ -900,6 +960,8 @@ pub fn plan_with_state(
         trace,
         model_policy: snapshot.group.model_policy.clone(),
         account_policy: default_account_policy,
+        member_account_policies,
+        fatal_error,
         selected_member,
         selected_account,
         affinity_updates,
@@ -1258,6 +1320,60 @@ mod tests {
     }
 
     #[test]
+    fn member_override_controls_its_own_account_failover() {
+        let mut snapshot = snapshot();
+        snapshot.members[0].member.account_policy_override = Some(AccountRoutePolicy {
+            failover: AccountFailover::NextMember,
+            strategy: AccountStrategy::Order,
+            ..AccountRoutePolicy::default()
+        });
+        snapshot.group.account_policy.strategy = AccountStrategy::Order;
+        snapshot.members[1].accounts.push(account("B", "b2"));
+        let plan = plan(&input(), &snapshot);
+        assert_eq!(
+            plan.attempts
+                .iter()
+                .map(|attempt| attempt.account_id.as_str())
+                .collect::<Vec<_>>(),
+            ["a1", "b1", "b2"],
+            "A 覆盖为 NextMember 只跳过 A/a2，B 仍按默认 NextAccount 使用 b1、b2"
+        );
+        assert_eq!(
+            plan.account_policy_for("A").failover,
+            AccountFailover::NextMember
+        );
+        assert_eq!(
+            plan.account_policy_for("B").failover,
+            AccountFailover::NextAccount
+        );
+        assert!(plan
+            .trace
+            .errors
+            .iter()
+            .any(|error| error.contains("a2") && error.contains("skipped_by_policy")));
+    }
+
+    #[test]
+    fn member_stop_policy_truncates_after_its_first_account() {
+        let mut snapshot = snapshot();
+        snapshot.members[0].member.account_policy_override = Some(AccountRoutePolicy {
+            failover: AccountFailover::Stop,
+            strategy: AccountStrategy::Order,
+            ..AccountRoutePolicy::default()
+        });
+        snapshot.group.account_policy.strategy = AccountStrategy::Order;
+        let plan = plan(&input(), &snapshot);
+        assert_eq!(
+            plan.attempts
+                .iter()
+                .map(|attempt| attempt.account_id.as_str())
+                .collect::<Vec<_>>(),
+            ["a1"],
+            "A 的 Stop 只试 a1，不再尝试 A 的第二个账号或成员 B"
+        );
+    }
+
+    #[test]
     fn empty_account_list_is_reported() {
         let snapshot = GatewayGroupSnapshot {
             members: vec![member("A", vec![]), member("B", vec![account("B", "b1")])],
@@ -1312,6 +1428,24 @@ mod routing_matrix_tests {
             "Interleave must be implemented, not reported as unsupported: {:?}",
             plan.trace.errors
         );
+    }
+
+    #[test]
+    fn model_stop_in_interleave_keeps_all_accounts_of_the_first_member() {
+        let mut snapshot = snapshot();
+        snapshot.group.stage_mode = StageMode::Interleave;
+        snapshot.group.model_policy.failover = crate::gateway::types::ModelFailover::Stop;
+        snapshot.group.account_policy.failover = AccountFailover::NextAccount;
+        let plan = plan(&input(), &snapshot);
+        assert_eq!(
+            plan.attempts
+                .iter()
+                .map(|a| a.account_id.as_str())
+                .collect::<Vec<_>>(),
+            ["a1", "a2"],
+            "模型层 Stop 只限制成员，不截掉首个成员的第二个账号"
+        );
+        assert!(plan.attempts.iter().all(|attempt| attempt.member_id == "A"));
     }
 
     #[test]
@@ -1377,5 +1511,42 @@ mod routing_matrix_tests {
         snapshot.group.account_policy.affinity = AffinityMode::Off;
         let plan = plan(&input(), &snapshot);
         assert!(plan.affinity_updates.is_empty());
+    }
+
+    #[test]
+    fn strict_member_affinity_fails_when_the_sticky_member_is_unavailable() {
+        let snapshot = snapshot();
+        let state = GatewayPlannerState {
+            model_affinity: Some("gone".into()),
+            ..GatewayPlannerState::default()
+        };
+        let mut snapshot = snapshot;
+        snapshot.group.model_policy.affinity = AffinityMode::SessionStrict;
+        let plan = plan_with_state(&input(), &snapshot, &state);
+        assert!(plan.attempts.is_empty());
+        assert!(plan
+            .fatal_error
+            .as_deref()
+            .is_some_and(|error| error.contains("严格会话亲和")));
+    }
+
+    #[test]
+    fn strict_account_affinity_fails_when_the_sticky_account_is_unavailable() {
+        let mut snapshot = snapshot();
+        snapshot.group.model_policy.affinity = AffinityMode::Session;
+        snapshot.group.account_policy.affinity = AffinityMode::SessionStrict;
+        let state = GatewayPlannerState {
+            model_affinity: Some("B".into()),
+            account_affinity: [("g:B:s".to_string(), "b-missing".to_string())]
+                .into_iter()
+                .collect(),
+            ..GatewayPlannerState::default()
+        };
+        let plan = plan_with_state(&input(), &snapshot, &state);
+        assert!(plan.attempts.is_empty());
+        assert!(plan
+            .fatal_error
+            .as_deref()
+            .is_some_and(|error| error.contains("严格会话亲和")));
     }
 }

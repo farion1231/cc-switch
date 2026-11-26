@@ -560,8 +560,24 @@ pub struct GatewayPlan {
     pub attempts: Vec<GatewayAttempt>,
     pub trace: GatewayTrace,
     pub model_policy: ModelRoutePolicy,
+    /// 组默认的账号策略；成员没有覆盖时使用。
     pub account_policy: AccountRoutePolicy,
+    /// 每个成员实际生效的账号策略。执行器按 attempt 的成员读取，不能再统一用组默认值。
+    #[serde(default)]
+    pub member_account_policies: std::collections::HashMap<String, AccountRoutePolicy>,
+    /// 严格亲和缺失等不能回退的规划错误；有值时 `attempts` 为空。
+    #[serde(default)]
+    pub fatal_error: Option<String>,
     pub selected_member: Option<String>,
     pub selected_account: Option<String>,
     pub affinity_updates: Vec<GatewayAffinityUpdate>,
+}
+
+impl GatewayPlan {
+    /// 某个成员实际生效的 L2 策略；成员没有覆盖时回落到组默认值。
+    pub fn account_policy_for(&self, member_id: &str) -> &AccountRoutePolicy {
+        self.member_account_policies
+            .get(member_id)
+            .unwrap_or(&self.account_policy)
+    }
 }

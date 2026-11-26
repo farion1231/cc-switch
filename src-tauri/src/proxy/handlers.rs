@@ -3648,6 +3648,9 @@ fn gateway_prepare_with_model(
         .gateway_runtime
         .snapshot(&snapshot.group.id, session_id, input.now);
     let plan = crate::gateway::planner::plan_with_state(&input, &snapshot, &runtime_state);
+    if let Some(error) = &plan.fatal_error {
+        return Err(gateway_request_error(error.clone()));
+    }
     if plan.attempts.is_empty() {
         return Err(ProxyError::NoAvailableProvider);
     }
@@ -3778,15 +3781,16 @@ fn gateway_apply_success_runtime(
             expires_at: now + plan.model_policy.affinity_ttl_seconds as i64,
         });
     }
+    let account_policy = plan.account_policy_for(&attempt.member_id);
     if matches!(
-        plan.account_policy.affinity,
+        account_policy.affinity,
         AffinityMode::Session | AffinityMode::SessionStrict
     ) {
         updates.push(GatewayAffinityUpdate {
             stage: RouteStage::Account,
             key: format!("{}:{}:{session_id}", plan.trace.group_id, attempt.member_id),
             target_id: attempt.account_id.clone(),
-            expires_at: now + plan.account_policy.affinity_ttl_seconds as i64,
+            expires_at: now + account_policy.affinity_ttl_seconds as i64,
         });
     }
     state.gateway_runtime.apply_affinity_updates(&updates);
@@ -3801,11 +3805,13 @@ fn gateway_apply_success_runtime(
 fn gateway_acquire_attempt(
     state: &ProxyState,
     plan: &crate::gateway::types::GatewayPlan,
+    member_id: &str,
     account_id: &str,
 ) -> bool {
+    let policy = plan.account_policy_for(member_id);
     state
         .gateway_runtime
-        .try_acquire_account(account_id, plan.account_policy.max_concurrency)
+        .try_acquire_account(account_id, policy.max_concurrency)
 }
 
 fn gateway_session(headers: &axum::http::HeaderMap, body: &Value, kind: &str) -> String {
@@ -3879,6 +3885,7 @@ pub async fn handle_gateway_messages(
     let mut last_error = None;
     for attempt in &plan.attempts {
         let (provider_entry, offering, account) = gateway_attempt_parts(&snapshot, attempt)?;
+        let account_policy = plan.account_policy_for(&attempt.member_id);
         let provider = crate::gateway::executor::materialize_provider(
             &state.db,
             provider_entry,
@@ -3887,7 +3894,7 @@ pub async fn handle_gateway_messages(
             account,
         )
         .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
-        if !gateway_acquire_attempt(&state, &plan, &account.id) {
+        if !gateway_acquire_attempt(&state, &plan, &attempt.member_id, &account.id) {
             last_error = Some(ProxyError::NoAvailableProvider);
             continue;
         }
@@ -3902,9 +3909,9 @@ pub async fn handle_gateway_messages(
             requested_model.clone(),
             session_id.clone(),
             true,
-            plan.account_policy.first_token_timeout_ms,
-            plan.account_policy.idle_timeout_ms,
-            plan.account_policy.total_timeout_ms,
+            account_policy.first_token_timeout_ms,
+            account_policy.idle_timeout_ms,
+            account_policy.total_timeout_ms,
         )
         .await?;
         let forwarder = ctx.create_forwarder(&state);
@@ -3969,13 +3976,8 @@ pub async fn handle_gateway_messages(
                 .await;
             }
             Err(mut error) => {
-                gateway_record_attempt_failure(
-                    &state,
-                    &account.id,
-                    &plan.account_policy,
-                    &error.error,
-                )
-                .await;
+                gateway_record_attempt_failure(&state, &account.id, account_policy, &error.error)
+                    .await;
                 if let Some(provider) = error.provider.take() {
                     ctx.provider = provider;
                 }
@@ -4022,6 +4024,7 @@ pub async fn handle_gateway_chat(
     let mut last_error = None;
     for attempt in &plan.attempts {
         let (provider_entry, offering, account) = gateway_attempt_parts(&snapshot, attempt)?;
+        let account_policy = plan.account_policy_for(&attempt.member_id);
         let provider = crate::gateway::executor::materialize_provider(
             &state.db,
             provider_entry,
@@ -4030,7 +4033,7 @@ pub async fn handle_gateway_chat(
             account,
         )
         .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
-        if !gateway_acquire_attempt(&state, &plan, &account.id) {
+        if !gateway_acquire_attempt(&state, &plan, &attempt.member_id, &account.id) {
             last_error = Some(ProxyError::NoAvailableProvider);
             continue;
         }
@@ -4045,9 +4048,9 @@ pub async fn handle_gateway_chat(
             requested_model.clone(),
             session_id.clone(),
             true,
-            plan.account_policy.first_token_timeout_ms,
-            plan.account_policy.idle_timeout_ms,
-            plan.account_policy.total_timeout_ms,
+            account_policy.first_token_timeout_ms,
+            account_policy.idle_timeout_ms,
+            account_policy.total_timeout_ms,
         )
         .await?;
         let forwarder = ctx.create_forwarder(&state);
@@ -4087,13 +4090,8 @@ pub async fn handle_gateway_chat(
                 .await;
             }
             Err(mut error) => {
-                gateway_record_attempt_failure(
-                    &state,
-                    &account.id,
-                    &plan.account_policy,
-                    &error.error,
-                )
-                .await;
+                gateway_record_attempt_failure(&state, &account.id, account_policy, &error.error)
+                    .await;
                 if let Some(provider) = error.provider.take() {
                     ctx.provider = provider;
                 }
@@ -4146,6 +4144,7 @@ pub async fn handle_gateway_gemini(
     let mut last_error = None;
     for attempt in &plan.attempts {
         let (provider_entry, offering, account) = gateway_attempt_parts(&snapshot, attempt)?;
+        let account_policy = plan.account_policy_for(&attempt.member_id);
         let provider = crate::gateway::executor::materialize_provider(
             &state.db,
             provider_entry,
@@ -4154,7 +4153,7 @@ pub async fn handle_gateway_gemini(
             account,
         )
         .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
-        if !gateway_acquire_attempt(&state, &plan, &account.id) {
+        if !gateway_acquire_attempt(&state, &plan, &attempt.member_id, &account.id) {
             last_error = Some(ProxyError::NoAvailableProvider);
             continue;
         }
@@ -4172,9 +4171,9 @@ pub async fn handle_gateway_gemini(
             requested_model.clone(),
             session_id.clone(),
             true,
-            plan.account_policy.first_token_timeout_ms,
-            plan.account_policy.idle_timeout_ms,
-            plan.account_policy.total_timeout_ms,
+            account_policy.first_token_timeout_ms,
+            account_policy.idle_timeout_ms,
+            account_policy.total_timeout_ms,
         )
         .await?;
         ctx.request_model = requested_model.clone();
@@ -4215,13 +4214,8 @@ pub async fn handle_gateway_gemini(
                 .await;
             }
             Err(mut error) => {
-                gateway_record_attempt_failure(
-                    &state,
-                    &account.id,
-                    &plan.account_policy,
-                    &error.error,
-                )
-                .await;
+                gateway_record_attempt_failure(&state, &account.id, account_policy, &error.error)
+                    .await;
                 if let Some(provider) = error.provider.take() {
                     ctx.provider = provider;
                 }
@@ -4271,6 +4265,7 @@ pub async fn handle_gateway_responses(
     let mut last_error = None;
     for attempt in &plan.attempts {
         let (provider_entry, offering, account) = gateway_attempt_parts(&snapshot, attempt)?;
+        let account_policy = plan.account_policy_for(&attempt.member_id);
         let provider = crate::gateway::executor::materialize_provider(
             &state.db,
             provider_entry,
@@ -4279,7 +4274,7 @@ pub async fn handle_gateway_responses(
             account,
         )
         .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
-        if !gateway_acquire_attempt(&state, &plan, &account.id) {
+        if !gateway_acquire_attempt(&state, &plan, &attempt.member_id, &account.id) {
             last_error = Some(ProxyError::NoAvailableProvider);
             continue;
         }
@@ -4294,9 +4289,9 @@ pub async fn handle_gateway_responses(
             requested_model.clone(),
             session_id.clone(),
             true,
-            plan.account_policy.first_token_timeout_ms,
-            plan.account_policy.idle_timeout_ms,
-            plan.account_policy.total_timeout_ms,
+            account_policy.first_token_timeout_ms,
+            account_policy.idle_timeout_ms,
+            account_policy.total_timeout_ms,
         )
         .await?;
         let forwarder = ctx.create_forwarder(&state);
@@ -4394,13 +4389,8 @@ pub async fn handle_gateway_responses(
                 .await;
             }
             Err(mut error) => {
-                gateway_record_attempt_failure(
-                    &state,
-                    &account.id,
-                    &plan.account_policy,
-                    &error.error,
-                )
-                .await;
+                gateway_record_attempt_failure(&state, &account.id, account_policy, &error.error)
+                    .await;
                 if let Some(provider) = error.provider.take() {
                     ctx.provider = provider;
                 }
