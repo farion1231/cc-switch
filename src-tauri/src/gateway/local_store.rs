@@ -108,8 +108,10 @@ mod tests {
     use super::*;
     use crate::gateway::auth::verify_token;
     use crate::test_support::TestHome;
+    use serial_test::serial;
 
     #[test]
+    #[serial]
     fn token_is_persisted_privately_and_verified() {
         let _home = TestHome::new();
         let db = Database::memory().unwrap();
@@ -129,6 +131,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn rotation_revokes_the_old_token_and_updates_the_file() {
         let _home = TestHome::new();
         let db = Database::memory().unwrap();

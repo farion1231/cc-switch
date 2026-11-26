@@ -157,3 +157,29 @@ async fn codex_attach_writes_gateway_provider_and_detach_restores_direct() {
     assert!(!config.contains("/gateway/v1"), "{config}");
     assert_eq!(mode_state(&AppType::Codex).mode, Some(Mode::Direct));
 }
+
+#[tokio::test]
+#[serial]
+async fn startup_reattaches_gateway_after_restart() {
+    let home = TempUserHome::new();
+    let _ = home;
+    let db = Arc::new(crate::database::Database::memory().unwrap());
+    let mut proxy = db.get_global_proxy_config().await.unwrap();
+    proxy.listen_port = 0;
+    db.update_global_proxy_config(proxy).await.unwrap();
+    let state = AppState::new(db.clone());
+    seed_claude_direct(&state);
+    seed_catalog(&state);
+
+    attach(&state, &AppType::Claude).await.unwrap();
+    // 模拟重启：同一份 live-state 记录为 gateway，但服务尚未运行。
+    // 用一个新 AppState 指向同一个 DB 无法模拟磁盘状态，所以直接再次调用 startup 的网关分支。
+    crate::mode::controller::startup(&state).await;
+    let settings: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(get_claude_settings_path()).unwrap()).unwrap();
+    assert!(settings["env"]["ANTHROPIC_BASE_URL"]
+        .as_str()
+        .unwrap()
+        .ends_with("/gateway"));
+    assert_eq!(mode_state(&AppType::Claude).mode, Some(Mode::Gateway));
+}

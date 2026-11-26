@@ -13,6 +13,142 @@ fn now_ts() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
+/// 把授权中心的一个托管账号同步为网关账号引用。
+///
+/// 只记录引用，不复制令牌；账号实体仍由授权中心管理。删除账号时只停用引用，保住历史
+/// trace 的关联。
+pub fn sync_managed_account(
+    db: &Database,
+    auth_provider: &str,
+    account_id: &str,
+    label: &str,
+    enabled: bool,
+) -> Result<(), AppError> {
+    let provider_id = format!("auth-{auth_provider}");
+    let provider_name = match auth_provider {
+        "claude_official" => "Claude 官方账号",
+        "codex_oauth" => "ChatGPT / Codex 订阅",
+        "github_copilot" => "GitHub Copilot",
+        "xai_oauth" => "xAI / Grok",
+        _ => auth_provider,
+    };
+    let protocol = match auth_provider {
+        "claude_official" => crate::gateway::types::UpstreamProtocol::AnthropicMessages,
+        _ => crate::gateway::types::UpstreamProtocol::OpenAiResponses,
+    };
+    let now = now_ts();
+    let providers = db.gateway_list_providers()?;
+    if !providers.iter().any(|provider| provider.id == provider_id) {
+        db.gateway_upsert_provider(&crate::gateway::types::GatewayProvider {
+            id: provider_id.clone(),
+            name: provider_name.to_string(),
+            protocol,
+            base_url: match auth_provider {
+                "claude_official" => "https://api.anthropic.com".to_string(),
+                "codex_oauth" => "https://chatgpt.com/backend-api/codex".to_string(),
+                "github_copilot" => "https://api.githubcopilot.com".to_string(),
+                "xai_oauth" => "https://api.x.ai/v1".to_string(),
+                _ => String::new(),
+            },
+            headers: Default::default(),
+            proxy_url: None,
+            extra_body: serde_json::json!({}),
+            enabled: true,
+            source_kind: Some("auth_center".into()),
+            source_ref: Some(auth_provider.to_string()),
+            source_fingerprint: None,
+            created_at: now,
+            updated_at: now,
+        })?;
+    }
+    let accounts = db.gateway_list_accounts()?;
+    let existing = accounts.iter().find(|account| {
+        account.provider_id == provider_id
+            && account.managed_account_id.as_deref() == Some(account_id)
+    });
+    let id = existing
+        .map(|account| account.id.clone())
+        .unwrap_or_else(|| format!("auth-{auth_provider}-{account_id}"));
+    let kind = match auth_provider {
+        "claude_official" => crate::gateway::types::GatewayCredentialKind::ClaudeOauth,
+        "codex_oauth" => crate::gateway::types::GatewayCredentialKind::CodexOauth,
+        "github_copilot" => crate::gateway::types::GatewayCredentialKind::Copilot,
+        "xai_oauth" => crate::gateway::types::GatewayCredentialKind::XaiOauth,
+        _ => crate::gateway::types::GatewayCredentialKind::ApiKey,
+    };
+    db.gateway_upsert_account(&crate::gateway::types::GatewayAccount {
+        id,
+        provider_id,
+        label: label.to_string(),
+        kind,
+        credential_key: format!("managed-{auth_provider}-{account_id}"),
+        auth_provider: Some(auth_provider.to_string()),
+        managed_account_id: Some(account_id.to_string()),
+        enabled,
+        weight: existing.map(|account| account.weight).unwrap_or(1),
+        draining: false,
+        source_kind: Some("auth_center".into()),
+        source_ref: Some(format!("{auth_provider}:{account_id}")),
+        source_fingerprint: None,
+        created_at: existing.map(|account| account.created_at).unwrap_or(now),
+        updated_at: now,
+    })?;
+    Ok(())
+}
+
+/// 用授权中心的当前账号表刷新网关引用：新增/更新现有账号，停用已不存在的账号。
+///
+/// 该函数幂等；不读取也不保存令牌。
+pub fn sync_managed_accounts(
+    db: &Database,
+    auth_provider: &str,
+    accounts: &[(String, String, bool)],
+) -> Result<(), AppError> {
+    for (id, label, enabled) in accounts {
+        sync_managed_account(db, auth_provider, id, label, *enabled)?;
+    }
+    let present: std::collections::HashSet<&str> =
+        accounts.iter().map(|(id, _, _)| id.as_str()).collect();
+    for existing in db.gateway_list_accounts()? {
+        if existing.auth_provider.as_deref() != Some(auth_provider) {
+            continue;
+        }
+        let Some(managed_id) = existing.managed_account_id.as_deref() else {
+            continue;
+        };
+        if !present.contains(managed_id) && existing.enabled {
+            disable_managed_account(db, auth_provider, managed_id)?;
+        }
+    }
+    Ok(())
+}
+
+/// 账号从授权中心删除：只停用引用并标记需要重新登录，不删除 provider/offering。
+pub fn disable_managed_account(
+    db: &Database,
+    auth_provider: &str,
+    account_id: &str,
+) -> Result<(), AppError> {
+    let accounts = db.gateway_list_accounts()?;
+    let Some(account) = accounts.iter().find(|account| {
+        account.managed_account_id.as_deref() == Some(account_id)
+            && account.auth_provider.as_deref() == Some(auth_provider)
+    }) else {
+        return Ok(());
+    };
+    db.gateway_upsert_account(&crate::gateway::types::GatewayAccount {
+        enabled: false,
+        ..account.clone()
+    })?;
+    db.gateway_set_account_state(&crate::gateway::types::GatewayAccountState {
+        account_id: account.id.clone(),
+        needs_reauth: true,
+        updated_at: now_ts(),
+        ..crate::gateway::types::GatewayAccountState::default()
+    })?;
+    Ok(())
+}
+
 /// 按组 id 或客户端 id 找组。先认 id，再认 `client_id`。
 pub fn find_group(
     db: &Database,
@@ -270,5 +406,82 @@ mod tests {
         assert!(resolve_agent_group(&db, "claude", Some("does-not-exist"))
             .unwrap()
             .is_none());
+    }
+}
+
+#[cfg(test)]
+mod managed_account_sync_tests {
+    use super::*;
+
+    #[test]
+    fn auth_center_account_becomes_a_gateway_reference_without_a_token() {
+        let db = Database::memory().unwrap();
+        sync_managed_account(&db, "codex_oauth", "acct-1", "me@example", true).unwrap();
+        let accounts = db.gateway_list_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].managed_account_id.as_deref(), Some("acct-1"));
+        assert_eq!(
+            accounts[0].kind,
+            crate::gateway::types::GatewayCredentialKind::CodexOauth
+        );
+        assert!(db
+            .gateway_get_secret(&accounts[0].credential_key)
+            .unwrap()
+            .is_none());
+        disable_managed_account(&db, "codex_oauth", "acct-1").unwrap();
+        let disabled = db.gateway_list_accounts().unwrap();
+        assert!(!disabled[0].enabled);
+        assert!(
+            db.gateway_get_account_state(&disabled[0].id)
+                .unwrap()
+                .unwrap()
+                .needs_reauth
+        );
+    }
+
+    #[test]
+    fn resync_keeps_account_id_and_weight() {
+        let db = Database::memory().unwrap();
+        sync_managed_account(&db, "claude_official", "acct-1", "first", true).unwrap();
+        let before = db.gateway_list_accounts().unwrap()[0].id.clone();
+        sync_managed_account(&db, "claude_official", "acct-1", "renamed", true).unwrap();
+        let after = db.gateway_list_accounts().unwrap();
+        assert_eq!(after.len(), 1, "同一授权账号不能重复建引用");
+        assert_eq!(after[0].id, before);
+        assert_eq!(after[0].label, "renamed");
+    }
+}
+
+#[cfg(test)]
+mod managed_account_refresh_tests {
+    use super::*;
+
+    #[test]
+    fn refresh_adds_new_and_disables_missing_accounts() {
+        let db = Database::memory().unwrap();
+        sync_managed_accounts(
+            &db,
+            "codex_oauth",
+            &[
+                ("a".into(), "A".into(), true),
+                ("b".into(), "B".into(), true),
+            ],
+        )
+        .unwrap();
+        assert_eq!(db.gateway_list_accounts().unwrap().len(), 2);
+
+        sync_managed_accounts(&db, "codex_oauth", &[("b".into(), "B2".into(), true)]).unwrap();
+        let accounts = db.gateway_list_accounts().unwrap();
+        let a = accounts
+            .iter()
+            .find(|account| account.managed_account_id.as_deref() == Some("a"))
+            .unwrap();
+        let b = accounts
+            .iter()
+            .find(|account| account.managed_account_id.as_deref() == Some("b"))
+            .unwrap();
+        assert!(!a.enabled, "removed auth account must be disabled");
+        assert!(b.enabled);
+        assert_eq!(b.label, "B2");
     }
 }

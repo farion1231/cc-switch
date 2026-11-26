@@ -506,6 +506,7 @@ pub async fn auth_cancel_login(
 #[tauri::command(rename_all = "camelCase")]
 pub async fn auth_get_status(
     auth_provider: String,
+    app_state: State<'_, AppState>,
     copilot_state: State<'_, CopilotAuthState>,
     codex_state: State<'_, CodexOAuthState>,
     xai_state: State<'_, XaiOAuthState>,
@@ -515,123 +516,158 @@ pub async fn auth_get_status(
     claude_state: State<'_, ClaudeAccountState>,
 ) -> Result<ManagedAuthStatus, String> {
     let auth_provider = ensure_auth_provider(&auth_provider)?;
-    match auth_provider {
-        AUTH_PROVIDER_GITHUB_COPILOT => {
-            let auth_manager = copilot_state.0.read().await;
-            let status = auth_manager.get_status().await;
-            let default_account_id = status.default_account_id.clone();
-            Ok(ManagedAuthStatus {
-                provider: auth_provider.to_string(),
-                authenticated: status.authenticated,
-                default_account_id: default_account_id.clone(),
-                migration_error: status.migration_error,
-                accounts: status
-                    .accounts
-                    .into_iter()
-                    .map(|account| {
-                        map_account(auth_provider, account, default_account_id.as_deref())
-                    })
-                    .collect(),
-            })
+    let result: Result<ManagedAuthStatus, String> = async {
+        match auth_provider {
+            AUTH_PROVIDER_GITHUB_COPILOT => {
+                let auth_manager = copilot_state.0.read().await;
+                let status = auth_manager.get_status().await;
+                let default_account_id = status.default_account_id.clone();
+                Ok(ManagedAuthStatus {
+                    provider: auth_provider.to_string(),
+                    authenticated: status.authenticated,
+                    default_account_id: default_account_id.clone(),
+                    migration_error: status.migration_error,
+                    accounts: status
+                        .accounts
+                        .into_iter()
+                        .map(|account| {
+                            map_account(auth_provider, account, default_account_id.as_deref())
+                        })
+                        .collect(),
+                })
+            }
+            AUTH_PROVIDER_CODEX_OAUTH => {
+                let auth_manager = &codex_state.0;
+                let status = auth_manager.get_status().await;
+                let default_account_id = status.default_account_id.clone();
+                Ok(ManagedAuthStatus {
+                    provider: auth_provider.to_string(),
+                    authenticated: status.authenticated,
+                    default_account_id: default_account_id.clone(),
+                    migration_error: None,
+                    accounts: status
+                        .accounts
+                        .into_iter()
+                        .map(|account| {
+                            map_account(auth_provider, account, default_account_id.as_deref())
+                        })
+                        .collect(),
+                })
+            }
+            AUTH_PROVIDER_XAI_OAUTH => {
+                let auth_manager = xai_state.0.read().await;
+                let status = auth_manager.get_status().await;
+                let default_account_id = status.default_account_id.clone();
+                Ok(ManagedAuthStatus {
+                    provider: auth_provider.to_string(),
+                    authenticated: status.authenticated,
+                    default_account_id: default_account_id.clone(),
+                    migration_error: None,
+                    accounts: status
+                        .accounts
+                        .into_iter()
+                        .map(|account| map_xai_account(account, default_account_id.as_deref()))
+                        .collect(),
+                })
+            }
+            // 「默认账号」在这里是 agy 当前登录的那个号
+            AUTH_PROVIDER_AGY_OAUTH => {
+                let status = agy_state.0.status().await?;
+                let current = status.current_account_id;
+                Ok(ManagedAuthStatus {
+                    provider: auth_provider.to_string(),
+                    authenticated: !status.accounts.is_empty(),
+                    default_account_id: current.clone(),
+                    migration_error: None,
+                    accounts: status
+                        .accounts
+                        .into_iter()
+                        .map(|account| map_agy_account(account, current.as_deref()))
+                        .collect(),
+                })
+            }
+            // 「默认账号」是 WorkBuddy 桌面端当前登录的那个号
+            AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
+                let status = run_workbuddy(&workbuddy_state.0, |manager| manager.status()).await?;
+                let current = status.current_account_id;
+                Ok(ManagedAuthStatus {
+                    provider: auth_provider.to_string(),
+                    authenticated: !status.accounts.is_empty(),
+                    default_account_id: current.clone(),
+                    migration_error: None,
+                    accounts: status
+                        .accounts
+                        .into_iter()
+                        .map(|account| map_workbuddy_account(account, current.as_deref()))
+                        .collect(),
+                })
+            }
+            // 「默认账号」在这里是 CodeBuddy 当前登录的那个号
+            AUTH_PROVIDER_CODEBUDDY_OAUTH => {
+                let status = codebuddy_state
+                    .0
+                    .status()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let current = status.current_account_id;
+                Ok(ManagedAuthStatus {
+                    provider: auth_provider.to_string(),
+                    authenticated: !status.accounts.is_empty(),
+                    default_account_id: current.clone(),
+                    migration_error: None,
+                    accounts: status
+                        .accounts
+                        .into_iter()
+                        .map(|account| map_codebuddy_account(account, current.as_deref()))
+                        .collect(),
+                })
+            }
+            AUTH_PROVIDER_CLAUDE_OFFICIAL => {
+                let accounts = claude_state.0.list().await;
+                Ok(ManagedAuthStatus {
+                    provider: auth_provider.to_string(),
+                    authenticated: !accounts.is_empty(),
+                    default_account_id: None,
+                    migration_error: None,
+                    accounts: accounts.into_iter().map(map_claude_account).collect(),
+                })
+            }
+            _ => unreachable!(),
         }
-        AUTH_PROVIDER_CODEX_OAUTH => {
-            let auth_manager = &codex_state.0;
-            let status = auth_manager.get_status().await;
-            let default_account_id = status.default_account_id.clone();
-            Ok(ManagedAuthStatus {
-                provider: auth_provider.to_string(),
-                authenticated: status.authenticated,
-                default_account_id: default_account_id.clone(),
-                migration_error: None,
-                accounts: status
-                    .accounts
-                    .into_iter()
-                    .map(|account| {
-                        map_account(auth_provider, account, default_account_id.as_deref())
-                    })
-                    .collect(),
-            })
-        }
-        AUTH_PROVIDER_XAI_OAUTH => {
-            let auth_manager = xai_state.0.read().await;
-            let status = auth_manager.get_status().await;
-            let default_account_id = status.default_account_id.clone();
-            Ok(ManagedAuthStatus {
-                provider: auth_provider.to_string(),
-                authenticated: status.authenticated,
-                default_account_id: default_account_id.clone(),
-                migration_error: None,
-                accounts: status
-                    .accounts
-                    .into_iter()
-                    .map(|account| map_xai_account(account, default_account_id.as_deref()))
-                    .collect(),
-            })
-        }
-        // 「默认账号」在这里是 agy 当前登录的那个号
-        AUTH_PROVIDER_AGY_OAUTH => {
-            let status = agy_state.0.status().await?;
-            let current = status.current_account_id;
-            Ok(ManagedAuthStatus {
-                provider: auth_provider.to_string(),
-                authenticated: !status.accounts.is_empty(),
-                default_account_id: current.clone(),
-                migration_error: None,
-                accounts: status
-                    .accounts
-                    .into_iter()
-                    .map(|account| map_agy_account(account, current.as_deref()))
-                    .collect(),
-            })
-        }
-        // 「默认账号」是 WorkBuddy 桌面端当前登录的那个号
-        AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
-            let status = run_workbuddy(&workbuddy_state.0, |manager| manager.status()).await?;
-            let current = status.current_account_id;
-            Ok(ManagedAuthStatus {
-                provider: auth_provider.to_string(),
-                authenticated: !status.accounts.is_empty(),
-                default_account_id: current.clone(),
-                migration_error: None,
-                accounts: status
-                    .accounts
-                    .into_iter()
-                    .map(|account| map_workbuddy_account(account, current.as_deref()))
-                    .collect(),
-            })
-        }
-        // 「默认账号」在这里是 CodeBuddy 当前登录的那个号
-        AUTH_PROVIDER_CODEBUDDY_OAUTH => {
-            let status = codebuddy_state
-                .0
-                .status()
-                .await
-                .map_err(|e| e.to_string())?;
-            let current = status.current_account_id;
-            Ok(ManagedAuthStatus {
-                provider: auth_provider.to_string(),
-                authenticated: !status.accounts.is_empty(),
-                default_account_id: current.clone(),
-                migration_error: None,
-                accounts: status
-                    .accounts
-                    .into_iter()
-                    .map(|account| map_codebuddy_account(account, current.as_deref()))
-                    .collect(),
-            })
-        }
-        AUTH_PROVIDER_CLAUDE_OFFICIAL => {
-            let accounts = claude_state.0.list().await;
-            Ok(ManagedAuthStatus {
-                provider: auth_provider.to_string(),
-                authenticated: !accounts.is_empty(),
-                default_account_id: None,
-                migration_error: None,
-                accounts: accounts.into_iter().map(map_claude_account).collect(),
-            })
-        }
-        _ => unreachable!(),
     }
+    .await;
+    let result = result?;
+    // 每次授权中心状态刷新都把账号表投影到网关目录：登录一次，所有已接入 Agent 自动可见。
+    if matches!(
+        auth_provider,
+        AUTH_PROVIDER_GITHUB_COPILOT
+            | AUTH_PROVIDER_CODEX_OAUTH
+            | AUTH_PROVIDER_XAI_OAUTH
+            | AUTH_PROVIDER_CLAUDE_OFFICIAL
+    ) {
+        let provider = auth_provider.to_string();
+        let rows: Vec<(String, String, bool)> = result
+            .accounts
+            .iter()
+            .map(|account| {
+                (
+                    account.id.clone(),
+                    account.login.clone(),
+                    !account.requires_reauth && !account.reauth_required,
+                )
+            })
+            .collect();
+        let db = app_state.db.clone();
+        if let Err(error) = db
+            .run_blocking(move |db| {
+                crate::gateway::service::sync_managed_accounts(db, &provider, &rows)
+            })
+            .await
+        {
+            log::warn!("[gateway] 同步授权中心账号失败: {error}");
+        }
+    }
+    Ok(result)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -649,6 +685,7 @@ pub async fn auth_remove_account(
     claude_state: State<'_, ClaudeAccountState>,
 ) -> Result<(), String> {
     let auth_provider = ensure_auth_provider(&auth_provider)?;
+    let removed_account_id = account_id.clone();
     let result = match auth_provider {
         AUTH_PROVIDER_GITHUB_COPILOT => {
             let auth_manager = copilot_state.0.write().await;
@@ -699,6 +736,19 @@ pub async fn auth_remove_account(
         }
         _ => unreachable!(),
     };
+    if result.is_ok() {
+        let provider = auth_provider.to_string();
+        let account = removed_account_id.clone();
+        let db = app_state.db.clone();
+        if let Err(error) = db
+            .run_blocking(move |db| {
+                crate::gateway::service::disable_managed_account(db, &provider, &account)
+            })
+            .await
+        {
+            log::warn!("[gateway] 停用已删除账号失败: {error}");
+        }
+    }
     // 删除账号可能已成功、后续解绑失败，仍检查落盘后的账号标签。
     crate::tray::schedule_tray_status_check(&app);
     result

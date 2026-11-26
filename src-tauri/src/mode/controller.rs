@@ -1782,6 +1782,15 @@ pub async fn startup(state: &AppState) {
 async fn startup_app(state: &AppState, app: &AppType) -> Result<(), String> {
     let had_backup = drain_legacy_backup(state, app).await;
     let mut mode = current::mode_state(app);
+    if mode.is_gateway() {
+        // 网关模式：重启后重新启动本地服务并重写客户端投影；不再经过既有代理路由逻辑，
+        // 它没有单一的“当前供应商”。
+        if !state.proxy_service.is_running().await {
+            state.proxy_service.start().await?;
+        }
+        crate::mode::gateway::attach(state, app).await?;
+        return Ok(());
+    }
     // 新版自己接上时写的占位符不算遗留物（比如重启更新时没来得及分离）。
     let placeholder = !mode.attached && state.proxy_service.live_has_proxy_placeholder(app);
     let legacy = had_backup || placeholder;

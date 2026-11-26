@@ -816,7 +816,7 @@ pub fn plan_with_state(
     }
     let mut account_decisions = HashMap::<String, Vec<GatewayDecision>>::new();
     let mut accounts_by_member = HashMap::new();
-    let mut effective_account_policy = snapshot.group.account_policy.clone();
+    let default_account_policy = snapshot.group.account_policy.clone();
     for model in &models {
         let (mut candidates, policy) = account_candidates_for(snapshot, &model.member_id);
         for candidate in &mut candidates {
@@ -824,7 +824,6 @@ pub fn plan_with_state(
                 candidate.active_concurrency = *active;
             }
         }
-        effective_account_policy = policy.clone();
         let (mut accounts, account_decision) = plan_account_stage(input, &policy, &candidates);
         let affinity_key = format!(
             "{}:{}:{}",
@@ -845,7 +844,7 @@ pub fn plan_with_state(
     let (attempts, errors) = compose_attempts(
         snapshot.group.stage_mode,
         &snapshot.group.model_policy,
-        &effective_account_policy,
+        &default_account_policy,
         &models,
         &accounts_by_member,
         snapshot.group.model_policy.max_attempts as usize,
@@ -900,7 +899,7 @@ pub fn plan_with_state(
         attempts,
         trace,
         model_policy: snapshot.group.model_policy.clone(),
-        account_policy: effective_account_policy,
+        account_policy: default_account_policy,
         selected_member,
         selected_account,
         affinity_updates,
