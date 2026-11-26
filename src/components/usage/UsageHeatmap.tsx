@@ -36,6 +36,16 @@ import { UsageTooltipCard } from "./UsageTooltipCard";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import type { UsageMetric } from "./rememberedChoice";
 import { runtimeColor, runtimeName } from "./runtimePalette";
+import { buildModelTrendSeries, modelTrendMetric } from "./modelTrendSeries";
+import {
+  UsageBreakdownControl,
+  type UsageBreakdown,
+} from "./UsageBreakdownControl";
+
+type HeatModel = ReturnType<typeof buildModelTrendSeries>[number] & {
+  label: string;
+};
+type BreakdownRow = { label: string; color: string; value: number | null };
 
 const WEEKS = 53;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -66,8 +76,9 @@ interface DayCell {
   requests: number;
   cost: number;
   future: boolean;
-  dominantApp?: string;
+  color?: string;
   runtimeStats: RuntimeTrendStats[];
+  models: BreakdownRow[];
 }
 
 /** 一段 53 周：最新一段右端是今天，更早的段首尾相接往前排 */
@@ -81,7 +92,7 @@ interface SpanGrid {
 }
 
 interface HoverState {
-  cell: DayCell;
+  day: string;
   /** Viewport coordinates of the cell. */
   x: number;
   top: number;
@@ -411,10 +422,6 @@ function heatFillStyle(level: number, color?: string): CSSProperties {
   } as CSSProperties;
 }
 
-function cellStyle(level: number, app?: string): CSSProperties {
-  return heatFillStyle(level, app ? runtimeColor(app) : undefined);
-}
-
 /**
  * 从最早一段的起点到现在的按天数据。先查最早日期算出要几段，再查趋势；
  * 起点按周取整，同一周内查询键不变。
@@ -422,6 +429,7 @@ function cellStyle(level: number, app?: string): CSSProperties {
 function useAllSpansDailyTrends(
   filters: { appType?: string; providerName?: string; model?: string },
   refreshIntervalMs: number,
+  includeModels: boolean,
 ) {
   const refetchInterval = refreshIntervalMs > 0 ? refreshIntervalMs : false;
   const firstDateQuery = useUsageFirstDate(filters, { refetchInterval });
@@ -444,12 +452,16 @@ function useAllSpansDailyTrends(
   );
   const trendsQuery = useUsageTrends(selection, filters, {
     enabled: spanCount != null,
+    includeModels,
     refetchInterval,
   });
   return {
     spanCount: spanCount ?? 1,
-    trends: trendsQuery.data,
-    isLoading: firstDateQuery.isPending || trendsQuery.isLoading,
+    trends: trendsQuery.isPlaceholderData ? undefined : trendsQuery.data,
+    isLoading:
+      firstDateQuery.isPending ||
+      trendsQuery.isLoading ||
+      trendsQuery.isPlaceholderData,
   };
 }
 
@@ -459,6 +471,8 @@ function buildSpan(
   byDay: Map<string, DailyStats>,
   metric: UsageMetric,
   today: Date,
+  mode: UsageBreakdown,
+  models: HeatModel[],
 ): SpanGrid {
   const start = spanStart(today, index);
   const end = index === 0 ? today : addDays(spanStart(today, index - 1), -1);
@@ -468,12 +482,33 @@ function buildSpan(
     const column: DayCell[] = [];
     for (let d = 0; d < 7; d++) {
       const date = addDays(start, w * 7 + d);
-      const stat = byDay.get(dayKey(date));
+      const key = dayKey(date);
+      const stat = byDay.get(key);
       const metrics = stat ? trendMetricsOf(stat) : undefined;
       const value = metrics?.[metric] ?? null;
-      const runtimeStats = stat?.runtimeStats ?? [];
+      const runtimeStats = mode === "app" ? (stat?.runtimeStats ?? []) : [];
+      const app = dominantRuntime(runtimeStats, metric);
+      let color = app ? runtimeColor(app) : undefined;
+      const modelRows: BreakdownRow[] = [];
+      let largestModelValue = 0;
+      if (stat?.modelStats?.length) {
+        const point = { xKey: key, modelStats: stat.modelStats };
+        for (const model of models) {
+          const amount = model.value(point);
+          if (amount === 0) continue;
+          modelRows.push({
+            label: model.label,
+            color: model.color,
+            value: amount,
+          });
+          if (amount > largestModelValue) {
+            largestModelValue = amount;
+            color = model.color;
+          }
+        }
+      }
       const cell: DayCell = {
-        key: dayKey(date),
+        key,
         date,
         // Zero is a real cache hit rate, but an empty usage bucket.
         value:
@@ -483,8 +518,9 @@ function buildSpan(
         requests: metrics?.requests ?? 0,
         cost: metrics?.cost ?? 0,
         future: date.getTime() > today.getTime(),
-        dominantApp: dominantRuntime(runtimeStats, metric),
+        color,
         runtimeStats,
+        models: modelRows,
       };
       totals.tokens += cell.tokens;
       totals.requests += cell.requests;
@@ -530,6 +566,10 @@ export function UsageHeatmap({
   const { money } = useMoneyFormat();
   const tooltipRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
+  const [breakdownMode, setBreakdownMode] = useState<UsageBreakdown>("app");
+  const selectedModelMetric = modelTrendMetric[metric];
+  const mode =
+    breakdownMode === "model" && !selectedModelMetric ? "total" : breakdownMode;
   // 默认只画最近 53 周，点「显示更多」才把更早的段全部展开；不记住，每次进来都是收起
   const [showEarlier, setShowEarlier] = useState(false);
   // 行内详情与连续区间选择：点击单日展开，按住 Shift 点击可划定连续日期区间
@@ -594,7 +634,7 @@ export function UsageHeatmap({
   const showTooltip = (cell: DayCell, target: HTMLElement) => {
     const rect = target.getBoundingClientRect();
     setHover({
-      cell,
+      day: cell.key,
       x: rect.left + rect.width / 2,
       top: rect.top,
       bottom: rect.bottom,
@@ -631,6 +671,7 @@ export function UsageHeatmap({
   const { spanCount, trends, isLoading } = useAllSpansDailyTrends(
     { appType, providerName, model },
     refreshIntervalMs,
+    mode === "model",
   );
 
   const heat = useMemo(() => {
@@ -638,10 +679,26 @@ export function UsageHeatmap({
     for (const stat of trends ?? []) {
       byDay.set(dayKey(new Date(stat.date)), stat);
     }
+    const models: HeatModel[] =
+      mode === "model" && selectedModelMetric
+        ? buildModelTrendSeries(
+            Array.from(byDay, ([xKey, { modelStats }]) => ({
+              xKey,
+              modelStats,
+            })),
+            selectedModelMetric,
+          ).map((series) => ({
+            ...series,
+            label:
+              series.model === null
+                ? t("usage.trend.otherModels")
+                : series.model || t("usage.trend.unknownModel"),
+          }))
+        : [];
     const today = startOfDay(new Date());
     // 最新的一段在上
     const spans = Array.from({ length: spanCount }, (_, index) =>
-      buildSpan(index, byDay, metric, today),
+      buildSpan(index, byDay, metric, today, mode, models),
     );
     // 深浅按所有段一起分档，上下几段才能直接比
     const days = spans
@@ -649,9 +706,32 @@ export function UsageHeatmap({
       .filter((cell) => !cell.future);
     const thresholds = buildThresholds(days.map((cell) => cell.value));
 
-    return { spans, thresholds, byDay, today };
-  }, [trends, metric, spanCount]);
+    return { spans, thresholds, models, byDay, today };
+  }, [trends, metric, spanCount, mode, selectedModelMetric, t]);
 
+  const earlierCount = heat.spans.length - 1;
+  const visibleSpans = showEarlier ? heat.spans : heat.spans.slice(0, 1);
+  const visibleApps = Array.from(
+    new Set(
+      visibleSpans.flatMap((span) =>
+        span.weeks.flatMap((week) =>
+          week.flatMap((cell) =>
+            cell.future
+              ? []
+              : cell.runtimeStats.map((runtime) => runtime.appType),
+          ),
+        ),
+      ),
+    ),
+  ).sort();
+  const legend =
+    mode === "model"
+      ? heat.models
+      : visibleApps.map((app) => ({
+          key: app,
+          label: runtimeName(app),
+          color: runtimeColor(app),
+        }));
   const shortDayFormatter = useMemo(
     () =>
       new Intl.DateTimeFormat(locale, {
@@ -707,20 +787,6 @@ export function UsageHeatmap({
     setRangeAnchor(next.rangeAnchor);
   };
 
-  const earlierCount = heat.spans.length - 1;
-  const visibleSpans = showEarlier ? heat.spans : heat.spans.slice(0, 1);
-  const visibleApps = Array.from(
-    new Set(
-      visibleSpans.flatMap((span) =>
-        span.weeks.flatMap((week) =>
-          week.flatMap((cell) =>
-            cell.future ? [] : cell.runtimeStats.map((runtime) => runtime.appType),
-          ),
-        ),
-      ),
-    ),
-  ).sort();
-
   const isDrawerOpen = selectedRange != null;
   const displayedRange = selectedRange ?? closingRange;
   const previewRange =
@@ -753,21 +819,33 @@ export function UsageHeatmap({
       ? 4
       : 2;
 
-  const breakdown = hover?.cell.runtimeStats.map((runtime) => {
-    const value = trendMetricsOf(runtime)[metric];
-    return {
-      label: runtimeName(runtime.appType),
-      color: runtimeColor(runtime.appType),
-      value:
-        value == null
-          ? "—"
-          : metric === "cost"
-            ? money(value, 4)
-            : metric === "hitRate"
-              ? formatHitRatePercent(value)
-              : formatTokensShort(value, language),
-    };
-  });
+  const activeCell =
+    !isLoading && hover
+      ? visibleSpans
+          .flatMap((span) => span.weeks)
+          .flat()
+          .find((cell) => cell.key === hover.day)
+      : undefined;
+  const rows =
+    mode === "model"
+      ? activeCell?.models
+      : activeCell?.runtimeStats.map((runtime) => ({
+          label: runtimeName(runtime.appType),
+          color: runtimeColor(runtime.appType),
+          value: trendMetricsOf(runtime)[metric],
+        }));
+  const breakdown = rows?.map(({ label, color, value }) => ({
+    label,
+    color,
+    value:
+      value == null
+        ? "—"
+        : metric === "cost"
+          ? money(value, 4)
+          : metric === "hitRate"
+            ? formatHitRatePercent(value)
+            : formatTokensShort(value, language),
+  }));
 
   return (
     <section
@@ -781,36 +859,38 @@ export function UsageHeatmap({
       }}
       className="relative px-4 pb-3 pt-5"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2
-            id="usage-heatmap-title"
-            className="m-0 text-body font-semibold text-fg-1"
-          >
-            {t("usage.heatmap.title")}
-          </h2>
-          <p className="m-0 text-caption text-fg-3">
-            {t("usage.heatmap.subtitle")}
-          </p>
-        </div>
-        <span className="select-none text-caption text-fg-3">
-          {t("usage.heatmap.rangeHint")}
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <h2
+          id="usage-heatmap-title"
+          className="m-0 text-body font-semibold text-fg-1"
+        >
+          {t("usage.heatmap.title")}
+        </h2>
+        <UsageBreakdownControl
+          value={mode}
+          onValueChange={(next) => {
+            setHover(null);
+            setBreakdownMode(next);
+          }}
+          canBreakDownByModel={selectedModelMetric != null}
+        />
       </div>
-
-      {!isLoading && visibleApps.length > 0 && (
-          <ul className="mb-0 mt-1 flex flex-wrap gap-x-3 gap-y-1 p-0 text-badge text-fg-3">
-            {visibleApps.map((app) => (
-              <li key={app} className="flex items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className="usage-heat-fill h-2.5 w-2.5 rounded-[2px]"
-                  style={cellStyle(4, app)}
-                />
-                {runtimeName(app)}
-              </li>
-            ))}
-          </ul>
+      <p className="m-0 select-none text-caption text-fg-3">
+        {t("usage.heatmap.rangeHint")}
+      </p>
+      {!isLoading && legend.length > 0 && (
+        <ul className="mb-0 mt-1 flex flex-wrap gap-x-3 gap-y-1 p-0 text-badge text-fg-3">
+          {legend.map(({ key, label, color }) => (
+            <li key={key} className="flex min-w-0 items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className="usage-heat-fill h-2.5 w-2.5 shrink-0 rounded-[2px]"
+                style={heatFillStyle(4, color)}
+              />
+              <span className="min-w-0 break-words">{label}</span>
+            </li>
+          ))}
+        </ul>
       )}
 
       {isLoading ? (
@@ -881,6 +961,12 @@ export function UsageHeatmap({
                         previewRange != null &&
                         isDayInHeatmapRange(cell.date, previewRange) &&
                         !isSelected;
+                      const labels =
+                        mode === "model"
+                          ? cell.models.map(({ label }) => label)
+                          : cell.runtimeStats.map(({ appType }) =>
+                              runtimeName(appType),
+                            );
                       const cellCostDigits =
                         cell.cost > 0 && cell.cost < 0.01 ? 4 : 2;
                       return (
@@ -890,12 +976,15 @@ export function UsageHeatmap({
                           data-day-key={cell.key}
                           data-preview={isPreview ? "true" : undefined}
                           aria-pressed={isSelected}
-                          aria-label={t("usage.heatmap.cellAriaSingle", {
-                            date: fullDayFormatter.format(cell.date),
-                            tokens: formatTokensShort(cell.tokens, language),
-                            requests: fmtInt(cell.requests, locale),
-                            cost: money(cell.cost, cellCostDigits),
-                          })}
+                          aria-label={[
+                            t("usage.heatmap.cellAriaSingle", {
+                              date: fullDayFormatter.format(cell.date),
+                              tokens: formatTokensShort(cell.tokens, language),
+                              requests: fmtInt(cell.requests, locale),
+                              cost: money(cell.cost, cellCostDigits),
+                            }),
+                            ...labels,
+                          ].join(" · ")}
                           onMouseDown={(event) => {
                             if (event.button !== 0) return;
                             syncShiftPressed(event.shiftKey);
@@ -942,7 +1031,7 @@ export function UsageHeatmap({
                             <span
                               aria-hidden="true"
                               className="usage-heat-fill flex-1 rounded-[3px]"
-                              style={cellStyle(level, cell.dominantApp)}
+                              style={heatFillStyle(level, cell.color)}
                             />
                           )}
                         </button>
@@ -957,6 +1046,7 @@ export function UsageHeatmap({
       )}
 
       {hover &&
+        activeCell &&
         createPortal(
           <div
             ref={tooltipRef}
@@ -964,11 +1054,11 @@ export function UsageHeatmap({
             className="pointer-events-none fixed z-20"
           >
             <UsageTooltipCard
-              heading={fullDayFormatter.format(hover.cell.date)}
-              tokens={hover.cell.tokens}
-              requests={hover.cell.requests}
-              cost={hover.cell.cost}
-              hitRate={metric === "hitRate" ? hover.cell.hitRate : undefined}
+              heading={fullDayFormatter.format(activeCell.date)}
+              tokens={activeCell.tokens}
+              requests={activeCell.requests}
+              cost={activeCell.cost}
+              hitRate={metric === "hitRate" ? activeCell.hitRate : undefined}
               breakdown={breakdown}
             />
           </div>,
