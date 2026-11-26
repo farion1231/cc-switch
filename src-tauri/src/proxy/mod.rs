@@ -46,6 +46,9 @@ pub(crate) mod upstream_pool;
 pub mod usage;
 
 #[cfg(test)]
+mod gateway_e2e_tests;
+
+#[cfg(test)]
 mod tests_issue_7271;
 
 pub use circuit_breaker::CircuitBreakerConfig;
