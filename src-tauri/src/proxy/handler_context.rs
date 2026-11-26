@@ -258,6 +258,79 @@ impl RequestContext {
         })
     }
 
+    /// 网关请求的上下文：供应商与上游模型已经由两级规划固定。
+    ///
+    /// 摘要是「单家、已解析模型、不走旧路由状态」：执行器只负责把这一次尝试发出去，
+    /// 失败转移由网关计划决定。超时取组策略，不再读应用级重试次数。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn new_gateway(
+        state: &ProxyState,
+        app_type: AppType,
+        tag: &'static str,
+        app_type_str: &'static str,
+        provider: Provider,
+        request_model: String,
+        session_id: String,
+        session_client_provided: bool,
+        first_token_timeout_ms: u64,
+        idle_timeout_ms: u64,
+        total_timeout_ms: u64,
+    ) -> Result<Self, ProxyError> {
+        let (rectifier_config, optimizer_config, copilot_optimizer_config, privacy_filter_config) =
+            state
+                .db
+                .run_blocking(|db| {
+                    Ok((
+                        db.get_rectifier_config().unwrap_or_default(),
+                        db.get_optimizer_config().unwrap_or_default(),
+                        db.get_copilot_optimizer_config().unwrap_or_default(),
+                        db.get_privacy_filter_config().unwrap_or_default(),
+                    ))
+                })
+                .await
+                .map_err(|e| ProxyError::DatabaseError(e.to_string()))?;
+        let mut app_config = state
+            .db
+            .get_proxy_config_for_app(&app_type)
+            .await
+            .map_err(|e| ProxyError::DatabaseError(e.to_string()))?;
+        // 超时是秒；策略是毫秒。向上取整，避免 1ms 被截成 0 而关掉超时。
+        app_config.streaming_first_byte_timeout =
+            first_token_timeout_ms.div_ceil(1000).max(1) as u32;
+        app_config.streaming_idle_timeout = idle_timeout_ms.div_ceil(1000).max(1) as u32;
+        app_config.non_streaming_timeout = total_timeout_ms.div_ceil(1000).max(1) as u32;
+        app_config.max_retries = 0;
+        app_config.auto_failover_enabled = true;
+        let provider_id = provider.id.clone();
+        log::debug!(
+            "[{tag}] 网关尝试: provider={}, model={}, session={session_id}",
+            provider_id,
+            request_model
+        );
+        let provider = provider;
+        let providers = vec![provider.clone()];
+        Ok(Self {
+            start_time: Instant::now(),
+            app_config,
+            provider,
+            providers,
+            current_provider_id: provider_id,
+            route_revision: 0,
+            request_model,
+            outbound_model: None,
+            tag,
+            app_type_str,
+            app_type,
+            session_id,
+            session_client_provided,
+            rectifier_config,
+            optimizer_config,
+            copilot_optimizer_config,
+            privacy_filter_config,
+            is_stack: true,
+        })
+    }
+
     /// 从 URI 提取模型名称（Gemini 专用）
     ///
     /// Gemini API 的模型名称在 URI 中，格式如：
@@ -372,7 +445,7 @@ impl RequestContext {
 /// Accepts forms like `/v1beta/models/gemini-pro:generateContent`,
 /// `/v1/models/gemini-1.5-flash`, `gemini/v1beta/models/<model>:streamGenerateContent`.
 /// Returns `None` when no `models/<name>` segment is present.
-pub(crate) fn extract_gemini_model_from_path(endpoint: &str) -> Option<String> {
+pub fn extract_gemini_model_from_path(endpoint: &str) -> Option<String> {
     let segments: Vec<&str> = endpoint.split('/').collect();
     segments
         .iter()

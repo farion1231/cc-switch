@@ -3479,6 +3479,841 @@ async fn log_usage(
     }
 }
 
+// ============================================================================
+// 统一网关入口
+// ============================================================================
+
+fn gateway_request_error(message: impl Into<String>) -> ProxyError {
+    ProxyError::InvalidRequest(message.into())
+}
+
+#[derive(Debug)]
+enum GatewayAuthFailure {
+    Missing,
+    Invalid,
+    Backend(String),
+}
+
+impl GatewayAuthFailure {
+    fn into_response(self) -> axum::response::Response {
+        let message = match &self {
+            Self::Missing => "网关令牌缺失",
+            Self::Invalid => "网关令牌无效或已撤销",
+            Self::Backend(error) => {
+                log::warn!("[gateway] 令牌校验读取失败: {error}");
+                "网关认证暂时不可用"
+            }
+        };
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "type": "error",
+                "error": { "type": "authentication_error", "message": message },
+            })),
+        )
+            .into_response()
+    }
+}
+
+async fn gateway_authenticate(
+    state: &ProxyState,
+    headers: &axum::http::HeaderMap,
+) -> Result<crate::gateway::types::GatewayKey, GatewayAuthFailure> {
+    let token =
+        crate::gateway::auth::extract_bearer_token(headers).ok_or(GatewayAuthFailure::Missing)?;
+    crate::gateway::auth::verify_token(&state.db, &token)
+        .map_err(|error| GatewayAuthFailure::Backend(error.to_string()))?
+        .ok_or(GatewayAuthFailure::Invalid)
+}
+
+/// 按令牌 Agent、请求模型和默认组读取目录快照，生成严格两级的计划。
+fn gateway_prepare(
+    state: &ProxyState,
+    key: &crate::gateway::types::GatewayKey,
+    body: &Value,
+    app_type: AppType,
+    session_id: &str,
+) -> Result<
+    (
+        crate::gateway::types::GatewayPlan,
+        crate::gateway::types::GatewayGroupSnapshot,
+    ),
+    ProxyError,
+> {
+    let requested_model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .ok_or_else(|| gateway_request_error("请求缺少 model"))?;
+    gateway_prepare_with_model(state, key, body, app_type, session_id, requested_model)
+}
+
+fn gateway_prepare_with_model(
+    state: &ProxyState,
+    key: &crate::gateway::types::GatewayKey,
+    _body: &Value,
+    app_type: AppType,
+    session_id: &str,
+    requested_model: &str,
+) -> Result<
+    (
+        crate::gateway::types::GatewayPlan,
+        crate::gateway::types::GatewayGroupSnapshot,
+    ),
+    ProxyError,
+> {
+    let group = crate::gateway::service::find_group(&state.db, requested_model)
+        .map_err(|error| ProxyError::DatabaseError(error.to_string()))?;
+    let (route, group) = match group {
+        Some(group) => {
+            let route = state
+                .db
+                .gateway_get_agent_route(&key.agent_id)
+                .map_err(|error| ProxyError::DatabaseError(error.to_string()))?
+                .unwrap_or_else(|| crate::gateway::types::GatewayAgentRoute {
+                    agent_id: key.agent_id.clone(),
+                    display_name: key.agent_id.clone(),
+                    default_group_id: Some(group.id.clone()),
+                    default_model_id: None,
+                    allowed_group_ids: vec![group.id.clone()],
+                    enabled: true,
+                    updated_at: chrono::Utc::now().timestamp(),
+                });
+            (route, group)
+        }
+        None => {
+            let model_exists = state
+                .db
+                .gateway_list_models()
+                .map_err(|error| ProxyError::DatabaseError(error.to_string()))?
+                .into_iter()
+                .any(|model| model.client_id == requested_model);
+            if !model_exists {
+                return Err(gateway_request_error(format!(
+                    "模型或路由组不存在: {requested_model}"
+                )));
+            }
+            crate::gateway::service::resolve_agent_group(&state.db, &key.agent_id, None)
+                .map_err(|error| ProxyError::DatabaseError(error.to_string()))?
+                .ok_or_else(|| {
+                    gateway_request_error(format!(
+                        "Agent {} 没有默认路由组，无法选择模型 {requested_model}",
+                        key.agent_id
+                    ))
+                })?
+        }
+    };
+    if !route.enabled {
+        return Err(gateway_request_error(format!(
+            "Agent {} 的网关已停用",
+            route.agent_id
+        )));
+    }
+    if !route.allowed_group_ids.is_empty()
+        && !route.allowed_group_ids.iter().any(|id| id == &group.id)
+    {
+        return Err(gateway_request_error(format!(
+            "Agent {} 不允许访问路由组 {}",
+            route.agent_id, group.client_id
+        )));
+    }
+    let mut snapshot = crate::gateway::service::load_group_snapshot(&state.db, group.clone())
+        .map_err(|error| ProxyError::DatabaseError(error.to_string()))?;
+    if crate::gateway::service::find_group(&state.db, requested_model)
+        .map_err(|error| ProxyError::DatabaseError(error.to_string()))?
+        .is_none()
+    {
+        snapshot
+            .members
+            .retain(|member| member.model.client_id == requested_model);
+    }
+    if snapshot.members.is_empty() {
+        return Err(gateway_request_error(format!(
+            "模型没有可用成员: {requested_model}"
+        )));
+    }
+    let input = crate::gateway::types::GatewayPlanInput {
+        app: app_type.as_str().to_string(),
+        agent_id: key.agent_id.clone(),
+        group_id: snapshot.group.id.clone(),
+        requested_model: requested_model.to_string(),
+        session_id: session_id.to_string(),
+        request_tokens: None,
+        has_images: false,
+        reasoning_effort: None,
+        now: chrono::Utc::now().timestamp(),
+    };
+    let plan = crate::gateway::planner::plan(&input, &snapshot);
+    if plan.attempts.is_empty() {
+        return Err(ProxyError::NoAvailableProvider);
+    }
+    Ok((plan, snapshot))
+}
+
+fn gateway_attempt_parts<'a>(
+    snapshot: &'a crate::gateway::types::GatewayGroupSnapshot,
+    attempt: &crate::gateway::types::GatewayAttempt,
+) -> Result<
+    (
+        &'a crate::gateway::types::GatewayProvider,
+        &'a crate::gateway::types::GatewayOffering,
+        &'a crate::gateway::types::GatewayAccount,
+    ),
+    ProxyError,
+> {
+    let member = snapshot
+        .members
+        .iter()
+        .find(|member| member.member.id == attempt.member_id)
+        .ok_or_else(|| ProxyError::ConfigError(format!("网关成员不存在: {}", attempt.member_id)))?;
+    let account = member
+        .accounts
+        .iter()
+        .find(|account| account.account.id == attempt.account_id)
+        .map(|account| &account.account)
+        .ok_or_else(|| {
+            ProxyError::ConfigError(format!("网关账号不存在: {}", attempt.account_id))
+        })?;
+    Ok((&member.provider, &member.offering, account))
+}
+
+fn gateway_error_status(error: &ProxyError) -> Option<u16> {
+    match error {
+        ProxyError::UpstreamError { status, .. } => Some(*status),
+        ProxyError::AuthError(_) => Some(401),
+        ProxyError::Timeout(_) => Some(504),
+        _ => None,
+    }
+}
+
+fn gateway_retryable(error: &ProxyError) -> bool {
+    match error {
+        ProxyError::UpstreamError { status, .. } => {
+            !matches!(status, 400 | 405 | 406 | 413 | 414 | 415 | 422 | 501)
+        }
+        ProxyError::AuthError(_) => true,
+        ProxyError::Timeout(_) | ProxyError::ForwardFailed(_) => true,
+        _ => false,
+    }
+}
+
+async fn gateway_record_attempt_failure(
+    state: &ProxyState,
+    account_id: &str,
+    policy: &crate::gateway::types::AccountRoutePolicy,
+    error: &ProxyError,
+) {
+    let now = chrono::Utc::now().timestamp();
+    let Ok(mut account_state) = state.db.gateway_get_account_state(account_id) else {
+        return;
+    };
+    let mut state_value =
+        account_state
+            .take()
+            .unwrap_or_else(|| crate::gateway::types::GatewayAccountState {
+                account_id: account_id.to_string(),
+                ..Default::default()
+            });
+    state_value.consecutive_failures = state_value.consecutive_failures.saturating_add(1);
+    state_value.last_failure_at = Some(now);
+    state_value.last_error = Some(error.to_string());
+    match gateway_error_status(error) {
+        Some(401 | 403) => state_value.needs_reauth = true,
+        Some(429) => {
+            state_value.cooldown_until = Some(now.saturating_add(policy.cooldown_seconds as i64));
+        }
+        Some(500..=599) if state_value.consecutive_failures >= policy.circuit_failure_threshold => {
+            state_value.cooldown_until =
+                Some(now.saturating_add(policy.circuit_timeout_seconds as i64));
+        }
+        _ => {}
+    }
+    state_value.updated_at = now;
+    if let Err(error) = state.db.gateway_set_account_state(&state_value) {
+        log::warn!("[gateway] 记录账号失败状态失败: {error}");
+    }
+}
+
+async fn gateway_record_attempt_success(state: &ProxyState, account_id: &str) {
+    let now = chrono::Utc::now().timestamp();
+    let Ok(existing) = state.db.gateway_get_account_state(account_id) else {
+        return;
+    };
+    let mut account_state =
+        existing.unwrap_or_else(|| crate::gateway::types::GatewayAccountState {
+            account_id: account_id.to_string(),
+            ..Default::default()
+        });
+    account_state.consecutive_failures = 0;
+    account_state.needs_reauth = false;
+    account_state.cooldown_until = None;
+    account_state.last_success_at = Some(now);
+    account_state.updated_at = now;
+    if let Err(error) = state.db.gateway_set_account_state(&account_state) {
+        log::warn!("[gateway] 记录账号成功状态失败: {error}");
+    }
+}
+
+fn gateway_session(headers: &axum::http::HeaderMap, body: &Value, kind: &str) -> String {
+    crate::proxy::extract_session_id(headers, body, kind).session_id
+}
+
+pub async fn handle_gateway_health() -> axum::response::Response {
+    (
+        StatusCode::OK,
+        Json(json!({
+            "status": "ok",
+            "service": "cc-switch-gateway",
+        })),
+    )
+        .into_response()
+}
+
+pub async fn handle_gateway_models(
+    State(state): State<ProxyState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+) -> axum::response::Response {
+    if let Err(error) = gateway_authenticate(&state, &headers).await {
+        return error.into_response();
+    }
+    let anthropic_shape = headers.contains_key("anthropic-version")
+        || uri
+            .query()
+            .is_some_and(|query| query.split('&').any(|part| part == "shape=anthropic"));
+    let result = if anthropic_shape {
+        crate::gateway::catalog::claude_models_response(&state.db)
+    } else {
+        crate::gateway::catalog::openai_models_response(&state.db)
+    };
+    match result {
+        Ok(body) => Json(body).into_response(),
+        Err(error) => ProxyError::DatabaseError(error.to_string()).into_response(),
+    }
+}
+
+pub async fn handle_gateway_messages(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    let (parts, body_stream) = request.into_parts();
+    let key = match gateway_authenticate(&state, &parts.headers).await {
+        Ok(key) => key,
+        Err(error) => return Ok(error.into_response()),
+    };
+    let method = parts.method;
+    let uri = parts.uri;
+    let headers = parts.headers;
+    let extensions = parts.extensions;
+    let body_bytes = read_request_body_limited(body_stream, MAX_REQUEST_BODY_BYTES).await?;
+    let body: Value = serde_json::from_slice(&body_bytes)
+        .map_err(|error| gateway_request_error(format!("请求体 JSON 无效: {error}")))?;
+    let requested_model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let session_id = gateway_session(&headers, &body, "claude");
+    let (plan, snapshot) = gateway_prepare(&state, &key, &body, AppType::Claude, &session_id)?;
+    let endpoint = uri
+        .path_and_query()
+        .map(|path| path.as_str())
+        .unwrap_or("/v1/messages")
+        .replacen("/gateway", "", 1);
+    let is_stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    let response_context = ClaudeResponseContext::from_request(&body);
+    let mut last_error = None;
+    for attempt in &plan.attempts {
+        let (provider_entry, offering, account) = gateway_attempt_parts(&snapshot, attempt)?;
+        let provider = crate::gateway::executor::materialize_provider(
+            &state.db,
+            provider_entry,
+            offering,
+            &attempt.model_id,
+            account,
+        )
+        .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
+        let mut attempt_body = body.clone();
+        attempt_body["model"] = json!(attempt.upstream_model);
+        let mut ctx = RequestContext::new_gateway(
+            &state,
+            AppType::Claude,
+            "Claude",
+            "claude",
+            provider.clone(),
+            requested_model.clone(),
+            session_id.clone(),
+            true,
+            plan.account_policy.first_token_timeout_ms,
+            plan.account_policy.idle_timeout_ms,
+            plan.account_policy.total_timeout_ms,
+        )
+        .await?;
+        let forwarder = ctx.create_forwarder(&state);
+        let result = forwarder
+            .forward_with_retry(
+                &AppType::Claude,
+                method.clone(),
+                &endpoint,
+                super::forwarder::ForwardBody::from_parsed(attempt_body, body_bytes.clone()),
+                headers.clone(),
+                extensions.clone(),
+                &[provider],
+            )
+            .await;
+        match result {
+            Ok(mut result) => {
+                gateway_record_attempt_success(&state, &account.id).await;
+                let connection_guard = result.connection_guard.take();
+                ctx.outbound_model = result.outbound_model.take();
+                ctx.provider = result.provider;
+                let resolved_api_format = result.claude_api_format.is_some();
+                let api_format = result
+                    .claude_api_format
+                    .as_deref()
+                    .unwrap_or_else(|| get_claude_api_format(&ctx.provider))
+                    .to_string();
+                let response = result.response;
+                let adapter = get_adapter(&AppType::Claude)
+                    .ok_or_else(|| ProxyError::ConfigError("Claude 不支持网关转发".to_string()))?;
+                let needs_transform = claude_response_needs_transform(
+                    resolved_api_format.then_some(api_format.as_str()),
+                    adapter.needs_transform(&ctx.provider),
+                );
+                if needs_transform {
+                    return handle_claude_transform(
+                        response,
+                        &ctx,
+                        &state,
+                        response_context,
+                        is_stream,
+                        &api_format,
+                        connection_guard,
+                    )
+                    .await;
+                }
+                return process_response(
+                    response,
+                    &ctx,
+                    &state,
+                    &CLAUDE_PARSER_CONFIG,
+                    is_stream,
+                    connection_guard,
+                )
+                .await;
+            }
+            Err(mut error) => {
+                gateway_record_attempt_failure(
+                    &state,
+                    &account.id,
+                    &plan.account_policy,
+                    &error.error,
+                )
+                .await;
+                if let Some(provider) = error.provider.take() {
+                    ctx.provider = provider;
+                }
+                let retryable = gateway_retryable(&error.error);
+                last_error = Some(error.error);
+                if !retryable {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or(ProxyError::NoAvailableProvider))
+}
+
+pub async fn handle_gateway_chat(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    let (parts, body_stream) = request.into_parts();
+    let key = match gateway_authenticate(&state, &parts.headers).await {
+        Ok(key) => key,
+        Err(error) => return Ok(error.into_response()),
+    };
+    let method = parts.method;
+    let uri = parts.uri;
+    let headers = parts.headers;
+    let extensions = parts.extensions;
+    let body_bytes = read_request_body_limited(body_stream, MAX_REQUEST_BODY_BYTES).await?;
+    let body: Value = serde_json::from_slice(&body_bytes)
+        .map_err(|error| gateway_request_error(format!("请求体 JSON 无效: {error}")))?;
+    let requested_model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let session_id = gateway_session(&headers, &body, "openai");
+    let (plan, snapshot) = gateway_prepare(&state, &key, &body, AppType::Codex, &session_id)?;
+    let endpoint = uri
+        .path_and_query()
+        .map(|path| path.as_str())
+        .unwrap_or("/v1/chat/completions")
+        .replacen("/gateway", "", 1);
+    let is_stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    let mut last_error = None;
+    for attempt in &plan.attempts {
+        let (provider_entry, offering, account) = gateway_attempt_parts(&snapshot, attempt)?;
+        let provider = crate::gateway::executor::materialize_provider(
+            &state.db,
+            provider_entry,
+            offering,
+            &attempt.model_id,
+            account,
+        )
+        .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
+        let mut attempt_body = body.clone();
+        attempt_body["model"] = json!(attempt.upstream_model);
+        let mut ctx = RequestContext::new_gateway(
+            &state,
+            AppType::Codex,
+            "Codex",
+            "codex",
+            provider.clone(),
+            requested_model.clone(),
+            session_id.clone(),
+            true,
+            plan.account_policy.first_token_timeout_ms,
+            plan.account_policy.idle_timeout_ms,
+            plan.account_policy.total_timeout_ms,
+        )
+        .await?;
+        let forwarder = ctx.create_forwarder(&state);
+        let result = forwarder
+            .forward_with_retry(
+                &AppType::Codex,
+                method.clone(),
+                &endpoint,
+                super::forwarder::ForwardBody::from_parsed(attempt_body, body_bytes.clone()),
+                headers.clone(),
+                extensions.clone(),
+                &[provider],
+            )
+            .await;
+        match result {
+            Ok(mut result) => {
+                gateway_record_attempt_success(&state, &account.id).await;
+                let connection_guard = result.connection_guard.take();
+                ctx.outbound_model = result.outbound_model.take();
+                ctx.provider = result.provider;
+                return process_response(
+                    result.response,
+                    &ctx,
+                    &state,
+                    &OPENAI_PARSER_CONFIG,
+                    is_stream,
+                    connection_guard,
+                )
+                .await;
+            }
+            Err(mut error) => {
+                gateway_record_attempt_failure(
+                    &state,
+                    &account.id,
+                    &plan.account_policy,
+                    &error.error,
+                )
+                .await;
+                if let Some(provider) = error.provider.take() {
+                    ctx.provider = provider;
+                }
+                let retryable = gateway_retryable(&error.error);
+                last_error = Some(error.error);
+                if !retryable {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or(ProxyError::NoAvailableProvider))
+}
+
+pub async fn handle_gateway_gemini(
+    State(state): State<ProxyState>,
+    uri: axum::http::Uri,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    let (parts, body_stream) = request.into_parts();
+    let key = match gateway_authenticate(&state, &parts.headers).await {
+        Ok(key) => key,
+        Err(error) => return Ok(error.into_response()),
+    };
+    let method = parts.method;
+    let headers = parts.headers;
+    let extensions = parts.extensions;
+    let body_bytes = read_request_body_limited(body_stream, MAX_REQUEST_BODY_BYTES).await?;
+    let body: Value = if body_bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body_bytes)
+            .map_err(|error| gateway_request_error(format!("请求体 JSON 无效: {error}")))?
+    };
+    let requested_model = crate::proxy::handler_context::extract_gemini_model_from_path(uri.path())
+        .ok_or_else(|| gateway_request_error("Gemini 请求缺少模型"))?;
+    let session_id = gateway_session(&headers, &body, "gemini");
+    let mut body_with_model = body.clone();
+    if !body_with_model.is_object() {
+        body_with_model = json!({});
+    }
+    body_with_model["model"] = json!(requested_model);
+    let (plan, snapshot) =
+        gateway_prepare(&state, &key, &body_with_model, AppType::Gemini, &session_id)?;
+    let endpoint = uri
+        .path_and_query()
+        .map(|path| path.as_str())
+        .unwrap_or("/v1beta")
+        .replacen("/gateway", "", 1);
+    let mut last_error = None;
+    for attempt in &plan.attempts {
+        let (provider_entry, offering, account) = gateway_attempt_parts(&snapshot, attempt)?;
+        let provider = crate::gateway::executor::materialize_provider(
+            &state.db,
+            provider_entry,
+            offering,
+            &attempt.model_id,
+            account,
+        )
+        .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
+        let mut attempt_body = body.clone();
+        if !attempt_body.is_object() {
+            attempt_body = json!({});
+        }
+        attempt_body["model"] = json!(attempt.upstream_model);
+        let mut ctx = RequestContext::new_gateway(
+            &state,
+            AppType::Gemini,
+            "Gemini",
+            "gemini",
+            provider.clone(),
+            requested_model.clone(),
+            session_id.clone(),
+            true,
+            plan.account_policy.first_token_timeout_ms,
+            plan.account_policy.idle_timeout_ms,
+            plan.account_policy.total_timeout_ms,
+        )
+        .await?;
+        ctx.request_model = requested_model.clone();
+        let forwarder = ctx.create_forwarder(&state);
+        let result = forwarder
+            .forward_with_retry(
+                &AppType::Gemini,
+                method.clone(),
+                &endpoint,
+                super::forwarder::ForwardBody::from_parsed(attempt_body, body_bytes.clone()),
+                headers.clone(),
+                extensions.clone(),
+                &[provider],
+            )
+            .await;
+        match result {
+            Ok(mut result) => {
+                gateway_record_attempt_success(&state, &account.id).await;
+                let connection_guard = result.connection_guard.take();
+                ctx.outbound_model = result.outbound_model.take();
+                ctx.provider = result.provider;
+                return process_response(
+                    result.response,
+                    &ctx,
+                    &state,
+                    &GEMINI_PARSER_CONFIG,
+                    false,
+                    connection_guard,
+                )
+                .await;
+            }
+            Err(mut error) => {
+                gateway_record_attempt_failure(
+                    &state,
+                    &account.id,
+                    &plan.account_policy,
+                    &error.error,
+                )
+                .await;
+                if let Some(provider) = error.provider.take() {
+                    ctx.provider = provider;
+                }
+                let retryable = gateway_retryable(&error.error);
+                last_error = Some(error.error);
+                if !retryable {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or(ProxyError::NoAvailableProvider))
+}
+
+pub async fn handle_gateway_responses(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    let (parts, body_stream) = request.into_parts();
+    let key = match gateway_authenticate(&state, &parts.headers).await {
+        Ok(key) => key,
+        Err(error) => return Ok(error.into_response()),
+    };
+    let method = parts.method;
+    let uri = parts.uri;
+    let headers = parts.headers;
+    let extensions = parts.extensions;
+    let body_bytes = read_request_body_limited(body_stream, MAX_REQUEST_BODY_BYTES).await?;
+    let body: Value = serde_json::from_slice(&body_bytes)
+        .map_err(|error| gateway_request_error(format!("请求体 JSON 无效: {error}")))?;
+    let requested_model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let session_id = gateway_session(&headers, &body, "codex");
+    let (plan, snapshot) = gateway_prepare(&state, &key, &body, AppType::Codex, &session_id)?;
+    let endpoint = uri
+        .path_and_query()
+        .map(|path| path.as_str())
+        .unwrap_or("/v1/responses")
+        .replacen("/gateway", "", 1);
+    let is_stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    let codex_tool_context = transform_codex_chat::build_codex_tool_context_from_request(&body);
+    let compaction_request = codex_tool_context.is_compaction_request();
+    let namespace_restore_map = transform_codex_responses_namespace::namespace_restore_map(&body);
+    let mut last_error = None;
+    for attempt in &plan.attempts {
+        let (provider_entry, offering, account) = gateway_attempt_parts(&snapshot, attempt)?;
+        let provider = crate::gateway::executor::materialize_provider(
+            &state.db,
+            provider_entry,
+            offering,
+            &attempt.model_id,
+            account,
+        )
+        .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
+        let mut attempt_body = body.clone();
+        attempt_body["model"] = json!(attempt.upstream_model);
+        let mut ctx = RequestContext::new_gateway(
+            &state,
+            AppType::Codex,
+            "Codex",
+            "codex",
+            provider.clone(),
+            requested_model.clone(),
+            session_id.clone(),
+            true,
+            plan.account_policy.first_token_timeout_ms,
+            plan.account_policy.idle_timeout_ms,
+            plan.account_policy.total_timeout_ms,
+        )
+        .await?;
+        let forwarder = ctx.create_forwarder(&state);
+        let result = forwarder
+            .forward_with_retry(
+                &AppType::Codex,
+                method.clone(),
+                &endpoint,
+                super::forwarder::ForwardBody::from_parsed(attempt_body, body_bytes.clone()),
+                headers.clone(),
+                extensions.clone(),
+                &[provider],
+            )
+            .await;
+        match result {
+            Ok(mut result) => {
+                gateway_record_attempt_success(&state, &account.id).await;
+                let connection_guard = result.connection_guard.take();
+                let codex_upstream_format = result.codex_upstream_format;
+                ctx.outbound_model = result.outbound_model.take();
+                ctx.provider = result.provider;
+                let response = result.response;
+                if codex_upstream_format == Some(CodexUpstreamFormat::Anthropic) {
+                    return handle_codex_anthropic_to_responses_transform(
+                        response,
+                        &ctx,
+                        &state,
+                        is_stream,
+                        connection_guard,
+                        codex_tool_context,
+                    )
+                    .await;
+                }
+                if codex_upstream_format == Some(CodexUpstreamFormat::ChatCompletions) {
+                    return handle_codex_chat_to_responses_transform(
+                        response,
+                        &ctx,
+                        &state,
+                        is_stream,
+                        connection_guard,
+                        codex_tool_context,
+                    )
+                    .await;
+                }
+                if compaction_request
+                    && !super::providers::is_codex_official_provider(&ctx.provider)
+                {
+                    return handle_codex_native_compaction_response(
+                        response,
+                        &ctx,
+                        &state,
+                        connection_guard,
+                    )
+                    .await;
+                }
+                if super::providers::provider_needs_responses_namespace_flatten(
+                    &ctx.provider,
+                    ctx.outbound_model.as_deref(),
+                ) {
+                    return handle_codex_xai_native_responses_rewrite(
+                        response,
+                        &ctx,
+                        &state,
+                        connection_guard,
+                        namespace_restore_map,
+                    )
+                    .await;
+                }
+                if super::providers::provider_needs_responses_late_arguments_repair(&ctx.provider) {
+                    return handle_codex_late_arguments_repair(
+                        response,
+                        &ctx,
+                        &state,
+                        is_stream,
+                        connection_guard,
+                    )
+                    .await;
+                }
+                return process_response(
+                    response,
+                    &ctx,
+                    &state,
+                    &CODEX_PARSER_CONFIG,
+                    is_stream,
+                    connection_guard,
+                )
+                .await;
+            }
+            Err(mut error) => {
+                gateway_record_attempt_failure(
+                    &state,
+                    &account.id,
+                    &plan.account_policy,
+                    &error.error,
+                )
+                .await;
+                if let Some(provider) = error.provider.take() {
+                    ctx.provider = provider;
+                }
+                let retryable = gateway_retryable(&error.error);
+                last_error = Some(error.error);
+                if !retryable {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or(ProxyError::NoAvailableProvider))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -5905,5 +6740,211 @@ mod stack_tests {
                 .expect_err("decompression bomb must be rejected");
         assert!(matches!(err, ProxyError::RequestBodyTooLarge(65536)));
         assert_eq!(err.into_response().status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+}
+
+#[cfg(test)]
+mod gateway_handler_tests {
+    use super::*;
+    use crate::database::Database;
+    use crate::gateway::auth::{generate_token, hash_token, token_prefix};
+    use crate::gateway::types::{
+        AccountRoutePolicy, GatewayAccount, GatewayAgentRoute, GatewayCredentialKind, GatewayGroup,
+        GatewayKey, GatewayModel, GatewayOffering, GatewayProvider, ModelRoutePolicy, StageMode,
+        UpstreamProtocol,
+    };
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    fn state() -> ProxyState {
+        ProxyState::for_test(Arc::new(Database::memory().unwrap()))
+    }
+
+    fn seed_route(db: &Database) -> String {
+        let now = chrono::Utc::now().timestamp();
+        db.gateway_upsert_provider(&GatewayProvider {
+            id: "provider".into(),
+            name: "Provider".into(),
+            protocol: UpstreamProtocol::AnthropicMessages,
+            base_url: "http://127.0.0.1:9".into(),
+            headers: BTreeMap::new(),
+            proxy_url: None,
+            extra_body: json!({}),
+            enabled: true,
+            source_kind: None,
+            source_ref: None,
+            source_fingerprint: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .unwrap();
+        db.gateway_upsert_model(&GatewayModel {
+            id: "model".into(),
+            client_id: "coding".into(),
+            display_name: "Coding".into(),
+            family: None,
+            context_window: Some(100_000),
+            max_output_tokens: Some(8_000),
+            input_modalities: vec!["text".into()],
+            reasoning_levels: vec![],
+            default_reasoning_level: None,
+            aliases: vec![],
+            enabled: true,
+            created_at: now,
+            updated_at: now,
+        })
+        .unwrap();
+        db.gateway_upsert_offering(&GatewayOffering {
+            id: "offering".into(),
+            provider_id: "provider".into(),
+            model_id: "model".into(),
+            upstream_model: "upstream".into(),
+            protocol_override: None,
+            enabled: true,
+            context_window_override: None,
+            input_modalities_override: None,
+            reasoning_levels_override: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .unwrap();
+        db.gateway_upsert_account(&GatewayAccount {
+            id: "account".into(),
+            provider_id: "provider".into(),
+            label: "Account".into(),
+            kind: GatewayCredentialKind::ApiKey,
+            credential_key: "credential".into(),
+            auth_provider: None,
+            managed_account_id: None,
+            enabled: true,
+            weight: 1,
+            draining: false,
+            source_kind: None,
+            source_ref: None,
+            source_fingerprint: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .unwrap();
+        db.gateway_upsert_group(&GatewayGroup {
+            id: "group".into(),
+            client_id: "coding".into(),
+            name: "Coding".into(),
+            description: None,
+            default_model_id: Some("model".into()),
+            model_policy: ModelRoutePolicy::default(),
+            account_policy: AccountRoutePolicy::default(),
+            stage_mode: StageMode::Separate,
+            auto_generated: false,
+            source_model_id: None,
+            enabled: true,
+            created_at: now,
+            updated_at: now,
+        })
+        .unwrap();
+        db.gateway_upsert_agent_route(&GatewayAgentRoute {
+            agent_id: "claude".into(),
+            display_name: "Claude Code".into(),
+            default_group_id: Some("group".into()),
+            default_model_id: None,
+            allowed_group_ids: vec!["group".into()],
+            enabled: true,
+            updated_at: now,
+        })
+        .unwrap();
+        let token = generate_token("claude");
+        db.gateway_upsert_key(&GatewayKey {
+            id: "key".into(),
+            agent_id: "claude".into(),
+            token_hash: hash_token(&token),
+            token_prefix: token_prefix(&token),
+            created_at: now,
+            last_used_at: None,
+            revoked_at: None,
+        })
+        .unwrap();
+        token
+    }
+
+    async fn json_of(response: axum::response::Response) -> (StatusCode, Value) {
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    fn request(path: &str, token: Option<&str>, model: &str) -> axum::extract::Request {
+        let mut builder = axum::http::Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("content-type", "application/json");
+        if let Some(token) = token {
+            builder = builder.header("x-api-key", token);
+        }
+        builder
+            .body(axum::body::Body::from(
+                json!({ "model": model, "max_tokens": 8, "messages": [] }).to_string(),
+            ))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn gateway_rejects_missing_and_wrong_tokens_before_upstream() {
+        let state = state();
+        let token = seed_route(&state.db);
+        for supplied in [None, Some("ccs_gw_claude_wrong")] {
+            let response = handle_gateway_messages(
+                State(state.clone()),
+                request("/gateway/v1/messages", supplied, "coding"),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+        assert!(handle_gateway_messages(
+            State(state.clone()),
+            request("/gateway/v1/messages", Some(&token), "missing-model"),
+        )
+        .await
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn gateway_models_lists_only_enabled_entries_for_token_agent() {
+        let state = state();
+        let token = seed_route(&state.db);
+        let response = handle_gateway_models(
+            State(state.clone()),
+            axum::http::HeaderMap::new(),
+            "/gateway/v1/models".parse().unwrap(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-api-key", token.parse().unwrap());
+        let response =
+            handle_gateway_models(State(state), headers, "/gateway/v1/models".parse().unwrap())
+                .await;
+        let (status, body) = json_of(response).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["object"], "list");
+        assert!(body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|model| model["id"] == "coding"));
+    }
+
+    #[tokio::test]
+    async fn gateway_wrong_group_is_rejected_explicitly() {
+        let state = state();
+        let token = seed_route(&state.db);
+        let error = handle_gateway_messages(
+            State(state),
+            request("/gateway/v1/messages", Some(&token), "not-a-group"),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("不存在"), "{error}");
     }
 }

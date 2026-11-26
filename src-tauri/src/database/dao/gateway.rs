@@ -772,6 +772,57 @@ impl Database {
     }
 }
 
+impl Database {
+    /// 按令牌摘要查未撤销的网关键。只返回摘要匹配的行，不扫描明文。
+    pub fn gateway_find_active_key(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<GatewayKey>, AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.query_row(
+            "SELECT id, agent_id, token_hash, token_prefix, created_at, last_used_at, revoked_at
+             FROM gateway_keys WHERE token_hash = ?1 AND revoked_at IS NULL",
+            params![token_hash],
+            |row| {
+                Ok(GatewayKey {
+                    id: row.get(0)?,
+                    agent_id: row.get(1)?,
+                    token_hash: row.get(2)?,
+                    token_prefix: row.get(3)?,
+                    created_at: row.get(4)?,
+                    last_used_at: row.get(5)?,
+                    revoked_at: row.get(6)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| AppError::Database(e.to_string()))
+    }
+
+    /// 把同一 Agent 的旧令牌全部撤销，并写入新的摘要。
+    pub fn gateway_replace_key(&self, key: &GatewayKey) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "UPDATE gateway_keys SET revoked_at = ?2 WHERE agent_id = ?1 AND revoked_at IS NULL",
+            params![key.agent_id, key.created_at],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        conn.execute(
+            "INSERT INTO gateway_keys (id, agent_id, token_hash, token_prefix, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                key.id,
+                key.agent_id,
+                key.token_hash,
+                key.token_prefix,
+                key.created_at
+            ],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

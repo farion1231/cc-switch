@@ -433,6 +433,25 @@ impl ProxyServer {
             .route("/gemini/v1beta/*path", any(handlers::handle_gemini))
             // Gemini 的 GA 版本也叫 /v1，给原 SDK 留一条出口
             .route("/gemini/v1/*path", any(handlers::handle_gemini))
+            // 统一网关：令牌按 Agent 区分，与旧模式共用端口但独立命名空间。
+            .route("/gateway/health", get(handlers::handle_gateway_health))
+            .route("/gateway/v1/models", get(handlers::handle_gateway_models))
+            .route(
+                "/gateway/v1/messages",
+                post(handlers::handle_gateway_messages),
+            )
+            .route(
+                "/gateway/v1/responses",
+                post(handlers::handle_gateway_responses),
+            )
+            .route(
+                "/gateway/v1/chat/completions",
+                post(handlers::handle_gateway_chat),
+            )
+            .route(
+                "/gateway/v1beta/*path",
+                any(handlers::handle_gateway_gemini),
+            )
             // 提高默认请求体大小限制（避免 413 Payload Too Large）
             .layer(DefaultBodyLimit::max(handlers::MAX_REQUEST_BODY_BYTES))
             // 拒绝网页发来的请求（最外层，读请求体之前）：见 browser_guard

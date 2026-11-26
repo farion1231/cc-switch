@@ -435,3 +435,108 @@ pub struct GatewayAccountState {
     pub needs_reauth: bool,
     pub updated_at: i64,
 }
+
+/// 一次请求进入规划器的不可变输入。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayPlanInput {
+    pub app: String,
+    pub agent_id: String,
+    pub group_id: String,
+    pub requested_model: String,
+    pub session_id: String,
+    pub request_tokens: Option<u64>,
+    pub has_images: bool,
+    pub reasoning_effort: Option<String>,
+    pub now: i64,
+}
+
+/// 组内一个成员的账号快照。L1 只能看到聚合结果；这些明细只交给 L2。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayAccountSnapshot {
+    pub account: GatewayAccount,
+    pub state: GatewayAccountState,
+    pub latency_p95_ms: Option<f64>,
+    pub cost_usd: Option<f64>,
+    pub active_concurrency: u32,
+    pub rpm_used: u32,
+    pub quota_percent: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayMemberSnapshot {
+    pub member: GatewayGroupMember,
+    pub offering: GatewayOffering,
+    pub provider: GatewayProvider,
+    pub model: GatewayModel,
+    pub accounts: Vec<GatewayAccountSnapshot>,
+}
+
+/// 读库后交给 planner 的完整组快照。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayGroupSnapshot {
+    pub group: GatewayGroup,
+    pub members: Vec<GatewayMemberSnapshot>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteStage {
+    Model,
+    Account,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayDecision {
+    pub stage: RouteStage,
+    pub rank: i64,
+    pub target_id: String,
+    pub score: Option<f64>,
+    pub score_breakdown: BTreeMap<String, f64>,
+    pub reason: Option<String>,
+    pub excluded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayAttempt {
+    pub member_id: String,
+    pub offering_id: String,
+    pub provider_id: String,
+    pub account_id: String,
+    pub model_id: String,
+    pub upstream_model: String,
+    pub member_rank: i64,
+    pub account_rank: i64,
+    pub force_upstream_model: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayTrace {
+    pub request_id: String,
+    pub app: String,
+    pub agent_id: String,
+    pub group_id: String,
+    pub requested_model: String,
+    pub resolved_model: String,
+    pub stage_mode: StageMode,
+    pub decisions: Vec<GatewayDecision>,
+    pub attempts: Vec<GatewayAttempt>,
+    pub final_target: Option<String>,
+    pub errors: Vec<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayPlan {
+    pub attempts: Vec<GatewayAttempt>,
+    pub trace: GatewayTrace,
+    pub model_policy: ModelRoutePolicy,
+    pub account_policy: AccountRoutePolicy,
+}
