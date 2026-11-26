@@ -3644,7 +3644,10 @@ fn gateway_prepare_with_model(
         reasoning_effort: None,
         now: chrono::Utc::now().timestamp(),
     };
-    let plan = crate::gateway::planner::plan(&input, &snapshot);
+    let runtime_state = state
+        .gateway_runtime
+        .snapshot(&snapshot.group.id, session_id, input.now);
+    let plan = crate::gateway::planner::plan_with_state(&input, &snapshot, &runtime_state);
     if plan.attempts.is_empty() {
         return Err(ProxyError::NoAvailableProvider);
     }
@@ -3755,6 +3758,56 @@ async fn gateway_record_attempt_success(state: &ProxyState, account_id: &str) {
     }
 }
 
+fn gateway_apply_success_runtime(
+    state: &ProxyState,
+    plan: &crate::gateway::types::GatewayPlan,
+    attempt: &crate::gateway::types::GatewayAttempt,
+    session_id: &str,
+    now: i64,
+) {
+    use crate::gateway::types::{AffinityMode, GatewayAffinityUpdate, RouteStage};
+    let mut updates = Vec::new();
+    if matches!(
+        plan.model_policy.affinity,
+        AffinityMode::Session | AffinityMode::SessionStrict
+    ) {
+        updates.push(GatewayAffinityUpdate {
+            stage: RouteStage::Model,
+            key: format!("{}:{session_id}", plan.trace.group_id),
+            target_id: attempt.member_id.clone(),
+            expires_at: now + plan.model_policy.affinity_ttl_seconds as i64,
+        });
+    }
+    if matches!(
+        plan.account_policy.affinity,
+        AffinityMode::Session | AffinityMode::SessionStrict
+    ) {
+        updates.push(GatewayAffinityUpdate {
+            stage: RouteStage::Account,
+            key: format!("{}:{}:{session_id}", plan.trace.group_id, attempt.member_id),
+            target_id: attempt.account_id.clone(),
+            expires_at: now + plan.account_policy.affinity_ttl_seconds as i64,
+        });
+    }
+    state.gateway_runtime.apply_affinity_updates(&updates);
+    state
+        .gateway_runtime
+        .advance_cursor(&plan.trace.group_id, RouteStage::Model);
+    state
+        .gateway_runtime
+        .advance_cursor(&plan.trace.group_id, RouteStage::Account);
+}
+
+fn gateway_acquire_attempt(
+    state: &ProxyState,
+    plan: &crate::gateway::types::GatewayPlan,
+    account_id: &str,
+) -> bool {
+    state
+        .gateway_runtime
+        .try_acquire_account(account_id, plan.account_policy.max_concurrency)
+}
+
 fn gateway_session(headers: &axum::http::HeaderMap, body: &Value, kind: &str) -> String {
     crate::proxy::extract_session_id(headers, body, kind).session_id
 }
@@ -3834,6 +3887,10 @@ pub async fn handle_gateway_messages(
             account,
         )
         .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
+        if !gateway_acquire_attempt(&state, &plan, &account.id) {
+            last_error = Some(ProxyError::NoAvailableProvider);
+            continue;
+        }
         let mut attempt_body = body.clone();
         attempt_body["model"] = json!(attempt.upstream_model);
         let mut ctx = RequestContext::new_gateway(
@@ -3862,8 +3919,16 @@ pub async fn handle_gateway_messages(
                 &[provider],
             )
             .await;
+        state.gateway_runtime.release_account(&account.id);
         match result {
             Ok(mut result) => {
+                gateway_apply_success_runtime(
+                    &state,
+                    &plan,
+                    attempt,
+                    &session_id,
+                    chrono::Utc::now().timestamp(),
+                );
                 gateway_record_attempt_success(&state, &account.id).await;
                 let connection_guard = result.connection_guard.take();
                 ctx.outbound_model = result.outbound_model.take();
@@ -3965,6 +4030,10 @@ pub async fn handle_gateway_chat(
             account,
         )
         .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
+        if !gateway_acquire_attempt(&state, &plan, &account.id) {
+            last_error = Some(ProxyError::NoAvailableProvider);
+            continue;
+        }
         let mut attempt_body = body.clone();
         attempt_body["model"] = json!(attempt.upstream_model);
         let mut ctx = RequestContext::new_gateway(
@@ -3993,8 +4062,16 @@ pub async fn handle_gateway_chat(
                 &[provider],
             )
             .await;
+        state.gateway_runtime.release_account(&account.id);
         match result {
             Ok(mut result) => {
+                gateway_apply_success_runtime(
+                    &state,
+                    &plan,
+                    attempt,
+                    &session_id,
+                    chrono::Utc::now().timestamp(),
+                );
                 gateway_record_attempt_success(&state, &account.id).await;
                 let connection_guard = result.connection_guard.take();
                 ctx.outbound_model = result.outbound_model.take();
@@ -4077,6 +4154,10 @@ pub async fn handle_gateway_gemini(
             account,
         )
         .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
+        if !gateway_acquire_attempt(&state, &plan, &account.id) {
+            last_error = Some(ProxyError::NoAvailableProvider);
+            continue;
+        }
         let mut attempt_body = body.clone();
         if !attempt_body.is_object() {
             attempt_body = json!({});
@@ -4109,8 +4190,16 @@ pub async fn handle_gateway_gemini(
                 &[provider],
             )
             .await;
+        state.gateway_runtime.release_account(&account.id);
         match result {
             Ok(mut result) => {
+                gateway_apply_success_runtime(
+                    &state,
+                    &plan,
+                    attempt,
+                    &session_id,
+                    chrono::Utc::now().timestamp(),
+                );
                 gateway_record_attempt_success(&state, &account.id).await;
                 let connection_guard = result.connection_guard.take();
                 ctx.outbound_model = result.outbound_model.take();
@@ -4190,6 +4279,10 @@ pub async fn handle_gateway_responses(
             account,
         )
         .map_err(|error| ProxyError::ConfigError(error.to_string()))?;
+        if !gateway_acquire_attempt(&state, &plan, &account.id) {
+            last_error = Some(ProxyError::NoAvailableProvider);
+            continue;
+        }
         let mut attempt_body = body.clone();
         attempt_body["model"] = json!(attempt.upstream_model);
         let mut ctx = RequestContext::new_gateway(
@@ -4218,8 +4311,16 @@ pub async fn handle_gateway_responses(
                 &[provider],
             )
             .await;
+        state.gateway_runtime.release_account(&account.id);
         match result {
             Ok(mut result) => {
+                gateway_apply_success_runtime(
+                    &state,
+                    &plan,
+                    attempt,
+                    &session_id,
+                    chrono::Utc::now().timestamp(),
+                );
                 gateway_record_attempt_success(&state, &account.id).await;
                 let connection_guard = result.connection_guard.take();
                 let codex_upstream_format = result.codex_upstream_format;

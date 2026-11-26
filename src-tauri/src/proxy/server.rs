@@ -53,6 +53,8 @@ pub struct ProxyState {
     pub app_handle: Option<tauri::AppHandle>,
     /// 故障转移切换管理器
     pub failover_manager: Arc<FailoverSwitchManager>,
+    /// 网关运行时：会话亲和、轮询游标与账号并发租约
+    pub gateway_runtime: Arc<crate::gateway::state::GatewayRuntime>,
 }
 
 /// 代理HTTP服务器
@@ -95,6 +97,7 @@ impl ProxyServer {
             copilot_auto_sessions: Arc::new(AutoSessionManager::default()),
             app_handle,
             failover_manager,
+            gateway_runtime: Arc::new(crate::gateway::state::GatewayRuntime::default()),
         };
 
         Self {

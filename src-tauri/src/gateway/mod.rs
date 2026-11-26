@@ -10,4 +10,5 @@ pub mod local_store;
 pub mod planner;
 pub mod policy;
 pub mod service;
+pub mod state;
 pub mod types;

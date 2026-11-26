@@ -4,9 +4,10 @@
 //! 组合阶段只消费已经定序的两层结果，不重新给成员或账号打分。
 
 use super::types::{
-    AccountFailover, AccountRoutePolicy, AccountStrategy, GatewayAccountSnapshot, GatewayAttempt,
-    GatewayDecision, GatewayGroupSnapshot, GatewayPlan, GatewayPlanInput, GatewayTrace,
-    ModelFailover, ModelRoutePolicy, ModelStrategy, RouteStage, SmartWeights, StageMode,
+    AccountFailover, AccountRoutePolicy, AccountStrategy, GatewayAccountSnapshot,
+    GatewayAffinityUpdate, GatewayAttempt, GatewayDecision, GatewayGroupSnapshot, GatewayPlan,
+    GatewayPlanInput, GatewayPlannerState, GatewayTrace, ModelFailover, ModelRoutePolicy,
+    ModelStrategy, RouteStage, SmartWeights, StageMode,
 };
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -23,6 +24,7 @@ pub struct RankedModel {
     pub breakdown: BTreeMap<String, f64>,
     pub priority: i64,
     pub weight: f64,
+    pub rank: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +35,7 @@ pub struct RankedAccount {
     pub breakdown: BTreeMap<String, f64>,
     pub priority: i64,
     pub weight: f64,
+    pub rank: i64,
 }
 
 /// L1 的可见成员快照。刻意不含账号 ID、冷却与额度，避免成员层偷读 L2。
@@ -256,12 +259,20 @@ pub fn plan_model_stage(
             breakdown: breakdown.clone(),
             priority: candidate.priority,
             weight: normalized_weight(candidate.weight),
+            rank: -1,
         };
         excluded_scores.insert(candidate.member_id.clone(), (breakdown, reason));
         eligible.push(ranked);
     }
     eligible.sort_by(compare_ranked);
-    for (index, ranked) in eligible.iter().enumerate() {
+    apply_model_strategy(
+        input,
+        policy,
+        &mut eligible,
+        &GatewayPlannerState::default(),
+    );
+    for (index, ranked) in eligible.iter_mut().enumerate() {
+        ranked.rank = index as i64;
         let (breakdown, reason) = excluded_scores
             .get(&ranked.member_id)
             .cloned()
@@ -426,6 +437,7 @@ pub fn plan_account_stage(
             breakdown: breakdown.clone(),
             priority: candidate.priority,
             weight: normalized_weight(candidate.weight),
+            rank: -1,
         });
         decisions.push(GatewayDecision {
             stage: RouteStage::Account,
@@ -438,6 +450,16 @@ pub fn plan_account_stage(
         });
     }
     ranked.sort_by(compare_accounts);
+    apply_account_strategy(
+        input,
+        policy,
+        &mut ranked,
+        &GatewayPlannerState::default(),
+        "",
+    );
+    for (index, account) in ranked.iter_mut().enumerate() {
+        account.rank = index as i64;
+    }
     let mut decision_index: HashMap<String, usize> = HashMap::new();
     for (index, decision) in decisions.iter().enumerate() {
         decision_index.insert(decision.target_id.clone(), index);
@@ -469,65 +491,198 @@ pub fn compose_attempts(
     let mut attempts = Vec::new();
     let mut errors = Vec::new();
     let limit = max_attempts.max(1);
-    let mut member_index = 0;
-    while attempts.len() < limit && member_index < models.len() {
-        let model = &models[member_index];
-        let accounts = accounts_by_member
+    let first = |model: &RankedModel| -> Option<GatewayAttempt> {
+        accounts_by_member
             .get(&model.member_id)
-            .cloned()
-            .unwrap_or_default();
-        if accounts.is_empty() {
-            errors.push(format!("成员 {} 没有可用账号", model.member_id));
-            member_index += 1;
-            continue;
+            .and_then(|accounts| accounts.first())
+            .map(|account| attempt(model, account, model_policy, 0))
+    };
+    match account_policy.failover {
+        AccountFailover::Stop => {
+            if let Some(first_attempt) = models.first().and_then(first) {
+                attempts.push(first_attempt);
+            }
         }
-        match account_policy.failover {
-            AccountFailover::Stop => {
-                let account = &accounts[0];
-                attempts.push(attempt(model, account, model_policy, attempts.len()));
-                break;
-            }
-            AccountFailover::NextMember => {
-                let account = &accounts[0];
-                attempts.push(attempt(model, account, model_policy, attempts.len()));
-                for skipped in accounts.iter().skip(1) {
-                    errors.push(format!(
-                        "成员 {} 的账号 {} 因 NextMember 被跳过",
-                        model.member_id, skipped.account_id
-                    ));
+        AccountFailover::NextMember => {
+            for model in models {
+                if attempts.len() >= limit {
+                    break;
                 }
-                match model_policy.failover {
-                    ModelFailover::Stop => break,
-                    ModelFailover::NextMember => member_index += 1,
-                }
-            }
-            AccountFailover::NextAccount => {
-                for account in &accounts {
-                    if attempts.len() >= limit {
-                        break;
+                if let Some(first_attempt) = first(model) {
+                    attempts.push(first_attempt);
+                    if let Some(accounts) = accounts_by_member.get(&model.member_id) {
+                        for skipped in accounts.iter().skip(1) {
+                            errors.push(format!(
+                                "成员 {} 的账号 {} 因 NextMember 被跳过",
+                                model.member_id, skipped.account_id
+                            ));
+                        }
                     }
-                    attempts.push(attempt(model, account, model_policy, attempts.len()));
                 }
                 if model_policy.failover == ModelFailover::Stop {
                     break;
                 }
-                member_index += 1;
             }
         }
-        if stage_mode == StageMode::Interleave {
-            // Interleave 在组合实现时需要跨成员交错。当前循环不重新排序，
-            // 只标记错误，避免把“顺序没变”伪装成交错。
-            errors.push("交错展开尚未实现；本次按成员顺序组合".into());
-        }
+        AccountFailover::NextAccount => match stage_mode {
+            StageMode::Separate => {
+                for model in models {
+                    let Some(accounts) = accounts_by_member.get(&model.member_id) else {
+                        errors.push(format!("成员 {} 没有可用账号", model.member_id));
+                        continue;
+                    };
+                    if accounts.is_empty() {
+                        errors.push(format!("成员 {} 没有可用账号", model.member_id));
+                        continue;
+                    }
+                    for account in accounts {
+                        if attempts.len() >= limit {
+                            break;
+                        }
+                        attempts.push(attempt(model, account, model_policy, attempts.len()));
+                    }
+                    if model_policy.failover == ModelFailover::Stop {
+                        break;
+                    }
+                }
+            }
+            StageMode::Interleave => {
+                let mut round = 0usize;
+                loop {
+                    let mut pushed = false;
+                    for model in models {
+                        if attempts.len() >= limit {
+                            break;
+                        }
+                        if let Some(account) = accounts_by_member
+                            .get(&model.member_id)
+                            .and_then(|accounts| accounts.get(round))
+                        {
+                            attempts.push(attempt(model, account, model_policy, attempts.len()));
+                            pushed = true;
+                        }
+                    }
+                    if !pushed || attempts.len() >= limit {
+                        break;
+                    }
+                    round += 1;
+                    if model_policy.failover == ModelFailover::Stop {
+                        break;
+                    }
+                }
+            }
+        },
     }
     (attempts, errors)
+}
+
+/// Round-robin/weight 按运行时游标重排。亲和性把粘住的成员放到最前，但只作用于
+/// 当前会话；`SessionStrict` 找不到粘住对象时由调用方报错。
+fn apply_model_strategy(
+    _input: &GatewayPlanInput,
+    policy: &ModelRoutePolicy,
+    models: &mut Vec<RankedModel>,
+    state: &GatewayPlannerState,
+) {
+    match policy.strategy {
+        ModelStrategy::RoundRobin if !models.is_empty() => {
+            let shift = (state.model_cursor as usize) % models.len();
+            models.rotate_left(shift);
+        }
+        ModelStrategy::Weight => {
+            let slots: Vec<usize> = models
+                .iter()
+                .enumerate()
+                .flat_map(|(index, model)| {
+                    std::iter::repeat_n(index, model.weight.max(1.0) as usize)
+                })
+                .collect();
+            if !slots.is_empty() {
+                let mut order = Vec::new();
+                let shift = (state.model_cursor as usize) % slots.len();
+                for offset in 0..slots.len() {
+                    let index = slots[(shift + offset) % slots.len()];
+                    if !order.contains(&index) {
+                        order.push(index);
+                    }
+                }
+                let mut ranked: Vec<RankedModel> =
+                    order.into_iter().map(|i| models[i].clone()).collect();
+                for model in models.clone() {
+                    if !ranked.iter().any(|r| r.member_id == model.member_id) {
+                        ranked.push(model);
+                    }
+                }
+                *models = ranked;
+            }
+        }
+        _ => {}
+    }
+    if let Some(sticky) = &state.model_affinity {
+        if let Some(index) = models.iter().position(|model| &model.member_id == sticky) {
+            models.rotate_left(index);
+        }
+    }
+}
+
+fn apply_account_strategy(
+    _input: &GatewayPlanInput,
+    policy: &AccountRoutePolicy,
+    accounts: &mut Vec<RankedAccount>,
+    state: &GatewayPlannerState,
+    affinity_key: &str,
+) {
+    match policy.strategy {
+        AccountStrategy::RoundRobin if !accounts.is_empty() => {
+            let shift = (state.account_cursor as usize) % accounts.len();
+            accounts.rotate_left(shift);
+        }
+        AccountStrategy::Weight => {
+            let slots: Vec<usize> = accounts
+                .iter()
+                .enumerate()
+                .flat_map(|(index, account)| {
+                    std::iter::repeat_n(index, account.weight.max(1.0) as usize)
+                })
+                .collect();
+            if !slots.is_empty() {
+                let mut order = Vec::new();
+                let shift = (state.account_cursor as usize) % slots.len();
+                for offset in 0..slots.len() {
+                    let index = slots[(shift + offset) % slots.len()];
+                    if !order.contains(&index) {
+                        order.push(index);
+                    }
+                }
+                let mut ranked: Vec<RankedAccount> =
+                    order.into_iter().map(|i| accounts[i].clone()).collect();
+                for account in accounts.clone() {
+                    if !ranked.iter().any(|r| r.account_id == account.account_id) {
+                        ranked.push(account);
+                    }
+                }
+                *accounts = ranked;
+            }
+        }
+        _ => {}
+    }
+    if !affinity_key.is_empty() {
+        if let Some(sticky) = state.account_affinity.get(affinity_key) {
+            if let Some(index) = accounts
+                .iter()
+                .position(|account| &account.account_id == sticky)
+            {
+                accounts.rotate_left(index);
+            }
+        }
+    }
 }
 
 fn attempt(
     model: &RankedModel,
     account: &RankedAccount,
     _policy: &ModelRoutePolicy,
-    index: usize,
+    _index: usize,
 ) -> GatewayAttempt {
     GatewayAttempt {
         member_id: model.member_id.clone(),
@@ -536,8 +691,8 @@ fn attempt(
         account_id: account.account_id.clone(),
         model_id: model.model_id.clone(),
         upstream_model: model.upstream_model.clone(),
-        member_rank: index as i64,
-        account_rank: account.priority,
+        member_rank: model.rank,
+        account_rank: account.rank,
         force_upstream_model: true,
     }
 }
@@ -642,17 +797,43 @@ pub fn account_candidates_for(
 }
 
 /// 完整规划：先 L1，再对选出的成员逐个 L2，最后组合。
+#[cfg(test)]
 pub fn plan(input: &GatewayPlanInput, snapshot: &GatewayGroupSnapshot) -> GatewayPlan {
+    plan_with_state(input, snapshot, &GatewayPlannerState::default())
+}
+
+pub fn plan_with_state(
+    input: &GatewayPlanInput,
+    snapshot: &GatewayGroupSnapshot,
+    state: &GatewayPlannerState,
+) -> GatewayPlan {
     let model_candidates = model_candidates_from(snapshot);
-    let (models, mut decisions) =
+    let (mut models, mut decisions) =
         plan_model_stage(input, &snapshot.group.model_policy, &model_candidates);
+    apply_model_strategy(input, &snapshot.group.model_policy, &mut models, state);
+    for (index, model) in models.iter_mut().enumerate() {
+        model.rank = index as i64;
+    }
     let mut account_decisions = HashMap::<String, Vec<GatewayDecision>>::new();
     let mut accounts_by_member = HashMap::new();
     let mut effective_account_policy = snapshot.group.account_policy.clone();
     for model in &models {
-        let (candidates, policy) = account_candidates_for(snapshot, &model.member_id);
+        let (mut candidates, policy) = account_candidates_for(snapshot, &model.member_id);
+        for candidate in &mut candidates {
+            if let Some(active) = state.active_accounts.get(&candidate.account_id) {
+                candidate.active_concurrency = *active;
+            }
+        }
         effective_account_policy = policy.clone();
-        let (accounts, account_decision) = plan_account_stage(input, &policy, &candidates);
+        let (mut accounts, account_decision) = plan_account_stage(input, &policy, &candidates);
+        let affinity_key = format!(
+            "{}:{}:{}",
+            input.group_id, model.member_id, input.session_id
+        );
+        apply_account_strategy(input, &policy, &mut accounts, state, &affinity_key);
+        for (index, account) in accounts.iter_mut().enumerate() {
+            account.rank = index as i64;
+        }
         account_decisions.insert(model.member_id.clone(), account_decision);
         accounts_by_member.insert(model.member_id.clone(), accounts);
     }
@@ -683,11 +864,187 @@ pub fn plan(input: &GatewayPlanInput, snapshot: &GatewayGroupSnapshot) -> Gatewa
         errors,
         created_at: input.now,
     };
+    let selected_member = attempts.first().map(|attempt| attempt.member_id.clone());
+    let selected_account = attempts.first().map(|attempt| attempt.account_id.clone());
+    let now = input.now;
+    let mut affinity_updates = Vec::new();
+    if matches!(
+        snapshot.group.model_policy.affinity,
+        crate::gateway::types::AffinityMode::Session
+            | crate::gateway::types::AffinityMode::SessionStrict
+    ) {
+        if let Some(member_id) = &selected_member {
+            affinity_updates.push(GatewayAffinityUpdate {
+                stage: RouteStage::Model,
+                key: format!("{}:{}", input.group_id, input.session_id),
+                target_id: member_id.clone(),
+                expires_at: now + snapshot.group.model_policy.affinity_ttl_seconds as i64,
+            });
+        }
+    }
+    if matches!(
+        snapshot.group.account_policy.affinity,
+        crate::gateway::types::AffinityMode::Session
+            | crate::gateway::types::AffinityMode::SessionStrict
+    ) {
+        if let (Some(member_id), Some(account_id)) = (&selected_member, &selected_account) {
+            affinity_updates.push(GatewayAffinityUpdate {
+                stage: RouteStage::Account,
+                key: format!("{}:{}:{}", input.group_id, member_id, input.session_id),
+                target_id: account_id.clone(),
+                expires_at: now + snapshot.group.account_policy.affinity_ttl_seconds as i64,
+            });
+        }
+    }
     GatewayPlan {
         attempts,
         trace,
         model_policy: snapshot.group.model_policy.clone(),
         account_policy: effective_account_policy,
+        selected_member,
+        selected_account,
+        affinity_updates,
+    }
+}
+
+#[cfg(test)]
+mod tests_support {
+    use super::*;
+    use crate::gateway::types::{
+        AccountRoutePolicy, GatewayAccount, GatewayAccountState, GatewayCredentialKind,
+        GatewayGroup, GatewayGroupMember, GatewayMemberSnapshot, GatewayModel, GatewayOffering,
+        GatewayProvider, ModelRoutePolicy, StageMode, UpstreamProtocol,
+    };
+    use std::collections::BTreeMap;
+
+    pub fn input() -> GatewayPlanInput {
+        GatewayPlanInput {
+            app: "claude".into(),
+            agent_id: "claude".into(),
+            group_id: "g".into(),
+            requested_model: "group/model".into(),
+            session_id: "s".into(),
+            request_tokens: None,
+            has_images: false,
+            reasoning_effort: None,
+            now: 1_000,
+        }
+    }
+
+    pub fn member(id: &str, accounts: Vec<GatewayAccountSnapshot>) -> GatewayMemberSnapshot {
+        GatewayMemberSnapshot {
+            member: GatewayGroupMember {
+                id: id.into(),
+                group_id: "g".into(),
+                offering_id: format!("o-{id}"),
+                priority: 0,
+                weight: 1,
+                enabled: true,
+                account_policy_override: None,
+                created_at: 1,
+                updated_at: 1,
+            },
+            offering: GatewayOffering {
+                id: format!("o-{id}"),
+                provider_id: format!("p-{id}"),
+                model_id: format!("m-{id}"),
+                upstream_model: format!("up-{id}"),
+                protocol_override: None,
+                enabled: true,
+                context_window_override: None,
+                input_modalities_override: None,
+                reasoning_levels_override: None,
+                created_at: 1,
+                updated_at: 1,
+            },
+            provider: GatewayProvider {
+                id: format!("p-{id}"),
+                name: id.into(),
+                protocol: UpstreamProtocol::AnthropicMessages,
+                base_url: "https://example.test".into(),
+                headers: BTreeMap::new(),
+                proxy_url: None,
+                extra_body: serde_json::json!({}),
+                enabled: true,
+                source_kind: None,
+                source_ref: None,
+                source_fingerprint: None,
+                created_at: 1,
+                updated_at: 1,
+            },
+            model: GatewayModel {
+                id: format!("m-{id}"),
+                client_id: format!("m-{id}"),
+                display_name: id.into(),
+                family: None,
+                context_window: Some(100_000),
+                max_output_tokens: Some(8_000),
+                input_modalities: vec!["text".into()],
+                reasoning_levels: vec![],
+                default_reasoning_level: None,
+                aliases: vec![],
+                enabled: true,
+                created_at: 1,
+                updated_at: 1,
+            },
+            accounts,
+        }
+    }
+
+    pub fn account(member: &str, account: &str) -> GatewayAccountSnapshot {
+        GatewayAccountSnapshot {
+            account: GatewayAccount {
+                id: account.into(),
+                provider_id: format!("p-{member}"),
+                label: account.into(),
+                kind: GatewayCredentialKind::ApiKey,
+                credential_key: account.into(),
+                auth_provider: None,
+                managed_account_id: None,
+                enabled: true,
+                weight: 1,
+                draining: false,
+                source_kind: None,
+                source_ref: None,
+                source_fingerprint: None,
+                created_at: 1,
+                updated_at: 1,
+            },
+            state: GatewayAccountState {
+                account_id: account.into(),
+                updated_at: 1,
+                ..GatewayAccountState::default()
+            },
+            latency_p95_ms: Some(100.0),
+            cost_usd: None,
+            active_concurrency: 0,
+            rpm_used: 0,
+            quota_percent: Some(80.0),
+        }
+    }
+
+    pub fn snapshot() -> GatewayGroupSnapshot {
+        GatewayGroupSnapshot {
+            group: GatewayGroup {
+                id: "g".into(),
+                client_id: "group".into(),
+                name: "Group".into(),
+                description: None,
+                default_model_id: None,
+                model_policy: ModelRoutePolicy::default(),
+                account_policy: AccountRoutePolicy::default(),
+                stage_mode: StageMode::Separate,
+                auto_generated: false,
+                source_model_id: None,
+                enabled: true,
+                created_at: 1,
+                updated_at: 1,
+            },
+            members: vec![
+                member("A", vec![account("A", "a1"), account("A", "a2")]),
+                member("B", vec![account("B", "b1")]),
+            ],
+        }
     }
 }
 
@@ -929,5 +1286,97 @@ mod tests {
             Some("b1"),
             "trace 的最终目标必须与实际尝试一致"
         );
+    }
+}
+
+#[cfg(test)]
+mod routing_matrix_tests {
+    use super::tests_support::*;
+    use super::*;
+    use crate::gateway::types::{AffinityMode, GatewayPlannerState, StageMode};
+
+    #[test]
+    fn interleave_orders_first_account_of_each_member_before_second_round() {
+        let mut snapshot = snapshot();
+        snapshot.group.stage_mode = StageMode::Interleave;
+        snapshot.group.account_policy.failover = AccountFailover::NextAccount;
+        let plan = plan(&input(), &snapshot);
+        assert_eq!(
+            plan.attempts
+                .iter()
+                .map(|a| a.account_id.as_str())
+                .collect::<Vec<_>>(),
+            ["a1", "b1", "a2"]
+        );
+        assert!(
+            plan.trace.errors.is_empty(),
+            "Interleave must be implemented, not reported as unsupported: {:?}",
+            plan.trace.errors
+        );
+    }
+
+    #[test]
+    fn order_strategy_respects_member_and_account_ranks() {
+        let mut snapshot = snapshot();
+        snapshot.members[0].member.priority = 10;
+        snapshot.members[1].member.priority = 0;
+        snapshot.group.model_policy.strategy = crate::gateway::types::ModelStrategy::Order;
+        snapshot.group.account_policy.strategy = crate::gateway::types::AccountStrategy::Order;
+        let mut plan_result = plan(&input(), &snapshot);
+        assert_eq!(plan_result.attempts[0].member_id, "B");
+        // The member rank recorded in trace/attempts must be the member's actual rank, not attempt index.
+        assert_eq!(plan_result.attempts[0].member_rank, 0);
+
+        snapshot.members[0].accounts[0].account.weight = 1;
+        snapshot.members[0].accounts[1].account.weight = 50;
+        snapshot.group.model_policy.strategy = crate::gateway::types::ModelStrategy::Order;
+        snapshot.group.account_policy.strategy = crate::gateway::types::AccountStrategy::Order;
+        plan_result = plan(&input(), &snapshot);
+        assert_eq!(plan_result.attempts[0].member_id, "B");
+    }
+
+    #[test]
+    fn session_affinity_keeps_member_and_account_for_the_same_session() {
+        let snapshot = snapshot();
+        let state = GatewayPlannerState {
+            model_affinity: Some("B".into()),
+            account_affinity: [("g:B:s".to_string(), "b1".to_string())]
+                .into_iter()
+                .collect(),
+            ..GatewayPlannerState::default()
+        };
+        let plan = plan_with_state(&input(), &snapshot, &state);
+        assert_eq!(plan.attempts[0].member_id, "B");
+        assert_eq!(plan.attempts[0].account_id, "b1");
+        assert!(plan.affinity_updates.iter().any(|u| u.target_id == "B"));
+        assert!(plan.affinity_updates.iter().any(|u| u.target_id == "b1"));
+    }
+
+    #[test]
+    fn round_robin_uses_runtime_cursor_without_reordering_trace_ranks() {
+        let mut snapshot = snapshot();
+        snapshot.group.model_policy.strategy = crate::gateway::types::ModelStrategy::RoundRobin;
+        snapshot.group.account_policy.strategy = crate::gateway::types::AccountStrategy::RoundRobin;
+        let first = plan_with_state(&input(), &snapshot, &GatewayPlannerState::default());
+        let state = GatewayPlannerState {
+            model_cursor: 1,
+            account_cursor: 1,
+            ..GatewayPlannerState::default()
+        };
+        let second = plan_with_state(&input(), &snapshot, &state);
+        assert_ne!(first.attempts[0].member_id, second.attempts[0].member_id);
+        assert_eq!(
+            second.attempts[0].member_rank, 0,
+            "rotated list starts at rank 0"
+        );
+    }
+
+    #[test]
+    fn affinity_off_creates_no_updates() {
+        let mut snapshot = snapshot();
+        snapshot.group.model_policy.affinity = AffinityMode::Off;
+        snapshot.group.account_policy.affinity = AffinityMode::Off;
+        let plan = plan(&input(), &snapshot);
+        assert!(plan.affinity_updates.is_empty());
     }
 }

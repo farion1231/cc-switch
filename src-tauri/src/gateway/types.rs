@@ -534,9 +534,34 @@ pub struct GatewayTrace {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GatewayAffinityUpdate {
+    pub stage: RouteStage,
+    pub key: String,
+    pub target_id: String,
+    pub expires_at: i64,
+}
+
+/// 规划器看到的运行时快照。由 `GatewayRuntime` 生成，规划器本身仍然只读。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GatewayPlannerState {
+    /// 当前会话粘住的成员（`group:session` 已解出）。
+    pub model_affinity: Option<String>,
+    /// 各成员当前会话粘住的账号，键是 `group:member:session`。
+    pub account_affinity: std::collections::HashMap<String, String>,
+    pub model_cursor: u64,
+    pub account_cursor: u64,
+    /// 账号当前并发数（运行时租约统计）。
+    pub active_accounts: std::collections::HashMap<String, u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GatewayPlan {
     pub attempts: Vec<GatewayAttempt>,
     pub trace: GatewayTrace,
     pub model_policy: ModelRoutePolicy,
     pub account_policy: AccountRoutePolicy,
+    pub selected_member: Option<String>,
+    pub selected_account: Option<String>,
+    pub affinity_updates: Vec<GatewayAffinityUpdate>,
 }
