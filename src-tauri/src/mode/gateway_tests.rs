@@ -3,7 +3,7 @@
 use super::{attach, detach};
 use crate::app_config::AppType;
 use crate::config::get_claude_settings_path;
-use crate::mode::current::mode_state;
+use crate::mode::current::{mode_state, provider_for, Purpose};
 use crate::mode::state::Mode;
 use crate::store::AppState;
 use crate::test_support::TempUserHome;
@@ -104,6 +104,11 @@ async fn claude_attach_writes_gateway_url_and_detach_restores_direct() {
     let mode = mode_state(&AppType::Claude);
     assert_eq!(mode.mode, Some(Mode::Gateway));
     assert!(mode.attached);
+    assert_eq!(
+        provider_for(&state.db, &AppType::Claude, Purpose::InUse).unwrap(),
+        None,
+        "网关模式没有当前供应商，不能让直连指针冒充正在用"
+    );
 
     detach(&state, &AppType::Claude).await.unwrap();
     let settings: serde_json::Value =

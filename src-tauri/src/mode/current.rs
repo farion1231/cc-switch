@@ -59,6 +59,10 @@ pub fn provider_for(
     purpose: Purpose,
 ) -> Result<Option<String>, AppError> {
     if purpose == Purpose::InUse {
+        // 网关模式没有“当前供应商”：请求按目录和路由组选择，不能把直连指针当成正在用。
+        if mode_state(app).is_gateway() {
+            return Ok(None);
+        }
         if let Some(route) = proxy_route_id(db, app)? {
             return Ok(Some(route));
         }
@@ -68,6 +72,9 @@ pub fn provider_for(
 
 /// 正在用的那一行（见 [`Purpose::InUse`]）。
 pub fn provider_in_use(db: &Database, app: &AppType) -> Result<Option<Provider>, AppError> {
+    if mode_state(app).is_gateway() {
+        return Ok(None);
+    }
     match proxy_route_id(db, app)? {
         Some(route) => db.get_provider_by_id(&route, app),
         None => direct_provider(db, app),

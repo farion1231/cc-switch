@@ -472,10 +472,45 @@ pub async fn auth_poll_for_account(
         }
         _ => unreachable!(),
     };
-    if matches!(&result, Ok(Some(_))) {
+    if let Ok(Some(account)) = &result {
+        // 登录成功立刻进入网关目录，不依赖下一次授权中心状态刷新；这样已接入的 Agent
+        // 马上能看到新账号，不必再点一次或重启。
+        let db = app_state.db.clone();
+        let provider = auth_provider.to_string();
+        let account = account.clone();
+        if let Err(error) = db
+            .run_blocking(move |db| sync_gateway_account_after_login(db, &provider, &account))
+            .await
+        {
+            log::warn!("[gateway] 同步新登录账号失败: {error}");
+        }
         crate::tray::schedule_tray_status_check(&app);
     }
     result
+}
+
+/// 登录成功后的网关目录同步。只处理网关支持的订阅来源；其它来源不生成账号引用。
+fn sync_gateway_account_after_login(
+    db: &crate::database::Database,
+    auth_provider: &str,
+    account: &ManagedAuthAccount,
+) -> Result<(), crate::error::AppError> {
+    if !matches!(
+        auth_provider,
+        AUTH_PROVIDER_GITHUB_COPILOT
+            | AUTH_PROVIDER_CODEX_OAUTH
+            | AUTH_PROVIDER_XAI_OAUTH
+            | AUTH_PROVIDER_CLAUDE_OFFICIAL
+    ) {
+        return Ok(());
+    }
+    crate::gateway::service::sync_managed_account(
+        db,
+        auth_provider,
+        &account.id,
+        &account.login,
+        !account.requires_reauth && !account.reauth_required,
+    )
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -918,4 +953,46 @@ pub(crate) async fn logout_codex_oauth_with_switch_lock(
             format!("托管账号已登出，但 Codex 供应商解绑失败；请编辑供应商重新选择账号或切换供应商: {error}")
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod gateway_login_sync_tests {
+    use super::*;
+
+    fn account(id: &str, login: &str) -> ManagedAuthAccount {
+        ManagedAuthAccount {
+            id: id.into(),
+            provider: AUTH_PROVIDER_CODEX_OAUTH.into(),
+            login: login.into(),
+            avatar_url: None,
+            authenticated_at: 1,
+            is_default: false,
+            github_domain: String::new(),
+            reauth_required: false,
+            requires_reauth: false,
+            account_kind: None,
+            login_expires_at: None,
+            plan: None,
+            rate_limit_tier: None,
+        }
+    }
+
+    #[test]
+    fn successful_codex_login_is_added_to_the_gateway_catalog() {
+        let db = crate::database::Database::memory().unwrap();
+        sync_gateway_account_after_login(&db, AUTH_PROVIDER_CODEX_OAUTH, &account("a", "me"))
+            .unwrap();
+        let accounts = db.gateway_list_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].managed_account_id.as_deref(), Some("a"));
+        assert!(accounts[0].enabled);
+    }
+
+    #[test]
+    fn unsupported_provider_login_does_not_create_a_gateway_account() {
+        let db = crate::database::Database::memory().unwrap();
+        sync_gateway_account_after_login(&db, AUTH_PROVIDER_AGY_OAUTH, &account("a", "me"))
+            .unwrap();
+        assert!(db.gateway_list_accounts().unwrap().is_empty());
+    }
 }

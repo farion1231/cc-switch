@@ -41,6 +41,23 @@ fn database_error(error: AppError) -> String {
     error.to_string()
 }
 
+/// 真正接入统一网关的 Agent：模式状态为 gateway 且客户端投影已接上。
+///
+/// 只看网关路由组记录会把“在网关页配过默认组、但客户端仍在直连”的 Agent 误报为已接入。
+fn attached_gateway_agents() -> Vec<String> {
+    [
+        ("claude", crate::app_config::AppType::Claude),
+        ("codex", crate::app_config::AppType::Codex),
+    ]
+    .into_iter()
+    .filter(|(_, app)| {
+        let mode = crate::mode::current::mode_state(app);
+        mode.is_gateway() && mode.attached
+    })
+    .map(|(agent, _)| agent.to_string())
+    .collect()
+}
+
 async fn gateway_gateway_url(state: &AppState) -> Result<String, String> {
     let (origin, _) = state.proxy_service.build_proxy_urls().await?;
     Ok(format!("{origin}/gateway"))
@@ -64,19 +81,9 @@ pub async fn gateway_get_overview(
         })
         .await
         .map_err(database_error)?;
-    let attached_agents = crate::gateway::catalog::published_models(&db)
-        .map(|_| {
-            vec!["claude".to_string(), "codex".to_string()]
-                .into_iter()
-                .filter(|agent| {
-                    db.gateway_get_agent_route(agent)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|route| route.enabled)
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let attached_agents = tauri::async_runtime::spawn_blocking(attached_gateway_agents)
+        .await
+        .map_err(|error| format!("读取网关接入状态失败: {error}"))?;
     Ok(GatewayOverview {
         running,
         gateway_base_url,
@@ -463,4 +470,52 @@ pub async fn gateway_detach_agent(
         return Err("第一版只接入 Claude Code 与 Codex".to_string());
     }
     crate::mode::gateway::detach(state.inner(), &app).await
+}
+
+#[cfg(test)]
+mod attached_state_tests {
+    use super::attached_gateway_agents;
+    use crate::app_config::AppType;
+    use crate::live::engine::DeviceStore;
+    use crate::mode::state::{self, Mode, ModeState};
+    use crate::test_support::TempUserHome;
+    use serial_test::serial;
+
+    #[test]
+    #[serial]
+    fn overview_counts_only_agents_really_attached_to_the_gateway() {
+        let _home = TempUserHome::new();
+        let store = DeviceStore::for_device();
+
+        // 只有网关路由组记录、客户端仍在直连：不能算已接入。
+        assert!(attached_gateway_agents().is_empty());
+
+        // 模式记为网关但客户端投影没接上：仍不能算已接入。
+        state::update(&store, |live| {
+            live.apps
+                .entry(AppType::Claude.as_str().to_string())
+                .or_default()
+                .set_mode_state(ModeState {
+                    mode: Some(Mode::Gateway),
+                    attached: false,
+                    ..ModeState::default()
+                });
+        })
+        .unwrap();
+        assert!(attached_gateway_agents().is_empty());
+
+        // 模式为网关且投影已接上：只报 Claude，不把 Codex 一起算进去。
+        state::update(&store, |live| {
+            live.apps
+                .entry(AppType::Claude.as_str().to_string())
+                .or_default()
+                .set_mode_state(ModeState {
+                    mode: Some(Mode::Gateway),
+                    attached: true,
+                    ..ModeState::default()
+                });
+        })
+        .unwrap();
+        assert_eq!(attached_gateway_agents(), vec!["claude"]);
+    }
 }
