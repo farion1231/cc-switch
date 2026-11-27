@@ -71,7 +71,8 @@ export function GatewayImportDialog({
             <div className="space-y-2">
               {candidates.map((candidate) => {
                 const key = keyOf(candidate);
-                const disabled = candidate.alreadyImported;
+                const disabled =
+                  candidate.alreadyImported && !candidate.changed;
                 return (
                   <label
                     key={key}
