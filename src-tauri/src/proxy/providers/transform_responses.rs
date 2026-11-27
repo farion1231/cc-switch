@@ -2381,16 +2381,13 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
         let message_input_start = input.len();
 
         match content {
-            // 字符串内容
+            // 字符串内容。input 数组描述的是输入历史，Responses 只有输出响应
+            // 才使用 output_text；把助手历史回放为 output_text 会被严格网关拒绝
+            //（DeepSeek 兼容层要求 Message.content[] 的文本项为 input_text）。
             Some(Value::String(text)) => {
-                let content_type = if role == "assistant" {
-                    "output_text"
-                } else {
-                    "input_text"
-                };
                 input.push(json!({
                     "role": role,
-                    "content": [{ "type": content_type, "text": text }]
+                    "content": [{ "type": "input_text", "text": text }]
                 }));
             }
 
@@ -2417,14 +2414,12 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
                     match block_type {
                         "text" => {
                             if let Some(text) = block.get("text").and_then(|t| t.as_str()) {
-                                let content_type = if role == "assistant" {
-                                    "output_text"
-                                } else {
-                                    "input_text"
-                                };
+                                // Replayed assistant history is still request input, so its
+                                // text parts must stay input_text for strict Responses
+                                // gateways (DeepSeek rejects output_text in body.input).
                                 // OpenAI Responses API does not accept Anthropic cache_control
                                 // under input[].content[].
-                                message_content.push(json!({ "type": content_type, "text": text }));
+                                message_content.push(json!({ "type": "input_text", "text": text }));
                             }
                         }
 

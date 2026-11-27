@@ -880,7 +880,7 @@ fn test_anthropic_to_responses_replays_hosted_web_search_context() {
     assert_eq!(
         replayed[1]["content"][0],
         json!({
-            "type": "output_text",
+            "type": "input_text",
             "text": "Rust ownership is documented here."
         })
     );
@@ -1115,15 +1115,37 @@ fn test_anthropic_to_responses_tool_use_lifting() {
     // Should produce: assistant message (text) + function_call item
     assert_eq!(input_arr.len(), 2);
 
-    // First: assistant message with output_text
+    // Responses input messages use input_text even for replayed assistant turns.
     assert_eq!(input_arr[0]["role"], "assistant");
-    assert_eq!(input_arr[0]["content"][0]["type"], "output_text");
+    assert_eq!(input_arr[0]["content"][0]["type"], "input_text");
     assert_eq!(input_arr[0]["content"][0]["text"], "Let me check");
 
     // Second: function_call item (lifted from message)
     assert_eq!(input_arr[1]["type"], "function_call");
     assert_eq!(input_arr[1]["call_id"], "call_123");
     assert_eq!(input_arr[1]["name"], "get_weather");
+}
+
+#[test]
+fn test_anthropic_to_responses_replays_assistant_string_history_as_input_text() {
+    let input = json!({
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "max_tokens": 1024,
+        "messages": [
+            {"role": "user", "content": "Question"},
+            {"role": "assistant", "content": "Answer"},
+            {"role": "user", "content": "Follow-up"}
+        ]
+    });
+
+    let result = anthropic_to_responses(input, None, false, false).unwrap();
+    let input_arr = result["input"].as_array().unwrap();
+
+    assert_eq!(input_arr[1]["role"], "assistant");
+    assert_eq!(
+        input_arr[1]["content"],
+        json!([{"type": "input_text", "text": "Answer"}])
+    );
 }
 
 #[test]
@@ -1266,9 +1288,9 @@ fn test_anthropic_to_responses_thinking_discarded() {
     let result = anthropic_to_responses(input, None, false, false).unwrap();
     let input_arr = result["input"].as_array().unwrap();
 
-    // thinking should be discarded, only text remains
+    // thinking should be discarded, only input text remains
     assert_eq!(input_arr.len(), 1);
-    assert_eq!(input_arr[0]["content"][0]["type"], "output_text");
+    assert_eq!(input_arr[0]["content"][0]["type"], "input_text");
     assert_eq!(input_arr[0]["content"][0]["text"], "The answer is 42");
 }
 
