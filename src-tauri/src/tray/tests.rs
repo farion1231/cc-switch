@@ -2051,6 +2051,7 @@ fn service_down_shows_the_problem_row_and_needs_attention_instead_of_quota() {
     desktop.quota = Some(QuotaView::Lines(vec![tier_line(
         &zh(),
         zh().tier_weekly,
+        "7d",
         20.0,
         None,
     )]));
@@ -2705,4 +2706,133 @@ fn indicator_update_skips_initial_default_tooltip_and_tracks_problem_transitions
         plan_indicator_update(&mut mac_applied, true, String::new(), false),
         (true, false)
     );
+}
+
+#[test]
+fn panel_quota_emits_short_labels_and_distinguishes_monthly_and_kimi_tiers() {
+    use crate::services::subscription as s;
+    use crate::services::subscription_agy as agy;
+
+    let now = chrono::Local::now();
+
+    let monthly_quota = make_quota(
+        "test",
+        true,
+        vec![
+            tier(s::TIER_FIVE_HOUR, 10.0),
+            tier(s::TIER_WEEKLY_LIMIT, 20.0),
+            tier(s::TIER_MONTHLY, 30.0),
+            tier(s::TIER_KIMI_MONTHLY_TOTAL, 40.0),
+            tier(s::TIER_KIMI_MONTHLY_CODE, 50.0),
+            tier(s::TIER_CREDITS, 60.0),
+        ],
+    );
+
+    let en_view = format_subscription_quota(&en(), &monthly_quota).expect("en lines");
+    let en_panel = panel_quota(&en(), &en_view, now, Some(2));
+    let en_labels: Vec<_> = en_panel
+        .lines
+        .iter()
+        .map(|line| line.short_label.as_deref())
+        .collect();
+    assert_eq!(
+        en_labels,
+        vec![
+            Some("5h"),
+            Some("7d"),
+            Some("Mo"),
+            Some("Mo total"),
+            Some("Mo code"),
+            Some("Credits"),
+        ]
+    );
+    assert_eq!(en_panel.reset_credits, Some(2));
+    assert!(!en_panel.shows_used);
+
+    // 滚动 30 天窗口与自然月区分
+    let thirty_day_quota = make_quota("codex", true, vec![tier(s::TIER_THIRTY_DAY, 25.0)]);
+    let thirty_en = panel_quota(
+        &en(),
+        &format_subscription_quota(&en(), &thirty_day_quota).expect("30d en"),
+        now,
+        None,
+    );
+    assert_eq!(thirty_en.lines[0].short_label.as_deref(), Some("30d"));
+
+    // Antigravity & Gemini 模型短名
+    let model_quota = make_quota(
+        "agy",
+        true,
+        vec![
+            tier(s::TIER_GEMINI_PRO, 10.0),
+            tier(s::TIER_GEMINI_FLASH, 20.0),
+            tier(s::TIER_GEMINI_FLASH_LITE, 30.0),
+            tier(agy::TIER_AGY_GEMINI_FIVE_HOUR, 15.0),
+            tier(agy::TIER_AGY_THIRD_PARTY_FIVE_HOUR, 25.0),
+            tier(agy::TIER_AGY_GEMINI_ARGON_WEEKLY, 35.0),
+        ],
+    );
+    let model_panel = panel_quota(
+        &zh(),
+        &format_subscription_quota(&zh(), &model_quota).expect("models"),
+        now,
+        None,
+    );
+    let model_labels: Vec<_> = model_panel
+        .lines
+        .iter()
+        .map(|line| line.short_label.as_deref())
+        .collect();
+    assert_eq!(
+        model_labels,
+        vec![
+            Some("Pro"),
+            Some("Flash"),
+            Some("Lite"),
+            Some("Gemini"),
+            Some("Claude"),
+            Some("Argon"),
+        ]
+    );
+
+    // 余额行没有 short_label
+    let balance = plan_line(
+        &zh(),
+        &crate::provider::UsageData {
+            plan_name: None,
+            extra: None,
+            is_valid: None,
+            invalid_message: None,
+            total: None,
+            used: None,
+            remaining: Some(4.2),
+            unit: Some("CNY".to_string()),
+        },
+    )
+    .expect("balance");
+    let balance_panel = panel_quota(&zh(), &QuotaView::Lines(vec![balance]), now, None);
+    assert_eq!(balance_panel.lines[0].short_label, None);
+}
+
+#[test]
+fn panel_quota_serializes_shows_used_only_when_enabled() {
+    use crate::services::subscription as s;
+
+    let now = chrono::Local::now();
+    let quota = make_quota("claude", true, vec![tier(s::TIER_FIVE_HOUR, 35.0)]);
+
+    let left_texts = en();
+    let left_view = format_subscription_quota(&left_texts, &quota).expect("left");
+    let left_json = serde_json::to_value(panel_quota(&left_texts, &left_view, now, None)).unwrap();
+    assert!(left_json.get("showsUsed").is_none());
+    assert_eq!(left_json["lines"][0]["shortLabel"], "5h");
+
+    let used_texts = TrayTexts {
+        quota_used: true,
+        ..en()
+    };
+    let used_view = format_subscription_quota(&used_texts, &quota).expect("used");
+    let used_json = serde_json::to_value(panel_quota(&used_texts, &used_view, now, None)).unwrap();
+    assert_eq!(used_json["showsUsed"], serde_json::json!(true));
+    assert_eq!(used_json["lines"][0]["shortLabel"], "5h");
 }
