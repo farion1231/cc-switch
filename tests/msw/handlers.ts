@@ -796,6 +796,11 @@ handlers.push(
   http.post(`${TAURI_ENDPOINT}/gateway_list_group_members`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/gateway_get_agent_route`, () => success(null)),
   http.post(`${TAURI_ENDPOINT}/gateway_list_traces`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/gateway_scan_imports`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/gateway_apply_imports`, () =>
+    success(undefined),
+  ),
+  http.post(`${TAURI_ENDPOINT}/gateway_rotate_token`, () => success(undefined)),
 
   http.post(`${TAURI_ENDPOINT}/gateway_ensure_token`, () =>
     success({

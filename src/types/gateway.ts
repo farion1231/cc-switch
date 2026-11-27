@@ -299,6 +299,7 @@ export interface GatewayImportCandidate {
   fingerprint: string;
   alreadyImported: boolean;
   changed: boolean;
+  needsApiKey: boolean;
 }
 
 export interface GatewayPlanDebug {

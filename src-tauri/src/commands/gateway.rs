@@ -8,7 +8,7 @@ use crate::gateway::catalog::{claude_models_response, openai_models_response};
 use crate::gateway::local_store::{ensure_agent_token, rotate_agent_token};
 use crate::gateway::types::{
     AccountRoutePolicy, GatewayAccount, GatewayAgentRoute, GatewayGroup, GatewayGroupMember,
-    GatewayModel, GatewayOffering, GatewayProvider, ModelRoutePolicy,
+    GatewayImportCandidate, GatewayModel, GatewayOffering, GatewayProvider, ModelRoutePolicy,
 };
 use crate::store::AppState;
 use serde::Serialize;
@@ -442,6 +442,50 @@ pub fn gateway_validate_account_policy(policy_json: String) -> Result<(), String
     let policy: AccountRoutePolicy = serde_json::from_value(parse_policy("账号层", &policy_json)?)
         .map_err(|error| format!("账号层策略结构无效: {error}"))?;
     crate::gateway::policy::validate_account_policy(&policy)
+}
+
+/// 扫描 Claude Code / Codex 现有供应商与旧 UniversalProvider，返回可预览的导入候选。
+#[tauri::command]
+pub async fn gateway_scan_imports(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<GatewayImportCandidate>, String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| {
+        let existing = db.gateway_list_providers()?;
+        let mut candidates = crate::gateway::import::scan_agent_providers(
+            db,
+            &crate::app_config::AppType::Claude,
+            &existing,
+        )?;
+        candidates.extend(crate::gateway::import::scan_agent_providers(
+            db,
+            &crate::app_config::AppType::Codex,
+            &existing,
+        )?);
+        candidates.extend(crate::gateway::import::scan_universal_providers(
+            db, &existing,
+        )?);
+        Ok(candidates)
+    })
+    .await
+    .map_err(database_error)
+}
+
+/// 应用用户勾选的候选。只创建 provider/account/model/offering，不复制 API Key。
+#[tauri::command]
+pub async fn gateway_apply_imports(
+    state: tauri::State<'_, AppState>,
+    candidates: Vec<GatewayImportCandidate>,
+) -> Result<(), String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| {
+        for candidate in &candidates {
+            crate::gateway::import::apply_candidate(db, candidate)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(database_error)
 }
 
 #[tauri::command]

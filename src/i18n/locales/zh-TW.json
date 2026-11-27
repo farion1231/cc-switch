@@ -5638,12 +5638,33 @@
     "tab": {
       "models": "模型與對應",
       "agents": "Agent 路由",
-      "traces": "路由軌跡"
+      "traces": "路由軌跡",
+      "settings": "設定"
     }
   },
   "gatewayMode": {
     "title": "這個應用的模型由統一閘道提供",
     "description": "供應商、帳號、模型和路由群組都在全域閘道頁設定；在這裡新增供應商不會進入閘道目錄。接入後可在用戶端直接切換模型，不需重新啟動用戶端。",
     "open": "開啟閘道頁"
+  },
+  "gatewayImport": {
+    "imported": "已匯入",
+    "changed": "來源已變更",
+    "needsKey": "匯入後補填金鑰",
+    "selected": "已選 {{count}} 項",
+    "apply": "匯入所選",
+    "title": "匯入現有供應商",
+    "description": "只匯入來源、協定、模型和帳號引用。API Key 不會複製，匯入後請到「帳號」頁補填；訂閱帳號由授權中心管理。",
+    "empty": "沒有可匯入的現有供應商。"
+  },
+  "gatewaySettings": {
+    "connection": "Agent 接入",
+    "connectionHint": "接入後用戶端指向本機閘道，首次接入需要重新啟動一次用戶端。斷開會把直連供應商寫回用戶端。",
+    "attach": "接入",
+    "detach": "斷開",
+    "rotate": "輪換閘道權杖",
+    "imports": "從現有設定匯入",
+    "importsHint": "掃描 Claude Code、Codex 的現有供應商和舊統一供應商，先預覽再選擇匯入。不會複製 API Key。",
+    "scan": "掃描並預覽"
   }
 }

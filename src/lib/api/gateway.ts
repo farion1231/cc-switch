@@ -6,6 +6,7 @@ import type {
   GatewayGroupMember,
   GatewayModel,
   GatewayOffering,
+  GatewayImportCandidate,
   GatewayProvider,
 } from "@/types/gateway";
 
@@ -98,4 +99,7 @@ export const gatewayApi = {
     invoke<GatewayProvider[]>("gateway_upgrade_accounts_from_agent_providers", {
       appType,
     }),
+  scanImports: () => invoke<GatewayImportCandidate[]>("gateway_scan_imports"),
+  applyImports: (candidates: GatewayImportCandidate[]) =>
+    invoke<void>("gateway_apply_imports", { candidates }),
 };

@@ -21,6 +21,7 @@ import { GatewayGroupPanel } from "./GatewayGroupPanel";
 import { GatewayModelPanel } from "./GatewayModelPanel";
 import { GatewayAgentPanel } from "./GatewayAgentPanel";
 import { GatewayTracePanel } from "./GatewayTracePanel";
+import { GatewaySettingsPanel } from "./GatewaySettingsPanel";
 
 type GatewayTab =
   | "overview"
@@ -29,7 +30,8 @@ type GatewayTab =
   | "accounts"
   | "groups"
   | "agents"
-  | "traces";
+  | "traces"
+  | "settings";
 
 export function GatewayPage() {
   const { t } = useTranslation();
@@ -106,6 +108,10 @@ export function GatewayPage() {
               value: "traces",
               label: t("gateway.tab.traces", { defaultValue: "路由轨迹" }),
             },
+            {
+              value: "settings",
+              label: t("gateway.tab.settings", { defaultValue: "设置" }),
+            },
           ]}
         />
         {error && (
@@ -155,6 +161,9 @@ export function GatewayPage() {
             />
           )}
           {tab === "traces" && <GatewayTracePanel />}
+          {tab === "settings" && (
+            <GatewaySettingsPanel overview={overview.data} onError={onError} />
+          )}
           {tab === "groups" && (
             <GatewayGroupPanel
               groups={groups.data ?? []}

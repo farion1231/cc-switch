@@ -5638,12 +5638,33 @@
     "tab": {
       "models": "Modelle & Zuordnungen",
       "agents": "Agent-Routing",
-      "traces": "Routing-Spuren"
+      "traces": "Routing-Spuren",
+      "settings": "Einstellungen"
     }
   },
   "gatewayMode": {
     "title": "Die Modelle dieser App kommen vom einheitlichen Gateway",
     "description": "Anbieter, Konten, Modelle und Routing-Gruppen werden auf der globalen Gateway-Seite konfiguriert. Ein hier hinzugefügter Anbieter landet nicht im Gateway-Katalog. Nach dem Verbinden lassen sich Modelle im Client ohne Neustart wechseln.",
     "open": "Gateway öffnen"
+  },
+  "gatewayImport": {
+    "imported": "Importiert",
+    "changed": "Quelle geändert",
+    "needsKey": "Schlüssel nach dem Import eintragen",
+    "selected": "{{count}} ausgewählt",
+    "apply": "Auswahl importieren",
+    "title": "Bestehende Anbieter importieren",
+    "description": "Nur Quelle, Protokoll, Modelle und Kontoreferenz werden importiert. API-Schlüssel werden nicht kopiert; tragen Sie sie später im Tab „Konten“ ein. Abonnementkonten bleiben im Kontocenter verwaltet.",
+    "empty": "Keine bestehenden Anbieter zum Importieren."
+  },
+  "gatewaySettings": {
+    "connection": "Agent-Verbindung",
+    "connectionHint": "Nach dem Verbinden zeigt der Client auf das lokale Gateway; starten Sie ihn einmal neu. Beim Trennen wird der Direktanbieter wieder in den Client geschrieben.",
+    "attach": "Verbinden",
+    "detach": "Trennen",
+    "rotate": "Gateway-Token erneuern",
+    "imports": "Aus bestehender Konfiguration importieren",
+    "importsHint": "Bestehende Claude-Code- und Codex-Anbieter sowie alte universelle Anbieter scannen, in der Vorschau prüfen und ausgewählte importieren. API-Schlüssel werden nie kopiert.",
+    "scan": "Scannen und Vorschau"
   }
 }

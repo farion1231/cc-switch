@@ -5638,12 +5638,33 @@
     "tab": {
       "models": "Models & mappings",
       "agents": "Agent routing",
-      "traces": "Routing traces"
+      "traces": "Routing traces",
+      "settings": "Settings"
     }
   },
   "gatewayMode": {
     "title": "This app gets its models from the unified gateway",
     "description": "Providers, accounts, models, and routing groups are configured on the global Gateway page. Adding a provider here will not add it to the gateway catalog. Once attached, you can switch models in the client without restarting it.",
     "open": "Open Gateway"
+  },
+  "gatewayImport": {
+    "imported": "Imported",
+    "changed": "Source changed",
+    "needsKey": "Fill in the key after import",
+    "selected": "{{count}} selected",
+    "apply": "Import selected",
+    "title": "Import existing providers",
+    "description": "Only the source, protocol, models, and account reference are imported. API keys are not copied; fill them in later on the Accounts tab. Subscription accounts stay managed by the accounts center.",
+    "empty": "No existing providers to import."
+  },
+  "gatewaySettings": {
+    "connection": "Agent connection",
+    "connectionHint": "After attaching, the client points at the local gateway; restart it once. Detaching writes the direct provider back into the client.",
+    "attach": "Attach",
+    "detach": "Detach",
+    "rotate": "Rotate gateway token",
+    "imports": "Import from existing config",
+    "importsHint": "Scan existing Claude Code and Codex providers and legacy universal providers, preview them, then choose what to import. API keys are never copied.",
+    "scan": "Scan and preview"
   }
 }

@@ -5638,12 +5638,33 @@
     "tab": {
       "models": "Modeller ve eşlemeler",
       "agents": "Ajan yönlendirmesi",
-      "traces": "Yönlendirme izleri"
+      "traces": "Yönlendirme izleri",
+      "settings": "Ayarlar"
     }
   },
   "gatewayMode": {
     "title": "Bu uygulamanın modelleri birleşik ağ geçidinden gelir",
     "description": "Sağlayıcılar, hesaplar, modeller ve yönlendirme grupları genel Ağ geçidi sayfasında yapılandırılır. Burada eklenen sağlayıcı ağ geçidi kataloğuna girmez. Bağlandıktan sonra istemciyi yeniden başlatmadan model değiştirebilirsiniz.",
     "open": "Ağ geçidini aç"
+  },
+  "gatewayImport": {
+    "imported": "İçe aktarıldı",
+    "changed": "Kaynak değişti",
+    "needsKey": "İçe aktardıktan sonra anahtarı girin",
+    "selected": "{{count}} seçildi",
+    "apply": "Seçilenleri içe aktar",
+    "title": "Mevcut sağlayıcıları içe aktar",
+    "description": "Yalnızca kaynak, protokol, modeller ve hesap referansı içe aktarılır. API anahtarları kopyalanmaz; daha sonra Hesaplar sekmesinde girin. Abonelik hesapları hesap merkezinde yönetilir.",
+    "empty": "İçe aktarılacak mevcut sağlayıcı yok."
+  },
+  "gatewaySettings": {
+    "connection": "Ajan bağlantısı",
+    "connectionHint": "Bağlandıktan sonra istemci yerel ağ geçidini kullanır; bir kez yeniden başlatın. Bağlantı kaldırıldığında doğrudan sağlayıcı istemciye geri yazılır.",
+    "attach": "Bağlan",
+    "detach": "Bağlantıyı kaldır",
+    "rotate": "Ağ geçidi anahtarını yenile",
+    "imports": "Mevcut yapılandırmadan içe aktar",
+    "importsHint": "Mevcut Claude Code ve Codex sağlayıcılarını ve eski evrensel sağlayıcıları tarayın, önizleyin ve seçtiklerinizi içe aktarın. API anahtarları asla kopyalanmaz.",
+    "scan": "Tara ve önizle"
   }
 }

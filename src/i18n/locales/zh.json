@@ -5638,12 +5638,33 @@
     "tab": {
       "models": "模型与映射",
       "agents": "Agent 路由",
-      "traces": "路由轨迹"
+      "traces": "路由轨迹",
+      "settings": "设置"
     }
   },
   "gatewayMode": {
     "title": "这个应用的模型由统一网关提供",
     "description": "供应商、账号、模型和路由组都在全局网关页配置；在这里新增供应商不会进入网关目录。接入后可在客户端里直接切换模型，不需要再重启客户端。",
     "open": "打开网关页"
+  },
+  "gatewayImport": {
+    "imported": "已导入",
+    "changed": "来源已变化",
+    "needsKey": "导入后补填密钥",
+    "selected": "已选 {{count}} 项",
+    "apply": "导入所选",
+    "title": "导入现有供应商",
+    "description": "只导入来源、协议、模型和账号引用。API Key 不会复制，导入后请到「账号」页补填；订阅账号由授权中心管理。",
+    "empty": "没有可导入的现有供应商。"
+  },
+  "gatewaySettings": {
+    "connection": "Agent 接入",
+    "connectionHint": "接入后客户端指向本地网关，首次接入需要重启一次客户端。断开会把直连供应商写回客户端。",
+    "attach": "接入",
+    "detach": "断开",
+    "rotate": "轮换网关令牌",
+    "imports": "从现有配置导入",
+    "importsHint": "扫描 Claude Code、Codex 的现有供应商和旧统一供应商，先预览再选择导入。不会复制 API Key。",
+    "scan": "扫描并预览"
   }
 }

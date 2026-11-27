@@ -39,6 +39,17 @@ describe("GatewayPage", () => {
     expect(screen.getByText(/coding/)).toBeInTheDocument();
   });
 
+  it("shows settings with agent connection and import preview", async () => {
+    render(<GatewayPage />);
+    fireEvent.click(await screen.findByRole("tab", { name: "设置" }));
+    expect(await screen.findByText("Agent 接入")).toBeInTheDocument();
+    expect(screen.getByText("从现有配置导入")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "扫描并预览" }));
+    expect(
+      await screen.findByText("没有可导入的现有供应商。"),
+    ).toBeInTheDocument();
+  });
+
   it("shows an empty trace state and agent routing tab", async () => {
     render(<GatewayPage />);
     fireEvent.click(await screen.findByRole("tab", { name: "路由轨迹" }));

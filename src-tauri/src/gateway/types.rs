@@ -394,6 +394,28 @@ pub struct GatewayGroupMember {
     pub updated_at: i64,
 }
 
+/// 从现有 Agent 供应商、UniversalProvider 或授权中心账号扫描出的导入候选。
+/// 只描述来源和指纹，不包含任何密钥明文。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayImportCandidate {
+    pub source_kind: String,
+    pub source_ref: String,
+    pub display_name: String,
+    pub protocol: UpstreamProtocol,
+    pub base_url: String,
+    pub models: Vec<String>,
+    pub auth_kind: GatewayCredentialKind,
+    pub auth_provider: Option<String>,
+    pub managed_account_id: Option<String>,
+    pub fingerprint: String,
+    pub already_imported: bool,
+    pub changed: bool,
+    /// 来源是 API Key 供应商：导入只建账号，密钥需要用户稍后在网关页补填。
+    #[serde(default)]
+    pub needs_api_key: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GatewayAgentRoute {
