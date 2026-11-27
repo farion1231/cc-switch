@@ -78,7 +78,7 @@ const CANVAS_MAX_HEIGHT = 760;
 const MAIN_MAX_HEIGHT = CANVAS_MAX_HEIGHT;
 /** 分开摆时窗口四周留的透明边距，给卡片的阴影（系统窗口阴影已关掉） */
 const SHADOW_MARGIN = 16;
-const SUB_MAX_HEIGHT = 540;
+const SUB_MAX_HEIGHT = 480;
 /** 悬停多久展开子面板；已经展开时换应用不等，只有鼠标正朝子面板移动才暂缓 */
 const HOVER_OPEN_MS = 50;
 /** 正朝子面板移动时隔这么久再看一次：鼠标停下了或偏离了就切换 */
@@ -563,12 +563,14 @@ function SubRow({
   texts,
   reserveResetCol,
   labelWidth,
+  checkedText,
   onAction,
 }: {
   row: PanelRow;
   texts: PanelTexts;
   reserveResetCol: boolean;
   labelWidth: string;
+  checkedText: string | null;
   onAction: (id: string) => void;
 }) {
   if (row.kind === "separator") {
@@ -649,7 +651,7 @@ function SubRow({
           )}
           {inUse && (
             <span className="text-[11px] font-medium text-blue-500">
-              {texts.inUse}
+              {checkedText ?? texts.inUse}
             </span>
           )}
         </span>
@@ -737,6 +739,7 @@ function SubPanel({
               texts={texts}
               reserveResetCol={subHasReset}
               labelWidth={subLabelWidth}
+              checkedText={app.checkedText}
               onAction={onAction}
             />
           ))
