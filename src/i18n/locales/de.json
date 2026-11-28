@@ -3726,7 +3726,7 @@
       "syncTitle": "Wie Skills zu den Apps gelangen",
       "syncAuto": "Automatisch: zuerst Symlink, bei Fehlschlag kopieren (empfohlen)",
       "syncSymlink": "Nur Symlink",
-      "syncSymlinkDesc": "Erfordert den Entwicklermodus unter Windows",
+      "syncSymlinkDesc": "Unter Windows ohne Entwicklermodus wird stattdessen eine Verzeichnisverbindung (Junction) verwendet, ohne Administratorrechte",
       "syncCopy": "Nur kopieren",
       "syncCopyDesc": "Belegt mehr Speicherplatz; wird nach jedem Update erneut kopiert",
       "moveHint": "Beim Umstellen werden {{count}} Skills an den neuen Ort verschoben."

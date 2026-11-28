@@ -3726,7 +3726,7 @@
       "syncTitle": "How Skills reach each app",
       "syncAuto": "Automatic: symlink first, copy if that fails (recommended)",
       "syncSymlink": "Symlink only",
-      "syncSymlinkDesc": "Requires Developer Mode on Windows",
+      "syncSymlinkDesc": "On Windows without Developer Mode, a directory junction is used instead (no admin rights needed)",
       "syncCopy": "Copy only",
       "syncCopyDesc": "Uses more disk space; copied again after each update",
       "moveHint": "Switching moves {{count}} Skills to the new location."

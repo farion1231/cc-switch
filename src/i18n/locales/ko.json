@@ -3726,7 +3726,7 @@
       "syncTitle": "앱별 스킬 동기화 방식",
       "syncAuto": "자동: 먼저 심볼릭 링크를 연결하고, 실패하면 복사합니다(권장)",
       "syncSymlink": "심볼릭 링크만",
-      "syncSymlinkDesc": "Windows에서는 개발자 모드가 필요합니다.",
+      "syncSymlinkDesc": "Windows에서 개발자 모드가 꺼져 있으면 대신 디렉터리 정션(junction)을 사용합니다(관리자 권한 불필요).",
       "syncCopy": "복사만 사용",
       "syncCopyDesc": "더 많은 디스크 공간을 사용합니다. 업데이트할 때마다 다시 복사됨",
       "moveHint": "전환하면 스킬 {{count}}개가 새 위치로 이동됩니다."

@@ -3655,7 +3655,7 @@
       "syncTitle": "Beceriler her uygulamaya nasıl ulaşır?",
       "syncAuto": "Otomatik: önce sembolik bağlantı, başarısız olursa kopyala (önerilir)",
       "syncSymlink": "Yalnızca sembolik bağlantı",
-      "syncSymlinkDesc": "Windows'de Geliştirici Modu gerektirir",
+      "syncSymlinkDesc": "Geliştirici Modu kapalı Windows'ta bunun yerine dizin bağlantısı (junction) kullanılır; yönetici izni gerekmez",
       "syncCopy": "Yalnızca kopyala",
       "syncCopyDesc": "Daha fazla disk alanı kullanır; her güncellemeden sonra tekrar kopyalandı",
       "moveHint": "Geçiş, {{count}} Becerilerini yeni konuma taşır."

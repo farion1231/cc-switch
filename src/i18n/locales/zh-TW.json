@@ -3726,7 +3726,7 @@
       "syncTitle": "同步到各應用的方式",
       "syncAuto": "自動：優先用軟連結，失敗時複製（推薦）",
       "syncSymlink": "只用軟連結",
-      "syncSymlinkDesc": "Windows 需要開啟開發人員模式",
+      "syncSymlinkDesc": "Windows 未開啟開發人員模式時改用目錄連接（junction），不需要系統管理員權限",
       "syncCopy": "只用複製",
       "syncCopyDesc": "佔用更多空間，更新後會重新複製",
       "moveHint": "切換位置會把 {{count}} 個 Skill 移動過去。"
