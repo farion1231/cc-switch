@@ -3,12 +3,13 @@ import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAddProviderMutation } from "@/lib/query/mutations";
+import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import type { Provider } from "@/types";
 
 const apiMocks = vi.hoisted(() => ({
   add: vi.fn(),
   ensureClaudeDesktopOfficialProvider: vi.fn(),
-  ensureCodexOfficialProvider: vi.fn(),
+  ensureGrokBuildOfficialProvider: vi.fn(),
   getAll: vi.fn(),
   updateTrayMenu: vi.fn(),
 }));
@@ -17,13 +18,20 @@ const uuidMocks = vi.hoisted(() => ({
   generateUUID: vi.fn(),
 }));
 
+const toastMocks = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warning: vi.fn(),
+  info: vi.fn(),
+}));
+
 vi.mock("@/lib/api", () => ({
   providersApi: {
     add: (...args: unknown[]) => apiMocks.add(...args),
     ensureClaudeDesktopOfficialProvider: (...args: unknown[]) =>
       apiMocks.ensureClaudeDesktopOfficialProvider(...args),
-    ensureCodexOfficialProvider: (...args: unknown[]) =>
-      apiMocks.ensureCodexOfficialProvider(...args),
+    ensureGrokBuildOfficialProvider: (...args: unknown[]) =>
+      apiMocks.ensureGrokBuildOfficialProvider(...args),
     getAll: (...args: unknown[]) => apiMocks.getAll(...args),
     updateTrayMenu: (...args: unknown[]) => apiMocks.updateTrayMenu(...args),
   },
@@ -36,10 +44,7 @@ vi.mock("@/utils/uuid", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: {
-    success: vi.fn(),
-    error: vi.fn(),
-  },
+  toast: toastMocks,
 }));
 
 function createWrapper() {
@@ -62,13 +67,37 @@ beforeEach(() => {
   apiMocks.ensureClaudeDesktopOfficialProvider
     .mockReset()
     .mockResolvedValue(true);
-  apiMocks.ensureCodexOfficialProvider.mockReset().mockResolvedValue(true);
+  apiMocks.ensureGrokBuildOfficialProvider.mockReset().mockResolvedValue(true);
   apiMocks.getAll.mockReset().mockResolvedValue({});
   apiMocks.updateTrayMenu.mockReset().mockResolvedValue(true);
   uuidMocks.generateUUID.mockReset().mockReturnValue("generated-uuid");
+  toastMocks.success.mockReset();
+  toastMocks.error.mockReset();
+  toastMocks.warning.mockReset();
+  toastMocks.info.mockReset();
 });
 
 describe("useAddProviderMutation", () => {
+  it("adds an agy profile without silently activating it", async () => {
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useAddProviderMutation("agy"), {
+      wrapper,
+    });
+    await act(async () =>
+      result.current.mutateAsync({
+        name: "Relay",
+        settingsConfig: { env: { GEMINI_API_KEY: "fixture" } },
+        addToLive: false,
+      }),
+    );
+    expect(apiMocks.add).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Relay" }),
+      "agy",
+      false,
+      undefined,
+    );
+  });
+
   it("duplicates Claude Desktop official providers with a fresh id", async () => {
     const { wrapper } = createWrapper();
     const { result } = renderHook(
@@ -76,7 +105,7 @@ describe("useAddProviderMutation", () => {
       { wrapper },
     );
 
-    const duplicatedProvider = await act(async () =>
+    const added = await act(async () =>
       result.current.mutateAsync({
         name: "Claude Desktop Official copy",
         settingsConfig: { env: {} },
@@ -94,9 +123,13 @@ describe("useAddProviderMutation", () => {
       }),
       "claude-desktop",
       undefined,
+      undefined,
     );
-    expect(duplicatedProvider.id).toBe("generated-uuid");
-    expect(duplicatedProvider.id).not.toBe("claude-desktop-official");
+    expect(added.provider.id).toBe("generated-uuid");
+    expect(added.provider.id).not.toBe("claude-desktop-official");
+    expect(added.alreadyExisted).toBe(false);
+    expect(toastMocks.success).toHaveBeenCalledTimes(1);
+    expect(toastMocks.info).not.toHaveBeenCalled();
   });
 
   it("returns the persisted seed row for the Claude Desktop official preset", async () => {
@@ -104,7 +137,7 @@ describe("useAddProviderMutation", () => {
       id: "claude-desktop-official",
       name: "Claude Desktop Official",
       settingsConfig: { env: {} },
-      websiteUrl: "https://claude.ai/download",
+      websiteUrl: "https://claude.com/download",
       category: "official",
       icon: "anthropic",
       iconColor: "#D4915D",
@@ -119,7 +152,7 @@ describe("useAddProviderMutation", () => {
       { wrapper },
     );
 
-    const persistedProvider = await act(async () =>
+    const added = await act(async () =>
       result.current.mutateAsync({
         name: "Renamed by form",
         settingsConfig: { env: { ignored: true } },
@@ -135,36 +168,237 @@ describe("useAddProviderMutation", () => {
     );
     expect(apiMocks.getAll).toHaveBeenCalledWith("claude-desktop");
     expect(apiMocks.add).not.toHaveBeenCalled();
-    expect(persistedProvider).toEqual(seedProvider);
+    expect(added.provider).toEqual(seedProvider);
+    expect(added.alreadyExisted).toBe(false);
+    expect(toastMocks.success).toHaveBeenCalledTimes(1);
+    expect(toastMocks.info).not.toHaveBeenCalled();
   });
 
-  it("recreates and returns the fixed Codex official seed", async () => {
+  it("reports the existing Claude Desktop official provider instead of a false 'added'", async () => {
+    // The official provider is seeded once per database, so ensure* returns
+    // false (no new row inserted). Adding it again must NOT claim success.
+    apiMocks.ensureClaudeDesktopOfficialProvider.mockResolvedValueOnce(false);
     const seedProvider: Provider = {
-      id: "codex-official",
-      name: "OpenAI Official",
-      settingsConfig: { auth: {}, config: "" },
+      id: "claude-desktop-official",
+      name: "Claude Desktop Official",
+      settingsConfig: { env: {} },
       category: "official",
     };
     apiMocks.getAll.mockResolvedValueOnce({
-      "codex-official": seedProvider,
+      "claude-desktop-official": seedProvider,
     });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(
+      () => useAddProviderMutation("claude-desktop"),
+      { wrapper },
+    );
+
+    const added = await act(async () =>
+      result.current.mutateAsync({
+        name: "Claude Desktop Official",
+        settingsConfig: { env: {} },
+        category: "official",
+        ensureClaudeDesktopOfficialSeed: true,
+      }),
+    );
+
+    expect(apiMocks.add).not.toHaveBeenCalled();
+    expect(added.provider).toEqual(seedProvider);
+    expect(added.alreadyExisted).toBe(true);
+    expect(toastMocks.success).not.toHaveBeenCalled();
+    expect(toastMocks.info).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports the existing Grok Build official provider instead of a false 'added'", async () => {
+    apiMocks.ensureGrokBuildOfficialProvider.mockResolvedValueOnce(false);
+    const seedProvider: Provider = {
+      id: GROKBUILD_OFFICIAL_PROVIDER_ID,
+      name: "Grok Build Official",
+      settingsConfig: {},
+      category: "official",
+    };
+    apiMocks.getAll.mockResolvedValueOnce({
+      [GROKBUILD_OFFICIAL_PROVIDER_ID]: seedProvider,
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useAddProviderMutation("grokbuild"), {
+      wrapper,
+    });
+
+    const added = await act(async () =>
+      result.current.mutateAsync({
+        name: "Grok Build Official",
+        settingsConfig: {},
+        category: "official",
+        ensureGrokBuildOfficialSeed: true,
+      }),
+    );
+
+    expect(apiMocks.ensureGrokBuildOfficialProvider).toHaveBeenCalledTimes(1);
+    expect(apiMocks.add).not.toHaveBeenCalled();
+    expect(added.provider).toEqual(seedProvider);
+    expect(added.alreadyExisted).toBe(true);
+    expect(toastMocks.success).not.toHaveBeenCalled();
+    expect(toastMocks.info).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds a managed Codex account as a separate official card", async () => {
     const { wrapper } = createWrapper();
     const { result } = renderHook(() => useAddProviderMutation("codex"), {
       wrapper,
     });
 
-    const persistedProvider = await act(async () =>
+    const added = await act(async () =>
       result.current.mutateAsync({
         name: "OpenAI Official",
         settingsConfig: { auth: {}, config: "" },
         category: "official",
-        ensureCodexOfficialSeed: true,
+        meta: {
+          providerType: "codex_oauth",
+          authBinding: {
+            source: "managed_account",
+            authProvider: "codex_oauth",
+            accountId: "acct-managed",
+          },
+        },
       }),
     );
 
-    expect(apiMocks.ensureCodexOfficialProvider).toHaveBeenCalledTimes(1);
-    expect(apiMocks.getAll).toHaveBeenCalledWith("codex");
-    expect(apiMocks.add).not.toHaveBeenCalled();
-    expect(persistedProvider).toEqual(seedProvider);
+    expect(apiMocks.getAll).not.toHaveBeenCalled();
+    expect(apiMocks.add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "generated-uuid",
+        category: "official",
+        meta: {
+          providerType: "codex_oauth",
+          authBinding: {
+            source: "managed_account",
+            authProvider: "codex_oauth",
+            accountId: "acct-managed",
+          },
+        },
+      }),
+      "codex",
+      undefined,
+      undefined,
+    );
+    expect(added.provider).toEqual(
+      expect.objectContaining({
+        id: "generated-uuid",
+        meta: expect.objectContaining({
+          authBinding: expect.objectContaining({
+            accountId: "acct-managed",
+          }),
+        }),
+      }),
+    );
+    expect(added.alreadyExisted).toBe(false);
+  });
+
+  it("adds every unbound Codex Official as an independent provider", async () => {
+    uuidMocks.generateUUID
+      .mockReset()
+      .mockReturnValueOnce("unbound-official-1")
+      .mockReturnValueOnce("unbound-official-2");
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useAddProviderMutation("codex"), {
+      wrapper,
+    });
+
+    const first = await act(async () =>
+      result.current.mutateAsync({
+        name: "OpenAI Official 1",
+        settingsConfig: { auth: {}, config: "" },
+        category: "official",
+        meta: { providerType: "codex_oauth" },
+      }),
+    );
+    const second = await act(async () =>
+      result.current.mutateAsync({
+        name: "OpenAI Official 2",
+        settingsConfig: { auth: {}, config: "" },
+        category: "official",
+        meta: { providerType: "codex_oauth" },
+      }),
+    );
+
+    expect(apiMocks.getAll).not.toHaveBeenCalled();
+    expect(apiMocks.add).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        id: "unbound-official-1",
+        meta: { providerType: "codex_oauth" },
+      }),
+      "codex",
+      undefined,
+      undefined,
+    );
+    expect(apiMocks.add).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        id: "unbound-official-2",
+        meta: { providerType: "codex_oauth" },
+      }),
+      "codex",
+      undefined,
+      undefined,
+    );
+    expect(first.provider.id).toBe("unbound-official-1");
+    expect(second.provider.id).toBe("unbound-official-2");
+  });
+
+  it("adds a Pi provider without a separate default-model command", async () => {
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useAddProviderMutation("pi"), {
+      wrapper,
+    });
+
+    const added = await act(async () =>
+      result.current.mutateAsync({
+        name: "Pi Provider",
+        providerKey: "pi-provider",
+        settingsConfig: {
+          api: "openai-responses",
+          baseUrl: "https://example.com/v1",
+          apiKey: "secret",
+          models: [{ id: "model-a" }],
+        },
+      }),
+    );
+
+    expect(apiMocks.add).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "pi-provider" }),
+      "pi",
+      undefined,
+      undefined,
+    );
+    expect(added.provider.id).toBe("pi-provider");
+  });
+
+  it("reports a Pi provider add failure", async () => {
+    apiMocks.add.mockRejectedValueOnce(new Error("provider add failed"));
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useAddProviderMutation("pi"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({
+          name: "Pi Provider",
+          providerKey: "pi-provider",
+          settingsConfig: { models: [{ id: "model-a" }] },
+        }),
+      ).rejects.toThrow("provider add failed");
+    });
+
+    expect(apiMocks.add).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "pi-provider" }),
+      "pi",
+      undefined,
+      undefined,
+    );
+    expect(toastMocks.error).toHaveBeenCalled();
+    expect(toastMocks.warning).not.toHaveBeenCalled();
   });
 });

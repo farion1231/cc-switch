@@ -5,7 +5,6 @@ frontend:
   - changed-files:
       - any-glob-to-any-file:
           - "src/**"
-          - "index.html"
           - "vite.config.ts"
           - "vitest.config.ts"
           - "tailwind.config.cjs"
@@ -23,7 +22,7 @@ backend:
 i18n:
   - changed-files:
       - any-glob-to-any-file:
-          - "src/locales/**"
+          - "src/i18n/locales/**"
 
 actions:
   - changed-files:
