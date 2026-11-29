@@ -36,6 +36,7 @@ use super::{
         transform_gemini, transform_responses,
     },
     response_processor::{
+        create_logged_passthrough_stream_with_model_rewrite,
         create_logged_passthrough_stream_with_terminal_hook, create_usage_collector,
         process_response, read_decoded_body, strip_entity_headers_for_rebuilt_body,
         strip_hop_by_hop_response_headers, terminal_value_response_succeeded,
@@ -809,14 +810,21 @@ async fn handle_claude_transform(
 
         // 获取流式超时配置
         let timeout_config = ctx.streaming_timeout_config();
+        let force_response_model = if status.is_success() {
+            super::model_mapper::force_response_model_for_request(&ctx.app_type, &ctx.request_model)
+                .map(str::to_string)
+        } else {
+            None
+        };
 
-        let logged_stream = create_logged_passthrough_stream_with_terminal_hook(
+        let logged_stream = create_logged_passthrough_stream_with_model_rewrite(
             sse_stream,
             "Claude/OpenRouter",
             usage_collector,
             timeout_config,
             connection_guard,
             terminal_hook,
+            force_response_model,
         );
 
         let mut headers = axum::http::HeaderMap::new();
@@ -991,6 +999,19 @@ async fn handle_claude_transform(
     // 全 0 usage 不落账（对齐 Codex 流式收集器的 skip）：SSE 聚合兜底救回的流
     // 在上游缺 stream_options.include_usage 时没有 usage，写入只会产生无意义空行
     spawn_claude_usage_log(state, ctx, &anthropic_response, status.as_u16(), false);
+
+    // 在 usage 记账之后把响应 model 回写为客户端请求模型，保持与透传路径一致
+    let mut anthropic_response = anthropic_response;
+    if status.is_success() {
+        if let Some(client_model) =
+            super::model_mapper::force_response_model_for_request(&ctx.app_type, &ctx.request_model)
+        {
+            super::model_mapper::rewrite_anthropic_response_model(
+                &mut anthropic_response,
+                client_model,
+            );
+        }
+    }
 
     // 构建响应
     let mut builder = axum::response::Response::builder().status(status);

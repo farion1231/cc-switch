@@ -8,39 +8,83 @@ pub(crate) fn strip_sse_field<'a>(line: &'a str, field: &str) -> Option<&'a str>
     Some(value.strip_prefix(' ').unwrap_or(value))
 }
 
+/// Split an SSE event block into lines per WHATWG SSE line endings (`\r\n`, `\n`, or bare `\r`).
+pub(crate) fn split_sse_lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => {
+                lines.push(&text[start..i]);
+                i += 1;
+                start = i;
+            }
+            b'\r' => {
+                lines.push(&text[start..i]);
+                i += 1;
+                if i < bytes.len() && bytes[i] == b'\n' {
+                    i += 1;
+                }
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+    lines.push(&text[start..]);
+    lines
+}
+
 /// Locate the first complete SSE event whose delimiter starts at or after
 /// `from` (a char boundary). Returns `(block_end, next_block_start)`.
 #[inline]
 fn find_sse_block_from(buffer: &str, from: usize) -> Option<(usize, usize)> {
     let bytes = buffer.as_bytes();
     let mut offset = from;
-    while let Some(pos) = buffer[offset..].find('\n') {
-        let newline = offset + pos;
-        let after = &bytes[newline + 1..];
-        let end = if after.starts_with(b"\n") {
-            newline + 2
-        } else if after.starts_with(b"\r\n") {
-            newline + 3
+    while let Some(pos) = buffer[offset..].find(['\n', '\r']) {
+        let start = offset + pos;
+        let (first_end, first_was_bare_cr) = if bytes[start] == b'\n' {
+            (start + 1, false)
         } else {
-            offset = newline + 1;
-            continue;
+            // Bare CR vs CRLF: wait for one more byte if at buffer end.
+            let &next_byte = bytes.get(start + 1)?;
+            if next_byte == b'\n' {
+                (start + 2, false)
+            } else {
+                (start + 1, true)
+            }
         };
-        // Both lines may use LF or CRLF, independently.
-        let start = if newline > 0 && bytes[newline - 1] == b'\r' {
-            newline - 1
-        } else {
-            newline
-        };
-        return Some((start, end));
+
+        let &second = bytes.get(first_end)?;
+        if second == b'\n' {
+            return Some((start, first_end + 1));
+        }
+        if second == b'\r' {
+            if bytes.get(first_end + 1) == Some(&b'\n') {
+                return Some((start, first_end + 2));
+            }
+            if first_was_bare_cr {
+                // Bare-CR SSE (`\r\r`): emit immediately without stalling on EOF.
+                return Some((start, first_end + 1));
+            }
+            if first_end + 1 == bytes.len() {
+                // Could be the start of `\n\r\n` or `\r\n\r\n`; wait for next byte.
+                return None;
+            }
+            return Some((start, first_end + 1));
+        }
+
+        offset = first_end;
     }
     None
 }
 
-/// Earliest position a later scan has to revisit: a newline in the last two
-/// bytes may still turn into a delimiter once more data arrives.
+/// Earliest position a later scan has to revisit: up to three trailing bytes
+/// (`\r\n\r`) may still turn into a delimiter once more data arrives.
 #[inline]
 fn sse_resume_point(pending: &str) -> usize {
-    let mut at = pending.len().saturating_sub(2);
+    let mut at = pending.len().saturating_sub(3);
     while !pending.is_char_boundary(at) {
         at -= 1;
     }
@@ -80,6 +124,7 @@ impl<'a> Iterator for SseBlocks<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SkipDelimiterState {
     Normal,
+    AfterCr,
     AfterLf,
     AfterLfCr,
 }
@@ -94,6 +139,8 @@ impl SkipDelimiterState {
             Self::AfterLf
         } else if bytes.ends_with(b"\n\r") {
             Self::AfterLfCr
+        } else if bytes.ends_with(b"\r") {
+            Self::AfterCr
         } else {
             Self::Normal
         }
@@ -103,8 +150,12 @@ impl SkipDelimiterState {
         for (idx, &byte) in bytes.iter().enumerate() {
             match (*self, byte) {
                 (Self::AfterLf | Self::AfterLfCr, b'\n') => return Some(idx + 1),
+                (Self::AfterCr, b'\r') => return Some(idx + 1),
+                (Self::AfterCr, b'\n') => *self = Self::AfterLf,
                 (Self::AfterLf, b'\r') => *self = Self::AfterLfCr,
+                (Self::AfterLfCr, _) => return Some(idx),
                 (_, b'\n') => *self = Self::AfterLf,
+                (_, b'\r') => *self = Self::AfterCr,
                 _ => *self = Self::Normal,
             }
         }
@@ -482,6 +533,7 @@ mod tests {
         for input in [
             "data: {\"ok\":true}\n\nrest",
             "data: {\"ok\":true}\r\n\r\nrest",
+            "data: {\"ok\":true}\r\rrest",
         ] {
             let mut sse = SseBuffer::new();
             sse.push_str(input);
@@ -489,6 +541,29 @@ mod tests {
             assert_eq!(drain_blocks(&mut sse), ["data: {\"ok\":true}"]);
             assert_eq!(sse.pending(), "rest");
         }
+    }
+
+    #[test]
+    fn sse_buffer_emits_bare_cr_event_immediately_without_waiting_for_eof() {
+        let mut sse = SseBuffer::with_max_pending_bytes(64 * 1024);
+        let event = "event: message_start\rdata: {\"type\":\"message_start\",\"message\":{\"model\":\"upstream\"}}\r\r";
+        sse.try_push_bytes(event.as_bytes()).unwrap();
+        assert_eq!(
+            sse.next_block(),
+            Some("event: message_start\rdata: {\"type\":\"message_start\",\"message\":{\"model\":\"upstream\"}}")
+        );
+        assert!(sse.next_block().is_none());
+        assert!(sse.pending().is_empty());
+
+        // Split between the two CR bytes of `\r\r`
+        let mut split_sse = SseBuffer::new();
+        split_sse.push_bytes(b"data: first\r");
+        assert!(split_sse.next_block().is_none());
+        split_sse.push_bytes(b"\rdata: second\r\r");
+        assert_eq!(
+            drain_blocks(&mut split_sse),
+            ["data: first", "data: second"]
+        );
     }
 
     #[test]

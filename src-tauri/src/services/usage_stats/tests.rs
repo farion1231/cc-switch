@@ -492,6 +492,153 @@ fn test_matching_proxy_log_matches_codex_request_model_alias() -> Result<(), App
 }
 
 #[test]
+fn test_matching_proxy_log_matches_claude_request_model_after_response_rewrite(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    insert_usage_log(
+        &conn,
+        "claude-proxy-rewritten",
+        "claude",
+        "provider-cpa",
+        "grok-4.5-build-free",
+        "proxy",
+        1_000,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.02",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["claude-fable-5", "claude-proxy-rewritten"],
+    )?;
+
+    let key = DedupKey {
+        app_type: "claude",
+        data_source: "session_log",
+        model: "claude-fable-5",
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_read_tokens: 10,
+        cache_creation_tokens: 5,
+        created_at: 1_005,
+    };
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+    assert!(should_skip_session_insert(
+        &conn,
+        "session:msg_rewritten",
+        &key
+    )?);
+
+    // 无效 request_model（空或 unknown）不能放宽匹配
+    for invalid_request_model in [
+        None,
+        Some(""),
+        Some("  "),
+        Some("unknown"),
+        Some(" UNKNOWN "),
+    ] {
+        conn.execute(
+            "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+            params![invalid_request_model, "claude-proxy-rewritten"],
+        )?;
+        assert!(!has_matching_proxy_usage_log(&conn, &key)?);
+    }
+
+    // 恢复后验证读路径去重过滤（effective_usage_log_filter）也同样命中
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["claude-fable-5", "claude-proxy-rewritten"],
+    )?;
+    insert_usage_log(
+        &conn,
+        "session:msg_rewritten",
+        "claude",
+        "session_log",
+        "claude-fable-5",
+        "session_log",
+        1_005,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.05",
+    )?;
+    let filter = effective_usage_log_filter("l");
+    let visible_count: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM proxy_request_logs l WHERE {filter}"),
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(visible_count, 1);
+
+    // 若代理行自身已携带 session:{message_id} 主键，则不同 message_id 的独立直连请求不应被别名启发式误去重
+    conn.execute("DELETE FROM proxy_request_logs", [])?;
+    insert_usage_log(
+        &conn,
+        "session:msg_proxied",
+        "claude",
+        "provider-cpa",
+        "grok-4.5-build-free",
+        "proxy",
+        2_000,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.02",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["claude-fable-5", "session:msg_proxied"],
+    )?;
+    let distinct_native = DedupKey {
+        created_at: 2_005,
+        ..key
+    };
+    assert!(!has_matching_proxy_usage_log(&conn, &distinct_native)?);
+    assert!(should_skip_session_insert(
+        &conn,
+        "session:msg_proxied",
+        &distinct_native
+    )?);
+    assert!(!should_skip_session_insert(
+        &conn,
+        "session:msg_native",
+        &distinct_native
+    )?);
+
+    insert_usage_log(
+        &conn,
+        "session:msg_native",
+        "claude",
+        "session_log",
+        "claude-fable-5",
+        "session_log",
+        2_005,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.05",
+    )?;
+    let distinct_visible: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM proxy_request_logs l WHERE {filter}"),
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(distinct_visible, 2);
+
+    Ok(())
+}
+
+#[test]
 fn test_matching_proxy_log_matches_codex_prefix_model() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);
