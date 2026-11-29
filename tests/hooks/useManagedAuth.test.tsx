@@ -324,10 +324,21 @@ describe("useManagedAuth", () => {
               provider,
               "browser:flow",
             );
+            const expectedStatusAfterCancel =
+              provider === "agy_oauth" && ending !== "unmount"
+                ? statusCalls + 1
+                : statusCalls;
+            expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(
+              expectedStatusAfterCancel,
+            );
+            const statusCallsBeforeStalePoll =
+              apiMocks.authGetStatus.mock.calls.length;
 
             await act(async () => resolvePoll({ id: "stale-account" }));
             await act(() => vi.advanceTimersByTimeAsync(4500));
-            expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(statusCalls);
+            expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(
+              statusCallsBeforeStalePoll,
+            );
             expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(
               ending === "replace" ? 2 : 1,
             );
@@ -971,5 +982,99 @@ describe("useManagedAuth", () => {
         ?.isInvalidated,
     ).toBe(true);
     unmount();
+  });
+
+  it("tracks lastCompletedLogin (created vs existing) and invalidates agy caches on agy_oauth completion", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    queryClient.setQueryData(["agy_oauth", "quota", "acct-1"], {
+      success: true,
+    });
+    queryClient.setQueryData(["subscription", "quota", "agy"], {
+      success: true,
+    });
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "flow-agy",
+      user_code: "",
+      verification_uri: "",
+      expires_in: 600,
+      interval: 2,
+    });
+    apiMocks.authPollForAccount
+      .mockResolvedValueOnce({ id: "acct-1", login: "user@example.com" })
+      .mockResolvedValueOnce({ id: "acct-2", login: "new@example.com" });
+
+    const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+
+    // Existing account reauth -> created: false
+    act(() => result.current.reauthAccount("acct-1"));
+    await waitFor(() =>
+      expect(result.current.lastCompletedLogin).toEqual({
+        account: { id: "acct-1", login: "user@example.com" },
+        created: false,
+      }),
+    );
+    expect(
+      queryClient.getQueryState(["agy_oauth", "quota", "acct-1"])
+        ?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(["subscription", "quota", "agy"])
+        ?.isInvalidated,
+    ).toBe(true);
+
+    // New account -> created: true
+    act(() => result.current.reauthAccount("acct-1"));
+    await waitFor(() =>
+      expect(result.current.lastCompletedLogin).toEqual({
+        account: { id: "acct-2", login: "new@example.com" },
+        created: true,
+      }),
+    );
+  });
+
+  it("invalidates agy_oauth status when cancelling an in-progress login to surface restored account", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "flow-agy-cancel",
+      user_code: "",
+      verification_uri: "",
+      expires_in: 600,
+      interval: 2,
+    });
+    apiMocks.authCancelLogin.mockResolvedValue(true);
+
+    const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+
+    await act(async () => result.current.addAccount());
+    await waitFor(() => expect(result.current.isPolling).toBe(true));
+
+    const statusCallsBeforeCancel = apiMocks.authGetStatus.mock.calls.length;
+    await act(async () => {
+      await result.current.cancelAuthAndWait();
+    });
+
+    await waitFor(() =>
+      expect(apiMocks.authGetStatus.mock.calls.length).toBeGreaterThan(
+        statusCallsBeforeCancel,
+      ),
+    );
   });
 });

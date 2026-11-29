@@ -29,14 +29,6 @@ struct LiveQuery {
 
 static LAST_LIVE_QUERY: LazyLock<Mutex<Option<LiveQuery>>> = LazyLock::new(|| Mutex::new(None));
 
-/// 切号后提醒用：在跑的 agy 还用旧账号，续期时可能把旧登录写回钥匙串。
-#[tauri::command]
-pub async fn agy_account_is_running() -> Result<bool, String> {
-    tokio::task::spawn_blocking(crate::services::agy_account::agy_running)
-        .await
-        .map_err(|error| error.to_string())
-}
-
 /// 授权中心逐个账号、以及绑了账号的官方卡显示的剩余额度。agy 正登着这个号时问 agy 的
 /// `/usage`；别的号返回切走前最后一次查到的（没查到过时为「没有凭据」，界面不显示）。
 #[tauri::command(rename_all = "camelCase")]
@@ -182,7 +174,7 @@ where
     })
 }
 
-/// 终端里跑的命令：agy 没登录时会直接进登录界面；已登录时用户在里面 `/logout` 再 `/login`。
+/// 终端里跑的命令：`start_login` 已先收好原登录并暂时清掉钥匙串，所以新开的 `agy` 会直接进登录界面。
 /// 去掉 GUI 进程环境里可能残留的 Key，免得 agy 改走 Key 模式。
 #[cfg_attr(not(windows), allow(dead_code))]
 fn format_windows_login_command(bin: Option<&Path>) -> String {

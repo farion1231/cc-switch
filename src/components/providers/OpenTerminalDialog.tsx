@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
-import { authApi, providersApi, settingsApi } from "@/lib/api";
+import { providersApi, settingsApi } from "@/lib/api";
 import {
   agyAuthStatusQuery,
   invalidateAgyLoginCaches,
@@ -271,12 +271,6 @@ export function OpenTerminalDialog({
     !useCurrentAgyLogin &&
     !agyBindingMissing &&
     agyStatus.default_account_id !== boundAgyAccount;
-  const { data: agyRunning } = useQuery({
-    queryKey: ["agy-running", provider?.id],
-    queryFn: () => authApi.agyAccountIsRunning(),
-    enabled: agyWillSwitch,
-    staleTime: 0,
-  });
   useEffect(() => {
     if (!provider) return;
     const stored = readRecent();
@@ -376,7 +370,7 @@ export function OpenTerminalDialog({
 
           {agyWillSwitch && (
             <Notice
-              tone={agyRunning ? "warning" : "neutral"}
+              tone="neutral"
               title={t("provider.openTerminalDialog.agySwitchTitle", {
                 defaultValue: "会切换 agy 的登录",
               })}
@@ -390,12 +384,6 @@ export function OpenTerminalDialog({
                     defaultValue: "不在这台电脑上的账号",
                   }),
               })}
-              {agyRunning &&
-                " " +
-                  t("provider.openTerminalDialog.agySwitchRunning", {
-                    defaultValue:
-                      "检测到 agy 正在运行：已打开的 agy 仍用原账号，还可能把原账号写回去，最好先退出它们。",
-                  })}
             </Notice>
           )}
 
