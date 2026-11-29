@@ -303,7 +303,12 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let env = EnvVars::new()
             .set("CC_SWITCH_TEST_HOME", temp.path())
-            .set("HOME", temp.path());
+            .set("HOME", temp.path())
+            // `hermes_config::get_hermes_dir()` falls back to
+            // `%LOCALAPPDATA%\hermes` on Windows, which `CC_SWITCH_TEST_HOME`
+            // does not redirect. Without this, Hermes tests read and write the
+            // developer's real config (and leak providers into each other).
+            .set("HERMES_HOME", temp.path().join(".hermes"));
 
         let db = Arc::new(Database::memory().expect("in-memory database"));
         let state = AppState::new(db);
