@@ -45,6 +45,8 @@ export function useManagedAuth(
   const queryKey = ["managed-auth-status", authProvider];
 
   const [pollingState, setPollingState] = useState<PollingState>("idle");
+  const [lastCompletedAccount, setLastCompletedAccount] =
+    useState<ManagedAuthAccount | null>(null);
   const [deviceCode, setDeviceCode] =
     useState<ManagedAuthDeviceCodeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -220,6 +222,7 @@ export function useManagedAuth(
           void cancelBackendFlow(response.device_code);
           flowGenerationRef.current += 1;
           setPollingState("error");
+          setLastCompletedAccount(null);
           setError(
             t("codexOauth.loginExpired", {
               defaultValue: "Login expired. Please try again.",
@@ -241,6 +244,7 @@ export function useManagedAuth(
             activeDeviceCodeRef.current = null;
             flowGenerationRef.current += 1;
             const completionGeneration = flowGenerationRef.current;
+            setLastCompletedAccount(newAccount);
             setPollingState("success");
             const refreshedStatus = await refetchStatus();
             await queryClient.invalidateQueries({ queryKey });
@@ -271,6 +275,7 @@ export function useManagedAuth(
             void cancelBackendFlow(response.device_code);
             flowGenerationRef.current += 1;
             setPollingState("error");
+            setLastCompletedAccount(null);
             setError(
               authProvider === "codex_oauth" &&
                 errorMessage === CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR
@@ -293,6 +298,7 @@ export function useManagedAuth(
         void cancelBackendFlow(response.device_code);
         flowGenerationRef.current += 1;
         setPollingState("error");
+        setLastCompletedAccount(null);
         setError(
           t("codexOauth.loginExpired", {
             defaultValue: "Login expired. Please try again.",
@@ -304,6 +310,7 @@ export function useManagedAuth(
     onError: (e, request) => {
       if (request.generation !== flowGenerationRef.current) return;
       setPollingState("error");
+      setLastCompletedAccount(null);
       setError(e instanceof Error ? e.message : String(e));
     },
   });
@@ -312,6 +319,7 @@ export function useManagedAuth(
     mutationFn: () => authApi.authLogout(authProvider),
     onSuccess: async () => {
       setPollingState("idle");
+      setLastCompletedAccount(null);
       setDeviceCode(null);
       setError(null);
       queryClient.setQueryData(queryKey, {
@@ -347,7 +355,15 @@ export function useManagedAuth(
     mutationFn: (accountId: string) =>
       authApi.authRemoveAccount(authProvider, accountId),
     onSuccess: async () => {
+      flowGenerationRef.current += 1;
+      const previousDeviceCode = activeDeviceCodeRef.current;
+      activeDeviceCodeRef.current = null;
+      stopPolling();
+      if (previousDeviceCode) {
+        void cancelBackendFlow(previousDeviceCode);
+      }
       setPollingState("idle");
+      setLastCompletedAccount(null);
       setDeviceCode(null);
       setError(null);
       toast.success(
@@ -428,6 +444,7 @@ export function useManagedAuth(
       flowGenerationRef.current = generation;
       retryTargetAccountIdRef.current = targetAccountId;
       setPollingState("idle");
+      setLastCompletedAccount(null);
       setDeviceCode(null);
       setError(null);
       stopPolling();
@@ -476,6 +493,7 @@ export function useManagedAuth(
     retryTargetAccountIdRef.current = undefined;
     stopPolling();
     setPollingState("idle");
+    setLastCompletedAccount(null);
     setDeviceCode(null);
     setError(null);
     return queueBackendCancellation(previousDeviceCode);
@@ -518,6 +536,7 @@ export function useManagedAuth(
     defaultAccountId: authStatus?.default_account_id ?? null,
     migrationError: authStatus?.migration_error ?? null,
     pollingState,
+    lastCompletedAccount,
     deviceCode,
     error,
     isPolling: pollingState === "polling",

@@ -63,8 +63,11 @@ pub async fn agy_account_last_quota(
 
 /// 「添加账号」等待中「重新打开终端」：只再开一个终端，不重置这次登录。
 #[tauri::command]
-pub async fn agy_account_open_login_terminal() -> Result<(), String> {
-    open_agy_login_terminal().await
+pub async fn agy_account_open_login_terminal(
+    state: tauri::State<'_, AgyAccountState>,
+) -> Result<(), String> {
+    let exit_file = state.0.active_login_exit_file().await;
+    open_agy_login_terminal(exit_file.as_deref()).await
 }
 
 /// 按账号查到的额度写进托盘的缓存（托盘逐个账号显示）。不能切号的平台查的是 agy 自己的
@@ -185,7 +188,7 @@ where
 /// 终端里跑的命令：agy 没登录时会直接进登录界面；已登录时用户在里面 `/logout` 再 `/login`。
 /// 去掉 GUI 进程环境里可能残留的 Key，免得 agy 改走 Key 模式。
 #[cfg_attr(not(windows), allow(dead_code))]
-fn format_windows_login_command(bin: Option<&Path>) -> String {
+fn format_windows_login_command(bin: Option<&Path>, proxy_vars: &[(&str, String)]) -> String {
     // `.bat` 以 UTF-8 写入且不切代码页，cmd 按控制台代码页（如 CP936）解码会弄乱非 ASCII 路径（#8034）；
     // 非 ASCII 路径或未定位到二进制时改经纯 ASCII 的 `%LOCALAPPDATA%\agy\bin` 补齐 PATH 后调裸 `agy`。
     let invocation =
@@ -208,11 +211,20 @@ fn format_windows_login_command(bin: Option<&Path>) -> String {
             }
             None => format!("set \"PATH=%LOCALAPPDATA%\\agy\\bin;%PATH%\" & {TOOL}"),
         };
-    format!("set \"GEMINI_API_KEY=\" & set \"GOOGLE_GEMINI_BASE_URL=\" & {invocation}")
+    let mut parts = vec![
+        "set \"GEMINI_API_KEY=\"".to_string(),
+        "set \"GOOGLE_GEMINI_BASE_URL=\"".to_string(),
+    ];
+    for (key, value) in proxy_vars {
+        let escaped = value.replace('%', "%%").replace('"', "");
+        parts.push(format!("set \"{key}={escaped}\""));
+    }
+    parts.push(invocation);
+    parts.join(" & ")
 }
 
 #[cfg_attr(windows, allow(dead_code))]
-fn format_unix_login_command(bin: Option<&Path>) -> String {
+fn format_unix_login_command(bin: Option<&Path>, proxy_vars: &[(&str, String)]) -> String {
     let invocation = match bin {
         Some(path) => {
             let escaped = path.to_string_lossy().replace('\'', "'\\''");
@@ -220,23 +232,49 @@ fn format_unix_login_command(bin: Option<&Path>) -> String {
         }
         None => TOOL.to_string(),
     };
-    format!("env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL {invocation}")
+    let mut parts = vec![
+        "env".to_string(),
+        "-u GEMINI_API_KEY".to_string(),
+        "-u GOOGLE_GEMINI_BASE_URL".to_string(),
+    ];
+    for (key, value) in proxy_vars {
+        let escaped = value.replace('\'', "'\\''");
+        parts.push(format!("{key}='{escaped}'"));
+    }
+    parts.push(invocation);
+    parts.join(" ")
 }
 
-fn login_command_for(bin: Option<&Path>) -> String {
+fn login_command_for(bin: Option<&Path>, proxy_vars: &[(&str, String)]) -> String {
     if cfg!(target_os = "windows") {
-        format_windows_login_command(bin)
+        format_windows_login_command(bin, proxy_vars)
     } else {
-        format_unix_login_command(bin)
+        format_unix_login_command(bin, proxy_vars)
     }
 }
 
 /// 打开用户首选终端运行 `agy`，让用户在 agy 自己的界面里登录要添加的账号。
-pub(crate) async fn open_agy_login_terminal() -> Result<(), String> {
-    tokio::task::spawn_blocking(|| {
+pub(crate) async fn open_agy_login_terminal(exit_file: Option<&Path>) -> Result<(), String> {
+    let exit_file = exit_file.map(Path::to_path_buf);
+    tokio::task::spawn_blocking(move || {
+        if let Some(path) = exit_file.as_deref() {
+            let _ = std::fs::remove_file(path);
+        }
         let bin = crate::agy_config::real_agy_bin();
-        let command = login_command_for(bin.as_deref());
-        crate::commands::terminal_launch::launch_terminal_running(&command, "agy_login")
+        // Go 版 agy 不读系统代理，终端里也带上全局代理环境变量（含 SOCKS5）
+        let proxy_vars = crate::proxy::http_client::get_current_proxy_url()
+            .map(|url| {
+                crate::services::claude_account::login::global_proxy_env(&url, true, |key| {
+                    std::env::var_os(key).is_some()
+                })
+            })
+            .unwrap_or_default();
+        let command = login_command_for(bin.as_deref(), &proxy_vars);
+        crate::commands::terminal_launch::launch_terminal_running_with_exit_file(
+            &command,
+            "agy_login",
+            exit_file.as_deref(),
+        )
     })
     .await
     .map_err(|e| format!("launch task join error: {e}"))?
@@ -394,36 +432,53 @@ mod tests {
     #[test]
     fn login_command_resolves_binary_path_and_escapes_special_chars() {
         assert_eq!(
-            format_windows_login_command(None),
+            format_windows_login_command(None, &[]),
             r#"set "GEMINI_API_KEY=" & set "GOOGLE_GEMINI_BASE_URL=" & set "PATH=%LOCALAPPDATA%\agy\bin;%PATH%" & agy"#
         );
         // 非 ASCII 路径（如中文 Windows 用户名）不写进 UTF-8 `.bat`，退回纯 ASCII 补齐 PATH（#8034）
-        let non_ascii = format_windows_login_command(Some(Path::new(
-            r"C:\Users\林增文\AppData\Local\agy\bin\agy.exe",
-        )));
+        let non_ascii = format_windows_login_command(
+            Some(Path::new(r"C:\Users\林增文\AppData\Local\agy\bin\agy.exe")),
+            &[],
+        );
         assert!(non_ascii.is_ascii());
         assert_eq!(
             non_ascii,
             r#"set "GEMINI_API_KEY=" & set "GOOGLE_GEMINI_BASE_URL=" & set "PATH=%LOCALAPPDATA%\agy\bin;%PATH%" & agy"#
         );
         assert_eq!(
-            format_windows_login_command(Some(Path::new(
-                r"C:\Users\My %User%\AppData\Local\agy\bin\agy.exe"
-            ))),
+            format_windows_login_command(
+                Some(Path::new(
+                    r"C:\Users\My %User%\AppData\Local\agy\bin\agy.exe"
+                )),
+                &[],
+            ),
             r#"set "GEMINI_API_KEY=" & set "GOOGLE_GEMINI_BASE_URL=" & "C:\Users\My %%User%%\AppData\Local\agy\bin\agy.exe""#
         );
         assert_eq!(
-            format_windows_login_command(Some(Path::new(r"C:\Users\My %User%\bin\agy.cmd"))),
+            format_windows_login_command(Some(Path::new(r"C:\Users\My %User%\bin\agy.cmd")), &[],),
             r#"set "GEMINI_API_KEY=" & set "GOOGLE_GEMINI_BASE_URL=" & call "C:\Users\My %%%%User%%%%\bin\agy.cmd""#
         );
 
         assert_eq!(
-            format_unix_login_command(None),
+            format_unix_login_command(None, &[]),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL agy"
         );
         assert_eq!(
-            format_unix_login_command(Some(Path::new("/Users/o'neil/.local/bin/agy"))),
+            format_unix_login_command(Some(Path::new("/Users/o'neil/.local/bin/agy")), &[]),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL '/Users/o'\\''neil/.local/bin/agy'"
+        );
+
+        let proxy = vec![
+            ("HTTPS_PROXY", "socks5://127.0.0.1:1080".to_string()),
+            ("NO_PROXY", "localhost,127.0.0.1".to_string()),
+        ];
+        assert_eq!(
+            format_unix_login_command(None, &proxy),
+            "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL HTTPS_PROXY='socks5://127.0.0.1:1080' NO_PROXY='localhost,127.0.0.1' agy"
+        );
+        assert_eq!(
+            format_windows_login_command(None, &proxy),
+            r#"set "GEMINI_API_KEY=" & set "GOOGLE_GEMINI_BASE_URL=" & set "HTTPS_PROXY=socks5://127.0.0.1:1080" & set "NO_PROXY=localhost,127.0.0.1" & set "PATH=%LOCALAPPDATA%\agy\bin;%PATH%" & agy"#
         );
     }
 }

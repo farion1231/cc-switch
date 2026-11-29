@@ -425,11 +425,27 @@ fn is_real_binary(path: &Path) -> bool {
 }
 
 /// 在登录 shell 里 `command -v agy`，限时 2 秒，避免用户的 rc 文件卡住界面。
+/// 只在 `.zshrc` / `.bashrc` 里加了 PATH 时，非交互登录 shell 看不到，仅对 zsh / bash 再试一次交互登录 shell。
 fn login_shell_agy() -> Option<PathBuf> {
-    use std::process::Stdio;
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty())?;
+    login_shell_agy_in(&shell)
+}
+
+fn login_shell_agy_in(shell: &str) -> Option<PathBuf> {
+    if let Some(found) = probe_shell_agy(shell, &["-l", "-c", "command -v agy"]) {
+        return Some(found);
+    }
+    let base = Path::new(shell).file_name().and_then(|n| n.to_str());
+    if matches!(base, Some("zsh" | "bash")) {
+        return probe_shell_agy(shell, &["-l", "-i", "-c", "command -v agy"]);
+    }
+    None
+}
+
+fn probe_shell_agy(shell: &str, args: &[&str]) -> Option<PathBuf> {
+    use std::process::Stdio;
     let mut child = Command::new(shell)
-        .args(["-l", "-c", "command -v agy"])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -450,8 +466,14 @@ fn login_shell_agy() -> Option<PathBuf> {
     }
     let output = child.wait_with_output().ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
-    let path = PathBuf::from(text.lines().rev().find(|l| !l.trim().is_empty())?.trim());
-    path.is_absolute().then_some(path)
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .find_map(|line| {
+            let path = PathBuf::from(line);
+            path.is_absolute().then_some(path)
+        })
 }
 
 /// 撤掉 #8268 测试版装的启动器：`bin/agy` 包装脚本、带 Key 的 `env` 文件和各 shell
@@ -1035,5 +1057,23 @@ mod integration_tests {
         let real = fake_agy(&real_dir);
         let path = std::env::join_paths([&wrapper_dir, &plain, &real_dir]).unwrap();
         assert_eq!(resolve_real_agy(&path, &home, &[], false), Some(real));
+    }
+
+    #[test]
+    fn login_shell_falls_back_to_interactive_for_zsh_and_bash_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zsh = tmp.path().join("zsh");
+        let sh = tmp.path().join("sh");
+        let agy = fake_agy(&tmp.path().join("custom"));
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = \"-l\" ] && [ \"$2\" = \"-i\" ]; then\n  echo 'welcome'\n  printf '%s\\n' '{}'\n  exit 0\nfi\nexit 1\n",
+            agy.display()
+        );
+        for bin in [&zsh, &sh] {
+            fs::write(bin, &script).unwrap();
+            fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(login_shell_agy_in(&zsh.to_string_lossy()), Some(agy));
+        assert_eq!(login_shell_agy_in(&sh.to_string_lossy()), None);
     }
 }

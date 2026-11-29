@@ -972,4 +972,78 @@ describe("useManagedAuth", () => {
     ).toBe(true);
     unmount();
   });
+
+  it("exposes lastCompletedAccount on success and cancels active polling flow when an account is removed", async () => {
+    apiMocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "flow-remove",
+      user_code: "",
+      verification_uri: "",
+      expires_in: 600,
+      interval: 2,
+    });
+    apiMocks.authPollForAccount.mockResolvedValue(null);
+    apiMocks.authRemoveAccount.mockResolvedValue(undefined);
+    apiMocks.authCancelLogin.mockResolvedValue(true);
+
+    const completed = {
+      id: "b",
+      provider: "agy_oauth",
+      login: "b@example.com",
+      avatar_url: null,
+      authenticated_at: 2,
+      is_default: true,
+      github_domain: "google.com",
+      requires_reauth: false,
+    };
+
+    const { result, unmount } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+
+    // 启动登录等待轮询，期间删除账号应停止轮询并通知后端取消当前流程
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(result.current.isPolling).toBe(true));
+    expect(result.current.lastCompletedAccount).toBeNull();
+
+    act(() => result.current.removeAccount("a"));
+    await waitFor(() =>
+      expect(apiMocks.authCancelLogin).toHaveBeenCalledWith(
+        "agy_oauth",
+        "flow-remove",
+      ),
+    );
+    await waitFor(() => expect(result.current.isPolling).toBe(false));
+
+    // 再次登录并完成：在成功阶段暴露 lastCompletedAccount
+    let seenDuringComplete: unknown = null;
+    apiMocks.authPollForAccount.mockResolvedValueOnce(completed);
+    const { result: result2, unmount: unmount2 } = renderHook(
+      () =>
+        useManagedAuth("agy_oauth", undefined, undefined, {
+          onLoginComplete: (acct) => {
+            seenDuringComplete = acct;
+          },
+        }),
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(result2.current.isStatusSuccess).toBe(true));
+    act(() => result2.current.addAccount());
+    await waitFor(() => expect(seenDuringComplete).toEqual(completed));
+    expect(result2.current.lastCompletedAccount).toEqual(completed);
+
+    // 再次发起或取消会清空 lastCompletedAccount
+    act(() => result2.current.cancelAuth());
+    expect(result2.current.lastCompletedAccount).toBeNull();
+
+    unmount();
+    unmount2();
+  });
 });

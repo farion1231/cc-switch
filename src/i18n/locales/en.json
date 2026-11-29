@@ -5272,7 +5272,8 @@
     },
     "toast": {
       "added": "{{service}} account added.",
-      "reauthed": "Signed in again as {{login}}."
+      "reauthed": "Signed in again as {{login}}.",
+      "reauthDifferentAccount": "Added {{actual}}. {{target}} was not updated."
     },
     "quota": {
       "loading": "Checking quota…",
@@ -5288,7 +5289,7 @@
       "removeNote": "agy stays signed in: if agy is using this account, it keeps working after removal.",
       "switched": "Switched. New agy sessions will use this account.",
       "switchedWhileRunning": "Switched. agy is running: open agy sessions keep using the previous account and may write it back. Quit agy and open it again.",
-      "pendingNote": "agy is open in a terminal. If it isn't signed in, follow its prompts; if it is, type /logout, then /login with the account to add. It's added here automatically once done.",
+      "pendingNote": "agy is open in a terminal. If it isn't signed in, follow its prompts; if it is, type /logout, then follow the prompts to finish signing in. It's added here automatically once done.",
       "reopenTerminal": "Reopen terminal",
       "quotaNotCurrent": "Switch to this account to check its quota",
       "quotaRefreshNotCurrent": "agy can only check the quota of the account it's signed in with. This shows the last quota checked before you switched away. Switch to this account, then refresh.",

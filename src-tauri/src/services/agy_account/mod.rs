@@ -21,7 +21,7 @@ pub mod identity;
 pub mod keychain;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -150,12 +150,21 @@ pub struct AgyAccountStatus {
 pub struct LoginStart {
     pub flow_id: String,
     pub expires_in: u64,
+    pub exit_status_file: PathBuf,
 }
 
 /// 一次「添加账号」：记着开始时钥匙串里那份登录，变了就是用户在 agy 里登录了新的。
 struct PendingLogin {
     baseline: Option<String>,
+    saw_logout: bool,
+    exit_status_file: PathBuf,
     deadline: Instant,
+}
+
+impl Drop for PendingLogin {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.exit_status_file);
+    }
 }
 
 /// 钥匙串里当前那份登录，解出来认得是谁时带上身份。
@@ -170,11 +179,22 @@ enum LiveLogin {
 }
 
 impl LiveLogin {
-    /// 用来判断钥匙串里的登录换没换：认得出的按 refresh token，认不出的按原文。
+    /// 用来判断钥匙串里的登录换没换：认得出的按 refresh/access token 与过期时间，认不出的按原文。
     fn fingerprint(&self) -> Option<String> {
         match self {
             Self::None => None,
-            Self::Known { credential, .. } => refresh_token_of(credential).map(str::to_string),
+            Self::Known { credential, .. } => {
+                let refresh = refresh_token_of(credential)?;
+                let access = credential
+                    .pointer("/token/access_token")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let expiry = credential
+                    .pointer("/token/expiry")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                Some(format!("{refresh}\0{access}\0{expiry}"))
+            }
             Self::Unrecognized(raw) => Some(raw.clone()),
         }
     }
@@ -220,7 +240,8 @@ impl AgyAccountManager {
             if let LiveLogin::Unrecognized(raw) = &live {
                 self.stash_unrecognized(raw)?;
             }
-            let (current, changed) = absorb(&mut store, live, false);
+            // 已在 CC Switch 里删过但 agy 仍登着的号，在用户 /logout 前先收回，免得登出后丢失
+            let (current, changed) = absorb(&mut store, live, true);
             if changed {
                 self.persist(&store)?;
             }
@@ -228,6 +249,8 @@ impl AgyAccountManager {
             baseline
         };
         let flow_id = uuid::Uuid::new_v4().to_string();
+        let exit_status_file =
+            std::env::temp_dir().join(format!("cc_switch_agy_exit_{flow_id}.status"));
         let mut pending = self.pending.lock().await;
         // 同时只留一个进行中的登录：再点一次「添加账号」就丢掉上一个
         pending.clear();
@@ -235,18 +258,29 @@ impl AgyAccountManager {
             flow_id.clone(),
             PendingLogin {
                 baseline,
+                saw_logout: false,
+                exit_status_file: exit_status_file.clone(),
                 deadline: Instant::now() + LOGIN_TIMEOUT,
             },
         );
         Ok(LoginStart {
             flow_id,
             expires_in: LOGIN_TIMEOUT.as_secs(),
+            exit_status_file,
         })
+    }
+
+    pub async fn active_login_exit_file(&self) -> Option<PathBuf> {
+        let pending = self.pending.lock().await;
+        pending
+            .values()
+            .find(|entry| Instant::now() < entry.deadline)
+            .map(|entry| entry.exit_status_file.clone())
     }
 
     /// 钥匙串里还是开始时那份（或没登录）时返回 `Ok(None)`；换成认得出的登录就收录并返回它。
     pub async fn poll_login(&self, flow_id: &str) -> Result<Option<AgyAccount>, AppError> {
-        let baseline = {
+        let (baseline, saw_logout, exit_status_file) = {
             let mut pending = self.pending.lock().await;
             let Some(entry) = pending.get(flow_id) else {
                 return Err(login_ended());
@@ -255,32 +289,59 @@ impl AgyAccountManager {
                 pending.remove(flow_id);
                 return Err(login_ended());
             }
-            entry.baseline.clone()
+            (
+                entry.baseline.clone(),
+                entry.saw_logout,
+                entry.exit_status_file.clone(),
+            )
         };
+        let mut saw_none = false;
         let account = {
             let mut store = self.store.lock().await;
-            let live = match self.read_live(&store, false).await {
-                Ok(live) => live,
+            match self.read_live(&store, false).await {
+                Ok(live) => {
+                    if matches!(live, LiveLogin::None) {
+                        saw_none = true;
+                        None
+                    } else if matches!(live, LiveLogin::Known { .. })
+                        && (saw_logout || live.fingerprint() != baseline)
+                    {
+                        let (id, changed) = absorb(&mut store, live, true);
+                        if let Some(id) = id {
+                            if changed {
+                                self.persist(&store)?;
+                            }
+                            remember(&store, Some(Some(id.clone())));
+                            store.accounts.get(&id).map(AgyAccount::from)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
                 Err(error) => {
                     log::debug!("[AgyAccount] 等待登录时读取钥匙串失败: {error}");
-                    return Ok(None);
+                    None
                 }
-            };
-            if !matches!(live, LiveLogin::Known { .. }) || live.fingerprint() == baseline {
-                return Ok(None);
             }
-            let (id, changed) = absorb(&mut store, live, true);
-            let Some(id) = id else {
-                return Ok(None);
-            };
-            if changed {
-                self.persist(&store)?;
-            }
-            remember(&store, Some(Some(id.clone())));
-            store.accounts.get(&id).map(AgyAccount::from)
         };
-        self.pending.lock().await.remove(flow_id);
-        Ok(account)
+        if let Some(account) = account {
+            if self.pending.lock().await.remove(flow_id).is_none() {
+                return Err(login_ended());
+            }
+            return Ok(Some(account));
+        }
+        if saw_none {
+            if let Some(entry) = self.pending.lock().await.get_mut(flow_id) {
+                entry.saw_logout = true;
+            }
+        }
+        if let Some(exit_error) = read_exit_status_error(&exit_status_file) {
+            self.pending.lock().await.remove(flow_id);
+            return Err(exit_error);
+        }
+        Ok(None)
     }
 
     pub async fn cancel_login(&self, flow_id: &str) -> bool {
@@ -340,6 +401,8 @@ impl AgyAccountManager {
         if changed {
             self.persist(&store)?;
         }
+        // 切号后会改写或确认钥匙串当前登录，清掉等待中的登录流程免得 poll_login 误判完成
+        self.pending.lock().await.clear();
         if current.as_deref() == Some(account_id) {
             remember(&store, Some(current));
             return Ok(());
@@ -472,12 +535,15 @@ impl AgyAccountManager {
         let Some(raw) = raw else {
             return Ok(LiveLogin::None);
         };
-        let Some(credential) = keychain::decode(&raw)
-            .ok()
-            .filter(|credential| refresh_token_of(credential).is_some())
-        else {
+        let Ok(credential) = keychain::decode(&raw) else {
             return Ok(LiveLogin::Unrecognized(raw));
         };
+        if is_logged_out_metadata(&credential) {
+            return Ok(LiveLogin::None);
+        }
+        if refresh_token_of(&credential).is_none() {
+            return Ok(LiveLogin::Unrecognized(raw));
+        }
         Ok(match identify(store, &credential) {
             Some(claims) => LiveLogin::Known { credential, claims },
             None => LiveLogin::Unrecognized(raw),
@@ -608,6 +674,45 @@ fn refresh_token_of(credential: &Value) -> Option<&str> {
         .pointer("/token/refresh_token")
         .and_then(Value::as_str)
         .filter(|token| !token.is_empty())
+}
+
+/// agy 1.5 `/logout` 后钥匙串可能留下不带令牌的元信息 JSON（如 writer_id / auth_method），
+/// 此时视为已登出，不当成无法识别的数据写进 stash。
+fn is_logged_out_metadata(credential: &Value) -> bool {
+    if !credential.is_object() {
+        return false;
+    }
+    if refresh_token_of(credential).is_some()
+        || credential
+            .pointer("/token/access_token")
+            .and_then(Value::as_str)
+            .is_some_and(|token| !token.is_empty())
+    {
+        return false;
+    }
+    match credential.get("token") {
+        None | Some(Value::Null) => true,
+        Some(Value::Object(map)) => map.is_empty(),
+        _ => false,
+    }
+}
+
+fn read_exit_status_error(path: &Path) -> Option<AppError> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    match raw.trim().parse::<i32>() {
+        Ok(0) | Err(_) => Some(AppError::localized(
+            "agy.account.login_not_completed",
+            "终端里的 agy 已退出，但还没有完成登录",
+            "agy in the terminal exited before sign-in completed.",
+        )),
+        Ok(code) => Some(AppError::localized(
+            "agy.account.login_command_failed",
+            format!("终端里的 agy 异常退出（退出码 {code}），请查看终端窗口里的提示后重试"),
+            format!(
+                "agy in the terminal exited with code {code}. Check the terminal window and try again."
+            ),
+        )),
+    }
 }
 
 /// agy 1.5 起写进钥匙串的邮箱（替代了 id_token）。

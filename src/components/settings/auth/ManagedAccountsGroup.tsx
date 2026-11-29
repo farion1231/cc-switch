@@ -23,7 +23,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ManagedAccountUsage } from "@/components/providers/forms/ManagedAccountRemoveDialog";
 import type { ManagedAccountUser } from "@/lib/managedAccountUsage";
-import type { ManagedAuthDeviceCodeResponse } from "@/lib/api";
+import type {
+  ManagedAuthAccount,
+  ManagedAuthDeviceCodeResponse,
+} from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { settingsApi } from "@/lib/api";
 import { readAuthOpenBrowser } from "@/lib/authLoginLink";
@@ -54,6 +57,7 @@ export interface GroupLoginFlow {
   /** 已拿到验证码，等用户在浏览器里授权 */
   polling: boolean;
   pollingState: "idle" | "polling" | "success" | "error";
+  completedAccount?: ManagedAuthAccount | null;
   deviceCode: Pick<
     ManagedAuthDeviceCodeResponse,
     "user_code" | "verification_uri"
@@ -168,19 +172,37 @@ export function ManagedAccountsGroup({
     const prev = prevPolling.current;
     prevPolling.current = login.pollingState;
     if (prev === "success" || login.pollingState !== "success") return;
-    toast.success(
-      targetAccount
-        ? t("authCenter.toast.reauthed", {
-            defaultValue: "{{login}} 已重新登录。",
-            login: targetAccount.login,
-          })
-        : t("authCenter.toast.added", {
-            defaultValue: "已添加 {{service}} 账号。",
-            service: name,
-          }),
-    );
+    const completed = login.completedAccount;
+    if (reauthTarget && completed && completed.id !== reauthTarget) {
+      toast.info(
+        t("authCenter.toast.reauthDifferentAccount", {
+          defaultValue: "已收录 {{actual}}，原账号 {{target}} 未更新。",
+          actual: completed.login,
+          target: targetAccount?.login ?? reauthTarget,
+        }),
+      );
+    } else {
+      toast.success(
+        targetAccount
+          ? t("authCenter.toast.reauthed", {
+              defaultValue: "{{login}} 已重新登录。",
+              login: targetAccount.login,
+            })
+          : t("authCenter.toast.added", {
+              defaultValue: "已添加 {{service}} 账号。",
+              service: name,
+            }),
+      );
+    }
     setReauthTarget(null);
-  }, [login.pollingState, name, t, targetAccount]);
+  }, [
+    login.completedAccount,
+    login.pollingState,
+    name,
+    reauthTarget,
+    t,
+    targetAccount,
+  ]);
 
   const add = () => {
     if (busy || loginBlocked) return;
@@ -192,6 +214,11 @@ export function ManagedAccountsGroup({
     if (busy || loginBlocked) return;
     setReauthTarget(accountId);
     onReauth(accountId);
+  };
+
+  const cancel = () => {
+    setReauthTarget(null);
+    login.onCancel();
   };
 
   const pendingTitle = targetAccount
@@ -376,7 +403,7 @@ export function ManagedAccountsGroup({
                 type="button"
                 variant="neutral"
                 size="compact"
-                onClick={login.onCancel}
+                onClick={cancel}
               >
                 {login.cancelLabel ??
                   t("common.cancel", { defaultValue: "取消" })}
@@ -535,7 +562,7 @@ export function ManagedAccountsGroup({
                     type="button"
                     variant="quiet"
                     size="compact"
-                    onClick={login.onCancel}
+                    onClick={cancel}
                   >
                     {t("common.close", { defaultValue: "关闭" })}
                   </Button>
@@ -703,7 +730,7 @@ function AccountRow({
         >
           {canSetDefault && (
             <DropdownMenuItem
-              disabled={settingDefault}
+              disabled={settingDefault || busy}
               onSelect={() => onSetDefault?.(account.id)}
               className="h-[30px] rounded-control px-2.5 text-body"
             >

@@ -5201,7 +5201,8 @@
     },
     "toast": {
       "added": "{{service}} hesabı eklendi.",
-      "reauthed": "{{login}} olarak tekrar oturum açıldı."
+      "reauthed": "{{login}} olarak tekrar oturum açıldı.",
+      "reauthDifferentAccount": "{{actual}} eklendi. {{target}} güncellenmedi."
     },
     "quota": {
       "loading": "Kota kontrol ediliyor…",
@@ -5217,7 +5218,7 @@
       "removeNote": "agy'nin oturumu açık kalır: agy bu hesabı kullanıyorsa kaldırdıktan sonra da çalışmaya devam eder.",
       "switched": "Hesap değiştirildi. Yeni agy oturumları bu hesabı kullanacak.",
       "switchedWhileRunning": "Hesap değiştirildi. agy çalışıyor: açık agy oturumları önceki hesabı kullanmaya devam eder ve hesabı yeniden kaydedebilir. agy'yi kapatıp yeniden açın.",
-      "pendingNote": "agy bir terminalde açıldı. Oturum açık değilse yönergeleri izleyin; açıksa önce /logout, ardından eklenecek hesapla /login yazın. Tamamlandığında buraya otomatik olarak eklenir.",
+      "pendingNote": "agy bir terminalde açıldı. Oturum açık değilse yönergeleri izleyin; açıksa önce /logout yazın, ardından yönergeleri izleyerek oturum açmayı tamamlayın. Tamamlandığında buraya otomatik olarak eklenir.",
       "reopenTerminal": "Terminali yeniden aç",
       "quotaNotCurrent": "Kotasını görmek için bu hesaba geçin",
       "quotaRefreshNotCurrent": "agy yalnızca oturum açık olan hesabın kotasını sorgulayabilir. Burada, başka hesaba geçmeden önce en son sorgulanan değer gösterilir. Bu hesaba geçip ardından yenileyin.",

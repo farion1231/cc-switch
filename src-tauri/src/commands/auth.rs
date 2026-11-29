@@ -300,7 +300,10 @@ pub async fn auth_start_login(
         // 既没有用户码也没有授权页，device_code 放这次登录的 id。
         AUTH_PROVIDER_AGY_OAUTH => {
             let start = agy_state.0.start_login().await?;
-            if let Err(error) = crate::commands::agy_account::open_agy_login_terminal().await {
+            if let Err(error) =
+                crate::commands::agy_account::open_agy_login_terminal(Some(&start.exit_status_file))
+                    .await
+            {
                 agy_state.0.cancel_login(&start.flow_id).await;
                 return Err(error);
             }

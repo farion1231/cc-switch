@@ -581,6 +581,114 @@ mod switching {
         assert!(status.accounts.is_empty());
     }
 
+    #[tokio::test]
+    async fn start_login_reimports_dismissed_live_account_before_logout() {
+        let (_dir, login, manager) = manager();
+        set_live(&login, &credential("alice", "a1"));
+        manager.status().await.unwrap();
+        manager.remove("alice").await.unwrap();
+        assert!(manager.list().await.is_empty());
+
+        let start = manager.start_login().await.unwrap();
+        assert_eq!(manager.list().await.len(), 1);
+        assert_eq!(manager.list().await[0].id, "alice");
+        assert!(manager.cancel_login(&start.flow_id).await);
+    }
+
+    #[tokio::test]
+    async fn read_live_treats_agy15_logged_out_metadata_as_none_without_stashing() {
+        let (dir, login, manager) = manager();
+        for metadata in [
+            json!({"writer_id": "w1", "auth_method": "consumer"}),
+            json!({"token": null, "writer_id": "w1"}),
+            json!({"token": {}, "id_token_email": "alice@example.com"}),
+        ] {
+            set_live(&login, &metadata);
+            let status = manager.status().await.unwrap();
+            assert_eq!(status.current_account_id, None);
+            let start = manager.start_login().await.unwrap();
+            assert!(!dir.path().join(STASH_FILENAME).exists());
+            assert!(manager.cancel_login(&start.flow_id).await);
+        }
+
+        // token 里带 access_token 但缺 refresh_token 仍视为未知格式并暂存
+        set_live(&login, &json!({"token": {"access_token": "only-access"}}));
+        let start = manager.start_login().await.unwrap();
+        assert!(dir.path().join(STASH_FILENAME).exists());
+        assert!(manager.cancel_login(&start.flow_id).await);
+    }
+
+    #[tokio::test]
+    async fn re_logging_same_account_with_same_refresh_token_completes_login() {
+        let (_dir, login, manager) = manager();
+        set_live(&login, &agy15_credential("alice", "access-1"));
+        let start = manager.start_login().await.unwrap();
+
+        // 即使跳过登出直接重登、Google 返回相同的 refresh_token，只要 access_token/expiry 变了也能完成
+        let mut renewed = agy15_credential("alice", "access-2");
+        renewed["token"]["expiry"] = json!(in_an_hour());
+        set_live(&login, &renewed);
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.email.as_deref(), Some("alice@example.com"));
+
+        // 如果中途观察到已登出（LiveLogin::None），哪怕重新写入完全相同的凭据也视为重新登录完成
+        let start2 = manager.start_login().await.unwrap();
+        set_live(&login, &json!({"token": null, "writer_id": "w1"}));
+        assert!(manager.poll_login(&start2.flow_id).await.unwrap().is_none());
+        set_live(&login, &renewed);
+        let account2 = manager.poll_login(&start2.flow_id).await.unwrap().unwrap();
+        assert_eq!(account2.email.as_deref(), Some("alice@example.com"));
+    }
+
+    #[tokio::test]
+    async fn poll_login_fails_immediately_on_exit_status_and_cleans_up_file() {
+        let (_dir, login, manager) = manager();
+        set_live(&login, &credential("alice", "a1"));
+
+        let start = manager.start_login().await.unwrap();
+        std::fs::write(&start.exit_status_file, "127\n").unwrap();
+        let err = manager.poll_login(&start.flow_id).await.unwrap_err();
+        assert!(matches!(
+            err,
+            AppError::Localized { key, .. } if key == "agy.account.login_command_failed"
+        ));
+        assert!(!start.exit_status_file.exists());
+        assert!(manager.poll_login(&start.flow_id).await.is_err());
+
+        // 退出码为 0 但登录未变化同样立即结束
+        let start2 = manager.start_login().await.unwrap();
+        std::fs::write(&start2.exit_status_file, "0\n").unwrap();
+        let err2 = manager.poll_login(&start2.flow_id).await.unwrap_err();
+        assert!(matches!(
+            err2,
+            AppError::Localized { key, .. } if key == "agy.account.login_not_completed"
+        ));
+        assert!(!start2.exit_status_file.exists());
+
+        // 取消也清理文件
+        let start3 = manager.start_login().await.unwrap();
+        std::fs::write(&start3.exit_status_file, "0\n").unwrap();
+        assert!(manager.cancel_login(&start3.flow_id).await);
+        assert!(!start3.exit_status_file.exists());
+    }
+
+    #[tokio::test]
+    async fn switch_to_clears_pending_login_and_exit_status_file() {
+        let (_dir, login, manager) = manager();
+        set_live(&login, &credential("alice", "a1"));
+        add(&manager, "bob").await;
+
+        let start = manager.start_login().await.unwrap();
+        std::fs::write(&start.exit_status_file, "0\n").unwrap();
+        manager.switch_to("bob").await.unwrap();
+        assert!(!start.exit_status_file.exists());
+        let err = manager.poll_login(&start.flow_id).await.unwrap_err();
+        assert!(matches!(
+            err,
+            AppError::Localized { key, .. } if key == "agy.account.login_expired"
+        ));
+    }
+
     /// 真机钥匙串冒烟：读写一条测试专用的条目（不是 agy 那条），确认写入（macOS 经 `security -i`，
     /// Windows 经凭据管理器）、原地更新、读回都正常。默认不跑：`cargo test agy_account -- --ignored`。
     #[test]

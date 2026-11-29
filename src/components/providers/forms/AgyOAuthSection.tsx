@@ -48,6 +48,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
     isStatusSuccess,
     isStatusError,
     pollingState,
+    lastCompletedAccount,
     deviceCode,
     error,
     isPolling,
@@ -152,13 +153,14 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
         starting: isAddingAccount && !isPolling,
         polling: isPolling,
         pollingState,
+        completedAccount: lastCompletedAccount,
         deviceCode,
         error,
         onCancel: cancelAuth,
         onRetry: addAccount,
         pendingNote: t("authCenter.agy.pendingNote", {
           defaultValue:
-            "已在终端打开 agy。没登录时按提示登录；已登录时先输入 /logout，再输入 /login 登录要添加的号。完成后这里会自动收录。",
+            "已在终端打开 agy。没登录时按提示登录；已登录时先输入 /logout，再按提示完成登录。完成后这里会自动收录。",
         }),
         reopenLabel: t("authCenter.agy.reopenTerminal", {
           defaultValue: "重新打开终端",

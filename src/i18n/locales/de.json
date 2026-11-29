@@ -5272,7 +5272,8 @@
     },
     "toast": {
       "added": "{{service}}-Konto hinzugefügt.",
-      "reauthed": "Erneut als {{login}} angemeldet."
+      "reauthed": "Erneut als {{login}} angemeldet.",
+      "reauthDifferentAccount": "{{actual}} wurde hinzugefügt. {{target}} wurde nicht aktualisiert."
     },
     "quota": {
       "loading": "Kontingent wird geprüft …",
@@ -5288,7 +5289,7 @@
       "removeNote": "agy bleibt angemeldet: Wenn agy dieses Konto verwendet, funktioniert es nach dem Entfernen weiter.",
       "switched": "Gewechselt. Neue agy-Sitzungen verwenden dieses Konto.",
       "switchedWhileRunning": "Gewechselt. agy läuft: Geöffnete agy-Sitzungen verwenden weiter das vorherige Konto und schreiben es möglicherweise zurück. Beenden Sie agy und öffnen Sie es erneut.",
-      "pendingNote": "agy ist in einem Terminal geöffnet. Ist es nicht angemeldet, folge den Hinweisen; ist es angemeldet, gib /logout und dann /login mit dem hinzuzufügenden Konto ein. Danach wird es hier automatisch hinzugefügt.",
+      "pendingNote": "agy ist in einem Terminal geöffnet. Ist es nicht angemeldet, folge den Hinweisen; ist es angemeldet, gib /logout ein und folge anschließend den Hinweisen zur Anmeldung. Danach wird es hier automatisch hinzugefügt.",
       "reopenTerminal": "Terminal erneut öffnen",
       "quotaNotCurrent": "Wechsle zu diesem Konto, um sein Kontingent abzufragen",
       "quotaRefreshNotCurrent": "agy kann nur das Kontingent des angemeldeten Kontos abfragen. Angezeigt wird der zuletzt vor dem Wechsel abgefragte Stand. Wechsle zu diesem Konto und aktualisiere dann.",
