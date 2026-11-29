@@ -2,6 +2,14 @@
 import { IconMetadata } from "@/types/icon";
 
 export const iconMetadata: Record<string, IconMetadata> = {
+  tokenplus: {
+    name: "tokenplus",
+    displayName: "TokenPlus",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["tokenplus", "token plus"],
+    defaultColor: "currentColor",
+  },
   "88api": {
     name: "88api",
     displayName: "88API",
@@ -161,6 +169,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     shape: "tile",
     keywords: ["tokenflux", "flux", "aggregator", "relay", "claude", "codex"],
+    defaultColor: "currentColor",
+  },
+  genesis: {
+    name: "genesis",
+    displayName: "Genesis",
+    category: "ai-provider",
+    keywords: ["genesis", "matrixorigin", "taas", "token"],
     defaultColor: "currentColor",
   },
   soshow: {
@@ -357,6 +372,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["code0", "code0ai", "aggregator", "relay", "gateway", "gpt"],
     defaultColor: "#20C050",
   },
+  codebuddy: {
+    name: "codebuddy",
+    displayName: "CodeBuddy",
+    category: "ai-provider",
+    keywords: ["codebuddy", "tencent", "cbc"],
+    defaultColor: "currentColor",
+  },
   cohere: {
     name: "cohere",
     displayName: "Cohere",
@@ -425,6 +447,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
       "gateway",
     ],
     defaultColor: "#000000",
+  },
+  zcode: {
+    name: "zcode",
+    displayName: "ZCode",
+    category: "ai-provider",
+    keywords: ["zcode", "z.ai", "zhipu", "glm", "agent", "coding"],
+    defaultColor: "#7C3AED",
   },
   teamorouter: {
     name: "teamorouter",
@@ -605,6 +634,14 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: [],
     defaultColor: "currentColor",
   },
+  omp: {
+    name: "omp",
+    displayName: "Oh My Pi",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["omp", "oh my pi", "oh-my-pi", "pi"],
+    defaultColor: "#9b4dff",
+  },
   ollama: {
     name: "ollama",
     displayName: "ollama",
@@ -625,6 +662,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     keywords: ["openclaw", "lobster", "claw"],
     defaultColor: "#ff4f40",
+  },
+  antigravity: {
+    name: "antigravity",
+    displayName: "Antigravity",
+    category: "ai-provider",
+    keywords: ["antigravity", "agy", "google"],
+    defaultColor: "#3186FF",
   },
   hermes: {
     name: "hermes",
@@ -734,6 +778,14 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: [],
     defaultColor: "currentColor",
   },
+  workbuddy: {
+    name: "workbuddy",
+    displayName: "WorkBuddy",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["workbuddy", "tencent", "codebuddy"],
+    defaultColor: "#01C886",
+  },
   xai: {
     name: "xai",
     displayName: "xai",
@@ -802,6 +854,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     shape: "tile",
     keywords: ["openmodel", "aggregator", "gateway", "claude", "codex"],
+    defaultColor: "currentColor",
+  },
+  ospreyai: {
+    name: "ospreyai",
+    displayName: "OspreyAI",
+    category: "ai-provider",
+    keywords: ["ospreyai", "osprey", "枭毅", "aggregator", "claude", "codex"],
     defaultColor: "currentColor",
   },
   runapi: {
@@ -914,6 +973,31 @@ export const iconMetadata: Record<string, IconMetadata> = {
     displayName: "StreamLake",
     category: "ai-provider",
     keywords: ["streamlake", "vanchin", "wanqing", "万擎", "快手", "kwai"],
+  },
+  fastaitoken: {
+    name: "fastaitoken",
+    displayName: "FastAIToken",
+    category: "ai-provider",
+    keywords: ["fastaitoken", "fastai", "fast ai token", "aggregator"],
+  },
+  apione: {
+    name: "apione",
+    displayName: "APIONE",
+    category: "ai-provider",
+    keywords: ["apione", "api one", "aggregator"],
+  },
+  teleai: {
+    name: "teleai",
+    displayName: "TeleAI",
+    category: "ai-provider",
+    keywords: ["teleai", "天翼", "中国电信", "星辰", "xing", "telechat"],
+  },
+  stringai: {
+    name: "stringai",
+    displayName: "StringAI",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["stringai", "string ai", "string.ink", "弦界", "aggregator"],
   },
   ppio: {
     name: "ppio",
@@ -1108,6 +1192,36 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["modelflare", "model flare", "aggregator", "gateway", "relay"],
     defaultColor: "currentColor",
   },
+  dit: {
+    name: "dit",
+    displayName: "DIT.ai",
+    category: "ai-provider",
+    keywords: ["dit", "dit.ai", "aggregator", "marketplace", "exchange"],
+    defaultColor: "currentColor",
+  },
+  haoai: {
+    name: "haoai",
+    displayName: "hao.ai",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["haoai", "hao.ai", "hao", "aggregator", "gateway"],
+    defaultColor: "currentColor",
+  },
+  buytoken: {
+    name: "buytoken",
+    displayName: "BuyToken",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["buytoken", "buy token", "relay", "gateway"],
+    defaultColor: "currentColor",
+  },
+  cline: {
+    name: "cline",
+    displayName: "Cline",
+    category: "ai-provider",
+    keywords: ["cline", "clinepass", "cline pass"],
+    defaultColor: "currentColor",
+  },
   everyapi: {
     name: "everyapi",
     displayName: "EveryAPI",
@@ -1121,6 +1235,19 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     shape: "tile",
     keywords: ["alltokens", "all tokens", "aggregator", "gateway", "relay"],
+    defaultColor: "currentColor",
+  },
+  "alltokens-si": {
+    name: "alltokens-si",
+    displayName: "AllTokens SI",
+    category: "ai-provider",
+    keywords: [
+      "alltokens",
+      "alltokens si",
+      "enterprise",
+      "aggregator",
+      "relay",
+    ],
     defaultColor: "currentColor",
   },
 };

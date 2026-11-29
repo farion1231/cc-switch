@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { Profiler } from "react";
 import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
+import { zcodeKeys } from "@/hooks/useZcode";
 import { http, HttpResponse } from "msw";
 import i18n from "i18next";
 import { emitTauriEvent } from "../msw/tauriMocks";
@@ -15,6 +16,7 @@ import { server } from "../msw/server";
 import { peekPendingDeepLink, setPendingDeepLink } from "../msw/state";
 import { pngDataUri } from "../fixtures/customIcon";
 import { toast } from "@/lib/toast";
+import { deeplinkApi } from "@/lib/api/deeplink";
 
 // jsdom 没有 canvas，重新编码这一步换成可控的假实现
 const { normalizeIconDataUri } = vi.hoisted(() => ({
@@ -32,8 +34,17 @@ const deliverDeepLink = (request: Record<string, unknown>) => {
 };
 
 vi.mock("@/components/ui/dialog", () => ({
-  Dialog: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
+  // 内容始终渲染，开关状态记在属性上，供断言确认框是否仍打开
+  Dialog: ({
+    children,
+    open,
+  }: {
+    children: React.ReactNode;
+    open?: boolean;
+  }) => (
+    <div data-testid="deeplink-dialog" data-open={String(!!open)}>
+      {children}
+    </div>
   ),
   DialogContent: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
@@ -164,6 +175,74 @@ describe("DeepLinkImportDialog", () => {
     },
   );
 
+  it("names the target app by its display name", async () => {
+    render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+    act(() =>
+      deliverDeepLink({
+        version: "v1",
+        resource: "provider",
+        app: "dsh",
+        name: "Imported Provider",
+        endpoint: "https://example.com/v1",
+        apiKey: "public-test-key",
+        model: "example-model",
+      }),
+    );
+    // 以前直接显示 ID 再用 CSS 首字母大写：「Dsh」「Zcode」
+    expect(await screen.findByText("DeepSeek Harness")).toBeInTheDocument();
+  });
+
+  it("rereads ZCode's added providers after a link import", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+    });
+    let liveIds: string[] = [];
+    const readLiveIds = vi.fn(async () => liveIds);
+    server.use(
+      http.post("http://tauri.local/import_from_deeplink_unified", () => {
+        liveIds = ["imported-provider"];
+        return HttpResponse.json({ type: "provider", id: "imported-provider" });
+      }),
+    );
+    function LiveState() {
+      const ids = useQuery({
+        queryKey: zcodeKeys.liveProviderIds,
+        queryFn: readLiveIds,
+      });
+      return <output data-testid="live-ids">{JSON.stringify(ids.data)}</output>;
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <LiveState />
+        <DeepLinkImportDialog />
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("live-ids")).toHaveTextContent("[]"),
+    );
+    act(() =>
+      deliverDeepLink({
+        version: "v1",
+        resource: "provider",
+        app: "zcode",
+        name: "Imported Provider",
+        endpoint: "https://example.com/v1",
+        apiKey: "public-test-key",
+        model: "example-model",
+      }),
+    );
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "deeplink.import" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("live-ids")).toHaveTextContent(
+        '["imported-provider"]',
+      ),
+    );
+    expect(readLiveIds).toHaveBeenCalledTimes(2);
+    client.clear();
+  });
+
   it("renders masked usage access token and user id for provider imports", async () => {
     render(<DeepLinkImportDialog />, { wrapper: Wrapper });
 
@@ -231,6 +310,55 @@ describe("DeepLinkImportDialog", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("脚本代码")).not.toBeInTheDocument();
   });
+
+  it.each([
+    {
+      usageBaseUrl: "http://127.0.0.1:15721",
+      expectedRisk: "deeplink.risk.privateEndpoint",
+    },
+    {
+      usageBaseUrl: "http://192.168.1.10:8080",
+      expectedRisk: "deeplink.risk.privateEndpoint",
+    },
+    {
+      usageBaseUrl: "http://169.254.169.254/latest/meta-data",
+      expectedRisk: "deeplink.risk.privateEndpoint",
+    },
+    {
+      usageBaseUrl: "https://usage.example.com",
+      expectedRisk: null,
+    },
+  ])(
+    "classifies usageBaseUrl=$usageBaseUrl risk as $expectedRisk",
+    async ({ usageBaseUrl, expectedRisk }) => {
+      render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+
+      act(() => {
+        deliverDeepLink({
+          version: "v1",
+          resource: "provider",
+          app: "claude",
+          name: "Usage Endpoint Risk Provider",
+          homepage: "https://example.com",
+          endpoint: "https://api.example.com",
+          apiKey: "sk-provider-key",
+          usageScript: btoa("({ request: { url: '{{baseUrl}}/v1' } })"),
+          usageBaseUrl,
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText(usageBaseUrl)).toBeInTheDocument();
+      });
+      if (expectedRisk) {
+        expect(screen.getByText(expectedRisk)).toBeInTheDocument();
+      } else {
+        expect(
+          screen.queryByText("deeplink.risk.privateEndpoint"),
+        ).not.toBeInTheDocument();
+      }
+    },
+  );
 
   // 徽章要和后端 `usage_enabled.unwrap_or(!code.is_empty())` 一致：
   // 链接写了 usageEnabled 就照办，没写时带脚本即启用
@@ -505,6 +633,25 @@ describe("DeepLinkImportDialog", () => {
       await user.click(screen.getByRole("button", { name: "deeplink.import" }));
       await waitFor(() => expect(sent).toHaveLength(1));
       expect(sent[0].enabled).toBe(true);
+    });
+
+    it("only imports Antigravity providers, even when the link asks to enable", async () => {
+      const sent = captureImport();
+      const user = userEvent.setup();
+      render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+      act(() => deliverDeepLink(providerLink({ app: "agy", enabled: true })));
+
+      const importButton = await screen.findByRole("button", {
+        name: "deeplink.import",
+      });
+      // Antigravity 的卡没有「启用」，不给开关也不提示改发请求
+      expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("deeplink.providerEnabledWarning"),
+      ).not.toBeInTheDocument();
+      await user.click(importButton);
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0].enabled).toBe(false);
     });
 
     it("adds additive-app providers to the app config unless the link opts out", async () => {
@@ -837,5 +984,138 @@ describe("DeepLinkImportDialog", () => {
       await waitFor(() => expect(peekPendingDeepLink()).toBeNull());
       expect(screen.queryByText("Merging Provider")).not.toBeInTheDocument();
     });
+
+    it("keeps a newer link's confirmation open when an older import finishes", async () => {
+      // A 导入中（响应挂起）时 B 到达并显示、后端已清除 B；A 完成后不能把 B 的确认框关掉
+      const user = userEvent.setup();
+      const providerLink = (name: string) => ({
+        ...coldStartLink.request,
+        name,
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let markHit!: () => void;
+      const hit = new Promise<void>((resolve) => (markHit = resolve));
+      const imported: string[] = [];
+      server.use(
+        http.post(
+          "http://tauri.local/import_from_deeplink_unified",
+          async ({ request }) => {
+            const body = (await request.json()) as {
+              request: { name: string };
+            };
+            imported.push(body.request.name);
+            if (imported.length === 1) {
+              markHit();
+              await gate;
+            }
+            return HttpResponse.json({ type: "provider", id: "p1" });
+          },
+        ),
+      );
+
+      render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+      act(() => deliverDeepLink(providerLink("First Provider")));
+      await user.click(
+        await screen.findByRole("button", { name: "deeplink.import" }),
+      );
+      await hit;
+
+      act(() => deliverDeepLink(providerLink("Second Provider")));
+      await screen.findByText("Second Provider");
+      await waitFor(() => expect(peekPendingDeepLink()).toBeNull());
+
+      release();
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "deeplink.import" }),
+        ).toBeEnabled(),
+      );
+      const dialog = screen.getByTestId("deeplink-dialog");
+      expect(dialog).toHaveAttribute("data-open", "true");
+      expect(screen.getByText("Second Provider")).toBeInTheDocument();
+
+      // B 自己导入完成后照常关闭
+      await user.click(screen.getByRole("button", { name: "deeplink.import" }));
+      await waitFor(() => expect(dialog).toHaveAttribute("data-open", "false"));
+      expect(imported).toEqual(["First Provider", "Second Provider"]);
+    });
   });
+
+  it("skips confirmation dialog when config merge fails", async () => {
+    const failure = vi.spyOn(toast, "error");
+    const ackSpy = vi.spyOn(deeplinkApi, "ackPendingDeeplink");
+    server.use(
+      http.post("http://tauri.local/merge_deeplink_config", () =>
+        HttpResponse.json({ message: "Merge failed" }, { status: 500 }),
+      ),
+    );
+
+    try {
+      render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+
+      act(() => {
+        deliverDeepLink({
+          version: "v1",
+          resource: "provider",
+          app: "claude",
+          name: "Bad Merge",
+          endpoint: "https://api.example.com",
+          apiKey: "sk-provider-key",
+          config: btoa('{"env":{}}'),
+        });
+      });
+
+      await waitFor(() => expect(failure).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(ackSpy).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(peekPendingDeepLink()).toBeNull());
+
+      expect(failure).toHaveBeenCalledWith("deeplink.configMergeError", {
+        description: expect.stringContaining("Merge failed"),
+      });
+      const dialog = screen.getByTestId("deeplink-dialog");
+      expect(dialog).toHaveAttribute("data-open", "false");
+      expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+      expect(screen.queryByText("Bad Merge")).not.toBeInTheDocument();
+    } finally {
+      failure.mockRestore();
+      ackSpy.mockRestore();
+    }
+  });
+});
+
+it("previews agy model and masks its key before confirmation", async () => {
+  server.use(
+    http.post(
+      "http://tauri.local/merge_deeplink_config",
+      async ({ request }) => {
+        const body = (await request.json()) as {
+          request: Record<string, unknown>;
+        };
+        return HttpResponse.json(body.request);
+      },
+    ),
+  );
+  render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+  act(() => {
+    deliverDeepLink({
+      version: "v1",
+      resource: "provider",
+      app: "agy",
+      name: "Agy fixture",
+      endpoint: "https://relay.example",
+      apiKey: "secret-agy-key",
+      config: btoa(
+        JSON.stringify({
+          env: { GEMINI_API_KEY: "secret-agy-key" },
+          config: { model: { name: "agy-preview-model" } },
+        }),
+      ),
+    });
+  });
+  await waitFor(() =>
+    expect(screen.getByText("agy-preview-model")).toBeInTheDocument(),
+  );
+  expect(screen.queryByText("secret-agy-key")).not.toBeInTheDocument();
+  expect(screen.getAllByText("secr************").length).toBeGreaterThan(0);
 });
