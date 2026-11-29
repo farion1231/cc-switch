@@ -13,8 +13,9 @@
 //!
 //! 只做切换要用的两件事：读出整条、整条写入。不删除条目，也不碰 `~/.gemini` 下的 Gemini CLI 文件
 //! （`oauth_creds.json` 那些是 Gemini CLI 的登录，agy 1.4.3 切号只看钥匙串）。
-//! 优先读写系统钥匙串里的整条凭据；钥匙串没有凭据或不可用时，回退到 Desktop standalone
-//! language server 使用的 `~/.gemini/jetski-standalone-oauth-token`。
+//! 读只认系统钥匙串里的整条凭据（agy CLI 也只认它）：钥匙串为空就是没登录，不读别处。
+//! Desktop standalone language server 使用的 `~/.gemini/jetski-standalone-oauth-token`
+//! 只在已经存在时、切号核验成功后跟着同步，从不当成 agy 的当前登录。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,8 +52,9 @@ pub trait AgyLoginStore: Send + Sync {
     }
 }
 
-/// Antigravity 原生登录存储：优先读写系统钥匙串，被动读取时可回退到
-/// `~/.gemini/jetski-standalone-oauth-token`（Desktop standalone language server 的凭据文件）。
+/// Antigravity 原生登录存储：读写系统钥匙串；已存在的
+/// `~/.gemini/jetski-standalone-oauth-token`（Desktop standalone language server 的凭据文件）
+/// 只在写入核验成功后同步，不参与读取。
 pub(crate) struct AgyLogin {
     keychain: Arc<dyn AgyLoginStore>,
     file: PathBuf,
@@ -70,34 +72,6 @@ impl AgyLogin {
     pub(crate) fn with_keychain(file: PathBuf, keychain: Arc<dyn AgyLoginStore>) -> Self {
         Self { keychain, file }
     }
-
-    fn read_file(&self) -> Result<Option<String>, AppError> {
-        match std::fs::read_to_string(&self.file) {
-            Ok(raw) => {
-                let trimmed = raw.trim();
-                Ok((!trimmed.is_empty()).then(|| trimmed.to_string()))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(AppError::io(&self.file, error)),
-        }
-    }
-
-    fn read_with(&self, allow_unlock: bool) -> Result<Option<String>, AppError> {
-        let primary = if allow_unlock {
-            self.keychain.read_for_switch()
-        } else {
-            self.keychain.read()
-        };
-        match primary {
-            Ok(Some(raw)) => Ok(Some(raw)),
-            Ok(None) => self.read_file(),
-            Err(error) if allow_unlock => Err(error),
-            Err(error) => match self.read_file()? {
-                Some(raw) => Ok(Some(raw)),
-                None => Err(error),
-            },
-        }
-    }
 }
 
 fn encode_fallback_file(credential: &Value) -> Result<Vec<u8>, AppError> {
@@ -105,12 +79,14 @@ fn encode_fallback_file(credential: &Value) -> Result<Vec<u8>, AppError> {
 }
 
 impl AgyLoginStore for AgyLogin {
+    // 回退文件可能残留别的号（agy 里 /logout 不清它）：拿它当当前登录，会把「已是这个号」的切换
+    // 跳过写钥匙串，也会让「添加账号」把残留的号当成新登录提前收进来。
     fn read(&self) -> Result<Option<String>, AppError> {
-        self.read_with(false)
+        self.keychain.read()
     }
 
     fn read_for_switch(&self) -> Result<Option<String>, AppError> {
-        self.read_with(true)
+        self.keychain.read_for_switch()
     }
 
     fn write(&self, value: &str) -> Result<(), AppError> {
@@ -665,7 +641,7 @@ mod tests {
     }
 
     #[test]
-    fn agy_login_falls_back_to_standalone_file_and_syncs_existing_file() {
+    fn agy_login_reads_only_the_keychain_and_syncs_existing_file() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("jetski-standalone-oauth-token");
         let keychain = Arc::new(StubKeychain::default());
@@ -675,9 +651,11 @@ mod tests {
             json!({"token": {"refresh_token": "r-alice"}, "id_token_email": "alice@example.com"});
         let bob = json!({"token": {"refresh_token": "r-bob"}, "id_token_email": "bob@example.com"});
 
-        // Empty keychain falls back to file.
+        // A leftover standalone file is never taken as agy's current sign-in (agy only reads
+        // the keychain; `/logout` leaves the file behind).
         std::fs::write(&file, serde_json::to_vec(&alice).unwrap()).unwrap();
-        assert_eq!(decode(&login.read().unwrap().unwrap()).unwrap(), alice);
+        assert!(login.read().unwrap().is_none());
+        assert!(login.read_for_switch().unwrap().is_none());
 
         // Keychain takes precedence when populated.
         *keychain.value.lock().unwrap() = Some(encode(&bob).unwrap());
@@ -704,10 +682,10 @@ mod tests {
         login.sync_fallback(&alice).unwrap();
         assert!(!file.exists());
 
-        // Passive reads may use the file; switching must report an unavailable keychain.
+        // An unavailable keychain is reported as such, never papered over with the file.
         *keychain.unavailable.lock().unwrap() = true;
         std::fs::write(&file, serde_json::to_vec(&alice).unwrap()).unwrap();
-        assert_eq!(decode(&login.read().unwrap().unwrap()).unwrap(), alice);
+        assert!(login.read().is_err());
         assert!(login.read_for_switch().is_err());
         assert!(login.write_credential(&bob).is_err());
         assert_eq!(

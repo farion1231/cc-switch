@@ -848,6 +848,68 @@ mod running_guard_and_scope {
         );
     }
 
+    fn fallback_env() -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        Arc<MemoryLogin>,
+        AgyAccountManager,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let fallback_file = dir.path().join(keychain::STANDALONE_TOKEN_FILENAME);
+        let raw_keychain = Arc::new(MemoryLogin::default());
+        let login = Arc::new(keychain::AgyLogin::with_keychain(
+            fallback_file.clone(),
+            raw_keychain.clone(),
+        ));
+        let manager = AgyAccountManager::with_test_env(
+            dir.path().join("data"),
+            login,
+            Arc::new(AgyRunningState::default),
+            None,
+        );
+        (dir, fallback_file, raw_keychain, manager)
+    }
+
+    /// agy 里 `/logout` 后钥匙串空了，回退文件还留着 alice：不能把 alice 当成「已是当前号」
+    /// 跳过写钥匙串，否则打开 alice 的终端 agy 仍要求登录。
+    #[tokio::test]
+    async fn switch_writes_keychain_when_only_a_stale_fallback_file_holds_the_account() {
+        let (_dir, fallback_file, raw_keychain, manager) = fallback_env();
+        add(&manager, "alice").await;
+        std::fs::write(
+            &fallback_file,
+            serde_json::to_vec(&credential("alice", "old")).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(manager.status().await.unwrap().current_account_id, None);
+        manager.switch_to("alice").await.unwrap();
+        assert_eq!(live_sub(&raw_keychain).as_deref(), Some("alice"));
+        assert_eq!(*raw_keychain.writes.lock().unwrap(), 1);
+    }
+
+    /// 钥匙串是 alice、回退文件残留 bob 时添加账号：用户在 agy 里 `/logout` 后，
+    /// 不能把文件里的 bob 当成新登录提前收进来。
+    #[tokio::test]
+    async fn add_account_ignores_a_stale_fallback_file_after_logout() {
+        let (_dir, fallback_file, raw_keychain, manager) = fallback_env();
+        add(&manager, "bob").await;
+        set_live(&raw_keychain, &credential("alice", "a1"));
+        std::fs::write(
+            &fallback_file,
+            serde_json::to_vec(&credential("bob", "old")).unwrap(),
+        )
+        .unwrap();
+
+        let start = manager.start_login().await.unwrap();
+        *raw_keychain.value.lock().unwrap() = None;
+        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+
+        set_live(&raw_keychain, &credential("carol", "c1"));
+        let added = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(added.id, "carol");
+    }
+
     #[tokio::test]
     async fn poll_login_same_account_with_same_refresh_token_completes_after_seeing_logged_out() {
         let (_dir, desktop_dir, login, manager, _cli_flag, _desktop_flag) = test_env(false, false);
