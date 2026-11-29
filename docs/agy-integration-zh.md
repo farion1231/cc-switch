@@ -41,6 +41,7 @@ agy（CLI 和 Antigravity 桌面版）启动时读 `~/.gemini/config/config.json
 - 行的形状沿用旧版（`env.GEMINI_API_KEY`、`env.GOOGLE_GEMINI_BASE_URL`），网关独有的选项放在行的 `gateway` 对象（`wireProtocol`、`models`、`defaultModel`、`customHeaders`、`caCertPath`）。旧卡 `config.model.name` 里的显示名网关不认，不投影。
 - 当前卡指针存在设备级的 `current_provider_agy`；在用的卡删不掉。live 里已有网关时，首启导入成一张第三方卡（`category: custom`）。深链接 `enabled=true` 导入后直接切过去。
 - CLI 每次启动都读这个文件；**桌面版只在启动时读**，切换后要重启桌面版。已经运行的 agy 进程不会热切换。
+- 托盘和 Gemini CLI 一样一行列供应商卡，点了直接切换；绑号的官方卡同时切 agy 登录，标题旁显示所绑账号，开了官方额度才查额度（只有 agy 现在登着的号会真的起 agy 查）。
 
 「打开终端」：
 

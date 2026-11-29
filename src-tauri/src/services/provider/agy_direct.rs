@@ -42,7 +42,7 @@ pub(crate) fn is_official(provider: &Provider) -> bool {
             == Some("google-official")
 }
 
-fn bound_account_id(provider: &Provider) -> Option<String> {
+pub(crate) fn bound_account_id(provider: &Provider) -> Option<String> {
     if !is_official(provider) {
         return None;
     }
