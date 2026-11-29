@@ -53,6 +53,7 @@ interface RequestLogTableProps {
   rangeLabel?: string;
   appType?: string;
   providerName?: string;
+  accountId?: string;
   model?: string;
   /** 状态码筛选（页签行右侧的下拉） */
   statusCode?: number;
@@ -183,6 +184,7 @@ export function RequestLogTable({
   range,
   appType: dashboardAppType,
   providerName,
+  accountId,
   model,
   statusCode,
   refreshIntervalMs,
@@ -202,6 +204,7 @@ export function RequestLogTable({
         ? dashboardAppType
         : undefined,
     providerName,
+    accountId,
     model,
     statusCode,
   };
@@ -245,6 +248,7 @@ export function RequestLogTable({
     pageSize,
     dashboardAppType,
     providerName,
+    accountId,
     model,
     statusCode,
     range.preset,
@@ -322,6 +326,7 @@ export function RequestLogTable({
   }, [
     dashboardAppType,
     providerName,
+    accountId,
     model,
     statusCode,
     range.customEndDate,

@@ -11,10 +11,15 @@ import { GatewayImportDialog } from "./GatewayImportDialog";
 interface Props {
   overview?: GatewayOverview;
   onError: (reason: unknown) => void;
+  onOpenGroups: () => void;
 }
 
 /** 网关设置：Agent 接入/断开、网关令牌轮换和一次性导入。 */
-export function GatewaySettingsPanel({ overview, onError }: Props) {
+export function GatewaySettingsPanel({
+  overview,
+  onError,
+  onOpenGroups,
+}: Props) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const mutations = useGatewayCatalogMutations();
@@ -49,7 +54,8 @@ export function GatewaySettingsPanel({ overview, onError }: Props) {
       setImportOpen(false);
       await refreshAll();
     } catch (error) {
-      onError(error);
+      // 错误交给对话框就地显示：设置页的横幅在弹层背后，用户看不到。
+      throw error;
     } finally {
       setApplying(false);
     }
@@ -138,9 +144,16 @@ export function GatewaySettingsPanel({ overview, onError }: Props) {
               "扫描 Claude Code、Codex 的现有供应商和旧统一供应商，先预览再选择导入。不会复制 API Key。",
           })}
         </p>
-        <Button size="compact" variant="neutral" onClick={() => void scan()}>
-          {t("gatewaySettings.scan", { defaultValue: "扫描并预览" })}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="compact" variant="neutral" onClick={() => void scan()}>
+            {t("gatewaySettings.scan", { defaultValue: "扫描并预览" })}
+          </Button>
+          <Button size="compact" variant="quiet" onClick={onOpenGroups}>
+            {t("gatewaySettings.manageGroups", {
+              defaultValue: "去路由组配置三层策略",
+            })}
+          </Button>
+        </div>
       </section>
 
       <GatewayImportDialog
@@ -149,7 +162,7 @@ export function GatewaySettingsPanel({ overview, onError }: Props) {
         loading={loadingImports}
         busy={applying}
         onClose={() => setImportOpen(false)}
-        onApply={(chosen) => void apply(chosen)}
+        onApply={apply}
       />
     </div>
   );

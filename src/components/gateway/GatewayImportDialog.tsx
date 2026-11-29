@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import type { GatewayImportCandidate } from "@/types/gateway";
+import { extractErrorMessage } from "@/utils/errorUtils";
 
 interface Props {
   open: boolean;
@@ -9,7 +10,7 @@ interface Props {
   loading: boolean;
   busy: boolean;
   onClose: () => void;
-  onApply: (candidates: GatewayImportCandidate[]) => void;
+  onApply: (candidates: GatewayImportCandidate[]) => Promise<void>;
 }
 
 /**
@@ -26,6 +27,11 @@ export function GatewayImportDialog({
 }: Props) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
+  // 每次重新打开都清空上一轮的勾选和错误，避免旧状态误导。
+  useEffect(() => {
+    if (open) setError(null);
+  }, [open]);
   if (!open) return null;
 
   const toggle = (ref: string) =>
@@ -59,6 +65,14 @@ export function GatewayImportDialog({
           </p>
         </div>
         <div className="max-h-[52vh] overflow-y-auto px-5 py-3">
+          {error && (
+            <div
+              role="alert"
+              className="mb-3 rounded-control border border-danger/40 bg-danger/5 px-3 py-2 text-caption text-danger"
+            >
+              {error}
+            </div>
+          )}
           {loading ? (
             <div className="text-body text-fg-2">{t("common.loading")}</div>
           ) : candidates.length === 0 ? (
@@ -145,7 +159,12 @@ export function GatewayImportDialog({
               size="compact"
               variant="solid"
               disabled={chosen.length === 0 || busy}
-              onClick={() => onApply(chosen)}
+              onClick={() => {
+                setError(null);
+                void onApply(chosen).catch((reason) =>
+                  setError(extractErrorMessage(reason) || String(reason)),
+                );
+              }}
             >
               {t("gatewayImport.apply", { defaultValue: "导入所选" })}
             </Button>

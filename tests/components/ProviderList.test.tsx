@@ -212,6 +212,7 @@ describe("ProviderList Component", () => {
         needsRouteDialog: vi.fn(),
         exitAndUse: vi.fn(),
         routeTo: vi.fn(),
+        startRoutingTo: vi.fn(),
         queueAdd: vi.fn(),
         queueRemove: vi.fn(),
         queueMove: vi.fn(),

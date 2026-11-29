@@ -25,6 +25,7 @@ interface ProviderStatsTableProps {
   range: UsageRangeSelection;
   appType?: string;
   providerName?: string;
+  accountId?: string;
   model?: string;
   refreshIntervalMs: number;
 }
@@ -33,6 +34,7 @@ export function ProviderStatsTable({
   range,
   appType,
   providerName,
+  accountId,
   model,
   refreshIntervalMs,
 }: ProviderStatsTableProps) {
@@ -41,7 +43,7 @@ export function ProviderStatsTable({
   const locale = getLocaleFromLanguage(getResolvedLang(i18n));
   const { data: stats, isLoading } = useProviderStats(
     range,
-    { appType, providerName, model },
+    { appType, providerName, accountId, model },
     {
       refetchInterval: refreshIntervalMs > 0 ? refreshIntervalMs : false,
     },
@@ -54,7 +56,7 @@ export function ProviderStatsTable({
   );
   const pagination = useClientPagination(
     rows,
-    JSON.stringify([range, appType, providerName, model]),
+    JSON.stringify([range, appType, providerName, accountId, model]),
   );
 
   if (isLoading) {

@@ -35,6 +35,7 @@ type RequestLogsKey = {
   liveEndTime?: boolean;
   appType?: string;
   providerName?: string;
+  accountId?: string;
   model?: string;
   statusCode?: number;
 };
@@ -58,13 +59,14 @@ export const usageKeys = {
       liveEndTime ?? false,
       filters?.appType ?? null,
       filters?.providerName ?? null,
+      filters?.accountId ?? null,
       filters?.model ?? null,
     ] as const,
   summaryByApp: (
     preset: UsageRangeSelection["preset"],
     customStartDate: number | undefined,
     customEndDate: number | undefined,
-    filters?: Pick<UsageScopeFilters, "providerName" | "model">,
+    filters?: Pick<UsageScopeFilters, "providerName" | "accountId" | "model">,
     liveEndTime?: boolean,
   ) =>
     [
@@ -75,6 +77,7 @@ export const usageKeys = {
       customEndDate ?? 0,
       liveEndTime ?? false,
       filters?.providerName ?? null,
+      filters?.accountId ?? null,
       filters?.model ?? null,
     ] as const,
   trends: (
@@ -93,6 +96,7 @@ export const usageKeys = {
       liveEndTime ?? false,
       filters?.appType ?? null,
       filters?.providerName ?? null,
+      filters?.accountId ?? null,
       filters?.model ?? null,
     ] as const,
   firstDate: (filters?: UsageScopeFilters) =>
@@ -101,6 +105,7 @@ export const usageKeys = {
       "first-date",
       filters?.appType ?? null,
       filters?.providerName ?? null,
+      filters?.accountId ?? null,
       filters?.model ?? null,
     ] as const,
   providerStats: (
@@ -119,6 +124,7 @@ export const usageKeys = {
       liveEndTime ?? false,
       filters?.appType ?? null,
       filters?.providerName ?? null,
+      filters?.accountId ?? null,
       filters?.model ?? null,
     ] as const,
   modelStats: (
@@ -137,7 +143,25 @@ export const usageKeys = {
       liveEndTime ?? false,
       filters?.appType ?? null,
       filters?.providerName ?? null,
+      filters?.accountId ?? null,
       filters?.model ?? null,
+    ] as const,
+  accountStats: (
+    preset: UsageRangeSelection["preset"],
+    customStartDate: number | undefined,
+    customEndDate: number | undefined,
+    filters?: Pick<UsageScopeFilters, "appType" | "providerName">,
+    liveEndTime?: boolean,
+  ) =>
+    [
+      ...usageKeys.all,
+      "account-stats",
+      preset,
+      customStartDate ?? 0,
+      customEndDate ?? 0,
+      liveEndTime ?? false,
+      filters?.appType ?? null,
+      filters?.providerName ?? null,
     ] as const,
   logs: (key: RequestLogsKey, page: number, pageSize: number) =>
     [
@@ -149,6 +173,7 @@ export const usageKeys = {
       key.liveEndTime ?? false,
       key.appType ?? "",
       key.providerName ?? "",
+      key.accountId ?? "",
       key.model ?? "",
       key.statusCode ?? -1,
       page,
@@ -170,6 +195,7 @@ function normalizeScopeFilters(filters?: UsageScopeFilters): UsageScopeFilters {
   return {
     appType: filters?.appType === "all" ? undefined : filters?.appType,
     providerName: filters?.providerName,
+    accountId: filters?.accountId,
     model: filters?.model,
   };
 }
@@ -198,6 +224,7 @@ export function useUsageSummary(
         endDate,
         effective.appType,
         effective.providerName,
+        effective.accountId,
         effective.model,
       );
     },
@@ -209,7 +236,7 @@ export function useUsageSummary(
 
 export function useUsageSummaryByApp(
   range: UsageRangeSelection,
-  filters?: Pick<UsageScopeFilters, "providerName" | "model">,
+  filters?: Pick<UsageScopeFilters, "providerName" | "accountId" | "model">,
   options?: UsageQueryOptions,
 ) {
   return useQuery({
@@ -226,6 +253,7 @@ export function useUsageSummaryByApp(
         startDate,
         endDate,
         filters?.providerName,
+        filters?.accountId,
         filters?.model,
       );
     },
@@ -256,6 +284,7 @@ export function useUsageTrends(
         endDate,
         effective.appType,
         effective.providerName,
+        effective.accountId,
         effective.model,
       );
     },
@@ -278,6 +307,7 @@ export function useUsageFirstDate(
       usageApi.getUsageFirstDate(
         effective.appType,
         effective.providerName,
+        effective.accountId,
         effective.model,
       ),
     placeholderData: keepPreviousData,
@@ -307,6 +337,7 @@ export function useProviderStats(
         endDate,
         effective.appType,
         effective.providerName,
+        effective.accountId,
         effective.model,
       );
     },
@@ -338,11 +369,40 @@ export function useModelStats(
         endDate,
         effective.appType,
         effective.providerName,
+        effective.accountId,
         effective.model,
       );
     },
     placeholderData: keepPreviousData,
     enabled: options?.enabled ?? true,
+    refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
+    refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
+  });
+}
+
+export function useGatewayAccountStats(
+  range: UsageRangeSelection,
+  filters?: Pick<UsageScopeFilters, "appType" | "providerName">,
+  options?: UsageQueryOptions,
+) {
+  return useQuery({
+    queryKey: usageKeys.accountStats(
+      range.preset,
+      range.customStartDate,
+      range.customEndDate,
+      filters,
+      range.liveEndTime,
+    ),
+    queryFn: () => {
+      const { startDate, endDate } = resolveUsageRange(range);
+      return usageApi.getGatewayAccountStats(
+        startDate,
+        endDate,
+        filters?.appType,
+        filters?.providerName,
+      );
+    },
+    placeholderData: keepPreviousData,
     refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
   });
@@ -362,6 +422,7 @@ export function useRequestLogs({
     liveEndTime: range.liveEndTime,
     appType: filters.appType,
     providerName: filters.providerName,
+    accountId: filters.accountId,
     model: filters.model,
     statusCode: filters.statusCode,
   };

@@ -154,6 +154,7 @@ export interface SwitchModeInput {
     needsRouteDialog: (provider: Provider) => void;
     exitAndUse: (provider: Provider) => void;
     routeTo: (provider: Provider) => void;
+    startRoutingTo: (provider: Provider) => void;
     queueAdd: (provider: Provider) => void;
     queueRemove: (provider: Provider) => void;
     queueMove: (provider: Provider, delta: -1 | 1) => void;
@@ -169,12 +170,12 @@ export function buildSwitchSections(input: SwitchModeInput): ProviderSection[] {
   // 不管当前看的是哪个视图都要标出来，否则确认后后端拒绝、确认框还卡在原地
   // 路由 / 聚合时直连那家不算「正在用」，路由页卡上也不标，单独说明为什么删不掉
   const deleteBlockedReason = (id: string) => {
+    // 网关 / 路由生效时，实际承载请求的是网关或路由目标；直连指针只是退出模式后的兜底，
+    // 不应再把它的卡片显示成不可删除。删除时后端会自动改指另一家。
     if (active !== "direct" && id === routeId)
       return t("providerCard.reason.inUseCannotDelete");
-    if (id === directId)
-      return active === "direct"
-        ? t("providerCard.reason.inUseCannotDelete")
-        : t("providerCard.reason.directDefaultCannotDelete");
+    if (active === "direct" && id === directId)
+      return t("providerCard.reason.inUseCannotDelete");
     return undefined;
   };
   return buildSwitchSectionsByView(input).map((section) => ({
@@ -453,9 +454,8 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
       ];
     }
 
-    // 实际在直连 / 聚合，正在查看路由：行上没有主操作，要生效只有通知条的「开始路由」，
-    // 路由到哪家在确认框里选（预选上次那家，框里看得到，卡上不再标）。不能路由的官方订阅
-    // 没有按钮可挂原因，原因挂在「官方」徽标上
+    // 实际在直连 / 聚合，正在查看路由：每家可路由的卡直接给出「路由到此」，
+    // 确认框预选这家；不能路由的官方订阅把原因挂在「官方」徽标上。
     return [
       {
         key: "all",
@@ -473,7 +473,13 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
             provider: p,
             presentation: {
               chips: officialOnly(p),
-              buttons: [],
+              buttons: [
+                {
+                  key: "routeHere",
+                  label: t("providerCard.action.routeHere"),
+                  onClick: () => actions.startRoutingTo(p),
+                },
+              ],
             } satisfies CardPresentation,
           };
         }),

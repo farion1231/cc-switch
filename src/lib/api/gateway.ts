@@ -4,6 +4,7 @@ import type {
   GatewayAgentRoute,
   GatewayGroup,
   GatewayGroupMember,
+  GatewayGroupModel,
   GatewayModel,
   GatewayOffering,
   GatewayImportCandidate,
@@ -33,13 +34,26 @@ export const gatewayApi = {
   getOverview: () => invoke<GatewayOverview>("gateway_get_overview"),
   getStatus: () =>
     invoke<import("@/types/proxy").ProxyStatus>("gateway_get_status"),
+  syncSharedProviders: () =>
+    invoke<GatewayProvider[]>("gateway_sync_shared_providers"),
+  getSharedPool: () => invoke<string[]>("gateway_get_shared_pool"),
+  setSharedProvider: (providerId: string, shared: boolean) =>
+    invoke<void>("gateway_set_shared_provider", { providerId, shared }),
   listProviders: () => invoke<GatewayProvider[]>("gateway_list_providers"),
   listAccounts: () => invoke<GatewayAccount[]>("gateway_list_accounts"),
   listModels: () => invoke<GatewayModel[]>("gateway_list_models"),
+  fetchProviderModels: (providerId: string) =>
+    invoke<string[]>("gateway_fetch_provider_models", { providerId }),
   listOfferings: () => invoke<GatewayOffering[]>("gateway_list_offerings"),
   listGroups: () => invoke<GatewayGroup[]>("gateway_list_groups"),
   listGroupMembers: (groupId: string) =>
     invoke<GatewayGroupMember[]>("gateway_list_group_members", { groupId }),
+  listGroupModels: (groupId: string) =>
+    invoke<GatewayGroupModel[]>("gateway_list_group_models", { groupId }),
+  upsertGroupModel: (groupModel: GatewayGroupModel) =>
+    invoke<void>("gateway_upsert_group_model", { groupModel }),
+  deleteGroupModel: (groupModelId: string) =>
+    invoke<void>("gateway_delete_group_model", { groupModelId }),
   getAgentRoute: (agentId: string) =>
     invoke<GatewayAgentRoute | null>("gateway_get_agent_route", { agentId }),
   listTraces: (agentId?: string, limit?: number) =>
@@ -71,10 +85,20 @@ export const gatewayApi = {
     invoke<void>("gateway_upsert_group", { group }),
   deleteGroup: (groupId: string) =>
     invoke<void>("gateway_delete_group", { groupId }),
+  reorderAccounts: (orderedIds: string[]) =>
+    invoke<void>("gateway_reorder_accounts", { orderedIds }),
+  reorderGroups: (orderedIds: string[]) =>
+    invoke<void>("gateway_reorder_groups", { orderedIds }),
   reorderGroupMembers: (groupId: string, orderedIds: string[]) =>
     invoke<void>("gateway_reorder_group_members", { groupId, orderedIds }),
   setGroupMember: (member: GatewayGroupMember) =>
     invoke<void>("gateway_set_group_member", { member }),
+  setGroupProvider: (groupId: string, providerId: string, enabled: boolean) =>
+    invoke<void>("gateway_set_group_provider", {
+      groupId,
+      providerId,
+      enabled,
+    }),
   setAgentRoute: (route: GatewayAgentRoute) =>
     invoke<void>("gateway_set_agent_route", { route }),
   ensureToken: (agentId: string) =>
@@ -85,8 +109,6 @@ export const gatewayApi = {
     invoke<GatewayAgentStatus>("gateway_attach_agent", { agentId }),
   detachAgent: (agentId: string) =>
     invoke<void>("gateway_detach_agent", { agentId }),
-  modelsJson: (claudeShape: boolean) =>
-    invoke<unknown>("gateway_models_json", { claudeShape }),
   validateModelPolicy: (policy: unknown) =>
     invoke<void>("gateway_validate_model_policy", {
       policyJson: JSON.stringify(policy),

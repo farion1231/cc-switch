@@ -5,6 +5,7 @@ import type {
   GatewayAgentRoute,
   GatewayGroup,
   GatewayGroupMember,
+  GatewayGroupModel,
   GatewayModel,
   GatewayOffering,
   GatewayProvider,
@@ -15,12 +16,14 @@ export const gatewayKeys = {
   overview: ["gateway", "overview"] as const,
   status: ["gateway", "status"] as const,
   providers: ["gateway", "providers"] as const,
+  sharedPool: ["gateway", "shared-pool"] as const,
   accounts: ["gateway", "accounts"] as const,
   models: ["gateway", "models"] as const,
   offerings: ["gateway", "offerings"] as const,
   groups: ["gateway", "groups"] as const,
   group: (id: string) => ["gateway", "group", id] as const,
   groupMembers: (id: string) => ["gateway", "group", id, "members"] as const,
+  groupModels: (id: string) => ["gateway", "group", id, "models"] as const,
   agentRoute: (id: string) => ["gateway", "agent-route", id] as const,
   traces: (agentId?: string) =>
     ["gateway", "traces", agentId ?? "all"] as const,
@@ -51,6 +54,14 @@ export function useGatewayGroupMembers(groupId: string | null) {
   });
 }
 
+export function useGatewayGroupModels(groupId: string | null) {
+  return useQuery({
+    queryKey: groupId ? gatewayKeys.groupModels(groupId) : gatewayKeys.groups,
+    queryFn: () => gatewayApi.listGroupModels(groupId as string),
+    enabled: Boolean(groupId),
+  });
+}
+
 export function useGatewayAgentRoute(agentId: string) {
   return useQuery({
     queryKey: gatewayKeys.agentRoute(agentId),
@@ -71,6 +82,13 @@ export function useGatewayStatus() {
     queryKey: gatewayKeys.status,
     queryFn: () => gatewayApi.getStatus(),
     refetchInterval: 5_000,
+  });
+}
+
+export function useGatewaySharedPool() {
+  return useQuery({
+    queryKey: gatewayKeys.sharedPool,
+    queryFn: () => gatewayApi.getSharedPool(),
   });
 }
 
@@ -185,6 +203,16 @@ export function useGatewayCatalogMutations() {
       mutationFn: (groupId: string) => gatewayApi.deleteGroup(groupId),
       onSuccess: invalidate,
     }),
+    reorderAccounts: useMutation({
+      mutationFn: (orderedIds: string[]) =>
+        gatewayApi.reorderAccounts(orderedIds),
+      onSuccess: invalidate,
+    }),
+    reorderGroups: useMutation({
+      mutationFn: (orderedIds: string[]) =>
+        gatewayApi.reorderGroups(orderedIds),
+      onSuccess: invalidate,
+    }),
     reorderMembers: useMutation({
       mutationFn: ({
         groupId,
@@ -195,6 +223,28 @@ export function useGatewayCatalogMutations() {
       }) => gatewayApi.reorderGroupMembers(groupId, orderedIds),
       onSuccess: invalidate,
     }),
+    upsertGroupModel: useMutation({
+      mutationFn: (groupModel: GatewayGroupModel) =>
+        gatewayApi.upsertGroupModel(groupModel),
+      onSuccess: invalidate,
+    }),
+    removeGroupModel: useMutation({
+      mutationFn: (groupModelId: string) =>
+        gatewayApi.deleteGroupModel(groupModelId),
+      onSuccess: invalidate,
+    }),
+    setGroupProvider: useMutation({
+      mutationFn: ({
+        groupId,
+        providerId,
+        enabled,
+      }: {
+        groupId: string;
+        providerId: string;
+        enabled: boolean;
+      }) => gatewayApi.setGroupProvider(groupId, providerId, enabled),
+      onSuccess: invalidate,
+    }),
     setMember: useMutation({
       mutationFn: (member: GatewayGroupMember) =>
         gatewayApi.setGroupMember(member),
@@ -202,6 +252,20 @@ export function useGatewayCatalogMutations() {
     }),
     setAgentRoute: useMutation({
       mutationFn: (route: GatewayAgentRoute) => gatewayApi.setAgentRoute(route),
+      onSuccess: invalidate,
+    }),
+    syncSharedProviders: useMutation({
+      mutationFn: () => gatewayApi.syncSharedProviders(),
+      onSuccess: invalidate,
+    }),
+    setSharedProvider: useMutation({
+      mutationFn: ({
+        providerId,
+        shared,
+      }: {
+        providerId: string;
+        shared: boolean;
+      }) => gatewayApi.setSharedProvider(providerId, shared),
       onSuccess: invalidate,
     }),
     ensureToken: useMutation({

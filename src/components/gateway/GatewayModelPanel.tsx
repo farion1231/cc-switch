@@ -1,14 +1,15 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Trash2 } from "lucide-react";
+import { GripVertical, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useGatewayCatalogMutations } from "@/lib/query/gateway";
 import type {
   GatewayModel,
   GatewayOffering,
   GatewayProvider,
-  UpstreamProtocol,
 } from "@/types/gateway";
+import { cn } from "@/lib/utils";
 
 interface Props {
   models: GatewayModel[];
@@ -18,84 +19,316 @@ interface Props {
   onError: (reason: unknown) => void;
 }
 
-const PROTOCOLS: UpstreamProtocol[] = [
-  "anthropic_messages",
-  "open_ai_chat",
-  "open_ai_responses",
-  "gemini_native",
-];
+const PROVIDER_NAME_COLLATOR = new Intl.Collator("zh-Hans-CN-u-co-pinyin", {
+  sensitivity: "base",
+  numeric: true,
+});
+const MODEL_NAME_COLLATOR = new Intl.Collator("en", {
+  sensitivity: "base",
+  numeric: true,
+});
 
-/** 模型与模型映射：模型是客户端看到的统一 ID，映射是某供应商的上游 ID 和协议覆盖。 */
+function nowSeconds() {
+  return Math.floor(Date.now() / 1000);
+}
+
+function modelSlug(value: string): string {
+  return (
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "unified-model"
+  );
+}
+
+function uniqueModel(displayName: string, clientId: string): GatewayModel {
+  const now = nowSeconds();
+  return {
+    id: crypto.randomUUID(),
+    clientId,
+    displayName,
+    family: null,
+    contextWindow: null,
+    maxOutputTokens: null,
+    inputModalities: ["text"],
+    reasoningLevels: [],
+    defaultReasoningLevel: null,
+    aliases: [],
+    enabled: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function nextClientId(displayName: string, models: GatewayModel[]): string {
+  const used = new Set(models.map((model) => model.clientId));
+  let clientId = modelSlug(displayName);
+  let suffix = 2;
+  while (used.has(clientId)) clientId = `${modelSlug(displayName)}-${suffix++}`;
+  return clientId;
+}
+
+/**
+ * 模型映射台：按供应商列出上游模型，每一行右侧选择或输入它对应的标准模型名。
+ * 标准名就是客户端可见的统一模型名；输入新名称会在保存时写入统一模型目录。
+ */
 export function GatewayModelPanel({
-  models,
-  offerings,
+  models: sourceModels,
+  offerings: sourceOfferings,
   providers,
   loading,
   onError,
 }: Props) {
   const { t } = useTranslation();
   const mutations = useGatewayCatalogMutations();
-  const [addingModel, setAddingModel] = useState(false);
-  const [clientId, setClientId] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [addingOffering, setAddingOffering] = useState(false);
-  const [providerId, setProviderId] = useState(providers[0]?.id ?? "");
-  const [modelId, setModelId] = useState(models[0]?.id ?? "");
-  const [upstreamModel, setUpstreamModel] = useState("");
-  const [protocol, setProtocol] = useState<UpstreamProtocol | "">("");
+  const [models, setModels] = useState<GatewayModel[]>([]);
+  const [offerings, setOfferings] = useState<GatewayOffering[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [removedOfferingIds, setRemovedOfferingIds] = useState<Set<string>>(
+    new Set(),
+  );
+  const initialized = useRef(false);
 
-  const providerName = (id: string) =>
-    providers.find((provider) => provider.id === id)?.name ?? id;
-  const modelName = (id: string) =>
-    models.find((model) => model.id === id)?.displayName ?? id;
+  useEffect(() => {
+    if (loading || initialized.current) return;
+    initialized.current = true;
+    setModels(sourceModels.map((model) => ({ ...model })));
+    setOfferings(sourceOfferings.map((offering) => ({ ...offering })));
+    setDrafts(
+      Object.fromEntries(
+        sourceOfferings.map((offering) => {
+          const model = sourceModels.find(
+            (item) => item.id === offering.modelId,
+          );
+          return [offering.id, model?.displayName ?? ""];
+        }),
+      ),
+    );
+  }, [loading, sourceModels, sourceOfferings]);
 
-  const createModel = async () => {
-    try {
-      const now = Math.floor(Date.now() / 1000);
-      await mutations.upsertModel.mutateAsync({
-        id: crypto.randomUUID(),
-        clientId: clientId.trim(),
-        displayName: displayName.trim() || clientId.trim(),
-        family: null,
-        contextWindow: null,
-        maxOutputTokens: null,
-        inputModalities: ["text"],
-        reasoningLevels: [],
-        defaultReasoningLevel: null,
-        aliases: [],
-        enabled: true,
-        createdAt: now,
-        updatedAt: now,
-      });
-      setAddingModel(false);
-      setClientId("");
-      setDisplayName("");
-    } catch (error) {
-      onError(error);
+  const providerNameById = useMemo(
+    () => new Map(providers.map((provider) => [provider.id, provider.name])),
+    [providers],
+  );
+  const providerName = (id: string) => providerNameById.get(id) ?? id;
+
+  /** 完全相同（区分大小写）的标准模型只保留一条，名称按字符顺序排列。 */
+  const standardModels = useMemo(() => {
+    const byName = new Map<string, GatewayModel>();
+    for (const model of models) {
+      const name = model.displayName.trim();
+      if (!name) continue;
+      const current = byName.get(name);
+      if (!current) byName.set(name, model);
     }
+    return [...byName.values()].sort(
+      (a, b) =>
+        MODEL_NAME_COLLATOR.compare(a.displayName, b.displayName) ||
+        a.displayName.localeCompare(b.displayName),
+    );
+  }, [models]);
+
+  const standardNames = useMemo(
+    () => standardModels.map((model) => model.displayName),
+    [standardModels],
+  );
+
+  const filteredOfferings = useMemo(() => {
+    const keyword = search.trim().toLocaleLowerCase();
+    return offerings
+      .filter((offering) => {
+        if (!keyword) return true;
+        return (
+          providerName(offering.providerId)
+            .toLocaleLowerCase()
+            .includes(keyword) ||
+          offering.upstreamModel.toLocaleLowerCase().includes(keyword) ||
+          (drafts[offering.id] ?? "").toLocaleLowerCase().includes(keyword)
+        );
+      })
+      .sort(
+        (a, b) =>
+          PROVIDER_NAME_COLLATOR.compare(
+            providerName(a.providerId),
+            providerName(b.providerId),
+          ) || a.upstreamModel.localeCompare(b.upstreamModel),
+      );
+  }, [offerings, drafts, providerNameById, search]);
+
+  const providerGroups = useMemo(() => {
+    const groups = new Map<string, GatewayOffering[]>();
+    for (const offering of filteredOfferings) {
+      const list = groups.get(offering.providerId) ?? [];
+      list.push(offering);
+      groups.set(offering.providerId, list);
+    }
+    return [...groups.entries()].sort(([a], [b]) =>
+      PROVIDER_NAME_COLLATOR.compare(providerName(a), providerName(b)),
+    );
+  }, [filteredOfferings, providerNameById]);
+
+  const markDirty = () => {
+    setDirty(true);
+    setStatus(null);
   };
 
-  const createOffering = async () => {
+  const findStandard = (name: string) =>
+    standardModels.find((model) => model.displayName.trim() === name.trim()) ??
+    null;
+
+  const ensureStandard = (rawName: string): GatewayModel | null => {
+    const name = rawName.trim();
+    if (!name) return null;
+    const existing = findStandard(name);
+    if (existing) return existing;
+    const created = uniqueModel(name, nextClientId(name, models));
+    setModels((current) => [...current, created]);
+    return created;
+  };
+
+  const commitName = (offeringId: string, rawName: string) => {
+    const name = rawName.trim();
+    setDrafts((current) => ({ ...current, [offeringId]: name }));
+    if (!name) {
+      setOfferings((current) =>
+        current.map((offering) =>
+          offering.id === offeringId ? { ...offering, modelId: "" } : offering,
+        ),
+      );
+      markDirty();
+      return;
+    }
+    const standard = ensureStandard(name);
+    if (!standard) return;
+    setOfferings((current) =>
+      current.map((offering) =>
+        offering.id === offeringId
+          ? { ...offering, modelId: standard.id }
+          : offering,
+      ),
+    );
+    setDrafts((current) => ({
+      ...current,
+      [offeringId]: standard.displayName,
+    }));
+    markDirty();
+  };
+
+  const addDraftStandard = () => {
+    const base = t("gateway.mapping.untitledModel", {
+      defaultValue: "新统一模型",
+    });
+    let index = standardModels.length + 1;
+    let name = `${base} ${index}`;
+    while (findStandard(name)) name = `${base} ${++index}`;
+    ensureStandard(name);
+    setDrafts((current) => ({ ...current }));
+    markDirty();
+    setStatus(
+      t("gateway.mapping.newModelHint", {
+        defaultValue: "已加入候选；在任意一行选择它并保存映射后才会保留。",
+      }),
+    );
+  };
+
+  const save = async () => {
+    setSaving(true);
     try {
-      const now = Math.floor(Date.now() / 1000);
-      await mutations.upsertOffering.mutateAsync({
-        id: crypto.randomUUID(),
-        providerId,
-        modelId,
-        upstreamModel: upstreamModel.trim(),
-        protocolOverride: protocol || null,
-        enabled: true,
-        contextWindowOverride: null,
-        inputModalitiesOverride: null,
-        reasoningLevelsOverride: null,
-        createdAt: now,
-        updatedAt: now,
+      setStatus(null);
+      const workingModels = models.map((model) => ({ ...model }));
+      const ensureWorking = (rawName: string) => {
+        const name = rawName.trim();
+        if (!name) return null;
+        const found = workingModels.find(
+          (model) => model.displayName.trim() === name,
+        );
+        if (found) return found;
+        const created = uniqueModel(name, nextClientId(name, workingModels));
+        workingModels.push(created);
+        return created;
+      };
+
+      const savedOfferings = offerings.map((offering) => {
+        const name = (drafts[offering.id] ?? "").trim();
+        const model = ensureWorking(name);
+        if (!model) {
+          throw new Error(
+            t("gateway.mapping.missingTarget", {
+              defaultValue: "有供应商模型没有选择标准模型名。",
+            }),
+          );
+        }
+        return { ...offering, modelId: model.id };
       });
-      setAddingOffering(false);
-      setUpstreamModel("");
-      setProtocol("");
+
+      const mappedIds = new Set(
+        savedOfferings.map((offering) => offering.modelId),
+      );
+      const usedModels = workingModels.filter((model) =>
+        mappedIds.has(model.id),
+      );
+      const unusedModels = workingModels.filter(
+        (model) => !mappedIds.has(model.id),
+      );
+
+      const clientIds = new Set<string>();
+      for (const model of usedModels) {
+        const clientId = model.clientId.trim();
+        if (!clientId) throw new Error(t("gateway.mapping.emptyClientId"));
+        if (clientIds.has(clientId)) {
+          throw new Error(
+            t("gateway.mapping.duplicateClientId", { id: clientId }),
+          );
+        }
+        clientIds.add(clientId);
+      }
+
+      const updatedAt = nowSeconds();
+      for (const model of usedModels) {
+        await mutations.upsertModel.mutateAsync({ ...model, updatedAt });
+      }
+      for (const offering of savedOfferings) {
+        await mutations.upsertOffering.mutateAsync({ ...offering, updatedAt });
+      }
+      const persistedOfferingIds = new Set(
+        sourceOfferings.map((offering) => offering.id),
+      );
+      for (const offeringId of removedOfferingIds) {
+        if (persistedOfferingIds.has(offeringId)) {
+          await mutations.removeOffering.mutateAsync(offeringId);
+        }
+      }
+      const persistedModelIds = new Set(sourceModels.map((model) => model.id));
+      for (const model of unusedModels) {
+        if (persistedModelIds.has(model.id)) {
+          await mutations.removeModel.mutateAsync(model.id);
+        }
+      }
+
+      setModels(usedModels);
+      setOfferings(savedOfferings);
+      setDrafts(
+        Object.fromEntries(
+          savedOfferings.map((offering) => {
+            const model = usedModels.find(
+              (item) => item.id === offering.modelId,
+            );
+            return [offering.id, model?.displayName ?? ""];
+          }),
+        ),
+      );
+      setRemovedOfferingIds(new Set());
+      setDirty(false);
+      setStatus(t("gateway.mapping.saved"));
     } catch (error) {
       onError(error);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -104,230 +337,238 @@ export function GatewayModelPanel({
   }
 
   return (
-    <div className="space-y-5">
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-title">
-            {t("gateway.modelsTitle", { defaultValue: "模型目录" })}
-          </h2>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-title text-fg-1">{t("gateway.mapping.title")}</h2>
+          <p className="mt-1 text-caption text-fg-3">
+            {t("gateway.mapping.description")}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="compact" variant="neutral" onClick={addDraftStandard}>
+            <Plus className="h-3.5 w-3.5" />
+            {t("gateway.mapping.newModel")}
+          </Button>
           <Button
             size="compact"
-            variant="neutral"
-            onClick={() => setAddingModel((value) => !value)}
+            variant="solid"
+            disabled={saving || !dirty}
+            onClick={() => void save()}
           >
-            <Plus className="h-3.5 w-3.5" />
-            {t("gateway.addModel", { defaultValue: "新增模型" })}
+            {saving ? t("common.saving") : t("gateway.mapping.save")}
           </Button>
         </div>
-        {addingModel && (
-          <div className="flex flex-wrap items-end gap-3 rounded-card border border-border bg-surface p-4">
-            <label className="min-w-40 flex-1 space-y-1 text-caption text-fg-2">
-              <span>
-                {t("gateway.clientModelId", { defaultValue: "客户端模型 ID" })}
-              </span>
-              <input
-                className="h-control w-full rounded-control border border-border-strong bg-app px-2 text-body text-fg-1"
-                value={clientId}
-                onChange={(event) => setClientId(event.target.value)}
-                placeholder="claude-sonnet-4-6"
-              />
-            </label>
-            <label className="min-w-40 flex-1 space-y-1 text-caption text-fg-2">
-              <span>
-                {t("gateway.displayName", { defaultValue: "显示名" })}
-              </span>
-              <input
-                className="h-control w-full rounded-control border border-border-strong bg-app px-2 text-body text-fg-1"
-                value={displayName}
-                onChange={(event) => setDisplayName(event.target.value)}
-              />
-            </label>
-            <Button
-              size="compact"
-              variant="solid"
-              disabled={!clientId.trim()}
-              onClick={() => void createModel()}
-            >
-              {t("common.save")}
-            </Button>
-          </div>
-        )}
-        {models.length === 0 ? (
-          <div className="rounded-card border border-dashed border-border px-4 py-8 text-center text-body text-fg-2">
-            {t("gateway.emptyModels", { defaultValue: "还没有模型。" })}
-          </div>
-        ) : (
-          <div className="overflow-hidden rounded-card border border-border">
-            {models.map((model) => (
-              <div
-                key={model.id}
-                className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-3 last:border-b-0"
-              >
-                <div className="min-w-48 flex-1">
-                  <div className="text-body font-medium text-fg-1">
-                    {model.displayName}
-                  </div>
-                  <div className="text-caption text-fg-3">
-                    {model.clientId}
-                    {model.contextWindow
-                      ? ` · ${model.contextWindow.toLocaleString()} tokens`
-                      : ""}
-                  </div>
-                </div>
-                <Button
-                  size="icon-compact"
-                  variant="quiet"
-                  aria-label={t("common.delete")}
-                  onClick={() =>
-                    void mutations.removeModel
-                      .mutateAsync(model.id)
-                      .catch(onError)
-                  }
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      </div>
 
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {status && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-control border border-border bg-subtle px-3 py-2 text-caption text-fg-2"
+        >
+          {status}
+        </div>
+      )}
+
+      <section className="rounded-card border border-border bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-3">
           <div>
-            <h2 className="text-title">
-              {t("gateway.offeringsTitle", { defaultValue: "模型映射" })}
-            </h2>
+            <h3 className="text-body font-semibold text-fg-1">
+              {t("gateway.mapping.providerPool")}
+            </h3>
             <p className="text-caption text-fg-3">
-              {t("gateway.offeringsHint", {
-                defaultValue:
-                  "同一个模型可以由多个供应商提供；这里指定每家实际请求的上游模型 ID。",
-              })}
+              {t("gateway.mapping.providerPoolHint")}
             </p>
           </div>
-          <Button
-            size="compact"
-            variant="neutral"
-            disabled={models.length === 0 || providers.length === 0}
-            onClick={() => setAddingOffering((value) => !value)}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t("gateway.addOffering", { defaultValue: "新增映射" })}
-          </Button>
+          <div className="relative w-full max-w-sm">
+            <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
+            <Input
+              aria-label={t("gateway.mapping.search")}
+              className="h-control-sm ps-8 text-caption"
+              placeholder={t("gateway.mapping.search")}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
         </div>
-        {addingOffering && (
-          <div className="grid gap-3 rounded-card border border-border bg-surface p-4 md:grid-cols-4">
-            <label className="space-y-1 text-caption text-fg-2">
-              <span>{t("gateway.provider", { defaultValue: "供应商" })}</span>
-              <select
-                className="h-control w-full rounded-control border border-border-strong bg-app px-2 text-body text-fg-1"
-                value={providerId}
-                onChange={(event) => setProviderId(event.target.value)}
-              >
-                {providers.map((provider) => (
-                  <option key={provider.id} value={provider.id}>
-                    {provider.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="space-y-1 text-caption text-fg-2">
-              <span>{t("gateway.model", { defaultValue: "模型" })}</span>
-              <select
-                className="h-control w-full rounded-control border border-border-strong bg-app px-2 text-body text-fg-1"
-                value={modelId}
-                onChange={(event) => setModelId(event.target.value)}
-              >
-                {models.map((model) => (
-                  <option key={model.id} value={model.id}>
-                    {model.displayName}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="space-y-1 text-caption text-fg-2">
-              <span>
-                {t("gateway.upstreamModel", { defaultValue: "上游模型 ID" })}
-              </span>
-              <input
-                className="h-control w-full rounded-control border border-border-strong bg-app px-2 text-body text-fg-1"
-                value={upstreamModel}
-                onChange={(event) => setUpstreamModel(event.target.value)}
-              />
-            </label>
-            <label className="space-y-1 text-caption text-fg-2">
-              <span>
-                {t("gateway.protocolOverride", { defaultValue: "协议覆盖" })}
-              </span>
-              <select
-                className="h-control w-full rounded-control border border-border-strong bg-app px-2 text-body text-fg-1"
-                value={protocol}
-                onChange={(event) =>
-                  setProtocol(event.target.value as UpstreamProtocol | "")
-                }
-              >
-                <option value="">
-                  {t("gateway.followProvider", { defaultValue: "跟随供应商" })}
-                </option>
-                {PROTOCOLS.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="flex justify-end md:col-span-4">
-              <Button
-                size="compact"
-                variant="solid"
-                disabled={!upstreamModel.trim()}
-                onClick={() => void createOffering()}
-              >
-                {t("common.save")}
-              </Button>
-            </div>
-          </div>
-        )}
-        {offerings.length === 0 ? (
-          <div className="rounded-card border border-dashed border-border px-4 py-8 text-center text-body text-fg-2">
-            {t("gateway.emptyOfferings", { defaultValue: "还没有模型映射。" })}
-          </div>
-        ) : (
-          <div className="overflow-hidden rounded-card border border-border">
-            {offerings.map((offering) => (
-              <div
-                key={offering.id}
-                className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-3 last:border-b-0"
-              >
-                <div className="min-w-48 flex-1">
-                  <div className="text-body font-medium text-fg-1">
-                    {modelName(offering.modelId)}
-                  </div>
-                  <div className="text-caption text-fg-3">
-                    {providerName(offering.providerId)} →{" "}
-                    {offering.upstreamModel}
-                    {offering.protocolOverride
-                      ? ` · ${offering.protocolOverride}`
-                      : ""}
-                  </div>
+        <div className="max-h-[calc(100vh-20rem)] space-y-3 overflow-y-auto p-3">
+          {providerGroups.length === 0 ? (
+            <EmptyState>{t("gateway.mapping.emptyPool")}</EmptyState>
+          ) : (
+            providerGroups.map(([groupId, group]) => (
+              <div key={groupId} className="space-y-1.5">
+                <div className="px-0.5 text-caption font-medium text-fg-2">
+                  {providerName(groupId)}
                 </div>
-                <Button
-                  size="icon-compact"
-                  variant="quiet"
-                  aria-label={t("common.delete")}
-                  onClick={() =>
-                    void mutations.removeOffering
-                      .mutateAsync(offering.id)
-                      .catch(onError)
-                  }
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
+                {group.map((offering) => (
+                  <article
+                    key={offering.id}
+                    className="flex flex-wrap items-center gap-3 rounded-control border border-border bg-subtle/30 px-3 py-2.5"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center text-fg-3"
+                    >
+                      <GripVertical className="h-3.5 w-3.5" />
+                    </span>
+                    <div className="min-w-56 flex-1">
+                      <div className="truncate text-caption font-medium text-fg-1">
+                        {offering.upstreamModel}
+                      </div>
+                      <div className="truncate text-caption text-fg-3">
+                        {providerName(offering.providerId)}
+                      </div>
+                    </div>
+                    <StandardNamePicker
+                      value={drafts[offering.id] ?? ""}
+                      options={standardNames}
+                      onChange={(value) =>
+                        setDrafts((current) => ({
+                          ...current,
+                          [offering.id]: value,
+                        }))
+                      }
+                      onCommit={(value) => commitName(offering.id, value)}
+                    />
+                  </article>
+                ))}
               </div>
-            ))}
-          </div>
-        )}
+            ))
+          )}
+        </div>
       </section>
+    </div>
+  );
+}
+
+function StandardNamePicker({
+  value,
+  options,
+  onChange,
+  onCommit,
+}: {
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+  onCommit: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const id = useRef(`standard-${crypto.randomUUID()}`).current;
+  const normalized = value.trim();
+  const normalizedForSearch = normalized.toLocaleLowerCase();
+  const exact = options.some((option) => option.trim() === normalized);
+  const filtered =
+    exact || !normalized
+      ? options
+      : options.filter((option) =>
+          option.toLocaleLowerCase().includes(normalizedForSearch),
+        );
+  const canCreate = Boolean(value.trim()) && !exact;
+  const rows = canCreate
+    ? [...filtered, `__create__${value.trim()}`]
+    : filtered;
+
+  const commit = (next: string) => {
+    const name = next.startsWith("__create__")
+      ? next.slice("__create__".length)
+      : next;
+    onChange(name);
+    onCommit(name);
+    setOpen(false);
+    setActiveIndex(-1);
+  };
+
+  return (
+    <div className="relative w-64 shrink-0">
+      <Input
+        aria-label={t("gateway.mapping.standardName")}
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={`${id}-list`}
+        aria-autocomplete="list"
+        aria-activedescendant={
+          activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined
+        }
+        className="h-control-sm text-caption"
+        value={value}
+        placeholder={t("gateway.mapping.standardPlaceholder")}
+        onFocus={() => {
+          setOpen(true);
+          setActiveIndex(-1);
+        }}
+        onChange={(event) => {
+          onChange(event.target.value);
+          setOpen(true);
+          setActiveIndex(-1);
+        }}
+        onBlur={() => {
+          if (value.trim()) onCommit(value);
+          setOpen(false);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            setOpen(true);
+            setActiveIndex((index) => Math.min(index + 1, rows.length - 1));
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            setOpen(true);
+            setActiveIndex((index) => Math.max(index - 1, 0));
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            if (activeIndex >= 0 && rows[activeIndex]) {
+              commit(rows[activeIndex]);
+            } else if (value.trim()) {
+              commit(value);
+            }
+          } else if (event.key === "Escape") {
+            setOpen(false);
+            setActiveIndex(-1);
+          }
+        }}
+      />
+      {open && rows.length > 0 && (
+        <div
+          id={`${id}-list`}
+          role="listbox"
+          className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-control border border-border-strong bg-surface p-1 shadow-v7-md"
+        >
+          {rows.map((row, index) => {
+            const create = row.startsWith("__create__");
+            const name = create ? row.slice("__create__".length) : row;
+            return (
+              <button
+                key={`${row}-${index}`}
+                id={`${id}-option-${index}`}
+                type="button"
+                role="option"
+                aria-selected={index === activeIndex}
+                className={cn(
+                  "flex w-full items-center rounded-control px-2 py-1.5 text-start text-caption",
+                  index === activeIndex
+                    ? "bg-subtle text-fg-1"
+                    : "text-fg-2 hover:bg-subtle",
+                )}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => commit(row)}
+              >
+                {create ? t("gateway.mapping.createOption", { name }) : name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EmptyState({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="rounded-card border border-dashed border-border px-4 py-8 text-center text-caption text-fg-2">
+      {children}
     </div>
   );
 }

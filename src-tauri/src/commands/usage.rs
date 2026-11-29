@@ -26,14 +26,16 @@ pub async fn get_usage_summary(
     end_date: Option<i64>,
     app_type: Option<String>,
     provider_name: Option<String>,
+    account_id: Option<String>,
     model: Option<String>,
 ) -> Result<UsageSummary, AppError> {
     run_db_query(&state, move |db| {
-        db.get_usage_summary(
+        db.get_usage_summary_with_account(
             start_date,
             end_date,
             app_type.as_deref(),
             provider_name.as_deref(),
+            account_id.as_deref(),
             model.as_deref(),
         )
     })
@@ -60,13 +62,15 @@ pub async fn get_usage_summary_by_app(
     start_date: Option<i64>,
     end_date: Option<i64>,
     provider_name: Option<String>,
+    account_id: Option<String>,
     model: Option<String>,
 ) -> Result<Vec<UsageSummaryByApp>, AppError> {
     run_db_query(&state, move |db| {
-        db.get_usage_summary_by_app(
+        db.get_usage_summary_by_app_with_account(
             start_date,
             end_date,
             provider_name.as_deref(),
+            account_id.as_deref(),
             model.as_deref(),
         )
     })
@@ -80,14 +84,16 @@ pub async fn get_usage_trends(
     end_date: Option<i64>,
     app_type: Option<String>,
     provider_name: Option<String>,
+    account_id: Option<String>,
     model: Option<String>,
 ) -> Result<Vec<DailyStats>, AppError> {
     run_db_query(&state, move |db| {
-        db.get_daily_trends(
+        db.get_daily_trends_with_account(
             start_date,
             end_date,
             app_type.as_deref(),
             provider_name.as_deref(),
+            account_id.as_deref(),
             model.as_deref(),
         )
     })
@@ -100,12 +106,14 @@ pub async fn get_usage_first_date(
     state: State<'_, AppState>,
     app_type: Option<String>,
     provider_name: Option<String>,
+    account_id: Option<String>,
     model: Option<String>,
 ) -> Result<Option<String>, AppError> {
     run_db_query(&state, move |db| {
-        db.get_first_usage_date(
+        db.get_first_usage_date_with_account(
             app_type.as_deref(),
             provider_name.as_deref(),
+            account_id.as_deref(),
             model.as_deref(),
         )
     })
@@ -119,15 +127,36 @@ pub async fn get_provider_stats(
     end_date: Option<i64>,
     app_type: Option<String>,
     provider_name: Option<String>,
+    account_id: Option<String>,
     model: Option<String>,
 ) -> Result<Vec<ProviderStats>, AppError> {
     run_db_query(&state, move |db| {
-        db.get_provider_stats(
+        db.get_provider_stats_with_account(
             start_date,
             end_date,
             app_type.as_deref(),
             provider_name.as_deref(),
+            account_id.as_deref(),
             model.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_gateway_account_stats(
+    state: State<'_, AppState>,
+    start_date: Option<i64>,
+    end_date: Option<i64>,
+    app_type: Option<String>,
+    provider_name: Option<String>,
+) -> Result<Vec<ProviderAccountStats>, AppError> {
+    run_db_query(&state, move |db| {
+        db.get_gateway_account_stats(
+            start_date,
+            end_date,
+            app_type.as_deref(),
+            provider_name.as_deref(),
         )
     })
     .await
@@ -140,14 +169,16 @@ pub async fn get_model_stats(
     end_date: Option<i64>,
     app_type: Option<String>,
     provider_name: Option<String>,
+    account_id: Option<String>,
     model: Option<String>,
 ) -> Result<Vec<ModelStats>, AppError> {
     run_db_query(&state, move |db| {
-        db.get_model_stats(
+        db.get_model_stats_with_account(
             start_date,
             end_date,
             app_type.as_deref(),
             provider_name.as_deref(),
+            account_id.as_deref(),
             model.as_deref(),
         )
     })

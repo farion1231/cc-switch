@@ -5,15 +5,16 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use serial_test::serial;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
 
 use crate::database::Database;
 use crate::gateway::auth::{generate_token, hash_token, token_prefix};
 use crate::gateway::types::{
-    AccountRoutePolicy, GatewayAccount, GatewayAgentRoute, GatewayCredentialKind, GatewayGroup,
-    GatewayKey, GatewayModel, GatewayOffering, GatewayProvider, ModelRoutePolicy, StageMode,
-    UpstreamProtocol,
+    AccountRoutePolicy, AccountStrategy, GatewayAccount, GatewayAgentRoute, GatewayCredentialKind,
+    GatewayGroup, GatewayKey, GatewayModel, GatewayOffering, GatewayProvider, ModelRoutePolicy,
+    StageMode, UpstreamProtocol,
 };
 use crate::proxy::server::ProxyServer;
 use crate::proxy::types::ProxyConfig;
@@ -247,6 +248,7 @@ fn seed_gateway(db: &Database, upstream: &str, protocol: UpstreamProtocol, agent
         managed_account_id: None,
         enabled: true,
         weight: 1,
+        priority: 0,
         draining: false,
         source_kind: None,
         source_ref: None,
@@ -267,6 +269,8 @@ fn seed_gateway(db: &Database, upstream: &str, protocol: UpstreamProtocol, agent
         name: "Coding".into(),
         description: None,
         default_model_id: Some("model".into()),
+        role_mapping: Default::default(),
+        gateway_policy: Default::default(),
         model_policy: ModelRoutePolicy::default(),
         account_policy: AccountRoutePolicy::default(),
         stage_mode: StageMode::Separate,
@@ -284,6 +288,7 @@ fn seed_gateway(db: &Database, upstream: &str, protocol: UpstreamProtocol, agent
         priority: 0,
         weight: 1,
         enabled: true,
+        group_model_id: None,
         account_policy_override: None,
         created_at: now,
         updated_at: now,
@@ -386,6 +391,62 @@ async fn claude_messages_to_anthropic_passthrough() {
     let captured = captured.lock().unwrap();
     assert_eq!(captured[0].path, "/v1/messages");
     assert_eq!(captured[0].body["model"], "upstream-x");
+}
+
+#[tokio::test]
+#[serial]
+async fn legacy_claude_entry_uses_gateway_when_gateway_mode_is_active() {
+    let home = TempUserHome::new();
+    crate::settings::reload_settings().unwrap();
+    let (upstream, captured) = start_upstream().await;
+    let db = Arc::new(Database::memory().unwrap());
+    let token = seed_gateway(
+        &db,
+        &upstream,
+        UpstreamProtocol::AnthropicMessages,
+        "claude",
+    );
+    crate::gateway::local_store::write_local_tokens(
+        &crate::gateway::local_store::GatewayLocalFile {
+            agents: BTreeMap::from([("claude".to_string(), token.clone())]),
+        },
+    )
+    .unwrap();
+    let (proxy, base) = start_proxy(db).await;
+
+    crate::mode::state::update(&crate::live::engine::DeviceStore::for_device(), |live| {
+        let entry = live
+            .apps
+            .entry("claude".to_string())
+            .or_insert_with(Default::default);
+        entry.set_mode_state(crate::mode::state::ModeState {
+            mode: Some(crate::mode::state::Mode::Gateway),
+            attached: true,
+            ..Default::default()
+        });
+    })
+    .unwrap();
+
+    let response = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .header("x-api-key", "PROXY_MANAGED")
+        .json(&json!({
+            "model": "upstream-x",
+            "max_tokens": 32,
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let body_text = response.text().await.unwrap();
+    assert_eq!(status, reqwest::StatusCode::OK, "{body_text}");
+    let body: Value = serde_json::from_str(&body_text).unwrap();
+    assert_eq!(body["type"], "message");
+    let captured = captured.lock().unwrap();
+    assert_eq!(captured[0].body["model"], "upstream-x");
+    drop(proxy);
+    drop(home);
 }
 
 #[tokio::test]
@@ -633,6 +694,119 @@ async fn claude_messages_streaming_to_anthropic_upstream_passes_sse() {
     assert_eq!(status, reqwest::StatusCode::OK, "{text}");
     assert!(text.contains("message_start"), "{text}");
     assert!(text.contains("hello stream"), "{text}");
+}
+
+async fn seed_failover_accounts(
+    first_body: &'static str,
+) -> (TempUserHome, ProxyServer, String, String, Arc<AtomicUsize>) {
+    let home = TempUserHome::new();
+    crate::settings::reload_settings().unwrap();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = attempts.clone();
+    let app = Router::new().route(
+        "/v1/messages",
+        post(move || {
+            let counter = counter.clone();
+            async move {
+                let attempt = counter.fetch_add(1, Ordering::SeqCst);
+                if attempt == 0 {
+                    axum::response::Response::builder()
+                        .status(400)
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(first_body))
+                        .unwrap()
+                } else {
+                    axum::response::Response::builder()
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(ANTHROPIC_RESPONSE))
+                        .unwrap()
+                }
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let db = Arc::new(Database::memory().unwrap());
+    let token = seed_gateway(
+        &db,
+        &format!("http://{addr}"),
+        UpstreamProtocol::AnthropicMessages,
+        "claude",
+    );
+    db.gateway_upsert_account(&GatewayAccount {
+        id: "account-2".into(),
+        provider_id: "provider".into(),
+        label: "Second account".into(),
+        kind: GatewayCredentialKind::ApiKey,
+        credential_key: "cred-2".into(),
+        auth_provider: None,
+        managed_account_id: None,
+        enabled: true,
+        weight: 1,
+        priority: 1,
+        draining: false,
+        source_kind: None,
+        source_ref: None,
+        source_fingerprint: None,
+        created_at: chrono::Utc::now().timestamp(),
+        updated_at: chrono::Utc::now().timestamp(),
+    })
+    .unwrap();
+    db.gateway_set_secret(
+        "cred-2",
+        GatewayCredentialKind::ApiKey,
+        &json!({"api_key": "test-key-2"}),
+    )
+    .unwrap();
+    let mut group = db.gateway_list_groups().unwrap().remove(0);
+    group.account_policy.strategy = AccountStrategy::Order;
+    db.gateway_upsert_group(&group).unwrap();
+    let (proxy, base) = start_proxy(db).await;
+    (home, proxy, base, token, attempts)
+}
+
+fn messages_request(base: &str, token: &str) -> reqwest::RequestBuilder {
+    reqwest::Client::new()
+        .post(format!("{base}/gateway/v1/messages"))
+        .header("x-api-key", token)
+        .json(&json!({
+            "model": "coding",
+            "max_tokens": 32,
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+}
+
+#[tokio::test]
+#[serial]
+async fn coding_plan_400_fails_over_to_the_next_account() {
+    let (_home, _proxy, base, token, attempts) = seed_failover_accounts(
+        r#"{"error":{"message":"Your account lacks a valid CodingPlanEnterprise subscription, the plan has expired, or no seat is allocated."}}"#,
+    )
+    .await;
+    let response = messages_request(&base, &token).send().await.unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(status, reqwest::StatusCode::OK, "{body}");
+    assert_eq!(body["type"], "message");
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+#[serial]
+async fn generic_400_does_not_try_the_next_account() {
+    let (_home, _proxy, base, token, attempts) = seed_failover_accounts(
+        r#"{"error":{"message":"invalid request body","type":"invalid_request_error"}}"#,
+    )
+    .await;
+    let response = messages_request(&base, &token).send().await.unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(status, reqwest::StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.get("error").is_some(), "{body}");
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

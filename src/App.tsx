@@ -238,6 +238,9 @@ function App() {
   const [activeApp, setActiveApp] = useState<AppId>(getInitialApp);
   const sharedFeatureApp = sharedFeatureAppOf(activeApp);
   const [currentView, setCurrentView] = useState<View>(readStoredView);
+  const [gatewayGroupTarget, setGatewayGroupTarget] = useState<string | null>(
+    null,
+  );
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>("general");
   const [appConfigScrollTarget, setAppConfigScrollTarget] = useState<AppId>();
@@ -1000,8 +1003,15 @@ function App() {
         appHas(sharedFeatureApp, "prompts") ? sharedFeatureApp : "claude",
       );
     }
+    setGatewayGroupTarget(null);
     setCurrentView(page);
   };
+
+  const openGatewayGroup = (groupId?: string) => {
+    setGatewayGroupTarget(groupId ?? "__new__");
+    setCurrentView("gateway");
+  };
+
   useTrayAppPageSeen(currentView === "providers" ? activeApp : null);
 
   useTrayNavigation((navigation) => {
@@ -1607,6 +1617,16 @@ function App() {
               {t("provider.addProvider")}
             </Button>
           )}
+          {currentView === "providers" && currentModeView === "gateway" && (
+            <Button
+              variant="solid"
+              size="regular"
+              onClick={() => openGatewayGroup()}
+            >
+              <Plus className="h-4 w-4" />
+              {t("gateway.addGroup", { defaultValue: "新建路由组" })}
+            </Button>
+          )}
           {currentView === "hermesMemory" && (
             <Suspense fallback={null}>
               <HermesMemorySaveButton />
@@ -1699,7 +1719,7 @@ function App() {
           }
           onNeedsRouteHandled={() => setTrayNeedsRoute(null)}
           onViewChange={handleProviderModeViewChange}
-          onOpenGateway={() => openPage("gateway")}
+          onOpenGateway={openGatewayGroup}
           startupFailure={startupFailure}
           onDismissStartupFailure={() =>
             setStartupFailures((list) =>
@@ -1829,7 +1849,7 @@ function App() {
       case "gateway":
         return (
           <Suspense fallback={null}>
-            <GatewayPage />
+            <GatewayPage initialGroupId={gatewayGroupTarget} />
           </Suspense>
         );
       case "usage":

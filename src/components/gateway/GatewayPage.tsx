@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Network } from "lucide-react";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
@@ -6,7 +6,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageTabs } from "@/components/ui/page-tabs";
 import {
-  useGatewayAccounts,
   useGatewayCatalogMutations,
   useGatewayGroups,
   useGatewayModels,
@@ -15,35 +14,34 @@ import {
   useGatewayProviders,
 } from "@/lib/query/gateway";
 import { GatewayOverviewPanel } from "./GatewayOverviewPanel";
-import { GatewayProviderPanel } from "./GatewayProviderPanel";
-import { GatewayAccountPanel } from "./GatewayAccountPanel";
 import { GatewayGroupPanel } from "./GatewayGroupPanel";
-import { GatewayModelPanel } from "./GatewayModelPanel";
-import { GatewayAgentPanel } from "./GatewayAgentPanel";
 import { GatewayTracePanel } from "./GatewayTracePanel";
 import { GatewaySettingsPanel } from "./GatewaySettingsPanel";
+import { GatewayModelPanel } from "./GatewayModelPanel";
 
-type GatewayTab =
-  | "overview"
-  | "providers"
-  | "models"
-  | "accounts"
-  | "groups"
-  | "agents"
-  | "traces"
-  | "settings";
+type GatewayTab = "overview" | "groups" | "models" | "traces" | "settings";
 
-export function GatewayPage() {
+interface GatewayPageProps {
+  /** 从 Agent 网关页打开时定位到路由组；`__new__` 表示直接新建。 */
+  initialGroupId?: string | null;
+}
+
+export function GatewayPage({ initialGroupId }: GatewayPageProps = {}) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<GatewayTab>("overview");
+  const [tab, setTab] = useState<GatewayTab>(
+    initialGroupId ? "groups" : "overview",
+  );
   const [error, setError] = useState<string | null>(null);
   const overview = useGatewayOverview();
-  const providers = useGatewayProviders();
-  const accounts = useGatewayAccounts();
   const groups = useGatewayGroups();
   const models = useGatewayModels();
   const offerings = useGatewayOfferings();
+  const providers = useGatewayProviders();
   const mutations = useGatewayCatalogMutations();
+
+  useEffect(() => {
+    if (initialGroupId) setTab("groups");
+  }, [initialGroupId]);
 
   const onError = (reason: unknown) => {
     setError(reason instanceof Error ? reason.message : String(reason));
@@ -85,24 +83,12 @@ export function GatewayPage() {
               label: t("gateway.tab.overview", { defaultValue: "概览" }),
             },
             {
-              value: "providers",
-              label: t("gateway.tab.providers", { defaultValue: "供应商" }),
-            },
-            {
-              value: "models",
-              label: t("gateway.tab.models", { defaultValue: "模型与映射" }),
-            },
-            {
-              value: "accounts",
-              label: t("gateway.tab.accounts", { defaultValue: "账号" }),
-            },
-            {
               value: "groups",
               label: t("gateway.tab.groups", { defaultValue: "路由组" }),
             },
             {
-              value: "agents",
-              label: t("gateway.tab.agents", { defaultValue: "Agent 路由" }),
+              value: "models",
+              label: t("gateway.tab.models", { defaultValue: "模型与映射" }),
             },
             {
               value: "traces",
@@ -125,17 +111,12 @@ export function GatewayPage() {
               overview={overview.data}
               loading={overview.isLoading}
               error={overview.error}
-            />
-          )}
-          {tab === "providers" && (
-            <GatewayProviderPanel
-              providers={providers.data ?? []}
               models={models.data ?? []}
               offerings={offerings.data ?? []}
-              loading={providers.isLoading}
-              onError={onError}
+              providers={providers.data ?? []}
             />
           )}
+          {tab === "traces" && <GatewayTracePanel />}
           {tab === "models" && (
             <GatewayModelPanel
               models={models.data ?? []}
@@ -145,24 +126,12 @@ export function GatewayPage() {
               onError={onError}
             />
           )}
-          {tab === "accounts" && (
-            <GatewayAccountPanel
-              accounts={accounts.data ?? []}
-              providers={providers.data ?? []}
-              loading={accounts.isLoading}
-              onError={onError}
-            />
-          )}
-          {tab === "agents" && (
-            <GatewayAgentPanel
-              groupIds={(groups.data ?? []).map((group) => group.id)}
-              groups={groups.data ?? []}
-              onError={onError}
-            />
-          )}
-          {tab === "traces" && <GatewayTracePanel />}
           {tab === "settings" && (
-            <GatewaySettingsPanel overview={overview.data} onError={onError} />
+            <GatewaySettingsPanel
+              overview={overview.data}
+              onError={onError}
+              onOpenGroups={() => setTab("groups")}
+            />
           )}
           {tab === "groups" && (
             <GatewayGroupPanel
@@ -170,6 +139,10 @@ export function GatewayPage() {
               models={models.data ?? []}
               offerings={offerings.data ?? []}
               loading={groups.isLoading}
+              initialGroupId={
+                initialGroupId === "__new__" ? null : initialGroupId
+              }
+              initialAdding={initialGroupId === "__new__"}
               onError={onError}
             />
           )}

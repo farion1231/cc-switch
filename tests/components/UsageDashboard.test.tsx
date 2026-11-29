@@ -14,6 +14,7 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 const useProviderStatsMock = vi.hoisted(() => vi.fn());
 const useModelStatsMock = vi.hoisted(() => vi.fn());
 const useSummaryByAppMock = vi.hoisted(() => vi.fn());
+const useGatewayAccountStatsMock = vi.hoisted(() => vi.fn());
 const usageHeroMock = vi.hoisted(() => vi.fn());
 const requestLogTableMock = vi.hoisted(() => vi.fn());
 const detailPanelMock = vi.hoisted(() => vi.fn());
@@ -63,6 +64,8 @@ vi.mock("@/lib/query/usage", async () => {
     useProviderStats: (...args: unknown[]) => useProviderStatsMock(...args),
     useModelStats: (...args: unknown[]) => useModelStatsMock(...args),
     useUsageSummaryByApp: (...args: unknown[]) => useSummaryByAppMock(...args),
+    useGatewayAccountStats: (...args: unknown[]) =>
+      useGatewayAccountStatsMock(...args),
   };
 });
 
@@ -186,6 +189,8 @@ describe("UsageDashboard", () => {
     useProviderStatsMock.mockReset();
     useModelStatsMock.mockReset();
     useSummaryByAppMock.mockReset();
+    useGatewayAccountStatsMock.mockReset();
+    useGatewayAccountStatsMock.mockReturnValue({ data: [] });
     usageHeroMock.mockReset();
     requestLogTableMock.mockReset();
     detailPanelMock.mockReset();
@@ -434,7 +439,7 @@ describe("UsageDashboard", () => {
       ),
     );
     expect(scopeTrigger()).toHaveTextContent(
-      "DeepSeek / usage.modelFilter.label",
+      "DeepSeek / usage.accountFilter.label / usage.modelFilter.label",
     );
   });
 
@@ -454,6 +459,14 @@ describe("UsageDashboard", () => {
     const provider = await screen.findByRole("menuitem", { name: /DeepSeek/ });
     provider.focus();
     await user.keyboard("{ArrowRight}");
+    await screen.findByRole("menuitem", {
+      name: /usage\.accountFilter\.all/,
+    });
+    const modelEntry = await screen.findByRole("menuitem", {
+      name: /usage\.modelFilter\.label/,
+    });
+    modelEntry.focus();
+    await user.keyboard("{ArrowRight}");
     await user.click(
       await screen.findByRole("menuitem", { name: /deepseek-chat/ }),
     );
@@ -466,7 +479,9 @@ describe("UsageDashboard", () => {
         }),
       ),
     );
-    expect(scopeTrigger()).toHaveTextContent("DeepSeek / deepseek-chat");
+    expect(scopeTrigger()).toHaveTextContent(
+      "DeepSeek / usage.accountFilter.label / deepseek-chat",
+    );
   });
 
   it("persists refresh interval changes", async () => {

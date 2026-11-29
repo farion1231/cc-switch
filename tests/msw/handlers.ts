@@ -713,6 +713,34 @@ const gatewayGroup = {
   name: "Coding",
   description: null,
   defaultModelId: "gw-model",
+  roleMapping: {
+    sonnet: null,
+    opus: null,
+    fable: null,
+    haiku: null,
+    subagent: null,
+  },
+  gatewayPolicy: {
+    strategy: "smart",
+    weights: {},
+    smartWeights: {
+      quota: 0.35,
+      reset: 0.2,
+      weight: 0.15,
+      latency: 0.15,
+      failure: 0.1,
+      cost: 0.05,
+    },
+    rules: [],
+    affinity: "session",
+    affinityTtlSeconds: 1800,
+    failover: "next_member",
+    maxAttempts: 3,
+    cooldownSeconds: 60,
+    firstTokenTimeoutMs: 60000,
+    idleTimeoutMs: 120000,
+    totalTimeoutMs: 600000,
+  },
   modelPolicy: {
     strategy: "smart",
     weights: {},
@@ -782,19 +810,60 @@ handlers.push(
   http.post(`${TAURI_ENDPOINT}/gateway_get_status`, () =>
     success({ running: false }),
   ),
+  http.post(`${TAURI_ENDPOINT}/gateway_sync_shared_providers`, () =>
+    success([gatewayProvider]),
+  ),
   http.post(`${TAURI_ENDPOINT}/gateway_list_providers`, () =>
     success([gatewayProvider]),
+  ),
+  http.post(`${TAURI_ENDPOINT}/gateway_get_shared_pool`, () =>
+    success(["gw-provider"]),
+  ),
+  http.post(`${TAURI_ENDPOINT}/gateway_set_shared_provider`, () =>
+    success(undefined),
   ),
   http.post(`${TAURI_ENDPOINT}/gateway_list_accounts`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/gateway_list_models`, () =>
     success([gatewayModel]),
   ),
   http.post(`${TAURI_ENDPOINT}/gateway_list_offerings`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/gateway_upsert_model`, () => success(undefined)),
+  http.post(`${TAURI_ENDPOINT}/gateway_upsert_offering`, () =>
+    success(undefined),
+  ),
+  http.post(`${TAURI_ENDPOINT}/gateway_delete_model`, () => success(undefined)),
   http.post(`${TAURI_ENDPOINT}/gateway_list_groups`, () =>
     success([gatewayGroup]),
   ),
+  http.post(`${TAURI_ENDPOINT}/gateway_reorder_groups`, () =>
+    success(undefined),
+  ),
+  http.post(`${TAURI_ENDPOINT}/gateway_fetch_provider_models`, () =>
+    success([]),
+  ),
+  http.post(`${TAURI_ENDPOINT}/gateway_set_group_provider`, () =>
+    success(undefined),
+  ),
   http.post(`${TAURI_ENDPOINT}/gateway_list_group_members`, () => success([])),
-  http.post(`${TAURI_ENDPOINT}/gateway_get_agent_route`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/gateway_list_group_models`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/gateway_upsert_group_model`, () =>
+    success(undefined),
+  ),
+  http.post(`${TAURI_ENDPOINT}/gateway_delete_group_model`, () =>
+    success(undefined),
+  ),
+  http.post(`${TAURI_ENDPOINT}/gateway_delete_group`, () => success(undefined)),
+  http.post(`${TAURI_ENDPOINT}/gateway_get_agent_route`, () =>
+    success({
+      agentId: "claude",
+      displayName: "Claude Code",
+      defaultGroupId: "gw-group",
+      defaultModelId: null,
+      allowedGroupIds: ["gw-group"],
+      enabled: true,
+      updatedAt: 1,
+    }),
+  ),
   http.post(`${TAURI_ENDPOINT}/gateway_list_traces`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/gateway_scan_imports`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/gateway_apply_imports`, () =>

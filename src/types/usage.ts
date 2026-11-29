@@ -29,6 +29,8 @@ export interface RequestLog {
   errorMessage?: string;
   createdAt: number;
   dataSource?: string;
+  gatewayAccountId?: string | null;
+  gatewayAccountName?: string | null;
 }
 
 export interface SessionSyncResult {
@@ -128,6 +130,12 @@ export interface ProviderStats {
   estFirstTokenMedianMs?: number | null;
 }
 
+export interface ProviderAccountStats {
+  accountId: string;
+  accountName: string;
+  requestCount: number;
+}
+
 export interface ModelStats {
   model: string;
   requestCount: number;
@@ -153,6 +161,7 @@ export interface ModelStats {
 export interface LogFilters {
   appType?: string;
   providerName?: string;
+  accountId?: string;
   model?: string;
   statusCode?: number;
   startDate?: number;
@@ -170,6 +179,7 @@ export interface LogFilters {
 export interface UsageScopeFilters {
   appType?: string;
   providerName?: string;
+  accountId?: string;
   model?: string;
 }
 

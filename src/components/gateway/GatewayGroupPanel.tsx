@@ -1,93 +1,69 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Trash2 } from "lucide-react";
+import { Copy, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useGatewayCatalogMutations } from "@/lib/query/gateway";
+import {
+  useGatewayCatalogMutations,
+  useGatewayProviders,
+} from "@/lib/query/gateway";
+import { duplicateGatewayGroup } from "./gatewayGroupDuplicate";
 import { GatewayGroupEditor } from "./GatewayGroupEditor";
 import type {
-  AccountRoutePolicy,
   GatewayGroup,
   GatewayModel,
   GatewayOffering,
-  ModelRoutePolicy,
 } from "@/types/gateway";
+import {
+  defaultAccountPolicy,
+  defaultGatewayPolicy,
+  defaultModelPolicy,
+  defaultRoleMapping,
+} from "./gatewayPolicyDefaults";
 
 interface Props {
   groups: GatewayGroup[];
   models: GatewayModel[];
   offerings: GatewayOffering[];
   loading: boolean;
+  initialGroupId?: string | null;
+  initialAdding?: boolean;
   onError: (reason: unknown) => void;
 }
-
-const defaultModelPolicy: ModelRoutePolicy = {
-  strategy: "smart",
-  weights: {},
-  smartWeights: {
-    quota: 0.35,
-    reset: 0.2,
-    weight: 0.15,
-    latency: 0.15,
-    failure: 0.1,
-    cost: 0.05,
-  },
-  rules: [],
-  affinity: "session",
-  affinityTtlSeconds: 1800,
-  failover: "next_member",
-  maxAttempts: 3,
-  cooldownSeconds: 60,
-  firstTokenTimeoutMs: 60000,
-  idleTimeoutMs: 120000,
-  totalTimeoutMs: 600000,
-};
-
-const defaultAccountPolicy: AccountRoutePolicy = {
-  strategy: "smart",
-  weights: {},
-  smartWeights: {
-    quota: 0.35,
-    reset: 0.2,
-    weight: 0.15,
-    latency: 0.15,
-    failure: 0.1,
-    cost: 0.05,
-  },
-  rules: [],
-  affinity: "session",
-  affinityTtlSeconds: 1800,
-  failover: "next_account",
-  maxAttempts: 3,
-  cooldownSeconds: 60,
-  circuitFailureThreshold: 4,
-  circuitSuccessThreshold: 2,
-  circuitTimeoutSeconds: 60,
-  circuitErrorRateThreshold: 0.6,
-  circuitMinRequests: 10,
-  maxConcurrency: 4,
-  rpmLimit: 0,
-  queueLimit: 32,
-  queueWaitMs: 5000,
-  quotaGuardPercent: 95,
-  usageWindowSeconds: 3600,
-  drainExistingConcurrency: true,
-  firstTokenTimeoutMs: 60000,
-  idleTimeoutMs: 120000,
-  totalTimeoutMs: 600000,
-};
 
 export function GatewayGroupPanel({
   groups,
   models,
   offerings,
   loading,
+  initialGroupId,
+  initialAdding = false,
   onError,
 }: Props) {
   const { t } = useTranslation();
   const mutations = useGatewayCatalogMutations();
+  useGatewayProviders();
   const [name, setName] = useState("");
-  const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [adding, setAdding] = useState(initialAdding);
+  const [editing, setEditing] = useState<string | null>(initialGroupId ?? null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (initialGroupId) {
+      setEditing(initialGroupId);
+      setAdding(false);
+    } else if (initialAdding) {
+      setEditing(null);
+      setAdding(true);
+    }
+  }, [initialGroupId, initialAdding]);
+
+  const syncShared = async () => {
+    try {
+      await mutations.syncSharedProviders.mutateAsync();
+    } catch (error) {
+      onError(error);
+    }
+  };
 
   const create = async () => {
     try {
@@ -99,6 +75,8 @@ export function GatewayGroupPanel({
         name: name.trim(),
         description: null,
         defaultModelId: models[0]?.id ?? null,
+        roleMapping: defaultRoleMapping,
+        gatewayPolicy: defaultGatewayPolicy,
         modelPolicy: defaultModelPolicy,
         accountPolicy: defaultAccountPolicy,
         stageMode: "separate",
@@ -108,20 +86,6 @@ export function GatewayGroupPanel({
         createdAt: now,
         updatedAt: now,
       });
-      const offering = offerings[0];
-      if (offering) {
-        await mutations.setMember.mutateAsync({
-          id: crypto.randomUUID(),
-          groupId: id,
-          offeringId: offering.id,
-          priority: 0,
-          weight: 1,
-          enabled: true,
-          accountPolicyOverride: null,
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
       setAdding(false);
       setName("");
     } catch (error) {
@@ -129,9 +93,34 @@ export function GatewayGroupPanel({
     }
   };
 
+  const duplicate = async (group: GatewayGroup) => {
+    setBusy(true);
+    try {
+      const copy = await duplicateGatewayGroup({
+        group,
+        groups,
+        mutations,
+        t,
+      });
+      setEditing(copy.id);
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-3">
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        <Button
+          size="compact"
+          variant="neutral"
+          disabled={mutations.syncSharedProviders.isPending}
+          onClick={() => void syncShared()}
+        >
+          {t("gateway.syncShared", { defaultValue: "从 Agent 同步供应商" })}
+        </Button>
         <Button
           size="compact"
           variant="neutral"
@@ -182,8 +171,20 @@ export function GatewayGroupPanel({
                   <div className="text-caption text-fg-3">{group.clientId}</div>
                 </div>
                 <div className="text-caption text-fg-2">
-                  L1 {group.modelPolicy.strategy} · L2{" "}
-                  {group.accountPolicy.strategy} · {group.stageMode}
+                  {t("gateway.policySummary", {
+                    defaultValue:
+                      "网关 {{gateway}} · 模型 {{model}} · 供应商 {{supplier}} · {{stage}}",
+                    gateway: t(
+                      `gateway.policyLabel.strategy.${group.gatewayPolicy.strategy}`,
+                    ),
+                    model: t(
+                      `gateway.policyLabel.strategy.${group.modelPolicy.strategy}`,
+                    ),
+                    supplier: t(
+                      `gateway.policyLabel.strategy.${group.accountPolicy.strategy}`,
+                    ),
+                    stage: t(`gateway.stageMode.${group.stageMode}`),
+                  })}
                 </div>
                 <Button
                   size="compact"
@@ -195,8 +196,19 @@ export function GatewayGroupPanel({
                   }
                 >
                   {t("gateway.editPolicies", {
-                    defaultValue: "编辑两层策略",
+                    defaultValue: "编辑",
                   })}
+                </Button>
+                <Button
+                  size="icon-compact"
+                  variant="quiet"
+                  aria-label={t("gateway.duplicateGroup", {
+                    name: group.name,
+                  })}
+                  disabled={busy}
+                  onClick={() => void duplicate(group)}
+                >
+                  <Copy className="h-3.5 w-3.5" />
                 </Button>
                 <Button
                   size="icon-compact"
@@ -212,11 +224,28 @@ export function GatewayGroupPanel({
                 </Button>
               </div>
               <div className="mt-2 text-caption text-fg-3">
-                L1 {t("gateway.affinity", { defaultValue: "亲和性" })}{" "}
-                {group.modelPolicy.affinity},{" "}
-                {t("gateway.failover", { defaultValue: "失败去向" })}{" "}
-                {group.modelPolicy.failover} · L2 {group.accountPolicy.affinity}
-                , {group.accountPolicy.failover}
+                {t("gateway.policyDetails", {
+                  defaultValue:
+                    "亲和性：网关 {{gatewayAffinity}}、模型 {{modelAffinity}}、供应商 {{supplierAffinity}} · 失败去向：网关 {{gatewayFailover}}、模型 {{modelFailover}}、供应商 {{supplierFailover}}",
+                  gatewayAffinity: t(
+                    `gateway.policyLabel.affinity.${group.gatewayPolicy.affinity}`,
+                  ),
+                  modelAffinity: t(
+                    `gateway.policyLabel.affinity.${group.modelPolicy.affinity}`,
+                  ),
+                  supplierAffinity: t(
+                    `gateway.policyLabel.affinity.${group.accountPolicy.affinity}`,
+                  ),
+                  gatewayFailover: t(
+                    `gateway.policyLabel.failover.${group.gatewayPolicy.failover}`,
+                  ),
+                  modelFailover: t(
+                    `gateway.policyLabel.failover.${group.modelPolicy.failover}`,
+                  ),
+                  supplierFailover: t(
+                    `gateway.policyLabel.failover.${group.accountPolicy.failover}`,
+                  ),
+                })}
               </div>
               {editing === group.id && (
                 <div className="mt-3">

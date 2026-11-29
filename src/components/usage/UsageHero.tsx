@@ -26,6 +26,7 @@ interface UsageHeroProps {
   range: UsageRangeSelection;
   appType?: string;
   providerName?: string;
+  accountId?: string;
   model?: string;
   refreshIntervalMs: number;
   /** 窄容器下指标排成两列 */
@@ -208,6 +209,7 @@ export function UsageHero({
   range,
   appType,
   providerName,
+  accountId,
   model,
   refreshIntervalMs,
   compact = false,
@@ -222,7 +224,7 @@ export function UsageHero({
 
   const { data, isLoading } = useUsageSummaryByApp(
     range,
-    { providerName, model },
+    { providerName, accountId, model },
     {
       refetchInterval: refreshIntervalMs > 0 ? refreshIntervalMs : false,
     },

@@ -26,6 +26,8 @@ import {
   useSwitchProviderMutation,
 } from "@/lib/query";
 import { usageKeys } from "@/lib/query/usage";
+import { gatewayApi } from "@/lib/api/gateway";
+import { gatewayKeys } from "@/lib/query/gateway";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
@@ -50,6 +52,21 @@ export function useProviderActions(
   const updateProviderMutation = useUpdateProviderMutation(activeApp);
   const deleteProviderMutation = useDeleteProviderMutation(activeApp);
   const switchProviderMutation = useSwitchProviderMutation(activeApp);
+
+  /**
+   * 新供应商保存后立即刷新共享池引用。同步是幂等的，且不会覆盖用户手动移出的
+   * 供应商；只对参与共享的两个 Agent 生效，其他应用没有网关供应商概念。
+   */
+  const syncGatewaySharedProviders = useCallback(async () => {
+    if (activeApp !== "claude" && activeApp !== "codex") return;
+    try {
+      await gatewayApi.syncSharedProviders();
+      await queryClient.invalidateQueries({ queryKey: gatewayKeys.all });
+    } catch (error) {
+      // 共享同步失败不能回滚已保存的供应商；记录日志后由用户手动重试。
+      console.warn("[gateway] 同步共享供应商失败:", error);
+    }
+  }, [activeApp, queryClient]);
 
   // Claude 插件同步逻辑
   const syncClaudePlugin = useCallback(
@@ -92,6 +109,7 @@ export function useProviderActions(
     ) => {
       const enhanced = injectCodingPlanUsageScript(activeApp, provider);
       await addProviderMutation.mutateAsync(enhanced);
+      await syncGatewaySharedProviders();
 
       // OpenClaw: register models to allowlist after adding provider
       if (activeApp === "openclaw" && provider.suggestedDefaults) {
@@ -145,7 +163,13 @@ export function useProviderActions(
         }
       }
     },
-    [addProviderMutation, activeApp, queryClient, t],
+    [
+      addProviderMutation,
+      activeApp,
+      queryClient,
+      syncGatewaySharedProviders,
+      t,
+    ],
   );
 
   // 更新供应商
@@ -160,6 +184,7 @@ export function useProviderActions(
         originalId,
         editorSave,
       });
+      await syncGatewaySharedProviders();
 
       // 更新托盘菜单（失败不影响主操作）
       try {
@@ -171,7 +196,7 @@ export function useProviderActions(
         );
       }
     },
-    [updateProviderMutation],
+    [updateProviderMutation, syncGatewaySharedProviders],
   );
 
   // 切换供应商
@@ -322,8 +347,9 @@ export function useProviderActions(
   const deleteProvider = useCallback(
     async (id: string) => {
       await deleteProviderMutation.mutateAsync(id);
+      await syncGatewaySharedProviders();
     },
-    [deleteProviderMutation],
+    [deleteProviderMutation, syncGatewaySharedProviders],
   );
 
   // 保存用量脚本

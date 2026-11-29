@@ -36,6 +36,7 @@ function actions() {
     needsRouteDialog: vi.fn(),
     exitAndUse: vi.fn(),
     routeTo: vi.fn(),
+    startRoutingTo: vi.fn(),
     queueAdd: vi.fn(),
     queueRemove: vi.fn(),
     queueMove: vi.fn(),
@@ -141,10 +142,9 @@ describe("buildSwitchSections — delete guard", () => {
       view: "direct",
       routeId: "backup",
     });
-    // 直连那家此时不算在用，原因要说清是「退出路由后会回到它」（#8277）
-    expect(item(sections, "relay").deleteDisabledReason).toBe(
-      "providerCard.reason.directDefaultCannotDelete",
-    );
+    // 路由生效时真正承载请求的是路由目标；直连指针只是退出后的兜底，
+    // 删除时应先把兜底改到另一家，而不是永久禁用这张卡。
+    expect(item(sections, "relay").deleteDisabledReason).toBeUndefined();
     expect(item(sections, "backup").deleteDisabledReason).toBe(
       "providerCard.reason.inUseCannotDelete",
     );
@@ -294,20 +294,23 @@ describe("buildSwitchSections — route", () => {
     expect(input.actions.queueAdd).toHaveBeenCalledWith(backup);
   });
 
-  it("offers no row action while previewing route from direct", () => {
-    const { sections } = build({
+  it("starts routing from the provider card while previewing route from direct", () => {
+    const { sections, input } = build({
       active: "direct",
       view: "route",
       routeId: "backup",
     });
 
-    // 进入路由只有通知条一个入口（目标在确认框里选、预选上次那家），行上没有主操作，
-    // 也不标上次路由的那家和直连那家
+    // 每张可路由的卡都可以直接带这家进入路由确认框；不标上次路由的那家和直连那家
     for (const id of ["relay", "backup", "converted"]) {
-      expect(item(sections, id).buttons).toEqual([]);
+      expect(item(sections, id).buttons).toEqual([
+        expect.objectContaining({ key: "routeHere" }),
+      ]);
       expect(item(sections, id).chips).toEqual([]);
       expect(item(sections, id).menuItems).toBeUndefined();
     }
+    button(sections, "relay", "routeHere").onClick();
+    expect(input.actions.startRoutingTo).toHaveBeenCalledWith(relay);
     // 不能路由的官方订阅没有按钮可挂原因，原因在「官方」徽标上
     expect(item(sections, "official")).toMatchObject({
       dim: true,

@@ -134,6 +134,7 @@ export interface GatewayAccount {
   managedAccountId?: string | null;
   enabled: boolean;
   weight: number;
+  priority?: number;
   draining: boolean;
   sourceKind?: string | null;
   sourceRef?: string | null;
@@ -172,12 +173,32 @@ export interface GatewayOffering {
   updatedAt: number;
 }
 
+export type GatewayModelRole =
+  | "sonnet"
+  | "opus"
+  | "fable"
+  | "haiku"
+  | "subagent";
+
+export interface GatewayRoleMapping {
+  sonnet?: string | null;
+  opus?: string | null;
+  fable?: string | null;
+  haiku?: string | null;
+  subagent?: string | null;
+}
+
 export interface GatewayGroup {
   id: string;
   clientId: string;
   name: string;
   description?: string | null;
   defaultModelId?: string | null;
+  /** Claude Code 各模型档位使用的组内统一模型。 */
+  roleMapping: GatewayRoleMapping;
+  /** 第一层：auto model 下选择模型。 */
+  gatewayPolicy: ModelRoutePolicy;
+  /** 第二层：模型选择供应商。 */
   modelPolicy: ModelRoutePolicy;
   accountPolicy: AccountRoutePolicy;
   stageMode: StageMode;
@@ -188,9 +209,23 @@ export interface GatewayGroup {
   updatedAt: number;
 }
 
+/** 路由组内的一个模型条目；模型层（选供应商）策略挂在这里。 */
+export interface GatewayGroupModel {
+  id: string;
+  groupId: string;
+  modelId: string;
+  priority: number;
+  weight: number;
+  enabled: boolean;
+  modelPolicy: ModelRoutePolicy;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface GatewayGroupMember {
   id: string;
   groupId: string;
+  groupModelId?: string | null;
   offeringId: string;
   priority: number;
   weight: number;
@@ -250,7 +285,7 @@ export interface GatewayOverview {
 }
 
 export interface GatewayRouteDecision {
-  stage: "model" | "account";
+  stage: "gateway" | "model" | "account";
   rank: number;
   targetId: string;
   score?: number | null;

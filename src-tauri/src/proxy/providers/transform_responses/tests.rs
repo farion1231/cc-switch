@@ -393,8 +393,7 @@ fn test_anthropic_to_responses_simple() {
     assert_eq!(result["model"], "gpt-4o");
     assert_eq!(result["max_output_tokens"], 1024);
     assert_eq!(result["input"][0]["role"], "user");
-    assert_eq!(result["input"][0]["content"][0]["type"], "input_text");
-    assert_eq!(result["input"][0]["content"][0]["text"], "Hello");
+    assert_eq!(result["input"][0]["content"], json!("Hello"));
     // stop_sequences should not appear
     assert!(result.get("stop_sequences").is_none());
 }
@@ -878,16 +877,13 @@ fn test_anthropic_to_responses_replays_hosted_web_search_context() {
     );
     assert_eq!(replayed[1]["role"], "assistant");
     assert_eq!(
-        replayed[1]["content"][0],
-        json!({
-            "type": "input_text",
-            "text": "Rust ownership is documented here."
-        })
+        replayed[1]["content"],
+        json!("Rust ownership is documented here.")
     );
     assert_eq!(replayed[2]["role"], "user");
     assert_eq!(
-        replayed[2]["content"][0]["text"],
-        "What did that source say about borrowing?"
+        replayed[2]["content"],
+        json!("What did that source say about borrowing?")
     );
 }
 
@@ -1115,10 +1111,10 @@ fn test_anthropic_to_responses_tool_use_lifting() {
     // Should produce: assistant message (text) + function_call item
     assert_eq!(input_arr.len(), 2);
 
-    // Responses input messages use input_text even for replayed assistant turns.
+    // Text-only assistant history is folded to a string; the tool call stays a
+    // separate Responses item.
     assert_eq!(input_arr[0]["role"], "assistant");
-    assert_eq!(input_arr[0]["content"][0]["type"], "input_text");
-    assert_eq!(input_arr[0]["content"][0]["text"], "Let me check");
+    assert_eq!(input_arr[0]["content"], json!("Let me check"));
 
     // Second: function_call item (lifted from message)
     assert_eq!(input_arr[1]["type"], "function_call");
@@ -1127,9 +1123,78 @@ fn test_anthropic_to_responses_tool_use_lifting() {
 }
 
 #[test]
-fn test_anthropic_to_responses_replays_assistant_string_history_as_input_text() {
+fn test_anthropic_to_responses_uses_string_content_for_text_only_messages() {
     let input = json!({
-        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "model": "gpt-6.2-sol",
+        "max_tokens": 1024,
+        "messages": [
+            {"role": "user", "content": "Question"},
+            {"role": "assistant", "content": "Answer"},
+            {"role": "user", "content": "Follow-up"}
+        ]
+    });
+
+    let result = anthropic_to_responses(input, None, false, false).unwrap();
+    let input_arr = result["input"].as_array().unwrap();
+
+    assert_eq!(input_arr[0]["content"], json!("Question"));
+    assert_eq!(input_arr[1]["content"], json!("Answer"));
+    assert_eq!(input_arr[2]["content"], json!("Follow-up"));
+}
+
+#[test]
+fn test_anthropic_to_responses_uses_string_for_text_only_array_messages() {
+    let input = json!({
+        "model": "gpt-6.2-sol",
+        "max_tokens": 1024,
+        "messages": [
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "First answer"},
+                    {"type": "text", "text": "Second answer"}
+                ]
+            },
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": "Next question"}]
+            }
+        ]
+    });
+
+    let result = anthropic_to_responses(input, None, false, false).unwrap();
+    let input_arr = result["input"].as_array().unwrap();
+    assert_eq!(
+        input_arr[0]["content"],
+        json!("First answer\n\nSecond answer")
+    );
+    assert_eq!(input_arr[1]["content"], json!("Next question"));
+}
+
+#[test]
+fn test_anthropic_to_responses_keeps_array_for_mixed_content() {
+    let input = json!({
+        "model": "gpt-6.2-sol",
+        "max_tokens": 1024,
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "What is this?"},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "abc123"}}
+            ]
+        }]
+    });
+
+    let result = anthropic_to_responses(input, None, false, false).unwrap();
+    let content = result["input"][0]["content"].as_array().unwrap();
+    assert_eq!(content[0]["type"], "input_text");
+    assert_eq!(content[1]["type"], "input_image");
+}
+
+#[test]
+fn test_anthropic_to_responses_replays_assistant_string_history_as_string_content() {
+    let input = json!({
+        "model": "gpt-6.2-sol",
         "max_tokens": 1024,
         "messages": [
             {"role": "user", "content": "Question"},
@@ -1142,10 +1207,48 @@ fn test_anthropic_to_responses_replays_assistant_string_history_as_input_text() 
     let input_arr = result["input"].as_array().unwrap();
 
     assert_eq!(input_arr[1]["role"], "assistant");
+    assert_eq!(input_arr[1]["content"], json!("Answer"));
+}
+
+#[test]
+fn test_anthropic_to_responses_replays_user_string_history_as_string_content() {
+    let input = json!({
+        "model": "gpt-6.2-sol",
+        "max_tokens": 1024,
+        "messages": [{"role": "user", "content": "Question"}]
+    });
+
+    let result = anthropic_to_responses(input, None, false, false).unwrap();
+    assert_eq!(result["input"][0]["content"], json!("Question"));
+}
+
+#[test]
+fn test_anthropic_to_responses_folds_text_only_arrays_to_strings() {
+    let input = json!({
+        "model": "gpt-6.2-sol",
+        "max_tokens": 1024,
+        "messages": [
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "First answer"},
+                    {"type": "text", "text": "Second answer"}
+                ]
+            },
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": "Next question"}]
+            }
+        ]
+    });
+
+    let result = anthropic_to_responses(input, None, false, false).unwrap();
+    let input_arr = result["input"].as_array().unwrap();
     assert_eq!(
-        input_arr[1]["content"],
-        json!([{"type": "input_text", "text": "Answer"}])
+        input_arr[0]["content"],
+        json!("First answer\n\nSecond answer")
     );
+    assert_eq!(input_arr[1]["content"], json!("Next question"));
 }
 
 #[test]
@@ -1288,10 +1391,9 @@ fn test_anthropic_to_responses_thinking_discarded() {
     let result = anthropic_to_responses(input, None, false, false).unwrap();
     let input_arr = result["input"].as_array().unwrap();
 
-    // thinking should be discarded, only input text remains
+    // thinking is discarded; the remaining text-only assistant turn is a string.
     assert_eq!(input_arr.len(), 1);
-    assert_eq!(input_arr[0]["content"][0]["type"], "input_text");
-    assert_eq!(input_arr[0]["content"][0]["text"], "The answer is 42");
+    assert_eq!(input_arr[0]["content"], json!("The answer is 42"));
 }
 
 #[test]
@@ -2666,11 +2768,9 @@ fn test_codex_oauth_gpt62_preserves_cache_key_and_history_order() {
     assert_eq!(input_items.len(), 4);
     assert_eq!(input_items[0]["role"], json!("developer"));
     assert_eq!(input_items[1]["role"], json!("user"));
-    assert_eq!(
-        input_items[1]["content"],
-        json!([{"type": "input_text", "text": "First question"}])
-    );
+    assert_eq!(input_items[1]["content"], json!("First question"));
     assert_eq!(input_items[2]["role"], json!("assistant"));
+    assert_eq!(input_items[2]["content"], json!("First answer"));
     assert_eq!(input_items[3]["role"], json!("user"));
 }
 

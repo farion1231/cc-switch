@@ -16,6 +16,7 @@ const usageApiMock = vi.hoisted(() => ({
   getUsageTrends: vi.fn(),
   getProviderStats: vi.fn(),
   getModelStats: vi.fn(),
+  getGatewayAccountStats: vi.fn().mockResolvedValue([]),
   getRequestLogs: vi.fn(),
   getRequestDetail: vi.fn(),
   getModelPricing: vi.fn(),

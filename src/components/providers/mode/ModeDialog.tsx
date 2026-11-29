@@ -39,7 +39,7 @@ const CLIENT_FILE: Partial<Record<AppId, string>> = {
 export type EnterMode = Extract<AppMode, "route" | "stack">;
 
 export type ModeDialogState =
-  | { kind: "enter"; target: EnterMode }
+  | { kind: "enter"; target: EnterMode; providerId?: string }
   /** 回到直连；`useProviderId` 不为空时回到直连后改用这家 */
   | { kind: "exit"; useProviderId?: string }
   | { kind: "needsRoute"; providerId: string; reason: string };
@@ -153,9 +153,11 @@ function EnterBody({
   const viaDirect = active !== "direct";
   const eligible = providers.filter((p) => eligibleIds.includes(p.id));
   const initialPick =
-    defaultPick && eligibleIds.includes(defaultPick)
-      ? defaultPick
-      : (eligible[0]?.id ?? "");
+    state.providerId && eligibleIds.includes(state.providerId)
+      ? state.providerId
+      : defaultPick && eligibleIds.includes(defaultPick)
+        ? defaultPick
+        : (eligible[0]?.id ?? "");
   const [pick, setPick] = useState(initialPick);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

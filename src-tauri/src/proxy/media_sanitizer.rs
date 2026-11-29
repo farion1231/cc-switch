@@ -399,14 +399,19 @@ fn replace_images_in_responses_input(input: &mut Value) -> usize {
 
 fn replace_images_in_responses_input_item(item: &mut Value) -> usize {
     let mut replaced = 0usize;
+    let text_type = if item.get("role").and_then(Value::as_str) == Some("assistant") {
+        "output_text"
+    } else {
+        "input_text"
+    };
 
     if item.get("type").and_then(Value::as_str) == Some("input_image") {
-        replace_image_block_with_text_marker(item, "input_text");
+        replace_image_block_with_text_marker(item, text_type);
         replaced += 1;
     }
 
     if let Some(content) = item.get_mut("content") {
-        replaced += replace_images_in_content_with_text_type(content, "input_text");
+        replaced += replace_images_in_content_with_text_type(content, text_type);
     }
 
     if let Some(output) = item.get_mut("output") {
@@ -1356,6 +1361,44 @@ mod tests {
         assert_eq!(count, 1);
         assert!(rewritten.contains(UNSUPPORTED_IMAGE_MARKER));
         assert!(!rewritten.contains("ANTHROPIC_STRING_TOOL_SENTINEL"));
+    }
+
+    #[test]
+    fn replaces_assistant_image_history_with_output_text_and_user_with_input_text() {
+        let data_url = large_tool_data_url();
+        let mut body = json!({
+            "model": "text-only",
+            "input": [
+                {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "input_text", "text": "before"},
+                        {"type": "input_image", "image_url": data_url.clone()}
+                    ]
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "look"},
+                        {"type": "input_image", "image_url": data_url}
+                    ]
+                }
+            ]
+        });
+
+        let replaced = replace_image_blocks_with_marker(&mut body);
+
+        assert_eq!(replaced, 2);
+        assert_eq!(body["input"][0]["content"][1]["type"], "output_text");
+        assert_eq!(
+            body["input"][0]["content"][1]["text"],
+            UNSUPPORTED_IMAGE_MARKER
+        );
+        assert_eq!(body["input"][1]["content"][1]["type"], "input_text");
+        assert_eq!(
+            body["input"][1]["content"][1]["text"],
+            UNSUPPORTED_IMAGE_MARKER
+        );
     }
 
     #[test]

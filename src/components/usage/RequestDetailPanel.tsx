@@ -146,6 +146,14 @@ function useDetailSections(request: RequestLog) {
     },
     { key: "model", label: t("usage.model"), value: request.model, mono: true },
   ];
+  if (request.gatewayAccountId) {
+    basic.splice(3, 0, {
+      key: "gatewayAccount",
+      label: t("usage.gatewayAccount"),
+      value: request.gatewayAccountName || request.gatewayAccountId,
+      title: request.gatewayAccountId,
+    });
+  }
   // 会话日志的供应商就叫「会话日志」，ID 是内部的 _session：不再重复列「供应商 ID」和「来源」
   if (isProxy) {
     basic.splice(3, 0, {

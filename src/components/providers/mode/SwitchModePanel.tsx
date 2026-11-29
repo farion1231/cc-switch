@@ -89,15 +89,15 @@ interface SwitchModePanelProps extends ListCallbacks {
   onNeedsRouteHandled?: () => void;
   /** 正在看的那格变了：新增 / 编辑供应商按它选表单布局。需要是稳定的回调 */
   onViewChange?: (app: AppIdWith<"routeMode">, view: AppMode) => void;
-  /** 网关页签里的「打开网关页」 */
-  onOpenGateway: () => void;
+  /** 网关页签里的「打开网关页 / 添加路由组 / 编辑路由组」 */
+  onOpenGateway: (groupId?: string) => void;
 }
 
 /** Gemini CLI、Grok Build、Claude Desktop 没有聚合模式（Q6）：那一格隐藏，前两格位置不变。 */
+/** 聚合模式已从产品下线，只保留直连、路由和网关。 */
 const modesFor = (app: AppIdWith<"routeMode">): AppMode[] => [
   "direct",
   "route",
-  ...(appHas(app, "stack") ? (["stack"] as const) : []),
   ...(appHas(app, "gateway") ? (["gateway"] as const) : []),
 ];
 
@@ -265,6 +265,12 @@ export function SwitchModePanel({
         }),
       exitAndUse,
       routeTo: (provider: Provider) => void onSwitch(provider),
+      startRoutingTo: (provider: Provider) =>
+        setDialog({
+          kind: "enter",
+          target: "route",
+          providerId: provider.id,
+        }),
       queueAdd: (provider: Provider) =>
         addToQueue.mutate({ appType: app, providerId: provider.id }),
       queueRemove: (provider: Provider) =>
@@ -542,46 +548,6 @@ export function SwitchModePanel({
       </Notice>,
     );
   }
-  if (view !== active) {
-    const cta =
-      view === "gateway"
-        ? t("gatewayMode.open", { defaultValue: "打开网关页" })
-        : view === "route"
-          ? t("mode.activate.route")
-          : view === "stack"
-            ? t("mode.activate.stack")
-            : t("mode.activate.direct");
-    notices.push(
-      <Notice
-        key="activate"
-        tone="neutral"
-        title={t("mode.activate.viewing", {
-          view: t(`mode.names.${view}`),
-          app: appName,
-          active: t(`mode.names.${active}`),
-        })}
-        actions={
-          <Button
-            variant={view === "gateway" ? "neutral" : view}
-            size="regular"
-            disabled={view !== "gateway" && modeActions.pending}
-            onClick={() =>
-              view === "gateway"
-                ? onOpenGateway()
-                : setDialog(
-                    view === "direct"
-                      ? { kind: "exit" }
-                      : { kind: "enter", target: view },
-                  )
-            }
-          >
-            {cta}
-          </Button>
-        }
-      />,
-    );
-  }
-
   return (
     <>
       {statusSlot &&
@@ -662,7 +628,7 @@ export function SwitchModePanel({
           </div>
         )}
         {view === "gateway" ? (
-          <GatewayModePanel onOpenGateway={onOpenGateway} />
+          <GatewayModePanel app={app as "claude" | "codex"} />
         ) : (
           <ProviderList
             {...listCallbacks}

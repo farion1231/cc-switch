@@ -5,6 +5,7 @@ import type {
   DailyStats,
   ProviderStats,
   ModelStats,
+  ProviderAccountStats,
   RequestLog,
   LogFilters,
   ModelPricing,
@@ -53,6 +54,7 @@ export const usageApi = {
     endDate?: number,
     appType?: string,
     providerName?: string,
+    accountId?: string,
     model?: string,
   ): Promise<UsageSummary> => {
     return invoke("get_usage_summary", {
@@ -60,6 +62,7 @@ export const usageApi = {
       endDate,
       appType,
       providerName,
+      accountId,
       model,
     });
   },
@@ -75,12 +78,14 @@ export const usageApi = {
     startDate?: number,
     endDate?: number,
     providerName?: string,
+    accountId?: string,
     model?: string,
   ): Promise<UsageSummaryByApp[]> => {
     return invoke("get_usage_summary_by_app", {
       startDate,
       endDate,
       providerName,
+      accountId,
       model,
     });
   },
@@ -90,6 +95,7 @@ export const usageApi = {
     endDate?: number,
     appType?: string,
     providerName?: string,
+    accountId?: string,
     model?: string,
   ): Promise<DailyStats[]> => {
     return invoke("get_usage_trends", {
@@ -97,6 +103,7 @@ export const usageApi = {
       endDate,
       appType,
       providerName,
+      accountId,
       model,
     });
   },
@@ -105,11 +112,13 @@ export const usageApi = {
   getUsageFirstDate: async (
     appType?: string,
     providerName?: string,
+    accountId?: string,
     model?: string,
   ): Promise<string | null> => {
     return invoke("get_usage_first_date", {
       appType,
       providerName,
+      accountId,
       model,
     });
   },
@@ -119,6 +128,7 @@ export const usageApi = {
     endDate?: number,
     appType?: string,
     providerName?: string,
+    accountId?: string,
     model?: string,
   ): Promise<ProviderStats[]> => {
     return invoke("get_provider_stats", {
@@ -126,7 +136,22 @@ export const usageApi = {
       endDate,
       appType,
       providerName,
+      accountId,
       model,
+    });
+  },
+
+  getGatewayAccountStats: async (
+    startDate?: number,
+    endDate?: number,
+    appType?: string,
+    providerName?: string,
+  ): Promise<ProviderAccountStats[]> => {
+    return invoke("get_gateway_account_stats", {
+      startDate,
+      endDate,
+      appType,
+      providerName,
     });
   },
 
@@ -135,6 +160,7 @@ export const usageApi = {
     endDate?: number,
     appType?: string,
     providerName?: string,
+    accountId?: string,
     model?: string,
   ): Promise<ModelStats[]> => {
     return invoke("get_model_stats", {
@@ -142,6 +168,7 @@ export const usageApi = {
       endDate,
       appType,
       providerName,
+      accountId,
       model,
     });
   },

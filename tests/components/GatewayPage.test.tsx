@@ -1,6 +1,10 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import { describe, expect, it, vi } from "vitest";
+import { http, HttpResponse } from "msw";
+import { server } from "../msw/server";
+
+const TAURI_ENDPOINT = "http://tauri.local";
 import { GatewayPage } from "@/components/gateway/GatewayPage";
 
 vi.mock("react-i18next", () => ({
@@ -25,18 +29,74 @@ describe("GatewayPage", () => {
     expect(await screen.findByText("Coding")).toBeInTheDocument();
   });
 
-  it("shows providers and their protocol", async () => {
+  it("does not duplicate provider or account configuration in the sidebar gateway", async () => {
     render(<GatewayPage />);
-    fireEvent.click(await screen.findByRole("tab", { name: "供应商" }));
-    expect(await screen.findByText("测试供应商")).toBeInTheDocument();
-    expect(screen.getByText(/anthropic_messages/)).toBeInTheDocument();
+    await screen.findByRole("tab", { name: "概览" });
+    expect(
+      screen.queryByRole("tab", { name: "供应商" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "账号" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "Agent 路由" }),
+    ).not.toBeInTheDocument();
   });
 
-  it("renders the model catalog and its mappings", async () => {
+  it("keeps model mappings on the sidebar gateway without provider or account CRUD", async () => {
     render(<GatewayPage />);
     fireEvent.click(await screen.findByRole("tab", { name: "模型与映射" }));
-    expect(await screen.findByText("Coding")).toBeInTheDocument();
-    expect(screen.getByText(/coding/)).toBeInTheDocument();
+    expect(
+      await screen.findByText("gateway.mapping.title"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("模型目录")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("gateway.mapping.providerPool"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("统一模型")).not.toBeInTheDocument();
+    expect(screen.queryAllByLabelText("标准模型名称")).toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "新增供应商" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows an import failure inside the dialog instead of behind it", async () => {
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/gateway_scan_imports`, () =>
+        HttpResponse.json([
+          {
+            sourceKind: "agent_provider",
+            sourceRef: "claude:one",
+            displayName: "Broken relay",
+            protocol: "open_ai_responses",
+            baseUrl: "https://broken.example",
+            models: ["gpt-6.1-sol"],
+            authKind: "api_key",
+            authProvider: null,
+            managedAccountId: null,
+            fingerprint: "fp",
+            alreadyImported: false,
+            changed: false,
+            needsApiKey: true,
+          },
+        ]),
+      ),
+      http.post(`${TAURI_ENDPOINT}/gateway_apply_imports`, () =>
+        HttpResponse.json(
+          "UNIQUE constraint failed: gateway_models.client_id",
+          {
+            status: 500,
+          },
+        ),
+      ),
+    );
+    render(<GatewayPage />);
+    fireEvent.click(await screen.findByRole("tab", { name: "设置" }));
+    fireEvent.click(await screen.findByRole("button", { name: "扫描并预览" }));
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(await screen.findByRole("button", { name: "导入所选" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /UNIQUE constraint failed/,
+    );
+    expect(screen.getByText("导入现有供应商")).toBeInTheDocument();
   });
 
   it("shows settings with agent connection and import preview", async () => {
@@ -50,12 +110,9 @@ describe("GatewayPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows an empty trace state and agent routing tab", async () => {
+  it("shows an empty trace state", async () => {
     render(<GatewayPage />);
     fireEvent.click(await screen.findByRole("tab", { name: "路由轨迹" }));
     expect(await screen.findByText(/还没有路由轨迹/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Agent 路由" }));
-    expect(await screen.findByText("Claude Code")).toBeInTheDocument();
-    expect(screen.getByText("Codex")).toBeInTheDocument();
   });
 });

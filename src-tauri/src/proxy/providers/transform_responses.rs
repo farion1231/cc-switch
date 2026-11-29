@@ -2372,22 +2372,57 @@ pub(crate) fn build_anthropic_usage_from_responses(usage: Option<&Value>) -> Val
 /// - hosted WebSearch call/result blocks → restore one Responses web_search_call item
 /// - bridge-owned thinking blocks → restore the original Responses reasoning item
 /// - unrelated native thinking blocks → 丢弃
+fn responses_message_text_type(role: &str) -> &'static str {
+    if role == "assistant" {
+        "output_text"
+    } else {
+        "input_text"
+    }
+}
+
+/// Responses 的 message content 既接受字符串，也接受内容块数组。宽松上游
+/// （如 APUS）接受助手历史用 output_text，严格兼容层（如 SGLang/DeepSeek）
+/// 却要求消息数组里使用 input_text；把纯文本折叠成字符串可同时满足两者。
+/// 含图片、文件等非文本块时仍保留数组。
+fn responses_message_content(message_content: Vec<Value>) -> Value {
+    let mut texts = Vec::with_capacity(message_content.len());
+    let all_text = !message_content.is_empty()
+        && message_content.iter().all(|block| {
+            let is_text = matches!(
+                block.get("type").and_then(Value::as_str),
+                Some("input_text" | "output_text" | "text")
+            );
+            if is_text {
+                if let Some(text) = block.get("text").and_then(Value::as_str) {
+                    texts.push(text);
+                    return true;
+                }
+            }
+            false
+        });
+    if all_text {
+        Value::String(texts.join("\n\n"))
+    } else {
+        Value::Array(message_content)
+    }
+}
+
 fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyError> {
     let mut input = Vec::new();
 
     for msg in messages {
         let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("user");
+        let content_type = responses_message_text_type(role);
         let content = msg.get("content");
         let message_input_start = input.len();
 
         match content {
-            // 字符串内容。input 数组描述的是输入历史，Responses 只有输出响应
-            // 才使用 output_text；把助手历史回放为 output_text 会被严格网关拒绝
-            //（DeepSeek 兼容层要求 Message.content[] 的文本项为 input_text）。
+            // 纯文本直接以字符串发送：Responses 契约允许该形式，且同时被
+            // APUS 与 SGLang/DeepSeek 接受，避免两种 incompatible 的 text 类型。
             Some(Value::String(text)) => {
                 input.push(json!({
                     "role": role,
-                    "content": [{ "type": "input_text", "text": text }]
+                    "content": text
                 }));
             }
 
@@ -2414,12 +2449,12 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
                     match block_type {
                         "text" => {
                             if let Some(text) = block.get("text").and_then(|t| t.as_str()) {
-                                // Replayed assistant history is still request input, so its
-                                // text parts must stay input_text for strict Responses
-                                // gateways (DeepSeek rejects output_text in body.input).
-                                // OpenAI Responses API does not accept Anthropic cache_control
+                                // Match OpenAI's message schema by role: user text is
+                                // input_text; replayed assistant text is output_text.
+                                // DeepSeek-compatible Responses gateways accept both.
+                                // OpenAI Responses does not accept Anthropic cache_control
                                 // under input[].content[].
-                                message_content.push(json!({ "type": "input_text", "text": text }));
+                                message_content.push(json!({ "type": content_type, "text": text }));
                             }
                         }
 
@@ -2448,7 +2483,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
                             if !message_content.is_empty() {
                                 input.push(json!({
                                     "role": role,
-                                    "content": message_content.clone()
+                                    "content": responses_message_content(message_content.clone())
                                 }));
                                 message_content.clear();
                             }
@@ -2471,7 +2506,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
                             if !message_content.is_empty() {
                                 input.push(json!({
                                     "role": role,
-                                    "content": message_content.clone()
+                                    "content": responses_message_content(message_content.clone())
                                 }));
                                 message_content.clear();
                             }
@@ -2540,7 +2575,7 @@ fn convert_messages_to_input(messages: &[Value]) -> Result<Vec<Value>, ProxyErro
                 if !message_content.is_empty() {
                     input.push(json!({
                         "role": role,
-                        "content": message_content
+                        "content": responses_message_content(message_content)
                     }));
                 }
             }

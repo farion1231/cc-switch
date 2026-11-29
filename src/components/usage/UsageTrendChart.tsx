@@ -32,6 +32,7 @@ interface UsageTrendChartProps {
   metric: UsageMetric;
   appType?: string;
   providerName?: string;
+  accountId?: string;
   model?: string;
   refreshIntervalMs: number;
 }
@@ -284,6 +285,7 @@ export function UsageTrendChart({
   metric,
   appType,
   providerName,
+  accountId,
   model,
   refreshIntervalMs,
 }: UsageTrendChartProps) {
@@ -295,7 +297,7 @@ export function UsageTrendChart({
   const { startDate, endDate } = resolveUsageRange(range);
   const { data: trends, isLoading } = useUsageTrends(
     range,
-    { appType, providerName, model },
+    { appType, providerName, accountId, model },
     {
       refetchInterval: refreshIntervalMs > 0 ? refreshIntervalMs : false,
     },

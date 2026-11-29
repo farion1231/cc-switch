@@ -15,7 +15,10 @@ export interface AppCaps {
    * 但没有故障转移和路由设置，所以它是 `routeMode` 而不是 `localProxy`。
    */
   routeMode: boolean;
-  /** 支持 Stack 模式（后端 `AppSpec::stack`） */
+  /**
+   * 旧版 Stack 内部实现仍在，用于读取和迁移旧设备状态；产品入口已下线，
+   * 模式栏、设置和命令层都不会再进入聚合模式。
+   */
   stack: boolean;
   /** 支持统一网关模式（后端 `AppSpec::gateway`） */
   gateway: boolean;

@@ -43,6 +43,7 @@ import {
 } from "@/types/usage";
 import {
   usageKeys,
+  useGatewayAccountStats,
   useModelStats,
   useProviderStats,
   useRequestLogs,
@@ -158,11 +159,94 @@ function MenuMeta({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** 级联菜单第二级：某个供应商名下的网关账号。没有网关账号时给出说明。 */
+function ScopeAccountItems({
+  range,
+  appType,
+  providerName,
+  providerCount,
+  active,
+  selectedAccountId,
+  locale,
+  onPick,
+}: {
+  range: UsageRangeSelection;
+  appType: AppTypeFilter;
+  providerName: string | undefined;
+  providerCount: number;
+  active: boolean;
+  selectedAccountId: string | undefined;
+  locale: string;
+  onPick: (accountId: string | undefined) => void;
+}) {
+  const { t } = useTranslation();
+  const { data } = useGatewayAccountStats(
+    range,
+    { appType, providerName },
+    { refetchInterval: false },
+  );
+  const options = useMemo(() => {
+    const counts = new Map<string, { label: string; count: number }>();
+    for (const stat of data ?? []) {
+      counts.set(stat.accountId, {
+        label: stat.accountName,
+        count: stat.requestCount,
+      });
+    }
+    // 选中项掉出列表时补回，保证看得见、能清除
+    if (selectedAccountId && !counts.has(selectedAccountId)) {
+      counts.set(selectedAccountId, {
+        label: selectedAccountId,
+        count: 0,
+      });
+    }
+    return Array.from(counts, ([id, item]) => ({ id, ...item })).sort(
+      (a, b) =>
+        a.label.localeCompare(b.label, locale, { sensitivity: "base" }) ||
+        a.id.localeCompare(b.id),
+    );
+  }, [data, selectedAccountId, locale]);
+
+  return (
+    <>
+      <DropdownMenuItem
+        className={menuItemClass}
+        onSelect={() => onPick(undefined)}
+      >
+        <MenuCheck checked={active && selectedAccountId == null} />
+        {t("usage.accountFilter.all")}
+        <MenuMeta>{fmtInt(providerCount, locale)}</MenuMeta>
+      </DropdownMenuItem>
+      {options.length === 0 ? (
+        <DropdownMenuItem className={menuItemClass} disabled>
+          <span className="text-fg-3">{t("usage.accountFilter.empty")}</span>
+        </DropdownMenuItem>
+      ) : (
+        options.map((option) => (
+          <DropdownMenuItem
+            key={option.id}
+            className={menuItemClass}
+            title={option.label}
+            onSelect={() => onPick(option.id)}
+          >
+            <MenuCheck checked={active && selectedAccountId === option.id} />
+            <span className="min-w-0 truncate text-caption">
+              {option.label}
+            </span>
+            <MenuMeta>{fmtInt(option.count, locale)}</MenuMeta>
+          </DropdownMenuItem>
+        ))
+      )}
+    </>
+  );
+}
+
 /** 级联菜单第二级：某个供应商（或全部供应商）名下的模型，展开时才查 */
 function ScopeModelItems({
   range,
   appType,
   providerName,
+  accountId,
   providerCount,
   active,
   selectedModel,
@@ -172,6 +256,7 @@ function ScopeModelItems({
   range: UsageRangeSelection;
   appType: AppTypeFilter;
   providerName: string | undefined;
+  accountId: string | undefined;
   providerCount: number;
   /** 这一级就是当前选中的供应商（勾才画在它的模型上） */
   active: boolean;
@@ -182,7 +267,7 @@ function ScopeModelItems({
   const { t } = useTranslation();
   const { data } = useModelStats(
     range,
-    { appType, providerName },
+    { appType, providerName, accountId },
     { refetchInterval: false },
   );
   const options = useMemo(() => {
@@ -280,6 +365,7 @@ export function UsageDashboard({
   const [providerName, setProviderName] = useState<string | undefined>(
     undefined,
   );
+  const [accountId, setAccountId] = useState<string | undefined>(undefined);
   const [model, setModel] = useState<string | undefined>(undefined);
   const [statusCode, setStatusCode] = useState<number | undefined>(undefined);
 
@@ -342,6 +428,7 @@ export function UsageDashboard({
   useEffect(() => {
     setAppType(initialAppType);
     setProviderName(undefined);
+    setAccountId(undefined);
     setModel(undefined);
   }, [initialAppType]);
 
@@ -351,6 +438,7 @@ export function UsageDashboard({
     setAppType(next);
     if (next !== appType) {
       setProviderName(undefined);
+      setAccountId(undefined);
       setModel(undefined);
     }
   };
@@ -358,9 +446,11 @@ export function UsageDashboard({
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   const pickScope = (
     nextProvider: string | undefined,
+    nextAccount: string | undefined,
     nextModel: string | undefined,
   ) => {
     setProviderName(nextProvider);
+    setAccountId(nextAccount);
     setModel(nextModel);
     setScopeMenuOpen(false);
   };
@@ -492,11 +582,16 @@ export function UsageDashboard({
   const providerText = providerName
     ? getUsageProviderLabel(providerName, t).label
     : t("usage.providerFilter.label");
-  const scopeLabel = `${providerText} / ${model ?? t("usage.modelFilter.label")}`;
+  const accountText = accountId ? accountId : t("usage.accountFilter.label");
+  const scopeLabel = `${providerText} / ${accountText} / ${
+    model ?? t("usage.modelFilter.label")
+  }`;
   const scopeTitle = `${
     providerName
       ? usageProviderTitle(getUsageProviderLabel(providerName, t))
       : t("usage.providerFilter.all")
+  } / ${
+    accountId ?? t("usage.accountFilter.all")
   } / ${model ?? t("usage.allModels")}`;
 
   // ── 页头 ─────────────────────────────────────────────────────────────
@@ -672,7 +767,7 @@ export function UsageDashboard({
                   <DropdownMenuSubTrigger
                     className={menuItemClass}
                     title={label ? usageProviderTitle(label) : undefined}
-                    onClick={() => pickScope(option.name, undefined)}
+                    onClick={() => pickScope(option.name, undefined, undefined)}
                   >
                     <MenuCheck checked={active} />
                     <span className="min-w-0 truncate">
@@ -694,16 +789,56 @@ export function UsageDashboard({
                         "max-h-[360px] overflow-y-auto",
                       )}
                     >
-                      <ScopeModelItems
+                      <ScopeAccountItems
                         range={range}
                         appType={appType}
                         providerName={option.name}
                         providerCount={option.count}
                         active={active}
-                        selectedModel={active ? model : undefined}
+                        selectedAccountId={active ? accountId : undefined}
                         locale={locale}
-                        onPick={(next) => pickScope(option.name, next)}
+                        onPick={(nextAccount) =>
+                          pickScope(option.name, nextAccount, undefined)
+                        }
                       />
+                      <DropdownMenuSub>
+                        <DropdownMenuSubTrigger
+                          className={menuItemClass}
+                          onClick={() =>
+                            pickScope(option.name, accountId, undefined)
+                          }
+                        >
+                          {t("usage.modelFilter.label")}
+                          <ChevronRight
+                            aria-hidden="true"
+                            className="-me-0.5 ms-auto h-3.5 w-3.5 shrink-0 text-fg-3"
+                          />
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuPortal>
+                          <DropdownMenuSubContent
+                            alignOffset={-5}
+                            aria-label={t("usage.modelFilter.title")}
+                            className={cn(
+                              menuContentClass,
+                              "max-h-[360px] overflow-y-auto",
+                            )}
+                          >
+                            <ScopeModelItems
+                              range={range}
+                              appType={appType}
+                              providerName={option.name}
+                              accountId={accountId}
+                              providerCount={option.count}
+                              active={active}
+                              selectedModel={active ? model : undefined}
+                              locale={locale}
+                              onPick={(next) =>
+                                pickScope(option.name, accountId, next)
+                              }
+                            />
+                          </DropdownMenuSubContent>
+                        </DropdownMenuPortal>
+                      </DropdownMenuSub>
                     </DropdownMenuSubContent>
                   </DropdownMenuPortal>
                 </DropdownMenuSub>
@@ -722,7 +857,13 @@ export function UsageDashboard({
   // 三个页签都查（只查当前页签时，没点过的页签一直没有数字）；换筛选时沿用上一份
   // 数据直到新数到达，三个数字原地更新，不会先整体消失再冒出来把页签栏挤得抖一下
   const logCount = useRequestLogs({
-    filters: { appType: scopedAppType, providerName, model, statusCode },
+    filters: {
+      appType: scopedAppType,
+      providerName,
+      accountId,
+      model,
+      statusCode,
+    },
     range,
     page: 0,
     pageSize: logPageSize,
@@ -730,12 +871,12 @@ export function UsageDashboard({
   });
   const providerCount = useProviderStats(
     range,
-    { appType, providerName, model },
+    { appType, providerName, accountId, model },
     refetch,
   );
   const modelCount = useModelStats(
     range,
-    { appType, providerName, model },
+    { appType, providerName, accountId, model },
     refetch,
   );
   const tabCount: Record<UsageTab, number | undefined> = {
@@ -851,6 +992,7 @@ export function UsageDashboard({
             range={range}
             appType={appType}
             providerName={providerName}
+            accountId={accountId}
             model={model}
             statusCode={statusCode}
             refreshIntervalMs={0}
@@ -868,6 +1010,7 @@ export function UsageDashboard({
             range={range}
             appType={appType}
             providerName={providerName}
+            accountId={accountId}
             model={model}
             refreshIntervalMs={0}
           />
@@ -877,6 +1020,7 @@ export function UsageDashboard({
             range={range}
             appType={appType}
             providerName={providerName}
+            accountId={accountId}
             model={model}
             refreshIntervalMs={0}
           />
@@ -892,6 +1036,7 @@ export function UsageDashboard({
         range={range}
         appType={scopedAppType}
         providerName={providerName}
+        accountId={accountId}
         model={model}
         refreshIntervalMs={0}
         compact={compact}
@@ -904,6 +1049,7 @@ export function UsageDashboard({
           metric={metric}
           appType={appType}
           providerName={providerName}
+          accountId={accountId}
           model={model}
           refreshIntervalMs={0}
         />
@@ -913,6 +1059,7 @@ export function UsageDashboard({
           metric={metric}
           appType={appType}
           providerName={providerName}
+          accountId={accountId}
           model={model}
           refreshIntervalMs={0}
         />

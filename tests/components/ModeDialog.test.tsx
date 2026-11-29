@@ -108,3 +108,35 @@ describe("ModeDialog exit", () => {
     expect(props.onExit).not.toHaveBeenCalled();
   });
 });
+
+describe("ModeDialog route entry", () => {
+  it("preselects the provider that was clicked on the route tab", async () => {
+    const onEnter = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+    render(
+      <ModeDialog
+        app="claude"
+        state={{ kind: "enter", target: "route", providerId: "deepseek" }}
+        active="direct"
+        providers={[provider("kimi", "Kimi"), provider("deepseek", "DeepSeek")]}
+        directId="kimi"
+        eligibleIds={["kimi", "deepseek"]}
+        defaultPick="kimi"
+        stackMembers={[]}
+        onClose={onClose}
+        onEnter={onEnter}
+        onExit={vi.fn()}
+        onSwitchDirect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("combobox")).toHaveTextContent("DeepSeek");
+    fireEvent.click(
+      screen.getByRole("button", { name: "mode.dialog.confirmRoute" }),
+    );
+    await waitFor(() =>
+      expect(onEnter).toHaveBeenCalledWith("route", "deepseek", undefined),
+    );
+    expect(onClose).toHaveBeenCalled();
+  });
+});
