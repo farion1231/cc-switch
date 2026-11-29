@@ -656,8 +656,6 @@ export interface LaunchAccountsInput {
   onSwitch: (provider: Provider) => void;
   switching: boolean;
   requiresReauth: ReadonlySet<string>;
-  /** Antigravity 桌面端或 agy CLI 正在运行时的禁用提示 */
-  runningReason?: string;
 }
 
 export interface LaunchInput {
@@ -737,11 +735,9 @@ export function buildLaunchSections(input: LaunchInput): ProviderSection[] {
                                   })
                                 : accounts.requiresReauth.has(p.id)
                                   ? t("authCenter.agy.reauthNote")
-                                  : accounts.runningReason
-                                    ? accounts.runningReason
-                                    : accounts.switching
-                                      ? t("common.loading")
-                                      : undefined,
+                                  : accounts.switching
+                                    ? t("common.loading")
+                                    : undefined,
                       }
                     : {
                         key: "openTerminal",

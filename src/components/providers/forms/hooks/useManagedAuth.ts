@@ -128,7 +128,7 @@ export function useManagedAuth(
           authProvider,
           deviceCode,
         );
-        if (!cancelled) {
+        if (!cancelled || authProvider === "agy_oauth") {
           await queryClient.invalidateQueries({
             queryKey: ["managed-auth-status", authProvider],
           });
@@ -410,7 +410,7 @@ export function useManagedAuth(
       if (authProvider === "agy_oauth") {
         toast.success(
           t("authCenter.agy.switched", {
-            defaultValue: "已切换，重新打开 Antigravity 即可使用这个账号。",
+            defaultValue: "已切换，若 Antigravity 正在运行，重启后生效。",
           }),
         );
         return;

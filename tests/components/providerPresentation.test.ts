@@ -1218,7 +1218,7 @@ describe("buildLaunchSections", () => {
     expect(section.items[1].presentation.chips).toEqual([]);
   });
 
-  it("shows inUse or switch on bound Antigravity official cards and blocks switching when running or invalid", () => {
+  it("shows inUse or switch on bound Antigravity official cards and blocks switching when invalid", () => {
     const boundA = provider("bound-a", { category: "official" });
     const boundB = provider("bound-b", { category: "official" });
     const boundMissing = provider("bound-missing", { category: "official" });
@@ -1270,25 +1270,6 @@ describe("buildLaunchSections", () => {
     // Unbound official and third-party relay cards keep Open Terminal.
     expect(button([sections], "official", "openTerminal")).toBeTruthy();
     expect(button([sections], "relay", "openTerminal")).toBeTruthy();
-
-    // When Antigravity is running, switch button is disabled with runningReason.
-    const [runningSection] = buildLaunchSections({
-      app: "agy",
-      t,
-      providers: [boundA, boundB],
-      openTerminal,
-      accounts: {
-        currentProviderIds: new Set(["bound-a"]),
-        switchableProviderIds: new Set(["bound-a", "bound-b"]),
-        requiresReauth: new Set(),
-        runningReason: "agy.official.quitDesktopFirst",
-        switching: false,
-        onSwitch,
-      },
-    });
-    expect(button([runningSection], "bound-b", "switch").disabledReason).toBe(
-      "agy.official.quitDesktopFirst",
-    );
 
     // Loading and error account states disable switching until resolved.
     const [loadingSection] = buildLaunchSections({

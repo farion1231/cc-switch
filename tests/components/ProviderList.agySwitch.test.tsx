@@ -3,17 +3,13 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProviderList } from "@/components/providers/ProviderList";
-import {
-  AGY_RUNNING_STATE_KEY,
-  agyAuthStatusQuery,
-} from "@/lib/query/subscription";
+import { agyAuthStatusQuery } from "@/lib/query/subscription";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   authGetStatus: vi.fn(),
   authSetDefaultAccount: vi.fn(),
-  agyAccountRunningState: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   platformWindows: true,
@@ -43,7 +39,6 @@ vi.mock("@/lib/api", async (importOriginal) => {
       ...actual.authApi,
       authGetStatus: mocks.authGetStatus,
       authSetDefaultAccount: mocks.authSetDefaultAccount,
-      agyAccountRunningState: mocks.agyAccountRunningState,
     },
   };
 });
@@ -162,7 +157,6 @@ describe("ProviderList Antigravity account switching", () => {
   beforeEach(() => {
     mocks.authGetStatus.mockReset();
     mocks.authSetDefaultAccount.mockReset();
-    mocks.agyAccountRunningState.mockReset();
     mocks.toastSuccess.mockReset();
     mocks.toastError.mockReset();
     mocks.platformWindows = true;
@@ -193,10 +187,6 @@ describe("ProviderList Antigravity account switching", () => {
         },
       ],
     });
-    mocks.agyAccountRunningState.mockResolvedValue({
-      cli: false,
-      desktop: false,
-    });
     mocks.authSetDefaultAccount.mockResolvedValue(undefined);
   });
 
@@ -222,27 +212,6 @@ describe("ProviderList Antigravity account switching", () => {
       );
     });
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
-  });
-
-  it("disables and blocks card switching when Antigravity Desktop is running", async () => {
-    mocks.agyAccountRunningState.mockResolvedValue({
-      cli: false,
-      desktop: true,
-    });
-    renderList();
-
-    const switchBtn = await screen.findByTestId("btn-switch-b");
-    await waitFor(() => {
-      expect(switchBtn.getAttribute("data-disabled-reason")).toContain(
-        "Antigravity",
-      );
-    });
-
-    await userEvent.click(switchBtn);
-    await waitFor(() => {
-      expect(mocks.toastError).toHaveBeenCalledTimes(1);
-    });
-    expect(mocks.authSetDefaultAccount).not.toHaveBeenCalled();
   });
 
   it("disables switching when auth status fails to load", async () => {
@@ -275,10 +244,6 @@ describe("ProviderList Antigravity account switching", () => {
           requires_reauth: false,
         },
       ],
-    });
-    queryClient.setQueryData(AGY_RUNNING_STATE_KEY, {
-      cli: true,
-      desktop: true,
     });
 
     const unboundOfficial: Provider = {

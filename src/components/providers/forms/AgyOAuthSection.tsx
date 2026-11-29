@@ -4,10 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { authApi } from "@/lib/api";
-import {
-  AGY_RUNNING_STATE_KEY,
-  agyAuthStatusQuery,
-} from "@/lib/query/subscription";
+import { agyAuthStatusQuery } from "@/lib/query/subscription";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -29,11 +26,7 @@ import {
 import { signedInDate } from "@/components/settings/auth/accountDetails";
 import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
 import { AgyAccountQuota } from "@/components/settings/auth/AccountQuota";
-import {
-  agyQuitFirstBody,
-  agyQuitFirstReason,
-  useAgyAccountSwitch,
-} from "@/components/providers/useAgyOfficial";
+import { useAgyAccountSwitch } from "@/components/providers/useAgyOfficial";
 
 interface AgyOAuthSectionProps {
   /** 授权中心里最后一组的「?」向上弹 */
@@ -69,17 +62,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
     cancelAuth,
     refetchStatus,
   } = useManagedAuth("agy_oauth");
-  const { data: runningState } = useQuery({
-    queryKey: AGY_RUNNING_STATE_KEY,
-    queryFn: () =>
-      authApi
-        .agyAccountRunningState()
-        .catch(() => ({ cli: false, desktop: false })),
-    staleTime: 0,
-    refetchInterval: 5_000,
-  });
   const { switchToAccount, switching } = useAgyAccountSwitch();
-  const running = Boolean(runningState?.cli || runningState?.desktop);
   const accountUsers = useManagedAccountUsers("agy_oauth", defaultAccountId);
   const [removeTarget, setRemoveTarget] =
     React.useState<ManagedAccountRemoveTarget | null>(null);
@@ -140,7 +123,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
       iconName="antigravity"
       help={t("authCenter.group.agyHelp", {
         defaultValue:
-          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，切号或添加前需完全退出运行中的 Antigravity 桌面端与 agy CLI，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会打开终端运行 agy，在 agy 里登录后这里自动收录。额度仅在手动刷新时用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
+          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会打开终端运行 agy，在 agy 里登录后这里自动收录。额度仅在手动刷新时用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
       })}
       helpSide={helpSide}
       accounts={rows}
@@ -149,12 +132,6 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
         defaultValue: "无法读取 Antigravity 账号，请重试。",
       })}
       onRetryStatus={() => void refetchStatus()}
-      loginDisabledReason={
-        running ? agyQuitFirstReason(t, runningState) : undefined
-      }
-      loginDisabledBody={
-        running && runningState ? agyQuitFirstBody(t, runningState) : undefined
-      }
       emptyText={t("authCenter.agy.empty", {
         defaultValue:
           "还没有 Antigravity 账号。Antigravity 里已登录的号会自动出现在这里，也可以点「添加账号」在 agy 里登录。",
@@ -189,7 +166,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
         onRetry: retryAuth,
         pendingNote: t("authCenter.agy.pendingNote", {
           defaultValue:
-            "已在终端打开 agy。没登录时按提示登录；已登录时先输入 /logout，再输入 /login 登录要添加的号。完成后这里会自动收录。",
+            "已在终端打开 agy（当前登录已暂存），请按提示登录要添加的账号，完成后这里会自动收录。取消将恢复原来的登录。",
         }),
         reopenLabel: t("authCenter.agy.reopenTerminal", {
           defaultValue: "重新打开终端",
@@ -241,15 +218,6 @@ export function AgyAccountSelect({ value, onChange }: AgyAccountSelectProps) {
     (account) => account.id === data?.default_account_id,
   );
   const inUse = t("authCenter.inUseBy", { app: "Antigravity" });
-  const [initialValue] = React.useState(value);
-  const willSwitch =
-    value !== null && value !== initialValue && value !== activeAccount?.id;
-  const { data: agyRunning } = useQuery({
-    queryKey: ["agy-running"],
-    queryFn: () => authApi.agyAccountIsRunning(),
-    enabled: willSwitch,
-    staleTime: 0,
-  });
   // 绑的号在这台电脑上不存在（别的设备同步来的、或已删掉）时也要显示出来，别悄悄改成「跟随」
   const missing = value !== null && !accounts.some((a) => a.id === value);
 
@@ -309,11 +277,6 @@ export function AgyAccountSelect({ value, onChange }: AgyAccountSelectProps) {
             "保存新的绑定账号后，新开的 agy 会使用它。用这张卡打开终端时也会切回绑定账号。账号在授权中心添加。",
         })}
       </p>
-      {willSwitch && agyRunning && (
-        <p className="text-caption text-warning-text">
-          {t("provider.openTerminalDialog.agySwitchRunning")}
-        </p>
-      )}
     </div>
   );
 }

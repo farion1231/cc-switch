@@ -10,6 +10,7 @@ struct MemoryLogin {
     value: StdMutex<Option<String>>,
     reads: StdMutex<usize>,
     writes: StdMutex<usize>,
+    deletes: StdMutex<usize>,
     locked: StdMutex<bool>,
     post_write_read_failures: StdMutex<usize>,
 }
@@ -34,6 +35,11 @@ impl AgyLoginStore for MemoryLogin {
     fn write(&self, value: &str) -> Result<(), AppError> {
         *self.value.lock().unwrap() = Some(value.to_string());
         *self.writes.lock().unwrap() += 1;
+        Ok(())
+    }
+    fn delete(&self) -> Result<(), AppError> {
+        *self.value.lock().unwrap() = None;
+        *self.deletes.lock().unwrap() += 1;
         Ok(())
     }
 }
@@ -195,6 +201,10 @@ mod switching {
 
             fn write(&self, _: &str) -> Result<(), AppError> {
                 unreachable!("a cancelled unlock must not write")
+            }
+
+            fn delete(&self) -> Result<(), AppError> {
+                unreachable!("a cancelled unlock must not delete")
             }
         }
 
@@ -405,11 +415,11 @@ mod switching {
         let (_dir, login, manager) = manager();
         set_live(&login, &credential("alice", "a1"));
         let start = manager.start_login().await.unwrap();
-        // agy 原来登着的号先收进来，用户在 agy 里 /logout 也不会丢
+        // agy 原来登着的号先收进来，并暂时清掉钥匙串让终端直接进登录流程
         assert_eq!(manager.list().await.len(), 1);
-        // 钥匙串没变、或已登出：继续等
-        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
-        *login.value.lock().unwrap() = None;
+        assert_eq!(*login.deletes.lock().unwrap(), 1);
+        assert!(login.value.lock().unwrap().is_none());
+        // 钥匙串为空：继续等
         assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
 
         // 在 agy 里登录了新号：收录，这次登录结束
@@ -701,41 +711,27 @@ async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod running_guard_and_scope {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
-    fn test_env(
-        cli: bool,
-        desktop: bool,
-    ) -> (
+    fn test_env() -> (
         tempfile::TempDir,
         tempfile::TempDir,
         Arc<MemoryLogin>,
         AgyAccountManager,
-        Arc<AtomicBool>,
-        Arc<AtomicBool>,
     ) {
         let dir = tempfile::tempdir().unwrap();
         let desktop_dir = tempfile::tempdir().unwrap();
         let login = Arc::new(MemoryLogin::default());
-        let cli_flag = Arc::new(AtomicBool::new(cli));
-        let desktop_flag = Arc::new(AtomicBool::new(desktop));
-        let cli_clone = Arc::clone(&cli_flag);
-        let desktop_clone = Arc::clone(&desktop_flag);
         let manager = AgyAccountManager::with_test_env(
             dir.path().to_path_buf(),
             login.clone(),
-            Arc::new(move || AgyRunningState {
-                cli: cli_clone.load(Ordering::Relaxed),
-                desktop: desktop_clone.load(Ordering::Relaxed),
-            }),
             Some(desktop_dir.path().to_path_buf()),
         );
-        (dir, desktop_dir, login, manager, cli_flag, desktop_flag)
+        (dir, desktop_dir, login, manager)
     }
 
     #[tokio::test]
-    async fn switch_blocks_while_desktop_cli_or_both_are_running_and_preserves_scope() {
-        let (_dir, desktop_dir, login, manager, cli_flag, desktop_flag) = test_env(false, true);
+    async fn switch_succeeds_and_clears_desktop_scope() {
+        let (_dir, desktop_dir, login, manager) = test_env();
         set_live(&login, &credential("alice", "a1"));
         add(&manager, "bob").await;
         let scope_file = desktop_dir
@@ -743,62 +739,23 @@ mod running_guard_and_scope {
             .join(keychain::DESKTOP_CREDENTIAL_SCOPE_FILENAME);
         std::fs::write(&scope_file, "scope-alice").unwrap();
 
-        // Desktop running -> blocks with running_desktop, keychain and scope untouched.
-        let err = manager.switch_to("bob").await.unwrap_err();
-        assert!(err.to_string().contains("Antigravity"), "{err}");
-        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
-        assert!(scope_file.exists());
+        manager.switch_to("bob").await.unwrap();
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        assert!(!scope_file.exists());
 
-        // CLI running -> blocks with running_cli.
-        desktop_flag.store(false, Ordering::Relaxed);
-        cli_flag.store(true, Ordering::Relaxed);
-        let err = manager.switch_to("bob").await.unwrap_err();
-        assert!(err.to_string().contains("agy CLI"), "{err}");
-        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
-        assert!(scope_file.exists());
-
-        // Both running -> blocks with running_both.
-        desktop_flag.store(true, Ordering::Relaxed);
-        let err = manager.switch_to("bob").await.unwrap_err();
-        assert!(err.to_string().contains("Antigravity"), "{err}");
-        assert!(err.to_string().contains("agy CLI"), "{err}");
-        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
-        assert!(scope_file.exists());
-
-        // No-op switch to already-active account succeeds even while running.
-        manager.switch_to("alice").await.unwrap();
-        assert!(scope_file.exists());
+        // No-op switch to already-active account succeeds cleanly.
+        manager.switch_to("bob").await.unwrap();
     }
 
     #[tokio::test]
-    async fn start_login_blocks_while_desktop_cli_or_both_are_running() {
-        let (_dir, _desktop_dir, login, manager, cli_flag, desktop_flag) = test_env(false, true);
+    async fn start_login_absorbs_current_account_and_records_pending_flow() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
         set_live(&login, &credential("alice", "a1"));
 
-        let err = manager.start_login().await.unwrap_err();
-        assert!(matches!(
-            err,
-            AppError::Localized { key, .. } if key == "agy.account.login_running_desktop"
-        ));
-
-        desktop_flag.store(false, Ordering::Relaxed);
-        cli_flag.store(true, Ordering::Relaxed);
-        let err = manager.start_login().await.unwrap_err();
-        assert!(matches!(
-            err,
-            AppError::Localized { key, .. } if key == "agy.account.login_running_cli"
-        ));
-
-        desktop_flag.store(true, Ordering::Relaxed);
-        let err = manager.start_login().await.unwrap_err();
-        assert!(matches!(
-            err,
-            AppError::Localized { key, .. } if key == "agy.account.login_running_both"
-        ));
-
-        desktop_flag.store(false, Ordering::Relaxed);
-        cli_flag.store(false, Ordering::Relaxed);
-        assert!(manager.start_login().await.is_ok());
+        let start = manager.start_login().await.unwrap();
+        assert!(!start.flow_id.is_empty());
+        assert!(manager.has_pending_login().await);
+        assert_eq!(manager.list().await.len(), 1);
     }
 
     #[tokio::test]
@@ -814,7 +771,6 @@ mod running_guard_and_scope {
         let manager = AgyAccountManager::with_test_env(
             dir.path().to_path_buf(),
             login,
-            Arc::new(AgyRunningState::default),
             Some(desktop_dir.path().to_path_buf()),
         );
 
@@ -864,7 +820,6 @@ mod running_guard_and_scope {
         let manager = AgyAccountManager::with_test_env(
             dir.path().join("data"),
             login,
-            Arc::new(AgyRunningState::default),
             None,
         );
         (dir, fallback_file, raw_keychain, manager)
@@ -912,7 +867,7 @@ mod running_guard_and_scope {
 
     #[tokio::test]
     async fn poll_login_same_account_with_same_refresh_token_completes_after_seeing_logged_out() {
-        let (_dir, desktop_dir, login, manager, _cli_flag, _desktop_flag) = test_env(false, false);
+        let (_dir, desktop_dir, login, manager) = test_env();
         let scope_file = desktop_dir
             .path()
             .join(keychain::DESKTOP_CREDENTIAL_SCOPE_FILENAME);
@@ -921,12 +876,9 @@ mod running_guard_and_scope {
         set_live(&login, &credential("alice", "a1"));
         let start = manager.start_login().await.unwrap();
         assert!(manager.has_pending_login().await);
+        assert!(login.value.lock().unwrap().is_none());
 
-        // Still signed in with the baseline refresh token -> keep polling.
-        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
-
-        // User runs /logout -> LiveLogin::None recorded as saw_logged_out.
-        *login.value.lock().unwrap() = None;
+        // Keychain is empty while user signs in -> keep polling.
         assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
 
         // User signs back into the same Google account returning the same refresh_token -> completes!
@@ -938,9 +890,73 @@ mod running_guard_and_scope {
     }
 
     #[tokio::test]
+    async fn start_login_clears_keychain_and_cancel_restores_previous_login() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        let alice = credential("alice", "a1");
+        set_live(&login, &alice);
+
+        let start = manager.start_login().await.unwrap();
+        assert!(login.value.lock().unwrap().is_none());
+        assert_eq!(
+            last_known_status().unwrap().current_account_id,
+            None,
+            "clearing keychain clears active sign-in status while pending"
+        );
+
+        assert!(manager.cancel_login(&start.flow_id).await);
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(
+            last_known_status().unwrap().current_account_id.as_deref(),
+            Some("alice")
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_login_does_not_overwrite_a_new_login() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login().await.unwrap();
+        assert!(login.value.lock().unwrap().is_none());
+
+        set_live(&login, &credential("bob", "b1"));
+        assert!(manager.cancel_login(&start.flow_id).await);
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+    }
+
+    #[tokio::test]
+    async fn restarting_login_preserves_original_restore_credential() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        let first = manager.start_login().await.unwrap();
+        assert!(login.value.lock().unwrap().is_none());
+
+        let second = manager.start_login().await.unwrap();
+        assert!(!manager.cancel_login(&first.flow_id).await);
+        assert!(manager.cancel_login(&second.flow_id).await);
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+    }
+
+    #[tokio::test]
+    async fn expired_login_restores_previous_login_when_keychain_is_empty() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login().await.unwrap();
+        assert!(login.value.lock().unwrap().is_none());
+
+        {
+            let mut pending = manager.pending.lock().await;
+            pending.get_mut(&start.flow_id).unwrap().deadline =
+                Instant::now() - Duration::from_secs(1);
+        }
+
+        assert!(manager.poll_login(&start.flow_id).await.is_err());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+    }
+
+    #[tokio::test]
     async fn identify_prefers_exact_sub_match_and_falls_back_to_id_token_email_without_duplicates()
     {
-        let (_dir, _desktop_dir, login, manager, _cli, _desktop) = test_env(false, false);
+        let (_dir, _desktop_dir, login, manager) = test_env();
 
         // Existing account stored by email:<address> (e.g. from agy 1.5 without id_token).
         set_live(&login, &switching::agy15_credential("alice", "a1"));
@@ -989,7 +1005,7 @@ mod running_guard_and_scope {
 
     #[tokio::test]
     async fn poll_login_reports_scope_cleanup_failure_and_can_retry() {
-        let (_dir, desktop_dir, login, manager, _cli, _desktop) = test_env(false, false);
+        let (_dir, desktop_dir, login, manager) = test_env();
         set_live(&login, &credential("alice", "a1"));
         let start = manager.start_login().await.unwrap();
         set_live(&login, &credential("bob", "fresh"));
@@ -1015,7 +1031,7 @@ mod running_guard_and_scope {
 
     #[tokio::test]
     async fn poll_login_reports_fallback_failure_and_can_retry_after_restart() {
-        let (dir, desktop_dir, keychain, _manager, _cli, _desktop) = test_env(false, false);
+        let (dir, desktop_dir, keychain, _manager) = test_env();
         let file = dir.path().join(keychain::STANDALONE_TOKEN_FILENAME);
         set_live(&keychain, &credential("alice", "a1"));
         let login = Arc::new(keychain::AgyLogin::with_keychain(
@@ -1025,7 +1041,6 @@ mod running_guard_and_scope {
         let manager = AgyAccountManager::with_test_env(
             dir.path().to_path_buf(),
             login.clone(),
-            Arc::new(AgyRunningState::default),
             Some(desktop_dir.path().to_path_buf()),
         );
         let start = manager.start_login().await.unwrap();
@@ -1040,7 +1055,6 @@ mod running_guard_and_scope {
         let reopened = AgyAccountManager::with_test_env(
             dir.path().to_path_buf(),
             login,
-            Arc::new(AgyRunningState::default),
             Some(desktop_dir.path().to_path_buf()),
         );
         std::fs::remove_dir(&file).unwrap();
@@ -1061,7 +1075,7 @@ mod running_guard_and_scope {
 
     #[tokio::test]
     async fn failed_scope_cleanup_is_reported_and_retried_after_restart() {
-        let (dir, desktop_dir, login, manager, _cli_flag, _desktop_flag) = test_env(false, false);
+        let (dir, desktop_dir, login, manager) = test_env();
         set_live(&login, &credential("alice", "a1"));
         add(&manager, "bob").await;
         let scope = desktop_dir
@@ -1077,7 +1091,6 @@ mod running_guard_and_scope {
         let reopened = AgyAccountManager::with_test_env(
             dir.path().to_path_buf(),
             login.clone(),
-            Arc::new(AgyRunningState::default),
             Some(desktop_dir.path().to_path_buf()),
         );
         assert!(reopened.switch_to("bob").await.is_err());
@@ -1097,7 +1110,7 @@ mod running_guard_and_scope {
 
     #[tokio::test]
     async fn failed_fallback_sync_is_reported_and_retried_after_restart() {
-        let (dir, desktop_dir, keychain, _manager, _cli, _desktop) = test_env(false, false);
+        let (dir, desktop_dir, keychain, _manager) = test_env();
         let fallback_dir = tempfile::tempdir().unwrap();
         let file = fallback_dir
             .path()
@@ -1111,7 +1124,6 @@ mod running_guard_and_scope {
         let manager = AgyAccountManager::with_test_env(
             dir.path().to_path_buf(),
             login.clone(),
-            Arc::new(AgyRunningState::default),
             Some(desktop_dir.path().to_path_buf()),
         );
         add(&manager, "bob").await;
@@ -1124,22 +1136,14 @@ mod running_guard_and_scope {
         assert_eq!(live_sub(&keychain).as_deref(), Some("bob"));
         assert_eq!(std::fs::read_to_string(&scope).unwrap(), "scope-alice");
 
-        let running = Arc::new(AtomicBool::new(true));
-        let running_check = Arc::clone(&running);
         let reopened = AgyAccountManager::with_test_env(
             dir.path().to_path_buf(),
             login,
-            Arc::new(move || AgyRunningState {
-                cli: running_check.load(Ordering::Relaxed),
-                desktop: false,
-            }),
             Some(desktop_dir.path().to_path_buf()),
         );
         // A partially completed switch must not take the current-account no-op path.
         assert!(reopened.switch_to("bob").await.is_err());
         assert!(file.is_dir());
-        running.store(false, Ordering::Relaxed);
-        assert!(reopened.switch_to("bob").await.is_err());
 
         std::fs::remove_dir(&file).unwrap();
         std::fs::write(
@@ -1156,8 +1160,7 @@ mod running_guard_and_scope {
         );
         assert!(!scope.exists());
         assert_eq!(*keychain.writes.lock().unwrap(), writes_before);
-        // Completed switches are once again no-ops, including while agy is running.
-        running.store(true, Ordering::Relaxed);
+        // Completed switches are once again no-ops.
         reopened.switch_to("bob").await.unwrap();
     }
 
@@ -1380,16 +1383,26 @@ mod running_guard_and_scope {
     }
 
     #[test]
-    fn saving_new_provider_binding_rolls_back_db_when_antigravity_is_running() {
+    fn saving_new_provider_binding_rolls_back_db_when_switch_fails() {
         use crate::app_config::AppType;
         use crate::database::Database;
         use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
         use crate::services::provider::agy_direct::save_from_editor;
         use crate::store::AppState;
 
-        let (_dir, _desktop_dir, login, manager, _cli, _desktop) = test_env(false, true);
+        let (_dir, _desktop_dir, login, manager) = test_env();
         set_live(&login, &credential("alice", "a1"));
         tauri::async_runtime::block_on(add(&manager, "bob"));
+        tauri::async_runtime::block_on(async {
+            manager
+                .store
+                .lock()
+                .await
+                .accounts
+                .get_mut("bob")
+                .unwrap()
+                .requires_reauth = true;
+        });
 
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         let mut alice_card =

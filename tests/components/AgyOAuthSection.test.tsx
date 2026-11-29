@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   useManagedAuth: vi.fn(),
   openExternal: vi.fn(),
   openLoginTerminal: vi.fn(() => Promise.resolve()),
-  agyAccountRunningState: vi.fn(),
   authSetDefaultAccount: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
@@ -50,7 +49,6 @@ vi.mock("@/lib/api", async (importOriginal) => {
     authApi: {
       ...actual.authApi,
       agyAccountOpenLoginTerminal: mocks.openLoginTerminal,
-      agyAccountRunningState: mocks.agyAccountRunningState,
       authSetDefaultAccount: mocks.authSetDefaultAccount,
     },
   };
@@ -106,15 +104,10 @@ describe("AgyOAuthSection", () => {
     mocks.openExternal.mockReset();
     mocks.openLoginTerminal.mockReset();
     mocks.openLoginTerminal.mockResolvedValue(undefined);
-    mocks.agyAccountRunningState.mockReset();
     mocks.authSetDefaultAccount.mockReset();
     mocks.toastError.mockReset();
     mocks.toastSuccess.mockReset();
     mocks.toastWarning.mockReset();
-    mocks.agyAccountRunningState.mockResolvedValue({
-      cli: false,
-      desktop: false,
-    });
     mocks.authSetDefaultAccount.mockResolvedValue(undefined);
   });
 
@@ -150,11 +143,7 @@ describe("AgyOAuthSection", () => {
     expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
   });
 
-  it("blocks switching and disables login actions when Antigravity Desktop is running", async () => {
-    mocks.agyAccountRunningState.mockResolvedValue({
-      cli: false,
-      desktop: true,
-    });
+  it("allows adding and switching accounts without a quit-first warning banner", async () => {
     const auth = baseAuth();
     auth.accounts = [
       account("a", "a@example.com"),
@@ -165,11 +154,11 @@ describe("AgyOAuthSection", () => {
     renderSection();
 
     expect(
-      await screen.findByText("请先完全退出 Antigravity 桌面端再切换账号"),
-    ).toBeInTheDocument();
+      screen.queryByText(/请先.*退出.*Antigravity/),
+    ).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "添加账号" }));
-    expect(auth.addAccount).not.toHaveBeenCalled();
+    expect(auth.addAccount).toHaveBeenCalledTimes(1);
 
     await userEvent.click(
       screen.getByRole("button", { name: "b@example.com 的更多操作" }),
@@ -181,9 +170,17 @@ describe("AgyOAuthSection", () => {
     );
 
     await waitFor(() => {
-      expect(mocks.toastError).toHaveBeenCalledTimes(1);
+      expect(mocks.authSetDefaultAccount).toHaveBeenCalledWith(
+        "agy_oauth",
+        "b",
+      );
     });
-    expect(mocks.authSetDefaultAccount).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      expect.stringContaining("若 Antigravity 正在运行，重启后生效"),
+      expect.anything(),
+    );
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
   it("asks to sign in within agy in the terminal instead of a browser page", async () => {

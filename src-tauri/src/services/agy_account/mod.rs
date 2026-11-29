@@ -40,8 +40,7 @@ const STASH_FILENAME: &str = "agy-login-stash.json";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// Antigravity 桌面端或 `agy` CLI 是否正在运行。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AgyRunningState {
     pub cli: bool,
     pub desktop: bool,
@@ -52,8 +51,6 @@ impl AgyRunningState {
         self.cli || self.desktop
     }
 }
-
-pub type RunningCheck = Arc<dyn Fn() -> AgyRunningState + Send + Sync>;
 
 /// 最近一次读到的账号表和 agy 当前登录，见 [`last_known_status`]。
 static LAST_KNOWN: std::sync::Mutex<Option<AgyAccountStatus>> = std::sync::Mutex::new(None);
@@ -173,9 +170,17 @@ pub struct LoginStart {
     pub expires_in: u64,
 }
 
-/// 一次「添加账号」：记着开始时钥匙串里那份登录，变了（或观察到登出后重新登录）就是用户在 agy 里登录了新的。
+/// 取消或超时且钥匙串仍为空时要写回的原登录。
+struct RestoreLogin {
+    raw: String,
+    account_id: Option<String>,
+}
+
+/// 一次「添加账号」：开始时先把原登录存下来并暂时清掉钥匙串，让新开的 `agy` 直接进登录流程；
+/// 钥匙串变成认得出的新登录（或取消/超时写回原登录）后结束。
 struct PendingLogin {
     baseline: Option<String>,
+    restore: Option<RestoreLogin>,
     saw_logged_out: bool,
     deadline: Instant,
 }
@@ -205,7 +210,6 @@ impl LiveLogin {
 pub struct AgyAccountManager {
     data_dir: PathBuf,
     login: Arc<dyn AgyLoginStore>,
-    running: RunningCheck,
     desktop_user_data_dir: Option<PathBuf>,
     /// 账号表；同时充当所有改动（含写钥匙串）的互斥锁
     store: Mutex<StoreFile>,
@@ -220,29 +224,26 @@ impl AgyAccountManager {
         Self::with_parts(
             data_dir,
             Arc::new(keychain::AgyLogin::new(standalone_token)),
-            Arc::new(agy_running_state),
             keychain::default_desktop_user_data_dir(),
         )
     }
 
     pub fn with_login_store(data_dir: PathBuf, login: Arc<dyn AgyLoginStore>) -> Self {
-        Self::with_parts(data_dir, login, Arc::new(AgyRunningState::default), None)
+        Self::with_parts(data_dir, login, None)
     }
 
     #[cfg(test)]
     pub(crate) fn with_test_env(
         data_dir: PathBuf,
         login: Arc<dyn AgyLoginStore>,
-        running: RunningCheck,
         desktop_user_data_dir: Option<PathBuf>,
     ) -> Self {
-        Self::with_parts(data_dir, login, running, desktop_user_data_dir)
+        Self::with_parts(data_dir, login, desktop_user_data_dir)
     }
 
     fn with_parts(
         data_dir: PathBuf,
         login: Arc<dyn AgyLoginStore>,
-        running: RunningCheck,
         desktop_user_data_dir: Option<PathBuf>,
     ) -> Self {
         let path = data_dir.join(STORE_FILENAME);
@@ -251,7 +252,6 @@ impl AgyAccountManager {
         Self {
             data_dir,
             login,
-            running,
             desktop_user_data_dir,
             store: Mutex::new(store),
             pending: Mutex::new(HashMap::new()),
@@ -268,41 +268,54 @@ impl AgyAccountManager {
 
     // ---------- 在 agy 里登录 ----------
 
-    /// 开始「添加账号」：先检查 Antigravity 桌面端与 CLI 是否已退出，再把 agy 现在登着的号收进来
-    /// （用户接着在 agy 里 `/logout`，原来的登录就只剩 CC Switch 这份），再记下钥匙串现在的样子。
-    /// 终端由调用方打开。
+    /// 开始「添加账号」：先把 agy 现在登着的号收进账号表（认不出格式就暂存），再暂时清除钥匙串，
+    /// 让新打开的 `agy` 直接进入登录界面。取消、打开终端失败或超时且钥匙串仍为空时自动写回原登录。
     pub async fn start_login(&self) -> Result<LoginStart, AppError> {
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
         }
-        let check = Arc::clone(&self.running);
-        let running = run_blocking(move || Ok(check())).await?;
-        if running.any() {
-            return Err(running_login_error(running));
-        }
-        let baseline = {
+        let carried_restore = self
+            .pending
+            .lock()
+            .await
+            .drain()
+            .find_map(|(_, entry)| entry.restore);
+        let (baseline, restore, saw_logged_out) = {
             let mut store = self.store.lock().await;
-            let live = self.read_live(&store, true).await?;
-            let baseline = live.fingerprint();
-            if let LiveLogin::Unrecognized(raw) = &live {
-                self.stash_unrecognized(raw)?;
+            let (raw, live) = self.read_live_with_raw(&store, true).await?;
+            if let Some(raw_value) = raw {
+                let baseline = live.fingerprint();
+                if let LiveLogin::Unrecognized(raw_str) = &live {
+                    self.stash_unrecognized(raw_str)?;
+                }
+                let (current, changed) = absorb(&mut store, live, true);
+                if changed {
+                    self.persist(&store)?;
+                }
+                let login = Arc::clone(&self.login);
+                run_blocking(move || login.delete()).await?;
+                remember(&store, Some(None));
+                (
+                    baseline,
+                    Some(RestoreLogin {
+                        raw: raw_value,
+                        account_id: current,
+                    }),
+                    true,
+                )
+            } else {
+                let has_restore = carried_restore.is_some();
+                (None, carried_restore, has_restore)
             }
-            let (current, changed) = absorb(&mut store, live, false);
-            if changed {
-                self.persist(&store)?;
-            }
-            remember(&store, Some(current));
-            baseline
         };
         let flow_id = uuid::Uuid::new_v4().to_string();
         let mut pending = self.pending.lock().await;
-        // 同时只留一个进行中的登录：再点一次「添加账号」就丢掉上一个
-        pending.clear();
         pending.insert(
             flow_id.clone(),
             PendingLogin {
                 baseline,
-                saw_logged_out: false,
+                restore,
+                saw_logged_out,
                 deadline: Instant::now() + LOGIN_TIMEOUT,
             },
         );
@@ -321,7 +334,10 @@ impl AgyAccountManager {
                 return Err(login_ended());
             };
             if Instant::now() >= entry.deadline {
-                pending.remove(flow_id);
+                let expired = pending.remove(flow_id);
+                drop(pending);
+                self.restore_if_empty(expired.and_then(|entry| entry.restore))
+                    .await;
                 return Err(login_ended());
             }
             (entry.baseline.clone(), entry.saw_logged_out)
@@ -371,7 +387,35 @@ impl AgyAccountManager {
     }
 
     pub async fn cancel_login(&self, flow_id: &str) -> bool {
-        self.pending.lock().await.remove(flow_id).is_some()
+        let removed = self.pending.lock().await.remove(flow_id);
+        let Some(entry) = removed else {
+            return false;
+        };
+        self.restore_if_empty(entry.restore).await;
+        true
+    }
+
+    async fn restore_if_empty(&self, restore: Option<RestoreLogin>) {
+        let Some(restore) = restore else {
+            return;
+        };
+        let store = self.store.lock().await;
+        let login = Arc::clone(&self.login);
+        match run_blocking(move || login.read()).await {
+            Ok(None) => {
+                let login = Arc::clone(&self.login);
+                let raw = restore.raw;
+                if let Err(error) = run_blocking(move || login.write(&raw)).await {
+                    log::warn!("[AgyAccount] 恢复取消前的 Antigravity 登录失败: {error}");
+                    return;
+                }
+                remember(&store, Some(restore.account_id));
+            }
+            Ok(Some(_)) => {}
+            Err(error) => {
+                log::warn!("[AgyAccount] 恢复前检查 Antigravity 钥匙串失败: {error}");
+            }
+        }
     }
 
     // ---------- 状态与切换 ----------
@@ -431,12 +475,6 @@ impl AgyAccountManager {
         if already_current && !store.switch_incomplete {
             remember(&store, Some(current));
             return Ok(());
-        }
-
-        let check = Arc::clone(&self.running);
-        let running = run_blocking(move || Ok(check())).await?;
-        if running.any() {
-            return Err(running_switch_error(running));
         }
 
         if already_current {
@@ -566,6 +604,16 @@ impl AgyAccountManager {
         store: &StoreFile,
         allow_unlock: bool,
     ) -> Result<LiveLogin, AppError> {
+        self.read_live_with_raw(store, allow_unlock)
+            .await
+            .map(|(_, live)| live)
+    }
+
+    async fn read_live_with_raw(
+        &self,
+        store: &StoreFile,
+        allow_unlock: bool,
+    ) -> Result<(Option<String>, LiveLogin), AppError> {
         let login = Arc::clone(&self.login);
         let raw = run_blocking(move || {
             if allow_unlock {
@@ -576,18 +624,19 @@ impl AgyAccountManager {
         })
         .await?;
         let Some(raw) = raw else {
-            return Ok(LiveLogin::None);
+            return Ok((None, LiveLogin::None));
         };
         let Some(credential) = keychain::decode(&raw)
             .ok()
             .filter(|credential| refresh_token_of(credential).is_some())
         else {
-            return Ok(LiveLogin::Unrecognized(raw));
+            return Ok((Some(raw.clone()), LiveLogin::Unrecognized(raw)));
         };
-        Ok(match identify(store, &credential) {
+        let live = match identify(store, &credential) {
             Some(claims) => LiveLogin::Known { credential, claims },
-            None => LiveLogin::Unrecognized(raw),
-        })
+            None => LiveLogin::Unrecognized(raw.clone()),
+        };
+        Ok((Some(raw), live))
     }
 
     fn stash_unrecognized(&self, raw: &str) -> Result<(), AppError> {
@@ -630,50 +679,6 @@ impl AgyAccountManager {
             keychain::clear_desktop_user_scope_in(dir)?;
         }
         Ok(())
-    }
-}
-
-fn running_switch_error(running: AgyRunningState) -> AppError {
-    if running.desktop && running.cli {
-        AppError::localized(
-            "agy.account.running_both",
-            "请先完全退出 Antigravity 桌面端和 agy CLI 再切换账号，否则运行中的进程不会刷新且可能把旧登录写回去。",
-            "Quit Antigravity Desktop and agy CLI completely before switching accounts, or running sessions will keep the previous sign-in and may write it back.",
-        )
-    } else if running.desktop {
-        AppError::localized(
-            "agy.account.running_desktop",
-            "请先完全退出 Antigravity 桌面端（含托盘/后台进程）再切换账号，否则它不会刷新且可能把旧登录写回去。",
-            "Quit Antigravity Desktop completely (including tray/background processes) before switching accounts, or it will not refresh and may write its current sign-in back.",
-        )
-    } else {
-        AppError::localized(
-            "agy.account.running_cli",
-            "请先退出正在运行的 agy CLI 再切换账号，否则运行中的会话仍会使用旧账号并可能把它写回去。",
-            "Quit running agy CLI sessions before switching accounts, or they will keep using the previous sign-in and may write it back.",
-        )
-    }
-}
-
-fn running_login_error(running: AgyRunningState) -> AppError {
-    if running.desktop && running.cli {
-        AppError::localized(
-            "agy.account.login_running_both",
-            "请先完全退出 Antigravity 桌面端和 agy CLI 再添加或重新登录账号，否则运行中的进程可能把旧登录写回去。",
-            "Quit Antigravity Desktop and agy CLI completely before adding or re-signing in, or running sessions may write the previous sign-in back.",
-        )
-    } else if running.desktop {
-        AppError::localized(
-            "agy.account.login_running_desktop",
-            "请先完全退出 Antigravity 桌面端（含托盘/后台进程）再添加或重新登录账号，否则它可能把旧登录写回去。",
-            "Quit Antigravity Desktop completely (including tray/background processes) before adding or re-signing in, or it may write its current sign-in back.",
-        )
-    } else {
-        AppError::localized(
-            "agy.account.login_running_cli",
-            "请先退出正在运行的 agy CLI 再添加或重新登录账号，否则运行中的会话可能把旧登录写回去。",
-            "Quit running agy CLI sessions before adding or re-signing in, or they may write the previous sign-in back.",
-        )
     }
 }
 

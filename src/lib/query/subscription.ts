@@ -43,9 +43,6 @@ export const agyAuthStatusQuery = queryOptions<ManagedAuthStatus>({
   refetchOnWindowFocus: "always",
 });
 
-/** Antigravity 桌面端 / agy CLI 的运行状态（切号、打开终端前要求两者都已退出）。 */
-export const AGY_RUNNING_STATE_KEY = ["agy-running-state"] as const;
-
 function resetAgyNotFoundQuotas(queryClient: QueryClient) {
   // 清掉之前作为非当前号缓存的 not_found：使用 resetQueries 而非 removeQueries，
   // 保留 Query 实例与仍在观察的组件（如自动模式下的绑号官方卡）的订阅连接，
@@ -97,12 +94,10 @@ export async function invalidateAgyQuotaCaches(
  */
 export async function invalidateAgyLoginCaches(queryClient: QueryClient) {
   await resetAgyNotFoundQuotas(queryClient);
-  // 先刷新当前登录号（和运行状态），再按最新的当前号失效额度缓存。
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: agyAuthStatusQuery.queryKey }),
-    queryClient.invalidateQueries({ queryKey: AGY_RUNNING_STATE_KEY }),
-    queryClient.invalidateQueries({ queryKey: ["agy-running"] }),
-  ]);
+  // 先刷新当前登录号，再按最新的当前号失效额度缓存。
+  await queryClient.invalidateQueries({
+    queryKey: agyAuthStatusQuery.queryKey,
+  });
   const statusState = queryClient.getQueryState<ManagedAuthStatus>(
     agyAuthStatusQuery.queryKey,
   );

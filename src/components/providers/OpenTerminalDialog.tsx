@@ -14,9 +14,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
-import { authApi, providersApi, settingsApi } from "@/lib/api";
+import { providersApi, settingsApi } from "@/lib/api";
 import {
-  AGY_RUNNING_STATE_KEY,
   agyAuthStatusQuery,
   invalidateAgyLoginCaches,
 } from "@/lib/query/subscription";
@@ -272,19 +271,6 @@ export function OpenTerminalDialog({
     !useCurrentAgyLogin &&
     !agyBindingMissing &&
     agyStatus.default_account_id !== boundAgyAccount;
-  // 切号前后端要求桌面端和 agy CLI 都已退出（否则直接报错），这里同步禁用「打开」，退出后自动恢复
-  const { data: agyRunningState } = useQuery({
-    queryKey: AGY_RUNNING_STATE_KEY,
-    queryFn: () =>
-      authApi
-        .agyAccountRunningState()
-        .catch(() => ({ cli: false, desktop: false })),
-    enabled: agyWillSwitch,
-    staleTime: 0,
-    refetchInterval: agyWillSwitch ? 5_000 : false,
-  });
-  const agyRunning =
-    agyWillSwitch && Boolean(agyRunningState?.cli || agyRunningState?.desktop);
   useEffect(() => {
     if (!provider) return;
     const stored = readRecent();
@@ -315,7 +301,7 @@ export function OpenTerminalDialog({
   };
 
   const handleOpen = async () => {
-    if (!provider || !dir || opening || agyRunning) return;
+    if (!provider || !dir || opening) return;
     setOpening(true);
     const args = extraArgs.trim();
     try {
@@ -384,7 +370,7 @@ export function OpenTerminalDialog({
 
           {agyWillSwitch && (
             <Notice
-              tone={agyRunning ? "warning" : "neutral"}
+              tone="neutral"
               title={t("provider.openTerminalDialog.agySwitchTitle", {
                 defaultValue: "会切换 agy 的登录",
               })}
@@ -398,12 +384,6 @@ export function OpenTerminalDialog({
                     defaultValue: "不在这台电脑上的账号",
                   }),
               })}
-              {agyRunning &&
-                " " +
-                  t("provider.openTerminalDialog.agySwitchRunning", {
-                    defaultValue:
-                      "检测到 Antigravity 桌面端或 agy CLI 正在运行：请先完全退出它们再切换账号，否则不会刷新且可能把旧登录写回去。",
-                  })}
             </Notice>
           )}
 
@@ -557,7 +537,7 @@ export function OpenTerminalDialog({
           </Button>
           <Button
             type="button"
-            disabled={!dir || opening || agyRunning}
+            disabled={!dir || opening}
             onClick={() => void handleOpen()}
           >
             {opening && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

@@ -11,8 +11,8 @@
 //! 认账号的办法见 `AgyAccountManager::read_live`。旧格式 agy 1.5 照样能读（切过去的号 agy
 //! 续期后会改写成新格式），这里不转换，原样读写。
 //!
-//! 只做切换要用的两件事：读出整条、整条写入。不删除条目，也不碰 `~/.gemini` 下的 Gemini CLI 文件
-//! （`oauth_creds.json` 那些是 Gemini CLI 的登录，agy 1.4.3 切号只看钥匙串）。
+//! 只做切换要用的事：读出整条、整条写入，以及「添加账号」时临时删除条目（取消时写回）。
+//! 不碰 `~/.gemini` 下的 Gemini CLI 文件（`oauth_creds.json` 那些是 Gemini CLI 的登录，agy 1.4.3 切号只看钥匙串）。
 //! 读只认系统钥匙串里的整条凭据（agy CLI 也只认它）：钥匙串为空就是没登录，不读别处。
 //! Desktop standalone language server 使用的 `~/.gemini/jetski-standalone-oauth-token`
 //! 只在已经存在时、切号核验成功后跟着同步，从不当成 agy 的当前登录。
@@ -42,6 +42,8 @@ pub trait AgyLoginStore: Send + Sync {
     }
     /// 整条覆盖写入（条目不存在时新建）。
     fn write(&self, value: &str) -> Result<(), AppError>;
+    /// 删除当前登录条目（条目不存在时视为成功）。
+    fn delete(&self) -> Result<(), AppError>;
     /// 按结构化凭据覆盖写入（由具体存储决定编码方式与回退逻辑）。
     fn write_credential(&self, credential: &Value) -> Result<(), AppError> {
         self.write(&encode(credential)?)
@@ -90,8 +92,11 @@ impl AgyLoginStore for AgyLogin {
     }
 
     fn write(&self, value: &str) -> Result<(), AppError> {
-        let credential = decode(value)?;
-        self.write_credential(&credential)
+        self.keychain.write(value)
+    }
+
+    fn delete(&self) -> Result<(), AppError> {
+        self.keychain.delete()
     }
 
     fn write_credential(&self, credential: &Value) -> Result<(), AppError> {
@@ -388,6 +393,27 @@ mod macos {
         }
         Ok(())
     }
+
+    pub fn delete(service: &str, account: &str) -> Result<(), AppError> {
+        let output = Command::new(SECURITY)
+            .args(["delete-generic-password", "-s", service, "-a", account])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|source| AppError::IoContext {
+                context: "清除 Antigravity 登录失败".into(),
+                source,
+            })?;
+        if output.status.code() == Some(NOT_FOUND_EXIT) {
+            return Ok(());
+        }
+        if !output.status.success() {
+            return Err(AppError::Config(format!(
+                "清除 Antigravity 登录失败（security 退出码 {:?}）",
+                output.status.code()
+            )));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -396,7 +422,8 @@ mod wincred {
 
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
     use windows_sys::Win32::Security::Credentials::{
-        CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+        CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE,
+        CRED_TYPE_GENERIC,
     };
 
     use crate::error::AppError;
@@ -472,6 +499,23 @@ mod wincred {
         }
         Ok(())
     }
+
+    pub fn delete(service: &str, account: &str) -> Result<(), AppError> {
+        let target = target_name(service, account);
+        // SAFETY: target 以 0 结尾、在调用期间存活；CredDeleteW 只读不写它。
+        let ok = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
+        if ok == 0 {
+            // SAFETY: 紧跟在失败的系统调用之后取错误码。
+            let code = unsafe { GetLastError() };
+            if code == ERROR_NOT_FOUND {
+                return Ok(());
+            }
+            return Err(AppError::Config(format!(
+                "清除 Antigravity 登录失败（Windows 错误码 {code}）"
+            )));
+        }
+        Ok(())
+    }
 }
 
 impl AgyLoginStore for SystemKeychain {
@@ -515,6 +559,25 @@ impl AgyLoginStore for SystemKeychain {
         #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
         {
             let _ = value;
+            Err(unsupported_error())
+        }
+    }
+
+    fn delete(&self) -> Result<(), AppError> {
+        #[cfg(target_os = "macos")]
+        {
+            macos::delete(self.service, self.account)
+        }
+        #[cfg(windows)]
+        {
+            wincred::delete(self.service, self.account)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            linux::delete(self.service, self.account)
+        }
+        #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+        {
             Err(unsupported_error())
         }
     }
@@ -616,6 +679,14 @@ mod tests {
             *self.value.lock().unwrap() = Some(value.to_string());
             Ok(())
         }
+
+        fn delete(&self) -> Result<(), AppError> {
+            if *self.unavailable.lock().unwrap() || *self.write_fails.lock().unwrap() {
+                return Err(AppError::Config("keychain delete failed".into()));
+            }
+            *self.value.lock().unwrap() = None;
+            Ok(())
+        }
     }
 
     #[test]
@@ -681,6 +752,16 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         login.sync_fallback(&alice).unwrap();
         assert!(!file.exists());
+
+        // delete() clears the keychain without removing an existing standalone fallback file.
+        std::fs::write(&file, serde_json::to_vec(&bob).unwrap()).unwrap();
+        assert!(login.read().unwrap().is_some());
+        login.delete().unwrap();
+        assert!(login.read().unwrap().is_none());
+        assert_eq!(
+            decode(&std::fs::read_to_string(&file).unwrap()).unwrap(),
+            bob
+        );
 
         // An unavailable keychain is reported as such, never papered over with the file.
         *keychain.unavailable.lock().unwrap() = true;
