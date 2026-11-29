@@ -5106,6 +5106,7 @@ fn app_and_pricing_filters_use_matching_indexes() -> Result<(), AppError> {
     let filter = UsageFilter {
         app_type: Some("claude"),
         provider_name: None,
+        account_id: None,
         model: None,
         pricing: OnceCell::new(),
     };
@@ -5189,6 +5190,144 @@ fn pricing_snapshot_matches_sql_and_refreshes_after_mutations() -> Result<(), Ap
             .unwrap()
             .0,
         "9"
+    );
+    Ok(())
+}
+
+#[test]
+fn account_filter_uses_detail_rows_and_never_unscoped_rollups() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let created = local_ts(2026, 6, 10, 10, 0, 0);
+    db.gateway_upsert_provider(&crate::gateway::types::GatewayProvider {
+        id: "provider-a".into(),
+        name: "Provider A".into(),
+        protocol: crate::gateway::types::UpstreamProtocol::AnthropicMessages,
+        base_url: "https://provider-a.example".into(),
+        headers: std::collections::BTreeMap::new(),
+        proxy_url: None,
+        extra_body: serde_json::json!({}),
+        enabled: true,
+        source_kind: None,
+        source_ref: None,
+        source_fingerprint: None,
+        created_at: created,
+        updated_at: created,
+    })?;
+    db.gateway_upsert_account(&crate::gateway::types::GatewayAccount {
+        id: "account-a".into(),
+        provider_id: "provider-a".into(),
+        label: "Account A".into(),
+        kind: crate::gateway::types::GatewayCredentialKind::ApiKey,
+        credential_key: "credential-a".into(),
+        auth_provider: None,
+        managed_account_id: None,
+        enabled: true,
+        weight: 1,
+        priority: 0,
+        draining: false,
+        source_kind: None,
+        source_ref: None,
+        source_fingerprint: None,
+        created_at: created,
+        updated_at: created,
+    })?;
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model,
+                gateway_account_id, input_tokens, output_tokens, cache_read_tokens,
+                cache_creation_tokens, input_cost_usd, output_cost_usd,
+                cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
+                latency_ms, status_code, created_at, data_source
+             ) VALUES ('a1', 'provider-a', 'claude', 'model-a', 'model-a',
+                       'account-a', 10, 5, 0, 0, '0', '0', '0', '0', '1',
+                       100, 200, ?1, 'proxy')",
+            params![created],
+        )?;
+        conn.execute(
+            "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model,
+                gateway_account_id, input_tokens, output_tokens, cache_read_tokens,
+                cache_creation_tokens, input_cost_usd, output_cost_usd,
+                cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
+                latency_ms, status_code, created_at, data_source
+             ) VALUES ('a2', 'provider-a', 'claude', 'model-a', 'model-a',
+                       'account-b', 20, 10, 0, 0, '0', '0', '0', '0', '2',
+                       100, 200, ?1, 'proxy')",
+            params![created],
+        )?;
+        // 日汇总没有账号维度：这条若被带入，账号筛选会把无关用量算进来。
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                date, app_type, provider_id, model, request_count, success_count,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                total_cost_usd, avg_latency_ms
+             ) VALUES ('2026-06-10', 'claude', 'provider-a', 'model-a', 99, 99,
+                       999, 999, 0, 0, '999', 100)",
+            [],
+        )?;
+    }
+
+    let start = local_ts(2026, 6, 10, 0, 0, 0);
+    let end = local_ts(2026, 6, 10, 23, 59, 59);
+    let summary = db.get_usage_summary_with_account(
+        Some(start),
+        Some(end),
+        Some("claude"),
+        None,
+        Some("account-a"),
+        None,
+    )?;
+    assert_eq!(summary.total_requests, 1);
+    assert_eq!(summary.total_cost, "1.000000");
+    let by_app = db.get_usage_summary_by_app_with_account(
+        Some(start),
+        Some(end),
+        None,
+        Some("account-a"),
+        None,
+    )?;
+    assert_eq!(by_app[0].summary.total_requests, 1);
+    let providers = db.get_provider_stats_with_account(
+        Some(start),
+        Some(end),
+        Some("claude"),
+        None,
+        Some("account-a"),
+        None,
+    )?;
+    assert_eq!(providers.iter().map(|p| p.request_count).sum::<u64>(), 1);
+    let models = db.get_model_stats_with_account(
+        Some(start),
+        Some(end),
+        Some("claude"),
+        None,
+        Some("account-a"),
+        None,
+    )?;
+    assert_eq!(models.iter().map(|m| m.request_count).sum::<u64>(), 1);
+    let trends = db.get_daily_trends_with_account(
+        Some(start),
+        Some(end),
+        Some("claude"),
+        None,
+        Some("account-a"),
+        None,
+    )?;
+    assert_eq!(trends.iter().map(|t| t.request_count).sum::<u64>(), 1);
+    let logs = db.get_request_logs(
+        &LogFilters {
+            account_id: Some("account-a".into()),
+            ..Default::default()
+        },
+        0,
+        10,
+    )?;
+    assert_eq!(logs.total, 1);
+    assert_eq!(
+        logs.data[0].gateway_account_name.as_deref(),
+        Some("Account A")
     );
     Ok(())
 }

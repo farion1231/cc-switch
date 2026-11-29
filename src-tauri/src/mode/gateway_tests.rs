@@ -61,6 +61,8 @@ fn seed_catalog(state: &AppState) {
             name: "Coding".into(),
             description: None,
             default_model_id: Some("m".into()),
+            role_mapping: Default::default(),
+            gateway_policy: Default::default(),
             model_policy: crate::gateway::types::ModelRoutePolicy::default(),
             account_policy: crate::gateway::types::AccountRoutePolicy::default(),
             stage_mode: crate::gateway::types::StageMode::Separate,
@@ -126,6 +128,48 @@ async fn claude_attach_writes_gateway_url_and_detach_restores_direct() {
     );
     assert_eq!(settings["env"]["ANTHROPIC_AUTH_TOKEN"], json!("sk-direct"));
     assert_eq!(mode_state(&AppType::Claude).mode, Some(Mode::Direct));
+}
+
+#[tokio::test]
+#[serial]
+async fn claude_attach_switches_from_route_mode_to_gateway_projection() {
+    let home = TempUserHome::new();
+    let _ = home;
+    let db = Arc::new(crate::database::Database::memory().unwrap());
+    let mut proxy = db.get_global_proxy_config().await.unwrap();
+    proxy.listen_port = 0;
+    db.update_global_proxy_config(proxy).await.unwrap();
+    let state = AppState::new(db.clone());
+    seed_claude_direct(&state);
+    seed_catalog(&state);
+
+    crate::mode::controller::enter_with_route(&state, &AppType::Claude, false, Some("direct"))
+        .await
+        .expect("enter route");
+    assert_eq!(mode_state(&AppType::Claude).mode, Some(Mode::Proxy));
+
+    attach(&state, &AppType::Claude)
+        .await
+        .expect("attach gateway");
+
+    let settings: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(get_claude_settings_path()).unwrap()).unwrap();
+    assert!(
+        settings["env"]["ANTHROPIC_BASE_URL"]
+            .as_str()
+            .unwrap()
+            .ends_with("/gateway"),
+        "gateway attach must replace the route base URL: {settings}"
+    );
+    assert_eq!(
+        settings["modelPicker"]["options"][0]["model"],
+        json!("coding"),
+        "gateway attach must publish the selected group catalog: {settings}"
+    );
+    let mode = mode_state(&AppType::Claude);
+    assert_eq!(mode.mode, Some(Mode::Gateway));
+    assert!(mode.attached);
+    assert_eq!(mode.proxy_route, None);
 }
 
 #[tokio::test]

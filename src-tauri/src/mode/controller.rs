@@ -44,7 +44,7 @@ use super::contract;
 use super::current::{self, Purpose};
 use super::operation;
 use super::stack::{self, StackModel, StackView};
-use super::state::{op, Contract, Mode, ModeState, PendingTarget, StackState};
+use super::state::{self, op, Contract, Mode, ModeState, PendingTarget, StackState};
 
 /// 有路由模式的应用（[`AppSpec::route_mode`](crate::app_config::AppSpec::route_mode)）：本地路由的
 /// 在前，Claude Desktop 在最后（它经同一个路由服务转发，只是没有故障转移）。
@@ -767,13 +767,6 @@ async fn try_enter_with_route(
     route: Option<&str>,
 ) -> Result<(), String> {
     require_proxy_app(app)?;
-    if stack_mode && !app.spec().stack {
-        return Err(format!(
-            "{} 不支持聚合模式 ({} does not support the Aggregation mode)",
-            app.as_str(),
-            app.as_str()
-        ));
-    }
     let explicit = match route {
         Some(id) => {
             let target = provider(state, app, id)?.ok_or_else(|| format!("供应商不存在: {id}"))?;
@@ -1781,14 +1774,28 @@ pub async fn startup(state: &AppState) {
 
 async fn startup_app(state: &AppState, app: &AppType) -> Result<(), String> {
     let had_backup = drain_legacy_backup(state, app).await;
+    // 聚合模式已从产品下线：旧设备上的聚合开关在启动时关闭，成员名单与 key 保留。
+    if state::disable_stack(&DeviceStore::for_device(), app.as_str()).map_err(err)? {
+        log::info!(
+            "[MODE] {} 的聚合模式已下线，启动时退回路由模式",
+            app.as_str()
+        );
+    }
     let mut mode = current::mode_state(app);
     if mode.is_gateway() {
         // 网关模式：重启后重新启动本地服务并重写客户端投影；不再经过既有代理路由逻辑，
-        // 它没有单一的“当前供应商”。
+        // 它没有单一的“当前供应商”。旧开发版可能留下网关状态但客户端投影仍是路由配置；
+        // 重新投影失败时也不要让服务因“没有应用使用”被回收。
         if !state.proxy_service.is_running().await {
             state.proxy_service.start().await?;
         }
-        crate::mode::gateway::attach(state, app).await?;
+        if let Err(error) = crate::mode::gateway::attach(state, app).await {
+            log::warn!(
+                "[MODE] {} 启动时重新接上网关失败，保留服务运行: {}",
+                app.as_str(),
+                crate::error_for_log(&error)
+            );
+        }
         return Ok(());
     }
     // 新版自己接上时写的占位符不算遗留物（比如重启更新时没来得及分离）。
@@ -1986,6 +1993,7 @@ pub fn app_mode_view(state: &AppState, app: &AppType) -> Result<AppModeView, Str
     } else if !mode.is_proxy() {
         "direct"
     } else if app.spec().stack && settled_stack(app)?.enabled {
+        // 旧设备尚未迁移时仍按聚合显示；启动迁移会关闭开关并转为路由。
         "stack"
     } else {
         "route"

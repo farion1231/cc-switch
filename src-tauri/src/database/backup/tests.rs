@@ -2678,5 +2678,6 @@ fn sync_snapshot_excludes_gateway_secrets_tokens_and_runtime_state() -> Result<(
     assert_eq!(kept["api_key"], "keep-me");
     let provider = target.gateway_list_providers()?;
     assert_eq!(provider.len(), 1, "普通网关配置应随同步导入");
+    assert!(target.gateway_list_group_models("shared-group").is_ok());
     Ok(())
 }

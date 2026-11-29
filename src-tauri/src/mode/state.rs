@@ -423,6 +423,21 @@ pub fn stack_mode(store: &DeviceStore, app: &str) -> Result<bool, AppError> {
         .is_some_and(|state| state.mode == Some(Mode::Proxy) && state.stack.enabled))
 }
 
+/// 产品下线聚合后的启动迁移：只关闭 `stack.enabled`，保留成员与 key 登记簿，
+/// 以便回滚或后续清理时仍能还原用户原来的名单。
+pub fn disable_stack(store: &DeviceStore, app: &str) -> Result<bool, AppError> {
+    update(store, |state| {
+        let Some(entry) = state.apps.get_mut(app) else {
+            return false;
+        };
+        if !entry.stack.enabled {
+            return false;
+        }
+        entry.stack.enabled = false;
+        true
+    })
+}
+
 /// 有未完成操作的应用。
 pub fn apps_with_pending(store: &DeviceStore) -> Result<Vec<String>, AppError> {
     let _guard = state_lock().lock_recover();
@@ -509,6 +524,34 @@ mod tests {
                 .any(|name| name.starts_with("live-state.json.corrupt-")),
             "{names:?}"
         );
+    }
+
+    #[test]
+    fn disabling_stack_keeps_membership_and_keys_for_rollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DeviceStore::at(dir.path());
+        update(&store, |state| {
+            let entry = state.apps.entry("claude".into()).or_default();
+            entry.mode = Some(Mode::Proxy);
+            entry.attached = true;
+            entry.stack.enabled = true;
+            entry.stack.members = vec!["provider-a".into()];
+            entry.stack.keys.insert("ccs-1".into(), "provider-a".into());
+        })
+        .unwrap();
+
+        assert!(disable_stack(&store, "claude").unwrap());
+        let entry = stack(&store, "claude").unwrap();
+        assert!(!entry.enabled);
+        assert_eq!(entry.members, ["provider-a"]);
+        assert_eq!(
+            entry.keys.get("ccs-1").map(String::as_str),
+            Some("provider-a")
+        );
+        assert!(mode_state(&DeviceStore::at(dir.path()), "claude")
+            .unwrap()
+            .is_proxy());
+        assert!(!disable_stack(&store, "claude").unwrap());
     }
 
     #[cfg(unix)]

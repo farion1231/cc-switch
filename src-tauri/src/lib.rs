@@ -518,7 +518,8 @@ pub fn run() {
                 && payload.event() == tauri::webview::PageLoadEvent::Finished
                 && payload.url().scheme() != "about"
                 && !startup_page_handled.swap(true, Ordering::Relaxed)
-                && !crate::settings::get_settings().silent_startup
+                && (!crate::settings::get_settings().silent_startup
+                    || std::env::args().any(|arg| arg == "--show"))
             {
                 let window = webview.window();
                 if let Some(main) = webview.app_handle().get_webview_window("main") {
@@ -790,6 +791,12 @@ pub fn run() {
             }
 
             let app_state = AppState::new(db);
+
+            // 数据库一就绪就合并历史的同名/同上游供应商卡；放在任何可能提前返回的
+            // 窗口或单实例分支之前，保证每次启动只执行一次且必定执行。
+            if let Err(error) = app_state.db.gateway_consolidate_shared_providers() {
+                log::warn!("合并历史共享池供应商失败: {error}");
+            }
 
             // 设置 AppHandle 用于代理故障转移时的 UI 更新
             app_state.proxy_service.set_app_handle(app.handle().clone());
@@ -1229,6 +1236,7 @@ pub fn run() {
             // 冷启动补取：Windows/Linux 上插件在自身初始化时就解析了启动参数并发出事件，
             // macOS 的 Opened 也可能早于这里，都赶在上面的回调注册之前，只能从 get_current 取。
             // 万一两边都处理了同一条链接也无妨：暂存区只留最新一条，前端处理完就清除。
+            let force_show = std::env::args().any(|arg| arg == "--show");
             let mut startup_deeplink = false;
             match app.deep_link().get_current() {
                 Ok(Some(urls)) => {
@@ -1536,7 +1544,7 @@ pub fn run() {
                     } else {
                         log::info!("上次退出时在轻量模式，启动后已恢复");
                     }
-                } else if settings.silent_startup {
+                } else if settings.silent_startup && !force_show {
                     // 静默启动模式：保持窗口隐藏
                     if window.hide().is_ok() {
                         let _ = window.emit("main-window-visibility-changed", ());
@@ -1574,6 +1582,9 @@ pub fn run() {
             commands::gateway_get_overview,
             commands::gateway_get_status,
             commands::gateway_list_traces,
+            commands::gateway_sync_shared_providers,
+            commands::gateway_get_shared_pool,
+            commands::gateway_set_shared_provider,
             commands::gateway_list_providers,
             commands::gateway_list_accounts,
             commands::gateway_list_models,
@@ -1585,6 +1596,10 @@ pub fn run() {
             commands::gateway_delete_model,
             commands::gateway_delete_offering,
             commands::gateway_delete_group,
+            commands::gateway_fetch_provider_models,
+            commands::gateway_set_group_provider,
+            commands::gateway_reorder_accounts,
+            commands::gateway_reorder_groups,
             commands::gateway_reorder_group_members,
             commands::gateway_list_group_members,
             commands::gateway_get_agent_route,
@@ -1594,11 +1609,13 @@ pub fn run() {
             commands::gateway_upsert_model,
             commands::gateway_upsert_offering,
             commands::gateway_upsert_group,
+            commands::gateway_list_group_models,
+            commands::gateway_upsert_group_model,
+            commands::gateway_delete_group_model,
             commands::gateway_set_group_member,
             commands::gateway_set_agent_route,
             commands::gateway_ensure_token,
             commands::gateway_rotate_token,
-            commands::gateway_models_json,
             commands::gateway_validate_model_policy,
             commands::gateway_validate_account_policy,
             commands::gateway_upgrade_accounts_from_agent_providers,
@@ -1851,6 +1868,7 @@ pub fn run() {
             commands::get_usage_trends,
             commands::get_usage_first_date,
             commands::get_provider_stats,
+            commands::get_gateway_account_stats,
             commands::get_model_stats,
             commands::get_request_logs,
             commands::get_request_detail,

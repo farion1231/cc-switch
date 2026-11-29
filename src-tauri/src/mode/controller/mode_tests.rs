@@ -4979,11 +4979,14 @@ async fn check_codex_proxy_compaction_preference(name: &str, capability: Option<
         let catalog = codex_catalog();
         ProviderService::update(&state, AppType::Codex, None, relay.clone()).unwrap();
         check(stack);
-        assert_eq!(codex_catalog(), catalog);
+        if !stack {
+            assert_eq!(codex_catalog(), catalog);
+        }
         detach_all(&state).await;
         startup(&state).await;
-        check(stack);
-        assert_eq!(codex_catalog(), catalog);
+        // 聚合已下线：旧设备重启后不再恢复聚合投影，自动退回路由。
+        assert!(!crate::mode::stack::stack_mode_now(&AppType::Codex));
+        check(false);
 
         // Switching off must remove a previously projected capability rather than
         // retaining the outgoing provider's opt-in in the shared custom table.
@@ -5149,12 +5152,10 @@ async fn codex_custom_context_windows_survive_updates_and_restart() {
     relay.settings_config["modelCatalog"]["models"][0]["contextWindow"] = json!(750_000);
     ProviderService::update(&state, AppType::Codex, None, relay).unwrap();
     check(750_000, true);
-    let catalog = codex_catalog();
     detach_all(&state).await;
     startup(&state).await;
-    check(750_000, true);
-    assert_eq!(codex_catalog(), catalog);
-    set_codex_member(&state, "gemini", false).await;
+    // 聚合已下线：重启后的第一次恢复是路由投影，聚合成员不再发布。
+    assert!(!crate::mode::stack::stack_mode_now(&AppType::Codex));
     check(750_000, false);
     exit(&state, &AppType::Codex).await.unwrap();
 }

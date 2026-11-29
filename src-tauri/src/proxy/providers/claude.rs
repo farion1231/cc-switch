@@ -435,9 +435,15 @@ pub fn transform_claude_request_for_api_format(
             // Codex OAuth (ChatGPT Plus/Pro 反代) 需要在请求体里强制 store: false
             // + include: ["reasoning.encrypted_content"]，由 transform 层统一处理。
             let codex_fast_mode = provider.codex_fast_mode_enabled();
+            let prompt_cache_key =
+                if super::codex::should_send_codex_chat_prompt_cache_key(provider) {
+                    cache_key
+                } else {
+                    None
+                };
             let mut result = super::transform_responses::anthropic_to_responses(
                 body,
-                cache_key,
+                prompt_cache_key,
                 is_codex_oauth,
                 codex_fast_mode,
             )?;

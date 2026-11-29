@@ -81,13 +81,14 @@ pub async fn set_proxy_takeover_for_app(
 ) -> Result<(), String> {
     let app = require_mode_app(&app_type)?;
     if enabled {
-        crate::mode::controller::enter_with_route(
-            state.inner(),
-            &app,
-            stack.unwrap_or(false),
-            route.as_deref(),
-        )
-        .await
+        if stack.unwrap_or(false) {
+            return Err(format!(
+                "{} 的聚合模式已下线，请使用路由或统一网关 (Aggregation mode has been retired)",
+                app.as_str()
+            ));
+        }
+        crate::mode::controller::enter_with_route(state.inner(), &app, false, route.as_deref())
+            .await
     } else {
         crate::mode::controller::exit(state.inner(), &app).await
     }

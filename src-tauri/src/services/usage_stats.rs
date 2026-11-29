@@ -337,12 +337,22 @@ pub struct ModelStats {
     pub est_first_token_median_ms: Option<u64>,
 }
 
+/// 单个供应商账号在指定范围内的请求数。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderAccountStats {
+    pub account_id: String,
+    pub account_name: String,
+    pub request_count: u64,
+}
+
 /// 请求日志过滤器
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogFilters {
     pub app_type: Option<String>,
     pub provider_name: Option<String>,
+    pub account_id: Option<String>,
     pub model: Option<String>,
     pub status_code: Option<u16>,
     pub start_date: Option<i64>,
@@ -397,17 +407,23 @@ pub struct RequestLogDetail {
     /// 写入时实际用于计价的模型名。None = v11 前的历史行，"" = 未计价的错误行。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pricing_model: Option<String>,
+    /// 统一网关命中的账号。直连请求为 None。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway_account_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway_account_name: Option<String>,
 }
 
-/// 把 27 列的查询结果映射为 `RequestLogDetail`。
+/// 把 29 列的查询结果映射为 `RequestLogDetail`。
 ///
-/// 调用方的 SELECT **必须**按以下顺序返回 27 列：
+/// 调用方的 SELECT **必须**按以下顺序返回 29 列：
 /// `request_id, provider_id, provider_name, app_type, model, request_model,
 ///  cost_multiplier, input_tokens, output_tokens, cache_read_tokens,
 ///  cache_creation_tokens, input_cost_usd, output_cost_usd, cache_read_cost_usd,
 ///  cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
 ///  first_token_ms, duration_ms, status_code, error_message, created_at,
-///  data_source, pricing_model, input_token_semantics, fresh_input_sql(..)`
+///  data_source, pricing_model, input_token_semantics, fresh_input_sql(..),
+///  gateway_account_id, gateway_account_name(..)`
 ///
 /// 不需要 provider_name 时（如 backfill）SELECT `NULL AS provider_name` 占位即可。
 fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<RequestLogDetail> {
@@ -441,6 +457,8 @@ fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reques
         pricing_model: row.get(24)?,
         input_token_semantics: row.get::<_, i64>(25)?,
         fresh_input_tokens: row.get::<_, i64>(26)? as u32,
+        gateway_account_id: row.get(27)?,
+        gateway_account_name: row.get(28)?,
     })
 }
 
@@ -571,6 +589,7 @@ impl SqlWhere {
 struct UsageFilter<'a> {
     app_type: Option<&'a str>,
     provider_name: Option<&'a str>,
+    account_id: Option<&'a str>,
     model: Option<&'a str>,
     pricing: OnceCell<PricingCatalog>,
 }
@@ -608,6 +627,12 @@ impl UsageFilter<'_> {
             conditions.push(
                 format!("{} = ?", provider_name_coalesce(log_alias, provider_alias)),
                 name.to_string(),
+            );
+        }
+        if let Some(account_id) = self.account_id {
+            conditions.push(
+                format!("{log_alias}.gateway_account_id = ?"),
+                account_id.to_string(),
             );
         }
         if let Some(model) = self.model {
@@ -670,6 +695,11 @@ impl UsageFilter<'_> {
         bounds: &RollupDateBounds,
     ) -> Result<SqlWhere, AppError> {
         let mut conditions = SqlWhere::default();
+        // 日汇总没有账号维度。启用账号筛选时只查明细，避免未筛选的汇总混入结果。
+        if self.account_id.is_some() {
+            conditions.push_condition("1 = 0");
+            return Ok(conditions);
+        }
         push_rollup_date_filters(&mut conditions, "r.date", bounds);
         self.push_to(conn, &mut conditions, "r", "p2")?;
         Ok(conditions)
@@ -934,9 +964,10 @@ fn connection_total_changes(conn: &Connection) -> Result<u64, AppError> {
 
 fn log_count_cache_key(filters: &LogFilters) -> String {
     format!(
-        "{:?}|{:?}|{:?}|{:?}|{:?}",
+        "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
         filters.app_type,
         filters.provider_name,
+        filters.account_id,
         filters.model,
         filters.status_code,
         filters.start_date
@@ -1238,6 +1269,7 @@ fn local_day_start_rfc3339(day: NaiveDate) -> String {
 
 impl Database {
     /// 获取使用量汇总
+    /// 获取使用量汇总（不带账号筛选；现有调用方保持原签名）。
     pub fn get_usage_summary(
         &self,
         start_date: Option<i64>,
@@ -1246,11 +1278,31 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<UsageSummary, AppError> {
+        self.get_usage_summary_with_account(
+            start_date,
+            end_date,
+            app_type,
+            provider_name,
+            None,
+            model,
+        )
+    }
+
+    pub fn get_usage_summary_with_account(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        account_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<UsageSummary, AppError> {
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
             app_type,
             provider_name,
+            account_id,
             model,
             pricing: OnceCell::new(),
         };
@@ -1355,11 +1407,23 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<UsageSummaryByApp>, AppError> {
+        self.get_usage_summary_by_app_with_account(start_date, end_date, provider_name, None, model)
+    }
+
+    pub fn get_usage_summary_by_app_with_account(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        provider_name: Option<&str>,
+        account_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Vec<UsageSummaryByApp>, AppError> {
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
             app_type: None,
             provider_name,
+            account_id,
             model,
             pricing: OnceCell::new(),
         };
@@ -1482,10 +1546,30 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<DailyStats>, AppError> {
+        self.get_daily_trends_with_account(
+            start_date,
+            end_date,
+            app_type,
+            provider_name,
+            None,
+            model,
+        )
+    }
+
+    pub fn get_daily_trends_with_account(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        account_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Vec<DailyStats>, AppError> {
         let conn = lock_conn!(self.conn);
         let filter = UsageFilter {
             app_type,
             provider_name,
+            account_id,
             model,
             pricing: OnceCell::new(),
         };
@@ -1763,11 +1847,22 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Option<String>, AppError> {
+        self.get_first_usage_date_with_account(app_type, provider_name, None, model)
+    }
+
+    pub fn get_first_usage_date_with_account(
+        &self,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        account_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Option<String>, AppError> {
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
             app_type,
             provider_name,
+            account_id,
             model,
             pricing: OnceCell::new(),
         };
@@ -1822,11 +1917,31 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<ProviderStats>, AppError> {
+        self.get_provider_stats_with_account(
+            start_date,
+            end_date,
+            app_type,
+            provider_name,
+            None,
+            model,
+        )
+    }
+
+    pub fn get_provider_stats_with_account(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        account_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Vec<ProviderStats>, AppError> {
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
             app_type,
             provider_name,
+            account_id,
             model,
             pricing: OnceCell::new(),
         };
@@ -1977,11 +2092,31 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<ModelStats>, AppError> {
+        self.get_model_stats_with_account(
+            start_date,
+            end_date,
+            app_type,
+            provider_name,
+            None,
+            model,
+        )
+    }
+
+    pub fn get_model_stats_with_account(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        account_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Vec<ModelStats>, AppError> {
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
             app_type,
             provider_name,
+            account_id,
             model,
             pricing: OnceCell::new(),
         };
@@ -2178,6 +2313,59 @@ impl Database {
         Ok(stats)
     }
 
+    /// 指定范围内的网关账号请求数。日汇总没有账号维度，只查明细日志。
+    pub fn get_gateway_account_stats(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+    ) -> Result<Vec<ProviderAccountStats>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let filter = UsageFilter {
+            app_type,
+            provider_name,
+            account_id: None,
+            model: None,
+            pricing: OnceCell::new(),
+        };
+        let mut conditions = SqlWhere::default();
+        conditions.push_condition(effective_usage_log_filter_for_range(
+            &conn, "l", start_date, end_date,
+        )?);
+        if let Some(start) = start_date {
+            conditions.push("l.created_at >= ?", start);
+        }
+        if let Some(end) = end_date {
+            conditions.push("l.created_at <= ?", end);
+        }
+        filter.push_to(&conn, &mut conditions, "l", "p")?;
+        conditions.push_condition("l.gateway_account_id IS NOT NULL");
+        let (where_clause, params) = conditions.into_where();
+        let join = filter.join("l", "p");
+        let sql = format!(
+            "SELECT l.gateway_account_id, COALESCE(ga.label, l.gateway_account_id),
+                    COUNT(*) AS request_count
+             FROM proxy_request_logs l
+             {join}
+             LEFT JOIN gateway_accounts ga ON l.gateway_account_id = ga.id
+             {where_clause}
+             GROUP BY l.gateway_account_id
+             ORDER BY request_count DESC, COALESCE(ga.label, l.gateway_account_id) ASC"
+        );
+        let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(refs.as_slice(), |row| {
+            Ok(ProviderAccountStats {
+                account_id: row.get(0)?,
+                account_name: row.get(1)?,
+                request_count: row.get::<_, i64>(2)?.max(0) as u64,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| AppError::Database(e.to_string()))
+    }
+
     /// 获取请求日志列表（分页）
     pub fn get_request_logs(
         &self,
@@ -2190,6 +2378,7 @@ impl Database {
         let filter = UsageFilter {
             app_type: filters.app_type.as_deref(),
             provider_name: filters.provider_name.as_deref(),
+            account_id: filters.account_id.as_deref(),
             model: filters.model.as_deref(),
             pricing: OnceCell::new(),
         };
@@ -2256,9 +2445,11 @@ impl Database {
                     l.input_cost_usd, l.output_cost_usd, l.cache_read_cost_usd, l.cache_creation_cost_usd, l.total_cost_usd,
                     l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
                     l.status_code, l.error_message, l.created_at, l.data_source, l.pricing_model,
-                    l.input_token_semantics, {logs_fresh_input} AS fresh_input_tokens
+                    l.input_token_semantics, {logs_fresh_input} AS fresh_input_tokens,
+                    l.gateway_account_id, ga.label AS gateway_account_name
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
+             LEFT JOIN gateway_accounts ga ON l.gateway_account_id = ga.id
              {where_clause}
              ORDER BY l.created_at DESC
              LIMIT ? OFFSET ?"
@@ -2301,9 +2492,11 @@ impl Database {
                     l.input_cost_usd, l.output_cost_usd, l.cache_read_cost_usd, l.cache_creation_cost_usd, l.total_cost_usd,
                     l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
                     l.status_code, l.error_message, l.created_at, l.data_source, l.pricing_model,
-                    l.input_token_semantics, {detail_fresh_input} AS fresh_input_tokens
+                    l.input_token_semantics, {detail_fresh_input} AS fresh_input_tokens,
+                    l.gateway_account_id, ga.label AS gateway_account_name
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
+             LEFT JOIN gateway_accounts ga ON l.gateway_account_id = ga.id
              WHERE l.request_id = ?"
         );
         let result = conn.query_row(&detail_sql, [request_id], row_to_request_log_detail);
@@ -2357,7 +2550,9 @@ impl Database {
                         cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
                         first_token_ms, duration_ms, status_code, error_message, created_at,
                         data_source, pricing_model, input_token_semantics,
-                        {fresh_input} AS fresh_input_tokens
+                        {fresh_input} AS fresh_input_tokens,
+                        gateway_account_id,
+                        CASE WHEN gateway_account_id IS NULL THEN NULL ELSE gateway_account_id END
              FROM proxy_request_logs
              WHERE CAST(total_cost_usd AS REAL) <= 0
                AND (input_tokens > 0 OR output_tokens > 0

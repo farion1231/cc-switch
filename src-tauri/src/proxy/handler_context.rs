@@ -78,6 +78,8 @@ pub struct RequestContext {
     pub privacy_filter_config: PrivacyFilterConfig,
     /// Stack 模型的请求（`mode::stack`）：直达 Stack 里的那一家，不读也不写任何路由状态。
     pub is_stack: bool,
+    /// 统一网关请求的归属（组、模型、成员、账号）；直连请求为 None。
+    pub gateway_attribution: Option<crate::proxy::usage::logger::GatewayUsageAttribution>,
 }
 
 impl RequestContext {
@@ -255,6 +257,7 @@ impl RequestContext {
             copilot_optimizer_config,
             privacy_filter_config,
             is_stack,
+            gateway_attribution: None,
         })
     }
 
@@ -328,6 +331,7 @@ impl RequestContext {
             copilot_optimizer_config,
             privacy_filter_config,
             is_stack: true,
+            gateway_attribution: None,
         })
     }
 

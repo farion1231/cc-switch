@@ -11,7 +11,8 @@ use crate::gateway::policy::{
 };
 use crate::gateway::types::{
     GatewayAccount, GatewayAccountState, GatewayAgentRoute, GatewayGroup, GatewayGroupMember,
-    GatewayKey, GatewayModel, GatewayOffering, GatewayProvider, StageMode, UpstreamProtocol,
+    GatewayGroupModel, GatewayKey, GatewayModel, GatewayOffering, GatewayProvider, StageMode,
+    UpstreamProtocol,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -216,14 +217,14 @@ fn upsert_account(conn: &Connection, account: &GatewayAccount) -> Result<(), App
     conn.execute(
         "INSERT INTO gateway_accounts (
             id, provider_id, label, kind, credential_key, auth_provider, managed_account_id,
-            enabled, weight, draining, source_kind, source_ref, source_fingerprint,
+            enabled, weight, priority, draining, source_kind, source_ref, source_fingerprint,
             created_at, updated_at
-         ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+         ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
          ON CONFLICT(id) DO UPDATE SET
             provider_id=excluded.provider_id, label=excluded.label, kind=excluded.kind,
             credential_key=excluded.credential_key, auth_provider=excluded.auth_provider,
             managed_account_id=excluded.managed_account_id, enabled=excluded.enabled,
-            weight=excluded.weight, draining=excluded.draining,
+            weight=excluded.weight, priority=excluded.priority, draining=excluded.draining,
             source_kind=excluded.source_kind, source_ref=excluded.source_ref,
             source_fingerprint=excluded.source_fingerprint, updated_at=excluded.updated_at",
         params![
@@ -236,6 +237,7 @@ fn upsert_account(conn: &Connection, account: &GatewayAccount) -> Result<(), App
             account.managed_account_id,
             account.enabled,
             account.weight,
+            account.priority,
             account.draining,
             account.source_kind,
             account.source_ref,
@@ -249,6 +251,59 @@ fn upsert_account(conn: &Connection, account: &GatewayAccount) -> Result<(), App
 }
 
 impl Database {
+    /// 共享池的供应商级开关。与模型映射分离：订阅供应商可以还没有 offering，
+    /// 仍然能被选中并保持选中；重新同步来源也不会覆盖用户的手动选择。
+    pub fn gateway_set_shared_provider_record(
+        &self,
+        provider_id: &str,
+        enabled: bool,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "INSERT INTO gateway_shared_providers (provider_id, enabled, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(provider_id) DO UPDATE SET
+                enabled=excluded.enabled, updated_at=excluded.updated_at",
+            params![provider_id, enabled, chrono::Utc::now().timestamp()],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn gateway_shared_provider_records(&self) -> Result<Vec<String>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare(
+                "SELECT provider_id FROM gateway_shared_providers
+                 WHERE enabled = 1 ORDER BY provider_id",
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| AppError::Database(e.to_string()))
+    }
+
+    /// 读取单个供应商的共享开关；没有记录时返回 `None`（按首次同步处理）。
+    pub fn gateway_shared_provider_enabled(
+        &self,
+        provider_id: &str,
+    ) -> Result<Option<bool>, AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.query_row(
+            "SELECT enabled FROM gateway_shared_providers WHERE provider_id = ?1",
+            params![provider_id],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()
+        .map_err(|e| AppError::Database(e.to_string()))
+    }
+
+    pub fn gateway_consolidate_shared_providers(&self) -> Result<(), AppError> {
+        crate::gateway::import::consolidate_shared_providers(self)
+    }
+
     pub fn gateway_upsert_provider(&self, provider: &GatewayProvider) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         upsert_provider(&conn, provider)
@@ -362,6 +417,8 @@ impl Database {
     }
 
     pub fn gateway_upsert_group(&self, group: &GatewayGroup) -> Result<(), AppError> {
+        validate_model_policy(&group.gateway_policy)
+            .map_err(|error| AppError::InvalidInput(format!("网关层策略无效: {error}")))?;
         validate_model_policy(&group.model_policy)
             .map_err(|error| AppError::InvalidInput(format!("模型层策略无效: {error}")))?;
         validate_account_policy(&group.account_policy)
@@ -374,13 +431,16 @@ impl Database {
         let conn = lock_conn!(self.conn);
         conn.execute(
             "INSERT INTO gateway_groups (
-                id, client_id, name, description, default_model_id, model_policy_json,
-                account_policy_json, stage_mode, auto_generated, source_model_id, enabled,
-                created_at, updated_at
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                id, client_id, name, description, default_model_id, role_mapping_json,
+                gateway_policy_json, model_policy_json, account_policy_json, stage_mode,
+                auto_generated, source_model_id, enabled, created_at, updated_at
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
              ON CONFLICT(id) DO UPDATE SET
                 client_id=excluded.client_id, name=excluded.name, description=excluded.description,
-                default_model_id=excluded.default_model_id, model_policy_json=excluded.model_policy_json,
+                default_model_id=excluded.default_model_id,
+                role_mapping_json=excluded.role_mapping_json,
+                gateway_policy_json=excluded.gateway_policy_json,
+                model_policy_json=excluded.model_policy_json,
                 account_policy_json=excluded.account_policy_json, stage_mode=excluded.stage_mode,
                 auto_generated=excluded.auto_generated, source_model_id=excluded.source_model_id,
                 enabled=excluded.enabled, updated_at=excluded.updated_at",
@@ -390,6 +450,8 @@ impl Database {
                 group.name,
                 group.description,
                 group.default_model_id,
+                encode_json(&group.role_mapping)?,
+                encode_json(&group.gateway_policy)?,
                 encode_json(&group.model_policy)?,
                 encode_json(&group.account_policy)?,
                 match group.stage_mode {
@@ -411,10 +473,13 @@ impl Database {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare(
-                "SELECT id, client_id, name, description, default_model_id, model_policy_json,
-                        account_policy_json, stage_mode, auto_generated, source_model_id, enabled,
-                        created_at, updated_at
-                 FROM gateway_groups ORDER BY name, id",
+                "SELECT id, client_id, name, description, default_model_id, role_mapping_json,
+                        gateway_policy_json, model_policy_json, account_policy_json, stage_mode,
+                        auto_generated, source_model_id, enabled, created_at, updated_at
+                 FROM gateway_groups
+                 ORDER BY COALESCE((SELECT sort_order FROM gateway_group_order o
+                                    WHERE o.group_id = gateway_groups.id), 999999),
+                          name, id",
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
         let rows = stmt
@@ -425,14 +490,16 @@ impl Database {
                     name: row.get(2)?,
                     description: row.get(3)?,
                     default_model_id: row.get(4)?,
-                    model_policy: json_column(row, 5, "gateway_groups")?,
-                    account_policy: json_column(row, 6, "gateway_groups")?,
-                    stage_mode: decode_stage_mode(&row.get::<_, String>(7)?)?,
-                    auto_generated: row.get(8)?,
-                    source_model_id: row.get(9)?,
-                    enabled: row.get(10)?,
-                    created_at: row.get(11)?,
-                    updated_at: row.get(12)?,
+                    role_mapping: json_column(row, 5, "gateway_groups")?,
+                    gateway_policy: json_column(row, 6, "gateway_groups")?,
+                    model_policy: json_column(row, 7, "gateway_groups")?,
+                    account_policy: json_column(row, 8, "gateway_groups")?,
+                    stage_mode: decode_stage_mode(&row.get::<_, String>(9)?)?,
+                    auto_generated: row.get(10)?,
+                    source_model_id: row.get(11)?,
+                    enabled: row.get(12)?,
+                    created_at: row.get(13)?,
+                    updated_at: row.get(14)?,
                 })
             })
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -440,20 +507,94 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))
     }
 
+    pub fn gateway_upsert_group_model(
+        &self,
+        group_model: &GatewayGroupModel,
+    ) -> Result<(), AppError> {
+        validate_model_policy(&group_model.model_policy)
+            .map_err(|error| AppError::InvalidInput(format!("模型层策略无效: {error}")))?;
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "INSERT INTO gateway_group_models (
+                id, group_id, model_id, priority, weight, enabled, model_policy_json,
+                created_at, updated_at
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+             ON CONFLICT(group_id, model_id) DO UPDATE SET
+                priority=excluded.priority, weight=excluded.weight, enabled=excluded.enabled,
+                model_policy_json=excluded.model_policy_json, updated_at=excluded.updated_at",
+            params![
+                group_model.id,
+                group_model.group_id,
+                group_model.model_id,
+                group_model.priority,
+                group_model.weight,
+                group_model.enabled,
+                encode_json(&group_model.model_policy)?,
+                group_model.created_at,
+                group_model.updated_at,
+            ],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn gateway_list_group_models(
+        &self,
+        group_id: &str,
+    ) -> Result<Vec<GatewayGroupModel>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, group_id, model_id, priority, weight, enabled,
+                        model_policy_json, created_at, updated_at
+                 FROM gateway_group_models WHERE group_id = ?1 ORDER BY priority, id",
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![group_id], |row| {
+                Ok(GatewayGroupModel {
+                    id: row.get(0)?,
+                    group_id: row.get(1)?,
+                    model_id: row.get(2)?,
+                    priority: row.get(3)?,
+                    weight: row.get(4)?,
+                    enabled: row.get(5)?,
+                    model_policy: json_column(row, 6, "gateway_group_models")?,
+                    created_at: row.get(7)?,
+                    updated_at: row.get(8)?,
+                })
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| AppError::Database(e.to_string()))
+    }
+
+    pub fn gateway_delete_group_model(&self, id: &str) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "DELETE FROM gateway_group_models WHERE id = ?1",
+            params![id],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn gateway_set_group_member(&self, member: &GatewayGroupMember) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         conn.execute(
             "INSERT INTO gateway_group_members (
-                id, group_id, offering_id, priority, weight, enabled,
+                id, group_id, group_model_id, offering_id, priority, weight, enabled,
                 account_policy_override_json, created_at, updated_at
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
              ON CONFLICT(group_id, offering_id) DO UPDATE SET
+                group_model_id=excluded.group_model_id,
                 priority=excluded.priority, weight=excluded.weight, enabled=excluded.enabled,
                 account_policy_override_json=excluded.account_policy_override_json,
                 updated_at=excluded.updated_at",
             params![
                 member.id,
                 member.group_id,
+                member.group_model_id,
                 member.offering_id,
                 member.priority,
                 member.weight,
@@ -471,6 +612,62 @@ impl Database {
         Ok(())
     }
 
+    pub fn gateway_list_group_members_by_offering(
+        &self,
+        offering_id: &str,
+    ) -> Result<Vec<GatewayGroupMember>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, group_id, group_model_id, offering_id, priority, weight, enabled,
+                        account_policy_override_json, created_at, updated_at
+                 FROM gateway_group_members WHERE offering_id = ?1",
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![offering_id], |row| {
+                Ok(GatewayGroupMember {
+                    id: row.get(0)?,
+                    group_id: row.get(1)?,
+                    group_model_id: row.get(2)?,
+                    offering_id: row.get(3)?,
+                    priority: row.get(4)?,
+                    weight: row.get(5)?,
+                    enabled: row.get(6)?,
+                    account_policy_override: optional_json_column(row, 7, "gateway_group_members")?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| AppError::Database(e.to_string()))
+    }
+
+    pub fn gateway_repoint_group_member(
+        &self,
+        id: &str,
+        offering_id: &str,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "UPDATE gateway_group_members SET offering_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![offering_id, chrono::Utc::now().timestamp(), id],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn gateway_delete_group_member(&self, id: &str) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "DELETE FROM gateway_group_members WHERE id = ?1",
+            params![id],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn gateway_list_group_members(
         &self,
         group_id: &str,
@@ -478,7 +675,7 @@ impl Database {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare(
-                "SELECT id, group_id, offering_id, priority, weight, enabled,
+                "SELECT id, group_id, group_model_id, offering_id, priority, weight, enabled,
                         account_policy_override_json, created_at, updated_at
                  FROM gateway_group_members WHERE group_id = ?1 ORDER BY priority, id",
             )
@@ -488,13 +685,14 @@ impl Database {
                 Ok(GatewayGroupMember {
                     id: row.get(0)?,
                     group_id: row.get(1)?,
-                    offering_id: row.get(2)?,
-                    priority: row.get(3)?,
-                    weight: row.get(4)?,
-                    enabled: row.get(5)?,
-                    account_policy_override: optional_json_column(row, 6, "gateway_group_members")?,
-                    created_at: row.get(7)?,
-                    updated_at: row.get(8)?,
+                    group_model_id: row.get(2)?,
+                    offering_id: row.get(3)?,
+                    priority: row.get(4)?,
+                    weight: row.get(5)?,
+                    enabled: row.get(6)?,
+                    account_policy_override: optional_json_column(row, 7, "gateway_group_members")?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
                 })
             })
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -727,9 +925,9 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, provider_id, label, kind, credential_key, auth_provider,
-                        managed_account_id, enabled, weight, draining, source_kind, source_ref,
-                        source_fingerprint, created_at, updated_at
-                 FROM gateway_accounts ORDER BY provider_id, label, id",
+                        managed_account_id, enabled, weight, priority, draining, source_kind,
+                        source_ref, source_fingerprint, created_at, updated_at
+                 FROM gateway_accounts ORDER BY provider_id, priority, label, id",
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
         let rows = stmt
@@ -744,12 +942,13 @@ impl Database {
                     managed_account_id: row.get(6)?,
                     enabled: row.get(7)?,
                     weight: row.get(8)?,
-                    draining: row.get(9)?,
-                    source_kind: row.get(10)?,
-                    source_ref: row.get(11)?,
-                    source_fingerprint: row.get(12)?,
-                    created_at: row.get(13)?,
-                    updated_at: row.get(14)?,
+                    priority: row.get(9)?,
+                    draining: row.get(10)?,
+                    source_kind: row.get(11)?,
+                    source_ref: row.get(12)?,
+                    source_fingerprint: row.get(13)?,
+                    created_at: row.get(14)?,
+                    updated_at: row.get(15)?,
                 })
             })
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -785,10 +984,39 @@ impl Database {
         Ok(())
     }
 
+    /// 同供应商账号按给定顺序重排；只改 `priority`，不增删账号。
+    pub fn gateway_reorder_accounts(&self, ordered_ids: &[String]) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        let now = chrono::Utc::now().timestamp();
+        for (priority, id) in ordered_ids.iter().enumerate() {
+            conn.execute(
+                "UPDATE gateway_accounts SET priority = ?1, updated_at = ?2 WHERE id = ?3",
+                params![priority as i64, now, id],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        }
+        Ok(())
+    }
+
     pub fn gateway_delete_group(&self, id: &str) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         conn.execute("DELETE FROM gateway_groups WHERE id = ?1", params![id])
             .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    /// 网关页的路由组展示顺序。只写展示用的顺序表，不改策略或成员。
+    pub fn gateway_reorder_groups(&self, ordered_ids: &[String]) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        for (sort_order, id) in ordered_ids.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO gateway_group_order (group_id, sort_order)
+                 VALUES (?1, ?2)
+                 ON CONFLICT(group_id) DO UPDATE SET sort_order = excluded.sort_order",
+                params![id, sort_order as i64],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        }
         Ok(())
     }
 
@@ -938,6 +1166,8 @@ mod tests {
             name: "Group".into(),
             description: None,
             default_model_id: Some("m".into()),
+            role_mapping: Default::default(),
+            gateway_policy: Default::default(),
             model_policy: ModelRoutePolicy::default(),
             account_policy: AccountRoutePolicy::default(),
             stage_mode: StageMode::Separate,
@@ -955,6 +1185,7 @@ mod tests {
             priority: 0,
             weight: 1,
             enabled: true,
+            group_model_id: None,
             account_policy_override: None,
             created_at: 1,
             updated_at: 1,
@@ -1049,6 +1280,43 @@ mod tests {
         })
         .unwrap();
         assert_eq!(db.gateway_list_keys_for_agent("claude").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reordering_groups_changes_listing_order() {
+        let db = Database::memory().unwrap();
+        let group = |id: &str, name: &str| GatewayGroup {
+            id: id.into(),
+            client_id: name.to_lowercase(),
+            name: name.into(),
+            description: None,
+            default_model_id: None,
+            role_mapping: Default::default(),
+            gateway_policy: Default::default(),
+            model_policy: ModelRoutePolicy::default(),
+            account_policy: AccountRoutePolicy::default(),
+            stage_mode: StageMode::Separate,
+            auto_generated: false,
+            source_model_id: None,
+            enabled: true,
+            created_at: 1,
+            updated_at: 1,
+        };
+        db.gateway_upsert_group(&group("a", "Alpha")).unwrap();
+        db.gateway_upsert_group(&group("b", "Bravo")).unwrap();
+
+        // 未排序前按名称；写入展示顺序后按用户拖拽结果返回。
+        let ids = |db: &Database| {
+            db.gateway_list_groups()
+                .unwrap()
+                .into_iter()
+                .map(|group| group.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&db), vec!["a", "b"]);
+        db.gateway_reorder_groups(&["b".into(), "a".into()])
+            .unwrap();
+        assert_eq!(ids(&db), vec!["b", "a"]);
     }
 
     #[test]

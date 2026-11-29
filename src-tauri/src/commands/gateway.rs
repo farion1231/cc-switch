@@ -4,11 +4,11 @@
 //! `gateway::local_store` 写入设备本地文件。
 
 use crate::error::AppError;
-use crate::gateway::catalog::{claude_models_response, openai_models_response};
 use crate::gateway::local_store::{ensure_agent_token, rotate_agent_token};
 use crate::gateway::types::{
     AccountRoutePolicy, GatewayAccount, GatewayAgentRoute, GatewayGroup, GatewayGroupMember,
-    GatewayImportCandidate, GatewayModel, GatewayOffering, GatewayProvider, ModelRoutePolicy,
+    GatewayGroupModel, GatewayImportCandidate, GatewayModel, GatewayOffering, GatewayProvider,
+    ModelRoutePolicy,
 };
 use crate::store::AppState;
 use serde::Serialize;
@@ -116,6 +116,28 @@ pub async fn gateway_list_traces(
 }
 
 #[tauri::command]
+pub async fn gateway_get_shared_pool(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let db = state.db.clone();
+    db.run_blocking(crate::gateway::import::shared_provider_ids)
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_set_shared_provider(
+    state: tauri::State<'_, AppState>,
+    provider_id: String,
+    shared: bool,
+) -> Result<(), String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| crate::gateway::import::set_shared_provider(db, &provider_id, shared))
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
 pub async fn gateway_list_providers(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<GatewayProvider>, String> {
@@ -131,6 +153,19 @@ pub async fn gateway_list_accounts(
 ) -> Result<Vec<GatewayAccount>, String> {
     let db = state.db.clone();
     db.run_blocking(|db| db.gateway_list_accounts())
+        .await
+        .map_err(database_error)
+}
+
+/// 把 Claude Code / Codex 的现有供应商读取为共享引用，返回当前共享池。
+///
+/// 这个操作是幂等的；不复制供应商、账号或密钥，只刷新引用和模型映射。
+#[tauri::command]
+pub async fn gateway_sync_shared_providers(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<GatewayProvider>, String> {
+    let db = state.db.clone();
+    db.run_blocking(crate::gateway::import::sync_provider_sources)
         .await
         .map_err(database_error)
 }
@@ -232,6 +267,137 @@ pub async fn gateway_delete_group(
 ) -> Result<(), String> {
     let db = state.db.clone();
     db.run_blocking(move |db| db.gateway_delete_group(&group_id))
+        .await
+        .map_err(database_error)
+}
+
+/// 实时拉取某个网关供应商的模型列表。供应商来自 Agent 卡片时现读原卡片的
+/// 地址与凭据，不复制密钥；失败由调用方回退到已保存的 offering。
+#[tauri::command]
+pub async fn gateway_fetch_provider_models(
+    state: tauri::State<'_, AppState>,
+    provider_id: String,
+) -> Result<Vec<String>, String> {
+    let db = state.db.clone();
+    let provider = db
+        .run_blocking(move |db| {
+            db.gateway_list_providers()
+                .map(|items| items.into_iter().find(|item| item.id == provider_id))
+        })
+        .await
+        .map_err(database_error)?
+        .ok_or_else(|| "网关供应商不存在".to_string())?;
+    let accounts = state
+        .db
+        .clone()
+        .run_blocking(|db| db.gateway_list_accounts())
+        .await
+        .map_err(database_error)?;
+    let account = accounts
+        .into_iter()
+        .find(|account| account.provider_id == provider.id && account.enabled)
+        .ok_or_else(|| "这个供应商没有可用账号".to_string())?;
+    let (base_url, api_key, api_format) = if let Some(source) =
+        crate::gateway::executor::source_provider(&state.db, &account)
+            .map_err(|error| error.to_string())?
+    {
+        let app = account
+            .credential_key
+            .strip_prefix("source://")
+            .or_else(|| account.credential_key.strip_prefix("source-credential://"))
+            .and_then(|value| value.split_once(':'))
+            .and_then(|(app, _)| crate::app_config::AppType::from_str(app).ok())
+            .ok_or_else(|| "来源账号格式无效".to_string())?;
+        let (base_url, api_key) = source.resolve_usage_credentials(&app);
+        let format = source
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.api_format.clone())
+            .or_else(|| {
+                source
+                    .settings_config
+                    .get("api_format")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string)
+            });
+        (base_url, api_key, format)
+    } else {
+        let secret = state
+            .db
+            .gateway_get_secret(&account.credential_key)
+            .map_err(|error| error.to_string())?
+            .and_then(|value| {
+                value
+                    .get("api_key")
+                    .and_then(|key| key.as_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        (provider.base_url.clone(), secret, None)
+    };
+    if base_url.trim().is_empty() {
+        return Err("供应商没有可用的请求地址".to_string());
+    }
+    if api_key.trim().is_empty() {
+        return Err("供应商没有可用的 API Key".to_string());
+    }
+    let api_format = match provider.protocol {
+        crate::gateway::types::UpstreamProtocol::GeminiNative => {
+            Some("google-generative-ai".to_string())
+        }
+        crate::gateway::types::UpstreamProtocol::OpenAiChat
+        | crate::gateway::types::UpstreamProtocol::OpenAiResponses => {
+            Some("openai-responses".to_string())
+        }
+        crate::gateway::types::UpstreamProtocol::AnthropicMessages => api_format,
+    };
+    let models = crate::services::model_fetch::fetch_models(
+        &base_url,
+        &api_key,
+        false,
+        None,
+        None,
+        api_format.as_deref(),
+        None,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(models.into_iter().map(|model| model.id).collect())
+}
+
+#[tauri::command]
+pub async fn gateway_set_group_provider(
+    state: tauri::State<'_, AppState>,
+    group_id: String,
+    provider_id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| {
+        crate::gateway::service::set_group_provider(db, &group_id, &provider_id, enabled)
+    })
+    .await
+    .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_reorder_accounts(
+    state: tauri::State<'_, AppState>,
+    ordered_ids: Vec<String>,
+) -> Result<(), String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| db.gateway_reorder_accounts(&ordered_ids))
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_reorder_groups(
+    state: tauri::State<'_, AppState>,
+    ordered_ids: Vec<String>,
+) -> Result<(), String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| db.gateway_reorder_groups(&ordered_ids))
         .await
         .map_err(database_error)
 }
@@ -352,6 +518,39 @@ pub async fn gateway_upsert_group(
 }
 
 #[tauri::command]
+pub async fn gateway_list_group_models(
+    state: tauri::State<'_, AppState>,
+    group_id: String,
+) -> Result<Vec<GatewayGroupModel>, String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| db.gateway_list_group_models(&group_id))
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_upsert_group_model(
+    state: tauri::State<'_, AppState>,
+    group_model: GatewayGroupModel,
+) -> Result<(), String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| db.gateway_upsert_group_model(&group_model))
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
+pub async fn gateway_delete_group_model(
+    state: tauri::State<'_, AppState>,
+    group_model_id: String,
+) -> Result<(), String> {
+    let db = state.db.clone();
+    db.run_blocking(move |db| db.gateway_delete_group_model(&group_model_id))
+        .await
+        .map_err(database_error)
+}
+
+#[tauri::command]
 pub async fn gateway_set_group_member(
     state: tauri::State<'_, AppState>,
     member: GatewayGroupMember,
@@ -412,18 +611,6 @@ pub async fn gateway_rotate_token(
         .await
         .map_err(database_error)
         .map(|_| ())
-}
-
-#[tauri::command]
-pub async fn gateway_models_json(
-    state: tauri::State<'_, AppState>,
-    claude_shape: bool,
-) -> Result<serde_json::Value, String> {
-    if claude_shape {
-        claude_models_response(&state.db).map_err(database_error)
-    } else {
-        openai_models_response(&state.db).map_err(database_error)
-    }
 }
 
 fn parse_policy(kind: &str, value: &str) -> Result<serde_json::Value, String> {

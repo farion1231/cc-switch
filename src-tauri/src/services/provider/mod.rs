@@ -441,6 +441,62 @@ mod tests {
 
     #[test]
     #[serial]
+    fn deleting_the_routed_provider_moves_the_route_first() {
+        with_test_home(|state, _| {
+            for id in ["first", "second"] {
+                let mut provider = Provider::with_id(
+                    id.into(),
+                    format!("{id} name"),
+                    codex_settings(&format!("https://{id}.example/v1"), &format!("sk-{id}")),
+                    None,
+                );
+                provider.category = Some("custom".into());
+                provider.meta = Some(ProviderMeta::default());
+                state.db.save_provider(&AppType::Codex, &provider).unwrap();
+            }
+            ProviderService::switch(state, AppType::Codex, "first").unwrap();
+            let runtime = tokio::runtime::Runtime::new().expect("runtime");
+            runtime
+                .block_on(crate::mode::controller::enter_with_route(
+                    state,
+                    &AppType::Codex,
+                    false,
+                    Some("first"),
+                ))
+                .expect("enter route");
+            assert_eq!(
+                crate::mode::current::provider_for(
+                    &state.db,
+                    &AppType::Codex,
+                    crate::mode::current::Purpose::InUse,
+                )
+                .unwrap()
+                .as_deref(),
+                Some("first")
+            );
+
+            ProviderService::delete(state, AppType::Codex, "first").expect("delete routed");
+
+            assert!(state
+                .db
+                .get_provider_by_id("first", &AppType::Codex)
+                .unwrap()
+                .is_none());
+            assert_eq!(
+                crate::mode::current::provider_for(
+                    &state.db,
+                    &AppType::Codex,
+                    crate::mode::current::Purpose::InUse,
+                )
+                .unwrap()
+                .as_deref(),
+                Some("second")
+            );
+        });
+    }
+
+    #[test]
+    #[serial]
     fn an_unreadable_row_only_fails_what_reads_that_row() {
         with_test_home(|state, _| {
             for id in ["good", "broken"] {
@@ -7232,14 +7288,88 @@ impl ProviderService {
             return Ok(());
         }
 
-        // For other apps: 本地记录、DB、代理路由任何一处指着它都不能删。Antigravity 没有
-        // 「启用」，旧版留下的直连指针不拦删除。
-        if !matches!(app_type, AppType::Agy)
-            && crate::mode::current::is_referenced(&state.db, &app_type, id)?
+        // 官方入口是应用的固定兜底，不能通过指针自动替换绕过删除保护。
+        if app_type == AppType::ClaudeDesktop
+            && id == crate::database::CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID
         {
             return Err(AppError::Message(
                 "无法删除当前正在使用的供应商".to_string(),
             ));
+        }
+
+        // 网关 / 路由模式下客户端不直接使用直连指针；删除直连兜底的那家时，
+        // 自动把兜底指针换到另一家再删，避免用户必须先退出当前模式。
+        if !matches!(app_type, AppType::Agy) {
+            let mut mode = crate::mode::current::mode_state(&app_type);
+            // 删除当前路由目标时先把路由安全切到另一家，再删。直连当前那家不能这样
+            // 自动换（会改写客户端配置），仍要求用户先显式切换。
+            if mode.routes_to(id) {
+                let candidates: Vec<String> = state
+                    .db
+                    .get_all_providers(&app_type)?
+                    .values()
+                    .filter(|provider| provider.id != id)
+                    .map(|provider| provider.id.clone())
+                    .collect();
+                let mut switched = false;
+                let mut last_error = None;
+                for candidate in candidates {
+                    match futures::executor::block_on(crate::mode::controller::set_route(
+                        state, &app_type, &candidate,
+                    )) {
+                        Ok(_) => {
+                            switched = true;
+                            break;
+                        }
+                        Err(error) => last_error = Some(error),
+                    }
+                }
+                if !switched {
+                    return Err(AppError::Message(last_error.unwrap_or_else(|| {
+                        "无法删除当前正在路由的供应商，请先添加另一家".to_string()
+                    })));
+                }
+                mode = crate::mode::current::mode_state(&app_type);
+            }
+            let direct_id = crate::mode::current::provider_for(
+                &state.db,
+                &app_type,
+                crate::mode::current::Purpose::Direct,
+            )?;
+            if direct_id.as_deref() == Some(id) && !mode.is_proxy() {
+                return Err(AppError::Message(
+                    "无法删除当前直连的供应商，请先切换到另一家".to_string(),
+                ));
+            }
+            if direct_id.as_deref() == Some(id) && mode.is_proxy() {
+                // 官方入口是删除保护的一部分，不能被自动替换掉。只允许换成
+                // 非官方卡；没有可替换的卡时保持原指针并拒绝删除。
+                let replacement = state
+                    .db
+                    .get_all_providers(&app_type)?
+                    .values()
+                    .filter(|provider| provider.id != id)
+                    .find(|provider| {
+                        if app_type == AppType::ClaudeDesktop {
+                            !crate::claude_desktop_config::is_official_provider(provider)
+                        } else {
+                            !provider.has_official_category()
+                        }
+                    })
+                    .map(|provider| provider.id.clone());
+                let Some(replacement) = replacement else {
+                    return Err(AppError::Message(
+                        "无法删除当前直连的供应商，请先添加另一家".to_string(),
+                    ));
+                };
+                state.db.set_current_provider(&app_type, &replacement)?;
+                crate::settings::set_current_provider(&app_type, Some(&replacement))?;
+            }
+            if crate::mode::current::is_referenced(&state.db, &app_type, id)? {
+                return Err(AppError::Message(
+                    "无法删除当前正在使用的供应商".to_string(),
+                ));
+            }
         }
 
         // Stack 名单里的先移出（和客户端文件同一个操作提交，key 留在登记簿里），成功了再删行。

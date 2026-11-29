@@ -99,6 +99,15 @@ pub fn should_send_codex_chat_prompt_cache_key(provider: &Provider) -> bool {
         _ => {}
     }
 
+    // Codex OAuth 的后端一直接受 prompt_cache_key；保留既有缓存行为，
+    // 不因这次收紧未知第三方网关而回归。
+    if provider.is_codex_oauth() {
+        return true;
+    }
+
+    // Claude 来源卡用 env.ANTHROPIC_BASE_URL 存地址；Codex 来源卡则用
+    // base_url / baseURL 或 TOML config 里的 base_url。三条分支都必须检查，
+    // 否则同一个 OpenAI/Kimi 上游经不同 Agent 卡进入时会得到不同结果。
     let base_url = provider
         .settings_config
         .get("base_url")
@@ -111,6 +120,15 @@ pub fn should_send_codex_chat_prompt_cache_key(provider: &Provider) -> bool {
                 .get("config")
                 .and_then(|value| value.as_str())
                 .and_then(extract_codex_base_url)
+        })
+        .or_else(|| {
+            provider
+                .settings_config
+                .get("env")
+                .and_then(|env| env.get("ANTHROPIC_BASE_URL"))
+                .and_then(|value| value.as_str())
+                .filter(|value| !value.trim().is_empty())
+                .map(ToString::to_string)
         });
 
     let Some(base_url) = base_url else {

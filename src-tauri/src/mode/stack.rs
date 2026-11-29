@@ -581,6 +581,9 @@ pub fn claude_route_default(members: &[Member]) -> Option<StackModel> {
 }
 
 /// 这个应用在 Stack 模式（代理模式且 Stack 模式开着）。读不出状态按不在处理。
+///
+/// 聚合已从产品入口下线：命令层拒绝进入，启动时把旧设备的开关关闭；
+/// 这个函数保留给旧状态迁移与回滚期间的内部兼容。
 pub fn stack_mode_now(app: &AppType) -> bool {
     if !app.spec().stack {
         return false;

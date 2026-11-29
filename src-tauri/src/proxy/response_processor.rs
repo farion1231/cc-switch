@@ -718,6 +718,7 @@ pub(crate) fn create_usage_collector(
     let stream_parser = parser_config.stream_parser;
     let model_extractor = parser_config.model_extractor;
     let session_id = ctx.session_id.clone();
+    let gateway_attribution = ctx.gateway_attribution.clone();
 
     Some(SseUsageCollector::new(
         start_time,
@@ -732,6 +733,7 @@ pub(crate) fn create_usage_collector(
                 let session_id = session_id.clone();
                 let request_model = request_model.clone();
                 let outbound_model = fallback_model.clone();
+                let gateway_attribution = gateway_attribution.clone();
 
                 tokio::spawn(async move {
                     log_usage_internal(
@@ -748,6 +750,7 @@ pub(crate) fn create_usage_collector(
                         true, // is_streaming
                         status_code,
                         Some(session_id),
+                        gateway_attribution.clone(),
                     )
                     .await;
                 });
@@ -759,6 +762,7 @@ pub(crate) fn create_usage_collector(
                 let session_id = session_id.clone();
                 let request_model = request_model.clone();
                 let outbound_model = fallback_model.clone();
+                let gateway_attribution = gateway_attribution.clone();
 
                 tokio::spawn(async move {
                     log_usage_internal(
@@ -775,6 +779,7 @@ pub(crate) fn create_usage_collector(
                         true, // is_streaming
                         status_code,
                         Some(session_id),
+                        gateway_attribution.clone(),
                     )
                     .await;
                 });
@@ -814,6 +819,7 @@ fn spawn_log_usage(
         .unwrap_or_else(|| ctx.request_model.clone());
     let latency_ms = ctx.latency_ms();
     let session_id = ctx.session_id.clone();
+    let gateway_attribution = ctx.gateway_attribution.clone();
 
     tokio::spawn(async move {
         log_usage_internal(
@@ -830,6 +836,7 @@ fn spawn_log_usage(
             is_streaming,
             status_code,
             Some(session_id),
+            gateway_attribution,
         )
         .await;
     });
@@ -864,6 +871,7 @@ async fn log_usage_internal(
     is_streaming: bool,
     status_code: u16,
     session_id: Option<String>,
+    gateway: Option<super::usage::logger::GatewayUsageAttribution>,
 ) {
     use super::usage::logger::UsageLogger;
 
@@ -896,7 +904,7 @@ async fn log_usage_internal(
         } else {
             model.clone()
         };
-        logger.log_with_calculation(
+        logger.log_with_calculation_attributed(
             request_id,
             provider_id,
             multiplier,
@@ -911,6 +919,7 @@ async fn log_usage_internal(
             session_id,
             None, // provider_type
             is_streaming,
+            gateway,
         )
     });
     if let Err(e) = write.await.unwrap_or_else(|e| {
@@ -1443,6 +1452,7 @@ mod tests {
                 None,
                 index == 1,
                 200,
+                None,
                 None,
             )
             .await;
@@ -2140,6 +2150,7 @@ mod tests {
             false,
             200,
             None,
+            None,
         )
         .await;
 
@@ -2208,6 +2219,7 @@ mod tests {
             None,
             false,
             200,
+            None,
             None,
         )
         .await;
@@ -2305,6 +2317,7 @@ mod tests {
                 None,
                 false,
                 200,
+                None,
                 None,
             )
             .await;

@@ -123,6 +123,7 @@ pub(crate) fn should_trigger_auto_sync_for_table(table: &str) -> bool {
             | "gateway_models"
             | "gateway_offerings"
             | "gateway_groups"
+            | "gateway_group_models"
             | "gateway_group_members"
             | "gateway_agent_routes"
     )
@@ -590,6 +591,10 @@ mod tests {
             "profiles",
             "settings",
             "proxy_config",
+            "gateway_groups",
+            "gateway_group_models",
+            "gateway_group_members",
+            "gateway_agent_routes",
         ] {
             assert!(
                 should_trigger_auto_sync_for_table(table),

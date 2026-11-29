@@ -351,7 +351,8 @@ pub struct AppSpec {
     /// 有设备级的直连 / 路由模式（`live-state.json`，`mode::controller`）。Claude Desktop 经
     /// 同一个路由服务转发，但没有 `proxy_config` 行、不做故障转移，所以只有这一项。
     pub route_mode: bool,
-    /// 支持 Stack 模式（`mode::stack`）
+    /// 旧版 Stack 内部实现仍在，用于读取和迁移旧设备状态；产品入口已下线，
+    /// UI、命令层和启动流程都不会再进入聚合模式。后续清理死代码时一并移除。
     pub stack: bool,
     /// 支持统一网关模式（第一版自动接入 Claude Code、Codex）
     pub gateway: bool,

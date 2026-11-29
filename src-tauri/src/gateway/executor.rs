@@ -8,6 +8,7 @@ use crate::gateway::types::{
     GatewayAccount, GatewayCredentialKind, GatewayOffering, GatewayProvider, UpstreamProtocol,
 };
 use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
+use std::str::FromStr;
 
 /// offering 的上游协议覆盖优先于 provider 默认协议。
 pub fn offering_protocol(
@@ -54,11 +55,42 @@ fn account_kind_meta(
     }
 }
 
-/// 凭据值：API Key 从本机 secrets 取；订阅账号只写入绑定，令牌由现有转发器动态取。
+/// 来源引用账号：`source://<agent>:<provider_id>`。返回原供应商卡片，不复制凭据。
+pub fn source_provider(
+    db: &crate::database::Database,
+    account: &GatewayAccount,
+) -> Result<Option<Provider>, AppError> {
+    let Some(source) = account
+        .credential_key
+        .strip_prefix("source://")
+        .or_else(|| account.credential_key.strip_prefix("source-credential://"))
+    else {
+        return Ok(None);
+    };
+    let Some((app, provider_id)) = source.split_once(':') else {
+        return Err(AppError::Config(format!(
+            "来源账号 {} 的引用格式无效",
+            account.label
+        )));
+    };
+    let app_type = crate::app_config::AppType::from_str(app)
+        .map_err(|error| AppError::Config(format!("来源账号的 Agent 无效: {error}")))?;
+    let provider = db
+        .get_provider_by_id(provider_id, &app_type)?
+        .ok_or_else(|| {
+            AppError::Config(format!("来源供应商 {provider_id} 已删除，请重新选择或导入"))
+        })?;
+    Ok(Some(provider))
+}
+
+/// 凭据值：API Key 从本机 secrets 取；来源账号从原供应商卡片现读；订阅账号只写入绑定。
 fn credential_for(
     db: &crate::database::Database,
     account: &GatewayAccount,
 ) -> Result<Option<String>, AppError> {
+    if source_provider(db, account)?.is_some() {
+        return Ok(None);
+    }
     if account.kind != GatewayCredentialKind::ApiKey {
         return Ok(None);
     }
@@ -94,6 +126,68 @@ pub fn materialize_provider(
     account: &GatewayAccount,
 ) -> Result<Provider, AppError> {
     let protocol = offering_protocol(offering, provider);
+    if let Some(mut source) = source_provider(db, account)? {
+        // 共享池只保存引用：原卡片的地址、Key、OAuth 绑定和请求头都在这里现读。
+        // 只改这份临时 Provider 的模型投影，原供应商卡片保持不动。
+        source.id = format!("gw:{}:{}:{}", provider.id, offering.id, account.id);
+        source.name = provider.name.clone();
+        source.category = Some("gateway".to_string());
+        source.settings_config["model"] =
+            serde_json::Value::String(offering.upstream_model.clone());
+        if let Some(meta) = source.meta.as_mut() {
+            meta.api_format = Some(protocol_api_format(protocol).to_string());
+        }
+
+        // 来源卡可以是另一个 Agent 的格式：Codex 行把地址放在 TOML 的
+        // `[model_providers.<active>].base_url`，Key 放在 `auth.OPENAI_API_KEY`。
+        // 转发器用 Claude 适配器时只认通用投影字段，必须在临时副本上补齐；
+        // 原卡片不改，凭据也不复制回网关目录。
+        let source_app = account
+            .credential_key
+            .strip_prefix("source://")
+            .or_else(|| account.credential_key.strip_prefix("source-credential://"))
+            .and_then(|value| value.split_once(':'))
+            .and_then(|(app, _)| crate::app_config::AppType::from_str(app).ok());
+        if let Some(app) = source_app {
+            let (base_url, api_key) = source.resolve_usage_credentials(&app);
+            if !base_url.is_empty() {
+                let settings = source.settings_config.as_object_mut().ok_or_else(|| {
+                    AppError::Config("来源供应商的 settingsConfig 必须是对象".into())
+                })?;
+                let env = settings
+                    .entry("env")
+                    .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+                if let Some(env) = env.as_object_mut() {
+                    env.entry("ANTHROPIC_BASE_URL")
+                        .or_insert_with(|| serde_json::Value::String(base_url.clone()));
+                    if !api_key.is_empty() {
+                        env.entry("ANTHROPIC_AUTH_TOKEN")
+                            .or_insert_with(|| serde_json::Value::String(api_key.clone()));
+                    }
+                }
+                settings
+                    .entry("base_url")
+                    .or_insert_with(|| serde_json::Value::String(base_url.clone()));
+                settings
+                    .entry("baseURL")
+                    .or_insert_with(|| serde_json::Value::String(base_url));
+                if !api_key.is_empty() {
+                    settings
+                        .entry("apiKey")
+                        .or_insert_with(|| serde_json::Value::String(api_key));
+                }
+            }
+        }
+        source
+            .settings_config
+            .as_object_mut()
+            .ok_or_else(|| AppError::Config("来源供应商的 settingsConfig 必须是对象".into()))?
+            .insert(
+                "clientModel".to_string(),
+                serde_json::Value::String(model_client_id.to_string()),
+            );
+        return Ok(source);
+    }
     let api_key = credential_for(db, account)?;
     let mut meta = ProviderMeta {
         api_format: Some(protocol_api_format(protocol).to_string()),
@@ -180,6 +274,7 @@ mod tests {
             managed_account_id: Some("managed".into()),
             enabled: true,
             weight: 1,
+            priority: 0,
             draining: false,
             source_kind: None,
             source_ref: None,
@@ -203,6 +298,43 @@ mod tests {
             created_at: 1,
             updated_at: 1,
         }
+    }
+
+    #[test]
+    fn codex_source_account_materializes_claude_base_url_and_key() {
+        let db = crate::database::Database::memory().unwrap();
+        let source = crate::provider::Provider::with_id(
+            "codex-source".into(),
+            "APUS-Codex".into(),
+            serde_json::json!({
+                "auth": { "OPENAI_API_KEY": "sk-source" },
+                "config": "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"https://coding.apuscn.com/v1\"\nwire_api = \"responses\"\n"
+            }),
+            None,
+        );
+        db.save_provider(&crate::app_config::AppType::Codex, &source)
+            .unwrap();
+        let mut source_account = account(GatewayCredentialKind::ApiKey);
+        source_account.credential_key = "source://codex:codex-source".into();
+        let materialized = materialize_provider(
+            &db,
+            &provider(UpstreamProtocol::OpenAiResponses),
+            &offering("m"),
+            "client-model",
+            &source_account,
+        )
+        .unwrap();
+
+        use crate::proxy::providers::{ClaudeAdapter, ProviderAdapter};
+        let adapter = ClaudeAdapter::new();
+        assert_eq!(
+            adapter.extract_base_url(&materialized).unwrap(),
+            "https://coding.apuscn.com/v1"
+        );
+        assert_eq!(
+            adapter.extract_auth(&materialized).unwrap().api_key,
+            "sk-source"
+        );
     }
 
     #[test]

@@ -291,6 +291,27 @@ wire_api = "responses"
 }
 
 #[test]
+fn prompt_cache_routing_reads_claude_env_base_url_and_keeps_codex_oauth() {
+    let claude_openai = create_provider(json!({
+        "env": {"ANTHROPIC_BASE_URL": "https://api.openai.com/v1"}
+    }));
+    let claude_unknown = create_provider(json!({
+        "env": {"ANTHROPIC_BASE_URL": "https://coding.apuscn.com/v1"}
+    }));
+    let mut oauth = create_provider(json!({
+        "config": "model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"https://custom.example/v1\"\n"
+    }));
+    oauth.meta = Some(crate::provider::ProviderMeta {
+        provider_type: Some("codex_oauth".to_string()),
+        ..Default::default()
+    });
+
+    assert!(should_send_codex_chat_prompt_cache_key(&claude_openai));
+    assert!(!should_send_codex_chat_prompt_cache_key(&claude_unknown));
+    assert!(should_send_codex_chat_prompt_cache_key(&oauth));
+}
+
+#[test]
 fn prompt_cache_routing_user_override_wins_over_auto_detection() {
     let mut kimi = create_provider(json!({
         "base_url": "https://api.kimi.com/coding/v1"

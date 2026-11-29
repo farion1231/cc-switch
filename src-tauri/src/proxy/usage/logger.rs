@@ -99,6 +99,23 @@ pub struct RequestLog {
     pub is_streaming: bool,
     /// 成本倍数
     pub cost_multiplier: String,
+    /// 统一网关命中的组、模型、成员和账号。直连请求保持 None。
+    pub gateway_group_id: Option<String>,
+    pub gateway_model_id: Option<String>,
+    pub gateway_member_id: Option<String>,
+    pub gateway_account_id: Option<String>,
+    /// 本次请求的完整路由轨迹快照。
+    pub route_trace_json: Option<String>,
+}
+
+/// 一次统一网关请求命中的路由归属。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GatewayUsageAttribution {
+    pub group_id: String,
+    pub model_id: String,
+    pub member_id: String,
+    pub account_id: String,
+    pub route_trace_json: Option<String>,
 }
 
 /// 使用量记录器
@@ -188,8 +205,10 @@ impl<'a> UsageLogger<'a> {
                 input_token_semantics,
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
                 latency_ms, first_token_ms, status_code, error_message, session_id,
-                provider_type, is_streaming, cost_multiplier, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+                provider_type, is_streaming, cost_multiplier, created_at,
+                gateway_group_id, gateway_model_id, gateway_member_id,
+                gateway_account_id, route_trace_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)"
         );
         let affected_rows = conn
             .execute(
@@ -220,6 +239,11 @@ impl<'a> UsageLogger<'a> {
                     log.is_streaming as i64,
                     log.cost_multiplier,
                     created_at,
+                    log.gateway_group_id,
+                    log.gateway_model_id,
+                    log.gateway_member_id,
+                    log.gateway_account_id,
+                    log.route_trace_json,
                 ],
             )
             .map_err(|e| AppError::Database(format!("记录请求日志失败: {e}")))?;
@@ -272,7 +296,8 @@ impl<'a> UsageLogger<'a> {
     ///
     /// `model` 是发往上游的模型名，`request_model` 是客户端请求里的原名（没映射时两者相同）。
     #[allow(clippy::too_many_arguments)]
-    pub fn log_error_with_context(
+    #[allow(clippy::too_many_arguments)]
+    pub fn log_error_with_context_attributed(
         &self,
         request_id: String,
         provider_id: String,
@@ -285,6 +310,7 @@ impl<'a> UsageLogger<'a> {
         is_streaming: bool,
         session_id: Option<String>,
         provider_type: Option<String>,
+        gateway: Option<GatewayUsageAttribution>,
     ) -> Result<(), AppError> {
         let log = RequestLog {
             request_id,
@@ -304,6 +330,11 @@ impl<'a> UsageLogger<'a> {
             provider_type,
             is_streaming,
             cost_multiplier: "1.0".to_string(),
+            gateway_group_id: gateway.as_ref().map(|item| item.group_id.clone()),
+            gateway_model_id: gateway.as_ref().map(|item| item.model_id.clone()),
+            gateway_member_id: gateway.as_ref().map(|item| item.member_id.clone()),
+            gateway_account_id: gateway.as_ref().map(|item| item.account_id.clone()),
+            route_trace_json: gateway.and_then(|item| item.route_trace_json),
         };
 
         self.log_request(&log)
@@ -341,7 +372,8 @@ impl<'a> UsageLogger<'a> {
 
     /// 计算并记录请求
     #[allow(clippy::too_many_arguments)]
-    pub fn log_with_calculation(
+    #[allow(clippy::too_many_arguments)]
+    pub fn log_with_calculation_attributed(
         &self,
         request_id: String,
         provider_id: String,
@@ -357,6 +389,7 @@ impl<'a> UsageLogger<'a> {
         session_id: Option<String>,
         provider_type: Option<String>,
         is_streaming: bool,
+        gateway: Option<GatewayUsageAttribution>,
     ) -> Result<(), AppError> {
         let pricing = self.get_model_pricing(&pricing_model)?;
 
@@ -389,6 +422,11 @@ impl<'a> UsageLogger<'a> {
             provider_type,
             is_streaming,
             cost_multiplier: multiplier.normalize().to_string(),
+            gateway_group_id: gateway.as_ref().map(|item| item.group_id.clone()),
+            gateway_model_id: gateway.as_ref().map(|item| item.model_id.clone()),
+            gateway_member_id: gateway.as_ref().map(|item| item.member_id.clone()),
+            gateway_account_id: gateway.as_ref().map(|item| item.account_id.clone()),
+            route_trace_json: gateway.and_then(|item| item.route_trace_json),
         };
 
         self.log_request(&log)
@@ -417,7 +455,7 @@ mod tests {
             ("other", "codex", "billing-a"),
             ("missing", "claude", "billing-missing"),
         ] {
-            logger.log_with_calculation(
+            logger.log_with_calculation_attributed(
                 id.into(),
                 "discount".into(),
                 crate::provider::billing_multiplier(
@@ -438,6 +476,7 @@ mod tests {
                 None,
                 None,
                 false,
+                None,
             )?;
         }
         {
@@ -474,7 +513,7 @@ mod tests {
             )?;
             assert_eq!(old, "0.5");
         }
-        logger.log_with_calculation(
+        logger.log_with_calculation_attributed(
             "reset".into(),
             "discount".into(),
             Decimal::ONE,
@@ -492,6 +531,7 @@ mod tests {
             None,
             None,
             true,
+            None,
         )?;
         let conn = crate::database::lock_conn!(db.conn);
         let stored: String = conn.query_row(
@@ -545,6 +585,11 @@ mod tests {
             provider_type: Some("codex".to_string()),
             is_streaming: true,
             cost_multiplier: "1".to_string(),
+            gateway_group_id: None,
+            gateway_model_id: None,
+            gateway_member_id: None,
+            gateway_account_id: None,
+            route_trace_json: None,
         }
     }
 
@@ -575,7 +620,7 @@ mod tests {
             message_id: None,
         };
 
-        logger.log_with_calculation(
+        logger.log_with_calculation_attributed(
             "req-123".to_string(),
             "provider-1".to_string(),
             Decimal::ONE,
@@ -590,6 +635,7 @@ mod tests {
             None,
             Some("claude".to_string()),
             false,
+            None,
         )?;
 
         // 验证记录已插入
@@ -760,7 +806,7 @@ mod tests {
         let db = Database::memory()?;
         let logger = UsageLogger::new(&db);
 
-        logger.log_error_with_context(
+        logger.log_error_with_context_attributed(
             "req-error".to_string(),
             "provider-1".to_string(),
             "claude".to_string(),
@@ -770,6 +816,7 @@ mod tests {
             "Internal Server Error".to_string(),
             50,
             false,
+            None,
             None,
             None,
         )?;
@@ -813,7 +860,7 @@ mod tests {
         // #6706：中转站返回数 MB 的整页 HTML 报错，不能原样入库
         let prefix = "HTTP 502 Bad Gateway: <html><title>上游错误</title>";
         let body = format!("{prefix}{}", "🦀".repeat(MAX_ERROR_MESSAGE_CHARS * 100));
-        logger.log_error_with_context(
+        logger.log_error_with_context_attributed(
             "req-huge-error".to_string(),
             "provider-1".to_string(),
             "claude".to_string(),
@@ -823,6 +870,7 @@ mod tests {
             body,
             50,
             false,
+            None,
             None,
             None,
         )?;
@@ -859,6 +907,11 @@ mod tests {
             provider_type: Some("grokbuild".to_string()),
             is_streaming: false,
             cost_multiplier: "1".to_string(),
+            gateway_group_id: None,
+            gateway_model_id: None,
+            gateway_member_id: None,
+            gateway_account_id: None,
+            route_trace_json: None,
         };
 
         logger.log_request(&log)?;

@@ -1929,6 +1929,7 @@ fn migration_v28_to_v29_adds_gateway_tables_and_preserves_old_rows() {
     }
     conn.execute_batch(
         "DROP TABLE gateway_group_members;
+         DROP TABLE gateway_group_models;
          DROP TABLE gateway_groups;
          DROP TABLE gateway_offerings;
          DROP TABLE gateway_models;
@@ -1961,6 +1962,7 @@ fn migration_v28_to_v29_adds_gateway_tables_and_preserves_old_rows() {
         "gateway_models",
         "gateway_offerings",
         "gateway_groups",
+        "gateway_group_models",
         "gateway_group_members",
         "gateway_agent_routes",
         "gateway_keys",

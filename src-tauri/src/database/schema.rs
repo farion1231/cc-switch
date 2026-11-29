@@ -521,6 +521,7 @@ impl Database {
                 managed_account_id TEXT,
                 enabled INTEGER NOT NULL DEFAULT 1,
                 weight INTEGER NOT NULL DEFAULT 1,
+                priority INTEGER NOT NULL DEFAULT 0,
                 draining INTEGER NOT NULL DEFAULT 0,
                 source_kind TEXT,
                 source_ref TEXT,
@@ -535,6 +536,12 @@ impl Database {
                 kind TEXT NOT NULL,
                 secret_json TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS gateway_shared_providers (
+                provider_id TEXT PRIMARY KEY,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                updated_at INTEGER NOT NULL,
+                FOREIGN KEY (provider_id) REFERENCES gateway_providers(id) ON DELETE CASCADE
             );
             CREATE TABLE IF NOT EXISTS gateway_models (
                 id TEXT PRIMARY KEY,
@@ -573,6 +580,8 @@ impl Database {
                 name TEXT NOT NULL UNIQUE,
                 description TEXT,
                 default_model_id TEXT,
+                role_mapping_json TEXT NOT NULL DEFAULT '{}',
+                gateway_policy_json TEXT NOT NULL,
                 model_policy_json TEXT NOT NULL,
                 account_policy_json TEXT NOT NULL,
                 stage_mode TEXT NOT NULL DEFAULT 'separate',
@@ -582,6 +591,25 @@ impl Database {
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS gateway_group_order (
+                group_id TEXT PRIMARY KEY,
+                sort_order INTEGER NOT NULL,
+                FOREIGN KEY (group_id) REFERENCES gateway_groups(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS gateway_group_models (
+                id TEXT PRIMARY KEY,
+                group_id TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                priority INTEGER NOT NULL DEFAULT 0,
+                weight INTEGER NOT NULL DEFAULT 1,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                model_policy_json TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(group_id, model_id),
+                FOREIGN KEY (group_id) REFERENCES gateway_groups(id) ON DELETE CASCADE,
+                FOREIGN KEY (model_id) REFERENCES gateway_models(id) ON DELETE CASCADE
+            );
             CREATE TABLE IF NOT EXISTS gateway_group_members (
                 id TEXT PRIMARY KEY,
                 group_id TEXT NOT NULL,
@@ -589,6 +617,7 @@ impl Database {
                 priority INTEGER NOT NULL DEFAULT 0,
                 weight INTEGER NOT NULL DEFAULT 1,
                 enabled INTEGER NOT NULL DEFAULT 1,
+                group_model_id TEXT,
                 account_policy_override_json TEXT,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
@@ -632,8 +661,22 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_gateway_accounts_provider ON gateway_accounts(provider_id, enabled);
             CREATE INDEX IF NOT EXISTS idx_gateway_offerings_model ON gateway_offerings(model_id, enabled);
             CREATE INDEX IF NOT EXISTS idx_gateway_members_group ON gateway_group_members(group_id, priority);
+            CREATE INDEX IF NOT EXISTS idx_gateway_group_models ON gateway_group_models(group_id, priority);
             CREATE INDEX IF NOT EXISTS idx_gateway_keys_agent ON gateway_keys(agent_id, revoked_at);
         "#).map_err(|e| AppError::Database(format!("创建网关表失败: {e}")))?;
+        // v34 库启动时先执行本函数、后才跑 v35 迁移；旧表还没有 priority 列，
+        // 不能把引用新列的索引放进上面的批量 DDL。列存在时再补建，迁移动画
+        // 完成后的同函数调用会自然创建它。
+        if Self::table_exists(conn, "gateway_accounts")?
+            && Self::has_column(conn, "gateway_accounts", "priority")?
+        {
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_gateway_accounts_priority
+                 ON gateway_accounts(provider_id, priority)",
+                [],
+            )
+            .map_err(|e| AppError::Database(format!("创建网关账号顺序索引失败: {e}")))?;
+        }
         Self::create_gateway_log_indexes(conn)
     }
 
@@ -919,6 +962,41 @@ impl Database {
                         Self::migrate_v28_to_v29(conn)?;
                         Self::set_user_version(conn, 29)?;
                     }
+                    29 => {
+                        log::info!("迁移数据库从 v29 到 v30（网关层路由策略）");
+                        Self::migrate_v29_to_v30(conn)?;
+                        Self::set_user_version(conn, 30)?;
+                    }
+                    30 => {
+                        log::info!("迁移数据库从 v30 到 v31（共享池改为供应商级开关）");
+                        Self::migrate_v30_to_v31(conn)?;
+                        Self::set_user_version(conn, 31)?;
+                    }
+                    31 => {
+                        log::info!("迁移数据库从 v31 到 v32（路由组 Claude 档位映射）");
+                        Self::migrate_v31_to_v32(conn)?;
+                        Self::create_gateway_tables_and_indexes(conn)?;
+                        Self::set_user_version(conn, 32)?;
+                    }
+                    32 => {
+                        log::info!("迁移数据库从 v32 到 v33（补齐路由组档位映射与顺序表）");
+                        Self::migrate_v32_to_v33(conn)?;
+                        Self::create_gateway_tables_and_indexes(conn)?;
+                        Self::set_user_version(conn, 33)?;
+                    }
+                    33 => {
+                        log::info!(
+                            "迁移数据库从 v33 到 v34（恢复被 403 误标为需重新认证的来源账号）"
+                        );
+                        Self::migrate_v33_to_v34(conn)?;
+                        Self::set_user_version(conn, 34)?;
+                    }
+                    34 => {
+                        log::info!("迁移数据库从 v34 到 v35（账号顺序）");
+                        Self::migrate_v34_to_v35(conn)?;
+                        Self::create_gateway_tables_and_indexes(conn)?;
+                        Self::set_user_version(conn, 35)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -961,6 +1039,149 @@ impl Database {
             }
         }
         Self::create_gateway_tables_and_indexes(conn)?;
+        Ok(())
+    }
+
+    /// v31 -> v32：路由组增加 Claude 档位映射。只做加法，旧组留空后回落到默认模型。
+    fn migrate_v31_to_v32(conn: &Connection) -> Result<(), AppError> {
+        if Self::table_exists(conn, "gateway_groups")? {
+            Self::add_column_if_missing(
+                conn,
+                "gateway_groups",
+                "role_mapping_json",
+                "TEXT NOT NULL DEFAULT '{}'",
+            )?;
+        }
+        Ok(())
+    }
+
+    /// v34 -> v35：账号表增加同供应商内的 `priority`。所有旧账号按现有
+    /// 标签顺序编号，保证升级后“按顺序”策略有确定顺序。
+    fn migrate_v34_to_v35(conn: &Connection) -> Result<(), AppError> {
+        if Self::table_exists(conn, "gateway_accounts")? {
+            Self::add_column_if_missing(
+                conn,
+                "gateway_accounts",
+                "priority",
+                "INTEGER NOT NULL DEFAULT 0",
+            )?;
+            if Self::has_column(conn, "gateway_accounts", "priority")? {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT id, provider_id FROM gateway_accounts
+                         ORDER BY provider_id, label, id",
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                let mut next = std::collections::HashMap::<String, i64>::new();
+                let mut updates = Vec::new();
+                for row in rows {
+                    let (id, provider_id) = row.map_err(|e| AppError::Database(e.to_string()))?;
+                    let priority = next.entry(provider_id).or_insert(0);
+                    updates.push((id, *priority));
+                    *priority += 1;
+                }
+                for (id, priority) in updates {
+                    conn.execute(
+                        "UPDATE gateway_accounts SET priority = ?1 WHERE id = ?2",
+                        rusqlite::params![priority, id],
+                    )
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// v33 -> v34：旧版本把上游 403 当成凭据失效，曾把来源引用账号永久标成
+    /// `needs_reauth`。只恢复「来源引用账号 + 最近错误为 403」的行，避免覆盖
+    /// 真正因 401 或手工停用而需要重新认证的账号。
+    fn migrate_v33_to_v34(conn: &Connection) -> Result<(), AppError> {
+        if Self::table_exists(conn, "gateway_account_state")?
+            && Self::table_exists(conn, "gateway_accounts")?
+        {
+            conn.execute(
+                "UPDATE gateway_account_state
+                 SET needs_reauth = 0, cooldown_until = NULL, consecutive_failures = 0
+                 WHERE needs_reauth = 1
+                   AND COALESCE(last_error, '') LIKE '%状态码 403%'
+                   AND account_id IN (
+                       SELECT id FROM gateway_accounts
+                       WHERE credential_key LIKE 'source://%'
+                          OR credential_key LIKE 'source-credential://%'
+                   )",
+                [],
+            )
+            .map_err(|e| AppError::Database(format!("恢复被 403 误标的来源账号失败: {e}")))?;
+        }
+        Ok(())
+    }
+
+    /// v32 -> v33：补齐 v32 开发版漏掉的 Claude 档位映射列，并确保展示顺序表存在。
+    fn migrate_v32_to_v33(conn: &Connection) -> Result<(), AppError> {
+        if Self::table_exists(conn, "gateway_groups")? {
+            Self::add_column_if_missing(
+                conn,
+                "gateway_groups",
+                "role_mapping_json",
+                "TEXT NOT NULL DEFAULT '{}'",
+            )?;
+        }
+        Ok(())
+    }
+
+    /// v29 -> v30：路由组增加网关层策略（auto model 选模型）。
+    ///
+    /// 旧行已有两层策略；补一列并从模型层复制初始值，避免默认策略把用户已有选择
+    /// 覆盖成另一套参数。后续三层各自独立保存。
+    fn migrate_v29_to_v30(conn: &Connection) -> Result<(), AppError> {
+        if Self::table_exists(conn, "gateway_groups")? {
+            Self::add_column_if_missing(
+                conn,
+                "gateway_groups",
+                "gateway_policy_json",
+                "TEXT NOT NULL DEFAULT '{}'",
+            )?;
+            conn.execute(
+                "UPDATE gateway_groups
+                 SET gateway_policy_json = model_policy_json
+                 WHERE gateway_policy_json IS NULL
+                    OR gateway_policy_json = ''
+                    OR gateway_policy_json = '{}'",
+                [],
+            )
+            .map_err(|e| AppError::Database(format!("迁移网关层策略失败: {e}")))?;
+        }
+        if Self::table_exists(conn, "gateway_group_members")? {
+            Self::add_column_if_missing(conn, "gateway_group_members", "group_model_id", "TEXT")?;
+        }
+        Ok(())
+    }
+
+    /// v30 -> v31：共享池从“模型映射成员”改为“供应商级开关”。
+    ///
+    /// 旧库只有成员级状态：把当前已启用的成员回填成供应商级共享状态。
+    /// 之后用户勾选/取消只写新表，重新同步来源不再覆盖用户选择。
+    fn migrate_v30_to_v31(conn: &Connection) -> Result<(), AppError> {
+        Self::create_gateway_tables_and_indexes(conn)?;
+        if Self::table_exists(conn, "gateway_shared_providers")?
+            && Self::table_exists(conn, "gateway_group_members")?
+            && Self::table_exists(conn, "gateway_offerings")?
+        {
+            conn.execute(
+                "INSERT OR IGNORE INTO gateway_shared_providers (provider_id, enabled, updated_at)
+                 SELECT DISTINCT o.provider_id, 1, CAST(strftime('%s','now') AS INTEGER)
+                 FROM gateway_group_members m
+                 JOIN gateway_offerings o ON o.id = m.offering_id
+                 WHERE m.group_id = 'gateway-shared' AND m.enabled = 1",
+                [],
+            )
+            .map_err(|e| AppError::Database(format!("回填共享池供应商失败: {e}")))?;
+        }
         Ok(())
     }
 
@@ -4678,7 +4899,7 @@ mod tests {
         Database::create_tables_on_conn(&conn)?;
         Database::apply_schema_migrations_on_conn(&conn)?;
         assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 29);
+        assert_eq!(SCHEMA_VERSION, 35);
         assert!(Database::has_column(&conn, "mcp_servers", "enabled_omp")?);
         for table in ["mcp_servers", "skills"] {
             assert!(Database::has_column(&conn, table, "enabled_dsh")?);
@@ -4686,6 +4907,184 @@ mod tests {
             assert!(Database::has_column(&conn, table, "enabled_workbuddy")?);
             assert!(Database::has_column(&conn, table, "enabled_codebuddy")?);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn v34_gateway_tables_can_be_created_before_priority_migration() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute("DROP INDEX IF EXISTS idx_gateway_accounts_priority", [])?;
+        conn.execute("ALTER TABLE gateway_accounts DROP COLUMN priority", [])?;
+        Database::set_user_version(&conn, 34)?;
+        // 真实启动会先在 v34 库上执行建表；此处不能因 priority 索引而失败。
+        Database::create_tables_on_conn(&conn)?;
+        assert!(!Database::has_column(
+            &conn,
+            "gateway_accounts",
+            "priority"
+        )?);
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, 35);
+        assert!(Database::has_column(&conn, "gateway_accounts", "priority")?);
+        let index_exists: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_gateway_accounts_priority'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(index_exists, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v34_to_v35_backfills_account_priority_per_provider() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        // v34 还没有 priority 列，也没有依赖该列的索引；先移除索引，
+        // 再把新库表模拟回 v34 形态。
+        conn.execute("DROP INDEX IF EXISTS idx_gateway_accounts_priority", [])?;
+        conn.execute("ALTER TABLE gateway_accounts DROP COLUMN priority", [])?;
+        conn.execute_batch(
+            "INSERT INTO gateway_providers
+                (id, name, protocol, base_url, headers_json, extra_body_json, enabled,
+                 created_at, updated_at)
+             VALUES ('p1', 'Provider 1', 'anthropic_messages', 'https://one.example', '{}', '{}', 1, 1, 1),
+                    ('p2', 'Provider 2', 'anthropic_messages', 'https://two.example', '{}', '{}', 1, 1, 1);
+             INSERT INTO gateway_accounts
+                (id, provider_id, label, kind, credential_key, enabled, weight, draining,
+                 created_at, updated_at)
+             VALUES ('a2', 'p1', 'Beta', 'api_key', 'cred-a2', 1, 1, 0, 1, 1),
+                    ('a1', 'p1', 'Alpha', 'api_key', 'cred-a1', 1, 1, 0, 1, 1),
+                    ('b2', 'p2', 'Second', 'api_key', 'cred-b2', 1, 1, 0, 1, 1),
+                    ('b1', 'p2', 'First', 'api_key', 'cred-b1', 1, 1, 0, 1, 1);",
+        )?;
+        Database::set_user_version(&conn, 34)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, 35);
+        let priorities: Vec<(String, i64)> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, priority FROM gateway_accounts ORDER BY provider_id, priority",
+            )?;
+            let rows = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            rows
+        };
+        assert_eq!(
+            priorities,
+            vec![
+                ("a1".into(), 0),
+                ("a2".into(), 1),
+                ("b1".into(), 0),
+                ("b2".into(), 1),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v33_to_v34_restores_only_source_accounts_misflagged_by_403() -> Result<(), AppError>
+    {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute_batch(
+            "INSERT INTO gateway_providers
+                (id, name, protocol, base_url, headers_json, extra_body_json, enabled, created_at, updated_at)
+             VALUES ('p', 'Provider', 'open_ai_responses', 'https://example.test', '{}', '{}', 1, 1, 1);
+             INSERT INTO gateway_accounts
+                (id, provider_id, label, kind, credential_key, enabled, weight, draining, created_at, updated_at)
+             VALUES ('source-403', 'p', 'Source 403', 'api_key', 'source://codex:p', 1, 1, 0, 1, 1),
+                    ('source-401', 'p', 'Source 401', 'api_key', 'source://codex:p2', 1, 1, 0, 1, 1),
+                    ('managed-403', 'p', 'Managed 403', 'api_key', 'managed-key', 1, 1, 0, 1, 1);
+             INSERT INTO gateway_account_state
+                (account_id, needs_reauth, consecutive_failures, cooldown_until, last_error, updated_at)
+             VALUES ('source-403', 1, 4, 9999999999, '上游错误 (状态码 403)', 1),
+                    ('source-401', 1, 1, NULL, '上游错误 (状态码 401)', 1),
+                    ('managed-403', 1, 2, NULL, '上游错误 (状态码 403)', 1);",
+        )?;
+        Database::set_user_version(&conn, 33)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        let state = |id: &str| {
+            conn.query_row(
+                "SELECT needs_reauth, cooldown_until, consecutive_failures
+                 FROM gateway_account_state WHERE account_id = ?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(state("source-403"), (0, None, 0));
+        assert_eq!(state("source-401").0, 1);
+        assert_eq!(state("managed-403").0, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v32_to_v33_adds_role_mapping_to_dev_v32_database() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute(
+            "ALTER TABLE gateway_groups DROP COLUMN role_mapping_json",
+            [],
+        )?;
+        assert!(!Database::has_column(
+            &conn,
+            "gateway_groups",
+            "role_mapping_json"
+        )?);
+        Database::set_user_version(&conn, 32)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        assert!(Database::has_column(
+            &conn,
+            "gateway_groups",
+            "role_mapping_json"
+        )?);
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v30_to_v31_backfills_shared_pool_from_enabled_members() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute_batch(
+            "INSERT INTO gateway_providers
+                (id, name, protocol, base_url, headers_json, extra_body_json, enabled,
+                 created_at, updated_at)
+             VALUES ('p1', 'Relay', 'anthropic_messages', 'https://relay.example', '{}', '{}', 1, 1, 1);
+             INSERT INTO gateway_groups
+                (id, client_id, name, gateway_policy_json, model_policy_json,
+                 account_policy_json, stage_mode, auto_generated, enabled, created_at, updated_at)
+             VALUES ('gateway-shared', 'gateway', 'Shared', '{}', '{}', '{}', 'separate', 1, 1, 1, 1);
+             INSERT INTO gateway_models
+                (id, client_id, display_name, input_modalities_json, reasoning_levels_json,
+                 aliases_json, enabled, created_at, updated_at)
+             VALUES ('m1', 'model', 'Model', '[]', '[]', '[]', 1, 1, 1);
+             INSERT INTO gateway_offerings
+                (id, provider_id, model_id, upstream_model, enabled, created_at, updated_at)
+             VALUES ('o1', 'p1', 'm1', 'model', 1, 1, 1);
+             INSERT INTO gateway_group_members
+                (id, group_id, group_model_id, offering_id, priority, weight, enabled,
+                 created_at, updated_at)
+             VALUES ('m1', 'gateway-shared', NULL, 'o1', 0, 1, 1, 1, 1);",
+        )?;
+        conn.execute("DROP TABLE gateway_shared_providers", [])?;
+        Database::set_user_version(&conn, 30)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        let enabled: i64 = conn.query_row(
+            "SELECT enabled FROM gateway_shared_providers WHERE provider_id = 'p1'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(enabled, 1);
         Ok(())
     }
 

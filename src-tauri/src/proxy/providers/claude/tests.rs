@@ -1118,11 +1118,11 @@ fn test_transform_claude_request_for_codex_oauth_without_session_omits_cache_key
 }
 
 #[test]
-fn test_transform_claude_request_for_responses_uses_session_cache_key() {
+fn test_transform_claude_request_for_responses_uses_session_cache_key_on_known_upstream() {
     let provider = create_provider_with_meta(
         json!({
             "env": {
-                "ANTHROPIC_BASE_URL": "https://api.openai.example.com"
+                "ANTHROPIC_BASE_URL": "https://api.openai.com/v1"
             }
         }),
         ProviderMeta {
@@ -1146,6 +1146,40 @@ fn test_transform_claude_request_for_responses_uses_session_cache_key() {
     .unwrap();
 
     assert_eq!(transformed["prompt_cache_key"], "claude-session-123");
+}
+
+#[test]
+fn test_transform_claude_request_for_responses_omits_session_cache_key_on_unknown_upstream() {
+    let provider = create_provider_with_meta(
+        json!({
+            "env": {
+                "ANTHROPIC_BASE_URL": "https://coding.apuscn.com/v1"
+            }
+        }),
+        ProviderMeta {
+            api_format: Some("openai_responses".to_string()),
+            ..ProviderMeta::default()
+        },
+    );
+    let body = json!({
+        "model": "gpt-6.2-sol",
+        "messages": [{ "role": "user", "content": "hello" }],
+        "max_tokens": 128
+    });
+
+    let transformed = transform_claude_request_for_api_format(
+        body,
+        &provider,
+        "openai_responses",
+        Some("claude-session-123"),
+        None,
+    )
+    .unwrap();
+
+    assert!(
+        transformed.get("prompt_cache_key").is_none(),
+        "unknown Responses upstreams must not receive a session cache key"
+    );
 }
 
 #[test]

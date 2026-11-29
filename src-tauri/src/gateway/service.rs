@@ -6,7 +6,8 @@
 use crate::database::Database;
 use crate::error::AppError;
 use crate::gateway::types::{
-    GatewayAccountSnapshot, GatewayAgentRoute, GatewayGroupSnapshot, GatewayMemberSnapshot,
+    GatewayAccountSnapshot, GatewayAgentRoute, GatewayGroupMember, GatewayGroupModel,
+    GatewayGroupSnapshot, GatewayMemberSnapshot,
 };
 
 fn now_ts() -> i64 {
@@ -24,7 +25,6 @@ pub fn sync_managed_account(
     label: &str,
     enabled: bool,
 ) -> Result<(), AppError> {
-    let provider_id = format!("auth-{auth_provider}");
     let provider_name = match auth_provider {
         "claude_official" => "Claude 官方账号",
         "codex_oauth" => "ChatGPT / Codex 订阅",
@@ -32,24 +32,44 @@ pub fn sync_managed_account(
         "xai_oauth" => "xAI / Grok",
         _ => auth_provider,
     };
+    let base_url = match auth_provider {
+        "claude_official" => "https://api.anthropic.com",
+        "codex_oauth" => "https://chatgpt.com/backend-api/codex",
+        "github_copilot" => "https://api.githubcopilot.com",
+        "xai_oauth" => "https://api.x.ai/v1",
+        _ => "",
+    };
     let protocol = match auth_provider {
         "claude_official" => crate::gateway::types::UpstreamProtocol::AnthropicMessages,
         _ => crate::gateway::types::UpstreamProtocol::OpenAiResponses,
     };
     let now = now_ts();
     let providers = db.gateway_list_providers()?;
-    if !providers.iter().any(|provider| provider.id == provider_id) {
+    // 同上游已经由 Agent 卡片同步成一行时，授权中心的账号挂到那一行，
+    // 不再另建 auth-* 供应商，避免共享池出现两张同地址的卡。
+    let canonical = providers
+        .iter()
+        .find(|provider| {
+            !provider.base_url.trim().is_empty()
+                && provider
+                    .base_url
+                    .trim_end_matches('/')
+                    .eq_ignore_ascii_case(base_url.trim_end_matches('/'))
+        })
+        .or_else(|| {
+            providers
+                .iter()
+                .find(|provider| provider.name.eq_ignore_ascii_case(provider_name))
+        });
+    let provider_id = canonical
+        .map(|provider| provider.id.clone())
+        .unwrap_or_else(|| format!("auth-{auth_provider}"));
+    if canonical.is_none() && !providers.iter().any(|provider| provider.id == provider_id) {
         db.gateway_upsert_provider(&crate::gateway::types::GatewayProvider {
             id: provider_id.clone(),
             name: provider_name.to_string(),
             protocol,
-            base_url: match auth_provider {
-                "claude_official" => "https://api.anthropic.com".to_string(),
-                "codex_oauth" => "https://chatgpt.com/backend-api/codex".to_string(),
-                "github_copilot" => "https://api.githubcopilot.com".to_string(),
-                "xai_oauth" => "https://api.x.ai/v1".to_string(),
-                _ => String::new(),
-            },
+            base_url: base_url.to_string(),
             headers: Default::default(),
             proxy_url: None,
             extra_body: serde_json::json!({}),
@@ -63,12 +83,23 @@ pub fn sync_managed_account(
     }
     let accounts = db.gateway_list_accounts()?;
     let existing = accounts.iter().find(|account| {
+        account.managed_account_id.as_deref() == Some(account_id)
+            && account.auth_provider.as_deref() == Some(auth_provider)
+    });
+    // 托管账号可能已经作为 Agent 卡片的来源账号挂在同一供应商下。
+    // 复用那一行，不再新增第二行；之后的续期/停用都落在原记录上。
+    let reused = accounts.iter().find(|account| {
         account.provider_id == provider_id
             && account.managed_account_id.as_deref() == Some(account_id)
     });
     let id = existing
+        .or(reused)
         .map(|account| account.id.clone())
         .unwrap_or_else(|| format!("auth-{auth_provider}-{account_id}"));
+    let credential_key = existing
+        .or(reused)
+        .map(|account| account.credential_key.clone())
+        .unwrap_or_else(|| format!("managed-{auth_provider}-{account_id}"));
     let kind = match auth_provider {
         "claude_official" => crate::gateway::types::GatewayCredentialKind::ClaudeOauth,
         "codex_oauth" => crate::gateway::types::GatewayCredentialKind::CodexOauth,
@@ -81,16 +112,34 @@ pub fn sync_managed_account(
         provider_id,
         label: label.to_string(),
         kind,
-        credential_key: format!("managed-{auth_provider}-{account_id}"),
+        credential_key,
         auth_provider: Some(auth_provider.to_string()),
         managed_account_id: Some(account_id.to_string()),
         enabled,
-        weight: existing.map(|account| account.weight).unwrap_or(1),
+        weight: existing
+            .or(reused)
+            .map(|account| account.weight)
+            .unwrap_or(1),
+        priority: existing
+            .or(reused)
+            .map(|account| account.priority)
+            .unwrap_or(0),
         draining: false,
-        source_kind: Some("auth_center".into()),
-        source_ref: Some(format!("{auth_provider}:{account_id}")),
-        source_fingerprint: None,
-        created_at: existing.map(|account| account.created_at).unwrap_or(now),
+        source_kind: existing
+            .or(reused)
+            .and_then(|account| account.source_kind.clone())
+            .or_else(|| Some("auth_center".into())),
+        source_ref: existing
+            .or(reused)
+            .and_then(|account| account.source_ref.clone())
+            .or_else(|| Some(format!("{auth_provider}:{account_id}"))),
+        source_fingerprint: existing
+            .or(reused)
+            .and_then(|account| account.source_fingerprint.clone()),
+        created_at: existing
+            .or(reused)
+            .map(|account| account.created_at)
+            .unwrap_or(now),
         updated_at: now,
     })?;
     Ok(())
@@ -169,6 +218,7 @@ pub fn load_group_snapshot(
     let models = db.gateway_list_models()?;
     let offerings = db.gateway_list_offerings()?;
     let accounts = db.gateway_list_accounts()?;
+    let group_models = db.gateway_list_group_models(&group.id)?;
     let members = db.gateway_list_group_members(&group.id)?;
     let mut snapshots = Vec::new();
     for member in members {
@@ -219,6 +269,7 @@ pub fn load_group_snapshot(
     }
     Ok(GatewayGroupSnapshot {
         group,
+        group_models,
         members: snapshots,
     })
 }
@@ -251,6 +302,119 @@ pub fn resolve_agent_group(
         updated_at: now_ts(),
     });
     Ok(Some((route, group)))
+}
+
+/// 为一个路由组独立启用或停用某个供应商，并把该供应商的 offering 同步为该组的
+/// 组内模型与成员。只改当前组，不触碰共享组或其他组。
+pub fn set_group_provider(
+    db: &Database,
+    group_id: &str,
+    provider_id: &str,
+    enabled: bool,
+) -> Result<(), AppError> {
+    let group = db
+        .gateway_list_groups()?
+        .into_iter()
+        .find(|group| group.id == group_id)
+        .ok_or_else(|| AppError::InvalidInput("路由组不存在".into()))?;
+    let offerings: Vec<_> = db
+        .gateway_list_offerings()?
+        .into_iter()
+        .filter(|offering| offering.provider_id == provider_id && offering.enabled)
+        .collect();
+    if offerings.is_empty() {
+        return Err(AppError::InvalidInput("该供应商没有可用模型映射".into()));
+    }
+    let now = chrono::Utc::now().timestamp();
+    let existing_group_models = db.gateway_list_group_models(group_id)?;
+    let all_models = db.gateway_list_models()?;
+    let display_name = |model_id: &str| {
+        all_models
+            .iter()
+            .find(|model| model.id == model_id)
+            .map(|model| model.display_name.trim().to_string())
+            .unwrap_or_else(|| model_id.to_string())
+    };
+    let mut group_model_by_name: std::collections::HashMap<String, String> = existing_group_models
+        .iter()
+        .map(|group_model| (display_name(&group_model.model_id), group_model.id.clone()))
+        .collect();
+    let existing_members = db.gateway_list_group_members(group_id)?;
+    let provider_offering_ids: std::collections::HashSet<&str> = offerings
+        .iter()
+        .map(|offering| offering.id.as_str())
+        .collect();
+    if !enabled {
+        for member in existing_members {
+            let Some(offering) = db
+                .gateway_list_offerings()?
+                .into_iter()
+                .find(|offering| offering.id == member.offering_id)
+            else {
+                continue;
+            };
+            if provider_offering_ids.contains(offering.id.as_str()) && member.enabled {
+                db.gateway_set_group_member(&GatewayGroupMember {
+                    enabled: false,
+                    updated_at: now,
+                    ..member
+                })?;
+            }
+        }
+        let active_members = db.gateway_list_group_members(group_id)?;
+        for group_model in db.gateway_list_group_models(group_id)? {
+            if !active_members.iter().any(|member| {
+                member.enabled && member.group_model_id.as_deref() == Some(group_model.id.as_str())
+            }) {
+                db.gateway_delete_group_model(&group_model.id)?;
+            }
+        }
+        return Ok(());
+    }
+    let mut priority = existing_members
+        .iter()
+        .filter(|member| member.enabled)
+        .count() as i64;
+    for offering in offerings {
+        let model_key = display_name(&offering.model_id);
+        let group_model_id = if let Some(id) = group_model_by_name.get(&model_key).cloned() {
+            id
+        } else {
+            let id = format!("{group_id}-model-{}", offering.model_id);
+            db.gateway_upsert_group_model(&GatewayGroupModel {
+                id: id.clone(),
+                group_id: group_id.into(),
+                model_id: offering.model_id.clone(),
+                priority,
+                weight: 1,
+                enabled: true,
+                model_policy: group.model_policy.clone(),
+                created_at: now,
+                updated_at: now,
+            })?;
+            group_model_by_name.insert(model_key, id.clone());
+            id
+        };
+        let member_id = format!("{group_id}-member-{}", offering.id);
+        let existing = existing_members
+            .iter()
+            .find(|member| member.id == member_id);
+        db.gateway_set_group_member(&GatewayGroupMember {
+            id: member_id,
+            group_id: group_id.into(),
+            group_model_id: Some(group_model_id),
+            offering_id: offering.id.clone(),
+            priority: existing.map(|member| member.priority).unwrap_or(priority),
+            weight: existing.map(|member| member.weight).unwrap_or(1),
+            enabled: true,
+            account_policy_override: existing
+                .and_then(|member| member.account_policy_override.clone()),
+            created_at: existing.map(|member| member.created_at).unwrap_or(now),
+            updated_at: now,
+        })?;
+        priority += 1;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -324,6 +488,7 @@ mod tests {
             managed_account_id: None,
             enabled: true,
             weight: 1,
+            priority: 0,
             draining: false,
             source_kind: None,
             source_ref: None,
@@ -338,6 +503,8 @@ mod tests {
             name: "Coding".into(),
             description: None,
             default_model_id: Some("m".into()),
+            role_mapping: Default::default(),
+            gateway_policy: Default::default(),
             model_policy: ModelRoutePolicy::default(),
             account_policy: AccountRoutePolicy::default(),
             stage_mode: StageMode::Separate,
@@ -355,6 +522,7 @@ mod tests {
             priority: 0,
             weight: 1,
             enabled: true,
+            group_model_id: None,
             account_policy_override: None,
             created_at: now,
             updated_at: now,
@@ -396,6 +564,68 @@ mod tests {
         assert_eq!(plan.attempts.len(), 1);
         assert_eq!(plan.attempts[0].account_id, "a");
         assert_eq!(plan.attempts[0].upstream_model, "upstream");
+    }
+
+    #[test]
+    fn group_provider_selection_is_scoped_to_one_group() {
+        let db = Database::memory().unwrap();
+        seed(&db);
+        db.gateway_upsert_group(&GatewayGroup {
+            id: "second".into(),
+            client_id: "second".into(),
+            name: "Second".into(),
+            description: None,
+            default_model_id: None,
+            role_mapping: Default::default(),
+            gateway_policy: Default::default(),
+            model_policy: ModelRoutePolicy::default(),
+            account_policy: AccountRoutePolicy::default(),
+            stage_mode: StageMode::Separate,
+            auto_generated: false,
+            source_model_id: None,
+            enabled: true,
+            created_at: 1,
+            updated_at: 1,
+        })
+        .unwrap();
+
+        set_group_provider(&db, "second", "p", true).unwrap();
+
+        assert_eq!(db.gateway_list_group_members("second").unwrap().len(), 1);
+        assert_eq!(
+            db.gateway_list_group_members("second")
+                .unwrap()
+                .iter()
+                .filter(|member| member.enabled)
+                .count(),
+            1
+        );
+        assert_eq!(
+            db.gateway_list_group_members("g")
+                .unwrap()
+                .iter()
+                .filter(|member| member.enabled)
+                .count(),
+            1
+        );
+
+        set_group_provider(&db, "second", "p", false).unwrap();
+        assert_eq!(
+            db.gateway_list_group_members("second")
+                .unwrap()
+                .iter()
+                .filter(|member| member.enabled)
+                .count(),
+            0
+        );
+        assert_eq!(
+            db.gateway_list_group_members("g")
+                .unwrap()
+                .iter()
+                .filter(|member| member.enabled)
+                .count(),
+            1
+        );
     }
 
     #[test]

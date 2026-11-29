@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::app_config::AppType;
 use crate::gateway::local_store::ensure_agent_token;
-use crate::gateway::types::{GatewayGroup, GatewayModel};
+use crate::gateway::types::{GatewayGroup, GatewayGroupModel, GatewayModel, RoleModelMapping};
 use crate::live::project::claude::ClaudeProjection;
 use crate::mode::contract;
 use crate::mode::state::{op, Contract, Mode, ModeState, PendingTarget};
@@ -20,7 +20,8 @@ pub fn claude_projection(
     proxy_url: &str,
     token: &str,
     models: &[GatewayModel],
-    groups: &[GatewayGroup],
+    group: Option<&GatewayGroup>,
+    group_models: &[GatewayGroupModel],
 ) -> ClaudeProjection {
     let mut env = serde_json::Map::new();
     env.insert(
@@ -39,9 +40,8 @@ pub fn claude_projection(
         "CLAUDE_CODE_AUTO_MODE_SERVER".into(),
         Value::String("0".into()),
     );
-    let first_model = groups
-        .iter()
-        .find(|group| group.enabled)
+    let first_group = group.filter(|group| group.enabled);
+    let first_model = first_group
         .map(|group| group.client_id.clone())
         .or_else(|| {
             models
@@ -52,26 +52,54 @@ pub fn claude_projection(
     if let Some(model) = first_model {
         env.insert("ANTHROPIC_MODEL".into(), Value::String(model));
     }
-    let mut options: Vec<Value> = groups
-        .iter()
-        .filter(|group| group.enabled)
-        .map(|group| {
-            json!({
-                "model": group.client_id,
-                "label": group.name,
-                "description": group.description.clone().unwrap_or_else(|| {
-                    "CC Switch 智能路由组".to_string()
-                }),
+    if let Some(group) = first_group {
+        apply_role_mapping(&mut env, group, models);
+    }
+    // 网关下客户端只应该看到当前路由组发布的模型；不再把其他组或全局目录混进菜单。
+    let mut options: Vec<Value> = Vec::new();
+    if let Some(group) = first_group {
+        options.push(json!({
+            "model": group.client_id,
+            "label": group.name,
+            "description": group.description.clone().unwrap_or_else(|| {
+                "CC Switch 智能路由组".to_string()
+            }),
+        }));
+        let mut seen = std::collections::HashSet::new();
+        let mut sorted_models = group_models
+            .iter()
+            .filter(|item| item.enabled)
+            .filter_map(|item| {
+                models
+                    .iter()
+                    .find(|model| model.id == item.model_id && model.enabled)
+                    .filter(|model| seen.insert(model.display_name.trim().to_string()))
             })
-        })
-        .collect();
-    options.extend(models.iter().filter(|model| model.enabled).map(|model| {
-        json!({
-            "model": model.client_id,
-            "label": model.display_name,
-            "description": "CC Switch 网关模型",
-        })
-    }));
+            .collect::<Vec<_>>();
+        // 路由组内顺序负责规划优先级；客户端的模型选择菜单是给人浏览的，按显示名升序，
+        // 与「模型与映射」页的候选列表一致。
+        sorted_models.sort_by(|a, b| {
+            a.display_name
+                .to_lowercase()
+                .cmp(&b.display_name.to_lowercase())
+                .then_with(|| a.client_id.cmp(&b.client_id))
+        });
+        options.extend(sorted_models.into_iter().map(|model| {
+            json!({
+                "model": model.client_id,
+                "label": model.display_name,
+                "description": "CC Switch 网关模型",
+            })
+        }));
+    } else {
+        options.extend(models.iter().filter(|model| model.enabled).map(|model| {
+            json!({
+                "model": model.client_id,
+                "label": model.display_name,
+                "description": "CC Switch 网关模型",
+            })
+        }));
+    }
     let mut top = serde_json::Map::new();
     if !options.is_empty() {
         top.insert(
@@ -83,6 +111,39 @@ pub fn claude_projection(
         top,
         env,
         exclusive: serde_json::Map::new(),
+    }
+}
+
+/// 把 Claude 的模型档位写到网关投影里。只写用户明确配置的档位；未配置的档位
+/// 保持 Claude 原生别名，交给网关层按 auto 策略选模型，不能把所有档位都压成同一个模型。
+fn apply_role_mapping(
+    env: &mut serde_json::Map<String, Value>,
+    group: &GatewayGroup,
+    models: &[GatewayModel],
+) {
+    let client_id = |model_id: &String| {
+        models
+            .iter()
+            .find(|model| &model.id == model_id && model.enabled)
+            .map(|model| model.client_id.clone())
+    };
+    let RoleModelMapping {
+        sonnet,
+        opus,
+        fable,
+        haiku,
+        subagent,
+    } = &group.role_mapping;
+    for (key, mapping) in [
+        ("ANTHROPIC_DEFAULT_SONNET_MODEL", sonnet),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", opus),
+        ("ANTHROPIC_DEFAULT_FABLE_MODEL", fable),
+        ("ANTHROPIC_DEFAULT_HAIKU_MODEL", haiku),
+        ("CLAUDE_CODE_SUBAGENT_MODEL", subagent),
+    ] {
+        if let Some(id) = mapping.as_ref().and_then(client_id) {
+            env.insert(key.into(), Value::String(id));
+        }
     }
 }
 
@@ -108,6 +169,29 @@ fn direct_state() -> ModeState {
     }
 }
 
+fn selected_group_for_agent(
+    db: &crate::database::Database,
+    agent_id: &str,
+) -> Result<Option<(GatewayGroup, Vec<GatewayGroupModel>)>, String> {
+    let route = db
+        .gateway_get_agent_route(agent_id)
+        .map_err(|e| e.to_string())?;
+    let groups = db.gateway_list_groups().map_err(|e| e.to_string())?;
+    let group = route
+        .as_ref()
+        .and_then(|route| route.default_group_id.as_deref())
+        .and_then(|id| groups.iter().find(|group| group.id == id && group.enabled))
+        .cloned()
+        .or_else(|| groups.into_iter().find(|group| group.enabled));
+    let Some(group) = group else {
+        return Ok(None);
+    };
+    let group_models = db
+        .gateway_list_group_models(&group.id)
+        .map_err(|e| e.to_string())?;
+    Ok(Some((group, group_models)))
+}
+
 /// Claude Code 接入网关。
 pub async fn attach_claude(state: &AppState) -> Result<(), String> {
     if !state.proxy_service.is_running().await {
@@ -116,8 +200,13 @@ pub async fn attach_claude(state: &AppState) -> Result<(), String> {
     let (proxy_url, _) = state.proxy_service.build_proxy_urls().await?;
     let token = ensure_agent_token(&state.db, "claude").map_err(|e| e.to_string())?;
     let models = state.db.gateway_list_models().map_err(|e| e.to_string())?;
-    let groups = state.db.gateway_list_groups().map_err(|e| e.to_string())?;
-    let projection = claude_projection(&proxy_url, &token, &models, &groups);
+    let selected = selected_group_for_agent(&state.db, "claude")?;
+    let group = selected.as_ref().map(|(group, _)| group);
+    let group_models = selected
+        .as_ref()
+        .map(|(_, group_models)| group_models.as_slice())
+        .unwrap_or(&[]);
+    let projection = claude_projection(&proxy_url, &token, &models, group, group_models);
     let contract = claude_contract(&projection);
     let mode = crate::mode::current::mode_state(&AppType::Claude);
     let prev = mode.contract.as_ref().map(|contract| ClaudeProjection {
@@ -167,28 +256,47 @@ pub fn codex_gateway_provider(
     proxy_url: &str,
     token: &str,
     models: &[GatewayModel],
-    groups: &[GatewayGroup],
+    group: Option<&GatewayGroup>,
+    group_models: &[GatewayGroupModel],
 ) -> crate::provider::Provider {
-    let mut catalog_models: Vec<Value> = groups
-        .iter()
-        .filter(|group| group.enabled)
-        .map(|group| {
-            json!({
-                "model": group.client_id,
-                "displayName": group.name,
-            })
-        })
-        .collect();
-    catalog_models.extend(models.iter().filter(|model| model.enabled).map(|model| {
-        let mut entry = json!({
-            "model": model.client_id,
-            "displayName": model.display_name,
-        });
-        if let Some(window) = model.context_window {
-            entry["contextWindow"] = json!(window);
-        }
-        entry
-    }));
+    let mut catalog_models: Vec<Value> = Vec::new();
+    if let Some(group) = group.filter(|group| group.enabled) {
+        catalog_models.push(json!({
+            "model": group.client_id,
+            "displayName": group.name,
+        }));
+        catalog_models.extend(
+            group_models
+                .iter()
+                .filter(|item| item.enabled)
+                .filter_map(|item| {
+                    models
+                        .iter()
+                        .find(|model| model.id == item.model_id && model.enabled)
+                        .map(|model| {
+                            let mut entry = json!({
+                                "model": model.client_id,
+                                "displayName": model.display_name,
+                            });
+                            if let Some(window) = model.context_window {
+                                entry["contextWindow"] = json!(window);
+                            }
+                            entry
+                        })
+                }),
+        );
+    } else {
+        catalog_models.extend(models.iter().filter(|model| model.enabled).map(|model| {
+            let mut entry = json!({
+                "model": model.client_id,
+                "displayName": model.display_name,
+            });
+            if let Some(window) = model.context_window {
+                entry["contextWindow"] = json!(window);
+            }
+            entry
+        }));
+    }
     let first_model = catalog_models
         .first()
         .and_then(|entry| entry.get("model"))
@@ -219,8 +327,13 @@ pub async fn attach_codex(state: &AppState) -> Result<(), String> {
     let (proxy_url, _) = state.proxy_service.build_proxy_urls().await?;
     let token = ensure_agent_token(&state.db, "codex").map_err(|e| e.to_string())?;
     let models = state.db.gateway_list_models().map_err(|e| e.to_string())?;
-    let groups = state.db.gateway_list_groups().map_err(|e| e.to_string())?;
-    let provider = codex_gateway_provider(&proxy_url, &token, &models, &groups);
+    let selected = selected_group_for_agent(&state.db, "codex")?;
+    let group = selected.as_ref().map(|(group, _)| group);
+    let group_models = selected
+        .as_ref()
+        .map(|(_, group_models)| group_models.as_slice())
+        .unwrap_or(&[]);
+    let provider = codex_gateway_provider(&proxy_url, &token, &models, group, group_models);
     let mode = crate::mode::current::mode_state(&AppType::Codex);
     let owner = match mode.contract.as_ref() {
         Some(contract) => codex_direct::Owner::Contract {
@@ -347,6 +460,8 @@ mod tests {
             name: "Coding".into(),
             description: Some("coding group".into()),
             default_model_id: Some("m".into()),
+            role_mapping: Default::default(),
+            gateway_policy: Default::default(),
             model_policy: ModelRoutePolicy::default(),
             account_policy: AccountRoutePolicy::default(),
             stage_mode: StageMode::Separate,
@@ -360,11 +475,28 @@ mod tests {
 
     #[test]
     fn claude_projection_points_to_gateway_with_model_menu() {
+        let mut role_group = group("coding");
+        role_group.role_mapping.sonnet = Some("m".into());
+        role_group.role_mapping.opus = Some("m2".into());
         let projection = claude_projection(
             "http://127.0.0.1:15721",
             "ccs_gw_claude_token",
-            &[model("m", "coding-model", true)],
-            &[group("coding")],
+            &[
+                model("m", "coding-model", true),
+                model("m2", "coding-model-2", true),
+            ],
+            Some(&role_group),
+            &[GatewayGroupModel {
+                id: "gm".into(),
+                group_id: "g".into(),
+                model_id: "m".into(),
+                priority: 0,
+                weight: 1,
+                enabled: true,
+                model_policy: ModelRoutePolicy::default(),
+                created_at: 1,
+                updated_at: 1,
+            }],
         );
         assert_eq!(
             projection.env["ANTHROPIC_BASE_URL"],
@@ -383,6 +515,68 @@ mod tests {
         let options = picker["options"].as_array().unwrap();
         assert_eq!(options[0]["model"], "coding");
         assert_eq!(options[1]["model"], "coding-model");
+        assert_eq!(options.len(), 2);
+        assert_eq!(
+            projection.env["ANTHROPIC_DEFAULT_SONNET_MODEL"],
+            "coding-model"
+        );
+        assert_eq!(
+            projection.env["ANTHROPIC_DEFAULT_OPUS_MODEL"],
+            "coding-model-2"
+        );
+        assert!(
+            projection
+                .env
+                .get("ANTHROPIC_DEFAULT_HAIKU_MODEL")
+                .is_none(),
+            "未配置的档位必须保持 Claude 原生别名"
+        );
+    }
+
+    #[test]
+    fn claude_model_menu_sorts_model_names_ascending_after_auto_group() {
+        let mut group = group("coding");
+        group.role_mapping = Default::default();
+        let models = [
+            model("z", "zeta", true),
+            model("a", "alpha", true),
+            model("b", "beta", true),
+        ];
+        let mut zeta = models[0].clone();
+        zeta.display_name = "Zulu".into();
+        let mut alpha = models[1].clone();
+        alpha.display_name = "Alpha".into();
+        let mut beta = models[2].clone();
+        beta.display_name = "Beta".into();
+        let group_models = [("z", 2), ("a", 1), ("b", 0)]
+            .into_iter()
+            .map(|(model_id, priority)| GatewayGroupModel {
+                id: format!("gm-{model_id}"),
+                group_id: "g".into(),
+                model_id: model_id.into(),
+                priority,
+                weight: 1,
+                enabled: true,
+                model_policy: ModelRoutePolicy::default(),
+                created_at: 1,
+                updated_at: 1,
+            })
+            .collect::<Vec<_>>();
+
+        let projection = claude_projection(
+            "http://127.0.0.1:15721",
+            "ccs_gw_claude_token",
+            &[zeta, alpha, beta],
+            Some(&group),
+            &group_models,
+        );
+        let labels: Vec<&str> = projection.top["modelPicker"]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|option| option["label"].as_str())
+            .collect();
+        assert_eq!(labels, ["Coding", "Alpha", "Beta", "Zulu"]);
     }
 
     #[test]
@@ -391,7 +585,18 @@ mod tests {
             "http://127.0.0.1:15721",
             "ccs_gw_codex_token",
             &[model("m", "coding-model", true)],
-            &[group("coding")],
+            Some(&group("coding")),
+            &[GatewayGroupModel {
+                id: "gm".into(),
+                group_id: "g".into(),
+                model_id: "m".into(),
+                priority: 0,
+                weight: 1,
+                enabled: true,
+                model_policy: ModelRoutePolicy::default(),
+                created_at: 1,
+                updated_at: 1,
+            }],
         );
         let config = provider.settings_config["config"].as_str().unwrap();
         assert!(config.contains("http://127.0.0.1:15721/gateway/v1"));

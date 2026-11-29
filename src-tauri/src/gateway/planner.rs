@@ -5,9 +5,9 @@
 
 use super::types::{
     AccountFailover, AccountRoutePolicy, AccountStrategy, GatewayAccountSnapshot,
-    GatewayAffinityUpdate, GatewayAttempt, GatewayDecision, GatewayGroupSnapshot, GatewayPlan,
-    GatewayPlanInput, GatewayPlannerState, GatewayTrace, ModelFailover, ModelRoutePolicy,
-    ModelStrategy, RouteStage, SmartWeights, StageMode,
+    GatewayAffinityUpdate, GatewayAttempt, GatewayDecision, GatewayGroupSnapshot,
+    GatewayMemberSnapshot, GatewayPlan, GatewayPlanInput, GatewayPlannerState, GatewayTrace,
+    ModelFailover, ModelRoutePolicy, ModelStrategy, RouteStage, SmartWeights, StageMode,
 };
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -158,6 +158,196 @@ fn rank_breakdown(
     );
     let score = breakdown.values().sum();
     (score, breakdown)
+}
+
+/// 第一层候选：一个可发布的客户端模型。它不含任何供应商或账号信息。
+#[derive(Debug, Clone, PartialEq)]
+pub struct GatewayModelCandidate {
+    pub group_model_id: String,
+    pub model_id: String,
+    pub client_id: String,
+    pub priority: i64,
+    pub weight: f64,
+    pub enabled: bool,
+    pub healthy_fraction: f64,
+    pub request_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RankedGatewayModel {
+    pub group_model_id: String,
+    pub model_id: String,
+    pub client_id: String,
+    pub score: f64,
+    pub breakdown: BTreeMap<String, f64>,
+    pub priority: i64,
+    pub weight: f64,
+    pub rank: i64,
+}
+
+fn compare_gateway_models(a: &RankedGatewayModel, b: &RankedGatewayModel) -> Ordering {
+    b.score
+        .partial_cmp(&a.score)
+        .unwrap_or(Ordering::Equal)
+        .then_with(|| a.priority.cmp(&b.priority))
+        .then_with(|| a.group_model_id.cmp(&b.group_model_id))
+}
+
+/// 第一层：只在路由组发布的模型之间排序，不看供应商和账号。
+pub fn plan_gateway_stage(
+    policy: &ModelRoutePolicy,
+    candidates: &[GatewayModelCandidate],
+    state: &GatewayPlannerState,
+) -> (Vec<RankedGatewayModel>, Vec<GatewayDecision>) {
+    let mut decisions = Vec::new();
+    let mut ranked = Vec::new();
+    for candidate in candidates {
+        if !candidate.enabled {
+            decisions.push(GatewayDecision {
+                stage: RouteStage::Gateway,
+                rank: -1,
+                target_id: candidate.group_model_id.clone(),
+                score: None,
+                score_breakdown: BTreeMap::new(),
+                reason: None,
+                excluded_reason: Some("group_model_disabled".into()),
+            });
+            continue;
+        }
+        if candidate.healthy_fraction <= 0.0 {
+            decisions.push(GatewayDecision {
+                stage: RouteStage::Gateway,
+                rank: -1,
+                target_id: candidate.group_model_id.clone(),
+                score: None,
+                score_breakdown: BTreeMap::new(),
+                reason: None,
+                excluded_reason: Some("no_healthy_supplier".into()),
+            });
+            continue;
+        }
+        let (mut score, mut breakdown) = rank_breakdown(
+            None,
+            None,
+            0,
+            None,
+            0,
+            candidate.weight.max(candidate.healthy_fraction),
+            None,
+            &policy.smart_weights,
+        );
+        let reason: Option<String> = match policy.strategy {
+            ModelStrategy::Smart => None,
+            ModelStrategy::Order | ModelStrategy::Manual => {
+                score = 1.0 / (candidate.priority as f64 + 1.0);
+                breakdown.clear();
+                breakdown.insert("priority".into(), score);
+                Some("priority_order".into())
+            }
+            ModelStrategy::Weight => {
+                score = normalized_weight(candidate.weight);
+                breakdown.clear();
+                breakdown.insert("weight".into(), score);
+                Some("weighted".into())
+            }
+            ModelStrategy::RoundRobin => {
+                score = 1.0;
+                breakdown.clear();
+                Some("round_robin".into())
+            }
+            ModelStrategy::LeastUsed => {
+                score = 1.0 / (candidate.request_count as f64 + 1.0);
+                breakdown.clear();
+                breakdown.insert("request_count".into(), score);
+                Some("least_used".into())
+            }
+            ModelStrategy::EarliestReset => {
+                score = 1.0;
+                breakdown.clear();
+                Some("earliest_reset".into())
+            }
+        };
+        let _ = reason;
+        ranked.push(RankedGatewayModel {
+            group_model_id: candidate.group_model_id.clone(),
+            model_id: candidate.model_id.clone(),
+            client_id: candidate.client_id.clone(),
+            score,
+            breakdown,
+            priority: candidate.priority,
+            weight: normalized_weight(candidate.weight),
+            rank: -1,
+        });
+    }
+    ranked.sort_by(compare_gateway_models);
+    apply_gateway_strategy(policy, &mut ranked, state);
+    for (index, model) in ranked.iter_mut().enumerate() {
+        model.rank = index as i64;
+        decisions.push(GatewayDecision {
+            stage: RouteStage::Gateway,
+            rank: index as i64,
+            target_id: model.group_model_id.clone(),
+            score: Some(model.score),
+            score_breakdown: model.breakdown.clone(),
+            reason: None,
+            excluded_reason: None,
+        });
+    }
+    (ranked, decisions)
+}
+
+fn apply_gateway_strategy(
+    policy: &ModelRoutePolicy,
+    models: &mut Vec<RankedGatewayModel>,
+    state: &GatewayPlannerState,
+) {
+    match policy.strategy {
+        ModelStrategy::RoundRobin if !models.is_empty() => {
+            let shift = (state.gateway_cursor as usize) % models.len();
+            models.rotate_left(shift);
+        }
+        ModelStrategy::Weight => {
+            let slots: Vec<usize> = models
+                .iter()
+                .enumerate()
+                .flat_map(|(index, model)| {
+                    std::iter::repeat_n(index, model.weight.max(1.0) as usize)
+                })
+                .collect();
+            if !slots.is_empty() {
+                let mut order = Vec::new();
+                let shift = (state.gateway_cursor as usize) % slots.len();
+                for offset in 0..slots.len() {
+                    let index = slots[(shift + offset) % slots.len()];
+                    if !order.contains(&index) {
+                        order.push(index);
+                    }
+                }
+                let mut reordered: Vec<RankedGatewayModel> = order
+                    .into_iter()
+                    .map(|index| models[index].clone())
+                    .collect();
+                for model in models.clone() {
+                    if !reordered
+                        .iter()
+                        .any(|item| item.group_model_id == model.group_model_id)
+                    {
+                        reordered.push(model);
+                    }
+                }
+                *models = reordered;
+            }
+        }
+        _ => {}
+    }
+    if let Some(sticky) = &state.gateway_affinity {
+        if let Some(index) = models
+            .iter()
+            .position(|model| &model.group_model_id == sticky)
+        {
+            models.rotate_left(index);
+        }
+    }
 }
 
 fn compare_ranked(a: &RankedModel, b: &RankedModel) -> Ordering {
@@ -714,7 +904,139 @@ fn attempt(
         member_rank: model.rank,
         account_rank: account.rank,
         force_upstream_model: true,
+        succeeded: None,
+        elapsed_ms: None,
+        error: None,
     }
+}
+
+fn trace_request_id(input: &GatewayPlanInput) -> String {
+    format!("{}-{}", input.agent_id, uuid::Uuid::new_v4())
+}
+
+pub(crate) fn member_belongs_to_group_model(
+    member: &GatewayMemberSnapshot,
+    group_model: &crate::gateway::types::GatewayGroupModel,
+) -> bool {
+    group_model.id.starts_with("legacy-group-model-")
+        || member.member.group_model_id.as_deref() == Some(group_model.id.as_str())
+        || (member.member.group_model_id.is_none()
+            && member.offering.model_id == group_model.model_id)
+}
+
+/// 把客户端发来的模型名解析到当前组的组模型。
+///
+/// 优先认发布给客户端的 id 和组模型的 model_id；同时兼容统一模型的标准显示名、别名，
+/// 以及来源供应商的上游模型名。最后一项让旧会话在切到网关后仍能继续使用它们已经记住的
+/// 路由模型名，而不是被拒绝为“模型或路由组不存在”。
+pub(crate) fn resolve_explicit_group_model<'a>(
+    snapshot: &'a GatewayGroupSnapshot,
+    requested_model: &str,
+) -> Option<&'a crate::gateway::types::GatewayGroupModel> {
+    let requested = requested_model.trim();
+    if requested.is_empty() {
+        return None;
+    }
+    // 先按发布给客户端的 id 和组模型 id 精确匹配，避免标准名与别名冲突时被
+    // 另一个模型的兼容名抢走。
+    if let Some(group_model) = snapshot.group_models.iter().find(|group_model| {
+        group_model_client_id(snapshot, group_model).eq_ignore_ascii_case(requested)
+            || group_model.model_id.eq_ignore_ascii_case(requested)
+    }) {
+        return Some(group_model);
+    }
+    // 旧会话的模型名可能来自历史供应商：标准名、别名和上游名都可能出现。兼容名只
+    // 用于定位它所属的统一模型；同名的旧组模型没有成员时，会回落到有成员的组模型。
+    let matched_model_id = snapshot
+        .members
+        .iter()
+        .find(|member| {
+            member.model.client_id.eq_ignore_ascii_case(requested)
+                || member.model.display_name.trim() == requested
+                || member
+                    .model
+                    .aliases
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(requested))
+                || member
+                    .offering
+                    .upstream_model
+                    .eq_ignore_ascii_case(requested)
+        })
+        .map(|member| member.model.id.as_str())?;
+    snapshot
+        .group_models
+        .iter()
+        .find(|group_model| {
+            group_model.model_id == matched_model_id
+                && snapshot
+                    .members
+                    .iter()
+                    .any(|member| member_belongs_to_group_model(member, group_model))
+        })
+        .or_else(|| {
+            snapshot
+                .group_models
+                .iter()
+                .find(|group_model| group_model.model_id == matched_model_id)
+        })
+}
+
+fn group_model_client_id(
+    snapshot: &GatewayGroupSnapshot,
+    group_model: &crate::gateway::types::GatewayGroupModel,
+) -> String {
+    snapshot
+        .members
+        .iter()
+        .find(|member| member_belongs_to_group_model(member, group_model))
+        .map(|member| member.model.client_id.clone())
+        .unwrap_or_else(|| group_model.model_id.clone())
+}
+
+/// 第一层候选：组模型及其供应商聚合健康。只给网关层看，不带供应商或账号 ID。
+pub fn gateway_model_candidates_from(
+    snapshot: &GatewayGroupSnapshot,
+) -> Vec<GatewayModelCandidate> {
+    snapshot
+        .group_models
+        .iter()
+        .map(|group_model| {
+            let members: Vec<&GatewayMemberSnapshot> = snapshot
+                .members
+                .iter()
+                .filter(|member| member_belongs_to_group_model(member, group_model))
+                .collect();
+            let total = members.len().max(1) as f64;
+            let healthy = members
+                .iter()
+                .filter(|member| {
+                    member.member.enabled
+                        && member.offering.enabled
+                        && member.provider.enabled
+                        && member
+                            .accounts
+                            .iter()
+                            .any(|account| account.account.enabled && !account.state.needs_reauth)
+                })
+                .count() as f64;
+            let request_count = members
+                .iter()
+                .flat_map(|member| &member.accounts)
+                .map(|account| account.state.request_count)
+                .sum();
+            GatewayModelCandidate {
+                group_model_id: group_model.id.clone(),
+                model_id: group_model.model_id.clone(),
+                client_id: group_model_client_id(snapshot, group_model),
+                priority: group_model.priority,
+                weight: group_model.weight as f64,
+                enabled: group_model.enabled,
+                healthy_fraction: healthy / total,
+                request_count,
+            }
+        })
+        .collect()
 }
 
 /// 从读库快照提取 L1 候选。账号明细在这里聚合，但不会把 account_id 带出去。
@@ -801,7 +1123,7 @@ pub fn account_candidates_for(
             needs_reauth: item.state.needs_reauth,
             cooldown_until: item.state.cooldown_until,
             consecutive_failures: item.state.consecutive_failures,
-            priority: 0,
+            priority: item.account.priority,
             weight: item.account.weight as f64,
             quota_percent: item.quota_percent,
             earliest_reset_at: item.state.cooldown_until,
@@ -812,7 +1134,11 @@ pub fn account_candidates_for(
             active_concurrency: item.active_concurrency,
         })
         .collect();
-    accounts.sort_by(|a, b| a.account_id.cmp(&b.account_id));
+    accounts.sort_by(|a, b| {
+        a.priority
+            .cmp(&b.priority)
+            .then(a.account_id.cmp(&b.account_id))
+    });
     (accounts, policy)
 }
 
@@ -827,18 +1153,116 @@ pub fn plan_with_state(
     snapshot: &GatewayGroupSnapshot,
     state: &GatewayPlannerState,
 ) -> GatewayPlan {
+    // 旧库或旧测试夹具没有组模型行：按成员的模型 ID 合成一层，保留原有行为。
+    let synthetic_snapshot;
+    let snapshot = if snapshot.group_models.is_empty() {
+        // v30 之前的组只有成员、没有组模型。旧语义是整组作为一个客户端模型，
+        // 因此合成为一个条目；新数据必须显式建组模型。
+        let now = input.now;
+        let model_id = snapshot
+            .group
+            .default_model_id
+            .clone()
+            .unwrap_or_else(|| snapshot.group.client_id.clone());
+        synthetic_snapshot = GatewayGroupSnapshot {
+            group: snapshot.group.clone(),
+            group_models: vec![crate::gateway::types::GatewayGroupModel {
+                id: format!("legacy-group-model-{}", snapshot.group.id),
+                group_id: snapshot.group.id.clone(),
+                model_id,
+                priority: 0,
+                weight: 1,
+                enabled: true,
+                model_policy: snapshot.group.model_policy.clone(),
+                created_at: now,
+                updated_at: now,
+            }],
+            members: snapshot.members.clone(),
+        };
+        &synthetic_snapshot
+    } else {
+        snapshot
+    };
+    // 第一层：显式模型直接落到对应组模型；auto/default 才按网关层策略选择。
+    let explicit_model = input.requested_model.trim();
+    let explicit_group_model = resolve_explicit_group_model(snapshot, explicit_model)
+        .map(|group_model| group_model.id.clone());
+    let (selected_group_model, decisions) = if let Some(group_model_id) = explicit_group_model {
+        (Some(group_model_id), Vec::new())
+    } else {
+        let gateway_candidates = gateway_model_candidates_from(snapshot);
+        let (ranked, decisions) =
+            plan_gateway_stage(&snapshot.group.gateway_policy, &gateway_candidates, state);
+        let selected = ranked.first().map(|model| model.group_model_id.clone());
+        (selected, decisions)
+    };
+    let Some(selected_group_model) = selected_group_model else {
+        let trace = GatewayTrace {
+            request_id: trace_request_id(input),
+            app: input.app.clone(),
+            agent_id: input.agent_id.clone(),
+            group_id: input.group_id.clone(),
+            requested_model: input.requested_model.clone(),
+            resolved_model: String::new(),
+            stage_mode: snapshot.group.stage_mode,
+            decisions,
+            attempts: Vec::new(),
+            final_target: None,
+            errors: vec!["没有可用的组模型".into()],
+            created_at: input.now,
+            completed: false,
+        };
+        return GatewayPlan {
+            attempts: Vec::new(),
+            trace,
+            model_policy: snapshot.group.model_policy.clone(),
+            member_model_policies: HashMap::new(),
+            account_policy: snapshot.group.account_policy.clone(),
+            member_account_policies: HashMap::new(),
+            fatal_error: Some("没有可用的组模型".into()),
+            selected_group_model: None,
+            selected_member: None,
+            selected_account: None,
+            affinity_updates: Vec::new(),
+        };
+    };
+    let selected_group = snapshot
+        .group_models
+        .iter()
+        .find(|group_model| group_model.id == selected_group_model);
+    let selected_model_policy = selected_group
+        .map(|group_model| group_model.model_policy.clone())
+        .unwrap_or_else(|| snapshot.group.model_policy.clone());
+    let restricted = GatewayGroupSnapshot {
+        group: snapshot.group.clone(),
+        group_models: snapshot.group_models.clone(),
+        members: snapshot
+            .members
+            .iter()
+            .filter(|member| {
+                member.member.group_model_id.as_deref() == Some(selected_group_model.as_str())
+                    || selected_group.is_some_and(|group_model| {
+                        member_belongs_to_group_model(member, group_model)
+                    })
+            })
+            .cloned()
+            .collect(),
+    };
+    let snapshot = &restricted;
     let model_candidates = model_candidates_from(snapshot);
     let (mut models, mut decisions) =
-        plan_model_stage(input, &snapshot.group.model_policy, &model_candidates);
-    apply_model_strategy(input, &snapshot.group.model_policy, &mut models, state);
+        plan_model_stage(input, &selected_model_policy, &model_candidates);
+    apply_model_strategy(input, &selected_model_policy, &mut models, state);
     for (index, model) in models.iter_mut().enumerate() {
         model.rank = index as i64;
     }
     let mut account_decisions = HashMap::<String, Vec<GatewayDecision>>::new();
     let mut accounts_by_member = HashMap::new();
     let mut member_account_policies = HashMap::new();
+    let mut member_model_policies = HashMap::new();
     let default_account_policy = snapshot.group.account_policy.clone();
     for model in &models {
+        member_model_policies.insert(model.member_id.clone(), selected_model_policy.clone());
         let (mut candidates, policy) = account_candidates_for(snapshot, &model.member_id);
         for candidate in &mut candidates {
             if let Some(active) = state.active_accounts.get(&candidate.account_id) {
@@ -865,15 +1289,15 @@ pub fn plan_with_state(
     }
     let (attempts, mut errors) = compose_attempts(
         snapshot.group.stage_mode,
-        &snapshot.group.model_policy,
+        &selected_model_policy,
         &default_account_policy,
         &member_account_policies,
         &models,
         &accounts_by_member,
-        snapshot.group.model_policy.max_attempts as usize,
+        selected_model_policy.max_attempts as usize,
     );
     let mut fatal_error = None;
-    if snapshot.group.model_policy.affinity == crate::gateway::types::AffinityMode::SessionStrict {
+    if selected_model_policy.affinity == crate::gateway::types::AffinityMode::SessionStrict {
         if let Some(sticky) = &state.model_affinity {
             if !models.iter().any(|model| &model.member_id == sticky) {
                 fatal_error = Some(format!(
@@ -907,25 +1331,40 @@ pub fn plan_with_state(
         attempts.clear();
     }
     let trace = GatewayTrace {
-        request_id: format!("{}-{}", input.agent_id, input.now),
+        request_id: trace_request_id(input),
         app: input.app.clone(),
         agent_id: input.agent_id.clone(),
         group_id: input.group_id.clone(),
         requested_model: input.requested_model.clone(),
-        resolved_model: input.requested_model.clone(),
+        resolved_model: selected_group
+            .map(|group_model| group_model_client_id(snapshot, group_model))
+            .unwrap_or_else(|| input.requested_model.clone()),
         stage_mode: snapshot.group.stage_mode,
         decisions,
         attempts: attempts.clone(),
         final_target: attempts.last().map(|attempt| attempt.account_id.clone()),
         errors,
         created_at: input.now,
+        completed: false,
     };
     let selected_member = attempts.first().map(|attempt| attempt.member_id.clone());
     let selected_account = attempts.first().map(|attempt| attempt.account_id.clone());
     let now = input.now;
     let mut affinity_updates = Vec::new();
     if matches!(
-        snapshot.group.model_policy.affinity,
+        snapshot.group.gateway_policy.affinity,
+        crate::gateway::types::AffinityMode::Session
+            | crate::gateway::types::AffinityMode::SessionStrict
+    ) {
+        affinity_updates.push(GatewayAffinityUpdate {
+            stage: RouteStage::Gateway,
+            key: format!("{}:{}", input.group_id, input.session_id),
+            target_id: selected_group_model.clone(),
+            expires_at: now + snapshot.group.gateway_policy.affinity_ttl_seconds as i64,
+        });
+    }
+    if matches!(
+        selected_model_policy.affinity,
         crate::gateway::types::AffinityMode::Session
             | crate::gateway::types::AffinityMode::SessionStrict
     ) {
@@ -934,7 +1373,7 @@ pub fn plan_with_state(
                 stage: RouteStage::Model,
                 key: format!("{}:{}", input.group_id, input.session_id),
                 target_id: member_id.clone(),
-                expires_at: now + snapshot.group.model_policy.affinity_ttl_seconds as i64,
+                expires_at: now + selected_model_policy.affinity_ttl_seconds as i64,
             });
         }
     }
@@ -958,10 +1397,12 @@ pub fn plan_with_state(
     GatewayPlan {
         attempts,
         trace,
-        model_policy: snapshot.group.model_policy.clone(),
+        model_policy: selected_model_policy,
+        member_model_policies,
         account_policy: default_account_policy,
         member_account_policies,
         fatal_error,
+        selected_group_model: None,
         selected_member,
         selected_account,
         affinity_updates,
@@ -1001,6 +1442,7 @@ mod tests_support {
                 priority: 0,
                 weight: 1,
                 enabled: true,
+                group_model_id: None,
                 account_policy_override: None,
                 created_at: 1,
                 updated_at: 1,
@@ -1064,6 +1506,7 @@ mod tests_support {
                 managed_account_id: None,
                 enabled: true,
                 weight: 1,
+                priority: 0,
                 draining: false,
                 source_kind: None,
                 source_ref: None,
@@ -1086,12 +1529,15 @@ mod tests_support {
 
     pub fn snapshot() -> GatewayGroupSnapshot {
         GatewayGroupSnapshot {
+            group_models: Vec::new(),
             group: GatewayGroup {
                 id: "g".into(),
                 client_id: "group".into(),
                 name: "Group".into(),
                 description: None,
                 default_model_id: None,
+                role_mapping: Default::default(),
+                gateway_policy: Default::default(),
                 model_policy: ModelRoutePolicy::default(),
                 account_policy: AccountRoutePolicy::default(),
                 stage_mode: StageMode::Separate,
@@ -1142,6 +1588,7 @@ mod tests {
                 priority: 0,
                 weight: 1,
                 enabled: true,
+                group_model_id: None,
                 account_policy_override: None,
                 created_at: 1,
                 updated_at: 1,
@@ -1205,6 +1652,7 @@ mod tests {
                 managed_account_id: None,
                 enabled: true,
                 weight: 1,
+                priority: 0,
                 draining: false,
                 source_kind: None,
                 source_ref: None,
@@ -1227,12 +1675,15 @@ mod tests {
 
     fn snapshot() -> GatewayGroupSnapshot {
         GatewayGroupSnapshot {
+            group_models: Vec::new(),
             group: GatewayGroup {
                 id: "g".into(),
                 client_id: "group".into(),
                 name: "Group".into(),
                 description: None,
                 default_model_id: None,
+                role_mapping: Default::default(),
+                gateway_policy: Default::default(),
                 model_policy: ModelRoutePolicy::default(),
                 account_policy: AccountRoutePolicy::default(),
                 stage_mode: StageMode::Separate,
@@ -1261,6 +1712,7 @@ mod tests {
                 account_policy: policy,
                 ..snapshot.group
             },
+            group_models: snapshot.group_models,
             members: snapshot.members,
         };
         let plan = plan(&input(), &snapshot);
@@ -1469,6 +1921,21 @@ mod routing_matrix_tests {
     }
 
     #[test]
+    fn order_strategy_uses_account_priority_before_account_id() {
+        let snapshot = snapshot();
+        let mut accounts = snapshot.members[0].accounts.clone();
+        accounts.sort_by(|a, b| a.account.id.cmp(&b.account.id));
+        accounts[0].account.priority = 2;
+        accounts[1].account.priority = 0;
+        let mut snapshot = snapshot;
+        snapshot.members[0].accounts = accounts;
+        snapshot.group.account_policy.strategy = crate::gateway::types::AccountStrategy::Order;
+        snapshot.group.model_policy.failover = crate::gateway::types::ModelFailover::Stop;
+        let plan = plan(&input(), &snapshot);
+        assert_eq!(plan.attempts[0].account_id, "a2");
+    }
+
+    #[test]
     fn session_affinity_keeps_member_and_account_for_the_same_session() {
         let snapshot = snapshot();
         let state = GatewayPlannerState {
@@ -1507,6 +1974,7 @@ mod routing_matrix_tests {
     #[test]
     fn affinity_off_creates_no_updates() {
         let mut snapshot = snapshot();
+        snapshot.group.gateway_policy.affinity = AffinityMode::Off;
         snapshot.group.model_policy.affinity = AffinityMode::Off;
         snapshot.group.account_policy.affinity = AffinityMode::Off;
         let plan = plan(&input(), &snapshot);

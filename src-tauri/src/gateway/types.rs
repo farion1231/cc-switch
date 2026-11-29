@@ -320,6 +320,9 @@ pub struct GatewayAccount {
     pub managed_account_id: Option<String>,
     pub enabled: bool,
     pub weight: u32,
+    /// 同供应商内“按顺序 / 手动”策略使用的账号优先级。越小越先尝试。
+    #[serde(default)]
+    pub priority: i64,
     pub draining: bool,
     pub source_kind: Option<String>,
     pub source_ref: Option<String>,
@@ -362,6 +365,27 @@ pub struct GatewayOffering {
     pub updated_at: i64,
 }
 
+/// 网关层与模型层使用同一套完整选路参数；同名别名让三层契约清楚，
+/// 又避免为网关层复制一份无法校验的结构。
+pub type GatewayRoutePolicy = ModelRoutePolicy;
+
+/// Claude 模型角色到组内统一模型的映射。值存组内模型的 `model_id`；
+/// 为空时该角色回落到默认模型。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleModelMapping {
+    #[serde(default)]
+    pub sonnet: Option<String>,
+    #[serde(default)]
+    pub opus: Option<String>,
+    #[serde(default)]
+    pub fable: Option<String>,
+    #[serde(default)]
+    pub haiku: Option<String>,
+    #[serde(default)]
+    pub subagent: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GatewayGroup {
@@ -370,6 +394,13 @@ pub struct GatewayGroup {
     pub name: String,
     pub description: Option<String>,
     pub default_model_id: Option<String>,
+    /// Claude 各模型角色使用的组内统一模型；只影响 Claude Code 的 `/model` 档位。
+    #[serde(default)]
+    pub role_mapping: RoleModelMapping,
+    /// 第一层：网关在 auto model 下选择模型。
+    #[serde(default)]
+    pub gateway_policy: GatewayRoutePolicy,
+    /// 第二层：模型选择供应商。
     pub model_policy: ModelRoutePolicy,
     pub account_policy: AccountRoutePolicy,
     pub stage_mode: StageMode,
@@ -380,15 +411,36 @@ pub struct GatewayGroup {
     pub updated_at: i64,
 }
 
+/// 路由组内的一个模型条目。一个模型可关联多个供应商，因此模型层策略挂在这里，
+/// 而不是挂在某一家供应商的成员上。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayGroupModel {
+    pub id: String,
+    pub group_id: String,
+    pub model_id: String,
+    pub priority: i64,
+    pub weight: u32,
+    pub enabled: bool,
+    /// 第二层：该模型如何在多个供应商之间选择。
+    pub model_policy: ModelRoutePolicy,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GatewayGroupMember {
     pub id: String,
     pub group_id: String,
+    /// 所属的组内模型条目；旧数据为空时按 offering 的 model_id 归并。
+    #[serde(default)]
+    pub group_model_id: Option<String>,
     pub offering_id: String,
     pub priority: i64,
     pub weight: u32,
     pub enabled: bool,
+    /// 第三层：该供应商提供的这个模型如何在其账号池中选择账号。
     pub account_policy_override: Option<AccountRoutePolicy>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -501,12 +553,15 @@ pub struct GatewayMemberSnapshot {
 #[serde(rename_all = "camelCase")]
 pub struct GatewayGroupSnapshot {
     pub group: GatewayGroup,
+    /// 组内模型及其第二层供应商策略。
+    pub group_models: Vec<GatewayGroupModel>,
     pub members: Vec<GatewayMemberSnapshot>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RouteStage {
+    Gateway,
     Model,
     Account,
 }
@@ -535,6 +590,15 @@ pub struct GatewayAttempt {
     pub member_rank: i64,
     pub account_rank: i64,
     pub force_upstream_model: bool,
+    /// 执行结果：`None` 表示尚未试到，`true` 成功，`false` 失败。
+    #[serde(default)]
+    pub succeeded: Option<bool>,
+    /// 该次尝试的耗时（毫秒），尚未试到时为空。
+    #[serde(default)]
+    pub elapsed_ms: Option<u64>,
+    /// 该次尝试的错误摘要，成功时为空。
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -552,6 +616,9 @@ pub struct GatewayTrace {
     pub final_target: Option<String>,
     pub errors: Vec<String>,
     pub created_at: i64,
+    /// 整个请求记录是否已由执行器回填结果。
+    #[serde(default)]
+    pub completed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -566,10 +633,13 @@ pub struct GatewayAffinityUpdate {
 /// 规划器看到的运行时快照。由 `GatewayRuntime` 生成，规划器本身仍然只读。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GatewayPlannerState {
-    /// 当前会话粘住的成员（`group:session` 已解出）。
+    /// 当前会话粘住的组内模型（`group:session` 已解出）。
+    pub gateway_affinity: Option<String>,
+    /// 当前会话粘住的供应商成员（`group:session` 已解出）。
     pub model_affinity: Option<String>,
     /// 各成员当前会话粘住的账号，键是 `group:member:session`。
     pub account_affinity: std::collections::HashMap<String, String>,
+    pub gateway_cursor: u64,
     pub model_cursor: u64,
     pub account_cursor: u64,
     /// 账号当前并发数（运行时租约统计）。
@@ -582,6 +652,9 @@ pub struct GatewayPlan {
     pub attempts: Vec<GatewayAttempt>,
     pub trace: GatewayTrace,
     pub model_policy: ModelRoutePolicy,
+    /// 每个成员实际生效的第二层策略。成员没有覆盖时回落到组默认值。
+    #[serde(default)]
+    pub member_model_policies: std::collections::HashMap<String, ModelRoutePolicy>,
     /// 组默认的账号策略；成员没有覆盖时使用。
     pub account_policy: AccountRoutePolicy,
     /// 每个成员实际生效的账号策略。执行器按 attempt 的成员读取，不能再统一用组默认值。
@@ -590,6 +663,7 @@ pub struct GatewayPlan {
     /// 严格亲和缺失等不能回退的规划错误；有值时 `attempts` 为空。
     #[serde(default)]
     pub fatal_error: Option<String>,
+    pub selected_group_model: Option<String>,
     pub selected_member: Option<String>,
     pub selected_account: Option<String>,
     pub affinity_updates: Vec<GatewayAffinityUpdate>,

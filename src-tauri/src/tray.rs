@@ -1610,11 +1610,12 @@ fn tray_mode(app_state: &AppState, app: &AppType) -> TrayMode {
     if crate::mode::current::mode_state(app).is_gateway() {
         return TrayMode::Gateway;
     }
-    if !crate::mode::current::is_proxy(app) {
-        return TrayMode::Direct;
-    }
+    // 旧设备尚未迁移的 Stack 状态仍按聚合显示；启动迁移会关闭开关并转为路由。
     if crate::mode::stack::stack_mode_now(app) {
         return TrayMode::Stack;
+    }
+    if !crate::mode::current::is_proxy(app) {
+        return TrayMode::Direct;
     }
     let (_, auto_failover) = app_state.db.get_proxy_flags_sync(app);
     if auto_failover {

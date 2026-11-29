@@ -16,8 +16,10 @@ struct AffinityEntry {
 
 #[derive(Debug, Default)]
 struct RuntimeInner {
+    gateway_affinity: HashMap<String, AffinityEntry>,
     model_affinity: HashMap<String, AffinityEntry>,
     account_affinity: HashMap<String, AffinityEntry>,
+    gateway_cursors: HashMap<String, u64>,
     model_cursors: HashMap<String, u64>,
     account_cursors: HashMap<String, u64>,
     active_accounts: HashMap<String, u32>,
@@ -43,6 +45,9 @@ impl GatewayRuntime {
     pub fn snapshot(&self, group_id: &str, session_id: &str, now: i64) -> GatewayPlannerState {
         let mut inner = lock(&self.inner);
         inner
+            .gateway_affinity
+            .retain(|_, entry| entry.expires_at > now);
+        inner
             .model_affinity
             .retain(|_, entry| entry.expires_at > now);
         inner
@@ -51,6 +56,10 @@ impl GatewayRuntime {
         let model_key = format!("{group_id}:{session_id}");
         let account_prefix = format!("{group_id}:");
         GatewayPlannerState {
+            gateway_affinity: inner
+                .gateway_affinity
+                .get(&model_key)
+                .map(|entry| entry.target_id.clone()),
             model_affinity: inner
                 .model_affinity
                 .get(&model_key)
@@ -61,6 +70,7 @@ impl GatewayRuntime {
                 .filter(|(key, _)| key.starts_with(&account_prefix))
                 .map(|(key, entry)| (key.clone(), entry.target_id.clone()))
                 .collect(),
+            gateway_cursor: *inner.gateway_cursors.get(group_id).unwrap_or(&0),
             model_cursor: *inner.model_cursors.get(group_id).unwrap_or(&0),
             account_cursor: *inner.account_cursors.get(group_id).unwrap_or(&0),
             active_accounts: inner.active_accounts.clone(),
@@ -75,6 +85,9 @@ impl GatewayRuntime {
                 expires_at: update.expires_at,
             };
             match update.stage {
+                RouteStage::Gateway => {
+                    inner.gateway_affinity.insert(update.key.clone(), entry);
+                }
                 RouteStage::Model => {
                     inner.model_affinity.insert(update.key.clone(), entry);
                 }
@@ -88,6 +101,7 @@ impl GatewayRuntime {
     pub fn advance_cursor(&self, group_id: &str, stage: RouteStage) {
         let mut inner = lock(&self.inner);
         let map = match stage {
+            RouteStage::Gateway => &mut inner.gateway_cursors,
             RouteStage::Model => &mut inner.model_cursors,
             RouteStage::Account => &mut inner.account_cursors,
         };
@@ -121,6 +135,18 @@ impl GatewayRuntime {
         let mut inner = lock(&self.inner);
         inner.traces.push_front(trace);
         inner.traces.truncate(MAX_RECENT_TRACES);
+    }
+
+    /// 规划后才拿到的执行结果回填到同一条轨迹；找不到时什么也不做。
+    pub fn update_trace(&self, request_id: &str, update: impl FnOnce(&mut GatewayTrace)) {
+        let mut inner = lock(&self.inner);
+        if let Some(trace) = inner
+            .traces
+            .iter_mut()
+            .find(|trace| trace.request_id == request_id)
+        {
+            update(trace);
+        }
     }
 
     /// 最近的轨迹，最新在前；可按 Agent 过滤。
@@ -187,6 +213,7 @@ mod tests {
             final_target: None,
             errors: vec![],
             created_at: 1,
+            completed: false,
         };
         runtime.record_trace(trace("first", "claude"));
         runtime.record_trace(trace("second", "codex"));
