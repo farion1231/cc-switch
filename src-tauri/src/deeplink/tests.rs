@@ -1550,21 +1550,25 @@ fn agy_deeplink_prompt_import_respects_activation() {
 #[test]
 #[cfg(unix)]
 #[serial_test::serial]
-fn agy_deeplink_enabled_key_provider_stays_out_of_live_files() {
+fn agy_deeplink_enabled_key_provider_becomes_the_gateway() {
     let _home = TempUserHome::new();
     let state = AppState::new(Arc::new(Database::memory().unwrap()));
     let request = parse_deeplink_url("ccswitch://v1/import?resource=provider&app=agy&name=Agy&endpoint=https://relay.example&apiKey=fixture&model=link-model&enabled=true").unwrap();
     let id = super::provider::import_provider_from_deeplink(&state, request).unwrap();
-    // Antigravity cards have no "enable": enabled=true only imports the card.
     let current = crate::mode::current::provider_for(
         &state.db,
         &AppType::Agy,
         crate::mode::current::Purpose::Direct,
     )
     .unwrap();
-    assert_eq!(current, None);
-    // A key card never creates or changes the native settings: it only applies
-    // to agy started from "Open Terminal" with its private profile.
+    assert_eq!(current.as_deref(), Some(id.as_str()));
+    // Enabling writes only the gateway block of config.json; agy's own settings and
+    // the Gemini CLI files are untouched.
+    let live: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(crate::agy_config::gateway_config_path()).unwrap())
+            .unwrap();
+    assert_eq!(live["gateway"]["url"], "https://relay.example");
+    assert_eq!(live["gateway"]["apiKey"], "fixture");
     assert!(!crate::agy_config::settings_path().exists());
     assert!(!crate::config::get_home_dir().join(".gemini/.env").exists());
     let row = state
@@ -1573,22 +1577,11 @@ fn agy_deeplink_enabled_key_provider_stays_out_of_live_files() {
         .unwrap()
         .unwrap();
     let launch = crate::services::provider::agy_direct::terminal_launch(&row).unwrap();
-    assert_eq!(
-        launch.env[0],
-        ("GEMINI_API_KEY", Some("fixture".to_string()))
-    );
-    let private: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            launch
-                .gemini_dir
-                .unwrap()
-                .join("antigravity-cli/settings.json"),
-        )
-        .unwrap(),
+    let own: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(launch.gemini_dir.unwrap().join("config/config.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(private["model"], "link-model");
-    assert_eq!(private["modelProvider"], "gemini");
+    assert_eq!(own["gateway"]["apiKey"], "fixture");
 }
 
 #[test]

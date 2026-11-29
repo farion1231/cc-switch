@@ -45,6 +45,12 @@ pub fn customizations_dir() -> PathBuf {
     get_home_dir().join(".gemini").join("config")
 }
 
+/// `~/.gemini/config/config.json`：CLI 和桌面版都从这里读 Enterprise Gateway 的
+/// `gateway` / `models`（切换式写入的唯一文件，见 `live::project::agy`）。
+pub fn gateway_config_path() -> PathBuf {
+    customizations_dir().join("config.json")
+}
+
 pub fn settings_path() -> PathBuf {
     agy_dir().join("settings.json")
 }
@@ -558,8 +564,13 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-/// 从 live 读回编辑器用的 `{ env, config }`。Key 不在任何文件里，所以 `env` 恒为空。
+/// 从 live 读回供应商行的形状。`config.json` 里开着网关（带 Key）时读成第三方卡
+/// （`env` 放 Key 和地址，其余网关选项放 `gateway`，见 `live::project::agy`）；否则是
+/// agy 自己的登录，只读 `settings.json` 里的模型。
 pub fn read_live_settings() -> Result<Value, AppError> {
+    if let Some(settings) = read_gateway_settings()? {
+        return Ok(settings);
+    }
     let settings_file = settings_path();
     if !settings_file.exists() {
         return Err(AppError::localized(
@@ -578,6 +589,100 @@ pub fn read_live_settings() -> Result<Value, AppError> {
             "model": { "name": model.unwrap_or(Value::Null) }
         }
     }))
+}
+
+/// `config.json` 里开着的网关读回成行；没有文件、没开网关或没有 Key 时为 `None`。
+/// 投影时自动补的 `x-goog-api-key`（值就是 Key）不读回，下次投影会再补上。
+fn read_gateway_settings() -> Result<Option<Value>, AppError> {
+    let path = gateway_config_path();
+    let raw = match fs::read(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(AppError::io(&path, error)),
+    };
+    let doc: Value = serde_json::from_slice(&raw)
+        .map_err(|e| AppError::Config(format!("Invalid agy config.json: {e}")))?;
+    let Some(gateway) = doc.get("gateway").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    let text = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    let Some(key) = text(gateway.get("apiKey")) else {
+        return Ok(None);
+    };
+    if gateway.get("enabled").and_then(Value::as_bool) != Some(true) {
+        return Ok(None);
+    }
+    let mut env = serde_json::Map::new();
+    env.insert("GEMINI_API_KEY".into(), json!(key));
+    if let Some(url) = text(gateway.get("url")) {
+        env.insert("GOOGLE_GEMINI_BASE_URL".into(), json!(url));
+    }
+    let mut options = serde_json::Map::new();
+    let protocol = text(gateway.get("wireProtocol"));
+    // 投影只在 genai 协议下自动补 x-goog-api-key，所以也只在 genai 下不读回它。
+    let auto_goog_header = protocol
+        .as_deref()
+        .is_none_or(|protocol| protocol == crate::live::project::agy::WIRE_GENAI);
+    if let Some(protocol) = protocol {
+        options.insert("wireProtocol".into(), json!(protocol));
+    }
+    let headers: serde_json::Map<String, Value> = gateway
+        .get("customHeaders")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(name, value)| {
+            !(auto_goog_header
+                && name.eq_ignore_ascii_case("x-goog-api-key")
+                && value.as_str() == Some(&key))
+        })
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    if !headers.is_empty() {
+        options.insert("customHeaders".into(), Value::Object(headers));
+    }
+    let models = doc.get("models");
+    let ids: Vec<Value> = models
+        .and_then(|models| models.get("list"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| text(entry.get("modelId")).map(Value::String))
+        .collect();
+    if !ids.is_empty() {
+        options.insert("models".into(), Value::Array(ids));
+        if let Some(default) = text(models.and_then(|models| models.get("defaultModelId"))) {
+            options.insert("defaultModel".into(), json!(default));
+        }
+    }
+    if let Some(ca) = text(doc.get("caCertPath")) {
+        options.insert("caCertPath".into(), json!(ca));
+    }
+    let mut settings = json!({ "env": env, "config": {} });
+    if !options.is_empty() {
+        settings["gateway"] = Value::Object(options);
+    }
+    Ok(Some(settings))
+}
+
+/// `config.json` 现在开着网关（启用的是第三方卡）：这时直接跑 `agy` 走的是网关，不是官方登录。
+pub(crate) fn live_gateway_enabled() -> bool {
+    fs::read(gateway_config_path())
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|doc| doc.pointer("/gateway/enabled").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+/// 行里有 Key：第三方网关卡（从 live 导入时据此定分类）。
+pub(crate) fn has_gateway_key(settings: &Value) -> bool {
+    AgyProjection::of(settings).is_key_mode()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -626,18 +731,13 @@ pub(crate) fn has_managed_content(settings: &Value) -> bool {
     projection.api_key.is_some() || projection.base_url.is_some() || projection.model.is_some()
 }
 
-/// 私有目录里 `settings.json` 的补丁：Key 模式加上卡上的模型。
-fn key_profile_patch(projection: &AgyProjection) -> JsonPatch {
-    let mut patch = JsonPatch::default();
-    patch
-        .set
-        .push((KeyPath::new(&["modelProvider"]), json!("gemini")));
-    let model = KeyPath::new(&["model"]);
-    match &projection.model {
-        Some(name) => patch.set.push((model, json!(name))),
-        None => patch.remove.push(model),
+/// 私有目录里 `settings.json` 的补丁：撤掉旧版写的 `modelProvider: gemini` 和显示名模型。
+/// 网关模式下模型来自网关（`config.json` 的 `models` 或网关自己的模型列表）。
+fn key_profile_patch() -> JsonPatch {
+    JsonPatch {
+        remove: vec![KeyPath::new(&["modelProvider"]), KeyPath::new(&["model"])],
+        ..JsonPatch::default()
     }
-    patch
 }
 
 /// 撤掉 #8268 测试版写进真实 `settings.json` 的 `modelProvider`，模型和其余键不动。
@@ -679,7 +779,21 @@ pub(crate) struct AgyLaunch {
     pub env: Vec<(&'static str, Option<String>)>,
 }
 
-/// 准备在终端里启动某张卡：Key 卡会建好（或更新）它的私有目录。
+/// 打开 Key 卡的终端时要清掉的变量：用户 rc 里 export 的会按字段盖过私有目录里的网关
+/// （实测请求头还会逐个合并进来），旧版的 Key 变量在网关模式下也没用了。
+const LAUNCH_CLEARED_ENV: &[&str] = &[
+    "GEMINI_API_KEY",
+    "GOOGLE_GEMINI_BASE_URL",
+    "AGY_LLM_GATEWAY_URL",
+    "AGY_LLM_GATEWAY_API_KEY",
+    "AGY_LLM_GATEWAY_WIRE_PROTOCOL",
+    "AGY_LLM_GATEWAY_MODELS",
+    "AGY_LLM_GATEWAY_HEADERS",
+    "AGY_LLM_GATEWAY_CA_CERT",
+];
+
+/// 准备在终端里启动某张卡：Key 卡会建好（或更新）它的私有目录，网关写在私有目录自己的
+/// `config/config.json` 里，不管现在启用的是哪张卡都只用这张卡的网关。
 pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyLaunch, AppError> {
     let projection = AgyProjection::of(settings);
     if !projection.is_key_mode() {
@@ -690,57 +804,143 @@ pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyL
         });
     }
     let dir = key_profile_dir(provider_id);
-    prepare_key_profile(&dir, &projection)?;
+    let gateway = crate::live::project::agy::AgyProjection::of(settings, false);
+    prepare_key_profile(&dir, &gateway)?;
     Ok(AgyLaunch {
         gemini_dir: Some(dir),
         model: None,
-        env: vec![
-            ("GEMINI_API_KEY", projection.api_key.clone()),
-            ("GOOGLE_GEMINI_BASE_URL", projection.base_url.clone()),
-        ],
+        env: LAUNCH_CLEARED_ENV
+            .iter()
+            .map(|name| (*name, None))
+            .collect(),
     })
 }
 
-fn prepare_key_profile(dir: &Path, projection: &AgyProjection) -> Result<(), AppError> {
+fn prepare_key_profile(
+    dir: &Path,
+    gateway: &crate::live::project::agy::AgyProjection,
+) -> Result<(), AppError> {
     let settings = dir.join("antigravity-cli").join("settings.json");
-    let pre = if settings.exists() {
-        Some(fs::read(&settings).map_err(|e| AppError::io(&settings, e))?)
-    } else {
-        None
-    };
-    let bytes = key_profile_patch(projection)
-        .apply(&settings, pre.as_deref())
-        .map_err(AppError::from)?;
-    if pre.as_deref() != Some(bytes.as_slice()) {
-        if let Some(parent) = settings.parent() {
-            fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
-        }
-        atomic_write_private(&settings, &bytes)?;
-    }
-    link_shared_config(&dir.join("config"), &customizations_dir())
+    write_patched(&settings, &key_profile_patch())?;
+    prepare_private_config(&dir.join("config"), &customizations_dir(), gateway)
 }
 
-/// `<私有目录>/config` 指向共享的 `~/.gemini/config`。已经是别的真实目录时不动它：
-/// 那是 agy 自己建的，里面可能有用户的东西。
-fn link_shared_config(link: &Path, target: &Path) -> Result<(), AppError> {
-    fs::create_dir_all(target).map_err(|e| AppError::io(target, e))?;
-    match fs::symlink_metadata(link) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            if fs::read_link(link).ok().as_deref() == Some(target) {
-                return Ok(());
-            }
-            remove_link(link)?;
+/// 读 `path`、打补丁，内容变了才写（0600）。
+fn write_patched(path: &Path, patch: &JsonPatch) -> Result<(), AppError> {
+    let pre = match fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(AppError::io(path, error)),
+    };
+    let bytes = patch.apply(path, pre.as_deref()).map_err(AppError::from)?;
+    if pre.as_deref() != Some(bytes.as_slice()) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
         }
-        Ok(_) => {
-            log::warn!(
-                "agy key profile config is a real directory, leaving it as is: {}",
-                link.display()
-            );
-            return Ok(());
-        }
-        Err(_) => {}
+        atomic_write_private(path, &bytes)?;
     }
-    create_dir_link(target, link)
+    Ok(())
+}
+
+/// 私有目录的 `config`：共享 `~/.gemini/config` 里的每一项都链回去（MCP、Skills、插件、
+/// 提示词照常共享），只有 `config.json` 是私有的一份：共享那份的内容，网关块换成这张卡的。
+/// 旧版这里是整个目录的链接，第一次启动时换成真实目录。agy 自己在私有目录里建的东西不动。
+fn prepare_private_config(
+    private: &Path,
+    shared: &Path,
+    gateway: &crate::live::project::agy::AgyProjection,
+) -> Result<(), AppError> {
+    fs::create_dir_all(shared).map_err(|e| AppError::io(shared, e))?;
+    if fs::symlink_metadata(private).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        remove_link(private)?;
+    }
+    fs::create_dir_all(private).map_err(|e| AppError::io(private, e))?;
+
+    let mut names = std::collections::HashSet::new();
+    for entry in fs::read_dir(shared).map_err(|e| AppError::io(shared, e))? {
+        let entry = entry.map_err(|e| AppError::io(shared, e))?;
+        let name = entry.file_name();
+        if name == "config.json" {
+            continue;
+        }
+        let target = entry.path();
+        let link = private.join(&name);
+        names.insert(name);
+        match fs::symlink_metadata(&link) {
+            Ok(meta) if meta.file_type().is_symlink() || is_junction(&link) => {
+                if fs::read_link(&link).ok().as_deref() == Some(target.as_path()) {
+                    continue;
+                }
+                remove_link(&link)?;
+            }
+            Ok(_) => {
+                log::warn!(
+                    "agy key profile has its own {}, leaving it as is",
+                    link.display()
+                );
+                continue;
+            }
+            Err(_) => {}
+        }
+        if target.is_dir() {
+            create_dir_link(&target, &link)?;
+        } else {
+            create_file_link(&target, &link)?;
+        }
+    }
+    // 共享目录里已经没有的项，删掉指向它的旧链接。
+    for entry in fs::read_dir(private)
+        .map_err(|e| AppError::io(private, e))?
+        .flatten()
+    {
+        let link = entry.path();
+        let is_link = fs::symlink_metadata(&link)
+            .is_ok_and(|meta| meta.file_type().is_symlink() || is_junction(&link));
+        if is_link && !names.contains(&entry.file_name()) {
+            remove_link(&link)?;
+        }
+    }
+
+    let shared_config = shared.join("config.json");
+    let base = match fs::read(&shared_config) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(AppError::io(&shared_config, error)),
+    };
+    let own = private.join("config.json");
+    let patch = crate::live::project::agy::direct_patch(None, gateway);
+    let bytes = patch.apply(&own, base.as_deref()).map_err(AppError::from)?;
+    if fs::read(&own).ok().as_deref() != Some(bytes.as_slice()) {
+        atomic_write_private(&own, &bytes)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn is_junction(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+}
+
+#[cfg(not(windows))]
+fn is_junction(_path: &Path) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn create_file_link(target: &Path, link: &Path) -> Result<(), AppError> {
+    std::os::unix::fs::symlink(target, link).map_err(|e| AppError::io(link, e))
+}
+
+/// Windows 建文件符号链接要开发者模式，失败时退回硬链接（同一个盘，普通用户也能建）。
+#[cfg(windows)]
+fn create_file_link(target: &Path, link: &Path) -> Result<(), AppError> {
+    if std::os::windows::fs::symlink_file(target, link).is_ok() {
+        return Ok(());
+    }
+    fs::hard_link(target, link).map_err(|e| AppError::io(link, e))
 }
 
 #[cfg(unix)]
@@ -1035,10 +1235,6 @@ mod legacy {
 mod tests {
     use super::*;
 
-    fn projection(settings: Value) -> AgyProjection {
-        AgyProjection::of(&settings)
-    }
-
     fn patched(patch: &JsonPatch, before: &str) -> Value {
         let bytes = patch
             .apply(Path::new("settings.json"), Some(before.as_bytes()))
@@ -1047,16 +1243,12 @@ mod tests {
     }
 
     #[test]
-    fn key_profile_patch_sets_key_mode_and_the_card_model() {
-        let p = projection(json!({
-            "env":{"GEMINI_API_KEY":"fixture","GOOGLE_GEMINI_BASE_URL":"https://example.test"},
-            "config":{"model":{"name":"Gemini 3.1 Pro (High)"}}
-        }));
-        let doc = patched(&key_profile_patch(&p), r#"{"theme":"dark"}"#);
-        assert_eq!(doc["modelProvider"], "gemini");
-        assert_eq!(doc["model"], "Gemini 3.1 Pro (High)");
-        assert_eq!(doc["theme"], "dark");
-        assert!(!serde_json::to_string(&doc).unwrap().contains("fixture"));
+    fn key_profile_patch_drops_the_legacy_key_mode_and_display_model() {
+        let doc = patched(
+            &key_profile_patch(),
+            r#"{"theme":"dark","modelProvider":"gemini","model":"Gemini 3.1 Pro (High)"}"#,
+        );
+        assert_eq!(doc, json!({"theme": "dark"}));
     }
 
     #[test]
@@ -1389,7 +1581,7 @@ mod integration_tests {
 
     #[test]
     #[serial]
-    fn cards_never_write_the_real_settings_credentials_or_shell_files() {
+    fn cards_switch_only_the_gateway_block() {
         use crate::services::ProviderService;
         let home = HomeGuard::new();
         fs::create_dir_all(agy_dir()).unwrap();
@@ -1398,6 +1590,13 @@ mod integration_tests {
         // Sibling Gemini files are never targets either.
         let sibling = home.path().join(".gemini/settings.json");
         fs::write(&sibling, "{\"keep\":true}").unwrap();
+        // The desktop app and the plugin system share config.json.
+        fs::create_dir_all(customizations_dir()).unwrap();
+        fs::write(
+            gateway_config_path(),
+            r#"{"plugins":{"a":1},"userSettings":{"enableAdc":true}}"#,
+        )
+        .unwrap();
         let db = Arc::new(Database::memory().unwrap());
         let state = AppState::new(db.clone());
         let login = provider(
@@ -1406,28 +1605,53 @@ mod integration_tests {
             true,
         );
         let relay = relay("relay");
-        for row in [&login, &relay] {
-            assert!(ProviderService::add(&state, AppType::Agy, row.clone(), true).unwrap());
-            let error = ProviderService::switch(&state, AppType::Agy, &row.id).unwrap_err();
-            assert!(error.to_string().contains("Open terminal"), "{error}");
-        }
+        // The first card becomes current; later cards are only saved.
+        assert!(ProviderService::add(&state, AppType::Agy, login.clone(), true).unwrap());
+        assert!(ProviderService::add(&state, AppType::Agy, relay.clone(), true).unwrap());
         assert_eq!(
             provider_for(&db, &AppType::Agy, Purpose::Direct).unwrap(),
-            None
+            Some("login".into())
         );
+        assert!(read_json(&gateway_config_path()).get("gateway").is_none());
 
-        // A pointer left by an older version is neither re-applied by a full
-        // sync nor a reason to refuse deleting the card.
-        db.set_current_provider(&AppType::Agy, "login").unwrap();
-        if let Err(error) = ProviderService::sync_current_to_live(&state) {
-            assert!(!error.to_string().contains("provider/agy"), "{error}");
-        }
-        ProviderService::delete(&state, AppType::Agy, "login").unwrap();
+        ProviderService::switch(&state, AppType::Agy, "relay").unwrap();
+        let live = read_json(&gateway_config_path());
+        assert_eq!(live["plugins"], json!({"a": 1}));
+        assert_eq!(live["userSettings"], json!({"enableAdc": true}));
+        assert_eq!(live["gateway"]["url"], "https://example.test");
+        assert_eq!(live["gateway"]["apiKey"], "fixture");
+        assert_eq!(
+            provider_for(&db, &AppType::Agy, Purpose::Direct).unwrap(),
+            Some("relay".into())
+        );
+        assert!(live_gateway_enabled());
+        // The current card can't be deleted.
+        assert!(ProviderService::delete(&state, AppType::Agy, "relay").is_err());
 
-        prepare_launch(&relay.id, &relay.settings_config).unwrap();
+        ProviderService::switch(&state, AppType::Agy, "login").unwrap();
+        assert_eq!(
+            read_json(&gateway_config_path()),
+            json!({"plugins":{"a":1},"userSettings":{"enableAdc":true}})
+        );
+        assert!(!live_gateway_enabled());
+        ProviderService::delete(&state, AppType::Agy, "relay").unwrap();
+
+        // Neither agy's own settings nor the Gemini CLI files are touched, and the key
+        // only ever lived in config.json (0600) and the database.
         assert_eq!(fs::read_to_string(settings_path()).unwrap(), original);
         assert_eq!(fs::read_to_string(&sibling).unwrap(), "{\"keep\":true}");
+        assert_eq!(
+            fs::metadata(gateway_config_path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
         for file in walk(home.path()) {
+            if file.starts_with(crate::config::get_home_dir().join(".cc-switch")) {
+                continue;
+            }
             let text = fs::read(&file).unwrap_or_default();
             assert!(
                 !String::from_utf8_lossy(&text).contains("fixture"),
@@ -1444,62 +1668,88 @@ mod integration_tests {
 
     #[test]
     #[serial]
-    fn key_launch_prepares_a_private_profile_linked_to_shared_config() {
+    fn key_launch_prepares_a_private_profile_with_its_own_gateway() {
         let _home = HomeGuard::new();
         let shared = customizations_dir();
-        fs::create_dir_all(&shared).unwrap();
+        fs::create_dir_all(shared.join("skills")).unwrap();
         fs::write(shared.join("mcp_config.json"), "{}").unwrap();
+        // The live file points at another card; the terminal must not inherit it.
+        fs::write(
+            shared.join("config.json"),
+            r#"{"plugins":{"a":1},"gateway":{"enabled":true,"url":"https://other.test","apiKey":"other","customHeaders":{"x-goog-api-key":"other"}},"models":{"list":[{"modelId":"o"}]}}"#,
+        )
+        .unwrap();
         let row = relay("relay");
+        let dir = key_profile_dir("relay");
+        // An older version linked the whole config directory.
+        fs::create_dir_all(&dir).unwrap();
+        create_dir_link(&shared, &dir.join("config")).unwrap();
+        fs::create_dir_all(dir.join("antigravity-cli")).unwrap();
+        fs::write(
+            dir.join("antigravity-cli/settings.json"),
+            r#"{"modelProvider":"gemini","model":"Gemini 3.1 Pro (High)","trustedWorkspaces":["/w"]}"#,
+        )
+        .unwrap();
 
         let launch = prepare_launch(&row.id, &row.settings_config).unwrap();
-        let dir = key_profile_dir("relay");
         assert_eq!(launch.gemini_dir.as_deref(), Some(dir.as_path()));
+        // Keys never travel in the environment; exported gateway variables are cleared.
+        assert!(launch.env.iter().all(|(_, value)| value.is_none()));
+        assert!(launch
+            .env
+            .iter()
+            .any(|(name, _)| *name == "AGY_LLM_GATEWAY_HEADERS"));
+
+        let settings = read_json(&dir.join("antigravity-cli/settings.json"));
+        assert_eq!(settings, json!({"trustedWorkspaces": ["/w"]}));
+        let config = dir.join("config");
+        assert!(!fs::symlink_metadata(&config)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert_eq!(
-            launch.env,
-            vec![
-                ("GEMINI_API_KEY", Some("fixture".to_string())),
-                (
-                    "GOOGLE_GEMINI_BASE_URL",
-                    Some("https://example.test".to_string())
-                ),
-            ]
+            fs::read_link(config.join("mcp_config.json")).unwrap(),
+            shared.join("mcp_config.json")
         );
-        let private = dir.join("antigravity-cli/settings.json");
-        let doc = read_json(&private);
-        assert_eq!(doc["modelProvider"], "gemini");
-        assert_eq!(doc["model"], "Gemini 3.1 Pro (High)");
         assert_eq!(
-            fs::metadata(&private).unwrap().permissions().mode() & 0o777,
+            fs::read_link(config.join("skills")).unwrap(),
+            shared.join("skills")
+        );
+        let own = read_json(&config.join("config.json"));
+        assert_eq!(own["plugins"], json!({"a": 1}));
+        assert_eq!(own["gateway"]["url"], "https://example.test");
+        assert_eq!(own["gateway"]["apiKey"], "fixture");
+        assert_eq!(
+            own["gateway"]["customHeaders"],
+            json!({"x-goog-api-key": "fixture"})
+        );
+        assert!(own.get("models").is_none());
+        assert_eq!(
+            fs::metadata(config.join("config.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
             0o600
         );
-        assert!(!String::from_utf8_lossy(&fs::read(&private).unwrap()).contains("fixture"));
-        assert_eq!(fs::read_link(dir.join("config")).unwrap(), shared);
-        assert!(dir.join("config/mcp_config.json").is_file());
+        // The shared file still belongs to the other card.
+        assert_eq!(
+            read_json(&shared.join("config.json"))["gateway"]["apiKey"],
+            "other"
+        );
+
         // The global prompt lives in the shared customization root, so the
-        // private profile loads it too.
+        // private profile loads it too (linked on the next launch).
         let prompt = crate::prompt_files::prompt_file_path(&AppType::Agy).unwrap();
         assert_eq!(prompt, shared.join("AGENTS.md"));
         fs::write(&prompt, "rules").unwrap();
+        fs::remove_file(shared.join("mcp_config.json")).unwrap();
+        prepare_launch(&row.id, &row.settings_config).unwrap();
         assert_eq!(
-            fs::read_to_string(dir.join("config/AGENTS.md")).unwrap(),
+            fs::read_to_string(config.join("AGENTS.md")).unwrap(),
             "rules"
         );
-
-        // agy's own keys in the private settings survive later launches; a key
-        // without an endpoint must clear any endpoint the user's shell exported.
-        let mut doc = read_json(&private);
-        doc["trustedWorkspaces"] = json!(["/w"]);
-        fs::write(&private, serde_json::to_vec(&doc).unwrap()).unwrap();
-        let google = provider(
-            "relay",
-            json!({"env":{"GEMINI_API_KEY":"fixture"},"config":{}}),
-            false,
-        );
-        let launch = prepare_launch(&google.id, &google.settings_config).unwrap();
-        assert_eq!(launch.env[1], ("GOOGLE_GEMINI_BASE_URL", None));
-        let doc = read_json(&private);
-        assert_eq!(doc["trustedWorkspaces"][0], "/w");
-        assert!(doc.get("model").is_none());
+        assert!(fs::symlink_metadata(config.join("mcp_config.json")).is_err());
     }
 
     #[test]
@@ -1557,6 +1807,49 @@ mod integration_tests {
         assert!(launch.env.is_empty());
         assert!(!key_profiles_root().exists());
         assert!(!settings_path().exists());
+    }
+
+    #[test]
+    #[serial]
+    fn live_gateway_is_imported_as_the_current_key_card() {
+        let _home = HomeGuard::new();
+        fs::create_dir_all(customizations_dir()).unwrap();
+        fs::write(
+            gateway_config_path(),
+            r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"fixture","wireProtocol":"openai","customHeaders":{"x-goog-api-key":"fixture","X-Team":"dev"}},"models":{"defaultModelId":"b","list":[{"modelId":"a"},{"modelId":"b"}]},"caCertPath":"/ca.pem"}"#,
+        )
+        .unwrap();
+        let db = Arc::new(Database::memory().unwrap());
+        let state = AppState::new(db.clone());
+        assert!(
+            crate::services::ProviderService::import_default_config(&state, AppType::Agy).unwrap()
+        );
+        let row = db
+            .get_provider_by_id("default", &AppType::Agy)
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.category.as_deref(), Some("custom"));
+        assert_eq!(
+            row.settings_config,
+            json!({
+                "env": {"GEMINI_API_KEY": "fixture", "GOOGLE_GEMINI_BASE_URL": "https://relay.test"},
+                "config": {},
+                "gateway": {
+                    "wireProtocol": "openai",
+                    "customHeaders": {"x-goog-api-key": "fixture", "X-Team": "dev"},
+                    "models": ["a", "b"],
+                    "defaultModel": "b",
+                    "caCertPath": "/ca.pem",
+                },
+            })
+        );
+        // Re-projecting the imported card leaves the file as it was.
+        let before = fs::read(gateway_config_path()).unwrap();
+        crate::services::ProviderService::sync_current_to_live(&state).unwrap();
+        assert_eq!(
+            read_json(&gateway_config_path()),
+            serde_json::from_slice::<Value>(&before).unwrap()
+        );
     }
 
     #[test]

@@ -251,6 +251,14 @@ pub async fn switch_provider(
         let state = handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
+        if app_type == AppType::Agy {
+            return agy_direct::switch_with_login(
+                state.inner(),
+                &handle.state::<AgyAccountState>().0,
+                &id,
+            )
+            .map_err(|e| e.to_string());
+        }
         switch_provider_internal(state.inner(), app_type, &id).map_err(|e| e.to_string())
     })
     .await
