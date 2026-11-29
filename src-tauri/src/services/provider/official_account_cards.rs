@@ -1016,4 +1016,193 @@ mod tests {
         record_deleted_card(&state.db, &AppType::Claude, &duplicate);
         assert!(load_dismissed(&AppType::Claude).contains("acct-1"));
     }
+
+    #[test]
+    #[serial]
+    fn auto_official_cards_are_excluded_from_cloud_sync_export_but_kept_in_full_backup() {
+        let (_home, _env, state) = test_state();
+        state.db.init_default_official_providers().unwrap();
+
+        let custom = Provider::with_id(
+            "custom-relay".into(),
+            "Relay".into(),
+            json!({ "env": {} }),
+            None,
+        );
+        state.db.save_provider(&AppType::Claude, &custom).unwrap();
+
+        let accounts = vec![entry("acct-local-a", "alice@example.com")];
+        sync_app_cards(&state.db, &AppType::Claude, &accounts).unwrap();
+        let auto_card_id = official_account_card_id(&AppType::Claude, "acct-local-a");
+        state
+            .db
+            .add_custom_endpoint(&AppType::Claude, &auto_card_id, "https://auto.example.com")
+            .unwrap();
+
+        let sync_sql = state.db.export_sql_string_for_sync().unwrap();
+        assert!(!sync_sql.contains(&auto_card_id));
+        assert!(!sync_sql.contains("https://auto.example.com"));
+        assert!(sync_sql.contains("claude-official"));
+        assert!(sync_sql.contains("custom-relay"));
+
+        let full_sql = state.db.export_sql_string().unwrap();
+        assert!(full_sql.contains(&auto_card_id));
+        assert!(full_sql.contains("https://auto.example.com"));
+    }
+
+    #[test]
+    #[serial]
+    fn cloud_sync_import_strips_remote_auto_cards_and_preserves_local_cards_and_current_invariant()
+    {
+        let (_home, _env, device_b) = test_state();
+        let device_a = Database::memory().unwrap();
+        device_a.init_default_official_providers().unwrap();
+        sync_app_cards(
+            &device_a,
+            &AppType::Claude,
+            &[entry("acct-device-a", "a@example.com")],
+        )
+        .unwrap();
+        sync_app_cards(
+            &device_a,
+            &AppType::Codex,
+            &[entry("acct-codex-a", "codex-a@example.com")],
+        )
+        .unwrap();
+        let auto_claude_a = official_account_card_id(&AppType::Claude, "acct-device-a");
+        let auto_codex_a = official_account_card_id(&AppType::Codex, "acct-codex-a");
+
+        let relay_a = Provider::with_id(
+            "relay-a".into(),
+            "Relay A".into(),
+            json!({ "env": {} }),
+            None,
+        );
+        device_a.save_provider(&AppType::Claude, &relay_a).unwrap();
+        device_a
+            .set_current_provider(&AppType::Claude, "relay-a")
+            .unwrap();
+        device_a
+            .set_current_provider(&AppType::Codex, &auto_codex_a)
+            .unwrap();
+
+        // Simulate an unpatched peer whose sync payload still carries auto-generated cards,
+        // as well as a patched peer whose sync payload already strips them.
+        let device_a_legacy_sql = device_a.export_sql_string().unwrap();
+        let device_a_clean_sql = device_a.export_sql_string_for_sync().unwrap();
+        assert!(device_a_legacy_sql.contains(&auto_claude_a));
+        assert!(!device_a_clean_sql.contains(&auto_claude_a));
+
+        device_b.db.init_default_official_providers().unwrap();
+        sync_app_cards(
+            &device_b.db,
+            &AppType::Claude,
+            &[entry("acct-device-b", "b@example.com")],
+        )
+        .unwrap();
+        sync_app_cards(
+            &device_b.db,
+            &AppType::Codex,
+            &[entry("acct-codex-b", "codex-b@example.com")],
+        )
+        .unwrap();
+        let auto_claude_b = official_account_card_id(&AppType::Claude, "acct-device-b");
+        let auto_codex_b = official_account_card_id(&AppType::Codex, "acct-codex-b");
+
+        let mut renamed_b = device_b
+            .db
+            .get_provider_by_id(&auto_claude_b, &AppType::Claude)
+            .unwrap()
+            .unwrap();
+        renamed_b.name = "Device B Renamed".into();
+        device_b
+            .db
+            .save_provider(&AppType::Claude, &renamed_b)
+            .unwrap();
+        device_b
+            .db
+            .add_custom_endpoint(&AppType::Claude, &auto_claude_b, "https://b.example.com")
+            .unwrap();
+        device_b
+            .db
+            .set_current_provider(&AppType::Claude, &auto_claude_b)
+            .unwrap();
+        device_b
+            .db
+            .set_current_provider(&AppType::Codex, &auto_codex_b)
+            .unwrap();
+
+        device_b
+            .db
+            .import_sql_string_for_sync(&device_a_legacy_sql)
+            .unwrap();
+
+        let claude_providers = device_b.db.get_all_providers(&AppType::Claude).unwrap();
+        assert!(!claude_providers.contains_key(&auto_claude_a));
+        assert!(claude_providers.contains_key("relay-a"));
+        let preserved_claude_b = claude_providers
+            .get(&auto_claude_b)
+            .expect("local Claude auto card preserved");
+        assert_eq!(preserved_claude_b.name, "Device B Renamed");
+        let endpoints = &preserved_claude_b
+            .meta
+            .as_ref()
+            .expect("meta present")
+            .custom_endpoints;
+        assert_eq!(endpoints.len(), 1);
+        assert!(endpoints.contains_key("https://b.example.com"));
+
+        // Claude must have a single active provider (remote relay-a), not duplicate is_current = 1.
+        assert_eq!(
+            device_b
+                .db
+                .get_current_provider(&AppType::Claude)
+                .unwrap()
+                .as_deref(),
+            Some("relay-a")
+        );
+        let claude_current_count: i64 = (|| -> Result<i64, AppError> {
+            let conn = crate::database::lock_conn!(device_b.db.conn);
+            conn.query_row(
+                "SELECT COUNT(*) FROM providers WHERE app_type = 'claude' AND is_current = 1",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| AppError::Database(e.to_string()))
+        })()
+        .unwrap();
+        assert_eq!(claude_current_count, 1);
+
+        // Codex had no other remote current card after stripping auto_codex_a, so B keeps its current auto card.
+        let codex_providers = device_b.db.get_all_providers(&AppType::Codex).unwrap();
+        assert!(!codex_providers.contains_key(&auto_codex_a));
+        assert!(codex_providers.contains_key(&auto_codex_b));
+        assert_eq!(
+            device_b
+                .db
+                .get_current_provider(&AppType::Codex)
+                .unwrap()
+                .as_deref(),
+            Some(auto_codex_b.as_str())
+        );
+
+        // Deleting B's local auto cards stays deleted across subsequent sync imports.
+        device_b
+            .db
+            .set_current_provider(&AppType::Codex, "codex-official")
+            .unwrap();
+        crate::settings::set_current_provider(&AppType::Codex, Some("codex-official")).unwrap();
+        ProviderService::delete(&device_b, AppType::Codex, &auto_codex_b).unwrap();
+        ProviderService::delete(&device_b, AppType::Claude, &auto_claude_b).unwrap();
+        device_b
+            .db
+            .import_sql_string_for_sync(&device_a_clean_sql)
+            .unwrap();
+        let codex_after = device_b.db.get_all_providers(&AppType::Codex).unwrap();
+        assert!(!codex_after.contains_key(&auto_codex_a));
+        assert!(!codex_after.contains_key(&auto_codex_b));
+        let claude_after = device_b.db.get_all_providers(&AppType::Claude).unwrap();
+        assert!(!claude_after.contains_key(&auto_claude_a));
+        assert!(!claude_after.contains_key(&auto_claude_b));
+    }
 }
