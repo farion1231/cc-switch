@@ -352,6 +352,7 @@
   },
   "notifications": {
     "providerAdded": "プロバイダーを追加しました",
+    "officialProviderExists": "この公式プロバイダーは既に存在します。再度追加する必要はありません",
     "switchSuccess": "切り替え成功！",
     "codexRestartRequired": "切り替えました。反映するにはクライアントを再起動してください",
     "geminiRestartRequired": "切り替えました。反映するには Gemini CLI を再起動してください",
@@ -1816,7 +1817,8 @@
       "tokenplus": "TokenPlusで、AIコーディングをより安定、低コスト、安心に。1つのキーで複数社のモデルを利用し、インテリジェントな切り替えで安定性を確保。最適な料金の選択とキャッシュの最適化でコストを削減し、請求・チーム・データセキュリティを一元管理できます。",
       "kimi": "Kimi の新規ユーザーは、初回チャージに成功するとチャージ金額の 10%（最大 CNY ¥1,000）が API クレジットとして進呈されます。",
       "a6api": "A6API はトークンアグリゲーションサイトです。リアルタイム価格ランキングを内蔵し、全ネット最安値を自動で選択。動作は滑らかで安定し、面倒な価格比較も不要。登録するだけで体験クレジットがもらえます！",
-      "fastaitoken": "FastAIToken は Claude、GPT、DeepSeek へのワンストップ接続を提供し、最安で定価の 6%、法人向けの請求書発行にも対応します。",
+      "apione": "APIONE は Claude、GPT、Gemini などの主要 AI モデルにワンクリックで接続でき、コストパフォーマンスの高い AI コーディングを実現します。Web 版はすぐに使え、AI チャット・画像生成・動画生成に対応。新規登録で $5 分のお試しクレジットがもらえ、複数の割引ルートで API の利用コストを抑えられます。",
+      "fastaitoken": "FastAIToken は Claude、GPT、DeepSeek へのワンストップ接続を提供し、最安で定価の 6%、法人向けの請求書発行にも対応します。CC Switch の招待リンクから登録すると $10 分のクレジットがもらえます。",
       "sudocode": "SudoCode は Claude Code と Codex で共通の API エンドポイントを提供し、コンソールではリクエストごとのトークン使用量と料金をモデル別に確認できます。登録後 QQ グループ 1030742788 に参加すると、CNY ¥10 相当の1日パスを受け取れます。",
       "packycode": "PackyCode は CC Switch の公式パートナーです。登録後チャージ時に \"cc-switch\" を入力すると 10% オフ",
       "apikeyfun": "APIKEY.FUN は CC Switch ユーザー向けに特別優待を提供しています。専用リンクから登録すると、最大でチャージ永久 5% オフを受けられます。",
@@ -1859,7 +1861,6 @@
       "openmodel": "OpenModel は Codex と Claude Code 向けにクライアント専用割引を提供し、対応モデルを Codex 経由で最大 90% オフ、Claude Code 経由で最大 60% オフで利用できます。CC Switch ユーザーはこのリンクから登録し、プロモコード \"cc-switch\" を使うと初回チャージが 10% オフになります！",
       "grooroute": "GrooRoute Pro は OpenAI、Claude、DeepSeek などの主要モデルに対応する信頼性の高い AI API 中継プラットフォームで、従量課金とサブスクリプションに対応しています。CC Switch ユーザーはこのリンクから登録すると 5 元分の無料お試しクレジットがもらえます！",
       "buytoken": "BuyToken は Claude Code、Codex、DeepSeek などの中継サービスを提供し、エンタープライズ級の同時実行と迅速な請求書発行に対応、安定して長く続くサービスを目指しています。CC Switch ユーザーはこのリンクから登録すると 3 元分のお試しクレジットを受け取れ、初回チャージは 10% オフになります！",
-      "vapi": "V-API は 3 年の実績を持つブランドで、個人・開発者・企業向けに安定・高速・安全な高品質 LLM API サービスを提供し、契約締結と正規の請求書発行（普通 / 専用）に対応しています。CC Switch ユーザーはこのリンクから登録すると、初回注文が 2 元引きのうえ 10% オフになります！",
       "ospreyai": "ACS OspreyAI は開発者と企業向けのワンストップ・マルチモデル API サービスプラットフォームです。1 つの API Key で Claude、Gemini、GPT、GLM、Kimi、Qwen、DeepSeek、Tencent Hunyuan など国内外の主要モデルを呼び出せます。OpenAI、Anthropic などの主要 API プロトコルに対応し、Claude Code、Codex、OpenCode、Pi、Hermes などの主要 AI ツールでも利用できます。海外モデルは公式価格より 20〜40%、中国国内モデルは 30〜50% お得です。チャージと請求の一元化、使用量の確認、モデルの柔軟な切り替えに対応し、AI アプリ開発、コンテンツ制作、自動化ワークフローなどに適しています。このリンクからアカウントを作成すると特典を受けられ、国内外の主要モデルにすぐ接続できます。"
     },
     "presets": {
@@ -4351,6 +4352,8 @@
       "agyThirdPartyFiveHour": "Claude 5h",
       "agyThirdPartyWeekly": "Claude 週",
       "monthly": "月",
+      "kimiMonthlyTotal": "月合計",
+      "kimiMonthlyCode": "月コード",
       "credits": "クレジット",
       "copilotPremium": "Credits"
     },
@@ -4372,6 +4375,8 @@
     "agyThirdPartyWeekly": "Claude/GPT 週間",
     "weeklyLimit": "週間",
     "monthly": "月間",
+    "kimiMonthlyTotal": "月間合計",
+    "kimiMonthlyCode": "月間コーディング",
     "credits": "クレジット",
     "copilotPremium": "Credits",
     "copilotCompletions": "コード補完",
@@ -5288,8 +5293,8 @@
       "pendingNote": "ターミナルで agy を開きました。未ログインなら案内に従ってログインし、ログイン済みなら /logout の後に /login で追加するアカウントにログインしてください。完了すると自動でここに追加されます。",
       "reopenTerminal": "ターミナルを再度開く",
       "quotaNotCurrent": "このアカウントに切り替えると残量を確認できます",
-      "runningNoticeTitle": "Antigravity が実行中です",
-      "runningNoticeBody": "アカウントを切り替えたり追加したりする前に Antigravity デスクトップ（トレイ・バックグラウンド含む）と実行中の agy CLI を完全に終了してください。"
+      "quotaRefreshNotCurrent": "agy で確認できるのは、現在ログイン中のアカウントの残量だけです。ここには切り替える前に最後に確認した値が表示されています。このアカウントに切り替えてから更新してください。",
+      "quotaRefreshDisabledHint": "このアカウントに切り替えると最新の残量を確認できます"
     },
     "codebuddy": {
       "mainland": "国内版",

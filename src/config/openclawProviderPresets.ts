@@ -1153,38 +1153,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     icon: "buytoken",
   },
   {
-    name: "V-API",
-    websiteUrl: "https://gpt.ge",
-    apiKeyUrl: "https://gpt.ge/signup?aff=URNP",
-    settingsConfig: {
-      baseUrl: "https://api.gpt.ge",
-      apiKey: "",
-      api: "anthropic-messages",
-      models: grooRouteProModels(),
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    suggestedDefaults: {
-      model: {
-        primary: "vapi/claude-opus-5-5",
-        fallbacks: ["vapi/claude-sonnet-5-5"],
-      },
-      modelCatalog: {
-        "vapi/claude-opus-5-5": { alias: "Opus" },
-        "vapi/claude-sonnet-5-5": { alias: "Sonnet" },
-      },
-    },
-    isPartner: true,
-    partnerPromotionKey: "vapi",
-    icon: "vapi",
-  },
-  {
     name: "TokenFactory",
     nameKey: "providerForm.presets.tokenfactory",
     websiteUrl: "https://tokenfactory.cn",
@@ -2895,9 +2863,48 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     icon: "alltokens-si",
   },
   {
+    name: "APIONE",
+    websiteUrl: "https://apione.ai",
+    apiKeyUrl: "https://apione.ai/zh?source=ccswitch",
+    // 文档 apione.ai/docs/guides/codex.md：base_url=https://api.apione.ai/v1、wire_api=responses；
+    // gpt-6.2-sol 见模型广场 apione.ai/zh/models（2026-11-28），/v1/models 要 Key，未用真 Key 验证
+    settingsConfig: {
+      baseUrl: "https://api.apione.ai/v1",
+      apiKey: "",
+      api: "openai-responses",
+      models: [
+        {
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+        },
+      ],
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: { primary: "apione/gpt-6.2-sol" },
+      modelCatalog: {
+        "apione/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "apione",
+    icon: "apione",
+  },
+  {
     name: "FastAIToken",
     websiteUrl: "https://www.fastaitoken.com",
-    apiKeyUrl: "https://www.fastaitoken.com",
+    apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
     // Sub2API 网关：Key 绑定分组，GPT 要用 OpenAI 分组的 Key（docs.fastaitoken.com/docs/api-manual）；
     // 模型列表要登录才能看，模型 ID 取自官方文档示例 gpt-6.1-sol，未用真 Key 验证
     settingsConfig: {

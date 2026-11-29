@@ -163,6 +163,7 @@ import {
   hasNativeOpencodeDefinition,
   isNativeOpencodeConfig,
 } from "./helpers/opencodeFormUtils";
+import { normalizeProviderKey } from "./helpers/providerKey";
 import { HERMES_DEFAULT_CONFIG } from "./hooks/useHermesFormState";
 import { ZCODE_DEFAULT_CONFIG } from "./hooks/useZcodeFormState";
 import {
@@ -286,9 +287,6 @@ const normalizeCodexChatReasoningForSave = (
     outputFormat: value?.outputFormat ?? "auto",
   };
 };
-
-const normalizeProviderKey = (value: string) =>
-  value.toLowerCase().replace(/[^a-z0-9-]/g, "");
 
 /**
  * 表单里的 Stack 模型列表：行里配了就用它（空列表是用户清空了），没配是 `null`（跟着模型

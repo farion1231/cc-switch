@@ -22,7 +22,6 @@ pub mod keychain;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -55,28 +54,6 @@ impl AgyRunningState {
 }
 
 pub type RunningCheck = Arc<dyn Fn() -> AgyRunningState + Send + Sync>;
-
-/// 正在进行的登录/切号互斥操作。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgyAuthOp {
-    Switching,
-    LoginPending,
-}
-
-struct SwitchGuard(Arc<AtomicBool>);
-
-impl SwitchGuard {
-    fn enter(flag: &Arc<AtomicBool>) -> Self {
-        flag.store(true, Ordering::SeqCst);
-        Self(Arc::clone(flag))
-    }
-}
-
-impl Drop for SwitchGuard {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
-}
 
 /// 最近一次读到的账号表和 agy 当前登录，见 [`last_known_status`]。
 static LAST_KNOWN: std::sync::Mutex<Option<AgyAccountStatus>> = std::sync::Mutex::new(None);
@@ -233,7 +210,6 @@ pub struct AgyAccountManager {
     /// 账号表；同时充当所有改动（含写钥匙串）的互斥锁
     store: Mutex<StoreFile>,
     pending: Mutex<HashMap<String, PendingLogin>>,
-    switching: Arc<AtomicBool>,
 }
 
 impl AgyAccountManager {
@@ -279,34 +255,15 @@ impl AgyAccountManager {
             desktop_user_data_dir,
             store: Mutex::new(store),
             pending: Mutex::new(HashMap::new()),
-            switching: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    pub fn is_switching(&self) -> bool {
-        self.switching.load(Ordering::SeqCst)
-    }
-
+    #[cfg(test)]
     pub async fn has_pending_login(&self) -> bool {
         let now = Instant::now();
         let mut pending = self.pending.lock().await;
         pending.retain(|_, entry| now < entry.deadline);
         !pending.is_empty()
-    }
-
-    pub async fn active_auth_operation(&self) -> Option<AgyAuthOp> {
-        if self.is_switching() {
-            Some(AgyAuthOp::Switching)
-        } else if self.has_pending_login().await {
-            Some(AgyAuthOp::LoginPending)
-        } else {
-            None
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_switching_for_test(&self, active: bool) {
-        self.switching.store(active, Ordering::SeqCst);
     }
 
     // ---------- 在 agy 里登录 ----------
@@ -448,7 +405,6 @@ impl AgyAccountManager {
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
         }
-        let _switch_guard = SwitchGuard::enter(&self.switching);
         let mut store = self.store.lock().await;
         let target = store
             .accounts

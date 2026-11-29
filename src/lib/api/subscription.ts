@@ -6,11 +6,8 @@ import type {
 } from "@/types/subscription";
 
 export const subscriptionApi = {
-  getQuota: (tool: string, manual?: boolean): Promise<SubscriptionQuota> =>
-    invoke(
-      "get_subscription_quota",
-      manual === undefined ? { tool } : { tool, manual },
-    ),
+  getQuota: (tool: string): Promise<SubscriptionQuota> =>
+    invoke("get_subscription_quota", { tool }),
   getCodexOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
     invoke("get_codex_oauth_quota", { accountId }),
   getXaiOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
@@ -21,11 +18,13 @@ export const subscriptionApi = {
   /** Claude Code 默认登录的套餐（没绑账号的官方卡显示） */
   getClaudeDefaultPlan: (): Promise<ClaudeAccountPlan | null> =>
     invoke("get_claude_default_plan"),
-  getAgyAccountQuota: (
+  getAgyAccountQuota: (accountId: string): Promise<SubscriptionQuota> =>
+    invoke("agy_account_quota", { accountId }),
+  /** 只读本地保存的 Antigravity 额度快照，不读钥匙串、不启动 `agy`。 */
+  getAgyAccountLastQuota: (
     accountId: string,
-    manual = false,
-  ): Promise<SubscriptionQuota> =>
-    invoke("agy_account_quota", { accountId, manual }),
+  ): Promise<SubscriptionQuota | null> =>
+    invoke("agy_account_last_quota", { accountId }),
   getCodingPlanQuota: (
     baseUrl: string,
     apiKey: string,

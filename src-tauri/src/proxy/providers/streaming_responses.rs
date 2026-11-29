@@ -3296,10 +3296,13 @@ impl ResponsesToAnthropicState {
                 return;
             }
             if self.tool_name_by_index.get(&index).map(String::as_str) == Some("Read") {
+                // 有的兼容网关在 done 事件里给空串 arguments，完整参数只在分片里：
+                // 空串当作没给，回退到已缓冲的分片
                 let raw = data
                     .get("arguments")
                     .or_else(|| data.pointer("/item/arguments"))
                     .and_then(|v| v.as_str())
+                    .filter(|value| !value.is_empty())
                     .map(str::to_string)
                     .unwrap_or_else(|| {
                         self.tool_args_by_index

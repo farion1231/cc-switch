@@ -352,6 +352,7 @@
   },
   "notifications": {
     "providerAdded": "Anbieter hinzugefügt",
+    "officialProviderExists": "Dieser offizielle Anbieter ist bereits vorhanden – er muss nicht erneut hinzugefügt werden",
     "switchSuccess": "Wechsel erfolgreich!",
     "codexRestartRequired": "Wechsel erfolgreich. Starten Sie den Client neu, um die Änderungen zu übernehmen.",
     "geminiRestartRequired": "Wechsel erfolgreich. Starten Sie Gemini CLI neu, um die Änderungen zu übernehmen.",
@@ -1816,7 +1817,8 @@
       "tokenplus": "TokenPlus macht KI-Programmierung zuverlässiger, günstiger und sorgenfreier: Zugriff auf Modelle mehrerer Anbieter mit einem Schlüssel, Stabilität durch intelligentes Umschalten, Ersparnisse durch optimierte Preise und Caching sowie Abrechnung, Teams und Datensicherheit an einem Ort.",
       "kimi": "Neue Kimi-Nutzer erhalten 10 % ihrer ersten erfolgreichen Aufladung als Bonus-API-Guthaben zurück, bis zu 1.000 CNY ¥.",
       "a6api": "A6API ist eine Token-Aggregationsplattform mit integrierter Echtzeit-Preisrangliste, die automatisch den günstigsten Marktpreis wählt. Reibungslos und stabil, einfach zu bedienen und ohne lästige Preisvergleiche. Jetzt registrieren und kostenloses Testguthaben sichern!",
-      "fastaitoken": "FastAIToken bietet Zugriff auf Claude, GPT und DeepSeek aus einer Hand – ab 6 % des Listenpreises, mit Rechnungsstellung für Unternehmen.",
+      "apione": "APIONE bindet Claude, GPT, Gemini und weitere führende KI-Modelle mit einem Klick an – für preiswertes KI-Coding. Die Web-App ist sofort einsatzbereit für KI-Chat, Bild- und Videogenerierung. Neue Nutzer erhalten bei der Registrierung 5 $ Testguthaben, mehrere vergünstigte Routen senken die API-Kosten.",
+      "fastaitoken": "FastAIToken bietet Zugriff auf Claude, GPT und DeepSeek aus einer Hand – ab 6 % des Listenpreises, mit Rechnungsstellung für Unternehmen. Bei Registrierung über den CC Switch-Einladungslink gibt es 10 $ Guthaben.",
       "sudocode": "SudoCode bietet Claude Code und Codex einen gemeinsamen API-Endpunkt; die Konsole schlüsselt Token-Verbrauch und Kosten jeder Anfrage nach Modell auf. Registrieren Sie sich und treten Sie der QQ-Gruppe 1030742788 bei, um einen Tagespass im Wert von 10 CNY ¥ zu erhalten.",
       "packycode": "PackyCode ist ein offizieller Partner von CC Switch. Registrieren Sie sich über diesen Link und geben Sie beim Aufladen den Promo-Code „cc-switch“ ein, um 10 % Rabatt zu erhalten",
       "apikeyfun": "APIKEY.FUN bietet CC-Switch-Nutzern ein Sonderangebot. Registrieren Sie sich über den exklusiven Link und erhalten Sie dauerhaft bis zu 5 % Rabatt auf Aufladungen.",
@@ -1859,7 +1861,6 @@
       "openmodel": "OpenModel bietet clientspezifische Rabatte von bis zu 90 % für Codex und 60 % für Claude Code auf unterstützte Modelle. CC-Switch-Nutzer, die sich über diesen Link registrieren und den Promo-Code „cc-switch“ verwenden, erhalten 10 % Rabatt auf ihre erste Aufladung!",
       "grooroute": "GrooRoute Pro ist ein zuverlässiger KI-API-Relay mit Zugang zu OpenAI, Claude, DeepSeek und weiteren gängigen Modellen, mit nutzungsbasierten Tarifen und Abonnements. CC-Switch-Nutzer erhalten bei der Registrierung über diesen Link ¥5 Testguthaben gratis!",
       "buytoken": "BuyToken bietet Relay-Zugang für Claude Code, Codex, DeepSeek und mehr, mit Nebenläufigkeit auf Unternehmensniveau und schneller Rechnungsstellung – gebaut als stabiler Dauerdienst. CC-Switch-Nutzer, die sich über diesen Link registrieren, erhalten ¥3 Testguthaben und 10 % Rabatt auf ihre erste Aufladung!",
-      "vapi": "V-API ist eine drei Jahre alte Marke, die Einzelpersonen, Entwicklern und Unternehmen stabile, schnelle und sichere hochwertige LLM-API-Dienste bietet, mit formellen Verträgen und offiziellen Rechnungen (allgemein / Spezial-MwSt.). CC-Switch-Nutzer, die sich über diesen Link registrieren, erhalten ¥2 Nachlass und 10 % Rabatt auf ihre erste Bestellung!",
       "ospreyai": "ACS OspreyAI ist eine Multimodell-API-Plattform aus einer Hand für Entwickler und Unternehmen. Mit einem einzigen API-Schlüssel greifen Sie auf führende chinesische und internationale Modelle zu, darunter Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek und Tencent Hunyuan. Die Plattform ist kompatibel mit OpenAI, Anthropic und weiteren gängigen API-Protokollen und funktioniert mit beliebten KI-Tools wie Claude Code, Codex, OpenCode, Pi und Hermes. Internationale Modelle kosten 20–40 % weniger als die offiziellen Preise, chinesische Modelle 30–50 % weniger. Einheitliche Aufladung, einheitliche Abrechnung, Nutzungsverfolgung und flexibles Modellwechseln eignen sich für die Entwicklung von KI-Anwendungen, Content-Produktion und automatisierte Workflows. Erstellen Sie über diesen Link ein Konto, um einen Rabatt zu erhalten und schnell Zugang zu führenden Modellen aus China und dem Ausland zu bekommen."
     },
     "presets": {
@@ -4351,6 +4352,8 @@
       "agyThirdPartyFiveHour": "Claude 5 Std.",
       "agyThirdPartyWeekly": "Claude Wo.",
       "monthly": "Mon.",
+      "kimiMonthlyTotal": "Mo gesamt",
+      "kimiMonthlyCode": "Mo Code",
       "credits": "Credits",
       "copilotPremium": "Credits"
     },
@@ -4372,6 +4375,8 @@
     "agyThirdPartyWeekly": "Claude/GPT wöchentlich",
     "weeklyLimit": "Woche",
     "monthly": "Monat",
+    "kimiMonthlyTotal": "Monat gesamt",
+    "kimiMonthlyCode": "Monat Coding",
     "credits": "Credits",
     "copilotPremium": "Credits",
     "copilotCompletions": "Vervollständigungen",
@@ -5288,8 +5293,8 @@
       "pendingNote": "agy ist in einem Terminal geöffnet. Ist es nicht angemeldet, folge den Hinweisen; ist es angemeldet, gib /logout und dann /login mit dem hinzuzufügenden Konto ein. Danach wird es hier automatisch hinzugefügt.",
       "reopenTerminal": "Terminal erneut öffnen",
       "quotaNotCurrent": "Wechsle zu diesem Konto, um sein Kontingent abzufragen",
-      "runningNoticeTitle": "Antigravity läuft derzeit",
-      "runningNoticeBody": "Beenden Sie Antigravity Desktop (inkl. Tray-/Hintergrundprozessen) und laufende agy-CLI-Sitzungen vollständig, bevor Sie das Konto wechseln oder hinzufügen."
+      "quotaRefreshNotCurrent": "agy kann nur das Kontingent des angemeldeten Kontos abfragen. Angezeigt wird der zuletzt vor dem Wechsel abgefragte Stand. Wechsle zu diesem Konto und aktualisiere dann.",
+      "quotaRefreshDisabledHint": "Wechsle zu diesem Konto, um das aktuelle Kontingent abzufragen"
     },
     "codebuddy": {
       "mainland": "China",
