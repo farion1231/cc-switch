@@ -1144,11 +1144,9 @@ function ProviderFormFull({
   const officialManagedAuthProvider: ManagedAuthProvider | null =
     appId === "claude" && category === "official" && claudeBlockedByWsl !== true
       ? "claude_official"
-      : appId === "codex" && isCodexOfficialProvider
-        ? "codex_oauth"
-        : appId === "agy" && category === "official" && canSwitchAgyAccount()
-          ? "agy_oauth"
-          : null;
+      : appId === "agy" && category === "official" && canSwitchAgyAccount()
+        ? "agy_oauth"
+        : null;
   const isOfficialAccountAdd =
     !isEditMode && officialManagedAuthProvider !== null;
   const { showOfficialAccountAdd } = useOfficialAccountAddStep(
@@ -3259,7 +3257,7 @@ function ProviderFormFull({
                 variant={useStackLayout ? "stack" : "classic"}
                 directModeFormatNotice={directModeFormatNotice}
               />
-              {isEditMode && isCodexOfficialProvider && (
+              {isCodexOfficialProvider && (
                 <OfficialAccountManagedInfo
                   authProvider="codex_oauth"
                   accountId={selectedCodexAccountId}

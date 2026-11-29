@@ -174,7 +174,7 @@ describe("ProviderForm Codex Official managed account", () => {
     toastMocks.error.mockReset();
   });
 
-  it("directs adding an Official card to the Auth Center without a login-method picker", async () => {
+  it("keeps adding an Official card in the form for follow-local-login while still linking to the Auth Center", async () => {
     const onSubmit = vi.fn();
     const onAccountLoginChange = vi.fn();
     const onManageAuthAccounts = vi.fn();
@@ -184,18 +184,27 @@ describe("ProviderForm Codex Official managed account", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /OpenAI Official/ }));
-    await waitFor(() =>
-      expect(onAccountLoginChange).toHaveBeenCalledWith(true),
-    );
-    expect(screen.queryByRole("button", { name: "save-provider" })).toBeNull();
+    expect(onAccountLoginChange).not.toHaveBeenCalledWith(true);
+    expect(
+      screen.getByRole("button", { name: "save-provider" }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "select-managed-account" }),
     ).toBeNull();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "前往授权中心管理账号" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "前往授权中心" }));
     expect(onManageAuthAccounts).toHaveBeenCalledWith("codex_oauth");
+
+    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const submitted = onSubmit.mock.calls[0][0] as ProviderFormValues;
+    expect(submitted.presetCategory).toBe("official");
+    expect(JSON.parse(submitted.settingsConfig)).toEqual({
+      auth: {},
+      config: "",
+    });
+    expect(submitted.meta?.authBinding).toBeUndefined();
+    expect(submitted.meta?.providerType).toBeUndefined();
   });
 
   it("edits a bound official card without a login-method picker or API key field and strips OAuth secrets", async () => {

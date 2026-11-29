@@ -51,6 +51,10 @@ export function officialAuthTargetForPreset(
   if (target === "claude_official" && claudeBlockedByWsl) {
     return null;
   }
+  if (target === "codex_oauth") {
+    // 授权中心 Codex 目前只有设备码登录，组织禁用设备码的 Team/企业用户需要保留「跟随本机登录」保存官方卡的入口
+    return null;
+  }
   return target;
 }
 

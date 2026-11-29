@@ -241,6 +241,28 @@ requires_openai_auth = true",
 }
 `;
 
+exports[`ProviderForm 预设新增行金标 > codex > OpenAI Official 1`] = `
+{
+  "apiKeyLocations": [],
+  "row": {
+    "icon": "openai",
+    "iconColor": "#00A67E",
+    "meta": {
+      "endpointAutoSelect": true,
+    },
+    "name": "OpenAI Official",
+    "notes": "",
+    "presetCategory": "official",
+    "presetId": "codex-<index>",
+    "settingsConfig": {
+      "auth": {},
+      "config": "",
+    },
+    "websiteUrl": "https://chatgpt.com/codex",
+  },
+}
+`;
+
 exports[`ProviderForm 预设新增行金标 > codex > xAI (Grok) 1`] = `
 {
   "apiKeyLocations": [

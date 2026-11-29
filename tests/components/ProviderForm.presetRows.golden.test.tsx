@@ -18,8 +18,10 @@
  * - CodexOAuthSection → 空桩；
  * - OAuth hooks → 未登录；通用配置 hooks → 未勾选、片段为空，快照与片段无关。
  *
- * 官方预设（Claude Official / OpenAI Official）已统一交由授权中心登录管理并自动生成独立账号卡片，
- * 不再通过表单提交写行，下方单独验证其授权中心入口衔接。
+ * 官方预设：
+ * - Claude Official 已统一交由授权中心登录管理并自动生成独立账号卡片，不再通过表单提交写行，
+ *   下方单独验证其授权中心入口衔接；
+ * - OpenAI Official 在授权中心有除设备码外的登录方式前保留表单保存「跟随本机登录」的官方卡入口。
  *
  * 预设取舍：
  * - Claude「需要格式转换的 openai_chat」：OpenRouter 现在走 Anthropic 原生，
@@ -140,6 +142,7 @@ const CLAUDE_CASES: GoldenCase[] = [
 ];
 
 const CODEX_CASES: GoldenCase[] = [
+  { preset: "OpenAI Official", fillApiKey: false },
   { preset: "xAI (Grok)", fillApiKey: true },
   { preset: "Nvidia", fillApiKey: true },
   { preset: "E-FlowCode", fillApiKey: true },
@@ -331,7 +334,6 @@ describe("ProviderForm 预设新增行金标", () => {
 
   it.each<[GoldenAppId, string, string]>([
     ["claude", "Claude Official", "claude_official"],
-    ["codex", "OpenAI Official", "codex_oauth"],
   ])(
     "%s official preset (%s) hands off to Auth Center (%s)",
     async (appId, presetName, expectedAuthProvider) => {

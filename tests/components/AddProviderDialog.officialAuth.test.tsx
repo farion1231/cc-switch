@@ -61,11 +61,6 @@ describe("AddProviderDialog official presets route directly to Auth Center", () 
       expectedTarget: "claude_official",
     },
     {
-      appId: "codex",
-      presetButton: /OpenAI Official/,
-      expectedTarget: "codex_oauth",
-    },
-    {
       appId: "grokbuild",
       presetButton: /Grok Official/,
       expectedTarget: "xai_oauth",
@@ -190,6 +185,34 @@ describe("AddProviderDialog official presets route directly to Auth Center", () 
 
     fireEvent.click(
       await screen.findByRole("button", { name: /Claude Official/ }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "common.add" }),
+    ).toBeInTheDocument();
+    expect(onOpenAuthCenter).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("auth-center-mock")).not.toBeInTheDocument();
+  });
+
+  it("keeps the Codex OpenAI Official preset in the form so users without device-code login can save a follow-login card", async () => {
+    const client = createTestQueryClient();
+    const onOpenChange = vi.fn();
+    const onOpenAuthCenter = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <AddProviderDialog
+          open
+          appId="codex"
+          onOpenChange={onOpenChange}
+          onSubmit={vi.fn()}
+          onOpenAuthCenter={onOpenAuthCenter}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /OpenAI Official/ }),
     );
 
     expect(
