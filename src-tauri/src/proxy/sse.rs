@@ -398,6 +398,21 @@ impl SseBuffer {
         std::mem::take(&mut self.text)
     }
 
+    /// Mid-stream handoff: drain all pending UTF-8 text plus any raw incomplete
+    /// UTF-8 tail bytes without lossy decoding.
+    pub(crate) fn take_pending_bytes(&mut self) -> Vec<u8> {
+        self.compact();
+        let mut out = std::mem::take(&mut self.text).into_bytes();
+        if !self.utf8_remainder.is_empty() {
+            out.extend_from_slice(&self.utf8_remainder);
+            self.utf8_remainder.clear();
+        }
+        self.scan_from = 0;
+        self.current_event_start = 0;
+        self.skip_delimiter_state = None;
+        out
+    }
+
     fn event_would_overflow(&self, incoming_len: usize, max_pending_bytes: usize) -> bool {
         self.text
             .len()
@@ -563,6 +578,29 @@ mod tests {
         assert_eq!(
             drain_blocks(&mut split_sse),
             ["data: first", "data: second"]
+        );
+    }
+
+    #[test]
+    fn sse_buffer_take_pending_bytes_preserves_raw_utf8_remainder() {
+        let mut sse = SseBuffer::new();
+        let full = "data: first\n\ndata: {\"text\":\"中文\"}\n\n";
+        let zhong_start = full.find('中').unwrap();
+        // Cut right after the first byte of '中' (3-byte UTF-8 sequence)
+        let split_at = zhong_start + 1;
+
+        sse.push_bytes(&full.as_bytes()[..split_at]);
+        assert_eq!(sse.next_block(), Some("data: first"));
+
+        let pending = sse.take_pending_bytes();
+        assert!(sse.pending().is_empty());
+        assert!(sse.take_pending_bytes().is_empty());
+
+        let mut reconstructed = pending;
+        reconstructed.extend_from_slice(&full.as_bytes()[split_at..]);
+        assert_eq!(
+            String::from_utf8(reconstructed).expect("valid utf8 after reassembly"),
+            "data: {\"text\":\"中文\"}\n\n"
         );
     }
 

@@ -1403,10 +1403,10 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                             }
                         }
                         if !rewrite_active {
-                            let remainder = sse.take_tail();
+                            let remainder = sse.take_pending_bytes();
                             if !remainder.is_empty() {
                                 if inspect_sse_events {
-                                    sse.push_bytes(remainder.as_bytes());
+                                    sse.push_bytes(&remainder);
                                     if sse.dropped_oversized_events() > 0 && !sse_overflow_warned {
                                         sse_overflow_warned = true;
                                         log::warn!(
@@ -2972,5 +2972,43 @@ mod tests {
 
         drop(tx);
         assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn logged_passthrough_stream_preserves_split_multibyte_utf8_across_passthrough_handoff() {
+        let full = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"model\":\"grok-4.5-build-free\"}}\n\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"中文\"}}\n\n",
+        );
+        let zhong_start = full.find('中').unwrap();
+        // Cut chunk 1 right after the first byte of '中' (mid-UTF-8 character)
+        let split_at = zhong_start + 1;
+        let chunk1 = Bytes::copy_from_slice(&full.as_bytes()[..split_at]);
+        let chunk2 = Bytes::copy_from_slice(&full.as_bytes()[split_at..]);
+
+        let stream = create_logged_passthrough_stream_with_model_rewrite(
+            futures::stream::iter(vec![Ok::<_, std::io::Error>(chunk1), Ok(chunk2)]),
+            "Claude",
+            None,
+            StreamingTimeoutConfig {
+                first_byte_timeout: 0,
+                idle_timeout: 0,
+            },
+            None,
+            None,
+            Some("claude-fable-5".to_string()),
+        );
+        futures::pin_mut!(stream);
+        let mut out = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            out.extend_from_slice(&chunk.expect("stream chunk"));
+        }
+        let emitted = String::from_utf8(out).expect("output must remain valid UTF-8");
+        assert!(emitted.contains("\"model\":\"claude-fable-5\""));
+        assert!(!emitted.contains("grok-4.5-build-free"));
+        assert!(emitted.contains("\"text\":\"中文\""));
+        assert!(!emitted.contains('\u{FFFD}'));
     }
 }
