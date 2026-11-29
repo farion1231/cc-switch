@@ -30,9 +30,6 @@ export interface WslDistro {
   running: boolean;
 }
 
-/** 有运行环境切换的应用 */
-export const ENV_APP_IDS = ["claude", "codex", "gemini", "grokbuild"] as const;
-
 /** 「应用」页的工具名 → 应用 ID */
 export const ENV_TOOL_APPS: Record<string, string> = {
   claude: "claude",

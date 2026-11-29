@@ -107,8 +107,8 @@ describe("AppsPage concurrent CLI upgrades", () => {
     expect(updateButton("Codex")).toBeEnabled();
     fireEvent.click(updateButton("Codex"));
     expect(mocks.probeToolInstallations.mock.calls).toEqual([
-      [["claude"]],
-      [["codex"]],
+      [["claude"], "main"],
+      [["codex"], "main"],
     ]);
 
     await act(async () => {
@@ -149,10 +149,11 @@ describe("AppsPage concurrent CLI upgrades", () => {
     await waitFor(() =>
       expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(3),
     );
-    expect(mocks.probeToolInstallations).toHaveBeenNthCalledWith(2, [
-      "codex",
-      "gemini",
-    ]);
+    expect(mocks.probeToolInstallations).toHaveBeenNthCalledWith(
+      2,
+      ["codex", "gemini"],
+      "main",
+    );
     expect(
       mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
     ).toEqual([["claude"], ["codex"], ["gemini"]]);
@@ -331,10 +332,13 @@ describe("AppsPage concurrent CLI upgrades", () => {
         ["claude"],
         "update",
         preferences,
+        undefined,
+        "main",
       );
       expect(mocks.getToolVersions).toHaveBeenCalledWith(
         ["claude"],
         preferences,
+        "main",
       );
     } finally {
       if (scrollIntoView) {
@@ -586,6 +590,8 @@ describe("AppsPage concurrent CLI upgrades", () => {
       ["claude"],
       "update",
       {},
+      undefined,
+      "main",
     );
     fireEvent.click(screen.getByRole("button", { name: "common.cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -624,7 +630,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
         );
       }
       expect(mocks.runToolLifecycleAction.mock.calls).toEqual([
-        [["claude"], "update", {}],
+        [["claude"], "update", {}, undefined, "main"],
       ]);
       expect(
         within(screen.getByRole("dialog")).getByText("Codex"),
@@ -639,8 +645,8 @@ describe("AppsPage concurrent CLI upgrades", () => {
       // 第二项仍可通过一次新的、明确的操作正常确认。
       await user.click(confirm);
       expect(mocks.runToolLifecycleAction.mock.calls).toEqual([
-        [["claude"], "update", {}],
-        [["codex"], "update", {}],
+        [["claude"], "update", {}, undefined, "main"],
+        [["codex"], "update", {}, undefined, "main"],
       ]);
       await act(async () => run.resolve());
     },
@@ -696,6 +702,8 @@ describe("AppsPage concurrent CLI upgrades", () => {
       ["codex"],
       "install",
       {},
+      undefined,
+      "main",
     );
     expect(updateButton("Claude Code")).toBeDisabled();
     await act(async () => claudeRun.resolve());
@@ -891,11 +899,10 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
     // 「全部更新」只预检其余过期的工具
     fireEvent.click(updateAllButton());
     await waitFor(() =>
-      expect(mocks.probeToolInstallations).toHaveBeenCalledWith([
-        "claude",
-        "codex",
-        "gemini",
-      ]),
+      expect(mocks.probeToolInstallations).toHaveBeenCalledWith(
+        ["claude", "codex", "gemini"],
+        "main",
+      ),
     );
   });
 

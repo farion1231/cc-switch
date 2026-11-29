@@ -120,7 +120,11 @@ describe("AppsPage uninstall flows", () => {
     expect(
       dialog.getByText("settings.toolUninstallNativeHint"),
     ).toBeInTheDocument();
-    expect(mocks.prepareToolUninstall).toHaveBeenCalledWith("claude", {});
+    expect(mocks.prepareToolUninstall).toHaveBeenCalledWith(
+      "claude",
+      {},
+      "main",
+    );
     fireEvent.click(
       dialog.getByRole("button", { name: "settings.toolUninstall" }),
     );
@@ -130,6 +134,7 @@ describe("AppsPage uninstall flows", () => {
         "uninstall",
         {},
         plan,
+        "main",
       ),
     );
   });
@@ -231,6 +236,7 @@ describe("AppsPage uninstall flows", () => {
         "uninstall",
         {},
         native,
+        "main",
       ),
     );
   });
@@ -286,6 +292,7 @@ describe("AppsPage uninstall flows", () => {
       "uninstall",
       {},
       uninstallPlan("claude"),
+      "main",
     );
     expect(uninstall()).toBeDisabled();
     expect(uninstall()).toHaveAttribute("aria-busy", "true");
@@ -307,7 +314,10 @@ describe("AppsPage uninstall flows", () => {
     expect(
       card("Claude Code").getByText("common.notInstalled"),
     ).toBeInTheDocument();
-    expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["claude"]);
+    expect(mocks.probeToolInstallations).toHaveBeenCalledWith(
+      ["claude"],
+      "main",
+    );
     expect(mocks.success).toHaveBeenCalledOnce();
     expect(mocks.warning).not.toHaveBeenCalled();
   });

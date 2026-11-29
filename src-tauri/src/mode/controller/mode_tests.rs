@@ -347,7 +347,7 @@ async fn switching_env_detaches_the_proxy_and_reattaches_on_return() {
         "the env switched away from is back on direct"
     );
     assert_eq!(mode(&AppType::Claude), ModeState::default());
-    assert!(!state.db.get_proxy_flags_sync("claude").0);
+    assert!(!state.db.get_proxy_flags_sync(&AppType::Claude).0);
     assert!(!state.proxy_service.is_running().await);
 
     switch_env(&state, &AppType::Claude).await.expect("back");
@@ -398,7 +398,7 @@ async fn the_current_project_and_enabled_prompt_follow_the_env() {
     state
         .db
         .save_prompt(
-            "claude",
+            &AppType::Claude,
             &crate::prompt::Prompt {
                 id: "windows-prompt".into(),
                 name: "Windows".into(),

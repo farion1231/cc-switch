@@ -193,7 +193,7 @@ pub fn read_env_marks(db: &Database, app: &AppType) -> Result<settings::EnvMarks
         None => None,
     };
     let enabled_prompt = db
-        .get_prompts(app.as_str())?
+        .get_prompts(app)?
         .into_values()
         .find(|prompt| prompt.enabled)
         .map(|prompt| prompt.id);
@@ -212,11 +212,11 @@ pub fn apply_env_marks(
     if let Some(scope) = ProfileScope::for_app(app) {
         db.set_current_profile_id(scope.as_str(), marks.current_profile.as_deref())?;
     }
-    for mut prompt in db.get_prompts(app.as_str())?.into_values() {
+    for mut prompt in db.get_prompts(app)?.into_values() {
         let enabled = marks.enabled_prompt.as_deref() == Some(prompt.id.as_str());
         if prompt.enabled != enabled {
             prompt.enabled = enabled;
-            db.save_prompt(app.as_str(), &prompt)?;
+            db.save_prompt(app, &prompt)?;
         }
     }
     Ok(())
