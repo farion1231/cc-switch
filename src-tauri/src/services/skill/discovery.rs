@@ -809,6 +809,8 @@ impl SkillService {
     }
 
     /// 递归扫描目录查找 SKILL.md
+    ///
+    /// 仓库归档只解压 `select_skill_entries` 选中的条目；改这里的识别规则时要同步改它。
     pub(super) fn scan_dir_recursive(
         &self,
         current_dir: &Path,

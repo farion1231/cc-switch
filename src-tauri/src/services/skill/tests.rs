@@ -1101,8 +1101,12 @@ fn extract_repo_archive_rejects_too_many_entries() {
     {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
         let opts = SimpleFileOptions::default();
-        for i in 0..(MAX_ARCHIVE_ENTRIES + 1) {
-            zip.start_file(format!("repo-main/f{i}"), opts).unwrap();
+        // 上限只数要落盘的条目，所以超限的文件必须都在技能目录里
+        zip.start_file("repo-main/skill/SKILL.md", opts).unwrap();
+        zip.write_all(b"---\nname: big\n---\n").unwrap();
+        for i in 0..MAX_ARCHIVE_ENTRIES {
+            zip.start_file(format!("repo-main/skill/f{i}"), opts)
+                .unwrap();
             zip.write_all(b"x").unwrap();
         }
         zip.finish().unwrap();
@@ -1116,6 +1120,323 @@ fn extract_repo_archive_rejects_too_many_entries() {
         err.to_string().contains("ARCHIVE_TOO_MANY_ENTRIES"),
         "unexpected error: {err}"
     );
+    assert!(
+        !temp.path().join("skill/SKILL.md").exists(),
+        "the limit must be checked before anything is written"
+    );
+}
+
+/// 用于 `select_skill_entries` 的纯逻辑测试：不建归档，直接造条目。
+fn archive_entries(spec: &[(&str, Option<&str>)]) -> Vec<ArchiveEntry> {
+    spec.iter()
+        .enumerate()
+        .map(|(index, (path, link))| ArchiveEntry {
+            index,
+            path: PathBuf::from(path),
+            kind: match link {
+                Some(target) => ArchiveEntryKind::Symlink(target.to_string()),
+                None => ArchiveEntryKind::File,
+            },
+        })
+        .collect()
+}
+
+fn selected_paths(spec: &[(&str, Option<&str>)]) -> Vec<String> {
+    SkillService::select_skill_entries(archive_entries(spec))
+        .into_iter()
+        .map(|entry| entry.path.to_string_lossy().replace('\\', "/"))
+        .collect()
+}
+
+#[test]
+fn select_skill_entries_keeps_only_skill_directories() {
+    let kept = selected_paths(&[
+        ("README.md", None),
+        ("src/main.rs", None),
+        ("skills/a/SKILL.md", None),
+        ("skills/a/refs/guide.md", None),
+        ("skills/b/notes.md", None),
+    ]);
+    assert_eq!(kept, ["skills/a/SKILL.md", "skills/a/refs/guide.md"]);
+}
+
+#[test]
+fn select_skill_entries_keeps_nested_skills_inside_the_outer_skill() {
+    let kept = selected_paths(&[
+        ("skills/a/SKILL.md", None),
+        ("skills/a/sub/SKILL.md", None),
+        ("skills/a/sub/ref.md", None),
+    ]);
+    assert_eq!(
+        kept,
+        [
+            "skills/a/SKILL.md",
+            "skills/a/sub/SKILL.md",
+            "skills/a/sub/ref.md"
+        ]
+    );
+}
+
+#[test]
+fn select_skill_entries_keeps_everything_when_repo_root_is_a_skill() {
+    let kept = selected_paths(&[("SKILL.md", None), ("src/main.rs", None)]);
+    assert_eq!(kept, ["SKILL.md", "src/main.rs"]);
+}
+
+#[test]
+fn select_skill_entries_keeps_targets_of_symlinks_inside_skills() {
+    let kept = selected_paths(&[
+        ("skills/a/SKILL.md", None),
+        ("skills/a/shared", Some("../../lib/shared")),
+        ("lib/shared/util.md", None),
+        ("lib/other.md", None),
+    ]);
+    assert_eq!(
+        kept,
+        ["skills/a/SKILL.md", "skills/a/shared", "lib/shared/util.md"]
+    );
+}
+
+#[test]
+fn select_skill_entries_keeps_symlinks_that_point_into_skills() {
+    // 物化后的 `.claude/skills/a` 会被扫描成独立技能目录，不能因为它在技能目录
+    // 之外就丢掉；与技能无关的链接照旧不落盘。
+    let kept = selected_paths(&[
+        ("skills/a/SKILL.md", None),
+        (".claude/skills/a", Some("../../skills/a")),
+        ("docs/src", Some("../src")),
+        ("src/main.rs", None),
+    ]);
+    assert_eq!(kept, ["skills/a/SKILL.md", ".claude/skills/a"]);
+}
+
+#[test]
+fn select_skill_entries_follows_a_target_through_a_symlinked_directory() {
+    // `shared` 自己是一条 symlink：目标 `shared/data` 不是任何条目的前缀，
+    // 只有把 `shared` 也算进来，`vendor/data` 才会被拉进来。
+    let kept = selected_paths(&[
+        ("shared", Some("vendor")),
+        ("skills/a/SKILL.md", None),
+        ("skills/a/data", Some("../../shared/data")),
+        ("vendor/data/f.md", None),
+    ]);
+    assert!(
+        kept.iter().any(|p| p == "vendor/data/f.md"),
+        "kept: {kept:?}"
+    );
+}
+
+#[test]
+fn select_skill_entries_does_not_follow_a_link_to_an_ancestor() {
+    // 指向仓库根的链接物化时会因「包含自身」被拒绝，不能借它把整仓拉进来
+    let kept = selected_paths(&[
+        ("skills/a/SKILL.md", None),
+        ("skills/a/up", Some("../..")),
+        ("src/main.rs", None),
+    ]);
+    assert_eq!(kept, ["skills/a/SKILL.md", "skills/a/up"]);
+}
+
+#[test]
+fn select_skill_entries_does_not_follow_a_link_outside_the_repo() {
+    let kept = selected_paths(&[
+        ("skills/a/SKILL.md", None),
+        ("skills/a/out", Some("../../../etc")),
+        ("etc/passwd", None),
+    ]);
+    assert_eq!(kept, ["skills/a/SKILL.md", "skills/a/out"]);
+}
+
+/// 技能 `s` 里的链接经 `hops` 条 symlink 才到 `final/f.md`。链按倒序排列，
+/// 保证每轮只能前进一跳。
+fn symlink_chain(hops: usize) -> Vec<String> {
+    let mut entries = Vec::new();
+    for i in (0..hops).rev() {
+        let next = if i + 1 == hops {
+            "final".to_string()
+        } else {
+            format!("c{}", i + 1)
+        };
+        entries.push((format!("c{i}"), Some(next)));
+    }
+    entries.push(("s/SKILL.md".to_string(), None));
+    entries.push(("s/link".to_string(), Some("../c0".to_string())));
+    entries.push(("final/f.md".to_string(), None));
+    let spec: Vec<(&str, Option<&str>)> = entries
+        .iter()
+        .map(|(path, link)| (path.as_str(), link.as_deref()))
+        .collect();
+    selected_paths(&spec)
+}
+
+#[test]
+fn select_skill_entries_follows_a_chain_of_symlinks() {
+    assert!(symlink_chain(3).iter().any(|p| p == "final/f.md"));
+}
+
+#[test]
+fn select_skill_entries_stops_following_after_max_symlink_hops() {
+    // 一轮解析一跳；链比上限长时选择逻辑必须停下，而不是按链长一直扫
+    assert!(!symlink_chain(MAX_SYMLINK_HOPS)
+        .iter()
+        .any(|p| p == "final/f.md"));
+}
+
+/// 列出发现扫描找到的每个技能目录及其下全部文件（相对 `root`，正斜杠，排序）。
+fn discovered_skill_files(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).expect("read dir").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else {
+                let rel = path.strip_prefix(root).expect("under root");
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    let repo = SkillRepo {
+        host: default_repo_host(),
+        owner: "owner".to_string(),
+        name: "repo".to_string(),
+        branch: "main".to_string(),
+        enabled: true,
+    };
+    let mut skills = Vec::new();
+    SkillService::new()
+        .scan_dir_recursive(root, root, &repo, &mut skills)
+        .expect("scan skills");
+    let mut files = Vec::new();
+    for skill in skills {
+        walk(&root.join(&skill.directory), root, &mut files);
+    }
+    files.sort();
+    files
+}
+
+#[test]
+fn selective_extraction_finds_the_same_skills_as_a_full_extraction() {
+    // 修复的前提是「发现只读技能目录」。这里用真实的发现扫描对比两种解压：
+    // 全量落盘（修复前的行为）与只落盘选中条目；两边找到的技能和文件必须一致。
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let files = [
+        ("skills/a/SKILL.md", "---\nname: a\n---\n"),
+        ("skills/a/refs/guide.md", "guide"),
+        ("skills/a/nested/SKILL.md", "---\nname: nested\n---\n"),
+        (".claude/skills/b/SKILL.md", "---\nname: b\n---\n"),
+        ("lib/shared/util.md", "util"),
+        ("src/main.rs", "fn main() {}"),
+        ("docs/readme.md", "docs"),
+    ];
+    let links = [
+        ("skills/a/shared", "../../lib/shared"),
+        (".agents/skills/a", "../../skills/a"),
+        ("docs/src", "../src"),
+    ];
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        for (path, content) in files {
+            zip.start_file(format!("repo-main/{path}"), opts).unwrap();
+            zip.write_all(content.as_bytes()).unwrap();
+        }
+        for (path, target) in links {
+            zip.add_symlink(format!("repo-main/{path}"), target, opts)
+                .unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    let temp = tempdir().expect("tempdir");
+    let full = temp.path().join("full");
+    for (path, content) in files {
+        let dest = full.join(path);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, content).unwrap();
+    }
+    let symlinks: Vec<(PathBuf, String)> = links
+        .iter()
+        .map(|(path, target)| (full.join(path), target.to_string()))
+        .collect();
+    SkillService::resolve_symlinks_in_dir(&full, &symlinks, &mut 0).expect("materialize links");
+
+    let selective = temp.path().join("selective");
+    fs::create_dir_all(&selective).unwrap();
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(buf)).expect("archive parses");
+    SkillService::extract_repo_archive(archive, &selective).expect("extract");
+
+    assert_eq!(
+        discovered_skill_files(&selective),
+        discovered_skill_files(&full)
+    );
+}
+
+#[test]
+fn extract_repo_archive_skips_non_skill_entries_of_large_repos() {
+    // stablyai/orca：41_410 条目里只有 12 个属于技能。按整仓计数会被当成
+    // 压缩炸弹拒掉；只落盘技能目录时既不超限，也不写那几万个无关文件。
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        for i in 0..=MAX_ARCHIVE_ENTRIES {
+            zip.start_file(format!("orca-main/src/f{i}.ts"), opts)
+                .unwrap();
+            zip.write_all(b"x").unwrap();
+        }
+        zip.start_file("orca-main/skills/orca-cli/SKILL.md", opts)
+            .unwrap();
+        zip.write_all(b"---\nname: orca-cli\n---\n").unwrap();
+        zip.finish().unwrap();
+    }
+
+    let temp = tempdir().expect("tempdir");
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(buf)).expect("archive parses");
+    SkillService::extract_repo_archive(archive, temp.path())
+        .expect("a large repo with a small skill must extract");
+    assert!(temp.path().join("skills/orca-cli/SKILL.md").is_file());
+    assert!(!temp.path().join("src").exists());
+}
+
+#[test]
+fn extract_repo_archive_materializes_symlinks_to_content_outside_the_skill() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        zip.start_file("repo-main/skills/a/SKILL.md", opts).unwrap();
+        zip.write_all(b"---\nname: a\n---\n").unwrap();
+        zip.add_symlink("repo-main/skills/a/shared", "../../lib/shared", opts)
+            .unwrap();
+        zip.start_file("repo-main/lib/shared/util.md", opts)
+            .unwrap();
+        zip.write_all(b"util").unwrap();
+        zip.start_file("repo-main/lib/other.md", opts).unwrap();
+        zip.write_all(b"other").unwrap();
+        zip.finish().unwrap();
+    }
+
+    let temp = tempdir().expect("tempdir");
+    let dest = temp.path().join("dest");
+    fs::create_dir_all(&dest).expect("create dest");
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(buf)).expect("archive parses");
+    SkillService::extract_repo_archive(archive, &dest).expect("extract");
+
+    assert_eq!(
+        fs::read_to_string(dest.join("skills/a/shared/util.md")).expect("materialized link"),
+        "util"
+    );
+    assert!(!dest.join("lib/other.md").exists());
 }
 
 #[test]
