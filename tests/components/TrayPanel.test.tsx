@@ -747,6 +747,16 @@ describe("TrayPanel window layout", () => {
     },
   );
 
+  it("shows only the provider name when an app has no mode label", async () => {
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [{ ...state.apps[0], mode: "", modeKind: "direct" }],
+    });
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+    await screen.findByRole("button", { name: "Claude Code default" });
+  });
+
   it("opens Windows top/left taskbars toward the opposite edges", async () => {
     const { container } = await openPanel(windows);
     await act(async () => {

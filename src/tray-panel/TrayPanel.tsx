@@ -317,10 +317,13 @@ function AppRow({
             app.addText
           ) : (
             <>
-              {app.current && `${app.current} · `}
-              <span className={cn("font-medium", MODE_TEXT[app.modeKind])}>
-                {app.mode}
-              </span>
+              {app.current}
+              {app.current && app.mode && " · "}
+              {app.mode && (
+                <span className={cn("font-medium", MODE_TEXT[app.modeKind])}>
+                  {app.mode}
+                </span>
+              )}
             </>
           )}
         </span>

@@ -1822,6 +1822,28 @@ fn direct_submenu_sends_needs_routing_providers_to_the_app_page() {
 }
 
 #[test]
+fn apps_without_route_mode_have_no_direct_header() {
+    let app = snapshot(
+        AppType::Agy,
+        TrayMode::Direct,
+        vec![
+            entry("google", "Google Official"),
+            entry("packy", "PackyCode"),
+        ],
+    );
+    let children = children_of(&model(&[], &[app]), &AppType::Agy);
+    assert_eq!(
+        texts_of(&children),
+        [
+            "Google Official",
+            "PackyCode",
+            "---",
+            "打开 Antigravity 页面"
+        ]
+    );
+}
+
+#[test]
 fn route_submenu_disables_official_plans_with_the_reason() {
     let mut official = entry("xai", "xAI Official");
     official.official = true;

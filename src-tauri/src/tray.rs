@@ -2248,6 +2248,8 @@ fn app_children(
     let mut children = Vec::new();
 
     let header = match snapshot.mode {
+        // 没有路由模式的应用（Antigravity）只有直连，写出来没有信息量
+        TrayMode::Direct if !snapshot.app.spec().route_mode => None,
         TrayMode::Direct => Some(texts.header_direct.to_string()),
         TrayMode::Route => Some(texts.header_route.to_string()),
         TrayMode::Failover => Some(texts.header_failover.to_string()),
@@ -2513,7 +2515,7 @@ pub struct PanelApp {
     pub name: &'static str,
     /// 在用那家的名字。
     pub current: Option<String>,
-    /// 直连 / 路由 / 聚合。
+    /// 直连 / 路由 / 聚合；没有路由模式的应用为空串。
     pub mode: &'static str,
     /// 同一模式的机器可读值（`direct` / `route` / `stack`），面板按它给模式名上主题色。
     pub mode_kind: &'static str,
@@ -2747,6 +2749,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
             name: snapshot.app.display_name(),
             current: snapshot.current().map(|p| p.name.clone()),
             mode: match snapshot.mode {
+                TrayMode::Direct if !snapshot.app.spec().route_mode => "",
                 TrayMode::Direct => texts.header_direct,
                 TrayMode::Route | TrayMode::Failover => texts.mode_route,
                 TrayMode::Stack => texts.mode_stack,
