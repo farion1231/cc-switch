@@ -817,11 +817,7 @@ mod running_guard_and_scope {
             fallback_file.clone(),
             raw_keychain.clone(),
         ));
-        let manager = AgyAccountManager::with_test_env(
-            dir.path().join("data"),
-            login,
-            None,
-        );
+        let manager = AgyAccountManager::with_test_env(dir.path().join("data"), login, None);
         (dir, fallback_file, raw_keychain, manager)
     }
 
