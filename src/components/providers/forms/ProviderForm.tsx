@@ -26,6 +26,13 @@ import {
   withClaudeGatewayDefaults,
 } from "@/utils/claudeEditorOverlay";
 import { useDarkMode } from "@/hooks/useDarkMode";
+import { AgyConfigEditor } from "./AgyConfigEditor";
+import {
+  AGY_LIVE_CONFIG_KEY,
+  agyLiveConfigText,
+  parseAgyLiveConfig,
+  useAgyLiveConfig,
+} from "./hooks/useAgyLiveConfig";
 import type {
   ProviderCategory,
   ProviderMeta,
@@ -1156,16 +1163,44 @@ function ProviderFormFull({
     preferConfigModel: appId === "agy",
   });
 
+  // Antigravity：表单现在的行（不含编辑器投影），用来重新投影底部的 config.json
+  const agyDraftRow = useMemo(() => {
+    if (appId !== "agy") return null;
+    try {
+      const row: Record<string, unknown> = {
+        env: envStringToObj(geminiEnv),
+        config: geminiConfig.trim() ? JSON.parse(geminiConfig) : {},
+      };
+      const gateway =
+        category !== "official" ? agyGatewayToSettings(agyGateway) : undefined;
+      if (gateway) row.gateway = gateway;
+      return row;
+    } catch {
+      return null;
+    }
+  }, [appId, envStringToObj, geminiEnv, geminiConfig, category, agyGateway]);
+  const [agyLiveConfig, setAgyLiveConfig] = useAgyLiveConfig({
+    enabled: appId === "agy",
+    initialSettings: initialData?.settingsConfig,
+    draftRow: agyDraftRow,
+    category,
+  });
+  const agyLiveConfigError =
+    agyLiveConfig.trim() && !parseAgyLiveConfig(agyLiveConfig)
+      ? t("provider.form.agy.configJsonInvalid")
+      : "";
+
   const projectGeminiDraft = useCallback(
     (
       env: Record<string, unknown>,
       config: Record<string, unknown>,
       category?: string,
     ) =>
-      projectDraft({ env, config }, category, (shown) =>
-        resetGeminiConfig(asRecord(shown.env), asRecord(shown.config)),
-      ),
-    [projectDraft, resetGeminiConfig],
+      projectDraft({ env, config }, category, (shown) => {
+        resetGeminiConfig(asRecord(shown.env), asRecord(shown.config));
+        if (appId === "agy") setAgyLiveConfig(agyLiveConfigText(shown));
+      }),
+    [appId, projectDraft, resetGeminiConfig, setAgyLiveConfig],
   );
   // resetGeminiConfig 随编辑内容变，不能放进下面的依赖，否则每次编辑都会重新投影、冲掉
   // 输入；只在打开和切回「自定义」时投影。
@@ -1494,6 +1529,11 @@ function ProviderFormFull({
           error: overridesResult.error,
         }),
       );
+      return;
+    }
+
+    if (agyLiveConfigError) {
+      toast.error(agyLiveConfigError);
       return;
     }
 
@@ -2008,6 +2048,10 @@ function ProviderFormFull({
             ? agyGatewayToSettings(agyGateway)
             : undefined;
         if (gateway) combined.gateway = gateway;
+        // 编辑器显示的 config.json：后端拆出用户改过的全局设置，存行前去掉
+        const liveConfig =
+          appId === "agy" ? parseAgyLiveConfig(agyLiveConfig) : null;
+        if (liveConfig) combined[AGY_LIVE_CONFIG_KEY] = liveConfig;
         settingsConfig = JSON.stringify(combined);
       } catch (err) {
         settingsConfig = values.settingsConfig.trim();
@@ -3390,10 +3434,17 @@ function ProviderFormFull({
               />
               {settingsConfigErrorField}
             </>
+          ) : appId === "agy" ? (
+            agyLiveConfig.trim() ? (
+              <AgyConfigEditor
+                value={agyLiveConfig}
+                onChange={setAgyLiveConfig}
+                error={agyLiveConfigError}
+              />
+            ) : null
           ) : usesGeminiStyleForm(appId) ? (
             <>
               <GeminiConfigEditor
-                isAgy={appId === "agy"}
                 envValue={geminiEnv}
                 configValue={geminiConfig}
                 onEnvChange={handleGeminiEnvChange}
