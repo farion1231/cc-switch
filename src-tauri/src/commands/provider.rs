@@ -86,6 +86,7 @@ pub async fn add_provider(
                 state.inner(),
                 &app_handle.state::<AgyAccountState>().0,
                 provider,
+                editorSave,
             )
             .map_err(|e| e.to_string());
         }
@@ -114,6 +115,7 @@ pub async fn update_provider(
                 state.inner(),
                 &app_handle.state::<AgyAccountState>().0,
                 provider,
+                editorSave,
             )
             .map_err(|e| e.to_string());
         }

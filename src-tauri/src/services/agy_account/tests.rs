@@ -125,18 +125,18 @@ mod switching {
             .unwrap();
 
         let mut card = official_card("bob");
-        save_from_editor(&state, &manager, card.clone()).unwrap();
+        save_from_editor(&state, &manager, card.clone(), None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("bob"));
         let status = tauri::async_runtime::block_on(manager.status()).unwrap();
         assert_eq!(status.current_account_id.as_deref(), Some("bob"));
 
         tauri::async_runtime::block_on(manager.switch_to("alice")).unwrap();
         card.name = "Renamed card".into();
-        save_from_editor(&state, &manager, card.clone()).unwrap();
+        save_from_editor(&state, &manager, card.clone(), None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
 
         card.meta = None;
-        save_from_editor(&state, &manager, card).unwrap();
+        save_from_editor(&state, &manager, card, None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
     }
 
@@ -154,7 +154,7 @@ mod switching {
         state.db.save_provider(&AppType::Agy, &previous).unwrap();
 
         let card = official_card("missing");
-        assert!(save_from_editor(&state, &manager, card.clone()).is_err());
+        assert!(save_from_editor(&state, &manager, card.clone(), None).is_err());
         let saved = state
             .db
             .get_provider_by_id(&card.id, &AppType::Agy)
@@ -172,7 +172,7 @@ mod switching {
 
         let mut new_card = card;
         new_card.id = "new".into();
-        assert!(save_from_editor(&state, &manager, new_card).is_err());
+        assert!(save_from_editor(&state, &manager, new_card, None).is_err());
         assert!(state
             .db
             .get_provider_by_id("new", &AppType::Agy)
@@ -242,7 +242,7 @@ mod switching {
         };
         let before = snapshot();
 
-        let error = save_from_editor(&state, &manager, official_card("bob")).unwrap_err();
+        let error = save_from_editor(&state, &manager, official_card("bob"), None).unwrap_err();
         assert_eq!(error.to_string(), "keychain unlock cancelled");
 
         let _sync_guard = sync_mutex().blocking_lock();
@@ -323,7 +323,7 @@ mod switching {
         *login.post_write_read_failures.lock().unwrap() = 1;
 
         let card = official_card("bob");
-        save_from_editor(&state, &manager, card.clone()).unwrap();
+        save_from_editor(&state, &manager, card.clone(), None).unwrap();
 
         let saved = state
             .db

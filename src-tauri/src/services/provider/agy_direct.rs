@@ -12,7 +12,7 @@ use crate::app_config::AppType;
 use crate::database::Database;
 use crate::error::AppError;
 use crate::live::engine::LiveFile;
-use crate::live::patch::json::JsonPatch;
+use crate::live::patch::LivePatch;
 use crate::live::project::agy::{direct_patch, AgyProjection, WIRE_GENAI, WIRE_OPENAI};
 use crate::mode::operation::{AppWrite, FileChange, OperationReport};
 use crate::mode::state::{op, PendingTarget};
@@ -21,6 +21,8 @@ use crate::services::agy_account::{keychain, AgyAccountManager};
 use crate::services::sync_protocol::sync_mutex;
 use crate::store::AppState;
 
+use super::agy_editor::{self, AgyEdits, ConfigWrite};
+use super::claude_editor::EditorSave;
 use super::{lock_native_provider_operations, ProviderService, SwitchResult};
 
 fn app() -> &'static str {
@@ -56,12 +58,28 @@ pub(crate) fn bound_account_id(provider: &Provider) -> Option<String> {
 /// 保存卡片。存的是当前卡时按新行重新投影 `config.json`（官方卡换了绑定账号时先换登录）；
 /// 还没有当前卡时（第一张卡）把它设成当前，和 Claude Code 新增第一个供应商一样。非当前卡
 /// 只存行，不碰文件和登录。
+///
+/// `editor` 有值时（编辑器底部显示了 `config.json`）先拆开：行去掉显示用的 `config.json`，
+/// 用户改过的全局设置写进 live；是当前卡时和关键字段在同一次写入里提交。
 pub(crate) fn save_from_editor(
     state: &AppState,
     accounts: &AgyAccountManager,
     mut provider: Provider,
+    editor: Option<EditorSave>,
 ) -> Result<bool, AppError> {
     let app = AppType::Agy;
+    let edits = match editor {
+        Some(editor) => {
+            let plan =
+                agy_editor::plan_save(&provider.settings_config, &editor.base, editor.on_conflict)?;
+            provider.settings_config = plan.row_settings;
+            plan.edits
+        }
+        None => {
+            provider.settings_config = agy_editor::strip_live_config(&provider.settings_config);
+            AgyEdits::default()
+        }
+    };
     let binding = bound_account_id(&provider);
     // Take the sync lock first, as restores may project provider configuration.
     // Snapshots must wait until the login switch has succeeded or the row is restored.
@@ -78,7 +96,14 @@ pub(crate) fn save_from_editor(
     let is_current = current.as_deref() == Some(provider.id.as_str());
     if !is_current && current.is_some() {
         state.db.save_provider(&app, &provider)?;
-        return Ok(true);
+        let written = write_edits(&state.db, &edits);
+        return ProviderService::keep_row_if_written(
+            state,
+            &app,
+            &provider.id,
+            previous.as_ref(),
+            written,
+        );
     }
 
     state.db.save_provider(&app, &provider)?;
@@ -87,9 +112,9 @@ pub(crate) fn save_from_editor(
             tauri::async_runtime::block_on(switch_to_bound_account(accounts, &provider))?;
         }
         if is_current {
-            reapply(&state.db, previous.as_ref(), &provider)?;
+            write_with_edits(&state.db, previous.as_ref(), &provider, None, &edits)?;
         } else {
-            switch_to(&state.db, None, &provider)?;
+            write_with_edits(&state.db, None, &provider, Some(&provider.id), &edits)?;
         }
         Ok(())
     })();
@@ -143,8 +168,13 @@ pub(crate) fn switch_with_login(
 
 /// 供应商行投影成要写的网关设置。写之前校验，校验不过什么都不写。
 pub(crate) fn projection(provider: &Provider) -> Result<AgyProjection, AppError> {
-    let settings = live_settings(provider)?;
-    Ok(AgyProjection::of(&settings, is_official(provider)))
+    projection_of(&provider.settings_config, is_official(provider))
+}
+
+/// 同 [`projection`]，给还没成为 `Provider` 的行（编辑器预览）用。
+pub(crate) fn projection_of(row: &Value, official: bool) -> Result<AgyProjection, AppError> {
+    let settings = live_settings_of(row, official)?;
+    Ok(AgyProjection::of(&settings, official))
 }
 
 /// 切到 `target`：同一个操作里写 `config.json`、改指针。`prev` 是 live 现在对应的那家
@@ -154,7 +184,7 @@ pub(crate) fn switch_to(
     prev: Option<&Provider>,
     target: &Provider,
 ) -> Result<OperationReport, AppError> {
-    write(db, prev, target, Some(&target.id))
+    write(db, prev, target, Some(&target.id), None)
 }
 
 /// 把当前供应商重新投影到 `config.json`，不改指针。`prev` 是编辑前的那一版行。
@@ -163,7 +193,32 @@ pub(crate) fn reapply(
     prev: Option<&Provider>,
     target: &Provider,
 ) -> Result<OperationReport, AppError> {
-    write(db, prev, target, None)
+    write(db, prev, target, None, None)
+}
+
+/// 编辑器保存：`edits`（`config.json` 里的全局设置）和 `target` 的关键字段在同一次写入里
+/// 提交。`pointer` 为新增第一张卡时设成当前。
+pub(crate) fn write_with_edits(
+    db: &Database,
+    prev: Option<&Provider>,
+    target: &Provider,
+    pointer: Option<&str>,
+    edits: &AgyEdits,
+) -> Result<OperationReport, AppError> {
+    write(db, prev, target, pointer, Some(edits))
+}
+
+/// 编辑器保存了非当前的卡：只把全局设置写进 `config.json`，关键字段不动。
+pub(crate) fn write_edits(db: &Database, edits: &AgyEdits) -> Result<(), AppError> {
+    if edits.is_empty() {
+        return Ok(());
+    }
+    let patch = ConfigWrite {
+        edits: Some(edits),
+        key_fields: None,
+    };
+    run(db, op::APPLY, Some(&patch), PendingTarget::pointer(None))?;
+    Ok(())
 }
 
 fn write(
@@ -171,13 +226,21 @@ fn write(
     prev: Option<&Provider>,
     target: &Provider,
     pointer: Option<&str>,
+    edits: Option<&AgyEdits>,
 ) -> Result<OperationReport, AppError> {
     let target = projection(target)?;
     let prev = prev.and_then(|prev| projection(prev).ok());
-    let patch = direct_patch(prev.as_ref(), &target);
+    let key_fields = direct_patch(prev.as_ref(), &target);
+    let edits = edits.filter(|edits| !edits.is_empty());
     // 官方登录又没有文件时（没装过桌面版、没配过 MCP）不为了「什么都不写」建一个空文件。
-    let untouched =
-        target.is_login() && target.exclusive.is_empty() && !config_file().path.exists();
+    let untouched = target.is_login()
+        && target.exclusive.is_empty()
+        && edits.is_none()
+        && !config_file().path.exists();
+    let patch = ConfigWrite {
+        edits,
+        key_fields: Some(&key_fields),
+    };
     run(
         db,
         if pointer.is_some() {
@@ -185,7 +248,7 @@ fn write(
         } else {
             op::APPLY
         },
-        (!untouched).then_some(&patch),
+        (!untouched).then_some(&patch as &dyn LivePatch),
         PendingTarget::pointer(pointer.map(str::to_string)),
     )
 }
@@ -195,7 +258,7 @@ fn write(
 pub(crate) fn run(
     db: &Database,
     op: &str,
-    patch: Option<&JsonPatch>,
+    patch: Option<&dyn LivePatch>,
     target: PendingTarget,
 ) -> Result<OperationReport, AppError> {
     let write = AppWrite::begin(db, app())?;
@@ -239,9 +302,13 @@ pub(crate) async fn switch_to_bound_account(
 }
 
 fn live_settings(provider: &Provider) -> Result<Value, AppError> {
-    crate::gemini_config::validate_gemini_settings(&provider.settings_config)?;
-    let mut settings = provider.settings_config.clone();
-    if is_official(provider) {
+    live_settings_of(&provider.settings_config, is_official(provider))
+}
+
+fn live_settings_of(row: &Value, official: bool) -> Result<Value, AppError> {
+    crate::gemini_config::validate_gemini_settings(row)?;
+    let mut settings = row.clone();
+    if official {
         if let Some(env) = settings.get_mut("env").and_then(Value::as_object_mut) {
             env.remove("GEMINI_API_KEY");
             env.remove("GOOGLE_GEMINI_BASE_URL");
