@@ -4466,6 +4466,27 @@
       "omp": "Installiert mit dem offiziellen Skript"
     }
   },
+  "appEnv": {
+    "windows": "Windows",
+    "wsl": "WSL",
+    "switchLabel": "Umgebung",
+    "switchFailed": "Umgebung konnte nicht gewechselt werden: {{detail}}",
+    "connectFailed": "WSL konnte nicht verbunden werden: {{detail}}",
+    "disconnectFailed": "Trennen fehlgeschlagen: {{detail}}",
+    "actionFailed": "Die Aktion in WSL ist fehlgeschlagen: {{detail}}",
+    "detectLabel": "Auch prüfen",
+    "detectOff": "WSL nicht prüfen",
+    "envLabel": "WSL · {{distro}}",
+    "notRunning": "Nicht gestartet",
+    "detect": "Prüfen",
+    "installToWsl": "In WSL installieren",
+    "connect": "Verbinden",
+    "connectHint": "Merkt sich das Konfigurationsverzeichnis in WSL, damit du oben rechts auf der Anbieterseite dorthin wechseln kannst. Es werden keine Dateien geändert.",
+    "connected": "Verbunden",
+    "current": "Aktuell",
+    "activeHint": "Die Anbieterseite verwaltet gerade diese Kopie in WSL. Wechsle zum Trennen zuerst auf der Anbieterseite zurück zu Windows.",
+    "disconnect": "Trennen"
+  },
   "appPage": {
     "moreActions": "Weitere Aktionen für {{name}}",
     "viewSessions": "Sitzungen ansehen",

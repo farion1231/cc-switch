@@ -4395,6 +4395,27 @@
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.workbuddy/models.json) üzerinden bağlanır.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır."
   },
+  "appEnv": {
+    "windows": "Windows",
+    "wsl": "WSL",
+    "switchLabel": "Ortam",
+    "switchFailed": "Ortam değiştirilemedi: {{detail}}",
+    "connectFailed": "WSL bağlanamadı: {{detail}}",
+    "disconnectFailed": "Bağlantı kesilemedi: {{detail}}",
+    "actionFailed": "WSL içindeki işlem başarısız oldu: {{detail}}",
+    "detectLabel": "Ayrıca denetle",
+    "detectOff": "WSL'yi denetleme",
+    "envLabel": "WSL · {{distro}}",
+    "notRunning": "Çalışmıyor",
+    "detect": "Denetle",
+    "installToWsl": "WSL'ye kur",
+    "connect": "Bağla",
+    "connectHint": "WSL içindeki yapılandırma dizinini hatırlar; böylece sağlayıcılar sayfasının sağ üstünden WSL'ye geçebilirsiniz. Hiçbir dosya değiştirilmez.",
+    "connected": "Bağlandı",
+    "current": "Geçerli",
+    "activeHint": "Sağlayıcılar sayfası şu anda WSL içindeki bu kopyayı yönetiyor. Bağlantıyı kesmek için önce sağlayıcılar sayfasında Windows'a geri dönün.",
+    "disconnect": "Bağlantıyı kes"
+  },
   "appPage": {
     "moreActions": "{{name}} için diğer işlemler",
     "viewSessions": "Oturumları görüntüle",

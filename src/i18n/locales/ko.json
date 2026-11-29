@@ -4466,6 +4466,27 @@
       "omp": "공식 스크립트로 설치"
     }
   },
+  "appEnv": {
+    "windows": "Windows",
+    "wsl": "WSL",
+    "switchLabel": "실행 환경",
+    "switchFailed": "실행 환경을 전환하지 못했습니다: {{detail}}",
+    "connectFailed": "WSL에 연결하지 못했습니다: {{detail}}",
+    "disconnectFailed": "연결을 해제하지 못했습니다: {{detail}}",
+    "actionFailed": "WSL에서 작업하지 못했습니다: {{detail}}",
+    "detectLabel": "함께 감지",
+    "detectOff": "WSL 감지 안 함",
+    "envLabel": "WSL · {{distro}}",
+    "notRunning": "실행 중 아님",
+    "detect": "감지",
+    "installToWsl": "WSL에 설치",
+    "connect": "연결",
+    "connectHint": "WSL 안의 설정 디렉터리를 기억해 두어, 공급자 페이지 오른쪽 위에서 WSL로 전환할 수 있게 합니다. 파일은 변경하지 않습니다.",
+    "connected": "연결됨",
+    "current": "현재 환경",
+    "activeHint": "공급자 페이지가 지금 WSL 안의 이 설정을 관리하고 있습니다. 연결을 해제하려면 먼저 공급자 페이지에서 Windows로 돌아가세요.",
+    "disconnect": "연결 해제"
+  },
   "appPage": {
     "moreActions": "{{name}}에 대한 추가 작업",
     "viewSessions": "세션 보기",

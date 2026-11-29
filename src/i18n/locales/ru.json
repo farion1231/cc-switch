@@ -4464,6 +4464,27 @@
       "copilot": "Устанавливается через npm"
     }
   },
+  "appEnv": {
+    "windows": "Windows",
+    "wsl": "WSL",
+    "switchLabel": "Среда",
+    "switchFailed": "Не удалось переключить среду: {{detail}}",
+    "connectFailed": "Не удалось подключить WSL: {{detail}}",
+    "disconnectFailed": "Не удалось отключить: {{detail}}",
+    "actionFailed": "Действие в WSL не выполнено: {{detail}}",
+    "detectLabel": "Также проверять",
+    "detectOff": "Не проверять WSL",
+    "envLabel": "WSL · {{distro}}",
+    "notRunning": "Не запущен",
+    "detect": "Проверить",
+    "installToWsl": "Установить в WSL",
+    "connect": "Подключить",
+    "connectHint": "Запоминает каталог конфигурации внутри WSL, чтобы можно было переключиться на него в правом верхнем углу страницы провайдеров. Файлы не изменяются.",
+    "connected": "Подключено",
+    "current": "Текущая",
+    "activeHint": "Сейчас страница провайдеров управляет этой копией внутри WSL. Чтобы отключить, сначала вернитесь к Windows на странице провайдеров.",
+    "disconnect": "Отключить"
+  },
   "appPage": {
     "moreActions": "Другие действия для {{name}}",
     "viewSessions": "Посмотреть сессии",
