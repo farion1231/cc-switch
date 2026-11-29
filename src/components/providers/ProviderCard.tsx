@@ -69,7 +69,7 @@ import {
   terminalNeedsRoute,
 } from "./OpenTerminalDialog";
 import type { CardChip, CardPresentation, CardTone } from "./presentation";
-import { agyGatewayFromSettings } from "./forms/AgyGatewayFields";
+import { agyGatewayFromSettings, agyModelIds } from "./forms/AgyGatewayFields";
 import { appHas } from "@/config/appSpecs";
 
 const copilotPlan = (data: unknown) => (data as CopilotQuota).plan;
@@ -213,10 +213,7 @@ function extractAgyModel(provider: Provider): string | null {
     typeof apiKey === "string" &&
     apiKey.trim()
   ) {
-    const ids = agyGatewayFromSettings(config)
-      .models.split(",")
-      .map((id) => id.trim())
-      .filter(Boolean);
+    const ids = agyModelIds(agyGatewayFromSettings(config));
     if (ids.length === 0) return null;
     return ids.length > 1 ? `${ids[0]} +${ids.length - 1}` : ids[0];
   }

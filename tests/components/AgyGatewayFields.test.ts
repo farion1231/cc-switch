@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   agyGatewayFromSettings,
   agyGatewayToSettings,
+  agyModelIds,
 } from "@/components/providers/forms/AgyGatewayFields";
 
 describe("Antigravity gateway draft", () => {
@@ -16,9 +17,9 @@ describe("Antigravity gateway draft", () => {
         customHeaders: { "x-team": "1" },
       },
     });
-    expect(draft).toEqual({
+    expect({ ...draft, models: agyModelIds(draft) }).toEqual({
       wireProtocol: "openai",
-      models: "b, a",
+      models: ["b", "a"],
       caCertPath: "/ca.pem",
       rest: { customHeaders: { "x-team": "1" } },
     });
@@ -28,7 +29,10 @@ describe("Antigravity gateway draft", () => {
     expect(
       agyGatewayToSettings({
         wireProtocol: "openai",
-        models: " b, a ,b,, ",
+        models: [" b", "a ", "b", "", " "].map((id, index) => ({
+          rowId: `r${index}`,
+          id,
+        })),
         caCertPath: " /ca.pem ",
         rest: { customHeaders: { "x-team": "1" } },
       }),

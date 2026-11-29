@@ -238,7 +238,10 @@
         "protocolOpenai": "OpenAI-compatible (Chat Completions)",
         "protocolHelp": "The format agy uses to call this endpoint. Choose genai for Google's API and Gemini relays; choose OpenAI-compatible for relays that only support /v1/chat/completions.",
         "models": "Model IDs",
-        "modelsHelp": "Separate multiple IDs with commas; the first one is the default. Leave empty to let agy fetch the model list from this endpoint.",
+        "modelsHelp": "agy's model picker shows only these models; the first row is the default. Leave it empty and agy fetches the model list from this endpoint.",
+        "modelsEmpty": "No models: agy fetches the model list from this endpoint.",
+        "defaultModel": "Default",
+        "setDefaultModel": "Make default",
         "caCertPath": "CA certificate (optional)",
         "caCertPathHelp": "If the endpoint uses a self-signed or internal certificate, enter the path to its PEM file."
       },

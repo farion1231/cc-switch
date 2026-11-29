@@ -238,7 +238,10 @@
         "protocolOpenai": "OpenAI uyumlu (Chat Completions)",
         "protocolHelp": "agy'nin bu uç noktayı çağırırken kullandığı biçim. Google API'si ve Gemini aktarıcıları için genai'yi, yalnızca /v1/chat/completions destekleyen aktarıcılar için OpenAI uyumlu seçeneğini seçin.",
         "models": "Model kimlikleri",
-        "modelsHelp": "Birden çok kimliği virgülle ayırın; ilki varsayılan modeldir. agy'nin model listesini bu uç noktadan alması için boş bırakın.",
+        "modelsHelp": "agy'nin model seçicisi yalnızca bu modelleri gösterir; ilk satır varsayılan modeldir. Boş bırakırsanız agy model listesini bu uç noktadan alır.",
+        "modelsEmpty": "Model yok: agy model listesini bu uç noktadan alır.",
+        "defaultModel": "Varsayılan",
+        "setDefaultModel": "Varsayılan yap",
         "caCertPath": "CA sertifikası (isteğe bağlı)",
         "caCertPathHelp": "Uç nokta kendinden imzalı veya kurum içi bir sertifika kullanıyorsa PEM dosyasının yolunu girin."
       },

@@ -238,7 +238,10 @@
         "protocolOpenai": "OpenAI 兼容（Chat Completions）",
         "protocolHelp": "agy 用哪种格式请求这个地址。Google 的 API 和 Gemini 中转选 genai；只支持 /v1/chat/completions 的中转选 OpenAI 兼容。",
         "models": "模型 ID",
-        "modelsHelp": "可填多个，用逗号分隔，第一个是默认模型。留空时 agy 向这个地址获取模型列表。",
+        "modelsHelp": "agy 的模型选择器里只显示这些模型，第一行是默认模型。留空时 agy 向这个地址获取模型列表。",
+        "modelsEmpty": "未填模型：agy 会向这个地址获取模型列表。",
+        "defaultModel": "默认",
+        "setDefaultModel": "设为默认",
         "caCertPath": "CA 证书（可选）",
         "caCertPathHelp": "这个地址用自签名或企业内部证书时，填 PEM 文件的路径。"
       },

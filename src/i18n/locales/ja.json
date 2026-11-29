@@ -238,7 +238,10 @@
         "protocolOpenai": "OpenAI 互換（Chat Completions）",
         "protocolHelp": "agy がこのエンドポイントを呼び出す形式です。Google の API や Gemini 中継は genai、/v1/chat/completions だけに対応する中継は OpenAI 互換を選びます。",
         "models": "モデル ID",
-        "modelsHelp": "複数ある場合はカンマで区切り、先頭がデフォルトモデルになります。空欄にすると agy がこのエンドポイントからモデル一覧を取得します。",
+        "modelsHelp": "agy のモデル選択にはこれらのモデルだけが表示され、先頭の行がデフォルトモデルです。空のままにすると、agy はこのエンドポイントからモデル一覧を取得します。",
+        "modelsEmpty": "モデル未設定：agy はこのエンドポイントからモデル一覧を取得します。",
+        "defaultModel": "デフォルト",
+        "setDefaultModel": "デフォルトにする",
         "caCertPath": "CA 証明書（任意）",
         "caCertPathHelp": "エンドポイントが自己署名証明書や社内証明書を使う場合は、PEM ファイルのパスを入力します。"
       },

@@ -236,7 +236,10 @@
         "protocolOpenai": "OpenAI 호환(Chat Completions)",
         "protocolHelp": "agy가 이 엔드포인트를 호출하는 형식입니다. Google API와 Gemini 릴레이는 genai를, /v1/chat/completions만 지원하는 릴레이는 OpenAI 호환을 선택하세요.",
         "models": "모델 ID",
-        "modelsHelp": "여러 개는 쉼표로 구분하며, 첫 번째가 기본 모델입니다. 비워 두면 agy가 이 엔드포인트에서 모델 목록을 가져옵니다.",
+        "modelsHelp": "agy의 모델 선택기에는 이 모델들만 표시되며, 첫 번째 행이 기본 모델입니다. 비워 두면 agy가 이 엔드포인트에서 모델 목록을 가져옵니다.",
+        "modelsEmpty": "모델 없음: agy가 이 엔드포인트에서 모델 목록을 가져옵니다.",
+        "defaultModel": "기본",
+        "setDefaultModel": "기본으로 설정",
         "caCertPath": "CA 인증서(선택)",
         "caCertPathHelp": "엔드포인트가 자체 서명 인증서나 사내 인증서를 사용하면 PEM 파일 경로를 입력하세요."
       },
