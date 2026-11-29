@@ -419,6 +419,10 @@ const MAX_ARCHIVE_ENTRIES: usize = 30_000;
 /// 解析 symlink 依赖的最多轮数，取 Linux 的 MAXSYMLINKS。每轮至少消化一条
 /// symlink；不设上限时一条极长的 symlink 链会让选择逻辑按链长反复扫描。
 const MAX_SYMLINK_HOPS: usize = 40;
+/// 归档条目相对路径的最大字节数，取 Linux 的 PATH_MAX。更长的路径哪个平台都难以
+/// 落盘，而条目名最长可达 65_535 字节：不先挡住，路径相关的处理会在任何预算生效前
+/// 就被一个很小的归档拖住。
+const MAX_ARCHIVE_ENTRY_PATH_BYTES: usize = 4096;
 const MAX_ARCHIVE_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 /// symlink 目标就是一条路径，几十字节就够；给到 4 KiB 是宽松上限。
 /// 必须有这个上限：zip 2.4.2 的 `make_reader` 不按声明的 uncompressed_size

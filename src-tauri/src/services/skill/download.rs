@@ -786,6 +786,14 @@ impl SkillService {
                 continue;
             }
 
+            if relative_path.as_os_str().len() > MAX_ARCHIVE_ENTRY_PATH_BYTES {
+                log::warn!(
+                    "跳过路径过长的压缩包条目（{} 字节）",
+                    relative_path.as_os_str().len()
+                );
+                continue;
+            }
+
             let path = relative_path.to_path_buf();
             let (is_symlink, is_dir) = (file.is_symlink(), file.is_dir());
             drop(file);
@@ -872,9 +880,10 @@ impl SkillService {
     /// 把 symlink 目标按词法解析成仓库内的相对路径；绝对路径或逃出仓库根的返回 `None`
     /// （物化时它们本来也会被跳过）。
     ///
-    /// shortcut: 词法解析 `..`，不跟随路径中间的 symlink 目录；与物化时的
-    /// canonicalize 只在「目标路径穿过另一个 symlink 再 `..`」时不同，那时多半少拉
-    /// 一个依赖、该链接物化失败被跳过。有真实仓库这样用再改成按已选条目逐段解析。
+    /// 词法解析 `..` 即可，不必跟随路径中间的 symlink：物化把 symlink 落成普通副本
+    /// （见 `resolve_symlinks_in_dir`），之后的 canonicalize 看到的也是普通目录，`..`
+    /// 退回的位置与词法解析相同（`selective_extraction_finds_the_same_skills_as_a_full_extraction`
+    /// 覆盖这种形状）。
     pub(super) fn symlink_target_in_repo(link: &Path, target: &str) -> Option<PathBuf> {
         let mut resolved = PathBuf::new();
         for component in link.parent()?.join(target).components() {
@@ -948,25 +957,44 @@ impl SkillService {
     }
 }
 
-/// 要落盘的目录树：根集合加上每个根的全部祖先。
+/// 要落盘的目录树，按路径组件存成前缀树：插入与查询都与路径长度成线性。
+/// 不能把每个祖先存成完整路径再逐个哈希，那样代价是路径长度的平方。
 ///
 /// 祖先也要算「覆盖」：symlink 的目标可能写成 `shared/x`，而 `shared` 本身是另一条
 /// symlink；只按前缀匹配的话 `shared` 那条会被漏掉，`shared/x` 永远解析不出来。
 /// 祖先位置上的普通目录条目落盘也无害（解压文件时本来就会建出来）。
 #[derive(Default)]
 struct KeptTree {
-    roots: HashSet<PathBuf>,
-    ancestors: HashSet<PathBuf>,
+    /// 这个节点本身是根：其下所有路径都要落盘
+    kept: bool,
+    children: HashMap<std::ffi::OsString, KeptTree>,
 }
 
 impl KeptTree {
     fn insert(&mut self, root: &Path) {
-        self.ancestors
-            .extend(root.ancestors().skip(1).map(Path::to_path_buf));
-        self.roots.insert(root.to_path_buf());
+        let mut node = self;
+        for component in root.components() {
+            node = node
+                .children
+                .entry(component.as_os_str().to_owned())
+                .or_default();
+        }
+        node.kept = true;
     }
 
+    /// `path` 在某个根之内，或是某个根的祖先（含根本身）。
     fn covers(&self, path: &Path) -> bool {
-        self.ancestors.contains(path) || path.ancestors().any(|a| self.roots.contains(a))
+        let mut node = self;
+        for component in path.components() {
+            if node.kept {
+                return true;
+            }
+            match node.children.get(component.as_os_str()) {
+                Some(child) => node = child,
+                None => return false,
+            }
+        }
+        // 走完整条路径还在树里：要么落在根上，要么是某个根的祖先
+        true
     }
 }
