@@ -179,22 +179,11 @@ enum LiveLogin {
 }
 
 impl LiveLogin {
-    /// 用来判断钥匙串里的登录换没换：认得出的按 refresh/access token 与过期时间，认不出的按原文。
+    /// 用来判断钥匙串里的登录换没换：认得出的按 refresh token，认不出的按原文。
     fn fingerprint(&self) -> Option<String> {
         match self {
             Self::None => None,
-            Self::Known { credential, .. } => {
-                let refresh = refresh_token_of(credential)?;
-                let access = credential
-                    .pointer("/token/access_token")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let expiry = credential
-                    .pointer("/token/expiry")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                Some(format!("{refresh}\0{access}\0{expiry}"))
-            }
+            Self::Known { credential, .. } => refresh_token_of(credential).map(str::to_string),
             Self::Unrecognized(raw) => Some(raw.clone()),
         }
     }
@@ -240,8 +229,7 @@ impl AgyAccountManager {
             if let LiveLogin::Unrecognized(raw) = &live {
                 self.stash_unrecognized(raw)?;
             }
-            // 已在 CC Switch 里删过但 agy 仍登着的号，在用户 /logout 前先收回，免得登出后丢失
-            let (current, changed) = absorb(&mut store, live, true);
+            let (current, changed) = absorb(&mut store, live, false);
             if changed {
                 self.persist(&store)?;
             }

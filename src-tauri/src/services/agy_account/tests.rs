@@ -582,7 +582,7 @@ mod switching {
     }
 
     #[tokio::test]
-    async fn start_login_reimports_dismissed_live_account_before_logout() {
+    async fn start_login_keeps_dismissed_live_account_until_relogin() {
         let (_dir, login, manager) = manager();
         set_live(&login, &credential("alice", "a1"));
         manager.status().await.unwrap();
@@ -590,9 +590,15 @@ mod switching {
         assert!(manager.list().await.is_empty());
 
         let start = manager.start_login().await.unwrap();
+        assert!(manager.list().await.is_empty());
+
+        // 登出后再登录这个之前删掉的号，poll_login 会正常重新收录
+        set_live(&login, &json!({"token": null, "writer_id": "w1"}));
+        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+        set_live(&login, &credential("alice", "a1"));
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.id, "alice");
         assert_eq!(manager.list().await.len(), 1);
-        assert_eq!(manager.list().await[0].id, "alice");
-        assert!(manager.cancel_login(&start.flow_id).await);
     }
 
     #[tokio::test]
@@ -624,20 +630,18 @@ mod switching {
         set_live(&login, &agy15_credential("alice", "access-1"));
         let start = manager.start_login().await.unwrap();
 
-        // 即使跳过登出直接重登、Google 返回相同的 refresh_token，只要 access_token/expiry 变了也能完成
+        // agy 启动时自动续期 access_token / expiry（refresh_token 未变、未经登出）不算本次登录完成
         let mut renewed = agy15_credential("alice", "access-2");
         renewed["token"]["expiry"] = json!(in_an_hour());
         set_live(&login, &renewed);
+        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+
+        // 经 /logout 观察到未登录（LiveLogin::None）后，重新写入相同 refresh_token 视为重登完成
+        set_live(&login, &json!({"token": null, "writer_id": "w1"}));
+        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+        set_live(&login, &renewed);
         let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
         assert_eq!(account.email.as_deref(), Some("alice@example.com"));
-
-        // 如果中途观察到已登出（LiveLogin::None），哪怕重新写入完全相同的凭据也视为重新登录完成
-        let start2 = manager.start_login().await.unwrap();
-        set_live(&login, &json!({"token": null, "writer_id": "w1"}));
-        assert!(manager.poll_login(&start2.flow_id).await.unwrap().is_none());
-        set_live(&login, &renewed);
-        let account2 = manager.poll_login(&start2.flow_id).await.unwrap().unwrap();
-        assert_eq!(account2.email.as_deref(), Some("alice@example.com"));
     }
 
     #[tokio::test]
