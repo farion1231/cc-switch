@@ -1904,6 +1904,20 @@ mod integration_tests {
 
     #[test]
     #[serial]
+    fn missing_agy_settings_import_nothing_without_an_error() {
+        // Only the desktop app installed: agy CLI never wrote settings.json.
+        let _home = HomeGuard::new();
+        assert!(!settings_path().exists());
+        let db = Arc::new(Database::memory().unwrap());
+        let state = AppState::new(db.clone());
+        assert!(
+            !crate::services::ProviderService::import_default_config(&state, AppType::Agy).unwrap()
+        );
+        assert!(db.get_all_providers(&AppType::Agy).unwrap().is_empty());
+    }
+
+    #[test]
+    #[serial]
     fn settings_with_a_model_are_still_imported() {
         let _home = HomeGuard::new();
         fs::create_dir_all(agy_dir()).unwrap();

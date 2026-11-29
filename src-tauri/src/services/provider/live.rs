@@ -1314,7 +1314,14 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
             })
         }
         AppType::Agy => {
-            let live = crate::agy_config::read_live_settings()?;
+            // 只装了桌面版、从没跑过 agy CLI 时没有 settings.json：没什么可导入，不报错。
+            let live = match crate::agy_config::read_live_settings() {
+                Err(AppError::Localized {
+                    key: "agy.config.missing",
+                    ..
+                }) => return Ok(false),
+                other => other?,
+            };
             // agy 首次启动就会写出空的 settings.json；没有 Key、端点、模型的配置
             // 不是用户的供应商，不导入。
             if !crate::agy_config::has_managed_content(&live) {
