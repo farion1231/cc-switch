@@ -468,42 +468,31 @@ fn test_buffered_citations_keep_post_flush_delta_across_stale_done_snapshot() {
 }
 
 #[test]
-fn test_buffered_citations_reject_stale_unkeyed_done_after_flush() {
-    let mut state = BufferedCitationTextState::default();
-    let unkeyed = json!({});
-    state.record_delta(&unkeyed, "Before");
-    assert_eq!(state.render_pending_parts(), vec!["Before"]);
+fn test_buffered_citations_unkeyed_done_after_flush() {
+    for (case, done_text) in [
+        (
+            "test_buffered_citations_reject_stale_unkeyed_done_after_flush",
+            "Before",
+        ),
+        (
+            "test_buffered_citations_reconcile_cumulative_unkeyed_done_after_flush",
+            "Before after",
+        ),
+        (
+            "test_buffered_citations_ignore_partial_stale_unkeyed_done_after_flush",
+            "Bef",
+        ),
+    ] {
+        let mut state = BufferedCitationTextState::default();
+        let unkeyed = json!({});
+        state.record_delta(&unkeyed, "Before");
+        assert_eq!(state.render_pending_parts(), vec!["Before"], "{case}");
 
-    state.record_delta(&unkeyed, " after");
-    state.record_done_event(&json!({"text": "Before"}));
+        state.record_delta(&unkeyed, " after");
+        state.record_done_event(&json!({"text": done_text}));
 
-    assert_eq!(state.render_pending_parts(), vec![" after"]);
-}
-
-#[test]
-fn test_buffered_citations_reconcile_cumulative_unkeyed_done_after_flush() {
-    let mut state = BufferedCitationTextState::default();
-    let unkeyed = json!({});
-    state.record_delta(&unkeyed, "Before");
-    assert_eq!(state.render_pending_parts(), vec!["Before"]);
-
-    state.record_delta(&unkeyed, " after");
-    state.record_done_event(&json!({"text": "Before after"}));
-
-    assert_eq!(state.render_pending_parts(), vec![" after"]);
-}
-
-#[test]
-fn test_buffered_citations_ignore_partial_stale_unkeyed_done_after_flush() {
-    let mut state = BufferedCitationTextState::default();
-    let unkeyed = json!({});
-    state.record_delta(&unkeyed, "Before");
-    assert_eq!(state.render_pending_parts(), vec!["Before"]);
-
-    state.record_delta(&unkeyed, " after");
-    state.record_done_event(&json!({"text": "Bef"}));
-
-    assert_eq!(state.render_pending_parts(), vec![" after"]);
+        assert_eq!(state.render_pending_parts(), vec![" after"], "{case}");
+    }
 }
 
 #[test]
@@ -2213,6 +2202,35 @@ async fn test_streaming_read_tool_drops_empty_pages() {
     assert!(merged.contains("\"name\":\"Read\""));
     assert!(merged.contains("\"partial_json\":\"{\\\"file_path\\\":\\\"/tmp/demo.py\\\",\\\"limit\\\":2000,\\\"offset\\\":0}"));
     assert!(!merged.contains("\\\"pages\\\":\\\"\\\""));
+}
+
+#[tokio::test]
+async fn test_streaming_read_tool_empty_arguments_on_done_falls_back_to_buffered_deltas() {
+    // 某些网关（如新版 claude-code-router 容器）在 function_call_arguments.done 事件里
+    // 返回空字符串 arguments，完整参数只出现在后续 output_item.done 中。
+    // Read 的分片被缓冲等待 done 归并，此时必须回退到已缓冲分片，否则 tool_use 参数丢失。
+    let input = concat!(
+        "event: response.created\n",
+        "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_read\",\"model\":\"gpt-5.5\"}}\n\n",
+        "event: response.output_item.added\n",
+        "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"fc_read\",\"type\":\"function_call\",\"call_id\":\"call_read\",\"name\":\"Read\"}}\n\n",
+        "event: response.function_call_arguments.delta\n",
+        "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_read\",\"delta\":\"{\\\"file_path\\\":\"}\n\n",
+        "event: response.function_call_arguments.delta\n",
+        "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_read\",\"delta\":\"\\\"/tmp/demo.py\\\"}\"}\n\n",
+        "event: response.function_call_arguments.done\n",
+        "data: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fc_read\",\"arguments\":\"\"}\n\n",
+        "event: response.output_item.done\n",
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"fc_read\",\"type\":\"function_call\",\"call_id\":\"call_read\",\"name\":\"Read\",\"arguments\":\"{\\\"file_path\\\":\\\"/tmp/demo.py\\\"}\"}}\n\n",
+        "event: response.completed\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+    );
+
+    let merged = convert_stream_text(input).await;
+
+    assert!(merged.contains("\"name\":\"Read\""));
+    assert!(merged.contains("\"partial_json\":\"{\\\"file_path\\\":\\\"/tmp/demo.py\\\"}\""));
+    assert!(merged.contains("event: content_block_stop"));
 }
 
 #[tokio::test]

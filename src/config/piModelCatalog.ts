@@ -649,6 +649,15 @@ export const piModelCatalog = {
       maxTokens: 16_384,
     },
   },
+  "teleai/xing4.1-preview": {
+    capabilities: {
+      name: "Xing4.1-Preview",
+      reasoning: true,
+      input: ["text"],
+      contextWindow: 1_024_000,
+      maxTokens: 128_000,
+    },
+  },
   "xai/grok-4.3": {
     capabilities: {
       name: "Grok 4.3",
@@ -844,6 +853,15 @@ export const piModelCatalog = {
       reasoning: true,
       input: ["text", "image"],
       contextWindow: 1000000,
+      maxTokens: 128000,
+    },
+  },
+  "openai/gpt-6.2-sol": {
+    capabilities: {
+      name: "GPT-6.2 Sol",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 272000,
       maxTokens: 128000,
     },
   },

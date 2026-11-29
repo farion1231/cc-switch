@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import type { Provider } from "@/types";
 import type { AppId } from "@/lib/api";
 import type { AppMode } from "@/types/proxy";
+import { resolveManagedAccountId } from "@/lib/authBinding";
 import {
   boundWorkBuddyAccountId,
   isWorkBuddyOfficial,
@@ -645,43 +646,108 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
 
 // ─── 启动器式应用（Antigravity）──────────────────────────────────────────────
 
+export interface LaunchAccountsInput {
+  status?: "loading" | "error" | "ready";
+  currentProviderIds: ReadonlySet<string>;
+  /** 哪些卡支持切换账号（不传表示全部；CLI 只含绑定了 OAuth 账号的官方卡） */
+  switchableProviderIds?: ReadonlySet<string>;
+  /** 绑定的账号在本地授权中心不存在的卡 */
+  missingProviderIds?: ReadonlySet<string>;
+  onSwitch: (provider: Provider) => void;
+  switching: boolean;
+  requiresReauth: ReadonlySet<string>;
+}
+
 export interface LaunchInput {
   app: AppId;
   t: TFunction;
   providers: Provider[];
   openTerminal: (provider: Provider) => void;
+  accounts?: LaunchAccountsInput;
 }
 
 /**
  * Antigravity：第三方 Key 只能经环境变量交给 CC Switch 打开的那个 agy，管不到用户自己敲的
- * `agy`，所以没有「启用 / 使用中」，每张卡的主操作就是「打开终端」，哪张都能删。
+ * `agy`，所以没有「启用 / 使用中」，主操作是「打开终端」；绑定了官方 OAuth 账号的卡可显示
+ * 当前登录状态并切换全局登录（仍保留卡片右侧的「打开终端」图标按钮）。
  */
 export function buildLaunchSections(input: LaunchInput): ProviderSection[] {
-  const { app, t, providers, openTerminal } = input;
+  const { app, t, providers, openTerminal, accounts } = input;
   return [
     {
       key: "all",
-      items: providers.map((p) => ({
-        provider: p,
-        presentation: {
-          chips: isOfficialAccount(app, p)
-            ? [
-                {
-                  key: "official",
-                  label: t("providerCard.chip.official"),
-                  tone: "outline",
-                },
-              ]
-            : [],
-          buttons: [
-            {
-              key: "openTerminal",
-              label: t("provider.openTerminalWithProvider"),
-              onClick: () => openTerminal(p),
-            },
-          ],
-        },
-      })),
+      items: providers.map((p) => {
+        const switchable = accounts
+          ? accounts.switchableProviderIds
+            ? accounts.switchableProviderIds.has(p.id)
+            : true
+          : false;
+        const current =
+          switchable && Boolean(accounts?.currentProviderIds.has(p.id));
+        const missing =
+          switchable && Boolean(accounts?.missingProviderIds?.has(p.id));
+        const chips: CardChip[] = isOfficialAccount(app, p)
+          ? [
+              {
+                key: "official",
+                label: t("providerCard.chip.official"),
+                tone: "outline",
+              },
+            ]
+          : [];
+        if (missing) {
+          chips.push({
+            key: "accountMissing",
+            label: t("agy.official.accountMissingChip", {
+              defaultValue: "账号不在本机",
+            }),
+            tone: "warning",
+          });
+        }
+        return {
+          provider: p,
+          presentation: {
+            tone: current ? "direct" : undefined,
+            status: current
+              ? { label: t("providerCard.status.inUse"), dot: "direct" }
+              : undefined,
+            chips,
+            buttons: current
+              ? []
+              : [
+                  switchable && accounts
+                    ? {
+                        key: "switch",
+                        label: t("providerCard.action.switch"),
+                        onClick: () => accounts.onSwitch(p),
+                        disabledReason:
+                          accounts.status === "loading"
+                            ? t("common.loading")
+                            : accounts.status === "error"
+                              ? t("authCenter.agy.statusLoadFailed", {
+                                  defaultValue:
+                                    "无法读取 Antigravity 账号，请重试。",
+                                })
+                              : missing
+                                ? t("agy.official.accountMissing", {
+                                    defaultValue:
+                                      "绑定的 Antigravity 账号不在本机，请先在授权中心添加或编辑卡片改选。",
+                                  })
+                                : accounts.requiresReauth.has(p.id)
+                                  ? t("authCenter.agy.reauthNote")
+                                  : accounts.switching
+                                    ? t("common.loading")
+                                    : undefined,
+                      }
+                    : {
+                        key: "openTerminal",
+                        label: t("provider.openTerminalWithProvider"),
+                        onClick: () => openTerminal(p),
+                      },
+                ],
+          },
+        };
+      }),
     },
   ];
 }
@@ -709,6 +775,8 @@ export interface AdditiveInput {
   kimiCurrentId?: string | null;
   /** WorkBuddy 官方登录卡：已收录账号、当前登录、是否在运行 */
   workbuddyOfficial?: WorkBuddyOfficialState;
+  /** CodeBuddy：官方登录卡绑定账号的状态（授权中心收录的账号 + CodeBuddy 现在登着的号） */
+  codebuddyAccounts?: CodebuddyAccountsState;
   /** Copilot CLI：settings.json 的 `model`（`<卡片 id>/<模型>`）所属的自带模型卡。 */
   copilotDefaultId?: string | null;
   /** 「已添加」里列表外另画的卡（DSH 的 DeepSeek 账号卡），计入标题数字 */
@@ -719,9 +787,119 @@ export interface AdditiveInput {
     disableOmo: (provider: Provider) => void;
     setDefault: (provider: Provider, modelId?: string) => void;
     /** WorkBuddy 官方登录卡的「添加」：把 WorkBuddy 的登录切到卡片绑定的账号 */
+    /** CodeBuddy 官方登录卡的「添加」：把 CodeBuddy 的登录换成卡片绑定的账号 */
     switchAccount?: (provider: Provider) => void;
     /** Copilot CLI 官方卡的主按钮 */
     openTerminal?: (provider: Provider) => void;
+  };
+}
+
+export interface CodebuddyAccountsState {
+  status: "loading" | "error" | "ready";
+  /** CodeBuddy 现在登着的号 */
+  currentAccountId: string | null;
+  accounts: { id: string; requiresReauth: boolean }[];
+  /** 正在添加（切号）的卡 */
+  switchingId?: string | null;
+}
+
+/**
+ * CodeBuddy 官方登录卡：和模型卡一样分在「已添加 / 可添加」，但不进 models.json。
+ * CodeBuddy 同时只能登录一个号，所以「已添加」最多一张：绑定的号就是 CodeBuddy 现在登着的号。
+ * 「添加」把 CodeBuddy 的登录换成卡片绑定的账号（原来那张自动回到「可添加」）；
+ * 已添加那张的「移除」不可用（不替 CodeBuddy 登出），说明添加另一张即可切换。
+ */
+function codebuddyOfficialItem(
+  t: TFunction,
+  p: Provider,
+  state: CodebuddyAccountsState | undefined,
+  switchAccount: ((provider: Provider) => void) | undefined,
+): { added: boolean; item: ProviderSection["items"][number] } {
+  const chips: CardChip[] = [
+    {
+      key: "official",
+      label: t("providerCard.chip.official"),
+      tone: "outline",
+    },
+  ];
+  const accountId = resolveManagedAccountId(p.meta, "codebuddy_oauth");
+  const account = state?.accounts.find((item) => item.id === accountId);
+  const inUse = Boolean(
+    account &&
+      state?.status === "ready" &&
+      state.currentAccountId === account.id,
+  );
+  if (inUse) {
+    return {
+      added: true,
+      item: {
+        provider: p,
+        presentation: {
+          chips,
+          buttons: [
+            {
+              key: "remove",
+              label: t("providerCard.action.remove"),
+              onClick: () => {},
+              disabledReason: t("codebuddy.official.removeHint", {
+                defaultValue:
+                  "CodeBuddy 同时只能登录一个账号，添加另一张官方卡即可切换",
+              }),
+            },
+          ],
+        },
+      },
+    };
+  }
+  let disabledReason: string | undefined;
+  if (!accountId) {
+    disabledReason = t("codebuddy.official.unbound", {
+      defaultValue: "还没有选择账号，请编辑卡片选择一个",
+    });
+  } else if (!state || state.status === "loading") {
+    disabledReason = t("codebuddy.official.statusLoading", {
+      defaultValue: "正在读取账号…",
+    });
+  } else if (state.status === "error") {
+    disabledReason = t("authCenter.codebuddy.statusLoadFailed", {
+      defaultValue: "无法读取 CodeBuddy 账号，请重试。",
+    });
+  } else if (!account) {
+    disabledReason = t("codebuddy.official.accountDeleted", {
+      defaultValue: "账号已删除，请重新选择",
+    });
+    chips.push({
+      key: "accountDeleted",
+      label: t("codebuddy.official.accountDeletedChip", {
+        defaultValue: "账号已删除",
+      }),
+      tone: "warning",
+    });
+  } else if (account.requiresReauth) {
+    disabledReason = t("codebuddy.official.expired", {
+      defaultValue: "这个账号的登录已过期，请在授权中心重新登录后再添加",
+    });
+  } else if (state.switchingId) {
+    disabledReason = t("codebuddy.official.adding", {
+      defaultValue: "正在添加…",
+    });
+  }
+  return {
+    added: false,
+    item: {
+      provider: p,
+      presentation: {
+        chips,
+        buttons: [
+          {
+            key: "add",
+            label: t("providerCard.action.add"),
+            onClick: () => switchAccount?.(p),
+            disabledReason,
+          },
+        ],
+      },
+    },
   };
 }
 
@@ -810,6 +988,16 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
 
   for (const p of providers) {
     const chips: CardChip[] = [];
+    if (app === "codebuddy" && p.category === "official") {
+      const { added: isAdded, item } = codebuddyOfficialItem(
+        t,
+        p,
+        input.codebuddyAccounts,
+        actions.switchAccount,
+      );
+      (isAdded ? added : available).push(item);
+      continue;
+    }
     if (app === "workbuddy" && isWorkBuddyOfficial(p)) {
       const card = workbuddyOfficialCard(input, p);
       (card.added ? added : available).push({

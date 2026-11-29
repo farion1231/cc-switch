@@ -29,6 +29,7 @@ use crate::services::usage_cache::UsageCache;
 use crate::store::AppState;
 
 const TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION: &str = "official_subscription";
+const TEMPLATE_TYPE_GITHUB_COPILOT: &str = "github_copilot";
 /// Copilot 用量结果的单位（`commands::provider` 的 `COPILOT_UNIT_PREMIUM`）：Credits（接口里仍叫 premium_interactions）。
 const COPILOT_UNIT_PREMIUM: &str = "requests";
 
@@ -42,28 +43,6 @@ pub const TRAY_APPS: [AppType; 5] = [
     AppType::Gemini,
     AppType::GrokBuild,
 ];
-
-/// 应用全称（产品名，不翻译）。用全称是为了把 Claude Code 和 Claude Desktop 分开。
-fn app_display_name(app: &AppType) -> &'static str {
-    match app {
-        AppType::Claude => "Claude Code",
-        AppType::ClaudeDesktop => "Claude Desktop",
-        AppType::Codex => "Codex",
-        AppType::Gemini => "Gemini CLI",
-        AppType::GrokBuild => "Grok Build",
-        AppType::OpenCode => "OpenCode",
-        AppType::OpenClaw => "OpenClaw",
-        AppType::Hermes => "Hermes",
-        AppType::Pi => "Pi",
-        AppType::Mcode => "MiniMax Code",
-        AppType::Kimi => "Kimi Code",
-        AppType::Dsh => "DeepSeek Harness",
-        AppType::WorkBuddy => "WorkBuddy",
-        AppType::Agy => "Antigravity",
-        AppType::Omp => "Oh My Pi",
-        AppType::Copilot => "Copilot CLI",
-    }
-}
 
 /// 问题区最多几行，再多写「还有 N 个问题」。
 const MAX_PROBLEM_ROWS: usize = 2;
@@ -124,10 +103,18 @@ pub struct TrayTexts {
     pub feedback_stack_default: &'static str,
     /// 反馈行：应用项目
     pub feedback_profile: &'static str,
+    /// 反馈行：托盘里切了 Antigravity 账号、agy 正开着（开着的仍用原账号），`{app}` `{name}`
+    pub feedback_account_switched: &'static str,
+    /// 官方账号区（Antigravity）子菜单的标题
+    pub header_accounts: &'static str,
+    /// 官方账号区最下面：去授权中心
+    pub manage_accounts: &'static str,
     pub tier_five_hour: &'static str,
     pub tier_weekly: &'static str,
     pub tier_fable: &'static str,
     pub tier_monthly: &'static str,
+    pub tier_kimi_monthly_total: &'static str,
+    pub tier_kimi_monthly_code: &'static str,
     pub tier_thirty_day: &'static str,
     pub tier_credits: &'static str,
     pub tier_gemini_pro: &'static str,
@@ -235,10 +222,15 @@ impl TrayTexts {
                 feedback_stack_default:
                     "{app}'s default provider is now {name}. Restart {app} to apply",
                 feedback_profile: "Applied project \u{201c}{name}\u{201d} to {app}",
+                feedback_account_switched: "{app} signed in as {name}. Restart open {app} sessions to apply",
+                header_accounts: "Official accounts",
+                manage_accounts: "Manage accounts…",
                 tier_five_hour: "5-hour",
                 tier_weekly: "Weekly",
                 tier_fable: "Fable",
                 tier_monthly: "Monthly",
+                tier_kimi_monthly_total: "Monthly total",
+                tier_kimi_monthly_code: "Monthly coding",
                 tier_thirty_day: "30-day",
                 tier_credits: "Credits",
                 tier_gemini_pro: "Pro",
@@ -290,10 +282,15 @@ impl TrayTexts {
                 feedback_switched: "{app}의 공급자가 {name}(으)로 전환되었습니다. 적용하려면 {app}을(를) 다시 시작하세요",
                 feedback_stack_default: "{app}의 기본 공급자가 {name}(으)로 변경되었습니다. 적용하려면 {app}을(를) 다시 시작하세요",
                 feedback_profile: "{app}에 {name} 프로젝트를 적용했습니다",
+                feedback_account_switched: "{app} 계정이 {name}(으)로 전환되었습니다. 열려 있는 {app}은(는) 다시 시작해야 적용됩니다",
+                header_accounts: "공식 계정",
+                manage_accounts: "계정 관리…",
                 tier_five_hour: "5시간",
                 tier_weekly: "주간",
                 tier_fable: "Fable",
                 tier_monthly: "월간",
+                tier_kimi_monthly_total: "월간 총 사용량",
+                tier_kimi_monthly_code: "월간 코딩",
                 tier_thirty_day: "30일",
                 tier_credits: "크레딧",
                 tier_gemini_pro: "Pro",
@@ -347,10 +344,15 @@ impl TrayTexts {
                 feedback_stack_default:
                     "Standardanbieter von {app} ist jetzt {name}. {app} neu starten, um es zu übernehmen",
                 feedback_profile: "Projekt \u{201e}{name}\u{201c} auf {app} angewendet",
+                feedback_account_switched: "{app} ist jetzt als {name} angemeldet. Laufende {app}-Sitzungen neu starten, um es zu übernehmen",
+                header_accounts: "Offizielle Konten",
+                manage_accounts: "Konten verwalten…",
                 tier_five_hour: "5 Stunden",
                 tier_weekly: "Woche",
                 tier_fable: "Fable",
                 tier_monthly: "Monat",
+                tier_kimi_monthly_total: "Monat gesamt",
+                tier_kimi_monthly_code: "Monat Coding",
                 tier_thirty_day: "30 Tage",
                 tier_credits: "Credits",
                 tier_gemini_pro: "Pro",
@@ -402,10 +404,15 @@ impl TrayTexts {
                 feedback_switched: "{app} переключён на {name}. Перезапустите {app}, чтобы применить",
                 feedback_stack_default: "Провайдер по умолчанию для {app} теперь {name}. Перезапустите {app}, чтобы применить",
                 feedback_profile: "Проект \u{00ab}{name}\u{00bb} применён к {app}",
+                feedback_account_switched: "{app} теперь использует аккаунт {name}. Перезапустите открытые сеансы {app}, чтобы применить",
+                header_accounts: "Официальные аккаунты",
+                manage_accounts: "Управление аккаунтами…",
                 tier_five_hour: "5 часов",
                 tier_weekly: "Неделя",
                 tier_fable: "Fable",
                 tier_monthly: "Месяц",
+                tier_kimi_monthly_total: "Всего за месяц",
+                tier_kimi_monthly_code: "Кодинг за месяц",
                 tier_thirty_day: "30 дней",
                 tier_credits: "Кредиты",
                 tier_gemini_pro: "Pro",
@@ -457,10 +464,15 @@ impl TrayTexts {
                 feedback_switched: "{app}, {name} sağlayıcısına geçti. Uygulamak için {app} uygulamasını yeniden başlatın",
                 feedback_stack_default: "{app} için varsayılan sağlayıcı artık {name}. Uygulamak için {app} uygulamasını yeniden başlatın",
                 feedback_profile: "{name} projesi {app} uygulamasına uygulandı",
+                feedback_account_switched: "{app} artık {name} hesabını kullanıyor. Uygulamak için açık {app} oturumlarını yeniden başlatın",
+                header_accounts: "Resmî hesaplar",
+                manage_accounts: "Hesapları yönet…",
                 tier_five_hour: "5 saatlik",
                 tier_weekly: "Haftalık",
                 tier_fable: "Fable",
                 tier_monthly: "Aylık",
+                tier_kimi_monthly_total: "Aylık toplam",
+                tier_kimi_monthly_code: "Aylık kodlama",
                 tier_thirty_day: "30 günlük",
                 tier_credits: "Krediler",
                 tier_gemini_pro: "Pro",
@@ -514,10 +526,15 @@ impl TrayTexts {
                     "{app} を {name} に切り替えました。反映するには {app} を再起動してください",
                 feedback_stack_default: "{app} のデフォルトのプロバイダーを {name} に変更しました。反映するには {app} を再起動してください",
                 feedback_profile: "プロジェクト「{name}」を {app} に適用しました",
+                feedback_account_switched: "{app} のアカウントを {name} に切り替えました。開いている {app} は再起動すると反映されます",
+                header_accounts: "公式アカウント",
+                manage_accounts: "アカウントを管理…",
                 tier_five_hour: "5時間",
                 tier_weekly: "週間",
                 tier_fable: "Fable",
                 tier_monthly: "月間",
+                tier_kimi_monthly_total: "月間合計",
+                tier_kimi_monthly_code: "月間コーディング",
                 tier_thirty_day: "30日間",
                 tier_credits: "クレジット",
                 tier_gemini_pro: "Pro",
@@ -569,10 +586,15 @@ impl TrayTexts {
                 feedback_switched: "{app} 已切換到 {name}，重新啟動 {app} 後生效",
                 feedback_stack_default: "{app} 的預設供應商改為 {name}，重新啟動 {app} 後生效",
                 feedback_profile: "已把專案「{name}」套用到 {app}",
+                feedback_account_switched: "{app} 已切換到帳號 {name}，已開啟的 {app} 重新啟動後生效",
+                header_accounts: "官方帳號",
+                manage_accounts: "管理帳號…",
                 tier_five_hour: "5 小時",
                 tier_weekly: "每週",
                 tier_fable: "Fable",
                 tier_monthly: "每月",
+                tier_kimi_monthly_total: "月總額度",
+                tier_kimi_monthly_code: "月程式設計額度",
                 tier_thirty_day: "30 天",
                 tier_credits: "額度",
                 tier_gemini_pro: "Pro",
@@ -624,10 +646,15 @@ impl TrayTexts {
                 feedback_switched: "{app} 已切换到 {name}，重启 {app} 后生效",
                 feedback_stack_default: "{app} 的默认供应商改为 {name}，重启 {app} 后生效",
                 feedback_profile: "已把项目「{name}」用到 {app}",
+                feedback_account_switched: "{app} 已切换到账号 {name}，已打开的 {app} 重启后生效",
+                header_accounts: "官方账号",
+                manage_accounts: "管理账号…",
                 tier_five_hour: "5 小时",
                 tier_weekly: "每周",
                 tier_fable: "Fable",
                 tier_monthly: "每月",
+                tier_kimi_monthly_total: "月总额度",
+                tier_kimi_monthly_code: "月编程额度",
                 tier_thirty_day: "30 天",
                 tier_credits: "额度",
                 tier_gemini_pro: "Pro",
@@ -713,11 +740,17 @@ enum TierGroup {
     Weekly,
     Fable,
     Monthly,
+    KimiMonthlyTotal,
+    KimiMonthlyCode,
     Credits,
     GeminiPro,
     GeminiFlash,
     GeminiFlashLite,
     Premium,
+    /// Antigravity：Gemini 一组（5 小时 + 每周）、Claude 和 GPT 共用一组、Pro 档另有 Argon 每周
+    AgyGemini,
+    AgyThirdParty,
+    AgyArgon,
 }
 
 const TIER_GROUPS: &[(TierGroup, &[&str])] = {
@@ -735,11 +768,31 @@ const TIER_GROUPS: &[(TierGroup, &[&str])] = {
         ),
         (TierGroup::Fable, &[s::TIER_SEVEN_DAY_FABLE]),
         (TierGroup::Monthly, &[s::TIER_MONTHLY, s::TIER_THIRTY_DAY]),
+        (TierGroup::KimiMonthlyTotal, &[s::TIER_KIMI_MONTHLY_TOTAL]),
+        (TierGroup::KimiMonthlyCode, &[s::TIER_KIMI_MONTHLY_CODE]),
         (TierGroup::Credits, &[s::TIER_CREDITS]),
         (TierGroup::GeminiPro, &[s::TIER_GEMINI_PRO]),
         (TierGroup::GeminiFlash, &[s::TIER_GEMINI_FLASH]),
         (TierGroup::GeminiFlashLite, &[s::TIER_GEMINI_FLASH_LITE]),
         (TierGroup::Premium, &["premium"]),
+        (
+            TierGroup::AgyGemini,
+            &[
+                crate::services::subscription_agy::TIER_AGY_GEMINI_FIVE_HOUR,
+                crate::services::subscription_agy::TIER_AGY_GEMINI_WEEKLY,
+            ],
+        ),
+        (
+            TierGroup::AgyThirdParty,
+            &[
+                crate::services::subscription_agy::TIER_AGY_THIRD_PARTY_FIVE_HOUR,
+                crate::services::subscription_agy::TIER_AGY_THIRD_PARTY_WEEKLY,
+            ],
+        ),
+        (
+            TierGroup::AgyArgon,
+            &[crate::services::subscription_agy::TIER_AGY_GEMINI_ARGON_WEEKLY],
+        ),
     ]
 };
 
@@ -752,11 +805,17 @@ fn tier_label(texts: &TrayTexts, group: TierGroup, tier_name: &str) -> &'static 
             texts.tier_thirty_day
         }
         TierGroup::Monthly => texts.tier_monthly,
+        TierGroup::KimiMonthlyTotal => texts.tier_kimi_monthly_total,
+        TierGroup::KimiMonthlyCode => texts.tier_kimi_monthly_code,
         TierGroup::Credits => texts.tier_credits,
         TierGroup::GeminiPro => texts.tier_gemini_pro,
         TierGroup::GeminiFlash => texts.tier_gemini_flash,
         TierGroup::GeminiFlashLite => texts.tier_gemini_flash_lite,
         TierGroup::Premium => texts.tier_premium,
+        // 模型名，不翻译（同前端 `subscription.agyGemini` 等）
+        TierGroup::AgyGemini => "Gemini",
+        TierGroup::AgyThirdParty => "Claude/GPT",
+        TierGroup::AgyArgon => "Argon",
     }
 }
 
@@ -1066,6 +1125,27 @@ fn managed_codex_account_id(provider: &Provider) -> Option<String> {
     None
 }
 
+/// xAI OAuth 卡（Claude Code、Codex 等经路由用授权中心 xAI 账号的卡）的额度属于哪个账号：
+/// 绑定的账号，没绑时同卡片（`XaiOauthQuotaFooter`）用授权中心的默认账号。卡片查到的额度由
+/// `get_xai_oauth_quota` 按解析出的账号写进托盘缓存。
+fn xai_oauth_account_id(provider: &Provider) -> Option<String> {
+    if !provider.is_xai_oauth() {
+        return None;
+    }
+    provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.managed_account_id_for("xai_oauth"))
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .or_else(|| {
+            crate::proxy::providers::xai_oauth_auth::labels_on_disk(
+                &crate::config::get_app_config_dir(),
+            )
+            .1
+        })
+}
+
 /// Claude 官方卡绑了授权中心的账号（同前端 ProviderCard 的 `claudeBoundAccountId`）。
 fn claude_bound_account_id(app_type: &AppType, provider: &Provider) -> Option<String> {
     if *app_type != AppType::Claude || !is_official_account(app_type, provider) {
@@ -1102,6 +1182,8 @@ enum TrayUsageSource {
     ManagedCodex(String),
     /// 绑了账号的 Claude 官方卡：按绑定的账号取，不读客户端默认登录的应用级缓存。
     ClaudeAccount(String),
+    /// 授权中心的 xAI 账号（绑了账号的 Grok 官方卡、xAI OAuth 卡）：按账号取，不读应用级订阅缓存。
+    XaiAccount(String),
     /// 客户端自己登录的官方订阅：和供应商卡片读写同一份应用级订阅缓存。
     Subscription,
     Script,
@@ -1109,30 +1191,31 @@ enum TrayUsageSource {
 
 /// Keep the tray's refresh and display paths on the same credentials and toggle.
 fn tray_usage_source(app_type: &AppType, provider: &Provider) -> Option<TrayUsageSource> {
-    if *app_type == AppType::Codex {
-        if let Some(account_id) = managed_codex_account_id(provider) {
-            // Match ProviderCard: managed accounts query by default until the
-            // user explicitly disables usage, including older saved providers.
-            let enabled = provider
-                .meta
-                .as_ref()
-                .and_then(|meta| meta.usage_script.as_ref())
-                .map(|script| script.enabled)
-                .unwrap_or(true);
-            return enabled.then_some(TrayUsageSource::ManagedCodex(account_id));
+    // 绑了托管账号的卡（Codex、Claude 官方、Grok 官方、xAI OAuth）按账号取额度
+    let bound = match app_type {
+        // xAI OAuth 卡在哪个应用下都按 xAI 账号取（同卡片），聚合成员也一样（#9899）
+        _ if provider.is_xai_oauth() => {
+            xai_oauth_account_id(provider).map(TrayUsageSource::XaiAccount)
         }
-    }
-    if let Some(account_id) = claude_bound_account_id(app_type, provider) {
-        // 同卡片：绑了账号的 Claude 官方卡没保存过开关时默认查额度，用户关掉才不查。
+        AppType::Codex => managed_codex_account_id(provider).map(TrayUsageSource::ManagedCodex),
+        // Grok 官方卡绑了授权中心的 xAI 账号（同前端 ProviderCard 的 `grokBoundAccountId`）
+        AppType::GrokBuild => crate::services::provider::grok_direct::bound_account(provider)
+            .map(TrayUsageSource::XaiAccount),
+        _ => claude_bound_account_id(app_type, provider).map(TrayUsageSource::ClaudeAccount),
+    };
+    if let Some(source) = bound {
+        // Match ProviderCard: bound accounts query by default until the user
+        // explicitly disables usage, including older saved providers.
         let enabled = provider
             .meta
             .as_ref()
             .and_then(|meta| meta.usage_script.as_ref())
             .map(|script| script.enabled)
             .unwrap_or(true);
-        return enabled.then_some(TrayUsageSource::ClaudeAccount(account_id));
+        return enabled.then_some(source);
     }
-    // xAI OAuth 的额度属于绑定的 SuperGrok 账号，不是所在应用的客户端登录，仍走脚本路径。
+    // xAI OAuth 的额度属于 SuperGrok 账号，不是所在应用的客户端登录：授权中心里一个账号都
+    // 没有时退回脚本路径，不读应用级订阅缓存。
     if provider_uses_official_subscription(provider) && !provider.is_xai_oauth() {
         return Some(TrayUsageSource::Subscription);
     }
@@ -1187,6 +1270,12 @@ fn cached_usage_view(
         // 同上：没查到这个号就不显示，不回落到默认登录的应用级缓存。
         return usage_cache
             .with_claude_account(account_id, |quota| format_subscription_quota(texts, quota))
+            .flatten();
+    }
+    if let Some(TrayUsageSource::XaiAccount(account_id)) = source {
+        // 同上：没查到这个号就不显示，不回落到 Grok CLI 登录的应用级缓存。
+        return usage_cache
+            .with_xai_account(account_id, |quota| format_subscription_quota(texts, quota))
             .flatten();
     }
     if source == Some(&TrayUsageSource::Subscription) {
@@ -1374,11 +1463,137 @@ fn sort_providers(providers: &indexmap::IndexMap<String, Provider>) -> Vec<(&Str
     sorted
 }
 
-/// 副标题：备注 > 绑定的 Claude 账号（同主界面卡片） > 官网域名。
+#[derive(Debug, Default)]
+struct ManagedAccountLabels {
+    labels: HashMap<String, String>,
+    default_id: Option<String>,
+}
+
+impl ManagedAccountLabels {
+    fn from_parts((labels, default_id): (HashMap<String, String>, Option<String>)) -> Self {
+        Self { labels, default_id }
+    }
+
+    /// 查显式绑定的账号；未显式绑定且允许回落时用默认账号。
+    /// 显式绑定的账号不存在时不回落默认账号，避免错标成别人的账号。
+    fn resolve(&self, bound_id: Option<&str>, allow_default: bool) -> Option<&str> {
+        let target = match bound_id {
+            Some(id) => Some(id),
+            None if allow_default => self.default_id.as_deref(),
+            None => None,
+        }?;
+        self.labels
+            .get(target)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+    }
+}
+
+#[derive(Debug, Default)]
+struct TrayAccountLabels {
+    claude: HashMap<String, String>,
+    codex: ManagedAccountLabels,
+    copilot: ManagedAccountLabels,
+    xai: ManagedAccountLabels,
+}
+
+impl TrayAccountLabels {
+    fn load_from_disk(data_dir: &std::path::Path) -> Self {
+        Self {
+            claude: crate::services::claude_account::labels_on_disk(data_dir),
+            codex: ManagedAccountLabels::from_parts(
+                crate::proxy::providers::codex_oauth_auth::labels_on_disk(data_dir),
+            ),
+            copilot: ManagedAccountLabels::from_parts(
+                crate::proxy::providers::copilot_auth::labels_on_disk(data_dir),
+            ),
+            xai: ManagedAccountLabels::from_parts(
+                crate::proxy::providers::xai_oauth_auth::labels_on_disk(data_dir),
+            ),
+        }
+    }
+}
+
+fn trimmed_managed_account_id(provider: &Provider, auth_provider: &str) -> Option<String> {
+    provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.managed_account_id_for(auth_provider))
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+}
+
+fn is_copilot_proxy(app: &AppType, provider: &Provider) -> bool {
+    if *app == AppType::Copilot {
+        return false;
+    }
+    provider.is_github_copilot()
+        || provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.usage_script.as_ref())
+            .and_then(|script| script.template_type.as_deref())
+            == Some(TEMPLATE_TYPE_GITHUB_COPILOT)
+}
+
+/// 绑定或默认使用的官方托管账号显示名（同主界面卡片副标题口径）。
+fn provider_account_label(
+    app: &AppType,
+    provider: &Provider,
+    accounts: &TrayAccountLabels,
+) -> Option<String> {
+    if let Some(id) = claude_bound_account_id(app, provider) {
+        return accounts
+            .claude
+            .get(&id)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .map(str::to_string);
+    }
+    if *app == AppType::Codex {
+        // Codex 官方卡仅在显式绑定托管账号时显示该账号；未绑定的是 Codex CLI 原生登录，
+        // 不能回落到授权中心默认账号（预设里 providerType 同样带 codex_oauth）。
+        if let Some(id) = managed_codex_account_id(provider) {
+            return accounts.codex.resolve(Some(&id), false).map(str::to_string);
+        }
+    } else if provider.is_codex_oauth() {
+        let bound = trimmed_managed_account_id(provider, "codex_oauth");
+        return accounts
+            .codex
+            .resolve(bound.as_deref(), true)
+            .map(str::to_string);
+    }
+    if *app == AppType::GrokBuild {
+        // Grok 官方卡只在绑了授权中心 xAI 账号时显示该账号；未绑定的跟随 Grok CLI 自己的登录，
+        // 不回落授权中心默认账号（同前端 GrokBoundAccountLine）。
+        if let Some(id) = crate::services::provider::grok_direct::bound_account(provider) {
+            return accounts.xai.resolve(Some(&id), false).map(str::to_string);
+        }
+    }
+    if is_copilot_proxy(app, provider) {
+        let bound = trimmed_managed_account_id(provider, "github_copilot");
+        return accounts
+            .copilot
+            .resolve(bound.as_deref(), true)
+            .map(str::to_string);
+    }
+    if provider.is_xai_oauth() {
+        let bound = trimmed_managed_account_id(provider, "xai_oauth");
+        return accounts
+            .xai
+            .resolve(bound.as_deref(), true)
+            .map(str::to_string);
+    }
+    None
+}
+
+/// 副标题：备注 > 托管官方账号（同主界面卡片） > 官网域名。
 fn provider_hint(
     app: &AppType,
     provider: &Provider,
-    claude_accounts: &HashMap<String, String>,
+    accounts: &TrayAccountLabels,
 ) -> Option<String> {
     if let Some(notes) = provider
         .notes
@@ -1389,10 +1604,8 @@ fn provider_hint(
     {
         return Some(truncate_chars(notes, 24));
     }
-    if let Some(label) =
-        claude_bound_account_id(app, provider).and_then(|id| claude_accounts.get(&id))
-    {
-        return Some(label.clone());
+    if let Some(label) = provider_account_label(app, provider, accounts) {
+        return Some(label);
     }
     let url = provider.website_url.as_deref()?.trim();
     let host = url
@@ -1407,12 +1620,12 @@ fn provider_hint(
 fn provider_entry(
     app: &AppType,
     provider: &Provider,
-    claude_accounts: &HashMap<String, String>,
+    accounts: &TrayAccountLabels,
 ) -> ProviderEntry {
     ProviderEntry {
         id: provider.id.clone(),
         name: provider.name.clone(),
-        hint: provider_hint(app, provider, claude_accounts),
+        hint: provider_hint(app, provider, accounts),
         needs_routing: provider_needs_routing(app, provider),
         official: is_official_account(app, provider),
         blocked_from_routing: blocked_from_routing(app, provider),
@@ -1441,17 +1654,13 @@ fn collect_app_snapshot(
     app: &AppType,
     service_running: Option<bool>,
     profiles: &[crate::database::Profile],
+    accounts: &TrayAccountLabels,
 ) -> Result<AppSnapshot, AppError> {
     // 读不出来的行不进托盘（没有能切换的内容），也不拖垮整个菜单。
     let rows = app_state.db.get_provider_rows(app)?.readable;
-    let claude_accounts = if *app == AppType::Claude {
-        crate::services::claude_account::labels_on_disk(&crate::config::get_app_config_dir())
-    } else {
-        HashMap::new()
-    };
     let providers: Vec<ProviderEntry> = sort_providers(&rows)
         .into_iter()
-        .map(|(_, provider)| provider_entry(app, provider, &claude_accounts))
+        .map(|(_, provider)| provider_entry(app, provider, accounts))
         .collect();
     // 代理模式下是代理路由到的那家（含故障转移切过去的）。
     let current_id = crate::mode::current::provider_for(
@@ -1528,6 +1737,61 @@ fn collect_app_snapshot(
     };
     snapshot.service_down = service_running == Some(false) && snapshot.uses_service();
     Ok(snapshot)
+}
+
+// ─── Antigravity 官方账号 ─────────────────────────────────────────────────────
+
+/// Antigravity 在托盘里列的是授权中心的官方账号，不是供应商卡片（它的卡片只能「打开终端」）：
+/// 勾着的是 agy 现在登着的号，点一个号就把 agy 的全局登录切过去（和授权中心的切号同一个操作）；
+/// 每个号的额度用它自己的令牌查，不用先切号。没有收录账号时这一节不出现。
+fn is_account_section(app: &AppType) -> bool {
+    *app == AppType::Agy
+}
+
+fn agy_quota_view(
+    usage_cache: &UsageCache,
+    texts: &TrayTexts,
+    account_id: &str,
+) -> Option<QuotaView> {
+    usage_cache
+        .with_agy_account(account_id, |quota| format_subscription_quota(texts, quota))
+        .flatten()
+}
+
+/// 账号表 → 应用快照。`quota_of` 取某个号的额度（单测里不经缓存）。
+fn agy_snapshot(
+    status: Option<crate::services::agy_account::AgyAccountStatus>,
+    quota_of: impl Fn(&str) -> Option<QuotaView>,
+) -> Option<AppSnapshot> {
+    let status = status.filter(|status| status.supported && !status.accounts.is_empty())?;
+    let current_id = status
+        .current_account_id
+        .filter(|id| status.accounts.iter().any(|account| account.id == *id));
+    let providers = status
+        .accounts
+        .iter()
+        .map(|account| ProviderEntry {
+            id: account.id.clone(),
+            name: account.label(),
+            hint: None,
+            needs_routing: false,
+            official: true,
+            blocked_from_routing: false,
+        })
+        .collect();
+    let quota = current_id.as_deref().and_then(&quota_of);
+    Some(AppSnapshot {
+        app: AppType::Agy,
+        mode: TrayMode::Direct,
+        providers,
+        current_id,
+        queue: Vec::new(),
+        stack_members: Vec::new(),
+        quota,
+        service_down: false,
+        needs_attention: false,
+        profiles: None,
+    })
 }
 
 // ─── 问题区的状态 ─────────────────────────────────────────────────────────────
@@ -1668,6 +1932,8 @@ enum TrayFeedback {
     StackDefault { app: AppType, name: String },
     /// 应用项目：同时改了供应商、MCP、Skills、提示词。
     ProfileApplied { app: AppType, name: String },
+    /// 切了官方账号、客户端正开着：开着的还用原账号。
+    AccountSwitched { app: AppType, name: String },
 }
 
 struct FeedbackRecord {
@@ -1751,17 +2017,18 @@ fn feedback_text(texts: &TrayTexts, feedback: &TrayFeedback) -> String {
         TrayFeedback::Switched { app, name } => (texts.feedback_switched, app, name),
         TrayFeedback::StackDefault { app, name } => (texts.feedback_stack_default, app, name),
         TrayFeedback::ProfileApplied { app, name } => (texts.feedback_profile, app, name),
+        TrayFeedback::AccountSwitched { app, name } => (texts.feedback_account_switched, app, name),
     };
     fill(
         template,
         &[
-            ("app", app_display_name(app)),
+            ("app", app.display_name()),
             ("name", &truncate_chars(name, MAX_NAME_CHARS)),
         ],
     )
 }
 
-/// 菜单上会自己过时的那部分：问题区、反馈行、「退出」写不写后果。
+/// 菜单上会自己过时的那部分：问题区、反馈行、账号副标题、「退出」写不写后果。
 #[derive(Debug, Clone, Default, PartialEq)]
 struct MenuStatus {
     problems: Vec<TrayProblem>,
@@ -1769,6 +2036,10 @@ struct MenuStatus {
     routing_in_use: bool,
     /// 自动更新已下好、待安装的版本。
     update_ready: Option<String>,
+    /// 授权中心切号或代理令牌失效也会改变副标题，不能只比较路由状态。
+    provider_hints: Vec<(AppType, String, Option<String>)>,
+    /// agy 现在登着的号：在授权中心或 agy 里换了号，勾要跟着挪。
+    agy_current: Option<String>,
 }
 
 // ─── 菜单模型（纯数据）────────────────────────────────────────────────────────
@@ -1835,7 +2106,7 @@ fn problem_text(texts: &TrayTexts, problem: &TrayProblem) -> String {
         TrayProblem::AttachFailed { app, stack } => fill(
             texts.problem_attach_failed,
             &[
-                ("app", app_display_name(app)),
+                ("app", app.display_name()),
                 (
                     "mode",
                     if *stack {
@@ -1849,7 +2120,7 @@ fn problem_text(texts: &TrayTexts, problem: &TrayProblem) -> String {
         TrayProblem::SwitchFailed { app, reason } => fill(
             texts.problem_switch_failed,
             &[
-                ("app", app_display_name(app)),
+                ("app", app.display_name()),
                 ("reason", &truncate_chars(reason, MAX_REASON_CHARS)),
             ],
         ),
@@ -1858,18 +2129,24 @@ fn problem_text(texts: &TrayTexts, problem: &TrayProblem) -> String {
 
 /// 托盘 / 面板里「重启并更新」的事件 id。
 const INSTALL_UPDATE_ID: &str = "app_update:install";
+/// 打开授权中心（官方账号在那里添加、删除）。
+const AUTH_PAGE_NAV_ID: &str = "nav:page:auth";
 
 fn problem_id(problem: &TrayProblem) -> String {
     match problem {
         TrayProblem::ServiceDown { .. } => "nav:settings:routing".to_string(),
         TrayProblem::AttachFailed { app, .. } => format!("nav:app:{}:attach", app.as_str()),
+        // 账号区切号失败：原因（登录失效、钥匙串写不进去）要到授权中心处理
+        TrayProblem::SwitchFailed { app, .. } if is_account_section(app) => {
+            AUTH_PAGE_NAV_ID.to_string()
+        }
         TrayProblem::SwitchFailed { app, .. } => format!("nav:app:{}:failed", app.as_str()),
     }
 }
 
 /// 应用行标题：`<应用全称> · [模式词 · ]<在用供应商>[ · <额度>][ · 快用完][ · 需要处理]`。
 fn app_row_title(texts: &TrayTexts, snapshot: &AppSnapshot) -> String {
-    let mut parts: Vec<String> = vec![app_display_name(&snapshot.app).to_string()];
+    let mut parts: Vec<String> = vec![snapshot.app.display_name().to_string()];
     let current = snapshot.current();
     let mode_word = match snapshot.mode {
         TrayMode::Route | TrayMode::Failover => Some(texts.mode_route),
@@ -2024,6 +2301,9 @@ fn app_children(
     let mut children = Vec::new();
 
     let header = match snapshot.mode {
+        TrayMode::Direct if is_account_section(&snapshot.app) => {
+            Some(texts.header_accounts.to_string())
+        }
         TrayMode::Direct => Some(texts.header_direct.to_string()),
         TrayMode::Route => Some(texts.header_route.to_string()),
         TrayMode::Failover => Some(texts.header_failover.to_string()),
@@ -2073,13 +2353,15 @@ fn app_children(
     }
 
     children.push(TrayEntry::Separator);
-    children.push(TrayEntry::item(
-        format!("nav:app:{app}"),
-        fill(
-            texts.open_app_page,
-            &[("app", app_display_name(&snapshot.app))],
-        ),
-    ));
+    if is_account_section(&snapshot.app) {
+        // 账号在授权中心添加、删除
+        children.push(TrayEntry::item(AUTH_PAGE_NAV_ID, texts.manage_accounts));
+    } else {
+        children.push(TrayEntry::item(
+            format!("nav:app:{app}"),
+            fill(texts.open_app_page, &[("app", snapshot.app.display_name())]),
+        ));
+    }
     children
 }
 
@@ -2092,11 +2374,7 @@ fn app_entry(
     if snapshot.providers.is_empty() {
         return TrayEntry::item(
             format!("nav:add:{app}"),
-            format!(
-                "{} · {}",
-                app_display_name(&snapshot.app),
-                texts.add_provider
-            ),
+            format!("{} · {}", snapshot.app.display_name(), texts.add_provider),
         );
     }
     TrayEntry::Submenu {
@@ -2200,11 +2478,18 @@ fn collect_snapshots(
         Vec::new()
     };
 
+    let accounts = TrayAccountLabels::load_from_disk(&crate::config::get_app_config_dir());
     let mut snapshots = Vec::new();
     for app in TRAY_APPS.iter().filter(|app| visible_apps.is_visible(app)) {
         snapshots.push(collect_app_snapshot(
-            app_state, texts, &settings, app, running, &profiles,
+            app_state, texts, &settings, app, running, &profiles, &accounts,
         )?);
+    }
+    if visible_apps.is_visible(&AppType::Agy) {
+        let status = crate::services::agy_account::last_known_status();
+        snapshots.extend(agy_snapshot(status, |id| {
+            agy_quota_view(&app_state.usage_cache, texts, id)
+        }));
     }
 
     let port = snapshots
@@ -2230,6 +2515,22 @@ fn collect_status(
         feedback: current_feedback(),
         routing_in_use: routing_in_use(app_state),
         update_ready: crate::app_update::ready().map(|ready| ready.version),
+        provider_hints: snapshots
+            .iter()
+            .flat_map(|snapshot| {
+                snapshot.providers.iter().map(|provider| {
+                    (
+                        snapshot.app.clone(),
+                        provider.id.clone(),
+                        provider.hint.clone(),
+                    )
+                })
+            })
+            .collect(),
+        agy_current: snapshots
+            .iter()
+            .find(|snapshot| is_account_section(&snapshot.app))
+            .and_then(|snapshot| snapshot.current_id.clone()),
     };
     Ok((snapshots, status))
 }
@@ -2389,7 +2690,9 @@ fn cached_reset_credits(
             usage_cache.with_codex_oauth(account_id, count).flatten()
         }
         TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, count).flatten(),
-        TrayUsageSource::ClaudeAccount(_) | TrayUsageSource::Script => None,
+        TrayUsageSource::ClaudeAccount(_)
+        | TrayUsageSource::XaiAccount(_)
+        | TrayUsageSource::Script => None,
     }
 }
 
@@ -2440,6 +2743,17 @@ fn panel_rows(
                 return None;
             }
             let provider = row_provider_id(&id, app).and_then(|provider_id| {
+                if is_account_section(&snapshot.app) {
+                    let account = snapshot.providers.iter().find(|p| p.id == provider_id)?;
+                    return Some(PanelProvider {
+                        name: account.name.clone(),
+                        hint: None,
+                        icon: Some("google".to_string()),
+                        icon_color: None,
+                        quota: agy_quota_view(usage_cache, texts, provider_id)
+                            .map(|view| panel_quota(texts, &view, now, None)),
+                    });
+                }
                 let provider = rows.get(provider_id)?;
                 let source = tray_usage_source(&snapshot.app, provider);
                 Some(PanelProvider {
@@ -2495,7 +2809,13 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
     let mut apps = Vec::with_capacity(snapshots.len());
     for snapshot in &snapshots {
         let app = snapshot.app.as_str();
-        let providers = app_state.db.get_provider_rows(&snapshot.app)?.readable;
+        let accounts = is_account_section(&snapshot.app);
+        // 账号区的行是授权中心的账号，不读供应商表
+        let providers = if accounts {
+            indexmap::IndexMap::new()
+        } else {
+            app_state.db.get_provider_rows(&snapshot.app)?.readable
+        };
         let (header, rows) = panel_rows(&app_state.usage_cache, &texts, snapshot, &providers, now);
         let credits = snapshot
             .current_id
@@ -2511,9 +2831,10 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
             .map(|view| panel_quota(&texts, view, now, credits));
         apps.push(PanelApp {
             app: app.to_string(),
-            name: app_display_name(&snapshot.app),
+            name: snapshot.app.display_name(),
             current: snapshot.current().map(|p| p.name.clone()),
             mode: match snapshot.mode {
+                TrayMode::Direct if accounts => texts.header_accounts,
                 TrayMode::Direct => texts.header_direct,
                 TrayMode::Route | TrayMode::Failover => texts.mode_route,
                 TrayMode::Stack => texts.mode_stack,
@@ -2835,7 +3156,7 @@ fn update_tray_usage_labels(app: &tauri::AppHandle) {
             if let Err(e) = submenu.set_text(app_row_title(&texts, snapshot)) {
                 log::debug!(
                     "[Tray] 更新{}子菜单标题失败: {e}",
-                    app_display_name(&snapshot.app)
+                    snapshot.app.display_name()
                 );
             }
         }
@@ -2926,8 +3247,8 @@ pub fn native_menu_on_left_click(native: bool) -> bool {
     native && cfg!(not(target_os = "windows"))
 }
 
-/// 悬停到托盘图标时：问题区该出现 / 该消失了（路由服务停了、又起来了）、反馈行显示过了或到点了，
-/// 就重建菜单。只在变了时重建，菜单还没打开，不会被关掉。
+/// 悬停到托盘图标时：账号副标题、问题区或反馈行变了就重建菜单。
+/// 只在变了时重建，菜单还没打开，不会被关掉。
 pub fn refresh_tray_if_problems_changed(app: &tauri::AppHandle) {
     static LAST_CHECK: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     {
@@ -2940,7 +3261,7 @@ pub fn refresh_tray_if_problems_changed(app: &tauri::AppHandle) {
     schedule_tray_status_check(app);
 }
 
-/// 路由服务启动 / 停止之后：圆点、问题区、「退出」的后果可能要跟着变。在后台线程比对，
+/// 账号或路由状态变化之后：副标题、圆点、问题区、「退出」的后果可能要跟着变。在后台线程比对，
 /// 变了才重建（调用方可能在异步任务里，也可能正等着主线程）。
 pub fn schedule_tray_status_check(app: &tauri::AppHandle) {
     let app = app.clone();
@@ -2976,11 +3297,14 @@ pub struct TrayNavigation {
     pub intent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_id: Option<String>,
+    /// 全局页面（`auth`：授权中心）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
 }
 
 impl TrayNavigation {
     fn is_empty(&self) -> bool {
-        self.app.is_none() && self.section.is_none()
+        self.app.is_none() && self.section.is_none() && self.page.is_none()
     }
 }
 
@@ -2988,7 +3312,7 @@ impl TrayNavigation {
 static PENDING_NAVIGATION: Mutex<Option<TrayNavigation>> = Mutex::new(None);
 
 /// 解析 `nav:…` 菜单 id：`nav:main`、`nav:settings:<分组>`、`nav:app:<应用>[:…]`、
-/// `nav:add:<应用>`、`nav:needs:<应用>:<供应商 id>`。
+/// `nav:add:<应用>`、`nav:needs:<应用>:<供应商 id>`、`nav:page:auth`。
 fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
     let rest = id.strip_prefix("nav:")?;
     let mut parts = rest.splitn(3, ':');
@@ -3005,6 +3329,10 @@ fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
         "main" => TrayNavigation::default(),
         "settings" => TrayNavigation {
             section: Some(target?.to_string()),
+            ..Default::default()
+        },
+        "page" if target == Some("auth") => TrayNavigation {
+            page: Some("auth".to_string()),
             ..Default::default()
         },
         "app" => TrayNavigation {
@@ -3040,6 +3368,10 @@ fn navigate(app: &tauri::AppHandle, navigation: TrayNavigation) {
     {
         // 打开过对应页面，这个应用的问题行就算看过了。
         clear_app_problems(&app_type);
+    }
+    if navigation.page.as_deref() == Some("auth") {
+        // 账号区切号失败的问题行指向授权中心
+        clear_app_problems(&AppType::Agy);
     }
     let pending = !navigation.is_empty();
     if pending {
@@ -3209,7 +3541,11 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
         log::warn!("未知应用的供应商托盘事件: {event_id}");
         return true;
     };
-    log::info!("托盘切换 {} 到 {provider_id}", app_display_name(&app_type));
+    if is_account_section(&app_type) {
+        handle_agy_account_click(app, provider_id.to_string());
+        return true;
+    }
+    log::info!("托盘切换 {} 到 {provider_id}", app_type.display_name());
     let app_handle = app.clone();
     let provider_id = provider_id.to_string();
     tauri::async_runtime::spawn_blocking(move || {
@@ -3235,7 +3571,7 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
             }
             Ok(ClickOutcome::Unchanged) => {}
             Err(e) => {
-                log::error!("托盘切换{}失败: {e}", app_display_name(&app_type));
+                log::error!("托盘切换{}失败: {e}", app_type.display_name());
                 record_switch_failure(&app_type, e.to_string());
             }
         }
@@ -3243,6 +3579,59 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
         refresh_tray_menu(&app_handle);
     });
     true
+}
+
+/// 点了一个 Antigravity 账号：把 agy 的全局登录切过去（和授权中心切号同一个操作）。
+/// agy 正开着时说一句：开着的 agy 还用原账号，续期时还可能把原账号写回去。
+fn handle_agy_account_click(app: &tauri::AppHandle, account_id: String) {
+    log::info!("托盘切换 Antigravity 账号到 {account_id}");
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(state) = app_handle.try_state::<crate::commands::AgyAccountState>() else {
+            return;
+        };
+        let manager = std::sync::Arc::clone(&state.0);
+        let before = crate::services::agy_account::last_known_status();
+        let was_current = before
+            .as_ref()
+            .and_then(|status| status.current_account_id.as_deref())
+            == Some(account_id.as_str());
+        let name = before
+            .as_ref()
+            .and_then(|status| {
+                status
+                    .accounts
+                    .iter()
+                    .find(|account| account.id == account_id)
+            })
+            .map(|account| account.label())
+            .unwrap_or_else(|| account_id.clone());
+        match manager.switch_to(&account_id).await {
+            Ok(()) => {
+                clear_app_problems(&AppType::Agy);
+                let running = !was_current
+                    && tokio::task::spawn_blocking(crate::services::agy_account::agy_running)
+                        .await
+                        .unwrap_or(false);
+                if running {
+                    record_feedback(
+                        &app_handle,
+                        TrayFeedback::AccountSwitched {
+                            app: AppType::Agy,
+                            name,
+                        },
+                    );
+                }
+            }
+            Err(e) => {
+                log::error!("托盘切换 Antigravity 账号失败: {e}");
+                record_switch_failure(&AppType::Agy, e.to_string());
+            }
+        }
+        // 打勾项点了会自己翻转勾选：成功、没动、失败都要按实际状态重建。
+        let app = app_handle.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || refresh_tray_menu(&app)).await;
+    });
 }
 
 enum ClickOutcome {
@@ -3277,7 +3666,7 @@ fn handle_provider_click(
     if mode == TrayMode::Failover {
         log::info!(
             "{} 的故障转移开着，托盘只读，不切换",
-            app_display_name(app_type)
+            app_type.display_name()
         );
         return Ok(ClickOutcome::Unchanged);
     }
@@ -3426,7 +3815,9 @@ pub fn schedule_tray_refresh(app: &tauri::AppHandle) {
 ///
 /// 刷新面与 `usage_view` 的展示面严格对齐 —— 每次悬停最多发
 /// `TRAY_APPS.len()` 个用量查询；按供应商用量开关查询，Codex 托管账号
-/// 未保存开关时与卡片一致默认启用。
+/// 未保存开关时与卡片一致默认启用。Antigravity 账号区另算：在用的号在允许
+/// 自动查询时按 `AGY_TRAY_QUOTA_REUSE` 问 agy，其余的号（以及关掉「自动查询
+/// 额度」时的在用号）只读最后一次查到的（`refresh_agy_accounts`）。
 pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
     use crate::commands::CopilotAuthState;
     use futures::future::join_all;
@@ -3448,9 +3839,9 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
 
     // 与 `create_tray_menu` 保持一致：用户隐藏的 app 不参与外部 API 查询，
     // 避免在未使用的 app 上浪费请求、撞 rate limit 或反复触发鉴权失败日志。
-    let visible_apps = crate::settings::get_settings()
-        .visible_apps
-        .unwrap_or_default();
+    let settings = crate::settings::get_settings();
+    let visible_apps = settings.visible_apps.unwrap_or_default();
+    let official_manual_only = settings.official_quota_manual_only;
 
     let mut usage_futures = Vec::new();
 
@@ -3460,7 +3851,7 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
         }
 
         let app_type_str = app_type.as_str();
-        let log_name = app_display_name(app_type);
+        let log_name = app_type.display_name();
 
         // 解析在用的那家；未设置 / 出错都静默跳过，与 create_tray_menu 的行为保持一致。
         let current_id = match crate::mode::current::provider_for(
@@ -3486,7 +3877,9 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
             }
         };
 
-        if let Some(source) = tray_usage_source(app_type, &current) {
+        if let Some(source) = tray_usage_source(app_type, &current)
+            .filter(|source| auto_refresh_allowed(source, &current, official_manual_only))
+        {
             let app_clone = app.clone();
             let state = app.state::<AppState>();
             let copilot_state = app.state::<CopilotAuthState>();
@@ -3511,6 +3904,18 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
                             .await
                             .map(|_| ())
                     }
+                    TrayUsageSource::XaiAccount(account_id) => {
+                        // 托盘不显示套餐，不多问那一次
+                        crate::commands::query_and_cache_xai_account(
+                            &app_clone,
+                            &state,
+                            &xai_state,
+                            Some(account_id),
+                            false,
+                        )
+                        .await
+                        .map(|_| ())
+                    }
                     TrayUsageSource::Subscription => {
                         crate::commands::get_subscription_quota(app_clone, state, app_str)
                             .await
@@ -3534,7 +3939,189 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
         }
     }
 
-    join_all(usage_futures).await;
+    let agy = async {
+        if visible_apps.is_visible(&AppType::Agy) {
+            refresh_agy_accounts(app, official_manual_only).await;
+        }
+    };
+    futures::join!(join_all(usage_futures), agy);
+}
+
+/// 托盘替 agy 当前登录的号查额度时，这么久内查过就不再起 agy（`/usage` 要启动 agy，七八秒）。
+const AGY_TRAY_QUOTA_REUSE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// 托盘刷新单个 Antigravity 账号额度时要走哪一路。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AgyTrayQuotaAction {
+    /// 只读本地保存的最后一次额度（不拉起 agy，不发请求）。
+    CachedOnly,
+    /// 当前登着的号且允许自动查询：问 agy 的 `/usage`（按 `AGY_TRAY_QUOTA_REUSE` 复用）。
+    Live,
+}
+
+/// 决定托盘刷新某个 Antigravity 账号时的动作：
+/// `requires_reauth` 的账号返回 `None` 跳过；「自动查询额度」关着或不是当前登录的号一律只读已保存快照。
+fn agy_tray_quota_action(
+    account: &crate::services::agy_account::AgyAccount,
+    current_account_id: Option<&str>,
+    official_manual_only: bool,
+) -> Option<AgyTrayQuotaAction> {
+    if account.requires_reauth {
+        return None;
+    }
+    let is_current = current_account_id == Some(account.id.as_str());
+    Some(if !official_manual_only && is_current {
+        AgyTrayQuotaAction::Live
+    } else {
+        AgyTrayQuotaAction::CachedOnly
+    })
+}
+
+/// 本地保存的 `last_quota` 要不要补进进程内的托盘缓存：
+/// 只回填成功快照；缓存为空、只有无时间戳的占位失败（如 `NotFound`），或保存的快照更新时
+/// 才写入，避免覆盖刚手动刷出的结果 / 失败状态，也避免每次悬停都触发无意义的托盘刷新。
+fn should_hydrate_agy_cached_quota(
+    usage_cache: &UsageCache,
+    account_id: &str,
+    saved: &crate::services::subscription::SubscriptionQuota,
+) -> bool {
+    if !saved.success {
+        return false;
+    }
+    usage_cache
+        .with_agy_account(account_id, |existing| {
+            saved.queried_at > existing.queried_at
+                || (existing.queried_at.is_none() && !existing.success)
+        })
+        .unwrap_or(true)
+}
+
+/// 按账号表刷新托盘的 Antigravity 额度缓存：
+/// `requires_reauth` 的账号跳过；非当前登录或关掉「自动查询额度」时只读 `read_saved` 补进
+/// `usage_cache`；允许自动查询的当前登录账号调 `query_live`。每条写入后立刻调 `on_updated`，
+/// 避免慢速 `/usage` 拖慢其他账号本地快照的展示。
+async fn refresh_agy_account_quotas<RS, RSFut, QL, QLFut>(
+    usage_cache: &UsageCache,
+    status: crate::services::agy_account::AgyAccountStatus,
+    official_manual_only: bool,
+    read_saved: RS,
+    query_live: QL,
+    on_updated: impl Fn(),
+) where
+    RS: Fn(String) -> RSFut,
+    RSFut: std::future::Future<Output = Option<crate::services::subscription::SubscriptionQuota>>,
+    QL: Fn(String) -> QLFut,
+    QLFut: std::future::Future<
+        Output = Result<crate::services::subscription::SubscriptionQuota, String>,
+    >,
+{
+    use futures::future::join_all;
+
+    let current_account_id = status.current_account_id.as_deref();
+    let read_saved = &read_saved;
+    let query_live = &query_live;
+    let on_updated = &on_updated;
+    let queries = status.accounts.into_iter().filter_map(|account| {
+        let action = agy_tray_quota_action(&account, current_account_id, official_manual_only)?;
+        let account_id = account.id;
+        Some(async move {
+            match action {
+                AgyTrayQuotaAction::CachedOnly => {
+                    if let Some(quota) = read_saved(account_id.clone()).await {
+                        if should_hydrate_agy_cached_quota(usage_cache, &account_id, &quota) {
+                            usage_cache.put_agy_account(account_id, quota);
+                            on_updated();
+                        }
+                    }
+                }
+                AgyTrayQuotaAction::Live => match query_live(account_id.clone()).await {
+                    Ok(quota) => {
+                        usage_cache.put_agy_account(account_id, quota);
+                        on_updated();
+                    }
+                    Err(e) => {
+                        log::debug!("[Tray] 刷新 Antigravity 账号 {account_id} 额度失败: {e}")
+                    }
+                },
+            }
+        })
+    });
+    join_all(queries).await;
+}
+
+/// 托盘的 Antigravity 账号区：先读一次钥匙串（agy 现在登着哪个号、有没有收进新号），
+/// 再取每个号的额度：在用的号在允许自动查询时问 agy 的 `/usage`，别的号以及关掉
+/// 「自动查询额度」时只读本地保存的最后一次结果（不起 agy、不发请求），需要重新登录的号跳过。
+/// 没收录过账号时什么都不做，不碰钥匙串。
+async fn refresh_agy_accounts(app: &tauri::AppHandle, official_manual_only: bool) {
+    if !crate::services::agy_account::keychain::supported()
+        || crate::services::agy_account::last_known_status()
+            .is_none_or(|status| status.accounts.is_empty())
+    {
+        return;
+    }
+    let Some(state) = app.try_state::<crate::commands::AgyAccountState>() else {
+        return;
+    };
+    let manager = std::sync::Arc::clone(&state.0);
+    let status = match manager.status().await {
+        Ok(status) => status,
+        Err(e) => {
+            log::debug!("[Tray] 读取 Antigravity 账号失败: {e}");
+            return;
+        }
+    };
+    // 在 agy 里或授权中心换过号：勾跟着挪（状态没变就不重建）
+    schedule_tray_status_check(app);
+
+    let Some(app_state) = app.try_state::<AppState>() else {
+        return;
+    };
+    refresh_agy_account_quotas(
+        &app_state.usage_cache,
+        status,
+        official_manual_only,
+        |account_id| {
+            let manager = std::sync::Arc::clone(&manager);
+            async move { manager.last_quota(&account_id).await }
+        },
+        |account_id| {
+            let manager = std::sync::Arc::clone(&manager);
+            async move {
+                crate::commands::agy_quota(&manager, Some(&account_id), AGY_TRAY_QUOTA_REUSE).await
+            }
+        },
+        || schedule_tray_refresh(app),
+    )
+    .await;
+}
+
+/// 这一路额度查询打的是不是官方账号的接口。托管 Codex、Claude 账号、客户端订阅都是；
+/// 脚本路径里 GitHub Copilot 卡（查 Copilot 账号用量）和官方订阅模板（xAI OAuth 查
+/// SuperGrok 账号额度）也是，其余脚本是第三方余额 / 套餐查询。
+fn queries_official_account(source: &TrayUsageSource, provider: &Provider) -> bool {
+    match source {
+        TrayUsageSource::Script => provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.usage_script.as_ref())
+            .and_then(|script| script.template_type.as_deref())
+            .is_some_and(|template| {
+                template == TEMPLATE_TYPE_GITHUB_COPILOT
+                    || template == TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION
+            }),
+        _ => true,
+    }
+}
+
+/// 托盘自己发起的额度查询（悬停、面板弹出）能不能查这一家。「自动查询额度」关着时
+/// 不替官方账号查（托盘照常显示上次的缓存）；第三方余额脚本不是官方账号，照常刷新。
+fn auto_refresh_allowed(
+    source: &TrayUsageSource,
+    provider: &Provider,
+    official_manual_only: bool,
+) -> bool {
+    !official_manual_only || !queries_official_account(source, provider)
 }
 
 /// 托盘面板发起过的脚本额度查询：(应用, 供应商 id) → 上次查询时间。
@@ -3552,20 +4139,23 @@ pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
     let Some(app_state) = app.try_state::<AppState>() else {
         return;
     };
-    let visible_apps = crate::settings::get_settings()
-        .visible_apps
-        .unwrap_or_default();
+    let settings = crate::settings::get_settings();
+    let visible_apps = settings.visible_apps.unwrap_or_default();
+    let official_manual_only = settings.official_quota_manual_only;
     let mut due = Vec::new();
     for app_type in TRAY_APPS.iter().filter(|app| visible_apps.is_visible(app)) {
         let rows = match app_state.db.get_provider_rows(app_type) {
             Ok(rows) => rows.readable,
             Err(e) => {
-                log::warn!("[Tray] 读取{}供应商失败: {e}", app_display_name(app_type));
+                log::warn!("[Tray] 读取{}供应商失败: {e}", app_type.display_name());
                 continue;
             }
         };
         for (id, provider) in &rows {
-            if tray_usage_source(app_type, provider) != Some(TrayUsageSource::Script) {
+            if !tray_usage_source(app_type, provider).is_some_and(|source| {
+                source == TrayUsageSource::Script
+                    && auto_refresh_allowed(&source, provider, official_manual_only)
+            }) {
                 continue;
             }
             let interval_minutes = provider
@@ -3613,7 +4203,7 @@ pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
             if let Err(e) = result {
                 log::debug!(
                     "[Tray] 刷新{}供应商 {provider_id} 用量失败: {e}",
-                    app_display_name(&app_type)
+                    app_type.display_name()
                 );
             }
         }

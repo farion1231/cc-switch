@@ -8,14 +8,23 @@ use super::*;
 #[derive(Default)]
 struct MemoryLogin {
     value: StdMutex<Option<String>>,
+    reads: StdMutex<usize>,
     writes: StdMutex<usize>,
+    deletes: StdMutex<usize>,
     locked: StdMutex<bool>,
+    post_write_read_failures: StdMutex<usize>,
 }
 
 impl AgyLoginStore for MemoryLogin {
     fn read(&self) -> Result<Option<String>, AppError> {
+        *self.reads.lock().unwrap() += 1;
         if *self.locked.lock().unwrap() {
             return Err(AppError::Config("test keychain is locked".into()));
+        }
+        let mut failures = self.post_write_read_failures.lock().unwrap();
+        if *failures > 0 && *self.writes.lock().unwrap() > 0 {
+            *failures -= 1;
+            return Err(AppError::Config("test keychain readback failed".into()));
         }
         Ok(self.value.lock().unwrap().clone())
     }
@@ -26,6 +35,11 @@ impl AgyLoginStore for MemoryLogin {
     fn write(&self, value: &str) -> Result<(), AppError> {
         *self.value.lock().unwrap() = Some(value.to_string());
         *self.writes.lock().unwrap() += 1;
+        Ok(())
+    }
+    fn delete(&self) -> Result<(), AppError> {
+        *self.value.lock().unwrap() = None;
+        *self.deletes.lock().unwrap() += 1;
         Ok(())
     }
 }
@@ -53,7 +67,7 @@ fn set_live(login: &MemoryLogin, credential: &Value) {
 fn live_sub(login: &MemoryLogin) -> Option<String> {
     let raw = login.value.lock().unwrap().clone()?;
     let credential = keychain::decode(&raw).ok()?;
-    oauth::identity(credential["id_token"].as_str()?)?.sub
+    identity::identity(credential["id_token"].as_str()?)?.sub
 }
 
 fn manager() -> (tempfile::TempDir, Arc<MemoryLogin>, AgyAccountManager) {
@@ -66,7 +80,7 @@ fn manager() -> (tempfile::TempDir, Arc<MemoryLogin>, AgyAccountManager) {
 async fn add(manager: &AgyAccountManager, sub: &str) {
     let mut store = manager.store.lock().await;
     let credential = credential(sub, "fresh");
-    let claims = oauth::identity(credential["id_token"].as_str().unwrap()).unwrap();
+    let claims = identity::identity(credential["id_token"].as_str().unwrap()).unwrap();
     upsert(&mut store, credential, &claims);
     manager.persist(&store).unwrap();
 }
@@ -75,6 +89,89 @@ async fn add(manager: &AgyAccountManager, sub: &str) {
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod switching {
     use super::*;
+
+    use crate::app_config::AppType;
+    use crate::database::Database;
+    use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
+    use crate::services::provider::agy_direct::save_from_editor;
+    use crate::store::AppState;
+
+    fn official_card(account: &str) -> Provider {
+        let mut provider =
+            Provider::with_id("official".into(), "Antigravity".into(), json!({}), None);
+        provider.category = Some("official".into());
+        provider.meta = Some(ProviderMeta {
+            auth_binding: Some(AuthBinding {
+                source: AuthBindingSource::ManagedAccount,
+                auth_provider: Some("agy_oauth".into()),
+                account_id: Some(account.into()),
+            }),
+            ..Default::default()
+        });
+        provider
+    }
+
+    #[test]
+    fn saving_a_new_provider_binding_changes_the_live_login() {
+        let (_dir, login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        set_live(&login, &credential("alice", "a1"));
+        tauri::async_runtime::block_on(add(&manager, "bob"));
+        state
+            .db
+            .save_provider(&AppType::Agy, &official_card("alice"))
+            .unwrap();
+
+        let mut card = official_card("bob");
+        save_from_editor(&state, &manager, card.clone()).unwrap();
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        let status = tauri::async_runtime::block_on(manager.status()).unwrap();
+        assert_eq!(status.current_account_id.as_deref(), Some("bob"));
+
+        tauri::async_runtime::block_on(manager.switch_to("alice")).unwrap();
+        card.name = "Renamed card".into();
+        save_from_editor(&state, &manager, card.clone()).unwrap();
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+
+        card.meta = None;
+        save_from_editor(&state, &manager, card).unwrap();
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+    }
+
+    #[test]
+    fn a_missing_bound_account_leaves_the_login_and_provider_unchanged() {
+        let (_dir, login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        set_live(&login, &credential("alice", "a1"));
+        let previous = official_card("alice");
+        state.db.save_provider(&AppType::Agy, &previous).unwrap();
+
+        let card = official_card("missing");
+        assert!(save_from_editor(&state, &manager, card.clone()).is_err());
+        let saved = state
+            .db
+            .get_provider_by_id(&card.id, &AppType::Agy)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved
+                .meta
+                .unwrap()
+                .managed_account_id_for("agy_oauth")
+                .as_deref(),
+            Some("alice")
+        );
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+
+        let mut new_card = card;
+        new_card.id = "new".into();
+        assert!(save_from_editor(&state, &manager, new_card).is_err());
+        assert!(state
+            .db
+            .get_provider_by_id("new", &AppType::Agy)
+            .unwrap()
+            .is_none());
+    }
 
     #[tokio::test]
     async fn status_collects_the_login_agy_already_has() {
@@ -88,6 +185,45 @@ mod switching {
             Some("alice@example.com")
         );
         assert_eq!(*login.writes.lock().unwrap(), 0, "查看状态不写钥匙串");
+    }
+
+    #[test]
+    fn cloud_snapshot_waits_for_a_failed_binding_save_to_roll_back() {
+        use crate::services::sync_protocol::sync_mutex;
+
+        struct CancelUnlock;
+
+        impl AgyLoginStore for CancelUnlock {
+            fn read(&self) -> Result<Option<String>, AppError> {
+                assert!(sync_mutex().try_lock().is_err());
+                Err(AppError::Message("keychain unlock cancelled".into()))
+            }
+
+            fn write(&self, _: &str) -> Result<(), AppError> {
+                unreachable!("a cancelled unlock must not write")
+            }
+
+            fn delete(&self) -> Result<(), AppError> {
+                unreachable!("a cancelled unlock must not delete")
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager =
+            AgyAccountManager::with_login_store(dir.path().to_path_buf(), Arc::new(CancelUnlock));
+        tauri::async_runtime::block_on(add(&manager, "bob"));
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        state
+            .db
+            .save_provider(&AppType::Agy, &official_card("alice"))
+            .unwrap();
+        let before = state.db.export_sql_string_for_sync().unwrap();
+
+        let error = save_from_editor(&state, &manager, official_card("bob")).unwrap_err();
+        assert_eq!(error.to_string(), "keychain unlock cancelled");
+
+        let _sync_guard = sync_mutex().blocking_lock();
+        assert_eq!(state.db.export_sql_string_for_sync().unwrap(), before);
     }
 
     #[tokio::test]
@@ -155,6 +291,50 @@ mod switching {
         assert_eq!(*login.writes.lock().unwrap(), 0);
     }
 
+    #[test]
+    fn saving_a_binding_recovers_from_a_transient_readback_failure() {
+        let (_dir, login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        set_live(&login, &credential("alice", "a1"));
+        tauri::async_runtime::block_on(add(&manager, "bob"));
+        *login.post_write_read_failures.lock().unwrap() = 1;
+
+        let card = official_card("bob");
+        save_from_editor(&state, &manager, card.clone()).unwrap();
+
+        let saved = state
+            .db
+            .get_provider_by_id(&card.id, &AppType::Agy)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved
+                .meta
+                .unwrap()
+                .managed_account_id_for("agy_oauth")
+                .as_deref(),
+            Some("bob")
+        );
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        assert_eq!(*login.writes.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn persistent_readback_failure_reports_that_the_login_is_unverified() {
+        let (_dir, login, manager) = manager();
+        set_live(&login, &credential("alice", "a1"));
+        add(&manager, "bob").await;
+        *login.post_write_read_failures.lock().unwrap() = 2;
+
+        let error = manager.switch_to("bob").await.unwrap_err();
+        assert!(matches!(
+            error,
+            AppError::Localized { key, .. } if key == "agy.account.write_verify_failed"
+        ));
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        assert_eq!(*login.writes.lock().unwrap(), 1);
+    }
+
     #[tokio::test]
     async fn removing_the_live_account_keeps_it_out_until_switched_away() {
         let (_dir, login, manager) = manager();
@@ -214,42 +394,88 @@ mod switching {
     }
 
     #[tokio::test]
-    async fn quota_uses_the_token_agy_refreshed_for_the_live_account() {
-        let (_dir, login, manager) = manager();
-        add(&manager, "alice").await;
-        let mut live = credential("alice", "renewed-by-agy");
-        live["token"]["expiry"] = json!(in_an_hour());
-        set_live(&login, &live);
-        assert_eq!(
-            manager.access_token("alice").await.unwrap(),
-            "renewed-by-agy"
-        );
-        assert_eq!(*login.writes.lock().unwrap(), 0, "查额度不写钥匙串");
-    }
-
-    #[tokio::test]
     async fn following_cards_query_the_account_agy_is_signed_in_with() {
         let (_dir, login, manager) = manager();
-        assert_eq!(
-            manager.live_account_id().await,
-            None,
-            "agy 没登录时改问 agy"
-        );
+        assert_eq!(manager.current_account_id().await, None, "agy 没登录");
 
         add(&manager, "alice").await;
         set_live(&login, &credential("bob", "b1"));
-        // 还没收录的号也收进来，之后直接查
-        assert_eq!(manager.live_account_id().await.as_deref(), Some("bob"));
+        // 还没收录的号也收进来
+        assert_eq!(manager.current_account_id().await.as_deref(), Some("bob"));
         assert_eq!(manager.list().await.len(), 2);
 
-        // 在 CC Switch 里删掉的号不再收回来，改问 agy
+        // 在 CC Switch 里删掉的号不再收回来
         manager.remove("bob").await.unwrap();
-        assert_eq!(manager.live_account_id().await, None);
+        assert_eq!(manager.current_account_id().await, None);
         assert_eq!(*login.writes.lock().unwrap(), 0);
     }
 
+    #[tokio::test]
+    async fn adding_an_account_waits_for_a_new_login_in_agy() {
+        let (_dir, login, manager) = manager();
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login().await.unwrap();
+        // agy 原来登着的号先收进来，并暂时清掉钥匙串让终端直接进登录流程
+        assert_eq!(manager.list().await.len(), 1);
+        assert_eq!(*login.deletes.lock().unwrap(), 1);
+        assert!(login.value.lock().unwrap().is_none());
+        // 钥匙串为空：继续等
+        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+
+        // 在 agy 里登录了新号：收录，这次登录结束
+        set_live(&login, &agy15_credential("bob", "b1"));
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.id, "email:bob@example.com");
+        assert_eq!(account.email.as_deref(), Some("bob@example.com"));
+        assert_eq!(manager.list().await.len(), 2);
+        assert!(manager.poll_login(&start.flow_id).await.is_err());
+        assert_eq!(*login.writes.lock().unwrap(), 0, "加号不写钥匙串");
+    }
+
+    #[tokio::test]
+    async fn signing_in_again_with_the_same_account_replaces_its_copy() {
+        let (_dir, login, manager) = manager();
+        add(&manager, "alice").await;
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login().await.unwrap();
+        let mut again = agy15_credential("alice", "a2");
+        again["token"]["refresh_token"] = json!("new-refresh");
+        set_live(&login, &again);
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.id, "alice", "按邮箱对回原来的号");
+        let store = manager.store.lock().await;
+        assert_eq!(store.accounts.len(), 1);
+        assert_eq!(
+            store.accounts["alice"].credential["token"]["refresh_token"],
+            "new-refresh"
+        );
+    }
+
+    #[tokio::test]
+    async fn quota_is_remembered_per_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let login = Arc::new(MemoryLogin::default());
+        let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login.clone());
+        add(&manager, "alice").await;
+        assert!(manager.last_quota("alice").await.is_none());
+        let quota = SubscriptionQuota::not_found("agy");
+        manager.record_quota("alice", &quota).await;
+        manager.record_quota("nobody", &quota).await;
+        // 存在账号文件里，重启后还在
+        let reopened = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+        assert_eq!(
+            reopened
+                .last_quota("alice")
+                .await
+                .map(|q| q.tool)
+                .as_deref(),
+            Some("agy")
+        );
+        assert_eq!(reopened.list().await.len(), 1);
+    }
+
     /// agy 1.5 自己写回钥匙串的格式：没有 id_token，只有 id_token_email 和 writer_id。
-    fn agy15_credential(sub: &str, access: &str) -> Value {
+    pub(super) fn agy15_credential(sub: &str, access: &str) -> Value {
         let mut credential = credential(sub, access);
         let object = credential.as_object_mut().unwrap();
         object.remove("id_token");
@@ -270,11 +496,13 @@ mod switching {
         let status = manager.status().await.unwrap();
         assert_eq!(status.current_account_id.as_deref(), Some("alice"));
         assert_eq!(status.accounts.len(), 2, "不会多出一个认不出的号");
-        // agy 续过的令牌照样收回来，查额度直接用
+        // agy 续过的令牌照样收回来
+        let store = manager.store.lock().await;
         assert_eq!(
-            manager.access_token("alice").await.unwrap(),
+            store.accounts["alice"].credential["token"]["access_token"],
             "renewed-by-agy15"
         );
+        drop(store);
         assert_eq!(*login.writes.lock().unwrap(), 0);
     }
 
@@ -287,7 +515,7 @@ mod switching {
         live["token"]["refresh_token"] = json!("another-refresh");
         live["id_token_email"] = json!("Alice@Example.com");
         set_live(&login, &live);
-        assert_eq!(manager.live_account_id().await.as_deref(), Some("alice"));
+        assert_eq!(manager.current_account_id().await.as_deref(), Some("alice"));
         let store = manager.store.lock().await;
         assert_eq!(
             store.accounts["alice"].credential["token"]["refresh_token"],
@@ -327,7 +555,7 @@ mod switching {
         let status = manager.status().await.unwrap();
         assert_eq!(status.current_account_id, None);
         assert_eq!(status.accounts.len(), 1);
-        assert_eq!(manager.live_account_id().await, None);
+        assert_eq!(manager.current_account_id().await, None);
 
         // 切走时照样收录回 accounts，不会当成不认识的登录存进 stash
         manager.switch_to("bob").await.unwrap();
@@ -344,7 +572,7 @@ mod switching {
             store.dismissed.push("alice".into());
             manager.persist(&store).unwrap();
         }
-        // 第一次经带 id_token 的旧格式或 userinfo 认出是谁时，顺手把邮箱补进 dismissed_emails
+        // 第一次经带 id_token 的旧格式认出是谁时，顺手把邮箱补进 dismissed_emails
         set_live(&login, &credential("alice", "a1"));
         let status = manager.status().await.unwrap();
         assert_eq!(status.current_account_id, None);
@@ -361,33 +589,6 @@ mod switching {
         let status = manager.status().await.unwrap();
         assert_eq!(status.current_account_id, None);
         assert!(status.accounts.is_empty());
-    }
-
-    #[tokio::test]
-    async fn stored_refreshed_token_is_not_overwritten_by_stale_keychain_login() {
-        let (_dir, login, manager) = manager();
-        add(&manager, "alice").await;
-        // 钥匙串里还是过期的旧令牌，CC Switch 查额度时已经续期并存在自己的副本里
-        set_live(&login, &agy15_credential("alice", "expired-in-keychain"));
-        {
-            let mut store = manager.store.lock().await;
-            let cred = &mut store.accounts.get_mut("alice").unwrap().credential;
-            cred["token"]["access_token"] = json!("refreshed-by-cc-switch");
-            cred["token"]["expiry"] = json!(in_an_hour());
-        }
-        assert_eq!(
-            manager
-                .status()
-                .await
-                .unwrap()
-                .current_account_id
-                .as_deref(),
-            Some("alice")
-        );
-        assert_eq!(
-            manager.access_token("alice").await.unwrap(),
-            "refreshed-by-cc-switch"
-        );
     }
 
     /// 真机钥匙串冒烟：读写一条测试专用的条目（不是 agy 那条），确认写入（macOS 经 `security -i`，
@@ -444,38 +645,800 @@ fn in_an_hour() -> String {
 }
 
 #[tokio::test]
-async fn quota_token_comes_from_the_stored_copy_while_fresh() {
-    let (_dir, _login, manager) = manager();
+async fn an_unreadable_account_file_is_kept_instead_of_overwritten() {
+    let (dir, login, manager) = manager();
+    add(&manager, "alice").await;
     add(&manager, "bob").await;
-    manager
-        .store
-        .lock()
-        .await
-        .accounts
-        .get_mut("bob")
-        .unwrap()
-        .credential["token"]["expiry"] = json!(in_an_hour());
-    assert_eq!(manager.access_token("bob").await.unwrap(), "fresh");
+    let store_path = dir.path().join(STORE_FILENAME);
+    let mut unreadable = std::fs::read(&store_path).unwrap();
+    unreadable.extend_from_slice(b"\n}");
+    std::fs::write(&store_path, &unreadable).unwrap();
+    set_live(&login, &credential("carol", "c1"));
+
+    let reopened = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login.clone());
+    reopened.status().await.unwrap();
+
+    assert!(
+        crate::test_support::dir_holds_file_with(dir.path(), &unreadable),
+        "the unreadable account file was overwritten"
+    );
 }
 
 #[tokio::test]
-async fn quota_token_is_refused_for_unknown_or_expired_accounts() {
-    let (_dir, _login, manager) = manager();
-    assert!(matches!(
-        manager.access_token("nobody").await,
-        Err(AccountQuotaError::NotFound)
-    ));
+async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
+    use crate::services::subscription::{CredentialStatus, QuotaTier};
+
+    let (_dir, login, manager) = manager();
+    add(&manager, "alice").await;
     add(&manager, "bob").await;
-    manager
-        .store
-        .lock()
-        .await
-        .accounts
-        .get_mut("bob")
-        .unwrap()
-        .requires_reauth = true;
-    assert!(matches!(
-        manager.access_token("bob").await,
-        Err(AccountQuotaError::NeedsReauth)
-    ));
+    *login.locked.lock().unwrap() = true;
+
+    let saved = SubscriptionQuota {
+        tool: "agy".into(),
+        credential_status: CredentialStatus::Valid,
+        credential_message: None,
+        success: true,
+        tiers: vec![QuotaTier {
+            name: "agy_gemini_five_hour".into(),
+            utilization: 35.0,
+            resets_at: Some("2026-10-21T04:16:37Z".into()),
+            used_value_usd: None,
+            max_value_usd: None,
+        }],
+        extra_usage: None,
+        reset_credits: None,
+        credits_balance: None,
+        plan_name: None,
+        error: None,
+        queried_at: Some(1_700_000_000_000),
+    };
+    manager.record_quota("alice", &saved).await;
+
+    let alice = manager.last_quota("alice").await.expect("stored snapshot");
+    assert!(alice.success);
+    assert_eq!(alice.queried_at, Some(1_700_000_000_000));
+    assert_eq!(alice.tiers.len(), 1);
+    assert!(manager.last_quota("bob").await.is_none());
+    assert!(manager.last_quota("missing").await.is_none());
+    assert_eq!(
+        *login.reads.lock().unwrap(),
+        0,
+        "读取本地快照不应触发钥匙串读取"
+    );
+    assert_eq!(*login.writes.lock().unwrap(), 0);
+}
+
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+mod running_guard_and_scope {
+    use super::*;
+
+    fn test_env() -> (
+        tempfile::TempDir,
+        tempfile::TempDir,
+        Arc<MemoryLogin>,
+        AgyAccountManager,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let desktop_dir = tempfile::tempdir().unwrap();
+        let login = Arc::new(MemoryLogin::default());
+        let manager = AgyAccountManager::with_test_env(
+            dir.path().to_path_buf(),
+            login.clone(),
+            Some(desktop_dir.path().to_path_buf()),
+        );
+        (dir, desktop_dir, login, manager)
+    }
+
+    #[tokio::test]
+    async fn switch_succeeds_and_clears_desktop_scope() {
+        let (_dir, desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        add(&manager, "bob").await;
+        let scope_file = desktop_dir
+            .path()
+            .join(keychain::DESKTOP_CREDENTIAL_SCOPE_FILENAME);
+        std::fs::write(&scope_file, "scope-alice").unwrap();
+
+        manager.switch_to("bob").await.unwrap();
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        assert!(!scope_file.exists());
+
+        // No-op switch to already-active account succeeds cleanly.
+        manager.switch_to("bob").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn start_login_absorbs_current_account_and_records_pending_flow() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+
+        let start = manager.start_login().await.unwrap();
+        assert!(!start.flow_id.is_empty());
+        assert!(manager.has_pending_login().await);
+        assert_eq!(manager.list().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn switch_clears_desktop_scope_and_syncs_fallback_only_after_verified_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let desktop_dir = tempfile::tempdir().unwrap();
+        let fallback_file = dir.path().join(keychain::STANDALONE_TOKEN_FILENAME);
+        let raw_keychain = Arc::new(MemoryLogin::default());
+        let login = Arc::new(keychain::AgyLogin::with_keychain(
+            fallback_file.clone(),
+            raw_keychain.clone(),
+        ));
+        let manager = AgyAccountManager::with_test_env(
+            dir.path().to_path_buf(),
+            login,
+            Some(desktop_dir.path().to_path_buf()),
+        );
+
+        let alice_cred = credential("alice", "a1");
+        let bob_cred = credential("bob", "fresh");
+        set_live(&raw_keychain, &alice_cred);
+        std::fs::write(&fallback_file, serde_json::to_vec(&alice_cred).unwrap()).unwrap();
+        add(&manager, "bob").await;
+        let scope_file = desktop_dir
+            .path()
+            .join(keychain::DESKTOP_CREDENTIAL_SCOPE_FILENAME);
+        std::fs::write(&scope_file, "scope-alice").unwrap();
+
+        // If post-write verification fails, scope file and fallback file stay untouched.
+        *raw_keychain.post_write_read_failures.lock().unwrap() = 2;
+        assert!(manager.switch_to("bob").await.is_err());
+        assert!(scope_file.exists());
+        assert_eq!(
+            keychain::decode(&std::fs::read_to_string(&fallback_file).unwrap()).unwrap(),
+            alice_cred
+        );
+
+        // Reset back to alice and perform a clean verified switch to bob -> scope cleared & fallback synced.
+        set_live(&raw_keychain, &alice_cred);
+        manager.switch_to("bob").await.unwrap();
+        assert_eq!(live_sub(&raw_keychain).as_deref(), Some("bob"));
+        assert!(!scope_file.exists());
+        assert_eq!(
+            keychain::decode(&std::fs::read_to_string(&fallback_file).unwrap()).unwrap(),
+            bob_cred
+        );
+    }
+
+    fn fallback_env() -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        Arc<MemoryLogin>,
+        AgyAccountManager,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let fallback_file = dir.path().join(keychain::STANDALONE_TOKEN_FILENAME);
+        let raw_keychain = Arc::new(MemoryLogin::default());
+        let login = Arc::new(keychain::AgyLogin::with_keychain(
+            fallback_file.clone(),
+            raw_keychain.clone(),
+        ));
+        let manager = AgyAccountManager::with_test_env(dir.path().join("data"), login, None);
+        (dir, fallback_file, raw_keychain, manager)
+    }
+
+    /// agy 里 `/logout` 后钥匙串空了，回退文件还留着 alice：不能把 alice 当成「已是当前号」
+    /// 跳过写钥匙串，否则打开 alice 的终端 agy 仍要求登录。
+    #[tokio::test]
+    async fn switch_writes_keychain_when_only_a_stale_fallback_file_holds_the_account() {
+        let (_dir, fallback_file, raw_keychain, manager) = fallback_env();
+        add(&manager, "alice").await;
+        std::fs::write(
+            &fallback_file,
+            serde_json::to_vec(&credential("alice", "old")).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(manager.status().await.unwrap().current_account_id, None);
+        manager.switch_to("alice").await.unwrap();
+        assert_eq!(live_sub(&raw_keychain).as_deref(), Some("alice"));
+        assert_eq!(*raw_keychain.writes.lock().unwrap(), 1);
+    }
+
+    /// 钥匙串是 alice、回退文件残留 bob 时添加账号：用户在 agy 里 `/logout` 后，
+    /// 不能把文件里的 bob 当成新登录提前收进来。
+    #[tokio::test]
+    async fn add_account_ignores_a_stale_fallback_file_after_logout() {
+        let (_dir, fallback_file, raw_keychain, manager) = fallback_env();
+        add(&manager, "bob").await;
+        set_live(&raw_keychain, &credential("alice", "a1"));
+        std::fs::write(
+            &fallback_file,
+            serde_json::to_vec(&credential("bob", "old")).unwrap(),
+        )
+        .unwrap();
+
+        let start = manager.start_login().await.unwrap();
+        *raw_keychain.value.lock().unwrap() = None;
+        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+
+        set_live(&raw_keychain, &credential("carol", "c1"));
+        let added = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(added.id, "carol");
+    }
+
+    #[tokio::test]
+    async fn poll_login_same_account_with_same_refresh_token_completes_after_seeing_logged_out() {
+        let (_dir, desktop_dir, login, manager) = test_env();
+        let scope_file = desktop_dir
+            .path()
+            .join(keychain::DESKTOP_CREDENTIAL_SCOPE_FILENAME);
+        std::fs::write(&scope_file, "scope-alice").unwrap();
+
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login().await.unwrap();
+        assert!(manager.has_pending_login().await);
+        assert!(login.value.lock().unwrap().is_none());
+
+        // Keychain is empty while user signs in -> keep polling.
+        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+
+        // User signs back into the same Google account returning the same refresh_token -> completes!
+        set_live(&login, &credential("alice", "a2"));
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.id, "alice");
+        assert!(!scope_file.exists());
+        assert!(!manager.has_pending_login().await);
+    }
+
+    #[tokio::test]
+    async fn start_login_clears_keychain_and_cancel_restores_previous_login() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        let alice = credential("alice", "a1");
+        set_live(&login, &alice);
+
+        let start = manager.start_login().await.unwrap();
+        assert!(login.value.lock().unwrap().is_none());
+        assert_eq!(
+            last_known_status().unwrap().current_account_id,
+            None,
+            "clearing keychain clears active sign-in status while pending"
+        );
+
+        assert!(manager.cancel_login(&start.flow_id).await);
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(
+            last_known_status().unwrap().current_account_id.as_deref(),
+            Some("alice")
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_login_does_not_overwrite_a_new_login() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login().await.unwrap();
+        assert!(login.value.lock().unwrap().is_none());
+
+        set_live(&login, &credential("bob", "b1"));
+        assert!(manager.cancel_login(&start.flow_id).await);
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+    }
+
+    #[tokio::test]
+    async fn restarting_login_preserves_original_restore_credential() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        let first = manager.start_login().await.unwrap();
+        assert!(login.value.lock().unwrap().is_none());
+
+        let second = manager.start_login().await.unwrap();
+        assert!(!manager.cancel_login(&first.flow_id).await);
+        assert!(manager.cancel_login(&second.flow_id).await);
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+    }
+
+    #[tokio::test]
+    async fn expired_login_restores_previous_login_when_keychain_is_empty() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login().await.unwrap();
+        assert!(login.value.lock().unwrap().is_none());
+
+        {
+            let mut pending = manager.pending.lock().await;
+            pending.get_mut(&start.flow_id).unwrap().deadline =
+                Instant::now() - Duration::from_secs(1);
+        }
+
+        assert!(manager.poll_login(&start.flow_id).await.is_err());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+    }
+
+    #[tokio::test]
+    async fn identify_prefers_exact_sub_match_and_falls_back_to_id_token_email_without_duplicates()
+    {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+
+        // Existing account stored by email:<address> (e.g. from agy 1.5 without id_token).
+        set_live(&login, &switching::agy15_credential("alice", "a1"));
+        let status = manager.status().await.unwrap();
+        assert_eq!(
+            status.current_account_id.as_deref(),
+            Some("email:alice@example.com")
+        );
+
+        // Re-signing in with a credential that has id_token (sub + email) matches existing email account
+        // via id_token.email fallback without creating a duplicate account.
+        let mut with_id_token = credential("alice-sub", "a2");
+        with_id_token["id_token"] = json!(id_token("alice-sub", "alice@example.com"));
+        set_live(&login, &with_id_token);
+        let status = manager.status().await.unwrap();
+        assert_eq!(status.accounts.len(), 1);
+        assert_eq!(
+            status.current_account_id.as_deref(),
+            Some("email:alice@example.com")
+        );
+
+        // Conversely, when an account is stored under its `sub` key and another account shares email
+        // or no email match is needed, exact `sub` match takes priority over `email:` heuristic.
+        let mut store = manager.store.lock().await;
+        let sub_cred = credential("bob-sub", "b1");
+        let bob_claims = identity::identity(sub_cred["id_token"].as_str().unwrap()).unwrap();
+        upsert(&mut store, sub_cred, &bob_claims);
+        // Simulate an email-keyed entry with the same email inserted earlier.
+        let mut dup_email_cred = switching::agy15_credential("bob-sub", "b0");
+        dup_email_cred["token"]["refresh_token"] = json!("refresh-bob-old");
+        let dup_claims = identity::IdentityClaims {
+            sub: Some(identity::email_account_id("bob-sub@example.com")),
+            email: Some("bob-sub@example.com".into()),
+            name: None,
+            picture: None,
+        };
+        upsert(&mut store, dup_email_cred, &dup_claims);
+        drop(store);
+
+        let mut fresh_bob = credential("bob-sub", "b2");
+        fresh_bob["token"]["refresh_token"] = json!("refresh-bob-old");
+        set_live(&login, &fresh_bob);
+        let status = manager.status().await.unwrap();
+        assert_eq!(status.current_account_id.as_deref(), Some("bob-sub"));
+    }
+
+    #[tokio::test]
+    async fn poll_login_reports_scope_cleanup_failure_and_can_retry() {
+        let (_dir, desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login().await.unwrap();
+        set_live(&login, &credential("bob", "fresh"));
+        let scope = desktop_dir
+            .path()
+            .join(keychain::DESKTOP_CREDENTIAL_SCOPE_FILENAME);
+        std::fs::create_dir(&scope).unwrap();
+
+        assert!(matches!(
+            manager.poll_login(&start.flow_id).await.unwrap_err(),
+            AppError::Localized { key, .. } if key == "agy.account.desktop_scope_cleanup_failed"
+        ));
+        assert!(manager.has_pending_login().await);
+        std::fs::remove_dir(&scope).unwrap();
+        std::fs::write(&scope, "scope-alice").unwrap();
+        let writes_before = *login.writes.lock().unwrap();
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.id, "bob");
+        assert!(!scope.exists());
+        assert!(!manager.has_pending_login().await);
+        assert_eq!(*login.writes.lock().unwrap(), writes_before);
+    }
+
+    #[tokio::test]
+    async fn poll_login_reports_fallback_failure_and_can_retry_after_restart() {
+        let (dir, desktop_dir, keychain, _manager) = test_env();
+        let file = dir.path().join(keychain::STANDALONE_TOKEN_FILENAME);
+        set_live(&keychain, &credential("alice", "a1"));
+        let login = Arc::new(keychain::AgyLogin::with_keychain(
+            file.clone(),
+            keychain.clone(),
+        ));
+        let manager = AgyAccountManager::with_test_env(
+            dir.path().to_path_buf(),
+            login.clone(),
+            Some(desktop_dir.path().to_path_buf()),
+        );
+        let start = manager.start_login().await.unwrap();
+        set_live(&keychain, &credential("bob", "fresh"));
+        std::fs::create_dir(&file).unwrap();
+        assert!(matches!(
+            manager.poll_login(&start.flow_id).await.unwrap_err(),
+            AppError::Localized { key, .. } if key == "agy.account.fallback_sync_failed"
+        ));
+        assert!(manager.has_pending_login().await);
+
+        let reopened = AgyAccountManager::with_test_env(
+            dir.path().to_path_buf(),
+            login,
+            Some(desktop_dir.path().to_path_buf()),
+        );
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(
+            &file,
+            serde_json::to_vec(&credential("alice", "a1")).unwrap(),
+        )
+        .unwrap();
+        set_live(&keychain, &credential("bob", "refreshed"));
+        let writes_before = *keychain.writes.lock().unwrap();
+        reopened.switch_to("bob").await.unwrap();
+        assert_eq!(*keychain.writes.lock().unwrap(), writes_before);
+        assert_eq!(
+            keychain::decode(&std::fs::read_to_string(&file).unwrap()).unwrap(),
+            credential("bob", "refreshed")
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_scope_cleanup_is_reported_and_retried_after_restart() {
+        let (dir, desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        add(&manager, "bob").await;
+        let scope = desktop_dir
+            .path()
+            .join(keychain::DESKTOP_CREDENTIAL_SCOPE_FILENAME);
+        // A directory at the file path deterministically makes remove_file fail.
+        std::fs::create_dir(&scope).unwrap();
+
+        assert!(manager.switch_to("bob").await.is_err());
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        assert!(scope.exists());
+
+        let reopened = AgyAccountManager::with_test_env(
+            dir.path().to_path_buf(),
+            login.clone(),
+            Some(desktop_dir.path().to_path_buf()),
+        );
+        assert!(reopened.switch_to("bob").await.is_err());
+        std::fs::remove_dir(&scope).unwrap();
+        std::fs::write(&scope, "scope-alice").unwrap();
+        // Keep a token refreshed by agy since the partial switch.
+        set_live(&login, &credential("bob", "refreshed"));
+        let writes_before = *login.writes.lock().unwrap();
+        reopened.switch_to("bob").await.unwrap();
+        assert!(!scope.exists());
+        assert_eq!(*login.writes.lock().unwrap(), writes_before);
+        assert_eq!(
+            keychain::decode(&login.read().unwrap().unwrap()).unwrap()["token"]["access_token"],
+            "refreshed"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_fallback_sync_is_reported_and_retried_after_restart() {
+        let (dir, desktop_dir, keychain, _manager) = test_env();
+        let fallback_dir = tempfile::tempdir().unwrap();
+        let file = fallback_dir
+            .path()
+            .join(keychain::STANDALONE_TOKEN_FILENAME);
+        std::fs::create_dir(&file).unwrap();
+        set_live(&keychain, &credential("alice", "a1"));
+        let login = Arc::new(keychain::AgyLogin::with_keychain(
+            file.clone(),
+            keychain.clone(),
+        ));
+        let manager = AgyAccountManager::with_test_env(
+            dir.path().to_path_buf(),
+            login.clone(),
+            Some(desktop_dir.path().to_path_buf()),
+        );
+        add(&manager, "bob").await;
+        let scope = desktop_dir
+            .path()
+            .join(keychain::DESKTOP_CREDENTIAL_SCOPE_FILENAME);
+        std::fs::write(&scope, "scope-alice").unwrap();
+
+        assert!(manager.switch_to("bob").await.is_err());
+        assert_eq!(live_sub(&keychain).as_deref(), Some("bob"));
+        assert_eq!(std::fs::read_to_string(&scope).unwrap(), "scope-alice");
+
+        let reopened = AgyAccountManager::with_test_env(
+            dir.path().to_path_buf(),
+            login,
+            Some(desktop_dir.path().to_path_buf()),
+        );
+        // A partially completed switch must not take the current-account no-op path.
+        assert!(reopened.switch_to("bob").await.is_err());
+        assert!(file.is_dir());
+
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(
+            &file,
+            serde_json::to_vec(&credential("alice", "a1")).unwrap(),
+        )
+        .unwrap();
+        set_live(&keychain, &credential("bob", "refreshed"));
+        let writes_before = *keychain.writes.lock().unwrap();
+        reopened.switch_to("bob").await.unwrap();
+        assert_eq!(
+            keychain::decode(&std::fs::read_to_string(&file).unwrap()).unwrap(),
+            credential("bob", "refreshed")
+        );
+        assert!(!scope.exists());
+        assert_eq!(*keychain.writes.lock().unwrap(), writes_before);
+        // Completed switches are once again no-ops.
+        reopened.switch_to("bob").await.unwrap();
+    }
+
+    #[test]
+    fn macos_process_paths_with_spaces_are_not_split_into_arguments() {
+        for path in [
+            "/Users/Jane Doe/.local/bin/agy",
+            "/Volumes/Development Tools/agy",
+        ] {
+            assert!(
+                classify_unix_process_lines([path].into_iter()).cli,
+                "{path}"
+            );
+        }
+        for path in [
+            "/Users/Jane Doe/.gemini/antigravity/bin/language_server_macos_arm64",
+            "/Applications/Google Apps/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper",
+        ] {
+            assert!(classify_unix_process_lines([path].into_iter()).desktop, "{path}");
+        }
+        assert!(!classify_unix_process_lines(
+            [
+                "/Users/Jane Doe/Applications/Antigravity-IDE.app/Contents/MacOS/Antigravity",
+                "/Users/Jane Doe/.windsurf/bin/language_server_macos_arm64",
+            ]
+            .into_iter()
+        )
+        .any());
+    }
+
+    #[test]
+    fn windows_process_paths_distinguish_ide_from_desktop() {
+        for path in [
+            r"C:\Program Files\Antigravity-IDE\Antigravity.exe",
+            r"C:\Users\Jane Doe\Antigravity IDE\Antigravity.exe",
+            r"C:\PROGRAM FILES\ANTIGRAVITY-IDE\antigravity.EXE",
+        ] {
+            let state =
+                classify_windows_processes([("Antigravity.exe".into(), 1)], |_| Some(path.into()));
+            assert!(!state.any(), "IDE must not block account switching: {path}");
+        }
+        let entries = [
+            ("Antigravity.exe".into(), 1),
+            ("Antigravity.exe".into(), 2),
+            ("agy.exe".into(), 3),
+            ("node.exe".into(), 4),
+        ];
+        let state = classify_windows_processes(entries, |pid| match pid {
+            1 => Some(r"C:\Program Files\Antigravity-IDE\Antigravity.exe".into()),
+            2 => Some(r"C:\Users\Jane Doe\Antigravity\Antigravity.exe".into()),
+            _ => panic!("only desktop candidates need a path lookup"),
+        });
+        assert_eq!(
+            state,
+            AgyRunningState {
+                cli: true,
+                desktop: true
+            }
+        );
+        assert!(
+            classify_windows_processes([("Antigravity.exe".into(), 1)], |_| None).desktop,
+            "an unreadable image path must not disable the running-process guard"
+        );
+        for (path, desktop) in [
+            (
+                r"C:\Program Files\Antigravity-IDE\language_server_windows_x64.exe",
+                false,
+            ),
+            (
+                r"C:\Program Files\Antigravity IDE\language_server_windows_x64.exe",
+                false,
+            ),
+            (
+                r"C:\Users\Jane Doe\Antigravity\language_server_windows_x64.exe",
+                true,
+            ),
+            (
+                r"C:\Program Files\Windsurf\language_server_windows_x64.exe",
+                false,
+            ),
+        ] {
+            let state =
+                classify_windows_processes([("language_server_windows_x64.exe".into(), 1)], |_| {
+                    Some(path.into())
+                });
+            assert_eq!(state.desktop, desktop, "{path}");
+        }
+    }
+
+    #[test]
+    fn process_classification_handles_windows_and_unix_processes() {
+        let tasklist = r#""System Idle Process","0","Services","0","8 K"
+"agy.exe","1024","Console","1","45,000 K"
+"Antigravity.exe","2048","Console","1","220,000 K"
+"language_server_windows_x64.exe","4096","Console","1","180,000 K"
+"language_server.exe","8192","Console","1","160,000 K"
+"#;
+        let entries = parse_windows_tasklist_entries(tasklist);
+        assert_eq!(
+            entries,
+            vec![
+                ("System Idle Process".to_string(), 0),
+                ("agy.exe".to_string(), 1024),
+                ("Antigravity.exe".to_string(), 2048),
+                ("language_server_windows_x64.exe".to_string(), 4096),
+                ("language_server.exe".to_string(), 8192),
+            ]
+        );
+        assert_eq!(
+            classify_windows_image_name("agy.exe"),
+            WindowsProcessKind::Cli
+        );
+        assert_eq!(
+            classify_windows_image_name("antigravity.EXE"),
+            WindowsProcessKind::Desktop
+        );
+        assert_eq!(
+            classify_windows_image_name("language_server_windows_x64.exe"),
+            WindowsProcessKind::LanguageServer
+        );
+        assert_eq!(
+            classify_windows_image_name("language_server.exe"),
+            WindowsProcessKind::LanguageServer
+        );
+        assert_eq!(
+            classify_windows_image_name("node.exe"),
+            WindowsProcessKind::Other
+        );
+
+        assert_eq!(
+            classify_unix_process_lines(
+                ["/Applications/Antigravity-IDE.app/Contents/MacOS/Antigravity"].into_iter()
+            ),
+            AgyRunningState {
+                cli: false,
+                desktop: false
+            }
+        );
+        assert_eq!(
+            classify_unix_process_lines(
+                ["/Applications/Antigravity.app/Contents/MacOS/Electron"].into_iter()
+            ),
+            AgyRunningState {
+                cli: false,
+                desktop: true
+            }
+        );
+        assert_eq!(
+            classify_unix_process_lines(
+                ["/Users/me/.windsurf/bin/language_server_macos_arm64"].into_iter()
+            ),
+            AgyRunningState {
+                cli: false,
+                desktop: false
+            }
+        );
+        assert_eq!(
+            classify_unix_process_lines(
+                [
+                    "/usr/local/bin/agy",
+                    "/Users/me/.gemini/antigravity/bin/language_server_macos_arm64"
+                ]
+                .into_iter()
+            ),
+            AgyRunningState {
+                cli: true,
+                desktop: true
+            }
+        );
+
+        // Linux ps -axo args= lines with CLI flags and IDE paths.
+        assert_eq!(
+            classify_unix_process_lines(
+                [
+                    "/usr/bin/agy --model gemini-3.1",
+                    "/opt/antigravity/language_server_linux_x64 --port 1234"
+                ]
+                .into_iter()
+                .map(unix_executable_token)
+            ),
+            AgyRunningState {
+                cli: true,
+                desktop: true
+            }
+        );
+        assert_eq!(
+            classify_unix_process_lines(
+                [
+                    "/home/u/.gemini/antigravity-ide/bin/language_server_linux_x64 --port 1",
+                    "/Applications/Antigravity IDE.app/Contents/MacOS/Antigravity"
+                ]
+                .into_iter()
+                .map(unix_executable_token)
+            ),
+            AgyRunningState {
+                cli: false,
+                desktop: false
+            }
+        );
+
+        // Windows Desktop executable path checks (legacy language_server_windows*.exe & new language_server.exe).
+        assert!(is_antigravity_desktop_language_server_path(
+            r"C:\Users\me\AppData\Local\Programs\Antigravity\resources\app\bin\language_server_windows_x64.exe"
+        ));
+        assert!(is_antigravity_desktop_language_server_path(
+            r"C:\Users\me\AppData\Local\Programs\Antigravity\resources\app\extensions\antigravity\bin\language_server.exe"
+        ));
+        assert!(!is_antigravity_desktop_language_server_path(
+            r"C:\Users\me\AppData\Local\Programs\Windsurf\language_server.exe"
+        ));
+        assert!(!is_antigravity_desktop_language_server_path(
+            r"C:\Users\me\AppData\Local\Programs\Windsurf\language_server_windows_x64.exe"
+        ));
+        assert!(!is_antigravity_desktop_language_server_path(
+            r"C:\Users\me\.gemini\antigravity-ide\bin\language_server_windows_x64.exe"
+        ));
+        assert!(!is_antigravity_desktop_language_server_path(
+            r"C:\Users\me\.gemini\antigravity-ide\bin\language_server.exe"
+        ));
+    }
+
+    #[test]
+    fn saving_new_provider_binding_rolls_back_db_when_switch_fails() {
+        use crate::app_config::AppType;
+        use crate::database::Database;
+        use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
+        use crate::services::provider::agy_direct::save_from_editor;
+        use crate::store::AppState;
+
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        tauri::async_runtime::block_on(add(&manager, "bob"));
+        tauri::async_runtime::block_on(async {
+            manager
+                .store
+                .lock()
+                .await
+                .accounts
+                .get_mut("bob")
+                .unwrap()
+                .requires_reauth = true;
+        });
+
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let mut alice_card =
+            Provider::with_id("official".into(), "Antigravity".into(), json!({}), None);
+        alice_card.category = Some("official".into());
+        alice_card.meta = Some(ProviderMeta {
+            auth_binding: Some(AuthBinding {
+                source: AuthBindingSource::ManagedAccount,
+                auth_provider: Some("agy_oauth".into()),
+                account_id: Some("alice".into()),
+            }),
+            ..Default::default()
+        });
+        state.db.save_provider(&AppType::Agy, &alice_card).unwrap();
+
+        let mut bob_card = alice_card.clone();
+        bob_card
+            .meta
+            .as_mut()
+            .unwrap()
+            .auth_binding
+            .as_mut()
+            .unwrap()
+            .account_id = Some("bob".into());
+        assert!(save_from_editor(&state, &manager, bob_card).is_err());
+
+        // DB row must remain bound to alice and keychain must stay on alice.
+        let persisted = state
+            .db
+            .get_provider_by_id("official", &AppType::Agy)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            persisted
+                .meta
+                .as_ref()
+                .and_then(|m| m.managed_account_id_for("agy_oauth"))
+                .as_deref(),
+            Some("alice")
+        );
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+    }
 }

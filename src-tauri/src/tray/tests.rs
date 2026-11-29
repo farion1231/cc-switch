@@ -49,6 +49,7 @@ fn an_unreadable_provider_is_left_out_of_the_tray_instead_of_breaking_it() {
         &AppType::Codex,
         None,
         &[],
+        &TrayAccountLabels::default(),
     )
     .expect("the tray still builds");
     let ids: Vec<&str> = snapshot.providers.iter().map(|p| p.id.as_str()).collect();
@@ -92,6 +93,7 @@ fn the_tray_still_builds_when_the_provider_in_use_is_unreadable() {
             &AppType::Codex,
             None,
             &[],
+            &TrayAccountLabels::default(),
         )
         .expect("the tray still builds")
     };
@@ -126,7 +128,7 @@ fn tray_id_is_unique_to_app() {
 
 #[test]
 fn tray_lists_switch_apps_in_sidebar_order_without_additive_apps() {
-    let names: Vec<&str> = TRAY_APPS.iter().map(app_display_name).collect();
+    let names: Vec<&str> = TRAY_APPS.iter().map(AppType::display_name).collect();
     assert_eq!(
         names,
         [
@@ -254,34 +256,44 @@ fn locale_matches_language_and_chinese_region_boundaries() {
 }
 
 #[test]
-fn locale_maps_korean_without_matching_other_language_subtags() {
-    for locale in ["ko", "ko-KR", "ko-KP", "KO-kr"] {
-        assert_eq!(map_locale_to_tray_language(locale), "ko");
-    }
-    for locale in ["kok", "kok-IN", "kos"] {
-        assert_eq!(map_locale_to_tray_language(locale), "en");
-    }
-}
-
-#[test]
-fn locale_maps_russian_without_matching_other_language_subtags() {
-    for locale in ["ru", "ru-RU", "ru-UA", "RU-ru"] {
-        assert_eq!(map_locale_to_tray_language(locale), "ru");
-    }
-    // 卢森尼亚语 rue、Rupuni 等以 ru 开头但不是俄语，按不支持的语言回落英文
-    for locale in ["rue", "rue-UA", "rup"] {
-        assert_eq!(map_locale_to_tray_language(locale), "en");
-    }
-}
-
-#[test]
-fn locale_maps_german_without_matching_other_language_subtags() {
-    for locale in ["de", "de-DE", "de-AT", "de-CH", "DE-de"] {
-        assert_eq!(map_locale_to_tray_language(locale), "de");
-    }
-    // 下索布语 dsb、Delaware 语 del 等不是德语，按不支持的语言回落英文
-    for locale in ["dsb", "del", "den-CA"] {
-        assert_eq!(map_locale_to_tray_language(locale), "en");
+fn locale_maps_without_matching_other_language_subtags() {
+    let cases: [(&str, &str, &[&str], &[&str]); 3] = [
+        (
+            "locale_maps_korean_without_matching_other_language_subtags",
+            "ko",
+            &["ko", "ko-KR", "ko-KP", "KO-kr"],
+            &["kok", "kok-IN", "kos"],
+        ),
+        // 卢森尼亚语 rue、Rupuni 等以 ru 开头但不是俄语，按不支持的语言回落英文
+        (
+            "locale_maps_russian_without_matching_other_language_subtags",
+            "ru",
+            &["ru", "ru-RU", "ru-UA", "RU-ru"],
+            &["rue", "rue-UA", "rup"],
+        ),
+        // 下索布语 dsb、Delaware 语 del 等不是德语，按不支持的语言回落英文
+        (
+            "locale_maps_german_without_matching_other_language_subtags",
+            "de",
+            &["de", "de-DE", "de-AT", "de-CH", "DE-de"],
+            &["dsb", "del", "den-CA"],
+        ),
+    ];
+    for (case, language, locales, unrelated) in cases {
+        for locale in locales {
+            assert_eq!(
+                map_locale_to_tray_language(locale),
+                language,
+                "{case}: {locale}"
+            );
+        }
+        for locale in unrelated {
+            assert_eq!(
+                map_locale_to_tray_language(locale),
+                "en",
+                "{case}: {locale}"
+            );
+        }
     }
 }
 
@@ -340,6 +352,68 @@ fn mode_names_follow_the_v7_terms_in_every_language() {
 }
 
 // ─── 额度文字 ───
+
+fn script_provider(template_type: &str, provider_type: Option<&str>) -> Provider {
+    serde_json::from_value(serde_json::json!({
+        "id": "script",
+        "name": "Script",
+        "settingsConfig": {},
+        "meta": {
+            "providerType": provider_type,
+            "usage_script": {
+                "enabled": true,
+                "language": "javascript",
+                "code": "",
+                "templateType": template_type
+            }
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn manual_only_quota_skips_official_accounts_but_not_third_party_scripts() {
+    let any_provider = script_provider("balance", None);
+    let official = [
+        TrayUsageSource::ManagedCodex("acct".into()),
+        TrayUsageSource::ClaudeAccount("acct".into()),
+        TrayUsageSource::Subscription,
+    ];
+    for source in &official {
+        assert!(auto_refresh_allowed(source, &any_provider, false));
+        assert!(!auto_refresh_allowed(source, &any_provider, true));
+    }
+
+    // 脚本路径里查官方账号的：Copilot 卡、xAI OAuth（官方订阅模板）。
+    let copilot = script_provider("github_copilot", Some("github_copilot"));
+    let xai = script_provider("official_subscription", Some("xai_oauth"));
+    for provider in [&copilot, &xai] {
+        assert_eq!(
+            tray_usage_source(&AppType::Claude, provider),
+            Some(TrayUsageSource::Script)
+        );
+        assert!(auto_refresh_allowed(
+            &TrayUsageSource::Script,
+            provider,
+            false
+        ));
+        assert!(!auto_refresh_allowed(
+            &TrayUsageSource::Script,
+            provider,
+            true
+        ));
+    }
+
+    // 第三方余额 / 套餐脚本不是官方账号，照常刷新。
+    for template in ["balance", "token_plan", "custom"] {
+        let provider = script_provider(template, None);
+        assert!(auto_refresh_allowed(
+            &TrayUsageSource::Script,
+            &provider,
+            true
+        ));
+    }
+}
 
 fn make_quota(tool: &str, success: bool, tiers: Vec<QuotaTier>) -> SubscriptionQuota {
     SubscriptionQuota {
@@ -517,6 +591,39 @@ fn fable_stays_separate_and_weekly_aliases_use_the_highest() {
     assert_eq!(
         texts,
         ["5-hour 88% left", "Weekly 5% left", "Fable 70% left"]
+    );
+}
+
+#[test]
+fn kimi_monthly_pools_stay_separate_in_the_tray() {
+    let quota = make_quota(
+        "kimi_oauth",
+        true,
+        vec![
+            tier(TIER_FIVE_HOUR, 23.0),
+            tier("kimi_monthly_total", 40.0),
+            tier("kimi_monthly_code", 35.0),
+        ],
+    );
+    assert_eq!(
+        sub_title(&en(), &quota).as_deref(),
+        Some("5-hour 77% left · Monthly total 60% left · Monthly coding 65% left")
+    );
+    let result = usage_result(
+        true,
+        vec![
+            usage_data(Some(TIER_FIVE_HOUR), 23.0),
+            usage_data(Some("kimi_monthly_total"), 40.0),
+            usage_data(Some("kimi_monthly_code"), 35.0),
+        ],
+    );
+    let Some(QuotaView::Lines(lines)) = format_script_result(&zh(), &result) else {
+        panic!("expected lines");
+    };
+    let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["5 小时剩余 77%", "月总额度剩余 60%", "月编程额度剩余 65%"]
     );
 }
 
@@ -793,9 +900,177 @@ fn claude_bound_provider(account_id: Option<&str>, enabled: Option<bool>) -> Pro
     .unwrap()
 }
 
+fn grok_official_provider(account_id: Option<&str>, enabled: Option<bool>) -> Provider {
+    serde_json::from_value(serde_json::json!({
+        "id": "grok-bound",
+        "name": "Grok Official",
+        "settingsConfig": {"config": ""},
+        "category": "official",
+        "meta": {
+            "authBinding": account_id.map(|id| serde_json::json!({
+                "source": "managed_account",
+                "authProvider": "xai_oauth",
+                "accountId": id
+            })),
+            "usage_script": enabled.map(|enabled| serde_json::json!({
+                "enabled": enabled,
+                "language": "javascript",
+                "code": "",
+                "templateType": "official_subscription"
+            }))
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn grok_bound_card_tray_usage_defaults_on_and_reads_its_account() {
+    for enabled in [Some(true), None] {
+        assert_eq!(
+            tray_usage_source(
+                &AppType::GrokBuild,
+                &grok_official_provider(Some(" user-1 "), enabled)
+            ),
+            Some(TrayUsageSource::XaiAccount("user-1".to_string()))
+        );
+    }
+    assert_eq!(
+        tray_usage_source(
+            &AppType::GrokBuild,
+            &grok_official_provider(Some("user-1"), Some(false))
+        ),
+        None
+    );
+    // 没绑账号的官方卡照旧读 Grok CLI 登录的订阅缓存
+    assert_eq!(
+        tray_usage_source(
+            &AppType::GrokBuild,
+            &grok_official_provider(None, Some(true))
+        ),
+        Some(TrayUsageSource::Subscription)
+    );
+}
+
+#[test]
+fn grok_bound_card_tray_quota_comes_from_the_account_cache_only() {
+    let cache = UsageCache::new();
+    let texts = TrayTexts::from_language("zh");
+    let source = TrayUsageSource::XaiAccount("user-1".to_string());
+    // 应用级订阅缓存里有别人的额度，也不能拿来显示
+    let mut other = crate::services::subscription::SubscriptionQuota::not_found("grokbuild");
+    other.success = true;
+    cache.put_subscription(AppType::GrokBuild, other);
+    assert!(cached_usage_view(
+        &cache,
+        &texts,
+        &AppType::GrokBuild,
+        "grok-bound",
+        Some(&source)
+    )
+    .is_none());
+}
+
+fn xai_oauth_provider(account_id: Option<&str>, enabled: Option<bool>) -> Provider {
+    serde_json::from_value(serde_json::json!({
+        "id": "codex-xai",
+        "name": "xAI (Grok) OAuth",
+        "settingsConfig": {"auth": {}, "config": ""},
+        "category": "third_party",
+        "meta": {
+            "providerType": "xai_oauth",
+            "authBinding": account_id.map(|id| serde_json::json!({
+                "source": "managed_account",
+                "authProvider": "xai_oauth",
+                "accountId": id
+            })),
+            "usage_script": enabled.map(|enabled| serde_json::json!({
+                "enabled": enabled,
+                "language": "javascript",
+                "code": "",
+                "templateType": "official_subscription"
+            }))
+        }
+    }))
+    .unwrap()
+}
+
+/// #9899：Codex（含聚合成员）里的 xAI OAuth 卡，托盘按它的 xAI 账号读卡片查到的额度，
+/// 不再要求另开用量脚本。
+#[test]
+fn xai_oauth_card_tray_quota_reads_its_account_cache() {
+    for app in [AppType::Codex, AppType::Claude] {
+        for enabled in [None, Some(true)] {
+            assert_eq!(
+                tray_usage_source(&app, &xai_oauth_provider(Some(" xai-1 "), enabled)),
+                Some(TrayUsageSource::XaiAccount("xai-1".to_string()))
+            );
+        }
+        assert_eq!(
+            tray_usage_source(&app, &xai_oauth_provider(Some("xai-1"), Some(false))),
+            None
+        );
+    }
+
+    let cache = UsageCache::new();
+    let source = tray_usage_source(&AppType::Codex, &xai_oauth_provider(Some("xai-1"), None));
+    let view = || cached_usage_view(&cache, &en(), &AppType::Codex, "codex-xai", source.as_ref());
+    assert_eq!(view(), None);
+    cache.put_xai_account(
+        "xai-1".to_string(),
+        make_quota("xai_oauth", true, vec![tier(TIER_FIVE_HOUR, 25.0)]),
+    );
+    assert_eq!(
+        title(view()).map(|(text, _)| text).as_deref(),
+        Some("5-hour 75% left")
+    );
+}
+
+#[test]
+fn grok_official_card_hint_shows_only_its_bound_account() {
+    let accounts = TrayAccountLabels {
+        xai: ManagedAccountLabels::from_parts((
+            HashMap::from([
+                ("xai-default".to_string(), "default@x.ai".to_string()),
+                ("user-1".to_string(), "bound@x.ai".to_string()),
+            ]),
+            Some("xai-default".to_string()),
+        )),
+        ..Default::default()
+    };
+    let with_site = |mut provider: Provider| {
+        provider.website_url = Some("https://x.ai/grok".to_string());
+        provider
+    };
+
+    let mut bound = with_site(grok_official_provider(Some(" user-1 "), None));
+    assert_eq!(
+        provider_hint(&AppType::GrokBuild, &bound, &accounts).as_deref(),
+        Some("bound@x.ai")
+    );
+    bound.notes = Some("Personal".to_string());
+    assert_eq!(
+        provider_hint(&AppType::GrokBuild, &bound, &accounts).as_deref(),
+        Some("Personal")
+    );
+
+    // 绑定的账号已删除、或没绑账号（跟随 Grok CLI 登录）：不回落授权中心默认账号
+    for provider in [
+        grok_official_provider(Some("deleted"), None),
+        grok_official_provider(None, None),
+    ] {
+        assert_eq!(
+            provider_hint(&AppType::GrokBuild, &with_site(provider), &accounts).as_deref(),
+            Some("x.ai")
+        );
+    }
+}
+
 #[test]
 fn claude_bound_card_hint_shows_account_unless_noted() {
-    let accounts = HashMap::from([("acct-1".to_string(), "me@example.com".to_string())]);
+    let accounts = TrayAccountLabels {
+        claude: HashMap::from([("acct-1".to_string(), "me@example.com".to_string())]),
+        ..Default::default()
+    };
     let mut provider = claude_bound_provider(Some("acct-1"), None);
     provider.website_url = Some("https://www.anthropic.com".to_string());
     assert_eq!(
@@ -816,6 +1091,275 @@ fn claude_bound_card_hint_shows_account_unless_noted() {
         provider_hint(&AppType::Claude, &missing, &accounts).as_deref(),
         Some("www.anthropic.com")
     );
+}
+
+#[test]
+fn managed_oauth_card_hints_show_account_instead_of_website() {
+    let accounts = TrayAccountLabels {
+        codex: ManagedAccountLabels::from_parts((
+            HashMap::from([
+                (
+                    "codex-default".to_string(),
+                    "default@openai.test".to_string(),
+                ),
+                ("codex-work".to_string(), "work@openai.test".to_string()),
+            ]),
+            Some("codex-default".to_string()),
+        )),
+        copilot: ManagedAccountLabels::from_parts((
+            HashMap::from([
+                ("gh-1".to_string(), "octocat".to_string()),
+                ("gh-2".to_string(), "hubot".to_string()),
+            ]),
+            Some("gh-1".to_string()),
+        )),
+        xai: ManagedAccountLabels::from_parts((
+            HashMap::from([
+                ("xai-1".to_string(), "grok@x.ai".to_string()),
+                ("xai-2".to_string(), "work@x.ai".to_string()),
+            ]),
+            Some("xai-1".to_string()),
+        )),
+        ..Default::default()
+    };
+
+    // Codex 官方卡：绑了托管账号就显示账号，缺失不回落默认账号，手动备注优先
+    let mut codex_bound = codex_provider(Some("codex-work"), None);
+    codex_bound.website_url = Some("https://chatgpt.com/codex".to_string());
+    assert_eq!(
+        provider_hint(&AppType::Codex, &codex_bound, &accounts).as_deref(),
+        Some("work@openai.test")
+    );
+    codex_bound.notes = Some("Personal".to_string());
+    assert_eq!(
+        provider_hint(&AppType::Codex, &codex_bound, &accounts).as_deref(),
+        Some("Personal")
+    );
+
+    let mut codex_missing = codex_provider(Some("deleted"), None);
+    codex_missing.website_url = Some("https://chatgpt.com/codex".to_string());
+    assert_eq!(
+        provider_hint(&AppType::Codex, &codex_missing, &accounts).as_deref(),
+        Some("chatgpt.com")
+    );
+
+    // Codex 官方卡未绑账号（CLI 原生登录），即便 preset 带 providerType=codex_oauth 也不回落默认托管账号
+    let mut codex_native = codex_provider(None, None);
+    codex_native.website_url = Some("https://chatgpt.com/codex".to_string());
+    codex_native.meta.as_mut().unwrap().provider_type = Some("codex_oauth".to_string());
+    assert_eq!(
+        provider_hint(&AppType::Codex, &codex_native, &accounts).as_deref(),
+        Some("chatgpt.com")
+    );
+
+    // Claude / Claude Desktop 里的 Codex OAuth 反代卡：绑定用绑定账号，未绑定回落默认账号，缺失不回落
+    let codex_proxy = |account_id: Option<&str>| -> Provider {
+        serde_json::from_value(serde_json::json!({
+            "id": "claude-codex",
+            "name": "Codex",
+            "websiteUrl": "https://openai.com/chatgpt/pricing",
+            "settingsConfig": {
+                "env": { "ANTHROPIC_BASE_URL": "https://chatgpt.com/backend-api/codex" }
+            },
+            "meta": {
+                "providerType": "codex_oauth",
+                "authBinding": account_id.map(|id| serde_json::json!({
+                    "source": "managed_account",
+                    "authProvider": "codex_oauth",
+                    "accountId": id
+                }))
+            }
+        }))
+        .unwrap()
+    };
+    assert_eq!(
+        provider_hint(&AppType::Claude, &codex_proxy(None), &accounts).as_deref(),
+        Some("default@openai.test")
+    );
+    assert_eq!(
+        provider_hint(
+            &AppType::ClaudeDesktop,
+            &codex_proxy(Some("codex-work")),
+            &accounts
+        )
+        .as_deref(),
+        Some("work@openai.test")
+    );
+    assert_eq!(
+        provider_hint(&AppType::Claude, &codex_proxy(Some("deleted")), &accounts).as_deref(),
+        Some("openai.com")
+    );
+
+    // GitHub Copilot 反代卡：支持未绑定默认、authBinding、旧 githubAccountId 与旧 templateType
+    let copilot_proxy = |meta: serde_json::Value| -> Provider {
+        serde_json::from_value(serde_json::json!({
+            "id": "claude-copilot",
+            "name": "GitHub Copilot",
+            "websiteUrl": "https://github.com/features/copilot",
+            "settingsConfig": { "env": {} },
+            "meta": meta
+        }))
+        .unwrap()
+    };
+    assert_eq!(
+        provider_hint(
+            &AppType::Claude,
+            &copilot_proxy(serde_json::json!({ "providerType": "github_copilot" })),
+            &accounts
+        )
+        .as_deref(),
+        Some("octocat")
+    );
+    assert_eq!(
+        provider_hint(
+            &AppType::Codex,
+            &copilot_proxy(serde_json::json!({
+                "providerType": "github_copilot",
+                "authBinding": {
+                    "source": "managed_account",
+                    "authProvider": "github_copilot",
+                    "accountId": "gh-2"
+                }
+            })),
+            &accounts
+        )
+        .as_deref(),
+        Some("hubot")
+    );
+    assert_eq!(
+        provider_hint(
+            &AppType::Claude,
+            &copilot_proxy(serde_json::json!({
+                "usage_script": {
+                    "enabled": true,
+                    "language": "javascript",
+                    "code": "",
+                    "templateType": "github_copilot"
+                },
+                "githubAccountId": "gh-2"
+            })),
+            &accounts
+        )
+        .as_deref(),
+        Some("hubot")
+    );
+    assert_eq!(
+        provider_hint(
+            &AppType::Claude,
+            &copilot_proxy(serde_json::json!({
+                "providerType": "github_copilot",
+                "authBinding": {
+                    "source": "managed_account",
+                    "authProvider": "github_copilot",
+                    "accountId": "deleted"
+                }
+            })),
+            &accounts
+        )
+        .as_deref(),
+        Some("github.com")
+    );
+
+    // xAI OAuth 反代卡
+    let xai_proxy = |account_id: Option<&str>| -> Provider {
+        serde_json::from_value(serde_json::json!({
+            "id": "claude-xai",
+            "name": "xAI (Grok)",
+            "websiteUrl": "https://x.ai/grok",
+            "settingsConfig": { "env": {} },
+            "meta": {
+                "providerType": "xai_oauth",
+                "authBinding": account_id.map(|id| serde_json::json!({
+                    "source": "managed_account",
+                    "authProvider": "xai_oauth",
+                    "accountId": id
+                }))
+            }
+        }))
+        .unwrap()
+    };
+    assert_eq!(
+        provider_hint(&AppType::Claude, &xai_proxy(None), &accounts).as_deref(),
+        Some("grok@x.ai")
+    );
+    assert_eq!(
+        provider_hint(&AppType::GrokBuild, &xai_proxy(Some("xai-2")), &accounts).as_deref(),
+        Some("work@x.ai")
+    );
+    assert_eq!(
+        provider_hint(&AppType::Claude, &xai_proxy(Some("deleted")), &accounts).as_deref(),
+        Some("x.ai")
+    );
+}
+
+#[test]
+fn tray_account_labels_load_from_disk_reads_all_managed_stores() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("codex_oauth_auth.json"),
+        serde_json::json!({
+            "version": 2,
+            "default_account_id": "cx-1",
+            "accounts": {
+                "cx-1": {
+                    "account_id": "cx-1",
+                    "email": "alice@openai.test",
+                    "refresh_token": "rt",
+                    "authenticated_at": 100
+                },
+                "cx-2": {
+                    "account_id": "cx-2",
+                    "chatgpt_account_id": "ws-2",
+                    "refresh_token": "rt2",
+                    "authenticated_at": 200
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("copilot_auth.json"),
+        serde_json::json!({
+            "version": 3,
+            "default_account_id": "42",
+            "accounts": {
+                "42": {
+                    "github_token": "ghu_x",
+                    "user": { "login": "octocat", "id": 42 },
+                    "authenticated_at": 100,
+                    "github_domain": "github.com"
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("xai_oauth_auth.json"),
+        serde_json::json!({
+            "version": 1,
+            "accounts": {
+                "x1": {
+                    "account_id": "x1",
+                    "login": "grok@x.ai",
+                    "refresh_token": "rt",
+                    "authenticated_at": 100
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let loaded = TrayAccountLabels::load_from_disk(dir.path());
+    assert_eq!(loaded.codex.resolve(None, true), Some("alice@openai.test"));
+    assert_eq!(
+        loaded.codex.resolve(Some("cx-2"), false),
+        Some("ChatGPT (ws-2)")
+    );
+    assert_eq!(loaded.copilot.resolve(None, true), Some("octocat"));
+    assert_eq!(loaded.xai.resolve(None, true), Some("grok@x.ai"));
 }
 
 #[test]
@@ -871,6 +1415,102 @@ fn claude_bound_card_tray_usage_defaults_on_and_reads_its_account() {
         make_quota("claude", true, vec![tier(TIER_FIVE_HOUR, 25.0)]),
     );
     assert_eq!(label().as_deref(), Some("5-hour 75% left"));
+}
+
+#[test]
+#[serial_test::serial]
+fn managed_account_changes_invalidate_native_menu_status() {
+    let _home = crate::test_support::TestHome::new();
+    let state = AppState::new(std::sync::Arc::new(
+        crate::database::Database::memory().unwrap(),
+    ));
+    let data_dir = crate::config::get_app_config_dir();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let path = data_dir.join("copilot_auth.json");
+    let mut store = serde_json::json!({
+        "version": 3,
+        "default_account_id": "1",
+        "accounts": {
+            "1": {
+                "github_token": "test-token-1",
+                "user": { "login": "personal", "id": 1 },
+                "authenticated_at": 100
+            },
+            "2": {
+                "github_token": "test-token-2",
+                "user": { "login": "work", "id": 2 },
+                "authenticated_at": 200
+            }
+        }
+    });
+    for (id, account_id) in [("default", None), ("bound", Some("2"))] {
+        let provider: Provider = serde_json::from_value(serde_json::json!({
+            "id": id,
+            "name": "GitHub Copilot",
+            "websiteUrl": "https://github.com/features/copilot",
+            "settingsConfig": { "env": {} },
+            "meta": {
+                "providerType": "github_copilot",
+                "authBinding": account_id.map(|account_id| serde_json::json!({
+                    "source": "managed_account",
+                    "authProvider": "github_copilot",
+                    "accountId": account_id
+                }))
+            }
+        }))
+        .unwrap();
+        state.db.save_provider(&AppType::Claude, &provider).unwrap();
+    }
+    let read_status = |store: &serde_json::Value| {
+        std::fs::write(&path, store.to_string()).unwrap();
+        let (snapshots, mut status) = collect_status(&state, &en()).unwrap();
+        // Other tray tests exercise transient feedback concurrently.
+        status.feedback = None;
+        let claude = snapshots
+            .into_iter()
+            .find(|snapshot| snapshot.app == AppType::Claude)
+            .unwrap();
+        let hints: HashMap<_, _> = claude
+            .providers
+            .into_iter()
+            .map(|provider| (provider.id, provider.hint))
+            .collect();
+        (status, hints)
+    };
+
+    let (initial, hints) = read_status(&store);
+    assert_eq!(hints["default"].as_deref(), Some("personal"));
+    assert_eq!(hints["bound"].as_deref(), Some("work"));
+    assert_eq!(
+        initial,
+        read_status(&store).0,
+        "unchanged labels stay stable"
+    );
+
+    store["default_account_id"] = serde_json::json!("2");
+    let (switched, hints) = read_status(&store);
+    assert_eq!(hints["default"].as_deref(), Some("work"));
+    assert_ne!(
+        initial, switched,
+        "changing the default must rebuild the menu"
+    );
+
+    store["accounts"].as_object_mut().unwrap().remove("2");
+    let (removed, hints) = read_status(&store);
+    assert_eq!(hints["default"].as_deref(), Some("personal"));
+    assert_eq!(hints["bound"].as_deref(), Some("github.com"));
+    assert_ne!(
+        switched, removed,
+        "removing a bound account must rebuild the menu"
+    );
+
+    store["accounts"] = serde_json::json!({});
+    let (logged_out, hints) = read_status(&store);
+    assert_eq!(hints["default"].as_deref(), Some("github.com"));
+    assert_ne!(
+        removed, logged_out,
+        "logging out must remove account labels"
+    );
 }
 
 #[test]
@@ -1007,12 +1647,13 @@ fn cli_subscription_tray_reads_the_cache_the_card_writes() {
         Some("5-hour 75% left")
     );
 
-    // xAI OAuth 的额度属于绑定的 SuperGrok 账号：仍走脚本路径，也不沿用应用级订阅缓存。
+    // xAI OAuth 的额度属于 SuperGrok 账号：不沿用应用级订阅缓存（没绑账号时按授权中心的
+    // 默认账号取，一个账号都没有时退回脚本路径，取决于本机，这里不断言是哪一种）。
     let mut xai = codex_provider(None, Some(true));
     xai.meta.as_mut().unwrap().provider_type = Some("xai_oauth".to_string());
-    assert_eq!(
+    assert_ne!(
         tray_usage_source(&AppType::Claude, &xai),
-        Some(TrayUsageSource::Script)
+        Some(TrayUsageSource::Subscription)
     );
     assert_eq!(
         title(usage_view(&cache, &en(), &AppType::Claude, &xai, "xai")),
@@ -1619,6 +2260,7 @@ fn feedback_row_is_a_grey_line_after_the_problems() {
         }),
         routing_in_use: false,
         update_ready: None,
+        ..Default::default()
     };
     let menu = build_menu_model(&zh(), &status, &[], false, now());
     assert_eq!(
@@ -1766,4 +2408,355 @@ fn problems_drop_attach_failures_once_the_app_routes_again() {
     assert!(clear_app_problems(&AppType::Codex));
     assert!(!clear_app_problems(&AppType::Codex));
     assert!(collect_problems(None, &rerouted).is_empty());
+}
+
+// ─── Antigravity 官方账号区 ───
+
+fn agy_account(id: &str, email: Option<&str>) -> crate::services::agy_account::AgyAccount {
+    crate::services::agy_account::AgyAccount {
+        id: id.to_string(),
+        email: email.map(str::to_string),
+        name: None,
+        picture: None,
+        authenticated_at: 0,
+        requires_reauth: false,
+    }
+}
+
+fn agy_status(
+    accounts: Vec<crate::services::agy_account::AgyAccount>,
+    current: Option<&str>,
+) -> crate::services::agy_account::AgyAccountStatus {
+    crate::services::agy_account::AgyAccountStatus {
+        accounts,
+        current_account_id: current.map(str::to_string),
+        supported: true,
+    }
+}
+
+#[test]
+fn agy_section_appears_only_with_accounts_on_a_platform_that_can_switch() {
+    assert!(agy_snapshot(None, |_| None).is_none());
+    assert!(agy_snapshot(Some(agy_status(vec![], None)), |_| None).is_none());
+    let mut unsupported = agy_status(vec![agy_account("1", Some("a@x.com"))], None);
+    unsupported.supported = false;
+    assert!(agy_snapshot(Some(unsupported), |_| None).is_none());
+}
+
+#[test]
+fn agy_section_lists_accounts_and_only_the_signed_in_one_feeds_the_title_quota() {
+    let status = agy_status(
+        vec![
+            agy_account("111111111", Some("a@x.com")),
+            agy_account("222222222", None),
+        ],
+        Some("222222222"),
+    );
+    let asked = std::cell::RefCell::new(Vec::new());
+    let snapshot = agy_snapshot(Some(status), |id| {
+        asked.borrow_mut().push(id.to_string());
+        Some(QuotaView::Failed(QuotaFailure::Other))
+    })
+    .expect("section");
+    assert_eq!(snapshot.app, AppType::Agy);
+    let names: Vec<&str> = snapshot.providers.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["a@x.com", "Google (222222)"]);
+    assert_eq!(snapshot.current_id.as_deref(), Some("222222222"));
+    assert_eq!(*asked.borrow(), ["222222222"]);
+
+    // 钥匙串里是没收录的号：不勾任何一个，标题也不写额度
+    let stray = agy_snapshot(
+        Some(agy_status(
+            vec![agy_account("1", Some("a@x.com"))],
+            Some("9"),
+        )),
+        |_| panic!("no current account, no quota"),
+    )
+    .expect("section");
+    assert_eq!(stray.current_id, None);
+    assert_eq!(stray.quota, None);
+}
+
+#[test]
+fn agy_submenu_switches_accounts_and_sends_management_to_the_auth_center() {
+    let snapshot = agy_snapshot(
+        Some(agy_status(
+            vec![
+                agy_account("1", Some("a@x.com")),
+                agy_account("2", Some("b@x.com")),
+            ],
+            Some("2"),
+        )),
+        |_| None,
+    )
+    .expect("section");
+    let menu = model(&[], &[snapshot]);
+    assert!(texts_of(&menu).contains(&"Antigravity · b@x.com".to_string()));
+    let children = children_of(&menu, &AppType::Agy);
+    assert_eq!(
+        texts_of(&children),
+        ["官方账号", "a@x.com", "b@x.com", "---", "管理账号…"]
+    );
+    assert!(matches!(
+        &children[1],
+        TrayEntry::Check { id, checked: false, enabled: true, .. } if id == "prov:agy:1"
+    ));
+    assert!(matches!(
+        &children[2],
+        TrayEntry::Check { id, checked: true, .. } if id == "prov:agy:2"
+    ));
+    assert!(matches!(
+        &children[4],
+        TrayEntry::Item { id, .. } if id == AUTH_PAGE_NAV_ID
+    ));
+    assert_eq!(
+        parse_nav_id(AUTH_PAGE_NAV_ID),
+        Some(TrayNavigation {
+            page: Some("auth".to_string()),
+            ..Default::default()
+        })
+    );
+    assert_eq!(parse_nav_id("nav:page:nope"), None);
+}
+
+#[test]
+fn agy_quota_groups_gemini_claude_and_argon_by_their_lowest_left() {
+    use crate::services::subscription_agy as agy;
+    let quota = make_quota(
+        "agy",
+        true,
+        vec![
+            tier(agy::TIER_AGY_GEMINI_FIVE_HOUR, 10.0),
+            tier(agy::TIER_AGY_GEMINI_WEEKLY, 60.0),
+            tier(agy::TIER_AGY_GEMINI_ARGON_WEEKLY, 0.0),
+            tier(agy::TIER_AGY_THIRD_PARTY_FIVE_HOUR, 95.0),
+            tier(agy::TIER_AGY_THIRD_PARTY_WEEKLY, 30.0),
+        ],
+    );
+    let (text, almost_out) = title(format_subscription_quota(&en(), &quota)).expect("lines");
+    assert_eq!(
+        text,
+        "Gemini 40% left · Claude/GPT 5% left · Argon 100% left"
+    );
+    assert!(almost_out);
+}
+
+#[test]
+fn agy_switch_failures_point_to_the_auth_center_and_feedback_names_the_account() {
+    let problem = TrayProblem::SwitchFailed {
+        app: AppType::Agy,
+        reason: "expired".to_string(),
+    };
+    assert_eq!(problem_id(&problem), AUTH_PAGE_NAV_ID);
+    let feedback = TrayFeedback::AccountSwitched {
+        app: AppType::Agy,
+        name: "b@x.com".to_string(),
+    };
+    assert_eq!(
+        feedback_text(&zh(), &feedback),
+        "Antigravity 已切换到账号 b@x.com，已打开的 Antigravity 重启后生效"
+    );
+}
+
+fn agy_quota_at(ts: Option<i64>) -> SubscriptionQuota {
+    let mut q = make_quota("agy", true, vec![]);
+    q.queried_at = ts;
+    q
+}
+
+#[test]
+fn agy_tray_refresh_respects_manual_only_and_skips_reauth_accounts() {
+    let active = agy_account("1", Some("a@x.com"));
+    let idle = agy_account("2", Some("b@x.com"));
+    let mut expired = agy_account("3", Some("c@x.com"));
+    expired.requires_reauth = true;
+
+    let cases = [
+        (&active, Some("1"), false, Some(AgyTrayQuotaAction::Live)),
+        (
+            &idle,
+            Some("1"),
+            false,
+            Some(AgyTrayQuotaAction::CachedOnly),
+        ),
+        (&active, None, false, Some(AgyTrayQuotaAction::CachedOnly)),
+        (
+            &active,
+            Some("1"),
+            true,
+            Some(AgyTrayQuotaAction::CachedOnly),
+        ),
+        (&idle, Some("1"), true, Some(AgyTrayQuotaAction::CachedOnly)),
+        (&active, None, true, Some(AgyTrayQuotaAction::CachedOnly)),
+        (&expired, Some("3"), false, None),
+        (&expired, Some("3"), true, None),
+        (&expired, Some("1"), false, None),
+        (&expired, None, true, None),
+    ];
+    for (account, current, manual_only, expected) in cases {
+        assert_eq!(
+            agy_tray_quota_action(account, current, manual_only),
+            expected
+        );
+    }
+}
+
+#[test]
+fn agy_cached_quota_hydrates_only_when_missing_or_newer() {
+    let cache = UsageCache::new();
+    let saved_1000 = agy_quota_at(Some(1000));
+    let saved_2000 = agy_quota_at(Some(2000));
+    let saved_no_ts = agy_quota_at(None);
+    let mut saved_failure =
+        SubscriptionQuota::error("agy", CredentialStatus::Valid, "bad disk".to_string());
+    saved_failure.queried_at = Some(9999);
+
+    // 冷启动缓存为空时，成功快照（含无时间戳旧快照）补进去，失败快照绝不回填
+    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
+    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
+    assert!(!should_hydrate_agy_cached_quota(
+        &cache,
+        "1",
+        &saved_failure
+    ));
+
+    // 已有缓存时同时间戳/无时间戳不重复写入，更新的本地快照才同步覆盖
+    cache.put_agy_account("1".to_string(), saved_1000.clone());
+    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
+    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
+    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_2000));
+
+    // 刚手动刷新出来的失败结果更新于本地旧快照：不能被旧快照盖掉
+    let mut newer_failure =
+        SubscriptionQuota::error("agy", CredentialStatus::Valid, "boom".to_string());
+    newer_failure.queried_at = Some(2000);
+    cache.put_agy_account("1".to_string(), newer_failure);
+    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
+
+    // 缓存里只是 not_found（无时间戳）：有保存过的快照就补上（含无时间戳旧快照）
+    cache.put_agy_account("1".to_string(), SubscriptionQuota::not_found("agy"));
+    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
+    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
+
+    // 无时间戳成功快照补进缓存后幂等，但遇到带时间戳的新快照会更新
+    cache.put_agy_account("1".to_string(), saved_no_ts.clone());
+    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
+    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
+}
+
+#[tokio::test]
+async fn agy_tray_quota_refresh_respects_manual_only_skips_reauth_and_is_idempotent() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    async fn run(
+        cache: &UsageCache,
+        saved: &HashMap<String, SubscriptionQuota>,
+        status: crate::services::agy_account::AgyAccountStatus,
+        manual_only: bool,
+        live_result: Result<SubscriptionQuota, String>,
+    ) -> (Vec<String>, Vec<String>, usize) {
+        let saved_reads = std::sync::Mutex::new(Vec::new());
+        let live_calls = std::sync::Mutex::new(Vec::new());
+        let updates = AtomicUsize::new(0);
+        refresh_agy_account_quotas(
+            cache,
+            status,
+            manual_only,
+            |id| {
+                saved_reads.lock().unwrap().push(id.clone());
+                let q = saved.get(&id).cloned();
+                async move { q }
+            },
+            |id| {
+                live_calls.lock().unwrap().push(id);
+                let res = live_result.clone();
+                async move { res }
+            },
+            || {
+                updates.fetch_add(1, Ordering::Relaxed);
+            },
+        )
+        .await;
+        let mut reads = saved_reads.into_inner().unwrap();
+        reads.sort();
+        (
+            reads,
+            live_calls.into_inner().unwrap(),
+            updates.into_inner(),
+        )
+    }
+
+    let mut expired = agy_account("3", Some("c@x.com"));
+    expired.requires_reauth = true;
+    let status = agy_status(
+        vec![
+            agy_account("1", Some("a@x.com")),
+            agy_account("2", Some("b@x.com")),
+            expired.clone(),
+        ],
+        Some("1"),
+    );
+    let saved = HashMap::from([
+        ("1".to_string(), agy_quota_at(Some(1000))),
+        ("2".to_string(), agy_quota_at(Some(1500))),
+        ("3".to_string(), agy_quota_at(Some(2000))),
+    ]);
+    let cache = UsageCache::new();
+    let ts_of = |id: &str| cache.with_agy_account(id, |q| q.queried_at);
+
+    // 1. 关掉「自动查询额度」：当前号和空闲号只读本地快照，失效号跳过
+    let (reads, live, updates) = run(
+        &cache,
+        &saved,
+        status.clone(),
+        true,
+        Ok(agy_quota_at(Some(9999))),
+    )
+    .await;
+    assert_eq!(
+        (reads, live, updates),
+        (vec!["1".into(), "2".into()], vec![], 2)
+    );
+    assert_eq!(
+        (ts_of("1"), ts_of("2"), ts_of("3")),
+        (Some(Some(1000)), Some(Some(1500)), None)
+    );
+
+    // 2. 再次悬停（快照没变）：幂等，不触发托盘刷新
+    let (_, live, updates) = run(
+        &cache,
+        &saved,
+        status.clone(),
+        true,
+        Ok(agy_quota_at(Some(9999))),
+    )
+    .await;
+    assert_eq!((live, updates), (vec![], 0));
+
+    // 3. 打开「自动查询额度」但实时查询超时：只问当前号，保留已有缓存
+    let (_, live, updates) =
+        run(&cache, &saved, status.clone(), false, Err("timeout".into())).await;
+    assert_eq!(
+        (live, updates, ts_of("1")),
+        (vec!["1".into()], 0, Some(Some(1000)))
+    );
+
+    // 4. 打开「自动查询额度」且实时查询成功：只更新当前号，空闲号与失效号不动
+    let (_, live, updates) = run(&cache, &saved, status, false, Ok(agy_quota_at(Some(3000)))).await;
+    assert_eq!((live, updates), (vec!["1".into()], 1));
+    assert_eq!(
+        (ts_of("1"), ts_of("2"), ts_of("3")),
+        (Some(Some(3000)), Some(Some(1500)), None)
+    );
+
+    // 5. 当前登录本身就是 requires_reauth 账号：即使开着自动查询也绝不调实时查询
+    let (_, live, updates) = run(
+        &cache,
+        &saved,
+        agy_status(vec![expired], Some("3")),
+        false,
+        Ok(agy_quota_at(Some(4000))),
+    )
+    .await;
+    assert_eq!((live, updates, ts_of("3")), (vec![], 0, None));
 }
