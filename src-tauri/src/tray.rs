@@ -1172,6 +1172,11 @@ fn tray_usage_source(app_type: &AppType, provider: &Provider) -> Option<TrayUsag
                 .then_some(TrayUsageSource::AgyAccount(account_id));
         }
     }
+    // Copilot 反代卡（任意应用下，含聚合成员）：卡片底部恒显示 Copilot 额度，这类卡的
+    // 「配置用量查询」入口也已隐藏、存不下开关（#10106），托盘同口径按 Copilot 路径查。
+    if is_copilot_proxy(app_type, provider) {
+        return Some(TrayUsageSource::Script);
+    }
     // 绑了托管账号的卡（Codex、Claude 官方、Grok 官方、xAI OAuth）按账号取额度
     let bound = match app_type {
         // xAI OAuth 卡在哪个应用下都按 xAI 账号取（同卡片），聚合成员也一样（#9899）
@@ -3824,6 +3829,8 @@ const AGY_TRAY_QUOTA_REUSE: std::time::Duration = std::time::Duration::from_secs
 /// SuperGrok 账号额度）也是，其余脚本是第三方余额 / 套餐查询。
 fn queries_official_account(source: &TrayUsageSource, provider: &Provider) -> bool {
     match source {
+        // 没存用量配置的 Copilot 反代卡也查 Copilot 账号（tray_usage_source 只按卡认）
+        TrayUsageSource::Script if provider.is_github_copilot() => true,
         TrayUsageSource::Script => provider
             .meta
             .as_ref()
@@ -3846,6 +3853,9 @@ fn auto_refresh_allowed(
 ) -> bool {
     !official_manual_only || !queries_official_account(source, provider)
 }
+
+/// 没存用量配置的 Copilot 反代卡，面板替它补查的间隔（同卡片 `useCopilotQuota` 的轮询间隔）。
+const COPILOT_PANEL_QUERY_MINUTES: u64 = 5;
 
 /// 托盘面板发起过的脚本额度查询：(应用, 供应商 id) → 上次查询时间。
 static PANEL_SCRIPT_QUERIES: LazyLock<Mutex<HashMap<(AppType, String), std::time::Instant>>> =
@@ -3886,6 +3896,10 @@ pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
                 .as_ref()
                 .and_then(|meta| meta.usage_script.as_ref())
                 .and_then(|script| script.auto_query_interval)
+                // Copilot 反代卡没有用量查询配置（入口已隐藏）：照卡片额度的 5 分钟间隔补查
+                .or_else(|| {
+                    is_copilot_proxy(app_type, provider).then_some(COPILOT_PANEL_QUERY_MINUTES)
+                })
                 .unwrap_or(0);
             if interval_minutes == 0 {
                 continue;

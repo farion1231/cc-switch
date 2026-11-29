@@ -372,6 +372,57 @@ fn script_provider(template_type: &str, provider_type: Option<&str>) -> Provider
     .unwrap()
 }
 
+/// #10106：预设新建的 Copilot 反代卡不存用量配置（入口已隐藏），卡片照样显示额度；
+/// 托盘（含聚合成员）也要按 Copilot 路径取，并受「自动查询额度」开关约束。
+#[test]
+fn copilot_proxy_without_usage_config_still_shows_quota_in_tray() {
+    let copilot: Provider = serde_json::from_value(serde_json::json!({
+        "id": "copilot",
+        "name": "GitHub Copilot",
+        "settingsConfig": {},
+        "meta": { "providerType": "github_copilot" }
+    }))
+    .unwrap();
+    for app in [AppType::Codex, AppType::Claude, AppType::GrokBuild] {
+        assert_eq!(
+            tray_usage_source(&app, &copilot),
+            Some(TrayUsageSource::Script)
+        );
+    }
+    assert!(auto_refresh_allowed(
+        &TrayUsageSource::Script,
+        &copilot,
+        false
+    ));
+    assert!(!auto_refresh_allowed(
+        &TrayUsageSource::Script,
+        &copilot,
+        true
+    ));
+
+    // 缓存里有 Copilot 结果时面板行 / 在用行都能读到
+    let cache = UsageCache::new();
+    cache.put_script(
+        AppType::Codex,
+        "copilot".to_string(),
+        UsageResult {
+            success: true,
+            data: Some(vec![UsageData {
+                plan_name: Some("copilot_pro".to_string()),
+                remaining: Some(180.0),
+                total: Some(300.0),
+                used: Some(120.0),
+                unit: Some(COPILOT_UNIT_PREMIUM.to_string()),
+                is_valid: Some(true),
+                invalid_message: None,
+                extra: None,
+            }]),
+            error: None,
+        },
+    );
+    assert!(usage_view(&cache, &zh(), &AppType::Codex, &copilot, "copilot").is_some());
+}
+
 #[test]
 fn manual_only_quota_skips_official_accounts_but_not_third_party_scripts() {
     let any_provider = script_provider("balance", None);
