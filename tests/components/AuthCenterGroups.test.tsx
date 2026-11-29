@@ -443,6 +443,57 @@ describe("AccountQuotaColumn", () => {
     expect(valueCell).not.toHaveClass("truncate");
   });
 
+  it("keeps long note text within the static column and exposes it via title", async () => {
+    const { AccountQuotaColumn } = await import(
+      "@/components/settings/auth/AccountQuota"
+    );
+    const longNote = "Wechsle zu diesem Konto, um sein Kontingent abzufragen";
+    const { container, rerender } = render(
+      <AccountQuotaColumn
+        login="me@example.com"
+        loading={false}
+        onRefresh={vi.fn()}
+        state={{ kind: "note", text: longNote }}
+      />,
+    );
+
+    expect(container.querySelector(".auth-quota-col")).toHaveClass(
+      "auth-quota-col-static",
+    );
+    const note = screen.getByText(longNote);
+    expect(note).toHaveAttribute("title", longNote);
+    expect(note).toHaveClass(
+      "me-[calc(var(--auth-quota-reset)+var(--auth-quota-gap))]",
+      "max-w-[calc(100%-var(--auth-quota-reset)-var(--auth-quota-gap))]",
+      "truncate",
+      "self-end",
+    );
+    expect(note).not.toHaveClass("max-w-full");
+
+    rerender(
+      <AccountQuotaColumn
+        login="me@example.com"
+        loading={false}
+        onRefresh={vi.fn()}
+        state={null}
+        idle
+      />,
+    );
+
+    expect(container.querySelector(".auth-quota-col")).toHaveClass(
+      "auth-quota-col-static",
+    );
+    const idleNote = screen.getByText("quota.manualIdle");
+    expect(idleNote).toHaveAttribute("title", "quota.manualIdle");
+    expect(idleNote).toHaveClass(
+      "me-[calc(var(--auth-quota-reset)+var(--auth-quota-gap))]",
+      "max-w-[calc(100%-var(--auth-quota-reset)-var(--auth-quota-gap))]",
+      "truncate",
+      "self-end",
+    );
+    expect(idleNote).not.toHaveClass("max-w-full");
+  });
+
   it("keeps the last-updated text while refreshing so the quota bar does not shift", async () => {
     const { QuotaRefreshCell } = await import(
       "@/components/settings/auth/AccountQuota"
