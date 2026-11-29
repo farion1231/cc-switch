@@ -193,9 +193,21 @@ async fn run_command_output(
     }
 }
 
-/// 由 `subscription::get_subscription_quota("agy")` 分发。没装 agy 时按「没有凭据」处理（卡片不显示）；
-/// 超时、没登录或输出看不懂都写成查询失败，错误里不带 agy 的原始输出。
+/// `config.json` 开着网关（启用的是第三方卡）：agy 走网关，官方登录没在用，`/usage` 只会
+/// 返回空的额度组。按「只查正在用的登录」，这时谁的额度都不实时查。
+pub(crate) async fn gateway_in_use() -> bool {
+    tokio::task::spawn_blocking(crate::agy_config::live_gateway_enabled)
+        .await
+        .unwrap_or(false)
+}
+
+/// 由 `subscription::get_subscription_quota("agy")` 分发。没装 agy、或网关在用（官方登录没在用）
+/// 时按「没有凭据」处理（卡片不显示）；超时、没登录或输出看不懂都写成查询失败，错误里不带
+/// agy 的原始输出。
 pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, String> {
+    if gateway_in_use().await {
+        return Ok(SubscriptionQuota::not_found(TOOL));
+    }
     let Some(bin) = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin)
         .await
         .map_err(|e| e.to_string())?
@@ -300,6 +312,26 @@ mod tests {
         assert_eq!(used, [0.0, 25.0, 20.0, 100.0, 90.0]);
         assert_eq!(tiers[1].resets_at.as_deref(), Some("2026-10-27T15:13:36Z"));
         assert_eq!(tiers[2].resets_at.as_deref(), Some("2026-10-27T18:00:00Z"));
+    }
+
+    /// 网关在用时不起 agy：直接按「没有凭据」返回，不会把空的额度组报成「没登录」。
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn no_live_query_while_the_gateway_is_in_use() {
+        let _home = crate::test_support::TestHome::new();
+        let path = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"gateway":{"enabled":true,"url":"https://relay.example","apiKey":"k"}}"#,
+        )
+        .unwrap();
+        let quota = get_agy_subscription_quota().await.unwrap();
+        assert!(!quota.success);
+        assert_eq!(
+            serde_json::to_value(&quota).unwrap(),
+            serde_json::to_value(SubscriptionQuota::not_found(TOOL)).unwrap()
+        );
     }
 
     #[test]

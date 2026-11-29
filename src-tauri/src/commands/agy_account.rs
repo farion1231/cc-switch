@@ -76,9 +76,15 @@ pub(crate) fn remember_account_quota(
     crate::tray::schedule_tray_refresh(app);
 }
 
+/// 要不要只给快照、不起 agy：指定的号不是 agy 当前登录的，或者网关在用（钥匙串里的登录
+/// 没在用）。只有 agy 正在用的那个登录才实时查。
+fn snapshot_only(gateway_in_use: bool, requested: Option<&str>, current: Option<&str>) -> bool {
+    gateway_in_use || requested.is_some_and(|requested| current != Some(requested))
+}
+
 /// Antigravity 官方登录的额度，只问 agy 自己的 `/usage`（不用 agy 的身份发请求）。
-/// 不指定账号就是 agy 现在登着的号；指定的号不是 agy 当前登录时，返回它最后一次查到的。
-/// `reuse` 内查过同一个号就不再起 agy。查成功的结果按账号记下。
+/// 不指定账号就是 agy 现在登着的号；指定的号不是 agy 当前登录、或者网关在用时，返回它最后
+/// 一次查到的。`reuse` 内查过同一个号就不再起 agy。查成功的结果按账号记下。
 pub(crate) async fn agy_quota(
     manager: &AgyAccountManager,
     account_id: Option<&str>,
@@ -88,13 +94,14 @@ pub(crate) async fn agy_quota(
         return crate::services::subscription_agy::get_agy_subscription_quota().await;
     }
     let current = manager.current_account_id().await;
-    if let Some(account_id) = account_id {
-        if current.as_deref() != Some(account_id) {
-            return Ok(manager
-                .last_quota(account_id)
-                .await
-                .unwrap_or_else(|| SubscriptionQuota::not_found(TOOL)));
-        }
+    let gateway = crate::services::subscription_agy::gateway_in_use().await;
+    if snapshot_only(gateway, account_id, current.as_deref()) {
+        let shown = account_id.or(current.as_deref());
+        let last = match shown {
+            Some(id) => manager.last_quota(id).await,
+            None => None,
+        };
+        return Ok(last.unwrap_or_else(|| SubscriptionQuota::not_found(TOOL)));
     }
 
     let outcome = query_live_with_cache(
@@ -417,5 +424,17 @@ mod tests {
             format_unix_login_command(Some(Path::new("/Users/o'neil/.local/bin/agy"))),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL '/Users/o'\\''neil/.local/bin/agy'"
         );
+    }
+
+    #[test]
+    fn only_the_login_agy_is_using_is_queried_live() {
+        // 没开网关：当前登录（不指定或指定的就是它）实时查，别的号给快照
+        assert!(!snapshot_only(false, None, Some("a")));
+        assert!(!snapshot_only(false, Some("a"), Some("a")));
+        assert!(snapshot_only(false, Some("b"), Some("a")));
+        // 网关在用：钥匙串里的登录没在用，谁都只给快照
+        assert!(snapshot_only(true, None, Some("a")));
+        assert!(snapshot_only(true, Some("a"), Some("a")));
+        assert!(snapshot_only(true, None, None));
     }
 }

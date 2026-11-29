@@ -114,7 +114,10 @@ mod switching {
     }
 
     #[test]
+    #[serial]
     fn saving_a_new_provider_binding_changes_the_live_login() {
+        // 保存会写 config.json 和设备状态，都在进程共用的测试 home 下；用自己的 home。
+        let _home = TestHome::new();
         let (_dir, login, manager) = manager();
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         set_live(&login, &credential("alice", "a1"));
@@ -315,7 +318,10 @@ mod switching {
     }
 
     #[test]
+    #[serial]
     fn saving_a_binding_recovers_from_a_transient_readback_failure() {
+        // 保存会写 config.json 和设备状态，都在进程共用的测试 home 下；用自己的 home。
+        let _home = TestHome::new();
         let (_dir, login, manager) = manager();
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         set_live(&login, &credential("alice", "a1"));
@@ -1214,6 +1220,7 @@ mod running_guard_and_scope {
     }
 
     #[test]
+    #[serial_test::serial]
     fn saving_new_provider_binding_rolls_back_db_when_switch_fails() {
         use crate::app_config::AppType;
         use crate::database::Database;
@@ -1221,6 +1228,8 @@ mod running_guard_and_scope {
         use crate::services::provider::agy_direct::save_from_editor;
         use crate::store::AppState;
 
+        // 保存会写 config.json 和设备状态，都在进程共用的测试 home 下；用自己的 home。
+        let _home = crate::test_support::TestHome::new();
         let (_dir, _desktop_dir, login, manager) = test_env();
         set_live(&login, &credential("alice", "a1"));
         tauri::async_runtime::block_on(add(&manager, "bob"));
@@ -1258,7 +1267,7 @@ mod running_guard_and_scope {
             .as_mut()
             .unwrap()
             .account_id = Some("bob".into());
-        assert!(save_from_editor(&state, &manager, bob_card).is_err());
+        assert!(save_from_editor(&state, &manager, bob_card, None).is_err());
 
         // DB row must remain bound to alice and keychain must stay on alice.
         let persisted = state
