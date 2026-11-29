@@ -30,6 +30,7 @@ import { CopilotAuthSection } from "./CopilotAuthSection";
 import { XaiOAuthSection } from "./XaiOAuthSection";
 import { ApiKeySection } from "./shared/ApiKeySection";
 import { EndpointField } from "./shared/EndpointField";
+import { FullUrlToggle } from "./shared/FullUrlToggle";
 import { ModelDropdown } from "./shared/ModelDropdown";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { useApiKeyLink } from "./hooks/useApiKeyLink";
@@ -49,6 +50,7 @@ import {
 } from "@/config/claudeDesktopProviderPresets";
 import {
   fetchCodexOauthModels,
+  claudeModelFetchApiFormat,
   fetchModelsForConfig,
   fetchXaiOauthModels,
   showFetchModelsError,
@@ -58,6 +60,7 @@ import {
   copilotGetModels,
   copilotGetModelsForAccount,
 } from "@/lib/api/copilot";
+import { copilotFetchedModels } from "@/lib/copilot-model-options";
 import {
   providersApi,
   type ClaudeDesktopDefaultRoute,
@@ -272,6 +275,9 @@ export function ClaudeDesktopProviderForm({
     useState<ClaudeReasoningEffortChoice>(() =>
       toClaudeReasoningEffortChoice(initialData?.meta?.claudeReasoningEffort),
     );
+  const [isFullUrl, setIsFullUrl] = useState(
+    initialData?.meta?.isFullUrl ?? false,
+  );
   const [baseUrl, setBaseUrl] = useState(
     envString(initialData?.settingsConfig, "ANTHROPIC_BASE_URL"),
   );
@@ -324,6 +330,7 @@ export function ClaudeDesktopProviderForm({
     initialMode === "proxy" &&
       Object.keys(initialData?.meta?.claudeDesktopModelRoutes ?? {}).length > 0,
   );
+
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const { data: defaultRoutes = [] } = useQuery({
@@ -400,6 +407,11 @@ export function ClaudeDesktopProviderForm({
     (activeProviderType !== "codex_oauth" &&
       activeProviderType !== "xai_oauth" &&
       baseUrl.includes("githubcopilot.com"));
+  // Copilot 卡的模型下拉统一把虚拟模型作为普通选项带上（上游目录不含它）；
+  // 某一档或全部档选它都按该请求的有效模型走 /auto，其余档照常走具体模型。
+  const dropdownModels: FetchedModel[] = usesAutomaticCopilotFormat
+    ? fetchedModels
+    : fetchedModels.filter((model) => !model.isCopilotAuto);
   const { isAuthenticated: isCopilotAuthenticated, accounts: copilotAccounts } =
     useCopilotAuth();
   const {
@@ -450,6 +462,8 @@ export function ClaudeDesktopProviderForm({
     setApiKeyField(preset.apiKeyField ?? "ANTHROPIC_AUTH_TOKEN");
     setApiFormat(preset.apiFormat ?? "anthropic");
     setReasoningEffort("auto");
+    // 预设不携带完整 URL 标记：切预设时复位，避免上一个供应商的开关状态残留。
+    setIsFullUrl(false);
 
     const presetMode =
       preset.requiresOAuth === true || isOAuthProviderType(preset.providerType)
@@ -499,6 +513,7 @@ export function ClaudeDesktopProviderForm({
       setApiKeyField("ANTHROPIC_AUTH_TOKEN");
       setApiFormat("anthropic");
       setReasoningEffort("auto");
+      setIsFullUrl(false);
       didSeedDefaultProxyRoutes.current = false;
       setMode("direct");
       setDirectRoutes([]);
@@ -526,9 +541,38 @@ export function ClaudeDesktopProviderForm({
     );
   };
 
+  // 菜单显示名仍等于原来的实际请求模型（保存时自动回落出来的）就跟着模型走，
+  // 否则编辑已有映射卡只换模型，Desktop 菜单和 profile 里仍是旧模型名（#9203）。
+  // 从下拉选模型时，留空的显示名也一并填上。
+  const updateRouteModel = (
+    index: number,
+    model: string,
+    fillEmptyLabel = false,
+  ) => {
+    setRoutes((current) =>
+      current.map((row, i) => {
+        if (i !== index) return row;
+        const label = row.labelOverride.trim();
+        const labelFollowsModel = label
+          ? label === row.model.trim()
+          : fillEmptyLabel;
+        return {
+          ...row,
+          model,
+          labelOverride: labelFollowsModel ? model : row.labelOverride,
+        };
+      }),
+    );
+  };
+
   const handleModelMappingChange = (checked: boolean) => {
     if (usesManagedOAuth) return;
     setMode(checked ? "proxy" : "direct");
+    // 完整 URL 只在本地路由下生效；切回直连时清掉标记，避免保存时撞上后端
+    // validate_direct_provider 对 full URL 的拒绝（直连模式无法表达完整 URL）。
+    if (!checked) {
+      setIsFullUrl(false);
+    }
     if (checked) {
       // 切到 proxy：只恢复/初始化映射模式自己的固定四档，不复用直连模型列表。
       setProxyRoutes((current) => {
@@ -594,8 +638,11 @@ export function ClaudeDesktopProviderForm({
         selectedGitHubAccountId
           ? copilotGetModelsForAccount(selectedGitHubAccountId)
           : copilotGetModels()
-      ).then((models) =>
-        models.map((m) => ({ id: m.id, ownedBy: m.vendor || null })),
+      ).then((options) =>
+        copilotFetchedModels(
+          options,
+          t("copilot.autoModelName", { defaultValue: "GitHub Copilot Auto" }),
+        ),
       );
     } else if (activeProviderType === "codex_oauth") {
       if (!isCodexOauthAuthenticated) {
@@ -628,6 +675,11 @@ export function ClaudeDesktopProviderForm({
       const models = await request;
       if (managedModelsRequestRef.current !== requestId) return;
       setFetchedModels(models);
+      if (models.length === 0 && activeProviderType === "github_copilot") {
+        // Copilot Free 账号的模型都不允许在模型选择器中使用，会被后端过滤成空
+        toast.info(t("copilot.noPickerModelsClaude"));
+        return;
+      }
       toast.success(
         t("providerForm.fetchModelsSuccess", {
           count: models.length,
@@ -668,7 +720,14 @@ export function ClaudeDesktopProviderForm({
 
     setIsFetchingModels(true);
     try {
-      const models = await fetchModelsForConfig(baseUrl.trim(), apiKey.trim());
+      const models = await fetchModelsForConfig(
+        baseUrl.trim(),
+        apiKey.trim(),
+        undefined,
+        undefined,
+        undefined,
+        { apiFormat: claudeModelFetchApiFormat(apiFormat) },
+      );
       setFetchedModels(models);
       toast.success(
         t("providerForm.fetchModelsSuccess", {
@@ -814,7 +873,7 @@ export function ClaudeDesktopProviderForm({
       return;
     }
 
-    const routeEntries = routes
+    let routeEntries = routes
       .map((route) => ({
         ...route,
         route: route.route.trim(),
@@ -827,6 +886,7 @@ export function ClaudeDesktopProviderForm({
       // 固定四档（Sonnet / Opus / Fable / Haiku），route_id 由 UI 生成、恒合法，
       // 因此只要求至少填一个实际请求模型；留空档继承第一个已填档（Sonnet 优先），
       // 对齐 Claude Code 的兜底，保证落库四档齐全、子 agent 不会找不到模型。
+      // 某档可单独填 copilot-fusion-auto 走 /auto，其余档照常填具体模型。
       const primary = routeEntries.find((route) => route.model);
       if (!primary) {
         toast.error(
@@ -908,6 +968,8 @@ export function ClaudeDesktopProviderForm({
           : effectiveMode === "proxy"
             ? savedApiFormat
             : "anthropic",
+      // 仅在开启时写入；托管 OAuth 与直连模式下不留标记（与 ProviderForm 同款惯例）。
+      isFullUrl: isFullUrl || undefined,
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
@@ -948,7 +1010,6 @@ export function ClaudeDesktopProviderForm({
       activeProviderType === "codex_oauth" ? codexFastMode : undefined;
 
     delete meta.endpointAutoSelect;
-    delete meta.isFullUrl;
 
     await onSubmit({
       ...values,
@@ -1087,6 +1148,16 @@ export function ClaudeDesktopProviderForm({
               }
               showManageButton={false}
             />
+
+            {/* 完整 URL 跟着地址框：只对路由模式下的自定义供应商开放
+                （托管账号地址由后端固定；直连模式无法表达完整 URL）。 */}
+            {!usesManagedOAuth && needsModelMapping && (
+              <FullUrlToggle
+                checked={isFullUrl}
+                onCheckedChange={setIsFullUrl}
+                geminiNative={apiFormat === "gemini_native"}
+              />
+            )}
 
             <div className="space-y-4 border-l border-border pl-3">
               <div className="flex items-stretch justify-between gap-4">
@@ -1321,21 +1392,16 @@ export function ClaudeDesktopProviderForm({
                             <Input
                               value={route.model}
                               onChange={(event) =>
-                                updateRoute(index, {
-                                  model: event.target.value,
-                                })
+                                updateRouteModel(index, event.target.value)
                               }
                               placeholder={modelPlaceholder}
                               className="flex-1"
                             />
-                            {fetchedModels.length > 0 && (
+                            {dropdownModels.length > 0 && (
                               <ModelDropdown
-                                models={fetchedModels}
+                                models={dropdownModels}
                                 onSelect={(id) =>
-                                  updateRoute(index, {
-                                    model: id,
-                                    labelOverride: route.labelOverride || id,
-                                  })
+                                  updateRouteModel(index, id, true)
                                 }
                               />
                             )}
@@ -1388,7 +1454,7 @@ export function ClaudeDesktopProviderForm({
                   <p className="text-xs leading-relaxed text-fg-2">
                     {t("claudeDesktop.directModelListHint", {
                       defaultValue:
-                        "配置 Claude Desktop 可用的 Sonnet、Opus、Haiku 模型。留空时 Claude Desktop 会自动读取 /v1/models；勾选 1M 会声明支持 1M 上下文。",
+                        "配置 Claude Desktop 可用的 Sonnet、Opus、Haiku 模型。直连时留空，Claude Desktop 会自动读取 /v1/models；路由模式下留空只提供默认的 Claude 模型名，要用供应商的模型请在这里填写。勾选 1M 会声明支持 1M 上下文。",
                     })}
                   </p>
 
@@ -1410,9 +1476,9 @@ export function ClaudeDesktopProviderForm({
                               placeholder="claude-sonnet-4-6"
                               className="flex-1"
                             />
-                            {fetchedModels.length > 0 && (
+                            {dropdownModels.length > 0 && (
                               <ModelDropdown
-                                models={fetchedModels}
+                                models={dropdownModels}
                                 onSelect={(id) =>
                                   updateRoute(index, { route: id })
                                 }

@@ -18,6 +18,15 @@ export interface PiModelCatalogEntry {
  * Reviewed model values used only to build Pi provider presets.
  */
 export const piModelCatalog = {
+  "deepseek/deepseek-v4.1-flash-1017": {
+    capabilities: {
+      name: "DeepSeek V4.1 Flash 1017",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1048576,
+      maxTokens: 131072,
+    },
+  },
   "amazon/nova-pro": {
     capabilities: {
       name: "Amazon Nova Pro",
@@ -271,6 +280,26 @@ export const piModelCatalog = {
       input: ["text", "image"],
       contextWindow: 1_000_000,
       maxTokens: 128_000,
+    },
+  },
+  // 2026-11-08 按 Pi 1.5.0 内置 mistral 目录（@earendil-works/pi-ai
+  // providers/data/mistral.json）核对窗口与最大输出
+  "mistral/mistral-large-4": {
+    capabilities: {
+      name: "Mistral Large 4",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1048576,
+      maxTokens: 262144,
+    },
+  },
+  "mistral/mistral-small-2603": {
+    capabilities: {
+      name: "Mistral Small 4",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 262144,
+      maxTokens: 256000,
     },
   },
   "moonshotai/kimi-k2.5": {
@@ -620,6 +649,15 @@ export const piModelCatalog = {
       maxTokens: 16_384,
     },
   },
+  "teleai/xing4.1-preview": {
+    capabilities: {
+      name: "Xing4.1-Preview",
+      reasoning: true,
+      input: ["text"],
+      contextWindow: 1_024_000,
+      maxTokens: 128_000,
+    },
+  },
   "xai/grok-4.3": {
     capabilities: {
       name: "Grok 4.3",
@@ -815,6 +853,15 @@ export const piModelCatalog = {
       reasoning: true,
       input: ["text", "image"],
       contextWindow: 1000000,
+      maxTokens: 128000,
+    },
+  },
+  "openai/gpt-6.2-sol": {
+    capabilities: {
+      name: "GPT-6.2 Sol",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 272000,
       maxTokens: 128000,
     },
   },

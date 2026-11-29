@@ -1,6 +1,10 @@
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useManagedAuth } from "@/components/providers/forms/hooks/useManagedAuth";
 import { CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR } from "@/lib/api/auth";
@@ -623,5 +627,349 @@ describe("useManagedAuth", () => {
     await waitFor(() =>
       expect(toastMocks.success).toHaveBeenCalledWith("账号已移除"),
     );
+  });
+
+  // 移除/登出的 xAI 号若正是 Grok CLI 当前登录，后端会让出 CLI 登录；
+  // 没绑号的 Grok 官方卡查的就是 CLI 当前登录，成功失败都要重查
+  it.each([
+    ["remove", false],
+    ["remove", true],
+    ["logout", false],
+    ["logout", true],
+  ] as const)(
+    "invalidates the Grok CLI quota after xAI %s (failed=%s)",
+    async (operation, fails) => {
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+      const quotaKey = ["subscription", "quota", "grokbuild"];
+      queryClient.setQueryData(quotaKey, { success: true, tiers: [] });
+      const { result } = renderHook(() => useManagedAuth("xai_oauth"), {
+        wrapper: createWrapper(queryClient),
+      });
+      await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+      if (fails) {
+        (operation === "remove"
+          ? apiMocks.authRemoveAccount
+          : apiMocks.authLogout
+        ).mockRejectedValue(new Error("boom"));
+      }
+      act(() =>
+        operation === "remove"
+          ? result.current.removeAccount("acct-1")
+          : result.current.logout(),
+      );
+      await waitFor(() =>
+        expect(queryClient.getQueryState(quotaKey)?.isInvalidated).toBe(true),
+      );
+    },
+  );
+
+  it("leaves the Grok CLI quota alone for other providers", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const quotaKey = ["subscription", "quota", "grokbuild"];
+    queryClient.setQueryData(quotaKey, { success: true, tiers: [] });
+    queryClient.setQueryData(["providers", "codex"], { current: "x" });
+    const { result } = renderHook(() => useManagedAuth("codex_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    act(() => result.current.removeAccount("acct-1"));
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(["providers", "codex"])?.isInvalidated,
+      ).toBe(true),
+    );
+    expect(queryClient.getQueryState(quotaKey)?.isInvalidated).toBe(false);
+  });
+
+  it("refreshes agy_oauth login status on window focus even within staleTime", async () => {
+    apiMocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        accounts: [
+          {
+            id: "a",
+            provider: "agy_oauth",
+            login: "a@example.com",
+            avatar_url: null,
+            authenticated_at: 1,
+            is_default: true,
+            github_domain: "google.com",
+            requires_reauth: false,
+          },
+          {
+            id: "b",
+            provider: "agy_oauth",
+            login: "b@example.com",
+            avatar_url: null,
+            authenticated_at: 2,
+            is_default: false,
+            github_domain: "google.com",
+            requires_reauth: false,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "b",
+        accounts: [
+          {
+            id: "a",
+            provider: "agy_oauth",
+            login: "a@example.com",
+            avatar_url: null,
+            authenticated_at: 1,
+            is_default: false,
+            github_domain: "google.com",
+            requires_reauth: false,
+          },
+          {
+            id: "b",
+            provider: "agy_oauth",
+            login: "b@example.com",
+            avatar_url: null,
+            authenticated_at: 2,
+            is_default: true,
+            github_domain: "google.com",
+            requires_reauth: false,
+          },
+        ],
+      });
+
+    focusManager.setFocused(true);
+    try {
+      const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+        wrapper: createWrapper(),
+      });
+      await waitFor(() => expect(result.current.defaultAccountId).toBe("a"));
+      expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(1);
+
+      act(() => focusManager.setFocused(false));
+      act(() => focusManager.setFocused(true));
+
+      await waitFor(() => expect(result.current.defaultAccountId).toBe("b"));
+      expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(2);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("refreshes agy_oauth login status and invalidates quota caches on visible window focus even when focusManager stays focused", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const quotaA = {
+      tool: "agy",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: 1,
+    };
+    const notFound = {
+      ...quotaA,
+      credentialStatus: "not_found",
+      success: false,
+      queriedAt: null,
+    };
+    queryClient.setQueryData(["agy_oauth", "quota", "a"], quotaA);
+    queryClient.setQueryData(["agy_oauth", "quota", "b"], notFound);
+    queryClient.setQueryData(["agy_oauth", "last_quota", "a"], null);
+
+    apiMocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        accounts: [],
+      })
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "b",
+        accounts: [],
+      });
+
+    // 模拟真实 Tauri 窗口（windowActivity.ts）：切去外部终端时窗口仍可见，focusManager 始终为 true
+    focusManager.setFocused(true);
+    try {
+      const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+        wrapper,
+      });
+      await waitFor(() => expect(result.current.defaultAccountId).toBe("a"));
+      expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        window.dispatchEvent(new Event("blur"));
+        window.dispatchEvent(new Event("focus"));
+      });
+
+      await waitFor(() => expect(result.current.defaultAccountId).toBe("b"));
+      expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(2);
+      // 外部终端换号后同步重置 not_found 并失效额度缓存
+      expect(
+        queryClient.getQueryData(["agy_oauth", "quota", "b"]),
+      ).toBeUndefined();
+      expect(
+        queryClient
+          .getQueryCache()
+          .find({ queryKey: ["agy_oauth", "quota", "b"] }),
+      ).toBeDefined();
+      expect(
+        queryClient.getQueryState(["agy_oauth", "quota", "a"])?.isInvalidated,
+      ).toBe(true);
+      expect(
+        queryClient.getQueryState(["agy_oauth", "last_quota", "a"])
+          ?.isInvalidated,
+      ).toBe(true);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("does not invalidate agy quota caches on window focus when the current account did not change", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    queryClient.setQueryData(["agy_oauth", "quota", "a"], {
+      tool: "agy",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: 1,
+    });
+    apiMocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+
+    const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.defaultAccountId).toBe("a"));
+    expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() =>
+      expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(2),
+    );
+    expect(
+      queryClient.getQueryState(["agy_oauth", "quota", "a"])?.isInvalidated,
+    ).toBe(false);
+  });
+
+  it("resets cached not_found and invalidates agy quota caches when agy_oauth login polling completes", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const quotaA = {
+      tool: "agy",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: 1,
+    };
+    const notFound = {
+      ...quotaA,
+      credentialStatus: "not_found",
+      success: false,
+      queriedAt: null,
+    };
+    queryClient.setQueryData(["agy_oauth", "quota", "a"], quotaA);
+    queryClient.setQueryData(["agy_oauth", "quota", "b"], notFound);
+    queryClient.setQueryData(["agy_oauth", "last_quota", "a"], null);
+
+    apiMocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        accounts: [],
+      })
+      .mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "b",
+        accounts: [],
+      });
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "browser:flow",
+      user_code: "",
+      verification_uri: "",
+      browser_opened: true,
+      expires_in: 60,
+      interval: 1,
+    });
+    apiMocks.authPollForAccount.mockResolvedValueOnce({ id: "b" });
+
+    const { result, unmount } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.defaultAccountId).toBe("a"));
+
+    act(() => result.current.addAccount());
+
+    await waitFor(() => {
+      expect(result.current.defaultAccountId).toBe("b");
+      expect(result.current.pollingState).toBe("idle");
+    });
+    expect(
+      queryClient.getQueryData(["agy_oauth", "quota", "b"]),
+    ).toBeUndefined();
+    expect(
+      queryClient
+        .getQueryCache()
+        .find({ queryKey: ["agy_oauth", "quota", "b"] }),
+    ).toBeDefined();
+    expect(
+      queryClient.getQueryState(["agy_oauth", "quota", "a"])?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(["agy_oauth", "last_quota", "a"])
+        ?.isInvalidated,
+    ).toBe(true);
+    unmount();
   });
 });
