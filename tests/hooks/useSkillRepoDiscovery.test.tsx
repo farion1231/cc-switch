@@ -2,7 +2,11 @@ import type { PropsWithChildren } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { replaceRepoDiscovery } from "@/hooks/useSkills.helpers";
+import {
+  replaceRepoDiscovery,
+  skillRepoConfigKey,
+} from "@/hooks/useSkills.helpers";
+import { useBackupManager } from "@/hooks/useBackupManager";
 import {
   useAddSkillRepo,
   useDiscoverableSkills,
@@ -21,6 +25,9 @@ const apiMocks = vi.hoisted(() => ({
   removeRepo: vi.fn(),
   discoverRepo: vi.fn(),
   discoverAvailable: vi.fn(),
+  getRepos: vi.fn(),
+  listDbBackups: vi.fn(),
+  restoreDbBackup: vi.fn(),
   setRepoToken: vi.fn(),
   deleteRepoToken: vi.fn(),
 }));
@@ -28,6 +35,14 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock("@/lib/api/skills", () => ({
   skillsApi: apiMocks,
 }));
+vi.mock("@/lib/api", () => ({ backupsApi: apiMocks }));
+
+beforeEach(() => {
+  localStorage.clear();
+  Object.values(apiMocks).forEach((mock) => mock.mockReset());
+  apiMocks.getRepos.mockResolvedValue([]);
+  apiMocks.listDbBackups.mockResolvedValue([]);
+});
 
 const DISCOVERABLE = ["skills", "discoverable"];
 
@@ -95,7 +110,6 @@ describe("replaceRepoDiscovery", () => {
 
 describe("repo mutations patch discovery instead of refetching every repo", () => {
   beforeEach(() => {
-    Object.values(apiMocks).forEach((mock) => mock.mockReset());
     apiMocks.addRepo.mockResolvedValue(true);
     apiMocks.removeRepo.mockResolvedValue(true);
   });
@@ -171,7 +185,6 @@ describe("repo mutation races", () => {
   beforeEach(() => {
     // 前面的用例会把发现结果写进本地缓存，它会成为 initialData
     localStorage.clear();
-    Object.values(apiMocks).forEach((mock) => mock.mockReset());
     apiMocks.addRepo.mockResolvedValue(true);
     apiMocks.removeRepo.mockResolvedValue(true);
   });
@@ -260,19 +273,16 @@ describe("repo mutation races", () => {
 });
 
 describe("useRefreshDiscoverableSkills", () => {
-  beforeEach(() => {
-    localStorage.clear();
-    Object.values(apiMocks).forEach((mock) => mock.mockReset());
-  });
-
   it("shows cached discovery without auto-refetching on mount, and refreshes on demand", async () => {
+    const repos = [{ ...repoA, owner: "b", name: "two" }];
+    apiMocks.getRepos.mockResolvedValue(repos);
     const cached: SkillDiscoveryResult = {
       skills: [skill("b", "two", "beta")],
       failures: [],
     };
     localStorage.setItem(
       "cc-switch-cache:skills.discoverable.v1",
-      JSON.stringify(cached),
+      JSON.stringify({ ...cached, repoConfig: skillRepoConfigKey(repos) }),
     );
     apiMocks.discoverAvailable.mockResolvedValue({
       skills: [skill("a", "one", "alpha")],
@@ -283,6 +293,10 @@ describe("useRefreshDiscoverableSkills", () => {
     const discover = renderHook(() => useDiscoverableSkills(), { wrapper });
 
     expect(discover.result.current.data).toEqual(cached.skills);
+    await vi.waitFor(() =>
+      expect(discover.result.current.isFetching).toBe(false),
+    );
+    expect(apiMocks.getRepos).toHaveBeenCalledTimes(1);
     expect(apiMocks.discoverAvailable).not.toHaveBeenCalled();
 
     const { result: refresh } = renderHook(
@@ -295,6 +309,72 @@ describe("useRefreshDiscoverableSkills", () => {
 
     expect(apiMocks.discoverAvailable).toHaveBeenCalledTimes(1);
     expect(apiMocks.discoverAvailable).toHaveBeenLastCalledWith(true);
+    queryClient.clear();
+  });
+
+  it("checks restored repository configuration before reusing a cache on first mount", async () => {
+    localStorage.setItem(
+      "cc-switch-cache:skills.discoverable.v1",
+      JSON.stringify({
+        skills: [skill("a", "one", "removed")],
+        failures: [],
+        repoConfig: skillRepoConfigKey([repoA]),
+      }),
+    );
+    apiMocks.restoreDbBackup.mockResolvedValue("restored");
+    apiMocks.discoverAvailable.mockResolvedValue({ skills: [], failures: [] });
+    const { queryClient, wrapper } = setup();
+    const backup = renderHook(() => useBackupManager(), { wrapper });
+    await act(async () => {
+      await backup.result.current.restore("without-repo-a.db");
+    });
+    expect(queryClient.getQueryData(DISCOVERABLE)).toBeUndefined();
+
+    const discovery = renderHook(() => useDiscoverableSkills(), { wrapper });
+    await vi.waitFor(() => expect(discovery.result.current.data).toEqual([]));
+    expect(apiMocks.discoverAvailable).toHaveBeenCalledWith(false);
+    queryClient.clear();
+  });
+
+  it.each([
+    { ...repoA, enabled: false },
+    { ...repoA, branch: "develop" },
+    { ...repoA, host: "git.example.com" },
+  ])(
+    "refreshes when a synced repository configuration changes: %j",
+    async (repo) => {
+      localStorage.setItem(
+        "cc-switch-cache:skills.discoverable.v1",
+        JSON.stringify({
+          skills: [skill("a", "one", "old")],
+          failures: [],
+          repoConfig: skillRepoConfigKey([repoA]),
+        }),
+      );
+      apiMocks.getRepos.mockResolvedValue([repo]);
+      apiMocks.discoverAvailable.mockResolvedValue({
+        skills: [],
+        failures: [],
+      });
+      const { queryClient, wrapper } = setup();
+      await queryClient.invalidateQueries();
+      const discovery = renderHook(() => useDiscoverableSkills(), { wrapper });
+      await vi.waitFor(() => expect(discovery.result.current.data).toEqual([]));
+      expect(apiMocks.discoverAvailable).toHaveBeenCalledTimes(1);
+      queryClient.clear();
+    },
+  );
+
+  it("revalidates legacy caches without a repository configuration", async () => {
+    localStorage.setItem(
+      "cc-switch-cache:skills.discoverable.v1",
+      JSON.stringify({ skills: [skill("a", "one", "old")], failures: [] }),
+    );
+    apiMocks.discoverAvailable.mockResolvedValue({ skills: [], failures: [] });
+    const { queryClient, wrapper } = setup();
+    const discovery = renderHook(() => useDiscoverableSkills(), { wrapper });
+    await vi.waitFor(() => expect(discovery.result.current.data).toEqual([]));
+    expect(apiMocks.discoverAvailable).toHaveBeenCalledTimes(1);
     queryClient.clear();
   });
 

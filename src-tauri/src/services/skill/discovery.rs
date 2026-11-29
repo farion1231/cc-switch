@@ -5,6 +5,8 @@ use std::ffi::OsStr;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DiskDiscoveryCacheEntry {
+    #[serde(default)]
+    scan_version: u32,
     host: String,
     owner: String,
     name: String,
@@ -197,7 +199,11 @@ impl SkillService {
                         let key = (entry.host, entry.owner, entry.name, entry.branch);
                         cache.entry(key).or_insert(CachedRepoDiscovery {
                             fetched_at: None,
-                            commit_sha: entry.commit_sha,
+                            commit_sha: if entry.scan_version == DISCOVERY_SCAN_VERSION {
+                                entry.commit_sha
+                            } else {
+                                None
+                            },
                             resolved_branch: entry.resolved_branch,
                             skills: entry.skills,
                         });
@@ -223,6 +229,7 @@ impl SkillService {
             .iter()
             .map(
                 |((host, owner, name, branch), value)| DiskDiscoveryCacheEntry {
+                    scan_version: DISCOVERY_SCAN_VERSION,
                     host: host.clone(),
                     owner: owner.clone(),
                     name: name.clone(),
@@ -541,11 +548,16 @@ impl SkillService {
             regular_candidates.push((parent_rel, doc_path, meta));
         }
 
-        let mut candidates = regular_candidates.clone();
+        let symlink_targets: HashMap<String, String> = symlinks.iter().cloned().collect();
+        let mut candidates = regular_candidates;
 
-        for (link_rel, resolved_target) in symlinks {
+        for (link_rel, _) in &symlinks {
             let is_skill_md_link = link_rel == "SKILL.md" || link_rel.ends_with("/SKILL.md");
             if is_skill_md_link {
+                let Some(resolved_target) = Self::resolve_archive_path(link_rel, &symlink_targets)
+                else {
+                    continue;
+                };
                 let full_name = format!("{root_name}/{resolved_target}");
                 let Ok(mut target_file) = archive.by_name(&full_name) else {
                     continue;
@@ -561,23 +573,40 @@ impl SkillService {
                     Self::read_limited_utf8(&mut target_file, MAX_SKILL_MD_BYTES, &mut scan_bytes)?;
                 let meta = Self::parse_skill_metadata_str(&content);
                 Self::charge_metadata_budget(&mut metadata_bytes, &meta, &parent_rel)?;
-                candidates.push((parent_rel, link_rel, meta));
-                continue;
+                candidates.push((parent_rel, link_rel.clone(), meta));
             }
+        }
 
-            // 目录符号链接（如 `skills/alias -> ../real-skill`）：把目标目录及其子树下的
-            // SKILL.md 投影到链接路径下，与全量解压时的 `resolve_symlinks_in_dir` 一致。
-            let target_prefix = format!("{resolved_target}/");
-            for (parent_rel, _, meta) in &regular_candidates {
-                let mapped_parent = if parent_rel == &resolved_target {
+        // 目录别名也要看到文件链接和其它目录别名解析出的 SKILL.md。
+        // 工作队列传播这些候选；完整路径解析拒绝循环，去重和元数据预算限制展开量。
+        let mut seen_docs: HashSet<String> = candidates
+            .iter()
+            .map(|(_, doc_path, _)| doc_path.clone())
+            .collect();
+        let mut next_candidate = 0;
+        while next_candidate < candidates.len() {
+            let (parent_rel, _, meta) = candidates[next_candidate].clone();
+            next_candidate += 1;
+            for (link_rel, resolved_target) in &symlinks {
+                if link_rel == "SKILL.md" || link_rel.ends_with("/SKILL.md") {
+                    continue;
+                }
+                let target_prefix = format!("{resolved_target}/");
+                let mapped_parent = if &parent_rel == resolved_target {
                     link_rel.clone()
                 } else if let Some(rest) = parent_rel.strip_prefix(&target_prefix) {
                     format!("{link_rel}/{rest}")
                 } else {
                     continue;
                 };
-                Self::charge_metadata_budget(&mut metadata_bytes, meta, &mapped_parent)?;
                 let mapped_doc = format!("{mapped_parent}/SKILL.md");
+                if seen_docs.contains(&mapped_doc)
+                    || Self::resolve_archive_path(&mapped_doc, &symlink_targets).is_none()
+                {
+                    continue;
+                }
+                Self::charge_metadata_budget(&mut metadata_bytes, &meta, &mapped_parent)?;
+                seen_docs.insert(mapped_doc.clone());
                 candidates.push((mapped_parent, mapped_doc, meta.clone()));
             }
         }
@@ -710,6 +739,32 @@ impl SkillService {
             }
         }
         (!parts.is_empty()).then(|| parts.join("/"))
+    }
+
+    /// 解析路径中任意一段的符号链接（包括目录前缀），重复经过同一链接即为循环。
+    fn resolve_archive_path(path: &str, symlinks: &HashMap<String, String>) -> Option<String> {
+        let mut path = path.to_string();
+        let mut followed = HashSet::new();
+        loop {
+            let mut replacement = None;
+            for end in path
+                .match_indices('/')
+                .map(|(index, _)| index)
+                .chain(std::iter::once(path.len()))
+            {
+                if let Some((link, target)) = symlinks.get_key_value(&path[..end]) {
+                    if !followed.insert(link) {
+                        return None;
+                    }
+                    replacement = Some(format!("{target}{}", &path[end..]));
+                    break;
+                }
+            }
+            match replacement {
+                Some(resolved) => path = resolved,
+                None => return Some(path),
+            }
+        }
     }
 
     fn has_ancestor_dir(parent_rel: &str, accepted: &HashSet<String>) -> bool {

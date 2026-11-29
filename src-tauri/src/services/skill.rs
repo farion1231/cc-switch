@@ -673,6 +673,8 @@ const MAX_DISCOVERY_SCAN_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_DISCOVERY_METADATA_BYTES: usize = 8 * 1024 * 1024;
 /// 本地发现缓存文件名（仅存本机，不进数据库和云同步）
 const DISCOVERY_CACHE_FILENAME: &str = "skill-discovery-cache.json";
+/// 扫描语义变化时使旧 SHA 缓存失效，避免沿用曾漏掉符号链接的技能列表。
+const DISCOVERY_SCAN_VERSION: u32 = 1;
 
 impl Default for SkillService {
     fn default() -> Self {

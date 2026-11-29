@@ -4366,6 +4366,138 @@ fn scan_skills_from_archive_reads_only_skill_md_and_respects_nesting_and_symlink
 }
 
 #[test]
+fn scan_skills_from_archive_preserves_chained_file_and_directory_links() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        zip.start_file("repo-main/docs/template.md", opts).unwrap();
+        zip.write_all(b"---\nname: Shared\ndescription: linked\n---\n")
+            .unwrap();
+        zip.start_file("repo-main/skills/base/script.py", opts)
+            .unwrap();
+        zip.write_all(b"pass\n").unwrap();
+        zip.add_symlink("repo-main/docs/shared.md", "template.md", opts)
+            .unwrap();
+        zip.add_symlink(
+            "repo-main/skills/base/SKILL.md",
+            "../../docs/shared.md",
+            opts,
+        )
+        .unwrap();
+        zip.add_symlink("repo-main/skills/alias", "base", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/skills/another", "alias", opts)
+            .unwrap();
+        zip.finish().unwrap();
+    }
+
+    let repo = branch_fallback_repo("main");
+    let skills = SkillService::scan_skills_from_archive(
+        std::io::Cursor::new(&buf),
+        &repo,
+        RepoPlatform::GitHub,
+    )
+    .unwrap();
+    let dirs: Vec<_> = skills
+        .iter()
+        .map(|skill| skill.directory.as_str())
+        .collect();
+    assert_eq!(dirs, ["skills/alias", "skills/another", "skills/base"]);
+    assert!(skills.iter().all(|skill| skill.name == "Shared"));
+
+    // 与安装时实际解压并物化链接的结果对照，避免发现列表遗漏可安装的技能。
+    let unpacked = tempdir().unwrap();
+    SkillService::extract_repo_archive(
+        SkillService::open_downloaded_archive(std::io::Cursor::new(&buf)).unwrap(),
+        unpacked.path(),
+    )
+    .unwrap();
+    let mut extracted = Vec::new();
+    SkillService::new()
+        .scan_dir_recursive(unpacked.path(), unpacked.path(), &repo, &mut extracted)
+        .unwrap();
+    SkillService::keep_one_per_install_name(&mut extracted);
+    assert_eq!(
+        dirs,
+        extracted
+            .iter()
+            .map(|skill| skill.directory.as_str())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn scan_skills_from_archive_skips_link_cycles_without_losing_valid_skills() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        zip.start_file("repo-main/a/valid/SKILL.md", opts).unwrap();
+        zip.write_all(b"---\nname: Valid\n---\n").unwrap();
+        zip.add_symlink("repo-main/b/back", "../a", opts).unwrap();
+        zip.add_symlink("repo-main/a/forward", "../b", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/cycle/SKILL.md", "loop.md", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/cycle/loop.md", "SKILL.md", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/escape/SKILL.md", "../outside.md", opts)
+            .unwrap();
+        zip.add_symlink("repo-main/outside.md", "../secret.md", opts)
+            .unwrap();
+        zip.finish().unwrap();
+    }
+    let skills = SkillService::scan_skills_from_archive(
+        std::io::Cursor::new(buf),
+        &branch_fallback_repo("main"),
+        RepoPlatform::GitHub,
+    )
+    .unwrap();
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0].directory, "a/valid");
+}
+
+#[test]
+fn scan_skills_from_archive_bounds_metadata_expanded_through_aliases() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        zip.start_file("repo-main/base/SKILL.md", opts).unwrap();
+        zip.write_all(
+            format!(
+                "---\nname: Base\ndescription: {}\n---\n",
+                "x".repeat(100 * 1024)
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        for i in 0..90 {
+            zip.add_symlink(format!("repo-main/alias{i}"), "base", opts)
+                .unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    let error = SkillService::scan_skills_from_archive(
+        std::io::Cursor::new(buf),
+        &branch_fallback_repo("main"),
+        RepoPlatform::GitHub,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("ARCHIVE_TOO_LARGE"));
+}
+
+#[test]
 fn scan_skills_from_archive_enforces_cumulative_metadata_budget() {
     use std::io::Write;
     use zip::write::SimpleFileOptions;
@@ -4492,7 +4624,23 @@ fn discovery_disk_cache_round_trips_and_scrubs_on_token_change() {
         assert_eq!(loaded.skills[0].name, "demo");
     }
 
-    // 该主机令牌变更后，内存与磁盘缓存均同步清除，别的主机不受影响
+    // 旧扫描版本可能遗漏链接技能；即使远端 SHA 未变，下次发现也必须重新扫描。
+    let path = SkillService::discovery_cache_path();
+    let mut entries: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for entry in &mut entries {
+        entry.as_object_mut().unwrap().remove("scan_version");
+    }
+    fs::write(&path, serde_json::to_vec(&entries).unwrap()).unwrap();
+    let reader = SkillService::new();
+    reader.ensure_discovery_cache_loaded();
+    assert!(reader
+        .discovery_cache
+        .lock_recover()
+        .values()
+        .all(|entry| entry.commit_sha.is_none()));
+
+    // 旧版缓存仍须参与令牌清理，不能因版本失效而将私有元数据遗留在磁盘。
     reader.forget_platform("git.example.com");
     let after = SkillService::new();
     after.ensure_discovery_cache_loaded();

@@ -22,6 +22,7 @@ import type { AppId } from "@/lib/api/types";
 import {
   mergeImportedSkills,
   replaceRepoDiscovery,
+  skillRepoConfigKey,
 } from "@/hooks/useSkills.helpers";
 import { readLocalCache, writeLocalCache } from "@/lib/localCache";
 import { runSequentialBulkAction } from "@/lib/utils/sequentialBulkAction";
@@ -92,11 +93,12 @@ export function useDeleteSkillBackup() {
 
 /**
  * 发现可安装的 Skills（从仓库获取）
- * 有本地缓存时直接展示、不再进入即自动重拉；无缓存、导入新仓库、增删令牌或手动刷新时再请求。
+ * 先显示本地缓存；挂载时只比对本地仓库配置，配置未变时不重新访问远端仓库。
  */
 const DISCOVER_CACHE_KEY = "skills.discoverable.v1";
 const DISCOVERABLE_QUERY_KEY = ["skills", "discoverable"];
 const DEFAULT_REPO_HOST = "github.com";
+type CachedSkillDiscovery = SkillDiscoveryResult & { repoConfig?: string };
 // 导入本地 Skill 或增删仓库令牌后置位：下一次挂载发现列表时拉一次最新结果
 let discoverNeedsRefresh = false;
 // 下一次发现绕过后端按仓库的缓存（只有手动刷新会置位）
@@ -119,21 +121,33 @@ function useDiscoverableQuery<T>(select: (result: SkillDiscoveryResult) => T) {
   const queryClient = useQueryClient();
   return useQuery({
     queryKey: DISCOVERABLE_QUERY_KEY,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const force = discoverForceNext;
       discoverForceNext = false;
       const generation = discoverGeneration;
+      const repoConfig = skillRepoConfigKey(await skillsApi.getRepos());
+      signal.throwIfAborted();
+      const cached = readLocalCache<CachedSkillDiscovery>(DISCOVER_CACHE_KEY);
+      if (
+        !force &&
+        !discoverNeedsRefresh &&
+        cached?.repoConfig === repoConfig
+      ) {
+        return cached;
+      }
       const result = await skillsApi.discoverAvailable(force);
-      if (generation === discoverGeneration) {
+      if (!signal.aborted && generation === discoverGeneration) {
         discoverNeedsRefresh = false;
-        writeLocalCache(DISCOVER_CACHE_KEY, result);
+        writeLocalCache(DISCOVER_CACHE_KEY, { ...result, repoConfig });
       }
       syncSentinelRepoBranches(queryClient);
       return result;
     },
     staleTime: Infinity,
     initialData: () => readLocalCache<SkillDiscoveryResult>(DISCOVER_CACHE_KEY),
-    refetchOnMount: () => (discoverNeedsRefresh ? ("always" as const) : true),
+    // 恢复数据库时查询可能尚未创建，invalidateQueries 无法作废 localStorage。
+    // 每次挂载都检查本地仓库表，仅配置变化（或显式失效）才执行远端发现。
+    refetchOnMount: "always",
     placeholderData: keepPreviousData,
     select,
   });
@@ -144,7 +158,7 @@ export function useDiscoverableSkills() {
 }
 
 /**
- * 手动刷新发现列表：绕过后端缓存，所有启用的仓库都重新下载
+ * 手动刷新发现列表：绕过缓存 TTL，后端仍按 commit SHA 跳过未变化的归档。
  */
 export function useRefreshDiscoverableSkills() {
   const queryClient = useQueryClient();
