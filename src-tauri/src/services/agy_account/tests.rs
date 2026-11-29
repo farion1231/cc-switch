@@ -1053,6 +1053,48 @@ async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
     assert_eq!(*login.writes.lock().unwrap(), 0);
 }
 
+#[tokio::test]
+async fn legacy_account_file_ignores_removed_picture_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let store_path = dir.path().join(STORE_FILENAME);
+    let legacy = json!({
+        "version": 1,
+        "accounts": {
+            "alice": {
+                "sub": "alice",
+                "email": "alice@example.com",
+                "picture": "https://lh3.googleusercontent.com/a/legacy",
+                "credential": credential("alice", "a1"),
+                "authenticated_at": 100
+            },
+            "bob": {
+                "sub": "bob",
+                "email": "bob@example.com",
+                "picture": null,
+                "credential": credential("bob", "b1"),
+                "authenticated_at": 200
+            }
+        }
+    });
+    std::fs::write(&store_path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+    let login = Arc::new(MemoryLogin::default());
+    let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+    let accounts = manager.list().await;
+    assert_eq!(accounts.len(), 2);
+    assert_eq!(accounts[0].id, "alice");
+    assert_eq!(accounts[0].email.as_deref(), Some("alice@example.com"));
+    assert_eq!(accounts[1].id, "bob");
+
+    // 再次写盘后旧的 picture 键不再保留
+    manager
+        .record_quota("alice", &SubscriptionQuota::not_found("agy"))
+        .await;
+    let saved: Value = serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+    assert!(saved["accounts"]["alice"].get("picture").is_none());
+    assert!(saved["accounts"]["bob"].get("picture").is_none());
+}
+
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod running_guard_and_scope {
     use super::*;
@@ -1378,7 +1420,6 @@ mod running_guard_and_scope {
             sub: Some(identity::email_account_id("bob-sub@example.com")),
             email: Some("bob-sub@example.com".into()),
             name: None,
-            picture: None,
         };
         upsert(&mut store, dup_email_cred, &dup_claims);
         drop(store);
