@@ -122,6 +122,12 @@ import { GeminiFormFields } from "./GeminiFormFields";
 import { KimiProviderForm } from "./KimiProviderForm";
 import { CopilotProviderForm } from "./CopilotProviderForm";
 import { AgyAccountSelect } from "./AgyOAuthSection";
+import {
+  AgyGatewayFields,
+  agyGatewayFromSettings,
+  agyGatewayToSettings,
+  type AgyGatewayDraft,
+} from "./AgyGatewayFields";
 import { ClaudeAccountSelect } from "./ClaudeOfficialSection";
 import { McodeProviderForm } from "./McodeProviderForm";
 import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
@@ -745,6 +751,10 @@ function ProviderFormFull({
   const [selectedXaiAccountId, setSelectedXaiAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
+  // Antigravity 第三方卡的网关选项（行的 `gateway` 对象：协议、模型 ID、CA 证书）
+  const [agyGateway, setAgyGateway] = useState<AgyGatewayDraft>(() =>
+    agyGatewayFromSettings(initialData?.settingsConfig),
+  );
   // Antigravity 官方卡绑定的授权中心账号；null = 跟着 agy 当前的登录
   const [selectedAgyAccountId, setSelectedAgyAccountId] = useState<
     string | null
@@ -1988,10 +1998,16 @@ function ProviderFormFull({
       try {
         const envObj = envStringToObj(geminiEnv);
         const configObj = geminiConfig.trim() ? JSON.parse(geminiConfig) : {};
-        const combined = {
+        const combined: Record<string, unknown> = {
           env: envObj,
           config: configObj,
         };
+        // 官方卡没有网关：网关和 Google 登录互斥，不给它留选项
+        const gateway =
+          appId === "agy" && category !== "official"
+            ? agyGatewayToSettings(agyGateway)
+            : undefined;
+        if (gateway) combined.gateway = gateway;
         settingsConfig = JSON.stringify(combined);
       } catch (err) {
         settingsConfig = values.settingsConfig.trim();
@@ -2468,6 +2484,7 @@ function ProviderFormFull({
       }
       if (usesGeminiStyleForm(appId)) {
         resetGeminiConfig({}, {});
+        setAgyGateway(agyGatewayFromSettings(undefined));
         projectGeminiDraft({}, {});
       }
       if (appId === "opencode") {
@@ -2539,6 +2556,7 @@ function ProviderFormFull({
       const config = (preset.settingsConfig as any)?.config ?? {};
 
       resetGeminiConfig(env, config);
+      setAgyGateway(agyGatewayFromSettings(preset.settingsConfig));
 
       form.reset({
         name: preset.nameKey ? t(preset.nameKey) : preset.name,
@@ -3198,7 +3216,8 @@ function ProviderFormFull({
               onCustomEndpointsChange={setDraftCustomEndpoints}
               autoSelect={endpointAutoSelect}
               onAutoSelectChange={setEndpointAutoSelect}
-              shouldShowModelField={true}
+              // Antigravity 第三方卡的模型在网关选项里填模型 ID；这里的是官方卡的显示名
+              shouldShowModelField={appId !== "agy" || category === "official"}
               model={geminiModel}
               onModelChange={handleGeminiModelChange}
               speedTestEndpoints={speedTestEndpoints}
@@ -3211,6 +3230,15 @@ function ProviderFormFull({
               id="gemini-billing-multiplier"
               value={billingMultiplier}
               onChange={setBillingMultiplier}
+            />
+          )}
+
+          {appId === "agy" && category !== "official" && (
+            <AgyGatewayFields
+              value={agyGateway}
+              onChange={setAgyGateway}
+              apiKey={geminiApiKey}
+              baseUrl={geminiBaseUrl}
             />
           )}
 

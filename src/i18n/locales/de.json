@@ -192,7 +192,6 @@
       "description": "Ein Terminal wird im gewählten Ordner geöffnet und startet {{app}} mit den Einstellungen von „{{name}}“. Meist wählen Sie Ihren Projektordner.",
       "isolationTitle": "Dieses Terminal ist isoliert",
       "isolationBody": "Es bleibt bei „{{name}}“: Ein späterer Anbieterwechsel in CC Switch wirkt sich nicht darauf aus, und es ändert nicht den Anbieter, den CC Switch gerade verwendet.",
-      "isolationBodyAgy": "Schlüssel und Endpunkt von „{{name}}“ gehen nur an agy in diesem Terminal und werden nie in eine Datei geschrieben; wenn Sie agy direkt in einem anderen Terminal ausführen, wird weiterhin Ihre Google-Anmeldung verwendet.",
       "noDir": "Kein Ordner ausgewählt",
       "choose": "Ordner auswählen …",
       "change": "Ändern …",
@@ -224,17 +223,25 @@
     "geminiConfigHint": "Gemini im .env-Format konfigurieren",
     "form": {
       "agy": {
-        "endpointHelp": "Leer lassen für die Standard-API von Google. Endpunkte von Drittanbietern müssen die Gemini-API und die integrierten Gemini-Modelle von agy unterstützen.",
+        "endpointHelp": "Leer lassen, um die Standard-API von Google zu verwenden. Geben Sie nur die Domain oder das Pfadpräfix an; agy hängt /v1beta oder /v1 selbst an.",
         "modelHelp": "Verwenden Sie den Anzeigenamen aus der Modellliste (Modelle abrufen). Gilt nur für diese Sitzung.",
-        "keyFieldsHint": "Modell, Schlüssel und Endpunkt werden nur von „Terminal öffnen“ verwendet und nie in die eigenen Einstellungen von Antigravity geschrieben.",
-        "envFile": "Umgebungsvariablen des Starters",
-        "envFileHint": "Wenn agy über „Terminal öffnen“ der Karte gestartet wird, übergibt CC Switch API-Schlüssel und Endpunkt nur an diesen einen agy-Prozess und schreibt sie nie in eine Datei. Andere Umgebungsvariablen werden nicht angewendet.",
+        "keyFieldsHint": "Solange diese Karte verwendet wird, werden Schlüssel, Endpunkt, Protokoll und Modelle in die Gateway-Einstellungen in ~/.gemini/config/config.json geschrieben, die sowohl agy als auch die Antigravity-Desktop-App lesen. Beim Wechsel zu einer offiziellen Karte wird das Gateway entfernt und agy nutzt wieder Ihre Google-Anmeldung.",
+        "envFile": "Umgebungsvariablen (CC-Switch-Format)",
+        "envFileHint": "Nur der API-Schlüssel (GEMINI_API_KEY) und der Endpunkt (GOOGLE_GEMINI_BASE_URL) werden verwendet; sie werden in die Gateway-Einstellungen von agy geschrieben, solange diese Karte verwendet wird. Andere Variablen werden nicht angewendet.",
         "configJson": "Modellkonfiguration (CC-Switch-Format)",
-        "configJsonHint": "Hier werden nur Modelleinstellungen unterstützt. Ändern Sie andere Antigravity-Optionen in agy; verwalten Sie MCP im MCP-Bereich.",
+        "configJsonHint": "Hier wirkt nur der Anzeigename des Modells einer offiziellen Karte (beim Öffnen eines Terminals); Protokoll und Modelle einer Drittanbieter-Karte legen Sie im Formular oben fest. MCP wird im MCP-Bereich verwaltet.",
         "account": "Konto",
         "accountFollow": "Aktueller Anmeldung von agy folgen",
         "accountMissing": "Ein Konto, das nicht auf diesem Computer vorhanden ist",
-        "accountHelp": "Beenden Sie laufende Antigravity-Desktop- und agy-CLI-Prozesse, bevor Sie eine neue Kontoverknüpfung speichern. Öffnen Sie Antigravity danach neu. Konten können Sie in der Kontoverwaltung hinzufügen."
+        "accountHelp": "Wenn Sie eine neue Kontoverknüpfung speichern, verwenden neue agy-Sitzungen dieses Konto. Auch beim Öffnen eines Terminals über diese Karte wechselt agy zum verknüpften Konto. Konten können Sie in der Kontoverwaltung hinzufügen.",
+        "protocol": "Protokoll",
+        "protocolGenai": "Gemini nativ (genai)",
+        "protocolOpenai": "OpenAI-kompatibel (Chat Completions)",
+        "protocolHelp": "Das Format, mit dem agy diesen Endpunkt aufruft. Wählen Sie genai für die Google-API und Gemini-Relays, OpenAI-kompatibel für Relays, die nur /v1/chat/completions unterstützen.",
+        "models": "Modell-IDs",
+        "modelsHelp": "Mehrere IDs durch Kommas trennen; die erste ist das Standardmodell. Leer lassen, damit agy die Modellliste von diesem Endpunkt abruft.",
+        "caCertPath": "CA-Zertifikat (optional)",
+        "caCertPathHelp": "Wenn der Endpunkt ein selbstsigniertes oder internes Zertifikat verwendet, geben Sie den Pfad zur PEM-Datei an."
       },
       "gemini": {
         "model": "Modell",
@@ -402,7 +409,8 @@
       "thirdPartyBucket": "Drittanbietern",
       "migrationFinished": "{{count}} alte Sitzungen migriert. Starten Sie Codex neu, um sie fortzusetzen.",
       "migrationFailed": "Alte Sitzungen konnten nicht migriert werden: {{error}}. CC Switch versucht es beim nächsten Start erneut."
-    }
+    },
+    "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird"
   },
   "confirm": {
     "deleteProvider": "Anbieter löschen",
@@ -5603,9 +5611,7 @@
   "agy": {
     "official": {
       "switched": "Zu „{{name}}“ gewechselt. Falls Antigravity läuft, starten Sie es neu, damit die Änderung wirksam wird.",
-      "switchFailed": "Antigravity-Konto konnte nicht gewechselt werden",
-      "accountMissing": "Das verknüpfte Antigravity-Konto ist auf diesem Computer nicht vorhanden. Fügen Sie es im Auth Center hinzu oder wählen Sie ein anderes Konto.",
-      "accountMissingChip": "Konto fehlt"
+      "switchFailed": "Antigravity-Konto konnte nicht gewechselt werden"
     }
   }
 }

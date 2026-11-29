@@ -287,6 +287,11 @@ export function useProviderActions(
             // 直连、路由换一家都改了 Desktop 的配置文件，它只在启动时读
             messageKey = "notifications.claudeDesktopRestartRequired";
             defaultMessage = "切换成功，重启 Claude Desktop 后生效";
+          } else if (activeApp === "agy") {
+            // CLI 每次启动都读 config.json；桌面版只在启动时读
+            messageKey = "notifications.agyRestartRequired";
+            defaultMessage =
+              "切换成功。新开的 agy 立即生效，Antigravity 桌面版重启后生效";
           } else if (
             // 共存式应用走到这里是「添加」；Hermes、Kimi 用同一个动作设默认，仍算「切换」
             appHas(activeApp, "additive") &&

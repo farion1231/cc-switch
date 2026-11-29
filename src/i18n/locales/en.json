@@ -192,7 +192,6 @@
       "description": "A terminal opens in the folder you pick and starts {{app}} with \"{{name}}\"'s settings. Usually you'd pick your project folder.",
       "isolationTitle": "This terminal is isolated",
       "isolationBody": "It stays on \"{{name}}\": switching providers in CC Switch later won't affect it, and it won't change the provider CC Switch is currently using.",
-      "isolationBodyAgy": "The key and endpoint of \"{{name}}\" go only to agy in this terminal and are never written to a file; running agy directly in another terminal still uses your Google sign-in.",
       "noDir": "No folder selected",
       "choose": "Choose Folder…",
       "change": "Change…",
@@ -224,17 +223,25 @@
     "geminiConfigHint": "Use .env format to configure Gemini",
     "form": {
       "agy": {
-        "endpointHelp": "Leave empty for Google's default API. Third-party endpoints must support the Gemini API and agy's built-in Gemini models.",
+        "endpointHelp": "Leave empty to use Google's default API. Enter the domain or path prefix only; agy appends /v1beta or /v1 itself.",
         "modelHelp": "Use the display name from the model list (Fetch Models). Applies to that session only.",
-        "keyFieldsHint": "The model, key and endpoint are only used by \"Open Terminal\" and are never written to Antigravity's own settings.",
-        "envFile": "Launcher environment variables",
-        "envFileHint": "When agy is started from the card's \"Open Terminal\", CC Switch passes the API key and endpoint to that one agy process only and never writes them to a file. Other environment variables are not applied.",
+        "keyFieldsHint": "While this card is in use, its key, endpoint, protocol, and models are written to the gateway settings in ~/.gemini/config/config.json, which both agy and the Antigravity desktop app read. Switching to an official card clears the gateway, and agy goes back to your Google sign-in.",
+        "envFile": "Environment variables (CC Switch format)",
+        "envFileHint": "Only the API key (GEMINI_API_KEY) and endpoint (GOOGLE_GEMINI_BASE_URL) are used; they go into agy's gateway settings while this card is in use. Other variables are not applied.",
         "configJson": "Model configuration (CC Switch format)",
-        "configJsonHint": "Only model settings are supported here. Change other Antigravity options in agy; manage MCP in the MCP panel.",
+        "configJsonHint": "Only an official card's model display name takes effect here (used when opening a terminal); set a third-party card's protocol and models in the form above. MCP is managed in the MCP panel.",
         "account": "Account",
         "accountFollow": "Follow agy's current sign-in",
         "accountMissing": "An account not on this computer",
-        "accountHelp": "Quit running Antigravity Desktop and agy CLI before saving a new bound account. Reopen Antigravity afterwards to use it. Add accounts in Auth Center."
+        "accountHelp": "Saving a new account binding switches the sign-in for new agy sessions. Opening a terminal from this card also switches to its bound account. Add accounts in the Auth Center.",
+        "protocol": "Protocol",
+        "protocolGenai": "Gemini native (genai)",
+        "protocolOpenai": "OpenAI-compatible (Chat Completions)",
+        "protocolHelp": "The format agy uses to call this endpoint. Choose genai for Google's API and Gemini relays; choose OpenAI-compatible for relays that only support /v1/chat/completions.",
+        "models": "Model IDs",
+        "modelsHelp": "Separate multiple IDs with commas; the first one is the default. Leave empty to let agy fetch the model list from this endpoint.",
+        "caCertPath": "CA certificate (optional)",
+        "caCertPathHelp": "If the endpoint uses a self-signed or internal certificate, enter the path to its PEM file."
       },
       "gemini": {
         "model": "Model",
@@ -402,7 +409,8 @@
       "thirdPartyBucket": "third-party providers",
       "migrationFinished": "Migrated {{count}} old sessions. Restart Codex to continue them.",
       "migrationFailed": "Failed to migrate old sessions: {{error}}. CC Switch will retry on next launch."
-    }
+    },
+    "agyRestartRequired": "Switched. New agy sessions use it right away; restart the Antigravity desktop app for it to take effect there"
   },
   "confirm": {
     "deleteProvider": "Delete Provider",
@@ -5603,9 +5611,7 @@
   "agy": {
     "official": {
       "switched": "Switched to \"{{name}}\". If Antigravity is running, restart it for the change to take effect.",
-      "switchFailed": "Couldn't switch the Antigravity account",
-      "accountMissing": "The bound Antigravity account is not on this computer. Add it in Auth Center or edit this card to choose another.",
-      "accountMissingChip": "Account missing"
+      "switchFailed": "Couldn't switch the Antigravity account"
     }
   }
 }

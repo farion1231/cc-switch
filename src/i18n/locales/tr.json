@@ -192,7 +192,6 @@
       "description": "Seçtiğiniz klasörde bir terminal açılır ve {{app}}, \"{{name}}\" ayarlarıyla başlatılır. Genellikle proje klasörünüzü seçebilirsiniz.",
       "isolationTitle": "Bu terminal yalıtılmıştır",
       "isolationBody": "Bu terminal \"{{name}}\" sağlayıcısında kalır: CC Switch'te daha sonra sağlayıcı değiştirmeniz bu terminali etkilemez ve CC Switch'in o anda kullandığı sağlayıcıyı değiştirmez.",
-      "isolationBodyAgy": "\"{{name}}\" anahtarı ve uç noktası yalnızca bu terminalde agy tarafından kullanılır ve hiçbir dosyaya yazılmaz. agy'yi başka bir terminalde doğrudan çalıştırırsanız Google hesabınızdaki oturum kullanılır.",
       "noDir": "Klasör seçilmedi",
       "choose": "Klasör Seç…",
       "change": "Değiştir…",
@@ -224,17 +223,25 @@
     "geminiConfigHint": "Gemini'yi yapılandırmak için .env biçimini kullanın",
     "form": {
       "agy": {
-        "endpointHelp": "Google'ın varsayılan API'sini kullanmak için boş bırakın. Üçüncü taraf uç noktalar Gemini API'sini ve agy'nin yerleşik Gemini modellerini desteklemelidir.",
+        "endpointHelp": "Google'ın varsayılan API'sini kullanmak için boş bırakın. Yalnızca alan adını veya yol önekini girin; agy /v1beta ya da /v1 ekini kendisi ekler.",
         "modelHelp": "Model listesindeki görünen adı kullanın (Modelleri Getir). Yalnızca bu oturum için geçerlidir.",
-        "keyFieldsHint": "Model, anahtar ve uç nokta yalnızca \"Terminal Aç\" tarafından kullanılır ve Antigravity’nin kendi ayarlarına hiçbir zaman yazılmaz.",
-        "envFile": "Başlatıcı ortam değişkenleri",
-        "envFileHint": "agy, sağlayıcı kartındaki \"Terminal Aç\" seçeneğiyle başlatıldığında CC Switch API anahtarını ve uç noktasını yalnızca o agy sürecine iletir; hiçbir dosyaya yazmaz. Diğer ortam değişkenleri uygulanmaz.",
+        "keyFieldsHint": "Bu kart kullanılırken anahtarı, uç noktası, protokolü ve modelleri ~/.gemini/config/config.json içindeki ağ geçidi ayarlarına yazılır; hem agy hem de Antigravity masaüstü uygulaması bunu okur. Resmî bir karta geçildiğinde ağ geçidi temizlenir ve agy Google oturumunuza döner.",
+        "envFile": "Ortam değişkenleri (CC Switch biçimi)",
+        "envFileHint": "Yalnızca API anahtarı (GEMINI_API_KEY) ve uç nokta (GOOGLE_GEMINI_BASE_URL) kullanılır; bu kart kullanılırken agy'nin ağ geçidi ayarlarına yazılır. Diğer değişkenler uygulanmaz.",
         "configJson": "Model yapılandırması (CC Switch biçimi)",
-        "configJsonHint": "Burada yalnızca model ayarları desteklenir. Diğer Antigravity seçeneklerini agy'de değiştirin; MCP'yi MCP panelinden yönetin.",
+        "configJsonHint": "Burada yalnızca resmî kartın model görünen adı geçerlidir (terminal açılırken kullanılır); üçüncü taraf kartın protokolünü ve modellerini yukarıdaki formda ayarlayın. MCP, MCP panelinden yönetilir.",
         "account": "Hesap",
         "accountFollow": "agy'nin mevcut oturum açma hesabını kullan",
         "accountMissing": "Bu bilgisayarda bulunmayan hesap",
-        "accountHelp": "Yeni hesap bağlantısı kaydetmeden önce çalışan Antigravity Desktop ve agy CLI oturumlarını kapatın. Ardından Antigravity uygulamasını yeniden açın. Hesapları Yetkilendirme Merkezinden ekleyin."
+        "accountHelp": "Yeni bir hesap bağlantısı kaydedildiğinde yeni agy oturumları bu hesabı kullanır. Bu karttan terminal açıldığında da bağlı hesaba geçilir. Hesapları Kimlik Doğrulama Merkezi'nden ekleyin.",
+        "protocol": "Protokol",
+        "protocolGenai": "Gemini yerel (genai)",
+        "protocolOpenai": "OpenAI uyumlu (Chat Completions)",
+        "protocolHelp": "agy'nin bu uç noktayı çağırırken kullandığı biçim. Google API'si ve Gemini aktarıcıları için genai'yi, yalnızca /v1/chat/completions destekleyen aktarıcılar için OpenAI uyumlu seçeneğini seçin.",
+        "models": "Model kimlikleri",
+        "modelsHelp": "Birden çok kimliği virgülle ayırın; ilki varsayılan modeldir. agy'nin model listesini bu uç noktadan alması için boş bırakın.",
+        "caCertPath": "CA sertifikası (isteğe bağlı)",
+        "caCertPathHelp": "Uç nokta kendinden imzalı veya kurum içi bir sertifika kullanıyorsa PEM dosyasının yolunu girin."
       },
       "gemini": {
         "model": "Model",
@@ -402,7 +409,8 @@
       "thirdPartyBucket": "üçüncü taraf sağlayıcılar",
       "migrationFinished": "{{count}} eski oturum taşındı. Devam etmek için Codex'i yeniden başlatın.",
       "migrationFailed": "Eski oturumlar taşınamadı: {{error}}. CC Switch bir sonraki açılışta yeniden deneyecek."
-    }
+    },
+    "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın"
   },
   "confirm": {
     "deleteProvider": "Sağlayıcıyı Sil",
@@ -5603,9 +5611,7 @@
   "agy": {
     "official": {
       "switched": "「{{name}}」 hesabına geçildi. Antigravity çalışıyorsa değişikliğin geçerli olması için yeniden başlatın.",
-      "switchFailed": "Antigravity hesabı değiştirilemedi",
-      "accountMissing": "Bağlı Antigravity hesabı bu bilgisayarda yok. Yetkilendirme Merkezinden ekleyin veya kartı düzenleyip başka bir hesap seçin.",
-      "accountMissingChip": "Hesap yok"
+      "switchFailed": "Antigravity hesabı değiştirilemedi"
     }
   }
 }

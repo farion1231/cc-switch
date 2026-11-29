@@ -190,7 +190,6 @@
       "description": "선택한 폴더에서 터미널을 열고 \"{{name}}\"의 설정으로 {{app}} 실행을 시작합니다. 보통 프로젝트 폴더를 선택하면 됩니다.",
       "isolationTitle": "이 터미널은 별도로 격리되어 있습니다",
       "isolationBody": "이 터미널은 ‘{{name}}’ 설정을 계속 사용합니다. 이후 CC Switch에서 공급자를 전환해도 영향을 받지 않으며, CC Switch에서 현재 사용 중인 공급자도 바꾸지 않습니다.",
-      "isolationBodyAgy": "“{{name}}”의 API 키와 엔드포인트는 이 터미널에서 실행하는 agy에만 전달되고 어떤 파일에도 저장되지 않습니다. 다른 터미널에서 agy를 직접 실행하면 Google 로그인을 계속 사용합니다.",
       "noDir": "선택한 폴더가 없습니다.",
       "choose": "폴더 선택…",
       "change": "변경…",
@@ -222,17 +221,25 @@
     "geminiConfigHint": ".env 형식을 사용하여 Gemini 설정",
     "form": {
       "agy": {
-        "endpointHelp": "비워 두면 Google 기본 API를 사용합니다. 타사 엔드포인트는 Gemini API와 호환되어야 하며 agy에 내장된 Gemini 모델을 지원해야 합니다.",
+        "endpointHelp": "비워 두면 Google 기본 API를 사용합니다. 도메인이나 경로 접두사까지만 입력하세요. /v1beta 또는 /v1은 agy가 직접 붙입니다.",
         "modelHelp": "모델 목록에 표시되는 이름을 입력하세요. ‘모델 목록 가져오기’를 눌러 선택할 수 있습니다. 해당 세션에만 적용됩니다.",
-        "keyFieldsHint": "모델, API 키 및 엔드포인트는 ‘터미널 열기’ 실행 시에만 사용되며 Antigravity 자체 설정에는 저장하지 않습니다.",
-        "envFile": "실행 환경 변수",
-        "envFileHint": "카드의 ‘터미널 열기’로 agy를 실행하면 CC Switch는 API 키와 엔드포인트를 해당 agy 프로세스에만 전달하고 어떤 파일에도 저장하지 않습니다. 다른 환경 변수는 적용되지 않습니다.",
+        "keyFieldsHint": "이 카드를 사용하는 동안 키, 엔드포인트, 프로토콜, 모델이 ~/.gemini/config/config.json의 게이트웨이 설정에 기록되며, agy와 Antigravity 데스크톱 앱이 모두 이를 읽습니다. 공식 카드로 전환하면 게이트웨이 설정이 지워지고 agy는 Google 로그인으로 돌아갑니다.",
+        "envFile": "환경 변수(CC Switch 형식)",
+        "envFileHint": "API 키(GEMINI_API_KEY)와 엔드포인트(GOOGLE_GEMINI_BASE_URL)만 사용되며, 이 카드를 사용하는 동안 agy의 게이트웨이 설정에 기록됩니다. 다른 환경 변수는 적용되지 않습니다.",
         "configJson": "모델 설정(CC Switch 형식)",
-        "configJsonHint": "여기서는 모델 설정만 지원합니다. 다른 Antigravity 옵션은 agy에서 변경하고 MCP는 MCP 패널에서 관리하세요.",
+        "configJsonHint": "여기서는 공식 카드의 모델 표시 이름만 적용됩니다(터미널을 열 때 사용). 서드파티 카드의 프로토콜과 모델은 위 양식에서 설정하세요. MCP는 MCP 패널에서 관리합니다.",
         "account": "계정",
         "accountFollow": "agy의 현재 로그인 따르기",
         "accountMissing": "이 컴퓨터에 없는 계정",
-        "accountHelp": "새 연결 계정을 저장하기 전에 실행 중인 Antigravity 데스크톱과 agy CLI를 종료하세요. 전환 후 Antigravity를 다시 열면 해당 계정이 적용됩니다. 계정은 인증 센터에서 추가하세요."
+        "accountHelp": "새 계정 연결을 저장하면 이후 시작하는 agy 세션에서 해당 계정을 사용합니다. 이 카드에서 터미널을 열 때도 연결된 계정으로 전환됩니다. 계정은 인증 센터에서 추가하세요.",
+        "protocol": "프로토콜",
+        "protocolGenai": "Gemini 네이티브(genai)",
+        "protocolOpenai": "OpenAI 호환(Chat Completions)",
+        "protocolHelp": "agy가 이 엔드포인트를 호출하는 형식입니다. Google API와 Gemini 릴레이는 genai를, /v1/chat/completions만 지원하는 릴레이는 OpenAI 호환을 선택하세요.",
+        "models": "모델 ID",
+        "modelsHelp": "여러 개는 쉼표로 구분하며, 첫 번째가 기본 모델입니다. 비워 두면 agy가 이 엔드포인트에서 모델 목록을 가져옵니다.",
+        "caCertPath": "CA 인증서(선택)",
+        "caCertPathHelp": "엔드포인트가 자체 서명 인증서나 사내 인증서를 사용하면 PEM 파일 경로를 입력하세요."
       },
       "gemini": {
         "model": "모델",
@@ -402,7 +409,8 @@
       "thirdPartyBucket": "타사 공급자",
       "migrationFinished": "이전 세션 {{count}}개를 옮겼습니다. Codex를 다시 시작하면 이어갈 수 있습니다.",
       "migrationFailed": "이전 세션을 옮기지 못했습니다: {{error}}. 다음에 CC Switch를 실행하면 자동으로 다시 시도합니다."
-    }
+    },
+    "agyRestartRequired": "전환했습니다. 새로 실행하는 agy에는 바로 적용되며, Antigravity 데스크톱 앱은 다시 시작해야 적용됩니다"
   },
   "confirm": {
     "deleteProvider": "공급자 삭제",
@@ -5603,9 +5611,7 @@
   "agy": {
     "official": {
       "switched": "「{{name}}」로 전환했습니다. Antigravity가 실행 중인 경우 다시 시작하면 적용됩니다.",
-      "switchFailed": "Antigravity 계정 전환에 실패했습니다",
-      "accountMissing": "연결된 Antigravity 계정이 이 컴퓨터에 없습니다. 인증 센터에서 추가하거나 카드를 편집해 다른 계정을 선택하세요.",
-      "accountMissingChip": "계정 없음"
+      "switchFailed": "Antigravity 계정 전환에 실패했습니다"
     }
   }
 }

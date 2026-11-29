@@ -5,7 +5,6 @@ import type { AppMode } from "@/types/proxy";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
 import {
   buildAdditiveSections,
-  buildLaunchSections,
   buildSwitchSections,
   queueMoveSortUpdates,
   type ProviderSection,
@@ -1188,124 +1187,26 @@ describe("queueMoveSortUpdates", () => {
   });
 });
 
-describe("buildLaunchSections", () => {
-  it("gives every Antigravity card Open Terminal instead of enable or in use", () => {
-    const openTerminal = vi.fn();
-    const [section] = buildLaunchSections({
+describe("Antigravity switch cards", () => {
+  it("switch the gateway directly: in use, switch, and no routing chips", () => {
+    const { sections, input } = build({
       app: "agy",
-      t,
+      active: "direct",
+      view: "direct",
       providers: [official, relay],
-      openTerminal,
+      directId: "relay",
+      serviceRunning: false,
     });
-    expect(section.items.map((item) => item.provider.id)).toEqual([
+    expect(item(sections, "relay").status?.label).toBe(
+      "providerCard.status.inUse",
+    );
+    expect(item(sections, "relay").deleteDisabledReason).toBe(
+      "providerCard.reason.inUseCannotDelete",
+    );
+    expect(item(sections, "official").chips.map((chip) => chip.key)).toEqual([
       "official",
-      "relay",
     ]);
-    for (const { provider: p, presentation } of section.items) {
-      expect(presentation.status).toBeUndefined();
-      expect(presentation.tone).toBeUndefined();
-      // 没有「使用中」，哪张都能删
-      expect(presentation.deleteDisabledReason).toBeUndefined();
-      expect(presentation.buttons.map((button) => button.key)).toEqual([
-        "openTerminal",
-      ]);
-      presentation.buttons[0].onClick();
-      expect(openTerminal).toHaveBeenLastCalledWith(p);
-    }
-    expect(section.items[0].presentation.chips.map((chip) => chip.key)).toEqual(
-      ["official"],
-    );
-    expect(section.items[1].presentation.chips).toEqual([]);
-  });
-
-  it("shows inUse or switch on bound Antigravity official cards and blocks switching when invalid", () => {
-    const boundA = provider("bound-a", { category: "official" });
-    const boundB = provider("bound-b", { category: "official" });
-    const boundMissing = provider("bound-missing", { category: "official" });
-    const boundExpired = provider("bound-expired", { category: "official" });
-    const openTerminal = vi.fn();
-    const onSwitch = vi.fn();
-
-    const [sections] = buildLaunchSections({
-      app: "agy",
-      t,
-      providers: [boundA, boundB, boundMissing, boundExpired, official, relay],
-      openTerminal,
-      accounts: {
-        currentProviderIds: new Set(["bound-a"]),
-        switchableProviderIds: new Set([
-          "bound-a",
-          "bound-b",
-          "bound-missing",
-          "bound-expired",
-        ]),
-        missingProviderIds: new Set(["bound-missing"]),
-        requiresReauth: new Set(["bound-expired"]),
-        switching: false,
-        onSwitch,
-      },
-    });
-
-    expect(item(sections ? [sections] : [], "bound-a")).toMatchObject({
-      tone: "direct",
-      status: { label: "providerCard.status.inUse", dot: "direct" },
-      buttons: [],
-    });
-
-    const switchBtn = button([sections], "bound-b", "switch");
-    expect(switchBtn.disabledReason).toBeUndefined();
-    switchBtn.onClick();
-    expect(onSwitch).toHaveBeenCalledWith(boundB);
-
-    expect(item([sections], "bound-missing").chips.map((c) => c.key)).toContain(
-      "accountMissing",
-    );
-    expect(button([sections], "bound-missing", "switch").disabledReason).toBe(
-      "agy.official.accountMissing",
-    );
-    expect(button([sections], "bound-expired", "switch").disabledReason).toBe(
-      "authCenter.agy.reauthNote",
-    );
-
-    // Unbound official and third-party relay cards keep Open Terminal.
-    expect(button([sections], "official", "openTerminal")).toBeTruthy();
-    expect(button([sections], "relay", "openTerminal")).toBeTruthy();
-
-    // Loading and error account states disable switching until resolved.
-    const [loadingSection] = buildLaunchSections({
-      app: "agy",
-      t,
-      providers: [boundB],
-      openTerminal,
-      accounts: {
-        status: "loading",
-        currentProviderIds: new Set(),
-        switchableProviderIds: new Set(["bound-b"]),
-        requiresReauth: new Set(),
-        switching: false,
-        onSwitch,
-      },
-    });
-    expect(button([loadingSection], "bound-b", "switch").disabledReason).toBe(
-      "common.loading",
-    );
-
-    const [errorSection] = buildLaunchSections({
-      app: "agy",
-      t,
-      providers: [boundB],
-      openTerminal,
-      accounts: {
-        status: "error",
-        currentProviderIds: new Set(),
-        switchableProviderIds: new Set(["bound-b"]),
-        requiresReauth: new Set(),
-        switching: false,
-        onSwitch,
-      },
-    });
-    expect(button([errorSection], "bound-b", "switch").disabledReason).toBe(
-      "authCenter.agy.statusLoadFailed",
-    );
+    button(sections, "official", "switch").onClick();
+    expect(input.actions.switchDirect).toHaveBeenCalledWith(official);
   });
 });
