@@ -1037,12 +1037,8 @@ pub(crate) fn background_command(bin: &Path) -> tokio::process::Command {
 /// 旧版测试装的包装脚本永远不会被返回。
 pub(crate) fn real_agy_bin() -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
-    // install.ps1 installs to %LOCALAPPDATA%\agy\bin, which a GUI process's PATH may lack.
     let system_dirs: Vec<PathBuf> = if cfg!(windows) {
-        dirs::data_local_dir()
-            .map(|dir| dir.join("agy").join("bin"))
-            .into_iter()
-            .collect()
+        windows_agy_dirs(dirs::data_local_dir(), &get_home_dir())
     } else {
         vec![
             PathBuf::from("/opt/homebrew/bin"),
@@ -1055,6 +1051,18 @@ pub(crate) fn real_agy_bin() -> Option<PathBuf> {
         &system_dirs,
         !cfg!(test) && cfg!(unix),
     )
+}
+
+/// Windows 上不在 PATH 里的安装位置（GUI 进程的 PATH 常缺用户级条目）：
+/// install.ps1 装到 `%LOCALAPPDATA%\agy\bin`；只装了桌面版时 `agy.exe` 在
+/// `%USERPROFILE%\.gemini\bin`，安装器不把它加进 PATH（#10105）。
+fn windows_agy_dirs(local_data: Option<PathBuf>, home: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = local_data
+        .map(|dir| dir.join("agy").join("bin"))
+        .into_iter()
+        .collect();
+    dirs.push(home.join(".gemini").join("bin"));
+    dirs
 }
 
 fn resolve_real_agy(
@@ -1233,6 +1241,22 @@ mod legacy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_dirs_include_desktop_installer_bin_after_install_script_dir() {
+        let home = Path::new("/home/me");
+        assert_eq!(
+            windows_agy_dirs(Some(PathBuf::from("/local")), home),
+            vec![
+                PathBuf::from("/local/agy/bin"),
+                PathBuf::from("/home/me/.gemini/bin")
+            ]
+        );
+        assert_eq!(
+            windows_agy_dirs(None, home),
+            vec![PathBuf::from("/home/me/.gemini/bin")]
+        );
+    }
 
     fn patched(patch: &JsonPatch, before: &str) -> Value {
         let bytes = patch
