@@ -164,8 +164,12 @@ export function AccountQuotaColumn({
           </>
         )}
         {state.kind === "note" && (
-          // 写在额度行数值那一格：右边让出倒计时格和间距，和别的号的数值对齐
-          <span className="me-[calc(var(--auth-quota-reset)+var(--auth-quota-gap))] max-w-full truncate self-end text-caption text-fg-3">
+          // 写在额度行数值那一格：右边让出倒计时格和间距，和别的号的数值对齐；
+          // max-w 必须减去右外边距，否则 flex-col 下 max-w-full 会把超长译文向左侧溢出、盖住账号名
+          <span
+            title={state.text}
+            className="me-[calc(var(--auth-quota-reset)+var(--auth-quota-gap))] max-w-[calc(100%-var(--auth-quota-reset)-var(--auth-quota-gap))] truncate self-end text-caption text-fg-3"
+          >
             {state.text}
           </span>
         )}
