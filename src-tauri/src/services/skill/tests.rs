@@ -1227,6 +1227,29 @@ fn select_skill_entries_follows_a_target_through_a_symlinked_directory() {
 }
 
 #[test]
+fn select_skill_entries_keeps_a_folder_the_target_passes_through_before_dotdot() {
+    // `alias/..` 只有在 `alias` 落盘之后才能在 Unix 上解析（canonicalize 逐段走真实
+    // 路径）；Windows 先按词法折叠 `..`，所以只在 Unix 上暴露。
+    let kept = selected_paths(&[
+        ("alias", Some("deep/nested")),
+        ("deep/nested/keep.md", None),
+        ("real/data/f.md", None),
+        ("skills/a/SKILL.md", None),
+        ("skills/a/data", Some("../../alias/../real/data")),
+    ]);
+    assert_eq!(
+        kept,
+        [
+            "alias",
+            "deep/nested/keep.md",
+            "real/data/f.md",
+            "skills/a/SKILL.md",
+            "skills/a/data"
+        ]
+    );
+}
+
+#[test]
 fn select_skill_entries_does_not_follow_a_link_to_an_ancestor() {
     // 指向仓库根的链接物化时会因「包含自身」被拒绝，不能借它把整仓拉进来
     let kept = selected_paths(&[

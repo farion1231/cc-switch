@@ -839,28 +839,30 @@ impl SkillService {
             }
         }
 
-        let mut pending: Vec<(&Path, PathBuf)> = entries
+        let mut pending: Vec<(&Path, PathBuf, Vec<PathBuf>)> = entries
             .iter()
             .filter_map(|entry| match &entry.kind {
                 ArchiveEntryKind::Symlink(target) => {
                     Self::symlink_target_in_repo(&entry.path, target)
-                        .map(|resolved| (entry.path.as_path(), resolved))
+                        .map(|(resolved, waypoints)| (entry.path.as_path(), resolved, waypoints))
                 }
                 _ => None,
             })
             .collect();
         for _ in 0..MAX_SYMLINK_HOPS {
             let before = pending.len();
-            pending.retain(|(link, target)| {
+            pending.retain(|(link, target, waypoints)| {
                 if keep.covers(link) {
                     // 指向自身祖先的链接物化时会被拒绝（会把自己复制进自己），
                     // 跟过去只会把整个祖先目录、乃至整个仓库拉进来。
                     if !link.starts_with(target) {
                         keep.insert(target);
+                        waypoints.iter().for_each(|w| keep.insert(w));
                     }
                     false
                 } else if keep.covers(target) {
                     keep.insert(link);
+                    waypoints.iter().for_each(|w| keep.insert(w));
                     false
                 } else {
                     true
@@ -877,28 +879,56 @@ impl SkillService {
             .collect()
     }
 
-    /// 把 symlink 目标按词法解析成仓库内的相对路径；绝对路径或逃出仓库根的返回 `None`
-    /// （物化时它们本来也会被跳过）。
+    /// 把 symlink 目标按词法解析成仓库内的相对路径，并返回目标在 `..` 之前途经的目录；
+    /// 绝对路径或逃出仓库根的返回 `None`（物化时它们本来也会被跳过）。
     ///
-    /// 词法解析 `..` 即可，不必跟随路径中间的 symlink：物化把 symlink 落成普通副本
-    /// （见 `resolve_symlinks_in_dir`），之后的 canonicalize 看到的也是普通目录，`..`
-    /// 退回的位置与词法解析相同（`selective_extraction_finds_the_same_skills_as_a_full_extraction`
-    /// 覆盖这种形状）。
-    pub(super) fn symlink_target_in_repo(link: &Path, target: &str) -> Option<PathBuf> {
+    /// 途经目录也得落盘：物化时 Unix 的 canonicalize 逐段走真实路径，`alias/..` 要求
+    /// `alias` 已经存在（作为副本）；Windows 先按词法折叠 `..`，所以只在 Unix 上暴露。
+    /// 链接自身的上级目录不算，它们本来就在。
+    ///
+    /// shortcut: 每条链接最多记 `MAX_SYMLINK_WAYPOINTS` 个途经目录，超出的那种目标在
+    /// Unix 上可能物化失败而被跳过；真有仓库这样写再放宽。
+    pub(super) fn symlink_target_in_repo(
+        link: &Path,
+        target: &str,
+    ) -> Option<(PathBuf, Vec<PathBuf>)> {
+        let parent: Vec<Component> = link.parent()?.components().collect();
         let mut resolved = PathBuf::new();
+        let mut depth = 0;
+        // `resolved` 前多少段与链接的上级目录一致；等于 depth 时 `resolved` 是链接的上级
+        let mut on_link_path = 0;
+        let mut waypoints = Vec::new();
+        let mut after_normal = false;
         for component in link.parent()?.join(target).components() {
             match component {
-                Component::Normal(part) => resolved.push(part),
+                Component::Normal(part) => {
+                    if on_link_path == depth && parent.get(depth) == Some(&component) {
+                        on_link_path += 1;
+                    }
+                    resolved.push(part);
+                    depth += 1;
+                    after_normal = true;
+                }
                 Component::CurDir => {}
                 Component::ParentDir => {
+                    // 一串 `..` 只记最深的那个：它的上级会作为祖先一并落盘
+                    if after_normal
+                        && on_link_path < depth
+                        && waypoints.len() < MAX_SYMLINK_WAYPOINTS
+                    {
+                        waypoints.push(resolved.clone());
+                    }
                     if !resolved.pop() {
                         return None;
                     }
+                    depth -= 1;
+                    on_link_path = on_link_path.min(depth);
+                    after_normal = false;
                 }
                 Component::RootDir | Component::Prefix(_) => return None,
             }
         }
-        Some(resolved)
+        Some((resolved, waypoints))
     }
 
     /// 与 `copy_dir_recursive` 同语义，但把写出的字节计入归档总预算。

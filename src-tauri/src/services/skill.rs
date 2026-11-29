@@ -419,6 +419,10 @@ const MAX_ARCHIVE_ENTRIES: usize = 30_000;
 /// 解析 symlink 依赖的最多轮数，取 Linux 的 MAXSYMLINKS。每轮至少消化一条
 /// symlink；不设上限时一条极长的 symlink 链会让选择逻辑按链长反复扫描。
 const MAX_SYMLINK_HOPS: usize = 40;
+/// 一条 symlink 目标在 `..` 之前途经、因而必须落盘的目录最多记几个。真实仓库几乎
+/// 不会写 `alias/../x` 这种目标；设上限是为了让一个塞满怪异目标的归档在选择阶段
+/// 只花线性代价。
+const MAX_SYMLINK_WAYPOINTS: usize = 8;
 /// 归档条目相对路径的最大字节数，取 Linux 的 PATH_MAX。更长的路径哪个平台都难以
 /// 落盘，而条目名最长可达 65_535 字节：不先挡住，路径相关的处理会在任何预算生效前
 /// 就被一个很小的归档拖住。
