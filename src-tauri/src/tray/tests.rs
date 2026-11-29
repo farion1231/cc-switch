@@ -2612,36 +2612,165 @@ fn agy_cached_quota_hydrates_only_when_missing_or_newer() {
     saved_failure.queried_at = Some(9999);
 
     // 冷启动缓存为空时，成功快照（含无时间戳旧快照）补进去，失败快照绝不回填
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
-    assert!(!should_hydrate_agy_cached_quota(
-        &cache,
-        "1",
-        &saved_failure
-    ));
+    for is_current in [false, true] {
+        assert!(should_hydrate_agy_cached_quota(
+            &cache,
+            "1",
+            &saved_1000,
+            is_current
+        ));
+        assert!(should_hydrate_agy_cached_quota(
+            &cache,
+            "1",
+            &saved_no_ts,
+            is_current
+        ));
+        assert!(!should_hydrate_agy_cached_quota(
+            &cache,
+            "1",
+            &saved_failure,
+            is_current
+        ));
+    }
 
     // 已有缓存时同时间戳/无时间戳不重复写入，更新的本地快照才同步覆盖
     cache.put_agy_account("1".to_string(), saved_1000.clone());
-    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
-    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_2000));
+    assert!(!should_hydrate_agy_cached_quota(
+        &cache,
+        "1",
+        &saved_1000,
+        true
+    ));
+    assert!(!should_hydrate_agy_cached_quota(
+        &cache,
+        "1",
+        &saved_no_ts,
+        true
+    ));
+    assert!(should_hydrate_agy_cached_quota(
+        &cache,
+        "1",
+        &saved_2000,
+        true
+    ));
 
-    // 刚手动刷新出来的失败结果更新于本地旧快照：不能被旧快照盖掉
+    // 当前号刚手动刷新出来的失败结果更新于本地旧快照：不能被旧快照盖掉；切走后（非当前号）则回退到最后一次成功快照
     let mut newer_failure =
         SubscriptionQuota::error("agy", CredentialStatus::Valid, "boom".to_string());
     newer_failure.queried_at = Some(2000);
     cache.put_agy_account("1".to_string(), newer_failure);
-    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
+    assert!(!should_hydrate_agy_cached_quota(
+        &cache,
+        "1",
+        &saved_1000,
+        true
+    ));
+    assert!(should_hydrate_agy_cached_quota(
+        &cache,
+        "1",
+        &saved_1000,
+        false
+    ));
+    assert!(should_hydrate_agy_cached_quota(
+        &cache,
+        "1",
+        &saved_no_ts,
+        false
+    ));
 
     // 缓存里只是 not_found（无时间戳）：有保存过的快照就补上（含无时间戳旧快照）
     cache.put_agy_account("1".to_string(), SubscriptionQuota::not_found("agy"));
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
+    assert!(should_hydrate_agy_cached_quota(
+        &cache,
+        "1",
+        &saved_1000,
+        true
+    ));
+    assert!(should_hydrate_agy_cached_quota(
+        &cache,
+        "1",
+        &saved_no_ts,
+        true
+    ));
 
     // 无时间戳成功快照补进缓存后幂等，但遇到带时间戳的新快照会更新
     cache.put_agy_account("1".to_string(), saved_no_ts.clone());
-    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
+    assert!(!should_hydrate_agy_cached_quota(
+        &cache,
+        "1",
+        &saved_no_ts,
+        true
+    ));
+    assert!(should_hydrate_agy_cached_quota(
+        &cache,
+        "1",
+        &saved_1000,
+        true
+    ));
+}
+
+#[test]
+fn agy_cached_quota_sync_recovers_or_clears_stale_failure_for_inactive_account() {
+    let cache = UsageCache::new();
+    let saved_1000 = agy_quota_at(Some(1000));
+    let mut disk_failure =
+        SubscriptionQuota::error("agy", CredentialStatus::Valid, "bad disk".to_string());
+    disk_failure.queried_at = Some(9999);
+
+    for status in [CredentialStatus::Valid, CredentialStatus::Expired] {
+        let mut stale_failure = SubscriptionQuota::error("agy", status, "query failed".to_string());
+        stale_failure.queried_at = Some(2000);
+        cache.put_agy_account("1".to_string(), stale_failure);
+
+        // 非当前号有旧成功快照时回退，再次同步幂等
+        assert!(sync_agy_cached_quota(
+            &cache,
+            "1".to_string(),
+            Some(saved_1000.clone()),
+            false
+        ));
+        assert_eq!(
+            cache.with_agy_account("1", |q| q.queried_at),
+            Some(Some(1000))
+        );
+        assert!(!sync_agy_cached_quota(
+            &cache,
+            "1".to_string(),
+            Some(saved_1000.clone()),
+            false
+        ));
+    }
+
+    // 非当前号从未成功保存过快照（或磁盘里是非成功占位）：清掉失败态，再次同步幂等
+    for saved in [None, Some(disk_failure)] {
+        let mut stale_failure =
+            SubscriptionQuota::error("agy", CredentialStatus::Valid, "boom".to_string());
+        stale_failure.queried_at = Some(2000);
+        cache.put_agy_account("1".to_string(), stale_failure);
+        assert!(sync_agy_cached_quota(
+            &cache,
+            "1".to_string(),
+            saved.clone(),
+            false
+        ));
+        assert!(cache.with_agy_account("1", |q| q.success).is_none());
+        assert!(!sync_agy_cached_quota(
+            &cache,
+            "1".to_string(),
+            saved,
+            false
+        ));
+    }
+
+    // not_found 占位不算待清理失败；当前号自己的失败状态在手动模式下也保留
+    cache.put_agy_account("1".to_string(), SubscriptionQuota::not_found("agy"));
+    assert!(!sync_agy_cached_quota(&cache, "1".to_string(), None, false));
+    let mut current_failure =
+        SubscriptionQuota::error("agy", CredentialStatus::Valid, "boom".to_string());
+    current_failure.queried_at = Some(2000);
+    cache.put_agy_account("1".to_string(), current_failure);
+    assert!(!sync_agy_cached_quota(&cache, "1".to_string(), None, true));
+    assert_eq!(cache.with_agy_account("1", |q| q.success), Some(false));
 }
 
 #[tokio::test]
@@ -2693,6 +2822,7 @@ async fn agy_tray_quota_refresh_respects_manual_only_skips_reauth_and_is_idempot
             agy_account("1", Some("a@x.com")),
             agy_account("2", Some("b@x.com")),
             expired.clone(),
+            agy_account("4", Some("d@x.com")),
         ],
         Some("1"),
     );
@@ -2704,7 +2834,7 @@ async fn agy_tray_quota_refresh_respects_manual_only_skips_reauth_and_is_idempot
     let cache = UsageCache::new();
     let ts_of = |id: &str| cache.with_agy_account(id, |q| q.queried_at);
 
-    // 1. 关掉「自动查询额度」：当前号和空闲号只读本地快照，失效号跳过
+    // 1. 关掉「自动查询额度」：当前号和空闲号只读本地快照，失效号跳过，从未查过的号无缓存
     let (reads, live, updates) = run(
         &cache,
         &saved,
@@ -2715,11 +2845,11 @@ async fn agy_tray_quota_refresh_respects_manual_only_skips_reauth_and_is_idempot
     .await;
     assert_eq!(
         (reads, live, updates),
-        (vec!["1".into(), "2".into()], vec![], 2)
+        (vec!["1".into(), "2".into(), "4".into()], vec![], 2)
     );
     assert_eq!(
-        (ts_of("1"), ts_of("2"), ts_of("3")),
-        (Some(Some(1000)), Some(Some(1500)), None)
+        (ts_of("1"), ts_of("2"), ts_of("3"), ts_of("4")),
+        (Some(Some(1000)), Some(Some(1500)), None, None)
     );
 
     // 2. 再次悬停（快照没变）：幂等，不触发托盘刷新
@@ -2742,14 +2872,90 @@ async fn agy_tray_quota_refresh_respects_manual_only_skips_reauth_and_is_idempot
     );
 
     // 4. 打开「自动查询额度」且实时查询成功：只更新当前号，空闲号与失效号不动
-    let (_, live, updates) = run(&cache, &saved, status, false, Ok(agy_quota_at(Some(3000)))).await;
+    let (_, live, updates) = run(
+        &cache,
+        &saved,
+        status.clone(),
+        false,
+        Ok(agy_quota_at(Some(3000))),
+    )
+    .await;
     assert_eq!((live, updates), (vec!["1".into()], 1));
     assert_eq!(
         (ts_of("1"), ts_of("2"), ts_of("3")),
         (Some(Some(3000)), Some(Some(1500)), None)
     );
 
-    // 5. 当前登录本身就是 requires_reauth 账号：即使开着自动查询也绝不调实时查询
+    // 5. 当前登录号实时查询返回失败后切走：切走后原账号自动回退到最后一次成功快照（saved_1000）
+    let mut live_failure =
+        SubscriptionQuota::error("agy", CredentialStatus::Valid, "boom".to_string());
+    live_failure.queried_at = Some(4000);
+    let (_, live, updates) = run(
+        &cache,
+        &saved,
+        status.clone(),
+        false,
+        Ok(live_failure.clone()),
+    )
+    .await;
+    assert_eq!((live, updates), (vec!["1".into()], 1));
+    assert_eq!(cache.with_agy_account("1", |q| q.success), Some(false));
+
+    let switched_to_two = agy_status(status.accounts.clone(), Some("2"));
+    let (_, live, updates) = run(
+        &cache,
+        &saved,
+        switched_to_two.clone(),
+        true,
+        Ok(agy_quota_at(Some(9999))),
+    )
+    .await;
+    assert_eq!((live, updates), (vec![], 1));
+    assert_eq!(
+        (
+            cache.with_agy_account("1", |q| (q.success, q.queried_at)),
+            ts_of("2")
+        ),
+        (Some((true, Some(1000))), Some(Some(1500)))
+    );
+    let (_, _, updates) = run(
+        &cache,
+        &saved,
+        switched_to_two,
+        true,
+        Ok(agy_quota_at(Some(9999))),
+    )
+    .await;
+    assert_eq!(updates, 0);
+
+    // 6. 从未成功保存过快照的账号在当前登录时失败后切走：切走后清掉失败态且再次悬停幂等
+    let on_four = agy_status(status.accounts.clone(), Some("4"));
+    let (_, live, updates) = run(&cache, &saved, on_four, false, Ok(live_failure)).await;
+    assert_eq!((live, updates), (vec!["4".into()], 1));
+    assert_eq!(cache.with_agy_account("4", |q| q.success), Some(false));
+
+    let back_to_two = agy_status(status.accounts, Some("2"));
+    let (_, live, updates) = run(
+        &cache,
+        &saved,
+        back_to_two.clone(),
+        false,
+        Ok(agy_quota_at(Some(5000))),
+    )
+    .await;
+    assert_eq!((live, updates), (vec!["2".into()], 2));
+    assert!(cache.with_agy_account("4", |q| q.success).is_none());
+    let (_, _, updates) = run(
+        &cache,
+        &saved,
+        back_to_two,
+        true,
+        Ok(agy_quota_at(Some(9999))),
+    )
+    .await;
+    assert_eq!(updates, 0);
+
+    // 7. 当前登录本身就是 requires_reauth 账号：即使开着自动查询也绝不调实时查询
     let (_, live, updates) = run(
         &cache,
         &saved,

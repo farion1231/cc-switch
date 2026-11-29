@@ -770,11 +770,25 @@ pub async fn auth_set_default_account(
                 .map_err(|e| e.to_string())
         }
         // 切 agy 的全局登录（写钥匙串）
-        AUTH_PROVIDER_AGY_OAUTH => agy_state
-            .0
-            .switch_to(&account_id)
-            .await
-            .map_err(|e| e.to_string()),
+        AUTH_PROVIDER_AGY_OAUTH => {
+            let previous_id = crate::services::agy_account::last_known_status()
+                .and_then(|status| status.current_account_id);
+            let switched = agy_state
+                .0
+                .switch_to(&account_id)
+                .await
+                .map_err(|e| e.to_string());
+            if switched.is_ok() {
+                if let Some(prev_id) = previous_id.as_deref().filter(|id| *id != account_id) {
+                    if crate::tray::restore_inactive_agy_account_quota(&app, &agy_state.0, prev_id)
+                        .await
+                    {
+                        crate::tray::schedule_tray_refresh(&app);
+                    }
+                }
+            }
+            switched
+        }
         // 还原这个账号的那组凭据文件（要求 WorkBuddy 已退出）
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
             run_workbuddy(&workbuddy_state.0, move |manager| {

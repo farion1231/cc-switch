@@ -3592,10 +3592,10 @@ fn handle_agy_account_click(app: &tauri::AppHandle, account_id: String) {
         };
         let manager = std::sync::Arc::clone(&state.0);
         let before = crate::services::agy_account::last_known_status();
-        let was_current = before
+        let previous_id = before
             .as_ref()
-            .and_then(|status| status.current_account_id.as_deref())
-            == Some(account_id.as_str());
+            .and_then(|status| status.current_account_id.clone());
+        let was_current = previous_id.as_deref() == Some(account_id.as_str());
         let name = before
             .as_ref()
             .and_then(|status| {
@@ -3609,6 +3609,9 @@ fn handle_agy_account_click(app: &tauri::AppHandle, account_id: String) {
         match manager.switch_to(&account_id).await {
             Ok(()) => {
                 clear_app_problems(&AppType::Agy);
+                if let Some(prev_id) = previous_id.as_deref().filter(|id| *id != account_id) {
+                    restore_inactive_agy_account_quota(&app_handle, &manager, prev_id).await;
+                }
                 let running = !was_current
                     && tokio::task::spawn_blocking(crate::services::agy_account::agy_running)
                         .await
@@ -3979,11 +3982,14 @@ fn agy_tray_quota_action(
 
 /// 本地保存的 `last_quota` 要不要补进进程内的托盘缓存：
 /// 只回填成功快照；缓存为空、只有无时间戳的占位失败（如 `NotFound`），或保存的快照更新时
-/// 才写入，避免覆盖刚手动刷出的结果 / 失败状态，也避免每次悬停都触发无意义的托盘刷新。
+/// 才写入。非当前登录的账号不能再实时查询，缓存里若还留着切走前的失败结果，一律回退到
+/// 最后一次成功快照；当前登录账号（手动模式）仍保留更新的失败状态，避免悬停托盘把刚手动
+/// 刷出的失败盖掉。
 fn should_hydrate_agy_cached_quota(
     usage_cache: &UsageCache,
     account_id: &str,
     saved: &crate::services::subscription::SubscriptionQuota,
+    is_current: bool,
 ) -> bool {
     if !saved.success {
         return false;
@@ -3991,9 +3997,69 @@ fn should_hydrate_agy_cached_quota(
     usage_cache
         .with_agy_account(account_id, |existing| {
             saved.queried_at > existing.queried_at
-                || (existing.queried_at.is_none() && !existing.success)
+                || (!existing.success && (!is_current || existing.queried_at.is_none()))
         })
         .unwrap_or(true)
+}
+
+/// 把本地保存的 `last_quota` 同步进托盘缓存，返回缓存是否发生可见变化。
+/// 非当前账号若从未成功保存过快照（`saved` 为空或非成功），且缓存里还留着切走前的失败结果，
+/// 则清掉该失败项，避免托盘一直卡在失败态。
+fn sync_agy_cached_quota(
+    usage_cache: &UsageCache,
+    account_id: String,
+    saved: Option<crate::services::subscription::SubscriptionQuota>,
+    is_current: bool,
+) -> bool {
+    use crate::services::subscription::CredentialStatus;
+
+    match saved {
+        Some(quota) if quota.success => {
+            if should_hydrate_agy_cached_quota(usage_cache, &account_id, &quota, is_current) {
+                usage_cache.put_agy_account(account_id, quota);
+                return true;
+            }
+            false
+        }
+        _ if !is_current => {
+            let stale_failure = usage_cache
+                .with_agy_account(&account_id, |existing| {
+                    !existing.success
+                        && !matches!(
+                            existing.credential_status,
+                            CredentialStatus::NotFound | CredentialStatus::ParseError
+                        )
+                })
+                .unwrap_or(false);
+            if stale_failure {
+                usage_cache.invalidate_agy_account(&account_id);
+                return true;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// 切走 Antigravity 账号后，若原账号在托盘缓存里还留着失败状态，立刻回退到它最后一次成功的
+/// 本地快照（从未成功过则清掉失败态），返回缓存是否变化。
+pub(crate) async fn restore_inactive_agy_account_quota(
+    app: &tauri::AppHandle,
+    manager: &crate::services::agy_account::AgyAccountManager,
+    account_id: &str,
+) -> bool {
+    let Some(app_state) = app.try_state::<AppState>() else {
+        return false;
+    };
+    let has_failure = app_state
+        .usage_cache
+        .with_agy_account(account_id, |existing| !existing.success)
+        .unwrap_or(false);
+    if !has_failure {
+        return false;
+    }
+    let saved = manager.last_quota(account_id).await;
+    sync_agy_cached_quota(&app_state.usage_cache, account_id.to_string(), saved, false)
 }
 
 /// 按账号表刷新托盘的 Antigravity 额度缓存：
@@ -4023,15 +4089,14 @@ async fn refresh_agy_account_quotas<RS, RSFut, QL, QLFut>(
     let on_updated = &on_updated;
     let queries = status.accounts.into_iter().filter_map(|account| {
         let action = agy_tray_quota_action(&account, current_account_id, official_manual_only)?;
+        let is_current = current_account_id == Some(account.id.as_str());
         let account_id = account.id;
         Some(async move {
             match action {
                 AgyTrayQuotaAction::CachedOnly => {
-                    if let Some(quota) = read_saved(account_id.clone()).await {
-                        if should_hydrate_agy_cached_quota(usage_cache, &account_id, &quota) {
-                            usage_cache.put_agy_account(account_id, quota);
-                            on_updated();
-                        }
+                    let saved = read_saved(account_id.clone()).await;
+                    if sync_agy_cached_quota(usage_cache, account_id, saved, is_current) {
+                        on_updated();
                     }
                 }
                 AgyTrayQuotaAction::Live => match query_live(account_id.clone()).await {

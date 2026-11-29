@@ -103,6 +103,19 @@ impl UsageCache {
             .and_then(|r| r.get(account_id).map(f))
     }
 
+    pub fn invalidate_agy_account(&self, account_id: &str) {
+        if !self
+            .agy_account
+            .read()
+            .is_ok_and(|r| r.contains_key(account_id))
+        {
+            return;
+        }
+        if let Ok(mut w) = self.agy_account.write() {
+            w.remove(account_id);
+        }
+    }
+
     pub fn put_script(&self, app_type: AppType, provider_id: String, result: UsageResult) {
         if let Ok(mut w) = self.script.write() {
             w.insert((app_type, provider_id), result);
@@ -272,6 +285,20 @@ mod tests {
             .is_none());
         assert!(cache
             .with_codex_oauth("account-1", |quota| quota.success)
+            .is_none());
+    }
+
+    #[test]
+    fn agy_account_round_trip_and_invalidate() {
+        let cache = UsageCache::new();
+        cache.invalidate_agy_account("missing");
+        cache.put_agy_account("agy-1".to_string(), fake_quota());
+        assert!(cache
+            .with_agy_account("agy-1", |quota| quota.success)
+            .is_some());
+        cache.invalidate_agy_account("agy-1");
+        assert!(cache
+            .with_agy_account("agy-1", |quota| quota.success)
             .is_none());
     }
 }
