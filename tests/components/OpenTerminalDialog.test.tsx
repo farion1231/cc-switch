@@ -24,7 +24,7 @@ vi.mock("@/lib/api", () => ({
   },
   authApi: {
     authGetStatus: (...args: unknown[]) => agyStatusMock(...args),
-    agyAccountIsRunning: () => agyRunningMock(),
+    agyAccountRunningState: () => agyRunningMock(),
   },
 }));
 vi.mock("@/lib/platform", async (importOriginal) => ({
@@ -78,7 +78,9 @@ describe("OpenTerminalDialog", () => {
         { id: "b", login: "b@example.com" },
       ],
     });
-    agyRunningMock.mockReset().mockResolvedValue(false);
+    agyRunningMock
+      .mockReset()
+      .mockResolvedValue({ cli: false, desktop: false });
   });
 
   const agyOfficial = (accountId?: string) =>
@@ -99,17 +101,43 @@ describe("OpenTerminalDialog", () => {
     }) as Provider;
 
   it("says agy's sign-in will switch when the card is bound to another account", async () => {
-    agyRunningMock.mockResolvedValue(true);
+    agyRunningMock.mockResolvedValue({ cli: false, desktop: true });
     renderDialog(vi.fn(), agyOfficial("b"), "agy");
     expect(
       await screen.findByText(/打开前把 agy 的登录切换到 b@example.com/),
     ).toBeInTheDocument();
-    expect(await screen.findByText(/检测到 agy 正在运行/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/检测到 Antigravity 桌面端或 agy CLI 正在运行/),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("checkbox", {
         name: "provider.openTerminalDialog.agyUseCurrentLogin",
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it("blocks opening while agy runs when the card would switch accounts", async () => {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(["/work/repo"]));
+    agyRunningMock.mockResolvedValue({ cli: true, desktop: false });
+    renderDialog(vi.fn(), agyOfficial("b"), "agy");
+    const confirm = screen.getByRole("button", {
+      name: "provider.openTerminalDialog.confirm",
+    });
+    await waitFor(() => expect(confirm).toBeDisabled());
+    fireEvent.click(confirm);
+    expect(openTerminalMock).not.toHaveBeenCalled();
+  });
+
+  it("does not block opening the account agy already uses while it runs", async () => {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(["/work/repo"]));
+    agyRunningMock.mockResolvedValue({ cli: true, desktop: true });
+    renderDialog(vi.fn(), agyOfficial("a"), "agy");
+    await waitFor(() => expect(agyStatusMock).toHaveBeenCalled());
+    const confirm = screen.getByRole("button", {
+      name: "provider.openTerminalDialog.confirm",
+    });
+    expect(confirm).toBeEnabled();
+    expect(agyRunningMock).not.toHaveBeenCalled();
   });
 
   it("can use agy's current login once on Linux when a synced binding is missing", async () => {

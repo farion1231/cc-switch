@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import { authApi, providersApi, settingsApi } from "@/lib/api";
 import {
+  AGY_RUNNING_STATE_KEY,
   agyAuthStatusQuery,
   invalidateAgyLoginCaches,
 } from "@/lib/query/subscription";
@@ -271,12 +272,19 @@ export function OpenTerminalDialog({
     !useCurrentAgyLogin &&
     !agyBindingMissing &&
     agyStatus.default_account_id !== boundAgyAccount;
-  const { data: agyRunning } = useQuery({
-    queryKey: ["agy-running", provider?.id],
-    queryFn: () => authApi.agyAccountIsRunning(),
+  // 切号前后端要求桌面端和 agy CLI 都已退出（否则直接报错），这里同步禁用「打开」，退出后自动恢复
+  const { data: agyRunningState } = useQuery({
+    queryKey: AGY_RUNNING_STATE_KEY,
+    queryFn: () =>
+      authApi
+        .agyAccountRunningState()
+        .catch(() => ({ cli: false, desktop: false })),
     enabled: agyWillSwitch,
     staleTime: 0,
+    refetchInterval: agyWillSwitch ? 5_000 : false,
   });
+  const agyRunning =
+    agyWillSwitch && Boolean(agyRunningState?.cli || agyRunningState?.desktop);
   useEffect(() => {
     if (!provider) return;
     const stored = readRecent();
@@ -307,7 +315,7 @@ export function OpenTerminalDialog({
   };
 
   const handleOpen = async () => {
-    if (!provider || !dir || opening) return;
+    if (!provider || !dir || opening || agyRunning) return;
     setOpening(true);
     const args = extraArgs.trim();
     try {
@@ -394,7 +402,7 @@ export function OpenTerminalDialog({
                 " " +
                   t("provider.openTerminalDialog.agySwitchRunning", {
                     defaultValue:
-                      "检测到 agy 正在运行：已打开的 agy 仍用原账号，还可能把原账号写回去，最好先退出它们。",
+                      "检测到 Antigravity 桌面端或 agy CLI 正在运行：请先完全退出它们再切换账号，否则不会刷新且可能把旧登录写回去。",
                   })}
             </Notice>
           )}
@@ -549,7 +557,7 @@ export function OpenTerminalDialog({
           </Button>
           <Button
             type="button"
-            disabled={!dir || opening}
+            disabled={!dir || opening || agyRunning}
             onClick={() => void handleOpen()}
           >
             {opening && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
