@@ -5,6 +5,7 @@ import type { AppMode } from "@/types/proxy";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
 import {
   buildAdditiveSections,
+  buildLaunchSections,
   buildSwitchSections,
   queueMoveSortUpdates,
   type ProviderSection,
@@ -481,6 +482,129 @@ describe("buildAdditiveSections", () => {
     setDefault: vi.fn(),
   });
 
+  it("lists CodeBuddy official sign-in cards under added / available, one added at a time", () => {
+    const bound = (id: string, accountId?: string) =>
+      provider(id, {
+        category: "official",
+        meta: accountId
+          ? {
+              authBinding: {
+                source: "managed_account",
+                authProvider: "codebuddy_oauth",
+                accountId,
+              },
+            }
+          : undefined,
+      });
+    const alice = bound("cb-alice", "1@www.codebuddy.cn");
+    const bob = bound("cb-bob", "2@www.codebuddy.ai");
+    const expired = bound("cb-expired", "3@www.codebuddy.ai");
+    const gone = bound("cb-gone", "9@www.codebuddy.ai");
+    const unbound = bound("cb-unbound");
+    const model = provider("deepseek");
+    const spare = provider("qwen");
+    const actions = { ...additiveActions(), switchAccount: vi.fn() };
+    const build = (currentAccountId: string | null, switchingId?: string) =>
+      buildAdditiveSections({
+        app: "codebuddy",
+        t,
+        providers: [model, alice, bob, expired, gone, unbound, spare],
+        // 官方卡绝不按 models.json 判断（这里故意都说「在」，也不能影响分区）
+        isInConfig: (p) => p.id !== "qwen",
+        codebuddyAccounts: {
+          status: "ready",
+          currentAccountId,
+          accounts: [
+            { id: "1@www.codebuddy.cn", requiresReauth: false },
+            { id: "2@www.codebuddy.ai", requiresReauth: false },
+            { id: "3@www.codebuddy.ai", requiresReauth: true },
+          ],
+          switchingId,
+        },
+        actions,
+      });
+    const ids = (sections: ReturnType<typeof build>, key: string) =>
+      sections
+        .find((section) => section.key === key)!
+        .items.map((entry) => entry.provider.id);
+
+    let sections = build("1@www.codebuddy.cn");
+    // 没有单独的官方分组
+    expect(sections.map((section) => section.key)).toEqual([
+      "added",
+      "available",
+    ]);
+    expect(ids(sections, "added")).toEqual(["deepseek", "cb-alice"]);
+    expect(ids(sections, "available")).toEqual([
+      "cb-bob",
+      "cb-expired",
+      "cb-gone",
+      "cb-unbound",
+      "qwen",
+    ]);
+
+    // 已添加的官方卡：「移除」不可用（不替 CodeBuddy 登出），说明添加另一张即可切换
+    expect(item(sections, "cb-alice")).toMatchObject({
+      chips: [{ key: "official" }],
+    });
+    expect(item(sections, "cb-alice").status).toBeUndefined();
+    const remove = button(sections, "cb-alice", "remove");
+    expect(remove.disabledReason).toBe("codebuddy.official.removeHint");
+    remove.onClick();
+    expect(actions.remove).not.toHaveBeenCalled();
+
+    // 可添加的官方卡：「添加」= 切到它绑定的账号，不走 models.json 的添加
+    expect(button(sections, "cb-bob", "add").disabledReason).toBeUndefined();
+    button(sections, "cb-bob", "add").onClick();
+    expect(actions.switchAccount).toHaveBeenCalledWith(bob);
+    expect(actions.add).not.toHaveBeenCalled();
+    expect(button(sections, "cb-expired", "add").disabledReason).toBe(
+      "codebuddy.official.expired",
+    );
+    expect(button(sections, "cb-gone", "add").disabledReason).toBe(
+      "codebuddy.official.accountDeleted",
+    );
+    expect(item(sections, "cb-gone").chips.map((chip) => chip.key)).toEqual([
+      "official",
+      "accountDeleted",
+    ]);
+    expect(button(sections, "cb-unbound", "add").disabledReason).toBe(
+      "codebuddy.official.unbound",
+    );
+    // 模型卡照旧
+    button(sections, "qwen", "add").onClick();
+    expect(actions.add).toHaveBeenCalledWith(spare);
+
+    // 正在添加时其他官方卡先等一等
+    sections = build("1@www.codebuddy.cn", "cb-bob");
+    expect(button(sections, "cb-bob", "add").disabledReason).toBe(
+      "codebuddy.official.adding",
+    );
+
+    // 换成 bob 之后 alice 自动回到「可添加」
+    sections = build("2@www.codebuddy.ai");
+    expect(ids(sections, "added")).toEqual(["deepseek", "cb-bob"]);
+    expect(ids(sections, "available")).toContain("cb-alice");
+
+    // CodeBuddy 没登录（或正在登录新号）：没有官方卡在「已添加」
+    sections = build(null);
+    expect(ids(sections, "added")).toEqual(["deepseek"]);
+  });
+
+  it("keeps CodeBuddy without official cards to the two model sections", () => {
+    const sections = buildAdditiveSections({
+      app: "codebuddy",
+      t,
+      providers: [provider("deepseek")],
+      isInConfig: () => true,
+      actions: additiveActions(),
+    });
+    expect(sections.map((section) => section.key)).toEqual([
+      "added",
+      "available",
+    ]);
+  });
+
   it("splits added and available providers and keeps OMO to one at a time", () => {
     const omo = provider("omo", { category: "omo" });
     const otherOmo = provider("omo-2", { category: "omo" });
@@ -534,7 +658,7 @@ describe("buildAdditiveSections", () => {
     });
 
     expect(item(sections, "relay")).toMatchObject({
-      tone: "neutral",
+      tone: "direct",
       status: { label: "providerCard.status.default" },
     });
     expect(item(sections, "multi").tone).toBeUndefined();
@@ -542,13 +666,20 @@ describe("buildAdditiveSections", () => {
     expect(button(sections, "relay", "remove").disabledReason).toBe(
       "providerCard.reason.defaultCannotRemove",
     );
-    const setDefault = button(sections, "multi", "setDefault");
-    expect(setDefault.menu?.options.map((o) => [o.label, o.detail])).toEqual([
-      ["Model 1", "m-1"],
-      ["m-2", undefined],
+    // 「设为默认」在「更多」菜单里，卡片主操作位只剩「移除」
+    expect(item(sections, "multi").buttons.map((b) => b.key)).toEqual([
+      "remove",
     ]);
-    setDefault.menu?.options[1].onSelect();
+    const setDefault = setDefaultItem(sections, "multi");
+    expect(setDefault.submenu?.options.map((o) => [o.label, o.detail])).toEqual(
+      [
+        ["Model 1", "m-1"],
+        ["m-2", undefined],
+      ],
+    );
+    setDefault.submenu?.options[1].onSelect();
     expect(actions.setDefault).toHaveBeenCalledWith(multi, "m-2");
+    expect(item(sections, "relay").menuItems).toBeUndefined();
   });
 
   it("lets OpenCode set the top-level default model without blocking removal", () => {
@@ -566,17 +697,17 @@ describe("buildAdditiveSections", () => {
     });
 
     expect(item(sections, "relay")).toMatchObject({
-      tone: "neutral",
+      tone: "direct",
       status: { label: "providerCard.status.default" },
     });
     expect(
       item(sections, "relay").chips.some((c) => c.key === "defaultModel"),
     ).toBe(true);
     expect(button(sections, "relay", "remove").disabledReason).toBeUndefined();
-    const setDefault = button(sections, "multi", "setDefault");
-    setDefault.onClick();
+    const setDefault = setDefaultItem(sections, "multi");
+    setDefault.onSelect();
     expect(actions.setDefault).toHaveBeenCalledWith(multi, "m-1");
-    setDefault.menu?.options[1].onSelect();
+    setDefault.submenu?.options[1].onSelect();
     expect(actions.setDefault).toHaveBeenCalledWith(multi, "m-2");
     // relay 不是默认时也没有声明模型（内置供应商）：不给「设为默认」
     const other = buildAdditiveSections({
@@ -589,6 +720,7 @@ describe("buildAdditiveSections", () => {
       actions,
     });
     expect(item(other, "relay").buttons.map((b) => b.key)).toEqual(["remove"]);
+    expect(item(other, "relay").menuItems).toBeUndefined();
   });
 
   it("reads OpenCode models from a stored full config as the backend does", () => {
@@ -630,18 +762,220 @@ describe("buildAdditiveSections", () => {
     });
 
     expect(button(sections, "relay", "remove").disabledReason).toBe(
-      "providerCard.reason.currentCannotRemove",
+      "providerCard.reason.defaultCannotRemove",
     );
-    expect(item(sections, "relay").tone).toBe("neutral");
+    expect(item(sections, "relay").tone).toBe("direct");
     expect(item(sections, "managed").tone).toBeUndefined();
     expect(item(sections, "managed")).toMatchObject({
       dim: true,
       editDisabledReason: "provider.managedByHermesHint",
       deleteDisabledReason: "provider.managedByHermesHint",
     });
-    expect(button(sections, "managed", "use").disabledReason).toBe(
-      "provider.managedByHermesHint",
+    expect(
+      item(sections, "managed").menuItems?.find(
+        (action) => action.key === "setDefault",
+      )?.disabledReason,
+    ).toBe("provider.managedByHermesHint");
+  });
+
+  it("puts Hermes set-default in the more menu like other additive apps", () => {
+    const other = provider("other");
+    const actions = additiveActions();
+    const sections = buildAdditiveSections({
+      app: "hermes",
+      t,
+      providers: [relay, other],
+      isInConfig: () => true,
+      hermesCurrentId: "relay",
+      actions,
+    });
+
+    expect(item(sections, "relay").status?.label).toBe(
+      "providerCard.status.default",
     );
+    expect(item(sections, "relay").menuItems).toBeUndefined();
+    expect(item(sections, "other").buttons.map((b) => b.key)).toEqual([
+      "remove",
+    ]);
+    item(sections, "other")
+      .menuItems?.find((action) => action.key === "setDefault")
+      ?.onSelect();
+    expect(actions.setDefault).toHaveBeenCalledWith(other);
+  });
+
+  it("lets official Kimi accounts edit models and leave Kimi, but not be deleted while there", () => {
+    const accounts = ["managed:kimi-code", "kimi-code-ccs-second"].map((id) =>
+      provider(id, {
+        settingsConfig: {
+          provider: { type: "kimi", oauth: { key: `oauth/${id}` } },
+        },
+      }),
+    );
+    const sections = buildAdditiveSections({
+      app: "kimi",
+      t,
+      providers: [...accounts, relay],
+      isInConfig: () => true,
+      kimiCurrentId: accounts[0].id,
+      actions: additiveActions(),
+    });
+    for (const account of accounts) {
+      const presentation = item(sections, account.id);
+      expect(presentation.editDisabledReason).toBeUndefined();
+      expect(presentation.deleteDisabledReason).toBe("kimi.oauth.managedHint");
+    }
+    // 只有正在用的那个号不能移除
+    expect(button(sections, accounts[0].id, "remove").disabledReason).toBe(
+      "providerCard.reason.defaultCannotRemove",
+    );
+    expect(
+      button(sections, accounts[1].id, "remove").disabledReason,
+    ).toBeUndefined();
+    expect(
+      item(sections, accounts[1].id).menuItems?.find(
+        (action) => action.key === "setDefault",
+      )?.disabledReason,
+    ).toBeUndefined();
+    expect(item(sections, "relay").editDisabledReason).toBeUndefined();
+  });
+
+  it("allows deleting a saved official Kimi account after its native node is removed", () => {
+    const account = provider("managed:kimi-code", {
+      settingsConfig: {
+        provider: { type: "kimi", oauth: { key: "oauth/kimi-code" } },
+      },
+    });
+    const sections = buildAdditiveSections({
+      app: "kimi",
+      t,
+      providers: [account],
+      isInConfig: () => false,
+      kimiCurrentId: account.id,
+      actions: additiveActions(),
+    });
+    const presentation = item(sections, account.id);
+    expect(presentation.deleteDisabledReason).toBeUndefined();
+    expect(presentation.menuItems).toBeUndefined();
+    expect(presentation.status).toBeUndefined();
+    expect(presentation.buttons.map((b) => b.key)).toEqual(["add"]);
+  });
+
+  it("gives Kimi add and remove buttons and a set-default menu item", () => {
+    const current = provider("current");
+    const other = provider("other");
+    const saved = provider("saved");
+    const actions = additiveActions();
+    const sections = buildAdditiveSections({
+      app: "kimi",
+      t,
+      providers: [current, other, saved],
+      isInConfig: (p) => p.id !== "saved",
+      kimiCurrentId: "current",
+      actions,
+    });
+
+    // 未添加：只有「添加」，不顺带切换
+    expect(sections[1].items.map((entry) => entry.provider.id)).toEqual([
+      "saved",
+    ]);
+    button(sections, "saved", "add").onClick();
+    expect(actions.add).toHaveBeenCalledWith(saved);
+    expect(actions.setDefault).not.toHaveBeenCalled();
+
+    // 已添加、不在用：卡上只有「移除」，「设为默认」在「更多」菜单里
+    expect(item(sections, "other").buttons.map((b) => b.key)).toEqual([
+      "remove",
+    ]);
+    item(sections, "other")
+      .menuItems?.find((action) => action.key === "setDefault")
+      ?.onSelect();
+    expect(actions.setDefault).toHaveBeenCalledWith(other);
+    button(sections, "other", "remove").onClick();
+    expect(actions.remove).toHaveBeenCalledWith(other);
+
+    // 在用的那家：不能移除
+    expect(item(sections, "current").buttons.map((b) => b.key)).toEqual([
+      "remove",
+    ]);
+    expect(button(sections, "current", "remove").disabledReason).toBe(
+      "providerCard.reason.defaultCannotRemove",
+    );
+    expect(item(sections, "current").menuItems).toBeUndefined();
+  });
+
+  it("keeps Copilot official cards as launchers and makes BYOK cards additive", () => {
+    const byokConfig = {
+      provider: { type: "openai", baseUrl: "https://api.example.com/v1" },
+      models: [{ id: "m" }],
+    };
+    const login = provider("login", {
+      settingsConfig: { env: { COPILOT_MODEL: "gpt-5.4" } },
+    });
+    const current = provider("current", { settingsConfig: byokConfig });
+    const other = provider("other", { settingsConfig: byokConfig });
+    const saved = provider("saved", { settingsConfig: byokConfig });
+    const actions = { ...additiveActions(), openTerminal: vi.fn() };
+    const sections = buildAdditiveSections({
+      app: "copilot",
+      t,
+      providers: [login, current, other, saved],
+      isInConfig: (p) => p.id === "current" || p.id === "other",
+      copilotDefaultId: "current",
+      actions,
+    });
+
+    // 官方卡并进「已添加」排在最前，仍只有「打开终端」
+    expect(sections.map((section) => section.key)).toEqual([
+      "added",
+      "available",
+    ]);
+    expect(sections[0].items.map((entry) => entry.provider.id)).toEqual([
+      "login",
+      "current",
+      "other",
+    ]);
+    expect(item(sections, "login").buttons.map((b) => b.key)).toEqual([
+      "openTerminal",
+    ]);
+    button(sections, "login", "openTerminal").onClick();
+    expect(actions.openTerminal).toHaveBeenCalledWith(login);
+    expect(actions.add).not.toHaveBeenCalled();
+
+    button(sections, "saved", "add").onClick();
+    expect(actions.add).toHaveBeenCalledWith(saved);
+    button(sections, "other", "remove").onClick();
+    expect(actions.remove).toHaveBeenCalledWith(other);
+    // Copilot 里没有「设为默认」：换默认模型在 copilot 的 /model 里
+    expect(item(sections, "other").menuItems).toBeUndefined();
+
+    // 默认那家：标「默认」，不能移除也不能删
+    expect(item(sections, "current").status?.label).toBe(
+      "providerCard.status.default",
+    );
+    expect(button(sections, "current", "remove").disabledReason).toBe(
+      "copilot.defaultCannotRemove",
+    );
+    expect(item(sections, "current").deleteDisabledReason).toBe(
+      "copilot.defaultCannotRemove",
+    );
+  });
+
+  it("keeps only the added and available groups when there is no Copilot official card", () => {
+    const sections = buildAdditiveSections({
+      app: "copilot",
+      t,
+      providers: [
+        provider("relay", {
+          settingsConfig: { provider: { baseUrl: "http://x/v1" }, models: [] },
+        }),
+      ],
+      isInConfig: () => false,
+      actions: additiveActions(),
+    });
+    expect(sections.map((section) => section.key)).toEqual([
+      "added",
+      "available",
+    ]);
   });
 
   it("blocks every Pi change while Pi's current state is unavailable", () => {
@@ -660,6 +994,135 @@ describe("buildAdditiveSections", () => {
     });
     expect(item(sections, "relay").deleteDisabledReason).toBe(
       "pi.current.stateUnavailableHint",
+    );
+  });
+
+  it("blocks every Oh My Pi change while its current state is unavailable", () => {
+    const sections = buildAdditiveSections({
+      app: "omp",
+      t,
+      providers: [relay],
+      isInConfig: () => false,
+      piStateUnavailable: true,
+      actions: additiveActions(),
+    });
+
+    expect(button(sections, "relay", "add")).toMatchObject({
+      label: "providerCard.action.enable",
+      disabledReason: "omp.current.stateUnavailableHint",
+    });
+    expect(item(sections, "relay").deleteDisabledReason).toBe(
+      "omp.current.stateUnavailableHint",
+    );
+  });
+});
+
+describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
+  const wbCard = (id: string, accountId?: string) =>
+    provider(id, {
+      category: "official",
+      meta: accountId
+        ? {
+            authBinding: {
+              source: "managed_account",
+              authProvider: "workbuddy_account",
+              accountId,
+            },
+          }
+        : undefined,
+    });
+  const custom = provider("custom", { meta: { liveConfigManaged: true } });
+  const base = (overrides: Record<string, unknown> = {}) => ({
+    accountIds: new Set(["u-1", "u-2"]) as ReadonlySet<string>,
+    currentAccountId: "u-1",
+    running: false,
+    switching: false,
+    ...overrides,
+  });
+  const build = (state = base(), providers = [wbCard("a", "u-1")]) => {
+    const actions = {
+      add: vi.fn(),
+      remove: vi.fn(),
+      disableOmo: vi.fn(),
+      setDefault: vi.fn(),
+      switchAccount: vi.fn(),
+    };
+    const sections = buildAdditiveSections({
+      app: "workbuddy",
+      t,
+      providers: [custom, ...providers],
+      isInConfig: (p) => p.meta?.liveConfigManaged === true,
+      workbuddyOfficial: state,
+      actions,
+    });
+    return { sections, actions };
+  };
+
+  it("puts the signed-in official card in Added and the others in Available, with custom models", () => {
+    const { sections } = build(base(), [
+      wbCard("a", "u-1"),
+      wbCard("b", "u-2"),
+    ]);
+    expect(
+      sections.map((s) => [s.key, s.items.map((i) => i.provider.id)]),
+    ).toEqual([
+      ["added", ["custom", "a"]],
+      ["available", ["b"]],
+    ]);
+    // 自定义模型卡的「移除」不变
+    expect(button(sections, "custom", "remove").disabledReason).toBeUndefined();
+  });
+
+  it("keeps at most one official card in Added", () => {
+    const { sections } = build(base({ currentAccountId: "u-2" }), [
+      wbCard("a", "u-1"),
+      wbCard("b", "u-2"),
+      wbCard("c", "u-1"),
+    ]);
+    const added = sections.find((s) => s.key === "added")!;
+    expect(added.items.map((i) => i.provider.id)).toEqual(["custom", "b"]);
+  });
+
+  it("does not let the in-use official card be removed on its own", () => {
+    const { sections, actions } = build(base(), [wbCard("a", "u-1")]);
+    const remove = button(sections, "a", "remove");
+    expect(remove.disabledReason).toBe("workbuddy.official.onlyOne");
+    expect(item(sections, "a").status).toBeUndefined();
+    remove.onClick();
+    expect(actions.remove).not.toHaveBeenCalled();
+    expect(actions.switchAccount).not.toHaveBeenCalled();
+  });
+
+  it("switches to the bound account when another official card is added", () => {
+    const card = wbCard("b", "u-2");
+    const { sections, actions } = build(base(), [card]);
+    const add = button(sections, "b", "add");
+    expect(add.label).toBe("providerCard.action.add");
+    expect(add.disabledReason).toBeUndefined();
+    add.onClick();
+    expect(actions.switchAccount).toHaveBeenCalledWith(card);
+    expect(actions.add).not.toHaveBeenCalled();
+  });
+
+  it("asks to quit WorkBuddy before adding while it is running", () => {
+    const { sections } = build(base({ running: true }), [wbCard("b", "u-2")]);
+    expect(button(sections, "b", "add").disabledReason).toBe(
+      "workbuddy.official.quitFirst",
+    );
+  });
+
+  it("cannot add a card whose account was deleted", () => {
+    const { sections } = build(base(), [wbCard("gone", "u-9")]);
+    expect(button(sections, "gone", "add").disabledReason).toBe(
+      "workbuddy.official.accountDeleted",
+    );
+    expect(item(sections, "gone").chips.map((c) => c.key)).toContain(
+      "accountMissing",
+    );
+    // 账号删了，即便 id 恰好对得上当前登录也不进「已添加」
+    const unset = build(base(), [wbCard("none")]).sections;
+    expect(button(unset, "none", "add").disabledReason).toBe(
+      "workbuddy.official.accountUnset",
     );
   });
 });
@@ -722,5 +1185,36 @@ describe("queueMoveSortUpdates", () => {
     expect(queueMoveSortUpdates(items, {}, "a", -1)).toBeNull();
     expect(queueMoveSortUpdates(items, {}, "b", 1)).toBeNull();
     expect(queueMoveSortUpdates(items, {}, "x", 1)).toBeNull();
+  });
+});
+
+describe("buildLaunchSections", () => {
+  it("gives every Antigravity card Open Terminal instead of enable or in use", () => {
+    const openTerminal = vi.fn();
+    const [section] = buildLaunchSections({
+      app: "agy",
+      t,
+      providers: [official, relay],
+      openTerminal,
+    });
+    expect(section.items.map((item) => item.provider.id)).toEqual([
+      "official",
+      "relay",
+    ]);
+    for (const { provider: p, presentation } of section.items) {
+      expect(presentation.status).toBeUndefined();
+      expect(presentation.tone).toBeUndefined();
+      // 没有「使用中」，哪张都能删
+      expect(presentation.deleteDisabledReason).toBeUndefined();
+      expect(presentation.buttons.map((button) => button.key)).toEqual([
+        "openTerminal",
+      ]);
+      presentation.buttons[0].onClick();
+      expect(openTerminal).toHaveBeenLastCalledWith(p);
+    }
+    expect(section.items[0].presentation.chips.map((chip) => chip.key)).toEqual(
+      ["official"],
+    );
+    expect(section.items[1].presentation.chips).toEqual([]);
   });
 });

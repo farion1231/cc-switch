@@ -468,9 +468,20 @@ export function loginAccountKey(
     case "codex":
       return "chatgpt";
     case "gemini":
+    case "agy":
       return "google";
     case "grokbuild":
       return "xai";
+    case "kimi":
+      return "kimi";
+    case "copilot":
+      return "github";
+    case "dsh":
+      return "deepseek";
+    case "workbuddy":
+      return "workbuddy";
+    case "codebuddy":
+      return "codebuddy";
     default:
       return "claude";
   }

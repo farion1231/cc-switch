@@ -11,6 +11,8 @@
 //!
 //! Key differences from Claude format:
 //! - Hermes has NO explicit `type` field -- it infers stdio (has `command`) vs HTTP (has `url`)
+//! - Hermes connects to a `url` over Streamable HTTP and falls back to SSE; `transport: sse`
+//!   makes it use SSE only. Import maps `transport: sse` to `sse` and any other `url` to `http`
 //! - Hermes has extra fields: `enabled`, `timeout`, `connect_timeout`, `tools`, `sampling`
 //! - These Hermes-specific fields are preserved on merge-on-write and stripped on import
 
@@ -21,7 +23,7 @@ use crate::app_config::{McpApps, McpServer, MultiAppConfig};
 use crate::error::AppError;
 use crate::hermes_config;
 
-use super::validation::validate_server_spec;
+use super::validation::{spec_transport_type, validate_server_spec};
 
 /// Hermes-specific fields preserved on merge-on-write, stripped on import.
 /// Update this list when Hermes adds new per-server config fields.
@@ -63,7 +65,7 @@ fn convert_to_hermes_format(spec: &Value) -> Result<Value, AppError> {
         .as_object()
         .ok_or_else(|| AppError::McpValidation("MCP spec must be a JSON object".into()))?;
 
-    let typ = obj.get("type").and_then(|v| v.as_str()).unwrap_or("stdio");
+    let typ = spec_transport_type(spec);
 
     let mut result = serde_json::Map::new();
 
@@ -112,7 +114,7 @@ fn convert_to_hermes_format(spec: &Value) -> Result<Value, AppError> {
 ///
 /// Conversion rules:
 /// - If `command` exists: set `type: "stdio"`, extract `command`, `args`, `env`
-/// - If `url` exists: set `type: "sse"`, extract `url`, `headers`
+/// - If `url` exists: set `type: "http"` (`"sse"` with `transport: sse`), extract `url`, `headers`
 /// - Strip Hermes-specific fields: `enabled`, `timeout`, `connect_timeout`, `tools`, `sampling`
 fn convert_from_hermes_format(id: &str, spec: &Value) -> Result<Value, AppError> {
     let obj = spec
@@ -139,8 +141,13 @@ fn convert_from_hermes_format(id: &str, spec: &Value) -> Result<Value, AppError>
             }
         }
     } else if obj.contains_key("url") {
-        // HTTP/SSE type
-        result.insert("type".into(), json!("sse"));
+        // Hermes speaks Streamable HTTP to a url unless the entry pins `transport: sse`
+        let typ = if obj.get("transport").and_then(|v| v.as_str()) == Some("sse") {
+            "sse"
+        } else {
+            "http"
+        };
+        result.insert("type".into(), json!(typ));
 
         if let Some(url) = obj.get("url") {
             result.insert("url".into(), url.clone());
@@ -173,11 +180,7 @@ fn convert_from_hermes_format(id: &str, spec: &Value) -> Result<Value, AppError>
 /// 2. If server already exists, merge: keep Hermes-specific fields, overwrite core fields
 /// 3. Set `enabled: true`
 /// 4. Write back
-pub fn sync_single_server_to_hermes(
-    _config: &MultiAppConfig,
-    id: &str,
-    server_spec: &Value,
-) -> Result<(), AppError> {
+pub fn sync_single_server_to_hermes(id: &str, server_spec: &Value) -> Result<(), AppError> {
     if !should_sync_hermes_mcp() {
         return Ok(());
     }
@@ -190,7 +193,7 @@ pub fn sync_single_server_to_hermes(
 
         let merged_json = if let Some(existing_yaml) = servers.get(&id_yaml) {
             let existing_json = hermes_config::yaml_to_json(existing_yaml)?;
-            merge_hermes_spec(&existing_json, &hermes_spec)
+            merge_into_existing_entry(&existing_json, &hermes_spec, server_spec)
         } else {
             hermes_spec.clone()
         };
@@ -199,6 +202,23 @@ pub fn sync_single_server_to_hermes(
         servers.insert(id_yaml, merged_yaml_value);
         Ok(())
     })
+}
+
+/// Merge `hermes_spec`, converted from `server_spec`, into the existing Hermes entry.
+///
+/// `transport: sse` makes Hermes use SSE without falling back to Streamable HTTP, so it is kept
+/// while the server stays SSE but never added: rows stored as `sse` by earlier importers came
+/// from plain `url` entries that Hermes reaches over Streamable HTTP.
+fn merge_into_existing_entry(existing: &Value, hermes_spec: &Value, server_spec: &Value) -> Value {
+    let mut merged = merge_hermes_spec(existing, hermes_spec);
+    if spec_transport_type(server_spec) == "sse"
+        && existing.get("transport").and_then(|v| v.as_str()) == Some("sse")
+    {
+        if let Some(obj) = merged.as_object_mut() {
+            obj.insert("transport".into(), json!("sse"));
+        }
+    }
+    merged
 }
 
 /// Merge new spec into existing Hermes spec, preserving Hermes-specific fields.
@@ -312,6 +332,7 @@ pub fn import_from_hermes(config: &mut MultiAppConfig) -> Result<usize, AppError
                     name: id.clone(),
                     server: unified_spec,
                     apps: McpApps {
+                        agy: false,
                         claude: false,
                         codex: false,
                         gemini: false,
@@ -319,7 +340,14 @@ pub fn import_from_hermes(config: &mut MultiAppConfig) -> Result<usize, AppError
                         opencode: false,
                         hermes: true,
                         mcode: false,
+                        kimi: false,
+                        copilot: false,
+                        codebuddy: false,
+                        dsh: false,
+                        workbuddy: false,
                         pi: false,
+                        omp: false,
+                        zcode: false,
                     },
                     description: None,
                     homepage: None,
@@ -382,6 +410,7 @@ mod tests {
         assert!(result.get("type").is_none());
         assert_eq!(result["url"], "https://example.com/mcp");
         assert_eq!(result["headers"]["Authorization"], "Bearer xxx");
+        assert!(result.get("transport").is_none());
         assert_eq!(result["enabled"], true);
     }
 
@@ -394,8 +423,34 @@ mod tests {
 
         let result = convert_to_hermes_format(&spec).unwrap();
         assert!(result.get("type").is_none());
+        assert!(result.get("transport").is_none());
         assert_eq!(result["url"], "https://example.com/mcp");
         assert_eq!(result["enabled"], true);
+    }
+
+    #[test]
+    fn test_convert_url_without_type_to_hermes() {
+        // #8579: 面板 JSON 模式 / deeplink 建的远程服务器常常没有 type
+        let spec = json!({
+            "url": "https://mcp.example.com/mcp",
+            "headers": { "Authorization": "Bearer x" }
+        });
+
+        let result = convert_to_hermes_format(&spec).unwrap();
+        assert!(result.get("type").is_none());
+        assert!(result.get("command").is_none());
+        assert_eq!(result["url"], "https://mcp.example.com/mcp");
+        assert_eq!(result["headers"]["Authorization"], "Bearer x");
+        assert_eq!(result["enabled"], true);
+    }
+
+    #[test]
+    fn test_convert_command_without_type_stays_stdio_for_hermes() {
+        let spec = json!({ "command": "npx", "args": ["-y", "pkg"] });
+
+        let result = convert_to_hermes_format(&spec).unwrap();
+        assert_eq!(result["command"], "npx");
+        assert!(result.get("url").is_none());
     }
 
     #[test]
@@ -462,12 +517,72 @@ mod tests {
         });
 
         let result = convert_from_hermes_format("remote-server", &spec).unwrap();
-        assert_eq!(result["type"], "sse");
+        assert_eq!(result["type"], "http");
         assert_eq!(result["url"], "https://example.com/mcp");
         assert_eq!(result["headers"]["Authorization"], "Bearer xxx");
         // Hermes-specific fields should be stripped
         assert!(result.get("enabled").is_none());
         assert!(result.get("timeout").is_none());
+    }
+
+    #[test]
+    fn test_convert_hermes_sse_transport_to_unified() {
+        let spec = json!({
+            "url": "https://example.com/sse",
+            "transport": "sse",
+            "enabled": true
+        });
+
+        let unified = convert_from_hermes_format("legacy-server", &spec).unwrap();
+        assert_eq!(unified["type"], "sse");
+        assert!(unified.get("transport").is_none());
+    }
+
+    #[test]
+    fn test_merge_keeps_hermes_sse_transport_while_server_is_sse() {
+        let existing = json!({
+            "url": "https://example.com/sse",
+            "transport": "sse",
+            "enabled": true
+        });
+        let server_spec = json!({ "type": "sse", "url": "https://example.com/sse" });
+
+        let hermes_spec = convert_to_hermes_format(&server_spec).unwrap();
+        let merged = merge_into_existing_entry(&existing, &hermes_spec, &server_spec);
+        assert_eq!(merged["url"], "https://example.com/sse");
+        assert_eq!(merged["transport"], "sse");
+    }
+
+    #[test]
+    fn test_merge_does_not_add_transport_to_rows_stored_as_sse() {
+        // Earlier importers stored every Hermes `url` entry as `sse`; Hermes reaches these
+        // over Streamable HTTP, and `transport: sse` would take that away.
+        let existing = json!({
+            "url": "https://mcp.notion.com/mcp",
+            "enabled": true,
+            "timeout": 30
+        });
+        let server_spec = json!({ "type": "sse", "url": "https://mcp.notion.com/mcp" });
+
+        let hermes_spec = convert_to_hermes_format(&server_spec).unwrap();
+        let merged = merge_into_existing_entry(&existing, &hermes_spec, &server_spec);
+        assert_eq!(merged["url"], "https://mcp.notion.com/mcp");
+        assert_eq!(merged["timeout"], 30);
+        assert!(merged.get("transport").is_none());
+    }
+
+    #[test]
+    fn test_merge_drops_sse_transport_when_server_is_http() {
+        let existing = json!({
+            "url": "https://example.com/mcp",
+            "transport": "sse",
+            "enabled": true
+        });
+        let server_spec = json!({ "type": "http", "url": "https://example.com/mcp" });
+
+        let hermes_spec = convert_to_hermes_format(&server_spec).unwrap();
+        let merged = merge_into_existing_entry(&existing, &hermes_spec, &server_spec);
+        assert!(merged.get("transport").is_none());
     }
 
     #[test]
@@ -547,7 +662,7 @@ mod tests {
         });
 
         let result = convert_from_hermes_format("remote", &spec).unwrap();
-        assert_eq!(result["type"], "sse");
+        assert_eq!(result["type"], "http");
         assert_eq!(result["url"], "https://mcp.example.com");
         assert!(
             result.get("auth").is_none(),
