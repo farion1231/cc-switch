@@ -419,7 +419,9 @@ fn tool_env_type_and_wsl_distro(_tool: &str) -> (String, Option<String>) {
 pub async fn get_tool_versions(
     tools: Option<Vec<String>>,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
+    env: Option<String>,
 ) -> Result<Vec<ToolVersion>, String> {
+    let forced = parse_tool_env(env.as_deref())?;
     let requested: Vec<&str> = match tools.as_deref() {
         Some(tools) => normalize_requested_tools(tools),
         None => TOOLS.iter().map(|tool| tool.id).collect(),
@@ -430,7 +432,7 @@ pub async fn get_tool_versions(
         let pref = wsl_shell_by_tool.as_ref().and_then(|m| m.get(tool));
         let tool_wsl_shell = pref.and_then(|p| p.wsl_shell.as_deref());
         let tool_wsl_shell_flag = pref.and_then(|p| p.wsl_shell_flag.as_deref());
-        get_single_tool_version_impl(tool, tool_wsl_shell, tool_wsl_shell_flag)
+        get_single_tool_version_impl(tool, tool_wsl_shell, tool_wsl_shell_flag, &forced)
     }))
     .await;
 
@@ -540,15 +542,17 @@ pub struct ToolUninstallCandidate {
 pub async fn prepare_tool_uninstall(
     tool: String,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
+    env: Option<String>,
 ) -> Result<Vec<ToolUninstallCandidate>, String> {
     if known_tool(&tool).is_none() {
         return Err(format!("Unsupported tool action target: {tool}"));
     }
+    let forced = parse_tool_env(env.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let pref = wsl_shell_by_tool
             .as_ref()
             .and_then(|prefs| prefs.get(&tool));
-        tool_uninstall::candidates(&tool, pref)
+        with_tool_env(&forced, || tool_uninstall::candidates(&tool, pref))
     })
     .await
     .map_err(|e| format!("uninstall plan task join error: {e}"))?
@@ -561,7 +565,9 @@ pub async fn run_tool_lifecycle_action(
     action: String,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
     uninstall_plan: Option<ToolUninstallPlan>,
+    env: Option<String>,
 ) -> Result<(), String> {
+    let forced = parse_tool_env(env.as_deref())?;
     let requested = normalize_requested_tools(&tools);
     if requested.is_empty() {
         return Err("No supported tools selected".to_string());
@@ -580,13 +586,15 @@ pub async fn run_tool_lifecycle_action(
                 move || queued.queued(),
                 move |tools| {
                     progress.running();
-                    for tool in tools {
-                        let pref = wsl_shell_by_tool
-                            .as_ref()
-                            .and_then(|prefs| prefs.get(*tool));
-                        tool_uninstall::uninstall(tool, pref, &plan, &progress)?;
-                    }
-                    Ok(())
+                    with_tool_env(&forced, || {
+                        for tool in tools {
+                            let pref = wsl_shell_by_tool
+                                .as_ref()
+                                .and_then(|prefs| prefs.get(*tool));
+                            tool_uninstall::uninstall(tool, pref, &plan, &progress)?;
+                        }
+                        Ok(())
+                    })
                 },
             )
             .await;
@@ -594,7 +602,8 @@ pub async fn run_tool_lifecycle_action(
     let action = ToolLifecycleAction::from_str(&action)?;
     if matches!(action, ToolLifecycleAction::Update) {
         for tool in &requested {
-            tool_node_requirement::ensure_update_node(tool).await?;
+            let wsl = with_tool_env(&forced, || tool_env_type_and_wsl_distro(tool).1.is_some());
+            tool_node_requirement::ensure_update_node(tool, wsl).await?;
         }
     }
 
@@ -612,9 +621,11 @@ pub async fn run_tool_lifecycle_action(
             move || queued.queued(),
             move |tools| {
                 progress.running();
-                let command_line =
-                    build_tool_lifecycle_command(tools, action, wsl_shell_by_tool.as_ref())?;
-                run_tool_lifecycle_silently(&command_line, label, &progress)
+                with_tool_env(&forced, || {
+                    let command_line =
+                        build_tool_lifecycle_command(tools, action, wsl_shell_by_tool.as_ref())?;
+                    run_tool_lifecycle_silently(&command_line, label, &progress)
+                })
             },
         )
         .await
@@ -1027,12 +1038,15 @@ pub struct ToolInstallationReport {
 #[tauri::command]
 pub async fn probe_tool_installations(
     tools: Vec<String>,
+    env: Option<String>,
 ) -> Result<Vec<ToolInstallationReport>, String> {
     let requested = normalize_requested_tools(&tools);
     if requested.is_empty() {
         return Err("No supported tools selected".to_string());
     }
+    let forced = parse_tool_env(env.as_deref())?;
     tokio::task::spawn_blocking(move || {
+        let _env = ToolEnvScope::enter(&forced);
         requested
             .into_iter()
             .map(|tool| {
@@ -1076,13 +1090,18 @@ pub struct ToolInstallationOverview {
 #[tauri::command]
 pub async fn list_tool_installations(
     tools: Vec<String>,
+    env: Option<String>,
 ) -> Result<Vec<ToolInstallationOverview>, String> {
+    let forced = parse_tool_env(env.as_deref())?;
     let requested = normalize_requested_tools(&tools);
     let tasks = requested.into_iter().map(|tool| {
-        tokio::task::spawn_blocking(move || ToolInstallationOverview {
-            tool,
-            installs: list_tool_install_locations(tool),
-            is_wsl: tool_runs_in_wsl(tool),
+        let forced = forced.clone();
+        tokio::task::spawn_blocking(move || {
+            with_tool_env(&forced, || ToolInstallationOverview {
+                tool,
+                installs: list_tool_install_locations(tool),
+                is_wsl: tool_runs_in_wsl(tool),
+            })
         })
     });
     futures::future::join_all(tasks)
@@ -1090,6 +1109,65 @@ pub async fn list_tool_installations(
         .into_iter()
         .map(|result| result.map_err(|e| format!("installation listing task join error: {e}")))
         .collect()
+}
+
+/// 「应用」页指定的工具环境，压过按目录覆盖推出来的那个（见 [`wsl_distro_for_tool`]）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ToolEnv {
+    Local,
+    Wsl(String),
+    /// 「应用」页的主行：打开了「同时检测 WSL」时，有运行环境切换的应用固定是本机（发行版里
+    /// 的那份另有一行），其余工具和没打开时照旧按目录覆盖推。
+    MainRow,
+}
+
+thread_local! {
+    /// 只在同步代码里设（[`ToolEnvScope`]），不跨 `.await`。
+    static FORCED_TOOL_ENV: std::cell::RefCell<Option<ToolEnv>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 在这个线程上指定工具环境，离开作用域（包括 panic）时还原。
+struct ToolEnvScope {
+    previous: Option<ToolEnv>,
+}
+
+impl ToolEnvScope {
+    fn enter(env: &Option<ToolEnv>) -> Self {
+        Self {
+            previous: FORCED_TOOL_ENV.with(|cell| cell.replace(env.clone())),
+        }
+    }
+}
+
+impl Drop for ToolEnvScope {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        FORCED_TOOL_ENV.with(|cell| *cell.borrow_mut() = previous);
+    }
+}
+
+fn with_tool_env<R>(env: &Option<ToolEnv>, f: impl FnOnce() -> R) -> R {
+    let _scope = ToolEnvScope::enter(env);
+    f()
+}
+
+/// 前端传的工具环境：`local` 是本机，`wsl:<发行版>` 是那个发行版，`main` 是「应用」页主行；
+/// 不传按目录覆盖推。
+fn parse_tool_env(env: Option<&str>) -> Result<Option<ToolEnv>, String> {
+    match env.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some("local") => Ok(Some(ToolEnv::Local)),
+        Some("main") => Ok(Some(ToolEnv::MainRow)),
+        Some(raw) => match raw.strip_prefix("wsl:") {
+            Some(distro)
+                if cfg!(target_os = "windows") && crate::app_env::is_valid_distro_name(distro) =>
+            {
+                Ok(Some(ToolEnv::Wsl(distro.to_string())))
+            }
+            _ => Err(format!("Unsupported tool environment: {raw}")),
+        },
+    }
 }
 
 /// 这个工具的配置目录是不是指向 WSL（只有 Windows 上会是）。
@@ -1107,6 +1185,17 @@ pub(crate) fn tool_runs_in_wsl(tool: &str) -> bool {
 
 #[cfg(target_os = "windows")]
 pub(super) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
+    match FORCED_TOOL_ENV.with(|cell| cell.borrow().clone()) {
+        Some(ToolEnv::Local) => return None,
+        Some(ToolEnv::Wsl(distro)) => return Some(distro),
+        Some(ToolEnv::MainRow)
+            if matches!(tool, "claude" | "codex" | "gemini" | "grok")
+                && crate::app_env::detect_distro().is_some() =>
+        {
+            return None;
+        }
+        Some(ToolEnv::MainRow) | None => {}
+    }
     let app = known_tool(tool)?
         .id
         .parse::<crate::app_config::AppType>()
@@ -1163,6 +1252,48 @@ pub async fn set_window_theme(window: tauri::Window, theme: String) -> Result<()
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn tool_env_parses_local_and_rejects_bad_values() {
+        use super::{parse_tool_env, ToolEnv};
+        assert_eq!(parse_tool_env(None).unwrap(), None);
+        assert_eq!(parse_tool_env(Some(" ")).unwrap(), None);
+        assert_eq!(parse_tool_env(Some("local")).unwrap(), Some(ToolEnv::Local));
+        assert_eq!(
+            parse_tool_env(Some("main")).unwrap(),
+            Some(ToolEnv::MainRow)
+        );
+        assert!(parse_tool_env(Some("wsl:bad name")).is_err());
+        assert!(parse_tool_env(Some("ssh:box")).is_err());
+        if cfg!(target_os = "windows") {
+            assert_eq!(
+                parse_tool_env(Some("wsl:Ubuntu-24.04")).unwrap(),
+                Some(ToolEnv::Wsl("Ubuntu-24.04".to_string()))
+            );
+        } else {
+            assert!(parse_tool_env(Some("wsl:Ubuntu")).is_err());
+        }
+    }
+
+    #[test]
+    fn tool_env_scope_restores_the_previous_value_even_on_panic() {
+        use super::{with_tool_env, ToolEnv, FORCED_TOOL_ENV};
+        let read = || FORCED_TOOL_ENV.with(|cell| cell.borrow().clone());
+        with_tool_env(&Some(ToolEnv::Local), || {
+            assert_eq!(read(), Some(ToolEnv::Local));
+            with_tool_env(&Some(ToolEnv::Wsl("Debian".into())), || {
+                assert_eq!(read(), Some(ToolEnv::Wsl("Debian".into())));
+            });
+            assert_eq!(read(), Some(ToolEnv::Local));
+        });
+        assert_eq!(read(), None);
+
+        let caught = std::panic::catch_unwind(|| {
+            with_tool_env(&Some(ToolEnv::Local), || panic!("boom"));
+        });
+        assert!(caught.is_err());
+        assert_eq!(read(), None);
+    }
 
     use super::*;
 

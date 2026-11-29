@@ -17,6 +17,7 @@ import type {
   ToolUninstallPlan,
 } from "@/lib/api/settings";
 import type { AppId } from "@/lib/api/types";
+import { TOOL_ENV_MAIN } from "@/lib/api/appEnv";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { isWindows } from "@/lib/platform";
 import { isUpdateAvailable } from "@/lib/version";
@@ -288,6 +289,8 @@ let toolVersionRequestSequence = 0;
 // 强制重查另起一次，只有最新的那次可以写入。
 let inflightInstallations: Promise<void> | null = null;
 let installationLoadSequence = 0;
+/** 上次看到的主行环境（见 `syncMainRowEnv`）；`undefined` 是还没看到过 */
+let observedMainRowEnv: string | undefined;
 const latestToolVersionRequests = new Map<string, number>();
 
 /**
@@ -424,7 +427,10 @@ function loadInstallReports(options?: { force?: boolean }): Promise<void> {
   const requestId = ++installationLoadSequence;
   const load = (async () => {
     try {
-      const reports = await settingsApi.listToolInstallations([...TOOL_NAMES]);
+      const reports = await settingsApi.listToolInstallations(
+        [...TOOL_NAMES],
+        TOOL_ENV_MAIN,
+      );
       if (requestId !== installationLoadSequence) return;
       const next: Partial<Record<ToolName, ToolInstallationOverview>> = {};
       for (const report of reports) {
@@ -483,7 +489,11 @@ async function runBackgroundToolCheck(): Promise<void> {
   await Promise.all(
     TOOL_NAMES.map(async (toolName) => {
       try {
-        const updated = await settingsApi.getToolVersions([toolName]);
+        const updated = await settingsApi.getToolVersions(
+          [toolName],
+          undefined,
+          TOOL_ENV_MAIN,
+        );
         const committed = commitToolVersionResults(updated, requestId);
         if (committed.length > 0) anyCommitted = true;
         // OpenCode 有新版时先弄清它是不是 Desktop 自带的，免得侧栏为一个这里升不了的
@@ -615,6 +625,7 @@ export function useToolManagement() {
         const updated = await settingsApi.getToolVersions(
           toolNames,
           wslOverrides,
+          TOOL_ENV_MAIN,
         );
         // 返回刷新结果，调用方可据此判断版本是否真的探到（避免读 state 撞 stale closure）。
         return commitToolVersionResults(updated, requestId);
@@ -709,6 +720,24 @@ export function useToolManagement() {
     [],
   );
 
+  // 主行查的那份安装变了（改了「同时检测 WSL」，或应用切换了运行环境，见 TOOL_ENV_MAIN）：
+  // 缓存的版本、安装分布和冲突诊断都作废重查，免得显示旧环境的结果、点下去却操作另一个环境。
+  const syncMainRowEnv = useCallback(
+    (key: string) => {
+      const previous = observedMainRowEnv;
+      observedMainRowEnv = key;
+      if (previous === undefined || previous === key) return;
+      updateToolManagementState({
+        toolVersionsCache: null,
+        installReports: null,
+      });
+      setToolDiagnostics({});
+      void loadAllToolVersions({ force: true });
+      void loadInstallations({ force: true });
+    },
+    [loadAllToolVersions, loadInstallations],
+  );
+
   useEffect(() => {
     void loadAllToolVersions();
     void loadInstallations();
@@ -743,7 +772,10 @@ export function useToolManagement() {
   // 不报错打扰——与用户主动点的全量诊断区别对待。
   const diagnoseToolSilently = useCallback(async (toolName: ToolName) => {
     try {
-      const [report] = await settingsApi.probeToolInstallations([toolName]);
+      const [report] = await settingsApi.probeToolInstallations(
+        [toolName],
+        TOOL_ENV_MAIN,
+      );
       // 没拿到报告代表状态未知，不能把它当成「没有其他安装」。
       if (!report) return false;
       // 同一份报告也是行上的路径 / 来源 / 「另有 N 处安装」：装完、升级完就刷新，
@@ -779,7 +811,10 @@ export function useToolManagement() {
   const handleDiagnoseAll = useCallback(async () => {
     setIsDiagnosingAll(true);
     try {
-      const reports = await settingsApi.probeToolInstallations([...TOOL_NAMES]);
+      const reports = await settingsApi.probeToolInstallations(
+        [...TOOL_NAMES],
+        TOOL_ENV_MAIN,
+      );
       const next: Partial<Record<ToolName, ToolInstallation[]>> = {};
       const installReports: Partial<Record<ToolName, ToolInstallationReport>> =
         {};
@@ -849,12 +884,15 @@ export function useToolManagement() {
                 action,
                 wslOverrides,
                 uninstallPlan,
+                TOOL_ENV_MAIN,
               );
             } else {
               await settingsApi.runToolLifecycleAction(
                 [toolName],
                 action,
                 wslOverrides,
+                undefined,
+                TOOL_ENV_MAIN,
               );
             }
             if (action === "uninstall") {
@@ -1105,7 +1143,10 @@ export function useToolManagement() {
         }
         let reports: ToolInstallationReport[];
         try {
-          reports = await settingsApi.probeToolInstallations(toolNames);
+          reports = await settingsApi.probeToolInstallations(
+            toolNames,
+            TOOL_ENV_MAIN,
+          );
         } catch (error) {
           // 探测失败不应阻断升级：退回直接执行（等同旧行为）。
           console.error(
@@ -1237,5 +1278,6 @@ export function useToolManagement() {
     handleConfirmUpgrade,
     handleCancelUpgrade,
     handleCopyInstallCommands,
+    syncMainRowEnv,
   };
 }

@@ -292,6 +292,10 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/get_copilot_vscode_sync_status`, () =>
     success({ pending: false, error: null }),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_app_envs`, () =>
+    success({ apps: [], detectDistro: null }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/list_wsl_distros`, () => success([])),
 
   http.post(`${TAURI_ENDPOINT}/check_env_conflicts`, () => success([])),
 

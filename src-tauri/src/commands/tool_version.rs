@@ -55,6 +55,7 @@ pub(super) async fn get_single_tool_version_impl(
     tool: &str,
     wsl_shell: Option<&str>,
     wsl_shell_flag: Option<&str>,
+    forced: &Option<ToolEnv>,
 ) -> ToolVersion {
     debug_assert!(
         known_tool(tool).is_some(),
@@ -71,9 +72,11 @@ pub(super) async fn get_single_tool_version_impl(
         let tool_owned = tool.to_string();
         let wsl_shell = wsl_shell.map(str::to_string);
         let wsl_shell_flag = wsl_shell_flag.map(str::to_string);
+        let forced = forced.clone();
         tokio::task::spawn_blocking(move || {
-            // 判断该工具的运行环境 & WSL distro（如有）
-            let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(&tool_owned);
+            // 判断该工具的运行环境 & WSL distro（如有）；指定的环境要在这个线程上设
+            let (env_type, wsl_distro) =
+                with_tool_env(&forced, || tool_env_type_and_wsl_distro(&tool_owned));
             let probe = probe_local_version(
                 &tool_owned,
                 wsl_distro.as_deref(),
@@ -87,7 +90,8 @@ pub(super) async fn get_single_tool_version_impl(
     let (env_type, wsl_distro, probe) = match local_probe {
         Ok(result) => result,
         Err(e) => {
-            let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(tool);
+            let (env_type, wsl_distro) =
+                with_tool_env(forced, || tool_env_type_and_wsl_distro(tool));
             (
                 env_type,
                 wsl_distro,
@@ -115,7 +119,8 @@ pub(super) async fn get_single_tool_version_impl(
         (Some(local), Some(latest))
             if compare_semver(local, latest) == Some(std::cmp::Ordering::Less) =>
         {
-            tool_node_requirement::update_node_gap(&client, tool, latest).await
+            tool_node_requirement::update_node_gap(&client, tool, latest, wsl_distro.is_some())
+                .await
         }
         _ => None,
     };

@@ -482,6 +482,35 @@ pub struct UsageDisplaySettings {
 /// 界面支持的语言，顺序同设置页下拉。前端 `src/i18n/languages.ts` 的 `LANGUAGES`
 /// 由 `tray::tests::languages_match_shared_fixture` 生成的 `tests/config/languages.json` 比对。
 pub(crate) const LANGUAGES: &[&str] = &["zh", "zh-TW", "en", "de", "ja", "ko", "ru", "tr"];
+/// 停放中的运行环境：Windows 上同一个应用的另一份配置（比如 WSL 里的那份）。
+///
+/// 每个应用同一时刻只接一个环境：接着的那个用 `*_config_dir` 和 `current_provider_*`，
+/// 另一个的目录和直连指针停在这里，切换环境时两边整体互换（[`swap_active_env`]）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParkedEnv {
+    /// 停放环境的配置目录；`None` 是默认目录（这台 Windows 用户目录下的那份）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    /// 停放环境的直连指针。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_provider: Option<String>,
+    /// 停放环境的当前项目（见 [`EnvMarks`]）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_profile: Option<String>,
+    /// 停放环境启用的提示词（见 [`EnvMarks`]）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled_prompt: Option<String>,
+}
+
+/// 存在共享数据库里、却只描述接着的那个环境的标记：当前项目（`current_profile_id_<scope>`）
+/// 和启用的提示词（`prompts.enabled`，提示词页会拿它和当前目录里的文件比对、回填）。切换环境时
+/// 跟着目录一起停放，不然另一个环境的文件会被当成这边的外部修改写进模板、项目快照。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvMarks {
+    pub current_profile: Option<String>,
+    pub enabled_prompt: Option<String>,
+}
 
 /// 应用设置结构
 ///
@@ -708,6 +737,15 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy_client_host: Option<String>,
 
+    // ===== 运行环境（设备级，Windows + WSL）=====
+    /// 各应用停放中的另一个环境（键是应用 ID）。只经切换 / 接入 / 断开环境的命令改，
+    /// 前端全量保存设置时沿用现有值。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parked_envs: BTreeMap<String, ParkedEnv>,
+    /// 「应用」页同时检测的 WSL 发行版；空串是选了不检测，`None` 是没选过（按接入的目录推）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wsl_detect_distro: Option<String>,
+
     // ===== Skill 同步设置 =====
     /// Skill 同步方式：auto（默认，优先 symlink）、symlink、copy
     #[serde(default)]
@@ -836,6 +874,8 @@ impl Default for AppSettings {
             current_provider_copilot: None,
             current_provider_zcode: None,
             proxy_client_host: None,
+            parked_envs: BTreeMap::new(),
+            wsl_detect_distro: None,
             skill_sync_method: SyncMethod::default(),
             skill_storage_location: SkillStorageLocation::default(),
             webdav_sync: None,
@@ -1366,6 +1406,131 @@ pub fn get_zcode_override_dir() -> Option<PathBuf> {
         .map(resolve_override_path)
 }
 
+// ===== 运行环境（Windows + WSL）=====
+
+/// 有运行环境切换的应用接着的那个环境用的两个字段：目录覆盖和直连指针。
+fn env_fields<'a>(
+    settings: &'a mut AppSettings,
+    app: &AppType,
+) -> Option<(&'a mut Option<String>, &'a mut Option<String>)> {
+    match app {
+        AppType::Claude => Some((
+            &mut settings.claude_config_dir,
+            &mut settings.current_provider_claude,
+        )),
+        AppType::Codex => Some((
+            &mut settings.codex_config_dir,
+            &mut settings.current_provider_codex,
+        )),
+        AppType::Gemini => Some((
+            &mut settings.gemini_config_dir,
+            &mut settings.current_provider_gemini,
+        )),
+        AppType::GrokBuild => Some((
+            &mut settings.grok_config_dir,
+            &mut settings.current_provider_grokbuild,
+        )),
+        _ => None,
+    }
+}
+
+/// 应用接着的那个环境的目录覆盖（原样，未展开 `~`）；没覆盖是 `None`。
+pub fn active_env_dir(app: &AppType) -> Option<String> {
+    let mut settings = get_settings();
+    env_fields(&mut settings, app).and_then(|(dir, _)| dir.clone())
+}
+
+pub fn get_parked_env(app: &AppType) -> Option<ParkedEnv> {
+    settings_store()
+        .read()
+        .ok()?
+        .parked_envs
+        .get(app.as_str())
+        .cloned()
+}
+
+pub fn set_parked_env(app: &AppType, parked: Option<ParkedEnv>) -> Result<(), AppError> {
+    mutate_settings(|settings| match parked {
+        Some(parked) => {
+            settings
+                .parked_envs
+                .insert(app.as_str().to_string(), parked);
+        }
+        None => {
+            settings.parked_envs.remove(app.as_str());
+        }
+    })
+}
+
+/// 本地直连指针为空（靠数据库 `is_current` 回退）时，把实际生效的那家写进来再停放：回退值
+/// 两个环境共用，停放一个空指针，在另一个环境换了供应商再切回来就成了那边选的那家。
+pub fn pin_current_provider(app: &AppType, effective: Option<&str>) -> Result<(), AppError> {
+    let Some(effective) = effective else {
+        return Ok(());
+    };
+    mutate_settings(|settings| {
+        if let Some((_, pointer)) = env_fields(settings, app) {
+            if pointer.is_none() {
+                *pointer = Some(effective.to_string());
+            }
+        }
+    })
+}
+
+/// 接着的环境和停放的环境互换（目录覆盖 + 直连指针），一次写进设置文件。没有停放记录时
+/// 换进来的是默认目录、没有指针的环境：旧版把目录指到 WSL 的用户，Windows 这份就是它。
+/// `outgoing` 是切走的环境当前的数据库标记，存进停放记录；返回换进来的环境的标记。
+pub fn swap_active_env(app: &AppType, outgoing: EnvMarks) -> Result<EnvMarks, AppError> {
+    if env_fields(&mut AppSettings::default(), app).is_none() {
+        return Err(AppError::Message(format!(
+            "{} 不支持切换运行环境",
+            app.as_str()
+        )));
+    }
+    let mut incoming = EnvMarks::default();
+    mutate_settings(|settings| incoming = swap_env_fields(settings, app, outgoing))?;
+    Ok(incoming)
+}
+
+fn swap_env_fields(settings: &mut AppSettings, app: &AppType, outgoing: EnvMarks) -> EnvMarks {
+    if env_fields(settings, app).is_none() {
+        return EnvMarks::default();
+    }
+    let incoming = settings
+        .parked_envs
+        .remove(app.as_str())
+        .unwrap_or_default();
+    let (dir, pointer) = env_fields(settings, app).expect("checked above");
+    // 换进来的环境没选过供应商时记成空串（见 [`get_effective_current_provider`]）：不然会回退到
+    // 两个环境共用的数据库 `is_current`，把另一个环境在用的那家显示成这边的「使用中」。
+    let incoming_pointer = incoming.current_provider.or_else(|| Some(String::new()));
+    let parked = ParkedEnv {
+        dir: std::mem::replace(dir, incoming.dir),
+        current_provider: std::mem::replace(pointer, incoming_pointer),
+        current_profile: outgoing.current_profile,
+        enabled_prompt: outgoing.enabled_prompt,
+    };
+    settings
+        .parked_envs
+        .insert(app.as_str().to_string(), parked);
+    EnvMarks {
+        current_profile: incoming.current_profile,
+        enabled_prompt: incoming.enabled_prompt,
+    }
+}
+
+/// 「应用」页同时检测的发行版：`None` 是没选过，`Some(None)` 是选了不检测。
+pub fn get_wsl_detect_choice() -> Option<Option<String>> {
+    let raw = settings_store().read().ok()?.wsl_detect_distro.clone()?;
+    Some(Some(raw).filter(|distro| !distro.is_empty()))
+}
+
+/// 记下用户的选择；`None` 记成空串，表示选了不检测（和没选过区分开）。
+pub fn set_wsl_detect_distro(distro: Option<&str>) -> Result<(), AppError> {
+    let distro = distro.map(str::trim).unwrap_or_default().to_string();
+    mutate_settings(|settings| settings.wsl_detect_distro = Some(distro))
+}
+
 pub fn preserve_codex_official_auth_on_switch() -> bool {
     read_settings().preserve_codex_official_auth_on_switch
 }
@@ -1481,6 +1646,10 @@ pub fn get_effective_current_provider(
 ) -> Result<Option<String>, AppError> {
     // 1. 从本地 settings 读取
     if let Some(local_id) = get_current_provider(app_type) {
+        // 空串：这个运行环境还没选过供应商（见 `swap_env_fields`），不回退到数据库。
+        if local_id.is_empty() {
+            return Ok(None);
+        }
         // 2. 验证该 ID 在数据库中存在
         if db.provider_exists(&local_id, app_type)? {
             // 存在，直接返回
@@ -1754,6 +1923,68 @@ mod tests {
 
         let saved = serde_json::to_value(&settings).expect("serialize");
         assert_eq!(saved["preset"], "s3-minio");
+    }
+
+    #[test]
+    fn swapping_envs_exchanges_dir_and_pointer() {
+        let wsl = r"\\wsl.localhost\Ubuntu\home\a\.codex".to_string();
+        let mut settings = AppSettings {
+            current_provider_codex: Some("openai".into()),
+            ..AppSettings::default()
+        };
+        settings.parked_envs.insert(
+            "codex".into(),
+            ParkedEnv {
+                dir: Some(wsl.clone()),
+                current_provider: Some("deepseek".into()),
+                ..Default::default()
+            },
+        );
+
+        swap_env_fields(&mut settings, &AppType::Codex, EnvMarks::default());
+        assert_eq!(settings.codex_config_dir.as_deref(), Some(wsl.as_str()));
+        assert_eq!(settings.current_provider_codex.as_deref(), Some("deepseek"));
+        assert_eq!(
+            settings.parked_envs.get("codex"),
+            Some(&ParkedEnv {
+                dir: None,
+                current_provider: Some("openai".into()),
+                ..Default::default()
+            })
+        );
+
+        swap_env_fields(&mut settings, &AppType::Codex, EnvMarks::default());
+        assert_eq!(settings.codex_config_dir, None);
+        assert_eq!(settings.current_provider_codex.as_deref(), Some("openai"));
+    }
+
+    #[test]
+    fn swapping_without_a_parked_record_brings_in_the_default_dir() {
+        let wsl = r"\\wsl$\Debian\root\.claude".to_string();
+        let mut settings = AppSettings {
+            claude_config_dir: Some(wsl.clone()),
+            current_provider_claude: Some("kimi".into()),
+            ..AppSettings::default()
+        };
+
+        swap_env_fields(&mut settings, &AppType::Claude, EnvMarks::default());
+        assert_eq!(settings.claude_config_dir, None);
+        assert_eq!(settings.current_provider_claude.as_deref(), Some(""));
+        assert_eq!(
+            settings.parked_envs.get("claude"),
+            Some(&ParkedEnv {
+                dir: Some(wsl),
+                current_provider: Some("kimi".into()),
+                ..Default::default()
+            })
+        );
+    }
+
+    #[test]
+    fn apps_without_env_switching_are_left_alone() {
+        let mut settings = AppSettings::default();
+        swap_env_fields(&mut settings, &AppType::OpenCode, EnvMarks::default());
+        assert!(settings.parked_envs.is_empty());
     }
 
     #[test]

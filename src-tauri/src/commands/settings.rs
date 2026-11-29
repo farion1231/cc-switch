@@ -63,6 +63,10 @@ fn merge_settings_for_save(
     incoming.proxy_client_host = existing.proxy_client_host.clone();
     // 轻量模式状态只由进入 / 退出轻量模式时写，前端缓存里的值总是旧的。
     incoming.lightweight_mode = existing.lightweight_mode;
+    // 停放的环境和检测的发行版只经运行环境的命令改（切换时还要同时换目录、指针和设备
+    // 状态）；全量保存带的是前端缓存里的旧值。
+    incoming.parked_envs = existing.parked_envs.clone();
+    incoming.wsl_detect_distro = existing.wsl_detect_distro.clone();
     incoming
 }
 
@@ -526,6 +530,27 @@ mod tests {
         CodexThirdPartyHistoryProviderBucketMigration, LocalMigrations, S3SyncSettings,
         WebDavSyncSettings,
     };
+
+    #[test]
+    fn save_settings_should_keep_the_existing_runtime_envs() {
+        let mut existing = AppSettings {
+            wsl_detect_distro: Some("Ubuntu".to_string()),
+            ..AppSettings::default()
+        };
+        existing.parked_envs.insert(
+            "codex".to_string(),
+            crate::settings::ParkedEnv {
+                dir: Some(r"\\wsl.localhost\Ubuntu\home\a\.codex".to_string()),
+                current_provider: Some("deepseek".to_string()),
+                ..Default::default()
+            },
+        );
+
+        let merged = merge_settings_for_save(AppSettings::default(), &existing);
+
+        assert_eq!(merged.parked_envs, existing.parked_envs);
+        assert_eq!(merged.wsl_detect_distro.as_deref(), Some("Ubuntu"));
+    }
 
     #[test]
     fn save_settings_preserves_backend_owned_fields_and_omitted_sync_configs() {

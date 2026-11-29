@@ -83,6 +83,13 @@ import { ToolErrorMessage } from "@/components/settings/ToolErrorMessage";
 import { ToolUninstallConfirmDialog } from "./ToolUninstallConfirmDialog";
 import { ManualUninstallDialog } from "./ManualUninstallDialog";
 import {
+  WslDetectSelect,
+  WslToolLine,
+  useWslDetectDistro,
+} from "./WslEnvControls";
+import { ENV_TOOL_APPS } from "@/lib/api/appEnv";
+import { useAppEnvsQuery } from "@/lib/query/appEnv";
+import {
   ENV_BADGE_CONFIG,
   isDesktopManagedTool,
   ONE_CLICK_INSTALL_COMMANDS,
@@ -193,6 +200,18 @@ function formatCheckedAt(timestamp: number, locale: string): string {
 export function AppsPage() {
   const { t, i18n } = useTranslation();
   const tools = useToolManagement();
+  const wslDetectDistro = useWslDetectDistro();
+  const { data: appEnvs } = useAppEnvsQuery();
+  const { syncMainRowEnv } = tools;
+  const mainRowEnvKey = appEnvs
+    ? JSON.stringify([
+        appEnvs.detectDistro,
+        appEnvs.apps.map((view) => [view.app, view.active.dir]),
+      ])
+    : null;
+  useEffect(() => {
+    if (mainRowEnvKey !== null) syncMainRowEnv(mainRowEnvKey);
+  }, [mainRowEnvKey, syncMainRowEnv]);
   const { settings, updateSettings, autoSaveSettings } = useSettings();
   const tableRef = useRef<HTMLDivElement>(null);
   const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
@@ -451,6 +470,15 @@ export function AppsPage() {
           }))
         }
         visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
+        wslLine={
+          wslDetectDistro && ENV_TOOL_APPS[row.tool] ? (
+            <WslToolLine
+              tool={row.tool}
+              distro={wslDetectDistro}
+              wslShellByTool={tools.wslShellByTool}
+            />
+          ) : undefined
+        }
       />
     );
 
@@ -466,6 +494,7 @@ export function AppsPage() {
         }
         actions={
           <>
+            <WslDetectSelect />
             <span className="whitespace-nowrap text-caption text-fg-3">
               {lastChecked}
             </span>
@@ -784,6 +813,7 @@ function ToolRow({
   expanded,
   onToggleExpanded,
   visibility,
+  wslLine,
 }: {
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
@@ -791,6 +821,8 @@ function ToolRow({
   expanded: boolean;
   onToggleExpanded: () => void;
   visibility: React.ReactNode;
+  /** 同时检测 WSL 时，这个应用在发行版里的那一行 */
+  wslLine?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const info = tools.toolVersionByName.get(tool);
@@ -927,7 +959,7 @@ function ToolRow({
   ) : null;
 
   const wslControls =
-    info?.env_type === "wsl" || report?.is_wsl === true ? (
+    info?.env_type === "wsl" || report?.is_wsl === true || wslLine ? (
       <div className="flex items-center gap-2 text-caption text-fg-2">
         <span>Shell</span>
         <Select
@@ -1014,10 +1046,16 @@ function ToolRow({
     ) : null;
 
   const footer =
-    wslControls || errorLine || nodeLine || desktopLine || conflictList ? (
+    wslLine ||
+    wslControls ||
+    errorLine ||
+    nodeLine ||
+    desktopLine ||
+    conflictList ? (
       <div className="space-y-2">
         {errorLine}
         {nodeLine}
+        {wslLine}
         {desktopLine}
         {wslControls}
         {conflictList}

@@ -717,6 +717,23 @@ pub(crate) async fn lock_settled(
             ),
         )
     })?;
+    // 上次切换运行环境没换完的设备文件（Codex 登录暂存等）先补完，补不完就什么都不写：
+    // 不然后面的写入会用到另一个环境的登录。
+    if crate::app_env::supports_env(app) {
+        crate::app_env::finish_file_swap(&DeviceStore::for_device(), app).map_err(|error| {
+            AppError::localized(
+                "mode.envFilesUnsettled",
+                format!(
+                    "{} 上次切换运行环境时登录文件没换完，现在也换不完：{error}。本次什么都没做，请排查后重试",
+                    app.as_str()
+                ),
+                format!(
+                    "{}'s login files were not fully swapped by the last environment switch and still cannot be: {error}. Nothing was done; fix the cause and retry",
+                    app.as_str()
+                ),
+            )
+        })?;
+    }
     Ok(guard)
 }
 
@@ -1079,6 +1096,80 @@ pub async fn detach_all(state: &AppState) {
             log::warn!("退出时停止代理服务失败: {error}");
         }
     }
+}
+
+/// 切换应用接着的运行环境（Windows ↔ WSL，见 [`crate::app_env`]）。
+///
+/// 接着代理的环境先分离：写回直连，和退出 CC Switch 时一样，切走之后它照常用直连那家，
+/// 代理也不会再收到它的请求。然后目录、指针、设备状态整体换成停放的那份；换进来的环境是
+/// 代理模式就接上，接不上退回直连。切换本身不写客户端文件。
+pub async fn switch_env(state: &AppState, app: &AppType) -> Result<(), String> {
+    if !crate::app_env::supports_env(app) {
+        return Err(format!("{} 不支持切换运行环境", app.as_str()));
+    }
+    let _guard = lock_settled(state, app).await.map_err(err)?;
+    // 拿到锁之后再读两侧环境：排在前面的切换可能刚换过一次。
+    let view = crate::app_env::app_env_view(app);
+    let Some(target) = view.other else {
+        return Err(format!("{} 还没有接入另一个运行环境", app.as_str()));
+    };
+    exit_locked(state, app, true)?;
+    {
+        let _write = crate::live::engine::lock_app(app.as_str());
+        let store = DeviceStore::for_device();
+        let target_key = crate::app_env::dir_key(target.dir.as_deref());
+        let active_key = crate::app_env::dir_key(view.active.dir.as_deref());
+        let direct = current::provider_for(&state.db, app, Purpose::Direct).map_err(err)?;
+        crate::settings::pin_current_provider(app, direct.as_deref()).map_err(err)?;
+        let outgoing = crate::app_env::read_env_marks(&state.db, app).map_err(err)?;
+        crate::app_env::begin_swap(&store, app, &target_key).map_err(err)?;
+        let incoming = match crate::settings::swap_active_env(app, outgoing) {
+            Ok(incoming) => incoming,
+            Err(error) => {
+                // 设置文件没写成：设备状态换回来（换不回来时启动时按 env_dirs 换）。
+                if let Err(revert) = crate::app_env::undo_swap(&store, app, &active_key) {
+                    log::error!("切换运行环境失败后换回设备状态也失败: {revert}");
+                }
+                return Err(error.to_string());
+            }
+        };
+        if let Err(error) = crate::app_env::apply_env_marks(&state.db, app, &incoming) {
+            log::error!(
+                "切换 {} 的运行环境时恢复项目 / 提示词标记失败: {error}",
+                app.as_str()
+            );
+            return Err(format!(
+                "已切换运行环境，但恢复当前项目和启用的提示词失败：{error}"
+            ));
+        }
+        // 换不完的设备文件留着意图：下次操作这个应用（lock_settled）或启动时先补完，补完之前
+        // 不写别的。
+        if let Err(error) = crate::app_env::finish_file_swap(&store, app) {
+            log::error!("切换 {} 的运行环境时换设备文件失败: {error}", app.as_str());
+            return Err(format!(
+                "已切换运行环境，但登录文件没换完：{error}。下次操作这个应用时会先补完"
+            ));
+        }
+    }
+
+    let mode = current::mode_state(app);
+    operation::mirror_proxy_flag(&state.db, app.as_str(), mode.is_proxy()).map_err(err)?;
+    if mode.is_proxy() {
+        if let Err(error) = enter_locked(state, app, op::ATTACH, None, None).await {
+            log::error!(
+                "切换运行环境后接上 {} 的代理失败，退回直连: {error}",
+                app.as_str()
+            );
+            exit_locked(state, app, false)?;
+            stop_server_if_unused(state).await;
+            return Err(format!(
+                "已切换运行环境，但接上本地路由失败，已改用直连：{error}"
+            ));
+        }
+    } else {
+        stop_server_if_unused(state).await;
+    }
+    Ok(())
 }
 
 /// What this operation actually applied, computed while holding the per-app switch lock.
@@ -1764,6 +1855,13 @@ pub async fn record_failover_route(
 /// 有遗留物时以 `enabled` 为准（旧版是最后一个写入者）；没有时以 `live-state.json`
 /// 为准，它还没有值就按 `enabled` 定。
 pub async fn startup(state: &AppState) {
+    // 先认准每个应用接着的是哪个环境，后面补写、接上才写对文件。
+    let store = DeviceStore::for_device();
+    for app in crate::app_env::ENV_APPS {
+        if let Err(error) = crate::app_env::reconcile(&store, &app) {
+            log::error!("启动时核对 {} 的运行环境失败: {error}", app.as_str());
+        }
+    }
     for app in route_mode_apps() {
         let result = match lock_settled(state, &app).await {
             Ok(_guard) => startup_app(state, &app).await,

@@ -286,7 +286,10 @@ describe("AppsPage layout, grouping and diagnostics", () => {
 
     fireEvent.click(updateButton("CodeBuddy"));
     await waitFor(() => expect(isReady("CodeBuddy")).toBe(true));
-    expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["codebuddy"]);
+    expect(mocks.probeToolInstallations).toHaveBeenCalledWith(
+      ["codebuddy"],
+      "main",
+    );
     expect(
       mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
     ).toEqual([["codebuddy"]]);

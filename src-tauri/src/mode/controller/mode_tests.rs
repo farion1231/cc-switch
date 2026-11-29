@@ -210,6 +210,296 @@ async fn entering_and_leaving_proxy_mode_only_touches_key_and_exclusive_fields()
     assert!(!state.proxy_service.is_running().await);
 }
 
+/// 停放一个别的目录当作另一个运行环境（真实场景是 WSL 网络路径，切换逻辑不看路径种类）。
+fn park_other_env(home: &Home, pointer: &str) -> std::path::PathBuf {
+    let other = home.dir.path().join("wsl-claude");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("settings.json"), "{\"env\":{}}\n").unwrap();
+    crate::settings::set_parked_env(
+        &AppType::Claude,
+        Some(crate::settings::ParkedEnv {
+            dir: Some(other.to_string_lossy().into_owned()),
+            current_provider: Some(pointer.to_string()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    other
+}
+
+#[tokio::test]
+#[serial]
+async fn switching_env_in_direct_mode_swaps_dir_and_pointer_without_writing_files() {
+    let home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[
+            claude("a", "https://a.example", json!({})),
+            claude("b", "https://b.example", json!({})),
+        ],
+        "a",
+    )
+    .await;
+    let windows_settings = settings_path();
+    let other = park_other_env(&home, "b");
+
+    switch_env(&state, &AppType::Claude).await.expect("switch");
+    assert_eq!(
+        crate::settings::active_env_dir(&AppType::Claude).as_deref(),
+        Some(other.to_string_lossy().as_ref())
+    );
+    assert_eq!(direct(&state, &AppType::Claude).as_deref(), Some("b"));
+    assert_eq!(settings_path(), other.join("settings.json"));
+    assert_eq!(
+        fs::read_to_string(other.join("settings.json")).unwrap(),
+        "{\"env\":{}}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&windows_settings).unwrap(),
+        USER_SETTINGS
+    );
+
+    switch_env(&state, &AppType::Claude).await.expect("back");
+    assert_eq!(crate::settings::active_env_dir(&AppType::Claude), None);
+    assert_eq!(direct(&state, &AppType::Claude).as_deref(), Some("a"));
+    assert_eq!(
+        crate::settings::get_parked_env(&AppType::Claude).and_then(|p| p.current_provider),
+        Some("b".to_string())
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn switching_env_parks_the_pointer_the_db_fallback_resolved_to() {
+    let home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[
+            claude("a", "https://a.example", json!({})),
+            claude("b", "https://b.example", json!({})),
+        ],
+        "a",
+    )
+    .await;
+    crate::settings::set_current_provider(&AppType::Claude, None).unwrap();
+    assert_eq!(direct(&state, &AppType::Claude).as_deref(), Some("a"));
+    park_other_env(&home, "b");
+
+    switch_env(&state, &AppType::Claude).await.expect("switch");
+    assert_eq!(
+        crate::settings::get_parked_env(&AppType::Claude).and_then(|p| p.current_provider),
+        Some("a".to_string())
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_newly_connected_env_has_no_provider_in_use_yet() {
+    let home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[claude("a", "https://a.example", json!({}))],
+        "a",
+    )
+    .await;
+    let other = park_other_env(&home, "a");
+    crate::settings::set_parked_env(
+        &AppType::Claude,
+        Some(crate::settings::ParkedEnv {
+            dir: Some(other.to_string_lossy().into_owned()),
+            current_provider: None,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+
+    switch_env(&state, &AppType::Claude).await.expect("switch");
+    // 不回退到数据库里 Windows 那边在用的那家。
+    assert_eq!(direct(&state, &AppType::Claude), None);
+
+    switch_env(&state, &AppType::Claude).await.expect("back");
+    assert_eq!(direct(&state, &AppType::Claude).as_deref(), Some("a"));
+}
+
+#[tokio::test]
+#[serial]
+async fn switching_env_detaches_the_proxy_and_reattaches_on_return() {
+    let home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[claude("a", "https://a.example", json!({}))],
+        "a",
+    )
+    .await;
+    let windows_settings = settings_path();
+    park_other_env(&home, "a");
+    enter(&state, &AppType::Claude, false).await.expect("enter");
+
+    switch_env(&state, &AppType::Claude).await.expect("switch");
+    let original: Value = serde_json::from_str(USER_SETTINGS).unwrap();
+    let left: Value = serde_json::from_slice(&fs::read(&windows_settings).unwrap()).unwrap();
+    assert_eq!(
+        left, original,
+        "the env switched away from is back on direct"
+    );
+    assert_eq!(mode(&AppType::Claude), ModeState::default());
+    assert!(!state.db.get_proxy_flags_sync(&AppType::Claude).0);
+    assert!(!state.proxy_service.is_running().await);
+
+    switch_env(&state, &AppType::Claude).await.expect("back");
+    let back = mode(&AppType::Claude);
+    assert_eq!(back.mode, Some(Mode::Proxy));
+    assert!(back.attached);
+    let proxy_url = state.proxy_service.build_proxy_urls().await.unwrap().0;
+    assert_eq!(settings()["env"]["ANTHROPIC_BASE_URL"], proxy_url.as_str());
+    exit(&state, &AppType::Claude).await.expect("exit");
+}
+
+#[tokio::test]
+#[serial]
+async fn startup_swaps_state_back_when_a_switch_stopped_before_the_settings_write() {
+    let home = Home::new();
+    let other = park_other_env(&home, "a");
+    let store = DeviceStore::for_device();
+    state::update(&store, |s| {
+        s.apps.entry("claude".into()).or_default().mode = Some(Mode::Proxy);
+    })
+    .unwrap();
+    // 设备状态已经换到停放的目录，设置文件还没换（切换中途崩溃）。
+    state::swap_parked(&store, "claude", &other.to_string_lossy(), Vec::new()).unwrap();
+    assert_eq!(mode(&AppType::Claude).mode, None);
+
+    crate::app_env::reconcile(&store, &AppType::Claude).unwrap();
+    assert_eq!(mode(&AppType::Claude).mode, Some(Mode::Proxy));
+    assert_eq!(
+        state::env_dir(&store, "claude").unwrap().as_deref(),
+        Some("")
+    );
+    // 核对过一次之后再跑不会来回换。
+    crate::app_env::reconcile(&store, &AppType::Claude).unwrap();
+    assert_eq!(mode(&AppType::Claude).mode, Some(Mode::Proxy));
+}
+
+#[tokio::test]
+#[serial]
+async fn the_current_project_and_enabled_prompt_follow_the_env() {
+    let home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[claude("a", "https://a.example", json!({}))],
+        "a",
+    )
+    .await;
+    state
+        .db
+        .save_prompt(
+            &AppType::Claude,
+            &crate::prompt::Prompt {
+                id: "windows-prompt".into(),
+                name: "Windows".into(),
+                content: "windows rules".into(),
+                description: None,
+                enabled: true,
+                created_at: None,
+                updated_at: None,
+            },
+        )
+        .unwrap();
+    state
+        .db
+        .set_current_profile_id("claude", Some("project-a"))
+        .unwrap();
+    park_other_env(&home, "a");
+
+    switch_env(&state, &AppType::Claude).await.expect("switch");
+    let marks = crate::app_env::read_env_marks(&state.db, &AppType::Claude).unwrap();
+    assert_eq!(marks, crate::settings::EnvMarks::default());
+    let parked = crate::settings::get_parked_env(&AppType::Claude).unwrap();
+    assert_eq!(parked.current_profile.as_deref(), Some("project-a"));
+    assert_eq!(parked.enabled_prompt.as_deref(), Some("windows-prompt"));
+
+    switch_env(&state, &AppType::Claude).await.expect("back");
+    let marks = crate::app_env::read_env_marks(&state.db, &AppType::Claude).unwrap();
+    assert_eq!(marks.current_profile.as_deref(), Some("project-a"));
+    assert_eq!(marks.enabled_prompt.as_deref(), Some("windows-prompt"));
+}
+
+#[tokio::test]
+#[serial]
+async fn queued_env_switches_each_read_the_envs_after_the_previous_one() {
+    let home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[claude("a", "https://a.example", json!({}))],
+        "a",
+    )
+    .await;
+    park_other_env(&home, "a");
+
+    let (first, second) = tokio::join!(
+        switch_env(&state, &AppType::Claude),
+        switch_env(&state, &AppType::Claude)
+    );
+    first.expect("first");
+    second.expect("second");
+    assert_eq!(crate::settings::active_env_dir(&AppType::Claude), None);
+    let store = DeviceStore::for_device();
+    assert_eq!(
+        state::env_dir(&store, "claude").unwrap().as_deref(),
+        Some("")
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn codex_login_files_follow_a_switch_that_stopped_halfway() {
+    let _home = Home::new();
+    let store = DeviceStore::for_device();
+    let app = AppType::Codex;
+    let stash = store.file(crate::services::provider::codex_login::STASH_FILENAME);
+    let parked = stash.with_file_name(format!(
+        "{}.parked",
+        stash.file_name().unwrap().to_string_lossy()
+    ));
+    fs::create_dir_all(stash.parent().unwrap()).unwrap();
+    fs::write(&stash, "windows login").unwrap();
+    fs::write(&parked, "wsl login").unwrap();
+    let wsl = r"\\wsl.localhost\U\home\a\.codex";
+    crate::settings::set_parked_env(
+        &app,
+        Some(crate::settings::ParkedEnv {
+            dir: Some(wsl.to_string()),
+            current_provider: None,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+
+    // 状态换过去了、设置没写成就崩溃：启动时文件补完再整体换回来。
+    crate::app_env::begin_swap(&store, &app, wsl).unwrap();
+    crate::app_env::reconcile(&store, &app).unwrap();
+    assert_eq!(fs::read_to_string(&stash).unwrap(), "windows login");
+    assert_eq!(fs::read_to_string(&parked).unwrap(), "wsl login");
+    assert_eq!(
+        state::env_dir(&store, "codex").unwrap().as_deref(),
+        Some("")
+    );
+
+    // 设置写成了、文件没换就崩溃：启动时把文件补完。
+    crate::app_env::begin_swap(&store, &app, wsl).unwrap();
+    crate::settings::swap_active_env(&app, crate::settings::EnvMarks::default()).unwrap();
+    crate::app_env::reconcile(&store, &app).unwrap();
+    assert_eq!(fs::read_to_string(&stash).unwrap(), "wsl login");
+    assert_eq!(fs::read_to_string(&parked).unwrap(), "windows login");
+    assert!(state::env_file_swap(&store, "codex").unwrap().is_empty());
+}
+
 #[test]
 fn route_switch_results_serialize_the_renderer_contract() {
     for (kind, name) in [

@@ -4466,6 +4466,27 @@
       "omp": "Installs with the official script"
     }
   },
+  "appEnv": {
+    "windows": "Windows",
+    "wsl": "WSL",
+    "switchLabel": "Environment",
+    "switchFailed": "Couldn't switch environment: {{detail}}",
+    "connectFailed": "Couldn't connect WSL: {{detail}}",
+    "disconnectFailed": "Couldn't disconnect: {{detail}}",
+    "actionFailed": "The action in WSL failed: {{detail}}",
+    "detectLabel": "Also check",
+    "detectOff": "Don't check WSL",
+    "envLabel": "WSL · {{distro}}",
+    "notRunning": "Not running",
+    "detect": "Check",
+    "installToWsl": "Install in WSL",
+    "connect": "Connect",
+    "connectHint": "Remembers the config directory inside WSL so you can switch to it from the top right of the providers page. No files are changed.",
+    "connected": "Connected",
+    "current": "Current",
+    "activeHint": "The providers page is managing this copy inside WSL. To disconnect, switch back to Windows on the providers page first.",
+    "disconnect": "Disconnect"
+  },
   "appPage": {
     "moreActions": "More actions for {{name}}",
     "viewSessions": "View sessions",

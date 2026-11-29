@@ -186,7 +186,10 @@ impl McpService {
 
         // 处理禁用：若旧版本启用但新版本取消，则需要从该应用的 live 配置移除
         for app in AppType::all().filter(|app| !commits_with_db(app)) {
-            if prev_apps.is_enabled_for(&app) && !server.apps.is_enabled_for(&app) {
+            if prev_apps.is_enabled_for(&app)
+                && !server.apps.is_enabled_for(&app)
+                && !skipped_in_wsl(&server, &app)
+            {
                 Self::remove_server_from_app(&server.id, &app)?;
             }
         }
@@ -380,7 +383,7 @@ impl McpService {
             // 同步到对应应用
             if enabled {
                 Self::sync_server_to_app(&server, &app)?;
-            } else {
+            } else if !skipped_in_wsl(&server, &app) {
                 Self::remove_server_from_app(server_id, &app)?;
             }
         }
@@ -402,6 +405,9 @@ impl McpService {
 
     /// 将 MCP 服务器同步到指定应用
     fn sync_server_to_app(server: &McpServer, app: &AppType) -> Result<(), AppError> {
+        if skipped_in_wsl(server, app) {
+            return Ok(());
+        }
         match app {
             AppType::Claude => {
                 mcp::sync_single_server_to_claude(&server.id, &server.server)?;
@@ -452,8 +458,8 @@ impl McpService {
     fn remove_server_from_all_apps(id: &str, server: &McpServer) -> Result<(), AppError> {
         // 从所有曾启用的应用中移除
         for app in server.apps.enabled_apps() {
-            if commits_with_db(&app) {
-                continue; // Already removed before deleting the managed record.
+            if commits_with_db(&app) || skipped_in_wsl(server, &app) {
+                continue; // Already removed before deleting the managed record, or never written.
             }
             Self::remove_server_from_app(id, &app)?;
         }
@@ -598,7 +604,7 @@ impl McpService {
         for server in servers.values() {
             let result = if server.apps.is_enabled_for(app) {
                 Self::sync_server_to_app(server, app)
-            } else if !commits_with_db(app) {
+            } else if !commits_with_db(app) && !skipped_in_wsl(server, app) {
                 Self::remove_server_from_app(&server.id, app)
             } else {
                 // MCode / Pi's false flag also covers pre-existing, unmanaged servers.
@@ -734,6 +740,84 @@ impl McpService {
             )))
         }
     }
+}
+
+/// 应用现在接着 WSL 时，Windows 专用的 MCP 条目不写进去（写了在 Linux 里也起不来），
+/// 也不从那边删同名条目（从没写过，同名的是 WSL 自己的）。
+fn skipped_in_wsl(server: &McpServer, app: &AppType) -> bool {
+    let skip = crate::app_env::supports_env(app)
+        && crate::app_env::attached_to_wsl(app)
+        && windows_only_mcp_spec(&server.server);
+    if skip {
+        log::info!(
+            "MCP 服务器 '{}' 是 Windows 专用的命令，{} 现在接着 WSL，不同步",
+            server.id,
+            app.as_str()
+        );
+    }
+    skip
+}
+
+/// stdio MCP 的命令、参数、工作目录或环境变量里有 Windows 专用的可执行文件或路径
+/// （盘符路径、`\\` 网络路径、`%APPDATA%\` 这类环境变量路径，`cmd` / `.exe` / `.cmd` 等）。
+/// `pwsh` 不算：Linux 上也有 PowerShell 7。
+fn windows_only_mcp_spec(spec: &serde_json::Value) -> bool {
+    fn windows_path(text: &str) -> bool {
+        let bytes = text.as_bytes();
+        let drive = bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/');
+        // `%APPDATA%\x`、`%USERPROFILE%/x` 这类 cmd 环境变量开头的路径
+        let env_var = text.strip_prefix('%').is_some_and(|rest| {
+            rest.split_once('%').is_some_and(|(name, tail)| {
+                !name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && (tail.starts_with('\\') || tail.starts_with('/'))
+            })
+        });
+        drive || env_var || text.starts_with("\\\\")
+    }
+    fn windows_command(text: &str) -> bool {
+        let lower = text.trim().to_ascii_lowercase();
+        let name = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+        windows_path(text)
+            || text.contains('\\')
+            || [".exe", ".cmd", ".bat", ".ps1"]
+                .iter()
+                .any(|ext| name.ends_with(ext))
+            || matches!(name, "cmd" | "powershell")
+    }
+    let Some(obj) = spec.as_object() else {
+        return false;
+    };
+    let kind = obj.get("type").and_then(|v| v.as_str()).unwrap_or("stdio");
+    if kind != "stdio" && obj.get("command").is_none() {
+        return false;
+    }
+    if obj
+        .get("command")
+        .and_then(|v| v.as_str())
+        .is_some_and(windows_command)
+    {
+        return true;
+    }
+    let strings_in = |key: &str| -> Vec<&str> {
+        match obj.get(key) {
+            Some(serde_json::Value::Array(items)) => {
+                items.iter().filter_map(|v| v.as_str()).collect()
+            }
+            Some(serde_json::Value::Object(map)) => {
+                map.values().filter_map(|v| v.as_str()).collect()
+            }
+            Some(serde_json::Value::String(text)) => vec![text.as_str()],
+            _ => Vec::new(),
+        }
+    };
+    ["args", "env", "cwd"]
+        .into_iter()
+        .flat_map(strings_in)
+        .any(windows_path)
 }
 
 #[cfg(test)]
@@ -922,5 +1006,41 @@ mod tests {
         let listed = McpService::get_all_servers(&state).unwrap();
         assert!(!listed["good"].apps.claude && listed["linked"].apps.claude);
         assert_eq!(stored(&state, "broken"), bytes);
+    }
+}
+
+#[cfg(test)]
+mod windows_only_mcp_tests {
+    use super::windows_only_mcp_spec;
+    use serde_json::json;
+
+    #[test]
+    fn detects_windows_only_stdio_servers() {
+        for spec in [
+            json!({"command": "C:\\tools\\mcp.exe"}),
+            json!({"command": "cmd", "args": ["/c", "npx", "x"]}),
+            json!({"command": "npx.cmd"}),
+            json!({"command": "powershell", "args": ["-File", "a.ps1"]}),
+            json!({"command": "node", "args": ["D:/mcp/server.js"]}),
+            json!({"command": "node", "args": ["%APPDATA%\\npm\\server.js"]}),
+            json!({"command": "npx", "env": {"ROOT": "C:\\data"}}),
+            json!({"command": "npx", "cwd": "\\\\server\\share"}),
+        ] {
+            assert!(windows_only_mcp_spec(&spec), "{spec}");
+        }
+    }
+
+    #[test]
+    fn keeps_portable_and_remote_servers() {
+        for spec in [
+            json!({"command": "npx", "args": ["-y", "@modelcontextprotocol/server-everything"]}),
+            json!({"type": "http", "url": "https://x/mcp"}),
+            json!({"type": "sse", "url": "https://x/sse"}),
+            json!({"command": "/usr/bin/node", "args": ["/srv/a.js"]}),
+            json!({"command": "pwsh", "args": ["-File", "/opt/a.ps1"]}),
+            json!({"command": "uvx", "args": ["mcp-server-fetch"], "env": {"RATE": "50%"}}),
+        ] {
+            assert!(!windows_only_mcp_spec(&spec), "{spec}");
+        }
     }
 }

@@ -280,6 +280,8 @@ export const settingsApi = {
       string,
       { wslShell?: string | null; wslShellFlag?: string | null }
     >,
+    /** 不传按目录覆盖推；见 `appEnv.ts` 的 `wslToolEnv` */
+    env?: string,
   ): Promise<
     Array<{
       name: string;
@@ -292,7 +294,7 @@ export const settingsApi = {
       update_blocked_by_node: NodeRequirementGap | null;
     }>
   > {
-    return await invoke("get_tool_versions", { tools, wslShellByTool });
+    return await invoke("get_tool_versions", { tools, wslShellByTool, env });
   },
 
   async runToolLifecycleAction(
@@ -303,12 +305,15 @@ export const settingsApi = {
       { wslShell?: string | null; wslShellFlag?: string | null }
     >,
     uninstallPlan?: ToolUninstallPlan,
+    /** 不传按目录覆盖推；见 `appEnv.ts` 的 `wslToolEnv` */
+    env?: string,
   ): Promise<void> {
     await invoke("run_tool_lifecycle_action", {
       tools,
       action,
       wslShellByTool,
       uninstallPlan,
+      env,
     });
   },
 
@@ -319,24 +324,34 @@ export const settingsApi = {
       string,
       { wslShell?: string | null; wslShellFlag?: string | null }
     >,
+    /** 不传按目录覆盖推；见 `appEnv.ts` 的 `wslToolEnv` */
+    env?: string,
   ): Promise<ToolUninstallCandidate[]> {
-    return await invoke("prepare_tool_uninstall", { tool, wslShellByTool });
+    return await invoke("prepare_tool_uninstall", {
+      tool,
+      wslShellByTool,
+      env,
+    });
   },
 
   /** 探测各工具安装分布：枚举所有安装、标记冲突、生成锚定升级命令。
    *  诊断按钮、升级前确认、升级后补诊共用此命令，各取所需字段。 */
   async probeToolInstallations(
     tools: string[],
+    /** 不传按目录覆盖推；见 `appEnv.ts` 的 `wslToolEnv` */
+    env?: string,
   ): Promise<ToolInstallationReport[]> {
-    return await invoke("probe_tool_installations", { tools });
+    return await invoke("probe_tool_installations", { tools, env });
   },
 
   /** 「应用」页展示路径、来源和多处安装的本地概览：不执行命令、不做诊断，
    *  不联网（详细的执行 / 冲突判定走 probeToolInstallations）。 */
   async listToolInstallations(
     tools: string[],
+    /** 不传按目录覆盖推；见 `appEnv.ts` 的 `wslToolEnv` */
+    env?: string,
   ): Promise<ToolInstallationOverview[]> {
-    return await invoke("list_tool_installations", { tools });
+    return await invoke("list_tool_installations", { tools, env });
   },
 
   async getRectifierConfig(): Promise<RectifierConfig> {
