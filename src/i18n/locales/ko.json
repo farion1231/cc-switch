@@ -352,6 +352,7 @@
   },
   "notifications": {
     "providerAdded": "공급자가 추가됨",
+    "officialProviderExists": "이 공식 공급자는 이미 존재합니다. 다시 추가할 필요가 없습니다",
     "switchSuccess": "전환 성공!",
     "codexRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 클라이언트를 다시 시작하세요.",
     "geminiRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Gemini CLI를 다시 시작하세요.",

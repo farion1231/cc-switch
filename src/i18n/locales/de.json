@@ -352,6 +352,7 @@
   },
   "notifications": {
     "providerAdded": "Anbieter hinzugefügt",
+    "officialProviderExists": "Dieser offizielle Anbieter ist bereits vorhanden – er muss nicht erneut hinzugefügt werden",
     "switchSuccess": "Wechsel erfolgreich!",
     "codexRestartRequired": "Wechsel erfolgreich. Starten Sie den Client neu, um die Änderungen zu übernehmen.",
     "geminiRestartRequired": "Wechsel erfolgreich. Starten Sie Gemini CLI neu, um die Änderungen zu übernehmen.",
