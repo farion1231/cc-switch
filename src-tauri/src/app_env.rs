@@ -108,6 +108,13 @@ pub fn env_kind_of(dir: Option<&str>) -> EnvKind {
     }
 }
 
+/// 这个应用现在接着的是不是 WSL：配置目录是 WSL 网络路径（接入 WSL 的环境，或老用户直接把
+/// 目录指向 WSL）。只看设置里的字面路径，不访问文件系统。
+pub fn attached_to_wsl(app: &AppType) -> bool {
+    crate::settings::get_override_dir(app)
+        .is_some_and(|dir| env_kind_of(Some(&dir.to_string_lossy())) == EnvKind::Wsl)
+}
+
 /// 目录覆盖的比较键：原样去掉首尾空白，默认目录是空串。
 pub fn dir_key(dir: Option<&str>) -> String {
     dir.map(str::trim).unwrap_or_default().to_string()
