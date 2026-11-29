@@ -1,6 +1,10 @@
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useManagedAuth } from "@/components/providers/forms/hooks/useManagedAuth";
 import { CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR } from "@/lib/api/auth";
@@ -59,6 +63,128 @@ function createWrapper(
 }
 
 describe("useManagedAuth", () => {
+  it("opens browser login without copying a device code and keeps the reauth target", async () => {
+    const { copyText } = await import("@/lib/clipboard");
+    const { settingsApi } = await import("@/lib/api");
+    vi.mocked(copyText).mockClear();
+    vi.mocked(settingsApi.openExternal).mockClear();
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "codex_oauth",
+      device_code: "browser:flow",
+      user_code: "",
+      verification_uri: "https://auth.openai.com/oauth/authorize?state=random",
+      expires_in: 900,
+      interval: 1,
+    });
+    const { result, unmount } = renderHook(
+      () => useManagedAuth("codex_oauth", undefined, "browser"),
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    act(() => result.current.reauthAccount("acct-1"));
+    await waitFor(() => expect(result.current.isPolling).toBe(true));
+    expect(apiMocks.authStartLogin).toHaveBeenCalledWith(
+      "codex_oauth",
+      undefined,
+      "acct-1",
+      "browser",
+    );
+    await waitFor(() =>
+      expect(settingsApi.openExternal).toHaveBeenCalledWith(
+        "https://auth.openai.com/oauth/authorize?state=random",
+      ),
+    );
+    expect(copyText).not.toHaveBeenCalled();
+    act(() => result.current.cancelAuth());
+    await waitFor(() =>
+      expect(apiMocks.authCancelLogin).toHaveBeenCalledWith(
+        "codex_oauth",
+        "browser:flow",
+      ),
+    );
+    unmount();
+  });
+
+  it("copies the Claude sign-in link when the browser is not to be opened", async () => {
+    const { copyText } = await import("@/lib/clipboard");
+    const { settingsApi } = await import("@/lib/api");
+    vi.mocked(copyText).mockClear();
+    vi.mocked(settingsApi.openExternal).mockClear();
+    window.localStorage.setItem("cc-switch.authCenter.openBrowser", "0");
+    apiMocks.authPollForAccount.mockResolvedValue(null);
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "claude_official",
+      device_code: "flow-1",
+      user_code: "",
+      verification_uri: "https://claude.com/cai/oauth/authorize?state=s",
+      expires_in: 900,
+      interval: 1,
+    });
+    const { result, unmount } = renderHook(
+      () => useManagedAuth("claude_official"),
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(result.current.isPolling).toBe(true));
+    // Windows 上 Claude Code 自己开浏览器，要告诉后端别开
+    expect(apiMocks.authStartLogin).toHaveBeenCalledWith(
+      "claude_official",
+      undefined,
+      undefined,
+      "copy_link",
+    );
+    await waitFor(() =>
+      expect(copyText).toHaveBeenCalledWith(
+        "https://claude.com/cai/oauth/authorize?state=s",
+      ),
+    );
+    expect(settingsApi.openExternal).not.toHaveBeenCalled();
+    act(() => result.current.cancelAuth());
+    unmount();
+    window.localStorage.removeItem("cc-switch.authCenter.openBrowser");
+  });
+
+  it("copies only the link, not the device code, when the browser is not to be opened", async () => {
+    const { copyText } = await import("@/lib/clipboard");
+    const { settingsApi } = await import("@/lib/api");
+    vi.mocked(copyText).mockClear();
+    vi.mocked(settingsApi.openExternal).mockClear();
+    window.localStorage.setItem("cc-switch.authCenter.openBrowser", "0");
+    apiMocks.authPollForAccount.mockRejectedValue(new Error("pending"));
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "codex_oauth",
+      device_code: "device-1",
+      user_code: "ABCD-EFGH",
+      verification_uri: "https://auth.openai.com/codex/device",
+      expires_in: 900,
+      interval: 5,
+    });
+    const { result, unmount } = renderHook(
+      () => useManagedAuth("codex_oauth", undefined, "device_code"),
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(result.current.isPolling).toBe(true));
+    expect(apiMocks.authStartLogin).toHaveBeenCalledWith(
+      "codex_oauth",
+      undefined,
+      undefined,
+      "device_code",
+    );
+    await waitFor(() =>
+      expect(copyText).toHaveBeenCalledWith(
+        "https://auth.openai.com/codex/device",
+      ),
+    );
+    expect(copyText).not.toHaveBeenCalledWith("ABCD-EFGH");
+    expect(settingsApi.openExternal).not.toHaveBeenCalled();
+    act(() => result.current.cancelAuth());
+    unmount();
+    window.localStorage.removeItem("cc-switch.authCenter.openBrowser");
+  });
+
   beforeEach(() => {
     apiMocks.authGetStatus.mockReset().mockResolvedValue({
       provider: "codex_oauth",
@@ -85,6 +211,172 @@ describe("useManagedAuth", () => {
     apiMocks.authCancelLogin.mockReset().mockResolvedValue(true);
     apiMocks.authRemoveAccount.mockReset().mockResolvedValue(undefined);
     apiMocks.authLogout.mockReset().mockResolvedValue(undefined);
+  });
+
+  describe.each(["codex_oauth", "agy_oauth"] as const)(
+    "%s browser login",
+    (provider) => {
+      const browserResponse = {
+        provider,
+        device_code: "browser:flow",
+        user_code: "",
+        verification_uri: "https://example.com/authorize",
+        expires_in: 60,
+        interval: 1,
+      };
+      const renderBrowserAuth = () =>
+        renderHook(
+          () =>
+            useManagedAuth(
+              provider,
+              undefined,
+              provider === "codex_oauth" ? "browser" : undefined,
+            ),
+          { wrapper: createWrapper() },
+        );
+
+      it("polls every 1500 ms without overlapping and resumes after pending errors", async () => {
+        const { copyText } = await import("@/lib/clipboard");
+        const { settingsApi } = await import("@/lib/api");
+        let resolvePoll!: (account: null) => void;
+        apiMocks.authStartLogin.mockResolvedValue(browserResponse);
+        apiMocks.authPollForAccount
+          .mockImplementationOnce(
+            () => new Promise((resolve) => (resolvePoll = resolve)),
+          )
+          .mockRejectedValueOnce(new Error("authorization_pending"))
+          .mockRejectedValueOnce(new Error("slow_down"))
+          .mockResolvedValueOnce({ id: "acct-1" });
+        const { result, unmount } = renderBrowserAuth();
+        await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+        vi.useFakeTimers();
+        try {
+          await act(async () => result.current.startAuth());
+          expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(1);
+          expect(settingsApi.openExternal).toHaveBeenCalledWith(
+            browserResponse.verification_uri,
+          );
+          expect(copyText).not.toHaveBeenCalled();
+          await act(() => vi.advanceTimersByTimeAsync(4500));
+          expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(1);
+
+          await act(async () => resolvePoll(null));
+          await act(() => vi.advanceTimersByTimeAsync(1499));
+          expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(1);
+          for (const elapsed of [1, 1500, 1500]) {
+            await act(() => vi.advanceTimersByTimeAsync(elapsed));
+          }
+          expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(4);
+          expect(result.current.pollingState).toBe("idle");
+          expect(result.current.deviceCode).toBeNull();
+          await act(() => vi.advanceTimersByTimeAsync(60000));
+          expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(4);
+          expect(apiMocks.authCancelLogin).not.toHaveBeenCalled();
+        } finally {
+          unmount();
+          vi.useRealTimers();
+        }
+      });
+
+      it.each(["cancel", "expire", "replace", "unmount"] as const)(
+        "ignores an in-flight result after %s and cancels the old flow",
+        async (ending) => {
+          let resolvePoll!: (account: object) => void;
+          apiMocks.authStartLogin
+            .mockResolvedValueOnce(browserResponse)
+            .mockResolvedValueOnce({
+              ...browserResponse,
+              device_code: "browser:replacement",
+            });
+          apiMocks.authPollForAccount
+            .mockImplementationOnce(
+              () => new Promise((resolve) => (resolvePoll = resolve)),
+            )
+            .mockImplementation(() => new Promise(() => {}));
+          const { result, unmount } = renderBrowserAuth();
+          await waitFor(() =>
+            expect(result.current.isStatusSuccess).toBe(true),
+          );
+          vi.useFakeTimers();
+          try {
+            await act(async () => result.current.startAuth());
+            expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(1);
+            const statusCalls = apiMocks.authGetStatus.mock.calls.length;
+            if (ending === "expire") {
+              await act(() => vi.advanceTimersByTimeAsync(60000));
+              expect(result.current.pollingState).toBe("error");
+              expect(result.current.error).toBe(
+                "Login expired. Please try again.",
+              );
+            } else if (ending === "replace") {
+              await act(async () => result.current.startAuth());
+              expect(result.current.deviceCode?.device_code).toBe(
+                "browser:replacement",
+              );
+            } else if (ending === "unmount") {
+              unmount();
+            } else {
+              await act(async () => result.current.cancelAuth());
+              expect(result.current.pollingState).toBe("idle");
+              expect(result.current.deviceCode).toBeNull();
+            }
+            expect(apiMocks.authCancelLogin).toHaveBeenCalledWith(
+              provider,
+              "browser:flow",
+            );
+
+            await act(async () => resolvePoll({ id: "stale-account" }));
+            await act(() => vi.advanceTimersByTimeAsync(4500));
+            expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(statusCalls);
+            expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(
+              ending === "replace" ? 2 : 1,
+            );
+            if (ending === "replace") {
+              expect(result.current.isPolling).toBe(true);
+              expect(result.current.deviceCode?.device_code).toBe(
+                "browser:replacement",
+              );
+            }
+          } finally {
+            unmount();
+            vi.useRealTimers();
+          }
+        },
+      );
+    },
+  );
+
+  it.each([
+    [1, 8000],
+    [10, 13000],
+  ])("keeps device-code backoff for interval %s", async (interval, delay) => {
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "codex_oauth",
+      device_code: "device-1",
+      user_code: "ABCD-EFGH",
+      verification_uri: "https://example.com/device",
+      expires_in: 600,
+      interval,
+    });
+    const { result, unmount } = renderHook(
+      () => useManagedAuth("codex_oauth"),
+      {
+        wrapper: createWrapper(),
+      },
+    );
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    vi.useFakeTimers();
+    try {
+      await act(async () => result.current.startAuth());
+      expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(delay - 1));
+      expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
   });
 
   it("starts reauthentication for the selected account", async () => {
@@ -335,5 +627,349 @@ describe("useManagedAuth", () => {
     await waitFor(() =>
       expect(toastMocks.success).toHaveBeenCalledWith("账号已移除"),
     );
+  });
+
+  // 移除/登出的 xAI 号若正是 Grok CLI 当前登录，后端会让出 CLI 登录；
+  // 没绑号的 Grok 官方卡查的就是 CLI 当前登录，成功失败都要重查
+  it.each([
+    ["remove", false],
+    ["remove", true],
+    ["logout", false],
+    ["logout", true],
+  ] as const)(
+    "invalidates the Grok CLI quota after xAI %s (failed=%s)",
+    async (operation, fails) => {
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+      const quotaKey = ["subscription", "quota", "grokbuild"];
+      queryClient.setQueryData(quotaKey, { success: true, tiers: [] });
+      const { result } = renderHook(() => useManagedAuth("xai_oauth"), {
+        wrapper: createWrapper(queryClient),
+      });
+      await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+      if (fails) {
+        (operation === "remove"
+          ? apiMocks.authRemoveAccount
+          : apiMocks.authLogout
+        ).mockRejectedValue(new Error("boom"));
+      }
+      act(() =>
+        operation === "remove"
+          ? result.current.removeAccount("acct-1")
+          : result.current.logout(),
+      );
+      await waitFor(() =>
+        expect(queryClient.getQueryState(quotaKey)?.isInvalidated).toBe(true),
+      );
+    },
+  );
+
+  it("leaves the Grok CLI quota alone for other providers", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const quotaKey = ["subscription", "quota", "grokbuild"];
+    queryClient.setQueryData(quotaKey, { success: true, tiers: [] });
+    queryClient.setQueryData(["providers", "codex"], { current: "x" });
+    const { result } = renderHook(() => useManagedAuth("codex_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+    act(() => result.current.removeAccount("acct-1"));
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(["providers", "codex"])?.isInvalidated,
+      ).toBe(true),
+    );
+    expect(queryClient.getQueryState(quotaKey)?.isInvalidated).toBe(false);
+  });
+
+  it("refreshes agy_oauth login status on window focus even within staleTime", async () => {
+    apiMocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        accounts: [
+          {
+            id: "a",
+            provider: "agy_oauth",
+            login: "a@example.com",
+            avatar_url: null,
+            authenticated_at: 1,
+            is_default: true,
+            github_domain: "google.com",
+            requires_reauth: false,
+          },
+          {
+            id: "b",
+            provider: "agy_oauth",
+            login: "b@example.com",
+            avatar_url: null,
+            authenticated_at: 2,
+            is_default: false,
+            github_domain: "google.com",
+            requires_reauth: false,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "b",
+        accounts: [
+          {
+            id: "a",
+            provider: "agy_oauth",
+            login: "a@example.com",
+            avatar_url: null,
+            authenticated_at: 1,
+            is_default: false,
+            github_domain: "google.com",
+            requires_reauth: false,
+          },
+          {
+            id: "b",
+            provider: "agy_oauth",
+            login: "b@example.com",
+            avatar_url: null,
+            authenticated_at: 2,
+            is_default: true,
+            github_domain: "google.com",
+            requires_reauth: false,
+          },
+        ],
+      });
+
+    focusManager.setFocused(true);
+    try {
+      const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+        wrapper: createWrapper(),
+      });
+      await waitFor(() => expect(result.current.defaultAccountId).toBe("a"));
+      expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(1);
+
+      act(() => focusManager.setFocused(false));
+      act(() => focusManager.setFocused(true));
+
+      await waitFor(() => expect(result.current.defaultAccountId).toBe("b"));
+      expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(2);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("refreshes agy_oauth login status and invalidates quota caches on visible window focus even when focusManager stays focused", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const quotaA = {
+      tool: "agy",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: 1,
+    };
+    const notFound = {
+      ...quotaA,
+      credentialStatus: "not_found",
+      success: false,
+      queriedAt: null,
+    };
+    queryClient.setQueryData(["agy_oauth", "quota", "a"], quotaA);
+    queryClient.setQueryData(["agy_oauth", "quota", "b"], notFound);
+    queryClient.setQueryData(["agy_oauth", "last_quota", "a"], null);
+
+    apiMocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        accounts: [],
+      })
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "b",
+        accounts: [],
+      });
+
+    // 模拟真实 Tauri 窗口（windowActivity.ts）：切去外部终端时窗口仍可见，focusManager 始终为 true
+    focusManager.setFocused(true);
+    try {
+      const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+        wrapper,
+      });
+      await waitFor(() => expect(result.current.defaultAccountId).toBe("a"));
+      expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        window.dispatchEvent(new Event("blur"));
+        window.dispatchEvent(new Event("focus"));
+      });
+
+      await waitFor(() => expect(result.current.defaultAccountId).toBe("b"));
+      expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(2);
+      // 外部终端换号后同步重置 not_found 并失效额度缓存
+      expect(
+        queryClient.getQueryData(["agy_oauth", "quota", "b"]),
+      ).toBeUndefined();
+      expect(
+        queryClient
+          .getQueryCache()
+          .find({ queryKey: ["agy_oauth", "quota", "b"] }),
+      ).toBeDefined();
+      expect(
+        queryClient.getQueryState(["agy_oauth", "quota", "a"])?.isInvalidated,
+      ).toBe(true);
+      expect(
+        queryClient.getQueryState(["agy_oauth", "last_quota", "a"])
+          ?.isInvalidated,
+      ).toBe(true);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("does not invalidate agy quota caches on window focus when the current account did not change", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    queryClient.setQueryData(["agy_oauth", "quota", "a"], {
+      tool: "agy",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: 1,
+    });
+    apiMocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+
+    const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.defaultAccountId).toBe("a"));
+    expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() =>
+      expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(2),
+    );
+    expect(
+      queryClient.getQueryState(["agy_oauth", "quota", "a"])?.isInvalidated,
+    ).toBe(false);
+  });
+
+  it("resets cached not_found and invalidates agy quota caches when agy_oauth login polling completes", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const quotaA = {
+      tool: "agy",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: 1,
+    };
+    const notFound = {
+      ...quotaA,
+      credentialStatus: "not_found",
+      success: false,
+      queriedAt: null,
+    };
+    queryClient.setQueryData(["agy_oauth", "quota", "a"], quotaA);
+    queryClient.setQueryData(["agy_oauth", "quota", "b"], notFound);
+    queryClient.setQueryData(["agy_oauth", "last_quota", "a"], null);
+
+    apiMocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        accounts: [],
+      })
+      .mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "b",
+        accounts: [],
+      });
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "browser:flow",
+      user_code: "",
+      verification_uri: "",
+      browser_opened: true,
+      expires_in: 60,
+      interval: 1,
+    });
+    apiMocks.authPollForAccount.mockResolvedValueOnce({ id: "b" });
+
+    const { result, unmount } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.defaultAccountId).toBe("a"));
+
+    act(() => result.current.addAccount());
+
+    await waitFor(() => {
+      expect(result.current.defaultAccountId).toBe("b");
+      expect(result.current.pollingState).toBe("idle");
+    });
+    expect(
+      queryClient.getQueryData(["agy_oauth", "quota", "b"]),
+    ).toBeUndefined();
+    expect(
+      queryClient
+        .getQueryCache()
+        .find({ queryKey: ["agy_oauth", "quota", "b"] }),
+    ).toBeDefined();
+    expect(
+      queryClient.getQueryState(["agy_oauth", "quota", "a"])?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(["agy_oauth", "last_quota", "a"])
+        ?.isInvalidated,
+    ).toBe(true);
+    unmount();
   });
 });

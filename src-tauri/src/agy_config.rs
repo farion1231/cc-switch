@@ -263,13 +263,13 @@ fn link_shared_config(link: &Path, target: &Path) -> Result<(), AppError> {
 }
 
 #[cfg(unix)]
-fn create_dir_link(target: &Path, link: &Path) -> Result<(), AppError> {
+pub(crate) fn create_dir_link(target: &Path, link: &Path) -> Result<(), AppError> {
     std::os::unix::fs::symlink(target, link).map_err(|e| AppError::io(link, e))
 }
 
 /// Windows 建符号链接要开发者模式，失败时退回目录联接（junction），普通用户也能建。
 #[cfg(windows)]
-fn create_dir_link(target: &Path, link: &Path) -> Result<(), AppError> {
+pub(crate) fn create_dir_link(target: &Path, link: &Path) -> Result<(), AppError> {
     if std::os::windows::fs::symlink_dir(target, link).is_ok() {
         return Ok(());
     }
@@ -296,7 +296,7 @@ fn create_dir_link(target: &Path, link: &Path) -> Result<(), AppError> {
     }
 }
 
-fn remove_link(link: &Path) -> Result<(), AppError> {
+pub(crate) fn remove_link(link: &Path) -> Result<(), AppError> {
     // Windows 上目录符号链接和 junction 要按目录删；Unix 上符号链接按文件删。
     fs::remove_file(link)
         .or_else(|_| fs::remove_dir(link))
@@ -331,13 +331,23 @@ fn shell_word(value: &str) -> String {
 
 /// 在后台跑 agy（查额度、列模型）。Windows 正式版是 GUI 子系统，控制台程序作子进程时
 /// 不带 `CREATE_NO_WINDOW` 会另弹一个黑色控制台窗口。
+///
+/// 设置里的全局代理只作用于进程内的 reqwest 客户端；agy（Go）只认 `HTTPS_PROXY` 这类环境变量、
+/// 不读系统代理，不传的话从桌面启动时 `/usage` 会直连 Google 超时（#10071）。
 pub(crate) fn background_command(bin: &Path) -> tokio::process::Command {
-    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut command = tokio::process::Command::new(bin);
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
+    }
+    if let Some(url) = crate::proxy::http_client::get_current_proxy_url() {
+        let vars = crate::services::claude_account::login::global_proxy_env(&url, true, |key| {
+            std::env::var_os(key).is_some()
+        });
+        for (key, value) in vars {
+            command.env(key, value);
+        }
     }
     command
 }
@@ -603,18 +613,16 @@ mod integration_tests {
     use crate::provider::Provider;
     use crate::services::provider::agy_direct;
     use crate::store::AppState;
+    use crate::test_support::TestHome;
     use serial_test::serial;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
-    struct HomeGuard(tempfile::TempDir, Option<std::ffi::OsString>);
+    /// A test home that also disarms any failpoint before the home goes away.
+    struct HomeGuard(TestHome);
     impl HomeGuard {
         fn new() -> Self {
-            let dir = tempfile::tempdir().unwrap();
-            let previous = std::env::var_os("CC_SWITCH_TEST_HOME");
-            std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-            crate::settings::reload_settings().unwrap();
-            Self(dir, previous)
+            Self(TestHome::new())
         }
         fn path(&self) -> &Path {
             self.0.path()
@@ -623,11 +631,6 @@ mod integration_tests {
     impl Drop for HomeGuard {
         fn drop(&mut self) {
             failpoint::crash_at(None);
-            match self.1.take() {
-                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
-            let _ = crate::settings::reload_settings();
         }
     }
 
@@ -695,7 +698,7 @@ mod integration_tests {
 
         // A pointer left by an older version is neither re-applied by a full
         // sync nor a reason to refuse deleting the card.
-        db.set_current_provider("agy", "login").unwrap();
+        db.set_current_provider(&AppType::Agy, "login").unwrap();
         if let Err(error) = ProviderService::sync_current_to_live(&state) {
             assert!(!error.to_string().contains("provider/agy"), "{error}");
         }
@@ -785,7 +788,7 @@ mod integration_tests {
         let _home = HomeGuard::new();
         let db = Database::memory().unwrap();
         let row = relay("relay one");
-        db.save_provider("agy", &row).unwrap();
+        db.save_provider(&AppType::Agy, &row).unwrap();
         let launch = prepare_launch(&row.id, &row.settings_config).unwrap();
         let dir = launch.gemini_dir.unwrap();
         let logs = dir.join("antigravity-cli/brain/abc-123/.system_generated/logs");
@@ -847,12 +850,12 @@ mod integration_tests {
         assert!(
             !crate::services::ProviderService::import_default_config(&state, AppType::Agy).unwrap()
         );
-        assert!(db.get_all_providers("agy").unwrap().is_empty());
+        assert!(db.get_all_providers(&AppType::Agy).unwrap().is_empty());
 
         // A stored provider is not applied by a full sync either.
         let blank = provider("blank", json!({"env":{},"config":{}}), false);
-        db.save_provider("agy", &blank).unwrap();
-        db.set_current_provider("agy", "blank").unwrap();
+        db.save_provider(&AppType::Agy, &blank).unwrap();
+        db.set_current_provider(&AppType::Agy, "blank").unwrap();
         let result = crate::services::ProviderService::sync_current_to_live(&state);
         if let Err(error) = &result {
             assert!(!error.to_string().contains("provider/agy"), "{error}");
@@ -875,7 +878,10 @@ mod integration_tests {
             crate::services::ProviderService::import_default_config(&state, AppType::Agy).unwrap()
         );
         // The key never lives in a file, so anything imported is agy's own login.
-        let imported = db.get_provider_by_id("default", "agy").unwrap().unwrap();
+        let imported = db
+            .get_provider_by_id("default", &AppType::Agy)
+            .unwrap()
+            .unwrap();
         assert_eq!(imported.category.as_deref(), Some("official"));
         assert!(agy_direct::is_official(&imported));
     }

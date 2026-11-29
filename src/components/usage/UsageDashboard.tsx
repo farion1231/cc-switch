@@ -49,7 +49,8 @@ import {
   useSessionUsageLastSync,
 } from "@/lib/query/usage";
 import { useSettingsQuery } from "@/lib/query";
-import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
+import type { AppId } from "@/lib/api/types";
+import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { useUsageEventBridge } from "@/hooks/useUsageEventBridge";
 import { useUsageAutoRefresh } from "@/hooks/useUsageAutoRefresh";
 import { usageApi } from "@/lib/api/usage";
@@ -95,7 +96,10 @@ const isRefreshIntervalOption = (
 const normalizeRefreshInterval = (value: number | undefined) =>
   isRefreshIntervalOption(value) ? value : DEFAULT_REFRESH_INTERVAL_MS;
 
-const STATUS_CODE_OPTIONS = [200, 400, 401, 429, 500] as const;
+// 常见的网关 / 上游错误码也列上（520/529 是 Cloudflare、Anthropic 自己返回的）
+const STATUS_CODE_OPTIONS = [
+  200, 400, 401, 403, 404, 429, 500, 502, 503, 504, 520, 529,
+] as const;
 
 // 页签只放数据视图；显示和定价设置在「用量设置」抽屉里
 type UsageTab = "logs" | "providers" | "models";
@@ -556,21 +560,36 @@ export function UsageDashboard({
 
   // ── 筛选行 ───────────────────────────────────────────────────────────
   // 选中块是单独的滑块（SegmentThumb），切换应用时滑过去
-  // 只列「应用」页设为显示的应用；Claude Code 的用量在 Claude Desktop 显示时也算，
+  // 跟侧栏走：按「应用」页拖出来的顺序排，只列设为显示的应用；
+  // Claude Code 的用量在 Claude Desktop 显示时也算（排在两者在侧栏中更靠前的位置），
+  // DeepSeek Harness（Web 与 Desktop 的会话用量合并记在 dsh 下）在 Desktop 显示时也算，
   // 当前选中的即使被隐藏也留着，免得筛选状态无处可见
   const { data: settings } = useSettingsQuery();
   const filterApps = useMemo(() => {
     const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
-    return KNOWN_APP_TYPES.filter(
-      (app) =>
-        visible[app] ||
-        (app === "claude" && visible["claude-desktop"]) ||
-        app === appType,
+    const rank = new Map(
+      orderAppIds(settings?.appOrder).map((app, index) => [app, index]),
     );
-  }, [settings?.visibleApps, appType]);
+    const position = (apps: readonly AppId[]) =>
+      Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
+    return KNOWN_APP_TYPES.flatMap((app) => {
+      const sourceApps: readonly AppId[] =
+        app === "claude" ? ["claude", "claude-desktop"] : [app];
+      const shownApps = sourceApps.filter((id) => visible[id]);
+      if (shownApps.length === 0 && app !== appType) return [];
+      return [
+        {
+          app,
+          position: position(shownApps.length ? shownApps : sourceApps),
+        },
+      ];
+    })
+      .sort((a, b) => a.position - b.position)
+      .map(({ app }) => app);
+  }, [settings?.visibleApps, settings?.appOrder, appType]);
   const appFilterIndicator = useSlidingIndicator<HTMLDivElement>(
     '[aria-pressed="true"]',
-    appType,
+    `${appType}:${filterApps.join(",")}`,
   );
   const chipClass = (pressed: boolean) =>
     cn(
@@ -715,30 +734,29 @@ export function UsageDashboard({
   const scopedAppType = appType === "all" ? undefined : appType;
 
   // 页签上的计数：和各表格同样的查询参数，react-query 会合并成一次请求。
-  // 只查当前页签：其余页签显示上次查到的数（缓存），筛选变了、还没查过的就不显示
+  // 三个页签都查（只查当前页签时，没点过的页签一直没有数字）；换筛选时沿用上一份
+  // 数据直到新数到达，三个数字原地更新，不会先整体消失再冒出来把页签栏挤得抖一下
   const logCount = useRequestLogs({
     filters: { appType: scopedAppType, providerName, model, statusCode },
     range,
     page: 0,
     pageSize: logPageSize,
-    options: { ...refetch, enabled: tab === "logs" },
+    options: refetch,
   });
   const providerCount = useProviderStats(
     range,
     { appType, providerName, model },
-    { ...refetch, enabled: tab === "providers" },
+    refetch,
   );
   const modelCount = useModelStats(
     range,
     { appType, providerName, model },
-    { ...refetch, enabled: tab === "models" },
+    refetch,
   );
   const tabCount: Record<UsageTab, number | undefined> = {
-    logs: logCount.isPlaceholderData ? undefined : logCount.data?.total,
-    providers: providerCount.isPlaceholderData
-      ? undefined
-      : providerCount.data?.length,
-    models: modelCount.isPlaceholderData ? undefined : modelCount.data?.length,
+    logs: logCount.data?.total,
+    providers: providerCount.data?.length,
+    models: modelCount.data?.length,
   };
   const tabLabel: Record<UsageTab, string> = {
     logs: t("usage.requestLogs"),

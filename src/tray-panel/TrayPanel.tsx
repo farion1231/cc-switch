@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -9,14 +11,15 @@ import {
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient } from "@tanstack/react-query";
-import i18n from "i18next";
 import {
   AlertTriangle,
   Check,
   ChevronLeft,
   ChevronRight,
+  Download,
   ExternalLink,
   Feather,
+  Loader2,
   Plus,
   Power,
   Search,
@@ -28,6 +31,7 @@ import { cn } from "@/lib/utils";
 import type { AppMode } from "@/types/proxy";
 import {
   CHANGED_EVENT,
+  HIDE_EVENT,
   SHOW_EVENT,
   trayPanelApi,
   type CardRect,
@@ -40,15 +44,33 @@ import {
 } from "./api";
 import { aimingAt, type Point } from "./menuAim";
 import { usePanelTheme } from "./usePanelTheme";
-import { UsageTab } from "./UsageTab";
+
+const LANGUAGE_KEY = "language";
+
+const LazyUsageTab = lazy(async () => {
+  const [{ i18nReady, syncLanguageFromSettings }, { UsageTab }] =
+    await Promise.all([import("@/i18n"), import("./UsageTab")]);
+  await i18nReady;
+  try {
+    const stored = window.localStorage.getItem(LANGUAGE_KEY);
+    if (stored) {
+      await syncLanguageFromSettings(stored);
+    }
+  } catch {
+    // 读不到沿用当前语言
+  }
+  return { default: UsageTab };
+});
 
 type Tab = "config" | "usage";
 const TAB_KEY = "cc-switch-tray-tab";
-/** 主界面保存语言用的键 */
-const LANGUAGE_KEY = "language";
-const MAIN_MAX_HEIGHT = 620;
 /** 使用固定画布时，窗口在一次弹出里的最大高度 */
 const CANVAS_MAX_HEIGHT = 760;
+/**
+ * 主面板最高可以撑满画布：应用行带着额度条，几个应用就能超过 620，
+ * 屏幕放得下时不该让最后一行藏在滚动区里（#10034）。屏幕更矮时仍按可用高度收。
+ */
+const MAIN_MAX_HEIGHT = CANVAS_MAX_HEIGHT;
 /** 分开摆时窗口四周留的透明边距，给卡片的阴影（系统窗口阴影已关掉） */
 const SHADOW_MARGIN = 16;
 const SUB_MAX_HEIGHT = 540;
@@ -56,6 +78,11 @@ const SUB_MAX_HEIGHT = 540;
 const HOVER_OPEN_MS = 50;
 /** 正朝子面板移动时隔这么久再看一次：鼠标停下了或偏离了就切换 */
 const AIM_RECHECK_MS = 120;
+/**
+ * 冷开（还没有上次的内容）时最多等数据这么久：平时几十毫秒就到，首帧就是完整内容；
+ * 库被长事务占着（启动期的会话用量导入）时等满就不再等，先出头部和底栏，「退出」不能等它。
+ */
+const COLD_DATA_WAIT_MS = 100;
 /** 鼠标停在主面板里不是应用行的项上（`hovered` 的取值） */
 const OTHER_ITEM = "";
 
@@ -70,17 +97,6 @@ function readTab(): Tab {
       : "config";
   } catch {
     return "config";
-  }
-}
-
-function syncLanguage() {
-  try {
-    const language = window.localStorage.getItem(LANGUAGE_KEY);
-    if (language && language !== i18n.language) {
-      void i18n.changeLanguage(language);
-    }
-  } catch {
-    // 读不到沿用当前语言
   }
 }
 
@@ -453,6 +469,8 @@ function SubPanel({
               onChange={(event) => onQuery(event.target.value)}
               placeholder={texts.searchPlaceholder}
               className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
+              autoCorrect="off"
+              autoCapitalize="off"
             />
           </label>
         </div>
@@ -515,9 +533,11 @@ function FooterButton({
 export function TrayPanel() {
   const [nativePlacement, setPlacement] = useState<PanelPlacement | null>(null);
   const [pixelRatio, setPixelRatio] = useState(window.devicePixelRatio || 1);
-  // Windows 文本大小 / WebView 缩放可能让 CSS 像素和屏幕逻辑像素不再一一对应。
+  // 将 CSS 像素换算为原生窗口逻辑像素，适配文本和 WebKit 缩放。
   const coordinateScale =
-    nativePlacement?.platform === "windows"
+    nativePlacement &&
+    (nativePlacement.platform === "windows" ||
+      nativePlacement.platform === "linux")
       ? pixelRatio / nativePlacement.scaleFactor
       : 1;
   const placement = useMemo(
@@ -540,6 +560,7 @@ export function TrayPanel() {
   const [swapped, setSwapped] = useState(false);
   const [query, setQuery] = useState("");
   const [shownCount, setShownCount] = useState(0);
+  const [panelVisible, setPanelVisible] = useState(true);
   const theme = usePanelTheme(shownCount);
   const queryClient = useQueryClient();
 
@@ -559,6 +580,8 @@ export function TrayPanel() {
   placementRef.current = placement;
   const openAppRef = useRef(openApp);
   openAppRef.current = openApp;
+  /** 已经开始处理的最新一次弹出（`seq`） */
+  const shownSeq = useRef(0);
 
   useEffect(() => {
     const update = () => setPixelRatio(window.devicePixelRatio || 1);
@@ -587,17 +610,54 @@ export function TrayPanel() {
     }
   }, []);
 
-  // 每次弹出：收起子面板、清空搜索、先取数据再排版，显示出来就是新内容。
+  // 每次弹出：收起子面板、清空搜索，数据另取，热开不让排版等它——取数要读库，启动期的
+  // 会话用量导入可能占着库好几秒，等它就是点了没反应。热开先按上次的内容排版显示，
+  // 数据到了再更新；冷开最多等 `COLD_DATA_WAIT_MS`。
   // 设置（币种、趋势图样式）也重新读：面板窗口只隐藏不销毁，主窗口改了设置这边收不到。
   const begin = useCallback(
     async (next: PanelPlacement) => {
-      syncLanguage();
+      // 窗口刚建好时挂载取回的方位可能晚于、也旧于后来的弹出事件：过期的不用，
+      // 否则按旧 seq 回报的尺寸会被后端丢掉，Windows 上面板就不显示了。
+      if (next.seq <= shownSeq.current) return;
+      shownSeq.current = next.seq;
+      setPanelVisible(true);
+      if (readTab() === "usage") {
+        try {
+          const stored = window.localStorage.getItem(LANGUAGE_KEY);
+          if (stored) {
+            void import("@/i18n").then(({ syncLanguageFromSettings }) =>
+              syncLanguageFromSettings(stored),
+            );
+          }
+        } catch {
+          // 读不到沿用当前语言
+        }
+      }
       setOpenApp(null);
       setQuery("");
-      await Promise.all([
-        load(),
-        queryClient.invalidateQueries({ queryKey: ["settings"] }),
-      ]);
+      const cold = !lastState.current;
+      const loading = load();
+      void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      // 反馈行（切换后的「重启生效」）收起即算看过（后端 `mark_feedback_seen`）：沿用上次
+      // 内容时先去掉。缓存键跟着换，收起之后才记下的（还没看过）等数据回来照样显示。
+      if (lastState.current) {
+        const previous = JSON.parse(lastState.current) as TrayPanelState;
+        if (previous.feedback) {
+          const cleared = { ...previous, feedback: null };
+          lastState.current = JSON.stringify(cleared);
+          setState(cleared);
+        }
+      }
+      if (cold) {
+        await Promise.race([
+          loading,
+          new Promise((resolve) =>
+            window.setTimeout(resolve, COLD_DATA_WAIT_MS),
+          ),
+        ]);
+        // 等的时候又弹出了一次：按最新那次排版
+        if (shownSeq.current !== next.seq) return;
+      }
       lastLayout.current = "";
       setShownCount((count) => count + 1);
       setPixelRatio(window.devicePixelRatio || 1);
@@ -613,13 +673,17 @@ export function TrayPanel() {
       const offShow = await listen<PanelPlacement>(SHOW_EVENT, (event) => {
         void begin(event.payload);
       });
+      const offHide = await listen(HIDE_EVENT, () => {
+        setPanelVisible(false);
+      });
       const offChanged = await listen(CHANGED_EVENT, () => void load());
       if (disposed) {
         offShow();
+        offHide();
         offChanged();
         return;
       }
-      offs.push(offShow, offChanged);
+      offs.push(offShow, offHide, offChanged);
       // 第一次弹出时窗口是新建的，事件可能早于这里开始监听
       const pending = await trayPanelApi.placement();
       if (pending && !disposed) void begin(pending);
@@ -962,8 +1026,8 @@ export function TrayPanel() {
     return Math.max(0, Math.min(SUB_MAX_HEIGHT / coordinateScale, room));
   }, [placement, coordinateScale]);
 
-  if (!state || !placement) return null;
-  const { texts } = state;
+  if (!placement) return null;
+  const { texts } = placement;
 
   return (
     <div
@@ -1035,7 +1099,29 @@ export function TrayPanel() {
         <div className="tp-scroll min-h-0 flex-1" onScroll={() => relayout()}>
           {tab === "config" ? (
             <div className="flex flex-col gap-0.5 px-1.5 pb-1.5">
-              {state.problems.map((problem) => (
+              {/* 数据没到：列表区先转圈；头部、标签和底部的「打开主窗口 / 退出」照常可用 */}
+              {!state && (
+                <div className="flex justify-center py-6">
+                  <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                </div>
+              )}
+              {state?.update && (
+                <button
+                  key={state.update.id}
+                  type="button"
+                  data-other-item
+                  onClick={() => action(state.update!.id)}
+                  className={cn(
+                    "flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-blue-500",
+                    FOCUS_RING,
+                    ROW_HOVER,
+                  )}
+                >
+                  <Download className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{state.update.text}</span>
+                </button>
+              )}
+              {state?.problems.map((problem) => (
                 <button
                   key={problem.id}
                   type="button"
@@ -1051,7 +1137,7 @@ export function TrayPanel() {
                   <span>{problem.text}</span>
                 </button>
               ))}
-              {state.feedback && (
+              {state?.feedback && (
                 <div className="px-2.5 py-1 text-[11.5px] text-muted-foreground">
                   {state.feedback}
                 </div>
@@ -1074,7 +1160,18 @@ export function TrayPanel() {
               ))}
             </div>
           ) : (
-            <UsageTab refreshKey={shownCount} visible={tab === "usage"} />
+            <Suspense
+              fallback={
+                <div className="flex h-40 items-center justify-center text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                </div>
+              }
+            >
+              <LazyUsageTab
+                refreshKey={shownCount}
+                visible={panelVisible && tab === "usage"}
+              />
+            </Suspense>
           )}
         </div>
 
@@ -1082,37 +1179,40 @@ export function TrayPanel() {
           data-other-item
           className="shrink-0 border-t border-black/[0.08] px-1.5 py-1.5 dark:border-white/[0.08]"
         >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={state.lightweight}
-            onClick={() => action("lightweight_mode")}
-            className={cn(
-              "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px]",
-              FOCUS_RING,
-              ROW_HOVER,
-            )}
-          >
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground">
-              <Feather className="h-4 w-4" />
-            </span>
-            <span className="flex-1">{texts.lightweightMode}</span>
-            <span
+          {/* 开关要显示当前是否开着，数据到了再出 */}
+          {state && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={state.lightweight}
+              onClick={() => action("lightweight_mode")}
               className={cn(
-                "relative h-[18px] w-8 shrink-0 rounded-full transition-colors",
-                state.lightweight
-                  ? "bg-blue-500"
-                  : "bg-black/15 dark:bg-white/20",
+                "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px]",
+                FOCUS_RING,
+                ROW_HOVER,
               )}
             >
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground">
+                <Feather className="h-4 w-4" />
+              </span>
+              <span className="flex-1">{texts.lightweightMode}</span>
               <span
                 className={cn(
-                  "absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow transition-[left]",
-                  state.lightweight ? "left-[16px]" : "left-[2px]",
+                  "relative h-[18px] w-8 shrink-0 rounded-full transition-colors",
+                  state.lightweight
+                    ? "bg-blue-500"
+                    : "bg-black/15 dark:bg-white/20",
                 )}
-              />
-            </span>
-          </button>
+              >
+                <span
+                  className={cn(
+                    "absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow transition-[left]",
+                    state.lightweight ? "left-[16px]" : "left-[2px]",
+                  )}
+                />
+              </span>
+            </button>
+          )}
           <div className="flex">
             <FooterButton
               className="flex-1"
@@ -1123,7 +1223,7 @@ export function TrayPanel() {
             <FooterButton
               icon={<Power className="h-4 w-4" />}
               text={texts.quit}
-              title={state.quitHint ?? undefined}
+              title={state?.quitHint ?? undefined}
               onClick={() => action("quit")}
             />
           </div>
