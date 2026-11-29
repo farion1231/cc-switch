@@ -395,6 +395,21 @@ impl AgyAccountManager {
         true
     }
 
+    /// 退出 CC Switch 前调用：「添加账号」还没登完时钥匙串是被临时清空的，写回原登录的记录只在
+    /// 内存里，这里按取消处理（钥匙串仍为空才写回），免得退出后 agy 和桌面版变成未登录。
+    pub async fn abandon_pending_logins(&self) {
+        let entries: Vec<PendingLogin> = self
+            .pending
+            .lock()
+            .await
+            .drain()
+            .map(|(_, entry)| entry)
+            .collect();
+        for entry in entries {
+            self.restore_if_empty(entry.restore).await;
+        }
+    }
+
     async fn restore_if_empty(&self, restore: Option<RestoreLogin>) {
         let Some(restore) = restore else {
             return;

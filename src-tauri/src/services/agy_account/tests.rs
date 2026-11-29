@@ -893,8 +893,9 @@ mod running_guard_and_scope {
 
         let start = manager.start_login().await.unwrap();
         assert!(login.value.lock().unwrap().is_none());
+        // 读 manager 自己的状态，不读进程级的 last_known_status：同进程里并发的测试会改写它
         assert_eq!(
-            last_known_status().unwrap().current_account_id,
+            manager.status().await.unwrap().current_account_id,
             None,
             "clearing keychain clears active sign-in status while pending"
         );
@@ -902,7 +903,12 @@ mod running_guard_and_scope {
         assert!(manager.cancel_login(&start.flow_id).await);
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
         assert_eq!(
-            last_known_status().unwrap().current_account_id.as_deref(),
+            manager
+                .status()
+                .await
+                .unwrap()
+                .current_account_id
+                .as_deref(),
             Some("alice")
         );
     }
@@ -916,6 +922,30 @@ mod running_guard_and_scope {
 
         set_live(&login, &credential("bob", "b1"));
         assert!(manager.cancel_login(&start.flow_id).await);
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+    }
+
+    #[tokio::test]
+    async fn quitting_mid_login_restores_the_cleared_login() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login().await.unwrap();
+        assert!(login.value.lock().unwrap().is_none());
+
+        manager.abandon_pending_logins().await;
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert!(!manager.has_pending_login().await);
+        assert!(manager.poll_login(&start.flow_id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn quitting_after_signing_in_keeps_the_new_login() {
+        let (_dir, _desktop_dir, login, manager) = test_env();
+        set_live(&login, &credential("alice", "a1"));
+        manager.start_login().await.unwrap();
+
+        set_live(&login, &credential("bob", "b1"));
+        manager.abandon_pending_logins().await;
         assert_eq!(live_sub(&login).as_deref(), Some("bob"));
     }
 
