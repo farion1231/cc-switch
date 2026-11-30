@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import {
+  queryOptions,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -33,14 +34,106 @@ export const subscriptionKeys = {
   quota: (appId: AppId) => [...subscriptionKeys.all, "quota", appId] as const,
 };
 
-export const agyAuthStatusQuery = managedAuthStatusQuery("agy_oauth");
+/**
+ * Antigravity 的登录状态。agy 的登录可能在外部终端被 `/logout`、`/login` 换掉，
+ * 窗口重新聚焦时跳过 30s staleTime 重读钥匙串，及时同步「agy 在用」徽标。
+ */
+export const agyAuthStatusQuery = queryOptions<ManagedAuthStatus>({
+  ...managedAuthStatusQuery("agy_oauth"),
+  refetchOnWindowFocus: "always",
+});
 
-/** Refresh the actual agy login and the quota shown on cards that follow it. */
-export async function invalidateAgyLoginCaches(queryClient: QueryClient) {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: agyAuthStatusQuery.queryKey }),
+function resetAgyNotFoundQuotas(queryClient: QueryClient) {
+  // 清掉之前作为非当前号缓存的 not_found：使用 resetQueries 而非 removeQueries，
+  // 保留 Query 实例与仍在观察的组件（如自动模式下的绑号官方卡）的订阅连接，
+  // 同时把 data 重置为 undefined，便于紧接着的 invalidateQueries 正常重查或进入 manualIdle。
+  return queryClient.resetQueries({
+    queryKey: ["agy_oauth", "quota"],
+    predicate: (query) =>
+      (query.state.data as SubscriptionQuota | undefined)?.credentialStatus ===
+      "not_found",
+  });
+}
+
+export async function invalidateAgyQuotaCaches(
+  queryClient: QueryClient,
+  currentAccountId?: string | null,
+) {
+  await resetAgyNotFoundQuotas(queryClient);
+  const tasks: Promise<void>[] = [
     queryClient.invalidateQueries({ queryKey: subscriptionKeys.quota("agy") }),
-  ]);
+    queryClient.invalidateQueries({ queryKey: ["agy_oauth", "last_quota"] }),
+  ];
+  if (currentAccountId === undefined) {
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: ["agy_oauth", "quota"] }),
+    );
+  } else {
+    // 非当前号只标 stale 不触发活跃重查，避免旧当前号在 React 卸载前多查一次 agy_account_quota 读钥匙串。
+    tasks.push(
+      queryClient.invalidateQueries({
+        queryKey: ["agy_oauth", "quota"],
+        predicate: (query) => query.queryKey[2] !== currentAccountId,
+        refetchType: "none",
+      }),
+    );
+    if (currentAccountId) {
+      tasks.push(
+        queryClient.invalidateQueries({
+          queryKey: ["agy_oauth", "quota", currentAccountId],
+        }),
+      );
+    }
+  }
+  await Promise.all(tasks);
+}
+
+/**
+ * Refresh the actual agy login and every Antigravity quota: only the account agy is
+ * signed in with can be queried, so a switch changes which one shows live numbers.
+ */
+export async function invalidateAgyLoginCaches(queryClient: QueryClient) {
+  await resetAgyNotFoundQuotas(queryClient);
+  // 先刷新当前登录号，再按最新的当前号失效额度缓存。
+  await queryClient.invalidateQueries({
+    queryKey: agyAuthStatusQuery.queryKey,
+  });
+  const statusState = queryClient.getQueryState<ManagedAuthStatus>(
+    agyAuthStatusQuery.queryKey,
+  );
+  const currentAccountId =
+    statusState && !statusState.isInvalidated
+      ? (statusState.data?.default_account_id ?? null)
+      : undefined;
+  await invalidateAgyQuotaCaches(queryClient, currentAccountId);
+}
+
+/**
+ * 窗口重新聚焦时同步 Antigravity 登录状态；若用户在外部终端换了号，
+ * 同步清理旧的 not_found 并失效额度缓存。
+ */
+export async function syncAgyLoginOnWindowFocus(queryClient: QueryClient) {
+  const previous = queryClient.getQueryData<ManagedAuthStatus>(
+    agyAuthStatusQuery.queryKey,
+  );
+  await queryClient.invalidateQueries({
+    queryKey: agyAuthStatusQuery.queryKey,
+  });
+  const nextState = queryClient.getQueryState<ManagedAuthStatus>(
+    agyAuthStatusQuery.queryKey,
+  );
+  if (
+    previous !== undefined &&
+    nextState &&
+    !nextState.isInvalidated &&
+    nextState.data !== undefined &&
+    previous.default_account_id !== nextState.data.default_account_id
+  ) {
+    await invalidateAgyQuotaCaches(
+      queryClient,
+      nextState.data.default_account_id ?? null,
+    );
+  }
 }
 
 /**
@@ -266,7 +359,8 @@ export function useXaiOauthQuotaByAccountId(
 }
 
 /**
- * Antigravity 账号的剩余额度（按账号 ID，用该账号自己的令牌直接查，不用先切号）。
+ * Antigravity 账号的剩余额度（按账号 ID）。agy 当前登着的号问 agy 的 `/usage`，
+ * 别的号返回切走前最后一次查到的（没有时为 not_found）。
  * 授权中心逐个账号、以及绑了这个账号的官方卡共用同一份缓存。
  */
 export function useAgyAccountQuota(
@@ -285,11 +379,31 @@ export function useAgyAccountQuota(
     queryFn: () => subscriptionApi.getAgyAccountQuota(accountId),
     enabled: autoAllowed && enabled,
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
-    staleTime: REFETCH_INTERVAL,
-    retry: 1,
+    // 缓存里如果是之前作为非当前号拿到的 not_found，成为当前号重新挂载时立刻重查，不等 5 分钟。
+    staleTime: (current) =>
+      current.state.data?.credentialStatus === "not_found"
+        ? 0
+        : REFETCH_INTERVAL,
+    // 每次查都要冷启动一次 agy（~7–10s，超时 30s），失败/超时不自动重试以免翻倍耗时
+    retry: false,
   });
 
   return useQuotaKeepLastGood(query, accountId, policy);
+}
+
+/**
+ * 只读 Antigravity 账号本地保存的上次额度快照（不读钥匙串、不启动 `agy`），
+ * 供授权中心非当前账号展示切走前的历史额度，不受手动查询开关限制。
+ */
+export function useAgyAccountLastQuota(accountId: string, enabled = true) {
+  return useQuery({
+    queryKey: ["agy_oauth", "last_quota", accountId],
+    queryFn: () => subscriptionApi.getAgyAccountLastQuota(accountId),
+    enabled: Boolean(accountId) && enabled,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
 }
 
 /**

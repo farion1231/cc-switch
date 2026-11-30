@@ -26,6 +26,13 @@ import {
   withClaudeGatewayDefaults,
 } from "@/utils/claudeEditorOverlay";
 import { useDarkMode } from "@/hooks/useDarkMode";
+import { AgyConfigEditor } from "./AgyConfigEditor";
+import {
+  AGY_LIVE_CONFIG_KEY,
+  agyLiveConfigText,
+  parseAgyLiveConfig,
+  useAgyLiveConfig,
+} from "./hooks/useAgyLiveConfig";
 import type {
   ProviderCategory,
   ProviderMeta,
@@ -67,9 +74,14 @@ import {
   type HermesProviderPreset,
 } from "@/config/hermesProviderPresets";
 import { isHermesBuiltinProviderId } from "@/config/hermesBuiltinProviderIds";
+import {
+  zcodeProviderPresets,
+  type ZCodeProviderPreset,
+} from "@/config/zcodeProviderPresets";
 import { OpenCodeFormFields } from "./OpenCodeFormFields";
 import { OpenClawFormFields } from "./OpenClawFormFields";
 import { HermesFormFields } from "./HermesFormFields";
+import { ZCodeFormFields } from "./ZCodeFormFields";
 import type { UniversalProviderPreset } from "@/config/universalProviderPresets";
 import {
   applyTemplateValues,
@@ -117,6 +129,12 @@ import { GeminiFormFields } from "./GeminiFormFields";
 import { KimiProviderForm } from "./KimiProviderForm";
 import { CopilotProviderForm } from "./CopilotProviderForm";
 import { AgyAccountSelect } from "./AgyOAuthSection";
+import {
+  AgyGatewayFields,
+  agyGatewayFromSettings,
+  agyGatewayToSettings,
+  type AgyGatewayDraft,
+} from "./AgyGatewayFields";
 import { ClaudeAccountSelect } from "./ClaudeOfficialSection";
 import { McodeProviderForm } from "./McodeProviderForm";
 import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
@@ -143,6 +161,7 @@ import {
   useOmoDraftState,
   useOpenclawFormState,
   useHermesFormState,
+  useZcodeFormState,
   useCopilotAuth,
   useCodexOauth,
   useXaiOauth,
@@ -157,13 +176,17 @@ import {
   hasNativeOpencodeDefinition,
   isNativeOpencodeConfig,
 } from "./helpers/opencodeFormUtils";
+import { normalizeProviderKey } from "./helpers/providerKey";
 import { HERMES_DEFAULT_CONFIG } from "./hooks/useHermesFormState";
+import { ZCODE_DEFAULT_CONFIG } from "./hooks/useZcodeFormState";
 import {
   canSwitchAgyAccount,
   resolveManagedAccountId,
 } from "@/lib/authBinding";
 import { useOpenClawLiveProviderIds } from "@/hooks/useOpenClaw";
 import { useHermesLiveProviderIds } from "@/hooks/useHermes";
+import { useZcodeLiveProviderIds } from "@/hooks/useZcode";
+import { useProvidersQuery } from "@/lib/query/queries";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import { normalizeEnabledCodexChatEffortParam } from "./helpers/codexChatReasoning";
 import { appHas } from "@/config/appSpecs";
@@ -176,7 +199,8 @@ type PresetEntry = {
     | GeminiProviderPreset
     | OpenCodeProviderPreset
     | OpenClawProviderPreset
-    | HermesProviderPreset;
+    | HermesProviderPreset
+    | ZCodeProviderPreset;
 };
 
 function getPresetProviderType(
@@ -276,9 +300,6 @@ const normalizeCodexChatReasoningForSave = (
     outputFormat: value?.outputFormat ?? "auto",
   };
 };
-
-const normalizeProviderKey = (value: string) =>
-  value.toLowerCase().replace(/[^a-z0-9-]/g, "");
 
 /**
  * 表单里的 Stack 模型列表：行里配了就用它（空列表是用户清空了），没配是 `null`（跟着模型
@@ -546,7 +567,9 @@ function ProviderFormFull({
                   ? OPENCLAW_DEFAULT_CONFIG
                   : appId === "hermes"
                     ? HERMES_DEFAULT_CONFIG
-                    : CLAUDE_DEFAULT_CONFIG,
+                    : appId === "zcode"
+                      ? ZCODE_DEFAULT_CONFIG
+                      : CLAUDE_DEFAULT_CONFIG,
       icon: initialData?.icon ?? "",
       iconColor: initialData?.iconColor ?? "",
     }),
@@ -735,6 +758,10 @@ function ProviderFormFull({
   const [selectedXaiAccountId, setSelectedXaiAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
+  // Antigravity 第三方卡的网关选项（行的 `gateway` 对象：协议、模型 ID、CA 证书）
+  const [agyGateway, setAgyGateway] = useState<AgyGatewayDraft>(() =>
+    agyGatewayFromSettings(initialData?.settingsConfig),
+  );
   // Antigravity 官方卡绑定的授权中心账号；null = 跟着 agy 当前的登录
   const [selectedAgyAccountId, setSelectedAgyAccountId] = useState<
     string | null
@@ -1035,6 +1062,11 @@ function ProviderFormFull({
         id: `hermes-${index}`,
         preset,
       }));
+    } else if (appId === "zcode") {
+      return zcodeProviderPresets.map<PresetEntry>((preset, index) => ({
+        id: `zcode-${index}`,
+        preset,
+      }));
     }
     return providerPresets
       .map<PresetEntry>((preset, index) => ({
@@ -1131,16 +1163,44 @@ function ProviderFormFull({
     preferConfigModel: appId === "agy",
   });
 
+  // Antigravity：表单现在的行（不含编辑器投影），用来重新投影底部的 config.json
+  const agyDraftRow = useMemo(() => {
+    if (appId !== "agy") return null;
+    try {
+      const row: Record<string, unknown> = {
+        env: envStringToObj(geminiEnv),
+        config: geminiConfig.trim() ? JSON.parse(geminiConfig) : {},
+      };
+      const gateway =
+        category !== "official" ? agyGatewayToSettings(agyGateway) : undefined;
+      if (gateway) row.gateway = gateway;
+      return row;
+    } catch {
+      return null;
+    }
+  }, [appId, envStringToObj, geminiEnv, geminiConfig, category, agyGateway]);
+  const [agyLiveConfig, setAgyLiveConfig] = useAgyLiveConfig({
+    enabled: appId === "agy",
+    initialSettings: initialData?.settingsConfig,
+    draftRow: agyDraftRow,
+    category,
+  });
+  const agyLiveConfigError =
+    agyLiveConfig.trim() && !parseAgyLiveConfig(agyLiveConfig)
+      ? t("provider.form.agy.configJsonInvalid")
+      : "";
+
   const projectGeminiDraft = useCallback(
     (
       env: Record<string, unknown>,
       config: Record<string, unknown>,
       category?: string,
     ) =>
-      projectDraft({ env, config }, category, (shown) =>
-        resetGeminiConfig(asRecord(shown.env), asRecord(shown.config)),
-      ),
-    [projectDraft, resetGeminiConfig],
+      projectDraft({ env, config }, category, (shown) => {
+        resetGeminiConfig(asRecord(shown.env), asRecord(shown.config));
+        if (appId === "agy") setAgyLiveConfig(agyLiveConfigText(shown));
+      }),
+    [appId, projectDraft, resetGeminiConfig, setAgyLiveConfig],
   );
   // resetGeminiConfig 随编辑内容变，不能放进下面的依赖，否则每次编辑都会重新投影、冲掉
   // 输入；只在打开和切回「自定义」时投影。
@@ -1298,6 +1358,38 @@ function ProviderFormFull({
     isLoading: isHermesLiveProviderIdsLoading,
   } = useHermesLiveProviderIds(appId === "hermes");
 
+  // ZCode 表单状态：直接从本地 state 重建配置，不回读 settingsConfig，
+  // 避免兄弟 hook 的过期读取问题。
+  const zcodeForm = useZcodeFormState({
+    initialData,
+    appId,
+    providerId,
+    onSettingsConfigChange: handleSettingsConfigChange,
+  });
+  const {
+    data: zcodeLiveProviderIds = [],
+    isLoading: isZcodeLiveProviderIdsLoading,
+  } = useZcodeLiveProviderIds(appId === "zcode");
+
+  // JSON 编辑器是 settingsConfig 的另一个写入方：外部改动（粘贴/手改）时把
+  // 结构化字段重新对齐，避免之后任一侧的保存覆盖掉另一侧的编辑。
+  const zcodeSettingsValue = form.watch("settingsConfig");
+  useEffect(() => {
+    if (appId === "zcode" && zcodeSettingsValue) {
+      zcodeForm.hydrateFromJson(zcodeSettingsValue);
+    }
+  }, [appId, zcodeSettingsValue, zcodeForm]);
+
+  // ZCode 的查重要同时覆盖数据库已存的 id：从 live 移除过的供应商仍留在数据库里，
+  // 只查 live 会漏掉它们，新增同 id 会静默覆盖整行。
+  const { data: zcodeProvidersData } = useProvidersQuery("zcode");
+  const existingZcodeKeys = useMemo(() => {
+    if (appId !== "zcode" || !zcodeProvidersData?.providers) return [];
+    return Object.keys(zcodeProvidersData.providers).filter(
+      (key) => key !== providerId,
+    );
+  }, [appId, zcodeProvidersData?.providers, providerId]);
+
   const additiveExistingProviderKeys = useMemo(() => {
     if (appId === "opencode" && !isAnyOmoCategory) {
       return Array.from(
@@ -1330,6 +1422,18 @@ function ProviderFormFull({
       );
     }
 
+    if (appId === "zcode") {
+      // ZCode 的查重要覆盖数据库已存的 id：从 live 移除过的供应商仍留在数据库，
+      // 只查 live 会漏掉它们，新增同 id 会静默覆盖整行。
+      return Array.from(
+        new Set(
+          [...existingZcodeKeys, ...zcodeLiveProviderIds].filter(
+            (key) => key !== providerId,
+          ),
+        ),
+      );
+    }
+
     return [];
   }, [
     appId,
@@ -1341,6 +1445,8 @@ function ProviderFormFull({
     openclawLiveProviderIds,
     opencodeLiveProviderIds,
     providerId,
+    existingZcodeKeys,
+    zcodeLiveProviderIds,
   ]);
 
   const isProviderKeyLockStateLoading = useMemo(() => {
@@ -1354,6 +1460,9 @@ function ProviderFormFull({
     if (appId === "hermes") {
       return isHermesLiveProviderIdsLoading;
     }
+    if (appId === "zcode") {
+      return isZcodeLiveProviderIdsLoading;
+    }
     return false;
   }, [
     appId,
@@ -1362,6 +1471,7 @@ function ProviderFormFull({
     isHermesLiveProviderIdsLoading,
     isOpenclawLiveProviderIdsLoading,
     isOpencodeLiveProviderIdsLoading,
+    isZcodeLiveProviderIdsLoading,
   ]);
 
   const isProviderKeyLocked = useMemo(() => {
@@ -1374,6 +1484,10 @@ function ProviderFormFull({
     }
     if (appId === "hermes") {
       return hermesLiveProviderIds.includes(providerId);
+    }
+    if (appId === "zcode") {
+      // ZCode 卡片的 key 就是数据库行 id，保存时不会改名，编辑时一律锁定
+      return true;
     }
     return false;
   }, [
@@ -1415,6 +1529,11 @@ function ProviderFormFull({
           error: overridesResult.error,
         }),
       );
+      return;
+    }
+
+    if (agyLiveConfigError) {
+      toast.error(agyLiveConfigError);
       return;
     }
 
@@ -1545,6 +1664,36 @@ function ProviderFormFull({
       ) {
         toast.error(t("hermes.form.providerKeyDuplicate"));
         return;
+      }
+    }
+
+    if (appId === "zcode") {
+      // ZCode 的 providerId 允许字母、数字、连字符、冒号、下划线
+      const zcodeKeyPattern = /^[a-zA-Z0-9:_-]+$/;
+      if (!zcodeForm.zcodeProviderKey.trim()) {
+        toast.error(t("zcode.providerKeyRequired"));
+        return;
+      }
+      if (!zcodeKeyPattern.test(zcodeForm.zcodeProviderKey.trim())) {
+        toast.error(t("zcode.providerKeyInvalid"));
+        return;
+      }
+      if (isProviderKeyLockStateLoading) {
+        toast.error(t("zcode.providerKeyStatusLoading"));
+        return;
+      }
+      if (
+        !isProviderKeyLocked &&
+        additiveExistingProviderKeys.includes(zcodeForm.zcodeProviderKey)
+      ) {
+        toast.error(t("zcode.providerKeyDuplicate"));
+        return;
+      }
+      if (zcodeForm.zcodeApiKeyRequired && !zcodeForm.zcodeApiKey.trim()) {
+        issues.push(t("zcode.apiKeyRequired"));
+      }
+      if (!zcodeForm.zcodeBaseUrl.trim()) {
+        issues.push(t("zcode.baseUrlRequired"));
       }
     }
 
@@ -1889,10 +2038,20 @@ function ProviderFormFull({
       try {
         const envObj = envStringToObj(geminiEnv);
         const configObj = geminiConfig.trim() ? JSON.parse(geminiConfig) : {};
-        const combined = {
+        const combined: Record<string, unknown> = {
           env: envObj,
           config: configObj,
         };
+        // 官方卡没有网关：网关和 Google 登录互斥，不给它留选项
+        const gateway =
+          appId === "agy" && category !== "official"
+            ? agyGatewayToSettings(agyGateway)
+            : undefined;
+        if (gateway) combined.gateway = gateway;
+        // 编辑器显示的 config.json：后端拆出用户改过的全局设置，存行前去掉
+        const liveConfig =
+          appId === "agy" ? parseAgyLiveConfig(agyLiveConfig) : null;
+        if (liveConfig) combined[AGY_LIVE_CONFIG_KEY] = liveConfig;
         settingsConfig = JSON.stringify(combined);
       } catch (err) {
         settingsConfig = values.settingsConfig.trim();
@@ -1949,6 +2108,8 @@ function ProviderFormFull({
       payload.providerKey = openclawForm.openclawProviderKey;
     } else if (appId === "hermes") {
       payload.providerKey = hermesForm.hermesProviderKey;
+    } else if (appId === "zcode") {
+      payload.providerKey = zcodeForm.zcodeProviderKey;
     }
 
     if (isAnyOmoCategory && !payload.presetCategory) {
@@ -2320,6 +2481,21 @@ function ProviderFormFull({
     formBaseUrl: hermesForm.hermesBaseUrl,
   });
 
+  // 使用 API Key 链接 hook (ZCode)
+  const {
+    shouldShowApiKeyLink: shouldShowZcodeApiKeyLink,
+    websiteUrl: zcodeWebsiteUrl,
+    isPartner: isZcodePartner,
+    partnerPromotionKey: zcodePartnerPromotionKey,
+  } = useApiKeyLink({
+    appId: "zcode",
+    category,
+    selectedPresetId,
+    presetEntries,
+    formWebsiteUrl: form.watch("websiteUrl") || "",
+    formBaseUrl: zcodeForm.zcodeBaseUrl,
+  });
+
   // 使用端点测速候选 hook
   const speedTestEndpoints = useSpeedTestEndpoints({
     appId,
@@ -2352,6 +2528,7 @@ function ProviderFormFull({
       }
       if (usesGeminiStyleForm(appId)) {
         resetGeminiConfig({}, {});
+        setAgyGateway(agyGatewayFromSettings(undefined));
         projectGeminiDraft({}, {});
       }
       if (appId === "opencode") {
@@ -2364,6 +2541,9 @@ function ProviderFormFull({
       }
       if (appId === "hermes") {
         hermesForm.resetHermesState();
+      }
+      if (appId === "zcode") {
+        zcodeForm.resetZcodeState();
       }
       return;
     }
@@ -2420,6 +2600,7 @@ function ProviderFormFull({
       const config = (preset.settingsConfig as any)?.config ?? {};
 
       resetGeminiConfig(env, config);
+      setAgyGateway(agyGatewayFromSettings(preset.settingsConfig));
 
       form.reset({
         name: preset.nameKey ? t(preset.nameKey) : preset.name,
@@ -2496,6 +2677,23 @@ function ProviderFormFull({
 
       form.reset({
         name: preset.nameKey ? t(preset.nameKey) : preset.name,
+        websiteUrl: preset.websiteUrl ?? "",
+        settingsConfig: JSON.stringify(config, null, 2),
+        icon: preset.icon ?? "",
+        iconColor: preset.iconColor ?? "",
+      });
+      return;
+    }
+
+    // ZCode preset handling
+    if (appId === "zcode") {
+      const preset = entry.preset as ZCodeProviderPreset;
+      const config = preset.settingsConfig;
+
+      zcodeForm.resetZcodeState(config);
+
+      form.reset({
+        name: preset.name,
         websiteUrl: preset.websiteUrl ?? "",
         settingsConfig: JSON.stringify(config, null, 2),
         icon: preset.icon ?? "",
@@ -2776,6 +2974,64 @@ function ProviderFormFull({
                       </p>
                     )}
                 </div>
+              ) : appId === "zcode" ? (
+                <div className="space-y-2">
+                  <Label htmlFor="zcode-key">
+                    {t("zcode.providerKey", {
+                      defaultValue: "Provider Key",
+                    })}
+                    <span className="text-destructive ml-1">*</span>
+                  </Label>
+                  <ImeSafeInput
+                    id="zcode-key"
+                    value={zcodeForm.zcodeProviderKey}
+                    onValueChange={zcodeForm.setZcodeProviderKey}
+                    normalize={(v) => v.replace(/[^a-zA-Z0-9:_-]/g, "")}
+                    placeholder={t("zcode.providerKeyPlaceholder", {
+                      defaultValue: "my-provider",
+                    })}
+                    disabled={
+                      isProviderKeyLocked || isProviderKeyLockStateLoading
+                    }
+                    className={
+                      (additiveExistingProviderKeys.includes(
+                        zcodeForm.zcodeProviderKey,
+                      ) &&
+                        !isProviderKeyLocked) ||
+                      (zcodeForm.zcodeProviderKey.trim() !== "" &&
+                        !/^[a-zA-Z0-9:_-]+$/.test(zcodeForm.zcodeProviderKey))
+                        ? "border-destructive"
+                        : ""
+                    }
+                  />
+                  {additiveExistingProviderKeys.includes(
+                    zcodeForm.zcodeProviderKey,
+                  ) &&
+                    !isProviderKeyLocked && (
+                      <p className="text-xs text-destructive">
+                        {t("zcode.providerKeyDuplicate")}
+                      </p>
+                    )}
+                  {zcodeForm.zcodeProviderKey.trim() !== "" &&
+                    !/^[a-zA-Z0-9:_-]+$/.test(zcodeForm.zcodeProviderKey) && (
+                      <p className="text-xs text-destructive">
+                        {t("zcode.providerKeyInvalid")}
+                      </p>
+                    )}
+                  {!(
+                    additiveExistingProviderKeys.includes(
+                      zcodeForm.zcodeProviderKey,
+                    ) && !isProviderKeyLocked
+                  ) &&
+                    (zcodeForm.zcodeProviderKey.trim() === "" ||
+                      /^[a-zA-Z0-9:_-]+$/.test(zcodeForm.zcodeProviderKey)) && (
+                      <p className="text-xs text-fg-2">
+                        {isProviderKeyLocked
+                          ? t("zcode.providerKeyLockedHint")
+                          : t("zcode.providerKeyHint")}
+                      </p>
+                    )}
+                </div>
               ) : undefined
             }
           />
@@ -3004,7 +3260,8 @@ function ProviderFormFull({
               onCustomEndpointsChange={setDraftCustomEndpoints}
               autoSelect={endpointAutoSelect}
               onAutoSelectChange={setEndpointAutoSelect}
-              shouldShowModelField={true}
+              // Antigravity 第三方卡的模型在网关选项里填模型 ID；这里的是官方卡的显示名
+              shouldShowModelField={appId !== "agy" || category === "official"}
               model={geminiModel}
               onModelChange={handleGeminiModelChange}
               speedTestEndpoints={speedTestEndpoints}
@@ -3017,6 +3274,15 @@ function ProviderFormFull({
               id="gemini-billing-multiplier"
               value={billingMultiplier}
               onChange={setBillingMultiplier}
+            />
+          )}
+
+          {appId === "agy" && category !== "official" && (
+            <AgyGatewayFields
+              value={agyGateway}
+              onChange={setAgyGateway}
+              apiKey={geminiApiKey}
+              baseUrl={geminiBaseUrl}
             />
           )}
 
@@ -3119,6 +3385,36 @@ function ProviderFormFull({
             />
           )}
 
+          {/* ZCode 专属字段 */}
+          {appId === "zcode" && (
+            <ZCodeFormFields
+              kind={zcodeForm.zcodeKind}
+              onKindChange={zcodeForm.handleZcodeKindChange}
+              name={zcodeForm.zcodeName}
+              onNameChange={zcodeForm.handleZcodeNameChange}
+              apiKey={zcodeForm.zcodeApiKey}
+              onApiKeyChange={zcodeForm.handleZcodeApiKeyChange}
+              category={category}
+              shouldShowApiKeyLink={shouldShowZcodeApiKeyLink}
+              websiteUrl={zcodeWebsiteUrl}
+              isPartner={isZcodePartner}
+              partnerPromotionKey={zcodePartnerPromotionKey}
+              baseUrl={zcodeForm.zcodeBaseUrl}
+              onBaseUrlChange={zcodeForm.handleZcodeBaseUrlChange}
+              providerId={providerId}
+              speedTestEndpoints={speedTestEndpoints}
+              isEndpointModalOpen={isEndpointModalOpen}
+              onEndpointModalToggle={setIsEndpointModalOpen}
+              onCustomEndpointsChange={
+                isEditMode ? undefined : setDraftCustomEndpoints
+              }
+              autoSelect={endpointAutoSelect}
+              onAutoSelectChange={setEndpointAutoSelect}
+              models={zcodeForm.zcodeModels}
+              onModelsChange={zcodeForm.handleZcodeModelsChange}
+            />
+          )}
+
           {/* 配置编辑器：Codex、Claude、Gemini 分别使用不同的编辑器 */}
           {useStackLayout ? (
             settingsConfigErrorField
@@ -3138,10 +3434,17 @@ function ProviderFormFull({
               />
               {settingsConfigErrorField}
             </>
+          ) : appId === "agy" ? (
+            agyLiveConfig.trim() ? (
+              <AgyConfigEditor
+                value={agyLiveConfig}
+                onChange={setAgyLiveConfig}
+                error={agyLiveConfigError}
+              />
+            ) : null
           ) : usesGeminiStyleForm(appId) ? (
             <>
               <GeminiConfigEditor
-                isAgy={appId === "agy"}
                 envValue={geminiEnv}
                 configValue={geminiConfig}
                 onEnvChange={handleGeminiEnvChange}
@@ -3201,7 +3504,9 @@ function ProviderFormFull({
               </div>
               {settingsConfigErrorField}
             </>
-          ) : appId === "openclaw" || appId === "hermes" ? (
+          ) : appId === "openclaw" ||
+            appId === "hermes" ||
+            appId === "zcode" ? (
             <>
               <div className="space-y-2">
                 <Label htmlFor="settingsConfig">
@@ -3222,7 +3527,19 @@ function ProviderFormFull({
   "base_url": "https://api.example.com/v1",
   "api_key": ""
 }`
-                      : `{
+                      : appId === "zcode"
+                        ? `{
+  "name": "my-provider",
+  "kind": "anthropic",
+  "enabled": true,
+  "source": "custom",
+  "options": {
+    "baseURL": "https://api.example.com/anthropic",
+    "apiKey": "your-api-key-here"
+  },
+  "models": {}
+}`
+                        : `{
   "baseUrl": "https://api.example.com/v1",
   "apiKey": "your-api-key-here",
   "api": "openai-completions",

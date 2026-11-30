@@ -8,9 +8,13 @@ import type { CodexLoginMethod, ManagedLoginMethod } from "@/lib/api/auth";
 import { deliverLoginLink, readAuthOpenBrowser } from "@/lib/authLoginLink";
 import { copyText } from "@/lib/clipboard";
 import {
+  agyAuthStatusQuery,
   invalidateAgyLoginCaches,
+  invalidateAgyQuotaCaches,
   subscriptionKeys,
+  syncAgyLoginOnWindowFocus,
 } from "@/lib/query/subscription";
+import { subscribeWindowFocus } from "@/lib/windowActivity";
 import type {
   ManagedAuthAccount,
   ManagedAuthProvider,
@@ -24,6 +28,11 @@ type LoginRequest = {
   generation: number;
   loginMethod?: ManagedLoginMethod;
 };
+
+export interface CompletedManagedLogin {
+  account: ManagedAuthAccount;
+  created: boolean;
+}
 
 export interface ManagedAuthOptions {
   /** 登录完成、账号已收录（状态已刷新）后回调，参数是这次登上的账号 */
@@ -44,6 +53,8 @@ export function useManagedAuth(
   const [deviceCode, setDeviceCode] =
     useState<ManagedAuthDeviceCodeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lastCompletedLogin, setLastCompletedLogin] =
+    useState<CompletedManagedLogin | null>(null);
 
   const pollingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(
     null,
@@ -66,19 +77,27 @@ export function useManagedAuth(
     queryKey,
     queryFn: () => authApi.authGetStatus(authProvider),
     staleTime: 30000,
+    // agy 的登录可能在外部终端被 /logout、/login 换掉：回到窗口时重读钥匙串同步「agy 在用」徽标。
+    ...(authProvider === "agy_oauth"
+      ? { refetchOnWindowFocus: agyAuthStatusQuery.refetchOnWindowFocus }
+      : {}),
     // A rejected xAI refresh token is persisted as `requires_reauth` by the
     // proxy hot path. Periodically refresh local status so an already-open Auth
     // Center stops showing the account as logged in without requiring a reload.
     // WorkBuddy auto-absorbs the desktop app's current sign-in on every status
     // read, so poll while the Auth Center is open to surface a freshly logged-in
     // account (and refresh its snapshot) without a manual "import" click.
-    // CodeBuddy 的当前账号可能在 CLI 里被换掉（/login、/logout），同样定期刷新。
+    // CodeBuddy 与 Antigravity 的当前账号可能在终端/外部被换掉，定期本地刷新状态（不发网络请求）。
     refetchInterval:
-      authProvider === "xai_oauth" || authProvider === "codebuddy_oauth"
-        ? 15_000
-        : authProvider === "workbuddy_account"
-          ? 5_000
-          : false,
+      pollingState === "polling"
+        ? false
+        : authProvider === "xai_oauth" ||
+            authProvider === "codebuddy_oauth" ||
+            authProvider === "agy_oauth"
+          ? 15_000
+          : authProvider === "workbuddy_account"
+            ? 5_000
+            : false,
   });
 
   const stopPolling = useCallback(() => {
@@ -109,7 +128,7 @@ export function useManagedAuth(
           authProvider,
           deviceCode,
         );
-        if (!cancelled) {
+        if (!cancelled || authProvider === "agy_oauth") {
           await queryClient.invalidateQueries({
             queryKey: ["managed-auth-status", authProvider],
           });
@@ -136,6 +155,14 @@ export function useManagedAuth(
     },
     [cancelBackendFlow],
   );
+
+  useEffect(() => {
+    if (authProvider !== "agy_oauth") return;
+    // windowActivity 仅在隐藏/最小化时切换 focusManager，从外部终端切回可见窗口时需显式监听窗口焦点。
+    return subscribeWindowFocus(() => {
+      void syncAgyLoginOnWindowFocus(queryClient);
+    });
+  }, [authProvider, queryClient]);
 
   useEffect(() => {
     return () => {
@@ -225,10 +252,31 @@ export function useManagedAuth(
             activeDeviceCodeRef.current = null;
             flowGenerationRef.current += 1;
             const completionGeneration = flowGenerationRef.current;
+            const previousIds = new Set(
+              (
+                queryClient.getQueryData<ManagedAuthStatus>(queryKey)
+                  ?.accounts ?? []
+              ).map((item) => item.id),
+            );
+            const created = !previousIds.has(newAccount.id);
+            setLastCompletedLogin({ account: newAccount, created });
             setPollingState("success");
-            await refetchStatus();
+            const refreshedStatus = await refetchStatus();
             await queryClient.invalidateQueries({ queryKey });
+            if (authProvider === "agy_oauth") {
+              await invalidateAgyLoginCaches(queryClient);
+            }
             if (completionGeneration !== flowGenerationRef.current) return;
+            if (authProvider === "agy_oauth") {
+              const nextStatus =
+                refreshedStatus.data ??
+                queryClient.getQueryData<ManagedAuthStatus>(queryKey);
+              await invalidateAgyQuotaCaches(
+                queryClient,
+                nextStatus?.default_account_id ?? null,
+              );
+              if (completionGeneration !== flowGenerationRef.current) return;
+            }
             onLoginCompleteRef.current?.(newAccount);
             setPollingState("idle");
             setDeviceCode(null);
@@ -288,6 +336,7 @@ export function useManagedAuth(
       setPollingState("idle");
       setDeviceCode(null);
       setError(null);
+      setLastCompletedLogin(null);
       queryClient.setQueryData(queryKey, {
         provider: authProvider,
         authenticated: false,
@@ -358,23 +407,12 @@ export function useManagedAuth(
     mutationFn: (accountId: string) =>
       authApi.authSetDefaultAccount(authProvider, accountId),
     onSuccess: async () => {
-      // Antigravity 的「默认」就是 agy 的全局登录：切完提醒已经开着的 agy 还用原来的号
       if (authProvider === "agy_oauth") {
-        const running = await authApi.agyAccountIsRunning().catch(() => false);
-        if (running) {
-          toast.warning(
-            t("authCenter.agy.switchedWhileRunning", {
-              defaultValue:
-                "已切换。检测到 agy 正在运行：已打开的 agy 仍用原账号，还可能把原账号写回去，请退出后重新打开。",
-            }),
-          );
-        } else {
-          toast.success(
-            t("authCenter.agy.switched", {
-              defaultValue: "已切换，新开的 agy 会使用这个账号。",
-            }),
-          );
-        }
+        toast.success(
+          t("authCenter.agy.switched", {
+            defaultValue: "已切换，若 Antigravity 正在运行，重启后生效。",
+          }),
+        );
         return;
       }
       await refetchStatus();
@@ -404,6 +442,7 @@ export function useManagedAuth(
       setPollingState("idle");
       setDeviceCode(null);
       setError(null);
+      setLastCompletedLogin(null);
       stopPolling();
       void queueBackendCancellation(previousDeviceCode).then(() => {
         if (generation !== flowGenerationRef.current) return;
@@ -452,6 +491,7 @@ export function useManagedAuth(
     setPollingState("idle");
     setDeviceCode(null);
     setError(null);
+    setLastCompletedLogin(null);
     return queueBackendCancellation(previousDeviceCode);
   }, [queueBackendCancellation, stopPolling]);
 
@@ -494,6 +534,7 @@ export function useManagedAuth(
     pollingState,
     deviceCode,
     error,
+    lastCompletedLogin,
     isPolling: pollingState === "polling",
     isAddingAccount: startLoginMutation.isPending || pollingState === "polling",
     isRemovingAccount: removeAccountMutation.isPending,
