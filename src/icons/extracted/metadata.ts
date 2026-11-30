@@ -171,6 +171,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["tokenflux", "flux", "aggregator", "relay", "claude", "codex"],
     defaultColor: "currentColor",
   },
+  atlara: {
+    name: "atlara",
+    displayName: "Atlara",
+    category: "ai-provider",
+    keywords: ["atlara", "local-first", "open models", "deepseek"],
+    defaultColor: "currentColor",
+  },
   genesis: {
     name: "genesis",
     displayName: "Genesis",
