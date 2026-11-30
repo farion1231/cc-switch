@@ -2248,9 +2248,12 @@ mod tests {
             let dir = root.path().join(dir_name);
             std::fs::create_dir_all(&dir).unwrap();
             let script = dir.join("agy_like.cmd");
+            // echo 的参数不能直接内插 `%~2`：值为 `a & b` 时 cmd 会在 echo 行里把 `&`
+            // 当命令分隔符切开（'b]' is not recognized...）。先用带引号的 `set` 存下来，
+            // 再经延迟展开输出——延迟展开发生在解析之后，值里的特殊字符不会再被解析。
             std::fs::write(
                 &script,
-                "@echo off\r\nsetlocal EnableDelayedExpansion\r\necho RAN:[%~1]:[%~2]\r\n@exit /b 0\r\n",
+                "@echo off\r\nsetlocal EnableDelayedExpansion\r\nset \"ARG2=%~2\"\r\necho RAN:[%~1]:[!ARG2!]\r\n@exit /b 0\r\n",
             )
             .unwrap();
 
