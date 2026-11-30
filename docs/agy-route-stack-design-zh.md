@@ -1,6 +1,6 @@
 # Antigravity 的路由模式和聚合模式（设计稿）
 
-> 状态：第一、四期已提交，第二期已写完未提交，第三期未做。基于 agy CLI 1.5.20 / 桌面版 2.36.0 的实测，以及本仓 Claude Code、Codex、Claude Desktop 的路由和 Stack 实现（`mode/controller.rs`、`mode/stack.rs`、`mode/contract.rs`、`proxy/handlers.rs`）。2026-11-29 跑过一轮实测，结果见文末「实测结果」，正文已按结果改过；还剩一项没测成。
+> 状态：第一、二、四期已提交，第三期未做。基于 agy CLI 1.5.20 / 桌面版 2.36.0 的实测，以及本仓 Claude Code、Codex、Claude Desktop 的路由和 Stack 实现（`mode/controller.rs`、`mode/stack.rs`、`mode/contract.rs`、`proxy/handlers.rs`）。2026-11-29 跑过一轮实测，结果见文末「实测结果」，正文已按结果改过；还剩一项没测成。
 
 ## 一句话
 
@@ -180,7 +180,7 @@ CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open`
 1. **路由，无故障转移**：入口、`AgyAdapter`、契约、模式切换、分离、托盘、前端能力表。和 Claude Desktop 一样先不建 `proxy_config` 行，不碰 schema。
    - 状态（2026-11-29）：已提交（8fe510e2e）。代理这一份成功用量暂不记（会话导入已记，避免重复），失败请求照常记。官方卡、没 Key、自定义 CA 的卡不能当路由。真机端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱，不改 HOME）通过：`agy models` 拿到代理代答的模型表；PackyCode（genai）、rc（genai）、DeepSeek（openai）经路由都回了 `pong`；PackyCode → rc 换路由 `config.json` 逐字节不变；换到 openai 改写了文件；回到直连写回 PackyCode 的地址和 Key，占位符清干净。
 2. **故障转移 + 用量**：`proxy_config` 加 agy（schema 迁移）、同协议队列、用量去重。
-   - 状态（2026-11-29）：代码已写完，单测通过，未提交。openai 的用量没做时间线，成功请求仍只靠会话导入（理由见「用量」）。端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱，上游换成本地桩）核过 genai 带工具调用和子代理的对话：267 个生成请求拼出的 ID 和会话日志逐步对上。又经真机本地路由跑了选变体的对话（`gemini-3.5-flash@high`、`@low`、`gemini-3.6-flash@high` 和不带变体各一轮，各含一次工具调用）：代理 8 个请求记 8 行、模型去掉标记，导入全部跳过；删掉代理行只靠导入，Token 和金额与代理一致。agy 在会话日志里记的是带标记的 ID（`gemini-3.5-flash@high`），导入原先把它原样存进 `model`，按模型统计会分成两个，已改成 `model` 去标记、`request_model` 留标记（openai 成功请求只靠导入，必然走这条）。故障转移的真机切换没测。
+   - 状态（2026-11-29）：已提交（6e43b45ca）。openai 的用量没做时间线，成功请求仍只靠会话导入（理由见「用量」）。端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱，上游换成本地桩）核过 genai 带工具调用和子代理的对话：267 个生成请求拼出的 ID 和会话日志逐步对上。又经真机本地路由跑了选变体的对话（`gemini-3.5-flash@high`、`@low`、`gemini-3.6-flash@high` 和不带变体各一轮，各含一次工具调用）：代理 8 个请求记 8 行、模型去掉标记，导入全部跳过；删掉代理行只靠导入，Token 和金额与代理一致。agy 在会话日志里记的是带标记的 ID（`gemini-3.5-flash@high`），导入原先把它原样存进 `model`，按模型统计会分成两个，已改成 `model` 去标记、`request_model` 留标记（openai 成功请求只靠导入，必然走这条）。故障转移也经真机本地路由跑过（上游两个本地桩，队列第一家只回 503、第二家正常，各跑一轮带工具调用的对话）：每个请求先打第一家拿到 503、转到第二家成功，用量只记成功那一行、记在第二家名下，`config.json` 全程逐字节不变；写回路由后 `proxy_route` 换成第二家、直连指针和文件都不动，退出路由写回直连那家（第一家）的地址和 Key。开着故障转移时请求按队列顺序走、不看当前路由，所以写回之后第一家照样先试，失败到熔断阈值（默认 4 次）后才跳过它，和其它应用一样。路由写回要 app handle，测试里没有，这一步手动调 `record_failover_route` 代替，后台写回本身由 `mode_tests` 里的 Claude 用例覆盖。
 3. **聚合**：id 编码、成员发布和灰显、URI 解析。
 4. **推理强度变体**：模型选项加档位、变体发布、代理覆盖强度字段。
    - 状态（2026-11-29）：先于第二、三期做完，已提交（5561726ab）。真机端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱）通过：`agy models` 列出变体；PackyCode（genai）`gemini-4-argon@high`、`@low` 和 DeepSeek（openai）`deepseek-flash@max` 都回了 `pong`；抓包桩看到代理发出的是去掉标记的模型，genai 带 `thinkingLevel: HIGH`、没有 `thinkingBudget`，openai 带 `reasoning_effort: max`；没选变体的请求原样（genai 仍是 agy 自己的 `thinkingBudget: 1024`，openai 不带强度）；回到直连模型表不带变体。聚合（第三期）做的时候变体 ID 叠在成员前缀后面，即 `ccs-<成员>--<模型>@<档位>`。
