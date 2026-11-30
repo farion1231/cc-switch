@@ -861,6 +861,23 @@ fn unique_temp_path(stem: &str, ext: &str) -> PathBuf {
     ))
 }
 
+/// 写只有本人能读、写、执行的启动脚本（0700）：脚本里可能带代理的账号密码，Linux 的 `/tmp`
+/// 别的用户也能列出和读取。路径由 [`unique_temp_path`] 生成，`create_new` 不会跟随别人预先放好的文件。
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn write_private_script(path: &Path, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(path)
+        .map_err(|e| format!("写入启动脚本失败: {e}"))?;
+    file.write_all(content.as_bytes())
+        .map_err(|e| format!("写入启动脚本失败: {e}"))
+}
+
 /// 根据平台打开终端运行 `launch`。
 fn launch_provider_terminal(launch: &ProviderLaunch, cwd: Option<&Path>) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -1336,6 +1353,7 @@ fn build_macos_ghostty_applescript(script_file: &std::path::Path) -> String {
 set was_running to application "Ghostty" is running
 if was_running then
     tell application "Ghostty"
+        activate
         new window with configuration {{command:launcher_command}}
     end tell
 else
@@ -1915,6 +1933,8 @@ fn wt_terminal_command(program_str: &str, args: &[&str]) -> std::process::Comman
 /// 把完整路径作为 UTF-16 参数直接交给终端，也不经过代码页解码（#8034 只影响 .bat 的
 /// 文件字节）。窗口用 `/K`、`-NoExit` 保持打开，命令退出后用户仍看得到输出。cmd 分支
 /// 给路径多包一层双引号并经外层转义交给 `cmd /K`，用户名带 `&`、`(`、`)`、`%` 等字符时也能跑。
+/// `envs` 加给启动的终端（`start` 会继承；旧版 Windows Terminal 的新标签不一定继承），
+/// `env_removals` 从中删掉。
 ///
 /// **Security**：`program` 与 `args` 会原样交给终端执行，调用方必须保证内容可信
 /// （当前只由后端用已探测的二进制路径调用）。
@@ -1922,24 +1942,29 @@ fn wt_terminal_command(program_str: &str, args: &[&str]) -> std::process::Comman
 pub(crate) fn launch_terminal_command(
     program: &Path,
     args: &[&str],
+    envs: &[(&str, &str)],
     env_removals: &[&str],
 ) -> Result<(), String> {
     let program_str = program.to_string_lossy().to_string();
     let preferred = crate::settings::get_preferred_terminal();
     let terminal = preferred.as_deref().unwrap_or("cmd");
+    let run = |mut command: std::process::Command, terminal_name: &str| {
+        command.envs(envs.iter().copied());
+        run_terminal_command(command, terminal_name, env_removals)
+    };
 
     let result = match terminal {
         "powershell" => {
             let command = powershell_terminal_command(&program_str, args);
-            run_terminal_command(command, "PowerShell", env_removals)
+            run(command, "PowerShell")
         }
         "wt" => {
             let command = wt_terminal_command(&program_str, args);
-            run_terminal_command(command, "Windows Terminal", env_removals)
+            run(command, "Windows Terminal")
         }
         _ => {
             let command = cmd_terminal_command(&program_str, args);
-            run_terminal_command(command, "cmd", env_removals)
+            run(command, "cmd")
         }
     };
 
@@ -1949,7 +1974,7 @@ pub(crate) fn launch_terminal_command(
             result.as_ref().err()
         );
         let command = cmd_terminal_command(&program_str, args);
-        return run_terminal_command(command, "cmd", env_removals);
+        return run(command, "cmd");
     }
     result
 }
@@ -1971,6 +1996,47 @@ fn windows_powershell_program(path: &str) -> &'static str {
     }
 }
 
+#[cfg_attr(windows, allow(dead_code))]
+fn build_running_unix_script(
+    script_file: &Path,
+    command_line: &str,
+    label: &str,
+    exit_file: Option<&Path>,
+) -> String {
+    let cleanup = shell_single_quote(&format!(
+        "rm -f -- {}",
+        shell_single_quote(&script_file.to_string_lossy())
+    ));
+    let exit_record = exit_file
+        .map(|path| {
+            let exit_q = shell_single_quote(&path.to_string_lossy());
+            let tmp_q = shell_single_quote(&format!("{}.tmp", path.to_string_lossy()));
+            format!(
+                "_cc_switch_rc=$?\nprintf '%s\\n' \"$_cc_switch_rc\" > {tmp_q} && mv -f {tmp_q} {exit_q} || rm -f -- {tmp_q}\n"
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "#!/usr/bin/env sh\ntrap {cleanup} EXIT\ncd \"$HOME\" 2>/dev/null || true\necho \"[cc-switch] Starting: {label}\"\necho \"\"\n{command_line}\n{exit_record}echo \"\"\necho \"[cc-switch] Command exited. Press Enter to close.\"\nread -r _\n"
+    )
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn build_running_windows_bat(command_line: &str, label: &str, exit_file: Option<&Path>) -> String {
+    let exit_record = exit_file
+        .map(|path| {
+            let escaped = path.to_string_lossy().replace('%', "%%");
+            let tmp = format!("{escaped}.tmp");
+            format!(
+                "set \"_CC_SWITCH_RC=%ERRORLEVEL%\"\r\n(echo %_CC_SWITCH_RC%)>\"{tmp}\"\r\nmove /y \"{tmp}\" \"{escaped}\" >nul 2>&1 || del \"{tmp}\" >nul 2>&1\r\n"
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "@echo off\r\ncd /d \"%USERPROFILE%\" 2>nul\r\necho [cc-switch] Starting: {label}\r\necho.\r\n{command_line}\r\n{exit_record}echo.\r\necho [cc-switch] Command exited. Press any key to close.\r\npause >nul\r\ndel \"%~f0\" >nul 2>&1\r\n"
+    )
+}
+
 /// 打开用户首选终端并在其中执行一段可信命令脚本。脚本尾部 `read -r` / `pause`
 /// 是刻意设计的——让命令退出后窗口不要瞬间关闭，用户才看得到 `command
 /// not found` / `ModuleNotFoundError` 这类诊断信息。
@@ -1978,37 +2044,24 @@ fn windows_powershell_program(path: &str) -> &'static str {
 /// **Security**：`command_line` 会被原样拼进 shell/batch 脚本，调用方必须
 /// 保证它是可信字符串（当前只由后端硬编码调用）。
 pub(crate) fn launch_terminal_running(command_line: &str, label: &str) -> Result<(), String> {
-    let temp_dir = std::env::temp_dir();
-    let pid = std::process::id();
+    launch_terminal_running_with_exit_file(command_line, label, None)
+}
 
+pub(crate) fn launch_terminal_running_with_exit_file(
+    command_line: &str,
+    label: &str,
+    exit_file: Option<&Path>,
+) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let (script_file, script_content) = {
-        let file = temp_dir.join(format!("cc_switch_{}_{}.sh", label, pid));
-        let content = format!(
-            r#"#!/usr/bin/env sh
-trap 'rm -f "{script_path}"' EXIT
-echo "[cc-switch] Starting: {label}"
-echo ""
-{cmd}
-echo ""
-echo "[cc-switch] Command exited. Press Enter to close."
-read -r _
-"#,
-            script_path = file.display(),
-            label = label,
-            cmd = command_line,
-        );
+        let file = unique_temp_path(&format!("cc_switch_{label}"), "sh");
+        let content = build_running_unix_script(&file, command_line, label, exit_file);
         (file, content)
     };
 
     #[cfg(target_os = "macos")]
     {
-        use std::os::unix::fs::PermissionsExt;
-
-        std::fs::write(&script_file, &script_content)
-            .map_err(|e| format!("写入启动脚本失败: {e}"))?;
-        std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("设置脚本权限失败: {e}"))?;
+        write_private_script(&script_file, &script_content)?;
 
         let preferred = crate::settings::get_preferred_terminal();
         let terminal = preferred.as_deref().unwrap_or("terminal");
@@ -2025,26 +2078,27 @@ read -r _
             _ => launch_macos_terminal_app(&script_file),
         };
 
-        if result.is_err() && terminal != "terminal" {
+        let final_result = if result.is_err() && terminal != "terminal" {
             log::warn!(
                 "首选终端 {} 启动失败，回退到 Terminal.app: {:?}",
                 terminal,
                 result.as_ref().err()
             );
-            return launch_macos_terminal_app(&script_file);
+            launch_macos_terminal_app(&script_file)
+        } else {
+            result
+        };
+        if final_result.is_err() {
+            let _ = std::fs::remove_file(&script_file);
         }
-        result
+        final_result
     }
 
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
 
-        std::fs::write(&script_file, &script_content)
-            .map_err(|e| format!("写入启动脚本失败: {e}"))?;
-        std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("设置脚本权限失败: {e}"))?;
+        write_private_script(&script_file, &script_content)?;
 
         let preferred = crate::settings::get_preferred_terminal();
         let terminals_to_try = linux_terminal_candidates(preferred.as_deref());
@@ -2081,12 +2135,8 @@ read -r _
         let preferred = crate::settings::get_preferred_terminal();
         let terminal = preferred.as_deref().unwrap_or("cmd");
 
-        let bat_file = temp_dir.join(format!("cc_switch_{}_{}.bat", label, pid));
-        let content = format!(
-            "@echo off\r\necho [cc-switch] Starting: {label}\r\necho.\r\n{cmd}\r\necho.\r\necho [cc-switch] Command exited. Press any key to close.\r\npause >nul\r\ndel \"%~f0\" >nul 2>&1\r\n",
-            label = label,
-            cmd = command_line,
-        );
+        let bat_file = unique_temp_path(&format!("cc_switch_{label}"), "bat");
+        let content = build_running_windows_bat(command_line, label, exit_file);
         std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
         let bat_path = bat_file.to_string_lossy();
@@ -2128,7 +2178,7 @@ read -r _
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
-        let _ = (temp_dir, pid, command_line, label);
+        let _ = (command_line, label, exit_file);
         Err("不支持的操作系统".to_string())
     }
 }
@@ -2910,8 +2960,63 @@ mod tests {
 
         let ghostty = build_macos_ghostty_applescript(p);
         assert!(ghostty.contains(expected_sh));
-        assert!(ghostty.contains("new window with configuration {command:launcher_command}"));
+        assert!(ghostty.contains(
+            "tell application \"Ghostty\"\n        activate\n        new window with configuration {command:launcher_command}"
+        ));
         assert!(ghostty.contains("--initial-command="));
+    }
+
+    #[test]
+    fn running_scripts_set_home_cwd_quote_cleanup_and_record_exit_status() {
+        let script = Path::new("/tmp/it's dir/cc_switch_agy_login_1.sh");
+        let exit_file = Path::new("/tmp/it's dir/exit.status");
+        let unix = build_running_unix_script(script, "agy", "agy_login", Some(exit_file));
+        assert!(unix.contains("cd \"$HOME\" 2>/dev/null || true\n"));
+        assert!(unix.contains("trap 'rm -f -- '\"'\"'/tmp/it'\"'\"'\"'\"'\"'\"'\"'\"'s dir/cc_switch_agy_login_1.sh'\"'\"'' EXIT"));
+        let rc_pos = unix.find("_cc_switch_rc=$?").unwrap();
+        let prompt_pos = unix.find("Press Enter to close.").unwrap();
+        assert!(rc_pos < prompt_pos);
+        assert!(unix.contains("mv -f"));
+
+        let bat = build_running_windows_bat(
+            "agy",
+            "agy_login",
+            Some(Path::new(r"C:\Temp\exit%1.status")),
+        );
+        assert!(bat.contains("cd /d \"%USERPROFILE%\" 2>nul\r\n"));
+        let err_pos = bat.find("set \"_CC_SWITCH_RC=%ERRORLEVEL%\"").unwrap();
+        let bat_prompt_pos = bat.find("Press any key to close.").unwrap();
+        assert!(err_pos < bat_prompt_pos);
+        assert!(bat.contains(r#"move /y "C:\Temp\exit%%1.status.tmp" "C:\Temp\exit%%1.status""#));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn running_unix_script_executes_cleanup_and_exit_file_recording() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let tricky = dir.path().join("it's dir");
+        std::fs::create_dir_all(&tricky).unwrap();
+        let script = tricky.join("run.sh");
+        let exit_file = tricky.join("exit.status");
+        let content =
+            build_running_unix_script(&script, "(exit 42)", "test_exit", Some(&exit_file));
+        std::fs::write(&script, content).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut child = std::process::Command::new("sh")
+            .arg(&script)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(std::fs::read_to_string(&exit_file).unwrap().trim(), "42");
+        assert!(!script.exists(), "EXIT trap should remove script");
     }
 
     #[test]

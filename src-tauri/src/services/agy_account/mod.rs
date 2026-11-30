@@ -21,7 +21,7 @@ pub mod identity;
 pub mod keychain;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -158,6 +158,27 @@ pub struct LoginStart {
     /// 桌面端模式：开始时钥匙串里就有一份没收录过的登录，第一次轮询会直接收录它，
     /// 桌面端不需要再登录，也不用打开。
     pub already_signed_in: bool,
+    /// 终端模式：终端里的 agy 退出后，启动脚本把退出码写到这里；轮询看到它就立刻结束这次登录，
+    /// 不用干等超时。桌面端模式不开终端，为 `None`。
+    pub exit_status_file: Option<PathBuf>,
+}
+
+/// 终端里 agy 的退出码文件。登录流程结束（完成、取消、超时、被丢弃）时随之删掉。
+struct ExitStatusFile(PathBuf);
+
+impl ExitStatusFile {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!(
+            "cc_switch_agy_exit_{}.status",
+            uuid::Uuid::new_v4()
+        )))
+    }
+}
+
+impl Drop for ExitStatusFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// 取消或超时且钥匙串仍为空时要写回的原登录。
@@ -173,6 +194,7 @@ struct PendingLogin {
     baseline: Option<String>,
     restore: Option<RestoreLogin>,
     saw_logged_out: bool,
+    exit_status: Option<ExitStatusFile>,
     deadline: Instant,
 }
 
@@ -341,6 +363,8 @@ impl AgyAccountManager {
             }
         };
         let flow_id = uuid::Uuid::new_v4().to_string();
+        let exit_status = clear_keychain.then(ExitStatusFile::new);
+        let exit_status_file = exit_status.as_ref().map(|file| file.0.clone());
         let mut pending = self.pending.lock().await;
         pending.insert(
             flow_id.clone(),
@@ -348,6 +372,7 @@ impl AgyAccountManager {
                 baseline,
                 restore,
                 saw_logged_out,
+                exit_status,
                 deadline: Instant::now() + LOGIN_TIMEOUT,
             },
         );
@@ -355,13 +380,27 @@ impl AgyAccountManager {
             flow_id,
             expires_in: LOGIN_TIMEOUT.as_secs(),
             already_signed_in,
+            exit_status_file,
         })
+    }
+
+    /// 「重新打开终端」：给进行中的终端登录换一个新的退出码文件并返回它。旧终端里的 agy 之后退出
+    /// 只会写旧文件，不会把这次登录判成失败。没有进行中的终端登录时返回 `None`。
+    pub async fn renew_login_exit_file(&self) -> Option<PathBuf> {
+        let mut pending = self.pending.lock().await;
+        let entry = pending
+            .values_mut()
+            .find(|entry| entry.exit_status.is_some() && Instant::now() < entry.deadline)?;
+        let file = ExitStatusFile::new();
+        let path = file.0.clone();
+        entry.exit_status = Some(file);
+        Some(path)
     }
 
     /// 钥匙串里还是开始时那份（或没登录）时返回 `Ok(None)`；换成认得出的登录（或观察到登出后
     /// 重新登录同一账号，或开始时就有没收录过的登录）就收录、同步回退文件与 Desktop scope 并返回它。
     pub async fn poll_login(&self, flow_id: &str) -> Result<Option<AgyAccount>, AppError> {
-        let (baseline, saw_logged_out) = {
+        let (baseline, saw_logged_out, exit_status_file) = {
             let mut pending = self.pending.lock().await;
             let Some(entry) = pending.get(flow_id) else {
                 return Err(login_ended());
@@ -373,8 +412,36 @@ impl AgyAccountManager {
                     .await;
                 return Err(login_ended());
             }
-            (entry.baseline.clone(), entry.saw_logged_out)
+            (
+                entry.baseline.clone(),
+                entry.saw_logged_out,
+                entry.exit_status.as_ref().map(|file| file.0.clone()),
+            )
         };
+        if let Some(account) = self
+            .poll_live_login(flow_id, baseline, saw_logged_out)
+            .await?
+        {
+            return Ok(Some(account));
+        }
+        // 先看钥匙串再看退出码：agy 登完马上退出时，上面已经收录，不会误报。
+        if let Some(error) = exit_status_file.as_deref().and_then(read_exit_status_error) {
+            let ended = self.pending.lock().await.remove(flow_id);
+            // 和取消一样：钥匙串还空着就写回开始时暂存的原登录
+            self.restore_if_empty(ended.and_then(|entry| entry.restore))
+                .await;
+            return Err(error);
+        }
+        Ok(None)
+    }
+
+    /// 看钥匙串里有没有这次要的新登录；有就收录、结束这次登录并返回它。
+    async fn poll_live_login(
+        &self,
+        flow_id: &str,
+        baseline: Option<String>,
+        saw_logged_out: bool,
+    ) -> Result<Option<AgyAccount>, AppError> {
         let result = {
             let mut store = self.store.lock().await;
             let live = match self.read_live(&store, false).await {
@@ -493,7 +560,17 @@ impl AgyAccountManager {
     }
 
     /// 把 agy 的全局登录换成这个账号。已经是它且没有未完成的切换时什么都不写。
+    ///
+    /// 切成功后丢掉进行中的「添加账号」：钥匙串已经换成切过去的号，轮询会把它误当成新登录。
+    /// 开始加号时暂存的原登录已收进账号表（认不出的写进了 stash），钥匙串也不再是空的，丢掉不会
+    /// 弄丢登录。切换失败时不动，取消或超时仍能写回原登录。
     pub async fn switch_to(&self, account_id: &str) -> Result<(), AppError> {
+        self.switch_to_inner(account_id).await?;
+        self.pending.lock().await.clear();
+        Ok(())
+    }
+
+    async fn switch_to_inner(&self, account_id: &str) -> Result<(), AppError> {
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
         }
@@ -674,9 +751,13 @@ impl AgyAccountManager {
         let Some(raw) = raw else {
             return Ok((None, LiveLogin::None));
         };
-        let Some(credential) = keychain::decode(&raw)
-            .ok()
-            .filter(|credential| refresh_token_of(credential).is_some())
+        let decoded = keychain::decode(&raw).ok();
+        // agy 1.5 `/logout` 后条目里只剩元信息（writer_id、auth_method），按未登录处理：
+        // 不暂存进 stash，「添加账号」也不把它当原登录暂存、写回。
+        if decoded.as_ref().is_some_and(is_logged_out_metadata) {
+            return Ok((None, LiveLogin::None));
+        }
+        let Some(credential) = decoded.filter(|credential| refresh_token_of(credential).is_some())
         else {
             return Ok((Some(raw.clone()), LiveLogin::Unrecognized(raw)));
         };
@@ -830,6 +911,46 @@ fn refresh_token_of(credential: &Value) -> Option<&str> {
         .pointer("/token/refresh_token")
         .and_then(Value::as_str)
         .filter(|token| !token.is_empty())
+}
+
+/// agy 1.5 `/logout` 后钥匙串可能留下不带令牌的元信息 JSON（如 writer_id / auth_method）。
+/// 带 refresh token 或 access token 的都不算；`token` 是别的形状的仍按认不出的格式暂存。
+fn is_logged_out_metadata(credential: &Value) -> bool {
+    if !credential.is_object() {
+        return false;
+    }
+    if refresh_token_of(credential).is_some()
+        || credential
+            .pointer("/token/access_token")
+            .and_then(Value::as_str)
+            .is_some_and(|token| !token.is_empty())
+    {
+        return false;
+    }
+    match credential.get("token") {
+        None | Some(Value::Null) => true,
+        Some(Value::Object(map)) => map.is_empty(),
+        _ => false,
+    }
+}
+
+/// 终端里的 agy 退出后写下的退出码：读到就说明终端已经结束、这次登录不会完成了。
+fn read_exit_status_error(path: &Path) -> Option<AppError> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    match raw.trim().parse::<i32>() {
+        Ok(0) | Err(_) => Some(AppError::localized(
+            "agy.account.login_not_completed",
+            "终端里的 agy 已退出，但还没有完成登录",
+            "agy in the terminal exited before sign-in completed.",
+        )),
+        Ok(code) => Some(AppError::localized(
+            "agy.account.login_command_failed",
+            format!("终端里的 agy 异常退出（退出码 {code}），请查看终端窗口里的提示后重试"),
+            format!(
+                "agy in the terminal exited with code {code}. Check the terminal window and try again."
+            ),
+        )),
+    }
 }
 
 /// agy 1.5 起写进钥匙串的邮箱（替代了 id_token）；没有 `id_token_email` 时兜底从 `id_token` 解出 `email`。
