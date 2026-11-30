@@ -56,6 +56,7 @@ describe("SessionSyncDialog", () => {
       true,
     );
     vi.restoreAllMocks();
+    Element.prototype.scrollIntoView ??= vi.fn();
     dialog.open.mockReset();
   });
 
@@ -72,9 +73,13 @@ describe("SessionSyncDialog", () => {
       target: { value: "shared test passphrase" },
     });
     expect(screen.getByRole("button", { name: "上传加密修订" })).toBeDisabled();
-    fireEvent.change(screen.getByRole("combobox"), {
-      target: { value: session.sourcePath },
-    });
+    await userEvent.click(screen.getByRole("combobox"));
+    expect(
+      screen.queryByRole("option", { name: /Other tool/ }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("option", { name: /Portable conversation/ }),
+    );
     await userEvent.click(screen.getByRole("button", { name: "上传加密修订" }));
     await waitFor(() =>
       expect(upload).toHaveBeenCalledWith(
