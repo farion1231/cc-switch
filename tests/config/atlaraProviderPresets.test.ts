@@ -16,7 +16,7 @@ describe("Atlara presets", () => {
     const preset = find(providerPresets);
     expect(preset?.apiFormat).toBe("anthropic");
     expect(preset?.apiKeyUrl).toBe("https://cloud.atlara.ai");
-    expect(preset?.settingsConfig.env).toMatchObject({
+    expect((preset!.settingsConfig as any).env).toMatchObject({
       ANTHROPIC_BASE_URL: "https://api.atlara.ai",
       ANTHROPIC_AUTH_TOKEN: "",
       ANTHROPIC_MODEL: "DeepSeek-V4.1-Flash",
