@@ -211,6 +211,34 @@ pub(crate) fn transcript_files() -> Vec<(String, PathBuf)> {
     transcript_files_in_roots(&session_roots())
 }
 
+/// Session usage can survive in a conversation database after the transcript is absent.
+pub(crate) fn native_usage_files() -> Vec<(String, PathBuf)> {
+    let mut files = Vec::new();
+    for root in session_roots() {
+        let Some(base) = root.parent().and_then(|base| base.canonicalize().ok()) else {
+            continue;
+        };
+        let conversations = base.join("conversations");
+        for entry in fs::read_dir(&conversations).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "db") {
+                continue;
+            }
+            let Some(id) = path
+                .file_stem()
+                .and_then(|id| id.to_str())
+                .filter(|id| valid_session_id(id))
+            else {
+                continue;
+            };
+            if let Some(path) = db_file(&conversations, Some(&base), id) {
+                files.push((id.to_owned(), path));
+            }
+        }
+    }
+    files
+}
+
 pub(crate) fn transcript_files_in_roots(roots: &[PathBuf]) -> Vec<(String, PathBuf)> {
     let mut seen = HashSet::new();
     let mut files = Vec::new();
@@ -419,7 +447,7 @@ fn has_nonempty_wal(path: &Path) -> bool {
         .is_some_and(|canonical| wal_nonempty(&canonical))
 }
 
-fn open_db(path: &Path) -> Option<rusqlite::Connection> {
+pub(crate) fn open_db(path: &Path) -> Option<rusqlite::Connection> {
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
     match rusqlite::Connection::open_with_flags(path, flags) {
