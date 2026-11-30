@@ -4,8 +4,7 @@ use crate::provider::ProviderMeta;
 use serde_json::Map;
 use std::path::Path;
 
-/// 启动、退出、重写路由按这个顺序处理各应用：本地路由的在前，Claude Desktop、Antigravity
-/// 在最后。
+/// 启动、退出、重写路由按这个顺序处理各应用：本地路由的在前，Claude Desktop 在最后。
 #[test]
 fn route_mode_apps_keep_desktop_last() {
     assert_eq!(
@@ -15,8 +14,8 @@ fn route_mode_apps_keep_desktop_last() {
             AppType::Codex,
             AppType::Gemini,
             AppType::GrokBuild,
-            AppType::ClaudeDesktop,
             AppType::Agy,
+            AppType::ClaudeDesktop,
         ]
     );
 }

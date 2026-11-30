@@ -4585,7 +4585,8 @@
       "noModels": "Model yok",
       "direct": "Doğrudan",
       "hermesManaged": "Hermes tarafından yönetilmektedir",
-      "defaultModel": "Varsayılan model {{model}}"
+      "defaultModel": "Varsayılan model {{model}}",
+      "otherProtocol": "Farklı protokol"
     },
     "reason": {
       "noRoute": "Resmi abonelikler yönlendirmeden geçmez; doğrudan modda tekrar kullanılabilir.",
@@ -4598,7 +4599,9 @@
       "defaultCannotRemove": "Varsayılan kaldırılamaz. Önce başka bir sağlayıcıyı varsayılan yapın.",
       "inUseCannotDelete": "Kullanılan sağlayıcı silinemez. Önce diğerine geçin.",
       "directDefaultCannotDelete": "Yönlendirmeden çıkıldığında bu sağlayıcıya dönülür; bu nedenle silinemez. Önce doğrudan bağlantı sayfasında başka bir sağlayıcı için \"Doğrudan bağlantıya dön ve kullan\" seçeneğini seçin.",
-      "noFailover": "Resmi hesaplar yedek sağlayıcıya geçiş kuyruğuna katılamaz: İstemcinin kendi oturum açma bilgilerini kullanırlar ve diğer sağlayıcılarla dönüşümlü olarak çalışamazlar."
+      "noFailover": "Resmi hesaplar yedek sağlayıcıya geçiş kuyruğuna katılamaz: İstemcinin kendi oturum açma bilgilerini kullanırlar ve diğer sağlayıcılarla dönüşümlü olarak çalışamazlar.",
+      "noFailoverProtocol": "Yönlendirilen sağlayıcıdan farklı bir protokol kullandığı için kuyruğa eklenemez: bir Antigravity ağ geçidi yalnızca tek bir protokol kullanır.",
+      "otherProtocolSkipped": "Yönlendirilen sağlayıcıdan farklı bir protokol kullandığı için yedek sağlayıcıya geçişte atlanır: bir Antigravity ağ geçidi yalnızca tek bir protokol kullanır."
     },
     "section": {
       "queue": "Sıra · önceliğe göre ({{count}})",

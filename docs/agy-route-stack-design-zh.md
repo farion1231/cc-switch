@@ -1,6 +1,6 @@
 # Antigravity 的路由模式和聚合模式（设计稿）
 
-> 状态：设计稿，未实施。基于 agy CLI 1.5.20 / 桌面版 2.36.0 的实测，以及本仓 Claude Code、Codex、Claude Desktop 的路由和 Stack 实现（`mode/controller.rs`、`mode/stack.rs`、`mode/contract.rs`、`proxy/handlers.rs`）。2026-11-29 跑过一轮实测，结果见文末「实测结果」，正文已按结果改过；还剩一项没测成。
+> 状态：第一、四期已提交，第二期已写完未提交，第三期未做。基于 agy CLI 1.5.20 / 桌面版 2.36.0 的实测，以及本仓 Claude Code、Codex、Claude Desktop 的路由和 Stack 实现（`mode/controller.rs`、`mode/stack.rs`、`mode/contract.rs`、`proxy/handlers.rs`）。2026-11-29 跑过一轮实测，结果见文末「实测结果」，正文已按结果改过；还剩一项没测成。
 
 ## 一句话
 
@@ -70,6 +70,14 @@ agy 自己只讲两种上游协议（genai、OpenAI Chat），代理里这两条
 - 队列只收**和当前契约同协议**的卡：协议不同的请求体根本不对。入队时校验，`provider_router.rs` 选队列时也跳过（防止契约改了以后队列里残留）。
 - 故障转移换到的那家如果模型表和契约不同，照 Codex 的做法：请求照发（模型名由 `model_mapper` 映射），不改客户端文件。
 
+实现（第二期）：
+
+- schema v30：`proxy_config` 的 CHECK 加 `agy`，补一行（默认值同 Codex）。SQLite 改不了 CHECK，v13→v14（Grok Build）和 v29→v30 共用 `rebuild_proxy_config_with_app`，每次都按最新清单重建：新库也会把整条迁移链跑一遍，表里已经有后来才加的应用行。
+- 能力表 `local_proxy` 置 true：路由设置、定价来源、故障转移开关和队列、卡片健康状态跟着都有了；启动 / 退出的处理顺序里 agy 排到 Claude Desktop 前面。
+- 能进队列 = `agy_direct::can_route`（官方、没 Key、自定义 CA 的不行）。同协议：入队时和路由那家比（`require_failover_provider`），选家时按路由那家的协议跳过（`provider_router::same_wire_protocol`）。前端照样拦：协议不同的卡「加入队列」置灰；路由换了协议后留在队列里的，标「协议不同」。
+- 开故障转移会先切到 P1：P1 的协议和当前契约不同就照常重写契约，之后队列按 P1 的协议选。故障转移成功后只记下新路由，不改客户端文件（同协议，genai 契约不含模型表；openai 下模型表照旧，请求照发）。
+- 没做 `model_mapper` 映射：agy 的卡没有模型映射字段，模型名原样发给接手那家。
+
 ### 官方卡、打开终端、托盘
 
 - 官方卡（Google 登录）按用户协议不能加入路由和聚合：不能当路由目标，也不能进队列和聚合成员（第一期在契约生成、切换路由、托盘、卡片四处拦）。直连指针停在官方卡时可以进路由模式，路由选一张第三方卡；路由期间不动 agy 的登录，所以退出路由回到官方卡时直接清掉网关即可，不用再换号。
@@ -89,10 +97,18 @@ Claude Desktop 不分离，是因为它只在启动时读、分离写回的直�
 
 agy 现在靠会话日志导入用量（`services/session_usage_agy.rs`），记录 id 是 `agy:<会话>:<步骤>`，按 id 去重（id 已经出现在 `proxy_request_logs` 里就不导入）。代理也会记一份，两边的 id 对不上就会**重复计费**。实测：
 
-- **genai 对得上**：请求体的 `labels` 里有 `cascade_id`（就是会话 ID）和 `last_step_index`，这一轮回复在会话日志里的步骤号恰好是 `last_step_index + 1`（续两轮验证过：3→4、6→7）。代理按这个规则拼出 `agy:<cascade_id>:<步骤>` 当作记录 id，会话导入就会自动跳过。子代理的会话日志在另一个目录、id 写法不同，要用带工具调用的真实对话再核一次。
+- **genai 对得上**：请求体的 `labels` 里有 `cascade_id`（就是会话 ID）和 `last_step_index`，这一轮回复在会话日志里的步骤号恰好是 `last_step_index + 1`（续两轮验证过：3→4、6→7）。代理按这个规则拼出 `agy:<cascade_id>:<步骤>` 当作记录 id，会话导入就会自动跳过。带工具调用的轮次和子代理也一样：子代理的请求 `cascade_id` 是它自己的会话 ID（和 `root_cascade_id` 不同），会话日志在 `brain/<cascade_id>/` 下，步骤号同样是 `last_step_index + 1`。
 - **openai 对不上**：请求里没有任何会话标识（`labels` 只在 genai 里有）。只能按时间判断：路由模式的进出记一条时间线，会话导入跳过“这段时间在路由模式、而且这个会话走的是网关”的步骤，以代理记录为准。
 
 `labels` 是 agy 发给上游的私有字段，代理只读不改，照常原样转发。
+
+实现（第二期）：
+
+- genai：`handle_agy` 用 `proxy::providers::agy::session_usage_id` 从 `labels` 拼出 `agy:<cascade_id>:<last_step_index+1>`（只认生成请求），放进 `RequestContext::usage_request_id`，用量按这个 ID 记。两边谁先到都只剩一行、以代理为准：代理后到时替换会话导入的行（`logger` 把 `agy_session` 当成可替换的来源，和 `session_log` 一样）；代理先到时会话导入 `INSERT OR IGNORE` 跳过，重新导入时的更新也只改 `data_source='agy_session'` 的行。墓碑照常写，裁剪后也不会再导入。
+- 没有 Token 的成功请求不记：记下这个 ID，会话导入就会跳过这一步，把会话里的用量丢掉。
+- openai：**没做时间线**，成功请求照第一期不记，用量只靠会话导入（供应商记成 `_agy_session`，不知道是哪家）。时间线判断不了一个会话走没走代理：「打开终端」的 Key 卡在路由期间仍然直连，它的会话也在共享目录里。展示时已有的模糊去重（`effective_usage_log_filter`，10 分钟内 Token 逐项相等）也套不上：会话行的输入不含缓存、代理行含缓存，模型一边是网关 ID、一边是显示名换算的 ID。
+- 口径：代理解析出的 genai / OpenAI 输入都含缓存，`agy` 加进 `sql_helpers::CACHE_INCLUSIVE_APP_TYPES`。会话导入的行逐行标 fresh，展示、回填、汇总都先看这一列，不受影响；导入算金额时不再按 app_type 选口径，直接按 fresh 算。
+- 端到端核对（agy CLI 1.5.20，`--gemini_dir` 沙箱，上游换成本地桩、不花真 Token）：一次带工具调用、会派子代理的对话共 267 个生成请求（主会话 178 个、子代理 89 个），按请求拼出的 ID 和会话日志里同一步的 Token 数 267 个全部对上。
 
 ## 聚合模式
 
@@ -162,11 +178,12 @@ CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open`
 ## 分期
 
 1. **路由，无故障转移**：入口、`AgyAdapter`、契约、模式切换、分离、托盘、前端能力表。和 Claude Desktop 一样先不建 `proxy_config` 行，不碰 schema。
-   - 状态（2026-11-29）：代码已写完、单测和集成测试通过，未提交。代理这一份成功用量暂不记（会话导入已记，避免重复），失败请求照常记。官方卡、没 Key、自定义 CA 的卡不能当路由。真机端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱，不改 HOME）通过：`agy models` 拿到代理代答的模型表；PackyCode（genai）、rc（genai）、DeepSeek（openai）经路由都回了 `pong`；PackyCode → rc 换路由 `config.json` 逐字节不变；换到 openai 改写了文件；回到直连写回 PackyCode 的地址和 Key，占位符清干净。
+   - 状态（2026-11-29）：已提交（8fe510e2e）。代理这一份成功用量暂不记（会话导入已记，避免重复），失败请求照常记。官方卡、没 Key、自定义 CA 的卡不能当路由。真机端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱，不改 HOME）通过：`agy models` 拿到代理代答的模型表；PackyCode（genai）、rc（genai）、DeepSeek（openai）经路由都回了 `pong`；PackyCode → rc 换路由 `config.json` 逐字节不变；换到 openai 改写了文件；回到直连写回 PackyCode 的地址和 Key，占位符清干净。
 2. **故障转移 + 用量**：`proxy_config` 加 agy（schema 迁移）、同协议队列、用量去重。
+   - 状态（2026-11-29）：代码已写完，单测通过，未提交。openai 的用量没做时间线，成功请求仍只靠会话导入（理由见「用量」）。端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱，上游换成本地桩）核过 genai 带工具调用和子代理的对话：267 个生成请求拼出的 ID 和会话日志逐步对上。又经真机本地路由跑了选变体的对话（`gemini-3.5-flash@high`、`@low`、`gemini-3.6-flash@high` 和不带变体各一轮，各含一次工具调用）：代理 8 个请求记 8 行、模型去掉标记，导入全部跳过；删掉代理行只靠导入，Token 和金额与代理一致。agy 在会话日志里记的是带标记的 ID（`gemini-3.5-flash@high`），导入原先把它原样存进 `model`，按模型统计会分成两个，已改成 `model` 去标记、`request_model` 留标记（openai 成功请求只靠导入，必然走这条）。故障转移的真机切换没测。
 3. **聚合**：id 编码、成员发布和灰显、URI 解析。
 4. **推理强度变体**：模型选项加档位、变体发布、代理覆盖强度字段。
-   - 状态（2026-11-29）：先于第二、三期做完，未提交。真机端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱）通过：`agy models` 列出变体；PackyCode（genai）`gemini-4-argon@high`、`@low` 和 DeepSeek（openai）`deepseek-flash@max` 都回了 `pong`；抓包桩看到代理发出的是去掉标记的模型，genai 带 `thinkingLevel: HIGH`、没有 `thinkingBudget`，openai 带 `reasoning_effort: max`；没选变体的请求原样（genai 仍是 agy 自己的 `thinkingBudget: 1024`，openai 不带强度）；回到直连模型表不带变体。聚合（第三期）做的时候变体 ID 叠在成员前缀后面，即 `ccs-<成员>--<模型>@<档位>`。
+   - 状态（2026-11-29）：先于第二、三期做完，已提交（5561726ab）。真机端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱）通过：`agy models` 列出变体；PackyCode（genai）`gemini-4-argon@high`、`@low` 和 DeepSeek（openai）`deepseek-flash@max` 都回了 `pong`；抓包桩看到代理发出的是去掉标记的模型，genai 带 `thinkingLevel: HIGH`、没有 `thinkingBudget`，openai 带 `reasoning_effort: max`；没选变体的请求原样（genai 仍是 agy 自己的 `thinkingBudget: 1024`，openai 不带强度）；回到直连模型表不带变体。聚合（第三期）做的时候变体 ID 叠在成员前缀后面，即 `ccs-<成员>--<模型>@<档位>`。
 
 ## 要拍板的
 
@@ -174,3 +191,4 @@ CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open`
 - 退出 CC Switch 时分离：建议分离。
 - 强度变体的标记字符用 `@`（实测 agy 原样发出）。
 - 带 `caCertPath` 的卡第一版只能直连。
+- openai 路由的成功请求：代理不记，只靠会话导入（不做时间线）。代价是这部分用量看不出是哪家供应商。

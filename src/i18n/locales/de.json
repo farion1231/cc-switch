@@ -4656,7 +4656,8 @@
       "noModels": "Keine Modelle",
       "direct": "Direkt",
       "hermesManaged": "Von Hermes verwaltet",
-      "defaultModel": "Standardmodell {{model}}"
+      "defaultModel": "Standardmodell {{model}}",
+      "otherProtocol": "Anderes Protokoll"
     },
     "reason": {
       "noRoute": "Offizielle Abonnements laufen nicht über das Routing; im Direktmodus wieder verfügbar.",
@@ -4669,7 +4670,9 @@
       "defaultCannotRemove": "Der Standard kann nicht entfernt werden. Legen Sie zuerst einen anderen Anbieter als Standard fest.",
       "inUseCannotDelete": "Der verwendete Anbieter kann nicht gelöscht werden. Wechseln Sie zuerst zu einem anderen.",
       "directDefaultCannotDelete": "Beim Verlassen des Routings wird zu diesem Anbieter zurückgewechselt, daher kann er nicht gelöscht werden. Wählen Sie auf der Direkt-Seite zuerst bei einem anderen Anbieter „Zurück zu Direkt und verwenden“.",
-      "noFailover": "Offizielle Konten können nicht in die Failover-Warteschlange aufgenommen werden: Sie verwenden die eigene Anmeldung des Clients und können nicht mit anderen Anbietern rotieren."
+      "noFailover": "Offizielle Konten können nicht in die Failover-Warteschlange aufgenommen werden: Sie verwenden die eigene Anmeldung des Clients und können nicht mit anderen Anbietern rotieren.",
+      "noFailoverProtocol": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, und kann daher nicht in die Warteschlange: Ein Antigravity-Gateway spricht nur ein Protokoll.",
+      "otherProtocolSkipped": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, daher überspringt das Failover ihn: Ein Antigravity-Gateway spricht nur ein Protokoll."
     },
     "section": {
       "queue": "Warteschlange · nach Priorität ({{count}})",

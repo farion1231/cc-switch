@@ -4656,7 +4656,8 @@
       "noModels": "没有模型",
       "direct": "直连",
       "hermesManaged": "Hermes 托管",
-      "defaultModel": "默认模型 {{model}}"
+      "defaultModel": "默认模型 {{model}}",
+      "otherProtocol": "协议不同"
     },
     "reason": {
       "noRoute": "官方订阅不经过路由，回到直连后可用。",
@@ -4669,7 +4670,9 @@
       "defaultCannotRemove": "默认那家不能移除，先把别家设为默认。",
       "inUseCannotDelete": "正在用的这家不能删除，先切到别家。",
       "directDefaultCannotDelete": "退出路由后会回到这家，所以不能删除。先在直连页对别家点「回到直连并使用」，再删除。",
-      "noFailover": "官方账号不进故障转移队列：它用客户端自己的登录，不能和别家轮换。"
+      "noFailover": "官方账号不进故障转移队列：它用客户端自己的登录，不能和别家轮换。",
+      "noFailoverProtocol": "和正在路由的那家协议不同，不能加入队列：Antigravity 一个网关只能用一种协议。",
+      "otherProtocolSkipped": "和正在路由的那家协议不同，故障转移时会跳过它：Antigravity 一个网关只能用一种协议。"
     },
     "section": {
       "queue": "队列 · 按优先级（{{count}}）",

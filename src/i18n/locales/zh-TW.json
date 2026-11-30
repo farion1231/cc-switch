@@ -4656,7 +4656,8 @@
       "noModels": "沒有模型",
       "direct": "直連",
       "hermesManaged": "Hermes 託管",
-      "defaultModel": "預設模型 {{model}}"
+      "defaultModel": "預設模型 {{model}}",
+      "otherProtocol": "協定不同"
     },
     "reason": {
       "noRoute": "官方訂閱不經過路由，回到直連後可用。",
@@ -4669,7 +4670,9 @@
       "defaultCannotRemove": "預設那家不能移除，先把別家設為預設。",
       "inUseCannotDelete": "正在用的這家不能刪除，先切到別家。",
       "directDefaultCannotDelete": "退出路由後會回到這家，所以不能刪除。先在直連頁對別家點「回到直連並使用」，再刪除。",
-      "noFailover": "官方帳號不進故障轉移佇列：它用客戶端自己的登入，不能和別家輪換。"
+      "noFailover": "官方帳號不進故障轉移佇列：它用客戶端自己的登入，不能和別家輪換。",
+      "noFailoverProtocol": "和正在路由的那家協定不同，不能加入佇列：Antigravity 一個閘道只能用一種協定。",
+      "otherProtocolSkipped": "和正在路由的那家協定不同，故障轉移時會跳過它：Antigravity 一個閘道只能用一種協定。"
     },
     "section": {
       "queue": "佇列 · 依優先順序（{{count}}）",

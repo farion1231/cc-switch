@@ -11,7 +11,7 @@
 //!
 //! 唯一会改请求的是推理强度变体（[`rewrite_effort_variant`]）：只对用户主动选的
 //! `<模型>@<档位>` 生效，去掉标记、覆盖一个生成参数，不碰对话内容，没选变体的请求一个
-//! 字节都不改。
+//! 字节都不改。用量记录用的 ID 从请求的 `labels` 里读（[`session_usage_id`]），只读不改。
 
 use serde_json::{json, Value};
 
@@ -91,6 +91,30 @@ pub fn rewrite_effort_variant(path: &str, body: &mut Value) -> Option<(String, &
         return Some((path.to_string(), level));
     }
     None
+}
+
+/// genai 生成请求对应的会话日志 ID：`agy:<会话>:<步骤>`，和
+/// `services::session_usage_agy` 导入时用的一样，代理和导入才不会各记一份。
+///
+/// agy 在请求体的 `labels` 里带 `cascade_id`（就是会话 ID）和 `last_step_index`，这一轮回复
+/// 在会话日志里的步骤号是 `last_step_index + 1`（实测 agy 1.5.20：0→1、3→4、6→7）。`labels`
+/// 是 agy 发给上游的私有字段，这里只读，照常原样转发。缺字段或不是生成请求返回 `None`。
+pub fn session_usage_id(path: &str, body: &Value) -> Option<String> {
+    let method = path.strip_prefix("/v1beta/models/")?.rsplit_once(':')?.1;
+    if !matches!(method, "generateContent" | "streamGenerateContent") {
+        return None;
+    }
+    let labels = body.get("labels")?;
+    let session = labels
+        .get("cascade_id")?
+        .as_str()
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && !id.contains(':'))?;
+    let last = labels.get("last_step_index")?;
+    let last = last
+        .as_u64()
+        .or_else(|| last.as_str().and_then(|text| text.trim().parse().ok()))?;
+    Some(format!("agy:{session}:{}", last.checked_add(1)?))
 }
 
 /// genai 的 `thinkingLevel` 只有 LOW / MEDIUM / HIGH；更高的档不发布，手写的也压到 HIGH。
@@ -295,6 +319,38 @@ mod tests {
             assert!(rewrite_effort_variant(path, &mut copy).is_none(), "{path}");
             assert_eq!(copy, body);
         }
+    }
+
+    #[test]
+    fn genai_generations_carry_the_session_log_usage_id() {
+        let body = json!({"contents": [], "labels": {
+            "cascade_id": "5e302f18-142f-491b-9631-874f351b0405",
+            "last_step_index": "3", "client": "antigravity-cli"}});
+        let path = "/v1beta/models/gemini-3.5-flash:streamGenerateContent";
+        assert_eq!(
+            session_usage_id(path, &body).as_deref(),
+            Some("agy:5e302f18-142f-491b-9631-874f351b0405:4")
+        );
+        assert_eq!(
+            session_usage_id(
+                "/v1beta/models/m:generateContent",
+                &json!({"labels": {"cascade_id": "c", "last_step_index": 0}})
+            )
+            .as_deref(),
+            Some("agy:c:1")
+        );
+        // countTokens 不是一轮回复；缺字段、步骤号不是数字都不拼。
+        assert!(session_usage_id("/v1beta/models/m:countTokens", &body).is_none());
+        for labels in [
+            json!({"last_step_index": "3"}),
+            json!({"cascade_id": " ", "last_step_index": "3"}),
+            json!({"cascade_id": "c", "last_step_index": "x"}),
+            json!({"cascade_id": "c"}),
+        ] {
+            assert!(session_usage_id(path, &json!({"labels": labels})).is_none());
+        }
+        assert!(session_usage_id(path, &json!({})).is_none());
+        assert!(session_usage_id("/v1/chat/completions", &body).is_none());
     }
 
     #[test]

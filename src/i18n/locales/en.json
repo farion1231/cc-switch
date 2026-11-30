@@ -4656,7 +4656,8 @@
       "noModels": "No models",
       "direct": "Direct",
       "hermesManaged": "Managed by Hermes",
-      "defaultModel": "Default model {{model}}"
+      "defaultModel": "Default model {{model}}",
+      "otherProtocol": "Other protocol"
     },
     "reason": {
       "noRoute": "Official subscriptions don't go through routing; available again in direct mode.",
@@ -4669,7 +4670,9 @@
       "defaultCannotRemove": "The default can't be removed. Make another provider the default first.",
       "inUseCannotDelete": "The provider in use can't be deleted. Switch to another one first.",
       "directDefaultCannotDelete": "Leaving routing switches back to this provider, so it can't be deleted. On the direct page, choose \"Back to direct and use\" on another provider first.",
-      "noFailover": "Official accounts can't join the failover queue: they use the client's own login and can't rotate with other providers."
+      "noFailover": "Official accounts can't join the failover queue: they use the client's own login and can't rotate with other providers.",
+      "noFailoverProtocol": "Uses a different protocol than the provider being routed to, so it can't join the queue: an Antigravity gateway speaks only one protocol.",
+      "otherProtocolSkipped": "Uses a different protocol than the provider being routed to, so failover skips it: an Antigravity gateway speaks only one protocol."
     },
     "section": {
       "queue": "Queue · by priority ({{count}})",

@@ -4656,7 +4656,8 @@
       "noModels": "모델 없음",
       "direct": "직접 연결",
       "hermesManaged": "Hermes에서 관리함",
-      "defaultModel": "기본 모델 {{model}}"
+      "defaultModel": "기본 모델 {{model}}",
+      "otherProtocol": "다른 프로토콜"
     },
     "reason": {
       "noRoute": "공식 구독은 라우팅을 거치지 않습니다. 직접 연결 모드로 돌아가면 사용할 수 있습니다.",
@@ -4669,7 +4670,9 @@
       "defaultCannotRemove": "기본값은 제거할 수 없습니다. 먼저 다른 공급자를 기본값으로 설정하세요.",
       "inUseCannotDelete": "사용 중인 공급자는 삭제할 수 없습니다. 먼저 다른 것으로 전환하세요.",
       "directDefaultCannotDelete": "라우팅을 종료하면 이 공급자로 돌아오므로 삭제할 수 없습니다. 먼저 직접 연결 페이지에서 다른 공급자의 ‘직접 연결로 돌아가서 사용’을 선택하세요.",
-      "noFailover": "공식 계정은 장애 조치 대기열에 참여할 수 없습니다. 클라이언트 자체 로그인을 사용하고 다른 공급자와 순환할 수 없습니다."
+      "noFailover": "공식 계정은 장애 조치 대기열에 참여할 수 없습니다. 클라이언트 자체 로그인을 사용하고 다른 공급자와 순환할 수 없습니다.",
+      "noFailoverProtocol": "라우팅 중인 공급자와 프로토콜이 달라 대기열에 추가할 수 없습니다. Antigravity 게이트웨이는 한 가지 프로토콜만 사용합니다.",
+      "otherProtocolSkipped": "라우팅 중인 공급자와 프로토콜이 달라 장애 조치에서 건너뜁니다. Antigravity 게이트웨이는 한 가지 프로토콜만 사용합니다."
     },
     "section": {
       "queue": "대기열 · 우선순위별({{count}})",

@@ -113,6 +113,32 @@ function agyDirectOnlyReason(app: AppId, provider: Provider): string | null {
   return null;
 }
 
+/** Antigravity 卡的上游协议（同后端 `row_wire_protocol`）：没写就是 genai。 */
+export function agyWireProtocol(provider: Provider): "genai" | "openai" {
+  const gateway = (provider.settingsConfig as { gateway?: unknown })?.gateway;
+  const protocol =
+    gateway && typeof gateway === "object"
+      ? (gateway as { wireProtocol?: unknown }).wireProtocol
+      : undefined;
+  return protocol === "openai" ? "openai" : "genai";
+}
+
+/**
+ * Antigravity 的故障转移队列只收和路由那家同协议的卡（同后端 `same_wire_protocol`）：
+ * agy 一个网关只讲一种协议，代理不转格式。不知道路由那家时不拦。
+ */
+function otherWireProtocol(
+  app: AppId,
+  route: Provider | undefined,
+  provider: Provider,
+): boolean {
+  return (
+    app === "agy" &&
+    route !== undefined &&
+    agyWireProtocol(route) !== agyWireProtocol(provider)
+  );
+}
+
 /**
  * 走路由时不能用的卡：官方订阅（Codex 官方账号可以，靠客户端自己的登录），以及
  * Antigravity 只能直连的卡。
@@ -173,6 +199,11 @@ export interface SwitchModeInput {
   failoverOn: boolean;
   /** 队列里的 id，按优先级 */
   queue: string[];
+  /**
+   * 正在路由的那家（取自没被搜索过滤的全部供应商）。Antigravity 的队列按它的协议拦卡，
+   * 别的应用用不到
+   */
+  routeProvider?: Provider;
   /** 聚合名单（含默认那家）：id → 发布的模型数 */
   stackMembers: Map<string, number>;
   /** 需要路由的原因（悬停「需要路由」时的说明） */
@@ -234,6 +265,7 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     routeId,
     failoverOn,
     queue,
+    routeProvider,
     stackMembers,
     actions,
   } = input;
@@ -420,6 +452,17 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
                   label: `P${index + 1}`,
                   tone: "outline" as const,
                 },
+                // 入队之后路由换了协议：还在队列里，但请求不会转给它
+                ...(otherWireProtocol(app, routeProvider, p)
+                  ? [
+                      {
+                        key: "otherProtocol",
+                        label: t("providerCard.chip.otherProtocol"),
+                        tone: "warning" as const,
+                        title: t("providerCard.reason.otherProtocolSkipped"),
+                      },
+                    ]
+                  : []),
               ],
               showHealth: input.serviceRunning,
               buttons: [
@@ -455,6 +498,12 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
               p,
               t("providerCard.action.addToQueue"),
               t("providerCard.reason.noFailover"),
+            );
+          if (otherWireProtocol(app, routeProvider, p))
+            return blocked(
+              p,
+              t("providerCard.action.addToQueue"),
+              t("providerCard.reason.noFailoverProtocol"),
             );
           return {
             provider: p,

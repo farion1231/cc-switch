@@ -2825,6 +2825,9 @@ pub async fn handle_agy(
         // 模型按改写后的路径取（变体已去掉标记）
         ctx.request_model = crate::proxy::handler_context::extract_gemini_model_from_path(path)
             .unwrap_or_else(|| "unknown".to_string());
+        // 用量记成会话日志里的那一步，会话导入见到同 ID 就跳过（openai 请求没有会话标识，
+        // 成功的不记，见 `log_usage_internal`）
+        ctx.usage_request_id = crate::proxy::providers::agy::session_usage_id(path, &body);
     }
 
     if genai && method == http::Method::GET && path == "/v1beta/models" {

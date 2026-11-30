@@ -86,7 +86,7 @@
   {
     "id": "agy",
     "additive": false,
-    "localProxy": false,
+    "localProxy": true,
     "routeMode": true,
     "stack": false
   },

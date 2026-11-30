@@ -293,6 +293,41 @@ describe("buildSwitchSections — route", () => {
     expect(input.actions.queueAdd).toHaveBeenCalledWith(backup);
   });
 
+  it("keeps Antigravity's queue to the route's protocol", () => {
+    // 后端 same_wire_protocol：agy 一个网关一种协议，代理不转格式
+    const key = { GEMINI_API_KEY: "k" };
+    const packy = provider("packy", { settingsConfig: { env: key } });
+    const rc = provider("rc", { settingsConfig: { env: key } });
+    const deepseek = provider("deepseek", {
+      settingsConfig: { env: key, gateway: { wireProtocol: "openai" } },
+    });
+    const kimi = provider("kimi", {
+      settingsConfig: { env: key, gateway: { wireProtocol: "openai" } },
+    });
+    const { sections } = build({
+      app: "agy",
+      active: "route",
+      view: "route",
+      routeId: "packy",
+      failoverOn: true,
+      // kimi 是路由换协议之前加进来的
+      queue: ["packy", "kimi"],
+      // 搜索把路由那家过滤掉了，也照样按它的协议判断
+      providers: [rc, deepseek, kimi],
+      routeProvider: packy,
+    });
+
+    expect(button(sections, "deepseek", "blocked").disabledReason).toBe(
+      "providerCard.reason.noFailoverProtocol",
+    );
+    expect(button(sections, "rc", "queueAdd")).toBeDefined();
+    expect(item(sections, "kimi").chips.map((chip) => chip.key)).toEqual([
+      "priority",
+      "otherProtocol",
+    ]);
+    expect(button(sections, "kimi", "queueRemove")).toBeDefined();
+  });
+
   it("offers no row action while previewing route from direct", () => {
     const { sections } = build({
       active: "direct",
