@@ -4571,6 +4571,7 @@
       "routeSwitched": "Routing auf {{provider}} umgestellt. Neue Anfragen verwenden diesen Anbieter.",
       "stackDefaultChanged": "Aggregations-Standard auf {{provider}} gesetzt. Ausgewählte aggregierte Modelle nutzen weiterhin ihre jeweiligen Anbieter.",
       "clientConfigChanged": " Auch die Client-Konfiguration wurde geändert. Starten Sie {{app}} neu, um die aktualisierte Konfiguration zu laden.",
+      "agyDesktopModelList": " Die Antigravity-Desktop-App muss neu gestartet werden, um die neue Modellliste anzuzeigen.",
       "restartHint": " Starten Sie {{app}} neu, um die Änderung anzuwenden.",
       "failed": "Wechsel nicht möglich: {{detail}}"
     },
@@ -4586,6 +4587,7 @@
       "stackOfficialNote": "Wenn Sie ein offizielles Abonnement nutzen, legen Sie das offizielle Konto als Standardanbieter fest.",
       "routeNoteFile": "Schreibt Adresse und Schlüssel in {{file}} um. Der echte Schlüssel bleibt in CC Switch; andere Einstellungen bleiben unberührt.",
       "routeNoteSwitch": "Ein späterer Anbieterwechsel im Tab „Routing“ schreibt die Konfigurationsdatei nicht um.",
+      "agyRouteNoteSwitch": "Ein späterer Wechsel zu einem Anbieter mit demselben Protokoll schreibt die Konfigurationsdatei nicht um; die nächste Anfrage geht an den neuen Anbieter. Die Antigravity-Desktop-App muss neu gestartet werden, um die neue Modellliste anzuzeigen.",
       "routeNoteKeepRunning": "Lassen Sie CC Switch laufen. Beim Beenden wird die direkte Konfiguration zurückgeschrieben; beim nächsten Start verbindet es sich wieder.",
       "desktopRouteNoteModels": "Die Modellliste von Claude Desktop wird zu den Modellen des gerouteten Anbieters; ein späterer Wechsel des gerouteten Anbieters schreibt die Konfigurationsdatei um.",
       "desktopRouteNoteRestart": "{{app}} liest seine Konfiguration nur beim Start: Starten Sie {{app}} nach der Bestätigung neu.",
@@ -4656,6 +4658,8 @@
     },
     "reason": {
       "noRoute": "Offizielle Abonnements laufen nicht über das Routing; im Direktmodus wieder verfügbar.",
+      "noRouteNoKey": "Karten ohne API-Schlüssel können nur direkt verbinden.",
+      "noRouteCaCert": "Karten mit eigenem CA-Zertifikat können nur direkt verbinden: Das Routing verwendet Ihr Zertifikat nicht zum Upstream.",
       "noStack": "Offizielle Abonnements können in der Aggregation nicht verwendet werden.",
       "officialStack": "Offizielle Konten können nur der Standard sein; sie können nicht an der Aggregation teilnehmen.",
       "defaultWhileRouting": "Beim Routing ist der Standard der Anbieter, zu dem geroutet wird. Beim Wechsel zur Aggregation können Sie einen anderen wählen.",

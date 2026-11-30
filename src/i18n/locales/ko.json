@@ -4571,6 +4571,7 @@
       "routeSwitched": "라우팅 대상을 {{provider}}(으)로 전환했습니다. 이후 새 요청은 이 공급자를 사용합니다.",
       "stackDefaultChanged": "통합 기본 공급자를 {{provider}}(으)로 설정했습니다. 이미 선택한 통합 모델은 각자의 공급자를 계속 사용합니다.",
       "clientConfigChanged": " 클라이언트 설정도 변경되었습니다. 업데이트된 설정을 로드하려면 {{app}}을(를) 다시 시작하세요.",
+      "agyDesktopModelList": " Antigravity 데스크톱 앱은 다시 시작해야 새 모델 목록이 보입니다.",
       "restartHint": "적용하려면 {{app}}을(를) 다시 시작하세요.",
       "failed": "전환할 수 없음: {{detail}}"
     },
@@ -4586,6 +4587,7 @@
       "stackOfficialNote": "공식 구독을 사용하는 경우 공식 계정을 기본 공급자로 설정하세요.",
       "routeNoteFile": "{{file}}의 주소와 API 키를 변경하여 저장합니다. 실제 API 키는 CC Switch에 보관하며 다른 설정은 변경하지 않습니다.",
       "routeNoteSwitch": "이후 ‘라우팅’ 탭에서 공급자를 바꿀 때는 설정 파일을 다시 저장하지 않습니다.",
+      "agyRouteNoteSwitch": "이후 같은 프로토콜의 공급자로 바꿀 때는 설정 파일을 다시 쓰지 않고, 다음 요청부터 새 공급자로 보냅니다. Antigravity 데스크톱 앱은 다시 시작해야 새 모델 목록이 보입니다.",
       "routeNoteKeepRunning": "CC Switch를 실행 상태로 유지하세요. 종료하면 직접 연결 설정이 복원되며, 다음 실행 시 다시 연결됩니다.",
       "desktopRouteNoteModels": "Claude Desktop의 모델 목록을 라우팅 대상 공급자의 모델로 바꿉니다. 이후 라우팅 대상 공급자를 전환하면 설정 파일을 다시 저장합니다.",
       "desktopRouteNoteRestart": "{{app}}은(는) 시작할 때만 설정을 읽으므로 확인 후 {{app}}을(를) 다시 시작해야 적용됩니다.",
@@ -4656,6 +4658,8 @@
     },
     "reason": {
       "noRoute": "공식 구독은 라우팅을 거치지 않습니다. 직접 연결 모드로 돌아가면 사용할 수 있습니다.",
+      "noRouteNoKey": "API 키가 없는 카드는 직접 연결만 할 수 있습니다.",
+      "noRouteCaCert": "사용자 지정 CA 인증서를 쓰는 카드는 직접 연결만 할 수 있습니다. 라우팅은 업스트림 연결에 그 인증서를 쓰지 않습니다.",
       "noStack": "공식 구독은 통합 모드에서 사용할 수 없습니다.",
       "officialStack": "공식 계정은 기본 공급자로만 사용할 수 있으며 통합 목록에는 추가할 수 없습니다.",
       "defaultWhileRouting": "라우팅 중에는 라우팅 대상이 기본 공급자입니다. 통합 모드로 전환할 때 다른 공급자를 선택할 수 있습니다.",

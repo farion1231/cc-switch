@@ -4571,6 +4571,7 @@
       "routeSwitched": "Route switched to {{provider}}. New requests will use this provider.",
       "stackDefaultChanged": "Aggregation default set to {{provider}}. Selected aggregated models still use their respective providers.",
       "clientConfigChanged": " Client configuration also changed. Restart {{app}} to load the updated configuration.",
+      "agyDesktopModelList": " The Antigravity desktop app needs a restart to show the new model list.",
       "restartHint": " Restart {{app}} to apply.",
       "failed": "Couldn't switch: {{detail}}"
     },
@@ -4586,6 +4587,7 @@
       "stackOfficialNote": "If you use an official subscription, set the official account as the default provider.",
       "routeNoteFile": "Rewrites the address and key in {{file}}. The real key stays in CC Switch; other settings are untouched.",
       "routeNoteSwitch": "Changing providers later on the Routing tab won't rewrite the config file.",
+      "agyRouteNoteSwitch": "Switching later to a provider with the same protocol won't rewrite the config file; the next request goes to the new provider. The Antigravity desktop app needs a restart to show the new model list.",
       "routeNoteKeepRunning": "Keep CC Switch running. Quitting writes the direct config back; it reconnects on the next start.",
       "desktopRouteNoteModels": "Claude Desktop's model list becomes the routed provider's models; switching the routed provider later rewrites the config file.",
       "desktopRouteNoteRestart": "{{app}} only reads its config at launch: restart {{app}} after confirming.",
@@ -4656,6 +4658,8 @@
     },
     "reason": {
       "noRoute": "Official subscriptions don't go through routing; available again in direct mode.",
+      "noRouteNoKey": "Cards without an API key can only connect directly.",
+      "noRouteCaCert": "Cards with a custom CA certificate can only connect directly: routing doesn't use your certificate upstream.",
       "noStack": "Official subscriptions can't be used in Aggregation.",
       "officialStack": "Official accounts can only be the default; they can't join the aggregation.",
       "defaultWhileRouting": "While routing, the default is the provider you route to. You can pick another one when switching to Aggregation.",

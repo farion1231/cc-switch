@@ -1,0 +1,169 @@
+# Antigravity 的路由模式和聚合模式（设计稿）
+
+> 状态：设计稿，未实施。基于 agy CLI 1.5.20 / 桌面版 2.36.0 的实测，以及本仓 Claude Code、Codex、Claude Desktop 的路由和 Stack 实现（`mode/controller.rs`、`mode/stack.rs`、`mode/contract.rs`、`proxy/handlers.rs`）。2026-11-29 跑过一轮实测，结果见文末「实测结果」，正文已按结果改过；还剩一项没测成。
+
+## 一句话
+
+agy 自己只讲两种上游协议（genai、OpenAI Chat），代理里这两条透传管线都现成，所以 agy 的路由基本是**“把网关地址指向本地路由，代理按路由那家转发”**，不需要格式转换。最大的收益是：**同协议的供应商之间切换不用改 agy 的文件，桌面版也不用重启**。聚合模式照 Codex 的 Stack 做，限制是 agy 一个网关只能用一种协议，所以只能聚合同协议的成员。顺带把上次没做成的“模型锁死推理强度”放进来：只在路由 / 聚合下可用，由代理按模型补强度字段。
+
+## 和隔壁三家的差别
+
+| | Claude Code / Codex | Claude Desktop | agy |
+|---|---|---|---|
+| 客户端讲的协议 | 固定一种（Messages / Responses） | 固定 Messages | **两种二选一**，写在 `gateway.wireProtocol`，整个网关一种 |
+| 代理要不要转格式 | 按上游 `apiFormat` 转 | 同 Claude | **不转**：只路由给同协议的上游 |
+| 什么时候读配置 | 每次启动 | 只在启动时 | CLI 每次启动；**桌面版只在启动时** |
+| 官方登录能不能走路由 | Codex 能（带自己的登录） | 不能 | **不能**：按用户协议，官方订阅不能加入路由和聚合；agy 的官方登录也走 Google 内部接口，CC Switch 不冒充客户端（红线） |
+| 运行中改推理强度 | 能 | 能 | **不能**：网关模型 `/effort` 一律报不可调 |
+| 退出 CC Switch | 分离 | 不分离 | **分离**（理由见下） |
+
+## 路由模式
+
+### 代理入口
+
+在 `proxy/server.rs` 加一组带 `/agy` 前缀的路由，`AppType::Agy`：
+
+- `POST /agy/v1beta/models/{model}:streamGenerateContent`（及 `:generateContent`、`:countTokens`）→ 复用 `handle_gemini` 的管线（模型在 URI 里，`with_model_from_uri`），只是 `AppType` 换成 Agy、去掉 `/agy` 前缀再拼上游地址。
+- `POST /agy/v1/chat/completions` → 复用 `handle_chat_completions` 的管线，`AppType` 换成 Agy。
+- `GET /agy/v1beta/models`、`GET /agy/v1/models` → 契约里没列模型时 agy 会来这里取列表（“Gateway discovery”），转给路由那家。
+
+不复用 Gemini CLI 的 `/v1beta/*`：两个应用的路由、熔断、故障转移队列要各管各的（Grok Build 用 `/grokbuild` 前缀是同一个理由）。
+
+### 写进 agy 的契约
+
+`~/.gemini/config/config.json` 的关键字段改成：
+
+```json
+{
+  "gateway": {
+    "enabled": true,
+    "url": "http://127.0.0.1:15721/agy",
+    "apiKey": "PROXY_MANAGED",
+    "wireProtocol": "<路由那家的协议>"
+  },
+  "models": { "defaultModelId": "...", "list": [ /* 路由那家的模型和 modelOptions */ ] }
+}
+```
+
+- **不写** `customHeaders`、`caCertPath`：它们是“到上游”的设置，由代理在转发时加，写进客户端反而会让每次换路由都改契约。
+- **genai 协议不写 `models`**，由代理在 `GET /agy/v1beta/models` 现场返回路由那家的模型表。实测 genai 的网关发现认 `displayName`、`inputTokenLimit`、`outputTokenLimit`，`thinking: true` 等同于 `supportsThinking`，和写在文件里没有区别。这样契约只剩代理地址和协议，**同协议换路由永远不碰文件**。CLI 每次启动都会重新取列表；桌面版只在启动时取一次，之后打开选择器、新建对话、放着不动都不再取，所以换路由后它的选择器停在旧列表，重启后才更新。
+- **openai 协议必须写 `models`**：实测 openai 的网关发现除了 id 什么都不认（显示名就是 id，输出上限一律 65535），模型选项会丢。
+- 契约摘要（`contract::agy`）：genai = 协议 + 代理地址；openai 再加模型表（含显示名、上下文、输出上限）。和 Grok Build 一样，摘要相同就不碰文件。
+- 换路由：
+  - 契约相同：只改 `proxy_route`，**CLI 和正在跑的桌面版下一个请求就换家**，不重启。实测 agy 每一轮都是一个新请求，没有黏在哪个连接上。这是 agy 现在的直连模式做不到的。
+  - 不同（换了协议，或者 openai 下模型表变了）：在同一个操作里重写客户端文件，CLI 下次启动生效，桌面版提示重启（照 Claude Desktop 的提示）。
+  - genai 下桌面版的选择器会停在旧列表：新路由那家没有的模型，桌面版照旧会发。代理照常转发，上游报“模型不存在”。切换时提示“桌面版要重启才能看到新列表”。
+
+### 上游适配器
+
+`proxy/providers/mod.rs` 现在对 `AppType::Agy` 返回 `None`。新增 `AgyAdapter`，按行的 `gateway.wireProtocol` 分两支：
+
+- genai：地址、Key 的读法和 `GeminiAdapter` 一样（行的形状本来就是 `env.GEMINI_API_KEY` / `env.GOOGLE_GEMINI_BASE_URL`），发 `x-goog-api-key`。
+- openai：`Authorization: Bearer <Key>`，地址去掉末尾 `/v1` 再拼 `/v1/chat/completions`。
+- 两支都加行上的 `gateway.customHeaders`。
+
+带 `caCertPath` 的卡（自签证书的企业网关）第一版**不能当路由**，表单上灰掉并说明“这张卡只能直连”：代理现在的 HTTP 客户端是共享的，没有按供应商加 CA 的口子。
+
+### 故障转移
+
+- `proxy_config` 的 CHECK 约束加 `'agy'`，开新 schema 版本（表要重建，照 `grokbuild` 加进来时的迁移）；能力表 `local_proxy`、`route_mode` 置 true，重新生成 `tests/config/appSpecs.json` 并同步 `APP_SPECS`。
+- 队列只收**和当前契约同协议**的卡：协议不同的请求体根本不对。入队时校验，`provider_router.rs` 选队列时也跳过（防止契约改了以后队列里残留）。
+- 故障转移换到的那家如果模型表和契约不同，照 Codex 的做法：请求照发（模型名由 `model_mapper` 映射），不改客户端文件。
+
+### 官方卡、打开终端、托盘
+
+- 官方卡（Google 登录）按用户协议不能加入路由和聚合：不能当路由目标，也不能进队列和聚合成员（第一期在契约生成、切换路由、托盘、卡片四处拦）。直连指针停在官方卡时可以进路由模式，路由选一张第三方卡；路由期间不动 agy 的登录，所以退出路由回到官方卡时直接清掉网关即可，不用再换号。
+- “打开终端”不受模式影响：Key 卡照旧用私有目录 + `--gemini_dir` 钉死这张卡直连，官方卡在网关在用时（现在路由模式下网关恒在用）照旧拒绝。
+- 托盘：路由模式下点卡片改的是 `proxy_route`，和 Claude Code 一致。
+
+### 退出 CC Switch 时分离
+
+Claude Desktop 不分离，是因为它只在启动时读、分离写回的直连配置它也看不到。agy 不一样：CLI 每次启动都读。CC Switch 退出后：
+
+- 分离：之后启动的 CLI 走直连，能用；正在跑的桌面版本来就会断（代理没了），重启后走直连。
+- 不分离：CLI 和桌面版都连不上。
+
+所以分离严格更好。启动时 `controller::startup` 照常接回。
+
+### 用量
+
+agy 现在靠会话日志导入用量（`services/session_usage_agy.rs`），记录 id 是 `agy:<会话>:<步骤>`，按 id 去重（id 已经出现在 `proxy_request_logs` 里就不导入）。代理也会记一份，两边的 id 对不上就会**重复计费**。实测：
+
+- **genai 对得上**：请求体的 `labels` 里有 `cascade_id`（就是会话 ID）和 `last_step_index`，这一轮回复在会话日志里的步骤号恰好是 `last_step_index + 1`（续两轮验证过：3→4、6→7）。代理按这个规则拼出 `agy:<cascade_id>:<步骤>` 当作记录 id，会话导入就会自动跳过。子代理的会话日志在另一个目录、id 写法不同，要用带工具调用的真实对话再核一次。
+- **openai 对不上**：请求里没有任何会话标识（`labels` 只在 genai 里有）。只能按时间判断：路由模式的进出记一条时间线，会话导入跳过“这段时间在路由模式、而且这个会话走的是网关”的步骤，以代理记录为准。
+
+`labels` 是 agy 发给上游的私有字段，代理只读不改，照常原样转发。
+
+## 聚合模式
+
+### 模型 id
+
+照 Claude Code 的写法：`ccs-<key>--<上游模型>`，key 的分配、永不改指向、解不出来报错不回落，全部沿用 `mode/stack.rs`。
+
+- **不用 Codex 的 `/` 分隔**：genai 协议的模型名在 URL 路径里（`/v1beta/models/<id>:streamGenerateContent`）。实测 agy 不转义，`/` 会原样变成多一段路径，用通配路由也能接，但和路径分段混在一起不清楚。实测 `--`、`@` 都原样出现在路径里。
+- id 里保留上游模型的原名：agy 按 id 里有没有 `gemini` / `gpt` / `claude` 子串认模型族、自带上下文，`ccs-packy--gemini-4-argon` 仍然认得出来。认不出的模型照直连的规矩，必须在模型选项里填上下文。
+- 显示名写 `<模型显示名> · <供应商名>`，上下文、输出上限取各成员自己的 `modelOptions`。
+
+### 单协议限制
+
+agy 一个网关只有一种 `wireProtocol`，所以：
+
+- 聚合的协议 = 默认那家（路由供应商）的协议；
+- 别的协议的成员**不发布**，成员列表里灰掉并写明“协议与默认供应商不同”；
+- 把默认那家换成另一种协议时，原来能发布的成员会整批变灰，切换前在确认框里列出来。
+
+跨协议要做 genai ↔ OpenAI Chat 的双向转换（含流式、工具调用、思考块），代理里没有现成的，量和现在任何一个 transform 相当。**建议不做**，等确有人要再说。
+
+### 请求解析
+
+- openai：`body.model` 解码，和 Codex 的 `resolve_stack_target` 一样改写成上游模型名。
+- genai：模型在 URI 里，解码后改写转发的路径（`endpoint`），请求体不动。
+- 聚合请求不读不写路由状态（熔断、故障转移、“正在使用”），沿用 `routing_state_enabled`。
+
+### 增删成员
+
+- genai：模型表由代理现场返回（同路由模式），增删成员不碰文件。CLI 下次启动就能看到；桌面版只在启动时取列表，要重启。
+- openai：模型表写在文件里，增删成员要重写文件，CLI 下次启动生效，桌面版要重启。
+
+不论哪种协议，桌面版都要重启才能看到成员变动，实测没有办法绕开。
+
+## 推理强度锁定（路由 / 聚合专属）
+
+上次的结论：直连下没法锁，agy 不解析 id 后缀，网关模型运行中也不能调。经过代理就可以：
+
+- 模型选项里加“推理强度”档位，选了就**额外发布**一个变体，比如 `gemini-4-argon@high`（聚合下是 `ccs-packy--gemini-4-argon@high`），显示名 `Gemini 4 Argon (High)`。`@` 段是 CC Switch 保留的，不会和中转自己认的 `-high` 后缀真名冲突；也不用 `:`，genai 路径里 `:` 后面是方法名。
+- 代理收到带 `@<档位>` 的模型：去掉标记得到上游模型名，再按协议**覆盖**强度：
+  - openai：`reasoning_effort = <档位>`。DeepSeek 实测认 low / medium / high / xhigh / max，所以变体可以用到 xhigh、max（agy 的 `--effort` 只能到 high）。
+  - genai：`generationConfig.thinkingConfig.thinkingLevel = LOW|MEDIUM|HIGH`，同时删掉 agy 默认带的 `thinkingBudget`。实测 agy 对 gemini 默认发 `thinkingBudget: 4000`，模型标了思考时发 `1024`。两个字段同时发，中转会怎么处理还没测成：测的时候 PackyCode 的两个分组都报“无可用渠道”，rightapi 被 Cloudflare 拦了。不管结果如何，删掉 budget 都是对的。genai 不给 xhigh / max。
+- 和红线的关系：“正常路径不改请求”。这里只对用户主动选的变体模型生效，只动一个生成参数，输出确定（之后照常经 `json_canonical` 排序），不碰 `messages` / `contents`，不影响缓存前缀。没选变体的请求一个字节都不改。
+- 变体的强度压过 agy 自己的 `--effort`：锁死本来就是这个意思。
+
+## 实测结果（2026-11-29，agy CLI 1.5.20 / 桌面版 2.36.0）
+
+CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open` 和本地桩），没有往真实会话库写东西。桌面版没法换目录：临时把网关写进真实的 `config.json`，事先备份，测完逐字节还原。只打开了选择器，没发消息，没有留下会话。
+
+| # | 问题 | 结果 |
+|---|---|---|
+| 1 | 网关地址带 `/agy` 前缀 | ✅ 两种协议都保留：`/agy/v1beta/models/<id>:streamGenerateContent?alt=sse`、`/agy/v1/chat/completions`、`/agy/v1beta/models?pageSize=1000`、`/agy/v1/models`；桌面版启动时也取 `/agy/v1beta/models` |
+| 2 | 模型 id 里的特殊字符 | ✅ `--`、`@` 原样；`/` 也不转义，原样多出一段路径 |
+| 3 | 运行中换上游 | ✅ 每轮都是新请求，代理换上游下一轮就生效；❗桌面版的模型列表只在启动时取一次 |
+| 4 | 网关发现 | genai 认显示名、上下文、输出上限、`thinking`；openai 只认 id（输出一律 65535）。只有不写 `models` 时才会去取，CLI 每次启动都取 |
+| 5 | 用量 id | genai 的 `labels.cascade_id` = 会话 ID，回复步骤 = `last_step_index + 1`，能对上；openai 没有任何标识 |
+| 6 | `thinkingLevel` 和 `thinkingBudget` 同时发 | ⏸ 没测成：PackyCode 两个分组都报“无可用渠道”，rightapi 返回 Cloudflare 1010。等渠道恢复后补测 |
+
+另外看到的：两种协议都带一个 `X-Goog-Ext-525006001-Bin` 请求头（内容是 `antigravity.cli_gateway.env_prod.tier_paid`），代理照常转发，不要剥。
+
+## 分期
+
+1. **路由，无故障转移**：入口、`AgyAdapter`、契约、模式切换、分离、托盘、前端能力表。和 Claude Desktop 一样先不建 `proxy_config` 行，不碰 schema。
+   - 状态（2026-11-29）：代码已写完、单测和集成测试通过，未提交。代理这一份成功用量暂不记（会话导入已记，避免重复），失败请求照常记。官方卡、没 Key、自定义 CA 的卡不能当路由。真机端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱，不改 HOME）通过：`agy models` 拿到代理代答的模型表；PackyCode（genai）、rc（genai）、DeepSeek（openai）经路由都回了 `pong`；PackyCode → rc 换路由 `config.json` 逐字节不变；换到 openai 改写了文件；回到直连写回 PackyCode 的地址和 Key，占位符清干净。
+2. **故障转移 + 用量**：`proxy_config` 加 agy（schema 迁移）、同协议队列、用量去重。
+3. **聚合**：id 编码、成员发布和灰显、URI 解析。
+4. **推理强度变体**：模型选项加档位、变体发布、代理覆盖强度字段。
+
+## 要拍板的
+
+- 跨协议转换：建议不做，聚合只收同协议。
+- 退出 CC Switch 时分离：建议分离。
+- 强度变体的标记字符用 `@`（实测 agy 原样发出）。
+- 带 `caCertPath` 的卡第一版只能直连。

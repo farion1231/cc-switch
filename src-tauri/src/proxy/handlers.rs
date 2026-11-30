@@ -2763,6 +2763,100 @@ pub async fn handle_gemini(
     .await
 }
 
+/// Antigravity 路由模式的入口（`/agy/v1beta/*`、`/agy/v1/*`）：去掉 `/agy` 前缀后原样转给
+/// 路由那家，genai 和 openai 两种协议都不转格式。
+///
+/// 路由那家限定了模型时，genai 的 `GET /v1beta/models` 由代理按那家的模型表现场回答：
+/// 契约里不写 `models`（写了 agy 不再问上游，换一家就得改客户端文件），换路由时 agy
+/// 下次刷新模型就看到新的一份。openai 协议的模型表写在契约里，不走这里。
+pub async fn handle_agy(
+    State(state): State<ProxyState>,
+    uri: axum::http::Uri,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    use crate::live::project::agy as agy_project;
+
+    let (parts, req_body) = request.into_parts();
+    let method = parts.method.clone();
+    let headers = parts.headers;
+    let extensions = parts.extensions;
+    let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
+    let body: Value = if body_bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body_bytes)
+            .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?
+    };
+
+    let path = uri
+        .path()
+        .strip_prefix(agy_project::PROXY_PREFIX)
+        .unwrap_or(uri.path());
+    let genai = path.starts_with("/v1beta/");
+    let endpoint = endpoint_with_query(&uri, path);
+
+    let mut ctx = RequestContext::new(
+        &state,
+        &body,
+        &headers,
+        AppType::Agy,
+        "Antigravity",
+        "agy",
+        None,
+    )
+    .await?;
+    if genai {
+        ctx = ctx.with_model_from_uri(&uri);
+    }
+
+    if genai && method == http::Method::GET && path == "/v1beta/models" {
+        if let Some(list) = agy_project::genai_model_list(&ctx.provider.settings_config) {
+            return Ok(Json(list).into_response());
+        }
+    }
+
+    let is_stream = body
+        .get("stream")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let forwarder = ctx.create_forwarder(&state);
+    let mut result = match forwarder
+        .forward_with_retry(
+            &AppType::Agy,
+            method,
+            &endpoint,
+            super::forwarder::ForwardBody::from_parsed(body, body_bytes),
+            headers,
+            extensions,
+            ctx.get_providers(),
+        )
+        .await
+    {
+        Ok(result) => result,
+        Err(mut err) => {
+            if let Some(provider) = err.provider.take() {
+                ctx.provider = provider;
+            }
+            ctx.outbound_model = err.outbound_model.take();
+            log_forward_error(&state, &ctx, is_stream, &err.error).await;
+            return Err(err.error);
+        }
+    };
+
+    let connection_guard = result.connection_guard.take();
+    ctx.outbound_model = result.outbound_model.take();
+    ctx.provider = result.provider;
+    let response = result.response;
+
+    let parser = if genai {
+        &GEMINI_PARSER_CONFIG
+    } else {
+        &OPENAI_PARSER_CONFIG
+    };
+    process_response(response, &ctx, &state, parser, is_stream, connection_guard).await
+}
+
 fn should_use_claude_transform_streaming(
     requested_streaming: bool,
     upstream_is_sse: bool,

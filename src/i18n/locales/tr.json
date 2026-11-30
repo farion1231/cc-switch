@@ -4500,6 +4500,7 @@
       "routeSwitched": "Yönlendirme {{provider}} sağlayıcısına geçirildi. Yeni istekler bu sağlayıcıyı kullanacak.",
       "stackDefaultChanged": "Birleştirme varsayılanı {{provider}} olarak ayarlandı. Seçili birleştirilmiş modeller kendi sağlayıcılarını kullanmaya devam eder.",
       "clientConfigChanged": " İstemci yapılandırması da değişti. Güncel yapılandırmayı yüklemek için {{app}} uygulamasını yeniden başlatın.",
+      "agyDesktopModelList": " Antigravity masaüstü uygulamasının yeni model listesini göstermesi için yeniden başlatılması gerekir.",
       "restartHint": "Uygulamak için {{app}}'yi yeniden başlatın.",
       "failed": "Geçiş yapılamadı: {{detail}}"
     },
@@ -4515,6 +4516,7 @@
       "stackOfficialNote": "Resmi bir abonelik kullanıyorsanız resmi hesabı varsayılan sağlayıcı olarak ayarlayın.",
       "routeNoteFile": "{{file}}'deki adresi ve anahtarı yeniden yazar. Gerçek anahtar CC Switch’te kalır; diğer ayarlara dokunulmaz.",
       "routeNoteSwitch": "Sağlayıcıları daha sonra Yönlendirme sekmesinde değiştirmek, yapılandırma dosyasını yeniden yazmaz.",
+      "agyRouteNoteSwitch": "Daha sonra aynı protokoldeki bir sağlayıcıya geçmek yapılandırma dosyasını yeniden yazmaz; sonraki istek yeni sağlayıcıya gider. Antigravity masaüstü uygulamasının yeni model listesini göstermesi için yeniden başlatılması gerekir.",
       "routeNoteKeepRunning": "CC Switch'yi çalışır durumda tutun. Çıkmak doğrudan yapılandırmayı geri yazar; bir sonraki başlangıçta yeniden bağlanır.",
       "desktopRouteNoteModels": "Claude Desktop'ın model listesinde yönlendirilen sağlayıcının modelleri gösterilir; yönlendirilen sağlayıcıyı değiştirmek yapılandırma dosyasını yeniden yazar.",
       "desktopRouteNoteRestart": "{{app}} yapılandırmasını yalnızca başlatılırken okur: onayladıktan sonra {{app}} uygulamasını yeniden başlatın.",
@@ -4585,6 +4587,8 @@
     },
     "reason": {
       "noRoute": "Resmi abonelikler yönlendirmeden geçmez; doğrudan modda tekrar kullanılabilir.",
+      "noRouteNoKey": "API anahtarı olmayan kartlar yalnızca doğrudan bağlanabilir.",
+      "noRouteCaCert": "Özel CA sertifikası kullanan kartlar yalnızca doğrudan bağlanabilir: yönlendirme, üst sunucuya bağlanırken sertifikanızı kullanmaz.",
       "noStack": "Birleştirme'da resmi abonelikler kullanılamaz.",
       "officialStack": "Resmi hesaplar yalnızca varsayılan olabilir; topluluğa katılamazlar.",
       "defaultWhileRouting": "Yönlendirme sırasında varsayılan, yönlendirdiğiniz sağlayıcıdır. Birleştirme'ya geçerken başka bir tane seçebilirsiniz.",

@@ -33,7 +33,12 @@ pub const WIRE_OPENAI: &str = "openai";
 
 /// agy 在网关模式下一律发 `Authorization: Bearer`；只认 `x-goog-api-key` 的 Gemini 中转
 /// （包括 Google 自己的 API）靠这个头兜底。实测 agy 原样转发，不当作保留头丢掉。
-const GOOG_API_KEY_HEADER: &str = "x-goog-api-key";
+pub const GOOG_API_KEY_HEADER: &str = "x-goog-api-key";
+
+/// 本地路由上 agy 的入口前缀：网关地址写成 `<代理地址>/agy`，agy 在后面拼 `/v1beta/...` 或
+/// `/v1/...`（实测两种协议、桌面版取模型列表都保留前缀）。和 Gemini CLI 的 `/v1beta/*`
+/// 分开，两个应用的路由互不影响。
+pub const PROXY_PREFIX: &str = "/agy";
 
 /// 一个供应商在 `config.json` 里拥有的键。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -86,6 +91,41 @@ impl AgyProjection {
     /// 官方登录：不写网关。
     pub fn is_login(&self) -> bool {
         self.top.is_empty()
+    }
+
+    /// 网关协议（官方登录卡为 `None`）。
+    pub fn wire_protocol(&self) -> Option<&str> {
+        self.top.get("gateway")?.get("wireProtocol")?.as_str()
+    }
+
+    /// 路由模式写进 `config.json` 的契约：网关指向本地路由的 [`PROXY_PREFIX`]，Key 换成占位符，
+    /// 协议跟 `route`（路由那家的直连投影）。
+    ///
+    /// - 请求头、CA 证书是到上游的设置，由代理转发时加，不写进客户端，换路由时契约也就不跟着变。
+    /// - genai 不写 `models`：agy 向网关取列表，代理现场返回路由那家的（实测 agy 1.5.20 的 genai
+    ///   网关发现认显示名、上下文、输出上限和 `thinking`），同协议换路由永远不碰文件。
+    /// - openai 照写模型表：实测它的网关发现只认 id，模型选项会丢。
+    pub fn proxy_contract(route: &Self, proxy_url: &str, token: &str) -> Self {
+        let protocol = route.wire_protocol().unwrap_or(WIRE_GENAI);
+        let mut gateway = Map::new();
+        gateway.insert("enabled".into(), json!(true));
+        gateway.insert(
+            "url".into(),
+            json!(format!("{}{PROXY_PREFIX}", proxy_url.trim_end_matches('/'))),
+        );
+        gateway.insert("apiKey".into(), json!(token));
+        gateway.insert("wireProtocol".into(), json!(protocol));
+        let mut top = Map::new();
+        top.insert("gateway".into(), Value::Object(gateway));
+        if protocol == WIRE_OPENAI {
+            if let Some(models) = route.top.get("models") {
+                top.insert("models".into(), models.clone());
+            }
+        }
+        Self {
+            top,
+            exclusive: Map::new(),
+        }
     }
 
     fn set_entries(&self) -> Vec<(KeyPath, Value)> {
@@ -156,16 +196,9 @@ fn custom_headers(
     protocol: &str,
     key: &str,
 ) -> Map<String, Value> {
-    let mut headers: Map<String, Value> = options
-        .and_then(|options| options.get("customHeaders"))
-        .and_then(Value::as_object)
+    let mut headers: Map<String, Value> = user_headers(options)
         .into_iter()
-        .flatten()
-        .filter_map(|(name, value)| {
-            let name = name.trim();
-            let value = trimmed(value)?;
-            (!name.is_empty()).then(|| (name.to_string(), json!(value)))
-        })
+        .map(|(name, value)| (name, json!(value)))
         .collect();
     let has_goog_key = headers
         .keys()
@@ -198,6 +231,66 @@ fn models_block(options: Option<&Map<String, Value>>) -> Option<Value> {
         .map(|id| model_entry(id, per_model.and_then(|all| all.get(id))))
         .collect();
     Some(json!({ "defaultModelId": default, "list": list }))
+}
+
+/// 行里配的网关协议（没配是 genai）。
+pub fn row_wire_protocol(settings: &Value) -> &'static str {
+    wire_protocol(settings.get("gateway").and_then(Value::as_object))
+}
+
+/// 行里用户配的请求头（去掉空名、空值）。路由模式下由代理加到上游请求上；不含直连时自动补的
+/// `x-goog-api-key`（代理的适配器自己发）。
+pub fn row_custom_headers(settings: &Value) -> Vec<(String, String)> {
+    user_headers(settings.get("gateway").and_then(Value::as_object))
+}
+
+fn user_headers(options: Option<&Map<String, Value>>) -> Vec<(String, String)> {
+    options
+        .and_then(|options| options.get("customHeaders"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| {
+            let name = name.trim();
+            let value = trimmed(value)?;
+            (!name.is_empty()).then(|| (name.to_string(), value))
+        })
+        .collect()
+}
+
+/// 路由模式下代理代答 genai 的 `GET /v1beta/models`。路由那家限定了模型时，用直连模型表的
+/// 同一份数据现场返回（默认模型在最前，agy 没有默认模型字段可读）；没限定返回 `None`，
+/// 由代理转给上游自己取。字段按 Gemini API 的 `models.list` 写，实测 agy 认 `displayName`、
+/// `inputTokenLimit`、`outputTokenLimit`、`thinking`。
+pub fn genai_model_list(settings: &Value) -> Option<Value> {
+    let block = models_block(settings.get("gateway").and_then(Value::as_object))?;
+    let default = block.get("defaultModelId").and_then(Value::as_str);
+    let mut entries: Vec<&Value> = block.get("list")?.as_array()?.iter().collect();
+    entries.sort_by_key(|entry| entry.get("modelId").and_then(Value::as_str) != default);
+    let models: Vec<Value> = entries
+        .into_iter()
+        .filter_map(|entry| {
+            let id = entry.get("modelId")?.as_str()?;
+            let mut model = Map::new();
+            model.insert("name".into(), json!(format!("models/{id}")));
+            model.insert(
+                "supportedGenerationMethods".into(),
+                json!(["generateContent", "streamGenerateContent", "countTokens"]),
+            );
+            for (from, to) in [
+                ("displayName", "displayName"),
+                ("maxTokens", "inputTokenLimit"),
+                ("maxOutputTokens", "outputTokenLimit"),
+                ("supportsThinking", "thinking"),
+            ] {
+                if let Some(value) = entry.get(from) {
+                    model.insert(to.into(), value.clone());
+                }
+            }
+            Some(Value::Object(model))
+        })
+        .collect();
+    Some(json!({ "models": models }))
 }
 
 /// 一个 `models.list[]` 条目。字段名照抄 agy（实测 1.5.20）：
@@ -387,5 +480,75 @@ mod tests {
         let prev = AgyProjection::of(&relay(json!({"caCertPath": "/old.pem"})), false);
         let out = apply(&direct_patch(Some(&prev), &AgyProjection::default()), live);
         assert_eq!(out, json!({"caCertPath": "/mine.pem"}));
+    }
+
+    #[test]
+    fn genai_proxy_contract_points_at_the_proxy_and_leaves_models_to_it() {
+        let route = AgyProjection::of(
+            &relay(json!({"models": ["a"], "caCertPath": "", "customHeaders": {"x-team": "1"}})),
+            false,
+        );
+        let contract = AgyProjection::proxy_contract(&route, "http://127.0.0.1:15721/", "TOKEN");
+        assert_eq!(
+            Value::Object(contract.top.clone()),
+            json!({"gateway": {
+                "enabled": true,
+                "url": "http://127.0.0.1:15721/agy",
+                "apiKey": "TOKEN",
+                "wireProtocol": "genai",
+            }})
+        );
+        assert!(contract.exclusive.is_empty());
+        // 同协议的另一家（地址、Key、模型都不同）契约完全一样：换路由不碰客户端文件
+        let other = AgyProjection::of(
+            &json!({"env": {"GEMINI_API_KEY": "other", "GOOGLE_GEMINI_BASE_URL": "https://b.test"},
+                "gateway": {"models": ["b"]}}),
+            false,
+        );
+        assert_eq!(
+            AgyProjection::proxy_contract(&other, "http://127.0.0.1:15721", "TOKEN").top,
+            contract.top
+        );
+    }
+
+    #[test]
+    fn openai_proxy_contract_carries_the_route_models() {
+        let route = AgyProjection::of(
+            &relay(json!({"wireProtocol": "openai", "models": ["deepseek-v4"]})),
+            false,
+        );
+        let contract = AgyProjection::proxy_contract(&route, "http://127.0.0.1:15721", "TOKEN");
+        assert_eq!(contract.top["gateway"]["wireProtocol"], "openai");
+        assert_eq!(contract.top["gateway"]["url"], "http://127.0.0.1:15721/agy");
+        assert!(contract.top["gateway"].get("customHeaders").is_none());
+        assert_eq!(contract.top["models"], route.top["models"]);
+    }
+
+    #[test]
+    fn genai_model_list_mirrors_the_direct_model_table() {
+        let settings = relay(json!({
+            "models": ["a", "b"],
+            "defaultModel": "b",
+            "modelOptions": {"a": {"displayName": "A", "maxTokens": 128000,
+                "maxOutputTokens": 8192, "supportsThinking": true}},
+        }));
+        let list = genai_model_list(&settings).unwrap();
+        let models = list["models"].as_array().unwrap();
+        assert_eq!(models[0]["name"], "models/b", "默认模型在最前");
+        assert_eq!(
+            models[1],
+            json!({
+                "name": "models/a",
+                "supportedGenerationMethods": ["generateContent", "streamGenerateContent", "countTokens"],
+                "displayName": "A",
+                "inputTokenLimit": 128000,
+                "outputTokenLimit": 8192,
+                "thinking": true,
+            })
+        );
+        assert!(
+            genai_model_list(&relay(json!({}))).is_none(),
+            "没限定模型交给上游"
+        );
     }
 }

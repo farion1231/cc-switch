@@ -1873,7 +1873,7 @@ fn direct_submenu_sends_needs_routing_providers_to_the_app_page() {
 }
 
 #[test]
-fn apps_without_route_mode_have_no_direct_header() {
+fn agy_direct_submenu_has_the_direct_header() {
     let app = snapshot(
         AppType::Agy,
         TrayMode::Direct,
@@ -1886,11 +1886,37 @@ fn apps_without_route_mode_have_no_direct_header() {
     assert_eq!(
         texts_of(&children),
         [
+            "直连",
             "Google Official",
             "PackyCode",
             "---",
             "打开 Antigravity 页面"
         ]
+    );
+}
+
+/// 路由模式下官方卡写「官方订阅不经过路由」，只能直连的第三方卡写「只能直连」。
+#[test]
+fn agy_route_submenu_explains_why_cards_cannot_route() {
+    let mut official = entry("google", "Google Official");
+    official.official = true;
+    official.blocked_from_routing = true;
+    let mut custom_ca = entry("ca", "Corp Gateway");
+    custom_ca.blocked_from_routing = true;
+    let app = snapshot(
+        AppType::Agy,
+        TrayMode::Route,
+        vec![entry("packy", "PackyCode"), official, custom_ca],
+    );
+    let children = children_of(&model(&[], &[app]), &AppType::Agy);
+    let texts = texts_of(&children);
+    assert!(
+        texts.contains(&"Google Official（官方订阅不经过路由）".to_string()),
+        "{texts:?}"
+    );
+    assert!(
+        texts.contains(&"Corp Gateway（只能直连）".to_string()),
+        "{texts:?}"
     );
 }
 

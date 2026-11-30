@@ -917,6 +917,12 @@ async fn log_usage_internal(
 ) {
     use super::usage::logger::UsageLogger;
 
+    // Antigravity 的成功请求不在这里记：会话日志导入（`agy:<会话>:<步>`）已经记了一份，
+    // 这里再记就算两遍。代理这一份要等能和会话日志按 `labels.cascade_id` 对上再接（第二期）。
+    if app_type == crate::app_config::AppType::Agy.as_str() {
+        return;
+    }
+
     let dedup_scope = super::usage::parser::dedup_scope_for_app(app_type, provider_id);
     let request_id = usage.dedup_request_id(dedup_scope);
 

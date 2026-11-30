@@ -4571,6 +4571,7 @@
       "routeSwitched": "路由已切換至 {{provider}}，後續新請求將使用此供應商。",
       "stackDefaultChanged": "聚合預設供應商已設為 {{provider}}；已選聚合模型仍使用各自的供應商。",
       "clientConfigChanged": "用戶端設定也已更新；重新啟動 {{app}} 以載入更新後的設定。",
+      "agyDesktopModelList": "Antigravity 桌面版要重新啟動才能看到新的模型清單。",
       "restartHint": "重新啟動 {{app}} 後生效。",
       "failed": "切換失敗：{{detail}}"
     },
@@ -4586,6 +4587,7 @@
       "stackOfficialNote": "如果你在用官方訂閱，請把官方帳號設為預設供應商。",
       "routeNoteFile": "會改寫 {{file}} 裡的位址和金鑰；真實金鑰留在 CC Switch 裡，其他設定不動。",
       "routeNoteSwitch": "之後在「路由」分頁裡換供應商，不再改寫設定檔。",
+      "agyRouteNoteSwitch": "之後換同協定的供應商不再改寫設定檔，下一個請求就換家；Antigravity 桌面版要重新啟動才能看到新的模型清單。",
       "routeNoteKeepRunning": "CC Switch 需要保持執行；結束時自動寫回直連，下次啟動再接上。",
       "desktopRouteNoteModels": "Claude Desktop 的模型清單換成路由那家的模型；之後換路由那家會改寫設定檔。",
       "desktopRouteNoteRestart": "{{app}} 只在啟動時讀設定，確認後要重新啟動 {{app}} 才生效。",
@@ -4656,6 +4658,8 @@
     },
     "reason": {
       "noRoute": "官方訂閱不經過路由，回到直連後可用。",
+      "noRouteNoKey": "沒填 API Key 的卡只能直連。",
+      "noRouteCaCert": "用了自訂 CA 憑證的卡只能直連：路由連上游不帶你的憑證。",
       "noStack": "官方訂閱不能用於聚合模式。",
       "officialStack": "官方帳號只能當預設，不能加入聚合。",
       "defaultWhileRouting": "正在路由時，預設就是路由到的那家；切換到聚合模式時可以另選。",

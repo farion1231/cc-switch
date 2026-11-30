@@ -94,6 +94,31 @@ pub(crate) fn save_from_editor(
     let current =
         crate::mode::current::provider_for(&state.db, &app, crate::mode::current::Purpose::Direct)?;
     let is_current = current.as_deref() == Some(provider.id.as_str());
+    // 路由模式下 config.json 是代理契约：直连投影不能写进去。只存行、写全局设置；这张卡是路由
+    // 那家时按新行重算契约（契约没变就不碰文件）。直连那张官方卡换了绑定账号照样换登录：
+    // 网关在用时登录不生效，退出路由后就是它。
+    // 上面的原生锁就是切换锁，这里只补完上一次没做完的写入。
+    crate::mode::controller::settle_locked(state, &app)?;
+    if crate::mode::current::is_proxy(&app) {
+        state.db.save_provider(&app, &provider)?;
+        let written = (|| {
+            if binding_changed && is_current {
+                tauri::async_runtime::block_on(switch_to_bound_account(accounts, &provider))?;
+            }
+            write_edits(&state.db, &edits)?;
+            futures::executor::block_on(crate::mode::controller::resync_saved_row_locked(
+                state, &app, &provider,
+            ))
+            .map_err(AppError::Message)
+        })();
+        return ProviderService::keep_row_if_written(
+            state,
+            &app,
+            &provider.id,
+            previous.as_ref(),
+            written,
+        );
+    }
     if !is_current && current.is_some() {
         state.db.save_provider(&app, &provider)?;
         let written = write_edits(&state.db, &edits);
@@ -134,6 +159,12 @@ pub(crate) fn switch(
         .get_provider_by_id(id, &app)?
         .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
     projection(&target)?;
+    // 切换和进入 / 退出路由都会改 config.json 和指针：调用方持有的原生锁就是这个应用的切换锁
+    // （不可重入，不能再拿），补完上一次没做完的写入之后再读模式（同 `ProviderService::switch`）。
+    crate::mode::controller::settle_locked(state, &app)?;
+    if crate::mode::current::is_proxy(&app) {
+        return switch_route(state, &target);
+    }
     if let Some(accounts) = accounts {
         tauri::async_runtime::block_on(switch_to_bound_account(accounts, &target))?;
     }
@@ -156,6 +187,36 @@ pub(crate) fn switch(
     Ok(SwitchResult::default())
 }
 
+/// 路由模式下的「切换」：只换路由，直连指针和登录都不动。契约没变（同协议，openai 下模型表
+/// 也一样）就不碰 config.json，CLI 和正在跑的桌面版下一个请求就发往新的那家。调用方持有
+/// 这个应用的切换锁。
+fn switch_route(state: &AppState, target: &Provider) -> Result<SwitchResult, AppError> {
+    let app = AppType::Agy;
+    if is_official(target) {
+        return Err(AppError::localized(
+            "switch.official_blocked_by_proxy",
+            "路由模式下不能切换到官方供应商，使用代理访问官方 API 可能导致账号被封禁。请先退出路由模式，或选择第三方供应商。",
+            "Cannot switch to an official provider in routing mode. Using a proxy with official APIs may cause account bans.",
+        ));
+    }
+    log::info!(
+        "[SWITCH] agy 路由模式：路由 {} → {}",
+        crate::mode::current::mode_state(&app)
+            .proxy_route
+            .as_deref()
+            .unwrap_or("（无）"),
+        target.id
+    );
+    let route = futures::executor::block_on(crate::mode::controller::switch_route_locked(
+        state, &app, target,
+    ))
+    .map_err(|e| AppError::Message(format!("切换路由失败: {e}")))?;
+    Ok(SwitchResult {
+        route: Some(route),
+        ..Default::default()
+    })
+}
+
 /// 命令层的切换：拿着 agy 的切换锁，官方卡先换授权中心绑定的账号。
 pub(crate) fn switch_with_login(
     state: &AppState,
@@ -164,6 +225,15 @@ pub(crate) fn switch_with_login(
 ) -> Result<SwitchResult, AppError> {
     let _guard = lock_native_provider_operations(state, &AppType::Agy);
     switch(state, Some(accounts), id)
+}
+
+/// 这张卡能不能当路由目标：官方登录、没填 Key、用了自定义 CA 证书的都只能直连（代理连上游
+/// 不带用户的 CA；拒绝的原因见 `mode::controller::agy_contract`）。托盘据此把卡置灰。
+pub(crate) fn can_route(provider: &Provider) -> bool {
+    !is_official(provider)
+        && projection(provider).is_ok_and(|projection| {
+            !projection.is_login() && !projection.exclusive.contains_key("caCertPath")
+        })
 }
 
 /// 供应商行投影成要写的网关设置。写之前校验，校验不过什么都不写。

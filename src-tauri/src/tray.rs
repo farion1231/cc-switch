@@ -98,6 +98,8 @@ pub struct TrayTexts {
     pub mode_stack: &'static str,
     pub needs_routing_suffix: &'static str,
     pub official_blocked_suffix: &'static str,
+    /// 不是官方订阅、但只能直连的卡（Antigravity 没填 Key、用了自定义 CA 证书）
+    pub direct_only_suffix: &'static str,
     pub open_app_page: &'static str,
     pub add_provider: &'static str,
     pub almost_out: &'static str,
@@ -213,6 +215,7 @@ impl TrayTexts {
                 mode_stack: "Aggregation",
                 needs_routing_suffix: " (needs routing)…",
                 official_blocked_suffix: " (official plans don't go through routing)",
+                direct_only_suffix: " (direct connection only)",
                 open_app_page: "Open {app} page",
                 add_provider: "Add provider…",
                 almost_out: "almost out",
@@ -272,6 +275,7 @@ impl TrayTexts {
                 mode_stack: "통합",
                 needs_routing_suffix: " (라우팅 필요)…",
                 official_blocked_suffix: " (공식 요금제는 라우팅을 사용하지 않음)",
+                direct_only_suffix: " (직접 연결만 가능)",
                 open_app_page: "{app} 페이지 열기",
                 add_provider: "공급자 추가…",
                 almost_out: "거의 소진됨",
@@ -329,6 +333,7 @@ impl TrayTexts {
                 mode_stack: "Aggregation",
                 needs_routing_suffix: " (benötigt Routing)…",
                 official_blocked_suffix: " (offizielle Tarife laufen nicht über Routing)",
+                direct_only_suffix: " (nur Direktverbindung)",
                 open_app_page: "Seite von {app} öffnen",
                 add_provider: "Anbieter hinzufügen…",
                 almost_out: "fast aufgebraucht",
@@ -388,6 +393,7 @@ impl TrayTexts {
                 mode_stack: "Агрегация",
                 needs_routing_suffix: " (нужна маршрутизация)…",
                 official_blocked_suffix: " (официальные планы не идут через маршрутизацию)",
+                direct_only_suffix: " (только прямое подключение)",
                 open_app_page: "Открыть страницу {app}",
                 add_provider: "Добавить провайдера…",
                 almost_out: "почти исчерпано",
@@ -445,6 +451,7 @@ impl TrayTexts {
                 mode_stack: "Birleştirme",
                 needs_routing_suffix: " (yönlendirme gerekir)…",
                 official_blocked_suffix: " (resmî abonelikler yönlendirmeyi kullanmaz)",
+                direct_only_suffix: " (yalnızca doğrudan bağlantı)",
                 open_app_page: "{app} sayfasını aç",
                 add_provider: "Sağlayıcı ekle…",
                 almost_out: "bitmek üzere",
@@ -502,6 +509,7 @@ impl TrayTexts {
                 mode_stack: "集約",
                 needs_routing_suffix: "（ルーティングが必要）…",
                 official_blocked_suffix: "（公式サブスクリプションはルーティングを通りません）",
+                direct_only_suffix: "（直接接続のみ）",
                 open_app_page: "{app} のページを開く",
                 add_provider: "プロバイダーを追加…",
                 almost_out: "残りわずか",
@@ -561,6 +569,7 @@ impl TrayTexts {
                 mode_stack: "聚合",
                 needs_routing_suffix: "（需要路由）…",
                 official_blocked_suffix: "（官方訂閱不經過路由）",
+                direct_only_suffix: "（只能直連）",
                 open_app_page: "開啟 {app} 頁面",
                 add_provider: "新增供應商…",
                 almost_out: "快用完",
@@ -618,6 +627,7 @@ impl TrayTexts {
                 mode_stack: "聚合",
                 needs_routing_suffix: "（需要路由）…",
                 official_blocked_suffix: "（官方订阅不经过路由）",
+                direct_only_suffix: "（只能直连）",
                 open_app_page: "打开 {app} 页面",
                 add_provider: "添加供应商…",
                 almost_out: "快用完",
@@ -1305,6 +1315,9 @@ fn is_official_account(app: &AppType, provider: &Provider) -> bool {
 
 /// 官方订阅不经过路由（Codex 官方卡除外）：路由 / 聚合下不能选。
 fn blocked_from_routing(app: &AppType, provider: &Provider) -> bool {
+    if *app == AppType::Agy {
+        return !crate::services::provider::agy_direct::can_route(provider);
+    }
     is_official_account(app, provider)
         && !crate::services::provider::official_provider_supports_proxy_takeover(app, provider)
 }
@@ -2195,7 +2208,14 @@ fn provider_rows(texts: &TrayTexts, snapshot: &AppSnapshot) -> Vec<TrayEntry> {
                     if p.blocked_from_routing {
                         TrayEntry::label(
                             format!("info:{}:blocked:{}", app.as_str(), p.id),
-                            format!("{name}{}", texts.official_blocked_suffix),
+                            format!(
+                                "{name}{}",
+                                if p.official {
+                                    texts.official_blocked_suffix
+                                } else {
+                                    texts.direct_only_suffix
+                                }
+                            ),
                         )
                     } else {
                         TrayEntry::check(provider_id_for(app, &p.id), name, true, is_current(p))
@@ -2263,7 +2283,7 @@ fn app_children(
     let mut children = Vec::new();
 
     let header = match snapshot.mode {
-        // 没有路由模式的应用（Antigravity）只有直连，写出来没有信息量
+        // 没有路由模式的应用只有直连，写出来没有信息量（托盘里的应用现在都有路由模式）
         TrayMode::Direct if !snapshot.app.spec().route_mode => None,
         TrayMode::Direct => Some(texts.header_direct.to_string()),
         TrayMode::Route => Some(texts.header_route.to_string()),

@@ -94,12 +94,41 @@ export interface ProviderSection {
   items: { provider: Provider; presentation: CardPresentation }[];
 }
 
-/** 走路由时不能用的官方订阅（Codex 官方账号可以，靠客户端自己的登录）。 */
+/**
+ * Antigravity 只能直连的第三方卡：没填 Key，或用了自定义 CA 证书（代理连上游不带用户的
+ * CA）。返回原因的文案 key；同后端 `agy_direct::can_route`。
+ */
+function agyDirectOnlyReason(app: AppId, provider: Provider): string | null {
+  if (app !== "agy" || isOfficialAccount(app, provider)) return null;
+  const settings = provider.settingsConfig as {
+    env?: { GEMINI_API_KEY?: unknown };
+    gateway?: { caCertPath?: unknown };
+  };
+  const text = (value: unknown) =>
+    typeof value === "string" ? value.trim() : "";
+  if (!text(settings?.env?.GEMINI_API_KEY))
+    return "providerCard.reason.noRouteNoKey";
+  if (text(settings?.gateway?.caCertPath))
+    return "providerCard.reason.noRouteCaCert";
+  return null;
+}
+
+/**
+ * 走路由时不能用的卡：官方订阅（Codex 官方账号可以，靠客户端自己的登录），以及
+ * Antigravity 只能直连的卡。
+ */
 export function blockedFromRouting(app: AppId, provider: Provider): boolean {
   return (
-    isOfficialAccount(app, provider) &&
-    !supportsOfficialProxyTakeover(app, provider)
+    (isOfficialAccount(app, provider) &&
+      !supportsOfficialProxyTakeover(app, provider)) ||
+    agyDirectOnlyReason(app, provider) !== null
   );
+}
+
+/** [`blockedFromRouting`] 的卡为什么不能路由。 */
+function noRouteReason(app: AppId, provider: Provider, t: TFunction): string {
+  const agy = agyDirectOnlyReason(app, provider);
+  return agy ? t(agy) : t("providerCard.reason.noRoute");
 }
 
 // ─── 切换式应用（Claude Code / Codex / Gemini CLI / Grok Build）──────────────
@@ -319,14 +348,17 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
   }
 
   if (view === "route") {
-    const noRoute = t("providerCard.reason.noRoute");
     if (active === "route" && !failoverOn) {
       return [
         {
           key: "all",
           items: providers.map((p) => {
             if (blockedFromRouting(app, p))
-              return blocked(p, t("providerCard.action.routeHere"), noRoute);
+              return blocked(
+                p,
+                t("providerCard.action.routeHere"),
+                noRouteReason(app, p, t),
+              );
             const chips = officialOnly(p);
             if (p.id === routeId) {
               return {
@@ -412,7 +444,11 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
         .filter((p) => !queue.includes(p.id))
         .map((p) => {
           if (blockedFromRouting(app, p))
-            return blocked(p, t("providerCard.action.addToQueue"), noRoute);
+            return blocked(
+              p,
+              t("providerCard.action.addToQueue"),
+              noRouteReason(app, p, t),
+            );
           // Codex 官方账号卡能路由，但后端不让它进队列（靠客户端自己的登录，不能和别家轮换）
           if (!supportsFailover(app, p))
             return blocked(
@@ -464,7 +500,10 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
             return {
               provider: p,
               presentation: {
-                chips: [{ ...chip.official(), title: noRoute }],
+                // Antigravity 只能直连的第三方卡没有「官方」徽标可挂原因，只置灰
+                chips: isOfficialAccount(app, p)
+                  ? [{ ...chip.official(), title: noRouteReason(app, p, t) }]
+                  : officialOnly(p),
                 dim: true,
                 buttons: [],
               } satisfies CardPresentation,
