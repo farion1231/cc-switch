@@ -719,26 +719,6 @@ mod switching {
     }
 
     #[tokio::test]
-    async fn start_login_keeps_dismissed_live_account_until_relogin() {
-        let (_dir, login, manager) = manager();
-        set_live(&login, &credential("alice", "a1"));
-        manager.status().await.unwrap();
-        manager.remove("alice").await.unwrap();
-        assert!(manager.list().await.is_empty());
-
-        let start = manager.start_login().await.unwrap();
-        assert!(manager.list().await.is_empty());
-
-        // 登出后再登录这个之前删掉的号，poll_login 会正常重新收录
-        set_live(&login, &json!({"token": null, "writer_id": "w1"}));
-        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
-        set_live(&login, &credential("alice", "a1"));
-        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
-        assert_eq!(account.id, "alice");
-        assert_eq!(manager.list().await.len(), 1);
-    }
-
-    #[tokio::test]
     async fn read_live_treats_agy15_logged_out_metadata_as_none_without_stashing() {
         let (dir, login, manager) = manager();
         for metadata in [
@@ -749,12 +729,15 @@ mod switching {
             set_live(&login, &metadata);
             let status = manager.status().await.unwrap();
             assert_eq!(status.current_account_id, None);
+            // 登出残留不算原登录：不暂存、不清钥匙串，取消也不写回
             let start = manager.start_login().await.unwrap();
             assert!(!dir.path().join(STASH_FILENAME).exists());
+            assert_eq!(*login.deletes.lock().unwrap(), 0);
             assert!(manager.cancel_login(&start.flow_id).await);
+            assert_eq!(*login.writes.lock().unwrap(), 0);
         }
 
-        // token 里带 access_token 但缺 refresh_token 仍视为未知格式并暂存
+        // token 里带 access_token 但缺 refresh_token 仍视为认不出的格式并暂存
         set_live(&login, &json!({"token": {"access_token": "only-access"}}));
         let start = manager.start_login().await.unwrap();
         assert!(dir.path().join(STASH_FILENAME).exists());
@@ -762,67 +745,94 @@ mod switching {
     }
 
     #[tokio::test]
-    async fn re_logging_same_account_with_same_refresh_token_completes_login() {
-        let (_dir, login, manager) = manager();
-        set_live(&login, &agy15_credential("alice", "access-1"));
-        let start = manager.start_login().await.unwrap();
-
-        // agy 启动时自动续期 access_token / expiry（refresh_token 未变、未经登出）不算本次登录完成
-        let mut renewed = agy15_credential("alice", "access-2");
-        renewed["token"]["expiry"] = json!(in_an_hour());
-        set_live(&login, &renewed);
-        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
-
-        // 经 /logout 观察到未登录（LiveLogin::None）后，重新写入相同 refresh_token 视为重登完成
-        set_live(&login, &json!({"token": null, "writer_id": "w1"}));
-        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
-        set_live(&login, &renewed);
-        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
-        assert_eq!(account.email.as_deref(), Some("alice@example.com"));
-    }
-
-    #[tokio::test]
-    async fn poll_login_fails_immediately_on_exit_status_and_cleans_up_file() {
+    async fn poll_login_ends_on_terminal_exit_and_restores_the_cleared_login() {
         let (_dir, login, manager) = manager();
         set_live(&login, &credential("alice", "a1"));
 
         let start = manager.start_login().await.unwrap();
-        std::fs::write(&start.exit_status_file, "127\n").unwrap();
+        let exit_file = start
+            .exit_status_file
+            .clone()
+            .expect("终端模式带退出码文件");
+        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+        // agy 异常退出：立刻结束，钥匙串还空着就写回原登录，文件随流程删掉
+        std::fs::write(&exit_file, "127\n").unwrap();
         let err = manager.poll_login(&start.flow_id).await.unwrap_err();
         assert!(matches!(
             err,
             AppError::Localized { key, .. } if key == "agy.account.login_command_failed"
         ));
-        assert!(!start.exit_status_file.exists());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert!(!exit_file.exists());
         assert!(manager.poll_login(&start.flow_id).await.is_err());
 
-        // 退出码为 0 但登录未变化同样立即结束
-        let start2 = manager.start_login().await.unwrap();
-        std::fs::write(&start2.exit_status_file, "0\n").unwrap();
-        let err2 = manager.poll_login(&start2.flow_id).await.unwrap_err();
+        // 正常退出但没登录：同样立刻结束
+        let start = manager.start_login().await.unwrap();
+        let exit_file = start.exit_status_file.clone().unwrap();
+        std::fs::write(&exit_file, "0\n").unwrap();
+        let err = manager.poll_login(&start.flow_id).await.unwrap_err();
         assert!(matches!(
-            err2,
+            err,
             AppError::Localized { key, .. } if key == "agy.account.login_not_completed"
         ));
-        assert!(!start2.exit_status_file.exists());
+        assert!(!exit_file.exists());
 
-        // 取消也清理文件
-        let start3 = manager.start_login().await.unwrap();
-        std::fs::write(&start3.exit_status_file, "0\n").unwrap();
-        assert!(manager.cancel_login(&start3.flow_id).await);
-        assert!(!start3.exit_status_file.exists());
+        // 登录完成后才退出：先看钥匙串，照常收录
+        let start = manager.start_login().await.unwrap();
+        let exit_file = start.exit_status_file.clone().unwrap();
+        set_live(&login, &credential("bob", "b1"));
+        std::fs::write(&exit_file, "0\n").unwrap();
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.id, "bob");
+        assert!(!exit_file.exists());
+
+        // 取消也删文件
+        let start = manager.start_login().await.unwrap();
+        let exit_file = start.exit_status_file.clone().unwrap();
+        std::fs::write(&exit_file, "0\n").unwrap();
+        assert!(manager.cancel_login(&start.flow_id).await);
+        assert!(!exit_file.exists());
     }
 
     #[tokio::test]
-    async fn switch_to_clears_pending_login_and_exit_status_file() {
+    async fn reopening_the_terminal_ignores_the_old_terminal_exit() {
+        let (_dir, login, manager) = manager();
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login().await.unwrap();
+        let old = start.exit_status_file.clone().unwrap();
+
+        let renewed = manager.renew_login_exit_file().await.unwrap();
+        assert_ne!(renewed, old);
+        // 旧终端里的 agy 之后退出：只写旧文件，这次登录照常等待
+        std::fs::write(&old, "0\n").unwrap();
+        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+        let _ = std::fs::remove_file(&old);
+        std::fs::write(&renewed, "1\n").unwrap();
+        assert!(manager.poll_login(&start.flow_id).await.is_err());
+        assert!(!renewed.exists());
+    }
+
+    #[tokio::test]
+    async fn desktop_login_has_no_exit_status_file() {
+        let (_dir, _login, manager) = manager();
+        let start = manager.start_login_desktop().await.unwrap();
+        assert!(start.exit_status_file.is_none());
+        assert!(manager.renew_login_exit_file().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn switch_to_ends_the_pending_login_and_removes_its_exit_file() {
         let (_dir, login, manager) = manager();
         set_live(&login, &credential("alice", "a1"));
         add(&manager, "bob").await;
 
         let start = manager.start_login().await.unwrap();
-        std::fs::write(&start.exit_status_file, "0\n").unwrap();
+        let exit_file = start.exit_status_file.clone().unwrap();
+        std::fs::write(&exit_file, "0\n").unwrap();
+        // 等待中切号：钥匙串换成 bob，这次登录作废（否则轮询会把切过去的号当成新登录）
         manager.switch_to("bob").await.unwrap();
-        assert!(!start.exit_status_file.exists());
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        assert!(!exit_file.exists());
         let err = manager.poll_login(&start.flow_id).await.unwrap_err();
         assert!(matches!(
             err,

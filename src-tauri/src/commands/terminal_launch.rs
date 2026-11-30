@@ -861,6 +861,23 @@ fn unique_temp_path(stem: &str, ext: &str) -> PathBuf {
     ))
 }
 
+/// 写只有本人能读、写、执行的启动脚本（0700）：脚本里可能带代理的账号密码，Linux 的 `/tmp`
+/// 别的用户也能列出和读取。路径由 [`unique_temp_path`] 生成，`create_new` 不会跟随别人预先放好的文件。
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn write_private_script(path: &Path, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(path)
+        .map_err(|e| format!("写入启动脚本失败: {e}"))?;
+    file.write_all(content.as_bytes())
+        .map_err(|e| format!("写入启动脚本失败: {e}"))
+}
+
 /// 根据平台打开终端运行 `launch`。
 fn launch_provider_terminal(launch: &ProviderLaunch, cwd: Option<&Path>) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -1804,6 +1821,7 @@ fn run_windows_start_command_with_env_changes(
 /// 解析，残留的启动器脚本（如被卸载 CLI 留下的 `agy.cmd`）会把客户端文件恢复回来；这里
 /// 把完整路径作为 UTF-16 参数直接交给终端，也不经过代码页解码（#8034 只影响 .bat 的
 /// 文件字节）。窗口用 `/K`、`-NoExit` 保持打开，命令退出后用户仍看得到输出。
+/// `envs` 加给启动的终端（`start` 会继承），`env_removals` 从中删掉。
 ///
 /// **Security**：`program` 与 `args` 会原样交给终端执行，调用方必须保证内容可信
 /// （当前只由后端用已探测的二进制路径调用）。
@@ -1811,6 +1829,7 @@ fn run_windows_start_command_with_env_changes(
 pub(crate) fn launch_terminal_command(
     program: &Path,
     args: &[&str],
+    envs: &[(&str, &str)],
     env_removals: &[&str],
 ) -> Result<(), String> {
     let program_str = program.to_string_lossy().to_string();
@@ -1834,7 +1853,7 @@ pub(crate) fn launch_terminal_command(
                     ps_cmd.as_str(),
                 ],
                 "PowerShell",
-                &[],
+                envs,
                 env_removals,
             )
         }
@@ -1844,14 +1863,14 @@ pub(crate) fn launch_terminal_command(
             run_windows_start_command_with_env_changes(
                 &wt_args,
                 "Windows Terminal",
-                &[],
+                envs,
                 env_removals,
             )
         }
         _ => {
             let mut cmd_args: Vec<&str> = vec!["cmd", "/K", program_str.as_str()];
             cmd_args.extend(args.iter().copied());
-            run_windows_start_command_with_env_changes(&cmd_args, "cmd", &[], env_removals)
+            run_windows_start_command_with_env_changes(&cmd_args, "cmd", envs, env_removals)
         }
     };
 
@@ -1862,7 +1881,7 @@ pub(crate) fn launch_terminal_command(
         );
         let mut cmd_args: Vec<&str> = vec!["cmd", "/K", program_str.as_str()];
         cmd_args.extend(args.iter().copied());
-        return run_windows_start_command_with_env_changes(&cmd_args, "cmd", &[], env_removals);
+        return run_windows_start_command_with_env_changes(&cmd_args, "cmd", envs, env_removals);
     }
     result
 }
@@ -1949,12 +1968,7 @@ pub(crate) fn launch_terminal_running_with_exit_file(
 
     #[cfg(target_os = "macos")]
     {
-        use std::os::unix::fs::PermissionsExt;
-
-        std::fs::write(&script_file, &script_content)
-            .map_err(|e| format!("写入启动脚本失败: {e}"))?;
-        std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("设置脚本权限失败: {e}"))?;
+        write_private_script(&script_file, &script_content)?;
 
         let preferred = crate::settings::get_preferred_terminal();
         let terminal = preferred.as_deref().unwrap_or("terminal");
@@ -1989,13 +2003,9 @@ pub(crate) fn launch_terminal_running_with_exit_file(
 
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
 
-        std::fs::write(&script_file, &script_content)
-            .map_err(|e| format!("写入启动脚本失败: {e}"))?;
-        std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("设置脚本权限失败: {e}"))?;
+        write_private_script(&script_file, &script_content)?;
 
         let preferred = crate::settings::get_preferred_terminal();
         let terminals_to_try = linux_terminal_candidates(preferred.as_deref());

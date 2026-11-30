@@ -480,6 +480,35 @@ describe("useManagedAuth", () => {
     expect(result.current.pollingState).toBe("idle");
   });
 
+  it("stops polling and cancels the backend flow when an account is removed mid-login", async () => {
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "flow-remove",
+      user_code: "",
+      verification_uri: "",
+      expires_in: 600,
+      interval: 2,
+    });
+    apiMocks.authPollForAccount.mockImplementation(() => new Promise(() => {}));
+    apiMocks.authRemoveAccount.mockResolvedValue(undefined);
+    apiMocks.authCancelLogin.mockResolvedValue(true);
+    const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(),
+    });
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(result.current.isPolling).toBe(true));
+
+    act(() => result.current.removeAccount("a"));
+
+    await waitFor(() =>
+      expect(apiMocks.authCancelLogin).toHaveBeenCalledWith(
+        "agy_oauth",
+        "flow-remove",
+      ),
+    );
+    await waitFor(() => expect(result.current.isPolling).toBe(false));
+  });
+
   it("refreshes status when login committed before cancellation", async () => {
     let resolvePoll!: (account: object) => void;
     let resolveCancel!: (cancelled: boolean) => void;

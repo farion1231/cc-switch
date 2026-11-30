@@ -414,4 +414,38 @@ describe("AgyOAuthSection", () => {
       "已添加 Antigravity 账号。",
     );
   });
+
+  it("disables switching while a sign-in is in progress", async () => {
+    const auth = baseAuth();
+    auth.accounts = [
+      account("a", "a@example.com"),
+      account("b", "b@example.com"),
+    ];
+    auth.defaultAccountId = "a";
+    Object.assign(auth, {
+      isPolling: true,
+      isAddingAccount: true,
+      pollingState: "polling",
+      deviceCode: {
+        provider: "agy_oauth",
+        device_code: "flow",
+        user_code: "",
+        verification_uri: "",
+        expires_in: 600,
+        interval: 2,
+      },
+    });
+    mocks.useManagedAuth.mockReturnValue(auth);
+    renderSection();
+
+    // 等待登录时切号会改写钥匙串，被当成这次登录的结果：菜单项禁用
+    await userEvent.click(
+      screen.getByRole("button", { name: "b@example.com 的更多操作" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", {
+        name: "切换 Antigravity 到这个账号",
+      }),
+    ).toHaveAttribute("aria-disabled", "true");
+  });
 });
