@@ -1097,7 +1097,9 @@ fn resolve_real_agy(
     dirs.push(home.join(".local").join("bin"));
     dirs.extend(system_dirs.iter().cloned());
     let names: &[&str] = if cfg!(windows) {
-        &["agy.exe", "agy.cmd", "agy"]
+        // 只认真正的二进制：`agy.cmd`/`agy` 是启动器脚本（npm 式 shim），CLI 卸载后残留的
+        // 脚本会把客户端文件重新下载回来，既不能当成 agy 还装着，更不能由 CC Switch 拉起。
+        &["agy.exe"]
     } else {
         &["agy"]
     };
@@ -1276,6 +1278,20 @@ mod tests {
             windows_agy_dirs(None, home),
             vec![PathBuf::from("/home/me/.gemini/bin")]
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_resolver_ignores_launcher_script_residue() {
+        // 卸载 agy.exe 后残留的 `agy.cmd`/`agy` 启动器脚本不算 agy：跑它会尝试恢复客户端文件
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let shim_dir = tmp.path().join("shim");
+        fs::create_dir_all(&shim_dir).unwrap();
+        fs::write(shim_dir.join("agy.cmd"), "@echo off\r\nbootstrap\r\n").unwrap();
+        fs::write(shim_dir.join("agy"), "node entry").unwrap();
+        let path = std::env::join_paths([&shim_dir]).unwrap();
+        assert_eq!(resolve_real_agy(&path, &home, &[], false), None);
     }
 
     fn patched(patch: &JsonPatch, before: &str) -> Value {
