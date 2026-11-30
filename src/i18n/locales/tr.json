@@ -5294,7 +5294,8 @@
       "openDesktop": "Antigravity'yi aç",
       "quotaNotCurrent": "Kotasını görmek için bu hesaba geçin",
       "quotaRefreshNotCurrent": "agy yalnızca oturum açık olan hesabın kotasını sorgulayabilir. Burada, başka hesaba geçmeden önce en son sorgulanan değer gösterilir. Bu hesaba geçip ardından yenileyin.",
-      "quotaRefreshDisabledHint": "Güncel kotasını görmek için bu hesaba geçin"
+      "quotaRefreshDisabledHint": "Güncel kotasını görmek için bu hesaba geçin",
+      "quotaNotFound": "agy bulunamadı veya oturum durumu değişti. Yeniden deneyin."
     },
     "codebuddy": {
       "mainland": "Çin",

@@ -2273,4 +2273,47 @@ mod integration_tests {
         assert_eq!(login_shell_agy_in(&zsh.to_string_lossy()), Some(agy));
         assert_eq!(login_shell_agy_in(&sh.to_string_lossy()), None);
     }
+
+    #[test]
+    #[serial]
+    fn background_command_disables_auto_update_and_injects_global_proxy() {
+        use std::collections::HashMap;
+        use std::ffi::OsString;
+
+        struct ProxyGuard(Option<String>);
+        impl Drop for ProxyGuard {
+            fn drop(&mut self) {
+                let _ = crate::proxy::http_client::apply_proxy(self.0.as_deref());
+            }
+        }
+
+        let _guard = ProxyGuard(crate::proxy::http_client::get_current_proxy_url());
+        let env_map = |cmd: &tokio::process::Command| -> HashMap<OsString, Option<OsString>> {
+            cmd.as_std()
+                .get_envs()
+                .map(|(k, v)| (k.to_os_string(), v.map(|s| s.to_os_string())))
+                .collect()
+        };
+
+        crate::proxy::http_client::apply_proxy(None).unwrap();
+        let direct = env_map(&background_command(Path::new("agy")));
+        assert_eq!(
+            direct.get(std::ffi::OsStr::new("AGY_CLI_DISABLE_AUTO_UPDATE")),
+            Some(&Some(OsString::from("true")))
+        );
+        assert!(!direct.contains_key(std::ffi::OsStr::new("HTTPS_PROXY")));
+
+        crate::proxy::http_client::apply_proxy(Some("http://127.0.0.1:7890")).unwrap();
+        let proxied = env_map(&background_command(Path::new("agy")));
+        assert_eq!(
+            proxied.get(std::ffi::OsStr::new("AGY_CLI_DISABLE_AUTO_UPDATE")),
+            Some(&Some(OsString::from("true")))
+        );
+        for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+            assert_eq!(
+                proxied.get(std::ffi::OsStr::new(key)),
+                Some(&Some(OsString::from("http://127.0.0.1:7890")))
+            );
+        }
+    }
 }

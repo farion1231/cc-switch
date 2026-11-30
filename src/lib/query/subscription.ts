@@ -468,6 +468,13 @@ export function useXaiOauthQuotaByAccountId(
   return useQuotaKeepLastGood(query, accountId ?? "default", policy);
 }
 
+let agyForceRefreshEpoch = 0;
+
+/** 授权中心「全部刷新」时调用：让下一次 Antigravity 额度重查跳过后端短时缓存。 */
+export function markAgyQuotaForceRefresh() {
+  agyForceRefreshEpoch += 1;
+}
+
 /**
  * Antigravity 账号的剩余额度（按账号 ID）。agy 当前登着的号问 agy 的 `/usage`，
  * 别的号返回切走前最后一次查到的（没有时为 not_found）。
@@ -482,11 +489,19 @@ export function useAgyAccountQuota(
     autoQuery = false,
     autoQueryIntervalMinutes = 5,
   } = options;
+  const force = useRef(false);
+  const seenForceEpoch = useRef(agyForceRefreshEpoch);
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
   const query = useQuery({
     queryKey: ["agy_oauth", "quota", accountId],
-    queryFn: () => subscriptionApi.getAgyAccountQuota(accountId),
+    queryFn: () => {
+      const skipCache =
+        force.current || seenForceEpoch.current !== agyForceRefreshEpoch;
+      force.current = false;
+      seenForceEpoch.current = agyForceRefreshEpoch;
+      return subscriptionApi.getAgyAccountQuota(accountId, skipCache);
+    },
     enabled: autoAllowed && enabled,
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     // 缓存里如果是之前作为非当前号拿到的 not_found，成为当前号重新挂载时立刻重查，不等 5 分钟。
@@ -498,7 +513,16 @@ export function useAgyAccountQuota(
     retry: false,
   });
 
-  return useQuotaKeepLastGood(query, accountId, policy);
+  const keepLastGood = useQuotaKeepLastGood(query, accountId, policy);
+  const refetch: typeof query.refetch = (refetchOptions) => {
+    force.current = true;
+    return query.refetch(refetchOptions);
+  };
+
+  return {
+    ...keepLastGood,
+    refetch,
+  };
 }
 
 /**

@@ -5365,7 +5365,8 @@
       "openDesktop": "開啟 Antigravity",
       "quotaNotCurrent": "切換到這個帳號後才能查詢額度",
       "quotaRefreshNotCurrent": "agy 只能查詢目前登入帳號的額度，這裡顯示的是切走前最後一次查到的。切換到這個帳號後再重新整理。",
-      "quotaRefreshDisabledHint": "切換到這個帳號後才能查詢最新額度"
+      "quotaRefreshDisabledHint": "切換到這個帳號後才能查詢最新額度",
+      "quotaNotFound": "未偵測到 agy 或登入狀態已變更，請重試。"
     },
     "codebuddy": {
       "mainland": "國內版",

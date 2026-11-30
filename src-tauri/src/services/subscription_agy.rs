@@ -263,8 +263,8 @@ fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<Subs
 }
 
 /// 由 `subscription::get_subscription_quota("agy")` 分发。没装 agy、或网关在用（官方登录没在用）
-/// 时按「没有凭据」处理（卡片不显示）；超时、没登录或输出看不懂都写成查询失败，错误里不带
-/// agy 的原始输出。
+/// 时按「没有凭据」处理（卡片不显示）；已找到可执行文件但启动失败、超时、没登录或输出看不懂
+/// 都写成查询失败，错误里不带 agy 的原始输出。
 pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, String> {
     if gateway_in_use().await {
         return Ok(SubscriptionQuota::not_found(TOOL));
@@ -292,11 +292,22 @@ pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, St
     // build_usage_command 带上设置里的全局代理并隔离后台子进程环境；进程树的清理
     // 和 Windows 隐藏窗口由 run_command_output 负责。
     let command = build_usage_command(&bin);
-    let output = match run_command_output(command, TIMEOUT).await {
+    quota_from_command_result(run_command_output(command, TIMEOUT).await)
+}
+
+fn quota_from_command_result(
+    result: Result<Output, CommandExecError>,
+) -> Result<SubscriptionQuota, String> {
+    let output = match result {
         Ok(output) => output,
         Err(CommandExecError::Io(error)) => {
             log::warn!("[AgyQuota] 启动或执行 agy 失败: {error}");
-            return Ok(SubscriptionQuota::not_found(TOOL));
+            return Ok(SubscriptionQuota::error(
+                TOOL,
+                CredentialStatus::Valid,
+                "Failed to run agy to query quota. Check your agy installation and try again."
+                    .to_string(),
+            ));
         }
         Err(CommandExecError::Timeout) => {
             log::warn!("[AgyQuota] agy /usage 查询超时（{}s）", TIMEOUT.as_secs());
@@ -529,5 +540,20 @@ mod tests {
             .expect("CreationFlags wrapper must be present");
         assert_eq!(flags.0 .0, 0x0800_0000);
         assert!(wrapped.has_wrap::<process_wrap::tokio::JobObject>());
+    }
+
+    #[test]
+    fn io_exec_error_maps_to_valid_credential_error_instead_of_not_found() {
+        let quota = quota_from_command_result(Err(CommandExecError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "spawn failed",
+        ))))
+        .unwrap();
+        assert!(!quota.success);
+        assert!(matches!(quota.credential_status, CredentialStatus::Valid));
+        assert_eq!(
+            quota.error.as_deref(),
+            Some("Failed to run agy to query quota. Check your agy installation and try again.")
+        );
     }
 }
