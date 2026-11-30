@@ -80,3 +80,9 @@ Trae 具体属于哪一类取决于它的真实凭据机制，开发第一步需
   - i18n：8 个 locale 全部加 `trae` 块（12 键）。
 - **验证**：`npx tsc --noEmit` 全绿；`vitest` 跑 `localeParity`/`appSpecs`/`ProviderList` 共 111 测全过。
 - **WIP**：账号管理/额度/会话/MCP 同步（批次 4）。
+
+### 2026-12-01 02:56  修复「应用」页对 Trae 的处理
+
+- 前端把 `trae` 加进 `APP_IDS` 后，`AppsPage` 会对每个 app 走 `ROW_BY_APP`（`Record<AppId, Row>`），`trae` 没有对应行导致 `rowInstalled` 读到 `undefined.kind` 崩溃。
+- **修法**：Trae 是纯供应商应用（没有可装/可升级的 CLI），不在「应用」页出条目：`orderedRows` 先 `.filter((app) => app !== "trae")` 再取行，`AppsPage` 其余逻辑（行类型/行键/渲染）保持不变（最小改动）。
+- **验证 / 说明**：`npx tsc --noEmit` 全绿。`vitest` 跑 `AppsPage`/`AppsPage.upgrades`/`UsageDashboard`/`UnifiedSkillsPanel` 共 6 处失败，经 stash 对照确认为**上游已存在的失败**（`APP_DISPLAY_NAME.codebuddy` 是小写 `"codebuddy"` 的既有 case 问题 + 本环境 MSW/断言），非本次 Trae 改动引入；本次改动反而把 `AppsPage.test.tsx` 的失败从 23 降到残留的既有 6 类。
