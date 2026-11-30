@@ -64,3 +64,19 @@ Trae 具体属于哪一类取决于它的真实凭据机制，开发第一步需
 - **为什么要改**：Trae 平台要能接模型，先把后端「能写进 Trae 配置」这条主链路打通。
 - **验证**：`cargo check` 全绿（无 warning）。
 - **WIP**：前端尚未加 `trae`；账号管理/额度/会话/MCP 同步留待后续批次。
+
+### 2026-12-01 02:44  批次 2 + 3：后端补全 + 前端模型接入
+
+- **后端**：`save_native_provider` 写盘分发加 `(Trae, create)` → `trae_config::add_provider/set_provider`；`add` 的 native-key 去重 guard 加 `Trae`（用 `trae_config::provider_key_exists`）；`validate_provider_settings` 加 `Trae` 调 `trae_config::validate_provider`；`trae_config.rs` 单测改用内部 `update/providers_at` 走显式路径（避开跨线程 env 竞争），6 测全绿；`tests/config/appSpecs.json` 用 `CC_SWITCH_UPDATE_GOLDEN=1` 重新生成。
+- **前端**：
+  - `src/lib/api/types.ts`：`AppId` 加 `trae`。
+  - `src/config/appSpecs.ts`：`APP_SPECS` 加 `trae`（additive、无本地路由，与后端一致）。
+  - `src/config/appConfig.tsx`：`APP_ICON_MAP` 加 `trae`（无内置图标，走首字母 fallback）。
+  - 新建 `src/config/traeProviderPresets.ts`：`TraeModelConfig`/`TraeProviderPreset` + 内置预设（Trae 官方占位 + DeepSeek）+ `chatCompletionsUrl`。
+  - 新建 `src/components/providers/forms/TraeProviderForm.tsx`：仿 CodeBuddy 表单（端点/Key/厂商/模型 id/能力开关/token 上限/JSON 编辑器 + 拉取模型），去掉官方账号绑定（账号管理留到后续批次）。
+  - `ProviderForm.tsx`：路由 `appId === "trae"` → `TraeProviderForm`；`ProviderPresetSelector.tsx`：`AnyPreset` 加 `TraeProviderPreset`。
+  - `presetModelMetadata.ts`：加 `traePresetModelSources`；`modelMetadataFill.ts`：加 `fillTraeModel`（复用 CodeBuddy 补全）。
+  - 全量 `Record<AppId,…>` / `McpApps` / `SkillApps` 前端类型与字面量加 `trae`（`types.ts`、`skills.ts`、`UnifiedMcpPanel`、`EndpointSpeedTest`、`AppGlyph`、`RequestLogTable`、`msw/state`、两处测试）。
+  - i18n：8 个 locale 全部加 `trae` 块（12 键）。
+- **验证**：`npx tsc --noEmit` 全绿；`vitest` 跑 `localeParity`/`appSpecs`/`ProviderList` 共 111 测全过。
+- **WIP**：账号管理/额度/会话/MCP 同步（批次 4）。

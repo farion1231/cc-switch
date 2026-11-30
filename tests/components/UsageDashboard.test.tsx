@@ -402,6 +402,7 @@ describe("UsageDashboard", () => {
         codebuddy: false,
         zcode: false,
         qoder: false,
+        trae: false,
       },
     });
     renderDashboard({ initialAppType: "gemini" });
@@ -1157,3 +1158,4 @@ describe("UsageDashboard", () => {
     expect(screen.queryByTestId("usage-hero")).not.toBeInTheDocument();
   });
 });
+

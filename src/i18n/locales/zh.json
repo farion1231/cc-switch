@@ -5135,6 +5135,24 @@
       "restored": "已恢复原来的 CodeBuddy 登录。",
       "restoreFailed": "没能恢复原来的登录（CodeBuddy 可能正在写登录文件）。可以在授权中心重新登录，或在终端里登录。"
     }
+  },  "trae": {
+    "empty": {
+      "title": "还没有 Trae 模型",
+      "description": "用右上角的 + 按钮添加 Trae 自定义模型。你已写入 ~/.trae/models.json 的模型会自动显示在这里。"
+    },
+    "modelsHint": "模型 ID 即写入 models.json 的 id，也是 /model 里选的模型名，通常就是接口端的模型名。添加后不能更改。显示名与上方「名称」是同一个值。",
+    "modelIdDuplicate": "该模型 ID 已被占用",
+    "modelIdInvalid": "模型 ID 不能以空格开头或结尾。",
+    "vendor": "厂商标签",
+    "urlHint": "用完整路径，通常以 /chat/completions 结尾。${VAR} 环境变量引用可用。",
+    "urlInvalid": "请输入有效的 http(s) 地址。",
+    "apiKeyPlaceholder": "输入 API Key，或写 ${MY_API_KEY} 这种环境变量引用",
+    "maxInputTokens": "最大输入 Token",
+    "maxOutputTokens": "最大输出 Token",
+    "jsonHint": "models.json 里的一条模型（其 id 来自上方的「模型 ID」）。保存后 Trae 会自行热加载该文件。",
+    "official": {
+      "presetName": "Trae 官方"
+    }
   },
   "dsh": {
     "empty": {
@@ -5260,3 +5278,4 @@
     }
   }
 }
+

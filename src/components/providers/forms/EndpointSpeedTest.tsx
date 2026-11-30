@@ -29,6 +29,7 @@ const ENDPOINT_TIMEOUT_SECS: Record<AppId, number> = {
   workbuddy: 8,
   codebuddy: 8,
   zcode: 8,
+  trae: 8,
 };
 
 interface TestResult {
@@ -667,3 +668,4 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
 };
 
 export default EndpointSpeedTest;
+

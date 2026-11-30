@@ -358,6 +358,20 @@ export const APP_SPECS = {
     desktopApp: false,
     restartToApply: false,
   },
+  trae: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: true,
+    mcp: true,
+    prompts: true,
+    plugins: false,
+    managedAccount: false,
+    piFamily: false,
+    editorView: false,
+    officialSubscription: false,
+  },
 } as const satisfies Record<AppId, AppCaps>;
 
 /** `APP_SPECS` 里 `cap` 为 true 的应用 ID */
@@ -392,3 +406,4 @@ export function appHas<Cap extends keyof AppCaps>(
     APP_SPECS[app as AppId][cap]
   );
 }
+

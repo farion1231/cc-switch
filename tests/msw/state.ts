@@ -87,6 +87,7 @@ const createDefaultProviders = (): ProvidersByApp => ({
   codebuddy: {},
   zcode: {},
   qoder: {},
+  trae: {},
 });
 
 const createDefaultCurrent = (): CurrentProviderState => ({
@@ -109,6 +110,7 @@ const createDefaultCurrent = (): CurrentProviderState => ({
   codebuddy: "",
   zcode: "",
   qoder: "",
+  trae: "",
 });
 
 let providers = createDefaultProviders();
@@ -432,3 +434,6 @@ export const setSessionFixtures = (
     SessionMessage[]
   >;
 };
+
+
+

@@ -14,6 +14,7 @@ import {
   type WorkBuddyModel,
 } from "@/config/workbuddyProviderPresets";
 import type { CodebuddyModelConfig } from "@/config/codebuddyProviderPresets";
+import type { TraeModelConfig } from "@/config/traeProviderPresets";
 import type { KimiProviderConfig } from "@/config/kimiProviderPresets";
 import type { QoderModel } from "@/lib/api/qoder";
 import {
@@ -452,4 +453,15 @@ export function fillAgyModel<T extends AgyFillableModel>(
   // 图片输入只往「支持」补；openai 协议下后端不投影，照存不影响
   if (metadata.inputModalities?.includes("image")) next.supportsImages = true;
   return next;
+}
+
+/** Trae 一张卡片 = 一个模型条目（与 CodeBuddy 相同字段），复用同一套补全。 */
+export function fillTraeModel(
+  model: TraeModelConfig,
+  metadata: KnownModelMetadata,
+): TraeModelConfig {
+  return fillCodebuddyModel(
+    model as unknown as CodebuddyModelConfig,
+    metadata,
+  ) as unknown as TraeModelConfig;
 }

@@ -695,6 +695,7 @@ describe("SessionManagerPage", () => {
         codebuddy: false,
         zcode: false,
         qoder: false,
+        trae: false,
       },
     });
     renderPage("codex");
@@ -1053,3 +1054,4 @@ describe("SessionManagerPage", () => {
     expect(screen.queryByText(/已选/)).not.toBeInTheDocument();
   });
 });
+
