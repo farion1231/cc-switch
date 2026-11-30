@@ -271,9 +271,10 @@ pub(crate) async fn open_agy_login_terminal(exit_file: Option<PathBuf>) -> Resul
 /// `agy` 会直接进登录界面）。Windows 直接把 `agy.exe` 完整路径交给终端，不写临时 .bat：
 /// .bat 里的命令要交给 cmd 按 PATH 解析，残留的启动器脚本（如被卸载 CLI 留下的
 /// `agy.cmd`）会把客户端文件重新下载回来；没定位到 `agy.exe` 时直接报错，不开必死终端。
-/// macOS/Linux 仍走启动脚本——探测只认真正的可执行文件，脚本只负责跑它；`exit_file` 给了时
-/// 脚本在 agy 退出后把退出码写进去，轮询看到就结束等待。Windows 不经脚本，拿不到退出码，
-/// 仍等登录或超时。两边都带上全局代理。
+/// cmd 分支给路径多包一层双引号，用户名带 `&`、`(`、`)` 等字符（agy 安装目录随之带上）
+/// 也能跑。macOS/Linux 仍走启动脚本——探测只认真正的可执行文件，脚本只负责跑它；`exit_file`
+/// 给了时脚本在 agy 退出后把退出码写进去，轮询看到就结束等待。Windows 不经脚本，拿不到
+/// 退出码，仍等登录或超时。两边都带上全局代理。
 pub(crate) async fn open_terminal_with_bin(
     bin: Option<PathBuf>,
     exit_file: Option<PathBuf>,
@@ -291,24 +292,6 @@ pub(crate) async fn open_terminal_with_bin(
             )
             .to_string());
         };
-        // `cmd /K` 的引号规则保不住带 cmd 特殊字符的路径，`%` 还会被当成变量展开。
-        // 这类路径不走 .bat 也不裸 `agy`，直接报错让用户把它装到干净的目录。
-        if let Some(ch) = bin
-            .to_string_lossy()
-            .chars()
-            .find(|c| matches!(c, '&' | '<' | '>' | '(' | ')' | '@' | '^' | '|' | '%'))
-        {
-            return Err(AppError::localized(
-                "agy.account.agy_path_unsupported",
-                format!(
-                    "agy 所在路径含 Windows 终端无法直接执行的字符（{ch}），请把它装到不含这些字符的目录。"
-                ),
-                format!(
-                    "The agy install path contains a character Windows terminals cannot handle directly ({ch}). Install it in a directory without such characters."
-                ),
-            )
-            .to_string());
-        }
         // Windows 不经脚本，没有地方写退出码
         let _ = exit_file;
         // 清掉旧凭据环境变量，保证 agy 走自己的登录流程（等价于原 .bat 里的 `set "VAR="`）
@@ -578,16 +561,6 @@ mod tests {
         // 避免 PATH 里的启动器脚本把客户端文件重新下载回来
         let error = open_terminal_with_bin(None, None).await.unwrap_err();
         assert!(error.contains("未找到") && error.contains("agy"));
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn windows_login_rejects_paths_cmd_cannot_handle_directly() {
-        // 带 cmd 特殊字符的路径不走 .bat 也不裸 agy，直接报错
-        let error = open_terminal_with_bin(Some(PathBuf::from(r"C:\a&b\agy.exe")), None)
-            .await
-            .unwrap_err();
-        assert!(error.contains("无法直接执行"));
     }
 
     #[test]
