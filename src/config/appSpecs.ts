@@ -219,7 +219,7 @@ export const APP_SPECS = {
   agy: {
     localProxy: true,
     routeMode: true,
-    stack: false,
+    stack: true,
     additive: false,
     skills: true,
     mcp: true,

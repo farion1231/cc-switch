@@ -453,7 +453,7 @@ impl AppType {
                 additive: false,
                 local_proxy: true,
                 route_mode: true,
-                stack: false,
+                stack: true,
             },
             AppType::Omp => AppSpec {
                 id: "omp",

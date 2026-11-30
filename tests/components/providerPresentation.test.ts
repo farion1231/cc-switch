@@ -508,6 +508,53 @@ describe("buildSwitchSections — stack", () => {
   });
 });
 
+describe("buildSwitchSections — Antigravity stack", () => {
+  it("only takes members that speak the default's protocol", () => {
+    // 后端 stack::agy_unpublished_reason / check_stack_member：一个网关一种协议
+    const key = { GEMINI_API_KEY: "k" };
+    const packy = provider("packy", { settingsConfig: { env: key } });
+    const rc = provider("rc", { settingsConfig: { env: key } });
+    const deepseek = provider("deepseek", {
+      settingsConfig: { env: key, gateway: { wireProtocol: "openai" } },
+    });
+    const kimi = provider("kimi", {
+      settingsConfig: { env: key, gateway: { wireProtocol: "openai" } },
+    });
+    const keyless = provider("keyless", { settingsConfig: { env: {} } });
+    const { sections } = build({
+      app: "agy",
+      active: "stack",
+      view: "stack",
+      routeId: "packy",
+      // kimi 是默认那家换协议之前加进来的
+      stackMembers: new Map([
+        ["packy", 0],
+        ["kimi", 0],
+      ]),
+      // 搜索把默认那家过滤掉了，也照样按它的协议判断
+      providers: [rc, deepseek, kimi, keyless],
+      routeProvider: packy,
+    });
+
+    expect(button(sections, "rc", "add")).toBeDefined();
+    expect(button(sections, "deepseek", "blocked").disabledReason).toBe(
+      "providerCard.reason.noStackProtocol",
+    );
+    expect(button(sections, "keyless", "blocked").disabledReason).toBe(
+      "providerCard.reason.noRouteNoKey",
+    );
+    expect(item(sections, "kimi")).toMatchObject({ section: "members" });
+    expect(item(sections, "kimi").chips[0]).toMatchObject({
+      key: "otherProtocol",
+      title: "providerCard.reason.stackProtocolUnpublished",
+    });
+    expect(button(sections, "kimi", "remove")).toBeDefined();
+    expect(
+      sections.find((section) => section.key === "default")?.help?.body,
+    ).toBe("providerCard.section.stackDefaultHelpAgy");
+  });
+});
+
 describe("buildAdditiveSections", () => {
   const additiveActions = () => ({
     add: vi.fn(),

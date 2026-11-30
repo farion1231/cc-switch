@@ -4613,7 +4613,10 @@
       "needsRouteTitle": "{{provider}} benötigt Routing",
       "needsRouteLead": "{{provider}}: {{reason}}. Wenn Sie direkt dorthin wechseln, kann {{app}} ihn nicht verwenden.",
       "switchAnyway": "Trotzdem direkt wechseln",
-      "routeAndUse": "Routing starten und verwenden"
+      "routeAndUse": "Routing starten und verwenden",
+      "agyStackNoteMembers": "{{names}} fügen {{count}} Modelle hinzu, die in der Modellauswahl von Antigravity mit dem Präfix ccs- erscheinen.",
+      "agyStackNoteOtherProtocol": "{{names}} nutzen ein anderes Protokoll als der Standard, daher werden ihre Modelle nicht veröffentlicht; sie bleiben auf der Liste.",
+      "agyLeaveStackNote": "Die aggregierten ccs--Modelle verschwinden aus der Modellauswahl von Antigravity. Die Aggregationsliste bleibt erhalten und sie kehren zurück, wenn du wieder zur Aggregation wechselst. Nutzt du gerade eines davon, wähle ein normales Modell."
     },
     "help": {
       "title": "Worin sich die Verbindungsmodi unterscheiden",
@@ -4672,7 +4675,9 @@
       "directDefaultCannotDelete": "Beim Verlassen des Routings wird zu diesem Anbieter zurückgewechselt, daher kann er nicht gelöscht werden. Wählen Sie auf der Direkt-Seite zuerst bei einem anderen Anbieter „Zurück zu Direkt und verwenden“.",
       "noFailover": "Offizielle Konten können nicht in die Failover-Warteschlange aufgenommen werden: Sie verwenden die eigene Anmeldung des Clients und können nicht mit anderen Anbietern rotieren.",
       "noFailoverProtocol": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, und kann daher nicht in die Warteschlange: Ein Antigravity-Gateway spricht nur ein Protokoll.",
-      "otherProtocolSkipped": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, daher überspringt das Failover ihn: Ein Antigravity-Gateway spricht nur ein Protokoll."
+      "otherProtocolSkipped": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, daher überspringt das Failover ihn: Ein Antigravity-Gateway spricht nur ein Protokoll.",
+      "noStackProtocol": "Nutzt ein anderes Protokoll als der Standardanbieter und kann daher nicht zur Aggregation hinzugefügt werden: Ein Antigravity-Gateway spricht nur ein Protokoll.",
+      "stackProtocolUnpublished": "Nutzt ein anderes Protokoll als der Standardanbieter, daher werden seine Modelle vorerst nicht veröffentlicht. Sie kehren zurück, sobald der Standard wieder ein Anbieter mit demselben Protokoll ist."
     },
     "section": {
       "queue": "Warteschlange · nach Priorität ({{count}})",
@@ -4690,7 +4695,8 @@
       "addedHelp": "Hinzugefügte Anbieter werden alle in die Konfiguration von {{app}} geschrieben; wählen Sie das Modell innerhalb von {{app}}.",
       "addedEmpty": "Noch keine Anbieter hinzugefügt.",
       "available": "Verfügbar · {{count}}",
-      "stackNoDefault": "Noch kein Standardanbieter. Sie wählen einen beim Wechsel zur Aggregation."
+      "stackNoDefault": "Noch kein Standardanbieter. Sie wählen einen beim Wechsel zur Aggregation.",
+      "stackDefaultHelpAgy": "Modelle ohne Präfix gehen an ihn; andere hinzugefügte Anbieter erscheinen in der Modellauswahl von Antigravity mit dem Präfix ccs-, aber nur solche mit demselben Protokoll. Antigravity liest die Modellliste nur beim Start; starte es neu, um hinzugefügte oder entfernte Anbieter zu sehen."
     }
   },
   "routingSettings": {

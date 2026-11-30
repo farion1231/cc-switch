@@ -65,7 +65,8 @@ export function useModeActions(app: AppId) {
             : t(
                 app === "codex"
                   ? "mode.toast.enteredStack"
-                  : app === "claude-desktop"
+                  : // Antigravity 也只在启动时读模型列表
+                    app === "claude-desktop" || app === "agy"
                     ? "mode.toast.enteredStackDesktop"
                     : "mode.toast.enteredStackLive",
                 { app: appName },

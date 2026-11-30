@@ -2795,17 +2795,24 @@ pub async fn handle_agy(
         .strip_prefix(agy_project::PROXY_PREFIX)
         .unwrap_or(uri.path())
         .to_string();
+    // 聚合模型：先换成成员的上游模型名（可能还带着变体的 `@<档位>`），下面再处理变体。
+    let stack = match resolve_agy_stack_target(&state, &mut path, &mut body) {
+        Ok(stack) => stack,
+        Err(rejected) => return Ok(*rejected),
+    };
+    let mut body_changed = stack.is_some() && !path.starts_with("/v1beta/");
     // 推理强度变体：去掉 `@<档位>`、覆盖强度。只有改过才重写 body 字节（重试按字节重放）。
     if let Some((rewritten, level)) =
         crate::proxy::providers::agy::rewrite_effort_variant(&path, &mut body)
     {
         log::debug!("[agy] effort variant {level}: {path} -> {rewritten}");
         path = rewritten;
-        if !body.is_null() {
-            body_bytes = serde_json::to_vec(&body)
-                .map_err(|e| ProxyError::Internal(format!("Failed to encode request body: {e}")))?
-                .into();
-        }
+        body_changed = true;
+    }
+    if body_changed && !body.is_null() {
+        body_bytes = serde_json::to_vec(&body)
+            .map_err(|e| ProxyError::Internal(format!("Failed to encode request body: {e}")))?
+            .into();
     }
     let path = path.as_str();
     let genai = path.starts_with("/v1beta/");
@@ -2818,21 +2825,42 @@ pub async fn handle_agy(
         AppType::Agy,
         "Antigravity",
         "agy",
-        None,
+        stack,
     )
     .await?;
+    // genai 发往上游的模型（改写后的路径里，变体已去掉标记）。请求体里没有 `model`，转发器
+    // 取不到出站模型，用量按它记；聚合请求的 `request_model` 留着客户端选的 `ccs-` id。
+    let genai_upstream_model =
+        genai.then(|| crate::proxy::handler_context::extract_gemini_model_from_path(path));
     if genai {
-        // 模型按改写后的路径取（变体已去掉标记）
-        ctx.request_model = crate::proxy::handler_context::extract_gemini_model_from_path(path)
-            .unwrap_or_else(|| "unknown".to_string());
+        if !ctx.is_stack {
+            ctx.request_model = genai_upstream_model
+                .clone()
+                .flatten()
+                .unwrap_or_else(|| "unknown".to_string());
+        }
         // 用量记成会话日志里的那一步，会话导入见到同 ID 就跳过（openai 请求没有会话标识，
         // 成功的不记，见 `log_usage_internal`）
         ctx.usage_request_id = crate::proxy::providers::agy::session_usage_id(path, &body);
     }
 
     if genai && method == http::Method::GET && path == "/v1beta/models" {
-        if let Some(list) = agy_project::genai_model_list(&ctx.provider.settings_config) {
+        // 聚合模式下其余成员的模型接在后面。路由那家没限定模型时，先照常取上游的列表再接。
+        let stack_models = agy_stack_model_list(&state);
+        if let Some(mut list) = agy_project::genai_model_list(&ctx.provider.settings_config) {
+            append_genai_models(&mut list, stack_models);
             return Ok(Json(list).into_response());
+        }
+        if !stack_models.is_empty() {
+            return agy_upstream_model_list_with(
+                &state,
+                ctx,
+                &endpoint,
+                headers,
+                extensions,
+                stack_models,
+            )
+            .await;
         }
     }
 
@@ -2866,7 +2894,10 @@ pub async fn handle_agy(
     };
 
     let connection_guard = result.connection_guard.take();
-    ctx.outbound_model = result.outbound_model.take();
+    ctx.outbound_model = result
+        .outbound_model
+        .take()
+        .or_else(|| genai_upstream_model.flatten());
     ctx.provider = result.provider;
     let response = result.response;
 
@@ -2876,6 +2907,120 @@ pub async fn handle_agy(
         &OPENAI_PARSER_CONFIG
     };
     process_response(response, &ctx, &state, parser, is_stream, connection_guard).await
+}
+
+/// Antigravity 的聚合模型（`mode::stack`）：请求带 `ccs-<key>--<模型>` 时查出成员，把路径
+/// （genai）或请求体的 `model`（openai）换成上游名。解不出来按客户端的协议直接返回错误，
+/// 不回落到默认路由。普通模型名不读任何状态。
+fn resolve_agy_stack_target(
+    state: &ProxyState,
+    path: &mut String,
+    body: &mut Value,
+) -> Result<Option<crate::mode::stack::StackTarget>, Box<axum::response::Response>> {
+    use crate::mode::stack::{self, Decoded, Resolved};
+    use crate::proxy::providers::agy;
+
+    let Some(model) = agy::request_model_id(path, body) else {
+        return Ok(None);
+    };
+    if matches!(stack::decode(&AppType::Agy, &model), Decoded::Plain) {
+        return Ok(None);
+    }
+    let resolved = stack::resolve(
+        &state.db,
+        &crate::live::engine::DeviceStore::for_device(),
+        &AppType::Agy,
+        &model,
+    )
+    .map_err(|error| Box::new(ProxyError::DatabaseError(error.to_string()).into_response()))?;
+    match resolved {
+        Resolved::Plain => Ok(None),
+        Resolved::Hit(target) => {
+            *path = agy::replace_request_model(path, body, &target.upstream_model);
+            Ok(Some(*target))
+        }
+        Resolved::Miss(miss) => {
+            let message = miss.message(&model);
+            log::warn!("[agy] {message}");
+            // genai 用 Google API 的错误信封，openai 用 OpenAI 的
+            let body = if path.starts_with("/v1beta/") {
+                json!({"error": {"code": 400, "message": message, "status": "INVALID_ARGUMENT"}})
+            } else {
+                stack_miss_body(&AppType::Agy, &message)
+            };
+            Err(Box::new(
+                (StatusCode::BAD_REQUEST, Json(body)).into_response(),
+            ))
+        }
+    }
+}
+
+/// 聚合模式下其余成员的模型，已换成 genai `models.list` 的形状。不在聚合模式时为空。
+fn agy_stack_model_list(state: &ProxyState) -> Vec<Value> {
+    let entries = crate::mode::stack::agy_published_now(&state.db).unwrap_or_else(|error| {
+        log::warn!("[agy] 读取聚合模型失败，只返回默认供应商的: {error}");
+        Vec::new()
+    });
+    crate::live::project::agy::genai_models_of(entries.iter())
+}
+
+fn append_genai_models(list: &mut Value, models: Vec<Value>) {
+    if models.is_empty() {
+        return;
+    }
+    if let Some(list) = list.get_mut("models").and_then(Value::as_array_mut) {
+        list.extend(models);
+    }
+}
+
+/// 路由那家没限定模型、聚合模式又有成员时：照常向上游取模型列表（单页，agy 一次要 1000 个），
+/// 把成员的模型接在后面。上游失败或回的不是列表时原样返回，不吞掉错误。
+async fn agy_upstream_model_list_with(
+    state: &ProxyState,
+    ctx: RequestContext,
+    endpoint: &str,
+    headers: axum::http::HeaderMap,
+    extensions: http::Extensions,
+    stack_models: Vec<Value>,
+) -> Result<axum::response::Response, ProxyError> {
+    let forwarder = ctx.create_forwarder(state);
+    let result = match forwarder
+        .forward_with_retry(
+            &AppType::Agy,
+            http::Method::GET,
+            endpoint,
+            super::forwarder::ForwardBody::from_parsed(Value::Null, Bytes::new()),
+            headers,
+            extensions,
+            ctx.get_providers(),
+        )
+        .await
+    {
+        Ok(result) => result,
+        Err(err) => {
+            log_forward_error(state, &ctx, false, &err.error).await;
+            return Err(err.error);
+        }
+    };
+    let response = result.response;
+    let status = response.status();
+    let response_headers = response.headers().clone();
+    let bytes = response.bytes_with_limit(MAX_REQUEST_BODY_BYTES).await?;
+    if status.is_success() {
+        if let Ok(mut list) = serde_json::from_slice::<Value>(&bytes) {
+            if list.get("models").is_some_and(Value::is_array) {
+                append_genai_models(&mut list, stack_models);
+                return Ok(Json(list).into_response());
+            }
+        }
+    }
+    let mut builder = axum::response::Response::builder().status(status);
+    if let Some(content_type) = response_headers.get(http::header::CONTENT_TYPE) {
+        builder = builder.header(http::header::CONTENT_TYPE, content_type);
+    }
+    builder
+        .body(axum::body::Body::from(bytes))
+        .map_err(|error| ProxyError::Internal(format!("Failed to build response: {error}")))
 }
 
 fn should_use_claude_transform_streaming(

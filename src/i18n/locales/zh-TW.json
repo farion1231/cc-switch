@@ -4613,7 +4613,10 @@
       "needsRouteTitle": "{{provider}} 需要路由",
       "needsRouteLead": "{{provider}}：{{reason}}。直連切換過去，{{app}} 會無法使用它。",
       "switchAnyway": "仍然直連切換",
-      "routeAndUse": "開始路由並使用它"
+      "routeAndUse": "開始路由並使用它",
+      "agyStackNoteMembers": "另有 {{names}} 共 {{count}} 個模型，會以 ccs- 前綴出現在 Antigravity 的模型選擇器裡。",
+      "agyStackNoteOtherProtocol": "{{names}} 和預設的那家協定不同，模型暫不發布，留在名單裡。",
+      "agyLeaveStackNote": "以 ccs- 開頭的聚合模型會從 Antigravity 的模型選擇器裡消失；聚合名單不會刪，切回聚合模式就回來。正在用其中某個的話，要換回一般模型。"
     },
     "help": {
       "title": "連線模式的差別",
@@ -4672,7 +4675,9 @@
       "directDefaultCannotDelete": "退出路由後會回到這家，所以不能刪除。先在直連頁對別家點「回到直連並使用」，再刪除。",
       "noFailover": "官方帳號不進故障轉移佇列：它用客戶端自己的登入，不能和別家輪換。",
       "noFailoverProtocol": "和正在路由的那家協定不同，不能加入佇列：Antigravity 一個閘道只能用一種協定。",
-      "otherProtocolSkipped": "和正在路由的那家協定不同，故障轉移時會跳過它：Antigravity 一個閘道只能用一種協定。"
+      "otherProtocolSkipped": "和正在路由的那家協定不同，故障轉移時會跳過它：Antigravity 一個閘道只能用一種協定。",
+      "noStackProtocol": "和預設的那家協定不同，不能加入聚合：Antigravity 一個閘道只能用一種協定。",
+      "stackProtocolUnpublished": "和預設的那家協定不同，它的模型暫不發布；把預設換回同協定的供應商後恢復。"
     },
     "section": {
       "queue": "佇列 · 依優先順序（{{count}}）",
@@ -4690,7 +4695,8 @@
       "addedHelp": "已加入的供應商會同時寫進 {{app}} 的設定，在 {{app}} 裡選模型即可。",
       "addedEmpty": "還沒有加入供應商。",
       "available": "可加入 · {{count}}",
-      "stackNoDefault": "還沒有預設供應商；切換到聚合模式時選一家。"
+      "stackNoDefault": "還沒有預設供應商；切換到聚合模式時選一家。",
+      "stackDefaultHelpAgy": "不帶前綴的模型都發給它；其他已新增的供應商以 ccs- 前綴出現在 Antigravity 的模型選擇器裡，只收和它同協定的。Antigravity 只在啟動時讀模型清單，增刪供應商後要重新啟動才看得到。"
     }
   },
   "routingSettings": {

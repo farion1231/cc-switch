@@ -1,6 +1,6 @@
 # Antigravity 的路由模式和聚合模式（设计稿）
 
-> 状态：第一、二、四期已提交，第三期未做。基于 agy CLI 1.5.20 / 桌面版 2.36.0 的实测，以及本仓 Claude Code、Codex、Claude Desktop 的路由和 Stack 实现（`mode/controller.rs`、`mode/stack.rs`、`mode/contract.rs`、`proxy/handlers.rs`）。2026-11-29 跑过一轮实测，结果见文末「实测结果」，正文已按结果改过；还剩一项没测成。
+> 状态：四期都已写完并提交。基于 agy CLI 1.5.20 / 桌面版 2.36.0 的实测，以及本仓 Claude Code、Codex、Claude Desktop 的路由和 Stack 实现（`mode/controller.rs`、`mode/stack.rs`、`mode/contract.rs`、`proxy/handlers.rs`）。2026-11-29 跑过一轮实测，结果见文末「实测结果」，正文已按结果改过；还剩一项没测成。
 
 ## 一句话
 
@@ -118,7 +118,7 @@ agy 现在靠会话日志导入用量（`services/session_usage_agy.rs`），记
 
 - **不用 Codex 的 `/` 分隔**：genai 协议的模型名在 URL 路径里（`/v1beta/models/<id>:streamGenerateContent`）。实测 agy 不转义，`/` 会原样变成多一段路径，用通配路由也能接，但和路径分段混在一起不清楚。实测 `--`、`@` 都原样出现在路径里。
 - id 里保留上游模型的原名：agy 按 id 里有没有 `gemini` / `gpt` / `claude` 子串认模型族、自带上下文，`ccs-packy--gemini-4-argon` 仍然认得出来。认不出的模型照直连的规矩，必须在模型选项里填上下文。
-- 显示名写 `<模型显示名> · <供应商名>`，上下文、输出上限取各成员自己的 `modelOptions`。
+- 显示名写 `<模型显示名>（<供应商名>）`（和 Codex 的聚合模型同一个 `stack::display_name`），上下文、输出上限取各成员自己的 `modelOptions`。
 
 ### 单协议限制
 
@@ -142,6 +142,18 @@ agy 一个网关只有一种 `wireProtocol`，所以：
 - openai：模型表写在文件里，增删成员要重写文件，CLI 下次启动生效，桌面版要重启。
 
 不论哪种协议，桌面版都要重启才能看到成员变动，实测没有办法绕开。
+
+### 实现（第三期）
+
+- `AppType::spec().stack` 置 true；id 编解码在 `mode::stack` 的 `encode` / `decode` 加 agy 分支（`ccs-` 开头且含 `--`）。默认那家照 Codex 不带前缀发布（它的模型表就是路由模式那张），其余成员发布 `agy_models`：成员路由时的模型表（含推理强度变体），id 加前缀、显示名加供应商名。
+- 成员资格：官方卡、只能直连的卡（没 Key、自定义 CA）、和默认那家协议不同的卡都加不进来（`controller::check_stack_member`、`set_stack_member_locked`）。已经在名单里的成员，默认那家换了协议后留在名单里、不发布（`stack::agy_unpublished_reason`：`cannotRoute`、`wireProtocol`、`noModels`），换回同协议的默认后恢复；客户端还带着旧 id 时报错不回落（`StackMiss::WireProtocol`）。没在模型里列出模型的成员没有可发布的，前端标「没有模型」。
+- 契约：openai 把成员的模型接在路由那家的模型表后面写进 `config.json`（`AgyProjection::append_stack_models`），增删成员会改写文件；genai 契约不变，代理代答 `GET /v1beta/models` 时把成员的模型接在后面。路由那家没限定模型时照常向上游取列表，再接上成员的（`agy_upstream_model_list_with`），上游失败原样返回。
+- 代理：`handle_agy` 先解聚合模型（`resolve_agy_stack_target`），genai 改路径里的模型段、openai 改请求体的 `model`，之后再处理推理强度变体，所以 `ccs-<成员>--<模型>@<档位>` 两步都认。聚合请求只发往那个成员，不读不写路由状态，沿用 `RequestContext` 的 Stack 目标。genai 的用量 `model` 记上游模型名，`request_model` 留客户端选的 `ccs-` id。
+- 会话导入：`ccs-<key>--<模型>` 的步骤 `model` 存上游名，供应商按 key 登记簿记成那个成员（key 永不改指向），openai 的聚合请求只靠导入，这样也看得出是哪家。
+- 前端：聚合页「可添加」里协议不同的卡灰掉（`reason.noStackProtocol`），只能直连的卡按原因灰掉；已添加的协议不同成员标「协议不同」；切换确认框按协议分开列出会发布和不发布的成员，并提示要重启；进入聚合的提示同 Claude Desktop（重启后才看得到）。
+- 端到端（2026-11-30，agy CLI 1.5.20，`--gemini_dir` 沙箱，上游四个本地桩，不花真 Token）：
+  - genai：默认那家不列模型，`agy models` 列出上游的 `gemini-4-argon`，后面接着 `ccs-rc--gemini-3.5-flash` 和 `@high` 变体，显示名 `Gemini 3.5 Flash（rc）`、`Gemini 3.5 Flash (High)（rc）`；`config.json` 只有网关块，加成员没改它。选 `ccs-rc--gemini-3.5-flash@high` 的带工具调用对话，两个请求都发到 rc 的桩，路径里是 `gemini-3.5-flash`、带 `thinkingLevel: HIGH`；用量两行记在 rc 名下，`model` 是 `gemini-3.5-flash`、`request_model` 是 `ccs-` id。选 `gemini-4-argon` 的发到默认那家。
+  - openai：默认换成 DeepSeek、加入 Kimi，`config.json` 的模型表是 `deepseek-flash`、`deepseek-flash@max`、`ccs-kimi--kimi-k3`；选 `ccs-kimi--kimi-k3` 发到 Kimi 的桩（`model: kimi-k3`），`deepseek-flash@max` 发到 DeepSeek（`reasoning_effort: max`）；旧的 genai 成员模型 agy 自己就拒了（不在模型表里）。
 
 ## 推理强度锁定（路由 / 聚合专属）
 
@@ -182,6 +194,7 @@ CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open`
 2. **故障转移 + 用量**：`proxy_config` 加 agy（schema 迁移）、同协议队列、用量去重。
    - 状态（2026-11-29）：已提交（6e43b45ca）。openai 的用量没做时间线，成功请求仍只靠会话导入（理由见「用量」）。端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱，上游换成本地桩）核过 genai 带工具调用和子代理的对话：267 个生成请求拼出的 ID 和会话日志逐步对上。又经真机本地路由跑了选变体的对话（`gemini-3.5-flash@high`、`@low`、`gemini-3.6-flash@high` 和不带变体各一轮，各含一次工具调用）：代理 8 个请求记 8 行、模型去掉标记，导入全部跳过；删掉代理行只靠导入，Token 和金额与代理一致。agy 在会话日志里记的是带标记的 ID（`gemini-3.5-flash@high`），导入原先把它原样存进 `model`，按模型统计会分成两个，已改成 `model` 去标记、`request_model` 留标记（openai 成功请求只靠导入，必然走这条）。故障转移也经真机本地路由跑过（上游两个本地桩，队列第一家只回 503、第二家正常，各跑一轮带工具调用的对话）：每个请求先打第一家拿到 503、转到第二家成功，用量只记成功那一行、记在第二家名下，`config.json` 全程逐字节不变；写回路由后 `proxy_route` 换成第二家、直连指针和文件都不动，退出路由写回直连那家（第一家）的地址和 Key。开着故障转移时请求按队列顺序走、不看当前路由，所以写回之后第一家照样先试，失败到熔断阈值（默认 4 次）后才跳过它，和其它应用一样。路由写回要 app handle，测试里没有，这一步手动调 `record_failover_route` 代替，后台写回本身由 `mode_tests` 里的 Claude 用例覆盖。
 3. **聚合**：id 编码、成员发布和灰显、URI 解析。
+   - 状态（2026-11-30）：代码已写完，单测、集成测试和真机端到端通过，已提交。实现和测试结果见「聚合模式 · 实现（第三期）」。
 4. **推理强度变体**：模型选项加档位、变体发布、代理覆盖强度字段。
    - 状态（2026-11-29）：先于第二、三期做完，已提交（5561726ab）。真机端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱）通过：`agy models` 列出变体；PackyCode（genai）`gemini-4-argon@high`、`@low` 和 DeepSeek（openai）`deepseek-flash@max` 都回了 `pong`；抓包桩看到代理发出的是去掉标记的模型，genai 带 `thinkingLevel: HIGH`、没有 `thinkingBudget`，openai 带 `reasoning_effort: max`；没选变体的请求原样（genai 仍是 agy 自己的 `thinkingBudget: 1024`，openai 不带强度）；回到直连模型表不带变体。聚合（第三期）做的时候变体 ID 叠在成员前缀后面，即 `ccs-<成员>--<模型>@<档位>`。
 

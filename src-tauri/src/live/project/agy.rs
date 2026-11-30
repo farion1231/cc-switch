@@ -146,6 +146,22 @@ impl AgyProjection {
         }
     }
 
+    /// 聚合模式：其余成员发布的模型条目接在契约模型表的后面（只有 openai 契约有模型表；genai
+    /// 的由代理现场返回，见 [`genai_model_list`]）。
+    pub fn append_stack_models(&mut self, entries: &[Value]) {
+        if entries.is_empty() || self.wire_protocol() != Some(WIRE_OPENAI) {
+            return;
+        }
+        if let Some(list) = self
+            .top
+            .get_mut("models")
+            .and_then(|models| models.get_mut("list"))
+            .and_then(Value::as_array_mut)
+        {
+            list.extend(entries.iter().cloned());
+        }
+    }
+
     fn set_entries(&self) -> Vec<(KeyPath, Value)> {
         self.top
             .iter()
@@ -350,8 +366,13 @@ pub fn genai_model_list(settings: &Value) -> Option<Value> {
         let id = entry.get("modelId").and_then(Value::as_str);
         id.map(|id| split_effort_marker(id).map_or(id, |(base, _)| base)) != default
     });
-    let models: Vec<Value> = entries
-        .into_iter()
+    Some(json!({ "models": genai_models_of(entries.into_iter()) }))
+}
+
+/// `config.json` 的模型条目换成 Gemini API `models.list` 的形状（代答 `GET /v1beta/models` 用，
+/// 聚合模式的成员模型也用它）。
+pub fn genai_models_of<'a>(entries: impl Iterator<Item = &'a Value>) -> Vec<Value> {
+    entries
         .filter_map(|entry| {
             let id = entry.get("modelId")?.as_str()?;
             let mut model = Map::new();
@@ -372,8 +393,7 @@ pub fn genai_model_list(settings: &Value) -> Option<Value> {
             }
             Some(Value::Object(model))
         })
-        .collect();
-    Some(json!({ "models": models }))
+        .collect()
 }
 
 /// 一个 `models.list[]` 条目。字段名照抄 agy（实测 1.5.20）：

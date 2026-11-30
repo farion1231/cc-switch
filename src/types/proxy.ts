@@ -72,6 +72,8 @@ export interface ProxyStackMember {
   route: boolean;
   /** 这家不做默认、只做成员时发布几个模型（换默认的预览用；默认那家的 `modelIds` 可能为空）。 */
   memberModels: number;
+  /** Antigravity：这家作为成员发布不了模型的原因（默认那家没有）。 */
+  unpublished?: "cannotRoute" | "wireProtocol" | "noModels";
 }
 
 /**

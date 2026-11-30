@@ -4613,7 +4613,10 @@
       "needsRouteTitle": "{{provider}} needs routing",
       "needsRouteLead": "{{provider}}: {{reason}}. If you switch to it directly, {{app}} won't be able to use it.",
       "switchAnyway": "Switch directly anyway",
-      "routeAndUse": "Start routing and use it"
+      "routeAndUse": "Start routing and use it",
+      "agyStackNoteMembers": "{{names}} add {{count}} models, shown in the Antigravity model picker with the ccs- prefix.",
+      "agyStackNoteOtherProtocol": "{{names}} use a different protocol than the default, so their models aren't published; they stay on the list.",
+      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model."
     },
     "help": {
       "title": "How the connection modes differ",
@@ -4672,7 +4675,9 @@
       "directDefaultCannotDelete": "Leaving routing switches back to this provider, so it can't be deleted. On the direct page, choose \"Back to direct and use\" on another provider first.",
       "noFailover": "Official accounts can't join the failover queue: they use the client's own login and can't rotate with other providers.",
       "noFailoverProtocol": "Uses a different protocol than the provider being routed to, so it can't join the queue: an Antigravity gateway speaks only one protocol.",
-      "otherProtocolSkipped": "Uses a different protocol than the provider being routed to, so failover skips it: an Antigravity gateway speaks only one protocol."
+      "otherProtocolSkipped": "Uses a different protocol than the provider being routed to, so failover skips it: an Antigravity gateway speaks only one protocol.",
+      "noStackProtocol": "Uses a different protocol than the default provider, so it can't join the aggregation: an Antigravity gateway speaks only one protocol.",
+      "stackProtocolUnpublished": "Uses a different protocol than the default provider, so its models aren't published for now. They come back once the default is a provider with the same protocol."
     },
     "section": {
       "queue": "Queue · by priority ({{count}})",
@@ -4690,7 +4695,8 @@
       "addedHelp": "Added providers are all written into {{app}}'s config; pick the model inside {{app}}.",
       "addedEmpty": "No providers added yet.",
       "available": "Available · {{count}}",
-      "stackNoDefault": "No default provider yet. You pick one when switching to Aggregation."
+      "stackNoDefault": "No default provider yet. You pick one when switching to Aggregation.",
+      "stackDefaultHelpAgy": "Models without a prefix go to it; other added providers appear in the Antigravity model picker with the ccs- prefix, and only those with the same protocol are included. Antigravity reads the model list only at launch, so restart it to see added or removed providers."
     }
   },
   "routingSettings": {

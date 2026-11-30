@@ -93,6 +93,34 @@ pub fn rewrite_effort_variant(path: &str, body: &mut Value) -> Option<(String, &
     None
 }
 
+/// 请求里客户端选的模型 id：genai 在路径里（`/v1beta/models/<id>[:<方法>]`，`%40` 还原成
+/// `@`），openai 在请求体的 `model` 里。别的请求（取模型列表等）没有。
+pub fn request_model_id(path: &str, body: &Value) -> Option<String> {
+    if let Some(rest) = path.strip_prefix("/v1beta/models/") {
+        let model = rest.split_once(':').map_or(rest, |(model, _)| model);
+        return (!model.is_empty()).then(|| model.replace("%40", "@"));
+    }
+    if path == "/v1/chat/completions" {
+        return body.get("model")?.as_str().map(str::to_string);
+    }
+    None
+}
+
+/// 把请求里的模型换成 `model`（聚合模型解出来的上游名）：genai 返回改写后的路径，openai
+/// 改请求体的 `model`、路径不变。
+pub fn replace_request_model(path: &str, body: &mut Value, model: &str) -> String {
+    if let Some(rest) = path.strip_prefix("/v1beta/models/") {
+        return match rest.split_once(':') {
+            Some((_, method)) => format!("/v1beta/models/{model}:{method}"),
+            None => format!("/v1beta/models/{model}"),
+        };
+    }
+    if let Some(object) = body.as_object_mut() {
+        object.insert("model".into(), json!(model));
+    }
+    path.to_string()
+}
+
 /// genai 生成请求对应的会话日志 ID：`agy:<会话>:<步骤>`，和
 /// `services::session_usage_agy` 导入时用的一样，代理和导入才不会各记一份。
 ///
@@ -200,6 +228,34 @@ impl ProviderAdapter for AgyAdapter {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_requested_model_is_read_and_replaced_where_each_protocol_carries_it() {
+        let mut body = json!({"contents": []});
+        let path = "/v1beta/models/ccs-rc--gemini-3.5-flash%40high:streamGenerateContent";
+        assert_eq!(
+            request_model_id(path, &body).as_deref(),
+            Some("ccs-rc--gemini-3.5-flash@high")
+        );
+        assert_eq!(
+            replace_request_model(path, &mut body, "gemini-3.5-flash@high"),
+            "/v1beta/models/gemini-3.5-flash@high:streamGenerateContent"
+        );
+        assert_eq!(body, json!({"contents": []}), "genai bodies are untouched");
+        assert_eq!(request_model_id("/v1beta/models", &body), None);
+
+        let mut body = json!({"model": "ccs-ds--deepseek-flash", "messages": []});
+        let path = "/v1/chat/completions";
+        assert_eq!(
+            request_model_id(path, &body).as_deref(),
+            Some("ccs-ds--deepseek-flash")
+        );
+        assert_eq!(
+            replace_request_model(path, &mut body, "deepseek-flash"),
+            path
+        );
+        assert_eq!(body["model"], "deepseek-flash");
+    }
 
     fn row(settings: serde_json::Value) -> Provider {
         Provider::with_id("relay".into(), "Relay".into(), settings, None)

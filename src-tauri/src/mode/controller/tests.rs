@@ -651,13 +651,13 @@ fn agy_contract_rejects_cards_that_can_only_connect_directly() {
     );
     for card in [&official, &keyless, &custom_ca] {
         assert!(
-            agy_contract(card, "http://127.0.0.1:1").is_err(),
+            agy_contract(card, "http://127.0.0.1:1", &[]).is_err(),
             "{}",
             card.id
         );
         assert!(!agy_direct::can_route(card), "{}", card.id);
     }
-    let contract = agy_contract(&relay, "http://127.0.0.1:1").unwrap();
+    let contract = agy_contract(&relay, "http://127.0.0.1:1", &[]).unwrap();
     assert_eq!(contract.top["gateway"]["apiKey"], PROXY_TOKEN_PLACEHOLDER);
     assert!(agy_direct::can_route(&relay));
 }

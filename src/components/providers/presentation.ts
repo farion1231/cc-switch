@@ -577,6 +577,10 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     return p && !blockedFromRouting(app, p) ? p.id : null;
   })();
   const defaultProvider = providers.find((p) => p.id === defaultId);
+  // 协议按默认那家比：搜索把它过滤掉时，正在聚合就用路由那家（同一个指针）
+  const protocolRef =
+    defaultProvider ??
+    (on && routeProvider?.id === routeId ? routeProvider : undefined);
   // 行上的主操作只有名单的添加 / 移除；「设为默认」在「更多」菜单里：进了聚合当场生效，
   // 在直连时只记下选择（切换时的确认框里还能改）。正在路由时不能点：默认和路由目标是同一个
   // 指针，改了就是当场换路由
@@ -644,7 +648,18 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     return {
       provider: p,
       presentation: {
-        chips: [modelsChip(p)],
+        // Antigravity：和默认那家协议不同的成员留在名单里，但不发布模型（同后端
+        // `stack::agy_unpublished_reason`），换回同协议的默认后恢复
+        chips: [
+          otherWireProtocol(app, protocolRef, p)
+            ? {
+                key: "otherProtocol",
+                label: t("providerCard.chip.otherProtocol"),
+                tone: "warning" as const,
+                title: t("providerCard.reason.stackProtocolUnpublished"),
+              }
+            : modelsChip(p),
+        ],
         menuItems: setDefaultItems(p),
         buttons: [
           {
@@ -661,10 +676,18 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     .filter((p) => p.id !== defaultId && !memberIds.includes(p.id))
     .map((p) => {
       if (blockedFromRouting(app, p)) {
+        const agy = agyDirectOnlyReason(app, p);
         return blocked(
           p,
           t("providerCard.action.add"),
-          t("providerCard.reason.noStack"),
+          t(agy ?? "providerCard.reason.noStack"),
+        );
+      }
+      if (otherWireProtocol(app, protocolRef, p)) {
+        return blocked(
+          p,
+          t("providerCard.action.add"),
+          t("providerCard.reason.noStackProtocol"),
         );
       }
       if (official(p)) {
@@ -712,7 +735,9 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
         body: t(
           app === "claude-desktop"
             ? "providerCard.section.stackDefaultHelpDesktop"
-            : "providerCard.section.stackDefaultHelp",
+            : app === "agy"
+              ? "providerCard.section.stackDefaultHelpAgy"
+              : "providerCard.section.stackDefaultHelp",
         ),
       },
       emptyText: t("providerCard.section.stackNoDefault"),

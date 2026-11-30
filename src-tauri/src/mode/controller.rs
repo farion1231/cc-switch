@@ -380,7 +380,14 @@ fn published_members(
 /// - 官方登录卡：Google 登录走 agy 自己的内部接口，代理接不了，也不冒充客户端；
 /// - 没有 Key 的卡：投影出来就是官方登录；
 /// - 带自定义 CA 证书的卡：代理的上游客户端是共用的，没有按供应商加证书的口子，只能直连。
-fn agy_contract(route: &Provider, proxy_url: &str) -> Result<AgyProjection, String> {
+///
+/// 聚合模式下 `stack_models` 是其余成员发布的模型条目（[`stack::agy_published`]）：openai 协议
+/// 接在路由那家的模型表后面写进契约；genai 的模型表由代理现场返回，不进契约。
+fn agy_contract(
+    route: &Provider,
+    proxy_url: &str,
+    stack_models: &[Value],
+) -> Result<AgyProjection, String> {
     if agy_direct::is_official(route) {
         return Err(
             "Antigravity 的官方登录不能走路由 (An Antigravity official login cannot be routed)"
@@ -400,11 +407,10 @@ fn agy_contract(route: &Provider, proxy_url: &str) -> Result<AgyProjection, Stri
             route.name, route.name
         ));
     }
-    Ok(AgyProjection::proxy_contract(
-        &projection,
-        proxy_url,
-        PROXY_TOKEN_PLACEHOLDER,
-    ))
+    let mut contract =
+        AgyProjection::proxy_contract(&projection, proxy_url, PROXY_TOKEN_PLACEHOLDER);
+    contract.append_stack_models(stack_models);
+    Ok(contract)
 }
 
 /// 只落定状态，不碰客户端文件（未接上时换路由、故障转移记下新路由等）。
@@ -537,7 +543,10 @@ async fn write_proxy(
             unchanged
         }
         AppType::Agy => {
-            let projection = agy_contract(route, &proxy_url)?;
+            let members = published_members(state, app, &stack, route)?;
+            let route_protocol = agy_project::row_wire_protocol(&route.settings_config);
+            let stack_models = stack::agy_published(&members, Some(route_protocol));
+            let projection = agy_contract(route, &proxy_url, &stack_models)?;
             let contract = contract::agy(&projection);
             let unchanged = !force && live_now.has_contract(&contract.key);
             target.contract = Some(contract);
@@ -1367,12 +1376,19 @@ impl StackWriteError {
 fn check_stack_member(app: &AppType, provider: &Provider) -> Result<(), String> {
     let official = match app {
         AppType::Codex => codex_direct::is_official(provider),
+        AppType::Agy => agy_direct::is_official(provider),
         _ => provider.has_official_category(),
     };
     if official {
         return Err(
             "官方账号不能加入聚合 (An official account cannot join the aggregation)".to_string(),
         );
+    }
+    if *app == AppType::Agy && !agy_direct::can_route(provider) {
+        return Err(format!(
+            "「{}」只能直连（没有 API Key 或用了自定义 CA 证书），不能加入聚合 (\"{}\" can only connect directly — it has no API key or uses a custom CA certificate — and cannot join the aggregation)",
+            provider.name, provider.name
+        ));
     }
     match app {
         AppType::Codex => codex_direct::check_stack_member(provider).map_err(err)?,
@@ -1453,6 +1469,18 @@ async fn set_stack_member_locked(
         let target = provider(state, app, provider_id)?
             .ok_or_else(|| format!("供应商不存在: {provider_id}"))?;
         check_stack_member(app, &target)?;
+        if *app == AppType::Agy {
+            let route = current::mode_state(app).proxy_route;
+            let route = route.as_deref().filter(|route| *route != provider_id);
+            if let Some(route) = route.and_then(|id| provider(state, app, id).ok().flatten()) {
+                if !crate::proxy::provider_router::same_wire_protocol(app, &route, &target) {
+                    return Err(format!(
+                        "「{}」的协议和默认供应商「{}」不同，不能加入聚合 (\"{}\" speaks a different protocol from the default provider \"{}\" and cannot join the aggregation)",
+                        target.name, route.name, target.name, route.name
+                    ));
+                }
+            }
+        }
         stack::allocate_key(&mut next, &target);
         if !next.is_member(provider_id) {
             next.members.push(provider_id.to_string());

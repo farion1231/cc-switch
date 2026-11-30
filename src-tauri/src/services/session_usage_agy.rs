@@ -4,6 +4,8 @@ use super::{
     session_usage::{metadata_modified_nanos, SessionSyncResult},
     sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH,
 };
+use crate::app_config::AppType;
+use crate::live::engine::DeviceStore;
 use crate::proxy::usage::calculator::{CostCalculator, ModelPricing};
 use crate::proxy::usage::parser::TokenUsage;
 use crate::{
@@ -284,6 +286,10 @@ fn import_records_with_cursor(
         }
     }
 
+    // 聚合模式的 key 登记簿：key 永不改指向，按它认出 `ccs-<key>--<模型>` 是哪家的。
+    let stack_keys = crate::mode::state::stack(&DeviceStore::for_device(), AppType::Agy.as_str())
+        .map(|stack| stack.keys)
+        .unwrap_or_default();
     let mut conn = lock_conn!(db.conn);
     let tx = conn.transaction()?;
     let mut pricing_cache = HashMap::new();
@@ -337,7 +343,20 @@ fn import_records_with_cursor(
         };
         // 路由下选的推理强度变体（`gemini-3.5-flash@high`），agy 记的是带标记的 ID：`model`
         // 存去掉标记的（和代理记的、定价表对得上），`request_model` 留着标记，看得出选了哪档。
+        //
+        // 聚合模式的模型（`ccs-<key>--<模型>`）同理：`model` 存上游名，供应商按 key 记成那家
+        // （openai 的成功请求只靠导入，不这样就看不出是哪家）。
         let model = model_id_of(actual);
+        let (model, provider_id) = match crate::mode::stack::decode(&AppType::Agy, &model) {
+            crate::mode::stack::Decoded::Stack { key, model, .. } => (
+                model.to_string(),
+                stack_keys
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_else(|| "_agy_session".to_string()),
+            ),
+            _ => (model.clone(), "_agy_session".to_string()),
+        };
         let model = crate::live::project::agy::split_effort_marker(&model)
             .map_or(model.clone(), |(base, _)| base.to_string());
         // 原生库暂时不可读时，保留已恢复的模型；Token 仍按最新日志更新。
@@ -410,8 +429,8 @@ fn import_records_with_cursor(
             cache_read_tokens,cache_creation_tokens,input_cost_usd,output_cost_usd,
             cache_read_cost_usd,cache_creation_cost_usd,total_cost_usd,latency_ms,first_token_ms,status_code,
             session_id,provider_type,is_streaming,cost_multiplier,created_at,data_source,input_token_semantics
-        ) VALUES (?1,'_agy_session','agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9)")?
-        .execute(params![id, model, input, output, cache, write, session, agy::timestamp(row).unwrap_or(0)/1000, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms])?;
+        ) VALUES (?1,?18,'agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9)")?
+        .execute(params![id, model, input, output, cache, write, session, agy::timestamp(row).unwrap_or(0)/1000, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms, provider_id])?;
         imported += inserted as u32;
         skipped += u32::from(inserted == 0);
     }
@@ -951,6 +970,50 @@ mod tests {
                 (
                     "claude-sonnet-4@20250514".to_string(),
                     "claude-sonnet-4@20250514".to_string()
+                ),
+            ]
+        );
+    }
+
+    /// 聚合模式选的成员模型（`ccs-<key>--<模型>`）：`model` 存上游名，供应商按 key 登记簿记成
+    /// 那家（key 永不改指向）；登记簿里没有的 key 照旧记成会话导入。
+    #[test]
+    #[serial_test::serial]
+    fn stacked_steps_are_attributed_to_the_member() {
+        let _home = crate::test_support::TestHome::new();
+        crate::mode::state::update(&DeviceStore::for_device(), |live| {
+            let agy = live.apps.entry("agy".to_string()).or_default();
+            agy.stack
+                .keys
+                .insert("ds".to_string(), "deepseek-row".to_string());
+        })
+        .unwrap();
+        let db = Database::memory().unwrap();
+        let rows = vec![
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"ccs-ds--deepseek-flash@max","input_tokens":1000,"output_tokens":7}),
+            json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","model":"ccs-gone--m","input_tokens":1000,"output_tokens":7}),
+        ];
+        assert_eq!(import_records(&db, "s", &rows, None).unwrap(), (2, 0));
+        let conn = db.conn.lock().unwrap();
+        let got = conn
+            .prepare("SELECT provider_id, model, request_model FROM proxy_request_logs ORDER BY request_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "deepseek-row".to_string(),
+                    "deepseek-flash".to_string(),
+                    "ccs-ds--deepseek-flash@max".to_string()
+                ),
+                (
+                    "_agy_session".to_string(),
+                    "m".to_string(),
+                    "ccs-gone--m".to_string()
                 ),
             ]
         );
