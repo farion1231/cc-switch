@@ -30,6 +30,13 @@ There are many ways to contribute:
     libayatana-appindicator3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev
   ```
 
+  On openSUSE:
+
+  ```bash
+  sudo zypper install gcc gcc-c++ make pkg-config libopenssl-devel gtk3-devel \
+    librsvg-devel libayatana-appindicator3-devel libsoup-devel 'pkgconfig(webkit2gtk-4.1)'
+  ```
+
 - The Tauri CLI is a dev dependency installed by `pnpm install`; no global install is needed
 
 ### Quick Start

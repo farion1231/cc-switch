@@ -16,6 +16,14 @@ flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flat
 flatpak install -y --user flathub org.gnome.Platform//46 org.gnome.Sdk//46
 ```
 
+For openSUSE:
+
+```bash
+sudo zypper install flatpak flatpak-builder
+flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak install -y --user flathub org.gnome.Platform//46 org.gnome.Sdk//46
+```
+
 ## Local Build (Generate .flatpak from .deb)
 
 1) Build the deb on Linux first:
