@@ -116,48 +116,42 @@ describe("per-model capabilities", () => {
     );
   });
 
-  it.each([
-    [false, "默认（关）"],
-    [true, "默认（跟随「保留官方 Fast 档」）"],
-  ])(
-    "names what the default means and resets overrides (card Fast %s)",
-    async (officialSpeedTiers, fastDefault) => {
-      const user = userEvent.setup();
-      const onCatalogModelsChange = vi.fn();
-      render(
-        <Harness
-          {...makeProps({
-            catalogModels: [{ model: "model-1" }],
-            officialSpeedTiers,
-            onOfficialSpeedTiersChange: vi.fn(),
-            onCatalogModelsChange,
-          })}
-        />,
-      );
-      const fast = screen.getByRole("combobox", { name: "Fast" });
-      const lite = screen.getByRole("combobox", { name: "Lite" });
-      expect(fast).toHaveTextContent(fastDefault);
-      // 显式模型列表里 Lite 默认不用，与卡上的 Fast 开关无关。
-      expect(lite).toHaveTextContent("默认（关）");
+  it("says the default is off and resets overrides", async () => {
+    const user = userEvent.setup();
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [{ model: "model-1" }],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    const fast = screen.getByRole("combobox", { name: "Fast" });
+    const lite = screen.getByRole("combobox", { name: "Lite" });
+    expect(fast).toHaveTextContent("默认（关）");
+    expect(lite).toHaveTextContent("默认（关）");
+    expect(
+      screen.queryByRole("switch", { name: /保留官方 Fast 档/ }),
+    ).toBeNull();
 
-      const choose = async (box: HTMLElement, option: string) => {
-        await user.click(box);
-        await user.click(await screen.findByRole("option", { name: option }));
-      };
-      await choose(fast, "关闭");
-      expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
-        expect.arrayContaining([expect.objectContaining({ fast: false })]),
-      );
-      await choose(fast, fastDefault);
-      expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
-        expect.arrayContaining([expect.objectContaining({ fast: undefined })]),
-      );
-      await choose(lite, "开启");
-      expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
-        expect.arrayContaining([expect.objectContaining({ lite: true })]),
-      );
-    },
-  );
+    const choose = async (box: HTMLElement, option: string) => {
+      await user.click(box);
+      await user.click(await screen.findByRole("option", { name: option }));
+    };
+    await choose(fast, "开启");
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ fast: true })]),
+    );
+    await choose(fast, "默认（关）");
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ fast: undefined })]),
+    );
+    await choose(lite, "开启");
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ lite: true })]),
+    );
+  });
 });
 
 describe("reorderCatalogRows", () => {

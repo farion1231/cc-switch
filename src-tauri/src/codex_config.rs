@@ -2377,8 +2377,8 @@ fn codex_model_catalog_from_settings(
     Ok(Some(catalog))
 }
 
-/// 模型列表里逐行设的 Fast / Lite（`modelCatalog.models[].fast` / `.lite`），覆盖卡上的
-/// 「保留官方 Fast 档」和 Lite 的默认值（显式目录行默认不用 Lite）。只在原生 Responses 下写进
+/// 模型列表里逐行设的 Fast / Lite（`modelCatalog.models[].fast` / `.lite`），覆盖旧版卡上的
+/// 「保留官方 Fast 档」和 Lite 的默认值（显式目录行默认不用 Lite），聚合下也生效。只在原生 Responses 下写进
 /// 目录：Chat / Anthropic 转换不认识这些字段。不论哪种格式都留 `cc_switch_*` 标记，编辑当前卡时
 /// 从 live 目录反向解析才还原得出用户的选择。
 fn apply_codex_per_model_tiers(
@@ -2442,9 +2442,10 @@ fn codex_fast_tiers_for(model: &str, official: &[Value]) -> (Value, Value) {
     )
 }
 
-/// 卡上的「保留官方 Fast 档」（`modelCatalog.officialSpeedTiers`）。和自动审批模型一样只在
-/// 直连、路由下生效，聚合下不看；模型列表里逐行设的 Fast 覆盖它，聚合下也生效
-/// （[`apply_codex_per_model_tiers`]）。
+/// 旧版卡上的「保留官方 Fast 档」（`modelCatalog.officialSpeedTiers`）。界面已改成逐行的
+/// Fast（[`apply_codex_per_model_tiers`]）：表单打开旧卡时把它换成 GPT 行的 `fast: true`，
+/// 保存后就不再写这个键。没重新保存过的卡（含旧版设备同步来的）仍按它生成目录，和以前一样
+/// 只在直连、路由下生效；反向解析也照旧还原它，交给表单去换。
 fn codex_card_keeps_official_speed_tiers(settings: &Value) -> bool {
     settings
         .get("modelCatalog")

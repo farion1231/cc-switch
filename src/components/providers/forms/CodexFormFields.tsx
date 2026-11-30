@@ -248,10 +248,6 @@ interface CodexFormFieldsProps {
   // the catalog rows. Codex only; the Stack layout omits it (aggregation settings apply).
   autoReviewModel?: string;
   onAutoReviewModelChange?: (model: string) => void;
-  // Keep the official Fast speed tier on GPT rows mirrored from Codex's bundled
-  // entries: `modelCatalog.officialSpeedTiers`. Native Responses only.
-  officialSpeedTiers?: boolean;
-  onOfficialSpeedTiersChange?: (keep: boolean) => void;
 
   // Speed Test Endpoints
   speedTestEndpoints: EndpointCandidate[];
@@ -720,8 +716,6 @@ export function CodexFormFields({
   catalogModels = [],
   autoReviewModel = "",
   onAutoReviewModelChange,
-  officialSpeedTiers = false,
-  onOfficialSpeedTiersChange,
   onCatalogModelsChange,
   speedTestEndpoints,
   customUserAgent,
@@ -1489,47 +1483,6 @@ export function CodexFormFields({
     </div>
   );
 
-  // 保留官方 Fast 档：镜像官方的 GPT 行默认清空速度档，后面接官方账号的中转（如 CPA）才认
-  // service_tier=priority。Chat、Anthropic 转换会把它转给不认的上游，Copilot 走自己的目录，
-  // 都只给原生 Responses；聚合布局不显示（合并目录不看卡上的设置）。
-  // 这一档只加在模型列表的行上：没有列表时既不生成目录、保存也不会存这个设置，开关就锁住并说明。
-  const speedTiersNeedCatalog = autoReviewChoices.length === 0;
-  const officialSpeedTiersToggle = onOfficialSpeedTiersChange &&
-    !isCopilotPreset &&
-    effectiveApiFormat === "openai_responses" && (
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-4">
-          {labelWithHelp(
-            t("codexConfig.officialSpeedTiersLabel", {
-              defaultValue: "保留官方 Fast 档",
-            }),
-            t("codexConfig.officialSpeedTiersHint", {
-              defaultValue:
-                "让模型列表里的 GPT 模型保留官方的 Fast 速度档，Codex 选了 Fast 后请求会带 service_tier=priority。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。Codex 桌面版要登录 ChatGPT 才显示 Fast：在桌面版登录后，打开设置里的「非接管切换时保留官方登录」（或使用路由模式），请求仍发往这张卡；不登录时只有命令行版能用（/fast）。打开后，之前在官方卡下选过的 Fast 会立刻在这家生效。聚合模式下不生效；模型列表里单独设了 Fast 的模型以那里为准（聚合模式下也生效）。改完需要重启 Codex。",
-            }),
-            "codexOfficialSpeedTiers",
-          )}
-          <Switch
-            id="codexOfficialSpeedTiers"
-            checked={officialSpeedTiers && !speedTiersNeedCatalog}
-            disabled={speedTiersNeedCatalog}
-            onCheckedChange={onOfficialSpeedTiersChange}
-            aria-label={t("codexConfig.officialSpeedTiersLabel", {
-              defaultValue: "保留官方 Fast 档",
-            })}
-          />
-        </div>
-        {speedTiersNeedCatalog && (
-          <p className="text-xs leading-relaxed text-fg-2">
-            {t("codexConfig.officialSpeedTiersNoList", {
-              defaultValue:
-                "这张卡没有模型列表：Fast 档只加在模型列表里的 GPT 模型上，所以现在打不开。在上面的模型列表里加上 GPT 模型后才能打开。",
-            })}
-          </p>
-        )}
-      </div>
-    );
-
   const upstreamFormatSelect = (
     <div className="space-y-1.5">
       {labelWithHelp(
@@ -2136,9 +2089,8 @@ export function CodexFormFields({
     </p>
   );
 
-  // 模型列表每行的 Fast / Lite：不选（默认）就不写这个键。「默认」后面写明实际效果：Lite 在
-  // 显式模型列表里默认不用；Fast 默认跟卡上的「保留官方 Fast 档」（只在直连 / 路由布局下有，
-  // 聚合下默认没有）。只给原生 Responses：转换协议不认这些字段。
+  // 模型列表每行的 Fast / Lite：不选（默认）就不写这个键，两个都默认关（模型列表里的模型
+  // 不带速度档、不用 Lite）。只给原生 Responses：转换协议不认这些字段。
   const renderCatalogTierSelect = (
     row: CodexCatalogRow,
     index: number,
@@ -2148,12 +2100,9 @@ export function CodexFormFields({
       tier === "fast"
         ? t("codexConfig.catalogFastLabel", { defaultValue: "Fast" })
         : t("codexConfig.catalogLiteLabel", { defaultValue: "Lite" });
-    const defaultLabel =
-      tier === "fast" && officialSpeedTiers && variant !== "stack"
-        ? t("codexConfig.tierDefaultFollowCard", {
-            defaultValue: "默认（跟随「保留官方 Fast 档」）",
-          })
-        : t("codexConfig.tierDefaultOff", { defaultValue: "默认（关）" });
+    const defaultLabel = t("codexConfig.tierDefaultOff", {
+      defaultValue: "默认（关）",
+    });
     const value = row[tier];
     return (
       <div key={tier} className="flex items-center gap-1.5">
@@ -2163,7 +2112,7 @@ export function CodexFormFields({
             {tier === "fast"
               ? t("codexConfig.catalogFastHint", {
                   defaultValue:
-                    "开启后这个模型在 Codex 里可以选 Fast 速度档，请求会带 service_tier=priority；官方 GPT 模型沿用官方的速度档。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。这里的设置优先于高级选项里的「保留官方 Fast 档」，聚合模式下也生效。改完需要重启 Codex。",
+                    "开启后这个模型在 Codex 里可以选 Fast 速度档，请求会带 service_tier=priority；官方 GPT 模型沿用官方的速度档。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。Codex 桌面版要登录 ChatGPT 才显示 Fast：在桌面版登录后，打开设置里的「非接管切换时保留官方登录」（或使用路由模式），请求仍发往这张卡；不登录时只有命令行版能用（/fast）。之前在官方卡下选过的 Fast 会立刻在这家生效。聚合模式下也生效。改完需要重启 Codex。",
                 })
               : t("codexConfig.catalogLiteHint", {
                   defaultValue:
@@ -2674,7 +2623,6 @@ export function CodexFormFields({
             {(shouldShowSpeedTest || isCopilotPreset) && !isXaiOauthPreset && (
               <div className="space-y-3">
                 {upstreamFormatSelect}
-                {officialSpeedTiersToggle}
                 {isAnthropicFormat && anthropicAuthFieldSelect}
                 {isAnthropicFormat && impersonateClaudeCodeToggle}
                 {isAnthropicFormat && maxOutputTokensField}

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { normalizeCodexCatalogModelsForSave } from "@/components/providers/forms/ProviderForm";
-import { mapCodexCatalogModelForForm } from "@/components/providers/forms/hooks/useCodexConfigState";
+import {
+  mapCodexCatalogModelForForm,
+  migrateLegacyOfficialSpeedTiers,
+} from "@/components/providers/forms/hooks/useCodexConfigState";
 
 describe("ProviderForm Codex catalog helpers", () => {
   it("normalizes catalog rows and removes empty or duplicate models", () => {
@@ -119,6 +122,23 @@ describe("ProviderForm Codex catalog helpers", () => {
         stored.map(mapCodexCatalogModelForForm),
       ),
     ).toEqual(stored);
+  });
+
+  // 卡上旧的「保留官方 Fast 档」换成逐行 Fast：只补没单独设过的 GPT 模型。
+  it("turns the legacy card Fast switch into per-model Fast on GPT rows", () => {
+    const rows = [
+      { model: "gpt-6-sol" },
+      { model: "openai/gpt-5.5" },
+      { model: "gpt-6", fast: false },
+      { model: "glm-5" },
+    ];
+    expect(migrateLegacyOfficialSpeedTiers(rows, true)).toEqual([
+      { model: "gpt-6-sol", fast: true },
+      { model: "openai/gpt-5.5", fast: true },
+      { model: "gpt-6", fast: false },
+      { model: "glm-5" },
+    ]);
+    expect(migrateLegacyOfficialSpeedTiers(rows, false)).toBe(rows);
   });
 
   it("ignores non-boolean tier values", () => {
