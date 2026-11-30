@@ -33,14 +33,8 @@ fn agy_missing_native_config_is_not_imported_or_created_by_full_sync() {
         std::fs::write(home.join(name), "# existing user shell configuration\n").unwrap();
     }
     let state = create_test_state().unwrap();
-    let error = import_default_config_test_hook(&state, AppType::Agy).unwrap_err();
-    assert!(matches!(
-        error,
-        AppError::Localized {
-            key: "agy.config.missing",
-            ..
-        }
-    ));
+    // Only the desktop app installed: there is nothing to import, and that is not an error.
+    assert!(!import_default_config_test_hook(&state, AppType::Agy).unwrap());
     assert!(state
         .db
         .get_all_providers(&AppType::Agy)
@@ -552,6 +546,7 @@ command = "say"
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,

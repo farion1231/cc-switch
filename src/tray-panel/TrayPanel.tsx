@@ -27,6 +27,11 @@ import {
 } from "lucide-react";
 import { AppGlyph } from "@/components/shell/AppGlyph";
 import { ProviderIcon } from "@/components/ProviderIcon";
+import {
+  isLanguage,
+  languageFromLocale,
+  syncDocumentLanguage,
+} from "@/i18n/languages";
 import { cn } from "@/lib/utils";
 import type { AppMode } from "@/types/proxy";
 import {
@@ -64,9 +69,13 @@ const LazyUsageTab = lazy(async () => {
 
 type Tab = "config" | "usage";
 const TAB_KEY = "cc-switch-tray-tab";
-const MAIN_MAX_HEIGHT = 620;
 /** 使用固定画布时，窗口在一次弹出里的最大高度 */
 const CANVAS_MAX_HEIGHT = 760;
+/**
+ * 主面板最高可以撑满画布：应用行带着额度条，几个应用就能超过 620，
+ * 屏幕放得下时不该让最后一行藏在滚动区里（#10034）。屏幕更矮时仍按可用高度收。
+ */
+const MAIN_MAX_HEIGHT = CANVAS_MAX_HEIGHT;
 /** 分开摆时窗口四周留的透明边距，给卡片的阴影（系统窗口阴影已关掉） */
 const SHADOW_MARGIN = 16;
 const SUB_MAX_HEIGHT = 540;
@@ -313,10 +322,13 @@ function AppRow({
             app.addText
           ) : (
             <>
-              {app.current && `${app.current} · `}
-              <span className={cn("font-medium", MODE_TEXT[app.modeKind])}>
-                {app.mode}
-              </span>
+              {app.current}
+              {app.current && app.mode && " · "}
+              {app.mode && (
+                <span className={cn("font-medium", MODE_TEXT[app.modeKind])}>
+                  {app.mode}
+                </span>
+              )}
             </>
           )}
         </span>
@@ -617,17 +629,22 @@ export function TrayPanel() {
       if (next.seq <= shownSeq.current) return;
       shownSeq.current = next.seq;
       setPanelVisible(true);
-      if (readTab() === "usage") {
-        try {
-          const stored = window.localStorage.getItem(LANGUAGE_KEY);
-          if (stored) {
-            void import("@/i18n").then(({ syncLanguageFromSettings }) =>
-              syncLanguageFromSettings(stored),
-            );
-          }
-        } catch {
-          // 读不到沿用当前语言
+      try {
+        const stored = window.localStorage.getItem(LANGUAGE_KEY);
+        // 配置页文案来自后端，不加载 i18n，页面语言在这里跟主窗口存的语言对齐；
+        // 还没存过语言（首次安装）时和后端托盘文案一样按系统区域选
+        syncDocumentLanguage(
+          isLanguage(stored)
+            ? stored
+            : languageFromLocale(navigator.language ?? ""),
+        );
+        if (stored && readTab() === "usage") {
+          void import("@/i18n").then(({ syncLanguageFromSettings }) =>
+            syncLanguageFromSettings(stored),
+          );
         }
+      } catch {
+        // 读不到沿用当前语言
       }
       setOpenApp(null);
       setQuery("");

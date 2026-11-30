@@ -1,13 +1,14 @@
 use tauri::State;
 
 use crate::app_config::AppType;
-use crate::commands::agy_account::AgyAccountState;
+use crate::commands::agy_account::{AgyAccountState, LoginSurface};
 use crate::commands::claude_account::ClaudeAccountState;
 use crate::commands::codebuddy_account::CodebuddyAccountState;
 use crate::commands::codex_oauth::CodexOAuthState;
 use crate::commands::copilot::CopilotAuthState;
 use crate::commands::workbuddy_account::{run_workbuddy, WorkBuddyAccountState};
 use crate::commands::xai_oauth::XaiOAuthState;
+use crate::error::AppError;
 use crate::proxy::providers::codex_oauth_auth::CodexOAuthError;
 use crate::proxy::providers::copilot_auth::{
     CopilotAuthError, GitHubAccount, GitHubDeviceCodeResponse,
@@ -74,6 +75,10 @@ pub struct ManagedAuthDeviceCodeResponse {
     /// 登录页已经由 CLI 自己在浏览器里打开了（Claude 官方账号在 Windows 上），窗口不要再开
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub browser_opened: bool,
+    /// agy 专用：这次登录的入口——`terminal`（终端里跑 agy）或 `desktop`（Antigravity 桌面端
+    /// 登录）。前端按它切换提示文案和「重新打开」按钮。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_surface: Option<String>,
 }
 
 fn ensure_auth_provider(auth_provider: &str) -> Result<&'static str, String> {
@@ -232,6 +237,7 @@ fn map_device_code_response(
         expires_in: response.expires_in,
         interval: response.interval,
         browser_opened: false,
+        login_surface: None,
     }
 }
 
@@ -295,21 +301,67 @@ pub async fn auth_start_login(
                 .map_err(|e| e.to_string())?;
             Ok(map_device_code_response(auth_provider, response))
         }
-        // 浏览器登录没有用户码：device_code 放这次登录的 id，verification_uri 放授权页地址
+        // 在 agy 里登录：找到 agy 就打开终端跑 `agy`，钥匙串里的登录换了就收录（不用 agy 的
+        // OAuth 客户端）；没装 agy 但装了桌面端时，登录交给 Antigravity 桌面端自己完成（桌面端
+        // Sign in 与 CLI 共用同一把钥匙串），这里只观察收录；桌面端已有没收录过的登录时直接
+        // 收录，不用重新登。重新登录也是这样：同一个号登录后
+        // 按账号覆盖旧副本，所以不需要 target_account_id。既没有用户码也没有授权页，device_code
+        // 放这次登录的 id。
         AUTH_PROVIDER_AGY_OAUTH => {
-            if target_account_id.is_some() {
-                return Err("Targeted re-authentication is only supported for Codex OAuth".into());
+            match crate::commands::agy_account::resolve_login_surface().await {
+                LoginSurface::Terminal(bin) => {
+                    let start = agy_state.0.start_login().await?;
+                    if let Err(error) =
+                        crate::commands::agy_account::open_terminal_with_bin(
+                            Some(bin),
+                            start.exit_status_file.clone(),
+                        )
+                        .await
+                    {
+                        agy_state.0.cancel_login(&start.flow_id).await;
+                        return Err(error);
+                    }
+                    Ok(ManagedAuthDeviceCodeResponse {
+                        provider: auth_provider.to_string(),
+                        device_code: start.flow_id,
+                        user_code: String::new(),
+                        verification_uri: String::new(),
+                        expires_in: start.expires_in,
+                        interval: 2,
+                        browser_opened: false,
+                        login_surface: Some(crate::commands::agy_account::LOGIN_SURFACE_TERMINAL.into()),
+                    })
+                }
+                LoginSurface::Desktop(launchable) => {
+                    let start = agy_state.0.start_login_desktop().await?;
+                    // 钥匙串里已经是没收录过的登录：第一次轮询就直接收录，不用打开桌面端
+                    if !start.already_signed_in {
+                        // 打开失败不取消：用户手动打开桌面端也能完成这次登录
+                        if let Err(error) =
+                            crate::commands::agy_account::open_desktop_with_target(launchable)
+                                .await
+                        {
+                            log::warn!("[AgyAccount] 自动打开 Antigravity 桌面端失败: {error}");
+                        }
+                    }
+                    Ok(ManagedAuthDeviceCodeResponse {
+                        provider: auth_provider.to_string(),
+                        device_code: start.flow_id,
+                        user_code: String::new(),
+                        verification_uri: String::new(),
+                        expires_in: start.expires_in,
+                        interval: 2,
+                        browser_opened: false,
+                        login_surface: Some(crate::commands::agy_account::LOGIN_SURFACE_DESKTOP.into()),
+                    })
+                }
+                LoginSurface::Missing => Err(AppError::localized(
+                    "agy.account.login_surface_missing",
+                    "未找到 Antigravity CLI（agy），也没有检测到 Antigravity 桌面端。请先安装其中一个，再点「添加账号」。",
+                    "No Antigravity CLI (agy) was found and no Antigravity desktop install was detected. Install either one and try again.",
+                )
+                .to_string()),
             }
-            let start = agy_state.0.start_login().await?;
-            Ok(ManagedAuthDeviceCodeResponse {
-                provider: auth_provider.to_string(),
-                device_code: start.flow_id,
-                user_code: String::new(),
-                verification_uri: start.auth_url,
-                expires_in: start.expires_in,
-                interval: 1,
-                browser_opened: false,
-            })
         }
         // 同上：在新账号目录里跑 `claude auth login`，授权页地址是它要打开的那个
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
@@ -325,6 +377,7 @@ pub async fn auth_start_login(
                 expires_in: start.expires_in,
                 interval: 1,
                 browser_opened: start.browser_opened,
+                login_surface: None,
             })
         }
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err(workbuddy_login_unsupported()),
@@ -356,6 +409,7 @@ pub async fn auth_start_login(
                 expires_in: start.expires_in,
                 interval: 2,
                 browser_opened: false,
+                login_surface: None,
             })
         }
         _ => unreachable!(),
