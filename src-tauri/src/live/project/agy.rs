@@ -291,33 +291,56 @@ fn models_block(options: Option<&Map<String, Value>>, variants: bool) -> Option<
     Some(json!({ "defaultModelId": default, "list": list }))
 }
 
-/// 推理强度变体的条目：沿用原模型的选项，ID 加 `@<档位>`，显示名加 `（档位）`。
+/// 推理强度变体的条目：沿用原模型的选项，ID 加 `@<档位>`，显示名是 `<主干> (<档位>)`。
+///
+/// 桌面版（实测 2.36）把显示名同为 `<主干> (<档位>)`、档位是它认得的词（Low / Medium /
+/// High / XHigh / Max）的模型收成一行，档位放进「Thinking effort」子菜单，同一主干至少两个
+/// 才收。所以主干去掉原名末尾的档位：原名写成 `Gemini 4 Argon (Medium)` 时，原模型和变体
+/// 合成一行。原名不带档位就单独一行，它本来就没锁档位。
 fn variant_entry(base: &Value, id: &str, level: &str) -> Value {
     let mut entry = base.as_object().cloned().unwrap_or_default();
     let name = entry
         .get("displayName")
         .and_then(Value::as_str)
-        .unwrap_or(id)
-        .to_string();
+        .unwrap_or(id);
+    let stem = split_effort_label(name).0.to_string();
     entry.insert(
         "modelId".into(),
         json!(format!("{id}{EFFORT_MARKER}{level}")),
     );
     entry.insert(
         "displayName".into(),
-        json!(format!("{name} ({})", effort_label(level))),
+        json!(format!("{stem} ({})", effort_label(level))),
     );
     Value::Object(entry)
 }
 
-/// agy 选择器里的档位名（agy 自己的界面是英文）。
+/// agy 选择器里的档位名（agy 自己的界面是英文）。xhigh 写 `XHigh`：桌面版认它（显示成
+/// Extra），不认 `Extra High`。
 fn effort_label(level: &str) -> &'static str {
     match level {
         "low" => "Low",
         "medium" => "Medium",
         "high" => "High",
-        "xhigh" => "Extra High",
+        "xhigh" => "XHigh",
         _ => "Max",
+    }
+}
+
+/// 拆开显示名末尾的档位：`Gemini 4 Argon (Medium)` → (`Gemini 4 Argon`, ` (Medium)`)。
+/// 只认桌面版认得的档位词（不分大小写），别的括号原样留在主干里。
+pub fn split_effort_label(name: &str) -> (&str, &str) {
+    let Some(open) = name.strip_suffix(')').and_then(|rest| rest.rfind(" (")) else {
+        return (name, "");
+    };
+    let label = &name[open + 2..name.len() - 1];
+    let known = EFFORT_LEVELS
+        .into_iter()
+        .any(|level| effort_label(level).eq_ignore_ascii_case(label));
+    if known && open > 0 {
+        name.split_at(open)
+    } else {
+        (name, "")
     }
 }
 
@@ -647,7 +670,7 @@ mod tests {
             json!([
                 {"modelId": "a", "displayName": "A", "maxTokens": 128000},
                 {"modelId": "a@low", "displayName": "A (Low)", "maxTokens": 128000},
-                {"modelId": "a@xhigh", "displayName": "A (Extra High)", "maxTokens": 128000},
+                {"modelId": "a@xhigh", "displayName": "A (XHigh)", "maxTokens": 128000},
                 {"modelId": "a@max", "displayName": "A (Max)", "maxTokens": 128000},
                 {"modelId": "b"},
             ])
@@ -663,6 +686,49 @@ mod tests {
             .map(|model| model["name"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(names, ["models/a", "models/a@low", "models/b"]);
+    }
+
+    #[test]
+    fn variant_names_share_the_stem_of_a_level_named_model() {
+        // 原名带档位：变体沿用主干，桌面版把三档收成一行
+        let row = json!({"gateway": {
+            "wireProtocol": "genai",
+            "models": ["gemini-4-argon"],
+            "modelOptions": {"gemini-4-argon": {
+                "displayName": "Gemini 4 Argon (Medium)",
+                "effortVariants": ["low", "high"]}},
+        }});
+        let names: Vec<String> = genai_model_list(&row).unwrap()["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| model["displayName"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Gemini 4 Argon (Medium)",
+                "Gemini 4 Argon (Low)",
+                "Gemini 4 Argon (High)"
+            ]
+        );
+    }
+
+    #[test]
+    fn effort_labels_split_only_known_levels() {
+        assert_eq!(
+            split_effort_label("Gemini 4 Argon (Medium)"),
+            ("Gemini 4 Argon", " (Medium)")
+        );
+        assert_eq!(split_effort_label("A (xhigh)"), ("A", " (xhigh)"));
+        assert_eq!(split_effort_label("A (MAX)"), ("A", " (MAX)"));
+        // 桌面版不认的词、没有主干的、不在末尾的都不拆
+        assert_eq!(split_effort_label("A (Preview)"), ("A (Preview)", ""));
+        assert_eq!(split_effort_label("A (Extra High)"), ("A (Extra High)", ""));
+        assert_eq!(split_effort_label(" (Low)"), (" (Low)", ""));
+        assert_eq!(split_effort_label("(Low)"), ("(Low)", ""));
+        assert_eq!(split_effort_label("A (Low) x"), ("A (Low) x", ""));
+        assert_eq!(split_effort_label("plain"), ("plain", ""));
     }
 
     #[test]

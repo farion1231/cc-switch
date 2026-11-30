@@ -446,9 +446,12 @@ pub fn agy_models(key: &str, provider: &Provider, route_protocol: Option<&str>) 
                 "modelId".into(),
                 Value::String(encode(&AppType::Agy, key, &model, false)),
             );
+            // 档位留在最后（`<模型>（<供应商>） (High)`）：桌面版按 `<主干> (<档位>)` 把同一
+            // 成员的变体收成一行，供应商名夹在中间就认不出来。
+            let (stem, effort) = crate::live::project::agy::split_effort_label(&name);
             entry.insert(
                 "displayName".into(),
-                Value::String(display_name(&name, &provider.name)),
+                Value::String(format!("{}{effort}", display_name(stem, &provider.name))),
             );
             Some(Value::Object(entry))
         })
@@ -2070,9 +2073,10 @@ mod tests {
                 ["ccs-rc--gemini-3.5-flash", "ccs-rc--gemini-3.5-flash@high"]
             );
             assert_eq!(published[0]["displayName"], "gemini-3.5-flash name（RC）");
+            // 档位在供应商名后面，桌面版才收得成一行
             assert_eq!(
                 published[1]["displayName"],
-                "gemini-3.5-flash name (High)（RC）"
+                "gemini-3.5-flash name（RC） (High)"
             );
             assert_eq!(published[0]["maxTokens"], 128000);
         }
