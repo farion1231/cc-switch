@@ -86,3 +86,10 @@ Trae 具体属于哪一类取决于它的真实凭据机制，开发第一步需
 - 前端把 `trae` 加进 `APP_IDS` 后，`AppsPage` 会对每个 app 走 `ROW_BY_APP`（`Record<AppId, Row>`），`trae` 没有对应行导致 `rowInstalled` 读到 `undefined.kind` 崩溃。
 - **修法**：Trae 是纯供应商应用（没有可装/可升级的 CLI），不在「应用」页出条目：`orderedRows` 先 `.filter((app) => app !== "trae")` 再取行，`AppsPage` 其余逻辑（行类型/行键/渲染）保持不变（最小改动）。
 - **验证 / 说明**：`npx tsc --noEmit` 全绿。`vitest` 跑 `AppsPage`/`AppsPage.upgrades`/`UsageDashboard`/`UnifiedSkillsPanel` 共 6 处失败，经 stash 对照确认为**上游已存在的失败**（`APP_DISPLAY_NAME.codebuddy` 是小写 `"codebuddy"` 的既有 case 问题 + 本环境 MSW/断言），非本次 Trae 改动引入；本次改动反而把 `AppsPage.test.tsx` 的失败从 23 降到残留的既有 6 类。
+
+### 2026-12-01 03:15  收尾：修 AppGlyph 大小写 + 测试期望 + 后端 deeplink/parity 同步
+
+- 修复我在 `AppGlyph.tsx` 的 `APP_DISPLAY_NAME` / `APP_ICON_NAME` 大小写事故（PowerShell 替换时写反了）：显示名 PascalCase（`CodeBuddy`/`ZCode`/`Trae`）、图标名 kebab（`codebuddy`/`zcode`/`trae`）。
+- 测试期望更新：`AppsPage.test.tsx`（`toHaveLength(APP_IDS.length - 3)`，`keeps CodeBuddy last` 加 `trae: false`）；`UnifiedSkillsPanel.test.tsx`（`SkillApps` 加 `trae: false`）。
+- 后端：`deeplink/parser.rs` 的 MCP `apps` URL 白名单加 `trae`；`CC_SWITCH_UPDATE_GOLDEN=1` 重新生成 `tests/config/backendConstants.json`（`profileScopeByApp` 加 `trae: null`），前端 `APP_PROFILE_SCOPE` 为 Partial 自然匹配。
+- **验证**：`trae_config`/`app_config`/`deeplink`/`frontend_parity`/四个前端测试文件全绿；`npx tsc --noEmit` 全绿。全量前端 vitest 仅剩 `tests/integration/App.test.tsx` 与 `tests/config/ciWorkflow.test.ts` 共 28 处**既有**失败（clean main 已复现，属本环境 WSL/CI 问题，与 Trae 无关）。后端全量 5112/5116 通过，仅 2 个需管理员建符号链接的测试（`os error 1314`）在本机失败，亦与 Trae 无关。
