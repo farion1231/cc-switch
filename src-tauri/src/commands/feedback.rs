@@ -9,7 +9,6 @@
 use crate::proxy::privacy_filter::{self, Placeholders};
 use chrono::{Local, TimeZone};
 use serde::Serialize;
-use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -19,7 +18,7 @@ use std::time::SystemTime;
 const CURRENT_LOG_FILE: &str = "cc-switch.log";
 /// tauri-plugin-log 按大小轮转后的归档名为 `cc-switch_<时间戳>.log`
 const ARCHIVE_LOG_PREFIX: &str = "cc-switch_";
-/// 读取时只在内存里保留当日末尾这么多字节；URL 预算远小于此，足够挑选
+/// 当日末尾条目的字节预算；最近一条即使超出预算也完整保留，避免切掉脱敏上下文
 const MAX_TAIL_BYTES: usize = 64 * 1024;
 /// 单行过长（如整段请求体）时截断，避免一行就占满预算
 const MAX_LOG_LINE_CHARS: usize = 800;
@@ -132,15 +131,20 @@ fn build_feedback_report(log_dir: &Path, env: &FeedbackEnv) -> FeedbackReport {
     let files = todays_log_files(log_dir, start_of_local_day(&env.now));
     let collected = collect_day_tail(&files, &date, MAX_TAIL_BYTES);
     // Issue 是公开的：无论代理侧隐私过滤开关是否打开，上传前都要脱敏。
-    // 必须先对整行脱敏再做 800 字符截断，避免密钥或邮箱跨过截断边界后残余前缀漏网；
+    // 必须先对完整条目脱敏再做 800 字符截断，保留跨行密码、PEM 私钥的上下文，
+    // 也避免密钥或邮箱跨过截断边界后残余前缀漏网；
     // 之后再按 URL 长度预算挑选行（占位符会改变行长）。
     let filter = privacy_filter::global();
     let placeholders = Placeholders::for_language(ISSUE_LANGUAGE);
-    let lines: Vec<String> = collected
-        .lines
-        .into_iter()
-        .map(|line| redact_and_truncate(line, filter, placeholders))
-        .collect();
+    let mut lines = Vec::new();
+    for entry in collected.entries {
+        let (redacted, _) = filter.redact_cow_preserving_lines(&entry, placeholders);
+        lines.extend(
+            redacted
+                .lines()
+                .map(|line| truncate_chars(line, MAX_LOG_LINE_CHARS)),
+        );
+    }
     let (issue_url, included_lines) = build_issue_url(env, &date, &lines, collected.total_lines);
 
     FeedbackReport {
@@ -181,6 +185,11 @@ fn todays_log_files(log_dir: &Path, day_start: SystemTime) -> Vec<PathBuf> {
             if !metadata.is_file() {
                 return None;
             }
+            // Windows 在写入句柄关闭前不保证 mtime 已更新；当前文件始终读取，
+            // 由条目的日期判断是否属于今天。它固定排最后，不依赖 mtime 排序。
+            if is_current {
+                return Some((true, SystemTime::UNIX_EPOCH, path));
+            }
             let modified = metadata.modified().ok()?;
             // 最后写入早于今天零点的归档不可能含有今天的内容
             (modified >= day_start).then_some((is_current, modified, path))
@@ -192,8 +201,8 @@ fn todays_log_files(log_dir: &Path, day_start: SystemTime) -> Vec<PathBuf> {
 }
 
 struct DayTail {
-    /// 当日末尾的若干行（受 `max_bytes` 限制）
-    lines: VecDeque<String>,
+    /// 当日末尾的完整条目；保留最近一条，即使它超过 `max_bytes`
+    entries: VecDeque<String>,
     /// 当日日志总行数
     total_lines: usize,
 }
@@ -214,11 +223,21 @@ fn entry_date(line: &str) -> Option<&str> {
 }
 
 /// 逐行读取日志，只保留日期为 `day` 的条目（多行条目的续行跟随所属条目），
-/// 内存里只留末尾 `max_bytes` 字节的行，同时统计当日总行数。
+/// 按完整条目淘汰旧内容，同时统计当日总行数；最近一条允许超过 `max_bytes`。
+/// 不得在条目内部裁剪，否则会把 PEM 头或 password 字段名与其值分开，导致脱敏遗漏。
 fn collect_day_tail(files: &[PathBuf], day: &str, max_bytes: usize) -> DayTail {
-    let mut lines = VecDeque::new();
+    let mut entries = VecDeque::new();
     let mut total_bytes = 0usize;
     let mut total_lines = 0usize;
+    let mut push_entry = |entry: String| {
+        total_bytes += entry.len();
+        entries.push_back(entry);
+        while entries.len() > 1 && total_bytes > max_bytes {
+            if let Some(dropped) = entries.pop_front() {
+                total_bytes -= dropped.len();
+            }
+        }
+    };
 
     for path in files {
         let Ok(file) = File::open(path) else {
@@ -226,6 +245,7 @@ fn collect_day_tail(files: &[PathBuf], day: &str, max_bytes: usize) -> DayTail {
         };
         let mut reader = BufReader::new(file);
         let mut buf = Vec::new();
+        let mut entry = String::new();
         // 每个文件从「非当日」开始；文件开头的续行属于上一个文件中的条目，无法归属，直接跳过
         let mut in_day = false;
 
@@ -238,6 +258,9 @@ fn collect_day_tail(files: &[PathBuf], day: &str, max_bytes: usize) -> DayTail {
             let raw = String::from_utf8_lossy(&buf);
             let line = raw.trim_end_matches(['\r', '\n']);
             if let Some(date) = entry_date(line) {
+                if !entry.is_empty() {
+                    push_entry(std::mem::take(&mut entry));
+                }
                 in_day = date == day;
             }
             if !in_day {
@@ -245,32 +268,17 @@ fn collect_day_tail(files: &[PathBuf], day: &str, max_bytes: usize) -> DayTail {
             }
 
             total_lines += 1;
-            let line = line.to_string();
-            total_bytes += line.len() + 1;
-            lines.push_back(line);
-            while lines.len() > 1 && total_bytes > max_bytes {
-                match lines.pop_front() {
-                    Some(dropped) => total_bytes -= dropped.len() + 1,
-                    None => break,
-                }
-            }
+            entry.push_str(line);
+            entry.push('\n');
+        }
+        if !entry.is_empty() {
+            push_entry(entry);
         }
     }
 
-    DayTail { lines, total_lines }
-}
-
-fn redact_and_truncate(
-    line: String,
-    filter: &privacy_filter::Filter,
-    placeholders: &Placeholders,
-) -> String {
-    match filter.redact_cow(&line, placeholders).0 {
-        Cow::Borrowed(_) => match line.char_indices().nth(MAX_LOG_LINE_CHARS) {
-            Some((idx, _)) => format!("{}…", &line[..idx]),
-            None => line,
-        },
-        Cow::Owned(redacted) => truncate_chars(&redacted, MAX_LOG_LINE_CHARS),
+    DayTail {
+        entries,
+        total_lines,
     }
 }
 
@@ -460,7 +468,10 @@ mod tests {
         let tail = collect_day_tail(&[path], "2026-11-11", usize::MAX);
         assert_eq!(tail.total_lines, 3);
         assert_eq!(
-            tail.lines.iter().cloned().collect::<Vec<_>>(),
+            tail.entries
+                .iter()
+                .flat_map(|entry| entry.lines())
+                .collect::<Vec<_>>(),
             vec![
                 "[2026-11-11][00:00:01][INFO][a] today 1",
                 "stack line of today",
@@ -481,9 +492,9 @@ mod tests {
         let line_len = "[2026-11-11][10:00:00][INFO][a] line 000".len() + 1;
         let tail = collect_day_tail(&[path], "2026-11-11", line_len * 10);
         assert_eq!(tail.total_lines, 100);
-        assert_eq!(tail.lines.len(), 10);
-        assert!(tail.lines.front().unwrap().ends_with("line 090"));
-        assert!(tail.lines.back().unwrap().ends_with("line 099"));
+        assert_eq!(tail.entries.len(), 10);
+        assert!(tail.entries.front().unwrap().ends_with("line 090\n"));
+        assert!(tail.entries.back().unwrap().ends_with("line 099\n"));
     }
 
     #[test]
@@ -504,7 +515,7 @@ mod tests {
         touch("cc-switch_old.log", now - Duration::from_secs(7200));
         touch("cc-switch_b.log", now - Duration::from_secs(600));
         touch("cc-switch_a.log", now - Duration::from_secs(1200));
-        touch(CURRENT_LOG_FILE, now - Duration::from_secs(1800));
+        touch(CURRENT_LOG_FILE, now - Duration::from_secs(7200));
         touch("other.log", now);
 
         let names: Vec<String> = todays_log_files(dir.path(), day_start)
@@ -595,6 +606,115 @@ mod tests {
             "{context}"
         );
         assert!(context.contains("- Privacy: "), "{context}");
+    }
+
+    #[test]
+    fn redacts_multiline_password_before_prefill() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = "winter-demo-2026!";
+        std::fs::write(
+            dir.path().join(CURRENT_LOG_FILE),
+            format!(
+                "[2026-11-11][08:00:00][WARN][a] password:\n    {secret}\n\
+                 [2026-11-11][08:00:01][INFO][a] after secret\n"
+            ),
+        )
+        .unwrap();
+
+        let report = build_feedback_report(dir.path(), &test_env());
+        let context = context_of(&report.issue_url);
+        assert_eq!((report.total_lines, report.included_lines), (3, 3));
+        assert!(!context.contains(secret), "{context}");
+        assert!(context.contains("password:\n    [SECRET]\n"), "{context}");
+        assert!(context.contains("after secret"), "{context}");
+    }
+
+    #[test]
+    fn redacts_pem_block_without_changing_log_line_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        // 合成 PEM 内容，不包含真实私钥；斜杠使逐行熵检测将正文当作路径而跳过。
+        let payload = "Ab3xK9pLmN2qR7sT5vW1zYQwErTyUiOp/Ab3xK9pLmN2qR7sT5vW1zYQwErTyUiOp";
+        std::fs::write(
+            dir.path().join(CURRENT_LOG_FILE),
+            format!(
+                "[2026-11-11][08:00:00][WARN][a] details:\n\
+                 -----BEGIN PRIVATE KEY-----\n{payload}\n{payload}\n-----END PRIVATE KEY-----\n\
+                 [2026-11-11][08:00:01][INFO][a] after key\n"
+            ),
+        )
+        .unwrap();
+
+        let report = build_feedback_report(dir.path(), &test_env());
+        let context = context_of(&report.issue_url);
+        assert_eq!((report.total_lines, report.included_lines), (6, 6));
+        assert!(!context.contains(payload), "{context}");
+        assert!(!context.contains("PRIVATE KEY"), "{context}");
+        assert!(context.contains(&"[SECRET]\n".repeat(4)), "{context}");
+        assert!(context.contains("after key"), "{context}");
+    }
+
+    #[test]
+    fn oversized_entry_keeps_secret_context_before_tail_and_line_truncation() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = "winter-demo-2026!";
+        // 字节预算会淘汰前一条日志，但不能切掉最后一条日志中的 password 字段名。
+        let padding = " ".repeat(MAX_TAIL_BYTES);
+        std::fs::write(
+            dir.path().join(CURRENT_LOG_FILE),
+            format!(
+                "[2026-11-11][07:00:00][INFO][a] older entry\n\
+                 [2026-11-11][08:00:00][WARN][a] {padding}password:\n    {secret}\n"
+            ),
+        )
+        .unwrap();
+
+        let report = build_feedback_report(dir.path(), &test_env());
+        let context = context_of(&report.issue_url);
+        assert_eq!((report.total_lines, report.included_lines), (3, 2));
+        assert!(!context.contains("older entry"), "{context}");
+        assert!(!context.contains(secret), "{context}");
+        assert!(context.contains("[SECRET]"), "{context}");
+        assert!(report.issue_url.len() <= MAX_ISSUE_URL_LEN);
+    }
+
+    #[test]
+    fn tail_drops_whole_older_entries_without_leaving_continuations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CURRENT_LOG_FILE);
+        let latest = "[2026-11-11][08:00:01][INFO][a] latest\n";
+        std::fs::write(
+            &path,
+            format!("[2026-11-11][08:00:00][WARN][a] older\ncontinuation\n{latest}"),
+        )
+        .unwrap();
+
+        let tail = collect_day_tail(&[path], "2026-11-11", latest.len() + 20);
+        assert_eq!(tail.total_lines, 3);
+        assert_eq!(tail.entries.into_iter().collect::<Vec<_>>(), vec![latest]);
+    }
+
+    #[test]
+    fn active_log_with_old_mtime_still_includes_today() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CURRENT_LOG_FILE);
+        std::fs::write(
+            &path,
+            "[2026-11-10][23:59:59][INFO][a] yesterday\n\
+             [2026-11-11][08:00:00][ERROR][a] today's failure\n",
+        )
+        .unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(start_of_local_day(&test_env().now) - Duration::from_secs(3600))
+            .unwrap();
+
+        let report = build_feedback_report(dir.path(), &test_env());
+        let context = context_of(&report.issue_url);
+        assert_eq!((report.total_lines, report.included_lines), (1, 1));
+        assert!(context.contains("today's failure"), "{context}");
+        assert!(!context.contains("yesterday"), "{context}");
     }
 
     #[test]

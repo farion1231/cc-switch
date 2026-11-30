@@ -176,6 +176,24 @@ impl Filter {
         text: &'t str,
         placeholders: &Placeholders,
     ) -> (std::borrow::Cow<'t, str>, usize) {
+        self.redact_cow_inner(text, placeholders, false)
+    }
+
+    /// 整段检测跨行凭据，命中的每一行都替换为占位符，保留日志的行数和续行位置。
+    pub fn redact_cow_preserving_lines<'t>(
+        &self,
+        text: &'t str,
+        placeholders: &Placeholders,
+    ) -> (std::borrow::Cow<'t, str>, usize) {
+        self.redact_cow_inner(text, placeholders, true)
+    }
+
+    fn redact_cow_inner<'t>(
+        &self,
+        text: &'t str,
+        placeholders: &Placeholders,
+        preserve_lines: bool,
+    ) -> (std::borrow::Cow<'t, str>, usize) {
         let merged = self.detect(text);
 
         // merged 已按起点升序且互不重叠，单遍重建。替换结果和原文一样的命中（例如第二遍过滤时
@@ -190,7 +208,16 @@ impl Filter {
             }
             let out = out.get_or_insert_with(|| String::with_capacity(text.len()));
             out.push_str(&text[prev..s.start]);
-            out.push_str(placeholders.label(s.kind));
+            if preserve_lines {
+                for line in text[s.start..s.end].split_inclusive('\n') {
+                    out.push_str(placeholders.label(s.kind));
+                    if line.ends_with('\n') {
+                        out.push('\n');
+                    }
+                }
+            } else {
+                out.push_str(placeholders.label(s.kind));
+            }
             prev = s.end;
             count += 1;
         }
