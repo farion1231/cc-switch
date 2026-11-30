@@ -88,11 +88,7 @@ export const mapCodexCatalogModelForForm = (item: any): CodexCatalogModel => {
           ? item.context_window
           : "",
     ...(typeof item?.fast === "boolean" ? { fast: item.fast } : {}),
-    ...(typeof item?.lite === "boolean"
-      ? { lite: item.lite }
-      : typeof item?.useResponsesLite === "boolean"
-        ? { lite: item.useResponsesLite }
-        : {}),
+    ...(typeof item?.lite === "boolean" ? { lite: item.lite } : {}),
     ...(supportsParallelToolCalls !== undefined
       ? { supportsParallelToolCalls }
       : {}),

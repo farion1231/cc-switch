@@ -121,33 +121,16 @@ describe("ProviderForm Codex catalog helpers", () => {
     ).toEqual(stored);
   });
 
-  it("loads legacy useResponsesLite and preserves explicit false", () => {
+  it("ignores non-boolean tier values", () => {
     const stored = [
-      { model: "enabled", fast: true, useResponsesLite: true },
-      { model: "disabled", fast: false, useResponsesLite: false },
-      { model: "override", lite: false, useResponsesLite: true },
+      { model: "invalid", fast: "true", lite: "false" },
+      { model: "absent", fast: 1, lite: null },
     ];
     expect(
       normalizeCodexCatalogModelsForSave(
         stored.map(mapCodexCatalogModelForForm),
       ),
-    ).toEqual([
-      { model: "enabled", fast: true, lite: true },
-      { model: "disabled", fast: false, lite: false },
-      { model: "override", lite: false },
-    ]);
-  });
-
-  it("ignores invalid tier values and falls back to a boolean legacy Lite flag", () => {
-    const stored = [
-      { model: "invalid", fast: "true", lite: "false", useResponsesLite: true },
-      { model: "absent", fast: 1, lite: null, useResponsesLite: "true" },
-    ];
-    expect(
-      normalizeCodexCatalogModelsForSave(
-        stored.map(mapCodexCatalogModelForForm),
-      ),
-    ).toEqual([{ model: "invalid", lite: true }, { model: "absent" }]);
+    ).toEqual([{ model: "invalid" }, { model: "absent" }]);
   });
 
   it("trims reasoning level values on save", () => {

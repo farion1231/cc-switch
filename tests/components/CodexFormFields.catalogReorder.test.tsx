@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { FormProvider, useForm } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
@@ -70,6 +71,11 @@ const rows = (...models: string[]) =>
   models.map((model, i) => ({ rowId: `r${i}`, model }));
 
 describe("per-model capabilities", () => {
+  // jsdom 没有 scrollIntoView，Radix 下拉打开时会调。
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
   it.each(["auto", "openai_chat", "openai_responses"] as const)(
     "hides unsupported Fast and Lite for Copilot %s",
     (copilotApiFormat) => {
@@ -87,7 +93,8 @@ describe("per-model capabilities", () => {
       expect(screen.queryByRole("combobox", { name: "Lite" })).toBeNull();
     },
   );
-  it("shows stored Fast and Lite and updates the selected row", () => {
+  it("shows stored Fast and Lite and updates the selected row", async () => {
+    const user = userEvent.setup();
     const onCatalogModelsChange = vi.fn();
     render(
       <Harness
@@ -97,10 +104,11 @@ describe("per-model capabilities", () => {
         })}
       />,
     );
-    expect(screen.getByRole("combobox", { name: "Fast" })).toHaveValue("true");
-    fireEvent.change(screen.getByRole("combobox", { name: "Lite" }), {
-      target: { value: "false" },
-    });
+    expect(screen.getByRole("combobox", { name: "Fast" })).toHaveTextContent(
+      "开启",
+    );
+    await user.click(screen.getByRole("combobox", { name: "Lite" }));
+    await user.click(await screen.findByRole("option", { name: "关闭" }));
     expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
       expect.arrayContaining([
         expect.objectContaining({ model: "model-1", fast: true, lite: false }),
@@ -108,9 +116,13 @@ describe("per-model capabilities", () => {
     );
   });
 
-  it.each([false, true])(
-    "shows inheritance and allows resetting overrides with provider Fast %s",
-    async (officialSpeedTiers) => {
+  it.each([
+    [false, "默认（关）"],
+    [true, "默认（跟随「保留官方 Fast 档」）"],
+  ])(
+    "names what the default means and resets overrides (card Fast %s)",
+    async (officialSpeedTiers, fastDefault) => {
+      const user = userEvent.setup();
       const onCatalogModelsChange = vi.fn();
       render(
         <Harness
@@ -124,38 +136,25 @@ describe("per-model capabilities", () => {
       );
       const fast = screen.getByRole("combobox", { name: "Fast" });
       const lite = screen.getByRole("combobox", { name: "Lite" });
-      expect(fast).toHaveValue("inherit");
-      expect(lite).toHaveValue("inherit");
-      expect(fast.querySelector('option[value="inherit"]')).toHaveTextContent(
-        "Default",
+      expect(fast).toHaveTextContent(fastDefault);
+      // 显式模型列表里 Lite 默认不用，与卡上的 Fast 开关无关。
+      expect(lite).toHaveTextContent("默认（关）");
+
+      const choose = async (box: HTMLElement, option: string) => {
+        await user.click(box);
+        await user.click(await screen.findByRole("option", { name: option }));
+      };
+      await choose(fast, "关闭");
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+        expect.arrayContaining([expect.objectContaining({ fast: false })]),
       );
-      fireEvent.change(fast, { target: { value: "false" } });
-      await waitFor(() =>
-        expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
-          expect.arrayContaining([expect.objectContaining({ fast: false })]),
-        ),
+      await choose(fast, fastDefault);
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+        expect.arrayContaining([expect.objectContaining({ fast: undefined })]),
       );
-      fireEvent.change(fast, { target: { value: "inherit" } });
-      await waitFor(() =>
-        expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
-          expect.arrayContaining([
-            expect.objectContaining({ fast: undefined }),
-          ]),
-        ),
-      );
-      fireEvent.change(lite, { target: { value: "true" } });
-      await waitFor(() =>
-        expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
-          expect.arrayContaining([expect.objectContaining({ lite: true })]),
-        ),
-      );
-      fireEvent.change(lite, { target: { value: "inherit" } });
-      await waitFor(() =>
-        expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
-          expect.arrayContaining([
-            expect.objectContaining({ lite: undefined }),
-          ]),
-        ),
+      await choose(lite, "开启");
+      expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+        expect.arrayContaining([expect.objectContaining({ lite: true })]),
       );
     },
   );

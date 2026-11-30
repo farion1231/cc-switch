@@ -2510,24 +2510,53 @@ fn explicit_fast_and_lite_are_per_model_in_native_catalog() {
 }
 
 #[test]
-fn legacy_lite_flag_applies_and_round_trips() {
+fn per_model_lite_round_trips_through_the_live_catalog() {
     let models = catalog_for(
         json!([
-            { "model": "enabled", "fast": true, "useResponsesLite": true },
-            { "model": "disabled", "fast": false, "useResponsesLite": false },
-            { "model": "override", "lite": false, "useResponsesLite": true }
+            { "model": "enabled", "fast": true, "lite": true },
+            { "model": "disabled", "fast": false, "lite": false },
+            { "model": "unset" }
         ]),
         "",
         CodexCatalogToolProfile::NativeResponses,
     );
     assert_eq!(models[0]["use_responses_lite"], true);
     assert_eq!(models[1]["cc_switch_lite"], false);
-    assert_eq!(models[2]["use_responses_lite"], false);
+    assert!(models[2].get("cc_switch_lite").is_none());
     let restored =
         build_simplified_catalog_from_texts("", &json!({"models": models}).to_string()).unwrap();
     assert_eq!(restored["models"][0]["lite"], true);
     assert_eq!(restored["models"][1]["lite"], false);
     assert_eq!(restored["models"][1]["fast"], false);
+    assert!(restored["models"][2].get("lite").is_none());
+}
+
+/// 打开 Fast 的官方 GPT 行照搬官方的速度档（同卡上的「保留官方 Fast 档」），其余行才用
+/// 最小的 `priority` 声明。
+#[test]
+fn per_model_fast_reuses_official_tiers_for_official_models() {
+    with_official_models(official_gpt_rows(), || {
+        let official = official_gpt_rows();
+        let models = catalog_for(
+            json!([
+                { "model": "gpt-6-sol", "fast": true },
+                { "model": "glm-5", "fast": true }
+            ]),
+            "",
+            CodexCatalogToolProfile::NativeResponses,
+        );
+        let sol = official
+            .iter()
+            .find(|row| row["slug"] == "gpt-6-sol")
+            .unwrap();
+        assert_eq!(models[0]["service_tiers"], sol["service_tiers"]);
+        assert_eq!(
+            models[0]["additional_speed_tiers"],
+            sol["additional_speed_tiers"]
+        );
+        assert_eq!(models[1]["service_tiers"][0]["id"], "priority");
+        assert_eq!(models[1]["additional_speed_tiers"], json!(["fast"]));
+    });
 }
 
 #[test]

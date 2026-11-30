@@ -1596,14 +1596,7 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             reasoning_levels,
             default_reasoning_level,
             fast: model_config.get("fast").and_then(Value::as_bool),
-            lite: model_config
-                .get("lite")
-                .and_then(Value::as_bool)
-                .or_else(|| {
-                    model_config
-                        .get("useResponsesLite")
-                        .and_then(Value::as_bool)
-                }),
+            lite: model_config.get("lite").and_then(Value::as_bool),
         });
     }
 
@@ -2384,11 +2377,21 @@ fn codex_model_catalog_from_settings(
     Ok(Some(catalog))
 }
 
+/// 模型列表里逐行设的 Fast / Lite（`modelCatalog.models[].fast` / `.lite`），覆盖卡上的
+/// 「保留官方 Fast 档」和 Lite 的默认值（显式目录行默认不用 Lite）。只在原生 Responses 下写进
+/// 目录：Chat / Anthropic 转换不认识这些字段。不论哪种格式都留 `cc_switch_*` 标记，编辑当前卡时
+/// 从 live 目录反向解析才还原得出用户的选择。
 fn apply_codex_per_model_tiers(
     entries: &mut [Value],
     specs: &[CodexCatalogModelSpec],
     profile: CodexCatalogToolProfile,
 ) {
+    let native = profile == CodexCatalogToolProfile::NativeResponses;
+    let official = if native && specs.iter().any(|spec| spec.fast == Some(true)) {
+        codex_openai_official_models()
+    } else {
+        Vec::new()
+    };
     for (entry, spec) in entries.iter_mut().zip(specs) {
         let Some(obj) = entry.as_object_mut() else {
             continue;
@@ -2399,22 +2402,17 @@ fn apply_codex_per_model_tiers(
         if let Some(lite) = spec.lite {
             obj.insert("cc_switch_lite".into(), json!(lite));
         }
-        if profile != CodexCatalogToolProfile::NativeResponses {
+        if !native {
             continue;
         }
         if let Some(fast) = spec.fast {
-            obj.insert(
-                "additional_speed_tiers".into(),
-                if fast { json!(["fast"]) } else { json!([]) },
-            );
-            obj.insert(
-                "service_tiers".into(),
-                if fast {
-                    json!([{ "id": "priority", "name": "Fast", "description": "Faster responses" }])
-                } else {
-                    json!([])
-                },
-            );
+            let (service_tiers, speed_tiers) = if fast {
+                codex_fast_tiers_for(&spec.model, &official)
+            } else {
+                (json!([]), json!([]))
+            };
+            obj.insert("service_tiers".into(), service_tiers);
+            obj.insert("additional_speed_tiers".into(), speed_tiers);
         }
         if let Some(lite) = spec.lite {
             obj.insert("use_responses_lite".into(), json!(lite));
@@ -2422,8 +2420,31 @@ fn apply_codex_per_model_tiers(
     }
 }
 
+/// 打开 Fast 的行用哪套速度档：命中官方条目且官方带速度档时照搬官方的（同卡上的「保留官方
+/// Fast 档」），否则用 Codex 认的最小声明——`priority` 档，Codex 选 Fast 时据此发
+/// `service_tier = "priority"`。
+fn codex_fast_tiers_for(model: &str, official: &[Value]) -> (Value, Value) {
+    let non_empty = |value: Option<&Value>| {
+        value
+            .filter(|tiers| tiers.as_array().is_some_and(|tiers| !tiers.is_empty()))
+            .cloned()
+    };
+    if let Some(found) = find_codex_official_model(model, official) {
+        if let Some(service_tiers) = non_empty(found.get("service_tiers")) {
+            let speed_tiers =
+                non_empty(found.get("additional_speed_tiers")).unwrap_or_else(|| json!(["fast"]));
+            return (service_tiers, speed_tiers);
+        }
+    }
+    (
+        json!([{ "id": "priority", "name": "Fast", "description": "Faster responses" }]),
+        json!(["fast"]),
+    )
+}
+
 /// 卡上的「保留官方 Fast 档」（`modelCatalog.officialSpeedTiers`）。和自动审批模型一样只在
-/// 直连、路由下生效，聚合下不看。
+/// 直连、路由下生效，聚合下不看；模型列表里逐行设的 Fast 覆盖它，聚合下也生效
+/// （[`apply_codex_per_model_tiers`]）。
 fn codex_card_keeps_official_speed_tiers(settings: &Value) -> bool {
     settings
         .get("modelCatalog")

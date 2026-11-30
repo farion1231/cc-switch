@@ -438,6 +438,11 @@ const CODEX_REASONING_LEVELS = [
 // Select value standing for "don't write the effort key" (Radix Select items
 // can't use an empty string). Shared by the main and subagent effort pickers.
 const EFFORT_INHERIT = "__inherit__";
+
+// 模型列表每行的 Fast / Lite 下拉（`modelCatalog.models[].fast` / `.lite`）。
+const CATALOG_TIERS = ["fast", "lite"] as const;
+type CatalogTier = (typeof CATALOG_TIERS)[number];
+const TIER_DEFAULT = "__default__";
 // 自动审批模型下拉的「不写覆盖、用 Codex 的默认」（Radix Select 不收空值）。
 const AUTO_REVIEW_DEFAULT = "__codex_default__";
 // Codex 不写覆盖时用的审批模型（codex-rs `DEFAULT_APPROVAL_REVIEW_PREFERRED_MODEL`）。
@@ -1500,7 +1505,7 @@ export function CodexFormFields({
             }),
             t("codexConfig.officialSpeedTiersHint", {
               defaultValue:
-                "让模型列表里的 GPT 模型保留官方的 Fast 速度档，Codex 选了 Fast 后请求会带 service_tier=priority。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。Codex 桌面版要登录 ChatGPT 才显示 Fast：在桌面版登录后，打开设置里的「非接管切换时保留官方登录」（或使用路由模式），请求仍发往这张卡；不登录时只有命令行版能用（/fast）。打开后，之前在官方卡下选过的 Fast 会立刻在这家生效。聚合模式下不生效。改完需要重启 Codex。",
+                "让模型列表里的 GPT 模型保留官方的 Fast 速度档，Codex 选了 Fast 后请求会带 service_tier=priority。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。Codex 桌面版要登录 ChatGPT 才显示 Fast：在桌面版登录后，打开设置里的「非接管切换时保留官方登录」（或使用路由模式），请求仍发往这张卡；不登录时只有命令行版能用（/fast）。打开后，之前在官方卡下选过的 Fast 会立刻在这家生效。聚合模式下不生效；模型列表里单独设了 Fast 的模型以那里为准（聚合模式下也生效）。改完需要重启 Codex。",
             }),
             "codexOfficialSpeedTiers",
           )}
@@ -1963,43 +1968,10 @@ export function CodexFormFields({
                   </HoverTip>
                   {!isCopilotPreset &&
                     effectiveApiFormat === "openai_responses" && (
-                      <div className="col-span-full flex gap-4 px-1 text-xs text-fg-2">
-                        {(["fast", "lite"] as const).map((tier) => (
-                          <label key={tier} className="flex items-center gap-1">
-                            {tier === "fast" ? "Fast" : "Lite"}
-                            <select
-                              value={
-                                row[tier] === undefined
-                                  ? "inherit"
-                                  : String(row[tier])
-                              }
-                              onChange={(event) =>
-                                handleUpdateCatalogRow(index, {
-                                  [tier]:
-                                    event.target.value === "inherit"
-                                      ? undefined
-                                      : event.target.value === "true",
-                                })
-                              }
-                            >
-                              <option value="inherit">
-                                {t("codexConfig.tierInherit", {
-                                  defaultValue: "Default",
-                                })}
-                              </option>
-                              <option value="true">
-                                {t("codexConfig.tierEnabled", {
-                                  defaultValue: "Enabled",
-                                })}
-                              </option>
-                              <option value="false">
-                                {t("codexConfig.tierDisabled", {
-                                  defaultValue: "Disabled",
-                                })}
-                              </option>
-                            </select>
-                          </label>
-                        ))}
+                      <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-2">
+                        {CATALOG_TIERS.map((tier) =>
+                          renderCatalogTierSelect(row, index, tier),
+                        )}
                       </div>
                     )}
                   <GptContextWindowHint
@@ -2163,6 +2135,69 @@ export function CodexFormFields({
       </Button>
     </p>
   );
+
+  // 模型列表每行的 Fast / Lite：不选（默认）就不写这个键。「默认」后面写明实际效果：Lite 在
+  // 显式模型列表里默认不用；Fast 默认跟卡上的「保留官方 Fast 档」（只在直连 / 路由布局下有，
+  // 聚合下默认没有）。只给原生 Responses：转换协议不认这些字段。
+  const renderCatalogTierSelect = (
+    row: CodexCatalogRow,
+    index: number,
+    tier: CatalogTier,
+  ) => {
+    const label =
+      tier === "fast"
+        ? t("codexConfig.catalogFastLabel", { defaultValue: "Fast" })
+        : t("codexConfig.catalogLiteLabel", { defaultValue: "Lite" });
+    const defaultLabel =
+      tier === "fast" && officialSpeedTiers && variant !== "stack"
+        ? t("codexConfig.tierDefaultFollowCard", {
+            defaultValue: "默认（跟随「保留官方 Fast 档」）",
+          })
+        : t("codexConfig.tierDefaultOff", { defaultValue: "默认（关）" });
+    const value = row[tier];
+    return (
+      <div key={tier} className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5">
+          <span>{label}</span>
+          <HelpTip title={label}>
+            {tier === "fast"
+              ? t("codexConfig.catalogFastHint", {
+                  defaultValue:
+                    "开启后这个模型在 Codex 里可以选 Fast 速度档，请求会带 service_tier=priority；官方 GPT 模型沿用官方的速度档。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。这里的设置优先于高级选项里的「保留官方 Fast 档」，聚合模式下也生效。改完需要重启 Codex。",
+                })
+              : t("codexConfig.catalogLiteHint", {
+                  defaultValue:
+                    "开启后 Codex 用 Responses Lite 格式请求这个模型：工具定义放进输入、带上全部轮次的推理，用量按包含历史推理计算，不会因为重复估算推理而提前压缩上下文。只有转发官方 ChatGPT 账号的中转认这种格式；其他上游可能丢工具或报错，那就保持默认。改完需要重启 Codex。",
+                })}
+          </HelpTip>
+        </div>
+        <Select
+          value={value === undefined ? TIER_DEFAULT : String(value)}
+          onValueChange={(next) =>
+            handleUpdateCatalogRow(index, {
+              [tier]: next === TIER_DEFAULT ? undefined : next === "true",
+            })
+          }
+        >
+          <SelectTrigger
+            aria-label={label}
+            className="h-7 w-auto gap-1.5 px-2 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={TIER_DEFAULT}>{defaultLabel}</SelectItem>
+            <SelectItem value="true">
+              {t("codexConfig.tierEnabled", { defaultValue: "开启" })}
+            </SelectItem>
+            <SelectItem value="false">
+              {t("codexConfig.tierDisabled", { defaultValue: "关闭" })}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  };
 
   // 子代理推理强度下拉：第一项是不写这个键；值不在已知档位里时原样列出，
   // 免得手写的值被下拉吞掉。
