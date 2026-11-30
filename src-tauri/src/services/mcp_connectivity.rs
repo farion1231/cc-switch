@@ -252,7 +252,7 @@ impl Drop for ProbeProcess {
         if let Some(mut child) = self.0.take() {
             let _ = child.start_kill();
             tokio::spawn(async move {
-                let _ = Box::into_pin(child.wait()).await;
+                let _ = child.wait().await;
             });
         }
     }
