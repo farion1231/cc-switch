@@ -3565,6 +3565,8 @@
       "downloadStalled": "저장소 {{owner}}/{{name}} 다운로드가 멈췄습니다 ({{timeout}}초 동안 데이터를 받지 못함)",
       "skillDirNotFound": "스킬 디렉터리를 찾을 수 없습니다: {{path}}",
       "directoryConflict": "스킬 디렉터리 '{{directory}}' 항목을 {{existing_repo}}에서 이미 사용 중이므로 {{new_repo}}에서 설치할 수 없습니다.",
+      "invalidAlias": "별칭은 1~64자여야 하며 영문 소문자, 숫자, 단어 사이의 하이픈 한 개만 사용할 수 있습니다.",
+      "aliasTaken": "별칭 ‘{{alias}}’이(가) 이미 사용 중입니다.",
       "emptyArchive": "다운로드한 아카이브가 비어 있습니다.",
       "archiveInvalid": "다운로드한 파일이 ZIP 아카이브가 아닙니다. 이 사이트는 GitHub / GitLab / Gitea 저장소가 아닐 수 있으며 아직 지원되지 않습니다.",
       "invalidRepoRef": "잘못된 저장소 참조: {{owner}}/{{name}}",
@@ -4963,6 +4965,11 @@
     "resync": "이 스위치 상태에 따라 모든 앱의 설정 다시 쓰기"
   },
   "skillsPage": {
+    "alias": {
+      "title": "별칭으로 설치",
+      "label": "별칭(선택 사항)",
+      "description": "비워 두면 저장소 이름과 스킬 이름을 사용합니다. 영문 소문자와 숫자를 사용하고 단어 사이에는 하이픈을 하나씩 넣을 수 있습니다."
+    },
     "noun": "스킬",
     "helpTitle": "스킬 동기화 방식",
     "help": "원본은 CC Switch 폴더에 저장되며 선택한 앱에 동기화됩니다. Claude Desktop과 OpenClaw는 스킬을 지원하지 않아 해당 열이 없습니다.",

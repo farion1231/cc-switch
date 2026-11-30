@@ -3494,6 +3494,8 @@
       "downloadStalled": "{{owner}}/{{name}} deposunun indirmesi durdu: {{timeout}} sn boyunca veri alınmadı",
       "skillDirNotFound": "Beceri dizini bulunamadı: {{path}}",
       "directoryConflict": "'{{directory}}' beceri dizini zaten {{existing_repo}} tarafından kullanılıyor, {{new_repo}}'den yüklenemiyor",
+      "invalidAlias": "Takma ad 1–64 karakter uzunluğunda olmalı ve yalnızca küçük harf, rakam ve kelimeler arasında tek tire içermelidir.",
+      "aliasTaken": "‘{{alias}}’ takma adı zaten kullanılıyor.",
       "emptyArchive": "İndirilen arşiv boş",
       "archiveInvalid": "İndirilen dosya bir ZIP arşivi değil: bu site bir GitHub / GitLab / Gitea deposu olmayabilir ve henüz desteklenmiyor",
       "invalidRepoRef": "Geçersiz depo referansı: {{owner}}/{{name}}",
@@ -4892,6 +4894,11 @@
     "resync": "Bu anahtarlardan her uygulamanın yapılandırmasını yeniden yazın"
   },
   "skillsPage": {
+    "alias": {
+      "title": "Takma adla yükle",
+      "label": "Takma ad (isteğe bağlı)",
+      "description": "Boş bırakırsanız depo ve beceri adları kullanılır. Küçük harf, rakam ve kelimeler arasında tek tire kullanın."
+    },
     "noun": "Beceriler",
     "helpTitle": "Beceriler nasıl eşitle edilir?",
     "help": "Ana kopya CC Switch’in klasöründe bulunur ve işaretlediğiniz uygulamalarla eşitle edilir. Claude Desktop ve OpenClaw, Becerileri desteklemediğinden sütunları yoktur.",

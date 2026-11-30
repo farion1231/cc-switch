@@ -47,7 +47,9 @@ import {
 } from "@/lib/errors/skillErrorParser";
 import { cn } from "@/lib/utils";
 import { MatrixSearch } from "@/components/mcp/AppMatrix";
-import { CHECKBOX_CLASS } from "@/components/mcp/formBits";
+import { CHECKBOX_CLASS, V7Dialog } from "@/components/mcp/formBits";
+import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { countRepoSkills, displayRepoBranch } from "./RepoManagerPanel";
 import { describeRepoFailures, repoFailureKey } from "./repoFailures";
 import { GITHUB_HOST, repoWebUrl } from "./repoUrl";
@@ -166,20 +168,32 @@ function discoverDocsUrl(row: DiscoverRow): string | undefined {
   return undefined;
 }
 
-/**
- * 主机也算进去：仓库只按 owner/name 定位，同一路径换了主机（GitHub → GitLab）后，
- * 之前装的那个不是同一个技能。后端把这种情况当目录冲突，这里对不上键就会落到
- * `installedByDir` 给出同样的「目录被占用」。
- */
+function directoryLeaf(directory: string) {
+  return directory.split(/[/\\]/).pop() ?? "";
+}
+
 function installedKey(
   directory: string,
   owner?: string,
   name?: string,
   host?: string,
 ) {
-  const dir = directory.split(/[/\\]/).pop()?.toLowerCase() ?? "";
   const repo = owner && name ? `${host || GITHUB_HOST}/${owner}/${name}` : "";
-  return `${dir}:${repo.toLowerCase()}`;
+  return `${directoryLeaf(directory).toLowerCase()}:${repo.toLowerCase()}`;
+}
+
+function installedSourceDirectory(skill: InstalledSkill): string | undefined {
+  const { readmeUrl, repoOwner, repoName, repoBranch, repoHost } = skill;
+  if (!readmeUrl || !repoOwner || !repoName || !repoBranch) return undefined;
+  const repo = repoWebUrl({ host: repoHost, owner: repoOwner, name: repoName });
+  for (const marker of ["blob", "tree", "-/blob", "-/tree", "src/branch"]) {
+    const prefix = `${repo}/${marker}/${repoBranch}/`;
+    if (!readmeUrl.startsWith(prefix)) continue;
+    const path = readmeUrl.slice(prefix.length);
+    if (path === "SKILL.md") return repoName;
+    if (path.endsWith("/SKILL.md")) return path.slice(0, -"/SKILL.md".length);
+  }
+  return undefined;
 }
 
 function formatInstalls(count: number, locale: string): string {
@@ -219,6 +233,11 @@ export function SkillsPage({
     [],
   );
   const [installing, setInstalling] = useState<Set<string>>(new Set());
+  const [aliasDialog, setAliasDialog] = useState<{
+    row: DiscoverRow;
+    owner: InstalledSkill;
+    value: string;
+  } | null>(null);
   const [failed, setFailed] = useState<Record<string, string>>({});
 
   const {
@@ -286,17 +305,18 @@ export function SkillsPage({
 
   // ─── 已安装 / 目录名占用 ────────────────────────────────────────────
   const installedByKey = useMemo(() => {
-    const map = new Map<string, InstalledSkill>();
+    const map = new Map<string, { skill: InstalledSkill; source?: string }[]>();
     for (const skill of installedSkills) {
-      map.set(
-        installedKey(
-          skill.directory,
-          skill.repoOwner,
-          skill.repoName,
-          skill.repoHost,
-        ),
-        skill,
+      const source = installedSourceDirectory(skill);
+      const key = installedKey(
+        source ?? skill.directory,
+        skill.repoOwner,
+        skill.repoName,
+        skill.repoHost,
       );
+      const matches = map.get(key);
+      if (matches) matches.push({ skill, source });
+      else map.set(key, [{ skill, source }]);
     }
     return map;
   }, [installedSkills]);
@@ -357,16 +377,33 @@ export function SkillsPage({
   );
 
   const statusOf = (row: DiscoverRow) => {
-    const installed = installedByKey.get(
-      installedKey(
-        row.directory,
-        row.repoOwner,
-        row.repoName,
-        row.skill.repoHost,
-      ),
+    const key = installedKey(
+      row.directory,
+      row.repoOwner,
+      row.repoName,
+      row.skill.repoHost,
     );
+    const candidates = installedByKey.get(key);
+    const path = row.directory.replace(/\\/g, "/");
+    const matchingPath = candidates?.find(({ source }) => source === path);
+    const installed =
+      matchingPath?.skill ??
+      (isSkillsSh
+        ? candidates?.length === 1
+          ? candidates[0].skill
+          : installedSkills.find(
+              (skill) =>
+                skill.id === row.key &&
+                installedKey(
+                  row.directory,
+                  skill.repoOwner,
+                  skill.repoName,
+                  skill.repoHost,
+                ) === key,
+            )
+        : candidates?.find(({ source }) => !source)?.skill);
     if (installed) return { kind: "installed" as const, skill: installed };
-    const dir = row.directory.split(/[/\\]/).pop()?.toLowerCase() ?? "";
+    const dir = directoryLeaf(row.directory).toLowerCase();
     const owner = installedByDir.get(dir);
     if (owner) return { kind: "conflict" as const, skill: owner };
     return { kind: "available" as const };
@@ -378,7 +415,7 @@ export function SkillsPage({
     : repoRows.filter((row) => {
         if (
           statusFilter === "uninstalled" &&
-          statusOf(row).kind !== "available"
+          statusOf(row).kind === "installed"
         )
           return false;
         if (!normalizedQuery) return true;
@@ -404,7 +441,7 @@ export function SkillsPage({
   const names = (apps: AppId[]) =>
     apps.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
 
-  const handleInstall = async (row: DiscoverRow) => {
+  const handleInstall = async (row: DiscoverRow, alias?: string) => {
     if (installing.has(row.key)) return;
     setInstalling((prev) => new Set(prev).add(row.key));
     setFailed((prev) => {
@@ -413,15 +450,17 @@ export function SkillsPage({
       return next;
     });
     try {
-      const { failures } = await installTo(async (firstApp) => [
+      const { installed, failures } = await installTo(async (firstApp) => [
         await installMutation.mutateAsync({
           skill: row.skill,
           currentApp: firstApp,
+          ...(alias ? { alias } : {}),
         }),
       ]);
+      setAliasDialog((dialog) => (dialog?.row.key === row.key ? null : dialog));
       toast.success(
         t("skillsPage.toast.installed", {
-          name: row.name,
+          name: installed[0].name,
           apps: names(installTargets),
         }),
         { closeButton: true },
@@ -800,23 +839,6 @@ export function SkillsPage({
                               strokeWidth={2}
                             />
                           </button>
-                        ) : status.kind === "conflict" ? (
-                          <button
-                            type="button"
-                            onClick={() => onShowInstalled(status.skill.id)}
-                            className="inline-flex min-w-0 items-center gap-0.5 rounded-control px-1 text-right text-caption text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
-                          >
-                            <span className="min-w-0 truncate">
-                              {t("skillsPage.discover.dirTaken", {
-                                name: status.skill.name,
-                                source: sourceLabel(status.skill),
-                              })}
-                            </span>
-                            <ChevronRight
-                              className="h-3.5 w-3.5 shrink-0"
-                              strokeWidth={2}
-                            />
-                          </button>
                         ) : isInstalling ? (
                           <Button
                             type="button"
@@ -841,18 +863,34 @@ export function SkillsPage({
                             size="compact"
                             disabled={!row.repoOwner}
                             aria-label={
-                              failure
-                                ? t("skillsPage.discover.retryAria", {
-                                    name: row.name,
-                                  })
-                                : t("skillsPage.discover.installAria", {
-                                    name: row.name,
-                                  })
+                              status.kind === "conflict"
+                                ? t("skillsPage.alias.title")
+                                : failure
+                                  ? t("skillsPage.discover.retryAria", {
+                                      name: row.name,
+                                    })
+                                  : t("skillsPage.discover.installAria", {
+                                      name: row.name,
+                                    })
                             }
                             aria-describedby={failure ? line2Id : undefined}
-                            onClick={() => void handleInstall(row)}
+                            onClick={() => {
+                              if (status.kind === "conflict") {
+                                setAliasDialog({
+                                  row,
+                                  owner: status.skill,
+                                  value: "",
+                                });
+                              } else {
+                                void handleInstall(row);
+                              }
+                            }}
                           >
-                            {failure ? t("common.retry") : t("skills.install")}
+                            {status.kind === "conflict"
+                              ? t("skillsPage.alias.title")
+                              : failure
+                                ? t("common.retry")
+                                : t("skills.install")}
                           </Button>
                         )}
                       </div>
@@ -910,6 +948,75 @@ export function SkillsPage({
           </div>
         )}
       </div>
+      {aliasDialog && (
+        <V7Dialog
+          open
+          width={440}
+          onOpenChange={(open) => {
+            if (!open && !installing.has(aliasDialog.row.key))
+              setAliasDialog(null);
+          }}
+        >
+          <div className="flex flex-col gap-1">
+            <DialogTitle className="text-section">
+              {t("skillsPage.alias.title")}
+            </DialogTitle>
+            <DialogDescription className="text-caption text-fg-2">
+              {t("skillsPage.discover.dirTaken", {
+                name: aliasDialog.owner.name,
+                source: sourceLabel(aliasDialog.owner),
+              })}
+            </DialogDescription>
+          </div>
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleInstall(aliasDialog.row, aliasDialog.value.trim());
+            }}
+          >
+            <label className="flex flex-col gap-1 text-body">
+              {t("skillsPage.alias.label")}
+              <Input
+                value={aliasDialog.value}
+                disabled={installing.has(aliasDialog.row.key)}
+                maxLength={64}
+                aria-describedby="skill-alias-description"
+                onChange={(event) =>
+                  setAliasDialog({ ...aliasDialog, value: event.target.value })
+                }
+              />
+            </label>
+            <p
+              id="skill-alias-description"
+              className="m-0 text-caption text-fg-2"
+            >
+              {t("skillsPage.alias.description")}
+            </p>
+            {failed[aliasDialog.row.key] && (
+              <p role="alert" className="m-0 text-caption text-danger-text">
+                {failed[aliasDialog.row.key]}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="neutral"
+                disabled={installing.has(aliasDialog.row.key)}
+                onClick={() => setAliasDialog(null)}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="submit"
+                disabled={installing.has(aliasDialog.row.key)}
+              >
+                {t("skills.install")}
+              </Button>
+            </div>
+          </form>
+        </V7Dialog>
+      )}
     </div>
   );
 }

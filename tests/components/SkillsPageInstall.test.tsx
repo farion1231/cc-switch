@@ -222,6 +222,48 @@ describe("SkillsPage (Discover)", () => {
     expect(screen.getByText("figma-use")).toBeInTheDocument();
   });
 
+  it("recognizes a skills.sh installation whose source is the repository root", async () => {
+    const result = makeSkillsSh();
+    setSearchResult("agent", 0, {
+      skills: [result],
+      totalCount: 1,
+      query: "agent",
+    });
+    m.installed = [
+      {
+        id: result.key,
+        name: result.name,
+        directory: result.directory,
+        repoOwner: result.repoOwner,
+        repoName: result.repoName,
+        repoBranch: "main",
+        readmeUrl: "https://github.com/owner-a/repo-a/blob/main/SKILL.md",
+        apps: {
+          claude: true,
+          codex: false,
+          gemini: false,
+          opencode: false,
+          openclaw: false,
+          hermes: false,
+          pi: false,
+        },
+        installedAt: 1,
+        updatedAt: 0,
+      },
+    ];
+    const { onShowInstalled } = renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "agent{Enter}",
+    );
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "skillsPage.discover.installedAria",
+      }),
+    );
+    expect(onShowInstalled).toHaveBeenCalledWith(result.key);
+  });
+
   it("refetches the first skills.sh page when retrying after a failure", async () => {
     const refetch = vi.fn();
     setSearchResult("boom", 0, undefined, { isError: true, refetch });
@@ -360,9 +402,7 @@ describe("SkillsPage (Discover)", () => {
     expect(screen.getByText("other-skill")).toBeInTheDocument();
   });
 
-  it("does not treat the same path on another host as the installed skill", () => {
-    // 仓库只按 owner/name 定位：GitHub 的 owner-a/repo-a 被换成 GitLab 上的同名仓库后，
-    // 之前从 GitHub 装的 repo-skill 不是这一个，只能算目录被占用
+  it("installs a skill from another host under a custom alias", async () => {
     m.repos = [makeRepo({ host: "gitlab.example.com" })];
     m.discoverable = [makeDiscoverable({ repoHost: "gitlab.example.com" })];
     m.installed = [
@@ -391,8 +431,92 @@ describe("SkillsPage (Discover)", () => {
         name: "skillsPage.discover.installedAria",
       }),
     ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("checkbox", {
+        name: "skillsPage.discover.onlyUninstalled",
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.alias.title" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "skillsPage.alias.title",
+    });
     expect(
-      screen.getByText("skillsPage.discover.dirTaken"),
+      within(dialog).getByText("skillsPage.discover.dirTaken"),
+    ).toBeInTheDocument();
+    const input = within(dialog).getByRole("textbox", {
+      name: "skillsPage.alias.label",
+    });
+    m.install.mockRejectedValueOnce(
+      JSON.stringify({
+        code: "SKILL_ALIAS_TAKEN",
+        context: { alias: "repo-skill" },
+      }),
+    );
+    await userEvent.type(input, "repo-skill");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "skills.install" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "skills.error.aliasTaken",
+    );
+    await userEvent.clear(input);
+    await userEvent.type(input, "custom-skill");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "skills.install" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(m.install).toHaveBeenLastCalledWith({
+      skill: m.discoverable[0],
+      currentApp: "codex",
+      alias: "custom-skill",
+    });
+  });
+
+  it("recognizes a configured repository skill installed under an alias", async () => {
+    m.repos = [makeRepo()];
+    m.discoverable = [
+      makeDiscoverable({ directory: "docs/repo-skill" }),
+      makeDiscoverable({ key: "other", directory: "tools/repo-skill" }),
+    ];
+    m.installed = [
+      {
+        id: "alias:github.com/owner-a/repo-a:docs/repo-skill/SKILL.md",
+        name: "my-repo-skill",
+        directory: "my-repo-skill",
+        repoOwner: "owner-a",
+        repoName: "repo-a",
+        repoBranch: "releases/current",
+        readmeUrl:
+          "https://github.com/owner-a/repo-a/blob/releases/current/docs/repo-skill/SKILL.md",
+        apps: {
+          claude: true,
+          codex: true,
+          gemini: false,
+          opencode: false,
+          openclaw: false,
+          hermes: false,
+          pi: false,
+        },
+        installedAt: 1,
+        updatedAt: 0,
+      },
+    ];
+    const { onShowInstalled } = renderPage();
+    const [first, second] = screen.getAllByRole("listitem");
+    await userEvent.click(
+      within(first).getByRole("button", {
+        name: "skillsPage.discover.installedAria",
+      }),
+    );
+    expect(onShowInstalled).toHaveBeenCalledWith(m.installed[0].id);
+    expect(
+      within(second).getByRole("button", {
+        name: "skillsPage.discover.installAria",
+      }),
     ).toBeInTheDocument();
   });
 

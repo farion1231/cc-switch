@@ -240,10 +240,12 @@ export function useInstallSkill() {
     mutationFn: ({
       skill,
       currentApp,
+      alias,
     }: {
       skill: DiscoverableSkill;
       currentApp: AppId;
-    }) => skillsApi.installUnified(skill, currentApp),
+      alias?: string;
+    }) => skillsApi.installUnified(skill, currentApp, alias),
     onSuccess: (installedSkill) => {
       queryClient.setQueryData<InstalledSkill[]>(
         ["skills", "installed"],

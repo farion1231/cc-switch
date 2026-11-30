@@ -11,16 +11,20 @@ impl SkillService {
     /// 将 "相对路径\0内容\0" 逐文件 feed 给同一个 hasher。
     /// Python 字节码（`__pycache__/`、`*.pyc`）不计入，见 `collect_files_for_hash`。
     pub fn compute_dir_hash(dir: &Path) -> Result<String> {
-        Self::compute_dir_hash_with(dir, true)
+        Self::compute_dir_hash_with(dir, true, None)
     }
 
     /// 旧版算法：字节码也计入。库里在 #7772 修复前保存的 content_hash 是用它
     /// 算的；只给 check_updates 识别并迁移这类旧缓存用。
     pub(super) fn compute_legacy_dir_hash(dir: &Path) -> Result<String> {
-        Self::compute_dir_hash_with(dir, false)
+        Self::compute_dir_hash_with(dir, false, None)
     }
 
-    pub(super) fn compute_dir_hash_with(dir: &Path, skip_bytecode: bool) -> Result<String> {
+    fn compute_dir_hash_with(
+        dir: &Path,
+        skip_bytecode: bool,
+        alias: Option<&str>,
+    ) -> Result<String> {
         use sha2::{Digest, Sha256};
 
         let mut files: Vec<PathBuf> = Vec::new();
@@ -35,6 +39,12 @@ impl SkillService {
             hasher.update(b"\0");
             let content = fs::read(file_path)
                 .with_context(|| format!("读取文件失败: {}", file_path.display()))?;
+            let content = match alias {
+                Some(alias) if relative == Path::new("SKILL.md") => {
+                    Self::alias_skill_manifest(&content, alias)?
+                }
+                _ => content,
+            };
             hasher.update(&content);
             hasher.update(b"\0");
         }
@@ -247,11 +257,7 @@ impl SkillService {
             let _state_guard = skill_state_read_guard();
 
             for skill in group_skills {
-                let remote_match = Self::find_remote_skill_for_install(
-                    &remote_skills,
-                    &skill.directory,
-                    skill.readme_url.as_deref(),
-                );
+                let remote_match = Self::find_update_source(&remote_skills, skill);
                 let remote_skill_dir = match remote_match {
                     Some(rs) => match Self::resolve_skill_source_dir(temp_dir, &rs.directory) {
                         Some(path) => path,
@@ -260,7 +266,11 @@ impl SkillService {
                     None => continue,
                 };
 
-                let remote_hash = match Self::compute_dir_hash(&remote_skill_dir) {
+                let remote_hash = match Self::compute_dir_hash_with(
+                    &remote_skill_dir,
+                    true,
+                    Self::skill_alias(skill),
+                ) {
                     Ok(h) => h,
                     Err(e) => {
                         log::warn!("计算远程哈希失败 {}: {e}", skill.id);
@@ -277,7 +287,9 @@ impl SkillService {
                         if freshly_computed {
                             let _ = db.update_skill_hash(&skill.id, &h, 0);
                             Some(h)
-                        } else if h != remote_hash && Self::is_legacy_hash_of(&h, &remote_skill_dir)
+                        } else if h != remote_hash
+                            && Self::skill_alias(skill).is_none()
+                            && Self::is_legacy_hash_of(&h, &remote_skill_dir)
                         {
                             // 旧版缓存（字节码计入）与上游一致：迁移成新算法的
                             // 值，不报「有更新」；更新时间保持原值。
@@ -406,12 +418,7 @@ impl SkillService {
         let mut remote_skills: Vec<DiscoverableSkill> = Vec::new();
         let _ = self.scan_dir_recursive(temp_dir, temp_dir, &repo, &mut remote_skills);
 
-        let remote_match = Self::find_remote_skill_for_install(
-            &remote_skills,
-            &skill.directory,
-            skill.readme_url.as_deref(),
-        )
-        .ok_or_else(|| {
+        let remote_match = Self::find_update_source(&remote_skills, &skill).ok_or_else(|| {
             anyhow!(format_skill_error(
                 "SKILL_DIR_NOT_FOUND",
                 &[("path", &skill.directory)],
@@ -436,6 +443,10 @@ impl SkillService {
             .canonicalize()
             .ok()
             .and_then(|source| Self::doc_path_for_source(&canonical_temp, &source));
+
+        if let Some(alias) = Self::skill_alias(&skill) {
+            Self::apply_skill_alias(&source, alias)?;
+        }
 
         // Downloads do not mutate local state, so acquire only now and hold the
         // guard through the SSOT replacement, DB metadata update, and app sync.

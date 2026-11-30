@@ -3711,6 +3711,182 @@ fn update_lookup_prefers_persisted_source_path_after_metadata_rename() {
 
 #[tokio::test]
 #[serial_test::serial]
+async fn same_named_repo_skills_keep_their_sources_and_aliases_through_updates() {
+    let home = tempdir().expect("home");
+    let config_dir = home.path().join(".cc-switch");
+    fs::create_dir_all(&config_dir).unwrap();
+    fs::File::create(config_dir.join("cc-switch.db")).unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _storage = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let db = Arc::new(Database::memory().unwrap());
+    let first_repo = tempdir().unwrap();
+    let second_repo = tempdir().unwrap();
+    let first_path = "skills/brainstorming";
+    let second_path = "tools/brainstorming";
+    let first_source = first_repo.path().join(first_path);
+    let second_source = second_repo.path().join(second_path);
+    write_skill(&first_source, "brainstorming");
+    write_skill(&second_source, "brainstorming");
+    let body = "Read [notes](references/notes.md) before brainstorming.\n";
+    let skill_md = second_source.join("SKILL.md");
+    fs::write(
+        &skill_md,
+        format!("---\nname: brainstorming\ndescription: Game ideas\nmetadata:\n  version: '1'\n---\n{body}"),
+    )
+    .unwrap();
+    fs::create_dir(second_source.join("references")).unwrap();
+    fs::write(second_source.join("references/notes.md"), "game ideas").unwrap();
+    let first_service = SkillService {
+        repo_fixture: Some(first_repo.path().to_path_buf()),
+        ..SkillService::new()
+    };
+    let second_service = SkillService {
+        repo_fixture: Some(second_repo.path().to_path_buf()),
+        ..SkillService::new()
+    };
+    let discoverable = |repo: &str, path: &str| DiscoverableSkill {
+        key: format!("owner/{repo}:{path}"),
+        name: "brainstorming".to_string(),
+        description: String::new(),
+        directory: path.to_string(),
+        readme_url: None,
+        repo_host: GITHUB_HOST.to_string(),
+        repo_owner: "owner".to_string(),
+        repo_name: repo.to_string(),
+        repo_branch: "release/current".to_string(),
+    };
+    let original = first_service
+        .install(
+            &db,
+            &discoverable("superpowers", first_path),
+            &AppType::Claude,
+            None,
+        )
+        .await
+        .unwrap();
+    let incoming = discoverable("opengame", second_path);
+    for alias in ["../brainstorming", "brain--storming", "brainstorming"] {
+        assert!(second_service
+            .install(&db, &incoming, &AppType::Claude, Some(alias))
+            .await
+            .is_err());
+    }
+    assert_eq!(db.get_all_installed_skills().unwrap().len(), 1);
+
+    let alias = second_service
+        .install(&db, &incoming, &AppType::Claude, None)
+        .await
+        .unwrap();
+    assert_eq!(original.directory, "brainstorming");
+    assert_eq!(alias.directory, "opengame-brainstorming");
+    assert_eq!(alias.name, alias.directory);
+    assert_ne!(alias.id, original.id);
+    assert!(alias
+        .readme_url
+        .as_deref()
+        .unwrap()
+        .ends_with("release/current/tools/brainstorming/SKILL.md"));
+    let ssot = SkillService::get_ssot_dir().unwrap();
+    let app_dir = SkillService::get_app_skills_dir(&AppType::Claude).unwrap();
+    for root in [&ssot, &app_dir] {
+        let deployed = root.join(&alias.directory);
+        let manifest = fs::read_to_string(deployed.join("SKILL.md")).unwrap();
+        let metadata: serde_yaml::Value =
+            serde_yaml::from_str(manifest.split("---\n").nth(1).unwrap()).unwrap();
+        assert_eq!(metadata["name"].as_str(), Some("opengame-brainstorming"));
+        assert_eq!(metadata["metadata"]["version"].as_str(), Some("1"));
+        assert!(manifest.ends_with(body));
+        assert_eq!(
+            fs::read_to_string(deployed.join("references/notes.md")).unwrap(),
+            "game ideas"
+        );
+    }
+
+    // A skills.sh result supplies only the leaf and a different discovery key.
+    let mut registry = incoming.clone();
+    registry.directory = "brainstorming".to_string();
+    registry.key = "owner/opengame/brainstorming".to_string();
+    let reused = second_service
+        .install(&db, &registry, &AppType::Codex, None)
+        .await
+        .unwrap();
+    assert_eq!(reused.id, alias.id);
+    assert!(reused.apps.claude && reused.apps.codex);
+    assert_eq!(db.get_all_installed_skills().unwrap().len(), 2);
+
+    // Only check the aliased repository in this fixture: each service's mock
+    // download always returns its own archive, regardless of the requested repo.
+    let alias_db = Arc::new(Database::memory().unwrap());
+    alias_db.save_skill(&reused).unwrap();
+    assert!(second_service
+        .check_updates(&alias_db)
+        .await
+        .unwrap()
+        .is_empty());
+    let updated_body = "Updated brainstorming instructions.\n";
+    fs::write(
+        &skill_md,
+        format!("---\nname: brainstorming\ndescription: Game ideas\n---\n{updated_body}"),
+    )
+    .unwrap();
+    let updates = second_service.check_updates(&alias_db).await.unwrap();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].id, alias.id);
+    let updated = second_service
+        .update_skill(&alias_db, &alias.id)
+        .await
+        .unwrap();
+    assert_eq!(updated.id, alias.id);
+    assert_eq!(updated.directory, alias.directory);
+    assert_eq!(updated.name, alias.name);
+    assert!(
+        fs::read_to_string(ssot.join(&alias.directory).join("SKILL.md"))
+            .unwrap()
+            .ends_with(updated_body)
+    );
+    assert!(second_service
+        .check_updates(&alias_db)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Deleting the upstream source must not switch the alias to another skill
+    // that happens to use the same name as the local alias.
+    fs::remove_dir_all(second_source).unwrap();
+    write_skill(&second_repo.path().join(&alias.directory), &alias.directory);
+    assert!(second_service
+        .update_skill(&alias_db, &alias.id)
+        .await
+        .is_err());
+    SkillService::uninstall(&db, &alias.id).unwrap();
+    assert!(!ssot.join(&alias.directory).exists());
+    assert_eq!(
+        fs::read(ssot.join(&original.directory).join("SKILL.md")).unwrap(),
+        fs::read(first_source.join("SKILL.md")).unwrap(),
+    );
+
+    let codex_dir = SkillService::get_app_skills_dir(&AppType::Codex).unwrap();
+    let native_skill = codex_dir.join("OpenGame-Brainstorming");
+    write_skill(&native_skill, "Local brainstorming");
+    write_skill(&second_repo.path().join(second_path), "brainstorming");
+    let numbered = second_service
+        .install(&db, &incoming, &AppType::Claude, None)
+        .await
+        .unwrap();
+    assert_eq!(numbered.directory, "opengame-brainstorming-2");
+    SkillService::uninstall(&db, &numbered.id).unwrap();
+
+    let custom = second_service
+        .install(&db, &incoming, &AppType::Claude, Some("game-ideas"))
+        .await
+        .unwrap();
+    assert_eq!(custom.directory, "game-ideas");
+    assert_eq!(custom.name, "game-ideas");
+    assert!(native_skill.join("SKILL.md").is_file());
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn update_skill_persists_relocated_source_before_metadata_rename() {
     for location in [
         SkillStorageLocation::CcSwitch,
