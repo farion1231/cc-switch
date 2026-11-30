@@ -114,6 +114,22 @@ describe("Antigravity gateway draft", () => {
     });
   });
 
+  it("round-trips effort variants in level order and drops unknown levels", () => {
+    const draft = agyGatewayFromSettings({
+      gateway: {
+        models: ["m"],
+        modelOptions: { m: { effortVariants: ["max", "ultra", "low"] } },
+      },
+    });
+    expect(draft.models[0].effortVariants).toEqual(["low", "max"]);
+    expect(draft.models[0].extra).toBeUndefined();
+    expect(agyGatewayToSettings(draft)?.modelOptions).toEqual({
+      m: { effortVariants: ["low", "max"] },
+    });
+    draft.models[0].effortVariants = [];
+    expect(agyGatewayToSettings(draft)?.modelOptions).toBeUndefined();
+  });
+
   it("leaves no gateway object when every option is the default", () => {
     const draft = agyGatewayFromSettings({ env: {} });
     expect(draft.wireProtocol).toBe("genai");

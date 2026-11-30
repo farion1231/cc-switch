@@ -247,6 +247,8 @@
         "contextWindow": "Kontextfenster",
         "maxOutputTokens": "Max. Ausgabe",
         "limitsHelp": "agy kennt das Kontextfenster nur bei Gemini-, GPT- und Claude-Modellen. Andere Modelle (etwa DeepSeek, Kimi oder Qwen) brauchen ein Kontextfenster, sonst schlägt jede agy-Runde fehl; mit nur einem Kontextfenster bekommen sie 4096 Ausgabe-Tokens. Gib das Kontextfenster zusammen mit dem Ausgabelimit an, mindestens doppelt so groß. Bei Auswahl aus der Liste werden die Werte aus models.dev ergänzt.",
+        "effortVariants": "Effort-Varianten",
+        "effortVariantsHelp": "Nur beim Routing: Jede gewählte Stufe wird als zusätzliches Modell veröffentlicht, etwa deepseek-v4@high. Wählst du es in agy, ist diese Stufe fest und hat Vorrang vor --effort. Direktverbindungen veröffentlichen keine Varianten. Das genai-Protokoll kennt nur low, medium und high.",
         "limitInvalid": "Kontextfenster und Ausgabelimit müssen positive ganze Zahlen sein",
         "outputNeedsContext": "Gib auch das Kontextfenster an; agy schlägt mit nur einem Ausgabelimit fehl",
         "contextTooSmall": "Das Kontextfenster muss mindestens doppelt so groß wie das Ausgabelimit sein, sonst schlägt jede agy-Runde fehl",

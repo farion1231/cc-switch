@@ -2788,10 +2788,26 @@ pub async fn handle_agy(
             .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?
     };
 
-    let path = uri
+    let mut body = body;
+    let mut body_bytes = body_bytes;
+    let mut path = uri
         .path()
         .strip_prefix(agy_project::PROXY_PREFIX)
-        .unwrap_or(uri.path());
+        .unwrap_or(uri.path())
+        .to_string();
+    // 推理强度变体：去掉 `@<档位>`、覆盖强度。只有改过才重写 body 字节（重试按字节重放）。
+    if let Some((rewritten, level)) =
+        crate::proxy::providers::agy::rewrite_effort_variant(&path, &mut body)
+    {
+        log::debug!("[agy] effort variant {level}: {path} -> {rewritten}");
+        path = rewritten;
+        if !body.is_null() {
+            body_bytes = serde_json::to_vec(&body)
+                .map_err(|e| ProxyError::Internal(format!("Failed to encode request body: {e}")))?
+                .into();
+        }
+    }
+    let path = path.as_str();
     let genai = path.starts_with("/v1beta/");
     let endpoint = endpoint_with_query(&uri, path);
 
@@ -2806,7 +2822,9 @@ pub async fn handle_agy(
     )
     .await?;
     if genai {
-        ctx = ctx.with_model_from_uri(&uri);
+        // 模型按改写后的路径取（变体已去掉标记）
+        ctx.request_model = crate::proxy::handler_context::extract_gemini_model_from_path(path)
+            .unwrap_or_else(|| "unknown".to_string());
     }
 
     if genai && method == http::Method::GET && path == "/v1beta/models" {

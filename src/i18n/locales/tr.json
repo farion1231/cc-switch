@@ -247,6 +247,8 @@
         "contextWindow": "Bağlam penceresi",
         "maxOutputTokens": "Azami çıktı",
         "limitsHelp": "agy yalnızca Gemini, GPT ve Claude modellerinin bağlam penceresini bilir. Diğer modeller (DeepSeek, Kimi veya Qwen gibi) bir bağlam penceresi ister, yoksa her agy turu hata verir; yalnızca bağlam penceresiyle 4096 çıktı token'ı alırlar. Çıktı sınırını bağlam penceresiyle birlikte, en az iki katı büyüklükte ayarlayın. Listeden model seçince değerler models.dev'den doldurulur.",
+        "effortVariants": "Akıl yürütme düzeyi varyantları",
+        "effortVariantsHelp": "Yalnızca yönlendirmede: Seçtiğiniz her düzey, deepseek-v4@high gibi ek bir model olarak yayımlanır. agy'de onu seçmek o düzeyi sabitler ve --effort'un önüne geçer. Doğrudan bağlantılar varyant yayımlamaz. genai protokolünde yalnızca low, medium ve high vardır.",
         "limitInvalid": "Bağlam penceresi ve çıktı sınırı pozitif tam sayı olmalıdır",
         "outputNeedsContext": "Bağlam penceresini de ayarlayın; yalnızca çıktı sınırıyla agy hata verir",
         "contextTooSmall": "Bağlam penceresi çıktı sınırının en az iki katı olmalıdır, yoksa her agy turu başarısız olur",

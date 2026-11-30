@@ -13,7 +13,9 @@ use crate::database::Database;
 use crate::error::AppError;
 use crate::live::engine::LiveFile;
 use crate::live::patch::LivePatch;
-use crate::live::project::agy::{direct_patch, AgyProjection, WIRE_GENAI, WIRE_OPENAI};
+use crate::live::project::agy::{
+    direct_patch, AgyProjection, EFFORT_LEVELS, WIRE_GENAI, WIRE_OPENAI,
+};
 use crate::mode::operation::{AppWrite, FileChange, OperationReport};
 use crate::mode::state::{op, PendingTarget};
 use crate::provider::Provider;
@@ -578,6 +580,24 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
                 ))
             }
         }
+        // 推理强度变体只在路由模式下发布；genai 协议用不到的档位（xhigh、max）发布时跳过，
+        // 不在这里拦，换协议不会让已存的卡存不进去。
+        let levels_ok = match options.get("effortVariants") {
+            None | Some(Value::Null) => true,
+            Some(Value::Array(levels)) => levels.iter().all(|level| {
+                level
+                    .as_str()
+                    .is_some_and(|level| EFFORT_LEVELS.contains(&level))
+            }),
+            Some(_) => false,
+        };
+        if !levels_ok {
+            return Err(invalid(
+                model,
+                "推理强度档位只能是 low、medium、high、xhigh、max",
+                "effort variants must be low, medium, high, xhigh or max",
+            ));
+        }
     }
     Ok(())
 }
@@ -715,6 +735,9 @@ mod tests {
         assert!(!check(json!({"maxTokens": "200000"})));
         assert!(!check(json!({"displayName": "a\nb"})));
         assert!(!check(json!({"supportsThinking": "yes"})));
+        assert!(check(json!({"effortVariants": ["low", "max"]})));
+        assert!(!check(json!({"effortVariants": ["ultra"]})));
+        assert!(!check(json!({"effortVariants": "high"})));
         assert!(!check(json!("m")));
     }
 

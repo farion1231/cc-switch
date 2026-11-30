@@ -12,7 +12,8 @@
 //!   "gateway": { "wireProtocol": "genai", "models": ["gemini-3.8-flash"],
 //!                "defaultModel": "gemini-3.8-flash",
 //!                "modelOptions": { "gemini-3.8-flash": { "displayName": "Flash",
-//!                    "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsThinking": true } },
+//!                    "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsThinking": true,
+//!                    "effortVariants": ["high"] } },
 //!                "customHeaders": {}, "caCertPath": "" } }
 //! ```
 //!
@@ -40,6 +41,15 @@ pub const GOOG_API_KEY_HEADER: &str = "x-goog-api-key";
 /// 分开，两个应用的路由互不影响。
 pub const PROXY_PREFIX: &str = "/agy";
 
+/// 推理强度变体能用的档位，按强弱排。openai 协议原样写进 `reasoning_effort`（DeepSeek 实测
+/// 都认）；genai 只有前三档（`thinkingLevel` 没有更高的）。agy 自己的 `--effort` 只到 high。
+pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+const GENAI_EFFORT_LEVELS: [&str; 3] = ["low", "medium", "high"];
+
+/// 变体模型 ID 里档位前的分隔符：`<模型>@<档位>`。`@` 段是 CC Switch 保留的，不会和中转
+/// 自己认的 `-high` 后缀真名冲突；genai 路径里 `:` 后面是方法名，所以不用 `:`。
+pub const EFFORT_MARKER: char = '@';
+
 /// 一个供应商在 `config.json` 里拥有的键。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgyProjection {
@@ -47,6 +57,9 @@ pub struct AgyProjection {
     pub top: Map<String, Value>,
     /// 顶层独有字段（`caCertPath`）。
     pub exclusive: Map<String, Value>,
+    /// 当路由时发布的模型表：`models` 再加上推理强度变体。直连不写它（agy 不解析 ID 后缀，
+    /// 上游也不认带 `@` 的名字）；只有经过代理，变体才能去掉标记、覆盖强度。
+    pub route_models: Option<Value>,
 }
 
 impl AgyProjection {
@@ -77,7 +90,7 @@ impl AgyProjection {
 
         let mut top = Map::new();
         top.insert("gateway".into(), Value::Object(gateway));
-        if let Some(models) = models_block(options) {
+        if let Some(models) = models_block(options, false) {
             top.insert("models".into(), models);
         }
 
@@ -85,7 +98,11 @@ impl AgyProjection {
         if let Some(path) = option_text(options, "caCertPath") {
             exclusive.insert("caCertPath".into(), json!(path));
         }
-        Self { top, exclusive }
+        Self {
+            top,
+            exclusive,
+            route_models: models_block(options, true),
+        }
     }
 
     /// 官方登录：不写网关。
@@ -104,7 +121,7 @@ impl AgyProjection {
     /// - 请求头、CA 证书是到上游的设置，由代理转发时加，不写进客户端，换路由时契约也就不跟着变。
     /// - genai 不写 `models`：agy 向网关取列表，代理现场返回路由那家的（实测 agy 1.5.20 的 genai
     ///   网关发现认显示名、上下文、输出上限和 `thinking`），同协议换路由永远不碰文件。
-    /// - openai 照写模型表：实测它的网关发现只认 id，模型选项会丢。
+    /// - openai 照写模型表（含推理强度变体）：实测它的网关发现只认 id，模型选项会丢。
     pub fn proxy_contract(route: &Self, proxy_url: &str, token: &str) -> Self {
         let protocol = route.wire_protocol().unwrap_or(WIRE_GENAI);
         let mut gateway = Map::new();
@@ -118,13 +135,14 @@ impl AgyProjection {
         let mut top = Map::new();
         top.insert("gateway".into(), Value::Object(gateway));
         if protocol == WIRE_OPENAI {
-            if let Some(models) = route.top.get("models") {
+            if let Some(models) = &route.route_models {
                 top.insert("models".into(), models.clone());
             }
         }
         Self {
             top,
             exclusive: Map::new(),
+            route_models: None,
         }
     }
 
@@ -209,7 +227,9 @@ fn custom_headers(
     headers
 }
 
-fn models_block(options: Option<&Map<String, Value>>) -> Option<Value> {
+/// `variants` 为真时，每个模型后面紧跟它选的推理强度变体（只给路由用，见
+/// [`AgyProjection::route_models`]）。
+fn models_block(options: Option<&Map<String, Value>>, variants: bool) -> Option<Value> {
     let mut ids: Vec<String> = Vec::new();
     for id in options?
         .get("models")?
@@ -226,11 +246,71 @@ fn models_block(options: Option<&Map<String, Value>>) -> Option<Value> {
         .filter(|id| ids.contains(id))
         .unwrap_or(first);
     let per_model = options.and_then(|options| options.get("modelOptions"));
-    let list: Vec<Value> = ids
-        .iter()
-        .map(|id| model_entry(id, per_model.and_then(|all| all.get(id))))
-        .collect();
+    let levels: &[&str] = if wire_protocol(options) == WIRE_OPENAI {
+        &EFFORT_LEVELS
+    } else {
+        &GENAI_EFFORT_LEVELS
+    };
+    let mut list: Vec<Value> = Vec::new();
+    for id in &ids {
+        let own = per_model.and_then(|all| all.get(id));
+        let entry = model_entry(id, own);
+        if variants {
+            let chosen = own
+                .and_then(|own| own.get("effortVariants"))
+                .and_then(Value::as_array);
+            let variant_entries: Vec<Value> = levels
+                .iter()
+                .filter(|level| {
+                    chosen.is_some_and(|chosen| chosen.iter().any(|v| v.as_str() == Some(level)))
+                })
+                .map(|level| variant_entry(&entry, id, level))
+                .collect();
+            list.push(entry);
+            list.extend(variant_entries);
+        } else {
+            list.push(entry);
+        }
+    }
     Some(json!({ "defaultModelId": default, "list": list }))
+}
+
+/// 推理强度变体的条目：沿用原模型的选项，ID 加 `@<档位>`，显示名加 `（档位）`。
+fn variant_entry(base: &Value, id: &str, level: &str) -> Value {
+    let mut entry = base.as_object().cloned().unwrap_or_default();
+    let name = entry
+        .get("displayName")
+        .and_then(Value::as_str)
+        .unwrap_or(id)
+        .to_string();
+    entry.insert(
+        "modelId".into(),
+        json!(format!("{id}{EFFORT_MARKER}{level}")),
+    );
+    entry.insert(
+        "displayName".into(),
+        json!(format!("{name} ({})", effort_label(level))),
+    );
+    Value::Object(entry)
+}
+
+/// agy 选择器里的档位名（agy 自己的界面是英文）。
+fn effort_label(level: &str) -> &'static str {
+    match level {
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Extra High",
+        _ => "Max",
+    }
+}
+
+/// 拆开变体模型 ID：`deepseek-v4@high` → (`deepseek-v4`, `high`)。不是 CC Switch 档位的
+/// `@` 段原样保留，比如 Vertex 的 `claude-sonnet-4@20250514`。
+pub fn split_effort_marker(model: &str) -> Option<(&str, &'static str)> {
+    let (base, level) = model.rsplit_once(EFFORT_MARKER)?;
+    let level = EFFORT_LEVELS.into_iter().find(|known| *known == level)?;
+    (!base.is_empty()).then_some((base, level))
 }
 
 /// 行里配的网关协议（没配是 genai）。
@@ -259,14 +339,17 @@ fn user_headers(options: Option<&Map<String, Value>>) -> Vec<(String, String)> {
 }
 
 /// 路由模式下代理代答 genai 的 `GET /v1beta/models`。路由那家限定了模型时，用直连模型表的
-/// 同一份数据现场返回（默认模型在最前，agy 没有默认模型字段可读）；没限定返回 `None`，
-/// 由代理转给上游自己取。字段按 Gemini API 的 `models.list` 写，实测 agy 认 `displayName`、
-/// `inputTokenLimit`、`outputTokenLimit`、`thinking`。
+/// 同一份数据加上推理强度变体现场返回（默认模型和它的变体在最前，agy 没有默认模型字段可读）；
+/// 没限定返回 `None`，由代理转给上游自己取。字段按 Gemini API 的 `models.list` 写，实测 agy
+/// 认 `displayName`、`inputTokenLimit`、`outputTokenLimit`、`thinking`。
 pub fn genai_model_list(settings: &Value) -> Option<Value> {
-    let block = models_block(settings.get("gateway").and_then(Value::as_object))?;
+    let block = models_block(settings.get("gateway").and_then(Value::as_object), true)?;
     let default = block.get("defaultModelId").and_then(Value::as_str);
     let mut entries: Vec<&Value> = block.get("list")?.as_array()?.iter().collect();
-    entries.sort_by_key(|entry| entry.get("modelId").and_then(Value::as_str) != default);
+    entries.sort_by_key(|entry| {
+        let id = entry.get("modelId").and_then(Value::as_str);
+        id.map(|id| split_effort_marker(id).map_or(id, |(base, _)| base)) != default
+    });
     let models: Vec<Value> = entries
         .into_iter()
         .filter_map(|entry| {
@@ -522,6 +605,55 @@ mod tests {
         assert_eq!(contract.top["gateway"]["url"], "http://127.0.0.1:15721/agy");
         assert!(contract.top["gateway"].get("customHeaders").is_none());
         assert_eq!(contract.top["models"], route.top["models"]);
+    }
+
+    #[test]
+    fn effort_variants_are_published_only_for_routing() {
+        let row = |protocol: &str| {
+            relay(json!({
+                "wireProtocol": protocol,
+                "models": ["a", "b"],
+                "modelOptions": {"a": {"displayName": "A", "maxTokens": 128000,
+                    "effortVariants": ["max", "low", "xhigh"]}},
+            }))
+        };
+        // 直连不写变体：agy 不认后缀，上游也不认带 @ 的名字。
+        let direct = AgyProjection::of(&row(WIRE_OPENAI), false);
+        assert_eq!(direct.top["models"]["list"].as_array().unwrap().len(), 2);
+        // openai：契约带变体，按档位强弱排，紧跟原模型。
+        let contract = AgyProjection::proxy_contract(&direct, "http://127.0.0.1:1", "T");
+        assert_eq!(
+            contract.top["models"]["list"],
+            json!([
+                {"modelId": "a", "displayName": "A", "maxTokens": 128000},
+                {"modelId": "a@low", "displayName": "A (Low)", "maxTokens": 128000},
+                {"modelId": "a@xhigh", "displayName": "A (Extra High)", "maxTokens": 128000},
+                {"modelId": "a@max", "displayName": "A (Max)", "maxTokens": 128000},
+                {"modelId": "b"},
+            ])
+        );
+        // genai：thinkingLevel 只有三档，xhigh / max 不发布；默认模型和它的变体排最前。
+        let mut genai = row(WIRE_GENAI);
+        genai["gateway"]["defaultModel"] = json!("a");
+        genai["gateway"]["models"] = json!(["b", "a"]);
+        let names: Vec<String> = genai_model_list(&genai).unwrap()["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| model["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(names, ["models/a", "models/a@low", "models/b"]);
+    }
+
+    #[test]
+    fn effort_markers_only_match_known_levels() {
+        assert_eq!(
+            split_effort_marker("deepseek-v4@high"),
+            Some(("deepseek-v4", "high"))
+        );
+        assert_eq!(split_effort_marker("claude-sonnet-4@20250514"), None);
+        assert_eq!(split_effort_marker("@high"), None);
+        assert_eq!(split_effort_marker("plain"), None);
     }
 
     #[test]

@@ -40,6 +40,15 @@ const MIN_CONTEXT_TO_OUTPUT_RATIO = 2;
 
 export type AgyWireProtocol = "genai" | "openai";
 
+/** 推理强度变体的档位（同后端 `EFFORT_LEVELS`）；genai 只有前三档 */
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+const GENAI_EFFORT_LEVELS = ["low", "medium", "high"] as const;
+type EffortLevel = (typeof EFFORT_LEVELS)[number];
+
+const isEffortLevel = (value: unknown): value is EffortLevel =>
+  typeof value === "string" &&
+  (EFFORT_LEVELS as readonly string[]).includes(value);
+
 /**
  * 模型列表的一行：多一个只在前端用的行 id，删行时输入框不串位。可选项写进行的
  * `gateway.modelOptions[<模型 ID>]`，投影成 agy `models.list[]` 条目上的同名字段。
@@ -54,9 +63,14 @@ export interface AgyModelRow {
   /** `maxOutputTokens`：输出上限；agy 不认识的模型族不填只有 4096 */
   maxOutputTokens?: string;
   /**
+   * `effortVariants`：路由模式下额外发布成 `<模型>@<档位>` 的档位，代理去掉标记、覆盖强度。
+   * 换成 genai 后用不到的 xhigh / max 照旧保留（后端发布时跳过），换回 openai 还在。
+   */
+  effortVariants?: EffortLevel[];
+  /**
    * 这个模型选项里表单不管的键，原样写回。`supportsThinking` 也在这里：
    * agy 1.5.20 打开它只是默认发 low、运行中（/effort、桌面版）调不了，
-   * 表单不提供开关，手写的值照旧保留。
+   * 表单不提供开关，手写的值照旧保留；要固定强度用路由模式的 `effortVariants`。
    */
   extra?: Record<string, unknown>;
 }
@@ -90,13 +104,17 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 function rowFields(options: unknown): Omit<AgyModelRow, "rowId" | "id"> {
   if (!isRecord(options)) return {};
-  const { displayName, maxTokens, maxOutputTokens, ...extra } = options;
+  const { displayName, maxTokens, maxOutputTokens, effortVariants, ...extra } =
+    options;
   const limit = (value: unknown) =>
     typeof value === "number" && value > 0 ? String(value) : undefined;
   return {
     displayName: typeof displayName === "string" ? displayName : undefined,
     maxTokens: limit(maxTokens),
     maxOutputTokens: limit(maxOutputTokens),
+    effortVariants: Array.isArray(effortVariants)
+      ? EFFORT_LEVELS.filter((level) => effortVariants.includes(level))
+      : undefined,
     extra: Object.keys(extra).length > 0 ? extra : undefined,
   };
 }
@@ -215,6 +233,8 @@ function rowOptions(row: AgyModelRow): Record<string, unknown> | undefined {
     const value = parseLimit(text);
     if (value !== undefined && !Number.isNaN(value)) options[key] = value;
   }
+  const levels = row.effortVariants?.filter(isEffortLevel) ?? [];
+  if (levels.length > 0) options.effortVariants = levels;
   return Object.keys(options).length > 0 ? options : undefined;
 }
 
@@ -338,6 +358,16 @@ export function AgyGatewayFields({
         row.rowId === rowId ? { ...row, ...patch } : row,
       ),
     );
+  const effortLevels: readonly EffortLevel[] =
+    value.wireProtocol === "openai" ? EFFORT_LEVELS : GENAI_EFFORT_LEVELS;
+  const toggleEffort = (row: AgyModelRow, level: EffortLevel) => {
+    const chosen = new Set(row.effortVariants ?? []);
+    if (chosen.has(level)) chosen.delete(level);
+    else chosen.add(level);
+    updateRow(row.rowId, {
+      effortVariants: EFFORT_LEVELS.filter((other) => chosen.has(other)),
+    });
+  };
   const toggleExpanded = (rowId: string) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -566,6 +596,30 @@ export function AgyGatewayFields({
                         {issue
                           ? t(AGY_MODEL_ISSUE_KEYS[issue])
                           : t("provider.form.agy.limitsHelp")}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-medium text-fg-2">
+                          {t("provider.form.agy.effortVariants")}
+                        </span>
+                        {effortLevels.map((level) => {
+                          const on = row.effortVariants?.includes(level);
+                          return (
+                            <Button
+                              key={level}
+                              type="button"
+                              variant={on ? "secondary" : "outline"}
+                              size="sm"
+                              aria-pressed={!!on}
+                              className="h-6 px-2 font-mono text-xs"
+                              onClick={() => toggleEffort(row, level)}
+                            >
+                              {level}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-caption text-fg-2">
+                        {t("provider.form.agy.effortVariantsHelp")}
                       </p>
                     </div>
                   )}

@@ -247,6 +247,8 @@
         "contextWindow": "Context window",
         "maxOutputTokens": "Max output",
         "limitsHelp": "agy only knows the context window of Gemini, GPT and Claude models. Other models (such as DeepSeek, Kimi or Qwen) need a context window, or every agy turn fails; with a context window alone they get 4096 output tokens. Set the context window together with the output limit, at least twice as large. Picking a model from the list fills these from models.dev.",
+        "effortVariants": "Effort variants",
+        "effortVariantsHelp": "Routing only: each level you pick is published as an extra model, such as deepseek-v4@high. Picking it in agy locks that effort and overrides --effort. Direct connections don't publish variants. The genai protocol only has low, medium and high.",
         "limitInvalid": "The context window and output limit must be positive integers",
         "outputNeedsContext": "Set the context window too; agy fails with an output limit alone",
         "contextTooSmall": "The context window must be at least twice the output limit, or every agy turn fails",

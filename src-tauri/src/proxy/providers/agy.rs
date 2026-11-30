@@ -8,11 +8,17 @@
 //! 地址按直连的规则处理：去掉末尾的 `/v1beta` 或 `/v1`，再拼 agy 请求里的 `/v1beta/...` 或
 //! `/v1/...`；没填地址用 Google 自己的 Gemini API。行里用户配的请求头由转发层另外加上
 //! （[`upstream_headers`]）。
+//!
+//! 唯一会改请求的是推理强度变体（[`rewrite_effort_variant`]）：只对用户主动选的
+//! `<模型>@<档位>` 生效，去掉标记、覆盖一个生成参数，不碰对话内容，没选变体的请求一个
+//! 字节都不改。
+
+use serde_json::{json, Value};
 
 use super::{AuthInfo, AuthStrategy, ProviderAdapter};
 use crate::live::project::agy::{
-    gateway_url, row_custom_headers, row_wire_protocol, GOOGLE_GEMINI_API_URL, GOOG_API_KEY_HEADER,
-    WIRE_OPENAI,
+    gateway_url, row_custom_headers, row_wire_protocol, split_effort_marker, GOOGLE_GEMINI_API_URL,
+    GOOG_API_KEY_HEADER, WIRE_OPENAI,
 };
 use crate::provider::Provider;
 use crate::proxy::error::ProxyError;
@@ -45,6 +51,77 @@ fn env_text<'a>(provider: &'a Provider, key: &str) -> Option<&'a str> {
 /// `x-goog-api-key`，直连时也是用户的为准）。
 pub fn upstream_headers(provider: &Provider) -> Vec<(String, String)> {
     row_custom_headers(&provider.settings_config)
+}
+
+/// agy 请求的是推理强度变体时，改写成上游认的请求：返回改过的路径（去掉 `/agy` 前缀后的）
+/// 和档位，`body` 原地改；不是变体返回 `None`，什么都不动。
+///
+/// - genai：模型在路径里（`/v1beta/models/<模型>:<方法>`）。去掉标记；生成请求再把
+///   `generationConfig.thinkingConfig.thinkingLevel` 设成档位、删掉 agy 默认带的
+///   `thinkingBudget`（实测 agy 对 gemini 默认发 4000，标了思考发 1024），两个一起发上游
+///   可能报错或者照预算走。`countTokens` 和取模型信息只去标记。
+/// - openai：模型在 `model` 里。去掉标记，`reasoning_effort` 设成档位。
+///
+/// 变体的强度压过 agy 自己的 `--effort`：锁死本来就是这个意思。路径里的 `@` 可能被编码成
+/// `%40`，两种都认。
+pub fn rewrite_effort_variant(path: &str, body: &mut Value) -> Option<(String, &'static str)> {
+    if let Some(rest) = path.strip_prefix("/v1beta/models/") {
+        let (model, method) = match rest.split_once(':') {
+            Some((model, method)) => (model, Some(method)),
+            None => (rest, None),
+        };
+        let model = model.replace("%40", "@");
+        let (base, level) = split_effort_marker(&model)?;
+        let rewritten = match method {
+            Some(method) => format!("/v1beta/models/{base}:{method}"),
+            None => format!("/v1beta/models/{base}"),
+        };
+        if matches!(method, Some("generateContent" | "streamGenerateContent")) {
+            set_thinking_level(body, level);
+        }
+        return Some((rewritten, level));
+    }
+    if path == "/v1/chat/completions" {
+        let model = body.get("model")?.as_str()?;
+        let (base, level) = split_effort_marker(model)?;
+        let base = base.to_string();
+        let object = body.as_object_mut()?;
+        object.insert("model".into(), json!(base));
+        object.insert("reasoning_effort".into(), json!(level));
+        return Some((path.to_string(), level));
+    }
+    None
+}
+
+/// genai 的 `thinkingLevel` 只有 LOW / MEDIUM / HIGH；更高的档不发布，手写的也压到 HIGH。
+fn set_thinking_level(body: &mut Value, level: &str) {
+    let level = match level {
+        "low" => "LOW",
+        "medium" => "MEDIUM",
+        _ => "HIGH",
+    };
+    let Some(object) = body.as_object_mut() else {
+        return;
+    };
+    let config = object
+        .entry("generationConfig")
+        .or_insert_with(|| json!({}));
+    if !config.is_object() {
+        *config = json!({});
+    }
+    let thinking = config
+        .as_object_mut()
+        .expect("generationConfig is an object")
+        .entry("thinkingConfig")
+        .or_insert_with(|| json!({}));
+    if !thinking.is_object() {
+        *thinking = json!({});
+    }
+    let thinking = thinking
+        .as_object_mut()
+        .expect("thinkingConfig is an object");
+    thinking.remove("thinkingBudget");
+    thinking.insert("thinkingLevel".into(), json!(level));
 }
 
 impl ProviderAdapter for AgyAdapter {
@@ -150,6 +227,74 @@ mod tests {
         assert!(AgyAdapter::new()
             .extract_auth(&row(json!({"env": {"GEMINI_API_KEY": " "}})))
             .is_none());
+    }
+
+    #[test]
+    fn genai_variants_drop_the_marker_and_lock_the_thinking_level() {
+        let mut body = json!({"contents": [{"parts": [{"text": "hi"}]}],
+            "generationConfig": {"temperature": 1,
+                "thinkingConfig": {"thinkingBudget": 4000, "includeThoughts": true}}});
+        let original_contents = body["contents"].clone();
+        let (path, level) = rewrite_effort_variant(
+            "/v1beta/models/gemini-4-argon%40high:streamGenerateContent",
+            &mut body,
+        )
+        .unwrap();
+        assert_eq!(path, "/v1beta/models/gemini-4-argon:streamGenerateContent");
+        assert_eq!(level, "high");
+        assert_eq!(
+            body["generationConfig"],
+            json!({"temperature": 1,
+                "thinkingConfig": {"includeThoughts": true, "thinkingLevel": "HIGH"}})
+        );
+        assert_eq!(body["contents"], original_contents, "对话内容不动");
+
+        // 没有 generationConfig 时补上；countTokens 只去标记。
+        let mut bare = json!({});
+        rewrite_effort_variant("/v1beta/models/m@low:generateContent", &mut bare).unwrap();
+        assert_eq!(
+            bare,
+            json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": "LOW"}}})
+        );
+        let mut count = json!({"contents": []});
+        let (path, _) =
+            rewrite_effort_variant("/v1beta/models/m@low:countTokens", &mut count).unwrap();
+        assert_eq!(path, "/v1beta/models/m:countTokens");
+        assert_eq!(count, json!({"contents": []}));
+    }
+
+    #[test]
+    fn openai_variants_set_reasoning_effort() {
+        let mut body = json!({"model": "deepseek-v4@max", "reasoning_effort": "low",
+            "messages": [{"role": "user", "content": "hi"}]});
+        let (path, level) = rewrite_effort_variant("/v1/chat/completions", &mut body).unwrap();
+        assert_eq!((path.as_str(), level), ("/v1/chat/completions", "max"));
+        assert_eq!(body["model"], "deepseek-v4");
+        assert_eq!(body["reasoning_effort"], "max");
+    }
+
+    #[test]
+    fn requests_without_a_variant_are_left_alone() {
+        for (path, body) in [
+            (
+                "/v1beta/models/gemini-4-argon:streamGenerateContent",
+                json!({"a": 1}),
+            ),
+            (
+                "/v1beta/models/claude-sonnet-4@20250514:generateContent",
+                json!({"a": 1}),
+            ),
+            ("/v1beta/models", Value::Null),
+            (
+                "/v1/chat/completions",
+                json!({"model": "deepseek-v4", "reasoning_effort": "high"}),
+            ),
+            ("/v1/models", Value::Null),
+        ] {
+            let mut copy = body.clone();
+            assert!(rewrite_effort_variant(path, &mut copy).is_none(), "{path}");
+            assert_eq!(copy, body);
+        }
     }
 
     #[test]

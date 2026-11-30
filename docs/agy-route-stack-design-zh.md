@@ -14,7 +14,7 @@ agy 自己只讲两种上游协议（genai、OpenAI Chat），代理里这两条
 | 代理要不要转格式 | 按上游 `apiFormat` 转 | 同 Claude | **不转**：只路由给同协议的上游 |
 | 什么时候读配置 | 每次启动 | 只在启动时 | CLI 每次启动；**桌面版只在启动时** |
 | 官方登录能不能走路由 | Codex 能（带自己的登录） | 不能 | **不能**：按用户协议，官方订阅不能加入路由和聚合；agy 的官方登录也走 Google 内部接口，CC Switch 不冒充客户端（红线） |
-| 运行中改推理强度 | 能 | 能 | **不能**：网关模型 `/effort` 一律报不可调 |
+| 运行中改推理强度 | 能 | 能 | **不能**：网关模型 `/effort` 一律报不可调；路由下改用推理强度变体（见下） |
 | 退出 CC Switch | 分离 | 不分离 | **分离**（理由见下） |
 
 ## 路由模式
@@ -138,6 +138,12 @@ agy 一个网关只有一种 `wireProtocol`，所以：
 - 和红线的关系：“正常路径不改请求”。这里只对用户主动选的变体模型生效，只动一个生成参数，输出确定（之后照常经 `json_canonical` 排序），不碰 `messages` / `contents`，不影响缓存前缀。没选变体的请求一个字节都不改。
 - 变体的强度压过 agy 自己的 `--effort`：锁死本来就是这个意思。
 
+实现（第四期）：
+
+- 行的字段是 `gateway.modelOptions.<模型>.effortVariants`，值是档位数组。保存时只校验档位在 low / medium / high / xhigh / max 里，不按协议拦；genai 用不到的 xhigh、max 发布时跳过，换协议不会让已存的卡存不进去。表单在模型的选项里按当前协议列出档位。
+- 只在路由时发布：`AgyProjection::route_models` 是直连模型表加上变体，变体紧跟原模型、按强弱排，显示名是「原显示名 (High)」，没填显示名用模型 ID。genai 由代理代答的模型表带上；openai 写进契约，所以改档位会改写 `config.json`。直连的 `models` 不带变体。
+- 代理在 `handle_agy` 一开始调 `proxy::providers::agy::rewrite_effort_variant`：只认档位名的 `@` 段（Vertex 的 `claude-sonnet-4@20250514` 不算），路径里的 `%40` 也认；genai 只有生成请求才写 `thinkingLevel`，`countTokens` 和取模型信息只去标记。改过才重新序列化请求体（重试按字节重放），没选变体的请求字节不变。
+
 ## 实测结果（2026-11-29，agy CLI 1.5.20 / 桌面版 2.36.0）
 
 CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open` 和本地桩），没有往真实会话库写东西。桌面版没法换目录：临时把网关写进真实的 `config.json`，事先备份，测完逐字节还原。只打开了选择器，没发消息，没有留下会话。
@@ -149,7 +155,7 @@ CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open`
 | 3 | 运行中换上游 | ✅ 每轮都是新请求，代理换上游下一轮就生效；❗桌面版的模型列表只在启动时取一次 |
 | 4 | 网关发现 | genai 认显示名、上下文、输出上限、`thinking`；openai 只认 id（输出一律 65535）。只有不写 `models` 时才会去取，CLI 每次启动都取 |
 | 5 | 用量 id | genai 的 `labels.cascade_id` = 会话 ID，回复步骤 = `last_step_index + 1`，能对上；openai 没有任何标识 |
-| 6 | `thinkingLevel` 和 `thinkingBudget` 同时发 | ⏸ 没测成：PackyCode 两个分组都报“无可用渠道”，rightapi 返回 Cloudflare 1010。等渠道恢复后补测 |
+| 6 | `thinkingLevel` 和 `thinkingBudget` 同时发 | ⏸ 没测成：PackyCode 两个分组都报“无可用渠道”，rightapi 返回 Cloudflare 1010。变体改成只发 `thinkingLevel`、删掉 budget，这个问题不用再测 |
 
 另外看到的：两种协议都带一个 `X-Goog-Ext-525006001-Bin` 请求头（内容是 `antigravity.cli_gateway.env_prod.tier_paid`），代理照常转发，不要剥。
 
@@ -160,6 +166,7 @@ CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open`
 2. **故障转移 + 用量**：`proxy_config` 加 agy（schema 迁移）、同协议队列、用量去重。
 3. **聚合**：id 编码、成员发布和灰显、URI 解析。
 4. **推理强度变体**：模型选项加档位、变体发布、代理覆盖强度字段。
+   - 状态（2026-11-29）：先于第二、三期做完，未提交。真机端到端（agy CLI 1.5.20，`--gemini_dir` 沙箱）通过：`agy models` 列出变体；PackyCode（genai）`gemini-4-argon@high`、`@low` 和 DeepSeek（openai）`deepseek-flash@max` 都回了 `pong`；抓包桩看到代理发出的是去掉标记的模型，genai 带 `thinkingLevel: HIGH`、没有 `thinkingBudget`，openai 带 `reasoning_effort: max`；没选变体的请求原样（genai 仍是 agy 自己的 `thinkingBudget: 1024`，openai 不带强度）；回到直连模型表不带变体。聚合（第三期）做的时候变体 ID 叠在成员前缀后面，即 `ccs-<成员>--<模型>@<档位>`。
 
 ## 要拍板的
 
