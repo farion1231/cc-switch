@@ -78,31 +78,55 @@ impl SkillService {
             })
     }
 
-    pub(super) fn find_update_source<'a>(
-        remote_skills: &'a [DiscoverableSkill],
+    pub(super) fn resolve_skill_doc_path(root: &Path, doc_path: &str) -> Option<PathBuf> {
+        let relative = Path::new(doc_path);
+        if relative.file_name()?.to_str()? != "SKILL.md"
+            || doc_path
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+            || doc_path.contains('\\')
+            || relative
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return None;
+        }
+        let manifest = root.join(relative);
+        let source = root.join(relative.parent()?);
+        manifest.is_file().then_some(source)
+    }
+
+    pub(super) fn resolve_update_source(
+        root: &Path,
+        remote_skills: &[DiscoverableSkill],
         installed: &InstalledSkill,
-    ) -> Option<&'a DiscoverableSkill> {
-        if Self::skill_alias(installed).is_none() {
-            return Self::find_remote_skill_for_install(
-                remote_skills,
-                &installed.directory,
-                installed.readme_url.as_deref(),
-            );
+    ) -> Option<PathBuf> {
+        if let Some(source) = Self::saved_skill_doc_path(installed)
+            .and_then(|path| Self::resolve_skill_doc_path(root, path))
+        {
+            return Some(source);
         }
 
-        // The local alias must never select a different remote skill if the
-        // original source path has been removed upstream.
-        let stored_path = Self::skill_install_doc_path(
-            installed.readme_url.as_deref()?,
-            installed.repo_branch.as_deref()?,
+        // An alias stays bound to its original manifest even if it disappears.
+        if Self::skill_alias(installed).is_some() {
+            return None;
+        }
+        let skill = Self::find_remote_skill_for_install(
+            remote_skills,
+            &installed.directory,
+            installed.readme_url.as_deref(),
         )?;
-        remote_skills.iter().find(|remote| {
-            remote
-                .readme_url
-                .as_deref()
-                .and_then(|url| Self::skill_install_doc_path(url, &remote.repo_branch))
-                == Some(stored_path)
-        })
+        let path = Self::skill_install_doc_path(skill.readme_url.as_deref()?, &skill.repo_branch)?;
+        Self::resolve_skill_doc_path(root, path)
+    }
+
+    pub(super) fn source_skill_name<'a>(root: &Path, source: &'a Path, repo: &'a str) -> &'a str {
+        source
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .unwrap_or(repo)
     }
 
     /// 将 discoverable skill 的目录信息重新解析为解压目录中的真实源目录。

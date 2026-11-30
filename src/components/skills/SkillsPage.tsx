@@ -43,6 +43,7 @@ import type {
 } from "@/lib/api/skills";
 import {
   formatSkillError,
+  parseSkillError,
   skillErrorReason,
 } from "@/lib/errors/skillErrorParser";
 import { cn } from "@/lib/utils";
@@ -68,6 +69,7 @@ type InstallRunner = <T extends { id: string }>(
 }>;
 
 const SKILLSSH_PAGE_SIZE = 20;
+const REGISTRY_ALIAS_ID_PREFIX = "alias:skills.sh:";
 const POPOVER_CLASS =
   "z-[110] rounded-panel border border-border bg-surface p-1 text-fg-1 shadow-v7-md outline-none";
 
@@ -182,16 +184,20 @@ function installedKey(
   return `${directoryLeaf(directory).toLowerCase()}:${repo.toLowerCase()}`;
 }
 
-function installedSourceDirectory(skill: InstalledSkill): string | undefined {
-  const { readmeUrl, repoOwner, repoName, repoBranch, repoHost } = skill;
+function sourceManifestPath({
+  readmeUrl,
+  repoOwner,
+  repoName,
+  repoBranch,
+  repoHost,
+}: InstalledSkill | DiscoverableSkill): string | undefined {
   if (!readmeUrl || !repoOwner || !repoName || !repoBranch) return undefined;
   const repo = repoWebUrl({ host: repoHost, owner: repoOwner, name: repoName });
   for (const marker of ["blob", "tree", "-/blob", "-/tree", "src/branch"]) {
     const prefix = `${repo}/${marker}/${repoBranch}/`;
     if (!readmeUrl.startsWith(prefix)) continue;
     const path = readmeUrl.slice(prefix.length);
-    if (path === "SKILL.md") return repoName;
-    if (path.endsWith("/SKILL.md")) return path.slice(0, -"/SKILL.md".length);
+    if (path === "SKILL.md" || path.endsWith("/SKILL.md")) return path;
   }
   return undefined;
 }
@@ -235,7 +241,9 @@ export function SkillsPage({
   const [installing, setInstalling] = useState<Set<string>>(new Set());
   const [aliasDialog, setAliasDialog] = useState<{
     row: DiscoverRow;
-    owner: InstalledSkill;
+    directory: string;
+    owner?: InstalledSkill;
+    suggestedAlias?: string;
     value: string;
   } | null>(null);
   const [failed, setFailed] = useState<Record<string, string>>({});
@@ -307,9 +315,13 @@ export function SkillsPage({
   const installedByKey = useMemo(() => {
     const map = new Map<string, { skill: InstalledSkill; source?: string }[]>();
     for (const skill of installedSkills) {
-      const source = installedSourceDirectory(skill);
+      const source = sourceManifestPath(skill);
+      const sourceDirectory =
+        source === "SKILL.md"
+          ? skill.repoName
+          : source?.slice(0, -"/SKILL.md".length);
       const key = installedKey(
-        source ?? skill.directory,
+        sourceDirectory ?? skill.directory,
         skill.repoOwner,
         skill.repoName,
         skill.repoHost,
@@ -384,23 +396,33 @@ export function SkillsPage({
       row.skill.repoHost,
     );
     const candidates = installedByKey.get(key);
-    const path = row.directory.replace(/\\/g, "/");
-    const matchingPath = candidates?.find(({ source }) => source === path);
+    const path =
+      sourceManifestPath(row.skill) ??
+      `${row.directory.replace(/\\/g, "/")}/SKILL.md`;
+    const matchingPath = isSkillsSh
+      ? undefined
+      : candidates?.find(({ source }) => source === path);
+    const matchingRegistryEntry = isSkillsSh
+      ? installedSkills.find(
+          (skill) =>
+            (skill.id === row.key ||
+              skill.id === `${REGISTRY_ALIAS_ID_PREFIX}${row.key}`) &&
+            installedKey(
+              row.directory,
+              skill.repoOwner,
+              skill.repoName,
+              skill.repoHost,
+            ) === key,
+        )
+      : undefined;
     const installed =
+      matchingRegistryEntry ??
       matchingPath?.skill ??
       (isSkillsSh
-        ? candidates?.length === 1
+        ? candidates?.length === 1 &&
+          !candidates[0].skill.id.startsWith(REGISTRY_ALIAS_ID_PREFIX)
           ? candidates[0].skill
-          : installedSkills.find(
-              (skill) =>
-                skill.id === row.key &&
-                installedKey(
-                  row.directory,
-                  skill.repoOwner,
-                  skill.repoName,
-                  skill.repoHost,
-                ) === key,
-            )
+          : undefined
         : candidates?.find(({ source }) => !source)?.skill);
     if (installed) return { kind: "installed" as const, skill: installed };
     const dir = directoryLeaf(row.directory).toLowerCase();
@@ -454,7 +476,7 @@ export function SkillsPage({
         await installMutation.mutateAsync({
           skill: row.skill,
           currentApp: firstApp,
-          ...(alias ? { alias } : {}),
+          ...(alias !== undefined ? { alias } : {}),
         }),
       ]);
       setAliasDialog((dialog) => (dialog?.row.key === row.key ? null : dialog));
@@ -476,6 +498,16 @@ export function SkillsPage({
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      const parsed = parseSkillError(message);
+      if (parsed?.code === "SKILL_ALIAS_REQUIRED") {
+        setAliasDialog({
+          row,
+          directory: parsed.context.directory,
+          suggestedAlias: parsed.context.alias,
+          value: "",
+        });
+        return;
+      }
       const { title, description } = formatSkillError(
         message,
         t,
@@ -879,6 +911,7 @@ export function SkillsPage({
                                 setAliasDialog({
                                   row,
                                   owner: status.skill,
+                                  directory: status.skill.directory,
                                   value: "",
                                 });
                               } else {
@@ -962,10 +995,14 @@ export function SkillsPage({
               {t("skillsPage.alias.title")}
             </DialogTitle>
             <DialogDescription className="text-caption text-fg-2">
-              {t("skillsPage.discover.dirTaken", {
-                name: aliasDialog.owner.name,
-                source: sourceLabel(aliasDialog.owner),
-              })}
+              {aliasDialog.owner
+                ? t("skillsPage.discover.dirTaken", {
+                    name: aliasDialog.owner.name,
+                    source: sourceLabel(aliasDialog.owner),
+                  })
+                : t("skillsPage.alias.directoryTaken", {
+                    directory: aliasDialog.directory,
+                  })}
             </DialogDescription>
           </div>
           <form
@@ -979,9 +1016,10 @@ export function SkillsPage({
               {t("skillsPage.alias.label")}
               <Input
                 value={aliasDialog.value}
+                placeholder={aliasDialog.suggestedAlias}
                 disabled={installing.has(aliasDialog.row.key)}
                 maxLength={64}
-                aria-describedby="skill-alias-description"
+                aria-describedby="skill-alias-description skill-alias-references"
                 onChange={(event) =>
                   setAliasDialog({ ...aliasDialog, value: event.target.value })
                 }
@@ -992,6 +1030,12 @@ export function SkillsPage({
               className="m-0 text-caption text-fg-2"
             >
               {t("skillsPage.alias.description")}
+            </p>
+            <p
+              id="skill-alias-references"
+              className="m-0 text-caption text-fg-2"
+            >
+              {t("skillsPage.alias.references")}
             </p>
             {failed[aliasDialog.row.key] && (
               <p role="alert" className="m-0 text-caption text-danger-text">

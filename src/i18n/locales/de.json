@@ -4968,7 +4968,9 @@
     "alias": {
       "title": "Mit Alias installieren",
       "label": "Alias (optional)",
-      "description": "Wenn das Feld leer bleibt, werden der Repository- und der Skillname verwendet. Verwende Kleinbuchstaben, Ziffern und einzelne Bindestriche zwischen Wörtern."
+      "description": "Wenn das Feld leer bleibt, werden der Repository- und der Skillname verwendet. Verwende Kleinbuchstaben, Ziffern und einzelne Bindestriche zwischen Wörtern.",
+      "directoryTaken": "Der Ordner „{{directory}}“ wird bereits von einem lokalen Skill verwendet.",
+      "references": "Verwende zum Aufrufen dieses Skills den Alias. Verweise in anderen Skills oder App-Einstellungen verwenden möglicherweise weiterhin den ursprünglichen Namen und müssen manuell angepasst werden."
     },
     "noun": "Skills",
     "helpTitle": "So werden Skills synchronisiert",

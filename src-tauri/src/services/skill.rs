@@ -931,54 +931,72 @@ impl SkillService {
         skill: &DiscoverableSkill,
         install_name: &str,
         doc_path: Option<&str>,
+        repo_root: Option<&Path>,
     ) -> Option<&'a InstalledSkill> {
-        installed.values().find(|existing| {
-            if !existing
+        let candidates = installed.values().filter(|existing| {
+            existing
                 .repo_owner
                 .as_deref()
                 .is_some_and(|owner| owner.eq_ignore_ascii_case(&skill.repo_owner))
-                || !existing
+                && existing
                     .repo_name
                     .as_deref()
                     .is_some_and(|name| name.eq_ignore_ascii_case(&skill.repo_name))
-                || !existing
+                && existing
                     .repo_host
                     .as_deref()
                     .unwrap_or(GITHUB_HOST)
                     .eq_ignore_ascii_case(&skill.repo_host)
-            {
-                return false;
-            }
-
-            let existing_doc_path = existing
-                .readme_url
-                .as_deref()
-                .zip(existing.repo_branch.as_deref())
-                .and_then(|(url, branch)| Self::skill_install_doc_path(url, branch));
-            match (existing_doc_path, doc_path) {
-                (Some(existing_path), Some(path)) => existing_path == path,
-                (Some(_), None) => existing.id == skill.key,
-                // Older imports may only have a directory and repository coordinates.
-                (None, _) => {
-                    existing.id == skill.key
-                        || existing.directory.eq_ignore_ascii_case(install_name)
-                }
-            }
-        })
+        });
+        let registry_alias_id = Self::registry_alias_id(skill);
+        candidates
+            .clone()
+            .find(|existing| match doc_path {
+                Some(path) => Self::saved_skill_doc_path(existing) == Some(path),
+                None => registry_alias_id
+                    .as_deref()
+                    .is_some_and(|alias_id| existing.id == alias_id || existing.id == skill.key),
+            })
+            .or_else(|| {
+                candidates
+                    .filter(|existing| Self::skill_alias(existing).is_none())
+                    .find(|existing| {
+                        if !existing.directory.eq_ignore_ascii_case(install_name)
+                            && existing.id != skill.key
+                        {
+                            return false;
+                        }
+                        let Some(saved_path) = Self::saved_skill_doc_path(existing) else {
+                            return true;
+                        };
+                        // Older lock imports had no host and could fabricate a
+                        // top-level manifest URL when the lock had no skillPath.
+                        // A real top-level skill must keep its own identity.
+                        existing.repo_host.is_none()
+                            && existing.id
+                                == format!(
+                                    "{}/{}:{}",
+                                    skill.repo_owner, skill.repo_name, existing.directory
+                                )
+                            && saved_path == format!("{}/SKILL.md", existing.directory)
+                            && repo_root.is_some_and(|root| {
+                                Self::resolve_skill_doc_path(root, saved_path).is_none()
+                            })
+                    })
+            })
     }
 
     /// The caller holds the state write guard while updating the app and database.
     fn enable_existing_install(
         db: &Arc<Database>,
-        existing: &InstalledSkill,
+        mut existing: InstalledSkill,
         app: &AppType,
     ) -> Result<InstalledSkill> {
         Self::require_valid_directory(&existing.directory)?;
         Self::sync_to_app_dir(&existing.directory, app)?;
-        let mut updated = existing.clone();
-        updated.apps.set_enabled_for(app, true);
-        db.save_skill(&updated)?;
-        Ok(updated)
+        existing.apps.set_enabled_for(app, true);
+        db.save_skill(&existing)?;
+        Ok(existing)
     }
 
     /// Install a repository skill in SSOT and enable it in the selected app.
@@ -1026,8 +1044,9 @@ impl SkillService {
                 skill,
                 &install_name,
                 known_doc_path.as_deref(),
+                None,
             ) {
-                return Self::enable_existing_install(db, existing, current_app);
+                return Self::enable_existing_install(db, existing.clone(), current_app);
             }
         }
 
@@ -1049,15 +1068,18 @@ impl SkillService {
             );
         }
         let temp_dir = download.path();
-        let source =
-            Self::resolve_skill_source_dir(temp_dir, &skill.directory).ok_or_else(|| {
-                let missing = temp_dir.join(&source_rel).display().to_string();
-                anyhow!(format_skill_error(
-                    "SKILL_DIR_NOT_FOUND",
-                    &[("path", &missing)],
-                    Some("checkRepoUrl"),
-                ))
-            })?;
+        let source = match known_doc_path.as_deref() {
+            Some(path) => Self::resolve_skill_doc_path(temp_dir, path),
+            None => Self::resolve_skill_source_dir(temp_dir, &skill.directory),
+        }
+        .ok_or_else(|| {
+            let missing = temp_dir.join(&source_rel).display().to_string();
+            anyhow!(format_skill_error(
+                "SKILL_DIR_NOT_FOUND",
+                &[("path", &missing)],
+                Some("checkRepoUrl"),
+            ))
+        })?;
         let canonical_temp = temp_dir.canonicalize()?;
         let source = source.canonicalize()?;
         let doc_path = Self::doc_path_for_source(&canonical_temp, &source)
@@ -1075,9 +1097,19 @@ impl SkillService {
         // Another installation may have claimed the original name during the download.
         let _state_guard = skill_state_write_guard();
         let installed = db.get_all_installed_skills()?;
-        if let Some(existing) =
-            Self::existing_repo_install(&installed, skill, &install_name, Some(&doc_path))
-        {
+        if let Some(existing) = Self::existing_repo_install(
+            &installed,
+            skill,
+            &install_name,
+            Some(&doc_path),
+            Some(&canonical_temp),
+        ) {
+            let mut existing = existing.clone();
+            if Self::saved_skill_doc_path(&existing) != Some(doc_path.as_str()) {
+                existing.readme_url = readme_url;
+                existing.repo_branch = Some(repo_branch);
+                existing.repo_host = Some(skill.repo_host.clone());
+            }
             return Self::enable_existing_install(db, existing, current_app);
         }
         let ssot_dir = Self::get_ssot_dir()?;
@@ -1092,7 +1124,8 @@ impl SkillService {
         )?;
         let aliased = alias.is_some() || directory != install_name;
         let id = if aliased {
-            Self::apply_skill_alias(&source, &directory)?;
+            let source_name = Self::source_skill_name(&canonical_temp, &source, &skill.repo_name);
+            Self::apply_skill_alias(&source, &directory, source_name)?;
             Self::aliased_install_id(skill, &doc_path)
         } else if installed.contains_key(&skill.key) {
             // Discovery keys predate support for hosts outside GitHub.

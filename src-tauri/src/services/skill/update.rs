@@ -23,7 +23,7 @@ impl SkillService {
     fn compute_dir_hash_with(
         dir: &Path,
         skip_bytecode: bool,
-        alias: Option<&str>,
+        alias: Option<(&str, &str)>,
     ) -> Result<String> {
         use sha2::{Digest, Sha256};
 
@@ -40,8 +40,8 @@ impl SkillService {
             let content = fs::read(file_path)
                 .with_context(|| format!("读取文件失败: {}", file_path.display()))?;
             let content = match alias {
-                Some(alias) if relative == Path::new("SKILL.md") => {
-                    Self::alias_skill_manifest(&content, alias)?
+                Some((alias, source_name)) if relative == Path::new("SKILL.md") => {
+                    Self::alias_skill_manifest(&content, alias, source_name)?
                 }
                 _ => content,
             };
@@ -257,20 +257,19 @@ impl SkillService {
             let _state_guard = skill_state_read_guard();
 
             for skill in group_skills {
-                let remote_match = Self::find_update_source(&remote_skills, skill);
-                let remote_skill_dir = match remote_match {
-                    Some(rs) => match Self::resolve_skill_source_dir(temp_dir, &rs.directory) {
-                        Some(path) => path,
-                        None => continue,
-                    },
-                    None => continue,
+                let Some(remote_skill_dir) =
+                    Self::resolve_update_source(temp_dir, &remote_skills, skill)
+                else {
+                    continue;
                 };
-
-                let remote_hash = match Self::compute_dir_hash_with(
-                    &remote_skill_dir,
-                    true,
-                    Self::skill_alias(skill),
-                ) {
+                let alias = Self::skill_alias(skill).map(|alias| {
+                    (
+                        alias,
+                        Self::source_skill_name(temp_dir, &remote_skill_dir, name),
+                    )
+                });
+                let remote_hash = match Self::compute_dir_hash_with(&remote_skill_dir, true, alias)
+                {
                     Ok(h) => h,
                     Err(e) => {
                         log::warn!("计算远程哈希失败 {}: {e}", skill.id);
@@ -418,20 +417,14 @@ impl SkillService {
         let mut remote_skills: Vec<DiscoverableSkill> = Vec::new();
         let _ = self.scan_dir_recursive(temp_dir, temp_dir, &repo, &mut remote_skills);
 
-        let remote_match = Self::find_update_source(&remote_skills, &skill).ok_or_else(|| {
-            anyhow!(format_skill_error(
-                "SKILL_DIR_NOT_FOUND",
-                &[("path", &skill.directory)],
-                Some("checkRepoUrl"),
-            ))
-        })?;
-
         let source =
-            Self::resolve_skill_source_dir(temp_dir, &remote_match.directory).ok_or_else(|| {
-                let missing = temp_dir.join(&remote_match.directory).display().to_string();
+            Self::resolve_update_source(temp_dir, &remote_skills, &skill).ok_or_else(|| {
                 anyhow!(format_skill_error(
                     "SKILL_DIR_NOT_FOUND",
-                    &[("path", &missing)],
+                    &[(
+                        "path",
+                        Self::saved_skill_doc_path(&skill).unwrap_or(&skill.directory)
+                    )],
                     Some("checkRepoUrl"),
                 ))
             })?;
@@ -445,7 +438,8 @@ impl SkillService {
             .and_then(|source| Self::doc_path_for_source(&canonical_temp, &source));
 
         if let Some(alias) = Self::skill_alias(&skill) {
-            Self::apply_skill_alias(&source, alias)?;
+            let source_name = Self::source_skill_name(temp_dir, &source, &name);
+            Self::apply_skill_alias(&source, alias, source_name)?;
         }
 
         // Downloads do not mutate local state, so acquire only now and hold the
@@ -463,6 +457,7 @@ impl SkillService {
             || current_skill.repo_owner != skill.repo_owner
             || current_skill.repo_name != skill.repo_name
             || current_skill.repo_branch != skill.repo_branch
+            || current_skill.readme_url != skill.readme_url
             || current_skill.installed_at != skill.installed_at
         {
             return Err(anyhow!("Skill changed during update: {}", skill.id));

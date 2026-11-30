@@ -264,6 +264,70 @@ describe("SkillsPage (Discover)", () => {
     expect(onShowInstalled).toHaveBeenCalledWith(result.key);
   });
 
+  it("recognizes a skills.sh alias when its resolved source folder has a different name", async () => {
+    const weread = makeSkillsSh({
+      key: "tencent/WeChatReading/weread-skills",
+      name: "weread-skills",
+      directory: "weread-skills",
+      repoOwner: "tencent",
+      repoName: "WeChatReading",
+    });
+    setSearchResult("weread", 0, {
+      skills: [
+        weread,
+        makeSkillsSh({
+          ...weread,
+          key: "tencent/WeChatReading/skills",
+          name: "another skill from the same repository",
+          directory: "skills",
+        }),
+      ],
+      totalCount: 2,
+      query: "weread",
+    });
+    const installedId = `alias:skills.sh:${weread.key}`;
+    m.installed = [
+      {
+        id: installedId,
+        name: "my-weread",
+        directory: "my-weread",
+        repoOwner: weread.repoOwner,
+        repoName: weread.repoName,
+        repoBranch: "main",
+        readmeUrl:
+          "https://github.com/tencent/WeChatReading/blob/main/skills/SKILL.md",
+        apps: {
+          claude: true,
+          codex: false,
+          gemini: false,
+          opencode: false,
+          openclaw: false,
+          hermes: false,
+          pi: false,
+        },
+        installedAt: 1,
+        updatedAt: 0,
+      },
+    ];
+    const { onShowInstalled } = renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "weread{Enter}",
+    );
+    const [registered, other] = await screen.findAllByRole("listitem");
+    await userEvent.click(
+      within(registered).getByRole("button", {
+        name: "skillsPage.discover.installedAria",
+      }),
+    );
+    expect(onShowInstalled).toHaveBeenCalledWith(installedId);
+    expect(
+      within(other).getByRole("button", {
+        name: "skillsPage.discover.installAria",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("refetches the first skills.sh page when retrying after a failure", async () => {
     const refetch = vi.fn();
     setSearchResult("boom", 0, undefined, { isError: true, refetch });
@@ -474,6 +538,46 @@ describe("SkillsPage (Discover)", () => {
       currentApp: "codex",
       alias: "custom-skill",
     });
+  });
+
+  it("asks for alias confirmation before installing over an unmanaged folder", async () => {
+    m.repos = [makeRepo()];
+    m.discoverable = [makeDiscoverable()];
+    m.install.mockRejectedValueOnce(
+      JSON.stringify({
+        code: "SKILL_ALIAS_REQUIRED",
+        context: { directory: "repo-skill", alias: "repo-a-repo-skill" },
+      }),
+    );
+    renderPage();
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.discover.installAria" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "skillsPage.alias.title",
+    });
+    expect(
+      within(dialog).getByText("skillsPage.alias.directoryTaken"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("skillsPage.alias.references"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByPlaceholderText("repo-a-repo-skill"),
+    ).toHaveValue("");
+    expect(m.install).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "skills.install" }),
+    );
+    await waitFor(() =>
+      expect(m.install).toHaveBeenLastCalledWith({
+        skill: m.discoverable[0],
+        currentApp: "codex",
+        alias: "",
+      }),
+    );
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
   });
 
   it("recognizes a configured repository skill installed under an alias", async () => {
