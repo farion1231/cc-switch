@@ -2596,3 +2596,35 @@ fn agy_quota_groups_gemini_claude_and_argon_by_their_lowest_left() {
     );
     assert!(almost_out);
 }
+
+#[test]
+fn shown_tray_apps_follow_app_page_order_and_visibility() {
+    let settings = crate::settings::AppSettings {
+        app_order: Some(
+            ["opencode", "agy", "codex", "claude"]
+                .map(String::from)
+                .to_vec(),
+        ),
+        visible_apps: Some(crate::settings::VisibleApps {
+            claude_desktop: false,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // OpenCode 是累加式，不进托盘；Claude Desktop 被隐藏；没排过的 Gemini、Grok Build
+    // 跟在默认顺序里它们前一个应用（Codex）之后
+    assert_eq!(
+        shown_tray_apps(&settings),
+        vec![
+            AppType::Agy,
+            AppType::Codex,
+            AppType::Gemini,
+            AppType::GrokBuild,
+            AppType::Claude,
+        ]
+    );
+    assert_eq!(
+        shown_tray_apps(&crate::settings::AppSettings::default()),
+        TRAY_APPS.to_vec()
+    );
+}

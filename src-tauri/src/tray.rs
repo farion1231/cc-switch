@@ -35,7 +35,8 @@ const COPILOT_UNIT_PREMIUM: &str = "requests";
 
 pub const TRAY_ID: &str = "cc-switch";
 
-/// 进托盘的应用，顺序和侧栏一致。累加式应用没有「当前供应商」，不进托盘。
+/// 进托盘的应用。累加式应用没有「当前供应商」，不进托盘。实际显示哪些、什么顺序看
+/// [`shown_tray_apps`]。
 pub const TRAY_APPS: [AppType; 6] = [
     AppType::Claude,
     AppType::ClaudeDesktop,
@@ -44,6 +45,15 @@ pub const TRAY_APPS: [AppType; 6] = [
     AppType::GrokBuild,
     AppType::Agy,
 ];
+
+/// 托盘实际显示的应用：应用页里没隐藏的，按应用页排的顺序（`appOrder`）。
+fn shown_tray_apps(settings: &crate::settings::AppSettings) -> Vec<AppType> {
+    let visible_apps = settings.visible_apps.clone().unwrap_or_default();
+    AppType::ordered(settings.app_order.as_deref())
+        .into_iter()
+        .filter(|app| TRAY_APPS.contains(app) && visible_apps.is_visible(app))
+        .collect()
+}
 
 /// 问题区最多几行，再多写「还有 N 个问题」。
 const MAX_PROBLEM_ROWS: usize = 2;
@@ -2416,7 +2426,6 @@ fn collect_snapshots(
     texts: &TrayTexts,
 ) -> Result<(Vec<AppSnapshot>, Vec<TrayProblem>), AppError> {
     let settings = crate::settings::get_settings();
-    let visible_apps = settings.visible_apps.clone().unwrap_or_default();
     let running = service_running(app_state);
     let profiles = if settings.show_profile_switcher {
         app_state.db.get_all_profiles()?
@@ -2426,7 +2435,7 @@ fn collect_snapshots(
 
     let accounts = TrayAccountLabels::load_from_disk(&crate::config::get_app_config_dir());
     let mut snapshots = Vec::new();
-    for app in TRAY_APPS.iter().filter(|app| visible_apps.is_visible(app)) {
+    for app in &shown_tray_apps(&settings) {
         snapshots.push(collect_app_snapshot(
             app_state, texts, &settings, app, running, &profiles, &accounts,
         )?);
@@ -3697,16 +3706,11 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
     // 与 `create_tray_menu` 保持一致：用户隐藏的 app 不参与外部 API 查询，
     // 避免在未使用的 app 上浪费请求、撞 rate limit 或反复触发鉴权失败日志。
     let settings = crate::settings::get_settings();
-    let visible_apps = settings.visible_apps.unwrap_or_default();
     let official_manual_only = settings.official_quota_manual_only;
 
     let mut usage_futures = Vec::new();
 
-    for app_type in TRAY_APPS.iter() {
-        if !visible_apps.is_visible(app_type) {
-            continue;
-        }
-
+    for app_type in &shown_tray_apps(&settings) {
         let app_type_str = app_type.as_str();
         let log_name = app_type.display_name();
 
@@ -3873,10 +3877,9 @@ pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
         return;
     };
     let settings = crate::settings::get_settings();
-    let visible_apps = settings.visible_apps.unwrap_or_default();
     let official_manual_only = settings.official_quota_manual_only;
     let mut due = Vec::new();
-    for app_type in TRAY_APPS.iter().filter(|app| visible_apps.is_visible(app)) {
+    for app_type in &shown_tray_apps(&settings) {
         let rows = match app_state.db.get_provider_rows(app_type) {
             Ok(rows) => rows.readable,
             Err(e) => {

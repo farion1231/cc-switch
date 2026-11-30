@@ -332,5 +332,113 @@
         "agy": false
       }
     }
+  ],
+  "appOrder": [
+    {
+      "saved": [],
+      "ordered": [
+        "claude",
+        "claude-desktop",
+        "codex",
+        "gemini",
+        "grokbuild",
+        "opencode",
+        "openclaw",
+        "hermes",
+        "pi",
+        "mcode",
+        "kimi",
+        "dsh",
+        "agy",
+        "omp",
+        "copilot",
+        "workbuddy",
+        "codebuddy",
+        "zcode"
+      ]
+    },
+    {
+      "saved": [
+        "codex",
+        "claude",
+        "agy",
+        "grokbuild"
+      ],
+      "ordered": [
+        "codex",
+        "gemini",
+        "claude",
+        "claude-desktop",
+        "agy",
+        "omp",
+        "copilot",
+        "workbuddy",
+        "codebuddy",
+        "zcode",
+        "grokbuild",
+        "opencode",
+        "openclaw",
+        "hermes",
+        "pi",
+        "mcode",
+        "kimi",
+        "dsh"
+      ]
+    },
+    {
+      "saved": [
+        "zcode",
+        "gemini"
+      ],
+      "ordered": [
+        "claude",
+        "claude-desktop",
+        "codex",
+        "zcode",
+        "gemini",
+        "grokbuild",
+        "opencode",
+        "openclaw",
+        "hermes",
+        "pi",
+        "mcode",
+        "kimi",
+        "dsh",
+        "agy",
+        "omp",
+        "copilot",
+        "workbuddy",
+        "codebuddy"
+      ]
+    },
+    {
+      "saved": [
+        "agy",
+        "agy",
+        "future-app",
+        "claude_desktop",
+        "claude-desktop"
+      ],
+      "ordered": [
+        "claude",
+        "agy",
+        "omp",
+        "copilot",
+        "workbuddy",
+        "codebuddy",
+        "zcode",
+        "claude-desktop",
+        "codex",
+        "gemini",
+        "grokbuild",
+        "opencode",
+        "openclaw",
+        "hermes",
+        "pi",
+        "mcode",
+        "kimi",
+        "dsh"
+      ]
+    }
   ]
 }
