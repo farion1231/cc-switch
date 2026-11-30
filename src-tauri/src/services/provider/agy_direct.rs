@@ -410,6 +410,7 @@ fn validate_gateway_options(options: Option<&Value>, has_endpoint: bool) -> Resu
         }
         Some(_) => return Err(invalid("models must be a list")),
     }
+    validate_model_options(options.get("modelOptions"))?;
     match options.get("customHeaders") {
         None | Some(Value::Null) => {}
         Some(Value::Object(headers)) => {
@@ -421,6 +422,92 @@ fn validate_gateway_options(options: Option<&Value>, has_endpoint: bool) -> Resu
             }
         }
         Some(_) => return Err(invalid("customHeaders must be an object")),
+    }
+    Ok(())
+}
+
+/// agy 收到的输出上限超过上下文的一半时，每次对话都报 `maxMessageTokens must be positive`
+/// （实测 agy 1.5.20：64000 / 32000 能用，48000 / 32000 不行）；只给输出上限也一样报错。
+const AGY_MIN_CONTEXT_TO_OUTPUT_RATIO: u64 = 2;
+
+/// 行里 `gateway.modelOptions`：模型 ID → agy `models.list[]` 条目上的选项。
+fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
+    let invalid = |model: &str, zh: &str, en: &str| {
+        AppError::localized(
+            "agy.gateway.model_options",
+            format!("Antigravity 模型 {model}：{zh}"),
+            format!("Antigravity model {model}: {en}"),
+        )
+    };
+    let Some(all) = value.filter(|value| !value.is_null()) else {
+        return Ok(());
+    };
+    let Some(all) = all.as_object() else {
+        return Err(invalid(
+            "",
+            "模型选项格式不对",
+            "model options must be an object",
+        ));
+    };
+    for (model, options) in all {
+        let Some(options) = options.as_object() else {
+            return Err(invalid(
+                model,
+                "模型选项格式不对",
+                "options must be an object",
+            ));
+        };
+        match options.get("displayName") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(name)) if !name.chars().any(char::is_control) => {}
+            Some(_) => return Err(invalid(model, "显示名无效", "invalid display name")),
+        }
+        let limit = |key: &str, zh: &str, en: &str| match options.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => match value.as_u64().filter(|value| *value > 0) {
+                Some(value) => Ok(Some(value)),
+                None => Err(invalid(model, zh, en)),
+            },
+        };
+        let context = limit(
+            "maxTokens",
+            "上下文窗口要填正整数",
+            "the context window must be a positive integer",
+        )?;
+        let output = limit(
+            "maxOutputTokens",
+            "输出上限要填正整数",
+            "the output limit must be a positive integer",
+        )?;
+        if let Some(output) = output {
+            match context {
+                None => {
+                    return Err(invalid(
+                        model,
+                        "填了输出上限也要填上下文窗口，agy 只收输出上限会报错",
+                        "set the context window too; agy fails with an output limit alone",
+                    ))
+                }
+                Some(context) if context < output.saturating_mul(AGY_MIN_CONTEXT_TO_OUTPUT_RATIO) => {
+                    return Err(invalid(
+                        model,
+                        "上下文窗口至少要是输出上限的 2 倍，否则 agy 每次对话都会报错",
+                        "the context window must be at least twice the output limit, or every agy turn fails",
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+        match options.get("supportsThinking") {
+            None | Some(Value::Null) | Some(Value::Bool(_)) => {}
+            Some(_) => {
+                return Err(invalid(
+                    model,
+                    "思考强度开关格式不对",
+                    "supportsThinking must be a boolean",
+                ))
+            }
+        }
     }
     Ok(())
 }
@@ -535,6 +622,30 @@ mod tests {
         let mut row = provider("Relay");
         row.settings_config["env"]["GEMINI_API_KEY"] = json!(123);
         assert!(live_settings(&row).is_err());
+    }
+
+    #[test]
+    fn agy_model_options_need_a_context_twice_the_output_limit() {
+        let check = |options: Value| {
+            let mut row = provider("Relay");
+            row.settings_config["env"] =
+                json!({"GEMINI_API_KEY": "fixture", "GOOGLE_GEMINI_BASE_URL": "https://r.test"});
+            row.settings_config["gateway"] =
+                json!({"models": ["m"], "modelOptions": {"m": options}});
+            live_settings(&row).is_ok()
+        };
+        assert!(check(json!({"displayName": "M", "supportsThinking": true})));
+        assert!(check(json!({"maxTokens": 64000, "maxOutputTokens": 32000})));
+        assert!(check(json!({"maxTokens": 30000})));
+        assert!(!check(json!({"maxOutputTokens": 32000})));
+        assert!(!check(
+            json!({"maxTokens": 48000, "maxOutputTokens": 32000})
+        ));
+        assert!(!check(json!({"maxTokens": 0})));
+        assert!(!check(json!({"maxTokens": "200000"})));
+        assert!(!check(json!({"displayName": "a\nb"})));
+        assert!(!check(json!({"supportsThinking": "yes"})));
+        assert!(!check(json!("m")));
     }
 
     #[test]

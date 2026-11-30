@@ -674,8 +674,38 @@ fn read_gateway_settings() -> Result<Option<Value>, AppError> {
         .flatten()
         .filter_map(|entry| text(entry.get("modelId")).map(Value::String))
         .collect();
+    // 条目上 agy 认的模型选项原样读回行的 `modelOptions`（投影的逆向，见 live::project::agy）。
+    let mut model_options = serde_json::Map::new();
+    for entry in models
+        .and_then(|models| models.get("list"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = text(entry.get("modelId")) else {
+            continue;
+        };
+        let mut own = serde_json::Map::new();
+        if let Some(name) = text(entry.get("displayName")) {
+            own.insert("displayName".into(), json!(name));
+        }
+        for key in ["maxTokens", "maxOutputTokens"] {
+            if let Some(value) = entry.get(key).and_then(Value::as_u64).filter(|v| *v > 0) {
+                own.insert(key.into(), json!(value));
+            }
+        }
+        if entry.get("supportsThinking").and_then(Value::as_bool) == Some(true) {
+            own.insert("supportsThinking".into(), json!(true));
+        }
+        if !own.is_empty() {
+            model_options.insert(id, Value::Object(own));
+        }
+    }
     if !ids.is_empty() {
         options.insert("models".into(), Value::Array(ids));
+        if !model_options.is_empty() {
+            options.insert("modelOptions".into(), Value::Object(model_options));
+        }
         if let Some(default) = text(models.and_then(|models| models.get("defaultModelId"))) {
             options.insert("defaultModel".into(), json!(default));
         }
@@ -1897,7 +1927,7 @@ mod integration_tests {
         fs::create_dir_all(customizations_dir()).unwrap();
         fs::write(
             gateway_config_path(),
-            r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"fixture","wireProtocol":"openai","customHeaders":{"x-goog-api-key":"fixture","X-Team":"dev"}},"models":{"defaultModelId":"b","list":[{"modelId":"a"},{"modelId":"b"}]},"caCertPath":"/ca.pem"}"#,
+            r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"fixture","wireProtocol":"openai","customHeaders":{"x-goog-api-key":"fixture","X-Team":"dev"}},"models":{"defaultModelId":"b","list":[{"modelId":"a"},{"modelId":"b","displayName":"Bee","maxTokens":200000,"maxOutputTokens":32000,"supportsThinking":true}]},"caCertPath":"/ca.pem"}"#,
         )
         .unwrap();
         let db = Arc::new(Database::memory().unwrap());
@@ -1920,6 +1950,8 @@ mod integration_tests {
                     "customHeaders": {"x-goog-api-key": "fixture", "X-Team": "dev"},
                     "models": ["a", "b"],
                     "defaultModel": "b",
+                    "modelOptions": {"b": {"displayName": "Bee", "maxTokens": 200000,
+                                           "maxOutputTokens": 32000, "supportsThinking": true}},
                     "caCertPath": "/ca.pem",
                 },
             })

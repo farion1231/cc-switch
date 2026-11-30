@@ -10,7 +10,10 @@
 //! ```json
 //! { "env": { "GEMINI_API_KEY": "…", "GOOGLE_GEMINI_BASE_URL": "https://relay.example" },
 //!   "gateway": { "wireProtocol": "genai", "models": ["gemini-3.8-flash"],
-//!                "defaultModel": "gemini-3.8-flash", "customHeaders": {}, "caCertPath": "" } }
+//!                "defaultModel": "gemini-3.8-flash",
+//!                "modelOptions": { "gemini-3.8-flash": { "displayName": "Flash",
+//!                    "maxTokens": 1048576, "maxOutputTokens": 65536, "supportsThinking": true } },
+//!                "customHeaders": {}, "caCertPath": "" } }
 //! ```
 //!
 //! 旧卡 `config.model.name` 里的是显示名（`Gemini 3.1 Pro (High)`），网关只认模型 ID，不投影。
@@ -189,8 +192,47 @@ fn models_block(options: Option<&Map<String, Value>>) -> Option<Value> {
     let default = option_text(options, "defaultModel")
         .filter(|id| ids.contains(id))
         .unwrap_or(first);
-    let list: Vec<Value> = ids.iter().map(|id| json!({ "modelId": id })).collect();
+    let per_model = options.and_then(|options| options.get("modelOptions"));
+    let list: Vec<Value> = ids
+        .iter()
+        .map(|id| model_entry(id, per_model.and_then(|all| all.get(id))))
+        .collect();
     Some(json!({ "defaultModelId": default, "list": list }))
+}
+
+/// 一个 `models.list[]` 条目。字段名照抄 agy（实测 1.5.20）：
+/// - `displayName`：`agy models` 和选择器里显示的名字。
+/// - `maxTokens` / `maxOutputTokens`：上下文总长和输出上限。agy 不认识的模型族输出只给
+///   4096；只写输出上限 agy 会直接报错，所以没有上下文时不写它（`agy_direct` 保存时已拦）。
+/// - `supportsThinking`：agy 才给自定义模型开放思考强度（低 / 中 / 高）。认得的模型族
+///   （Gemini 等）不标也有，标了不变。
+fn model_entry(id: &str, options: Option<&Value>) -> Value {
+    let mut entry = Map::new();
+    entry.insert("modelId".into(), json!(id));
+    let options = options.and_then(Value::as_object);
+    if let Some(name) = option_text(options, "displayName") {
+        entry.insert("displayName".into(), json!(name));
+    }
+    let positive = |key: &str| {
+        options
+            .and_then(|options| options.get(key))
+            .and_then(Value::as_u64)
+            .filter(|value| *value > 0)
+    };
+    if let Some(context) = positive("maxTokens") {
+        entry.insert("maxTokens".into(), json!(context));
+        if let Some(output) = positive("maxOutputTokens") {
+            entry.insert("maxOutputTokens".into(), json!(output));
+        }
+    }
+    if options
+        .and_then(|options| options.get("supportsThinking"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        entry.insert("supportsThinking".into(), json!(true));
+    }
+    Value::Object(entry)
 }
 
 #[cfg(test)]
@@ -250,6 +292,32 @@ mod tests {
             json!({"defaultModelId": "b", "list": [{"modelId": "a"}, {"modelId": "b"}]})
         );
         assert_eq!(projection.exclusive["caCertPath"], "/etc/ca.pem");
+    }
+
+    #[test]
+    fn model_options_project_onto_their_list_entries() {
+        let projection = AgyProjection::of(
+            &relay(json!({
+                "models": ["a", "b", "c"],
+                "modelOptions": {
+                    "b": {"displayName": " B ", "maxTokens": 200000, "maxOutputTokens": 32000,
+                          "supportsThinking": true},
+                    // 没有上下文就不写输出上限：agy 单收输出上限会报错。
+                    "c": {"displayName": "", "maxOutputTokens": 8000, "supportsThinking": false},
+                    "x": {"displayName": "gone"},
+                },
+            })),
+            false,
+        );
+        assert_eq!(
+            projection.top["models"]["list"],
+            json!([
+                {"modelId": "a"},
+                {"modelId": "b", "displayName": "B", "maxTokens": 200000,
+                 "maxOutputTokens": 32000, "supportsThinking": true},
+                {"modelId": "c"},
+            ])
+        );
     }
 
     #[test]
