@@ -40,6 +40,8 @@ export interface FeedbackReport {
   /** 实际预填进 Issue 的行数（受链接长度限制，取当日末尾部分） */
   includedLines: number;
   issueUrl: string;
+}
+
 export interface AgyDesktopStatus {
   supported: boolean;
   installed: boolean;
