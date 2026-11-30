@@ -2564,10 +2564,19 @@ fn agy_official_card_hint_shows_only_its_bound_account() {
 }
 
 #[test]
-fn agy_bound_card_quota_is_opt_in_and_reads_that_account() {
-    // 和卡片一样默认不查：`agy -p /usage` 要起 agy
+fn agy_official_card_quota_defaults_on_and_reads_that_account() {
+    // 没存过用量配置的官方卡默认查（自动导入的 default 卡就是这样，4.0.45 起托盘因此一家都不显示）
     assert_eq!(
         tray_usage_source(&AppType::Agy, &agy_official_provider(Some("acct-1"), None)),
+        Some(TrayUsageSource::AgyAccount("acct-1".to_string()))
+    );
+    assert_eq!(
+        tray_usage_source(&AppType::Agy, &agy_official_provider(None, None)),
+        Some(TrayUsageSource::Subscription)
+    );
+    // 用户关掉的不查
+    assert_eq!(
+        tray_usage_source(&AppType::Agy, &agy_official_provider(None, Some(false))),
         None
     );
     assert_eq!(

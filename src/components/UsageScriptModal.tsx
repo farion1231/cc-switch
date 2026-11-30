@@ -415,11 +415,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           PROVIDER_TYPES.XAI_OAUTH,
         )?.trim() || null
       : null;
-  // 绑了账号的官方卡没保存过开关时默认开（卡片和托盘同一规则）
+  // 绑了账号的官方卡没保存过开关时默认开（卡片和托盘同一规则）；Antigravity 官方卡
+  // 不论绑没绑号都默认开
   const defaultsToEnabled =
     isBoundCodexOfficial ||
     Boolean(claudeBoundAccountId) ||
-    Boolean(grokBoundAccountId);
+    Boolean(grokBoundAccountId) ||
+    (appId === "agy" && isOfficialSubscription);
 
   const [script, setScript] = useState<UsageScript>(() => {
     const savedScript = provider.meta?.usage_script;

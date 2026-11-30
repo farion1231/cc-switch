@@ -1184,13 +1184,25 @@ enum TrayUsageSource {
 
 /// Keep the tray's refresh and display paths on the same credentials and toggle.
 fn tray_usage_source(app_type: &AppType, provider: &Provider) -> Option<TrayUsageSource> {
-    // Antigravity 绑号的官方卡和卡片一样：开了官方额度才查（`agy -p /usage` 要起 agy），
-    // 不像别家绑号卡那样默认开着
-    if *app_type == AppType::Agy {
-        if let Some(account_id) = agy_bound_account_id(provider) {
-            return provider_uses_official_subscription(provider)
-                .then_some(TrayUsageSource::AgyAccount(account_id));
+    // Antigravity 官方卡（同卡片）：没存过用量配置时默认查官方额度，和 4.0.44 托盘默认实时查
+    // agy 当前登录的号一致；用户关掉了就不查。绑了号的按账号取，没绑的跟随 agy 当前登录，
+    // 读应用级订阅缓存。
+    if *app_type == AppType::Agy && crate::services::provider::agy_direct::is_official(provider) {
+        let enabled = match provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.usage_script.as_ref())
+        {
+            None => true,
+            Some(_) => provider_uses_official_subscription(provider),
+        };
+        if !enabled {
+            return None;
         }
+        return Some(match agy_bound_account_id(provider) {
+            Some(account_id) => TrayUsageSource::AgyAccount(account_id),
+            None => TrayUsageSource::Subscription,
+        });
     }
     // Copilot 反代卡（任意应用下，含聚合成员）：卡片底部恒显示 Copilot 额度，这类卡的
     // 「配置用量查询」入口也已隐藏、存不下开关（#10106），托盘同口径按 Copilot 路径查。
