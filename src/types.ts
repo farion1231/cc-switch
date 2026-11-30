@@ -301,6 +301,8 @@ export interface CodexCatalogModel {
   supportsParallelToolCalls?: boolean;
   // Explicit Codex tool protocol. Omit to keep the transport/template default.
   toolMode?: "direct" | "code_mode_only";
+  // Explicit multi-agent task format. Native third-party rows default to v1.
+  multiAgentVersion?: "v1" | "v2";
   inputModalities?: string[];
   // Vendor's OFFICIAL base_instructions (model identity / system preamble).
   // Codex requires this field in every catalog entry; when omitted the backend

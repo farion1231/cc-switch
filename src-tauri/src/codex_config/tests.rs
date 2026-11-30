@@ -650,6 +650,7 @@ fn proxy_chat_catalog_entries_carry_reasoning_summaries_flag() {
         context_window: Some(262_144),
         supports_parallel_tool_calls: None,
         tool_mode: None,
+        multi_agent_version: None,
         input_modalities: None,
         base_instructions: None,
         reasoning_levels: None,
@@ -1168,6 +1169,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
             tool_mode: None,
+            multi_agent_version: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1181,6 +1183,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
             tool_mode: None,
+            multi_agent_version: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1194,6 +1197,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
             tool_mode: None,
+            multi_agent_version: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1207,6 +1211,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
             tool_mode: None,
+            multi_agent_version: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1220,6 +1225,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
             tool_mode: None,
+            multi_agent_version: None,
             input_modalities: Some(vec!["text".to_string(), "image".to_string()]),
             base_instructions: None,
             reasoning_levels: None,
@@ -1233,6 +1239,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
             tool_mode: None,
+            multi_agent_version: None,
             input_modalities: Some(vec!["text".to_string()]),
             base_instructions: None,
             reasoning_levels: None,
@@ -1586,6 +1593,7 @@ fn proxy_catalog_profiles_keep_apply_patch_and_disable_original_image_detail() {
         context_window: Some(128_000),
         supports_parallel_tool_calls: None,
         tool_mode: None,
+        multi_agent_version: None,
         input_modalities: None,
         base_instructions: None,
         reasoning_levels: None,
@@ -3249,7 +3257,8 @@ fn third_party_route_rows_share_the_stack_comp_hash() {
 fn catalog_protocol_hash_and_tool_mode_follow_explicit_model_capabilities() {
     let settings = json!({ "modelCatalog": { "models": [
         { "model": "custom-direct", "toolMode": "direct" },
-        { "model": "custom-code-mode", "toolMode": "code_mode_only" }
+        { "model": "custom-code-mode", "toolMode": "code_mode_only" },
+        { "model": "custom-v2", "multiAgentVersion": "v2" }
     ] } });
     let catalog = codex_model_catalog_from_settings(
         &settings,
@@ -3263,6 +3272,9 @@ fn catalog_protocol_hash_and_tool_mode_follow_explicit_model_capabilities() {
     assert_eq!(models[0]["comp_hash"], "cc-switch");
     assert_eq!(models[1]["tool_mode"], "code_mode_only");
     assert_eq!(models[1]["comp_hash"], "cc-switch-code_mode_only");
+    assert_eq!(models[0]["multi_agent_version"], "v1");
+    assert_eq!(models[1]["multi_agent_version"], "v1");
+    assert_eq!(models[2]["multi_agent_version"], "v2");
 }
 
 /// #8676：共用 `comp_hash` 的行切换时不压缩，所以按工具协议分组。镜像官方条目的第三方

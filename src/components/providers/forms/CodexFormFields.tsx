@@ -288,6 +288,9 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
       ? { supportsParallelToolCalls: seed.supportsParallelToolCalls }
       : {}),
     ...(seed?.toolMode ? { toolMode: seed.toolMode } : {}),
+    ...(seed?.multiAgentVersion
+      ? { multiAgentVersion: seed.multiAgentVersion }
+      : {}),
     ...(seed?.inputModalities ? { inputModalities: seed.inputModalities } : {}),
     ...(seed?.baseInstructions
       ? { baseInstructions: seed.baseInstructions }
@@ -409,6 +412,8 @@ function catalogRowsMatchModels(
       (row.supportsParallelToolCalls ?? null) ===
         (incoming.supportsParallelToolCalls ?? null) &&
       (row.toolMode ?? null) === (incoming.toolMode ?? null) &&
+      (row.multiAgentVersion ?? null) ===
+        (incoming.multiAgentVersion ?? null) &&
       (row.baseInstructions ?? "") === (incoming.baseInstructions ?? "") &&
       JSON.stringify(row.inputModalities ?? []) ===
         JSON.stringify(incoming.inputModalities ?? []) &&
@@ -1954,6 +1959,32 @@ export function CodexFormFields({
                               <SelectItem value="code_mode_only">
                                 Code Mode
                               </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </label>
+                        <label className="flex items-center gap-2">
+                          <span>
+                            {t("codexConfig.catalogMultiAgentVersion", {
+                              defaultValue: "子代理协议",
+                            })}
+                          </span>
+                          <Select
+                            value={row.multiAgentVersion ?? "v1"}
+                            onValueChange={(value) =>
+                              handleUpdateCatalogRow(index, {
+                                multiAgentVersion:
+                                  value as CodexCatalogModel["multiAgentVersion"],
+                              })
+                            }
+                          >
+                            <SelectTrigger className="h-8 w-24">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="v1">
+                                Classic (v1)
+                              </SelectItem>
+                              <SelectItem value="v2">v2</SelectItem>
                             </SelectContent>
                           </Select>
                         </label>

@@ -1478,6 +1478,9 @@ struct CodexCatalogModelSpec {
     /// Explicit Codex tool protocol for this model. Absent keeps the
     /// profile/template default, so unknown models are never guessed.
     tool_mode: Option<String>,
+    /// Explicit Codex multi-agent task format. Native third-party rows default
+    /// to classic (`v1`) because v2 task payloads are backend-encrypted.
+    multi_agent_version: Option<String>,
     /// Hidden per-row capability declaration from built-in provider metadata.
     /// When omitted, all catalog profiles consult the shared text-only model
     /// registry and otherwise default to `["text", "image"]`.
@@ -1553,6 +1556,13 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             .map(str::trim)
             .filter(|mode| matches!(*mode, "direct" | "code_mode_only"))
             .map(str::to_string);
+        let multi_agent_version = model_config
+            .get("multiAgentVersion")
+            .or_else(|| model_config.get("multi_agent_version"))
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|version| matches!(*version, "v1" | "v2"))
+            .map(str::to_string);
         let input_modalities = model_config
             .get("inputModalities")
             .or_else(|| model_config.get("input_modalities"))
@@ -1602,6 +1612,7 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             context_window,
             supports_parallel_tool_calls,
             tool_mode,
+            multi_agent_version,
             input_modalities,
             base_instructions,
             reasoning_levels,
@@ -2813,6 +2824,13 @@ fn apply_codex_catalog_protocol_identity(
             if let Some(mode) = spec.tool_mode.as_deref() {
                 obj.insert("tool_mode".to_string(), json!(mode));
             }
+            obj.insert(
+                "multi_agent_version".to_string(),
+                json!(spec
+                    .multi_agent_version
+                    .as_deref()
+                    .unwrap_or(CODEX_CLASSIC_SUBAGENTS)),
+            );
         }
         let comp_hash = match obj.get("tool_mode").and_then(Value::as_str) {
             Some("code_mode_only") => "cc-switch-code_mode_only",
@@ -3430,6 +3448,13 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                         restored["toolMode"] = json!(tool_mode);
                     }
                 }
+                if let Some(version) = entry.get("multi_agent_version").and_then(Value::as_str) {
+                    if version == "v2"
+                        && found.get("multi_agent_version").and_then(Value::as_str) != Some(version)
+                    {
+                        restored["multiAgentVersion"] = json!(version);
+                    }
+                }
                 entries.push(restored);
                 continue;
             }
@@ -3471,6 +3496,9 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
         }
         if let Some(tool_mode) = entry.get("tool_mode").and_then(Value::as_str) {
             obj.insert("toolMode".to_string(), json!(tool_mode));
+        }
+        if entry.get("multi_agent_version").and_then(Value::as_str) == Some("v2") {
+            obj.insert("multiAgentVersion".to_string(), json!("v2"));
         }
         if let Some(modalities) = entry.get("input_modalities").and_then(|v| v.as_array()) {
             let mods: Vec<String> = modalities
