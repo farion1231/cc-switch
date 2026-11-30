@@ -268,35 +268,58 @@ fn models_block(options: Option<&Map<String, Value>>, variants: bool) -> Option<
         &GENAI_EFFORT_LEVELS
     };
     let mut list: Vec<Value> = Vec::new();
+    let mut default_id = default.clone();
     for id in &ids {
         let own = per_model.and_then(|all| all.get(id));
         let entry = model_entry(id, own);
-        if variants {
-            let chosen = own
+        let chosen: Vec<&str> = if variants {
+            let picked = own
                 .and_then(|own| own.get("effortVariants"))
                 .and_then(Value::as_array);
-            let variant_entries: Vec<Value> = levels
+            levels
                 .iter()
+                .copied()
                 .filter(|level| {
-                    chosen.is_some_and(|chosen| chosen.iter().any(|v| v.as_str() == Some(level)))
+                    picked.is_some_and(|picked| picked.iter().any(|v| v.as_str() == Some(level)))
                 })
-                .map(|level| variant_entry(&entry, id, level))
-                .collect();
-            list.push(entry);
-            list.extend(variant_entries);
+                .collect()
         } else {
+            Vec::new()
+        };
+        if chosen.is_empty() {
             list.push(entry);
+            continue;
         }
+        // 有变体就不发原模型：桌面版只把 `<主干> (<档位>)` 收进一行，原模型名不带档位，
+        // 会单独多出一行。默认模型改指它的默认档位。
+        if *id == default {
+            let level = default_effort(own, &chosen);
+            default_id = format!("{id}{EFFORT_MARKER}{level}");
+        }
+        list.extend(chosen.iter().map(|level| variant_entry(&entry, id, level)));
     }
-    Some(json!({ "defaultModelId": default, "list": list }))
+    Some(json!({ "defaultModelId": default_id, "list": list }))
+}
+
+/// 模型的默认档位：模型选项 `defaultEffort` 选的（要在发布的档位里），没选按 medium、high、
+/// 第一个档位的顺序取。`chosen` 非空。
+fn default_effort<'a>(own: Option<&Value>, chosen: &[&'a str]) -> &'a str {
+    let picked = own
+        .and_then(|own| own.get("defaultEffort"))
+        .and_then(Value::as_str);
+    [picked, Some("medium"), Some("high")]
+        .into_iter()
+        .flatten()
+        .find_map(|level| chosen.iter().copied().find(|c| *c == level))
+        .unwrap_or(chosen[0])
 }
 
 /// 推理强度变体的条目：沿用原模型的选项，ID 加 `@<档位>`，显示名是 `<主干> (<档位>)`。
 ///
 /// 桌面版（实测 2.36）把显示名同为 `<主干> (<档位>)`、档位是它认得的词（Low / Medium /
 /// High / XHigh / Max）的模型收成一行，档位放进「Thinking effort」子菜单，同一主干至少两个
-/// 才收。所以主干去掉原名末尾的档位：原名写成 `Gemini 4 Argon (Medium)` 时，原模型和变体
-/// 合成一行。原名不带档位就单独一行，它本来就没锁档位。
+/// 才收。所以主干去掉原名末尾的档位（原名写成 `Gemini 4 Argon (Medium)` 也能收进去）；
+/// 原模型不和变体一起发布（见 [`models_block`]）。
 fn variant_entry(base: &Value, id: &str, level: &str) -> Value {
     let mut entry = base.as_object().cloned().unwrap_or_default();
     let name = entry
@@ -383,12 +406,15 @@ fn user_headers(options: Option<&Map<String, Value>>) -> Vec<(String, String)> {
 /// 认 `displayName`、`inputTokenLimit`、`outputTokenLimit`、`thinking`。
 pub fn genai_model_list(settings: &Value) -> Option<Value> {
     let block = models_block(settings.get("gateway").and_then(Value::as_object), true)?;
-    let default = block.get("defaultModelId").and_then(Value::as_str);
+    let base_of =
+        |id: &'_ str| split_effort_marker(id).map_or(id.to_string(), |(base, _)| base.to_string());
+    let default = block
+        .get("defaultModelId")
+        .and_then(Value::as_str)
+        .map(base_of);
     let mut entries: Vec<&Value> = block.get("list")?.as_array()?.iter().collect();
-    entries.sort_by_key(|entry| {
-        let id = entry.get("modelId").and_then(Value::as_str);
-        id.map(|id| split_effort_marker(id).map_or(id, |(base, _)| base)) != default
-    });
+    entries
+        .sort_by_key(|entry| entry.get("modelId").and_then(Value::as_str).map(base_of) != default);
     Some(json!({ "models": genai_models_of(entries.into_iter()) }))
 }
 
@@ -663,12 +689,13 @@ mod tests {
         // 直连不写变体：agy 不认后缀，上游也不认带 @ 的名字。
         let direct = AgyProjection::of(&row(WIRE_OPENAI), false);
         assert_eq!(direct.top["models"]["list"].as_array().unwrap().len(), 2);
-        // openai：契约带变体，按档位强弱排，紧跟原模型。
+        // openai：契约只带变体、不带原模型，按档位强弱排；默认模型指向它的默认档位（没选
+        // medium、high 时取第一个）。
         let contract = AgyProjection::proxy_contract(&direct, "http://127.0.0.1:1", "T");
+        assert_eq!(contract.top["models"]["defaultModelId"], "a@low");
         assert_eq!(
             contract.top["models"]["list"],
             json!([
-                {"modelId": "a", "displayName": "A", "maxTokens": 128000},
                 {"modelId": "a@low", "displayName": "A (Low)", "maxTokens": 128000},
                 {"modelId": "a@xhigh", "displayName": "A (XHigh)", "maxTokens": 128000},
                 {"modelId": "a@max", "displayName": "A (Max)", "maxTokens": 128000},
@@ -685,7 +712,44 @@ mod tests {
             .iter()
             .map(|model| model["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names, ["models/a", "models/a@low", "models/b"]);
+        assert_eq!(names, ["models/a@low", "models/b"]);
+    }
+
+    #[test]
+    fn default_model_points_at_its_default_effort() {
+        let row = |options: Value| {
+            relay(json!({
+                "wireProtocol": "openai",
+                "models": ["a", "b"],
+                "modelOptions": {"a": options},
+            }))
+        };
+        let default_of = |options: Value| {
+            AgyProjection::of(&row(options), false)
+                .route_models
+                .unwrap()["defaultModelId"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        // 选了默认档位就用它
+        assert_eq!(
+            default_of(
+                json!({"effortVariants": ["low", "medium", "high"], "defaultEffort": "high"})
+            ),
+            "a@high"
+        );
+        // 没选、或选的不在发布的档位里：medium，其次 high
+        assert_eq!(
+            default_of(json!({"effortVariants": ["low", "medium", "high"]})),
+            "a@medium"
+        );
+        assert_eq!(
+            default_of(json!({"effortVariants": ["low", "high", "max"], "defaultEffort": "xhigh"})),
+            "a@high"
+        );
+        // 没变体的照旧指原模型
+        assert_eq!(default_of(json!({})), "a");
     }
 
     #[test]
@@ -704,14 +768,7 @@ mod tests {
             .iter()
             .map(|model| model["displayName"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(
-            names,
-            [
-                "Gemini 4 Argon (Medium)",
-                "Gemini 4 Argon (Low)",
-                "Gemini 4 Argon (High)"
-            ]
-        );
+        assert_eq!(names, ["Gemini 4 Argon (Low)", "Gemini 4 Argon (High)"]);
     }
 
     #[test]

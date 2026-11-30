@@ -591,7 +591,13 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
             }),
             Some(_) => false,
         };
-        if !levels_ok {
+        let default_ok = match options.get("defaultEffort") {
+            None | Some(Value::Null) => true,
+            Some(level) => level
+                .as_str()
+                .is_some_and(|level| EFFORT_LEVELS.contains(&level)),
+        };
+        if !levels_ok || !default_ok {
             return Err(invalid(
                 model,
                 "推理强度档位只能是 low、medium、high、xhigh、max",
@@ -737,6 +743,10 @@ mod tests {
         assert!(!check(json!({"supportsThinking": "yes"})));
         assert!(check(json!({"effortVariants": ["low", "max"]})));
         assert!(!check(json!({"effortVariants": ["ultra"]})));
+        assert!(check(
+            json!({"effortVariants": ["low"], "defaultEffort": "low"})
+        ));
+        assert!(!check(json!({"defaultEffort": "ultra"})));
         assert!(!check(json!({"effortVariants": "high"})));
         assert!(!check(json!("m")));
     }

@@ -2067,15 +2067,11 @@ mod tests {
                 .iter()
                 .map(|entry| entry["modelId"].as_str().unwrap())
                 .collect();
-            // 默认那家的模型不带前缀（就是路由模式的那张表），变体紧跟原模型
-            assert_eq!(
-                ids,
-                ["ccs-rc--gemini-3.5-flash", "ccs-rc--gemini-3.5-flash@high"]
-            );
-            assert_eq!(published[0]["displayName"], "gemini-3.5-flash name（RC）");
+            // 默认那家的模型不带前缀（就是路由模式的那张表）；有变体的只发变体
+            assert_eq!(ids, ["ccs-rc--gemini-3.5-flash@high"]);
             // 档位在供应商名后面，桌面版才收得成一行
             assert_eq!(
-                published[1]["displayName"],
+                published[0]["displayName"],
                 "gemini-3.5-flash name（RC） (High)"
             );
             assert_eq!(published[0]["maxTokens"], 128000);

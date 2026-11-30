@@ -254,10 +254,8 @@ fn agy_stack_mode_publishes_members_that_speak_the_default_protocol() {
         .iter()
         .map(|entry| entry["modelId"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(
-        published,
-        ["ccs-relay-b--model-b", "ccs-relay-b--model-b@high"]
-    );
+    // 有推理强度变体的模型只发变体，不另发原模型
+    assert_eq!(published, ["ccs-relay-b--model-b@high"]);
     for (id, needle) in [("deepseek", "protocol"), ("keyless", "API key")] {
         let error = set(id, true).expect_err(id);
         assert!(error.message.contains(needle), "{id}: {}", error.message);

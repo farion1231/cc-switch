@@ -31,6 +31,7 @@ import { fillAgyModel, metadataFilledAnything } from "./modelMetadataFill";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
 import { ModelDropdown } from "./shared";
+import { ReasoningLevelsPicker } from "./shared/ReasoningLevelsPicker";
 
 /** 没填地址的 Key 卡走 Google 自己的 Gemini API（同后端 `GOOGLE_GEMINI_API_URL`） */
 const GOOGLE_GEMINI_API_URL = "https://generativelanguage.googleapis.com";
@@ -63,10 +64,13 @@ export interface AgyModelRow {
   /** `maxOutputTokens`：输出上限；agy 不认识的模型族不填只有 4096 */
   maxOutputTokens?: string;
   /**
-   * `effortVariants`：路由模式下额外发布成 `<模型>@<档位>` 的档位，代理去掉标记、覆盖强度。
+   * `effortVariants`：路由模式下发布成 `<模型>@<档位>` 的档位（有档位时不再发布原模型），
+   * 代理去掉标记、覆盖强度。
    * 换成 genai 后用不到的 xhigh / max 照旧保留（后端发布时跳过），换回 openai 还在。
    */
   effortVariants?: EffortLevel[];
+  /** `defaultEffort`：这个模型是默认模型时，路由下默认选的档位；没选后端按 medium、high、第一个取 */
+  defaultEffort?: EffortLevel;
   /**
    * 这个模型选项里表单不管的键，原样写回。`supportsThinking` 也在这里：
    * agy 1.5.20 打开它只是默认发 low、运行中（/effort、桌面版）调不了，
@@ -104,8 +108,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 function rowFields(options: unknown): Omit<AgyModelRow, "rowId" | "id"> {
   if (!isRecord(options)) return {};
-  const { displayName, maxTokens, maxOutputTokens, effortVariants, ...extra } =
-    options;
+  const {
+    displayName,
+    maxTokens,
+    maxOutputTokens,
+    effortVariants,
+    defaultEffort,
+    ...extra
+  } = options;
   const limit = (value: unknown) =>
     typeof value === "number" && value > 0 ? String(value) : undefined;
   return {
@@ -115,6 +125,7 @@ function rowFields(options: unknown): Omit<AgyModelRow, "rowId" | "id"> {
     effortVariants: Array.isArray(effortVariants)
       ? EFFORT_LEVELS.filter((level) => effortVariants.includes(level))
       : undefined,
+    defaultEffort: isEffortLevel(defaultEffort) ? defaultEffort : undefined,
     extra: Object.keys(extra).length > 0 ? extra : undefined,
   };
 }
@@ -235,6 +246,9 @@ function rowOptions(row: AgyModelRow): Record<string, unknown> | undefined {
   }
   const levels = row.effortVariants?.filter(isEffortLevel) ?? [];
   if (levels.length > 0) options.effortVariants = levels;
+  if (row.defaultEffort && levels.includes(row.defaultEffort)) {
+    options.defaultEffort = row.defaultEffort;
+  }
   return Object.keys(options).length > 0 ? options : undefined;
 }
 
@@ -337,7 +351,7 @@ export function AgyGatewayFields({
         const row = current.models.find((other) => other.rowId === rowId);
         // 补全晚到时这一行可能已经删了或改成别的模型
         if (!row || row.id.trim() !== id) return false;
-        const filled = fillAgyModel(row, metadata);
+        const filled = fillAgyModel(row, metadata, EFFORT_LEVELS);
         if (!metadataFilledAnything(row, filled)) return false;
         const next = {
           ...current,
@@ -351,21 +365,30 @@ export function AgyGatewayFields({
       { silent },
     );
 
-  const setRows = (models: AgyModelRow[]) => commit({ ...value, models });
+  // 按 ref 里最新的草稿改：同一次点击连着改两次（改档位、清默认档位）时后一次不覆盖前一次。
+  const setRows = (models: AgyModelRow[]) =>
+    commit({ ...valueRef.current, models });
   const updateRow = (rowId: string, patch: Partial<AgyModelRow>) =>
     setRows(
-      value.models.map((row) =>
+      valueRef.current.models.map((row) =>
         row.rowId === rowId ? { ...row, ...patch } : row,
       ),
     );
   const effortLevels: readonly EffortLevel[] =
     value.wireProtocol === "openai" ? EFFORT_LEVELS : GENAI_EFFORT_LEVELS;
-  const toggleEffort = (row: AgyModelRow, level: EffortLevel) => {
-    const chosen = new Set(row.effortVariants ?? []);
-    if (chosen.has(level)) chosen.delete(level);
-    else chosen.add(level);
+  // 当前协议用不到的档位（genai 下的 xhigh / max）不在下拉里，改选时照旧保留。
+  const setEffortVariants = (
+    row: AgyModelRow,
+    picked: string[] | undefined,
+  ) => {
+    const chosen = new Set<string>([
+      ...(row.effortVariants ?? []).filter(
+        (level) => !effortLevels.includes(level),
+      ),
+      ...(picked ?? []),
+    ]);
     updateRow(row.rowId, {
-      effortVariants: EFFORT_LEVELS.filter((other) => chosen.has(other)),
+      effortVariants: EFFORT_LEVELS.filter((level) => chosen.has(level)),
     });
   };
   const toggleExpanded = (rowId: string) =>
@@ -550,7 +573,20 @@ export function AgyGatewayFields({
 
                   {isExpanded && (
                     <div className="ml-10 space-y-2 border-l border-border pl-3">
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div className="hidden grid-cols-4 gap-2 px-1 text-xs font-medium text-fg-2 sm:grid">
+                        <span>{t("provider.form.agy.displayName")}</span>
+                        <span>{t("provider.form.agy.contextWindow")}</span>
+                        <span>{t("provider.form.agy.maxOutputTokens")}</span>
+                        <span className="flex items-center gap-0.5">
+                          {t("provider.form.agy.effortVariants")}
+                          <HelpTip
+                            title={t("provider.form.agy.effortVariants")}
+                          >
+                            {t("provider.form.agy.effortVariantsHelp")}
+                          </HelpTip>
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
                         <Input
                           value={row.displayName ?? ""}
                           onChange={(event) =>
@@ -570,7 +606,7 @@ export function AgyGatewayFields({
                             })
                           }
                           inputMode="numeric"
-                          placeholder={t("provider.form.agy.contextWindow")}
+                          placeholder="1048576"
                           aria-label={t("provider.form.agy.contextWindow")}
                           autoComplete="off"
                         />
@@ -582,9 +618,29 @@ export function AgyGatewayFields({
                             })
                           }
                           inputMode="numeric"
-                          placeholder={t("provider.form.agy.maxOutputTokens")}
+                          placeholder="65536"
                           aria-label={t("provider.form.agy.maxOutputTokens")}
                           autoComplete="off"
+                        />
+                        <ReasoningLevelsPicker
+                          options={effortLevels}
+                          levels={row.effortVariants}
+                          defaultLevel={row.defaultEffort}
+                          // 默认档位只对默认模型（第一行）有用
+                          onDefaultLevelChange={
+                            index === 0
+                              ? (level) =>
+                                  updateRow(row.rowId, {
+                                    defaultEffort: isEffortLevel(level)
+                                      ? level
+                                      : undefined,
+                                  })
+                              : undefined
+                          }
+                          onLevelsChange={(levels) =>
+                            setEffortVariants(row, levels)
+                          }
+                          ariaLabel={t("provider.form.agy.effortVariants")}
                         />
                       </div>
                       <p
@@ -596,30 +652,6 @@ export function AgyGatewayFields({
                         {issue
                           ? t(AGY_MODEL_ISSUE_KEYS[issue])
                           : t("provider.form.agy.limitsHelp")}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-medium text-fg-2">
-                          {t("provider.form.agy.effortVariants")}
-                        </span>
-                        {effortLevels.map((level) => {
-                          const on = row.effortVariants?.includes(level);
-                          return (
-                            <Button
-                              key={level}
-                              type="button"
-                              variant={on ? "secondary" : "outline"}
-                              size="sm"
-                              aria-pressed={!!on}
-                              className="h-6 px-2 font-mono text-xs"
-                              onClick={() => toggleEffort(row, level)}
-                            >
-                              {level}
-                            </Button>
-                          );
-                        })}
-                      </div>
-                      <p className="text-caption text-fg-2">
-                        {t("provider.form.agy.effortVariantsHelp")}
                       </p>
                     </div>
                   )}

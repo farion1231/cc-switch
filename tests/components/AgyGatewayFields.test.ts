@@ -9,6 +9,8 @@ import {
 } from "@/components/providers/forms/AgyGatewayFields";
 import { fillAgyModel } from "@/components/providers/forms/modelMetadataFill";
 
+const LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+
 const row = (fields: Partial<AgyModelRow>): AgyModelRow => ({
   rowId: "r",
   id: "m",
@@ -130,6 +132,25 @@ describe("Antigravity gateway draft", () => {
     expect(agyGatewayToSettings(draft)?.modelOptions).toBeUndefined();
   });
 
+  it("keeps the default effort only while it is one of the chosen levels", () => {
+    const draft = agyGatewayFromSettings({
+      gateway: {
+        models: ["m"],
+        modelOptions: {
+          m: { effortVariants: ["low", "high"], defaultEffort: "high" },
+        },
+      },
+    });
+    expect(draft.models[0].defaultEffort).toBe("high");
+    expect(agyGatewayToSettings(draft)?.modelOptions).toEqual({
+      m: { effortVariants: ["low", "high"], defaultEffort: "high" },
+    });
+    draft.models[0].effortVariants = ["low"];
+    expect(agyGatewayToSettings(draft)?.modelOptions).toEqual({
+      m: { effortVariants: ["low"] },
+    });
+  });
+
   it("leaves no gateway object when every option is the default", () => {
     const draft = agyGatewayFromSettings({ env: {} });
     expect(draft.wireProtocol).toBe("genai");
@@ -176,11 +197,15 @@ describe("Antigravity model limits", () => {
 
   it("fills limits from metadata and caps output at half the context", () => {
     expect(
-      fillAgyModel(row({}), {
-        contextWindow: 128000,
-        maxOutputTokens: 128000,
-        reasoning: true,
-      }),
+      fillAgyModel(
+        row({}),
+        {
+          contextWindow: 128000,
+          maxOutputTokens: 128000,
+          reasoning: true,
+        },
+        LEVELS,
+      ),
     ).toEqual({
       rowId: "r",
       id: "m",
@@ -189,10 +214,48 @@ describe("Antigravity model limits", () => {
     });
     // 用户填过的不动
     expect(
-      fillAgyModel(row({ maxTokens: "400000", maxOutputTokens: "1000" }), {
-        contextWindow: 200000,
-        maxOutputTokens: 64000,
-      }),
+      fillAgyModel(
+        row({ maxTokens: "400000", maxOutputTokens: "1000" }),
+        {
+          contextWindow: 200000,
+          maxOutputTokens: 64000,
+        },
+        LEVELS,
+      ),
     ).toMatchObject({ maxTokens: "400000", maxOutputTokens: "1000" });
+  });
+
+  it("fills thinking levels agy knows, in canonical order", () => {
+    // Gemini 的 minimal agy 不认，丢掉
+    expect(
+      fillAgyModel(
+        row({}),
+        {
+          reasoningEfforts: ["high", "minimal", "low", "medium"],
+        },
+        LEVELS,
+      ).effortVariants,
+    ).toEqual(["low", "medium", "high"]);
+    // genai 用不到的 max 照存，后端发布时跳过
+    expect(
+      fillAgyModel(
+        row({}),
+        { reasoningEfforts: ["low", "high", "max"] },
+        LEVELS,
+      ).effortVariants,
+    ).toEqual(["low", "high", "max"]);
+    // 用户选过的不动；一个都对不上不写
+    expect(
+      fillAgyModel(
+        row({ effortVariants: ["high"] }),
+        {
+          reasoningEfforts: ["low", "medium", "high"],
+        },
+        LEVELS,
+      ).effortVariants,
+    ).toEqual(["high"]);
+    expect(
+      fillAgyModel(row({}), { reasoningEfforts: ["none"] }, LEVELS),
+    ).not.toHaveProperty("effortVariants");
   });
 });
