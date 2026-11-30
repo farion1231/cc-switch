@@ -5135,7 +5135,8 @@
       "restored": "已恢復原來的 CodeBuddy 登入。",
       "restoreFailed": "沒能恢復原來的登入（CodeBuddy 可能正在寫入登入檔）。可以在授權中心重新登入，或在終端機裡登入。"
     }
-  },  "trae": {
+  },
+  "trae": {
     "empty": {
       "title": "No Trae models yet",
       "description": "Add a Trae custom model with the + button in the top-right corner. Models you added to ~/.trae/models.json appear here automatically."
@@ -5152,6 +5153,19 @@
     "jsonHint": "One model entry in models.json (its id comes from Model ID above). Trae reloads the file on its own after you save.",
     "official": {
       "presetName": "Trae Official"
+    },
+    "account": {
+      "title": "Trae 帳號",
+      "empty": "還沒有 Trae 帳號。新增一個 API Key 來管理供應商端點。",
+      "add": "新增帳號",
+      "remove": "刪除帳號",
+      "switch": "切換到此帳號",
+      "current": "使用中",
+      "name": "名稱",
+      "url": "端點",
+      "key": "API Key",
+      "switched": "Trae 現在使用這個帳號。",
+      "loadFailed": "無法載入 Trae 帳號。"
     }
   },
   "dsh": {
@@ -5278,4 +5292,3 @@
     }
   }
 }
-

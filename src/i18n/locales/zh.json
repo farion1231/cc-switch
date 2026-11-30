@@ -5135,7 +5135,8 @@
       "restored": "已恢复原来的 CodeBuddy 登录。",
       "restoreFailed": "没能恢复原来的登录（CodeBuddy 可能正在写登录文件）。可以在授权中心重新登录，或在终端里登录。"
     }
-  },  "trae": {
+  },
+  "trae": {
     "empty": {
       "title": "还没有 Trae 模型",
       "description": "用右上角的 + 按钮添加 Trae 自定义模型。你已写入 ~/.trae/models.json 的模型会自动显示在这里。"
@@ -5152,6 +5153,19 @@
     "jsonHint": "models.json 里的一条模型（其 id 来自上方的「模型 ID」）。保存后 Trae 会自行热加载该文件。",
     "official": {
       "presetName": "Trae 官方"
+    },
+    "account": {
+      "title": "Trae 账号",
+      "empty": "还没有 Trae 账号。添加一个 API Key 来管理供应商端点。",
+      "add": "添加账号",
+      "remove": "删除账号",
+      "switch": "切换到该账号",
+      "current": "使用中",
+      "name": "名称",
+      "url": "端点",
+      "key": "API Key",
+      "switched": "Trae 现在使用这个账号。",
+      "loadFailed": "无法加载 Trae 账号。"
     }
   },
   "dsh": {
@@ -5278,4 +5292,3 @@
     }
   }
 }
-

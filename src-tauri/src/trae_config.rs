@@ -196,6 +196,12 @@ pub(crate) fn remove_provider(id: &str) -> Result<(), AppError> {
     update(&config_path(), id, None)
 }
 
+/// 测试专用：串行化所有 `TRAE_CONFIG_DIR` 的进程级 env 改动。
+/// 多个 trae 相关测试（trae_config / mcp / account）共享同一份 `~/.trae`，
+/// 各自 set/remove `TRAE_CONFIG_DIR` 会互相踩，必须拿同一把锁。
+#[cfg(test)]
+pub static TRAE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;

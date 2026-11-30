@@ -1394,6 +1394,14 @@ pub fn run() {
                 let manager = WorkBuddyAccountManager::new(crate::config::get_app_config_dir());
                 app.manage(commands::WorkBuddyAccountState(Arc::new(manager)));
             }
+            // Trae 账号（API Key 模式；凭据机制未核实，先管理 CC Switch 自己
+            // 维护的命名账号，切换 = 写进 ~/.trae/models.json 的供应商条目）
+            {
+                use crate::services::trae_account::TraeAccountManager;
+                let manager =
+                    TraeAccountManager::new(crate::config::get_app_config_dir());
+                app.manage(commands::TraeAccountState(Arc::new(manager)));
+            }
             // CodeBuddy 官方账号（授权中心收录、切 CodeBuddy 的全局登录）
             {
                 use crate::services::codebuddy_account::CodebuddyAccountManager;
@@ -2038,6 +2046,10 @@ pub fn run() {
             commands::workbuddy_account_prepare_new_login,
             commands::workbuddy_account_open_app,
             commands::workbuddy_account_quota,
+            commands::trae_account_list,
+            commands::trae_account_upsert,
+            commands::trae_account_remove,
+            commands::trae_account_switch,
             commands::codebuddy_account_live,
             commands::codebuddy_account_import_current,
             commands::codebuddy_account_open_login_terminal,

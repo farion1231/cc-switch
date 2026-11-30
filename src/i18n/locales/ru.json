@@ -5135,7 +5135,8 @@
       "restored": "Исходный вход CodeBuddy восстановлен.",
       "restoreFailed": "Не удалось восстановить исходный вход (возможно, CodeBuddy записывает свой файл входа). Войдите снова из раздела «Аккаунты» или терминала."
     }
-  },  "trae": {
+  },
+  "trae": {
     "empty": {
       "title": "No Trae models yet",
       "description": "Add a Trae custom model with the + button in the top-right corner. Models you added to ~/.trae/models.json appear here automatically."
@@ -5152,6 +5153,19 @@
     "jsonHint": "One model entry in models.json (its id comes from Model ID above). Trae reloads the file on its own after you save.",
     "official": {
       "presetName": "Trae Official"
+    },
+    "account": {
+      "title": "Trae accounts",
+      "empty": "No Trae accounts yet. Add an API key to manage a provider endpoint.",
+      "add": "Add account",
+      "remove": "Remove account",
+      "switch": "Switch to this account",
+      "current": "In use",
+      "name": "Name",
+      "url": "Endpoint",
+      "key": "API key",
+      "switched": "Trae is now using this account.",
+      "loadFailed": "Couldn't load Trae accounts."
     }
   },
   "dsh": {
@@ -5278,4 +5292,3 @@
     }
   }
 }
-

@@ -580,8 +580,7 @@ impl McpService {
             AppType::ZCode => mcp::sync_single_server_to_zcode(&server.id, &server.server)?,
             AppType::Qoder => mcp::qoder::sync(&server.id, Some(&server.server))?,
             AppType::Trae => {
-                // Trae MCP 同步尚未实现，先跳过
-                log::debug!("Trae MCP sync not implemented yet, skipping sync");
+                mcp::trae::sync(&server.id, Some(&server.server))?;
             }
         }
         Ok(())
@@ -635,8 +634,7 @@ impl McpService {
             AppType::ZCode => mcp::remove_server_from_zcode(id)?,
             AppType::Qoder => mcp::qoder::sync(id, None)?,
             AppType::Trae => {
-                // Trae MCP 同步尚未实现，先跳过
-                log::debug!("Trae MCP sync not implemented yet, skipping remove");
+            mcp::trae::sync(id, None)?;
             }
         }
         Ok(())
@@ -804,7 +802,8 @@ impl McpService {
             AppType::Copilot => return mcp::copilot::import(state, selection),
             AppType::Codebuddy => return mcp::codebuddy::import(state, selection),
             AppType::Qoder => return mcp::qoder::import(state, selection),
-            AppType::ClaudeDesktop | AppType::OpenClaw | AppType::Trae => return Ok(0),
+            AppType::Trae => return mcp::trae::import(state, selection),
+            AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(0),
         };
 
         let mut temp_config = MultiAppConfig::default();

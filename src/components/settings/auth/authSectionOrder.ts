@@ -79,6 +79,12 @@ export const AUTH_SECTION_META: readonly AuthSectionMeta[] = [
     iconName: "qoder",
     apps: ["qoder"],
   },
+  {
+    target: "trae_account",
+    name: "Trae",
+    iconName: "trae",
+    apps: ["trae"],
+  },
 ];
 
 const KNOWN_AUTH_TARGETS = new Set<string>(

@@ -34,6 +34,7 @@ mod hermes;
 mod json_file;
 pub(crate) mod omp;
 mod opencode;
+pub(crate) mod trae;
 pub(crate) mod validation;
 
 // 重新导出公共 API

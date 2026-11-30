@@ -47,6 +47,7 @@ mod s3_sync;
 mod usage;
 mod webdav_sync;
 mod workbuddy_account;
+mod trae_account;
 mod workspace;
 mod zcode;
 
@@ -102,6 +103,7 @@ pub use s3_sync::*;
 pub use usage::*;
 pub use webdav_sync::*;
 pub use workbuddy_account::*;
+pub use trae_account::*;
 pub use workspace::*;
 pub use zcode::*;
 

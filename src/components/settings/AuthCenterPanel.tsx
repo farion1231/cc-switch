@@ -10,6 +10,7 @@ import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
 import { DshAccountLogin } from "@/components/providers/DshAccount";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
 import { QoderAuthSection } from "@/components/providers/QoderAuthSection";
+import { TraeAccountSection } from "@/components/settings/auth/TraeAccountSection";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
 import { ToggleCard } from "@/components/settings/auth/ToggleCard";
@@ -88,6 +89,7 @@ const AUTH_CARD_RENDERERS: Record<
     <CodebuddyAccountSection helpSide={helpSide} />
   ),
   qoder_oauth: (helpSide) => <QoderAuthSection helpSide={helpSide} />,
+  trae_account: (helpSide) => <TraeAccountSection helpSide={helpSide} />,
 };
 
 function useOrderedAuthCards(pinned: AuthCenterTarget | null | undefined) {
@@ -110,7 +112,7 @@ function useOrderedAuthCards(pinned: AuthCenterTarget | null | undefined) {
 }
 
 /**
- * 授权中心：Claude 官方账号、GitHub Copilot、ChatGPT、xAI、Kimi Code、DeepSeek Harness、WorkBuddy、CodeBuddy、Qoder，一组一张卡片；
+ * 授权中心：Claude 官方账号、GitHub Copilot、ChatGPT、xAI、Kimi Code、DeepSeek Harness、WorkBuddy、CodeBuddy、Qoder、Trae，一组一张卡片；
  * macOS、Windows 上另有 Antigravity 一组（切 agy 的官方登录：macOS 钥匙串、Windows 凭据管理器）。
  * WorkBuddy 收录桌面端登录的快照再切换（macOS 已确认路径，Windows / Linux 按推断路径）。
  * 卡片的顺序和显示跟侧栏的应用设置走（见 `useOrderedAuthCards`）。
@@ -240,3 +242,4 @@ export function AuthCenterPanel({
     </div>
   );
 }
+
