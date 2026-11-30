@@ -3,6 +3,7 @@
 use super::*;
 
 const ALIAS_ID_PREFIX: &str = "alias:";
+const REGISTRY_ALIAS_ID_PREFIX: &str = "alias:skills.sh:";
 const MAX_ALIAS_LEN: usize = 64;
 
 impl SkillService {
@@ -14,10 +15,23 @@ impl SkillService {
     }
 
     pub(super) fn aliased_install_id(skill: &DiscoverableSkill, doc_path: &str) -> String {
+        if let Some(id) = Self::registry_alias_id(skill) {
+            return id;
+        }
         format!(
             "{ALIAS_ID_PREFIX}{}/{}/{}:{doc_path}",
             skill.repo_host, skill.repo_owner, skill.repo_name
         )
+    }
+
+    pub(super) fn registry_alias_id(skill: &DiscoverableSkill) -> Option<String> {
+        // Configured repositories use owner/repo:directory discovery keys.
+        let registry_key = format!(
+            "{}/{}/{}",
+            skill.repo_owner, skill.repo_name, skill.directory
+        );
+        (skill.repo_host == GITHUB_HOST && skill.key.eq_ignore_ascii_case(&registry_key))
+            .then(|| format!("{REGISTRY_ALIAS_ID_PREFIX}{}", skill.key))
     }
 
     fn valid_skill_alias(alias: &str) -> bool {
@@ -51,10 +65,6 @@ impl SkillService {
             .map(|skill| skill.directory.to_ascii_lowercase())
             .collect();
         Self::add_occupied_skill_dirs(ssot, &mut occupied)?;
-        if alias.is_none() && !occupied.contains(&install_name.to_ascii_lowercase()) {
-            return Ok(install_name.to_string());
-        }
-
         Self::add_occupied_skill_dirs(app_dir, &mut occupied)?;
         // The frontend can enable more apps immediately after installing. Reserve
         // their existing folders too, including skills outside CC Switch's database.
@@ -69,12 +79,16 @@ impl SkillService {
                 );
             }
         }
+        if alias.is_none() && !occupied.contains(&install_name.to_ascii_lowercase()) {
+            return Ok(install_name.to_string());
+        }
+
         occupied.extend(
             installed
                 .values()
                 .map(|skill| skill.name.to_ascii_lowercase()),
         );
-        if let Some(alias) = alias {
+        if let Some(alias) = alias.filter(|alias| !alias.is_empty()) {
             if !Self::valid_skill_alias(alias) {
                 return Err(anyhow!(format_skill_error(
                     "INVALID_SKILL_ALIAS",
@@ -108,7 +122,16 @@ impl SkillService {
             let end = base.len().min(MAX_ALIAS_LEN - suffix.len());
             let candidate = format!("{}{suffix}", base[..end].trim_end_matches('-'));
             if Self::valid_skill_alias(&candidate) && !occupied.contains(&candidate) {
-                return Ok(candidate);
+                // An empty alias explicitly confirms the generated suggestion.
+                return if alias.is_some() {
+                    Ok(candidate)
+                } else {
+                    Err(anyhow!(format_skill_error(
+                        "SKILL_ALIAS_REQUIRED",
+                        &[("directory", install_name), ("alias", &candidate)],
+                        None,
+                    )))
+                };
             }
         }
         unreachable!("there are finitely many occupied directory names")
@@ -126,7 +149,11 @@ impl SkillService {
         Ok(())
     }
 
-    pub(super) fn alias_skill_manifest(content: &[u8], alias: &str) -> Result<Vec<u8>> {
+    pub(super) fn alias_skill_manifest(
+        content: &[u8],
+        alias: &str,
+        source_name: &str,
+    ) -> Result<Vec<u8>> {
         let text = std::str::from_utf8(content)?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
@@ -148,14 +175,63 @@ impl SkillService {
         } else {
             (serde_yaml::Mapping::new(), text)
         };
+        let original_name = metadata
+            .get("name")
+            .and_then(serde_yaml::Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(source_name);
+        let body = Self::alias_skill_references(body, original_name, source_name, alias);
         metadata.insert("name".into(), alias.into());
         Ok(format!("---\n{}---\n{body}", serde_yaml::to_string(&metadata)?).into_bytes())
     }
 
-    pub(super) fn apply_skill_alias(source: &Path, alias: &str) -> Result<()> {
+    fn alias_skill_references(
+        body: &str,
+        original_name: &str,
+        source_name: &str,
+        alias: &str,
+    ) -> String {
+        // Rewrite explicit Claude Code / Codex invocations and a named
+        // self-reference in prose. Leave paths and plugin-qualified names alone.
+        static INLINE_CODE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(
+                r"(?i)(?P<self_ref>\binvoke this skill by name \()?(?P<open>`+)(?P<code>[^`\r\n]+)(?P<close>`+)",
+            )
+            .expect("valid inline code pattern")
+        });
+        INLINE_CODE
+            .replace_all(body, |captures: &regex::Captures<'_>| {
+                let code = &captures["code"];
+                let prefix = captures.name("self_ref").map_or("", |m| m.as_str());
+                let (sigil, name) = match code.as_bytes().first() {
+                    Some(b'/' | b'$') => code.split_at(1),
+                    _ => ("", code),
+                };
+                if &captures["open"] == "`"
+                    && &captures["close"] == "`"
+                    && (!sigil.is_empty() || !prefix.is_empty())
+                    && (name == original_name || name == source_name)
+                {
+                    format!("{prefix}`{sigil}{alias}`")
+                } else {
+                    captures[0].to_string()
+                }
+            })
+            .into_owned()
+    }
+
+    pub(super) fn apply_skill_alias(source: &Path, alias: &str, source_name: &str) -> Result<()> {
         let path = source.join("SKILL.md");
-        fs::write(&path, Self::alias_skill_manifest(&fs::read(&path)?, alias)?)?;
+        fs::write(
+            &path,
+            Self::alias_skill_manifest(&fs::read(&path)?, alias, source_name)?,
+        )?;
         Ok(())
+    }
+
+    pub(super) fn saved_skill_doc_path(skill: &InstalledSkill) -> Option<&str> {
+        Self::skill_install_doc_path(skill.readme_url.as_deref()?, skill.repo_branch.as_deref()?)
     }
 
     /// Remove the complete ref from a saved SKILL.md link, including refs with slashes.
