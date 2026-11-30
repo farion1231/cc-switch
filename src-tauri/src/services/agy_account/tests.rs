@@ -481,6 +481,104 @@ mod switching {
     }
 
     #[tokio::test]
+    async fn desktop_login_imports_an_untracked_keychain_login_right_away() {
+        let (_dir, login, manager) = manager();
+        // 桌面端已经登录（钥匙串里有、CC Switch 还没收录）：这次「添加账号」要的就是它，
+        // 第一次轮询直接收录，不用重新登录
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login_desktop().await.unwrap();
+        assert!(start.already_signed_in);
+        // 桌面端模式不动钥匙串：原登录一直有效，不暂存也不写回
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(*login.deletes.lock().unwrap(), 0);
+        assert_eq!(*login.writes.lock().unwrap(), 0);
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.id, "alice");
+        assert_eq!(manager.list().await.len(), 1);
+        assert!(manager.poll_login(&start.flow_id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn desktop_login_keeps_the_keychain_until_the_new_sign_in() {
+        let (_dir, login, manager) = manager();
+        // 当前登录已经是收录过的号：桌面端模式只等新的登录（用户要加的是另一个号）
+        add(&manager, "alice").await;
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login_desktop().await.unwrap();
+        assert!(!start.already_signed_in);
+        // 桌面端模式不动钥匙串：原登录一直有效，不暂存也不写回
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(*login.deletes.lock().unwrap(), 0);
+        assert_eq!(*login.writes.lock().unwrap(), 0);
+        // 现有登录已收进账号表，当前登录不变
+        assert_eq!(manager.list().await.len(), 1);
+        assert_eq!(
+            manager
+                .status()
+                .await
+                .unwrap()
+                .current_account_id
+                .as_deref(),
+            Some("alice")
+        );
+        // 钥匙串没换（refresh token 与开始时相同）：继续等
+        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+
+        // 用户在 Antigravity 桌面端登录了新号：收录，这次登录结束
+        set_live(&login, &agy15_credential("bob", "b1"));
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.id, "email:bob@example.com");
+        assert_eq!(manager.list().await.len(), 2);
+        assert!(manager.poll_login(&start.flow_id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn desktop_login_on_a_fresh_keychain_completes_on_first_sign_in() {
+        let (_dir, login, manager) = manager();
+        let start = manager.start_login_desktop().await.unwrap();
+        assert!(manager.poll_login(&start.flow_id).await.unwrap().is_none());
+
+        // 桌面端首次登录：钥匙串从无到有就收录
+        set_live(&login, &credential("bob", "b1"));
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.id, "bob");
+        assert_eq!(*login.writes.lock().unwrap(), 0, "加号不写钥匙串");
+    }
+
+    #[tokio::test]
+    async fn desktop_login_cancel_does_not_touch_the_keychain() {
+        let (_dir, login, manager) = manager();
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login_desktop().await.unwrap();
+        assert!(manager.cancel_login(&start.flow_id).await);
+        // 没清过钥匙串，取消也不写回，原登录不受影响
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(*login.writes.lock().unwrap(), 0);
+        assert!(!manager.has_pending_login().await);
+    }
+
+    #[tokio::test]
+    async fn desktop_login_reimports_a_dismissed_account_on_explicit_add() {
+        let (_dir, login, manager) = manager();
+        // 用户删过这个号（授权中心里不显示），桌面端还登着它：点「添加账号」就是要把它收回来
+        add(&manager, "alice").await;
+        set_live(&login, &credential("alice", "a1"));
+        manager.remove("alice").await.unwrap();
+        assert_eq!(manager.list().await.len(), 0);
+
+        let start = manager.start_login_desktop().await.unwrap();
+        assert!(start.already_signed_in);
+        // 钥匙串不动；账号表也先不复活（等第一次轮询收录，dismissed 只防 status 的静默复活）
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(manager.list().await.len(), 0);
+
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.id, "alice");
+        assert_eq!(manager.list().await.len(), 1);
+        assert!(manager.poll_login(&start.flow_id).await.is_err());
+    }
+
+    #[tokio::test]
     async fn quota_is_remembered_per_account() {
         let dir = tempfile::tempdir().unwrap();
         let login = Arc::new(MemoryLogin::default());

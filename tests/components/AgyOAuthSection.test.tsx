@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   useManagedAuth: vi.fn(),
   openExternal: vi.fn(),
   openLoginTerminal: vi.fn(() => Promise.resolve()),
+  openDesktop: vi.fn(() => Promise.resolve()),
   authSetDefaultAccount: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     authApi: {
       ...actual.authApi,
       agyAccountOpenLoginTerminal: mocks.openLoginTerminal,
+      agyAccountOpenDesktop: mocks.openDesktop,
       authSetDefaultAccount: mocks.authSetDefaultAccount,
     },
   };
@@ -104,6 +106,8 @@ describe("AgyOAuthSection", () => {
     mocks.openExternal.mockReset();
     mocks.openLoginTerminal.mockReset();
     mocks.openLoginTerminal.mockResolvedValue(undefined);
+    mocks.openDesktop.mockReset();
+    mocks.openDesktop.mockResolvedValue(undefined);
     mocks.authSetDefaultAccount.mockReset();
     mocks.toastError.mockReset();
     mocks.toastSuccess.mockReset();
@@ -209,6 +213,36 @@ describe("AgyOAuthSection", () => {
     await userEvent.click(screen.getByRole("button", { name: "重新打开终端" }));
     expect(mocks.openLoginTerminal).toHaveBeenCalled();
     expect(mocks.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("guides desktop sign-in when no agy CLI exists", async () => {
+    const auth = baseAuth();
+    Object.assign(auth, {
+      isPolling: true,
+      isAddingAccount: true,
+      pollingState: "polling",
+      deviceCode: {
+        provider: "agy_oauth",
+        device_code: "flow",
+        user_code: "",
+        verification_uri: "",
+        expires_in: 600,
+        interval: 2,
+        login_surface: "desktop",
+      },
+    });
+    mocks.useManagedAuth.mockReturnValue(auth);
+    renderSection();
+
+    // 提示切到桌面端登录：不动钥匙串，等桌面端登录的新号
+    expect(screen.getByText(/已改用桌面端登录/)).toBeInTheDocument();
+    expect(screen.queryByText(/已在终端打开 agy/)).not.toBeInTheDocument();
+    // 「打开 Antigravity」走 agy_account_open_desktop，不再开终端
+    await userEvent.click(
+      screen.getByRole("button", { name: "打开 Antigravity" }),
+    );
+    expect(mocks.openDesktop).toHaveBeenCalled();
+    expect(mocks.openLoginTerminal).not.toHaveBeenCalled();
   });
 
   it("shows quota for every account that can still sign in", () => {

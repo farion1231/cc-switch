@@ -70,6 +70,9 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
   const accountLogin = (accountId: string) =>
     accounts.find((account) => account.id === accountId)?.login ?? accountId;
 
+  // 未找到 agy 但装了桌面端时走桌面端登录（后端 start_login_desktop：不动钥匙串，等桌面端登录）
+  const desktopLogin = deviceCode?.login_surface === "desktop";
+
   const confirmRemove = () => {
     const target = removeTarget;
     setRemoveTarget(null);
@@ -123,7 +126,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
       iconName="antigravity"
       help={t("authCenter.group.agyHelp", {
         defaultValue:
-          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会打开终端运行 agy，在 agy 里登录后这里自动收录。额度仅在手动刷新时用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
+          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会打开终端运行 agy，在 agy 里登录后这里自动收录；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录。额度仅在手动刷新时用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
       })}
       helpSide={helpSide}
       accounts={rows}
@@ -164,18 +167,33 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
         completedLogin: lastCompletedLogin,
         onCancel: cancelAuth,
         onRetry: retryAuth,
-        pendingNote: t("authCenter.agy.pendingNote", {
-          defaultValue:
-            "已在终端打开 agy（当前登录已暂存），请按提示登录要添加的账号，完成后这里会自动收录。取消将恢复原来的登录。",
-        }),
-        reopenLabel: t("authCenter.agy.reopenTerminal", {
-          defaultValue: "重新打开终端",
-        }),
-        onReopen: () => {
-          authApi.agyAccountOpenLoginTerminal().catch((e: unknown) => {
-            toast.error(extractErrorMessage(e) || String(e));
-          });
-        },
+        pendingNote: desktopLogin
+          ? t("authCenter.agy.pendingNoteDesktop", {
+              defaultValue:
+                "未检测到 agy CLI，已改用桌面端登录：请在 Antigravity 桌面端登录要添加的账号（当前登录不受影响），完成后这里会自动收录。同一个号重登不算新号，先在桌面端退出再登录。",
+            })
+          : t("authCenter.agy.pendingNote", {
+              defaultValue:
+                "已在终端打开 agy（当前登录已暂存），请按提示登录要添加的账号，完成后这里会自动收录。取消将恢复原来的登录。",
+            }),
+        reopenLabel: desktopLogin
+          ? t("authCenter.agy.openDesktop", {
+              defaultValue: "打开 Antigravity",
+            })
+          : t("authCenter.agy.reopenTerminal", {
+              defaultValue: "重新打开终端",
+            }),
+        onReopen: desktopLogin
+          ? () => {
+              authApi.agyAccountOpenDesktop().catch((e: unknown) => {
+                toast.error(extractErrorMessage(e) || String(e));
+              });
+            }
+          : () => {
+              authApi.agyAccountOpenLoginTerminal().catch((e: unknown) => {
+                toast.error(extractErrorMessage(e) || String(e));
+              });
+            },
       }}
     >
       <ManagedAccountRemoveDialog

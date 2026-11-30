@@ -1,16 +1,49 @@
 //! Antigravity 官方账号的状态与专用命令（加号、切号走授权中心的通用 `auth_*` 命令）。
 
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use tokio::sync::Mutex;
 
+use crate::error::AppError;
 use crate::services::agy_account::AgyAccountManager;
 use crate::services::subscription::SubscriptionQuota;
 
 const TOOL: &str = "agy";
+
+/// `login_surface` 的取值：终端里跑 agy（现有方式）/ Antigravity 桌面端登录。
+pub(crate) const LOGIN_SURFACE_TERMINAL: &str = "terminal";
+pub(crate) const LOGIN_SURFACE_DESKTOP: &str = "desktop";
+
+/// 「添加账号」的登录入口：找到 agy 就在终端里跑（现有方式）；没找到但装了 Antigravity
+/// 桌面端就交给桌面端登录（桌面端 Sign in 与 CLI 共用同一把系统钥匙串，CC Switch 只观察
+/// 收录，不用 agy 的 OAuth 客户端）。都没有时返回 `Missing`。
+pub(crate) enum LoginSurface {
+    /// agy 可执行文件的路径
+    Terminal(PathBuf),
+    /// 已安装 Antigravity 桌面端；`Some` 是能直接启动的入口（exe / `.app` / 二进制），
+    /// `None` 表示只检测到安装痕迹（如用户数据目录），启动交给用户手动。
+    Desktop(Option<PathBuf>),
+    /// 既没有 agy 也没有桌面端
+    Missing,
+}
+
+/// 探测「添加账号」的登录入口（文件系统探测，放阻塞线程里跑）。
+pub(crate) async fn resolve_login_surface() -> LoginSurface {
+    tokio::task::spawn_blocking(|| {
+        if let Some(bin) = crate::agy_config::real_agy_bin() {
+            return LoginSurface::Terminal(bin);
+        }
+        if !crate::agy_config::desktop_status().installed {
+            return LoginSurface::Missing;
+        }
+        LoginSurface::Desktop(crate::agy_config::desktop_launch_target())
+    })
+    .await
+    .unwrap_or(LoginSurface::Missing)
+}
 
 /// 界面上的额度查询在这么短的时间里重复时，直接用上一次 `/usage` 的结果，免得同时起好几个 agy。
 pub(crate) const QUOTA_REUSE_INTERACTIVE: Duration = Duration::from_secs(20);
@@ -57,6 +90,12 @@ pub async fn agy_account_last_quota(
 #[tauri::command]
 pub async fn agy_account_open_login_terminal() -> Result<(), String> {
     open_agy_login_terminal().await
+}
+
+/// 「添加账号」等待中「打开 Antigravity」：启动桌面端，不重置这次登录。
+#[tauri::command]
+pub async fn agy_account_open_desktop() -> Result<(), String> {
+    open_agy_desktop().await
 }
 
 /// 按账号查到的额度写进托盘的缓存（托盘逐个账号显示）。不能切号的平台查的是 agy 自己的
@@ -181,35 +220,9 @@ where
     })
 }
 
-/// 终端里跑的命令：`start_login` 已先收好原登录并暂时清掉钥匙串，所以新开的 `agy` 会直接进登录界面。
-/// 去掉 GUI 进程环境里可能残留的 Key，免得 agy 改走 Key 模式。
-#[cfg_attr(not(windows), allow(dead_code))]
-fn format_windows_login_command(bin: Option<&Path>) -> String {
-    // `.bat` 以 UTF-8 写入且不切代码页，cmd 按控制台代码页（如 CP936）解码会弄乱非 ASCII 路径（#8034）；
-    // 非 ASCII 路径或未定位到二进制时改经纯 ASCII 的 `%LOCALAPPDATA%\agy\bin` 补齐 PATH 后调裸 `agy`。
-    let invocation =
-        match bin.and_then(|path| path.to_str().filter(|s| s.is_ascii()).map(|s| (path, s))) {
-            Some((path, ascii)) => {
-                let is_batch = path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| {
-                        ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
-                    });
-                if is_batch {
-                    // `.bat` 启动器自身和 `call` 都会展开一次 `%`，需要翻倍保留字面 `%`
-                    let escaped = ascii.replace('%', "%%%%");
-                    format!("call \"{escaped}\"")
-                } else {
-                    let escaped = ascii.replace('%', "%%");
-                    format!("\"{escaped}\"")
-                }
-            }
-            None => format!("set \"PATH=%LOCALAPPDATA%\\agy\\bin;%PATH%\" & {TOOL}"),
-        };
-    format!("set \"GEMINI_API_KEY=\" & set \"GOOGLE_GEMINI_BASE_URL=\" & {invocation}")
-}
-
+/// Unix 终端里跑的登录命令：完整路径直呼刚探测到的 `agy`，没探测到时退回裸 `agy` 交给
+/// 用户 shell 的 PATH 解析（探测失败时 shell 里大概率也没有，命令不存在诊断会留在窗口里）。
+/// `env -u` 去掉可能残留的 Key，免得 agy 改走 Key 模式。
 #[cfg_attr(windows, allow(dead_code))]
 fn format_unix_login_command(bin: Option<&Path>) -> String {
     let invocation = match bin {
@@ -222,23 +235,124 @@ fn format_unix_login_command(bin: Option<&Path>) -> String {
     format!("env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL {invocation}")
 }
 
-fn login_command_for(bin: Option<&Path>) -> String {
-    if cfg!(target_os = "windows") {
-        format_windows_login_command(bin)
-    } else {
-        format_unix_login_command(bin)
+/// 打开用户首选终端运行 `agy`，让用户在 agy 自己的界面里登录要添加的账号。
+/// 「重新打开终端」也走这里：现场重新定位 agy（等待期间用户可能刚装好）。
+pub(crate) async fn open_agy_login_terminal() -> Result<(), String> {
+    let bin = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin)
+        .await
+        .map_err(|e| format!("launch task join error: {e}"))?;
+    open_terminal_with_bin(bin).await
+}
+
+/// 用已知路径打开终端运行 `agy`（`start_login` 已先收好原登录并暂时清掉钥匙串，新开的
+/// `agy` 会直接进登录界面）。Windows 直接把 `agy.exe` 完整路径交给终端，不写临时 .bat：
+/// .bat 里的命令要交给 cmd 按 PATH 解析，残留的启动器脚本（如被卸载 CLI 留下的
+/// `agy.cmd`）会把客户端文件重新下载回来；没定位到 `agy.exe` 时直接报错，不开必死终端。
+/// macOS/Linux 仍走启动脚本——探测只认真正的可执行文件，脚本只负责跑它。
+pub(crate) async fn open_terminal_with_bin(bin: Option<PathBuf>) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let Some(bin) = bin else {
+            return Err(AppError::localized(
+                "agy.account.agy_not_found",
+                "未找到 Antigravity CLI（agy）。请先安装它，再点「添加账号」。",
+                "No Antigravity CLI (agy) was found. Install it first, then add the account again.",
+            )
+            .to_string());
+        };
+        // `cmd /K` 的引号规则保不住带 cmd 特殊字符的路径，`%` 还会被当成变量展开。
+        // 这类路径不走 .bat 也不裸 `agy`，直接报错让用户把它装到干净的目录。
+        if let Some(ch) = bin
+            .to_string_lossy()
+            .chars()
+            .find(|c| matches!(c, '&' | '<' | '>' | '(' | ')' | '@' | '^' | '|' | '%'))
+        {
+            return Err(AppError::localized(
+                "agy.account.agy_path_unsupported",
+                format!(
+                    "agy 所在路径含 Windows 终端无法直接执行的字符（{ch}），请把它装到不含这些字符的目录。"
+                ),
+                format!(
+                    "The agy install path contains a character Windows terminals cannot handle directly ({ch}). Install it in a directory without such characters."
+                ),
+            )
+            .to_string());
+        }
+        // 清掉旧凭据环境变量，保证 agy 走自己的登录流程（等价于原 .bat 里的 `set "VAR="`）
+        tokio::task::spawn_blocking(move || {
+            crate::commands::terminal_launch::launch_terminal_command(
+                &bin,
+                &[],
+                &["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
+            )
+        })
+        .await
+        .map_err(|e| format!("launch task join error: {e}"))?
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let command = format_unix_login_command(bin.as_deref());
+        tokio::task::spawn_blocking(move || {
+            crate::commands::terminal_launch::launch_terminal_running(&command, "agy_login")
+        })
+        .await
+        .map_err(|e| format!("launch task join error: {e}"))?
     }
 }
 
-/// 打开用户首选终端运行 `agy`，让用户在 agy 自己的界面里登录要添加的账号。
-pub(crate) async fn open_agy_login_terminal() -> Result<(), String> {
-    tokio::task::spawn_blocking(|| {
-        let bin = crate::agy_config::real_agy_bin();
-        let command = login_command_for(bin.as_deref());
-        crate::commands::terminal_launch::launch_terminal_running(&command, "agy_login")
-    })
-    .await
-    .map_err(|e| format!("launch task join error: {e}"))?
+/// 打开 Antigravity 桌面端，让用户在里面登录要添加的账号（桌面端 Sign in 与 CLI 共用钥匙串）。
+pub(crate) async fn open_agy_desktop() -> Result<(), String> {
+    let target = tokio::task::spawn_blocking(crate::agy_config::desktop_launch_target)
+        .await
+        .map_err(|e| format!("launch task join error: {e}"))?;
+    open_desktop_with_target(target).await
+}
+
+/// 用已知的启动入口打开桌面端；`None` 表示没探测到能直接启动的路径（macOS 试按名字打开，
+/// 其它平台交给用户手动打开）。
+pub(crate) async fn open_desktop_with_target(target: Option<PathBuf>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || launch_desktop_app(target.as_deref()))
+        .await
+        .map_err(|e| format!("launch task join error: {e}"))?
+}
+
+fn launch_desktop_app(target: Option<&Path>) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let spawn_detached = |mut command: Command| -> Result<(), String> {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command.spawn().map(|_| ()).map_err(|error| {
+            AppError::localized(
+                "agy.account.desktop_launch_failed",
+                format!("启动 Antigravity 桌面端失败: {error}"),
+                format!("Failed to launch the Antigravity desktop app: {error}"),
+            )
+            .to_string()
+        })
+    };
+    if let Some(target) = target {
+        if cfg!(target_os = "macos") {
+            let mut command = Command::new("open");
+            command.arg(target);
+            return spawn_detached(command);
+        }
+        return spawn_detached(Command::new(target));
+    }
+    // 只检测到用户数据目录（装在非标准位置）：macOS 还能按名字交给 LaunchServices，
+    // 其它平台请用户手动打开（界面提示里有说明，登录流程继续）。
+    if cfg!(target_os = "macos") {
+        let mut command = Command::new("open");
+        command.args(["-a", "Antigravity"]);
+        return spawn_detached(command);
+    }
+    Err(AppError::localized(
+        "agy.account.desktop_launch_unavailable",
+        "未能自动启动 Antigravity 桌面端，请手动打开它并在其中登录要添加的账号。",
+        "Could not launch the Antigravity desktop app automatically. Open it manually and sign in there with the account to add.",
+    )
+    .to_string())
 }
 
 #[cfg(test)]
@@ -391,31 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn login_command_resolves_binary_path_and_escapes_special_chars() {
-        assert_eq!(
-            format_windows_login_command(None),
-            r#"set "GEMINI_API_KEY=" & set "GOOGLE_GEMINI_BASE_URL=" & set "PATH=%LOCALAPPDATA%\agy\bin;%PATH%" & agy"#
-        );
-        // 非 ASCII 路径（如中文 Windows 用户名）不写进 UTF-8 `.bat`，退回纯 ASCII 补齐 PATH（#8034）
-        let non_ascii = format_windows_login_command(Some(Path::new(
-            r"C:\Users\林增文\AppData\Local\agy\bin\agy.exe",
-        )));
-        assert!(non_ascii.is_ascii());
-        assert_eq!(
-            non_ascii,
-            r#"set "GEMINI_API_KEY=" & set "GOOGLE_GEMINI_BASE_URL=" & set "PATH=%LOCALAPPDATA%\agy\bin;%PATH%" & agy"#
-        );
-        assert_eq!(
-            format_windows_login_command(Some(Path::new(
-                r"C:\Users\My %User%\AppData\Local\agy\bin\agy.exe"
-            ))),
-            r#"set "GEMINI_API_KEY=" & set "GOOGLE_GEMINI_BASE_URL=" & "C:\Users\My %%User%%\AppData\Local\agy\bin\agy.exe""#
-        );
-        assert_eq!(
-            format_windows_login_command(Some(Path::new(r"C:\Users\My %User%\bin\agy.cmd"))),
-            r#"set "GEMINI_API_KEY=" & set "GOOGLE_GEMINI_BASE_URL=" & call "C:\Users\My %%%%User%%%%\bin\agy.cmd""#
-        );
-
+    fn login_command_escapes_special_chars() {
         assert_eq!(
             format_unix_login_command(None),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL agy"
@@ -424,6 +514,25 @@ mod tests {
             format_unix_login_command(Some(Path::new("/Users/o'neil/.local/bin/agy"))),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL '/Users/o'\\''neil/.local/bin/agy'"
         );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_login_without_agy_fails_instead_of_a_dead_terminal() {
+        // 没定位到 agy.exe（卸载后只剩残留启动器脚本也算没定位）：不再开终端跑裸 `agy`，
+        // 避免 PATH 里的启动器脚本把客户端文件重新下载回来
+        let error = open_terminal_with_bin(None).await.unwrap_err();
+        assert!(error.contains("未找到") && error.contains("agy"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_login_rejects_paths_cmd_cannot_handle_directly() {
+        // 带 cmd 特殊字符的路径不走 .bat 也不裸 agy，直接报错
+        let error = open_terminal_with_bin(Some(PathBuf::from(r"C:\a&b\agy.exe")))
+            .await
+            .unwrap_err();
+        assert!(error.contains("无法直接执行"));
     }
 
     #[test]

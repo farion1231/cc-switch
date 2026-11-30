@@ -149,6 +149,26 @@ pub fn desktop_status() -> AgyDesktopStatus {
     }
 }
 
+/// Antigravity 桌面端能直接启动的入口：检测到的路径是可执行文件（Windows/Linux）或
+/// `.app` bundle（macOS）时返回它；只检测到用户数据目录（桌面端装在非标准位置）时返回
+/// `None`，启动交给用户手动。桌面端登录与 CLI 共用钥匙串，用它给「添加账号」当登录入口。
+pub fn desktop_launch_target() -> Option<PathBuf> {
+    let (path, _) = detect_current_platform_desktop()?;
+    is_launchable_desktop_path(&path).then_some(path)
+}
+
+/// 检测到的路径能不能直接启动：macOS 的 `.app` bundle（目录）、Windows/Linux 的可执行文件。
+fn is_launchable_desktop_path(path: &Path) -> bool {
+    if cfg!(target_os = "macos") {
+        return path.is_dir()
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+    }
+    path.is_file()
+}
+
 fn sanitize_desktop_version(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let version = trimmed
@@ -1077,7 +1097,9 @@ fn resolve_real_agy(
     dirs.push(home.join(".local").join("bin"));
     dirs.extend(system_dirs.iter().cloned());
     let names: &[&str] = if cfg!(windows) {
-        &["agy.exe", "agy.cmd", "agy"]
+        // 只认真正的二进制：`agy.cmd`/`agy` 是启动器脚本（npm 式 shim），CLI 卸载后残留的
+        // 脚本会把客户端文件重新下载回来，既不能当成 agy 还装着，更不能由 CC Switch 拉起。
+        &["agy.exe"]
     } else {
         &["agy"]
     };
@@ -1256,6 +1278,20 @@ mod tests {
             windows_agy_dirs(None, home),
             vec![PathBuf::from("/home/me/.gemini/bin")]
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_resolver_ignores_launcher_script_residue() {
+        // 卸载 agy.exe 后残留的 `agy.cmd`/`agy` 启动器脚本不算 agy：跑它会尝试恢复客户端文件
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let shim_dir = tmp.path().join("shim");
+        fs::create_dir_all(&shim_dir).unwrap();
+        fs::write(shim_dir.join("agy.cmd"), "@echo off\r\nbootstrap\r\n").unwrap();
+        fs::write(shim_dir.join("agy"), "node entry").unwrap();
+        let path = std::env::join_paths([&shim_dir]).unwrap();
+        assert_eq!(resolve_real_agy(&path, &home, &[], false), None);
     }
 
     fn patched(patch: &JsonPatch, before: &str) -> Value {

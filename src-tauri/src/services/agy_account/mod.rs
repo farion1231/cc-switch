@@ -155,6 +155,9 @@ pub struct AgyAccountStatus {
 pub struct LoginStart {
     pub flow_id: String,
     pub expires_in: u64,
+    /// 桌面端模式：开始时钥匙串里就有一份没收录过的登录，第一次轮询会直接收录它，
+    /// 桌面端不需要再登录，也不用打开。
+    pub already_signed_in: bool,
 }
 
 /// 取消或超时且钥匙串仍为空时要写回的原登录。
@@ -163,8 +166,9 @@ struct RestoreLogin {
     account_id: Option<String>,
 }
 
-/// 一次「添加账号」：开始时先把原登录存下来并暂时清掉钥匙串，让新开的 `agy` 直接进登录流程；
-/// 钥匙串变成认得出的新登录（或取消/超时写回原登录）后结束。
+/// 一次「添加账号」：终端模式开始时先把原登录存下来并暂时清掉钥匙串，让新开的 `agy` 直接进
+/// 登录流程；桌面端模式不动钥匙串（登录由 Antigravity 桌面端自己完成，这里只观察）。钥匙串
+/// 变成认得出的新登录（或取消/超时写回原登录）后结束。
 struct PendingLogin {
     baseline: Option<String>,
     restore: Option<RestoreLogin>,
@@ -255,9 +259,23 @@ impl AgyAccountManager {
 
     // ---------- 在 agy 里登录 ----------
 
-    /// 开始「添加账号」：先把 agy 现在登着的号收进账号表（认不出格式就暂存），再暂时清除钥匙串，
-    /// 让新打开的 `agy` 直接进入登录界面。取消、打开终端失败或超时且钥匙串仍为空时自动写回原登录。
+    /// 开始「添加账号」（终端模式）：先把 agy 现在登着的号收进账号表（认不出格式就暂存），
+    /// 再暂时清除钥匙串，让新打开的 `agy` 直接进入登录界面。取消、打开终端失败或超时且
+    /// 钥匙串仍为空时自动写回原登录。
     pub async fn start_login(&self) -> Result<LoginStart, AppError> {
+        self.start_login_inner(true).await
+    }
+
+    /// 开始「添加账号」（桌面端模式）：没找到 agy 但装了 Antigravity 桌面端时，登录由桌面端
+    /// 自己完成——桌面端 Sign in 与 CLI 共用同一把系统钥匙串，这里只读钥匙串等它变化。
+    /// 不暂存、不清除、也不写回：原来的登录一直有效。钥匙串里已经是没收录过的登录时，
+    /// 第一次轮询就直接收录它（桌面端已有登录不用重新登，见 `already_signed_in`）；
+    /// 同一个收录过的号重登（refresh token 没变）不会结束，先在桌面端退出再登录才行。
+    pub async fn start_login_desktop(&self) -> Result<LoginStart, AppError> {
+        self.start_login_inner(false).await
+    }
+
+    async fn start_login_inner(&self, clear_keychain: bool) -> Result<LoginStart, AppError> {
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
         }
@@ -267,32 +285,59 @@ impl AgyAccountManager {
             .await
             .drain()
             .find_map(|(_, entry)| entry.restore);
-        let (baseline, restore, saw_logged_out) = {
+        let (baseline, restore, saw_logged_out, already_signed_in) = {
             let mut store = self.store.lock().await;
             let (raw, live) = self.read_live_with_raw(&store, true).await?;
             if let Some(raw_value) = raw {
                 let baseline = live.fingerprint();
-                if let LiveLogin::Unrecognized(raw_str) = &live {
-                    self.stash_unrecognized(raw_str)?;
-                }
-                let (current, changed) = absorb(&mut store, live, true);
+                // 桌面端模式：钥匙串里已有的登录还没收录过时（用户删过的号也算没收录——
+                // 点「添加账号」就是要收录这份登录，被删过的也收回来），这次「添加账号」
+                // 要的就是它——baseline 置空，第一次轮询就直接收录，不用再登录；只有
+                // 已收录的号才等新登录。
+                let fresh_desktop_login = match &live {
+                    LiveLogin::Known { credential, .. } => {
+                        !clear_keychain && !is_managed_login(&store, credential)
+                    }
+                    _ => false,
+                };
+                let (current, changed) = if clear_keychain {
+                    if let LiveLogin::Unrecognized(raw_str) = &live {
+                        self.stash_unrecognized(raw_str)?;
+                    }
+                    // 钥匙串里的登录马上要删掉：被用户删过的号也得收进账号表，免得弄丢
+                    absorb(&mut store, live, true)
+                } else {
+                    // 桌面端模式：登录留在钥匙串里，不用暂存；被用户删过的号也不因此复活
+                    absorb(&mut store, live, false)
+                };
                 if changed {
                     self.persist(&store)?;
                 }
-                let login = Arc::clone(&self.login);
-                run_blocking(move || login.delete()).await?;
-                remember(&store, Some(None));
-                (
-                    baseline,
-                    Some(RestoreLogin {
-                        raw: raw_value,
-                        account_id: current,
-                    }),
-                    true,
-                )
+                if clear_keychain {
+                    let login = Arc::clone(&self.login);
+                    run_blocking(move || login.delete()).await?;
+                    remember(&store, Some(None));
+                    (
+                        baseline,
+                        Some(RestoreLogin {
+                            raw: raw_value,
+                            account_id: current,
+                        }),
+                        true,
+                        false,
+                    )
+                } else {
+                    remember(&store, Some(current.clone()));
+                    (
+                        if fresh_desktop_login { None } else { baseline },
+                        carried_restore,
+                        false,
+                        fresh_desktop_login,
+                    )
+                }
             } else {
                 let has_restore = carried_restore.is_some();
-                (None, carried_restore, has_restore)
+                (None, carried_restore, has_restore, false)
             }
         };
         let flow_id = uuid::Uuid::new_v4().to_string();
@@ -309,11 +354,12 @@ impl AgyAccountManager {
         Ok(LoginStart {
             flow_id,
             expires_in: LOGIN_TIMEOUT.as_secs(),
+            already_signed_in,
         })
     }
 
     /// 钥匙串里还是开始时那份（或没登录）时返回 `Ok(None)`；换成认得出的登录（或观察到登出后
-    /// 重新登录同一账号）就收录、同步回退文件与 Desktop scope 并返回它。
+    /// 重新登录同一账号，或开始时就有没收录过的登录）就收录、同步回退文件与 Desktop scope 并返回它。
     pub async fn poll_login(&self, flow_id: &str) -> Result<Option<AgyAccount>, AppError> {
         let (baseline, saw_logged_out) = {
             let mut pending = self.pending.lock().await;
@@ -870,6 +916,18 @@ fn identify(store: &StoreFile, credential: &Value) -> Option<identity::IdentityC
             picture: None,
         }),
     }
+}
+
+/// 钥匙串里这份登录是不是已收录的号（用户删过的不算：dismissed 只防 status 的静默复活，
+/// 点「添加账号」是显式要收录这份登录，被删过的也收回）。已收录的号才等新的登录。
+fn is_managed_login(store: &StoreFile, credential: &Value) -> bool {
+    let Some(claims) = identify(store, credential) else {
+        return false;
+    };
+    let Some(sub) = claims.sub.as_deref() else {
+        return false;
+    };
+    store.accounts.contains_key(sub)
 }
 
 fn login_ended() -> AppError {
