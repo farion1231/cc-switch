@@ -86,10 +86,14 @@ pub async fn agy_account_last_quota(
     Ok(state.0.last_quota(&account_id).await)
 }
 
-/// 「添加账号」等待中「重新打开终端」：只再开一个终端，不重置这次登录。
+/// 「添加账号」等待中「重新打开终端」：只再开一个终端，不重置这次登录。新终端换一个退出码文件，
+/// 旧终端之后退出不会把这次登录判成失败。
 #[tauri::command]
-pub async fn agy_account_open_login_terminal() -> Result<(), String> {
-    open_agy_login_terminal().await
+pub async fn agy_account_open_login_terminal(
+    state: tauri::State<'_, AgyAccountState>,
+) -> Result<(), String> {
+    let exit_file = state.0.renew_login_exit_file().await;
+    open_agy_login_terminal(exit_file).await
 }
 
 /// 「添加账号」等待中「打开 Antigravity」：启动桌面端，不重置这次登录。
@@ -223,8 +227,9 @@ where
 /// Unix 终端里跑的登录命令：完整路径直呼刚探测到的 `agy`，没探测到时退回裸 `agy` 交给
 /// 用户 shell 的 PATH 解析（探测失败时 shell 里大概率也没有，命令不存在诊断会留在窗口里）。
 /// `env -u` 去掉可能残留的 Key，免得 agy 改走 Key 模式。
+/// `proxy_vars` 是要带进终端的全局代理环境变量（见 [`login_proxy_vars`]）。
 #[cfg_attr(windows, allow(dead_code))]
-fn format_unix_login_command(bin: Option<&Path>) -> String {
+fn format_unix_login_command(bin: Option<&Path>, proxy_vars: &[(&str, String)]) -> String {
     let invocation = match bin {
         Some(path) => {
             let escaped = path.to_string_lossy().replace('\'', "'\\''");
@@ -232,24 +237,51 @@ fn format_unix_login_command(bin: Option<&Path>) -> String {
         }
         None => TOOL.to_string(),
     };
-    format!("env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL {invocation}")
+    let mut parts = vec!["env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL".to_string()];
+    for (key, value) in proxy_vars {
+        let escaped = value.replace('\'', "'\\''");
+        parts.push(format!("{key}='{escaped}'"));
+    }
+    parts.push(invocation);
+    parts.join(" ")
+}
+
+/// Go 版 agy 不读系统代理：CC Switch 设了全局代理时，登录终端里也带上（含 SOCKS5）。
+/// 用户环境里已经设了的变量不覆盖。
+fn login_proxy_vars() -> Vec<(&'static str, String)> {
+    crate::proxy::http_client::get_current_proxy_url()
+        .map(|url| {
+            crate::services::claude_account::login::global_proxy_env(&url, true, |key| {
+                std::env::var_os(key).is_some()
+            })
+        })
+        .unwrap_or_default()
 }
 
 /// 打开用户首选终端运行 `agy`，让用户在 agy 自己的界面里登录要添加的账号。
 /// 「重新打开终端」也走这里：现场重新定位 agy（等待期间用户可能刚装好）。
-pub(crate) async fn open_agy_login_terminal() -> Result<(), String> {
+pub(crate) async fn open_agy_login_terminal(exit_file: Option<PathBuf>) -> Result<(), String> {
     let bin = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin)
         .await
         .map_err(|e| format!("launch task join error: {e}"))?;
-    open_terminal_with_bin(bin).await
+    open_terminal_with_bin(bin, exit_file).await
 }
 
 /// 用已知路径打开终端运行 `agy`（`start_login` 已先收好原登录并暂时清掉钥匙串，新开的
 /// `agy` 会直接进登录界面）。Windows 直接把 `agy.exe` 完整路径交给终端，不写临时 .bat：
 /// .bat 里的命令要交给 cmd 按 PATH 解析，残留的启动器脚本（如被卸载 CLI 留下的
 /// `agy.cmd`）会把客户端文件重新下载回来；没定位到 `agy.exe` 时直接报错，不开必死终端。
-/// macOS/Linux 仍走启动脚本——探测只认真正的可执行文件，脚本只负责跑它。
-pub(crate) async fn open_terminal_with_bin(bin: Option<PathBuf>) -> Result<(), String> {
+/// cmd 分支给路径多包一层双引号，用户名带 `&`、`(`、`)` 等字符（agy 安装目录随之带上）
+/// 也能跑。macOS/Linux 仍走启动脚本——探测只认真正的可执行文件，脚本只负责跑它；`exit_file`
+/// 给了时脚本在 agy 退出后把退出码写进去，轮询看到就结束等待。Windows 不经脚本，拿不到
+/// 退出码，仍等登录或超时。两边都带上全局代理。
+pub(crate) async fn open_terminal_with_bin(
+    bin: Option<PathBuf>,
+    exit_file: Option<PathBuf>,
+) -> Result<(), String> {
+    let proxy_vars = tokio::task::spawn_blocking(login_proxy_vars)
+        .await
+        .map_err(|e| format!("launch task join error: {e}"))?;
     #[cfg(target_os = "windows")]
     {
         let Some(bin) = bin else {
@@ -260,29 +292,18 @@ pub(crate) async fn open_terminal_with_bin(bin: Option<PathBuf>) -> Result<(), S
             )
             .to_string());
         };
-        // `cmd /K` 的引号规则保不住带 cmd 特殊字符的路径，`%` 还会被当成变量展开。
-        // 这类路径不走 .bat 也不裸 `agy`，直接报错让用户把它装到干净的目录。
-        if let Some(ch) = bin
-            .to_string_lossy()
-            .chars()
-            .find(|c| matches!(c, '&' | '<' | '>' | '(' | ')' | '@' | '^' | '|' | '%'))
-        {
-            return Err(AppError::localized(
-                "agy.account.agy_path_unsupported",
-                format!(
-                    "agy 所在路径含 Windows 终端无法直接执行的字符（{ch}），请把它装到不含这些字符的目录。"
-                ),
-                format!(
-                    "The agy install path contains a character Windows terminals cannot handle directly ({ch}). Install it in a directory without such characters."
-                ),
-            )
-            .to_string());
-        }
+        // Windows 不经脚本，没有地方写退出码
+        let _ = exit_file;
         // 清掉旧凭据环境变量，保证 agy 走自己的登录流程（等价于原 .bat 里的 `set "VAR="`）
         tokio::task::spawn_blocking(move || {
+            let envs: Vec<(&str, &str)> = proxy_vars
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .collect();
             crate::commands::terminal_launch::launch_terminal_command(
                 &bin,
                 &[],
+                &envs,
                 &["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
             )
         })
@@ -291,9 +312,16 @@ pub(crate) async fn open_terminal_with_bin(bin: Option<PathBuf>) -> Result<(), S
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let command = format_unix_login_command(bin.as_deref());
+        let command = format_unix_login_command(bin.as_deref(), &proxy_vars);
         tokio::task::spawn_blocking(move || {
-            crate::commands::terminal_launch::launch_terminal_running(&command, "agy_login")
+            if let Some(path) = exit_file.as_deref() {
+                let _ = std::fs::remove_file(path);
+            }
+            crate::commands::terminal_launch::launch_terminal_running_with_exit_file(
+                &command,
+                "agy_login",
+                exit_file.as_deref(),
+            )
         })
         .await
         .map_err(|e| format!("launch task join error: {e}"))?
@@ -507,12 +535,22 @@ mod tests {
     #[test]
     fn login_command_escapes_special_chars() {
         assert_eq!(
-            format_unix_login_command(None),
+            format_unix_login_command(None, &[]),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL agy"
         );
         assert_eq!(
-            format_unix_login_command(Some(Path::new("/Users/o'neil/.local/bin/agy"))),
+            format_unix_login_command(Some(Path::new("/Users/o'neil/.local/bin/agy")), &[]),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL '/Users/o'\\''neil/.local/bin/agy'"
+        );
+
+        // 全局代理带进登录终端（Go 版 agy 不读系统代理），值按单引号转义
+        let proxy = vec![
+            ("HTTPS_PROXY", "socks5://u:p'w@127.0.0.1:1080".to_string()),
+            ("NO_PROXY", "localhost,127.0.0.1".to_string()),
+        ];
+        assert_eq!(
+            format_unix_login_command(None, &proxy),
+            "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL HTTPS_PROXY='socks5://u:p'\\''w@127.0.0.1:1080' NO_PROXY='localhost,127.0.0.1' agy"
         );
     }
 
@@ -521,18 +559,8 @@ mod tests {
     async fn windows_login_without_agy_fails_instead_of_a_dead_terminal() {
         // 没定位到 agy.exe（卸载后只剩残留启动器脚本也算没定位）：不再开终端跑裸 `agy`，
         // 避免 PATH 里的启动器脚本把客户端文件重新下载回来
-        let error = open_terminal_with_bin(None).await.unwrap_err();
+        let error = open_terminal_with_bin(None, None).await.unwrap_err();
         assert!(error.contains("未找到") && error.contains("agy"));
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn windows_login_rejects_paths_cmd_cannot_handle_directly() {
-        // 带 cmd 特殊字符的路径不走 .bat 也不裸 agy，直接报错
-        let error = open_terminal_with_bin(Some(PathBuf::from(r"C:\a&b\agy.exe")))
-            .await
-            .unwrap_err();
-        assert!(error.contains("无法直接执行"));
     }
 
     #[test]

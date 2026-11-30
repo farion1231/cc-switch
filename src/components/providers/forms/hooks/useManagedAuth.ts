@@ -370,6 +370,14 @@ export function useManagedAuth(
     mutationFn: (accountId: string) =>
       authApi.authRemoveAccount(authProvider, accountId),
     onSuccess: async () => {
+      // 删号会结束进行中的登录：停掉轮询并通知后端取消，免得旧流程之后被当成完成
+      flowGenerationRef.current += 1;
+      const previousDeviceCode = activeDeviceCodeRef.current;
+      activeDeviceCodeRef.current = null;
+      stopPolling();
+      if (previousDeviceCode) {
+        void cancelBackendFlow(previousDeviceCode);
+      }
       setPollingState("idle");
       setDeviceCode(null);
       setError(null);

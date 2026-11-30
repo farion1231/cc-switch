@@ -248,10 +248,6 @@ interface CodexFormFieldsProps {
   // the catalog rows. Codex only; the Stack layout omits it (aggregation settings apply).
   autoReviewModel?: string;
   onAutoReviewModelChange?: (model: string) => void;
-  // Keep the official Fast speed tier on GPT rows mirrored from Codex's bundled
-  // entries: `modelCatalog.officialSpeedTiers`. Native Responses only.
-  officialSpeedTiers?: boolean;
-  onOfficialSpeedTiersChange?: (keep: boolean) => void;
 
   // Speed Test Endpoints
   speedTestEndpoints: EndpointCandidate[];
@@ -284,6 +280,8 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
     model: seed?.model ?? "",
     displayName: seed?.displayName ?? "",
     contextWindow: seed?.contextWindow ?? "",
+    ...(typeof seed?.fast === "boolean" ? { fast: seed.fast } : {}),
+    ...(typeof seed?.lite === "boolean" ? { lite: seed.lite } : {}),
     // Carry native-profile overrides verbatim (not user-editable in the row UI,
     // but must survive load->save so the official catalog fidelity is kept).
     ...(seed?.supportsParallelToolCalls !== undefined
@@ -405,6 +403,8 @@ function catalogRowsMatchModels(
       (row.displayName ?? "") === (incoming.displayName ?? "") &&
       String(row.contextWindow ?? "") ===
         String(incoming.contextWindow ?? "") &&
+      (row.fast ?? null) === (incoming.fast ?? null) &&
+      (row.lite ?? null) === (incoming.lite ?? null) &&
       (row.supportsParallelToolCalls ?? null) ===
         (incoming.supportsParallelToolCalls ?? null) &&
       (row.baseInstructions ?? "") === (incoming.baseInstructions ?? "") &&
@@ -434,6 +434,11 @@ const CODEX_REASONING_LEVELS = [
 // Select value standing for "don't write the effort key" (Radix Select items
 // can't use an empty string). Shared by the main and subagent effort pickers.
 const EFFORT_INHERIT = "__inherit__";
+
+// 模型列表每行的 Fast / Lite 下拉（`modelCatalog.models[].fast` / `.lite`）。
+const CATALOG_TIERS = ["fast", "lite"] as const;
+type CatalogTier = (typeof CATALOG_TIERS)[number];
+const TIER_DEFAULT = "__default__";
 // 自动审批模型下拉的「不写覆盖、用 Codex 的默认」（Radix Select 不收空值）。
 const AUTO_REVIEW_DEFAULT = "__codex_default__";
 // Codex 不写覆盖时用的审批模型（codex-rs `DEFAULT_APPROVAL_REVIEW_PREFERRED_MODEL`）。
@@ -711,8 +716,6 @@ export function CodexFormFields({
   catalogModels = [],
   autoReviewModel = "",
   onAutoReviewModelChange,
-  officialSpeedTiers = false,
-  onOfficialSpeedTiersChange,
   onCatalogModelsChange,
   speedTestEndpoints,
   customUserAgent,
@@ -1480,47 +1483,6 @@ export function CodexFormFields({
     </div>
   );
 
-  // 保留官方 Fast 档：镜像官方的 GPT 行默认清空速度档，后面接官方账号的中转（如 CPA）才认
-  // service_tier=priority。Chat、Anthropic 转换会把它转给不认的上游，Copilot 走自己的目录，
-  // 都只给原生 Responses；聚合布局不显示（合并目录不看卡上的设置）。
-  // 这一档只加在模型列表的行上：没有列表时既不生成目录、保存也不会存这个设置，开关就锁住并说明。
-  const speedTiersNeedCatalog = autoReviewChoices.length === 0;
-  const officialSpeedTiersToggle = onOfficialSpeedTiersChange &&
-    !isCopilotPreset &&
-    effectiveApiFormat === "openai_responses" && (
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-4">
-          {labelWithHelp(
-            t("codexConfig.officialSpeedTiersLabel", {
-              defaultValue: "保留官方 Fast 档",
-            }),
-            t("codexConfig.officialSpeedTiersHint", {
-              defaultValue:
-                "让模型列表里的 GPT 模型保留官方的 Fast 速度档，Codex 选了 Fast 后请求会带 service_tier=priority。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。Codex 桌面版要登录 ChatGPT 才显示 Fast：在桌面版登录后，打开设置里的「非接管切换时保留官方登录」（或使用路由模式），请求仍发往这张卡；不登录时只有命令行版能用（/fast）。打开后，之前在官方卡下选过的 Fast 会立刻在这家生效。聚合模式下不生效。改完需要重启 Codex。",
-            }),
-            "codexOfficialSpeedTiers",
-          )}
-          <Switch
-            id="codexOfficialSpeedTiers"
-            checked={officialSpeedTiers && !speedTiersNeedCatalog}
-            disabled={speedTiersNeedCatalog}
-            onCheckedChange={onOfficialSpeedTiersChange}
-            aria-label={t("codexConfig.officialSpeedTiersLabel", {
-              defaultValue: "保留官方 Fast 档",
-            })}
-          />
-        </div>
-        {speedTiersNeedCatalog && (
-          <p className="text-xs leading-relaxed text-fg-2">
-            {t("codexConfig.officialSpeedTiersNoList", {
-              defaultValue:
-                "这张卡没有模型列表：Fast 档只加在模型列表里的 GPT 模型上，所以现在打不开。在上面的模型列表里加上 GPT 模型后才能打开。",
-            })}
-          </p>
-        )}
-      </div>
-    );
-
   const upstreamFormatSelect = (
     <div className="space-y-1.5">
       {labelWithHelp(
@@ -1957,6 +1919,14 @@ export function CodexFormFields({
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </HoverTip>
+                  {!isCopilotPreset &&
+                    effectiveApiFormat === "openai_responses" && (
+                      <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-2">
+                        {CATALOG_TIERS.map((tier) =>
+                          renderCatalogTierSelect(row, index, tier),
+                        )}
+                      </div>
+                    )}
                   <GptContextWindowHint
                     modelId={row.model}
                     contextWindow={row.contextWindow}
@@ -2118,6 +2088,65 @@ export function CodexFormFields({
       </Button>
     </p>
   );
+
+  // 模型列表每行的 Fast / Lite：不选（默认）就不写这个键，两个都默认关（模型列表里的模型
+  // 不带速度档、不用 Lite）。只给原生 Responses：转换协议不认这些字段。
+  const renderCatalogTierSelect = (
+    row: CodexCatalogRow,
+    index: number,
+    tier: CatalogTier,
+  ) => {
+    const label =
+      tier === "fast"
+        ? t("codexConfig.catalogFastLabel", { defaultValue: "Fast" })
+        : t("codexConfig.catalogLiteLabel", { defaultValue: "Lite" });
+    const defaultLabel = t("codexConfig.tierDefaultOff", {
+      defaultValue: "默认（关）",
+    });
+    const value = row[tier];
+    return (
+      <div key={tier} className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5">
+          <span>{label}</span>
+          <HelpTip title={label}>
+            {tier === "fast"
+              ? t("codexConfig.catalogFastHint", {
+                  defaultValue:
+                    "开启后这个模型在 Codex 里可以选 Fast 速度档，请求会带 service_tier=priority；官方 GPT 模型沿用官方的速度档。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。Codex 桌面版要登录 ChatGPT 才显示 Fast：在桌面版登录后，打开设置里的「非接管切换时保留官方登录」（或使用路由模式），请求仍发往这张卡；不登录时只有命令行版能用（/fast）。之前在官方卡下选过的 Fast 会立刻在这家生效。聚合模式下也生效。改完需要重启 Codex。",
+                })
+              : t("codexConfig.catalogLiteHint", {
+                  defaultValue:
+                    "开启后 Codex 用 Responses Lite 格式请求这个模型：工具定义放进输入、带上全部轮次的推理，用量按包含历史推理计算，不会因为重复估算推理而提前压缩上下文。只有转发官方 ChatGPT 账号的中转认这种格式；其他上游可能丢工具或报错，那就保持默认。改完需要重启 Codex。",
+                })}
+          </HelpTip>
+        </div>
+        <Select
+          value={value === undefined ? TIER_DEFAULT : String(value)}
+          onValueChange={(next) =>
+            handleUpdateCatalogRow(index, {
+              [tier]: next === TIER_DEFAULT ? undefined : next === "true",
+            })
+          }
+        >
+          <SelectTrigger
+            aria-label={label}
+            className="h-7 w-auto gap-1.5 px-2 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={TIER_DEFAULT}>{defaultLabel}</SelectItem>
+            <SelectItem value="true">
+              {t("codexConfig.tierEnabled", { defaultValue: "开启" })}
+            </SelectItem>
+            <SelectItem value="false">
+              {t("codexConfig.tierDisabled", { defaultValue: "关闭" })}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  };
 
   // 子代理推理强度下拉：第一项是不写这个键；值不在已知档位里时原样列出，
   // 免得手写的值被下拉吞掉。
@@ -2594,7 +2623,6 @@ export function CodexFormFields({
             {(shouldShowSpeedTest || isCopilotPreset) && !isXaiOauthPreset && (
               <div className="space-y-3">
                 {upstreamFormatSelect}
-                {officialSpeedTiersToggle}
                 {isAnthropicFormat && anthropicAuthFieldSelect}
                 {isAnthropicFormat && impersonateClaudeCodeToggle}
                 {isAnthropicFormat && maxOutputTokensField}
