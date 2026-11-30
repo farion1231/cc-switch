@@ -311,3 +311,30 @@ pub async fn export_session_markdown<R: tauri::Runtime>(
     crate::config::write_text_file(&path, &content)?;
     Ok(Some(path.to_string_lossy().into_owned()))
 }
+
+/// Session handoff is deliberately manual and independent of configuration sync.
+#[tauri::command]
+pub async fn upload_session_revision(
+    provider_id: String,
+    session_id: String,
+    source_path: String,
+    passphrase: String,
+) -> Result<crate::services::session_sync::RemoteSession, String> {
+    crate::services::session_sync::upload(provider_id, session_id, source_path, passphrase).await
+}
+
+#[tauri::command]
+pub async fn list_session_revisions(
+    passphrase: String,
+) -> Result<Vec<crate::services::session_sync::RemoteSession>, String> {
+    crate::services::session_sync::list(passphrase).await
+}
+
+#[tauri::command]
+pub async fn restore_session_revision(
+    revision: String,
+    project_dir: String,
+    passphrase: String,
+) -> Result<String, String> {
+    crate::services::session_sync::restore(revision, project_dir, passphrase).await
+}

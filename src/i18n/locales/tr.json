@@ -5617,5 +5617,21 @@
       "switched": "「{{name}}」 hesabına geçildi. Antigravity çalışıyorsa değişikliğin geçerli olması için yeniden başlatın.",
       "switchFailed": "Antigravity hesabı değiştirilemedi"
     }
+  },
+  "sessionSync": {
+    "title": "Cihazlar arası oturum eşitleme",
+    "description": "Her iki cihazın ayarlarında WebDAV yapılandırın ve aynı paylaşılan şifreleme parolasını kullanın.",
+    "boundaries": "Codex ve Claude Code için elle aktarım. Geri yükleme, var olan yerel projede yeni bir konuşma oluşturur. Dosyalar, kimlik bilgileri, kullanım ve ayarlar yerelde kalır. Yerel ekler kopyalanmaz. Her şifreli sürüm korunur; 200 sürümden sonra başka bir WebDAV profili kullanın.",
+    "passphrase": "Paylaşılan parola (en az 12 karakter; yalnızca bu iletişim kutusu açıkken tutulur)",
+    "localSession": "Yerel oturum",
+    "selectSession": "Bir oturum seçin",
+    "upload": "Şifreli sürümü yükle",
+    "loadRemote": "Uzak oturumları getir",
+    "restore": "Yeni oturum olarak geri yükle",
+    "chooseProject": "İlgili yerel proje dizinini seçin",
+    "uploaded": "Şifreli oturum yüklendi. Geri yüklemek için diğer cihazınızda uzak oturumları getirin.",
+    "restored": "Yeni konuşma olarak geri yüklendi. CLI istemcisini yenileyin veya yeniden başlatın ve seçilen projede devam edin.",
+    "empty": "Henüz uzak oturum sürümü yok.",
+    "working": "Şifreli oturumlar aktarılıyor…"
   }
 }

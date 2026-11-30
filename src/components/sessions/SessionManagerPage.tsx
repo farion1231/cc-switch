@@ -59,6 +59,7 @@ import {
   sessionMenuItemClass,
 } from "./SessionItem";
 import { SessionReader } from "./reader/SessionReader";
+import { SessionSyncDialog } from "./SessionSyncDialog";
 import { sessionKeys, useSessionTranscript } from "@/lib/query/sessions";
 import { SessionDeleteDialog, SessionSourcesDialog } from "./SessionDialogs";
 import {
@@ -185,6 +186,7 @@ export function SessionManagerPage({
   const deleteSourceRef = useRef<DeleteSource>("row");
   const [isBatchDeleting, setIsBatchDeleting] = useState(false);
   const [whereOpen, setWhereOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -1102,6 +1104,12 @@ export function SessionManagerPage({
       onKeyDown={handleRootKeyDown}
       onWheel={(event) => event.stopPropagation()}
     >
+      {syncOpen && (
+        <SessionSyncDialog
+          sessions={sessions}
+          onClose={() => setSyncOpen(false)}
+        />
+      )}
       {/* 阅读页自己画页头（返回、会话名和会话的操作并在一条里），这里只在列表时画 */}
       {!readerSession && (
         <AppPageHeader
@@ -1157,6 +1165,12 @@ export function SessionManagerPage({
                   {t("sessionManager.selectMany", {
                     defaultValue: "选择多个…",
                   })}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className={sessionMenuItemClass}
+                  onSelect={() => setSyncOpen(true)}
+                >
+                  {t("sessionSync.title")}
                 </DropdownMenuItem>
                 {onOpenTerminalSettings && (
                   <DropdownMenuItem

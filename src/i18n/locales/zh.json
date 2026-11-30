@@ -5617,5 +5617,21 @@
       "switched": "已切换到「{{name}}」，若 Antigravity 正在运行，重启后生效。",
       "switchFailed": "切换 Antigravity 账号失败"
     }
+  },
+  "sessionSync": {
+    "title": "会话跨设备同步",
+    "description": "在两台设备的设置中配置 WebDAV，并使用同一个共享加密口令。",
+    "boundaries": "手动迁移 Codex 和 Claude Code 会话。恢复时在已有的本地项目中新建会话；项目文件、凭据、用量和设置留在本机，不复制本地附件。每个加密修订均保留；达到 200 个修订后请使用另一个 WebDAV 配置档。",
+    "passphrase": "共享加密口令（至少 12 个字符，仅在此窗口打开时保留）",
+    "localSession": "本机会话",
+    "selectSession": "选择一个会话",
+    "upload": "上传加密修订",
+    "loadRemote": "加载远端会话",
+    "restore": "恢复为新会话",
+    "chooseProject": "选择对应的本地项目目录",
+    "uploaded": "加密会话已上传。在另一台设备加载远端会话即可恢复。",
+    "restored": "已恢复为新会话。刷新或重启 CLI 客户端，在所选项目中继续会话。",
+    "empty": "远端暂无会话修订。",
+    "working": "正在传输加密会话…"
   }
 }

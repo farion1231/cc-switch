@@ -37,7 +37,39 @@ export interface BlockContentPage {
   limit?: number;
 }
 
+export interface RemoteSessionRevision {
+  revision: string;
+  providerId: "claude" | "codex";
+  sessionId: string;
+  title: string | null;
+  projectDir: string;
+  createdAt: number;
+}
+
 export const sessionsApi = {
+  async uploadRevision(
+    session: DeleteSessionOptions,
+    passphrase: string,
+  ): Promise<RemoteSessionRevision> {
+    return await invoke("upload_session_revision", { ...session, passphrase });
+  },
+
+  async listRevisions(passphrase: string): Promise<RemoteSessionRevision[]> {
+    return await invoke("list_session_revisions", { passphrase });
+  },
+
+  async restoreRevision(
+    revision: string,
+    projectDir: string,
+    passphrase: string,
+  ): Promise<string> {
+    return await invoke("restore_session_revision", {
+      revision,
+      projectDir,
+      passphrase,
+    });
+  },
+
   async list(): Promise<SessionMeta[]> {
     return await invoke("list_sessions");
   },

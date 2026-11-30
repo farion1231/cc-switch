@@ -5617,5 +5617,21 @@
       "switched": "Switched to \"{{name}}\". If Antigravity is running, restart it for the change to take effect.",
       "switchFailed": "Couldn't switch the Antigravity account"
     }
+  },
+  "sessionSync": {
+    "title": "Cross-device session sync",
+    "description": "Configure WebDAV in Settings on both devices, then use the same shared encryption passphrase.",
+    "boundaries": "Manual handoff for Codex and Claude Code. Restore creates a new conversation in an existing local project; files, credentials, usage and settings stay local. Local attachments are not copied. Each encrypted revision is retained; use a separate WebDAV profile after 200 revisions.",
+    "passphrase": "Shared passphrase (at least 12 characters; kept only while this dialog is open)",
+    "localSession": "Local session",
+    "selectSession": "Choose a session",
+    "upload": "Upload encrypted revision",
+    "loadRemote": "Load remote sessions",
+    "restore": "Restore as new session",
+    "chooseProject": "Choose the matching local project directory",
+    "uploaded": "Encrypted session uploaded. Load remote sessions on your other device to restore it.",
+    "restored": "Restored as a new conversation. Refresh or restart your CLI client and resume it from the selected project.",
+    "empty": "No remote session revisions yet.",
+    "working": "Transferring encrypted sessions…"
   }
 }

@@ -5617,5 +5617,21 @@
       "switched": "已切換到「{{name}}」，若 Antigravity 正在執行，重新啟動後生效。",
       "switchFailed": "切換 Antigravity 帳號失敗"
     }
+  },
+  "sessionSync": {
+    "title": "工作階段跨裝置同步",
+    "description": "在兩台裝置的設定中配置 WebDAV，並使用相同的共享加密密語。",
+    "boundaries": "手動移轉 Codex 和 Claude Code 工作階段。還原時在既有的本機專案中建立新對話；專案檔案、憑證、用量與設定留在本機，不複製本機附件。每個加密修訂皆會保留；達到 200 個修訂後請使用另一個 WebDAV 設定檔。",
+    "passphrase": "共享加密密語（至少 12 個字元，僅在此視窗開啟時保留）",
+    "localSession": "本機工作階段",
+    "selectSession": "選擇工作階段",
+    "upload": "上傳加密修訂",
+    "loadRemote": "載入遠端工作階段",
+    "restore": "還原為新工作階段",
+    "chooseProject": "選擇對應的本機專案目錄",
+    "uploaded": "加密工作階段已上傳。在另一台裝置載入遠端工作階段即可還原。",
+    "restored": "已還原為新對話。重新整理或重新啟動 CLI 用戶端，在所選專案中繼續對話。",
+    "empty": "遠端尚無工作階段修訂。",
+    "working": "正在傳輸加密工作階段…"
   }
 }

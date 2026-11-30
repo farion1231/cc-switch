@@ -5617,5 +5617,21 @@
       "switched": "Zu „{{name}}“ gewechselt. Falls Antigravity läuft, starten Sie es neu, damit die Änderung wirksam wird.",
       "switchFailed": "Antigravity-Konto konnte nicht gewechselt werden"
     }
+  },
+  "sessionSync": {
+    "title": "Sitzungen zwischen Geräten synchronisieren",
+    "description": "WebDAV auf beiden Geräten in den Einstellungen konfigurieren und dieselbe Verschlüsselungspassphrase verwenden.",
+    "boundaries": "Manuelle Übertragung für Codex und Claude Code. Die Wiederherstellung erstellt eine neue Unterhaltung in einem vorhandenen lokalen Projekt. Dateien, Zugangsdaten, Nutzung und Einstellungen bleiben lokal. Lokale Anhänge werden nicht kopiert. Jede verschlüsselte Revision bleibt erhalten; nach 200 Revisionen ein anderes WebDAV-Profil verwenden.",
+    "passphrase": "Gemeinsame Passphrase (mindestens 12 Zeichen; nur bei geöffnetem Dialog gespeichert)",
+    "localSession": "Lokale Sitzung",
+    "selectSession": "Sitzung auswählen",
+    "upload": "Verschlüsselte Revision hochladen",
+    "loadRemote": "Remote-Sitzungen laden",
+    "restore": "Als neue Sitzung wiederherstellen",
+    "chooseProject": "Passendes lokales Projektverzeichnis auswählen",
+    "uploaded": "Verschlüsselte Sitzung hochgeladen. Zum Wiederherstellen auf dem anderen Gerät Remote-Sitzungen laden.",
+    "restored": "Als neue Unterhaltung wiederhergestellt. CLI-Client aktualisieren oder neu starten und im gewählten Projekt fortsetzen.",
+    "empty": "Noch keine Remote-Sitzungsrevisionen.",
+    "working": "Verschlüsselte Sitzungen werden übertragen…"
   }
 }
