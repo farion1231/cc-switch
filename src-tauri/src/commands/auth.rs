@@ -303,7 +303,8 @@ pub async fn auth_start_login(
         }
         // 在 agy 里登录：找到 agy 就打开终端跑 `agy`，钥匙串里的登录换了就收录（不用 agy 的
         // OAuth 客户端）；没装 agy 但装了桌面端时，登录交给 Antigravity 桌面端自己完成（桌面端
-        // Sign in 与 CLI 共用同一把钥匙串），这里只观察收录。重新登录也是这样：同一个号登录后
+        // Sign in 与 CLI 共用同一把钥匙串），这里只观察收录；桌面端已有没收录过的登录时直接
+        // 收录，不用重新登。重新登录也是这样：同一个号登录后
         // 按账号覆盖旧副本，所以不需要 target_account_id。既没有用户码也没有授权页，device_code
         // 放这次登录的 id。
         AUTH_PROVIDER_AGY_OAUTH => {
@@ -329,11 +330,15 @@ pub async fn auth_start_login(
                 }
                 LoginSurface::Desktop(launchable) => {
                     let start = agy_state.0.start_login_desktop().await?;
-                    // 打开失败不取消：用户手动打开桌面端也能完成这次登录
-                    if let Err(error) =
-                        crate::commands::agy_account::open_desktop_with_target(launchable).await
-                    {
-                        log::warn!("[AgyAccount] 自动打开 Antigravity 桌面端失败: {error}");
+                    // 钥匙串里已经是没收录过的登录：第一次轮询就直接收录，不用打开桌面端
+                    if !start.already_signed_in {
+                        // 打开失败不取消：用户手动打开桌面端也能完成这次登录
+                        if let Err(error) =
+                            crate::commands::agy_account::open_desktop_with_target(launchable)
+                                .await
+                        {
+                            log::warn!("[AgyAccount] 自动打开 Antigravity 桌面端失败: {error}");
+                        }
                     }
                     Ok(ManagedAuthDeviceCodeResponse {
                         provider: auth_provider.to_string(),

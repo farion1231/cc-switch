@@ -481,10 +481,31 @@ mod switching {
     }
 
     #[tokio::test]
-    async fn desktop_login_keeps_the_keychain_until_the_new_sign_in() {
+    async fn desktop_login_imports_an_untracked_keychain_login_right_away() {
         let (_dir, login, manager) = manager();
+        // 桌面端已经登录（钥匙串里有、CC Switch 还没收录）：这次「添加账号」要的就是它，
+        // 第一次轮询直接收录，不用重新登录
         set_live(&login, &credential("alice", "a1"));
         let start = manager.start_login_desktop().await.unwrap();
+        assert!(start.already_signed_in);
+        // 桌面端模式不动钥匙串：原登录一直有效，不暂存也不写回
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(*login.deletes.lock().unwrap(), 0);
+        assert_eq!(*login.writes.lock().unwrap(), 0);
+        let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
+        assert_eq!(account.id, "alice");
+        assert_eq!(manager.list().await.len(), 1);
+        assert!(manager.poll_login(&start.flow_id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn desktop_login_keeps_the_keychain_until_the_new_sign_in() {
+        let (_dir, login, manager) = manager();
+        // 当前登录已经是收录过的号：桌面端模式只等新的登录（用户要加的是另一个号）
+        add(&manager, "alice").await;
+        set_live(&login, &credential("alice", "a1"));
+        let start = manager.start_login_desktop().await.unwrap();
+        assert!(!start.already_signed_in);
         // 桌面端模式不动钥匙串：原登录一直有效，不暂存也不写回
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
         assert_eq!(*login.deletes.lock().unwrap(), 0);
@@ -537,18 +558,24 @@ mod switching {
     }
 
     #[tokio::test]
-    async fn desktop_login_does_not_revive_a_dismissed_account() {
+    async fn desktop_login_reimports_a_dismissed_account_on_explicit_add() {
         let (_dir, login, manager) = manager();
+        // 用户删过这个号（授权中心里不显示），桌面端还登着它：点「添加账号」就是要把它收回来
         add(&manager, "alice").await;
         set_live(&login, &credential("alice", "a1"));
         manager.remove("alice").await.unwrap();
-        let start = manager.start_login_desktop().await.unwrap();
-        // 被用户删过的号不因为还是当前登录就复活（与 status 的收录规则一致）
         assert_eq!(manager.list().await.len(), 0);
-        // 但基线还是它：换成新号才收录
-        set_live(&login, &credential("bob", "b1"));
+
+        let start = manager.start_login_desktop().await.unwrap();
+        assert!(start.already_signed_in);
+        // 钥匙串不动；账号表也先不复活（等第一次轮询收录，dismissed 只防 status 的静默复活）
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(manager.list().await.len(), 0);
+
         let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
-        assert_eq!(account.id, "bob");
+        assert_eq!(account.id, "alice");
+        assert_eq!(manager.list().await.len(), 1);
+        assert!(manager.poll_login(&start.flow_id).await.is_err());
     }
 
     #[tokio::test]
