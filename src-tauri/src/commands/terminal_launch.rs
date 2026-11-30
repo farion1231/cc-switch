@@ -1759,25 +1759,23 @@ fn run_windows_start_command_with_env(
     terminal_name: &str,
     envs: &[(&str, &str)],
 ) -> Result<(), String> {
-    run_windows_start_command_with_env_changes(args, terminal_name, envs, &[])
+    let command = windows_start_command(args, envs, &effective_path_string());
+    run_terminal_command(command, terminal_name, &[])
 }
 
-/// 同 `run_windows_start_command_with_env`，再从启动的终端环境里删掉一些变量（`start`
-/// 会继承删减后的环境；用来保证登录命令看不到 `GEMINI_API_KEY` 这类旧凭据）。
+/// 启动给好的终端命令，并从终端环境里删掉一些变量（`start` 会继承删减后的环境）。
 ///
 /// stdio 指向 NUL、只等 `cmd` 的退出码，不能用 `output()` 捕获：`start` 打开的终端会
 /// 继承这里的 stdout/stderr 管道句柄，管道要等那个窗口和里面的进程全部退出才到 EOF，
 /// 调用就一直挂到用户关掉终端，界面也一直转圈（#6712）。启动失败仍能从退出码看出来。
 #[cfg(target_os = "windows")]
-fn run_windows_start_command_with_env_changes(
-    args: &[&str],
+fn run_terminal_command(
+    mut command: std::process::Command,
     terminal_name: &str,
-    envs: &[(&str, &str)],
     env_removals: &[&str],
 ) -> Result<(), String> {
     use std::process::Stdio;
 
-    let mut command = windows_start_command(args, envs, &effective_path_string());
     for key in env_removals {
         command.env_remove(key);
     }
@@ -1799,10 +1797,124 @@ fn run_windows_start_command_with_env_changes(
     Ok(())
 }
 
+/// 路径在 cmd / PowerShell 分支里经环境变量传给终端（`start` 会继承），变量名只在子进程环境里生效。
+#[cfg(target_os = "windows")]
+const CMD_TERMINAL_PROGRAM_VAR: &str = "CC_SWITCH_TERMINAL_PROGRAM";
+
+/// 把要经外层 `cmd /C start ...` 透传给内层命令的文本做 `^` 转义，避免外层 `cmd`
+/// 提前展开 `%...%`、切开 `& | < > ( )` 或把 `""` 拆成空引号串。
+#[cfg(target_os = "windows")]
+fn escape_outer_cmd_raw_arg(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if matches!(
+            ch,
+            '^' | '&' | '|' | '<' | '>' | '(' | ')' | '%' | '"' | '!'
+        ) {
+            out.push('^');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// 构造内层 `cmd /K` 后面紧跟的原始命令行（多包一层外侧双引号），并转义给外层
+/// `cmd /C start` 原样透传。
+///
+/// `cmd /?` 的引号规则：`/K` 后首字符是引号且总引号数不为 2（或含特殊字符）时，
+/// 剥掉首尾各一个引号、保留中间的。所以把 `"%VAR%" [args...]` 再包一层双引号，
+/// 内层 `cmd /K` 剥完外层双引号后剩下的正是带引号的 `%VAR%` 与参数；内层展开
+/// `%VAR%` 后不会再按 `& | ( ) ^ %` 解析。
+#[cfg(target_os = "windows")]
+fn format_cmd_k_raw_arg(args: &[&str]) -> String {
+    let mut inner = format!("\"%{CMD_TERMINAL_PROGRAM_VAR}%\"");
+    for arg in args {
+        inner.push(' ');
+        if arg.is_empty()
+            || arg.chars().any(|c| {
+                c.is_whitespace()
+                    || matches!(c, '"' | '&' | '|' | '<' | '>' | '(' | ')' | '^' | '%')
+            })
+        {
+            inner.push('"');
+            for ch in arg.chars() {
+                if ch == '"' {
+                    inner.push_str("\\\"");
+                } else {
+                    inner.push(ch);
+                }
+            }
+            inner.push('"');
+        } else {
+            inner.push_str(arg);
+        }
+    }
+    escape_outer_cmd_raw_arg(&format!("\"{inner}\""))
+}
+
+/// cmd 终端里执行程序：`cmd /C start cmd /K ""%CMD_TERMINAL_PROGRAM_VAR%" ..."`。
+/// 外层用 `^` 转义引号与 `%`（经 `raw_arg` 原样拼进命令行），防止外层 `cmd` 提前展开
+/// `%VAR%` 后在空格或 `&` 处切开。`start` 会继承这里设置的环境变量。
+///
+/// **Security**：`program_str` 与 `args` 会原样交给终端执行，调用方必须保证内容可信
+/// （当前只由后端用已探测的二进制路径调用）。
+#[cfg(target_os = "windows")]
+fn cmd_terminal_command(program_str: &str, args: &[&str]) -> std::process::Command {
+    let mut command = windows_start_command(&["cmd", "/K"], &[], &effective_path_string());
+    command
+        .raw_arg(format_cmd_k_raw_arg(args))
+        .env(CMD_TERMINAL_PROGRAM_VAR, program_str);
+    command
+}
+
+#[cfg(target_os = "windows")]
+fn powershell_terminal_command(program_str: &str, args: &[&str]) -> std::process::Command {
+    // 路径经环境变量传入，避免外层 `cmd /C start` 提前展开路径里的 `%...%`；
+    // PowerShell 直接执行 `& $env:CC_SWITCH_TERMINAL_PROGRAM`，空格与特殊字符都安全。
+    let ps_cmd = if args.is_empty() {
+        format!("& $env:{CMD_TERMINAL_PROGRAM_VAR}")
+    } else {
+        let ps_args: Vec<String> = args
+            .iter()
+            .map(|a| format!("'{}'", a.replace('\'', "''")))
+            .collect();
+        format!("& $env:{CMD_TERMINAL_PROGRAM_VAR} {}", ps_args.join(" "))
+    };
+    windows_start_command(
+        &[
+            windows_powershell_program(&effective_path_string()),
+            "-NoExit",
+            "-Command",
+            ps_cmd.as_str(),
+        ],
+        &[(CMD_TERMINAL_PROGRAM_VAR, program_str)],
+        &effective_path_string(),
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn wt_terminal_command(program_str: &str, args: &[&str]) -> std::process::Command {
+    // 旧版 Windows Terminal 不一定继承自定义环境变量，路径仍经命令行传入：
+    // 前置 `call` 避免 `cmd /K` 剥掉引号；有空白时 wt 会自动给参数加引号，无空白时
+    // wt 不加引号，因此先给内层 `cmd` 的特殊字符加 `^` 转义，再整体转义给外层 `cmd`。
+    let inner_arg = if program_str.chars().any(char::is_whitespace) {
+        format!("\"{program_str}\"")
+    } else {
+        escape_outer_cmd_raw_arg(program_str)
+    };
+    let mut command =
+        windows_start_command(&["wt", "cmd", "/K", "call"], &[], &effective_path_string());
+    command
+        .raw_arg(escape_outer_cmd_raw_arg(&inner_arg))
+        .args(args.iter().copied());
+    command
+}
+
 /// 在用户首选终端里直接执行一个程序，不写临时 .bat：.bat 里的命令要交给 cmd 按 PATH
 /// 解析，残留的启动器脚本（如被卸载 CLI 留下的 `agy.cmd`）会把客户端文件恢复回来；这里
 /// 把完整路径作为 UTF-16 参数直接交给终端，也不经过代码页解码（#8034 只影响 .bat 的
-/// 文件字节）。窗口用 `/K`、`-NoExit` 保持打开，命令退出后用户仍看得到输出。
+/// 文件字节）。窗口用 `/K`、`-NoExit` 保持打开，命令退出后用户仍看得到输出。cmd 分支
+/// 给路径多包一层双引号并经外层转义交给 `cmd /K`，用户名带 `&`、`(`、`)`、`%` 等字符时也能跑。
 ///
 /// **Security**：`program` 与 `args` 会原样交给终端执行，调用方必须保证内容可信
 /// （当前只由后端用已探测的二进制路径调用）。
@@ -1818,39 +1930,16 @@ pub(crate) fn launch_terminal_command(
 
     let result = match terminal {
         "powershell" => {
-            // PowerShell 单引号字符串里除 `'` 都按字面处理，路径里的空格和特殊字符都安全
-            let escaped = program_str.replace('\'', "''");
-            let ps_cmd = if args.is_empty() {
-                format!("& '{escaped}'")
-            } else {
-                format!("& '{escaped}' {}", args.join(" "))
-            };
-            run_windows_start_command_with_env_changes(
-                &[
-                    windows_powershell_program(&effective_path_string()),
-                    "-NoExit",
-                    "-Command",
-                    ps_cmd.as_str(),
-                ],
-                "PowerShell",
-                &[],
-                env_removals,
-            )
+            let command = powershell_terminal_command(&program_str, args);
+            run_terminal_command(command, "PowerShell", env_removals)
         }
         "wt" => {
-            let mut wt_args: Vec<&str> = vec!["wt", "cmd", "/K", program_str.as_str()];
-            wt_args.extend(args.iter().copied());
-            run_windows_start_command_with_env_changes(
-                &wt_args,
-                "Windows Terminal",
-                &[],
-                env_removals,
-            )
+            let command = wt_terminal_command(&program_str, args);
+            run_terminal_command(command, "Windows Terminal", env_removals)
         }
         _ => {
-            let mut cmd_args: Vec<&str> = vec!["cmd", "/K", program_str.as_str()];
-            cmd_args.extend(args.iter().copied());
-            run_windows_start_command_with_env_changes(&cmd_args, "cmd", &[], env_removals)
+            let command = cmd_terminal_command(&program_str, args);
+            run_terminal_command(command, "cmd", env_removals)
         }
     };
 
@@ -1859,9 +1948,8 @@ pub(crate) fn launch_terminal_command(
             "首选终端 {terminal} 启动失败，回退到 cmd: {:?}",
             result.as_ref().err()
         );
-        let mut cmd_args: Vec<&str> = vec!["cmd", "/K", program_str.as_str()];
-        cmd_args.extend(args.iter().copied());
-        return run_windows_start_command_with_env_changes(&cmd_args, "cmd", &[], env_removals);
+        let command = cmd_terminal_command(&program_str, args);
+        return run_terminal_command(command, "cmd", env_removals);
     }
     result
 }
@@ -2112,6 +2200,175 @@ mod tests {
             "{restored:?}"
         );
         assert_eq!(std::env::var_os("PATH"), parent_path);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn cmd_terminal_command_wraps_bin_for_cmd_quote_rules() {
+        // 用户名带 `&`、`(`、`)`、`%` 等字符时（agy 安装目录随之带上），`cmd /K "<路径>"` 会
+        // 被 cmd 剥引号切开（#10067 的同类问题）。路径必须多包一层双引号、经 `^` 转义后由
+        // raw_arg 原样拼进命令行，并经环境变量传给终端，外层与内层 `cmd` 都不会提前展开 `%`。
+        let program = r"C:\Users\Name With (Space) & 100% ^caret!\agy.exe";
+        let command = cmd_terminal_command(program, &["--model", "a & b"]);
+
+        let args: Vec<String> = command
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        let expected_raw = format_cmd_k_raw_arg(&["--model", "a & b"]);
+        let placeholder_index = args
+            .iter()
+            .position(|a| a == &expected_raw)
+            .expect("escaped double-quoted %VAR% command must be passed verbatim");
+        assert_eq!(&args[placeholder_index - 1], "/K");
+
+        let carried = command
+            .get_envs()
+            .find(|(k, _)| *k == CMD_TERMINAL_PROGRAM_VAR)
+            .expect("program path must travel in the subprocess env")
+            .1
+            .expect("env value must be set")
+            .to_string_lossy()
+            .to_string();
+        assert_eq!(carried, program);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn cmd_start_runs_programs_under_special_char_paths() {
+        // 完整模拟 `windows_start_command`（外层 `cmd /C start /B /WAIT` + 内层 `cmd /C`）：
+        // 覆盖无空格与含空格/非 ASCII/`&`/`(`/`)`/`@`/`^`/`%`/`!` 路径，以及带 `&` 的参数。
+        let root = tempfile::tempdir().unwrap();
+        let cases = [
+            "a&b(c)%PATH%@^!",
+            "张三 Name (With) & 100% %PATH% ^caret @ !",
+        ];
+
+        for dir_name in cases {
+            let dir = root.path().join(dir_name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let script = dir.join("agy_like.cmd");
+            std::fs::write(
+                &script,
+                "@echo off\r\nsetlocal EnableDelayedExpansion\r\necho RAN:[%~1]:[%~2]\r\n@exit /b 0\r\n",
+            )
+            .unwrap();
+
+            for extra_args in [&[][..], &["--arg", "a & b"][..]] {
+                let mut cmd = std::process::Command::new("cmd");
+                cmd.args([
+                    "/D", "/V:OFF", "/C", "start", "/B", "/WAIT", "cmd", "/D", "/V:OFF", "/C",
+                ])
+                .raw_arg(format_cmd_k_raw_arg(extra_args))
+                .env(CMD_TERMINAL_PROGRAM_VAR, &script)
+                .current_dir(std::env::var_os("SystemRoot").unwrap());
+                let output = cmd.output().unwrap();
+                assert!(output.status.success(), "case={dir_name}: {output:?}");
+                let printed = decode_command_output(&output.stdout);
+                let expected = if extra_args.is_empty() {
+                    "RAN:[]:[]"
+                } else {
+                    "RAN:[--arg]:[a & b]"
+                };
+                assert_eq!(printed.trim(), expected, "case={dir_name}: {output:?}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn powershell_terminal_command_runs_programs_under_special_char_paths() {
+        let program = r"C:\Users\Name (With) & %PATH% 'quote' ^caret!\agy.exe";
+        let command = powershell_terminal_command(program, &["--arg", "a'b"]);
+        let args: Vec<String> = command
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        assert!(args
+            .iter()
+            .any(|a| a == &format!("& $env:{CMD_TERMINAL_PROGRAM_VAR} '--arg' 'a''b'")));
+        assert_eq!(
+            command
+                .get_envs()
+                .find(|(k, _)| *k == CMD_TERMINAL_PROGRAM_VAR)
+                .and_then(|(_, v)| v)
+                .map(|v| v.to_string_lossy().to_string()),
+            Some(program.to_string())
+        );
+
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("张三 (With) & %PATH% ^caret @ !");
+        std::fs::create_dir_all(&dir).unwrap();
+        let hostname_exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("hostname.exe");
+        let target_exe = dir.join("agy_like.exe");
+        std::fs::copy(&hostname_exe, &target_exe).unwrap();
+
+        let ps_cmd = format!("& $env:{CMD_TERMINAL_PROGRAM_VAR}");
+        let output = std::process::Command::new("cmd")
+            .args([
+                "/D",
+                "/V:OFF",
+                "/C",
+                "start",
+                "/B",
+                "/WAIT",
+                windows_powershell_program(&effective_path_string()),
+                "-NoProfile",
+                "-Command",
+                &ps_cmd,
+            ])
+            .env(CMD_TERMINAL_PROGRAM_VAR, &target_exe)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            !decode_command_output(&output.stdout).trim().is_empty(),
+            "{output:?}"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn wt_terminal_command_escapes_special_char_paths() {
+        let with_space = r"C:\Users\Name (With) & 100% ^caret!\agy.exe";
+        let cmd_space = wt_terminal_command(with_space, &[]);
+        let args_space: Vec<String> = cmd_space
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(
+            args_space,
+            vec![
+                "/C",
+                "start",
+                "wt",
+                "cmd",
+                "/K",
+                "call",
+                &escape_outer_cmd_raw_arg(&format!("\"{with_space}\"")),
+            ]
+        );
+
+        let no_space = r"C:\Users\a&b(c)%d@^!\agy.exe";
+        let cmd_nospace = wt_terminal_command(no_space, &[]);
+        let args_nospace: Vec<String> = cmd_nospace
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(
+            args_nospace,
+            vec![
+                "/C",
+                "start",
+                "wt",
+                "cmd",
+                "/K",
+                "call",
+                &escape_outer_cmd_raw_arg(&escape_outer_cmd_raw_arg(no_space)),
+            ]
+        );
     }
 
     #[test]
