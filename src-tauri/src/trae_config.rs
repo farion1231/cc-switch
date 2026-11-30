@@ -1,0 +1,296 @@
+//! Trae 自定义模型配置：`~/.trae/models.json`（默认；可用 `TRAE_CONFIG_DIR` 覆盖）。
+//!
+//! Trae 是字节跳动的 AI IDE，自定义模型条目由 CC Switch 管理，每个供应商拥有
+//! `models` 数组里的一条目（以 `id` 为键），其余顶层字段和用户自己的条目原样保留。
+//! Trae 会热加载该文件。
+//!
+//! 文件格式与 CodeBuddy 的 `~/.codebuddy/models.json` 一致：
+//!
+//! ```json
+//! { "models": [{ "id": "...", "name": "...", "vendor": "...", "url": "...", "apiKey": "..." }],
+//!   "availableModels": ["..."] }
+//! ```
+//!
+//! 参考实现：[`crate::codebuddy_config`] 与 [`crate::workbuddy_config`]。
+use crate::config::{atomic_write_private, get_home_dir};
+use crate::error::AppError;
+use indexmap::IndexMap;
+use serde_json::{json, Map, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// `TRAE_CONFIG_DIR` 把 Trae 的配置和数据文件重定位到指定目录。
+pub(crate) fn data_dir() -> PathBuf {
+    explicit_data_dir(std::env::var("TRAE_CONFIG_DIR").ok().as_deref())
+        .unwrap_or_else(|| get_home_dir().join(".trae"))
+}
+
+fn explicit_data_dir(value: Option<&str>) -> Option<PathBuf> {
+    value
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+pub(crate) fn config_path() -> PathBuf {
+    data_dir().join("models.json")
+}
+
+/// 读入整个文件；不存在或为空（Trae 首启可能建 0 字节文件）都当空对象。
+fn read(path: &Path) -> Result<Map<String, Value>, AppError> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(AppError::io(path, e)),
+    };
+    let text = text.trim_start_matches('\u{feff}').trim();
+    if text.is_empty() {
+        return Ok(Map::new());
+    }
+    match serde_json::from_str::<Value>(text).map_err(|e| AppError::json(path, e))? {
+        Value::Object(map) => Ok(map),
+        Value::Array(models) => {
+            let mut map = Map::new();
+            map.insert("models".into(), Value::Array(models));
+            Ok(map)
+        }
+        Value::Null => Ok(Map::new()),
+        _ => Err(AppError::Config(
+            "Trae models.json must be a JSON object".into(),
+        )),
+    }
+}
+
+fn models_of(document: &Map<String, Value>) -> Result<&[Value], AppError> {
+    match document.get("models") {
+        None | Some(Value::Null) => Ok(&[]),
+        Some(Value::Array(models)) => Ok(models),
+        Some(_) => Err(AppError::Config(
+            "Trae models.json \"models\" must be an array".into(),
+        )),
+    }
+}
+
+fn model_id(model: &Value) -> Option<&str> {
+    model
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+}
+
+/// 按 `id` 把模型条目还原成 CC Switch 的供应商配置。
+pub(crate) fn get_providers() -> Result<IndexMap<String, Value>, AppError> {
+    providers_at(&config_path())
+}
+
+fn providers_at(path: &Path) -> Result<IndexMap<String, Value>, AppError> {
+    let document = read(path)?;
+    Ok(models_of(&document)?
+        .iter()
+        .filter_map(|model| {
+            let (Some(id), Some(object)) = (model_id(model), model.as_object()) else {
+                return None;
+            };
+            Some((id.to_string(), Value::from(object.clone())))
+        })
+        .collect())
+}
+
+pub(crate) fn provider_key_exists(id: &str) -> Result<bool, AppError> {
+    Ok(get_providers()?.contains_key(id))
+}
+
+pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError> {
+    if id.trim().is_empty() || id.trim() != id || id.chars().any(char::is_control) {
+        return Err(AppError::InvalidInput(
+            "Enter a Trae model ID without leading or trailing spaces".into(),
+        ));
+    }
+    if !config.is_object() {
+        return Err(AppError::InvalidInput(
+            "Trae model configuration must be a JSON object".into(),
+        ));
+    }
+    let url = config
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    let valid_url = url.contains("${")
+        || url::Url::parse(url).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
+        });
+    if !valid_url {
+        return Err(AppError::InvalidInput(
+            "Enter a valid Trae endpoint URL".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// 写入 / 替换 / 移除一个供应商的模型条目，其余条目和顶层字段原样保留。
+fn update(path: &Path, id: &str, config: Option<&Value>) -> Result<(), AppError> {
+    let mut document = read(path)?;
+    let mut models = models_of(&document)?.to_vec();
+
+    if config.is_none() {
+        let before = models.len();
+        models.retain(|model| model_id(model) != Some(id));
+        if models.len() == before {
+            return Ok(());
+        }
+    } else {
+        let Value::Object(map) = config.unwrap_or(&Value::Null) else {
+            return Err(AppError::InvalidInput(
+                "Trae model entry must be an object".into(),
+            ));
+        };
+        let mut entry = map.clone();
+        entry.insert("id".into(), json!(id));
+        match models.iter_mut().find(|model| model_id(model) == Some(id)) {
+            Some(existing) => *existing = Value::Object(entry),
+            None => {
+                models.push(Value::Object(entry));
+                // 非空 availableModels 会隐藏未列出的模型；把新加的管理模型列进去。
+                if let Some(Value::Array(available)) = document.get_mut("availableModels") {
+                    if !available.is_empty() && !available.iter().any(|v| v.as_str() == Some(id)) {
+                        available.push(json!(id));
+                    }
+                }
+            }
+        }
+    }
+
+    document.insert("models".into(), Value::Array(models));
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+    }
+    let json = serde_json::to_string_pretty(&Value::Object(document))
+        .map_err(|e| AppError::JsonSerialize { source: e })?;
+    atomic_write_private(path, format!("{json}\n").as_bytes())
+}
+
+pub(crate) fn set_provider(id: &str, config: Value) -> Result<(), AppError> {
+    validate_provider(id, &config)?;
+    update(&config_path(), id, Some(&config))
+}
+
+pub(crate) fn add_provider(id: &str, config: Value) -> Result<(), AppError> {
+    validate_provider(id, &config)?;
+    if provider_key_exists(id)? {
+        return Err(AppError::InvalidInput(format!(
+            "Trae model '{id}' already exists"
+        )));
+    }
+    update(&config_path(), id, Some(&config))
+}
+
+pub(crate) fn remove_provider(id: &str) -> Result<(), AppError> {
+    if !config_path().exists() {
+        return Ok(());
+    }
+    update(&config_path(), id, None)
+}
+
+#[cfg(test)]
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model() -> Value {
+        json!({
+            "name": "DeepSeek V3",
+            "vendor": "DeepSeek",
+            "url": "https://api.deepseek.com/v1/chat/completions",
+            "apiKey": "sk-test",
+            "maxInputTokens": 128000
+        })
+    }
+
+    /// 把 `TRAE_CONFIG_DIR` 指向临时目录，保证测试不碰真实文件。
+    fn with_temp<T>(f: impl FnOnce(PathBuf) -> T) -> T {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("TRAE_CONFIG_DIR", dir.path());
+        let result = f(dir.path().to_path_buf());
+        std::env::remove_var("TRAE_CONFIG_DIR");
+        result
+    }
+
+    #[test]
+    fn data_dir_override_ignores_blank_values() {
+        assert_eq!(explicit_data_dir(Some(" /trae ")), Some("/trae".into()));
+        assert_eq!(explicit_data_dir(Some("  ")), None);
+        assert_eq!(explicit_data_dir(None), None);
+    }
+
+    #[test]
+    fn writes_and_preserves_other_entries() {
+        with_temp(|dir| {
+            let path = dir.join("models.json");
+            fs::write(
+                &path,
+                r#"{"models":[{"id":"mine","url":"https://x.test/v1/chat/completions"}],"extra":1}"#,
+            )
+            .unwrap();
+
+            set_provider("ds", model()).unwrap();
+            let doc: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            let models = doc["models"].as_array().unwrap();
+            assert_eq!(models.len(), 2);
+            assert_eq!(models[0]["id"], "mine");
+            assert_eq!(models[1]["id"], "ds");
+            assert_eq!(models[1]["apiKey"], "sk-test");
+            assert_eq!(doc["extra"], 1);
+
+            remove_provider("ds").unwrap();
+            let doc: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(
+                doc["models"],
+                json!([{"id":"mine","url":"https://x.test/v1/chat/completions"}])
+            );
+        })
+    }
+
+    #[test]
+    fn add_refuses_existing_id() {
+        with_temp(|_dir| {
+            set_provider("ds", model()).unwrap();
+            assert!(add_provider("ds", model()).is_err());
+        })
+    }
+
+    #[test]
+    fn empty_or_missing_file_treated_as_empty() {
+        with_temp(|dir| {
+            let missing = dir.join("nested").join("models.json");
+            set_provider("ds", model()).unwrap();
+            assert!(missing.exists());
+        })
+    }
+
+    #[test]
+    fn validation_requires_endpoint() {
+        assert!(validate_provider("ds", &model()).is_ok());
+        assert!(validate_provider("env", &json!({ "url": "${MY_URL}" })).is_ok());
+        let mut bad = model();
+        bad["url"] = json!("not a url");
+        assert!(validate_provider("bad", &bad).is_err());
+        assert!(validate_provider("", &model()).is_err());
+    }
+
+    #[test]
+    fn lists_providers() {
+        with_temp(|dir| {
+            assert!(get_providers().unwrap().is_empty());
+            set_provider("ds", model()).unwrap();
+            let providers = get_providers().unwrap();
+            assert_eq!(providers.len(), 1);
+            assert!(providers.contains_key("ds"));
+            let _ = dir;
+        })
+    }
+}

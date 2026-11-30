@@ -47,6 +47,7 @@ fn row_to_installed_skill(row: &rusqlite::Row<'_>) -> rusqlite::Result<Installed
             codebuddy: row.get(24)?,
             zcode: row.get(25)?,
             qoder: row.get(26)?,
+            trae: false,
         },
         installed_at: row.get(14)?,
         content_hash: row.get(15)?,

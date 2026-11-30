@@ -810,6 +810,7 @@ impl SkillService {
             | AppType::Codebuddy
             | AppType::Qoder => {}
             AppType::ZCode => {}
+            AppType::Trae => {}
             AppType::Pi => {
                 return Ok(crate::pi_config::get_pi_agent_dir()?.join("skills"));
             }
@@ -849,6 +850,7 @@ impl SkillService {
             AppType::Omp => crate::omp_config::get_omp_agent_dir()?.join("skills"),
             AppType::Agy => crate::agy_config::customizations_dir().join("skills"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),
+            AppType::Trae => crate::trae_config::data_dir().join("skills"),
         })
     }
 

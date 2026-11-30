@@ -53,6 +53,7 @@ fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
                 codebuddy: row.get(21)?,
                 zcode: row.get(22)?,
                 qoder: row.get(23)?,
+                trae: false,
             },
             description,
             homepage,
@@ -82,6 +83,7 @@ fn mcp_flag_column(app: &AppType) -> Option<&'static str> {
         AppType::Codebuddy => Some("enabled_codebuddy"),
         AppType::ZCode => Some("enabled_zcode"),
         AppType::Qoder => Some("enabled_qoder"),
+        AppType::Trae => None,
         AppType::ClaudeDesktop | AppType::OpenClaw => None,
     }
 }

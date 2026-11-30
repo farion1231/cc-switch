@@ -48,3 +48,19 @@ Trae 具体属于哪一类取决于它的真实凭据机制，开发第一步需
 ## 变更条目
 
 （开发开始后，每完成一批改动就往这里追加一条，倒序。）
+
+## 变更条目
+
+### 2026-12-01 02:19  批次 1：后端骨架（模型接入）
+
+- **改动概述**：新增 `AppType::Trae`，并把它接进供应商模型接入的核心链路，让 Trae 能像 CodeBuddy/WorkBuddy 那样写 `~/.trae/models.json`。
+- **涉及文件 / 代码位置**：
+  - `app_config.rs`：`AppType::Trae`、`spec()`（additive=true，local_proxy=false，route_mode=false，stack=false）、`display_name()`、`ALL`（18→19）、`FromStr`（`trae`/`trae-cli`/`trae_cli` 别名）、`app_flags` 宏加 `trae` 开关位与 `ORDER`（16→17）、`slot()`、迁移/导入 match 臂、错误文案列表。
+  - 新建 `trae_config.rs`：读/写 `~/.trae/models.json`（`TRAE_CONFIG_DIR` 可覆盖），每个供应商占 `models` 数组一条目（按 `id` 键），其余顶层字段与用户条目原样保留；`availableModels` 白名单按需同步；含单测。参考 `codebuddy_config.rs` / `workbuddy_config.rs`。
+  - `lib.rs`：注册 `mod trae_config`。
+  - `services/provider/live.rs`：`provider_exists_in_live_config` / `remove_provider_from_live` / `set_provider_into_live` / `read_live_settings` / `get_providers` / `json_is_subset` 各 match 加 `AppType::Trae`。
+  - `services/provider/mod.rs`：`save_native_provider` 写盘分发表加 `(Trae, create)`；`add` 的 native key 去重 guard；两处 `extract_common_config`；`validate_provider_settings`。
+  - `database/dao/{mcp,skills}.rs`、`deeplink/{mcp,provider}.rs`、`mcp/*.rs`、`{dsh_config,mcode_config,settings,provider,prompt_files,proxy/providers/mod,commands/config,services/mcp,services/skill}.rs`：`McpApps`/`SkillApps` 加 `trae` 字段、各 match 加 `Trae` 分支（无本地路由，adapter 返回 None；DeepLink 走 additive builder）。
+- **为什么要改**：Trae 平台要能接模型，先把后端「能写进 Trae 配置」这条主链路打通。
+- **验证**：`cargo check` 全绿（无 warning）。
+- **WIP**：前端尚未加 `trae`；账号管理/额度/会话/MCP 同步留待后续批次。

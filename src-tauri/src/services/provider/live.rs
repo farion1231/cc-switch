@@ -47,6 +47,8 @@ pub(crate) fn provider_exists_in_live_config(
             .map(|providers| providers.contains_key(provider_id)),
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
+        AppType::Trae => crate::trae_config::get_providers()
+            .map(|providers| providers.contains_key(provider_id)),
         // 切换式应用的 live 只有当前那一家，没有按标识存的条目。
         AppType::Claude
         | AppType::ClaudeDesktop
@@ -73,6 +75,7 @@ pub(crate) fn remove_provider_from_live(
         AppType::Codebuddy => crate::codebuddy_config::remove_provider(provider_id),
         AppType::WorkBuddy => crate::workbuddy_config::remove_provider(provider_id),
         AppType::ZCode => crate::zcode_config::remove_provider(provider_id),
+        AppType::Trae => crate::trae_config::remove_provider(provider_id),
         AppType::Claude
         | AppType::ClaudeDesktop
         | AppType::Codex
@@ -365,7 +368,8 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::Codebuddy
         | AppType::ZCode
         | AppType::Qoder
-        | AppType::ClaudeDesktop => false,
+        | AppType::ClaudeDesktop
+        | AppType::Trae => false,
     }
 }
 
@@ -450,7 +454,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => Ok(settings.clone()),
+        | AppType::Qoder
+        | AppType::Trae => Ok(settings.clone()),
     }
 }
 
@@ -850,6 +855,9 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
                     .into(),
             ));
         }
+        AppType::Trae => {
+            crate::trae_config::set_provider(&provider.id, provider.settings_config.clone())?
+        }
     }
     Ok(())
 }
@@ -1242,6 +1250,7 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
         AppType::Dsh => Ok(json!(crate::dsh_config::get_providers()?)),
         AppType::WorkBuddy => Ok(json!(crate::workbuddy_config::get_providers()?)),
         AppType::Codebuddy => Ok(json!(crate::codebuddy_config::get_providers()?)),
+        AppType::Trae => Ok(json!(crate::trae_config::get_providers()?)),
         AppType::Pi => Err(AppError::InvalidInput(
             "Pi providers are read from Pi's native models file".to_string(),
         )),
@@ -1396,7 +1405,8 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => {
+        | AppType::Qoder
+        | AppType::Trae => {
             unreachable!("additive mode apps and Qoder are handled by early return")
         }
     };

@@ -97,6 +97,7 @@ pub struct VisibleApps {
     pub zcode: bool,
     #[serde(default = "default_true")]
     pub qoder: bool,
+    pub trae: bool,
 }
 
 impl Default for VisibleApps {
@@ -121,6 +122,7 @@ impl Default for VisibleApps {
             codebuddy: true,
             zcode: true,
             qoder: true,
+            trae: true,
         }
     }
 }
@@ -148,6 +150,7 @@ impl VisibleApps {
             AppType::Codebuddy => self.codebuddy,
             AppType::ZCode => self.zcode,
             AppType::Qoder => self.qoder,
+            AppType::Trae => self.trae,
         }
     }
 }
@@ -1599,6 +1602,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
+        AppType::Trae => return None,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1701,6 +1705,7 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::Qoder => None,
+        | AppType::Trae => None,
     }
 }
 
@@ -1730,6 +1735,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::Qoder => {}
+        | AppType::Trae => {}
     })
 }
 
