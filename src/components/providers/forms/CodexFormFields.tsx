@@ -287,6 +287,7 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
     ...(seed?.supportsParallelToolCalls !== undefined
       ? { supportsParallelToolCalls: seed.supportsParallelToolCalls }
       : {}),
+    ...(seed?.toolMode ? { toolMode: seed.toolMode } : {}),
     ...(seed?.inputModalities ? { inputModalities: seed.inputModalities } : {}),
     ...(seed?.baseInstructions
       ? { baseInstructions: seed.baseInstructions }
@@ -407,6 +408,7 @@ function catalogRowsMatchModels(
       (row.lite ?? null) === (incoming.lite ?? null) &&
       (row.supportsParallelToolCalls ?? null) ===
         (incoming.supportsParallelToolCalls ?? null) &&
+      (row.toolMode ?? null) === (incoming.toolMode ?? null) &&
       (row.baseInstructions ?? "") === (incoming.baseInstructions ?? "") &&
       JSON.stringify(row.inputModalities ?? []) ===
         JSON.stringify(incoming.inputModalities ?? []) &&
@@ -1922,6 +1924,39 @@ export function CodexFormFields({
                   {!isCopilotPreset &&
                     effectiveApiFormat === "openai_responses" && (
                       <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-2">
+                        <label className="flex items-center gap-2">
+                          <span>
+                            {t("codexConfig.catalogToolMode", {
+                              defaultValue: "工具模式",
+                            })}
+                          </span>
+                          <Select
+                            value={row.toolMode ?? "default"}
+                            onValueChange={(value) =>
+                              handleUpdateCatalogRow(index, {
+                                toolMode:
+                                  value === "default"
+                                    ? undefined
+                                    : (value as CodexCatalogModel["toolMode"]),
+                              })
+                            }
+                          >
+                            <SelectTrigger className="h-8 w-36">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="default">
+                                {t("codexConfig.catalogToolModeDefault", {
+                                  defaultValue: "自动 / Direct",
+                                })}
+                              </SelectItem>
+                              <SelectItem value="direct">Direct</SelectItem>
+                              <SelectItem value="code_mode_only">
+                                Code Mode
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </label>
                         {CATALOG_TIERS.map((tier) =>
                           renderCatalogTierSelect(row, index, tier),
                         )}

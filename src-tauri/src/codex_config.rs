@@ -1475,6 +1475,9 @@ struct CodexCatalogModelSpec {
     /// Per-row override for `supports_parallel_tool_calls` on native and
     /// Anthropic profiles, and Copilot's conservative false default.
     supports_parallel_tool_calls: Option<bool>,
+    /// Explicit Codex tool protocol for this model. Absent keeps the
+    /// profile/template default, so unknown models are never guessed.
+    tool_mode: Option<String>,
     /// Hidden per-row capability declaration from built-in provider metadata.
     /// When omitted, all catalog profiles consult the shared text-only model
     /// registry and otherwise default to `["text", "image"]`.
@@ -1543,6 +1546,13 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             .get("supportsParallelToolCalls")
             .or_else(|| model_config.get("supports_parallel_tool_calls"))
             .and_then(|value| value.as_bool());
+        let tool_mode = model_config
+            .get("toolMode")
+            .or_else(|| model_config.get("tool_mode"))
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|mode| matches!(*mode, "direct" | "code_mode_only"))
+            .map(str::to_string);
         let input_modalities = model_config
             .get("inputModalities")
             .or_else(|| model_config.get("input_modalities"))
@@ -1591,6 +1601,7 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             display_name,
             context_window,
             supports_parallel_tool_calls,
+            tool_mode,
             input_modalities,
             base_instructions,
             reasoning_levels,
@@ -2696,7 +2707,7 @@ fn codex_catalog_from_specs_for_row(
     // reasoning levels are load-bearing (the harness tells the model to use
     // apply_patch, so catalog and harness must stay consistent).
     if let Some(vendor_models) = codex_official_vendor_catalog_models(config_text, profile) {
-        let entries: Vec<Value> = specs
+        let mut entries: Vec<Value> = specs
             .iter()
             .enumerate()
             .map(|(index, spec)| {
@@ -2710,6 +2721,7 @@ fn codex_catalog_from_specs_for_row(
                 entry
             })
             .collect();
+        apply_codex_catalog_protocol_identity(&mut entries, specs, profile);
         return Ok(json!({ "models": entries }));
     }
 
@@ -2737,7 +2749,7 @@ fn codex_catalog_from_specs_for_row(
             codex_openai_official_models()
         }
     };
-    let entries: Vec<Value> = specs
+    let mut entries: Vec<Value> = specs
         .iter()
         .enumerate()
         .map(|(index, spec)| {
@@ -2780,7 +2792,34 @@ fn codex_catalog_from_specs_for_row(
             entry
         })
         .collect();
+    apply_codex_catalog_protocol_identity(&mut entries, specs, profile);
     Ok(json!({ "models": entries }))
+}
+
+/// Apply explicit per-model tool protocols and derive `comp_hash` from the
+/// protocol Codex will actually use. A single-provider catalog used to keep
+/// the vendor template hash (commonly `"3000"`), which made a direct model
+/// look history-compatible with an older Code Mode model and replay `exec`.
+fn apply_codex_catalog_protocol_identity(
+    entries: &mut [Value],
+    specs: &[CodexCatalogModelSpec],
+    profile: CodexCatalogToolProfile,
+) {
+    for (entry, spec) in entries.iter_mut().zip(specs) {
+        let Some(obj) = entry.as_object_mut() else {
+            continue;
+        };
+        if profile == CodexCatalogToolProfile::NativeResponses {
+            if let Some(mode) = spec.tool_mode.as_deref() {
+                obj.insert("tool_mode".to_string(), json!(mode));
+            }
+        }
+        let comp_hash = match obj.get("tool_mode").and_then(Value::as_str) {
+            Some("code_mode_only") => "cc-switch-code_mode_only",
+            _ => CODEX_STACK_COMP_HASH,
+        };
+        obj.insert("comp_hash".to_string(), json!(comp_hash));
+    }
 }
 
 /// 一个供应商的模型目录：没有配置模型时为 `None`，不生成、也不指向目录文件。
@@ -2919,8 +2958,8 @@ const CODEX_STACK_COMP_HASH: &str = "cc-switch";
 /// 老会话记下的值不变。
 fn join_stack_history(obj: &mut serde_json::Map<String, Value>) {
     let comp_hash = match obj.get("tool_mode").and_then(Value::as_str) {
-        Some(mode) => format!("{CODEX_STACK_COMP_HASH}-{mode}"),
-        None => CODEX_STACK_COMP_HASH.to_string(),
+        Some("code_mode_only") => format!("{CODEX_STACK_COMP_HASH}-code_mode_only"),
+        _ => CODEX_STACK_COMP_HASH.to_string(),
     };
     obj.insert("comp_hash".to_string(), json!(comp_hash));
 }
@@ -3386,6 +3425,11 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                 if let Some(fast) = entry.get("cc_switch_fast").and_then(Value::as_bool) {
                     restored["fast"] = json!(fast);
                 }
+                if let Some(tool_mode) = entry.get("tool_mode").and_then(Value::as_str) {
+                    if found.get("tool_mode").and_then(Value::as_str) != Some(tool_mode) {
+                        restored["toolMode"] = json!(tool_mode);
+                    }
+                }
                 entries.push(restored);
                 continue;
             }
@@ -3424,6 +3468,9 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
             .and_then(|v| v.as_bool())
         {
             obj.insert("supportsParallelToolCalls".to_string(), json!(parallel));
+        }
+        if let Some(tool_mode) = entry.get("tool_mode").and_then(Value::as_str) {
+            obj.insert("toolMode".to_string(), json!(tool_mode));
         }
         if let Some(modalities) = entry.get("input_modalities").and_then(|v| v.as_array()) {
             let mods: Vec<String> = modalities

@@ -254,6 +254,7 @@ export const normalizeCodexCatalogModelsForSave = (
       ...(typeof item.supportsParallelToolCalls === "boolean"
         ? { supportsParallelToolCalls: item.supportsParallelToolCalls }
         : {}),
+      ...(item.toolMode ? { toolMode: item.toolMode } : {}),
       ...(inputModalities && inputModalities.length > 0
         ? { inputModalities }
         : {}),

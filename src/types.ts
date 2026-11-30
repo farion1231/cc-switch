@@ -299,6 +299,8 @@ export interface CodexCatalogModel {
   // supportsParallelToolCalls is native-profile-only; inputModalities wins over
   // automatic text-only model detection for every profile.
   supportsParallelToolCalls?: boolean;
+  // Explicit Codex tool protocol. Omit to keep the transport/template default.
+  toolMode?: "direct" | "code_mode_only";
   inputModalities?: string[];
   // Vendor's OFFICIAL base_instructions (model identity / system preamble).
   // Codex requires this field in every catalog entry; when omitted the backend

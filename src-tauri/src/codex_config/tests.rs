@@ -649,6 +649,7 @@ fn proxy_chat_catalog_entries_carry_reasoning_summaries_flag() {
         display_name: Some("Kimi K3".to_string()),
         context_window: Some(262_144),
         supports_parallel_tool_calls: None,
+        tool_mode: None,
         input_modalities: None,
         base_instructions: None,
         reasoning_levels: None,
@@ -1166,6 +1167,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("GPT 5.4".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1178,6 +1180,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("Qwen3 Coder Plus".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1190,6 +1193,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("DeepSeek V4 Flash 0731".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1202,6 +1206,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("GLM 5.2V".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1214,6 +1219,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("Explicit Visual Override".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
             input_modalities: Some(vec!["text".to_string(), "image".to_string()]),
             base_instructions: None,
             reasoning_levels: None,
@@ -1226,6 +1232,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("Explicit Text Override".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
             input_modalities: Some(vec!["text".to_string()]),
             base_instructions: None,
             reasoning_levels: None,
@@ -1578,6 +1585,7 @@ fn proxy_catalog_profiles_keep_apply_patch_and_disable_original_image_detail() {
         display_name: Some("x".to_string()),
         context_window: Some(128_000),
         supports_parallel_tool_calls: None,
+        tool_mode: None,
         input_modalities: None,
         base_instructions: None,
         reasoning_levels: None,
@@ -3208,7 +3216,7 @@ fn third_party_route_rows_share_the_stack_comp_hash() {
     let plain = codex_model_catalog_from_settings(&route_settings, route_text, profile)
         .unwrap()
         .unwrap();
-    assert_eq!(plain["models"][0]["comp_hash"], "3000");
+    assert_eq!(plain["models"][0]["comp_hash"], "cc-switch");
 
     let stacked_settings = json!({});
     let stacked = plan_codex_stack_catalog(
@@ -3235,6 +3243,26 @@ fn third_party_route_rows_share_the_stack_comp_hash() {
     for model in models {
         assert_eq!(model["comp_hash"], "cc-switch", "{}", model["slug"]);
     }
+}
+
+#[test]
+fn catalog_protocol_hash_and_tool_mode_follow_explicit_model_capabilities() {
+    let settings = json!({ "modelCatalog": { "models": [
+        { "model": "custom-direct", "toolMode": "direct" },
+        { "model": "custom-code-mode", "toolMode": "code_mode_only" }
+    ] } });
+    let catalog = codex_model_catalog_from_settings(
+        &settings,
+        "model = \"custom-direct\"\n",
+        CodexCatalogToolProfile::NativeResponses,
+    )
+    .unwrap()
+    .unwrap();
+    let models = catalog["models"].as_array().unwrap();
+    assert_eq!(models[0]["tool_mode"], "direct");
+    assert_eq!(models[0]["comp_hash"], "cc-switch");
+    assert_eq!(models[1]["tool_mode"], "code_mode_only");
+    assert_eq!(models[1]["comp_hash"], "cc-switch-code_mode_only");
 }
 
 /// #8676：共用 `comp_hash` 的行切换时不压缩，所以按工具协议分组。镜像官方条目的第三方
