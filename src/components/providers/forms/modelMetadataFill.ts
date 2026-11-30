@@ -384,3 +384,32 @@ export function piPresetThinkingFor(
   }
   return { map: { ...piThinking.thinkingLevelMap }, missingCompat };
 }
+
+/** Antigravity 网关模型行里能补的字段（表单里数字是输入框的字符串）。 */
+interface AgyFillableModel {
+  maxTokens?: string;
+  maxOutputTokens?: string;
+}
+
+/**
+ * agy 的上下文至少要是输出上限的 2 倍（否则每次对话都报错，见后端 `agy_direct`），
+ * 查到的输出上限超过一半时按一半补。
+ */
+export function fillAgyModel<T extends AgyFillableModel>(
+  row: T,
+  metadata: KnownModelMetadata,
+): T {
+  const next = { ...row };
+  const context = isBlank(row.maxTokens)
+    ? metadata.contextWindow
+    : Number(row.maxTokens);
+  if (isBlank(row.maxTokens) && metadata.contextWindow) {
+    next.maxTokens = String(metadata.contextWindow);
+  }
+  if (isBlank(row.maxOutputTokens) && metadata.maxOutputTokens && context) {
+    next.maxOutputTokens = String(
+      Math.min(metadata.maxOutputTokens, Math.floor(context / 2)),
+    );
+  }
+  return next;
+}
