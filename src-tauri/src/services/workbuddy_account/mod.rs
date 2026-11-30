@@ -20,6 +20,8 @@
 //! - 切换前 WorkBuddy 必须已退出：运行中的 WorkBuddy 会 fs.watch 这些文件并回写覆盖。
 //! - 切换前先把当前那组文件收回到当前账号的副本（WorkBuddy 可能已经刷新过 token）。
 //!   认不出账号的整组原样暂存到 `workbuddy-login-stash.json`，切走也不会丢。
+//! - 查看状态只刷新已收录的号：桌面端没收录过的登录不自动收进账号表（不会自己冒出来，
+//!   与其他应用默认不读取一致），由用户点「收录」显式收进来（`import_current`）。
 //! - 从 CC Switch 删账号只删自己的副本，不替 WorkBuddy 登出。
 //! - 只管 `workbuddy-desktop`：不要和 WorkBuddy AI（`workbuddy-desktop-ai.info`、
 //!   `~/.workbuddy-ai`）或 CodeBuddy（`Tencent-Cloud.coding-copilot.info`）混淆。
@@ -235,6 +237,10 @@ pub struct WorkBuddyLiveState {
     pub recognized: bool,
     /// 当前登录已经收录过
     pub imported: bool,
+    /// 当前登录没收录时给出它的显示名（昵称 > uid）。状态读取不自动收录（不会自己冒出来），
+    /// 界面凭它提示用户点「收录」。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncollected_login: Option<String>,
     /// 最近一次「重新登录」的结果（留一会儿，界面按 `id` 只提示一次）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reauth: Option<WorkBuddyReauthOutcome>,
@@ -362,9 +368,10 @@ impl WorkBuddyAccountManager {
         self.store.lock_recover()
     }
 
-    /// 列出账号，并把 WorkBuddy 当前登着的那个号自动收录进来（没收录过就加，已收录就把
-    /// 快照更新成最新——WorkBuddy 会刷新 token）。用户删过的号不会被自动加回来。只写
-    /// CC Switch 自己的账号表，绝不碰 WorkBuddy 的凭据文件。
+    /// 列出账号。只刷新已收录的号（WorkBuddy 续期后把快照更新成最新）；桌面端没收录过
+    /// 的登录不自动收进账号表（不会自己冒出来，与其他应用默认不读取一致），由用户点
+    /// 「收录」显式收进来。重新登录的结果照常在这里了结（用户主动发起的流程）。用户删过
+    /// 的号不会被自动加回来。只写 CC Switch 自己的账号表，绝不碰 WorkBuddy 的凭据文件。
     pub fn status(&self) -> Result<WorkBuddyAccountStatus, AppError> {
         let mut store = self.lock();
         let current = match self.read_live() {
@@ -374,7 +381,7 @@ impl WorkBuddyAccountManager {
                     self.persist(&store)?;
                     Some(account.id)
                 } else {
-                    let (id, changed) = absorb_known(&mut store, bundle, identity, false);
+                    let (id, changed) = absorb_known(&mut store, bundle, identity, false, false);
                     if changed {
                         self.persist(&store)?;
                     }
@@ -396,7 +403,7 @@ impl WorkBuddyAccountManager {
     pub fn live_state(&self) -> WorkBuddyLiveState {
         let running = (self.running)();
         let mut store = self.lock();
-        let (signed_in, recognized, imported) = match self.read_live() {
+        let (signed_in, recognized, imported, uncollected_login) = match self.read_live() {
             Ok(LiveLogin::Known { bundle, identity }) => {
                 // 等着重新登录时顺手收下新登录，好把结果告诉界面
                 if let Some(pending) = self.take_settled_reauth(&bundle, &identity) {
@@ -405,10 +412,20 @@ impl WorkBuddyAccountManager {
                         log::warn!("[WorkBuddyAccount] 保存重新登录的账号失败: {error}");
                     }
                 }
-                (true, true, store.accounts.contains_key(&identity.id))
+                let imported = store.accounts.contains_key(&identity.id);
+                let label = identity
+                    .nickname
+                    .clone()
+                    .unwrap_or_else(|| identity.id.clone());
+                (
+                    true,
+                    true,
+                    imported,
+                    if imported { None } else { Some(label) },
+                )
             }
-            Ok(LiveLogin::Unrecognized(_)) => (true, false, false),
-            Ok(LiveLogin::None) | Err(_) => (false, false, false),
+            Ok(LiveLogin::Unrecognized(_)) => (true, false, false, None),
+            Ok(LiveLogin::None) | Err(_) => (false, false, false, None),
         };
         let reauth = {
             let mut outcome = self.reauth_outcome.lock_recover();
@@ -425,6 +442,7 @@ impl WorkBuddyAccountManager {
             signed_in,
             recognized,
             imported,
+            uncollected_login,
             reauth,
         }
     }
@@ -908,11 +926,14 @@ impl WorkBuddyAccountManager {
 }
 
 /// 把识别出的当前登录并进账号表。返回它的 id 和账号表是否真的变了（变了才需要落盘）。
+/// `import_unknown` 为 false 时，没收录的号不自动收录（查看状态只刷新已收录的号，没见过的
+/// 等用户点「收录」，不会自己冒出来）。
 /// `import_dismissed` 为 false 时，用户删过的号不会被自动加回来；切换/收录等明确意愿为 true。
 fn absorb_known(
     store: &mut StoreFile,
     bundle: Bundle,
     identity: Identity,
+    import_unknown: bool,
     import_dismissed: bool,
 ) -> (Option<String>, bool) {
     let id = identity.id.clone();
@@ -931,6 +952,10 @@ fn absorb_known(
         return (Some(id), true);
     }
     if store.dismissed.contains(&id) && !import_dismissed {
+        return (None, false);
+    }
+    if !import_unknown {
+        // 没收录的号：查看状态不自动收录，等用户点「收录」
         return (None, false);
     }
     store.dismissed.remove(&id);

@@ -6,8 +6,12 @@
 //! agy 1.5 起钥匙串里没有 id_token，按 refresh token / 邮箱对回已收录的号（见 `read_live`）。
 //!
 //! 几条规矩：
-//! - 写之前先把钥匙串里现在那份收回来：是已收录的号就更新它（agy 续期后写回的新 access
-//!   token）；不认识的号直接收录，切走也不会丢。认不出格式的整条暂存到 `agy-login-stash.json`。
+//! - 加号、切号前先把钥匙串里现在那份收回来：是已收录的号就更新它（agy 续期后写回的新
+//!   access token）；不认识的号直接收录，切走也不会丢。认不出格式的整条暂存到
+//!   `agy-login-stash.json`。
+//! - 查看状态、查额度只刷新已收录的号：钥匙串里没收录过的登录不自动收进账号表（不会
+//!   自己冒出来，与其他应用默认不读取一致），由用户在授权中心点「收录当前账号」显式
+//!   收进来（`import_current`）。
 //! - 从 CC Switch 删账号只删自己的副本，永远不动钥匙串（不替 agy 登出）。
 //! - 不自动换号：额度用完、请求出错都不切，切换只由用户触发。
 //! - 不发任何网络请求，不用 agy 的身份：不用 agy 的 OAuth 客户端登录或续期，也不拿 agy 的令牌
@@ -63,6 +67,7 @@ fn remember(store: &StoreFile, current: Option<Option<String>>) {
         accounts: sorted_accounts(store),
         current_account_id: current,
         supported: keychain::supported(),
+        uncollected_login: None,
     });
 }
 
@@ -145,10 +150,14 @@ impl From<&AccountData> for AgyAccount {
 #[derive(Debug, Clone, Serialize)]
 pub struct AgyAccountStatus {
     pub accounts: Vec<AgyAccount>,
-    /// agy 当前登录的是哪个已收录的号；没登录、或读不到钥匙串时为 `None`
+    /// agy 当前登录的是哪个已收录的号；没登录、读不到钥匙串、或钥匙串里的登录没收录时为 `None`
     pub current_account_id: Option<String>,
     /// 这个平台能不能切号（macOS、Windows 和 Linux）。
     pub supported: bool,
+    /// 钥匙串里现在的登录没收录进账号表时给出它的显示名。状态读取不自动收录（不认识的
+    /// 号不会自己冒出来），界面凭它提示用户点「收录当前账号」。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncollected_login: Option<String>,
 }
 
 #[derive(Debug)]
@@ -304,11 +313,11 @@ impl AgyAccountManager {
                     if let LiveLogin::Unrecognized(raw_str) = &live {
                         self.stash_unrecognized(raw_str)?;
                     }
-                    // 钥匙串里的登录马上要删掉：被用户删过的号也得收进账号表，免得弄丢
-                    absorb(&mut store, live, true)
+                    // 钥匙串里的登录马上要删掉：没见过的、被用户删过的号都得收进账号表，免得弄丢
+                    absorb(&mut store, live, true, true)
                 } else {
                     // 桌面端模式：登录留在钥匙串里，不用暂存；被用户删过的号也不因此复活
-                    absorb(&mut store, live, false)
+                    absorb(&mut store, live, true, false)
                 };
                 if changed {
                     self.persist(&store)?;
@@ -397,7 +406,7 @@ impl AgyAccountManager {
             {
                 return Ok(None);
             }
-            let (id, _) = absorb(&mut store, live, true);
+            let (id, _) = absorb(&mut store, live, true, true);
             let Some(id) = id else {
                 return Ok(None);
             };
@@ -469,13 +478,17 @@ impl AgyAccountManager {
     // ---------- 状态与切换 ----------
 
     /// 列出账号，并顺手把钥匙串里的最新登录收回来（agy 续期后的 access token、还没收录的号）。
+    /// 查看账号。只刷新已收录的号：钥匙串里没收录过的登录不自动收进账号表（与其他应用
+    /// 默认不读取一致），只报出它的名字，由用户点「收录当前账号」显式收进来。
     pub async fn status(&self) -> Result<AgyAccountStatus, AppError> {
         let mut store = self.store.lock().await;
         let mut current = None;
+        let mut uncollected = None;
         if keychain::supported() {
             match self.read_live(&store, false).await {
                 Ok(live) => {
-                    let (id, changed) = absorb(&mut store, live, false);
+                    uncollected = uncollected_label(&store, &live);
+                    let (id, changed) = absorb(&mut store, live, false, false);
                     current = id;
                     if changed {
                         self.persist(&store)?;
@@ -489,7 +502,38 @@ impl AgyAccountManager {
             accounts: sorted_accounts(&store),
             current_account_id: current,
             supported: keychain::supported(),
+            uncollected_login: uncollected,
         })
+    }
+
+    /// 收录钥匙串里当前的登录（已收录的号就更新副本）。状态读取不自动收录没见过的号，
+    /// 在 agy 或桌面端登录后由用户在这里显式收录；被删过的号也收回来（显式收录即用户要求）。
+    pub async fn import_current(&self) -> Result<AgyAccount, AppError> {
+        if !keychain::supported() {
+            return Err(keychain::unsupported_error());
+        }
+        let mut store = self.store.lock().await;
+        let live = self.read_live(&store, false).await?;
+        match &live {
+            LiveLogin::None => return Err(not_logged_in()),
+            LiveLogin::Unrecognized(raw) => {
+                self.stash_unrecognized(raw)?;
+                return Err(unrecognized_format());
+            }
+            LiveLogin::Known { .. } => {}
+        }
+        let (id, changed) = absorb(&mut store, live, true, true);
+        if changed {
+            self.persist(&store)?;
+        }
+        let id = id.ok_or_else(not_logged_in)?;
+        remember(&store, Some(Some(id.clone())));
+        let data = store
+            .accounts
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| account_not_found(&id))?;
+        Ok(AgyAccount::from(&data))
     }
 
     /// 把 agy 的全局登录换成这个账号。已经是它且没有未完成的切换时什么都不写。
@@ -515,7 +559,7 @@ impl AgyAccountManager {
         if let LiveLogin::Unrecognized(raw) = &live {
             self.stash_unrecognized(raw)?;
         }
-        let (current, changed) = absorb(&mut store, live, true);
+        let (current, changed) = absorb(&mut store, live, true, true);
         if changed {
             self.persist(&store)?;
         }
@@ -597,8 +641,9 @@ impl AgyAccountManager {
 
     // ---------- 额度 ----------
 
-    /// agy 现在登着哪个已收录的号（顺手把钥匙串里的登录收进账号表）。没登录、读不到、
-    /// 格式不认识、或用户在 CC Switch 里删过这个号时为 `None`。
+    /// agy 现在登着哪个已收录的号。只刷新已收录的号，不自动收录没见过的登录（不认识的
+    /// 号不会自己冒出来）。没登录、读不到、格式不认识、没收录、或用户在 CC Switch 里
+    /// 删过这个号时为 `None`。
     pub async fn current_account_id(&self) -> Option<String> {
         if !keychain::supported() {
             return None;
@@ -611,7 +656,7 @@ impl AgyAccountManager {
                 return None;
             }
         };
-        let (id, changed) = absorb(&mut store, live, false);
+        let (id, changed) = absorb(&mut store, live, false, false);
         if changed {
             if let Err(error) = self.persist(&store) {
                 log::warn!("[AgyAccount] 保存账号文件失败: {error}");
@@ -731,10 +776,13 @@ impl AgyAccountManager {
 }
 
 /// 把钥匙串里的登录并进账号表，返回它对应的账号 id 和表有没有变。
+/// `import_unknown`：没收录的号也收进来（加号、切号、手动收录时）；查看状态只传 `false`，
+/// 只刷新已收录的号，没见过的等用户点「收录」，不会自己冒出来。
 /// `import_dismissed`：切换时为 true，被用户删过的号也收回来（切走不能弄丢登录）。
 fn absorb(
     store: &mut StoreFile,
     live: LiveLogin,
+    import_unknown: bool,
     import_dismissed: bool,
 ) -> (Option<String>, bool) {
     let LiveLogin::Known { credential, claims } = live else {
@@ -772,10 +820,37 @@ fn absorb(
             });
         return (None, changed);
     }
+    if !import_unknown {
+        // 没收录的号：查看状态不自动收录，只报名字让用户点「收录」
+        return (None, false);
+    }
     store.dismissed.retain(|id| *id != sub);
     store.dismissed_emails.remove(&sub);
     upsert(store, credential, &claims);
     (Some(sub), true)
+}
+
+/// 钥匙串里没收录过的登录的显示名（查看状态时带给界面，提示用户点「收录」）。
+/// 已收录的号、没登录或认不出的返回 `None`。名字同 [`AgyAccount::label`]：邮箱 > 名字 >
+/// `Google (<sub 前 6 位>)`。
+fn uncollected_label(store: &StoreFile, live: &LiveLogin) -> Option<String> {
+    let LiveLogin::Known { claims, .. } = live else {
+        return None;
+    };
+    let sub = claims.sub.clone().unwrap_or_default();
+    if store.accounts.contains_key(&sub) {
+        return None;
+    }
+    let label = claims
+        .email
+        .clone()
+        .or_else(|| claims.name.clone())
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| {
+            let short: String = sub.chars().take(6).collect();
+            format!("Google ({short})")
+        });
+    Some(label)
 }
 
 fn fill(slot: &mut Option<String>, value: Option<String>) -> bool {
@@ -928,6 +1003,22 @@ fn is_managed_login(store: &StoreFile, credential: &Value) -> bool {
         return false;
     };
     store.accounts.contains_key(sub)
+}
+
+fn not_logged_in() -> AppError {
+    AppError::localized(
+        "agy.account.not_logged_in",
+        "Antigravity 当前没有登录",
+        "Antigravity is not signed in.",
+    )
+}
+
+fn unrecognized_format() -> AppError {
+    AppError::localized(
+        "agy.account.unrecognized",
+        "Antigravity 的登录格式认不出，已原样暂存，没有改动它",
+        "Antigravity's sign-in is in a format CC Switch does not recognize. It was backed up as-is and left untouched.",
+    )
 }
 
 fn login_ended() -> AppError {
