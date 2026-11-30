@@ -5,6 +5,14 @@ use super::*;
 const ALIAS_ID_PREFIX: &str = "alias:";
 const REGISTRY_ALIAS_ID_PREFIX: &str = "alias:skills.sh:";
 const MAX_ALIAS_LEN: usize = 64;
+// Sidecar keeps the upstream text available for updates and alias removal.
+const UNREWRITTEN_MANIFEST: &str = ".cc-switch-skill-references.json";
+
+#[derive(Serialize, Deserialize)]
+struct SkillReferenceManifest {
+    original: String,
+    rendered_hash: String,
+}
 
 impl SkillService {
     pub(super) fn skill_alias(skill: &InstalledSkill) -> Option<&str> {
@@ -155,43 +163,42 @@ impl SkillService {
         source_name: &str,
     ) -> Result<Vec<u8>> {
         let text = std::str::from_utf8(content)?;
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
-        let (mut metadata, body) = if first.trim_end() == "---" {
-            let mut offset = 0;
-            let mut header_end = None;
-            for line in rest.split_inclusive('\n') {
-                if line.trim_end() == "---" {
-                    header_end = Some((offset, offset + line.len()));
-                    break;
-                }
-                offset += line.len();
-            }
-            let (yaml_end, body_start) =
-                header_end.context("Skill frontmatter is missing its closing delimiter")?;
-            let metadata = serde_yaml::from_str::<Option<serde_yaml::Mapping>>(&rest[..yaml_end])?
-                .unwrap_or_default();
-            (metadata, &rest[body_start..])
-        } else {
-            (serde_yaml::Mapping::new(), text)
-        };
+        let (header, body) = Self::split_skill_frontmatter(text)?;
+        let mut metadata = header
+            .map(serde_yaml::from_str::<Option<serde_yaml::Mapping>>)
+            .transpose()?
+            .flatten()
+            .unwrap_or_default();
         let original_name = metadata
             .get("name")
             .and_then(serde_yaml::Value::as_str)
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .unwrap_or(source_name);
-        // OpenDesign catalogue entries use "this skill" to refer to the upstream
-        // workflow that the reader installs separately.
-        let catalogue_entry = metadata
-            .get("od")
-            .and_then(|catalogue| catalogue.get("upstream"))
-            .and_then(serde_yaml::Value::as_str)
-            .is_some_and(|upstream| !upstream.trim().is_empty());
+        // OpenDesign catalogue entries refer to the upstream workflow by name.
+        let catalogue_entry = Self::catalogue_upstream(&metadata).is_some();
         let body =
             Self::alias_skill_references(body, original_name, source_name, alias, !catalogue_entry);
         metadata.insert("name".into(), alias.into());
         Ok(format!("---\n{}---\n{body}", serde_yaml::to_string(&metadata)?).into_bytes())
+    }
+
+    fn split_skill_frontmatter(text: &str) -> Result<(Option<&str>, &str)> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+        if first.trim_end() != "---" {
+            return Ok((None, text));
+        }
+        let mut offset = 0;
+        for line in rest.split_inclusive('\n') {
+            if line.trim_end() == "---" {
+                return Ok((Some(&rest[..offset]), &rest[offset + line.len()..]));
+            }
+            offset += line.len();
+        }
+        Err(anyhow!(
+            "Skill frontmatter is missing its closing delimiter"
+        ))
     }
 
     fn alias_skill_references(
@@ -239,8 +246,292 @@ impl SkillService {
         Ok(())
     }
 
+    fn rewrite_repo_skill_references(
+        text: &str,
+        repo: &str,
+        aliases: &HashMap<&str, Option<&str>>,
+        catalogue_target: Option<(&str, &str)>,
+    ) -> Result<String> {
+        // Recognize explicit local invocations, same-repo qualified prose,
+        // and phrases such as "the brainstorming skill" in using-superpowers.
+        static REFERENCES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(concat!(
+                r"(?i:invoke this skill by name )\(`(?P<catalogue>[\w-]+)`\)",
+                r"|`(?P<sigil>[/$])(?P<command>[\w-]+)`",
+                r"|`?(?P<namespace>[\w-]+):(?P<member>[\w-]+)`?",
+                r"|`+[^`\r\n]+`+",
+                r"|(?P<name>\b[\w-]+\b)(?P<suffix>[ \t]+skill\b)",
+            ))
+            .expect("valid skill reference pattern")
+        });
+        let (_, body) = Self::split_skill_frontmatter(text)?;
+        let mut result = text[..text.len() - body.len()].to_string();
+        let mut fence = None;
+        for line in body.split_inclusive('\n') {
+            let trimmed = line.trim_start();
+            if let Some(marker) = trimmed.chars().next().filter(|ch| matches!(ch, '`' | '~')) {
+                let length = trimmed.chars().take_while(|ch| *ch == marker).count();
+                if length >= 3 {
+                    match fence {
+                        None => fence = Some((marker, length)),
+                        Some((open, min))
+                            if open == marker
+                                && length >= min
+                                && trimmed[length..].trim().is_empty() =>
+                        {
+                            fence = None
+                        }
+                        _ => {}
+                    }
+                    result.push_str(line);
+                    continue;
+                }
+            }
+            if fence.is_some() || line.starts_with("    ") || line.starts_with('\t') {
+                result.push_str(line);
+                continue;
+            }
+            result.push_str(
+                &REFERENCES.replace_all(line, |captures: &regex::Captures<'_>| {
+                    let matched = captures.get(0).expect("whole reference");
+                    let alias = |name: &str| aliases.get(name).copied().flatten();
+                    if let Some(catalogue) = captures.name("catalogue") {
+                        if let Some((name, alias)) = catalogue_target {
+                            if catalogue.as_str() == name {
+                                return format!(
+                                    "{}{alias}{}",
+                                    &line[matched.start()..catalogue.start()],
+                                    &line[catalogue.end()..matched.end()]
+                                );
+                            }
+                        }
+                    } else if let Some(command) = captures.name("command") {
+                        if let Some(alias) = alias(command.as_str()) {
+                            return format!("`{}{}`", &captures["sigil"], alias);
+                        }
+                    } else if let Some(namespace) = captures.name("namespace") {
+                        // Leave identifiers inside strings, paths or explicit tool calls.
+                        let before = line[..matched.start()].chars().next_back();
+                        let after = line[matched.end()..].chars().next();
+                        if namespace.as_str().eq_ignore_ascii_case(repo)
+                            && before.is_none_or(|ch| ch.is_whitespace() || ch == '(')
+                            && after.is_none_or(|ch| {
+                                ch.is_whitespace() || matches!(ch, ')' | '.' | ',' | ';')
+                            })
+                        {
+                            if let Some(alias) = alias(&captures["member"]) {
+                                return format!("`{alias}`");
+                            }
+                        }
+                    } else if let Some(name) = captures.name("name") {
+                        if let Some(alias) = alias(name.as_str()) {
+                            return format!("`{alias}`{}", &captures["suffix"]);
+                        }
+                    }
+                    matched.as_str().to_string()
+                }),
+            );
+        }
+        Ok(result)
+    }
+
+    /// Refresh managed siblings when either an alias or a referring skill changes.
+    /// The caller holds the skill state write guard.
+    pub(super) fn refresh_repo_skill_references(db: &Database, changed: &InstalledSkill) {
+        if let Err(error) = Self::refresh_repo_skill_references_inner(db, changed) {
+            log::warn!(
+                "Could not refresh skill references for {}: {error}",
+                changed.id
+            );
+        }
+    }
+
+    fn refresh_repo_skill_references_inner(db: &Database, changed: &InstalledSkill) -> Result<()> {
+        let Some(changed_repo) = Self::reference_repo_key(changed) else {
+            return Ok(());
+        };
+        let installed = db.get_all_installed_skills()?;
+        let mut aliases_by_repo: HashMap<_, HashMap<_, _>> = HashMap::new();
+        for skill in installed.values() {
+            let (Some(key), Some(name)) = (
+                Self::reference_repo_key(skill),
+                Self::source_manifest_name(skill),
+            ) else {
+                continue;
+            };
+            aliases_by_repo
+                .entry(key)
+                .or_default()
+                .entry(name)
+                .and_modify(|entry| *entry = None)
+                .or_insert_with(|| Self::skill_alias(skill));
+        }
+        for aliases in aliases_by_repo.values_mut() {
+            aliases.retain(|_, alias| alias.is_some());
+        }
+
+        let ssot = Self::get_ssot_dir()?;
+        for skill in installed.values() {
+            let Some(key) = Self::reference_repo_key(skill) else {
+                continue;
+            };
+            if key != changed_repo && Self::skill_alias(changed).is_none() {
+                continue;
+            }
+            let Some(aliases) = aliases_by_repo.get(&key) else {
+                continue;
+            };
+            if let Err(error) =
+                Self::refresh_skill_reference_manifest(&ssot, skill, aliases, &installed)
+            {
+                log::warn!("Could not refresh references in {}: {error}", skill.id);
+            }
+        }
+        Ok(())
+    }
+
+    fn reference_repo_key(
+        skill: &InstalledSkill,
+    ) -> Option<(String, String, String, Option<&str>)> {
+        if Self::provisional_lock_import(skill) {
+            return None;
+        }
+        Some((
+            skill
+                .repo_host
+                .as_deref()
+                .unwrap_or(GITHUB_HOST)
+                .to_ascii_lowercase(),
+            skill.repo_owner.as_deref()?.to_ascii_lowercase(),
+            skill.repo_name.as_deref()?.to_ascii_lowercase(),
+            skill.repo_branch.as_deref(),
+        ))
+    }
+
+    fn source_manifest_name(skill: &InstalledSkill) -> Option<&str> {
+        match Self::saved_skill_doc_path(skill)? {
+            "SKILL.md" => skill.repo_name.as_deref(),
+            path => path.strip_suffix("/SKILL.md")?.rsplit('/').next(),
+        }
+    }
+
+    fn catalogue_upstream(metadata: &serde_yaml::Mapping) -> Option<&str> {
+        metadata
+            .get("od")?
+            .get("upstream")?
+            .as_str()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+    }
+
+    fn catalogue_target<'a>(
+        text: &str,
+        skill: &'a InstalledSkill,
+        installed: &'a IndexMap<String, InstalledSkill>,
+    ) -> Option<(&'a str, &'a str)> {
+        let name = Self::source_manifest_name(skill)?;
+        let (Some(header), _) = Self::split_skill_frontmatter(text).ok()? else {
+            return None;
+        };
+        let metadata: serde_yaml::Mapping = serde_yaml::from_str(header).ok()?;
+        let upstream = url::Url::parse(Self::catalogue_upstream(&metadata)?).ok()?;
+        let host = upstream.host_str()?;
+        let (owner, repo) = upstream.path().trim_matches('/').split_once('/')?;
+        let repo = repo.strip_suffix(".git").unwrap_or(repo);
+        let mut matches = installed.values().filter(|candidate| {
+            candidate.id != skill.id
+                && Self::same_skill_repo(candidate, host, owner, repo)
+                && Self::source_manifest_name(candidate) == Some(name)
+                && !Self::provisional_lock_import(candidate)
+        });
+        let alias = Self::skill_alias(matches.next()?)?;
+        matches.next().is_none().then_some((name, alias))
+    }
+
+    pub(super) fn original_skill_manifest(dir: &Path, current: &[u8]) -> Result<Option<String>> {
+        let bytes = match fs::read(dir.join(UNREWRITTEN_MANIFEST)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let saved: SkillReferenceManifest = serde_json::from_slice(&bytes)?;
+        if saved.rendered_hash != Self::skill_manifest_hash(current) {
+            return Err(anyhow!("The rewritten SKILL.md has local changes"));
+        }
+        Ok(Some(saved.original))
+    }
+
+    fn refresh_skill_reference_manifest(
+        ssot: &Path,
+        skill: &InstalledSkill,
+        aliases: &HashMap<&str, Option<&str>>,
+        installed: &IndexMap<String, InstalledSkill>,
+    ) -> Result<()> {
+        let Some(repo) = &skill.repo_name else {
+            return Ok(());
+        };
+        if Self::saved_skill_doc_path(skill).is_none() {
+            return Ok(());
+        }
+
+        let directory = Self::require_valid_directory(&skill.directory)?;
+        let source = ssot.join(&directory);
+        let current = fs::read_to_string(source.join("SKILL.md"))?;
+        let saved = Self::original_skill_manifest(&source, current.as_bytes())?;
+        let original = saved.as_ref().unwrap_or(&current);
+        let catalogue_target = Self::catalogue_target(original, skill, installed);
+        if saved.is_none() && aliases.is_empty() && catalogue_target.is_none() {
+            return Ok(());
+        }
+        let rendered =
+            Self::rewrite_repo_skill_references(original, repo, aliases, catalogue_target)?;
+        if current == rendered {
+            return Ok(());
+        }
+
+        let mut deployments = Vec::new();
+        for app in skill
+            .apps
+            .enabled_apps()
+            .into_iter()
+            .filter(|app| *app != AppType::ClaudeDesktop)
+        {
+            let destination = Self::get_distinct_app_skills_dir(ssot, &app)?.join(&directory);
+            match Self::inspect_pi_skill_destination(&source, &destination, &directory, &app) {
+                Ok(Some(deployment)) => deployments.push((destination, deployment, app)),
+                Ok(None) => {}
+                Err(error) => log::warn!("Could not refresh skill references in {app:?}: {error}"),
+            }
+        }
+
+        let staging = tempfile::tempdir_in(ssot)?;
+        Self::copy_dir_recursive(&source, staging.path())?;
+        let saved = staging.path().join(UNREWRITTEN_MANIFEST);
+        if rendered != *original {
+            let record = SkillReferenceManifest {
+                original: original.clone(),
+                rendered_hash: Self::skill_manifest_hash(rendered.as_bytes()),
+            };
+            fs::write(saved, serde_json::to_vec(&record)?)?;
+        } else if saved.exists() {
+            fs::remove_file(saved)?;
+        }
+        fs::write(staging.path().join("SKILL.md"), rendered)?;
+        Self::update_managed_skill_files(
+            staging.path(),
+            &source,
+            &directory,
+            &deployments,
+            &[],
+            || Ok(()),
+        )
+    }
+
     pub(super) fn saved_skill_doc_path(skill: &InstalledSkill) -> Option<&str> {
-        Self::skill_install_doc_path(skill.readme_url.as_deref()?, skill.repo_branch.as_deref()?)
+        Self::skill_install_doc_path(
+            skill.readme_url.as_deref()?,
+            skill.repo_branch.as_deref().unwrap_or("HEAD"),
+        )
     }
 
     /// Remove the complete ref from a saved SKILL.md link, including refs with slashes.

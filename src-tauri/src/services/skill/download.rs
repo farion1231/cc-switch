@@ -101,6 +101,13 @@ impl SkillService {
         remote_skills: &[DiscoverableSkill],
         installed: &InstalledSkill,
     ) -> Option<PathBuf> {
+        if Self::provisional_lock_import(installed) {
+            let hash = Self::installed_manifest_hash(&Self::get_ssot_dir().ok()?, installed)?;
+            let skill = Self::provisional_import_source(installed, &hash, remote_skills)?;
+            let path =
+                Self::skill_install_doc_path(skill.readme_url.as_deref()?, &skill.repo_branch)?;
+            return Self::resolve_skill_doc_path(root, path);
+        }
         if let Some(source) = Self::saved_skill_doc_path(installed)
             .and_then(|path| Self::resolve_skill_doc_path(root, path))
         {
