@@ -184,6 +184,25 @@ function installedKey(
   return `${directoryLeaf(directory).toLowerCase()}:${repo.toLowerCase()}`;
 }
 
+function repoSourceKey({
+  repoHost,
+  repoOwner,
+  repoName,
+}: InstalledSkill | DiscoverableSkill) {
+  return repoOwner && repoName
+    ? `${repoHost || GITHUB_HOST}/${repoOwner}/${repoName}`.toLowerCase()
+    : "";
+}
+
+function provisionalLockImport(skill: InstalledSkill, path?: string) {
+  return (
+    !skill.repoHost &&
+    skill.id.toLowerCase() ===
+      `${skill.repoOwner}/${skill.repoName}:${skill.directory}`.toLowerCase() &&
+    (!path || path === `${skill.directory}/SKILL.md`)
+  );
+}
+
 function sourceManifestPath({
   readmeUrl,
   repoOwner,
@@ -191,15 +210,49 @@ function sourceManifestPath({
   repoBranch,
   repoHost,
 }: InstalledSkill | DiscoverableSkill): string | undefined {
-  if (!readmeUrl || !repoOwner || !repoName || !repoBranch) return undefined;
+  if (!readmeUrl || !repoOwner || !repoName) return undefined;
   const repo = repoWebUrl({ host: repoHost, owner: repoOwner, name: repoName });
   for (const marker of ["blob", "tree", "-/blob", "-/tree", "src/branch"]) {
-    const prefix = `${repo}/${marker}/${repoBranch}/`;
+    const prefix = `${repo}/${marker}/${repoBranch ?? "HEAD"}/`;
     if (!readmeUrl.startsWith(prefix)) continue;
     const path = readmeUrl.slice(prefix.length);
     if (path === "SKILL.md" || path.endsWith("/SKILL.md")) return path;
   }
   return undefined;
+}
+
+function discoveryManifestPath(skill: DiscoverableSkill) {
+  return (
+    sourceManifestPath(skill) ??
+    `${skill.directory.replace(/\\/g, "/")}/SKILL.md`
+  );
+}
+
+function registryManifestPath(
+  row: DiscoverableSkill,
+  repoSkills: DiscoverableSkill[],
+) {
+  const explicit = sourceManifestPath(row);
+  if (explicit) return explicit;
+  const direct = `${row.directory}/SKILL.md`;
+  const paths = repoSkills.map(discoveryManifestPath);
+  if (paths.includes(direct)) return direct;
+  const directory = row.directory.toLowerCase();
+  const leafPaths = paths.filter(
+    (path) =>
+      path !== "SKILL.md" &&
+      directoryLeaf(path.slice(0, -"/SKILL.md".length)).toLowerCase() ===
+        directory,
+  );
+  if (leafPaths.length > 0)
+    return leafPaths.length === 1 ? leafPaths[0] : undefined;
+  const metadataPaths = repoSkills
+    .filter((skill) => skill.name.trim().toLowerCase() === directory)
+    .map(discoveryManifestPath);
+  if (metadataPaths.length > 0) {
+    return metadataPaths.length === 1 ? metadataPaths[0] : undefined;
+  }
+  return paths.includes("SKILL.md") ? "SKILL.md" : undefined;
 }
 
 function formatInstalls(count: number, locale: string): string {
@@ -388,6 +441,17 @@ export function SkillsPage({
     [accumulated],
   );
 
+  const discoverableByRepo = useMemo(() => {
+    const map = new Map<string, DiscoverableSkill[]>();
+    for (const skill of discoverable ?? []) {
+      const key = repoSourceKey(skill);
+      const matches = map.get(key);
+      if (matches) matches.push(skill);
+      else map.set(key, [skill]);
+    }
+    return map;
+  }, [discoverable]);
+
   const statusOf = (row: DiscoverRow) => {
     const key = installedKey(
       row.directory,
@@ -396,37 +460,50 @@ export function SkillsPage({
       row.skill.repoHost,
     );
     const candidates = installedByKey.get(key);
-    const path =
-      sourceManifestPath(row.skill) ??
-      `${row.directory.replace(/\\/g, "/")}/SKILL.md`;
-    const matchingPath = isSkillsSh
-      ? undefined
-      : candidates?.find(({ source }) => source === path);
+    const repoKey = repoSourceKey(row.skill);
+    const repoSkills = discoverableByRepo.get(repoKey) ?? [];
+    const path = isSkillsSh
+      ? registryManifestPath(row.skill, repoSkills)
+      : discoveryManifestPath(row.skill);
     const matchingRegistryEntry = isSkillsSh
       ? installedSkills.find(
           (skill) =>
             (skill.id === row.key ||
               skill.id === `${REGISTRY_ALIAS_ID_PREFIX}${row.key}`) &&
-            installedKey(
-              row.directory,
-              skill.repoOwner,
-              skill.repoName,
-              skill.repoHost,
-            ) === key,
+            repoSourceKey(skill) === repoKey,
+        )
+      : undefined;
+    const discoveredId = isSkillsSh
+      ? repoSkills.find((skill) => discoveryManifestPath(skill) === path)
+          ?.installedId
+      : row.skill.installedId;
+    const matchingDiscoveryEntry = discoveredId
+      ? installedSkills.find(
+          (skill) =>
+            skill.id === discoveredId &&
+            repoSourceKey(skill) === repoKey &&
+            provisionalLockImport(skill, sourceManifestPath(skill)),
+        )
+      : undefined;
+    const matchingPath = path
+      ? installedSkills.find(
+          (skill) =>
+            repoSourceKey(skill) === repoKey &&
+            !provisionalLockImport(skill, path) &&
+            sourceManifestPath(skill) === path,
         )
       : undefined;
     const installed =
       matchingRegistryEntry ??
-      matchingPath?.skill ??
-      (isSkillsSh
-        ? candidates?.length === 1 &&
-          !candidates[0].skill.id.startsWith(REGISTRY_ALIAS_ID_PREFIX)
-          ? candidates[0].skill
-          : undefined
-        : candidates?.find(
-            ({ skill, source }) =>
-              skill.id === row.skill.installedId || !source,
-          )?.skill);
+      matchingDiscoveryEntry ??
+      matchingPath ??
+      (isSkillsSh &&
+      repoSkills.length === 0 &&
+      candidates?.length === 1 &&
+      !candidates[0].skill.id.startsWith(REGISTRY_ALIAS_ID_PREFIX) &&
+      !provisionalLockImport(candidates[0].skill, candidates[0].source)
+        ? candidates[0].skill
+        : undefined);
     if (installed) return { kind: "installed" as const, skill: installed };
     const dir = directoryLeaf(row.directory).toLowerCase();
     const owner = installedByDir.get(dir);
@@ -1038,7 +1115,10 @@ export function SkillsPage({
               id="skill-alias-references"
               className="m-0 text-caption text-fg-2"
             >
-              {t("skillsPage.alias.references")}
+              {t("skillsPage.alias.references", {
+                name: aliasDialog.directory,
+                qualified: `${aliasDialog.row.repoName}:${aliasDialog.directory}`,
+              })}
             </p>
             {failed[aliasDialog.row.key] && (
               <p role="alert" className="m-0 text-caption text-danger-text">

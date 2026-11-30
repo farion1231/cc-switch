@@ -4970,7 +4970,7 @@
       "label": "Alias (optional)",
       "description": "Leave blank to use the repository and skill names. Use lowercase letters, numbers, and single hyphens between words.",
       "directoryTaken": "A local skill already uses the folder ‘{{directory}}’.",
-      "references": "Use the alias when invoking this skill. References in other skills or app settings may still use the original name and need to be updated manually."
+      "references": "Use the alias to invoke this skill. Check plugin invocations such as {{qualified}}, and references to {{name}} in code, other repositories, or app settings. These references may require manual changes."
     },
     "noun": "Skills",
     "helpTitle": "How Skills sync",

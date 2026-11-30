@@ -11,19 +11,24 @@ impl SkillService {
     /// 将 "相对路径\0内容\0" 逐文件 feed 给同一个 hasher。
     /// Python 字节码（`__pycache__/`、`*.pyc`）不计入，见 `collect_files_for_hash`。
     pub fn compute_dir_hash(dir: &Path) -> Result<String> {
-        Self::compute_dir_hash_with(dir, true, None)
+        Self::compute_dir_hash_with(dir, true, None, false)
     }
 
     /// 旧版算法：字节码也计入。库里在 #7772 修复前保存的 content_hash 是用它
     /// 算的；只给 check_updates 识别并迁移这类旧缓存用。
     pub(super) fn compute_legacy_dir_hash(dir: &Path) -> Result<String> {
-        Self::compute_dir_hash_with(dir, false, None)
+        Self::compute_dir_hash_with(dir, false, None, false)
+    }
+
+    pub(super) fn compute_stored_skill_hash(dir: &Path) -> Result<String> {
+        Self::compute_dir_hash_with(dir, true, None, true)
     }
 
     fn compute_dir_hash_with(
         dir: &Path,
         skip_bytecode: bool,
         alias: Option<(&str, &str)>,
+        use_unrewritten_manifest: bool,
     ) -> Result<String> {
         use sha2::{Digest, Sha256};
 
@@ -42,6 +47,10 @@ impl SkillService {
             let content = match alias {
                 Some((alias, source_name)) if relative == Path::new("SKILL.md") => {
                     Self::alias_skill_manifest(&content, alias, source_name)?
+                }
+                _ if use_unrewritten_manifest && relative == Path::new("SKILL.md") => {
+                    Self::original_skill_manifest(dir, &content)?
+                        .map_or(content, String::into_bytes)
                 }
                 _ => content,
             };
@@ -173,7 +182,7 @@ impl SkillService {
             return Some((h.to_string(), false));
         }
 
-        match Self::compute_dir_hash(&local_dir) {
+        match Self::compute_stored_skill_hash(&local_dir) {
             Ok(h) => Some((h, true)),
             Err(_) => None,
         }
@@ -268,14 +277,14 @@ impl SkillService {
                         Self::source_skill_name(temp_dir, &remote_skill_dir, name),
                     )
                 });
-                let remote_hash = match Self::compute_dir_hash_with(&remote_skill_dir, true, alias)
-                {
-                    Ok(h) => h,
-                    Err(e) => {
-                        log::warn!("计算远程哈希失败 {}: {e}", skill.id);
-                        continue;
-                    }
-                };
+                let remote_hash =
+                    match Self::compute_dir_hash_with(&remote_skill_dir, true, alias, false) {
+                        Ok(h) => h,
+                        Err(e) => {
+                            log::warn!("计算远程哈希失败 {}: {e}", skill.id);
+                            continue;
+                        }
+                    };
 
                 let local_hash = match Self::local_hash_for_update_check(
                     &ssot_dir,
@@ -469,25 +478,18 @@ impl SkillService {
 
         let dest = ssot_dir.join(&skill.directory);
         let mut deployments = Vec::new();
-        let mut apps_to_sync = Vec::new();
-        let aliased = Self::skill_alias(&skill).is_some();
-        for app in skill.apps.enabled_apps() {
-            if matches!(app, AppType::ClaudeDesktop) {
-                continue;
-            }
-            let requires_verification = Self::requires_verified_destination(&app);
-            if !aliased && !requires_verification {
-                apps_to_sync.push(app);
-                continue;
-            }
-            let destination =
-                Self::get_distinct_app_skills_dir(&ssot_dir, &app)?.join(&skill.directory);
-            if let Some(deployment) =
-                Self::inspect_pi_skill_destination(&dest, &destination, &skill.directory, &app)?
-            {
-                deployments.push((destination, deployment, app));
-            } else if !requires_verification {
-                apps_to_sync.push(app);
+        for app in AppType::all().filter(|app| {
+            Self::requires_verified_destination(app)
+                || (Self::skill_alias(&skill).is_some() && *app != AppType::ClaudeDesktop)
+        }) {
+            if skill.apps.is_enabled_for(&app) {
+                let destination =
+                    Self::get_distinct_app_skills_dir(&ssot_dir, &app)?.join(&skill.directory);
+                if let Some(deployment) =
+                    Self::inspect_pi_skill_destination(&dest, &destination, &skill.directory, &app)?
+                {
+                    deployments.push((destination, deployment, app));
+                }
             }
         }
 
@@ -544,7 +546,11 @@ impl SkillService {
             name: new_name,
             description: new_description,
             directory: skill.directory.clone(),
-            repo_host: skill.repo_host.clone(),
+            repo_host: if Self::provisional_lock_import(&skill) {
+                Some(host)
+            } else {
+                skill.repo_host.clone()
+            },
             repo_owner: skill.repo_owner.clone(),
             repo_name: skill.repo_name.clone(),
             repo_branch: Some(used_branch),
@@ -589,13 +595,13 @@ impl SkillService {
                 },
             )?
         } else {
-            for (destination, deployment, app) in deployments {
+            for (destination, deployment, app) in &deployments {
                 Self::refresh_pi_skill_destination(
                     &dest,
-                    &destination,
+                    destination,
                     &updated_metadata.directory,
-                    &deployment,
-                    &app,
+                    deployment,
+                    app,
                 )?;
             }
             Self::persist_updated_skill_metadata(db, &updated_metadata)?
@@ -603,12 +609,21 @@ impl SkillService {
         updated_skill.apps.pi = Self::skill_exists_in_app(&updated_skill.directory, &AppType::Pi);
         updated_skill.apps.omp = Self::skill_exists_in_app(&updated_skill.directory, &AppType::Omp);
 
-        for app in apps_to_sync {
+        // 同步到所有已启用的应用目录
+        for app in updated_skill.apps.enabled_apps() {
+            if Self::requires_verified_destination(&app)
+                || deployments
+                    .iter()
+                    .any(|(_, _, deployed_app)| deployed_app == &app)
+            {
+                continue;
+            }
             if let Err(e) = Self::sync_installed_to_app(&updated_skill, &app) {
-                log::warn!("同步更新后的 skill 到 {app:?} 失败: {e}");
+                log::warn!("同步更新后的 skill 到 {:?} 失败: {e}", app);
             }
         }
 
+        Self::refresh_repo_skill_references(db, &updated_skill);
         log::info!("Skill {} 更新成功", updated_skill.name);
         Ok(updated_skill)
     }

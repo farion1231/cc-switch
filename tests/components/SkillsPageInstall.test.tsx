@@ -328,6 +328,84 @@ describe("SkillsPage (Discover)", () => {
     ).toBeInTheDocument();
   });
 
+  it("recognizes a configured-repository alias in skills.sh by its resolved manifest", async () => {
+    const repo = makeRepo({ owner: "tencent", name: "WeChatReading" });
+    const row = makeDiscoverable({
+      key: "tencent/WeChatReading:skills",
+      repoOwner: repo.owner,
+      repoName: repo.name,
+      directory: "skills",
+      name: "weread-skills",
+      readmeUrl:
+        "https://github.com/tencent/WeChatReading/blob/main/skills/SKILL.md",
+    });
+    const other = makeDiscoverable({
+      ...row,
+      key: "tencent/WeChatReading:tools/unrelated",
+      name: "unrelated",
+      directory: "tools/unrelated",
+      readmeUrl:
+        "https://github.com/tencent/WeChatReading/blob/main/tools/unrelated/SKILL.md",
+    });
+    m.repos = [repo];
+    m.discoverable = [row, other];
+    m.installed = [
+      {
+        id: "alias:github.com/tencent/WeChatReading:skills/SKILL.md",
+        name: "my-weread",
+        directory: "my-weread",
+        repoHost: "github.com",
+        repoOwner: repo.owner,
+        repoName: repo.name,
+        repoBranch: "main",
+        readmeUrl: row.readmeUrl,
+        apps: {
+          claude: true,
+          codex: false,
+          gemini: false,
+          opencode: false,
+          openclaw: false,
+          hermes: false,
+          pi: false,
+        },
+        installedAt: 1,
+        updatedAt: 0,
+      },
+    ];
+    setSearchResult("weread", 0, {
+      skills: [row, other].map((skill) =>
+        makeSkillsSh({
+          key: `${repo.owner}/${repo.name}/${skill.name}`,
+          name: skill.name,
+          directory: skill.name,
+          repoOwner: repo.owner,
+          repoName: repo.name,
+        }),
+      ),
+      totalCount: 2,
+      query: "weread",
+    });
+    const { onShowInstalled } = renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "skills.sh" }));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "weread{Enter}",
+    );
+    const [registered, unrelated] = await screen.findAllByRole("listitem");
+    await userEvent.click(
+      within(registered).getByRole("button", {
+        name: "skillsPage.discover.installedAria",
+      }),
+    );
+    expect(onShowInstalled).toHaveBeenCalledWith(m.installed[0].id);
+    expect(
+      within(unrelated).getByRole("button", {
+        name: "skillsPage.discover.installAria",
+      }),
+    ).toBeInTheDocument();
+    expect(m.install).not.toHaveBeenCalled();
+  });
+
   it("refetches the first skills.sh page when retrying after a failure", async () => {
     const refetch = vi.fn();
     setSearchResult("boom", 0, undefined, { isError: true, refetch });
@@ -433,6 +511,10 @@ describe("SkillsPage (Discover)", () => {
         directory: "repo-skill",
         repoOwner: "owner-a",
         repoName: "repo-a",
+        repoHost: "github.com",
+        repoBranch: "main",
+        readmeUrl:
+          "https://github.com/owner-a/repo-a/blob/main/repo-skill/SKILL.md",
         apps: {
           claude: true,
           codex: true,
@@ -624,30 +706,37 @@ describe("SkillsPage (Discover)", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows a nested Discover skill as installed when it resolves a legacy lock import", async () => {
+  it("uses the resolved identity of a provisional lock import in Discover", async () => {
+    const id = "owner-a/repo-a:brainstorming";
+    const baseUrl = "https://github.com/owner-a/repo-a/blob/main";
     m.repos = [makeRepo()];
-    const installedId = "owner-a/repo-a:brainstorming";
     m.discoverable = [
       makeDiscoverable({
+        key: id,
+        name: "Top-level skill",
+        directory: "brainstorming",
+        readmeUrl: `${baseUrl}/brainstorming/SKILL.md`,
+      }),
+      makeDiscoverable({
+        key: "owner-a/repo-a:library/brainstorming",
+        name: "Nested skill",
         directory: "library/brainstorming",
-        readmeUrl:
-          "https://github.com/owner-a/repo-a/blob/main/library/brainstorming/SKILL.md",
-        installedId,
+        readmeUrl: `${baseUrl}/library/brainstorming/SKILL.md`,
+        installedId: id,
       }),
     ];
     m.installed = [
       {
-        id: installedId,
-        name: "brainstorming",
+        id,
+        name: "Nested skill",
         directory: "brainstorming",
         repoOwner: "owner-a",
         repoName: "repo-a",
         repoBranch: "main",
-        readmeUrl:
-          "https://github.com/owner-a/repo-a/blob/main/brainstorming/SKILL.md",
+        readmeUrl: m.discoverable[0].readmeUrl,
         apps: {
           claude: true,
-          codex: true,
+          codex: false,
           gemini: false,
           opencode: false,
           openclaw: false,
@@ -659,13 +748,16 @@ describe("SkillsPage (Discover)", () => {
       },
     ];
     const { onShowInstalled } = renderPage();
-
+    const [top, nested] = screen.getAllByRole("listitem");
+    expect(
+      within(top).getByRole("button", { name: "skillsPage.alias.title" }),
+    ).toBeInTheDocument();
     await userEvent.click(
-      screen.getByRole("button", { name: "skillsPage.discover.installedAria" }),
+      within(nested).getByRole("button", {
+        name: "skillsPage.discover.installedAria",
+      }),
     );
-    expect(onShowInstalled).toHaveBeenCalledWith(installedId);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(m.install).not.toHaveBeenCalled();
+    expect(onShowInstalled).toHaveBeenCalledWith(id);
   });
 
   it("shows an install failure on the row and lets the user retry", async () => {

@@ -4899,7 +4899,7 @@
       "label": "Takma ad (isteğe bağlı)",
       "description": "Boş bırakırsanız depo ve beceri adları kullanılır. Küçük harf, rakam ve kelimeler arasında tek tire kullanın.",
       "directoryTaken": "‘{{directory}}’ klasörünü zaten yerel bir beceri kullanıyor.",
-      "references": "Bu beceriyi çağırmak için takma adı kullanın. Diğer becerilerdeki veya uygulama ayarlarındaki başvurular hâlâ asıl adı kullanıyor olabilir ve elle güncellenmeleri gerekebilir."
+      "references": "Bu beceriyi çağırmak için takma adı kullanın. {{qualified}} gibi eklenti çağrılarını ve kodda, diğer depolarda veya uygulama ayarlarında {{name}} başvurularını kontrol edin. Bu başvuruları elle değiştirmeniz gerekebilir."
     },
     "noun": "Beceriler",
     "helpTitle": "Beceriler nasıl eşitle edilir?",

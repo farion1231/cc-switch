@@ -112,7 +112,8 @@ pub struct DiscoverableSkill {
     /// 分支名称
     #[serde(rename = "repoBranch")]
     pub repo_branch: String,
-    /// Installed record that can be reused when an old lock guessed the manifest path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifest_hash: Option<String>,
     #[serde(
         rename = "installedId",
         default,
@@ -683,7 +684,7 @@ const MAX_DISCOVERY_METADATA_BYTES: usize = 8 * 1024 * 1024;
 /// 本地发现缓存文件名（仅存本机，不进数据库和云同步）
 const DISCOVERY_CACHE_FILENAME: &str = "skill-discovery-cache.json";
 /// 扫描语义变化时使旧 SHA 缓存失效，避免沿用曾漏掉符号链接的技能列表。
-const DISCOVERY_SCAN_VERSION: u32 = 1;
+const DISCOVERY_SCAN_VERSION: u32 = 2;
 
 impl Default for SkillService {
     fn default() -> Self {
@@ -933,61 +934,120 @@ impl SkillService {
         Ok(skills.into_values().collect())
     }
 
+    fn same_skill_repo(existing: &InstalledSkill, host: &str, owner: &str, name: &str) -> bool {
+        existing
+            .repo_owner
+            .as_deref()
+            .is_some_and(|value| value.eq_ignore_ascii_case(owner))
+            && existing
+                .repo_name
+                .as_deref()
+                .is_some_and(|value| value.eq_ignore_ascii_case(name))
+            && existing
+                .repo_host
+                .as_deref()
+                .unwrap_or(GITHUB_HOST)
+                .eq_ignore_ascii_case(host)
+    }
+
+    fn provisional_lock_import(skill: &InstalledSkill) -> bool {
+        // Older lock imports used this ID and guessed a top-level manifest URL
+        // when the lock omitted skillPath. An explicit path can look identical.
+        let (Some(owner), Some(repo)) = (&skill.repo_owner, &skill.repo_name) else {
+            return false;
+        };
+        skill.repo_host.is_none()
+            && skill
+                .id
+                .eq_ignore_ascii_case(&format!("{owner}/{repo}:{}", skill.directory))
+            && Self::saved_skill_doc_path(skill)
+                .is_none_or(|path| path == format!("{}/SKILL.md", skill.directory))
+    }
+
+    fn skill_manifest_hash(content: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(content))
+    }
+
+    fn installed_manifest_hash(ssot: &Path, skill: &InstalledSkill) -> Option<String> {
+        let directory = Self::require_valid_directory(&skill.directory).ok()?;
+        let manifest = ssot.join(directory).join("SKILL.md");
+        let content = fs::read(manifest).ok()?;
+        Some(Self::skill_manifest_hash(&content))
+    }
+
+    fn provisional_import_source<'a>(
+        existing: &InstalledSkill,
+        installed_hash: &str,
+        skills: &'a [DiscoverableSkill],
+    ) -> Option<&'a DiscoverableSkill> {
+        let mut matches = skills.iter().filter(|skill| {
+            skill
+                .directory
+                .rsplit('/')
+                .next()
+                .is_some_and(|directory| existing.directory.eq_ignore_ascii_case(directory))
+                && skill.manifest_hash.as_deref() == Some(installed_hash)
+        });
+        let source = matches.next()?;
+        matches.next().is_none().then_some(source)
+    }
+
     fn existing_repo_install<'a>(
+        &self,
         installed: &'a IndexMap<String, InstalledSkill>,
         skill: &DiscoverableSkill,
-        install_name: &str,
         doc_path: Option<&str>,
-        doc_path_exists: Option<&dyn Fn(&str) -> bool>,
+        archive: Option<(&Path, &SkillRepo)>,
     ) -> Option<&'a InstalledSkill> {
         let candidates = installed.values().filter(|existing| {
-            existing
-                .repo_owner
-                .as_deref()
-                .is_some_and(|owner| owner.eq_ignore_ascii_case(&skill.repo_owner))
-                && existing
-                    .repo_name
-                    .as_deref()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(&skill.repo_name))
-                && existing
-                    .repo_host
-                    .as_deref()
-                    .unwrap_or(GITHUB_HOST)
-                    .eq_ignore_ascii_case(&skill.repo_host)
+            Self::same_skill_repo(
+                existing,
+                &skill.repo_host,
+                &skill.repo_owner,
+                &skill.repo_name,
+            )
         });
         let registry_alias_id = Self::registry_alias_id(skill);
         candidates
             .clone()
             .find(|existing| match doc_path {
-                Some(path) => Self::saved_skill_doc_path(existing) == Some(path),
+                Some(path) => {
+                    !Self::provisional_lock_import(existing)
+                        && Self::saved_skill_doc_path(existing) == Some(path)
+                }
                 None => registry_alias_id
                     .as_deref()
                     .is_some_and(|alias_id| existing.id == alias_id || existing.id == skill.key),
             })
             .or_else(|| {
-                candidates
-                    .filter(|existing| Self::skill_alias(existing).is_none())
-                    .find(|existing| {
-                        if !existing.directory.eq_ignore_ascii_case(install_name)
-                            && existing.id != skill.key
-                        {
-                            return false;
-                        }
-                        let Some(saved_path) = Self::saved_skill_doc_path(existing) else {
-                            return true;
-                        };
-                        // Older lock imports had no host and could fabricate a
-                        // top-level manifest URL when the lock had no skillPath.
-                        // A real top-level skill must keep its own identity.
-                        existing.repo_host.is_none()
-                            && existing.id
-                                == format!(
-                                    "{}/{}:{}",
-                                    skill.repo_owner, skill.repo_name, existing.directory
-                                )
-                            && saved_path == format!("{}/SKILL.md", existing.directory)
-                            && doc_path_exists.is_some_and(|exists| !exists(saved_path))
+                let (root, repo) = archive?;
+                let expected = doc_path?;
+                let source = Self::resolve_skill_doc_path(root, expected)?;
+                let source_name = Self::source_skill_name(root, &source, &repo.name);
+                let mut provisional = candidates
+                    .filter(|existing| {
+                        Self::provisional_lock_import(existing)
+                            && existing.directory.eq_ignore_ascii_case(source_name)
                     })
+                    .peekable();
+                provisional.peek()?;
+                let ssot = Self::get_ssot_dir().ok()?;
+                let mut remote = Vec::new();
+                self.scan_dir_recursive(root, root, repo, &mut remote)
+                    .ok()?;
+                provisional.find(|existing| {
+                    let resolved =
+                        Self::installed_manifest_hash(&ssot, existing).and_then(|hash| {
+                            let matched =
+                                Self::provisional_import_source(existing, &hash, &remote)?;
+                            Self::skill_install_doc_path(
+                                matched.readme_url.as_deref()?,
+                                &repo.branch,
+                            )
+                        });
+                    resolved == Some(expected)
+                })
             })
     }
 
@@ -1001,6 +1061,7 @@ impl SkillService {
         Self::sync_installed_to_app(&existing, app)?;
         existing.apps.set_enabled_for(app, true);
         db.save_skill(&existing)?;
+        Self::refresh_repo_skill_references(db, &existing);
         Ok(existing)
     }
 
@@ -1044,13 +1105,9 @@ impl SkillService {
         {
             let _state_guard = skill_state_write_guard();
             let installed = db.get_all_installed_skills()?;
-            if let Some(existing) = Self::existing_repo_install(
-                &installed,
-                skill,
-                &install_name,
-                known_doc_path.as_deref(),
-                None,
-            ) {
+            if let Some(existing) =
+                self.existing_repo_install(&installed, skill, known_doc_path.as_deref(), None)
+            {
                 return Self::enable_existing_install(db, existing.clone(), current_app);
             }
         }
@@ -1102,15 +1159,14 @@ impl SkillService {
         // Another installation may have claimed the original name during the download.
         let _state_guard = skill_state_write_guard();
         let installed = db.get_all_installed_skills()?;
-        if let Some(existing) = Self::existing_repo_install(
+        if let Some(existing) = self.existing_repo_install(
             &installed,
             skill,
-            &install_name,
             Some(&doc_path),
-            Some(&|path| Self::resolve_skill_doc_path(&canonical_temp, path).is_some()),
+            Some((&canonical_temp, &repo)),
         ) {
             let mut existing = existing.clone();
-            if Self::saved_skill_doc_path(&existing) != Some(doc_path.as_str()) {
+            if Self::provisional_lock_import(&existing) {
                 existing.readme_url = readme_url;
                 existing.repo_branch = Some(repo_branch);
                 existing.repo_host = Some(skill.repo_host.clone());
@@ -1174,6 +1230,7 @@ impl SkillService {
                 updated_at: 0,
             };
             Self::persist_and_sync_new_skill(db, &installed_skill, current_app)?;
+            Self::refresh_repo_skill_references(db, &installed_skill);
             log::info!(
                 "Skill {} 安装成功，已启用 {:?}",
                 installed_skill.name,
@@ -1375,6 +1432,7 @@ impl SkillService {
 
         // 从数据库删除
         db.delete_skill(id)?;
+        Self::refresh_repo_skill_references(db, &skill);
 
         log::info!(
             "Skill {} 卸载成功{}",
@@ -1650,10 +1708,13 @@ impl SkillService {
         // 同步文件
         if enabled {
             Self::sync_installed_to_app(&skill, app)?;
-        } else if Self::skill_alias(&skill).is_some() {
-            Self::remove_from_app_preserving(&skill.directory, app, &[], true)?;
         } else {
-            Self::remove_from_app(&skill.directory, app)?;
+            Self::remove_from_app_preserving(
+                &skill.directory,
+                app,
+                &[],
+                Self::skill_alias(&skill).is_some(),
+            )?;
         }
 
         // Pi follows its native exists=active rule; other apps keep their
@@ -1906,7 +1967,7 @@ impl SkillService {
                 name,
                 description,
                 directory: dir_name,
-                repo_host: None,
+                repo_host: readme_url.as_ref().map(|_| GITHUB_HOST.to_string()),
                 repo_owner,
                 repo_name,
                 repo_branch,
@@ -1967,17 +2028,16 @@ fn build_repo_info_from_lock(
         Some(info) => {
             let branch = info.branch.clone();
             let url_branch = branch.clone().unwrap_or_else(|| "HEAD".to_string());
-            // 优先使用 lock 文件中的 skillPath，否则回退到 dir_name/SKILL.md
-            let fallback = format!("{dir_name}/SKILL.md");
-            let doc_path = info.skill_path.as_deref().unwrap_or(&fallback);
-            let url = SkillService::build_skill_doc_url(
-                RepoPlatform::GitHub,
-                GITHUB_HOST,
-                &info.owner,
-                &info.repo,
-                &url_branch,
-                doc_path,
-            );
+            let url = info.skill_path.as_deref().and_then(|doc_path| {
+                SkillService::build_skill_doc_url(
+                    RepoPlatform::GitHub,
+                    GITHUB_HOST,
+                    &info.owner,
+                    &info.repo,
+                    &url_branch,
+                    doc_path,
+                )
+            });
             (
                 format!("{}/{}:{dir_name}", info.owner, info.repo),
                 Some(info.owner.clone()),
@@ -2153,7 +2213,7 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
             name,
             description,
             directory,
-            repo_host: None,
+            repo_host: readme_url.as_ref().map(|_| GITHUB_HOST.to_string()),
             repo_owner,
             repo_name,
             repo_branch,

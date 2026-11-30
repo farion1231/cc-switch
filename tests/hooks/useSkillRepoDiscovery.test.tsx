@@ -281,7 +281,7 @@ describe("useRefreshDiscoverableSkills", () => {
       failures: [],
     };
     localStorage.setItem(
-      "cc-switch-cache:skills.discoverable.v1",
+      "cc-switch-cache:skills.discoverable.v2",
       JSON.stringify({ ...cached, repoConfig: skillRepoConfigKey(repos) }),
     );
     apiMocks.discoverAvailable.mockResolvedValue({
@@ -312,9 +312,38 @@ describe("useRefreshDiscoverableSkills", () => {
     queryClient.clear();
   });
 
-  it("checks restored repository configuration before reusing a cache on first mount", async () => {
+  it("refreshes cached discovery that predates source matching for lock imports", async () => {
+    const topLevel = skill("a", "one", "brainstorming");
+    const nested = {
+      ...skill("a", "one", "library/brainstorming"),
+      installedId: topLevel.key,
+    };
     localStorage.setItem(
       "cc-switch-cache:skills.discoverable.v1",
+      JSON.stringify({
+        skills: [topLevel],
+        failures: [],
+        repoConfig: skillRepoConfigKey([repoA]),
+      }),
+    );
+    apiMocks.getRepos.mockResolvedValue([repoA]);
+    apiMocks.discoverAvailable.mockResolvedValue({
+      skills: [topLevel, nested],
+      failures: [],
+    });
+
+    const { queryClient, wrapper } = setup();
+    const discovery = renderHook(() => useDiscoverableSkills(), { wrapper });
+    await vi.waitFor(() =>
+      expect(discovery.result.current.data).toEqual([topLevel, nested]),
+    );
+    expect(apiMocks.discoverAvailable).toHaveBeenCalledWith(false);
+    queryClient.clear();
+  });
+
+  it("checks restored repository configuration before reusing a cache on first mount", async () => {
+    localStorage.setItem(
+      "cc-switch-cache:skills.discoverable.v2",
       JSON.stringify({
         skills: [skill("a", "one", "removed")],
         failures: [],
@@ -344,7 +373,7 @@ describe("useRefreshDiscoverableSkills", () => {
     "refreshes when a synced repository configuration changes: %j",
     async (repo) => {
       localStorage.setItem(
-        "cc-switch-cache:skills.discoverable.v1",
+        "cc-switch-cache:skills.discoverable.v2",
         JSON.stringify({
           skills: [skill("a", "one", "old")],
           failures: [],
@@ -367,7 +396,7 @@ describe("useRefreshDiscoverableSkills", () => {
 
   it("revalidates legacy caches without a repository configuration", async () => {
     localStorage.setItem(
-      "cc-switch-cache:skills.discoverable.v1",
+      "cc-switch-cache:skills.discoverable.v2",
       JSON.stringify({ skills: [skill("a", "one", "old")], failures: [] }),
     );
     apiMocks.discoverAvailable.mockResolvedValue({ skills: [], failures: [] });
@@ -452,7 +481,7 @@ describe("useRefreshDiscoverableSkills", () => {
       expect(apiMocks.discoverAvailable).toHaveBeenCalledTimes(2),
     );
     const persisted = JSON.parse(
-      localStorage.getItem("cc-switch-cache:skills.discoverable.v1") ?? "{}",
+      localStorage.getItem("cc-switch-cache:skills.discoverable.v2") ?? "{}",
     ) as SkillDiscoveryResult;
     expect(persisted.skills?.map((s) => s.name)).toEqual(["public-skill"]);
     queryClient.clear();

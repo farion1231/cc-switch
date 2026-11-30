@@ -108,7 +108,7 @@ impl SkillService {
         Self::copy_dir_recursive(&backup_skill_dir, &restore_path)?;
 
         // 重新计算内容哈希
-        restored_skill.content_hash = Self::compute_dir_hash(&restore_path).ok();
+        restored_skill.content_hash = Self::compute_stored_skill_hash(&restore_path).ok();
 
         if let Err(err) = db.save_skill(&restored_skill) {
             let _ = fs::remove_dir_all(&restore_path);
@@ -123,6 +123,7 @@ impl SkillService {
             }
         }
 
+        Self::refresh_repo_skill_references(db, &restored_skill);
         log::info!(
             "Skill {} 已从备份恢复到 {}",
             restored_skill.name,
