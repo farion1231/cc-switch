@@ -96,6 +96,7 @@ export interface DiscoverableSkill {
   repoOwner: string;
   repoName: string;
   repoBranch: string;
+  installedId?: string;
 }
 
 /** 未管理的 Skill（用于导入） */

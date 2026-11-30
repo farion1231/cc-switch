@@ -114,6 +114,13 @@ pub struct DiscoverableSkill {
     /// 分支名称
     #[serde(rename = "repoBranch")]
     pub repo_branch: String,
+    /// Installed record that can be reused when an old lock guessed the manifest path.
+    #[serde(
+        rename = "installedId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    installed_id: Option<String>,
 }
 
 /// 仓库配置
@@ -940,7 +947,7 @@ impl SkillService {
         skill: &DiscoverableSkill,
         install_name: &str,
         doc_path: Option<&str>,
-        repo_root: Option<&Path>,
+        doc_path_exists: Option<&dyn Fn(&str) -> bool>,
     ) -> Option<&'a InstalledSkill> {
         let candidates = installed.values().filter(|existing| {
             existing
@@ -988,9 +995,7 @@ impl SkillService {
                                     skill.repo_owner, skill.repo_name, existing.directory
                                 )
                             && saved_path == format!("{}/SKILL.md", existing.directory)
-                            && repo_root.is_some_and(|root| {
-                                Self::resolve_skill_doc_path(root, saved_path).is_none()
-                            })
+                            && doc_path_exists.is_some_and(|exists| !exists(saved_path))
                     })
             })
     }
@@ -1002,7 +1007,7 @@ impl SkillService {
         app: &AppType,
     ) -> Result<InstalledSkill> {
         Self::require_valid_directory(&existing.directory)?;
-        Self::sync_to_app_dir(&existing.directory, app)?;
+        Self::sync_installed_to_app(&existing, app)?;
         existing.apps.set_enabled_for(app, true);
         db.save_skill(&existing)?;
         Ok(existing)
@@ -1111,7 +1116,7 @@ impl SkillService {
             skill,
             &install_name,
             Some(&doc_path),
-            Some(&canonical_temp),
+            Some(&|path| Self::resolve_skill_doc_path(&canonical_temp, path).is_some()),
         ) {
             let mut existing = existing.clone();
             if Self::saved_skill_doc_path(&existing) != Some(doc_path.as_str()) {
@@ -1345,21 +1350,28 @@ impl SkillService {
                         ) {
                             continue;
                         }
-                        // 没勾选的应用里只清 CC Switch 放的，用户自己的同名 Skill 留着
+                        let aliased = Self::skill_alias(&skill).is_some();
+                        // 没勾选的应用里只清 CC Switch 放的，用户自己的同名 Skill 留着；
+                        // 别名 Skill 在未启用应用中整体保留。
                         if !skill.apps.is_enabled_for(&app)
-                            && !Self::get_app_skills_dir(&app).is_ok_and(|dir| {
-                                Self::is_own_deployment(
-                                    &ssot_dir,
-                                    &dir.join(&directory),
-                                    &directory,
-                                    &app,
-                                )
-                            })
+                            && (aliased
+                                || !Self::get_app_skills_dir(&app).is_ok_and(|dir| {
+                                    Self::is_own_deployment(
+                                        &ssot_dir,
+                                        &dir.join(&directory),
+                                        &directory,
+                                        &app,
+                                    )
+                                }))
                         {
                             continue;
                         }
-                        let _ =
-                            Self::remove_from_app_preserving(&directory, &app, &preserved_paths);
+                        let _ = Self::remove_from_app_preserving(
+                            &directory,
+                            &app,
+                            &preserved_paths,
+                            aliased,
+                        );
                     }
 
                     // 从 SSOT 删除
@@ -1530,7 +1542,7 @@ impl SkillService {
         let pi_dir = Self::get_app_skills_dir(&AppType::Pi)?;
         let pi_uses_old_ssot = Self::paths_alias(&old_dir, &pi_dir);
         let mut pi_deployments = Vec::new();
-        let mut mcode_deployments = Vec::new();
+        let mut managed_deployments = Vec::new();
         let mut pi_native_sources = Vec::new();
         let mut result = MigrationResult {
             migrated_count: 0,
@@ -1573,17 +1585,21 @@ impl SkillService {
                     .ok()
                     .flatten()
             };
-            for app in [
-                AppType::Mcode,
-                AppType::Agy,
-                AppType::Kimi,
-                AppType::Dsh,
-                AppType::Copilot,
-                AppType::WorkBuddy,
-                AppType::Codebuddy,
-                AppType::Qoder,
-                AppType::StepCode,
-            ] {
+            for app in AppType::all().filter(|app| {
+                !matches!(app, AppType::ClaudeDesktop | AppType::Pi | AppType::Omp)
+                    && (matches!(
+                        app,
+                        AppType::Mcode
+                            | AppType::Agy
+                            | AppType::Kimi
+                            | AppType::Dsh
+                            | AppType::Copilot
+                            | AppType::WorkBuddy
+                            | AppType::Codebuddy
+                            | AppType::Qoder
+                            | AppType::StepCode
+                    ) || Self::skill_alias(skill).is_some())
+            }) {
                 if skill.apps.is_enabled_for(&app) {
                     let destination = Self::get_app_skills_dir(&app)?.join(&directory);
                     if let Some(deployment) =
@@ -1591,7 +1607,7 @@ impl SkillService {
                             .ok()
                             .flatten()
                     {
-                        mcode_deployments.push((directory.clone(), destination, deployment, app));
+                        managed_deployments.push((directory.clone(), destination, deployment, app));
                     }
                 }
             }
@@ -1606,7 +1622,7 @@ impl SkillService {
             .ok()
             .flatten()
             {
-                mcode_deployments.push((
+                managed_deployments.push((
                     directory.clone(),
                     omp_destination,
                     deployment,
@@ -1643,7 +1659,7 @@ impl SkillService {
         // 3. 文件移动完成后才持久化设置
         crate::settings::set_skill_storage_location(target)?;
 
-        for (directory, destination, deployment, app) in mcode_deployments {
+        for (directory, destination, deployment, app) in managed_deployments {
             let source = new_dir.join(&directory);
             if let Err(err) = Self::refresh_pi_skill_destination(
                 &source,
@@ -1776,7 +1792,9 @@ impl SkillService {
 
         // 同步文件
         if enabled {
-            Self::sync_to_app_dir(&skill.directory, app)?;
+            Self::sync_installed_to_app(&skill, app)?;
+        } else if Self::skill_alias(&skill).is_some() {
+            Self::remove_from_app_preserving(&skill.directory, app, &[], true)?;
         } else {
             Self::remove_from_app(&skill.directory, app)?;
         }

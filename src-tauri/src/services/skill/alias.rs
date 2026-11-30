@@ -181,7 +181,15 @@ impl SkillService {
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .unwrap_or(source_name);
-        let body = Self::alias_skill_references(body, original_name, source_name, alias);
+        // OpenDesign catalogue entries use "this skill" to refer to the upstream
+        // workflow that the reader installs separately.
+        let catalogue_entry = metadata
+            .get("od")
+            .and_then(|catalogue| catalogue.get("upstream"))
+            .and_then(serde_yaml::Value::as_str)
+            .is_some_and(|upstream| !upstream.trim().is_empty());
+        let body =
+            Self::alias_skill_references(body, original_name, source_name, alias, !catalogue_entry);
         metadata.insert("name".into(), alias.into());
         Ok(format!("---\n{}---\n{body}", serde_yaml::to_string(&metadata)?).into_bytes())
     }
@@ -191,6 +199,7 @@ impl SkillService {
         original_name: &str,
         source_name: &str,
         alias: &str,
+        rewrite_prose: bool,
     ) -> String {
         // Rewrite explicit Claude Code / Codex invocations and a named
         // self-reference in prose. Leave paths and plugin-qualified names alone.
@@ -210,7 +219,7 @@ impl SkillService {
                 };
                 if &captures["open"] == "`"
                     && &captures["close"] == "`"
-                    && (!sigil.is_empty() || !prefix.is_empty())
+                    && (!sigil.is_empty() || (rewrite_prose && !prefix.is_empty()))
                     && (name == original_name || name == source_name)
                 {
                     format!("{prefix}`{sigil}{alias}`")
