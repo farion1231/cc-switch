@@ -93,3 +93,13 @@ Trae 具体属于哪一类取决于它的真实凭据机制，开发第一步需
 - 测试期望更新：`AppsPage.test.tsx`（`toHaveLength(APP_IDS.length - 3)`，`keeps CodeBuddy last` 加 `trae: false`）；`UnifiedSkillsPanel.test.tsx`（`SkillApps` 加 `trae: false`）。
 - 后端：`deeplink/parser.rs` 的 MCP `apps` URL 白名单加 `trae`；`CC_SWITCH_UPDATE_GOLDEN=1` 重新生成 `tests/config/backendConstants.json`（`profileScopeByApp` 加 `trae: null`），前端 `APP_PROFILE_SCOPE` 为 Partial 自然匹配。
 - **验证**：`trae_config`/`app_config`/`deeplink`/`frontend_parity`/四个前端测试文件全绿；`npx tsc --noEmit` 全绿。全量前端 vitest 仅剩 `tests/integration/App.test.tsx` 与 `tests/config/ciWorkflow.test.ts` 共 28 处**既有**失败（clean main 已复现，属本环境 WSL/CI 问题，与 Trae 无关）。后端全量 5112/5116 通过，仅 2 个需管理员建符号链接的测试（`os error 1314`）在本机失败，亦与 Trae 无关。
+
+### 2026-12-01 03:47  批次 4：账号管理 + MCP 同步（API-Key / 可扩展骨架）
+
+- **账号管理**：新建 `services/trae_account.rs`（`TraeAccountManager`，命名 API Key 账号存 `trae_accounts.json`，0600）——`upsert_account` / `list_accounts` / `remove_account` / `default_account_id` / `switch_to`（切换=把该账号写进 `~/.trae/models.json` 的同 id 供应商条目，调用 `trae_config::set_provider`）。命令层 `commands/trae_account.rs`（`trae_account_list/upsert/remove/switch`，Key 脱敏只回显后 4 位）；`lib.rs` 注册 state + 命令。
+  - 说明：Trae 真实登录凭据机制未核实，先做 API-Key 账号的完整管理，把「从桌面端导入凭据」留作后续扩展位（代码注释已标明）。
+- **MCP 同步**：新建 `mcp/trae.rs`（读/写 `~/.trae/mcp.json`，仿 `mcp/workbuddy.rs`：只换传输字段、保留其余；支持 `sync` / `remove` / `import`，`managedBy: "connector"` 条目不覆盖）。接进 `services/mcp.rs` 的 `sync_server_to_app` / `remove_server_from_app` / `import_from_app`。
+- **测试隔离**：`trae_config` / `mcp::trae` / `services::trae_account` 三者共享 `~/.trae`，各自 set/remove `TRAE_CONFIG_DIR` 会互相踩。加了一把共享的 `TRAE_ENV_LOCK`（放在 `trae_config.rs`，`#[cfg(test)]`）串行化 env 改动；`mcp::trae` 与 `switch_writes` 测试各用独立 tempdir + 锁。
+- **前端**：`lib/api/trae.ts`（`traeApi` + `TraeAccountView`）；`lib/api/auth.ts` 的 `AuthCenterTarget` 加 `trae_account`；新建 `settings/auth/TraeAccountSection.tsx`（自包含 添加/切换/删除 UI）；`AuthCenterPanel.tsx` 加 `trae` 卡片；8 locale 加 `trae.account.*`（11 键）。
+- **测试期望更新**：`AuthCenterPanel.test.tsx` mock 掉 `TraeAccountSection`、`CARD_TEST_ID` 与 4 处 `cardOrder` 加 `trae`。
+- **验证**：后端 `cargo check` 全绿；`cargo test --lib` **5118/5120 通过**（仅 2 个既有 Windows 符号链接权限测试失败，clean main 亦失败，与 Trae 无关）。前端 `npx tsc --noEmit` 全绿；`AuthCenterPanel`/`localeParity`/`appSpecs` 全绿。
