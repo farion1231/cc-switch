@@ -1,5 +1,9 @@
-//! Antigravity CLI 的卡片只用来打开终端，没有「启用」：官方卡按会话传 `--model`，第三方
-//! Key 不进任何文件，只在 CC Switch 打开的终端里经环境变量传给 agy（见 `agy_config` 模块说明）。
+//! Antigravity 的切换：第三方卡写成 Enterprise Gateway（`~/.gemini/config/config.json` 顶层的
+//! `gateway` / `models`），官方卡清掉网关块回到 agy 自己的 Google 登录。CLI 和桌面版读同一个
+//! 文件，桌面版只在启动时读，切换后要重启。规则同 Claude Code：只替换关键字段和独有字段，
+//! 文件里其余内容（插件、sidecars、用户设置）不碰，不回填（见 `live::project::agy`）。
+//!
+//! 「打开终端」仍然可用：当前卡直接跟随文件，非当前的 Key 卡经环境变量按字段覆盖文件。
 
 use serde_json::{json, Value};
 
@@ -7,7 +11,28 @@ use crate::agy_config;
 use crate::app_config::AppType;
 use crate::database::Database;
 use crate::error::AppError;
+use crate::live::engine::LiveFile;
+use crate::live::patch::LivePatch;
+use crate::live::project::agy::{direct_patch, AgyProjection, WIRE_GENAI, WIRE_OPENAI};
+use crate::mode::operation::{AppWrite, FileChange, OperationReport};
+use crate::mode::state::{op, PendingTarget};
 use crate::provider::Provider;
+use crate::services::agy_account::{keychain, AgyAccountManager};
+use crate::services::sync_protocol::sync_mutex;
+use crate::store::AppState;
+
+use super::agy_editor::{self, AgyEdits, ConfigWrite};
+use super::claude_editor::EditorSave;
+use super::{lock_native_provider_operations, ProviderService, SwitchResult};
+
+fn app() -> &'static str {
+    AppType::Agy.as_str()
+}
+
+/// `~/.gemini/config/config.json`。网关块里有 Key，按 0600 写（agy 自己也是 0600）。
+pub(crate) fn config_file() -> LiveFile {
+    LiveFile::private(agy_config::gateway_config_path())
+}
 
 pub(crate) fn is_official(provider: &Provider) -> bool {
     // Provider names are user editable and must never silently select OAuth.
@@ -19,10 +44,271 @@ pub(crate) fn is_official(provider: &Provider) -> bool {
             == Some("google-official")
 }
 
+pub(crate) fn bound_account_id(provider: &Provider) -> Option<String> {
+    if !is_official(provider) {
+        return None;
+    }
+    provider
+        .meta
+        .as_ref()?
+        .managed_account_id_for("agy_oauth")
+        .filter(|id| !id.trim().is_empty())
+}
+
+/// 保存卡片。存的是当前卡时按新行重新投影 `config.json`（官方卡换了绑定账号时先换登录）；
+/// 还没有当前卡时（第一张卡）把它设成当前，和 Claude Code 新增第一个供应商一样。非当前卡
+/// 只存行，不碰文件和登录。
+///
+/// `editor` 有值时（编辑器底部显示了 `config.json`）先拆开：行去掉显示用的 `config.json`，
+/// 用户改过的全局设置写进 live；是当前卡时和关键字段在同一次写入里提交。
+pub(crate) fn save_from_editor(
+    state: &AppState,
+    accounts: &AgyAccountManager,
+    mut provider: Provider,
+    editor: Option<EditorSave>,
+) -> Result<bool, AppError> {
+    let app = AppType::Agy;
+    let edits = match editor {
+        Some(editor) => {
+            let plan =
+                agy_editor::plan_save(&provider.settings_config, &editor.base, editor.on_conflict)?;
+            provider.settings_config = plan.row_settings;
+            plan.edits
+        }
+        None => {
+            provider.settings_config = agy_editor::strip_live_config(&provider.settings_config);
+            AgyEdits::default()
+        }
+    };
+    let binding = bound_account_id(&provider);
+    // Take the sync lock first, as restores may project provider configuration.
+    // Snapshots must wait until the login switch has succeeded or the row is restored.
+    let _sync_guard =
+        (binding.is_some() && keychain::supported()).then(|| sync_mutex().blocking_lock());
+    let _guard = lock_native_provider_operations(state, &app);
+    ProviderService::prepare_new_provider(&app, &mut provider)?;
+    // 写文件前先校验，不合法的行连库都不进。
+    projection(&provider)?;
+    let previous = state.db.get_provider_by_id(&provider.id, &app)?;
+    let binding_changed = binding != previous.as_ref().and_then(bound_account_id);
+    let current =
+        crate::mode::current::provider_for(&state.db, &app, crate::mode::current::Purpose::Direct)?;
+    let is_current = current.as_deref() == Some(provider.id.as_str());
+    if !is_current && current.is_some() {
+        state.db.save_provider(&app, &provider)?;
+        let written = write_edits(&state.db, &edits);
+        return ProviderService::keep_row_if_written(
+            state,
+            &app,
+            &provider.id,
+            previous.as_ref(),
+            written,
+        );
+    }
+
+    state.db.save_provider(&app, &provider)?;
+    let written = (|| {
+        if binding_changed {
+            tauri::async_runtime::block_on(switch_to_bound_account(accounts, &provider))?;
+        }
+        if is_current {
+            write_with_edits(&state.db, previous.as_ref(), &provider, None, &edits)?;
+        } else {
+            write_with_edits(&state.db, None, &provider, Some(&provider.id), &edits)?;
+        }
+        Ok(())
+    })();
+    ProviderService::keep_row_if_written(state, &app, &provider.id, previous.as_ref(), written)
+}
+
+/// 切到 `id`（供应商列表的「启用」）。官方卡绑了授权中心账号时，先换 agy 的登录（`accounts`
+/// 为 `None` 的调用方只换文件）：登录换不过去就整个不切，指针和文件都不动。
+pub(crate) fn switch(
+    state: &AppState,
+    accounts: Option<&AgyAccountManager>,
+    id: &str,
+) -> Result<SwitchResult, AppError> {
+    let app = AppType::Agy;
+    let target = state
+        .db
+        .get_provider_by_id(id, &app)?
+        .ok_or_else(|| AppError::Message(format!("供应商 {id} 不存在")))?;
+    projection(&target)?;
+    if let Some(accounts) = accounts {
+        tauri::async_runtime::block_on(switch_to_bound_account(accounts, &target))?;
+    }
+    let previous =
+        crate::mode::current::provider_for(&state.db, &app, crate::mode::current::Purpose::Direct)?
+            .filter(|current| current != id)
+            .map(|current| state.db.get_provider_by_id(&current, &app))
+            .transpose()
+            .unwrap_or_else(|error| {
+                // 上一家读不出来就和它不在库里一样处理：只少删它带进来的独有字段。
+                log::warn!("读取 Antigravity 当前供应商失败，按没有上一家处理: {error}");
+                None
+            })
+            .flatten();
+    log::info!(
+        "[SWITCH] agy 直连：{} → {id}，写 config.json",
+        previous.as_ref().map_or("（无）", |row| row.id.as_str())
+    );
+    switch_to(&state.db, previous.as_ref().or(Some(&target)), &target)?;
+    Ok(SwitchResult::default())
+}
+
+/// 命令层的切换：拿着 agy 的切换锁，官方卡先换授权中心绑定的账号。
+pub(crate) fn switch_with_login(
+    state: &AppState,
+    accounts: &AgyAccountManager,
+    id: &str,
+) -> Result<SwitchResult, AppError> {
+    let _guard = lock_native_provider_operations(state, &AppType::Agy);
+    switch(state, Some(accounts), id)
+}
+
+/// 供应商行投影成要写的网关设置。写之前校验，校验不过什么都不写。
+pub(crate) fn projection(provider: &Provider) -> Result<AgyProjection, AppError> {
+    projection_of(&provider.settings_config, is_official(provider))
+}
+
+/// 同 [`projection`]，给还没成为 `Provider` 的行（编辑器预览）用。
+pub(crate) fn projection_of(row: &Value, official: bool) -> Result<AgyProjection, AppError> {
+    let settings = live_settings_of(row, official)?;
+    Ok(AgyProjection::of(&settings, official))
+}
+
+/// 切到 `target`：同一个操作里写 `config.json`、改指针。`prev` 是 live 现在对应的那家
+/// （直连指针那家），用来删它带进来的独有字段。
+pub(crate) fn switch_to(
+    db: &Database,
+    prev: Option<&Provider>,
+    target: &Provider,
+) -> Result<OperationReport, AppError> {
+    write(db, prev, target, Some(&target.id), None)
+}
+
+/// 把当前供应商重新投影到 `config.json`，不改指针。`prev` 是编辑前的那一版行。
+pub(crate) fn reapply(
+    db: &Database,
+    prev: Option<&Provider>,
+    target: &Provider,
+) -> Result<OperationReport, AppError> {
+    write(db, prev, target, None, None)
+}
+
+/// 编辑器保存：`edits`（`config.json` 里的全局设置）和 `target` 的关键字段在同一次写入里
+/// 提交。`pointer` 为新增第一张卡时设成当前。
+pub(crate) fn write_with_edits(
+    db: &Database,
+    prev: Option<&Provider>,
+    target: &Provider,
+    pointer: Option<&str>,
+    edits: &AgyEdits,
+) -> Result<OperationReport, AppError> {
+    write(db, prev, target, pointer, Some(edits))
+}
+
+/// 编辑器保存了非当前的卡：只把全局设置写进 `config.json`，关键字段不动。
+pub(crate) fn write_edits(db: &Database, edits: &AgyEdits) -> Result<(), AppError> {
+    if edits.is_empty() {
+        return Ok(());
+    }
+    let patch = ConfigWrite {
+        edits: Some(edits),
+        key_fields: None,
+    };
+    run(db, op::APPLY, Some(&patch), PendingTarget::pointer(None))?;
+    Ok(())
+}
+
+fn write(
+    db: &Database,
+    prev: Option<&Provider>,
+    target: &Provider,
+    pointer: Option<&str>,
+    edits: Option<&AgyEdits>,
+) -> Result<OperationReport, AppError> {
+    let target = projection(target)?;
+    let prev = prev.and_then(|prev| projection(prev).ok());
+    let key_fields = direct_patch(prev.as_ref(), &target);
+    let edits = edits.filter(|edits| !edits.is_empty());
+    // 官方登录又没有文件时（没装过桌面版、没配过 MCP）不为了「什么都不写」建一个空文件。
+    let untouched = target.is_login()
+        && target.exclusive.is_empty()
+        && edits.is_none()
+        && !config_file().path.exists();
+    let patch = ConfigWrite {
+        edits,
+        key_fields: Some(&key_fields),
+    };
+    run(
+        db,
+        if pointer.is_some() {
+            op::SWITCH
+        } else {
+            op::APPLY
+        },
+        (!untouched).then_some(&patch as &dyn LivePatch),
+        PendingTarget::pointer(pointer.map(str::to_string)),
+    )
+}
+
+/// 用 `patch` 改写 `config.json`，和 `target` 在同一个操作里提交；`patch` 为空时只落定
+/// 状态、不读也不写文件。
+pub(crate) fn run(
+    db: &Database,
+    op: &str,
+    patch: Option<&dyn LivePatch>,
+    target: PendingTarget,
+) -> Result<OperationReport, AppError> {
+    let write = AppWrite::begin(db, app())?;
+    let changes: Vec<FileChange<'_>> = patch
+        .into_iter()
+        .map(|patch| FileChange {
+            file: config_file(),
+            patch,
+        })
+        .collect();
+    write.run(op, &changes, target)
+}
+
+/// 用授权中心的同一套切换逻辑，写入并核对 agy 的实际登录。
+pub(crate) async fn switch_to_bound_account(
+    accounts: &AgyAccountManager,
+    provider: &Provider,
+) -> Result<(), AppError> {
+    let Some(account_id) = bound_account_id(provider).filter(|_| keychain::supported()) else {
+        return Ok(());
+    };
+    if !accounts
+        .list()
+        .await
+        .iter()
+        .any(|account| account.id == account_id)
+    {
+        return Err(AppError::localized(
+            "agy.account.bound_missing",
+            format!(
+                "「{}」绑定的 Antigravity 账号不在这台电脑的授权中心里：请先在授权中心添加它，或编辑这张卡改选账号",
+                provider.name
+            ),
+            format!(
+                "The Antigravity account bound to \"{}\" is not in this computer's Auth Center. Add it there, or edit the card to choose another account.",
+                provider.name
+            ),
+        ));
+    }
+    accounts.switch_to(&account_id).await
+}
+
 fn live_settings(provider: &Provider) -> Result<Value, AppError> {
-    crate::gemini_config::validate_gemini_settings(&provider.settings_config)?;
-    let mut settings = provider.settings_config.clone();
-    if is_official(provider) {
+    live_settings_of(&provider.settings_config, is_official(provider))
+}
+
+fn live_settings_of(row: &Value, official: bool) -> Result<Value, AppError> {
+    crate::gemini_config::validate_gemini_settings(row)?;
+    let mut settings = row.clone();
+    if official {
         if let Some(env) = settings.get_mut("env").and_then(Value::as_object_mut) {
             env.remove("GEMINI_API_KEY");
             env.remove("GOOGLE_GEMINI_BASE_URL");
@@ -71,13 +357,95 @@ fn live_settings(provider: &Provider) -> Result<Value, AppError> {
             "Gemini config missing required field: GEMINI_API_KEY",
         ));
     }
+    validate_gateway_options(settings.get("gateway"), has_endpoint)?;
     Ok(settings)
 }
 
-/// 在终端里启动这张卡要用的参数；Key 卡会先建好它的私有目录。
+/// 行里 `gateway` 选项的形状：都是单行字符串（模型是字符串数组，请求头是字符串到字符串的
+/// 对象）。agy 只认 `genai` / `openai`；OpenAI 协议必须填地址，Google 的默认地址不是
+/// Chat Completions。
+fn validate_gateway_options(options: Option<&Value>, has_endpoint: bool) -> Result<(), AppError> {
+    let invalid = |what: &str| {
+        AppError::localized(
+            "agy.gateway.invalid",
+            format!("Antigravity 网关设置无效：{what}"),
+            format!("Invalid Antigravity gateway settings: {what}"),
+        )
+    };
+    let Some(options) = options.filter(|value| !value.is_null()) else {
+        return Ok(());
+    };
+    let options = options
+        .as_object()
+        .ok_or_else(|| invalid("gateway must be an object"))?;
+    let single_line = |value: &Value, what: &str| match value {
+        Value::Null => Ok(()),
+        Value::String(text) if !text.chars().any(char::is_control) => Ok(()),
+        _ => Err(invalid(what)),
+    };
+    for key in ["wireProtocol", "defaultModel", "caCertPath"] {
+        if let Some(value) = options.get(key) {
+            single_line(value, key)?;
+        }
+    }
+    match options
+        .get("wireProtocol")
+        .and_then(Value::as_str)
+        .map(str::trim)
+    {
+        None | Some("") | Some(WIRE_GENAI) => {}
+        Some(WIRE_OPENAI) if has_endpoint => {}
+        Some(WIRE_OPENAI) => return Err(invalid("the OpenAI protocol needs an endpoint URL")),
+        Some(_) => return Err(invalid("wireProtocol must be genai or openai")),
+    }
+    match options.get("models") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(models)) => {
+            for model in models {
+                if !model.is_string() {
+                    return Err(invalid("models must be strings"));
+                }
+                single_line(model, "models")?;
+            }
+        }
+        Some(_) => return Err(invalid("models must be a list")),
+    }
+    match options.get("customHeaders") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(headers)) => {
+            for (name, value) in headers {
+                if name.chars().any(|c| c.is_control() || c == ':') || !value.is_string() {
+                    return Err(invalid("customHeaders"));
+                }
+                single_line(value, "customHeaders")?;
+            }
+        }
+        Some(_) => return Err(invalid("customHeaders must be an object")),
+    }
+    Ok(())
+}
+
+/// 在终端里启动这张卡要用的参数；Key 卡会先建好它的私有目录（带它自己的网关）。
+///
+/// 官方卡跑原生 `agy`：启用的是第三方卡时 `config.json` 开着网关，原生 `agy` 走的是网关，
+/// 网关和 Google 登录又互斥，没法只给这一个终端关掉网关，所以要先启用这张官方卡。
 pub(crate) fn terminal_launch(provider: &Provider) -> Result<agy_config::AgyLaunch, AppError> {
     let settings = live_settings(provider)?;
-    agy_config::prepare_launch(&provider.id, &settings)
+    let launch = agy_config::prepare_launch(&provider.id, &settings)?;
+    if launch.gemini_dir.is_none() && agy_config::live_gateway_enabled() {
+        return Err(AppError::localized(
+            "agy.terminal.gateway_active",
+            format!(
+                "现在启用的是第三方卡，直接运行 agy 会走它的网关：要用官方登录，请先启用「{}」",
+                provider.name
+            ),
+            format!(
+                "A third-party card is in use, so agy runs through its gateway. Use \"{}\" first to run agy with your Google sign-in.",
+                provider.name
+            ),
+        ));
+    }
+    Ok(launch)
 }
 
 /// 会话页的恢复命令如果指向某张 Key 卡的私有目录，返回那张卡和会话 ID，好按「打开终端」

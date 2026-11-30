@@ -128,7 +128,7 @@ fn tray_id_is_unique_to_app() {
 
 #[test]
 fn tray_lists_switch_apps_in_sidebar_order_without_additive_apps() {
-    let names: Vec<&str> = TRAY_APPS.iter().map(app_display_name).collect();
+    let names: Vec<&str> = TRAY_APPS.iter().map(AppType::display_name).collect();
     assert_eq!(
         names,
         [
@@ -136,7 +136,8 @@ fn tray_lists_switch_apps_in_sidebar_order_without_additive_apps() {
             "Claude Desktop",
             "Codex",
             "Gemini CLI",
-            "Grok Build"
+            "Grok Build",
+            "Antigravity"
         ]
     );
     for app in TRAY_APPS {
@@ -353,6 +354,119 @@ fn mode_names_follow_the_v7_terms_in_every_language() {
 
 // ─── 额度文字 ───
 
+fn script_provider(template_type: &str, provider_type: Option<&str>) -> Provider {
+    serde_json::from_value(serde_json::json!({
+        "id": "script",
+        "name": "Script",
+        "settingsConfig": {},
+        "meta": {
+            "providerType": provider_type,
+            "usage_script": {
+                "enabled": true,
+                "language": "javascript",
+                "code": "",
+                "templateType": template_type
+            }
+        }
+    }))
+    .unwrap()
+}
+
+/// #10106：预设新建的 Copilot 反代卡不存用量配置（入口已隐藏），卡片照样显示额度；
+/// 托盘（含聚合成员）也要按 Copilot 路径取，并受「自动查询额度」开关约束。
+#[test]
+fn copilot_proxy_without_usage_config_still_shows_quota_in_tray() {
+    let copilot: Provider = serde_json::from_value(serde_json::json!({
+        "id": "copilot",
+        "name": "GitHub Copilot",
+        "settingsConfig": {},
+        "meta": { "providerType": "github_copilot" }
+    }))
+    .unwrap();
+    for app in [AppType::Codex, AppType::Claude, AppType::GrokBuild] {
+        assert_eq!(
+            tray_usage_source(&app, &copilot),
+            Some(TrayUsageSource::Script)
+        );
+    }
+    assert!(auto_refresh_allowed(
+        &TrayUsageSource::Script,
+        &copilot,
+        false
+    ));
+    assert!(!auto_refresh_allowed(
+        &TrayUsageSource::Script,
+        &copilot,
+        true
+    ));
+
+    // 缓存里有 Copilot 结果时面板行 / 在用行都能读到
+    let cache = UsageCache::new();
+    cache.put_script(
+        AppType::Codex,
+        "copilot".to_string(),
+        UsageResult {
+            success: true,
+            data: Some(vec![UsageData {
+                plan_name: Some("copilot_pro".to_string()),
+                remaining: Some(180.0),
+                total: Some(300.0),
+                used: Some(120.0),
+                unit: Some(COPILOT_UNIT_PREMIUM.to_string()),
+                is_valid: Some(true),
+                invalid_message: None,
+                extra: None,
+            }]),
+            error: None,
+        },
+    );
+    assert!(usage_view(&cache, &zh(), &AppType::Codex, &copilot, "copilot").is_some());
+}
+
+#[test]
+fn manual_only_quota_skips_official_accounts_but_not_third_party_scripts() {
+    let any_provider = script_provider("balance", None);
+    let official = [
+        TrayUsageSource::ManagedCodex("acct".into()),
+        TrayUsageSource::ClaudeAccount("acct".into()),
+        TrayUsageSource::Subscription,
+    ];
+    for source in &official {
+        assert!(auto_refresh_allowed(source, &any_provider, false));
+        assert!(!auto_refresh_allowed(source, &any_provider, true));
+    }
+
+    // 脚本路径里查官方账号的：Copilot 卡、xAI OAuth（官方订阅模板）。
+    let copilot = script_provider("github_copilot", Some("github_copilot"));
+    let xai = script_provider("official_subscription", Some("xai_oauth"));
+    for provider in [&copilot, &xai] {
+        assert_eq!(
+            tray_usage_source(&AppType::Claude, provider),
+            Some(TrayUsageSource::Script)
+        );
+        assert!(auto_refresh_allowed(
+            &TrayUsageSource::Script,
+            provider,
+            false
+        ));
+        assert!(!auto_refresh_allowed(
+            &TrayUsageSource::Script,
+            provider,
+            true
+        ));
+    }
+
+    // 第三方余额 / 套餐脚本不是官方账号，照常刷新。
+    for template in ["balance", "token_plan", "custom"] {
+        let provider = script_provider(template, None);
+        assert!(auto_refresh_allowed(
+            &TrayUsageSource::Script,
+            &provider,
+            true
+        ));
+    }
+}
+
 fn make_quota(tool: &str, success: bool, tiers: Vec<QuotaTier>) -> SubscriptionQuota {
     SubscriptionQuota {
         tool: tool.to_string(),
@@ -529,6 +643,39 @@ fn fable_stays_separate_and_weekly_aliases_use_the_highest() {
     assert_eq!(
         texts,
         ["5-hour 88% left", "Weekly 5% left", "Fable 70% left"]
+    );
+}
+
+#[test]
+fn kimi_monthly_pools_stay_separate_in_the_tray() {
+    let quota = make_quota(
+        "kimi_oauth",
+        true,
+        vec![
+            tier(TIER_FIVE_HOUR, 23.0),
+            tier("kimi_monthly_total", 40.0),
+            tier("kimi_monthly_code", 35.0),
+        ],
+    );
+    assert_eq!(
+        sub_title(&en(), &quota).as_deref(),
+        Some("5-hour 77% left · Monthly total 60% left · Monthly coding 65% left")
+    );
+    let result = usage_result(
+        true,
+        vec![
+            usage_data(Some(TIER_FIVE_HOUR), 23.0),
+            usage_data(Some("kimi_monthly_total"), 40.0),
+            usage_data(Some("kimi_monthly_code"), 35.0),
+        ],
+    );
+    let Some(QuotaView::Lines(lines)) = format_script_result(&zh(), &result) else {
+        panic!("expected lines");
+    };
+    let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["5 小时剩余 77%", "月总额度剩余 60%", "月编程额度剩余 65%"]
     );
 }
 
@@ -1726,6 +1873,28 @@ fn direct_submenu_sends_needs_routing_providers_to_the_app_page() {
 }
 
 #[test]
+fn apps_without_route_mode_have_no_direct_header() {
+    let app = snapshot(
+        AppType::Agy,
+        TrayMode::Direct,
+        vec![
+            entry("google", "Google Official"),
+            entry("packy", "PackyCode"),
+        ],
+    );
+    let children = children_of(&model(&[], &[app]), &AppType::Agy);
+    assert_eq!(
+        texts_of(&children),
+        [
+            "Google Official",
+            "PackyCode",
+            "---",
+            "打开 Antigravity 页面"
+        ]
+    );
+}
+
+#[test]
 fn route_submenu_disables_official_plans_with_the_reason() {
     let mut official = entry("xai", "xAI Official");
     official.official = true;
@@ -2313,4 +2482,117 @@ fn problems_drop_attach_failures_once_the_app_routes_again() {
     assert!(clear_app_problems(&AppType::Codex));
     assert!(!clear_app_problems(&AppType::Codex));
     assert!(collect_problems(None, &rerouted).is_empty());
+}
+
+// ─── Antigravity ───
+
+fn agy_official_provider(account_id: Option<&str>, enabled: Option<bool>) -> Provider {
+    serde_json::from_value(serde_json::json!({
+        "id": "agy-official",
+        "name": "Google Official",
+        "settingsConfig": {"env": {}, "config": {}},
+        "category": "official",
+        "websiteUrl": "https://antigravity.google",
+        "meta": {
+            "authBinding": account_id.map(|id| serde_json::json!({
+                "source": "managed_account",
+                "authProvider": "agy_oauth",
+                "accountId": id
+            })),
+            "usage_script": enabled.map(|enabled| serde_json::json!({
+                "enabled": enabled,
+                "language": "javascript",
+                "code": "",
+                "templateType": "official_subscription"
+            }))
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn agy_official_card_hint_shows_only_its_bound_account() {
+    let accounts = TrayAccountLabels {
+        agy: HashMap::from([("acct-1".to_string(), "me@gmail.test".to_string())]),
+        ..Default::default()
+    };
+    assert_eq!(
+        provider_hint(
+            &AppType::Agy,
+            &agy_official_provider(Some("acct-1"), None),
+            &accounts
+        )
+        .as_deref(),
+        Some("me@gmail.test")
+    );
+    // 没绑号的跟随 agy 当前登录，绑的号不在本机：都退回官网域名
+    for provider in [
+        agy_official_provider(None, None),
+        agy_official_provider(Some("gone"), None),
+    ] {
+        assert_eq!(
+            provider_hint(&AppType::Agy, &provider, &accounts).as_deref(),
+            Some("antigravity.google")
+        );
+    }
+}
+
+#[test]
+fn agy_bound_card_quota_is_opt_in_and_reads_that_account() {
+    // 和卡片一样默认不查：`agy -p /usage` 要起 agy
+    assert_eq!(
+        tray_usage_source(&AppType::Agy, &agy_official_provider(Some("acct-1"), None)),
+        None
+    );
+    assert_eq!(
+        tray_usage_source(
+            &AppType::Agy,
+            &agy_official_provider(Some("acct-1"), Some(false))
+        ),
+        None
+    );
+    assert_eq!(
+        tray_usage_source(
+            &AppType::Agy,
+            &agy_official_provider(Some("acct-1"), Some(true))
+        ),
+        Some(TrayUsageSource::AgyAccount("acct-1".to_string()))
+    );
+    // 没绑号的官方卡读 agy 当前登录的应用级订阅缓存
+    assert_eq!(
+        tray_usage_source(&AppType::Agy, &agy_official_provider(None, Some(true))),
+        Some(TrayUsageSource::Subscription)
+    );
+}
+
+#[test]
+fn agy_switch_feedback_says_the_desktop_app_needs_a_restart() {
+    let feedback =
+        switch_feedback(&AppType::Agy, TrayMode::Direct, "Relay".to_string()).expect("feedback");
+    assert_eq!(
+        feedback_text(&zh(), &feedback),
+        "Antigravity 已切换到 Relay，重启 Antigravity 后生效"
+    );
+}
+
+#[test]
+fn agy_quota_groups_gemini_claude_and_argon_by_their_lowest_left() {
+    use crate::services::subscription_agy as agy;
+    let quota = make_quota(
+        "agy",
+        true,
+        vec![
+            tier(agy::TIER_AGY_GEMINI_FIVE_HOUR, 10.0),
+            tier(agy::TIER_AGY_GEMINI_WEEKLY, 60.0),
+            tier(agy::TIER_AGY_GEMINI_ARGON_WEEKLY, 0.0),
+            tier(agy::TIER_AGY_THIRD_PARTY_FIVE_HOUR, 95.0),
+            tier(agy::TIER_AGY_THIRD_PARTY_WEEKLY, 30.0),
+        ],
+    );
+    let (text, almost_out) = title(format_subscription_quota(&en(), &quota)).expect("lines");
+    assert_eq!(
+        text,
+        "Gemini 40% left · Claude/GPT 5% left · Argon 100% left"
+    );
+    assert!(almost_out);
 }

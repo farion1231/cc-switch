@@ -13,6 +13,7 @@ export interface ConfigTransferResult {
   message: string;
   filePath?: string;
   backupId?: string;
+  warning?: string;
 }
 
 export interface WebDavTestResult {
@@ -39,6 +40,12 @@ export interface FeedbackReport {
   /** 实际预填进 Issue 的行数（受链接长度限制，取当日末尾部分） */
   includedLines: number;
   issueUrl: string;
+export interface AgyDesktopStatus {
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  installPath: string | null;
+  dataDirExists: boolean;
 }
 
 export const settingsApi = {
@@ -117,6 +124,10 @@ export const settingsApi = {
     appId: AppId,
   ): Promise<{ exists: boolean; path: string }> {
     return await invoke("get_config_status", { app: appId });
+  },
+
+  async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
+    return await invoke("get_agy_desktop_status");
   },
 
   async openConfigFolder(appId: AppId): Promise<void> {

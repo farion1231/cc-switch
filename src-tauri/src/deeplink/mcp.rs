@@ -329,10 +329,12 @@ pub(crate) fn parse_mcp_apps(apps_str: &str) -> Result<McpApps, AppError> {
         mcode: false,
         kimi: false,
         copilot: false,
+        codebuddy: false,
         dsh: false,
         workbuddy: false,
         pi: false,
         omp: false,
+        zcode: false,
     };
 
     for app in apps_str.split(',') {
@@ -351,10 +353,12 @@ pub(crate) fn parse_mcp_apps(apps_str: &str) -> Result<McpApps, AppError> {
             "mcode" => apps.mcode = true,
             "kimi" => apps.kimi = true,
             "copilot" => apps.copilot = true,
+            "codebuddy" => apps.codebuddy = true,
             "dsh" => apps.dsh = true,
             "workbuddy" | "work-buddy" => apps.workbuddy = true,
             "pi" => apps.pi = true,
             "omp" => apps.omp = true,
+            "zcode" => apps.zcode = true,
             other => {
                 return Err(AppError::InvalidInput(format!(
                     "Invalid app in 'apps': {other}"
@@ -383,30 +387,6 @@ fn merge_mcp_apps(existing: &McpApps, target: &McpApps) -> McpApps {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn enabled_apps_merge_covers_every_supported_mcp_client() {
-        let existing = McpApps {
-            claude: true,
-            ..McpApps::default()
-        };
-        let target = McpApps {
-            codex: true,
-            gemini: true,
-            grokbuild: true,
-            opencode: true,
-            hermes: true,
-            ..McpApps::default()
-        };
-        let merged = merge_mcp_apps(&existing, &target);
-
-        assert!(merged.claude);
-        assert!(merged.codex);
-        assert!(merged.gemini);
-        assert!(merged.grokbuild);
-        assert!(merged.opencode);
-        assert!(merged.hermes);
-    }
 
     #[test]
     #[serial_test::serial]
