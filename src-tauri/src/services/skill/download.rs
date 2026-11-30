@@ -78,6 +78,33 @@ impl SkillService {
             })
     }
 
+    pub(super) fn find_update_source<'a>(
+        remote_skills: &'a [DiscoverableSkill],
+        installed: &InstalledSkill,
+    ) -> Option<&'a DiscoverableSkill> {
+        if Self::skill_alias(installed).is_none() {
+            return Self::find_remote_skill_for_install(
+                remote_skills,
+                &installed.directory,
+                installed.readme_url.as_deref(),
+            );
+        }
+
+        // The local alias must never select a different remote skill if the
+        // original source path has been removed upstream.
+        let stored_path = Self::skill_install_doc_path(
+            installed.readme_url.as_deref()?,
+            installed.repo_branch.as_deref()?,
+        )?;
+        remote_skills.iter().find(|remote| {
+            remote
+                .readme_url
+                .as_deref()
+                .and_then(|url| Self::skill_install_doc_path(url, &remote.repo_branch))
+                == Some(stored_path)
+        })
+    }
+
     /// 将 discoverable skill 的目录信息重新解析为解压目录中的真实源目录。
     ///
     /// **核心原则：返回的目录必定含 `SKILL.md`**（以 SKILL.md 为锚点）。解析顺序：

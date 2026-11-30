@@ -74,6 +74,7 @@ pub fn delete_skill_backup(backup_id: String) -> Result<bool, String> {
 pub async fn install_skill_unified(
     skill: DiscoverableSkill,
     current_app: String,
+    alias: Option<String>,
     service: State<'_, SkillServiceState>,
     app_state: State<'_, AppState>,
 ) -> Result<InstalledSkill, String> {
@@ -81,7 +82,7 @@ pub async fn install_skill_unified(
 
     service
         .0
-        .install(&app_state.db, &skill, &app_type)
+        .install(&app_state.db, &skill, &app_type, alias.as_deref())
         .await
         .map_err(|e| e.to_string())
 }
