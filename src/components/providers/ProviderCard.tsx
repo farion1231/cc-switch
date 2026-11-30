@@ -69,7 +69,6 @@ import {
   terminalNeedsRoute,
 } from "./OpenTerminalDialog";
 import type { CardChip, CardPresentation, CardTone } from "./presentation";
-import { agyGatewayFromSettings, agyModelIds } from "./forms/AgyGatewayFields";
 import { appHas } from "@/config/appSpecs";
 
 const copilotPlan = (data: unknown) => (data as CopilotQuota).plan;
@@ -200,31 +199,6 @@ function extractCopilotSummary(provider: Provider): string | null {
   return model || baseUrl || null;
 }
 
-/**
- * Antigravity 卡片直接显示模型，省得进编辑才知道。Key 卡写的是网关：显示网关的默认模型
- * （多个时带 +N），没填模型 ID 时 agy 向地址取列表，返回 null 让副标题回落成地址。旧卡
- * `config.model.name` / `GEMINI_MODEL` 里的显示名网关不认，只对官方登录卡有意义。
- */
-function extractAgyModel(provider: Provider): string | null {
-  const config = provider.settingsConfig as Record<string, any>;
-  const apiKey = config?.env?.GEMINI_API_KEY;
-  if (
-    !isOfficialProvider(provider, "agy") &&
-    typeof apiKey === "string" &&
-    apiKey.trim()
-  ) {
-    const ids = agyModelIds(agyGatewayFromSettings(config));
-    if (ids.length === 0) return null;
-    return ids.length > 1 ? `${ids[0]} +${ids.length - 1}` : ids[0];
-  }
-  const model = config?.config?.model?.name;
-  if (typeof model === "string" && model.trim()) return model.trim();
-  const envModel = config?.env?.GEMINI_MODEL;
-  return typeof envModel === "string" && envModel.trim()
-    ? envModel.trim()
-    : null;
-}
-
 const extractApiUrl = (provider: Provider, fallbackText: string) => {
   if (provider.notes?.trim()) {
     return provider.notes.trim();
@@ -285,13 +259,8 @@ export function ProviderCard({
     return extractApiUrl(provider, fallbackUrlText);
   }, [provider, fallbackUrlText]);
 
-  const agyModel = useMemo(
-    () =>
-      appId === "agy"
-        ? extractAgyModel(provider)
-        : appId === "copilot"
-          ? extractCopilotSummary(provider)
-          : null,
+  const copilotSummary = useMemo(
+    () => (appId === "copilot" ? extractCopilotSummary(provider) : null),
     [appId, provider],
   );
 
@@ -637,14 +606,13 @@ export function ProviderCard({
           ) : canShowAgyAccount ? (
             <AgyOfficialSubtitle
               boundAccountId={agyBoundAccountId}
-              agyModel={agyModel}
               planSuffix={planSuffix("-ms-0.5")}
               fallback={oauthSubtitle}
             />
-          ) : agyModel ? (
+          ) : copilotSummary ? (
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
-              <span className="min-w-0 truncate" title={agyModel}>
-                {agyModel}
+              <span className="min-w-0 truncate" title={copilotSummary}>
+                {copilotSummary}
               </span>
               {planSuffix("-ms-0.5")}
             </div>
