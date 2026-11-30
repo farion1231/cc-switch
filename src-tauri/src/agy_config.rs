@@ -149,6 +149,26 @@ pub fn desktop_status() -> AgyDesktopStatus {
     }
 }
 
+/// Antigravity 桌面端能直接启动的入口：检测到的路径是可执行文件（Windows/Linux）或
+/// `.app` bundle（macOS）时返回它；只检测到用户数据目录（桌面端装在非标准位置）时返回
+/// `None`，启动交给用户手动。桌面端登录与 CLI 共用钥匙串，用它给「添加账号」当登录入口。
+pub fn desktop_launch_target() -> Option<PathBuf> {
+    let (path, _) = detect_current_platform_desktop()?;
+    is_launchable_desktop_path(&path).then_some(path)
+}
+
+/// 检测到的路径能不能直接启动：macOS 的 `.app` bundle（目录）、Windows/Linux 的可执行文件。
+fn is_launchable_desktop_path(path: &Path) -> bool {
+    if cfg!(target_os = "macos") {
+        return path.is_dir()
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+    }
+    path.is_file()
+}
+
 fn sanitize_desktop_version(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let version = trimmed

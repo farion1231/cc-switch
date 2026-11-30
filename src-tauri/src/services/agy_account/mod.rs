@@ -163,8 +163,9 @@ struct RestoreLogin {
     account_id: Option<String>,
 }
 
-/// 一次「添加账号」：开始时先把原登录存下来并暂时清掉钥匙串，让新开的 `agy` 直接进登录流程；
-/// 钥匙串变成认得出的新登录（或取消/超时写回原登录）后结束。
+/// 一次「添加账号」：终端模式开始时先把原登录存下来并暂时清掉钥匙串，让新开的 `agy` 直接进
+/// 登录流程；桌面端模式不动钥匙串（登录由 Antigravity 桌面端自己完成，这里只观察）。钥匙串
+/// 变成认得出的新登录（或取消/超时写回原登录）后结束。
 struct PendingLogin {
     baseline: Option<String>,
     restore: Option<RestoreLogin>,
@@ -255,9 +256,23 @@ impl AgyAccountManager {
 
     // ---------- 在 agy 里登录 ----------
 
-    /// 开始「添加账号」：先把 agy 现在登着的号收进账号表（认不出格式就暂存），再暂时清除钥匙串，
-    /// 让新打开的 `agy` 直接进入登录界面。取消、打开终端失败或超时且钥匙串仍为空时自动写回原登录。
+    /// 开始「添加账号」（终端模式）：先把 agy 现在登着的号收进账号表（认不出格式就暂存），
+    /// 再暂时清除钥匙串，让新打开的 `agy` 直接进入登录界面。取消、打开终端失败或超时且
+    /// 钥匙串仍为空时自动写回原登录。
     pub async fn start_login(&self) -> Result<LoginStart, AppError> {
+        self.start_login_inner(true).await
+    }
+
+    /// 开始「添加账号」（桌面端模式）：没找到 agy 但装了 Antigravity 桌面端时，登录由桌面端
+    /// 自己完成——桌面端 Sign in 与 CLI 共用同一把系统钥匙串，这里只读钥匙串等它变化。
+    /// 不暂存、不清除、也不写回：原来的登录一直有效。桌面端登录要添加的账号后，钥匙串里
+    /// 出现可识别的新登录（refresh token 与开始时不同）就收录；同一个号重登（refresh token
+    /// 没变）不会结束，先在桌面端退出再登录才行。
+    pub async fn start_login_desktop(&self) -> Result<LoginStart, AppError> {
+        self.start_login_inner(false).await
+    }
+
+    async fn start_login_inner(&self, clear_keychain: bool) -> Result<LoginStart, AppError> {
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
         }
@@ -272,24 +287,35 @@ impl AgyAccountManager {
             let (raw, live) = self.read_live_with_raw(&store, true).await?;
             if let Some(raw_value) = raw {
                 let baseline = live.fingerprint();
-                if let LiveLogin::Unrecognized(raw_str) = &live {
-                    self.stash_unrecognized(raw_str)?;
-                }
-                let (current, changed) = absorb(&mut store, live, true);
+                let (current, changed) = if clear_keychain {
+                    if let LiveLogin::Unrecognized(raw_str) = &live {
+                        self.stash_unrecognized(raw_str)?;
+                    }
+                    // 钥匙串里的登录马上要删掉：被用户删过的号也得收进账号表，免得弄丢
+                    absorb(&mut store, live, true)
+                } else {
+                    // 桌面端模式：登录留在钥匙串里，不用暂存；被用户删过的号也不因此复活
+                    absorb(&mut store, live, false)
+                };
                 if changed {
                     self.persist(&store)?;
                 }
-                let login = Arc::clone(&self.login);
-                run_blocking(move || login.delete()).await?;
-                remember(&store, Some(None));
-                (
-                    baseline,
-                    Some(RestoreLogin {
-                        raw: raw_value,
-                        account_id: current,
-                    }),
-                    true,
-                )
+                if clear_keychain {
+                    let login = Arc::clone(&self.login);
+                    run_blocking(move || login.delete()).await?;
+                    remember(&store, Some(None));
+                    (
+                        baseline,
+                        Some(RestoreLogin {
+                            raw: raw_value,
+                            account_id: current,
+                        }),
+                        true,
+                    )
+                } else {
+                    remember(&store, Some(current.clone()));
+                    (baseline, carried_restore, false)
+                }
             } else {
                 let has_restore = carried_restore.is_some();
                 (None, carried_restore, has_restore)

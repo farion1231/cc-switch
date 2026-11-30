@@ -5301,7 +5301,9 @@
       "removeNote": "agy stays signed in: if agy is using this account, it keeps working after removal.",
       "switched": "Switched. If Antigravity is running, restart it for the change to take effect.",
       "pendingNote": "agy is open in a terminal (your current sign-in is saved). Follow its prompts to sign in with the account to add; it's added here automatically once done. Cancelling restores your previous sign-in.",
+      "pendingNoteDesktop": "No agy CLI detected — switched to desktop sign-in: sign in with the account to add in the Antigravity desktop app (your current sign-in is unaffected). It will be picked up here automatically. Signing in with the same account does not count as a new one; sign out in the desktop app first.",
       "reopenTerminal": "Reopen terminal",
+      "openDesktop": "Open Antigravity",
       "quotaNotCurrent": "Switch to this account to check its quota",
       "quotaRefreshNotCurrent": "agy can only check the quota of the account it's signed in with. This shows the last quota checked before you switched away. Switch to this account, then refresh.",
       "quotaRefreshDisabledHint": "Switch to this account to check its latest quota"

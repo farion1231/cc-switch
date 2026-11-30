@@ -5301,7 +5301,9 @@
       "removeNote": "不会让 agy 退出登录：agy 现在登着的号删掉后仍然可用。",
       "switched": "已切换，若 Antigravity 正在运行，重启后生效。",
       "pendingNote": "已在终端打开 agy（当前登录已暂存），请按提示登录要添加的账号，完成后这里会自动收录。取消将恢复原来的登录。",
+      "pendingNoteDesktop": "未检测到 agy CLI，已改用桌面端登录：请在 Antigravity 桌面端登录要添加的账号（当前登录不受影响），完成后这里会自动收录。同一个号重登不算新号，先在桌面端退出再登录。",
       "reopenTerminal": "重新打开终端",
+      "openDesktop": "打开 Antigravity",
       "quotaNotCurrent": "切到这个号后才能查额度",
       "quotaRefreshNotCurrent": "agy 只能查当前登着的号的额度，这里显示的是切走前最后一次查到的。切到这个号后再刷新。",
       "quotaRefreshDisabledHint": "切到这个号后才能查最新额度"
