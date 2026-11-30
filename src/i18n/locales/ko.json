@@ -223,9 +223,9 @@
       "agy": {
         "endpointHelp": "비워 두면 Google 기본 API를 사용합니다. 도메인이나 경로 접두사까지만 입력하세요. /v1beta 또는 /v1은 agy가 직접 붙입니다.",
         "modelHelp": "모델 목록에 표시되는 이름을 입력하세요. ‘모델 목록 가져오기’를 눌러 선택할 수 있습니다. 해당 세션에만 적용됩니다.",
-        "keyFieldsHint": "아래는 이 카드로 전환한 뒤의 ~/.gemini/config/config.json입니다. gateway, models, caCertPath는 카드와 함께 전환되며 위의 옵션으로 정해집니다. 여기서 바꿔도 저장되지 않습니다. 나머지(플러그인, 사용자 설정 등)는 agy의 전역 설정이며, 저장하면 모든 카드에 적용됩니다.",
+        "keyFieldsHint": "gateway, models, caCertPath는 위의 옵션으로 정해지며 여기서 바꿔도 저장되지 않습니다. 나머지는 agy의 전역 설정으로, 저장하면 모든 카드에 적용되고 데스크톱 앱은 다시 시작한 뒤에 반영됩니다.",
         "configJson": "설정 파일(config.json)",
-        "configJsonHint": "agy CLI와 Antigravity 데스크톱 앱 모두 이 파일을 읽습니다. 데스크톱 앱은 시작할 때만 읽으므로 저장한 뒤 다시 시작하세요. MCP 서버는 MCP 패널에서 관리합니다.",
+        "configJsonHelp": "이 카드로 전환한 뒤의 ~/.gemini/config/config.json입니다. agy CLI와 Antigravity 데스크톱 앱 모두 이 파일을 읽습니다. MCP 서버는 MCP 패널에서 관리합니다.",
         "configJsonInvalid": "config.json은 JSON 객체여야 합니다",
         "account": "계정",
         "accountFollow": "agy의 현재 로그인 따르기",
@@ -253,7 +253,8 @@
         "contextRequired": "agy가 이 모델을 모릅니다. 컨텍스트 창을 설정하지 않으면 대화할 때마다 오류가 납니다",
         "modelIssue": "모델 {{model}}: {{reason}}",
         "caCertPath": "CA 인증서(선택)",
-        "caCertPathHelp": "엔드포인트가 자체 서명 인증서나 사내 인증서를 사용하면 PEM 파일 경로를 입력하세요."
+        "caCertPathHelp": "엔드포인트가 자체 서명 인증서나 사내 인증서를 사용하면 PEM 파일 경로를 입력하세요.",
+        "caCertDirectOnly": "설정하면 이 카드는 직접 연결만 가능하며 라우트로 쓰거나 통합에 넣을 수 없습니다."
       },
       "gemini": {
         "model": "모델",

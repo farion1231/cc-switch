@@ -225,9 +225,9 @@
       "agy": {
         "endpointHelp": "Leer lassen, um die Standard-API von Google zu verwenden. Geben Sie nur die Domain oder das Pfadpräfix an; agy hängt /v1beta oder /v1 selbst an.",
         "modelHelp": "Verwenden Sie den Anzeigenamen aus der Modellliste (Modelle abrufen). Gilt nur für diese Sitzung.",
-        "keyFieldsHint": "Unten steht ~/.gemini/config/config.json so, wie sie nach dem Wechsel zu dieser Karte aussieht. gateway, models und caCertPath wechseln mit der Karte und kommen aus den Optionen oben; Änderungen daran werden hier nicht gespeichert. Alles andere (Plugins, Benutzereinstellungen, …) ist die globale Konfiguration von agy und gilt nach dem Speichern für alle Karten.",
+        "keyFieldsHint": "gateway, models und caCertPath kommen aus den Optionen oben; Änderungen daran werden hier nicht gespeichert. Alles andere ist die globale Konfiguration von agy und gilt nach dem Speichern für alle Karten; die Desktop-App übernimmt sie erst nach einem Neustart.",
         "configJson": "Konfigurationsdatei (config.json)",
-        "configJsonHint": "Die agy-CLI und die Antigravity-Desktop-App lesen beide diese Datei; die Desktop-App liest sie nur beim Start, also nach dem Speichern neu starten. MCP-Server werden im MCP-Bereich verwaltet.",
+        "configJsonHelp": "~/.gemini/config/config.json so, wie sie nach dem Wechsel zu dieser Karte aussieht. Die agy-CLI und die Antigravity-Desktop-App lesen beide diese Datei; MCP-Server werden im MCP-Bereich verwaltet.",
         "configJsonInvalid": "config.json muss ein JSON-Objekt sein",
         "account": "Konto",
         "accountFollow": "Aktueller Anmeldung von agy folgen",
@@ -255,7 +255,8 @@
         "contextRequired": "agy kennt dieses Modell nicht: Gib ein Kontextfenster an, sonst schlägt jede agy-Runde fehl",
         "modelIssue": "Modell {{model}}: {{reason}}",
         "caCertPath": "CA-Zertifikat (optional)",
-        "caCertPathHelp": "Wenn der Endpunkt ein selbstsigniertes oder internes Zertifikat verwendet, geben Sie den Pfad zur PEM-Datei an."
+        "caCertPathHelp": "Wenn der Endpunkt ein selbstsigniertes oder internes Zertifikat verwendet, geben Sie den Pfad zur PEM-Datei an.",
+        "caCertDirectOnly": "Mit einem CA-Zertifikat kann diese Karte nur direkt verbinden; sie kann weder als Route dienen noch an der Aggregation teilnehmen."
       },
       "gemini": {
         "model": "Modell",

@@ -225,9 +225,9 @@
       "agy": {
         "endpointHelp": "Google'ın varsayılan API'sini kullanmak için boş bırakın. Yalnızca alan adını veya yol önekini girin; agy /v1beta ya da /v1 ekini kendisi ekler.",
         "modelHelp": "Model listesindeki görünen adı kullanın (Modelleri Getir). Yalnızca bu oturum için geçerlidir.",
-        "keyFieldsHint": "Aşağıda, bu karta geçtikten sonra ~/.gemini/config/config.json dosyasının görünümü var. gateway, models ve caCertPath kartla birlikte değişir ve yukarıdaki seçeneklerden gelir; burada yapılan değişiklikler kaydedilmez. Geri kalan her şey (eklentiler, kullanıcı ayarları, …) agy'nin genel yapılandırmasıdır ve kaydedildikten sonra tüm kartlara uygulanır.",
+        "keyFieldsHint": "gateway, models ve caCertPath yukarıdaki seçeneklerden gelir; burada yapılan değişiklikler kaydedilmez. Geri kalan her şey agy'nin genel yapılandırmasıdır ve kaydedildikten sonra tüm kartlara uygulanır; masaüstü uygulaması yeniden başlatıldıktan sonra okur.",
         "configJson": "Yapılandırma dosyası (config.json)",
-        "configJsonHint": "agy CLI ve Antigravity masaüstü uygulaması bu dosyayı okur; masaüstü uygulaması yalnızca başlangıçta okuduğundan kaydettikten sonra yeniden başlatın. MCP sunucuları MCP panelinde yönetilir.",
+        "configJsonHelp": "Bu karta geçtikten sonra ~/.gemini/config/config.json dosyasının görünümü. agy CLI ve Antigravity masaüstü uygulaması bu dosyayı okur; MCP sunucuları MCP panelinde yönetilir.",
         "configJsonInvalid": "config.json bir JSON nesnesi olmalıdır",
         "account": "Hesap",
         "accountFollow": "agy'nin mevcut oturum açma hesabını kullan",
@@ -255,7 +255,8 @@
         "contextRequired": "agy bu modeli tanımıyor: bir bağlam penceresi ayarlayın, yoksa her agy turu hata verir",
         "modelIssue": "Model {{model}}: {{reason}}",
         "caCertPath": "CA sertifikası (isteğe bağlı)",
-        "caCertPathHelp": "Uç nokta kendinden imzalı veya kurum içi bir sertifika kullanıyorsa PEM dosyasının yolunu girin."
+        "caCertPathHelp": "Uç nokta kendinden imzalı veya kurum içi bir sertifika kullanıyorsa PEM dosyasının yolunu girin.",
+        "caCertDirectOnly": "CA sertifikası ayarlanırsa bu kart yalnızca doğrudan bağlanır; yönlendirme olarak kullanılamaz ve birleştirmeye katılamaz."
       },
       "gemini": {
         "model": "Model",

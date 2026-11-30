@@ -1,7 +1,12 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUp, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { FormLabel } from "@/components/ui/form";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -301,6 +306,13 @@ export function AgyGatewayFields({
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetching, setIsFetching] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  // 请求头和 CA 证书极少用到，收在「高级选项」里；填过的打开时直接展开（只展开，不自动收起）
+  const hasAdvancedValue =
+    Object.keys(value.headers).length > 0 || value.caCertPath.trim() !== "";
+  const [advancedExpanded, setAdvancedExpanded] = useState(hasAdvancedValue);
+  useEffect(() => {
+    if (hasAdvancedValue) setAdvancedExpanded(true);
+  }, [hasAdvancedValue]);
   // 元数据补全可能晚到，补的时候按最新的草稿改；commit 先写 ref 再通知父组件
   const [valueRef, commit] = useCommittableRef(value, onChange);
   const metadataBaseUrl = baseUrl.trim() || GOOGLE_GEMINI_API_URL;
@@ -414,9 +426,14 @@ export function AgyGatewayFields({
   return (
     <>
       <div className="space-y-2">
-        <Label htmlFor="agy-wire-protocol">
-          {t("provider.form.agy.protocol")}
-        </Label>
+        <div className="flex items-center gap-0.5">
+          <Label htmlFor="agy-wire-protocol">
+            {t("provider.form.agy.protocol")}
+          </Label>
+          <HelpTip title={t("provider.form.agy.protocol")}>
+            {t("provider.form.agy.protocolHelp")}
+          </HelpTip>
+        </div>
         <Select
           value={value.wireProtocol}
           onValueChange={(next) => {
@@ -437,9 +454,6 @@ export function AgyGatewayFields({
             </SelectItem>
           </SelectContent>
         </Select>
-        <p className="text-caption text-fg-2">
-          {t("provider.form.agy.protocolHelp")}
-        </p>
       </div>
 
       <div className="space-y-3">
@@ -575,7 +589,12 @@ export function AgyGatewayFields({
                     <div className="ml-10 space-y-2 border-l border-border pl-3">
                       <div className="hidden grid-cols-4 gap-2 px-1 text-xs font-medium text-fg-2 sm:grid">
                         <span>{t("provider.form.agy.displayName")}</span>
-                        <span>{t("provider.form.agy.contextWindow")}</span>
+                        <span className="flex items-center gap-0.5">
+                          {t("provider.form.agy.contextWindow")}
+                          <HelpTip title={t("provider.form.agy.contextWindow")}>
+                            {t("provider.form.agy.limitsHelp")}
+                          </HelpTip>
+                        </span>
                         <span>{t("provider.form.agy.maxOutputTokens")}</span>
                         <span className="flex items-center gap-0.5">
                           {t("provider.form.agy.effortVariants")}
@@ -643,16 +662,11 @@ export function AgyGatewayFields({
                           ariaLabel={t("provider.form.agy.effortVariants")}
                         />
                       </div>
-                      <p
-                        className={cn(
-                          "text-caption",
-                          issue ? "text-destructive" : "text-fg-2",
-                        )}
-                      >
-                        {issue
-                          ? t(AGY_MODEL_ISSUE_KEYS[issue])
-                          : t("provider.form.agy.limitsHelp")}
-                      </p>
+                      {issue && (
+                        <p className="text-caption text-destructive">
+                          {t(AGY_MODEL_ISSUE_KEYS[issue])}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -662,25 +676,56 @@ export function AgyGatewayFields({
         )}
       </div>
 
-      <RequestHeadersEditor
-        headers={value.headers}
-        onHeadersChange={(headers) => commit({ ...value, headers })}
-      />
+      <Collapsible
+        open={advancedExpanded}
+        onOpenChange={setAdvancedExpanded}
+        className="rounded-lg border border-border p-4"
+      >
+        <CollapsibleTrigger asChild>
+          <Button
+            type="button"
+            variant={null}
+            size="sm"
+            className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+          >
+            {advancedExpanded ? (
+              <ChevronDown className="h-4 w-4" />
+            ) : (
+              <ChevronRight className="h-4 w-4" />
+            )}
+            {t("providerForm.advancedOptionsToggle")}
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="space-y-4 pt-2">
+          <RequestHeadersEditor
+            headers={value.headers}
+            onHeadersChange={(headers) => commit({ ...value, headers })}
+          />
 
-      <div className="space-y-2">
-        <Label htmlFor="agy-ca-cert">{t("provider.form.agy.caCertPath")}</Label>
-        <Input
-          id="agy-ca-cert"
-          type="text"
-          value={value.caCertPath}
-          onChange={(e) => commit({ ...value, caCertPath: e.target.value })}
-          placeholder="/path/to/ca.pem"
-          autoComplete="off"
-        />
-        <p className="text-caption text-fg-2">
-          {t("provider.form.agy.caCertPathHelp")}
-        </p>
-      </div>
+          <div className="space-y-2">
+            <div className="flex items-center gap-0.5">
+              <Label htmlFor="agy-ca-cert">
+                {t("provider.form.agy.caCertPath")}
+              </Label>
+              <HelpTip title={t("provider.form.agy.caCertPath")}>
+                {t("provider.form.agy.caCertPathHelp")}
+              </HelpTip>
+            </div>
+            <Input
+              id="agy-ca-cert"
+              type="text"
+              value={value.caCertPath}
+              onChange={(e) => commit({ ...value, caCertPath: e.target.value })}
+              placeholder="/path/to/ca.pem"
+              autoComplete="off"
+            />
+            {/* 后果留在页面上：代理连上游不带用户的 CA，填了就只能直连 */}
+            <p className="text-caption text-fg-2">
+              {t("provider.form.agy.caCertDirectOnly")}
+            </p>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     </>
   );
 }

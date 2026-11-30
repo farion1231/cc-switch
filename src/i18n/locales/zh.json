@@ -225,9 +225,9 @@
       "agy": {
         "endpointHelp": "留空用 Google 默认 API。地址填到域名或路径前缀即可，agy 会自己拼上 /v1beta 或 /v1。",
         "modelHelp": "填模型列表里的显示名称，可点「获取模型列表」选择。只对那次会话生效。",
-        "keyFieldsHint": "下面是切到这张卡之后 ~/.gemini/config/config.json 的样子。gateway、models、caCertPath 随卡片切换，由上面的选项决定，在这里改不会保存；其余（插件、用户设置等）是 agy 的全局设置，保存后对所有卡生效。",
+        "keyFieldsHint": "gateway、models、caCertPath 由上面的选项决定，在这里改不会保存；其余是 agy 全局设置，保存后对所有卡生效，桌面版重启后才读到。",
         "configJson": "配置文件（config.json）",
-        "configJsonHint": "agy CLI 和 Antigravity 桌面版都读这个文件；桌面版只在启动时读，保存后要重启。MCP 在 MCP 面板中管理。",
+        "configJsonHelp": "切到这张卡之后 ~/.gemini/config/config.json 的样子。agy CLI 和 Antigravity 桌面版都读这个文件；MCP 在 MCP 面板中管理。",
         "configJsonInvalid": "config.json 必须是一个 JSON 对象",
         "account": "账号",
         "accountFollow": "跟随 agy 当前登录",
@@ -255,7 +255,8 @@
         "contextRequired": "agy 不认识这个模型，要填上下文窗口，否则一对话就报错",
         "modelIssue": "模型 {{model}}：{{reason}}",
         "caCertPath": "CA 证书（可选）",
-        "caCertPathHelp": "这个地址用自签名或企业内部证书时，填 PEM 文件的路径。"
+        "caCertPathHelp": "这个地址用自签名或企业内部证书时，填 PEM 文件的路径。",
+        "caCertDirectOnly": "填了之后这张卡只能直连，不能当路由，也不能进聚合。"
       },
       "gemini": {
         "model": "模型",

@@ -13,10 +13,16 @@ import {
 
 let latest: AgyGatewayDraft | null = null;
 
-function Harness({ models }: { models: string[] }) {
+function Harness({
+  models,
+  caCertPath,
+}: {
+  models: string[];
+  caCertPath?: string;
+}) {
   const form = useForm();
   const [value, setValue] = useState(() =>
-    agyGatewayFromSettings({ gateway: { models } }),
+    agyGatewayFromSettings({ gateway: { models, caCertPath } }),
   );
   latest = value;
   const [queryClient] = useState(() => new QueryClient());
@@ -95,12 +101,39 @@ describe("Antigravity gateway model rows", () => {
       { target: { value: "64000" } },
     );
     expect(
-      screen.getByText("provider.form.agy.limitsHelp"),
-    ).toBeInTheDocument();
+      screen.queryByText("provider.form.agy.outputNeedsContext"),
+    ).not.toBeInTheDocument();
     expect(latest?.models[0]).toMatchObject({
       displayName: "Model A",
       maxTokens: "64000",
       maxOutputTokens: "32000",
     });
+  });
+
+  it("keeps headers and the CA path folded until one is set", () => {
+    render(<Harness models={["a"]} />);
+    expect(
+      screen.queryByRole("textbox", { name: "provider.form.agy.caCertPath" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /advancedOptionsToggle/ }),
+    );
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "provider.form.agy.caCertPath" }),
+      {
+        target: { value: "/ca.pem" },
+      },
+    );
+    expect(latest?.caCertPath).toBe("/ca.pem");
+    expect(
+      screen.getByText("provider.form.agy.caCertDirectOnly"),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the advanced section when a CA path is already saved", () => {
+    render(<Harness models={["a"]} caCertPath="/ca.pem" />);
+    expect(
+      screen.getByRole("textbox", { name: "provider.form.agy.caCertPath" }),
+    ).toHaveValue("/ca.pem");
   });
 });

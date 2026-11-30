@@ -225,9 +225,9 @@
       "agy": {
         "endpointHelp": "空欄なら Google の既定の API を使います。ドメインかパスのプレフィックスまでを入力してください。/v1beta や /v1 は agy が付け足します。",
         "modelHelp": "モデル一覧の表示名を入力してください（「モデル一覧を取得」から選べます）。そのセッションにのみ適用されます。",
-        "keyFieldsHint": "以下は、このカードに切り替えた後の ~/.gemini/config/config.json です。gateway、models、caCertPath はカードと一緒に切り替わり、上のオプションで決まります。ここで変更しても保存されません。それ以外（プラグイン、ユーザー設定など）は agy のグローバル設定で、保存するとすべてのカードに適用されます。",
+        "keyFieldsHint": "gateway、models、caCertPath は上のオプションで決まり、ここで変更しても保存されません。それ以外は agy のグローバル設定で、保存するとすべてのカードに適用されます。デスクトップ版は再起動後に反映されます。",
         "configJson": "設定ファイル（config.json）",
-        "configJsonHint": "agy CLI と Antigravity デスクトップ版の両方がこのファイルを読みます。デスクトップ版は起動時にしか読まないため、保存後に再起動してください。MCP は MCP パネルで管理します。",
+        "configJsonHelp": "このカードに切り替えた後の ~/.gemini/config/config.json です。agy CLI と Antigravity デスクトップ版の両方がこのファイルを読みます。MCP は MCP パネルで管理します。",
         "configJsonInvalid": "config.json は JSON オブジェクトである必要があります",
         "account": "アカウント",
         "accountFollow": "agy の現在のログインに従う",
@@ -255,7 +255,8 @@
         "contextRequired": "agy はこのモデルを認識しません。コンテキストウィンドウを設定しないと、会話のたびにエラーになります",
         "modelIssue": "モデル {{model}}：{{reason}}",
         "caCertPath": "CA 証明書（任意）",
-        "caCertPathHelp": "エンドポイントが自己署名証明書や社内証明書を使う場合は、PEM ファイルのパスを入力します。"
+        "caCertPathHelp": "エンドポイントが自己署名証明書や社内証明書を使う場合は、PEM ファイルのパスを入力します。",
+        "caCertDirectOnly": "設定すると、このカードは直接接続のみになり、ルートにも集約にも使えません。"
       },
       "gemini": {
         "model": "モデル",

@@ -225,9 +225,9 @@
       "agy": {
         "endpointHelp": "Leave empty to use Google's default API. Enter the domain or path prefix only; agy appends /v1beta or /v1 itself.",
         "modelHelp": "Use the display name from the model list (Fetch Models). Applies to that session only.",
-        "keyFieldsHint": "Below is ~/.gemini/config/config.json as it will look after switching to this card. gateway, models and caCertPath switch with the card and come from the options above; edits to them here are not saved. Everything else (plugins, user settings, …) is agy's global configuration and applies to every card once saved.",
+        "keyFieldsHint": "gateway, models and caCertPath come from the options above; edits to them here are not saved. Everything else is agy's global configuration and applies to every card once saved; the desktop app picks it up after a restart.",
         "configJson": "Config file (config.json)",
-        "configJsonHint": "Both the agy CLI and the Antigravity desktop app read this file; the desktop app reads it only at startup, so restart it after saving. MCP servers are managed in the MCP panel.",
+        "configJsonHelp": "~/.gemini/config/config.json as it will look after switching to this card. Both the agy CLI and the Antigravity desktop app read this file; MCP servers are managed in the MCP panel.",
         "configJsonInvalid": "config.json must be a JSON object",
         "account": "Account",
         "accountFollow": "Follow agy's current sign-in",
@@ -255,7 +255,8 @@
         "contextRequired": "agy doesn't recognize this model: set a context window, or every agy turn fails",
         "modelIssue": "Model {{model}}: {{reason}}",
         "caCertPath": "CA certificate (optional)",
-        "caCertPathHelp": "If the endpoint uses a self-signed or internal certificate, enter the path to its PEM file."
+        "caCertPathHelp": "If the endpoint uses a self-signed or internal certificate, enter the path to its PEM file.",
+        "caCertDirectOnly": "With a CA certificate set, this card can only connect directly; it can't be the route or join Aggregation."
       },
       "gemini": {
         "model": "Model",
