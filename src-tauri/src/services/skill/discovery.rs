@@ -75,14 +75,16 @@ impl SkillService {
         let results: Vec<Result<(Vec<DiscoverableSkill>, String, bool)>> =
             futures::future::join_all(fetch_tasks).await;
 
+        let installed = Self::discovery_installed_skills(db);
         for (repo, result) in enabled_repos.into_iter().zip(results) {
             match result {
-                Ok((repo_skills, resolved_branch, from_head_symref)) => {
+                Ok((mut repo_skills, resolved_branch, from_head_symref)) => {
                     if let Some(db) = db {
                         if from_head_symref {
                             Self::persist_resolved_branch(db, &repo, &resolved_branch);
                         }
                     }
+                    Self::annotate_legacy_imports(&mut repo_skills, &installed);
                     skills.extend(repo_skills);
                 }
                 Err(e) => {
@@ -127,6 +129,7 @@ impl SkillService {
                         Self::persist_resolved_branch(db, repo, &resolved_branch);
                     }
                 }
+                Self::annotate_legacy_imports(&mut skills, &Self::discovery_installed_skills(db));
                 Self::deduplicate_discoverable_skills(&mut skills);
                 skills.sort_by_key(|skill| skill.name.to_lowercase());
                 SkillDiscoveryResult {
@@ -140,6 +143,50 @@ impl SkillService {
                     skills: Vec::new(),
                     failures: vec![Self::repo_failure(repo, e.to_string())],
                 }
+            }
+        }
+    }
+
+    fn discovery_installed_skills(db: Option<&Database>) -> IndexMap<String, InstalledSkill> {
+        let _state_guard = skill_state_read_guard();
+        db.and_then(|db| db.get_all_installed_skills().ok())
+            .unwrap_or_default()
+    }
+
+    fn annotate_legacy_imports(
+        skills: &mut [DiscoverableSkill],
+        installed: &IndexMap<String, InstalledSkill>,
+    ) {
+        if !installed
+            .values()
+            .any(|skill| skill.repo_host.is_none() && skill.repo_owner.is_some())
+        {
+            return;
+        }
+        let manifest_path = |skill: &DiscoverableSkill| {
+            skill.readme_url.as_deref().and_then(|url| {
+                Self::skill_install_doc_path(url, &skill.repo_branch).map(str::to_owned)
+            })
+        };
+        // Discovery keeps the shallowest path for each install name, so a real
+        // top-level manifest takes precedence over any same-name nested entry.
+        let paths: HashSet<_> = skills.iter().filter_map(&manifest_path).collect();
+        for skill in skills {
+            let Some(path) = manifest_path(skill) else {
+                continue;
+            };
+            let install_name = skill.directory.rsplit('/').next().unwrap_or_default();
+            let existing = Self::existing_repo_install(
+                installed,
+                skill,
+                install_name,
+                Some(&path),
+                Some(&|saved| paths.contains(saved)),
+            );
+            if let Some(existing) = existing.filter(|existing| {
+                Self::saved_skill_doc_path(existing).is_some_and(|saved| saved != path)
+            }) {
+                skill.installed_id = Some(existing.id.clone());
             }
         }
     }
@@ -898,6 +945,7 @@ impl SkillService {
             repo_owner: repo.owner.clone(),
             repo_name: repo.name.clone(),
             repo_branch: repo.branch.clone(),
+            installed_id: None,
         }
     }
 

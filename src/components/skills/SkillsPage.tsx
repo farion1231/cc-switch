@@ -423,7 +423,10 @@ export function SkillsPage({
           !candidates[0].skill.id.startsWith(REGISTRY_ALIAS_ID_PREFIX)
           ? candidates[0].skill
           : undefined
-        : candidates?.find(({ source }) => !source)?.skill);
+        : candidates?.find(
+            ({ skill, source }) =>
+              skill.id === row.skill.installedId || !source,
+          )?.skill);
     if (installed) return { kind: "installed" as const, skill: installed };
     const dir = directoryLeaf(row.directory).toLowerCase();
     const owner = installedByDir.get(dir);

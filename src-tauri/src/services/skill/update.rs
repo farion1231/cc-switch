@@ -469,25 +469,25 @@ impl SkillService {
 
         let dest = ssot_dir.join(&skill.directory);
         let mut deployments = Vec::new();
-        for app in [
-            AppType::Pi,
-            AppType::Mcode,
-            AppType::Agy,
-            AppType::Kimi,
-            AppType::Dsh,
-            AppType::Omp,
-            AppType::Copilot,
-            AppType::WorkBuddy,
-            AppType::Codebuddy,
-        ] {
-            if skill.apps.is_enabled_for(&app) {
-                let destination =
-                    Self::get_distinct_app_skills_dir(&ssot_dir, &app)?.join(&skill.directory);
-                if let Some(deployment) =
-                    Self::inspect_pi_skill_destination(&dest, &destination, &skill.directory, &app)?
-                {
-                    deployments.push((destination, deployment, app));
-                }
+        let mut apps_to_sync = Vec::new();
+        let aliased = Self::skill_alias(&skill).is_some();
+        for app in skill.apps.enabled_apps() {
+            if matches!(app, AppType::ClaudeDesktop) {
+                continue;
+            }
+            let requires_verification = Self::requires_verified_destination(&app);
+            if !aliased && !requires_verification {
+                apps_to_sync.push(app);
+                continue;
+            }
+            let destination =
+                Self::get_distinct_app_skills_dir(&ssot_dir, &app)?.join(&skill.directory);
+            if let Some(deployment) =
+                Self::inspect_pi_skill_destination(&dest, &destination, &skill.directory, &app)?
+            {
+                deployments.push((destination, deployment, app));
+            } else if !requires_verification {
+                apps_to_sync.push(app);
             }
         }
 
@@ -603,24 +603,9 @@ impl SkillService {
         updated_skill.apps.pi = Self::skill_exists_in_app(&updated_skill.directory, &AppType::Pi);
         updated_skill.apps.omp = Self::skill_exists_in_app(&updated_skill.directory, &AppType::Omp);
 
-        // 同步到所有已启用的应用目录
-        for app in updated_skill.apps.enabled_apps() {
-            if matches!(
-                app,
-                AppType::Pi
-                    | AppType::Mcode
-                    | AppType::Agy
-                    | AppType::Kimi
-                    | AppType::Dsh
-                    | AppType::Omp
-                    | AppType::Copilot
-                    | AppType::WorkBuddy
-                    | AppType::Codebuddy
-            ) {
-                continue;
-            }
-            if let Err(e) = Self::sync_to_app_dir(&updated_skill.directory, &app) {
-                log::warn!("同步更新后的 skill 到 {:?} 失败: {e}", app);
+        for app in apps_to_sync {
+            if let Err(e) = Self::sync_installed_to_app(&updated_skill, &app) {
+                log::warn!("同步更新后的 skill 到 {app:?} 失败: {e}");
             }
         }
 

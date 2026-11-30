@@ -978,6 +978,7 @@ fn doc_url_platform_falls_back_to_the_shape_of_the_discovered_link() {
         repo_owner: "team".to_string(),
         repo_name: "skills".to_string(),
         repo_branch: "main".to_string(),
+        installed_id: None,
     };
     let gitea_link = "https://git.example.com/team/skills/src/branch/main/demo/SKILL.md";
     let gitlab_link = "https://git.example.com/team/skills/-/blob/main/demo/SKILL.md";
@@ -3709,6 +3710,29 @@ fn update_lookup_prefers_persisted_source_path_after_metadata_rename() {
     );
 }
 
+#[test]
+fn aliases_keep_opengame_catalogue_instructions_pointing_to_superpowers() {
+    let body = concat!(
+        "\n## How to use\n\n",
+        "Install the upstream bundle from https://github.com/obra/superpowers.\n\n",
+        "Then ask the agent to invoke this skill by name (`brainstorming`) or with\n",
+        "one of the trigger phrases listed in this skill's frontmatter.\n",
+    );
+    let manifest = format!(
+        "---\nname: brainstorming\nod:\n  upstream: https://github.com/obra/superpowers\n---\n{body}"
+    );
+    let aliased = SkillService::alias_skill_manifest(
+        manifest.as_bytes(),
+        "opengame-brainstorming",
+        "brainstorming",
+    )
+    .unwrap();
+    let aliased = std::str::from_utf8(&aliased).unwrap();
+    assert!(aliased.contains("name: opengame-brainstorming\n"));
+    assert!(aliased.contains("upstream: https://github.com/obra/superpowers\n"));
+    assert!(aliased.ends_with(body));
+}
+
 #[tokio::test]
 #[serial_test::serial]
 async fn same_named_repo_skills_keep_their_sources_and_aliases_through_updates() {
@@ -3762,6 +3786,7 @@ async fn same_named_repo_skills_keep_their_sources_and_aliases_through_updates()
         repo_owner: "owner".to_string(),
         repo_name: repo.to_string(),
         repo_branch: "release/current".to_string(),
+        installed_id: None,
     };
     let original = first_service
         .install(
@@ -3937,6 +3962,67 @@ async fn repository_install_offers_an_alias_for_an_unmanaged_skill_in_another_ap
     );
 }
 
+#[tokio::test]
+#[serial_test::serial]
+async fn alias_enable_and_uninstall_preserve_user_created_app_folders() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _storage = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let repo = tempdir().unwrap();
+    write_skill(&repo.path().join("skills/brainstorming"), "brainstorming");
+    let service = SkillService {
+        repo_fixture: Some(repo.path().to_path_buf()),
+        ..SkillService::new()
+    };
+    let db = Arc::new(Database::memory().unwrap());
+    let skill = repo_skill("opengame", "skills/brainstorming", "brainstorming");
+    let installed = service
+        .install(&db, &skill, &AppType::OpenCode, Some("game-ideas"))
+        .await
+        .unwrap();
+
+    for app in [AppType::Claude, AppType::Codex] {
+        let local = SkillService::get_app_skills_dir(&app)
+            .unwrap()
+            .join("game-ideas");
+        write_skill(&local, "User brainstorming");
+        fs::write(local.join("notes.md"), "Keep this file").unwrap();
+    }
+
+    assert!(SkillService::toggle_app(&db, &installed.id, &AppType::Claude, true).is_err());
+    assert!(service
+        .install(&db, &skill, &AppType::Codex, None)
+        .await
+        .is_err());
+    assert_eq!(
+        db.get_installed_skill(&installed.id).unwrap().unwrap().apps,
+        installed.apps
+    );
+    SkillService::sync_to_app(&db, &AppType::Claude).unwrap();
+
+    let migration = SkillService::migrate_storage(&db, SkillStorageLocation::Unified).unwrap();
+    assert!(migration.errors.is_empty(), "{:?}", migration.errors);
+    let managed = SkillService::get_app_skills_dir(&AppType::OpenCode)
+        .unwrap()
+        .join("game-ideas");
+    assert!(managed.join("SKILL.md").is_file());
+    SkillService::uninstall(&db, &installed.id).unwrap();
+    assert!(!managed.exists());
+    assert!(!SkillService::is_symlink(&managed));
+    assert!(db.get_installed_skill(&installed.id).unwrap().is_none());
+    for app in [AppType::Claude, AppType::Codex] {
+        let local = SkillService::get_app_skills_dir(&app)
+            .unwrap()
+            .join("game-ideas");
+        let manifest = fs::read_to_string(local.join("SKILL.md")).unwrap();
+        assert!(manifest.contains("name: User brainstorming\n"));
+        assert_eq!(
+            fs::read_to_string(local.join("notes.md")).unwrap(),
+            "Keep this file"
+        );
+    }
+}
+
 fn repo_skill(repo: &str, directory: &str, name: &str) -> DiscoverableSkill {
     DiscoverableSkill {
         key: format!("owner/{repo}:{directory}"),
@@ -3948,6 +4034,7 @@ fn repo_skill(repo: &str, directory: &str, name: &str) -> DiscoverableSkill {
         repo_owner: "owner".to_string(),
         repo_name: repo.to_string(),
         repo_branch: "main".to_string(),
+        installed_id: None,
     }
 }
 
@@ -4140,9 +4227,26 @@ async fn rediscovery_reuses_an_import_with_a_branch_but_no_lock_skill_path() {
         repo_fixture: Some(repo.path().to_path_buf()),
         ..SkillService::new()
     };
-    let discovered = repo_skill("opengame", "library/brainstorming", "brainstorming");
+    let configured_repo = SkillRepo {
+        host: GITHUB_HOST.to_string(),
+        owner: "owner".to_string(),
+        name: "opengame".to_string(),
+        branch: "main".to_string(),
+        enabled: true,
+    };
+    let report = service.discover_repo_for_db(&db, &configured_repo).await;
+    assert!(report.failures.is_empty());
+    let [discovered] = report.skills.as_slice() else {
+        panic!("expected the nested brainstorming skill");
+    };
+    assert_eq!(discovered.directory, "library/brainstorming");
+    assert_eq!(
+        discovered.installed_id.as_deref(),
+        Some(imported[0].id.as_str())
+    );
+
     let reused = service
-        .install(&db, &discovered, &AppType::Codex, None)
+        .install(&db, discovered, &AppType::Codex, None)
         .await
         .unwrap();
     assert_eq!(reused.id, imported[0].id);
@@ -5042,6 +5146,7 @@ fn discovery_disk_cache_round_trips_and_scrubs_on_token_change() {
         repo_owner: "team".to_string(),
         repo_name: "skills".to_string(),
         repo_branch: "main".to_string(),
+        installed_id: None,
     };
 
     let writer = SkillService::new();

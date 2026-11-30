@@ -624,6 +624,50 @@ describe("SkillsPage (Discover)", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows a nested Discover skill as installed when it resolves a legacy lock import", async () => {
+    m.repos = [makeRepo()];
+    const installedId = "owner-a/repo-a:brainstorming";
+    m.discoverable = [
+      makeDiscoverable({
+        directory: "library/brainstorming",
+        readmeUrl:
+          "https://github.com/owner-a/repo-a/blob/main/library/brainstorming/SKILL.md",
+        installedId,
+      }),
+    ];
+    m.installed = [
+      {
+        id: installedId,
+        name: "brainstorming",
+        directory: "brainstorming",
+        repoOwner: "owner-a",
+        repoName: "repo-a",
+        repoBranch: "main",
+        readmeUrl:
+          "https://github.com/owner-a/repo-a/blob/main/brainstorming/SKILL.md",
+        apps: {
+          claude: true,
+          codex: true,
+          gemini: false,
+          opencode: false,
+          openclaw: false,
+          hermes: false,
+          pi: false,
+        },
+        installedAt: 1,
+        updatedAt: 0,
+      },
+    ];
+    const { onShowInstalled } = renderPage();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.discover.installedAria" }),
+    );
+    expect(onShowInstalled).toHaveBeenCalledWith(installedId);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(m.install).not.toHaveBeenCalled();
+  });
+
   it("shows an install failure on the row and lets the user retry", async () => {
     m.repos = [makeRepo()];
     m.discoverable = [makeDiscoverable()];
