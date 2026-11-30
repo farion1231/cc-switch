@@ -3847,13 +3847,11 @@ async fn gateway_record_attempt_failure(
     state_value.last_error = Some(error.to_string());
     match gateway_error_status(error) {
         Some(401) => state_value.needs_reauth = true,
-        Some(403) => {
-            // 403 也可能来自严格网关拒绝某个请求字段，不能据此要求用户重新登录；
-            // 按普通失败计入，并在一段时间后允许重新试探，避免永久排除账号。
-            if state_value.consecutive_failures >= policy.circuit_failure_threshold {
-                state_value.cooldown_until =
-                    Some(now.saturating_add(policy.circuit_timeout_seconds as i64));
-            }
+        // 403 也可能来自严格网关拒绝某个请求字段，不能据此要求用户重新登录；
+        // 按普通失败计入，并在一段时间后允许重新试探，避免永久排除账号。
+        Some(403) if state_value.consecutive_failures >= policy.circuit_failure_threshold => {
+            state_value.cooldown_until =
+                Some(now.saturating_add(policy.circuit_timeout_seconds as i64));
         }
         Some(429) => {
             state_value.cooldown_until = Some(now.saturating_add(policy.cooldown_seconds as i64));

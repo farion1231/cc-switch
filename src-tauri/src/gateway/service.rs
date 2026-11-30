@@ -371,11 +371,12 @@ pub fn set_group_provider(
         }
         return Ok(());
     }
-    let mut priority = existing_members
+    let first_priority = existing_members
         .iter()
         .filter(|member| member.enabled)
         .count() as i64;
-    for offering in offerings {
+    for (offset, offering) in offerings.into_iter().enumerate() {
+        let priority = first_priority + offset as i64;
         let model_key = display_name(&offering.model_id);
         let group_model_id = if let Some(id) = group_model_by_name.get(&model_key).cloned() {
             id
@@ -412,7 +413,6 @@ pub fn set_group_provider(
             created_at: existing.map(|member| member.created_at).unwrap_or(now),
             updated_at: now,
         })?;
-        priority += 1;
     }
     Ok(())
 }

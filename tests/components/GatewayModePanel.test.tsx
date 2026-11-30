@@ -171,9 +171,7 @@ describe("GatewayModePanel", () => {
     expect(
       screen.queryByRole("button", { name: "启动网关" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "编辑" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /Coding.*更多|更多.*Coding/ }),
     ).toBeInTheDocument();

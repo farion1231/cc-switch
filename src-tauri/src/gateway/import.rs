@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const SOURCE_AGENT: &str = "agent_provider";
+const SOURCE_SHARED_AGENT: &str = "shared_provider";
 const SOURCE_UNIVERSAL: &str = "universal_provider";
 
 fn fingerprint(parts: &[&str]) -> String {
@@ -305,6 +306,9 @@ fn shared_identity_url(url: &str) -> String {
 pub fn consolidate_shared_providers(db: &Database) -> Result<(), AppError> {
     let providers = db.gateway_list_providers()?;
     if providers.len() < 2 {
+        // 只有一张供应商卡时没有合并工作，但同一卡下仍可能残留旧导入空壳
+        // 与真实 source:// 账号并存；收敛必须独立于“是否需要合并”执行。
+        converge_source_accounts(db)?;
         return Ok(());
     }
     let accounts = db.gateway_list_accounts()?;
@@ -353,6 +357,16 @@ pub fn consolidate_shared_providers(db: &Database) -> Result<(), AppError> {
         if indexes.len() < 2 {
             continue;
         }
+        let has_source_reference = |index: usize| {
+            accounts.iter().any(|account| {
+                account.provider_id == providers[index].id
+                    && account
+                        .source_ref
+                        .as_deref()
+                        .is_some_and(|source_ref| source_ref.contains(':'))
+                    && account.credential_key.starts_with("source://")
+            })
+        };
         let weight = |index: usize| {
             let id = &providers[index].id;
             accounts
@@ -366,12 +380,15 @@ pub fn consolidate_shared_providers(db: &Database) -> Result<(), AppError> {
         };
         indexes.sort_by_key(|index| {
             (
+                // 真实 Agent 来源账号优先于导入时生成的本机密钥账号；数据量只在
+                // 同类来源之间作次级比较。否则旧导入卡带着更多模型时会成为目标，
+                // 把有效的 `source://` 账号随重复卡一起删掉。
+                !has_source_reference(*index),
                 std::cmp::Reverse(weight(*index)),
                 providers[*index].created_at,
                 providers[*index].id.clone(),
             )
         });
-        // 保留数据最多的那行，避免为了改名丢掉账号或映射关系。
         let canonical_index = indexes[0];
         let mut canonical = providers[canonical_index].clone();
         // 同一上游的授权中心名通常更长（ChatGPT / Codex 订阅）；卡片标题
@@ -396,7 +413,42 @@ pub fn consolidate_shared_providers(db: &Database) -> Result<(), AppError> {
             merge_provider_into(db, &canonical, &duplicate)?;
         }
     }
+    converge_source_accounts(db)?;
     Ok(())
+}
+
+/// 合并循环使用启动时的账号快照，同一来源的两个账号可能分别来自
+/// 不同的旧供应商卡，刚迁入的来源账号不会出现在后续循环的 `target_accounts`
+/// 中。合并结束后按“同供应商 + 同来源引用”再做一次确定性收敛：
+/// 一个 `source://` 账号存在时，同来源、非 source 的导入空壳必须删除。
+fn converge_source_accounts(db: &Database) -> Result<(), AppError> {
+    let accounts = db.gateway_list_accounts()?;
+    let mut source_refs = std::collections::HashMap::new();
+    for account in &accounts {
+        if account.credential_key.starts_with("source://") {
+            if let Some(source_ref) = account.source_ref.as_deref() {
+                source_refs.insert((account.provider_id.clone(), source_ref.to_string()), true);
+            }
+        }
+    }
+    for account in accounts {
+        if account.credential_key.starts_with("source://") {
+            continue;
+        }
+        let Some(source_ref) = account.source_ref.as_deref() else {
+            continue;
+        };
+        if source_refs.contains_key(&(account.provider_id.clone(), source_ref.to_string())) {
+            db.gateway_delete_account(&account.id)?;
+        }
+    }
+    Ok(())
+}
+
+/// 来源账号优先于导入时生成的本机密钥账号。两者可能同属一个旧供应商卡，
+/// 但前者能读取原供应商卡的真实凭据，后者通常只是缺少 secret 的空壳。
+fn source_account_preferred(left: &GatewayAccount, right: &GatewayAccount) -> bool {
+    left.credential_key.starts_with("source://") && !right.credential_key.starts_with("source://")
 }
 
 fn merge_provider_into(
@@ -470,10 +522,32 @@ fn merge_provider_into(
         .collect::<Vec<_>>();
     for account in accounts {
         if let Some(existing) = target_accounts.iter().find(|item| {
-            item.credential_key == account.credential_key
+            (item.source_ref.is_some() && item.source_ref == account.source_ref)
+                || item.credential_key == account.credential_key
                 || (item.managed_account_id.is_some()
                     && item.managed_account_id == account.managed_account_id)
         }) {
+            // 目标行若是导入时生成的空壳，而来源行指向真实 Agent 卡片，
+            // 先让来源行接替目标 id/凭据，再删掉旧行。这样状态和历史归属
+            // 仍保留在同一个账号身份上，但路由会使用可用的来源凭据。
+            if source_account_preferred(&account, existing) {
+                db.gateway_upsert_account(&crate::gateway::types::GatewayAccount {
+                    id: existing.id.clone(),
+                    credential_key: account.credential_key.clone(),
+                    kind: account.kind,
+                    auth_provider: account.auth_provider.clone(),
+                    managed_account_id: account.managed_account_id.clone(),
+                    source_kind: account.source_kind.clone(),
+                    source_ref: account.source_ref.clone(),
+                    source_fingerprint: account.source_fingerprint.clone(),
+                    updated_at: now,
+                    ..existing.clone()
+                })?;
+                if db.gateway_get_account_state(&account.id)?.is_some() {
+                    db.gateway_delete_account(&account.id)?;
+                    continue;
+                }
+            }
             if db.gateway_get_account_state(&existing.id)?.is_none() {
                 if let Some(state) = db.gateway_get_account_state(&account.id)? {
                     db.gateway_set_account_state(&crate::gateway::types::GatewayAccountState {
@@ -906,10 +980,41 @@ pub fn ensure_agent_defaults(db: &Database) -> Result<(), AppError> {
 
 /// 应用一个已勾选的候选：创建 provider，再按来源创建账号引用。
 /// 不读取、不复制来源里的 API Key。
+fn remove_legacy_import_account_for_source(
+    db: &Database,
+    candidate: &GatewayImportCandidate,
+) -> Result<(), AppError> {
+    let Some(provider) = db.gateway_list_providers()?.into_iter().find(|provider| {
+        provider.source_kind.as_deref() == Some(candidate.source_kind.as_str())
+            && provider.source_ref.as_deref() == Some(candidate.source_ref.as_str())
+    }) else {
+        return Ok(());
+    };
+    let legacy_suffix = "-credential";
+    let accounts = db.gateway_list_accounts()?;
+    let has_source = accounts.iter().any(|account| {
+        account.provider_id == provider.id && account.credential_key.starts_with("source://")
+    });
+    if !has_source {
+        return Ok(());
+    }
+    for account in accounts.into_iter().filter(|account| {
+        account.provider_id == provider.id
+            && account.credential_key.ends_with(legacy_suffix)
+            && !account.credential_key.starts_with("source://")
+    }) {
+        db.gateway_delete_account(&account.id)?;
+    }
+    Ok(())
+}
+
 pub fn apply_candidate(db: &Database, candidate: &GatewayImportCandidate) -> Result<(), AppError> {
     if candidate.base_url.trim().is_empty() {
         return Err(AppError::Config("导入候选缺少 Base URL".into()));
     }
+    // 旧版本先按本机密钥建账号，来源同步又在同一供应商下建了 source:// 账号。
+    // 先清理同来源的空壳，避免导入完成后的规划器优先选中没有 secret 的那一行。
+    remove_legacy_import_account_for_source(db, candidate)?;
     let now = chrono::Utc::now().timestamp();
     let provider = GatewayProvider {
         id: provider_id_for(&candidate.source_kind, &candidate.source_ref),
@@ -929,21 +1034,42 @@ pub fn apply_candidate(db: &Database, candidate: &GatewayImportCandidate) -> Res
     db.gateway_upsert_provider(&provider)?;
     let account_id = format!("{}-account", provider.id);
     let existing = db.gateway_list_accounts()?;
-    if existing.iter().all(|account| account.id != account_id) {
+    // 现有 Agent 卡片的凭据引用是 `source://<agent>:<provider_id>`；UniversalProvider
+    // 没有对应 Agent 卡片，只能按本机 key 保存。两类来源不能混成同一种账号。
+    let source_credential = matches!(
+        candidate.source_kind.as_str(),
+        SOURCE_AGENT | SOURCE_SHARED_AGENT
+    );
+    let source_ref = if source_credential {
+        Some(candidate.source_ref.clone())
+    } else {
+        None
+    };
+    let credential_key = if source_credential {
+        format!("source://{}", candidate.source_ref)
+    } else {
+        format!("{}-credential", provider.id)
+    };
+    let existing_account = existing.iter().find(|account| {
+        account.provider_id == provider.id
+            && ((source_ref.is_some() && account.source_ref == source_ref)
+                || account.credential_key == credential_key)
+    });
+    if existing_account.is_none() {
         db.gateway_upsert_account(&GatewayAccount {
             id: account_id,
             provider_id: provider.id.clone(),
             label: candidate.display_name.clone(),
-            kind: GatewayCredentialKind::ApiKey,
-            credential_key: format!("{}-credential", provider.id),
-            auth_provider: None,
-            managed_account_id: None,
+            kind: candidate.auth_kind,
+            credential_key,
+            auth_provider: candidate.auth_provider.clone(),
+            managed_account_id: candidate.managed_account_id.clone(),
             enabled: true,
             weight: 1,
             priority: 0,
             draining: false,
             source_kind: Some(candidate.source_kind.clone()),
-            source_ref: Some(candidate.source_ref.clone()),
+            source_ref,
             source_fingerprint: Some(candidate.fingerprint.clone()),
             created_at: now,
             updated_at: now,
@@ -1064,6 +1190,410 @@ mod tests {
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].client_id, "example-client-model");
         assert_eq!(db.gateway_list_offerings().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn merging_legacy_import_account_keeps_the_source_account() {
+        let db = Database::memory().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let source = Provider::with_id(
+            "kimi-source".into(),
+            "Kimi For Coding My".into(),
+            json!({
+                "env": {
+                    "ANTHROPIC_BASE_URL": "https://api.kimi.com/coding/",
+                    "ANTHROPIC_MODEL": "k3.1-pro",
+                    "ANTHROPIC_AUTH_TOKEN": "sk-kimi-source"
+                }
+            }),
+            None,
+        );
+        db.save_provider(&AppType::Claude, &source).unwrap();
+        let provider = |id: &str, kind: &str, source_ref: &str| GatewayProvider {
+            id: id.into(),
+            name: "Kimi For Coding My".into(),
+            protocol: UpstreamProtocol::AnthropicMessages,
+            base_url: "https://api.kimi.com/coding/".into(),
+            headers: BTreeMap::new(),
+            proxy_url: None,
+            extra_body: json!({}),
+            enabled: true,
+            source_kind: Some(kind.into()),
+            source_ref: Some(source_ref.into()),
+            source_fingerprint: None,
+            created_at: now,
+            updated_at: now,
+        };
+        db.gateway_upsert_provider(&provider(
+            "legacy-import",
+            "shared_provider",
+            "legacy-import",
+        ))
+        .unwrap();
+        db.gateway_upsert_provider(&provider(
+            "source-provider",
+            "agent_provider",
+            "claude:kimi-source",
+        ))
+        .unwrap();
+        let account =
+            |id: &str, provider_id: &str, credential_key: &str, source_ref: Option<&str>| {
+                GatewayAccount {
+                    id: id.into(),
+                    provider_id: provider_id.into(),
+                    label: "Kimi For Coding My".into(),
+                    kind: GatewayCredentialKind::ApiKey,
+                    credential_key: credential_key.into(),
+                    auth_provider: None,
+                    managed_account_id: None,
+                    enabled: true,
+                    weight: 1,
+                    priority: 0,
+                    draining: false,
+                    source_kind: Some("agent_provider".into()),
+                    source_ref: source_ref.map(str::to_string),
+                    source_fingerprint: None,
+                    created_at: now,
+                    updated_at: now,
+                }
+            };
+        db.gateway_upsert_account(&account(
+            "legacy-import-account",
+            "legacy-import",
+            "legacy-import-credential",
+            Some("claude:kimi-source"),
+        ))
+        .unwrap();
+        db.gateway_upsert_account(&account(
+            "source-account",
+            "source-provider",
+            "source://claude:kimi-source",
+            Some("claude:kimi-source"),
+        ))
+        .unwrap();
+
+        consolidate_shared_providers(&db).unwrap();
+
+        let accounts = db.gateway_list_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].credential_key, "source://claude:kimi-source");
+        assert_eq!(
+            accounts[0].source_ref.as_deref(),
+            Some("claude:kimi-source")
+        );
+    }
+
+    #[test]
+    fn source_convergence_removes_an_empty_shell_even_without_provider_merge() {
+        let db = Database::memory().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let provider = GatewayProvider {
+            id: "provider".into(),
+            name: "Kimi For Coding My".into(),
+            protocol: UpstreamProtocol::AnthropicMessages,
+            base_url: "https://api.kimi.com/coding/".into(),
+            headers: BTreeMap::new(),
+            proxy_url: None,
+            extra_body: json!({}),
+            enabled: true,
+            source_kind: Some("shared_provider".into()),
+            source_ref: Some("provider".into()),
+            source_fingerprint: None,
+            created_at: now,
+            updated_at: now,
+        };
+        db.gateway_upsert_provider(&provider).unwrap();
+        let account = |id: &str, key: &str, source_ref: &str| GatewayAccount {
+            id: id.into(),
+            provider_id: "provider".into(),
+            label: "Kimi For Coding My".into(),
+            kind: GatewayCredentialKind::ApiKey,
+            credential_key: key.into(),
+            auth_provider: None,
+            managed_account_id: None,
+            enabled: true,
+            weight: 1,
+            priority: 0,
+            draining: false,
+            source_kind: Some("agent_provider".into()),
+            source_ref: Some(source_ref.into()),
+            source_fingerprint: None,
+            created_at: now,
+            updated_at: now,
+        };
+        db.gateway_upsert_account(&account(
+            "empty-shell",
+            "import-credential",
+            "claude:source",
+        ))
+        .unwrap();
+        db.gateway_upsert_account(&account(
+            "source-account",
+            "source://claude:source",
+            "claude:source",
+        ))
+        .unwrap();
+        consolidate_shared_providers(&db).unwrap();
+        let accounts = db.gateway_list_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].credential_key, "source://claude:source");
+    }
+
+    #[test]
+    fn startup_consolidation_repairs_legacy_duplicate_account_ids_for_real_database_shapes() {
+        // This fixture mirrors a real database: the source account and the
+        // legacy empty-key account live under different provider cards, while
+        // the target has models. It must end with exactly one usable source.
+        let db = Database::memory().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let provider =
+            |id: &str, name: &str, source_kind: &str, source_ref: &str| GatewayProvider {
+                id: id.into(),
+                name: name.into(),
+                protocol: UpstreamProtocol::AnthropicMessages,
+                base_url: "https://api.kimi.com/coding/".into(),
+                headers: BTreeMap::new(),
+                proxy_url: None,
+                extra_body: json!({}),
+                enabled: true,
+                source_kind: Some(source_kind.into()),
+                source_ref: Some(source_ref.into()),
+                source_fingerprint: None,
+                created_at: now,
+                updated_at: now,
+            };
+        db.gateway_upsert_provider(&provider(
+            "legacy",
+            "Kimi For Coding My",
+            "shared_provider",
+            "legacy",
+        ))
+        .unwrap();
+        db.gateway_upsert_provider(&provider(
+            "real",
+            "Kimi For Coding My",
+            "agent_provider",
+            "claude:real",
+        ))
+        .unwrap();
+        let account =
+            |id: &str, provider_id: &str, credential_key: &str, source_ref: &str| GatewayAccount {
+                id: id.into(),
+                provider_id: provider_id.into(),
+                label: "Kimi For Coding My".into(),
+                kind: GatewayCredentialKind::ApiKey,
+                credential_key: credential_key.into(),
+                auth_provider: None,
+                managed_account_id: None,
+                enabled: true,
+                weight: 1,
+                priority: 0,
+                draining: false,
+                source_kind: Some("agent_provider".into()),
+                source_ref: Some(source_ref.into()),
+                source_fingerprint: None,
+                created_at: now,
+                updated_at: now,
+            };
+        db.gateway_upsert_account(&account(
+            "legacy-account",
+            "legacy",
+            "legacy-credential",
+            "claude:real",
+        ))
+        .unwrap();
+        db.gateway_upsert_account(&account(
+            "real-account",
+            "real",
+            "source://claude:real",
+            "claude:real",
+        ))
+        .unwrap();
+        consolidate_shared_providers(&db).unwrap();
+        let accounts = db.gateway_list_accounts().unwrap();
+        assert_eq!(accounts.len(), 1, "合并后只能保留一个来源账号");
+        assert_eq!(accounts[0].credential_key, "source://claude:real");
+        assert_eq!(accounts[0].source_ref.as_deref(), Some("claude:real"));
+    }
+
+    #[test]
+    fn consolidation_keeps_the_source_account_when_the_import_has_more_models() {
+        let db = Database::memory().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let provider = |id: &str, kind: &str, source_ref: &str| GatewayProvider {
+            id: id.into(),
+            name: "Kimi For Coding My".into(),
+            protocol: UpstreamProtocol::AnthropicMessages,
+            base_url: "https://api.kimi.com/coding/".into(),
+            headers: BTreeMap::new(),
+            proxy_url: None,
+            extra_body: json!({}),
+            enabled: true,
+            source_kind: Some(kind.into()),
+            source_ref: Some(source_ref.into()),
+            source_fingerprint: None,
+            created_at: now,
+            updated_at: now,
+        };
+        db.gateway_upsert_provider(&provider("import", "shared_provider", "import"))
+            .unwrap();
+        db.gateway_upsert_provider(&provider("source", "agent_provider", "claude:source"))
+            .unwrap();
+        let account = |id: &str, provider_id: &str, key: &str, source_ref: &str| GatewayAccount {
+            id: id.into(),
+            provider_id: provider_id.into(),
+            label: "Kimi For Coding My".into(),
+            kind: GatewayCredentialKind::ApiKey,
+            credential_key: key.into(),
+            auth_provider: None,
+            managed_account_id: None,
+            enabled: true,
+            weight: 1,
+            priority: 0,
+            draining: false,
+            source_kind: Some("agent_provider".into()),
+            source_ref: Some(source_ref.into()),
+            source_fingerprint: None,
+            created_at: now,
+            updated_at: now,
+        };
+        db.gateway_upsert_account(&account(
+            "import-account",
+            "import",
+            "import-credential",
+            "claude:source",
+        ))
+        .unwrap();
+        db.gateway_upsert_account(&account(
+            "source-account",
+            "source",
+            "source://claude:source",
+            "claude:source",
+        ))
+        .unwrap();
+        let model = crate::gateway::types::GatewayModel {
+            id: "model".into(),
+            client_id: "k3.1-pro".into(),
+            display_name: "k3.1-pro".into(),
+            family: None,
+            context_window: None,
+            max_output_tokens: None,
+            input_modalities: vec!["text".into()],
+            reasoning_levels: vec![],
+            default_reasoning_level: None,
+            aliases: vec![],
+            enabled: true,
+            created_at: now,
+            updated_at: now,
+        };
+        db.gateway_upsert_model(&model).unwrap();
+        for (offering_id, provider_id) in [("o1", "import"), ("o2", "import")] {
+            db.gateway_upsert_offering(&crate::gateway::types::GatewayOffering {
+                id: offering_id.into(),
+                provider_id: provider_id.into(),
+                model_id: "model".into(),
+                upstream_model: format!("m-{offering_id}"),
+                protocol_override: None,
+                enabled: true,
+                context_window_override: None,
+                input_modalities_override: None,
+                reasoning_levels_override: None,
+                created_at: now,
+                updated_at: now,
+            })
+            .unwrap();
+        }
+        consolidate_shared_providers(&db).unwrap();
+        let accounts = db.gateway_list_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].credential_key, "source://claude:source");
+        assert_eq!(accounts[0].source_ref.as_deref(), Some("claude:source"));
+    }
+
+    #[test]
+    fn agent_import_creates_a_source_account_instead_of_an_empty_local_key_account() {
+        let db = Database::memory().unwrap();
+        let provider = Provider::with_id(
+            "kimi-my".into(),
+            "Kimi For Coding My".into(),
+            json!({
+                "env": {
+                    "ANTHROPIC_BASE_URL": "https://api.kimi.com/coding/",
+                    "ANTHROPIC_MODEL": "k3.1-pro",
+                    "ANTHROPIC_AUTH_TOKEN": "sk-kimi-secret"
+                }
+            }),
+            None,
+        );
+        db.save_provider(&AppType::Claude, &provider).unwrap();
+
+        let candidate = scan_agent_providers(&db, &AppType::Claude, &[])
+            .unwrap()
+            .remove(0);
+        apply_candidate(&db, &candidate).unwrap();
+
+        let accounts = db.gateway_list_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(
+            accounts[0].credential_key, "source://claude:kimi-my",
+            "现有 Agent 配置必须引用原供应商卡，不能创建缺少本机密钥的空账号"
+        );
+        assert_eq!(
+            accounts[0].source_ref.as_deref(),
+            Some("claude:kimi-my"),
+            "来源引用必须对应原供应商，不能对应生成的显示名"
+        );
+    }
+
+    #[test]
+    fn shared_agent_import_reuses_one_source_account() {
+        let db = Database::memory().unwrap();
+        let candidate = GatewayImportCandidate {
+            source_kind: "shared_provider".into(),
+            source_ref: "claude:shared-kimi".into(),
+            display_name: "Kimi For Coding My".into(),
+            protocol: UpstreamProtocol::AnthropicMessages,
+            base_url: "https://api.kimi.com/coding/".into(),
+            models: vec!["k3.1-pro".into()],
+            auth_kind: GatewayCredentialKind::ApiKey,
+            auth_provider: None,
+            managed_account_id: None,
+            fingerprint: "fp-shared".into(),
+            already_imported: false,
+            changed: false,
+            needs_api_key: false,
+        };
+        apply_candidate(&db, &candidate).unwrap();
+        apply_candidate(&db, &candidate).unwrap();
+
+        let accounts = db.gateway_list_accounts().unwrap();
+        assert_eq!(accounts.len(), 1, "重复导入不能新增第二个账号");
+        assert_eq!(accounts[0].credential_key, "source://claude:shared-kimi");
+        assert_eq!(
+            accounts[0].source_ref.as_deref(),
+            Some("claude:shared-kimi")
+        );
+    }
+
+    #[test]
+    fn universal_import_keeps_a_manual_local_key_account() {
+        let db = Database::memory().unwrap();
+        let provider = UniversalProvider::new(
+            "u1".into(),
+            "Universal".into(),
+            "custom".into(),
+            "https://universal.example/v1".into(),
+            "sk-universal-secret".into(),
+        );
+        db.save_universal_provider(&provider).unwrap();
+        let candidate = scan_universal_providers(&db, &[]).unwrap().remove(0);
+        apply_candidate(&db, &candidate).unwrap();
+
+        let accounts = db.gateway_list_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].kind, GatewayCredentialKind::ApiKey);
+        assert_eq!(accounts[0].source_ref, None);
+        assert!(accounts[0].credential_key.ends_with("-credential"));
     }
 
     #[test]
