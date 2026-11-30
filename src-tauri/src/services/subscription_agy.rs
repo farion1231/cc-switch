@@ -8,7 +8,7 @@ use std::process::{Output, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::future::try_join3;
-use process_wrap::tokio::{KillOnDrop, TokioChildWrapper, TokioCommandWrap};
+use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -122,7 +122,7 @@ enum CommandExecError {
     Timeout,
 }
 
-struct ChildTreeGuard(Option<Box<dyn TokioChildWrapper>>);
+struct ChildTreeGuard(Option<Box<dyn ChildWrapper>>);
 
 impl Drop for ChildTreeGuard {
     fn drop(&mut self) {
@@ -142,7 +142,7 @@ async fn run_command_output(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut wrapped = TokioCommandWrap::from(command);
+    let mut wrapped = CommandWrap::from(command);
     wrapped.wrap(KillOnDrop);
     // 超时或被取消时清理整棵子进程树，避免 Windows/Unix 上残留子进程
     #[cfg(unix)]
@@ -169,7 +169,7 @@ async fn run_command_output(
 
         let child = guard.0.as_mut().expect("child present");
         let (status, stdout, stderr) = try_join3(
-            Box::into_pin(child.wait()),
+            child.wait(),
             read_to_end(&mut stdout_pipe),
             read_to_end(&mut stderr_pipe),
         )
