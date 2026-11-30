@@ -5,7 +5,6 @@ import type { AppMode } from "@/types/proxy";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
 import {
   buildAdditiveSections,
-  buildLaunchSections,
   buildSwitchSections,
   queueMoveSortUpdates,
   type ProviderSection,
@@ -1188,33 +1187,26 @@ describe("queueMoveSortUpdates", () => {
   });
 });
 
-describe("buildLaunchSections", () => {
-  it("gives every Antigravity card Open Terminal instead of enable or in use", () => {
-    const openTerminal = vi.fn();
-    const [section] = buildLaunchSections({
+describe("Antigravity switch cards", () => {
+  it("switch the gateway directly: in use, switch, and no routing chips", () => {
+    const { sections, input } = build({
       app: "agy",
-      t,
+      active: "direct",
+      view: "direct",
       providers: [official, relay],
-      openTerminal,
+      directId: "relay",
+      serviceRunning: false,
     });
-    expect(section.items.map((item) => item.provider.id)).toEqual([
-      "official",
-      "relay",
-    ]);
-    for (const { provider: p, presentation } of section.items) {
-      expect(presentation.status).toBeUndefined();
-      expect(presentation.tone).toBeUndefined();
-      // 没有「使用中」，哪张都能删
-      expect(presentation.deleteDisabledReason).toBeUndefined();
-      expect(presentation.buttons.map((button) => button.key)).toEqual([
-        "openTerminal",
-      ]);
-      presentation.buttons[0].onClick();
-      expect(openTerminal).toHaveBeenLastCalledWith(p);
-    }
-    expect(section.items[0].presentation.chips.map((chip) => chip.key)).toEqual(
-      ["official"],
+    expect(item(sections, "relay").status?.label).toBe(
+      "providerCard.status.inUse",
     );
-    expect(section.items[1].presentation.chips).toEqual([]);
+    expect(item(sections, "relay").deleteDisabledReason).toBe(
+      "providerCard.reason.inUseCannotDelete",
+    );
+    expect(item(sections, "official").chips.map((chip) => chip.key)).toEqual([
+      "official",
+    ]);
+    button(sections, "official", "switch").onClick();
+    expect(input.actions.switchDirect).toHaveBeenCalledWith(official);
   });
 });

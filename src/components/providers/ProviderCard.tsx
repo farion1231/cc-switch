@@ -55,7 +55,6 @@ import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
 import { WorkBuddyQuotaFooter } from "@/components/providers/WorkBuddyQuotaFooter";
 import {
-  AgyInUseChip,
   AgyOfficialSubtitle,
   CodebuddyOfficialAccountLine,
   CodebuddyOfficialQuota,
@@ -70,6 +69,7 @@ import {
   terminalNeedsRoute,
 } from "./OpenTerminalDialog";
 import type { CardChip, CardPresentation, CardTone } from "./presentation";
+import { agyGatewayFromSettings, agyModelIds } from "./forms/AgyGatewayFields";
 import { appHas } from "@/config/appSpecs";
 
 const copilotPlan = (data: unknown) => (data as CopilotQuota).plan;
@@ -200,9 +200,23 @@ function extractCopilotSummary(provider: Provider): string | null {
   return model || baseUrl || null;
 }
 
-/** Antigravity 卡片直接显示当前模型，省得进编辑才知道。 */
+/**
+ * Antigravity 卡片直接显示模型，省得进编辑才知道。Key 卡写的是网关：显示网关的默认模型
+ * （多个时带 +N），没填模型 ID 时 agy 向地址取列表，返回 null 让副标题回落成地址。旧卡
+ * `config.model.name` / `GEMINI_MODEL` 里的显示名网关不认，只对官方登录卡有意义。
+ */
 function extractAgyModel(provider: Provider): string | null {
   const config = provider.settingsConfig as Record<string, any>;
+  const apiKey = config?.env?.GEMINI_API_KEY;
+  if (
+    !isOfficialProvider(provider, "agy") &&
+    typeof apiKey === "string" &&
+    apiKey.trim()
+  ) {
+    const ids = agyModelIds(agyGatewayFromSettings(config));
+    if (ids.length === 0) return null;
+    return ids.length > 1 ? `${ids[0]} +${ids.length - 1}` : ids[0];
+  }
   const model = config?.config?.model?.name;
   if (typeof model === "string" && model.trim()) return model.trim();
   const envModel = config?.env?.GEMINI_MODEL;
@@ -571,12 +585,6 @@ export function ProviderCard({
             {presentation.chips.map((chip) => (
               <CardChipBadge key={chip.key} chip={chip} />
             ))}
-            {canShowAgyAccount && (
-              <AgyInUseChip
-                boundAccountId={agyBoundAccountId}
-                renderChip={(chip) => <CardChipBadge chip={chip} />}
-              />
-            )}
             {presentation.showHealth && health && (
               <HealthChip
                 consecutiveFailures={health.consecutive_failures}

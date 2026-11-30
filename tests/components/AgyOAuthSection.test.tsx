@@ -1,22 +1,27 @@
-import { render, screen, within } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AgyOAuthSection } from "@/components/providers/forms/AgyOAuthSection";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   useManagedAuth: vi.fn(),
   openExternal: vi.fn(),
   openLoginTerminal: vi.fn(() => Promise.resolve()),
+  openDesktop: vi.fn(() => Promise.resolve()),
+  authSetDefaultAccount: vi.fn(),
+  toastError: vi.fn(),
   toastSuccess: vi.fn(),
-  toastInfo: vi.fn(),
+  toastWarning: vi.fn(),
 }));
 
 vi.mock("@/lib/toast", () => ({
   toast: {
+    error: mocks.toastError,
     success: mocks.toastSuccess,
-    error: vi.fn(),
-    warning: vi.fn(),
-    info: mocks.toastInfo,
+    warning: mocks.toastWarning,
+    info: vi.fn(),
   },
 }));
 
@@ -45,9 +50,18 @@ vi.mock("@/lib/api", async (importOriginal) => {
     authApi: {
       ...actual.authApi,
       agyAccountOpenLoginTerminal: mocks.openLoginTerminal,
+      agyAccountOpenDesktop: mocks.openDesktop,
+      authSetDefaultAccount: mocks.authSetDefaultAccount,
     },
   };
 });
+
+const renderSection = (client = createTestQueryClient()) =>
+  render(
+    <QueryClientProvider client={client}>
+      <AgyOAuthSection />
+    </QueryClientProvider>,
+  );
 
 const baseAuth = () => ({
   accounts: [] as unknown[],
@@ -55,14 +69,19 @@ const baseAuth = () => ({
   isStatusSuccess: true,
   isStatusError: false,
   pollingState: "idle" as "idle" | "polling" | "success" | "error",
-  lastCompletedAccount: null as unknown,
   deviceCode: null as unknown,
-  error: null,
+  error: null as string | null,
+  lastCompletedLogin: null as {
+    account: { id: string; login: string };
+    created: boolean;
+  } | null,
   isPolling: false,
   isAddingAccount: false,
   isRemovingAccount: false,
   isSettingDefaultAccount: false,
   addAccount: vi.fn(),
+  reauthAccount: vi.fn(),
+  retryAuth: vi.fn(),
   removeAccount: vi.fn(),
   setDefaultAccount: vi.fn(),
   cancelAuth: vi.fn(),
@@ -85,11 +104,18 @@ describe("AgyOAuthSection", () => {
   beforeEach(() => {
     mocks.useManagedAuth.mockReset();
     mocks.openExternal.mockReset();
+    mocks.openLoginTerminal.mockReset();
+    mocks.openLoginTerminal.mockResolvedValue(undefined);
+    mocks.openDesktop.mockReset();
+    mocks.openDesktop.mockResolvedValue(undefined);
+    mocks.authSetDefaultAccount.mockReset();
+    mocks.toastError.mockReset();
     mocks.toastSuccess.mockReset();
-    mocks.toastInfo.mockReset();
+    mocks.toastWarning.mockReset();
+    mocks.authSetDefaultAccount.mockResolvedValue(undefined);
   });
 
-  it("marks the account agy is signed in with and switches from the menu", async () => {
+  it("marks the account Antigravity is signed in with and switches from the menu", async () => {
     const auth = baseAuth();
     auth.accounts = [
       account("a", "a@example.com"),
@@ -97,20 +123,68 @@ describe("AgyOAuthSection", () => {
     ];
     auth.defaultAccountId = "a";
     mocks.useManagedAuth.mockReturnValue(auth);
-    render(<AgyOAuthSection />);
+    renderSection();
 
     expect(mocks.useManagedAuth).toHaveBeenCalledWith("agy_oauth");
     const current = screen.getByText("a@example.com").parentElement!;
-    expect(within(current).getByText("agy 在用")).toBeInTheDocument();
+    expect(within(current).getByText("Antigravity 在用")).toBeInTheDocument();
 
     // 当前那个号的菜单里没有「切换」，另一个号有
     await userEvent.click(
       screen.getByRole("button", { name: "b@example.com 的更多操作" }),
     );
     await userEvent.click(
-      await screen.findByRole("menuitem", { name: "切换 agy 到这个账号" }),
+      await screen.findByRole("menuitem", {
+        name: "切换 Antigravity 到这个账号",
+      }),
     );
-    expect(auth.setDefaultAccount).toHaveBeenCalledWith("b");
+    await waitFor(() => {
+      expect(mocks.authSetDefaultAccount).toHaveBeenCalledWith(
+        "agy_oauth",
+        "b",
+      );
+    });
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows adding and switching accounts without a quit-first warning banner", async () => {
+    const auth = baseAuth();
+    auth.accounts = [
+      account("a", "a@example.com"),
+      account("b", "b@example.com"),
+    ];
+    auth.defaultAccountId = "a";
+    mocks.useManagedAuth.mockReturnValue(auth);
+    renderSection();
+
+    expect(
+      screen.queryByText(/请先.*退出.*Antigravity/),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "添加账号" }));
+    expect(auth.addAccount).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "b@example.com 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "切换 Antigravity 到这个账号",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.authSetDefaultAccount).toHaveBeenCalledWith(
+        "agy_oauth",
+        "b",
+      );
+    });
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(1);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      expect.stringContaining("若 Antigravity 正在运行，重启后生效"),
+      expect.anything(),
+    );
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
   it("asks to sign in within agy in the terminal instead of a browser page", async () => {
@@ -129,13 +203,9 @@ describe("AgyOAuthSection", () => {
       },
     });
     mocks.useManagedAuth.mockReturnValue(auth);
-    render(<AgyOAuthSection />);
+    renderSection();
 
     expect(screen.getByText(/已在终端打开 agy/)).toBeInTheDocument();
-    expect(
-      screen.getByText(/先输入 \/logout，再按提示完成登录/),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/\/login/)).not.toBeInTheDocument();
     expect(screen.queryByText(/已在浏览器打开/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "复制登录链接" }),
@@ -143,6 +213,36 @@ describe("AgyOAuthSection", () => {
     await userEvent.click(screen.getByRole("button", { name: "重新打开终端" }));
     expect(mocks.openLoginTerminal).toHaveBeenCalled();
     expect(mocks.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("guides desktop sign-in when no agy CLI exists", async () => {
+    const auth = baseAuth();
+    Object.assign(auth, {
+      isPolling: true,
+      isAddingAccount: true,
+      pollingState: "polling",
+      deviceCode: {
+        provider: "agy_oauth",
+        device_code: "flow",
+        user_code: "",
+        verification_uri: "",
+        expires_in: 600,
+        interval: 2,
+        login_surface: "desktop",
+      },
+    });
+    mocks.useManagedAuth.mockReturnValue(auth);
+    renderSection();
+
+    // 提示切到桌面端登录：不动钥匙串，等桌面端登录的新号
+    expect(screen.getByText(/已改用桌面端登录/)).toBeInTheDocument();
+    expect(screen.queryByText(/已在终端打开 agy/)).not.toBeInTheDocument();
+    // 「打开 Antigravity」走 agy_account_open_desktop，不再开终端
+    await userEvent.click(
+      screen.getByRole("button", { name: "打开 Antigravity" }),
+    );
+    expect(mocks.openDesktop).toHaveBeenCalled();
+    expect(mocks.openLoginTerminal).not.toHaveBeenCalled();
   });
 
   it("shows quota for every account that can still sign in", () => {
@@ -154,7 +254,7 @@ describe("AgyOAuthSection", () => {
     ];
     auth.defaultAccountId = "a";
     mocks.useManagedAuth.mockReturnValue(auth);
-    render(<AgyOAuthSection />);
+    renderSection();
 
     const quotas = screen
       .getAllByTestId("agy-quota")
@@ -163,95 +263,155 @@ describe("AgyOAuthSection", () => {
     expect(quotas).toEqual(["a", "c"]);
   });
 
-  it("disables switching while login is busy and clears reauthTarget on cancel", async () => {
-    const user = userEvent.setup();
-    const accounts = [
+  it("forwards target accountId on reauth and uses retryAuth on error retry", async () => {
+    const auth = baseAuth();
+    auth.accounts = [
       account("a", "a@example.com"),
       account("b", "b@example.com"),
     ];
-    let state = {
-      ...baseAuth(),
-      accounts,
-      defaultAccountId: "a",
-    };
-    mocks.useManagedAuth.mockImplementation(() => state);
-    const { rerender } = render(<AgyOAuthSection />);
+    auth.defaultAccountId = "a";
+    mocks.useManagedAuth.mockReturnValue(auth);
+    const client = createTestQueryClient();
+    const { rerender } = renderSection(client);
 
-    // 发起重新登录 a，但取消后应清掉 reauthTarget
-    await user.click(
-      screen.getByRole("button", { name: "a@example.com 的更多操作" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "重新登录" }));
-    state = {
-      ...state,
-      isPolling: true,
-      isAddingAccount: true,
-      pollingState: "polling" as const,
-      deviceCode: {
-        provider: "agy_oauth",
-        device_code: "flow-1",
-        user_code: "",
-        verification_uri: "",
-        expires_in: 600,
-        interval: 2,
-      },
-    };
-    rerender(<AgyOAuthSection />);
-
-    // 登录进行中，切换 agy 账号菜单项被禁用
-    await user.click(
+    await userEvent.click(
       screen.getByRole("button", { name: "b@example.com 的更多操作" }),
     );
-    const switchItem = await screen.findByRole("menuitem", {
-      name: "切换 agy 到这个账号",
-    });
-    expect(switchItem).toHaveAttribute("aria-disabled", "true");
-    await user.keyboard("{Escape}");
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "重新登录" }),
+    );
+    expect(auth.reauthAccount).toHaveBeenCalledWith("b");
 
-    // 取消会清掉 reauthTarget，之后普通登录成功按「已添加」提示
-    await user.click(screen.getByRole("button", { name: "取消" }));
-    expect(state.cancelAuth).toHaveBeenCalledTimes(1);
-    state = {
-      ...state,
-      isPolling: false,
-      isAddingAccount: false,
-      pollingState: "success" as const,
-      lastCompletedAccount: account("b", "b@example.com"),
-      deviceCode: null,
+    // Failed state -> Retry button calls retryAuth (preserving target), not addAccount.
+    auth.pollingState = "error";
+    auth.error = "login expired";
+    mocks.useManagedAuth.mockReturnValue({ ...auth });
+    rerender(
+      <QueryClientProvider client={client}>
+        <AgyOAuthSection />
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(auth.retryAuth).toHaveBeenCalledTimes(1);
+    expect(auth.addAccount).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: "same account reauth succeeds",
+      completed: {
+        account: { id: "b", login: "b@example.com" },
+        created: false,
+      },
+      expectedSuccess: "b@example.com 已重新登录。",
+      expectedWarning: null,
+    },
+    {
+      name: "different existing account warns updated",
+      completed: {
+        account: { id: "a", login: "a@example.com" },
+        created: false,
+      },
+      expectedSuccess: null,
+      expectedWarning:
+        "登录的不是 b@example.com，a@example.com 已在列表里，副本已更新。",
+    },
+    {
+      name: "different new account warns added",
+      completed: {
+        account: { id: "c", login: "c@example.com" },
+        created: true,
+      },
+      expectedSuccess: null,
+      expectedWarning:
+        "登录的不是 b@example.com，已把 c@example.com 作为新账号收录。",
+    },
+  ])(
+    "handles reauth outcome: $name",
+    async ({ completed, expectedSuccess, expectedWarning }) => {
+      const auth = baseAuth();
+      auth.accounts = [
+        account("a", "a@example.com"),
+        account("b", "b@example.com"),
+      ];
+      auth.defaultAccountId = "a";
+      mocks.useManagedAuth.mockReturnValue(auth);
+      const client = createTestQueryClient();
+      const { rerender } = renderSection(client);
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "b@example.com 的更多操作" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "重新登录" }),
+      );
+
+      mocks.useManagedAuth.mockReturnValue({
+        ...auth,
+        pollingState: "success",
+        lastCompletedLogin: completed,
+      });
+      rerender(
+        <QueryClientProvider client={client}>
+          <AgyOAuthSection />
+        </QueryClientProvider>,
+      );
+
+      if (expectedSuccess) {
+        expect(mocks.toastSuccess).toHaveBeenCalledWith(expectedSuccess);
+        expect(mocks.toastWarning).not.toHaveBeenCalled();
+      }
+      if (expectedWarning) {
+        expect(mocks.toastWarning).toHaveBeenCalledWith(expectedWarning);
+        expect(mocks.toastSuccess).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("clears reauthTarget when cancelling pending login or closing an error notice", async () => {
+    const auth = baseAuth();
+    auth.accounts = [
+      account("a", "a@example.com"),
+      account("b", "b@example.com"),
+    ];
+    auth.defaultAccountId = "a";
+    mocks.useManagedAuth.mockReturnValue(auth);
+    const client = createTestQueryClient();
+    const { rerender } = renderSection(client);
+    const rerenderWith = (next: ReturnType<typeof baseAuth>) => {
+      mocks.useManagedAuth.mockReturnValue(next);
+      rerender(
+        <QueryClientProvider client={client}>
+          <AgyOAuthSection />
+        </QueryClientProvider>,
+      );
     };
-    rerender(<AgyOAuthSection />);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "b@example.com 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "重新登录" }),
+    );
+    rerenderWith({
+      ...auth,
+      pollingState: "error",
+      error: "boom",
+    });
+    await userEvent.click(screen.getByRole("button", { name: "关闭" }));
+    expect(auth.cancelAuth).toHaveBeenCalledTimes(1);
+
+    rerenderWith({
+      ...auth,
+      pollingState: "success",
+      lastCompletedLogin: {
+        account: { id: "d", login: "d@example.com" },
+        created: true,
+      },
+    });
     expect(mocks.toastSuccess).toHaveBeenCalledWith(
       "已添加 Antigravity 账号。",
     );
-  });
-
-  it("reports mismatch info toast when reauth completes as a different account", async () => {
-    const user = userEvent.setup();
-    const accounts = [
-      account("a", "a@example.com"),
-      account("b", "b@example.com"),
-    ];
-    let state = {
-      ...baseAuth(),
-      accounts,
-      defaultAccountId: "a",
-    };
-    mocks.useManagedAuth.mockImplementation(() => state);
-    const { rerender } = render(<AgyOAuthSection />);
-
-    await user.click(
-      screen.getByRole("button", { name: "a@example.com 的更多操作" }),
-    );
-    await user.click(await screen.findByRole("menuitem", { name: "重新登录" }));
-    state = {
-      ...state,
-      pollingState: "success" as const,
-      lastCompletedAccount: account("b", "b@example.com"),
-    };
-    rerender(<AgyOAuthSection />);
-    expect(mocks.toastInfo).toHaveBeenCalledWith(
-      "已收录 b@example.com，原账号 a@example.com 未更新。",
-    );
-    expect(mocks.toastSuccess).not.toHaveBeenCalled();
   });
 });

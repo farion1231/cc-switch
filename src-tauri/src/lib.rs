@@ -1590,6 +1590,7 @@ pub fn run() {
             commands::switch_provider,
             commands::import_default_config,
             commands::get_claude_desktop_status,
+            commands::get_agy_desktop_status,
             commands::get_claude_desktop_default_routes,
             commands::import_claude_desktop_providers_from_claude,
             commands::ensure_claude_desktop_official_provider,
@@ -1922,10 +1923,10 @@ pub fn run() {
             commands::auth_remove_account,
             commands::auth_set_default_account,
             commands::auth_logout,
-            commands::agy_account_is_running,
             commands::agy_account_quota,
             commands::agy_account_last_quota,
             commands::agy_account_open_login_terminal,
+            commands::agy_account_open_desktop,
             commands::workbuddy_account_live_state,
             commands::workbuddy_model_owners,
             commands::workbuddy_account_import_current,
@@ -2087,6 +2088,10 @@ pub fn run() {
 /// 把接上代理的客户端都指回直连（模式和代理路由保留，下次启动再接上），再停止代理。
 /// 客户端不能一直指着代理：开机自启默认关闭，CC Switch 一关客户端就连不上了。
 pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+    // 「添加账号」登到一半就退出：写回被临时清空的 agy 登录
+    if let Some(agy) = app_handle.try_state::<commands::AgyAccountState>() {
+        agy.0.abandon_pending_logins().await;
+    }
     if let Some(state) = app_handle.try_state::<store::AppState>() {
         crate::mode::controller::detach_all(state.inner()).await;
         // 切换后几秒内退出：给开着的 Claude Code 会话写的空值墓碑现在删掉（刚写的最多等 3 秒），

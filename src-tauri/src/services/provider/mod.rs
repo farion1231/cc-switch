@@ -3,6 +3,7 @@
 //! Handles provider CRUD operations, switching, and configuration management.
 
 pub(crate) mod agy_direct;
+mod agy_editor;
 pub(crate) mod claude_direct;
 mod claude_editor;
 pub(crate) mod claude_official;
@@ -6322,8 +6323,10 @@ impl ProviderService {
                     gemini_direct::switch_to(state.db.as_ref(), &provider)?;
                     return Ok(true);
                 }
-                // Antigravity 的卡只用来打开终端，添加不写任何文件。
-                AppType::Agy => return Ok(true),
+                AppType::Agy => {
+                    agy_direct::switch_to(state.db.as_ref(), None, &provider)?;
+                    return Ok(true);
+                }
                 AppType::GrokBuild => {
                     grok_direct::switch_to(state, None, &provider)?;
                     return Ok(true);
@@ -6443,6 +6446,7 @@ impl ProviderService {
             }
             AppType::Gemini => gemini_editor::view(state, settings_config, category),
             AppType::GrokBuild => grok_editor::view(state, settings_config, category),
+            AppType::Agy => agy_editor::view(state, settings_config, category),
             other => Err(AppError::InvalidInput(format!(
                 "{} 的编辑器还不支持按关键字段显示",
                 other.as_str()
@@ -7232,11 +7236,8 @@ impl ProviderService {
             return Ok(());
         }
 
-        // For other apps: 本地记录、DB、代理路由任何一处指着它都不能删。Antigravity 没有
-        // 「启用」，旧版留下的直连指针不拦删除。
-        if !matches!(app_type, AppType::Agy)
-            && crate::mode::current::is_referenced(&state.db, &app_type, id)?
-        {
+        // For other apps: 本地记录、DB、代理路由任何一处指着它都不能删。
+        if crate::mode::current::is_referenced(&state.db, &app_type, id)? {
             return Err(AppError::Message(
                 "无法删除当前正在使用的供应商".to_string(),
             ));
@@ -7259,7 +7260,6 @@ impl ProviderService {
     /// 正被使用的照样不能删。
     fn delete_unreadable(state: &AppState, app_type: &AppType, id: &str) -> Result<(), AppError> {
         if !app_type.spec().additive
-            && !matches!(app_type, AppType::Agy)
             && crate::mode::current::is_referenced(&state.db, app_type, id)?
         {
             return Err(AppError::Message(
@@ -7499,13 +7499,10 @@ impl ProviderService {
         if app_type == AppType::Pi {
             return pi::enable(state, id);
         }
-        // Antigravity 的卡只作用于它打开的终端，没有「启用」（见 agy_config 模块说明）。
+        // Antigravity：写 config.json 的网关块（见 agy_direct）。这条路径不换登录，官方卡的
+        // 账号切换由命令层带着授权中心走 `agy_direct::switch_with_login`。
         if app_type == AppType::Agy {
-            return Err(AppError::localized(
-                "agy.switch.unsupported",
-                "Antigravity 的卡片不需要启用，用「打开终端」启动即可",
-                "Antigravity cards are not enabled; use Open terminal to start one",
-            ));
+            return agy_direct::switch(state, None, id);
         }
         // Copilot CLI：官方卡只用来打开终端；自带模型卡的「切换」就是添加进 providers.json，
         // 不改 Copilot 自己的默认模型（见 copilot_config 模块说明）。

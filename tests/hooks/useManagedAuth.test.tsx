@@ -324,10 +324,21 @@ describe("useManagedAuth", () => {
               provider,
               "browser:flow",
             );
+            const expectedStatusAfterCancel =
+              provider === "agy_oauth" && ending !== "unmount"
+                ? statusCalls + 1
+                : statusCalls;
+            expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(
+              expectedStatusAfterCancel,
+            );
+            const statusCallsBeforeStalePoll =
+              apiMocks.authGetStatus.mock.calls.length;
 
             await act(async () => resolvePoll({ id: "stale-account" }));
             await act(() => vi.advanceTimersByTimeAsync(4500));
-            expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(statusCalls);
+            expect(apiMocks.authGetStatus).toHaveBeenCalledTimes(
+              statusCallsBeforeStalePoll,
+            );
             expect(apiMocks.authPollForAccount).toHaveBeenCalledTimes(
               ending === "replace" ? 2 : 1,
             );
@@ -973,77 +984,97 @@ describe("useManagedAuth", () => {
     unmount();
   });
 
-  it("exposes lastCompletedAccount on success and cancels active polling flow when an account is removed", async () => {
-    apiMocks.authGetStatus.mockResolvedValue({
-      provider: "agy_oauth",
-      authenticated: true,
-      default_account_id: "a",
-      accounts: [],
+  it("tracks lastCompletedLogin (created vs existing) and invalidates agy caches on agy_oauth completion", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    queryClient.setQueryData(["agy_oauth", "quota", "acct-1"], {
+      success: true,
+    });
+    queryClient.setQueryData(["subscription", "quota", "agy"], {
+      success: true,
     });
     apiMocks.authStartLogin.mockResolvedValue({
       provider: "agy_oauth",
-      device_code: "flow-remove",
+      device_code: "flow-agy",
       user_code: "",
       verification_uri: "",
       expires_in: 600,
       interval: 2,
     });
-    apiMocks.authPollForAccount.mockResolvedValue(null);
-    apiMocks.authRemoveAccount.mockResolvedValue(undefined);
-    apiMocks.authCancelLogin.mockResolvedValue(true);
+    apiMocks.authPollForAccount
+      .mockResolvedValueOnce({ id: "acct-1", login: "user@example.com" })
+      .mockResolvedValueOnce({ id: "acct-2", login: "new@example.com" });
 
-    const completed = {
-      id: "b",
-      provider: "agy_oauth",
-      login: "b@example.com",
-      avatar_url: null,
-      authenticated_at: 2,
-      is_default: true,
-      github_domain: "google.com",
-      requires_reauth: false,
-    };
-
-    const { result, unmount } = renderHook(() => useManagedAuth("agy_oauth"), {
-      wrapper: createWrapper(),
+    const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(queryClient),
     });
     await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
 
-    // 启动登录等待轮询，期间删除账号应停止轮询并通知后端取消当前流程
-    act(() => result.current.addAccount());
-    await waitFor(() => expect(result.current.isPolling).toBe(true));
-    expect(result.current.lastCompletedAccount).toBeNull();
-
-    act(() => result.current.removeAccount("a"));
+    // Existing account reauth -> created: false
+    act(() => result.current.reauthAccount("acct-1"));
     await waitFor(() =>
-      expect(apiMocks.authCancelLogin).toHaveBeenCalledWith(
-        "agy_oauth",
-        "flow-remove",
+      expect(result.current.lastCompletedLogin).toEqual({
+        account: { id: "acct-1", login: "user@example.com" },
+        created: false,
+      }),
+    );
+    expect(
+      queryClient.getQueryState(["agy_oauth", "quota", "acct-1"])
+        ?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(["subscription", "quota", "agy"])
+        ?.isInvalidated,
+    ).toBe(true);
+
+    // New account -> created: true
+    act(() => result.current.reauthAccount("acct-1"));
+    await waitFor(() =>
+      expect(result.current.lastCompletedLogin).toEqual({
+        account: { id: "acct-2", login: "new@example.com" },
+        created: true,
+      }),
+    );
+  });
+
+  it("invalidates agy_oauth status when cancelling an in-progress login to surface restored account", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "flow-agy-cancel",
+      user_code: "",
+      verification_uri: "",
+      expires_in: 600,
+      interval: 2,
+    });
+    apiMocks.authCancelLogin.mockResolvedValue(true);
+
+    const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+
+    await act(async () => result.current.addAccount());
+    await waitFor(() => expect(result.current.isPolling).toBe(true));
+
+    const statusCallsBeforeCancel = apiMocks.authGetStatus.mock.calls.length;
+    await act(async () => {
+      await result.current.cancelAuthAndWait();
+    });
+
+    await waitFor(() =>
+      expect(apiMocks.authGetStatus.mock.calls.length).toBeGreaterThan(
+        statusCallsBeforeCancel,
       ),
     );
-    await waitFor(() => expect(result.current.isPolling).toBe(false));
-
-    // 再次登录并完成：在成功阶段暴露 lastCompletedAccount
-    let seenDuringComplete: unknown = null;
-    apiMocks.authPollForAccount.mockResolvedValueOnce(completed);
-    const { result: result2, unmount: unmount2 } = renderHook(
-      () =>
-        useManagedAuth("agy_oauth", undefined, undefined, {
-          onLoginComplete: (acct) => {
-            seenDuringComplete = acct;
-          },
-        }),
-      { wrapper: createWrapper() },
-    );
-    await waitFor(() => expect(result2.current.isStatusSuccess).toBe(true));
-    act(() => result2.current.addAccount());
-    await waitFor(() => expect(seenDuringComplete).toEqual(completed));
-    expect(result2.current.lastCompletedAccount).toEqual(completed);
-
-    // 再次发起或取消会清空 lastCompletedAccount
-    act(() => result2.current.cancelAuth());
-    expect(result2.current.lastCompletedAccount).toBeNull();
-
-    unmount();
-    unmount2();
   });
 });

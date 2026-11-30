@@ -136,7 +136,8 @@ fn tray_lists_switch_apps_in_sidebar_order_without_additive_apps() {
             "Claude Desktop",
             "Codex",
             "Gemini CLI",
-            "Grok Build"
+            "Grok Build",
+            "Antigravity"
         ]
     );
     for app in TRAY_APPS {
@@ -369,6 +370,57 @@ fn script_provider(template_type: &str, provider_type: Option<&str>) -> Provider
         }
     }))
     .unwrap()
+}
+
+/// #10106：预设新建的 Copilot 反代卡不存用量配置（入口已隐藏），卡片照样显示额度；
+/// 托盘（含聚合成员）也要按 Copilot 路径取，并受「自动查询额度」开关约束。
+#[test]
+fn copilot_proxy_without_usage_config_still_shows_quota_in_tray() {
+    let copilot: Provider = serde_json::from_value(serde_json::json!({
+        "id": "copilot",
+        "name": "GitHub Copilot",
+        "settingsConfig": {},
+        "meta": { "providerType": "github_copilot" }
+    }))
+    .unwrap();
+    for app in [AppType::Codex, AppType::Claude, AppType::GrokBuild] {
+        assert_eq!(
+            tray_usage_source(&app, &copilot),
+            Some(TrayUsageSource::Script)
+        );
+    }
+    assert!(auto_refresh_allowed(
+        &TrayUsageSource::Script,
+        &copilot,
+        false
+    ));
+    assert!(!auto_refresh_allowed(
+        &TrayUsageSource::Script,
+        &copilot,
+        true
+    ));
+
+    // 缓存里有 Copilot 结果时面板行 / 在用行都能读到
+    let cache = UsageCache::new();
+    cache.put_script(
+        AppType::Codex,
+        "copilot".to_string(),
+        UsageResult {
+            success: true,
+            data: Some(vec![UsageData {
+                plan_name: Some("copilot_pro".to_string()),
+                remaining: Some(180.0),
+                total: Some(300.0),
+                used: Some(120.0),
+                unit: Some(COPILOT_UNIT_PREMIUM.to_string()),
+                is_valid: Some(true),
+                invalid_message: None,
+                extra: None,
+            }]),
+            error: None,
+        },
+    );
+    assert!(usage_view(&cache, &zh(), &AppType::Codex, &copilot, "copilot").is_some());
 }
 
 #[test]
@@ -1821,6 +1873,28 @@ fn direct_submenu_sends_needs_routing_providers_to_the_app_page() {
 }
 
 #[test]
+fn apps_without_route_mode_have_no_direct_header() {
+    let app = snapshot(
+        AppType::Agy,
+        TrayMode::Direct,
+        vec![
+            entry("google", "Google Official"),
+            entry("packy", "PackyCode"),
+        ],
+    );
+    let children = children_of(&model(&[], &[app]), &AppType::Agy);
+    assert_eq!(
+        texts_of(&children),
+        [
+            "Google Official",
+            "PackyCode",
+            "---",
+            "打开 Antigravity 页面"
+        ]
+    );
+}
+
+#[test]
 fn route_submenu_disables_official_plans_with_the_reason() {
     let mut official = entry("xai", "xAI Official");
     official.official = true;
@@ -2410,113 +2484,95 @@ fn problems_drop_attach_failures_once_the_app_routes_again() {
     assert!(collect_problems(None, &rerouted).is_empty());
 }
 
-// ─── Antigravity 官方账号区 ───
+// ─── Antigravity ───
 
-fn agy_account(id: &str, email: Option<&str>) -> crate::services::agy_account::AgyAccount {
-    crate::services::agy_account::AgyAccount {
-        id: id.to_string(),
-        email: email.map(str::to_string),
-        name: None,
-        picture: None,
-        authenticated_at: 0,
-        requires_reauth: false,
+fn agy_official_provider(account_id: Option<&str>, enabled: Option<bool>) -> Provider {
+    serde_json::from_value(serde_json::json!({
+        "id": "agy-official",
+        "name": "Google Official",
+        "settingsConfig": {"env": {}, "config": {}},
+        "category": "official",
+        "websiteUrl": "https://antigravity.google",
+        "meta": {
+            "authBinding": account_id.map(|id| serde_json::json!({
+                "source": "managed_account",
+                "authProvider": "agy_oauth",
+                "accountId": id
+            })),
+            "usage_script": enabled.map(|enabled| serde_json::json!({
+                "enabled": enabled,
+                "language": "javascript",
+                "code": "",
+                "templateType": "official_subscription"
+            }))
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn agy_official_card_hint_shows_only_its_bound_account() {
+    let accounts = TrayAccountLabels {
+        agy: HashMap::from([("acct-1".to_string(), "me@gmail.test".to_string())]),
+        ..Default::default()
+    };
+    assert_eq!(
+        provider_hint(
+            &AppType::Agy,
+            &agy_official_provider(Some("acct-1"), None),
+            &accounts
+        )
+        .as_deref(),
+        Some("me@gmail.test")
+    );
+    // 没绑号的跟随 agy 当前登录，绑的号不在本机：都退回官网域名
+    for provider in [
+        agy_official_provider(None, None),
+        agy_official_provider(Some("gone"), None),
+    ] {
+        assert_eq!(
+            provider_hint(&AppType::Agy, &provider, &accounts).as_deref(),
+            Some("antigravity.google")
+        );
     }
 }
 
-fn agy_status(
-    accounts: Vec<crate::services::agy_account::AgyAccount>,
-    current: Option<&str>,
-) -> crate::services::agy_account::AgyAccountStatus {
-    crate::services::agy_account::AgyAccountStatus {
-        accounts,
-        current_account_id: current.map(str::to_string),
-        supported: true,
-    }
-}
-
 #[test]
-fn agy_section_appears_only_with_accounts_on_a_platform_that_can_switch() {
-    assert!(agy_snapshot(None, |_| None).is_none());
-    assert!(agy_snapshot(Some(agy_status(vec![], None)), |_| None).is_none());
-    let mut unsupported = agy_status(vec![agy_account("1", Some("a@x.com"))], None);
-    unsupported.supported = false;
-    assert!(agy_snapshot(Some(unsupported), |_| None).is_none());
-}
-
-#[test]
-fn agy_section_lists_accounts_and_only_the_signed_in_one_feeds_the_title_quota() {
-    let status = agy_status(
-        vec![
-            agy_account("111111111", Some("a@x.com")),
-            agy_account("222222222", None),
-        ],
-        Some("222222222"),
-    );
-    let asked = std::cell::RefCell::new(Vec::new());
-    let snapshot = agy_snapshot(Some(status), |id| {
-        asked.borrow_mut().push(id.to_string());
-        Some(QuotaView::Failed(QuotaFailure::Other))
-    })
-    .expect("section");
-    assert_eq!(snapshot.app, AppType::Agy);
-    let names: Vec<&str> = snapshot.providers.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["a@x.com", "Google (222222)"]);
-    assert_eq!(snapshot.current_id.as_deref(), Some("222222222"));
-    assert_eq!(*asked.borrow(), ["222222222"]);
-
-    // 钥匙串里是没收录的号：不勾任何一个，标题也不写额度
-    let stray = agy_snapshot(
-        Some(agy_status(
-            vec![agy_account("1", Some("a@x.com"))],
-            Some("9"),
-        )),
-        |_| panic!("no current account, no quota"),
-    )
-    .expect("section");
-    assert_eq!(stray.current_id, None);
-    assert_eq!(stray.quota, None);
-}
-
-#[test]
-fn agy_submenu_switches_accounts_and_sends_management_to_the_auth_center() {
-    let snapshot = agy_snapshot(
-        Some(agy_status(
-            vec![
-                agy_account("1", Some("a@x.com")),
-                agy_account("2", Some("b@x.com")),
-            ],
-            Some("2"),
-        )),
-        |_| None,
-    )
-    .expect("section");
-    let menu = model(&[], &[snapshot]);
-    assert!(texts_of(&menu).contains(&"Antigravity · b@x.com".to_string()));
-    let children = children_of(&menu, &AppType::Agy);
+fn agy_bound_card_quota_is_opt_in_and_reads_that_account() {
+    // 和卡片一样默认不查：`agy -p /usage` 要起 agy
     assert_eq!(
-        texts_of(&children),
-        ["官方账号", "a@x.com", "b@x.com", "---", "管理账号…"]
+        tray_usage_source(&AppType::Agy, &agy_official_provider(Some("acct-1"), None)),
+        None
     );
-    assert!(matches!(
-        &children[1],
-        TrayEntry::Check { id, checked: false, enabled: true, .. } if id == "prov:agy:1"
-    ));
-    assert!(matches!(
-        &children[2],
-        TrayEntry::Check { id, checked: true, .. } if id == "prov:agy:2"
-    ));
-    assert!(matches!(
-        &children[4],
-        TrayEntry::Item { id, .. } if id == AUTH_PAGE_NAV_ID
-    ));
     assert_eq!(
-        parse_nav_id(AUTH_PAGE_NAV_ID),
-        Some(TrayNavigation {
-            page: Some("auth".to_string()),
-            ..Default::default()
-        })
+        tray_usage_source(
+            &AppType::Agy,
+            &agy_official_provider(Some("acct-1"), Some(false))
+        ),
+        None
     );
-    assert_eq!(parse_nav_id("nav:page:nope"), None);
+    assert_eq!(
+        tray_usage_source(
+            &AppType::Agy,
+            &agy_official_provider(Some("acct-1"), Some(true))
+        ),
+        Some(TrayUsageSource::AgyAccount("acct-1".to_string()))
+    );
+    // 没绑号的官方卡读 agy 当前登录的应用级订阅缓存
+    assert_eq!(
+        tray_usage_source(&AppType::Agy, &agy_official_provider(None, Some(true))),
+        Some(TrayUsageSource::Subscription)
+    );
+}
+
+#[test]
+fn agy_switch_feedback_says_the_desktop_app_needs_a_restart() {
+    let feedback =
+        switch_feedback(&AppType::Agy, TrayMode::Direct, "Relay".to_string()).expect("feedback");
+    assert_eq!(
+        feedback_text(&zh(), &feedback),
+        "Antigravity 已切换到 Relay，重启 Antigravity 后生效"
+    );
 }
 
 #[test]
@@ -2539,224 +2595,4 @@ fn agy_quota_groups_gemini_claude_and_argon_by_their_lowest_left() {
         "Gemini 40% left · Claude/GPT 5% left · Argon 100% left"
     );
     assert!(almost_out);
-}
-
-#[test]
-fn agy_switch_failures_point_to_the_auth_center_and_feedback_names_the_account() {
-    let problem = TrayProblem::SwitchFailed {
-        app: AppType::Agy,
-        reason: "expired".to_string(),
-    };
-    assert_eq!(problem_id(&problem), AUTH_PAGE_NAV_ID);
-    let feedback = TrayFeedback::AccountSwitched {
-        app: AppType::Agy,
-        name: "b@x.com".to_string(),
-    };
-    assert_eq!(
-        feedback_text(&zh(), &feedback),
-        "Antigravity 已切换到账号 b@x.com，已打开的 Antigravity 重启后生效"
-    );
-}
-
-fn agy_quota_at(ts: Option<i64>) -> SubscriptionQuota {
-    let mut q = make_quota("agy", true, vec![]);
-    q.queried_at = ts;
-    q
-}
-
-#[test]
-fn agy_tray_refresh_respects_manual_only_and_skips_reauth_accounts() {
-    let active = agy_account("1", Some("a@x.com"));
-    let idle = agy_account("2", Some("b@x.com"));
-    let mut expired = agy_account("3", Some("c@x.com"));
-    expired.requires_reauth = true;
-
-    let cases = [
-        (&active, Some("1"), false, Some(AgyTrayQuotaAction::Live)),
-        (
-            &idle,
-            Some("1"),
-            false,
-            Some(AgyTrayQuotaAction::CachedOnly),
-        ),
-        (&active, None, false, Some(AgyTrayQuotaAction::CachedOnly)),
-        (
-            &active,
-            Some("1"),
-            true,
-            Some(AgyTrayQuotaAction::CachedOnly),
-        ),
-        (&idle, Some("1"), true, Some(AgyTrayQuotaAction::CachedOnly)),
-        (&active, None, true, Some(AgyTrayQuotaAction::CachedOnly)),
-        (&expired, Some("3"), false, None),
-        (&expired, Some("3"), true, None),
-        (&expired, Some("1"), false, None),
-        (&expired, None, true, None),
-    ];
-    for (account, current, manual_only, expected) in cases {
-        assert_eq!(
-            agy_tray_quota_action(account, current, manual_only),
-            expected
-        );
-    }
-}
-
-#[test]
-fn agy_cached_quota_hydrates_only_when_missing_or_newer() {
-    let cache = UsageCache::new();
-    let saved_1000 = agy_quota_at(Some(1000));
-    let saved_2000 = agy_quota_at(Some(2000));
-    let saved_no_ts = agy_quota_at(None);
-    let mut saved_failure =
-        SubscriptionQuota::error("agy", CredentialStatus::Valid, "bad disk".to_string());
-    saved_failure.queried_at = Some(9999);
-
-    // 冷启动缓存为空时，成功快照（含无时间戳旧快照）补进去，失败快照绝不回填
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
-    assert!(!should_hydrate_agy_cached_quota(
-        &cache,
-        "1",
-        &saved_failure
-    ));
-
-    // 已有缓存时同时间戳/无时间戳不重复写入，更新的本地快照才同步覆盖
-    cache.put_agy_account("1".to_string(), saved_1000.clone());
-    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
-    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_2000));
-
-    // 刚手动刷新出来的失败结果更新于本地旧快照：不能被旧快照盖掉
-    let mut newer_failure =
-        SubscriptionQuota::error("agy", CredentialStatus::Valid, "boom".to_string());
-    newer_failure.queried_at = Some(2000);
-    cache.put_agy_account("1".to_string(), newer_failure);
-    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
-
-    // 缓存里只是 not_found（无时间戳）：有保存过的快照就补上（含无时间戳旧快照）
-    cache.put_agy_account("1".to_string(), SubscriptionQuota::not_found("agy"));
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
-
-    // 无时间戳成功快照补进缓存后幂等，但遇到带时间戳的新快照会更新
-    cache.put_agy_account("1".to_string(), saved_no_ts.clone());
-    assert!(!should_hydrate_agy_cached_quota(&cache, "1", &saved_no_ts));
-    assert!(should_hydrate_agy_cached_quota(&cache, "1", &saved_1000));
-}
-
-#[tokio::test]
-async fn agy_tray_quota_refresh_respects_manual_only_skips_reauth_and_is_idempotent() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    async fn run(
-        cache: &UsageCache,
-        saved: &HashMap<String, SubscriptionQuota>,
-        status: crate::services::agy_account::AgyAccountStatus,
-        manual_only: bool,
-        live_result: Result<SubscriptionQuota, String>,
-    ) -> (Vec<String>, Vec<String>, usize) {
-        let saved_reads = std::sync::Mutex::new(Vec::new());
-        let live_calls = std::sync::Mutex::new(Vec::new());
-        let updates = AtomicUsize::new(0);
-        refresh_agy_account_quotas(
-            cache,
-            status,
-            manual_only,
-            |id| {
-                saved_reads.lock().unwrap().push(id.clone());
-                let q = saved.get(&id).cloned();
-                async move { q }
-            },
-            |id| {
-                live_calls.lock().unwrap().push(id);
-                let res = live_result.clone();
-                async move { res }
-            },
-            || {
-                updates.fetch_add(1, Ordering::Relaxed);
-            },
-        )
-        .await;
-        let mut reads = saved_reads.into_inner().unwrap();
-        reads.sort();
-        (
-            reads,
-            live_calls.into_inner().unwrap(),
-            updates.into_inner(),
-        )
-    }
-
-    let mut expired = agy_account("3", Some("c@x.com"));
-    expired.requires_reauth = true;
-    let status = agy_status(
-        vec![
-            agy_account("1", Some("a@x.com")),
-            agy_account("2", Some("b@x.com")),
-            expired.clone(),
-        ],
-        Some("1"),
-    );
-    let saved = HashMap::from([
-        ("1".to_string(), agy_quota_at(Some(1000))),
-        ("2".to_string(), agy_quota_at(Some(1500))),
-        ("3".to_string(), agy_quota_at(Some(2000))),
-    ]);
-    let cache = UsageCache::new();
-    let ts_of = |id: &str| cache.with_agy_account(id, |q| q.queried_at);
-
-    // 1. 关掉「自动查询额度」：当前号和空闲号只读本地快照，失效号跳过
-    let (reads, live, updates) = run(
-        &cache,
-        &saved,
-        status.clone(),
-        true,
-        Ok(agy_quota_at(Some(9999))),
-    )
-    .await;
-    assert_eq!(
-        (reads, live, updates),
-        (vec!["1".into(), "2".into()], vec![], 2)
-    );
-    assert_eq!(
-        (ts_of("1"), ts_of("2"), ts_of("3")),
-        (Some(Some(1000)), Some(Some(1500)), None)
-    );
-
-    // 2. 再次悬停（快照没变）：幂等，不触发托盘刷新
-    let (_, live, updates) = run(
-        &cache,
-        &saved,
-        status.clone(),
-        true,
-        Ok(agy_quota_at(Some(9999))),
-    )
-    .await;
-    assert_eq!((live, updates), (vec![], 0));
-
-    // 3. 打开「自动查询额度」但实时查询超时：只问当前号，保留已有缓存
-    let (_, live, updates) =
-        run(&cache, &saved, status.clone(), false, Err("timeout".into())).await;
-    assert_eq!(
-        (live, updates, ts_of("1")),
-        (vec!["1".into()], 0, Some(Some(1000)))
-    );
-
-    // 4. 打开「自动查询额度」且实时查询成功：只更新当前号，空闲号与失效号不动
-    let (_, live, updates) = run(&cache, &saved, status, false, Ok(agy_quota_at(Some(3000)))).await;
-    assert_eq!((live, updates), (vec!["1".into()], 1));
-    assert_eq!(
-        (ts_of("1"), ts_of("2"), ts_of("3")),
-        (Some(Some(3000)), Some(Some(1500)), None)
-    );
-
-    // 5. 当前登录本身就是 requires_reauth 账号：即使开着自动查询也绝不调实时查询
-    let (_, live, updates) = run(
-        &cache,
-        &saved,
-        agy_status(vec![expired], Some("3")),
-        false,
-        Ok(agy_quota_at(Some(4000))),
-    )
-    .await;
-    assert_eq!((live, updates, ts_of("3")), (vec![], 0, None));
 }

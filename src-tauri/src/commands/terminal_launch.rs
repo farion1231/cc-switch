@@ -1754,19 +1754,35 @@ fn windows_start_command(
 }
 
 /// 同 `run_windows_start_command`，额外给启动的终端设置环境变量（`start` 会继承）。
-///
-/// stdio 指向 NUL、只等 `cmd` 的退出码，不能用 `output()` 捕获：`start` 打开的终端会
-/// 继承这里的 stdout/stderr 管道句柄，管道要等那个窗口和里面的进程全部退出才到 EOF，
-/// 调用就一直挂到用户关掉终端，界面也一直转圈（#6712）。启动失败仍能从退出码看出来。
 #[cfg(target_os = "windows")]
 fn run_windows_start_command_with_env(
     args: &[&str],
     terminal_name: &str,
     envs: &[(&str, &str)],
 ) -> Result<(), String> {
+    run_windows_start_command_with_env_changes(args, terminal_name, envs, &[])
+}
+
+/// 同 `run_windows_start_command_with_env`，再从启动的终端环境里删掉一些变量（`start`
+/// 会继承删减后的环境；用来保证登录命令看不到 `GEMINI_API_KEY` 这类旧凭据）。
+///
+/// stdio 指向 NUL、只等 `cmd` 的退出码，不能用 `output()` 捕获：`start` 打开的终端会
+/// 继承这里的 stdout/stderr 管道句柄，管道要等那个窗口和里面的进程全部退出才到 EOF，
+/// 调用就一直挂到用户关掉终端，界面也一直转圈（#6712）。启动失败仍能从退出码看出来。
+#[cfg(target_os = "windows")]
+fn run_windows_start_command_with_env_changes(
+    args: &[&str],
+    terminal_name: &str,
+    envs: &[(&str, &str)],
+    env_removals: &[&str],
+) -> Result<(), String> {
     use std::process::Stdio;
 
-    let status = windows_start_command(args, envs, &effective_path_string())
+    let mut command = windows_start_command(args, envs, &effective_path_string());
+    for key in env_removals {
+        command.env_remove(key);
+    }
+    let status = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1782,6 +1798,73 @@ fn run_windows_start_command_with_env(
     }
 
     Ok(())
+}
+
+/// 在用户首选终端里直接执行一个程序，不写临时 .bat：.bat 里的命令要交给 cmd 按 PATH
+/// 解析，残留的启动器脚本（如被卸载 CLI 留下的 `agy.cmd`）会把客户端文件恢复回来；这里
+/// 把完整路径作为 UTF-16 参数直接交给终端，也不经过代码页解码（#8034 只影响 .bat 的
+/// 文件字节）。窗口用 `/K`、`-NoExit` 保持打开，命令退出后用户仍看得到输出。
+///
+/// **Security**：`program` 与 `args` 会原样交给终端执行，调用方必须保证内容可信
+/// （当前只由后端用已探测的二进制路径调用）。
+#[cfg(target_os = "windows")]
+pub(crate) fn launch_terminal_command(
+    program: &Path,
+    args: &[&str],
+    env_removals: &[&str],
+) -> Result<(), String> {
+    let program_str = program.to_string_lossy().to_string();
+    let preferred = crate::settings::get_preferred_terminal();
+    let terminal = preferred.as_deref().unwrap_or("cmd");
+
+    let result = match terminal {
+        "powershell" => {
+            // PowerShell 单引号字符串里除 `'` 都按字面处理，路径里的空格和特殊字符都安全
+            let escaped = program_str.replace('\'', "''");
+            let ps_cmd = if args.is_empty() {
+                format!("& '{escaped}'")
+            } else {
+                format!("& '{escaped}' {}", args.join(" "))
+            };
+            run_windows_start_command_with_env_changes(
+                &[
+                    windows_powershell_program(&effective_path_string()),
+                    "-NoExit",
+                    "-Command",
+                    ps_cmd.as_str(),
+                ],
+                "PowerShell",
+                &[],
+                env_removals,
+            )
+        }
+        "wt" => {
+            let mut wt_args: Vec<&str> = vec!["wt", "cmd", "/K", program_str.as_str()];
+            wt_args.extend(args.iter().copied());
+            run_windows_start_command_with_env_changes(
+                &wt_args,
+                "Windows Terminal",
+                &[],
+                env_removals,
+            )
+        }
+        _ => {
+            let mut cmd_args: Vec<&str> = vec!["cmd", "/K", program_str.as_str()];
+            cmd_args.extend(args.iter().copied());
+            run_windows_start_command_with_env_changes(&cmd_args, "cmd", &[], env_removals)
+        }
+    };
+
+    if result.is_err() && terminal != "cmd" {
+        log::warn!(
+            "首选终端 {terminal} 启动失败，回退到 cmd: {:?}",
+            result.as_ref().err()
+        );
+        let mut cmd_args: Vec<&str> = vec!["cmd", "/K", program_str.as_str()];
+        cmd_args.extend(args.iter().copied());
+        return run_windows_start_command_with_env_changes(&cmd_args, "cmd", &[], env_removals);
+    }
+    result
 }
 
 /// 首选终端为 PowerShell 时启动哪个程序。`powershell` 永远是系统自带的 Windows

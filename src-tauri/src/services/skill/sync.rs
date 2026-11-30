@@ -8,7 +8,10 @@ impl SkillService {
     /// 创建符号链接（跨平台）
     ///
     /// - Unix: 使用 std::os::unix::fs::symlink
-    /// - Windows: 使用 std::os::windows::fs::symlink_dir
+    /// - Windows: 先用 std::os::windows::fs::symlink_dir；没开开发者模式、也不是管理员时
+    ///   它报缺权限，这时退回目录联接（junction），普通用户也能建。std 把 junction 也当
+    ///   符号链接（`is_symlink` 为真、`read_link` 读得出目标、`remove_dir` 只删链接），
+    ///   所以检测、校验和删除不用另写分支。
     ///
     /// 命令层用 `to_string()` 把错误交给前端，只显示最外层 context，所以系统错误
     /// （如 Windows 的 `os error 5`）必须写进消息本身，否则用户只看到「失败」。
@@ -16,7 +19,26 @@ impl SkillService {
         #[cfg(unix)]
         let result = std::os::unix::fs::symlink(src, dest);
         #[cfg(windows)]
-        let result = std::os::windows::fs::symlink_dir(src, dest);
+        let result = match std::os::windows::fs::symlink_dir(src, dest) {
+            Ok(()) => Ok(()),
+            // 1314 = ERROR_PRIVILEGE_NOT_HELD：缺建符号链接的权限。其他错误（目标已存在、
+            // WSL 共享拒绝等）junction 一样建不成，原样报出。
+            Err(error) if error.raw_os_error() != Some(1314) => Err(error),
+            Err(error) => match Self::create_junction(src, dest) {
+                Ok(()) => {
+                    log::info!(
+                        "目录符号链接创建失败（{error}），已改用目录联接: {} -> {}",
+                        src.display(),
+                        dest.display()
+                    );
+                    Ok(())
+                }
+                Err(junction_error) => {
+                    log::warn!("目录联接也创建失败: {junction_error}");
+                    Err(error)
+                }
+            },
+        };
         result.map_err(|error| {
             anyhow!(
                 "创建符号链接失败: {} -> {}: {error}",
@@ -24,6 +46,49 @@ impl SkillService {
                 dest.display()
             )
         })
+    }
+
+    /// 用 `mklink /J` 建目录联接。junction 只认绝对路径，目标先转成绝对路径。
+    ///
+    /// 路径里有来自技能仓库的目录名，而 `cmd` 会解释 `&`、`|` 等元字符，`Command::arg`
+    /// 的转义防不住它，所以两个路径都自己加双引号、经 `raw_arg` 原样交给 cmd：引号里的
+    /// 元字符按字面处理；`/V:OFF` 关掉 `!` 延迟展开，`/D` 不跑注册表里的 AutoRun。引号里
+    /// 仍会展开的 `%` 直接拒绝（Windows 路径本来就不能含 `"`）。
+    #[cfg(windows)]
+    pub(super) fn create_junction(src: &Path, dest: &Path) -> std::io::Result<()> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        fn quoted(path: &Path) -> std::io::Result<String> {
+            match path.to_str() {
+                Some(text) if !text.contains(['"', '%']) => Ok(format!("\"{text}\"")),
+                _ => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("路径不能交给 mklink: {}", path.display()),
+                )),
+            }
+        }
+
+        let link = std::path::absolute(dest)?;
+        let target = std::path::absolute(src)?;
+        let output = std::process::Command::new("cmd")
+            .raw_arg(format!(
+                "/D /V:OFF /C mklink /J {} {}",
+                quoted(&link)?,
+                quoted(&target)?
+            ))
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null())
+            .output()?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "mklink /J 失败（{}）: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )))
+        }
     }
 
     /// 检查路径是否为符号链接

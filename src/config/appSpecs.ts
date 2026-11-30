@@ -227,7 +227,7 @@ export const APP_SPECS = {
     plugins: true,
     managedAccount: true,
     piFamily: false,
-    editorView: false,
+    editorView: true,
     officialSubscription: true,
   },
   omp: {

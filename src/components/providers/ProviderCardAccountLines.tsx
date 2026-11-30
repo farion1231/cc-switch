@@ -9,38 +9,14 @@ import {
 } from "@/lib/query/managedAuth";
 import CodebuddyAccountQuotaFooter from "@/components/CodebuddyAccountQuotaFooter";
 import { codebuddyRegion } from "@/components/providers/forms/CodebuddyLogin";
-import type { CardChip } from "./presentation";
 
 function useResolvedAgyAccount(boundAccountId: string | null) {
   const { data } = useQuery(managedAuthStatusQuery("agy_oauth"));
-  const activeAccountId = data?.default_account_id;
-  const targetAccountId = boundAccountId ?? activeAccountId;
+  const targetAccountId = boundAccountId ?? data?.default_account_id;
   const account = targetAccountId
     ? data?.accounts.find((item) => item.id === targetAccountId)
     : undefined;
-  return { account, activeAccountId };
-}
-
-/** Antigravity 官方卡标题旁的「agy 在用」徽标，仅在支持切号的 Antigravity 官方卡上挂载。 */
-export function AgyInUseChip({
-  boundAccountId,
-  renderChip,
-}: {
-  boundAccountId: string | null;
-  renderChip: (chip: CardChip) => ReactNode;
-}) {
-  const { t } = useTranslation();
-  const { account, activeAccountId } = useResolvedAgyAccount(boundAccountId);
-
-  if (!account || account.id !== activeAccountId) {
-    return null;
-  }
-
-  return renderChip({
-    key: "agy-login",
-    label: t("authCenter.inUseBy", { app: "agy" }),
-    tone: "success",
-  });
+  return { account };
 }
 
 /** Antigravity 官方卡副标题（账号邮箱 + 当前模型 + 套餐），未查到账号且无模型时回落默认副标题。 */
