@@ -289,7 +289,7 @@ export const APP_SPECS = {
   zcode: {
     localProxy: true,
     routeMode: true,
-    stack: false,
+    stack: true,
     additive: true,
     skills: true,
     mcp: true,

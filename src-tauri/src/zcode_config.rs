@@ -40,7 +40,9 @@
 //! endpoint 写成无模板规则并覆写 `config.api`。
 
 mod routing;
-pub(crate) use routing::{has_route_model, prepare_upstream, write_route, ROUTE_PROVIDER_ID};
+#[cfg(test)]
+pub(crate) use routing::ROUTE_PROVIDER_ID;
+pub(crate) use routing::{has_route_model, is_route_provider_id, prepare_upstream, write_route};
 
 use crate::config::atomic_write_private;
 use crate::error::AppError;
@@ -1182,7 +1184,14 @@ pub fn get_providers() -> Result<Map<String, Value>, AppError> {
 
     let model_rules = doc.get("config").and_then(|c| c.get("modelConfigRules"));
     for rule in read_provider_rules(&doc) {
-        if rule["providerId"] == ROUTE_PROVIDER_ID {
+        if rule["providerId"]
+            .as_str()
+            .is_some_and(is_route_provider_id)
+            && rule
+                .pointer("/config/access/apiKey")
+                .and_then(Value::as_str)
+                == Some(crate::live::project::claude::PROXY_TOKEN_PLACEHOLDER)
+        {
             continue;
         }
         match provider_rule_to_config(&rule, model_rules) {

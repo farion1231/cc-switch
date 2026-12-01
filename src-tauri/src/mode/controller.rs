@@ -562,10 +562,12 @@ async fn write_proxy(
             unchanged
         }
         AppType::ZCode => {
+            let members = published_members(state, app, &stack, route)?;
             return crate::zcode_config::write_route(
                 &state.db,
                 op_name,
                 Some((&proxy_url, route)),
+                &members,
                 pending(target),
             )
             .map_err(err);
@@ -724,7 +726,7 @@ fn write_direct(
             .map_err(err)?;
         }
         AppType::ZCode if attached => {
-            crate::zcode_config::write_route(&state.db, op_name, None, pending_target)
+            crate::zcode_config::write_route(&state.db, op_name, None, &[], pending_target)
                 .map_err(err)?;
         }
         AppType::ZCode => commit_state(state, app, &pending_target)?,
@@ -1405,6 +1407,9 @@ fn check_stack_member(app: &AppType, provider: &Provider) -> Result<(), String> 
         ));
     }
     match app {
+        AppType::ZCode if !crate::zcode_config::has_route_model(provider) => {
+            return Err("Configure at least one model for the ZCode route".into())
+        }
         AppType::Codex => codex_direct::check_stack_member(provider).map_err(err)?,
         // 映射表不完整的卡发布不出模型，做默认时写入也会失败
         AppType::ClaudeDesktop => {
@@ -1471,7 +1476,7 @@ pub async fn set_stack_member(
     })
 }
 
-async fn set_stack_member_locked(
+pub(crate) async fn set_stack_member_locked(
     state: &AppState,
     app: &AppType,
     provider_id: &str,

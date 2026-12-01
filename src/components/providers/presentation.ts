@@ -743,11 +743,13 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
       help: {
         title: t("providerCard.section.stackDefault"),
         body: t(
-          app === "claude-desktop"
-            ? "providerCard.section.stackDefaultHelpDesktop"
-            : app === "agy"
-              ? "providerCard.section.stackDefaultHelpAgy"
-              : "providerCard.section.stackDefaultHelp",
+          app === "zcode"
+            ? "zcode.stackHint"
+            : app === "claude-desktop"
+              ? "providerCard.section.stackDefaultHelpDesktop"
+              : app === "agy"
+                ? "providerCard.section.stackDefaultHelpAgy"
+                : "providerCard.section.stackDefaultHelp",
         ),
       },
       emptyText: t("providerCard.section.stackNoDefault"),

@@ -256,10 +256,15 @@ function EnterBody({
                 ]
               : [
                   otherMembers.length > 0
-                    ? t("mode.dialog.stackNoteMembers", {
-                        names: otherMembers.map((m) => m.name).join("、"),
-                        count: memberModels,
-                      })
+                    ? t(
+                        app === "zcode"
+                          ? "zcode.stackHint"
+                          : "mode.dialog.stackNoteMembers",
+                        {
+                          names: otherMembers.map((m) => m.name).join("、"),
+                          count: memberModels,
+                        },
+                      )
                     : t("mode.dialog.stackNoteEmpty"),
                   t("mode.dialog.stackNoteNoFailover"),
                   // Claude Code 运行中就会读到改过的 settings.json，不用重启。
@@ -272,9 +277,11 @@ function EnterBody({
       t(
         app === "claude-desktop"
           ? "mode.dialog.desktopLeaveStackNote"
-          : app === "agy"
-            ? "mode.dialog.agyLeaveStackNote"
-            : "mode.dialog.leaveStackNote",
+          : app === "zcode"
+            ? "zcode.leaveStackHint"
+            : app === "agy"
+              ? "mode.dialog.agyLeaveStackNote"
+              : "mode.dialog.leaveStackNote",
       ),
     );
   }
@@ -308,7 +315,7 @@ function EnterBody({
   const lead =
     target === "route"
       ? t("mode.dialog.routeLead")
-      : t("mode.dialog.stackLead");
+      : t(app === "zcode" ? "zcode.stackHint" : "mode.dialog.stackLead");
   const pickLabel =
     target === "route"
       ? t("mode.dialog.routeTo")
@@ -461,7 +468,11 @@ function ExitBody({
                   }),
                 ]),
             active === "stack"
-              ? t("mode.dialog.leaveStackNote")
+              ? t(
+                  app === "zcode"
+                    ? "zcode.leaveStackHint"
+                    : "mode.dialog.leaveStackNote",
+                )
               : t("mode.dialog.exitNoteRouteKept"),
           ];
 

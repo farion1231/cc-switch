@@ -5661,6 +5661,8 @@
     "providerNamePlaceholder": "내 공급자",
     "toggleModelDetails": "모델 세부 정보 펼치기/접기",
     "routeHint": "라우팅 모드에서 ZCode는 현재 공급자에 설정된 모델을 표시하며 첫 번째 모델을 기본으로 사용합니다.",
+    "leaveStackHint": "집계를 종료하면 ZCode에서 집계 공급자 카드가 제거됩니다. 구성원 목록은 다음 사용을 위해 유지됩니다.",
+    "stackHint": "ZCode에서 공급자 카드를 선택한 뒤 모델을 선택하세요. 다른 카드에 같은 모델이 있어도 요청은 선택한 카드의 인증 정보를 사용합니다.",
     "exitRouteHint": "ZCode에서 로컬 경로를 제거합니다. 이 경로가 선택되어 있으면 이전 기본 모델을 복원합니다.",
     "activationHint": "ZCode는 모든 공급자를 동시에 등록해 둡니다. 저장하면 이 공급자가 ZCode 목록에 추가되며, 실제로 쓰려면 ZCode의 공급자 선택에서 이 공급자로 전환해야 합니다."
   },

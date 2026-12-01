@@ -392,7 +392,11 @@ fn format_error_message(row: &ZCodeUsageRow) -> Option<String> {
 
 fn should_skip_row(row: &ZCodeUsageRow) -> bool {
     // 跳过非错误类的全零 token 空记录；失败请求（status = 'error'）即使 token 为 0 也应保留错误信息
-    if row.provider_id.as_deref() == Some(crate::zcode_config::ROUTE_PROVIDER_ID) {
+    if row
+        .provider_id
+        .as_deref()
+        .is_some_and(crate::zcode_config::is_route_provider_id)
+    {
         // The local proxy accounts for these requests under the upstream card.
         return true;
     }
@@ -629,6 +633,8 @@ mod tests {
         let db = Database::memory()?;
         let mut row = sample_row("routed");
         row.provider_id = Some(crate::zcode_config::ROUTE_PROVIDER_ID.into());
+        assert!(!insert_zcode_usage(&db, &row)?);
+        row.provider_id = Some("cc-switch-stack:codex-2".into());
         assert!(!insert_zcode_usage(&db, &row)?);
         row.provider_id = Some("native".into());
         assert!(insert_zcode_usage(&db, &row)?);

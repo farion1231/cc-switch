@@ -123,6 +123,6 @@
     "additive": true,
     "localProxy": true,
     "routeMode": true,
-    "stack": false
+    "stack": true
   }
 ]

@@ -6899,3 +6899,90 @@ async fn zcode_route_preserves_native_providers_and_selection() {
         .is_err());
     assert_eq!(read_zcode_provider_config().unwrap(), collision);
 }
+
+#[tokio::test]
+#[serial]
+async fn zcode_stack_pins_identical_models_to_the_selected_card() {
+    use crate::zcode_config::{get_zcode_provider_config_path, read_zcode_provider_config};
+    use axum::{http::HeaderMap, routing::post, Json, Router};
+    let _home = Home::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let upstream = Router::new().route("/v1/messages",post(|headers:HeaderMap,Json(body):Json<Value>|async move {
+        let key = headers.get("x-api-key").unwrap().to_str().unwrap();
+        assert_eq!(body["model"],"shared");
+        Json(json!({"id":"message", "type":"message","role":"assistant","model":"shared","content":[{"type":"text","text":key}],"stop_reason":"end_turn","usage":{"input_tokens":2,"output_tokens":1}}))
+    }));
+    let server = tokio::spawn(async move {
+        axum::serve(listener, upstream).await.unwrap();
+    });
+    let app = AppType::ZCode;
+    let make = |id: &str| {
+        Provider::with_id(
+            id.into(),
+            "Subscription".into(),
+            json!({"kind":"anthropic","options":{"baseURL":format!("http://{address}"),"apiKey":id},"models":{"shared":{}}}),
+            None,
+        )
+    };
+    let state = state_with(app.clone(), &[make("a"), make("b")], "a").await;
+    let path = get_zcode_provider_config_path();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let original = json!({"schemaVersion":1,"config":{"providerConfigRules":{"providerRules":[{"providerId":"original","enabled":true}]},"modelConfigRules":{"providerModelRules":[],"manualProviderModelRules":[]},"defaultModelSelection":{"providerId":"original","modelId":"native"}}});
+    fs::write(&path, original.to_string()).unwrap();
+    enter_with_route(&state, &app, false, Some("a"))
+        .await
+        .unwrap();
+    set_stack_member(&state, &app, "b", true).await.unwrap();
+    enter_with_route(&state, &app, true, Some("a"))
+        .await
+        .unwrap();
+    let doc = read_zcode_provider_config().unwrap();
+    let rows = doc
+        .pointer("/config/providerConfigRules/providerRules")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(rows.len(), 3);
+    let url = |id: &str| {
+        let r = rows
+            .iter()
+            .find(|r| r["providerName"] == format!("Subscription ({id})"))
+            .unwrap();
+        assert_eq!(r["config"]["modelOrder"], json!(["shared"]));
+        format!(
+            "{}/messages",
+            r.pointer("/config/api/baseUrl").unwrap().as_str().unwrap()
+        )
+    };
+    let (a, b) = (url("a"), url("b"));
+    assert_ne!(a, b);
+    let send = |url: String, model: &str| {
+        reqwest::Client::new()
+            .post(url)
+            .json(
+                &json!({"model":model,"messages":[{"role":"user","content":"ok"}],"max_tokens":20}),
+            )
+            .send()
+    };
+    let (first, second) = tokio::join!(send(a.clone(), "shared"), send(b.clone(), "shared"));
+    for (response, id) in [(first, "a"), (second, "b")] {
+        let response = response.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["content"][0]["text"],
+            id
+        );
+    }
+    assert_eq!(send(b.clone(), "unlisted").await.unwrap().status(), 400);
+    ProviderService::delete(&state, app.clone(), "b").unwrap();
+    assert!(!stack::is_member(&app, "b").unwrap());
+    assert_eq!(send(b, "shared").await.unwrap().status(), 400);
+    enter_with_route(&state, &app, false, Some("a"))
+        .await
+        .unwrap();
+    assert_eq!(send(a, "shared").await.unwrap().status(), 400);
+    exit(&state, &app).await.unwrap();
+    assert_eq!(read_zcode_provider_config().unwrap(), original);
+    server.abort();
+}

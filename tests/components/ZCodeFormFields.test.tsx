@@ -5,11 +5,15 @@ import { useForm } from "react-hook-form";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ZCodeFormFields } from "@/components/providers/forms/ZCodeFormFields";
 import { Form } from "@/components/ui/form";
-import { fetchModelsForConfig } from "@/lib/api/model-fetch";
+import {
+  fetchModelsForConfig,
+  fetchCodexOauthModels,
+} from "@/lib/api/model-fetch";
 
 vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/model-fetch")>()),
   fetchModelsForConfig: vi.fn(),
+  fetchCodexOauthModels: vi.fn(),
 }));
 
 type Props = ComponentProps<typeof ZCodeFormFields>;
@@ -124,5 +128,40 @@ it("keeps a new model local until the user supplies an ID", () => {
   expect(props.onModelsChange).toHaveBeenCalledWith({
     "kept-model": {},
     "grok-4.7": {},
+  });
+});
+
+it("applies account catalog limits to an existing model even when membership is unchanged", async () => {
+  vi.mocked(fetchCodexOauthModels).mockResolvedValue([
+    {
+      id: "gpt-6.2-sol",
+      ownedBy: "Codex",
+      capabilities: {
+        contextWindow: 872000,
+        reasoningEfforts: ["low", "high", "max"],
+        defaultReasoningEffort: "low",
+      },
+    },
+  ]);
+  const props = renderZCodeForm({
+    accountType: "codex_oauth",
+    accountId: "bound",
+    accountSection: <span>Account</span>,
+    models: { "gpt-6.2-sol": { limit: { context: 1000000, output: 128000 } } },
+  });
+  fireEvent.click(screen.getByRole("button", { name: FETCH }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByRole("checkbox", { name: /gpt-6.2-sol/ });
+  fireEvent.click(within(dialog).getByRole("button", { name: APPLY }));
+  expect(fetchCodexOauthModels).toHaveBeenCalledWith("bound");
+  expect(props.onModelsChange).toHaveBeenCalledWith({
+    "gpt-6.2-sol": {
+      limit: { context: 872000, output: 128000 },
+      reasoning: {
+        enabled: true,
+        variants: ["low", "high", "max"],
+        defaultVariant: "low",
+      },
+    },
   });
 });

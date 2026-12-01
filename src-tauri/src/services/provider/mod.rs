@@ -6873,10 +6873,12 @@ impl ProviderService {
 
         if provider_id_changed {
             if app_type == AppType::ZCode
-                && crate::mode::current::mode_state(&app_type).routes_to(&original_id)
+                && (crate::mode::current::mode_state(&app_type).routes_to(&original_id)
+                    || crate::mode::stack::is_member(&app_type, &original_id)?)
             {
                 return Err(AppError::InvalidInput(
-                    "Cannot rename the active ZCode route".into(),
+                    "Remove the ZCode provider from routing or aggregation before renaming its ID"
+                        .into(),
                 ));
             }
             if !app_type.spec().additive {
@@ -7179,6 +7181,12 @@ impl ProviderService {
                 return Err(AppError::InvalidInput(
                     "Cannot delete the active ZCode route".into(),
                 ));
+            }
+            if crate::mode::stack::is_member(&app_type, id)? {
+                futures::executor::block_on(crate::mode::controller::set_stack_member_locked(
+                    state, &app_type, id, false,
+                ))
+                .map_err(AppError::Message)?;
             }
         }
         if state.db.get_unreadable_provider(&app_type, id)?.is_some() {
@@ -8871,14 +8879,15 @@ impl ProviderService {
             }
             AppType::ZCode => {
                 if (provider.uses_managed_account_auth()
-                    || crate::mode::current::mode_state(app_type).routes_to(&provider.id))
+                    || crate::mode::current::mode_state(app_type).routes_to(&provider.id)
+                    || crate::mode::stack::is_member(app_type, &provider.id)?)
                     && !crate::zcode_config::has_route_model(provider)
                 {
                     return Err(AppError::InvalidInput(
                         "Configure at least one model for the ZCode route".into(),
                     ));
                 }
-                if provider.id == crate::zcode_config::ROUTE_PROVIDER_ID {
+                if crate::zcode_config::is_route_provider_id(&provider.id) {
                     return Err(AppError::InvalidInput(
                         "Reserved ZCode routing provider ID".into(),
                     ));

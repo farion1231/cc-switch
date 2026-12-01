@@ -319,6 +319,10 @@ impl ProxyServer {
             .route("/v1/messages", post(handlers::handle_messages))
             .route("/claude/v1/messages", post(handlers::handle_messages))
             .route("/zcode/v1/messages", post(handlers::handle_zcode_messages))
+            .route(
+                "/zcode/stack/:key/v1/messages",
+                post(handlers::handle_zcode_member_messages),
+            )
             // Claude Desktop 3P 本地 gateway（独立 provider namespace）
             .route(
                 "/claude-desktop/v1/models",

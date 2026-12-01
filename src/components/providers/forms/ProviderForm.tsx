@@ -3415,6 +3415,18 @@ function ProviderFormFull({
           {/* ZCode 专属字段 */}
           {appId === "zcode" && (
             <ZCodeFormFields
+              accountType={
+                isManagedCodexOauthProvider
+                  ? "codex_oauth"
+                  : isXaiOauthProvider
+                    ? "xai_oauth"
+                    : undefined
+              }
+              accountId={
+                isManagedCodexOauthProvider
+                  ? selectedCodexAccountId
+                  : selectedXaiAccountId
+              }
               accountSection={
                 isManagedCodexOauthProvider ? (
                   <CodexOAuthSection

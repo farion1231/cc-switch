@@ -5661,6 +5661,8 @@
     "providerNamePlaceholder": "Mein Anbieter",
     "toggleModelDetails": "Modelldetails ein-/ausblenden",
     "routeHint": "Im Routing-Modus zeigt ZCode die Modelle des aktiven Anbieters an. Das erste Modell ist die Vorgabe.",
+    "leaveStackHint": "Beim Verlassen der Aggregation werden die Anbieterkarten aus ZCode entfernt. Die Mitgliederliste bleibt für das nächste Mal erhalten.",
+    "stackHint": "Wählen Sie in ZCode zuerst eine Anbieterkarte und dann ein Modell. Auch bei gleichnamigen Modellen verwendet jede Anfrage die Zugangsdaten der gewählten Karte.",
     "exitRouteHint": "Entfernt die lokale Route aus ZCode. Ist sie noch ausgewählt, wird das vorherige Standardmodell wiederhergestellt.",
     "activationHint": "In ZCode sind alle Anbieter gleichzeitig eingetragen: Beim Speichern wird dieser Anbieter in die Liste von ZCode aufgenommen. Damit er wirkt, wählen Sie ihn in ZCode in der Anbieterauswahl aus."
   },

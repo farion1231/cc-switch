@@ -488,7 +488,7 @@ impl AppType {
                 additive: true,
                 local_proxy: true,
                 route_mode: true,
-                stack: false,
+                stack: true,
             },
         }
     }

@@ -4,7 +4,6 @@ use crate::proxy::providers::xai_oauth_auth::{XaiOAuthError, XaiOAuthManager};
 use crate::proxy::providers::XAI_API_BASE_URL;
 use crate::services::model_fetch::FetchedModel;
 use crate::services::subscription::{CredentialStatus, SubscriptionQuota};
-use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::State;
@@ -151,22 +150,10 @@ pub async fn get_xai_oauth_quota(
     query_and_cache_xai_account(&app, &app_state, &state, account_id, true).await
 }
 
-#[derive(Debug, Deserialize)]
-struct ModelsResponse {
-    #[serde(default)]
-    data: Vec<ModelEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ModelEntry {
-    id: String,
-    #[serde(default)]
-    owned_by: Option<String>,
-}
-
 #[tauri::command(rename_all = "camelCase")]
 pub async fn get_xai_oauth_models(
     account_id: Option<String>,
+    with_capabilities: Option<bool>,
     state: State<'_, XaiOAuthState>,
 ) -> Result<Vec<FetchedModel>, String> {
     let manager = state.0.read().await;
@@ -178,8 +165,14 @@ pub async fn get_xai_oauth_models(
         .await
         .map_err(|error| format!("xAI OAuth token unavailable: {error}"))?;
 
+    let detailed = with_capabilities.unwrap_or(false);
+    let endpoint = if detailed {
+        "language-models"
+    } else {
+        "models"
+    };
     let response = crate::proxy::http_client::get()
-        .get(format!("{XAI_API_BASE_URL}/models"))
+        .get(format!("{XAI_API_BASE_URL}/{endpoint}"))
         .bearer_auth(token)
         .timeout(Duration::from_secs(15))
         .send()
@@ -189,16 +182,20 @@ pub async fn get_xai_oauth_models(
     if !status.is_success() {
         return Err(format!("xAI models request failed: HTTP {status}"));
     }
-    let payload: ModelsResponse = response
+    let payload: serde_json::Value = response
         .json()
         .await
         .map_err(|_| "xAI models response was not valid JSON".to_string())?;
-    let mut models: Vec<FetchedModel> = payload
-        .data
-        .into_iter()
-        .map(|model| FetchedModel {
-            id: model.id,
-            owned_by: model.owned_by,
+    let mut models: Vec<_> = payload[if detailed { "models" } else { "data" }]
+        .as_array()
+        .ok_or_else(|| "xAI model catalog is missing its model list".to_string())?
+        .iter()
+        .filter_map(|model| {
+            Some(FetchedModel {
+                id: model["id"].as_str()?.to_owned(),
+                owned_by: model["owned_by"].as_str().map(str::to_owned),
+                capabilities: crate::services::model_fetch::CatalogCapabilities::from_model(model),
+            })
         })
         .collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
