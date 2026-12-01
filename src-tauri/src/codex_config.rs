@@ -145,6 +145,20 @@ pub(crate) fn codex_top_level_model(config_text: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// Whether the selected provider's Codex configuration sets
+/// top-level `web_search` to `"disabled"`.
+pub(crate) fn codex_provider_config_disables_web_search(provider_config_text: &str) -> bool {
+    provider_config_text
+        .parse::<toml::Value>()
+        .ok()
+        .is_some_and(|config| {
+            config
+                .get(CODEX_WEB_SEARCH_FIELD)
+                .and_then(toml::Value::as_str)
+                == Some(CODEX_WEB_SEARCH_DISABLED)
+        })
+}
+
 /// Whether a native `/responses` provider's gateway is known to reject the Codex
 /// `web_search` hosted tool — by `base_url` host OR by the active model's brand
 /// (so an aggregator fronting a reject vendor's model is caught too). Driven by
