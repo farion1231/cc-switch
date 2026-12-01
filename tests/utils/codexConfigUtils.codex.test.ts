@@ -18,6 +18,44 @@ import {
 } from "@/utils/codexConfigUtils";
 
 describe("Codex TOML utils", () => {
+  it.each(['"""', "'''"])(
+    "edits the active model without rewriting examples in %s instructions",
+    (delimiter) => {
+      const config = [
+        `developer_instructions = ${delimiter}`,
+        "Use this example:",
+        'model = "example-only"',
+        "",
+        "",
+        "Keep the paragraphs separate.",
+        delimiter,
+        'model = "active-model"',
+        "[profiles.review]",
+        'model = "review-model"',
+      ].join("\n");
+      const original = parseToml(config);
+      const replaced = parseToml(setCodexModelName(config, "new-model"));
+      expect({
+        displayed: extractCodexModelName(config),
+        saved: replaced,
+      }).toEqual({
+        displayed: "active-model",
+        saved: { ...original, model: "new-model" },
+      });
+      const cleared = setCodexModelName(config, "");
+      expect(parseToml(cleared)).toEqual({
+        developer_instructions: original.developer_instructions,
+        profiles: original.profiles,
+      });
+      expect(extractCodexModelName(cleared)).toBeUndefined();
+      expect(setCodexModelName(cleared, "")).toBe(cleared);
+      expect(parseToml(setCodexModelName(cleared, "inserted-model"))).toEqual({
+        ...original,
+        model: "inserted-model",
+      });
+    },
+  );
+
   it("removes base_url line when set to empty", () => {
     const input = [
       'model_provider = "openai"',

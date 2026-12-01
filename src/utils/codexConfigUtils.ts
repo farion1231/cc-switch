@@ -1174,20 +1174,20 @@ export const setCodexBaseUrl = (
 
 // ========== Codex model name utils ==========
 
-// 顶层范围内第一个能被严格模式识别的 model 行；-1 表示没有
-const findTopLevelModelLineIndex = (
+// 找到顶层 model 的行号和解码后的值。多行字符串里的示例属于正文。
+const findTopLevelModel = (
   lines: string[],
   topLevelEndIndex: number,
-): number => {
-  for (let i = 0; i < topLevelEndIndex; i += 1) {
-    if (
-      TOML_MODEL_DOUBLE_QUOTED_PATTERN.test(lines[i]) ||
-      TOML_MODEL_SINGLE_QUOTED_PATTERN.test(lines[i])
-    ) {
-      return i;
-    }
+): TomlAssignmentMatch | undefined => {
+  const stringLines = getTomlMultilineStringLines(lines);
+  for (let index = 0; index < topLevelEndIndex; index += 1) {
+    if (stringLines[index]) continue;
+    const basic = lines[index].match(TOML_MODEL_DOUBLE_QUOTED_PATTERN);
+    if (basic) return { index, value: unescapeTomlBasicString(basic[1]) };
+    const literal = lines[index].match(TOML_MODEL_SINGLE_QUOTED_PATTERN);
+    if (literal) return { index, value: literal[1] };
   }
-  return -1;
+  return undefined;
 };
 
 // 从 Codex 的 TOML 配置文本中提取 model 字段（支持单/双引号；
@@ -1200,14 +1200,7 @@ export const extractCodexModelName = (
     const text = normalizeTomlText(raw);
     if (!text) return undefined;
     const lines = text.split("\n");
-    const topLevelEndIndex = getTopLevelEndIndex(lines);
-    for (let i = 0; i < topLevelEndIndex; i += 1) {
-      const doubleQuoted = lines[i].match(TOML_MODEL_DOUBLE_QUOTED_PATTERN);
-      if (doubleQuoted) return unescapeTomlBasicString(doubleQuoted[1]);
-      const singleQuoted = lines[i].match(TOML_MODEL_SINGLE_QUOTED_PATTERN);
-      if (singleQuoted) return singleQuoted[1];
-    }
-    return undefined;
+    return findTopLevelModel(lines, getTopLevelEndIndex(lines))?.value;
   } catch {
     return undefined;
   }
@@ -1222,36 +1215,30 @@ export const setCodexModelName = (
   const normalizedText = normalizeTomlText(configText);
   const lines = normalizedText ? normalizedText.split("\n") : [];
   const topLevelEndIndex = getTopLevelEndIndex(lines);
-  const modelLineIndex = findTopLevelModelLineIndex(lines, topLevelEndIndex);
+  const existing = findTopLevelModel(lines, topLevelEndIndex);
 
+  // 原样拼回其余行，多行 TOML 字符串中的连续空行也是值的一部分。
   if (!trimmed) {
-    if (!normalizedText) return normalizedText;
-    if (modelLineIndex !== -1) {
-      lines.splice(modelLineIndex, 1);
-    }
-    return finalizeTomlText(lines);
+    if (!existing) return normalizedText;
+    lines.splice(existing.index, 1);
+    return lines.join("\n");
   }
 
   // 模型名可能来自远端 /models 响应（下拉选择），必须转义——裸插值会让
   // 含引号/控制字符的 id 破坏甚至注入 config.toml（如伪造 [mcp_servers.*]）
   const replacementLine = `model = ${tomlBasicString(trimmed)}`;
-  if (modelLineIndex !== -1) {
-    lines[modelLineIndex] = replacementLine;
-    return finalizeTomlText(lines);
-  }
-
-  const modelProviderIndex = getTopLevelModelProviderLineIndex(lines);
-  if (modelProviderIndex !== -1) {
-    lines.splice(modelProviderIndex + 1, 0, replacementLine);
-    return finalizeTomlText(lines);
-  }
-
   if (lines.length === 0) {
     return `${replacementLine}\n`;
   }
-
-  lines.splice(topLevelEndIndex, 0, replacementLine);
-  return finalizeTomlText(lines);
+  if (existing) {
+    lines[existing.index] = replacementLine;
+  } else {
+    const providerIndex = getTopLevelModelProviderLineIndex(lines);
+    const insertIndex =
+      providerIndex === -1 ? topLevelEndIndex : providerIndex + 1;
+    lines.splice(insertIndex, 0, replacementLine);
+  }
+  return lines.join("\n");
 };
 
 // ========== Codex [agents] subagent defaults ==========
