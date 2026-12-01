@@ -644,6 +644,8 @@ fn run_tool_lifecycle_silently(
         }
         apply_login_shell_vars(&mut cmd, &login_env.vars);
     }
+    // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理。
+    crate::services::claude_account::login::apply_global_proxy_env(&mut cmd);
     let output = tool_lifecycle_progress::run_with_progress(cmd, progress)
         .map_err(|e| format!("启动安装进程失败: {e}"))?;
     finish_lifecycle_output(&output)
@@ -665,10 +667,10 @@ fn run_tool_lifecycle_silently(
     let bat_file = script_dir.path().join(format!("{label}.bat"));
     std::fs::write(&bat_file, command_line).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
-    let output = tool_lifecycle_progress::run_with_progress(
-        windows_lifecycle_command(&bat_file, &effective_path_string()),
-        progress,
-    );
+    let mut command = windows_lifecycle_command(&bat_file, &effective_path_string());
+    // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理（WSL 里的安装不经这里）。
+    crate::services::claude_account::login::apply_global_proxy_env(&mut command);
+    let output = tool_lifecycle_progress::run_with_progress(command, progress);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
 }

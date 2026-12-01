@@ -11,6 +11,7 @@
 //! - `transform`: 格式转换
 
 mod adapter;
+pub mod agy;
 mod auth;
 mod claude;
 mod claude_reasoning;
@@ -129,13 +130,13 @@ pub fn get_adapter(app_type: &AppType) -> Option<Box<dyn ProviderAdapter>> {
         AppType::Claude | AppType::ClaudeDesktop => Box::new(ClaudeAdapter::new()),
         AppType::Codex => Box::new(CodexAdapter::new()),
         AppType::Gemini => Box::new(GeminiAdapter::new()),
+        AppType::Agy => Box::new(agy::AgyAdapter::new()),
         AppType::GrokBuild => Box::new(CodexAdapter::new()),
         AppType::OpenCode | AppType::OpenClaw | AppType::Hermes => Box::new(CodexAdapter::new()),
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh
-        | AppType::Agy
         | AppType::Omp
         | AppType::Copilot
         | AppType::WorkBuddy

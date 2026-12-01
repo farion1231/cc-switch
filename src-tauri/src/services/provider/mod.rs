@@ -181,10 +181,7 @@ pub struct ProviderService;
 /// entire snapshot/readback under the same per-app lock as provider mutations,
 /// so an in-flight list cannot restore a deleted row or overwrite a newer edit.
 /// Antigravity also uses this lock while a provider save changes its native login.
-fn lock_native_provider_operations(
-    state: &AppState,
-    app_type: &AppType,
-) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+fn uses_native_lock(app_type: &AppType) -> bool {
     matches!(
         app_type,
         AppType::Mcode
@@ -195,9 +192,29 @@ fn lock_native_provider_operations(
             | AppType::Codebuddy
             | AppType::Agy
     )
-    .then(|| {
+}
+
+fn lock_native_provider_operations(
+    state: &AppState,
+    app_type: &AppType,
+) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    uses_native_lock(app_type).then(|| {
         futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()))
     })
+}
+
+/// 已经拿着 [`lock_native_provider_operations`] 的路径里要拿切换锁时用这个。原生锁和切换锁
+/// 是同一把（`lock_switch_for_app`），对有路由模式的原生锁应用（Antigravity）再拿一次会锁死：
+/// 这时只补完上一次没做完的写入。其余应用照常拿锁（没有路由模式的拿到 `None`）。
+fn lock_settled_holding_native(
+    state: &AppState,
+    app_type: &AppType,
+) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, AppError> {
+    if uses_native_lock(app_type) && app_type.spec().route_mode {
+        crate::mode::controller::settle_locked(state, app_type)?;
+        return Ok(None);
+    }
+    crate::mode::controller::lock_settled_blocking(state, app_type)
 }
 
 /// Copilot 官方卡只用来打开终端，不能添加进 providers.json。
@@ -6250,7 +6267,7 @@ impl ProviderService {
         }
 
         // 还没有当前供应商时这一家会被写进 live：和进入代理、切换互斥（同 `update`）。
-        let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
+        let _switch_guard = lock_settled_holding_native(state, &app_type)?;
 
         // WorkBuddy 官方登录卡只存绑定，不进 models.json
         if app_type == AppType::WorkBuddy
@@ -6324,7 +6341,10 @@ impl ProviderService {
                     return Ok(true);
                 }
                 AppType::Agy => {
-                    agy_direct::switch_to(state.db.as_ref(), None, &provider)?;
+                    // 路由模式下 config.json 归路由那家：只存行（行已在上面存过）。
+                    if !crate::mode::current::is_proxy(&app_type) {
+                        agy_direct::switch_to(state.db.as_ref(), None, &provider)?;
+                    }
                     return Ok(true);
                 }
                 AppType::GrokBuild => {
@@ -6836,7 +6856,7 @@ impl ProviderService {
         // 读旧行、判断谁是当前供应商、存行、写 live 都在切换锁里：进入代理和切换都等这次
         // 保存写完，这里也不会在读完模式之后、写 live 之前被它们改掉模式（否则直连的关键
         // 字段会盖掉刚写的代理契约）。Codex 还要在锁里读旧行，看它是不是托管账号的行。
-        let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
+        let _switch_guard = lock_settled_holding_native(state, &app_type)?;
         let existing_provider = state.db.get_provider_by_id(&original_id, &app_type)?;
         // Normalize Claude model keys
         Self::normalize_provider_if_claude(&app_type, &mut provider);
@@ -7578,7 +7598,7 @@ impl ProviderService {
         // 切换和进入 / 退出代理都会改客户端文件和指针。按应用串行，拿到锁、补完上一次
         // 没做完的写入之后再读模式和指针：刚进入代理的应用不会被一次直连写入覆盖，上次
         // 失败后重试也按补完后的指针删上一家的独有字段。
-        let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
+        let _switch_guard = lock_settled_holding_native(state, &app_type)?;
 
         if crate::mode::current::is_proxy(&app_type) {
             // 代理模式：只换代理路由，直连指针不变。契约没变时客户端文件不读也不写；

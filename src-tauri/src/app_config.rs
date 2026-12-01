@@ -451,9 +451,9 @@ impl AppType {
             AppType::Agy => AppSpec {
                 id: "agy",
                 additive: false,
-                local_proxy: false,
-                route_mode: false,
-                stack: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: true,
             },
             AppType::Omp => AppSpec {
                 id: "omp",
@@ -546,6 +546,32 @@ impl AppType {
 
     pub fn all() -> impl Iterator<Item = AppType> {
         Self::ALL.into_iter()
+    }
+
+    /// 按设置里的 `appOrder` 排好的全部应用（与前端 `orderAppIds` 同一规则）：保存的 ID
+    /// 依次在前，不认识的和重复的忽略；没保存的应用插在默认顺序里它前一个应用之后，
+    /// 前面都没有就放最前。
+    pub fn ordered(saved: Option<&[String]>) -> Vec<AppType> {
+        let mut ordered: Vec<AppType> = Vec::with_capacity(Self::ALL.len());
+        for id in saved.unwrap_or_default() {
+            if let Some(app) = Self::ALL.iter().find(|app| app.as_str() == id) {
+                if !ordered.contains(app) {
+                    ordered.push(app.clone());
+                }
+            }
+        }
+        for (index, app) in Self::ALL.iter().enumerate() {
+            if ordered.contains(app) {
+                continue;
+            }
+            let at = Self::ALL[..index]
+                .iter()
+                .rev()
+                .find_map(|prev| ordered.iter().position(|o| o == prev))
+                .map_or(0, |pos| pos + 1);
+            ordered.insert(at, app.clone());
+        }
+        ordered
     }
 }
 

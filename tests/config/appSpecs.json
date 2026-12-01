@@ -86,9 +86,9 @@
   {
     "id": "agy",
     "additive": false,
-    "localProxy": false,
-    "routeMode": false,
-    "stack": false
+    "localProxy": true,
+    "routeMode": true,
+    "stack": true
   },
   {
     "id": "omp",

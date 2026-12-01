@@ -225,9 +225,9 @@
       "agy": {
         "endpointHelp": "Leer lassen, um die Standard-API von Google zu verwenden. Geben Sie nur die Domain oder das Pfadpräfix an; agy hängt /v1beta oder /v1 selbst an.",
         "modelHelp": "Verwenden Sie den Anzeigenamen aus der Modellliste (Modelle abrufen). Gilt nur für diese Sitzung.",
-        "keyFieldsHint": "Unten steht ~/.gemini/config/config.json so, wie sie nach dem Wechsel zu dieser Karte aussieht. gateway, models und caCertPath wechseln mit der Karte und kommen aus den Optionen oben; Änderungen daran werden hier nicht gespeichert. Alles andere (Plugins, Benutzereinstellungen, …) ist die globale Konfiguration von agy und gilt nach dem Speichern für alle Karten.",
+        "keyFieldsHint": "gateway, models und caCertPath kommen aus den Optionen oben; Änderungen daran werden hier nicht gespeichert. Alles andere ist die globale Konfiguration von agy und gilt nach dem Speichern für alle Karten; die Desktop-App übernimmt sie erst nach einem Neustart.",
         "configJson": "Konfigurationsdatei (config.json)",
-        "configJsonHint": "Die agy-CLI und die Antigravity-Desktop-App lesen beide diese Datei; die Desktop-App liest sie nur beim Start, also nach dem Speichern neu starten. MCP-Server werden im MCP-Bereich verwaltet.",
+        "configJsonHelp": "~/.gemini/config/config.json so, wie sie nach dem Wechsel zu dieser Karte aussieht. Die agy-CLI und die Antigravity-Desktop-App lesen beide diese Datei; MCP-Server werden im MCP-Bereich verwaltet.",
         "configJsonInvalid": "config.json muss ein JSON-Objekt sein",
         "account": "Konto",
         "accountFollow": "Aktueller Anmeldung von agy folgen",
@@ -242,8 +242,21 @@
         "modelsEmpty": "Keine Modelle: agy holt die Modellliste von diesem Endpunkt.",
         "defaultModel": "Standard",
         "setDefaultModel": "Als Standard festlegen",
+        "modelOptions": "Weitere Optionen",
+        "displayName": "Anzeigename",
+        "contextWindow": "Kontextfenster",
+        "maxOutputTokens": "Max. Ausgabe",
+        "limitsHelp": "agy kennt das Kontextfenster nur bei Gemini-, GPT- und Claude-Modellen. Andere Modelle (etwa DeepSeek, Kimi oder Qwen) brauchen ein Kontextfenster, sonst schlägt jede agy-Runde fehl; mit nur einem Kontextfenster bekommen sie 4096 Ausgabe-Tokens. Gib das Kontextfenster zusammen mit dem Ausgabelimit an, mindestens doppelt so groß. Bei Auswahl aus der Liste werden die Werte aus models.dev ergänzt.",
+        "effortVariants": "Reasoning-Stufen",
+        "effortVariantsHelp": "Die gewählten Stufen erscheinen im Modellmenü von agy als umschaltbare Denkstufen. Sie wirken nur im Modus Routing oder Aggregation, bei Direktverbindung vorerst nicht. Bei Auswahl eines Modells aus der Liste werden sie automatisch ausgefüllt.",
+        "limitInvalid": "Kontextfenster und Ausgabelimit müssen positive ganze Zahlen sein",
+        "outputNeedsContext": "Gib auch das Kontextfenster an; agy schlägt mit nur einem Ausgabelimit fehl",
+        "contextTooSmall": "Das Kontextfenster muss mindestens doppelt so groß wie das Ausgabelimit sein, sonst schlägt jede agy-Runde fehl",
+        "contextRequired": "agy kennt dieses Modell nicht: Gib ein Kontextfenster an, sonst schlägt jede agy-Runde fehl",
+        "modelIssue": "Modell {{model}}: {{reason}}",
         "caCertPath": "CA-Zertifikat (optional)",
-        "caCertPathHelp": "Wenn der Endpunkt ein selbstsigniertes oder internes Zertifikat verwendet, geben Sie den Pfad zur PEM-Datei an."
+        "caCertPathHelp": "Wenn der Endpunkt ein selbstsigniertes oder internes Zertifikat verwendet, geben Sie den Pfad zur PEM-Datei an.",
+        "caCertDirectOnly": "Mit einem CA-Zertifikat kann diese Karte nur direkt verbinden; sie kann weder als Route dienen noch an der Aggregation teilnehmen."
       },
       "gemini": {
         "model": "Modell",
@@ -2261,9 +2274,13 @@
     "autoReviewModelCodexDefault": "Codex-Standard (codex-auto-review)",
     "autoReviewModelMainDefault": "Hauptmodell prüft selbst (Standard)",
     "autoReviewModelNoList": "Diese Karte hat keine Modellliste: Codex prüft Genehmigungen mit dem offiziellen codex-auto-review, das nur manche Relays akzeptieren, die an ChatGPT-Konten weiterleiten; die übrigen geben 404 zurück. Fügen Sie oben Modelle zur Liste hinzu, um eines auszuwählen.",
-    "officialSpeedTiersLabel": "Offizielle Fast-Stufe beibehalten",
-    "officialSpeedTiersHint": "Behält die offizielle Fast-Geschwindigkeitsstufe bei GPT-Modellen in der Modellliste bei, sodass die Wahl von Fast in Codex service_tier=priority sendet. Nur Relays, die an offizielle ChatGPT-Konten weiterleiten (z. B. CPA), akzeptieren das, und es verbraucht das Kontingent schneller; andere Upstreams lehnen es eventuell ab oder berechnen einen höheren Preis. Die Codex-Desktop-App zeigt Fast nur an, solange sie mit ChatGPT angemeldet ist: Melden Sie sich dort an und aktivieren Sie in den Einstellungen „Offizielle Anmeldung bei direkten Wechseln beibehalten“ (oder nutzen Sie den Routing-Modus); Anfragen gehen weiterhin an diese Karte. Ohne Anmeldung kann nur die Codex-CLI Fast verwenden (/fast). Nach dem Aktivieren gilt eine unter der offiziellen Karte getroffene Fast-Wahl sofort für diesen Anbieter. Wird im Aggregationsmodus nicht verwendet. Starten Sie Codex nach der Änderung neu.",
-    "officialSpeedTiersNoList": "Diese Karte hat keine Modellliste: Die Fast-Stufe wird nur GPT-Modellen in der Modellliste hinzugefügt und lässt sich daher noch nicht aktivieren. Fügen Sie oben GPT-Modelle zur Liste hinzu, um sie zu aktivieren.",
+    "catalogFastLabel": "Fast",
+    "catalogLiteLabel": "Lite",
+    "catalogFastHint": "Wenn aktiviert, lässt sich für dieses Modell in Codex die Fast-Geschwindigkeitsstufe wählen, und Anfragen senden service_tier=priority; offizielle GPT-Modelle behalten die offiziellen Stufen. Nur Relays, die an offizielle ChatGPT-Konten weiterleiten (z. B. CPA), akzeptieren das, und es verbraucht das Kontingent schneller; andere Upstreams lehnen es eventuell ab oder berechnen einen höheren Preis. Die Codex-Desktop-App zeigt Fast nur an, solange sie mit ChatGPT angemeldet ist: Melden Sie sich dort an und aktivieren Sie in den Einstellungen „Offizielle Anmeldung bei direkten Wechseln beibehalten“ (oder nutzen Sie den Routing-Modus); Anfragen gehen weiterhin an diese Karte. Ohne Anmeldung kann nur die Codex-CLI Fast verwenden (/fast). Eine unter der offiziellen Karte getroffene Fast-Wahl gilt sofort für diesen Anbieter. Gilt auch im Aggregationsmodus. Starten Sie Codex nach der Änderung neu.",
+    "catalogLiteHint": "Wenn aktiviert, sendet Codex für dieses Modell Responses-Lite-Anfragen: Tool-Definitionen stehen in der Eingabe, das Reasoning aller Runden wird mitgeschickt, und die Nutzung gilt als bereits inklusive früheren Reasonings, sodass der Kontext nicht wegen doppelt gezählten Reasonings zu früh komprimiert wird. Nur Relays, die an offizielle ChatGPT-Konten weiterleiten, akzeptieren dieses Format; andere Upstreams verlieren eventuell Tools oder melden Fehler, dort bleibt es beim Standard. Starten Sie Codex nach der Änderung neu.",
+    "tierDefaultOff": "Standard (aus)",
+    "tierEnabled": "Aktiviert",
+    "tierDisabled": "Deaktiviert",
     "modelListHint": "Starten Sie Codex nach Änderungen neu.",
     "modelListDefaultHelp": "Diese Modelle erscheinen im /model-Menü von Codex; die erste Zeile ist das Standardmodell. Zeilen, die nach einem offiziellen GPT-Modell benannt sind, verwenden den offiziellen Eintrag; ihr Anzeigename, Fenster und Reasoning-Stufen werden ignoriert.",
     "addCatalogModel": "Manuell hinzufügen",
@@ -4557,6 +4574,7 @@
       "routeSwitched": "Routing auf {{provider}} umgestellt. Neue Anfragen verwenden diesen Anbieter.",
       "stackDefaultChanged": "Aggregations-Standard auf {{provider}} gesetzt. Ausgewählte aggregierte Modelle nutzen weiterhin ihre jeweiligen Anbieter.",
       "clientConfigChanged": " Auch die Client-Konfiguration wurde geändert. Starten Sie {{app}} neu, um die aktualisierte Konfiguration zu laden.",
+      "agyDesktopModelList": " Die Antigravity-Desktop-App muss neu gestartet werden, um die neue Modellliste anzuzeigen.",
       "restartHint": " Starten Sie {{app}} neu, um die Änderung anzuwenden.",
       "failed": "Wechsel nicht möglich: {{detail}}"
     },
@@ -4572,6 +4590,7 @@
       "stackOfficialNote": "Wenn Sie ein offizielles Abonnement nutzen, legen Sie das offizielle Konto als Standardanbieter fest.",
       "routeNoteFile": "Schreibt Adresse und Schlüssel in {{file}} um. Der echte Schlüssel bleibt in CC Switch; andere Einstellungen bleiben unberührt.",
       "routeNoteSwitch": "Ein späterer Anbieterwechsel im Tab „Routing“ schreibt die Konfigurationsdatei nicht um.",
+      "agyRouteNoteSwitch": "Ein späterer Wechsel zu einem Anbieter mit demselben Protokoll schreibt die Konfigurationsdatei nicht um; die nächste Anfrage geht an den neuen Anbieter. Die Antigravity-Desktop-App muss neu gestartet werden, um die neue Modellliste anzuzeigen.",
       "routeNoteKeepRunning": "Lassen Sie CC Switch laufen. Beim Beenden wird die direkte Konfiguration zurückgeschrieben; beim nächsten Start verbindet es sich wieder.",
       "desktopRouteNoteModels": "Die Modellliste von Claude Desktop wird zu den Modellen des gerouteten Anbieters; ein späterer Wechsel des gerouteten Anbieters schreibt die Konfigurationsdatei um.",
       "desktopRouteNoteRestart": "{{app}} liest seine Konfiguration nur beim Start: Starten Sie {{app}} nach der Bestätigung neu.",
@@ -4595,7 +4614,10 @@
       "needsRouteTitle": "{{provider}} benötigt Routing",
       "needsRouteLead": "{{provider}}: {{reason}}. Wenn Sie direkt dorthin wechseln, kann {{app}} ihn nicht verwenden.",
       "switchAnyway": "Trotzdem direkt wechseln",
-      "routeAndUse": "Routing starten und verwenden"
+      "routeAndUse": "Routing starten und verwenden",
+      "agyStackNoteMembers": "{{names}} fügen {{count}} Modelle hinzu, die in der Modellauswahl von Antigravity mit dem Präfix ccs- erscheinen.",
+      "agyStackNoteOtherProtocol": "{{names}} nutzen ein anderes Protokoll als der Standard, daher werden ihre Modelle nicht veröffentlicht; sie bleiben auf der Liste.",
+      "agyLeaveStackNote": "Die aggregierten ccs--Modelle verschwinden aus der Modellauswahl von Antigravity. Die Aggregationsliste bleibt erhalten und sie kehren zurück, wenn du wieder zur Aggregation wechselst. Nutzt du gerade eines davon, wähle ein normales Modell."
     },
     "help": {
       "title": "Worin sich die Verbindungsmodi unterscheiden",
@@ -4638,10 +4660,13 @@
       "noModels": "Keine Modelle",
       "direct": "Direkt",
       "hermesManaged": "Von Hermes verwaltet",
-      "defaultModel": "Standardmodell {{model}}"
+      "defaultModel": "Standardmodell {{model}}",
+      "otherProtocol": "Anderes Protokoll"
     },
     "reason": {
       "noRoute": "Offizielle Abonnements laufen nicht über das Routing; im Direktmodus wieder verfügbar.",
+      "noRouteNoKey": "Karten ohne API-Schlüssel können nur direkt verbinden.",
+      "noRouteCaCert": "Karten mit eigenem CA-Zertifikat können nur direkt verbinden: Das Routing verwendet Ihr Zertifikat nicht zum Upstream.",
       "noStack": "Offizielle Abonnements können in der Aggregation nicht verwendet werden.",
       "officialStack": "Offizielle Konten können nur der Standard sein; sie können nicht an der Aggregation teilnehmen.",
       "defaultWhileRouting": "Beim Routing ist der Standard der Anbieter, zu dem geroutet wird. Beim Wechsel zur Aggregation können Sie einen anderen wählen.",
@@ -4649,7 +4674,11 @@
       "defaultCannotRemove": "Der Standard kann nicht entfernt werden. Legen Sie zuerst einen anderen Anbieter als Standard fest.",
       "inUseCannotDelete": "Der verwendete Anbieter kann nicht gelöscht werden. Wechseln Sie zuerst zu einem anderen.",
       "directDefaultCannotDelete": "Beim Verlassen des Routings wird zu diesem Anbieter zurückgewechselt, daher kann er nicht gelöscht werden. Wählen Sie auf der Direkt-Seite zuerst bei einem anderen Anbieter „Zurück zu Direkt und verwenden“.",
-      "noFailover": "Offizielle Konten können nicht in die Failover-Warteschlange aufgenommen werden: Sie verwenden die eigene Anmeldung des Clients und können nicht mit anderen Anbietern rotieren."
+      "noFailover": "Offizielle Konten können nicht in die Failover-Warteschlange aufgenommen werden: Sie verwenden die eigene Anmeldung des Clients und können nicht mit anderen Anbietern rotieren.",
+      "noFailoverProtocol": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, und kann daher nicht in die Warteschlange: Ein Antigravity-Gateway spricht nur ein Protokoll.",
+      "otherProtocolSkipped": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, daher überspringt das Failover ihn: Ein Antigravity-Gateway spricht nur ein Protokoll.",
+      "noStackProtocol": "Nutzt ein anderes Protokoll als der Standardanbieter und kann daher nicht zur Aggregation hinzugefügt werden: Ein Antigravity-Gateway spricht nur ein Protokoll.",
+      "stackProtocolUnpublished": "Nutzt ein anderes Protokoll als der Standardanbieter, daher werden seine Modelle vorerst nicht veröffentlicht. Sie kehren zurück, sobald der Standard wieder ein Anbieter mit demselben Protokoll ist."
     },
     "section": {
       "queue": "Warteschlange · nach Priorität ({{count}})",
@@ -4667,7 +4696,8 @@
       "addedHelp": "Hinzugefügte Anbieter werden alle in die Konfiguration von {{app}} geschrieben; wählen Sie das Modell innerhalb von {{app}}.",
       "addedEmpty": "Noch keine Anbieter hinzugefügt.",
       "available": "Verfügbar · {{count}}",
-      "stackNoDefault": "Noch kein Standardanbieter. Sie wählen einen beim Wechsel zur Aggregation."
+      "stackNoDefault": "Noch kein Standardanbieter. Sie wählen einen beim Wechsel zur Aggregation.",
+      "stackDefaultHelpAgy": "Modelle ohne Präfix gehen an ihn; andere hinzugefügte Anbieter erscheinen in der Modellauswahl von Antigravity mit dem Präfix ccs-, aber nur solche mit demselben Protokoll. Antigravity liest die Modellliste nur beim Start; starte es neu, um hinzugefügte oder entfernte Anbieter zu sehen."
     }
   },
   "routingSettings": {

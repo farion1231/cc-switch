@@ -29,7 +29,7 @@ import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { FormLabel } from "@/components/ui/form";
-import { fieldClass, Input } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
   Select,
@@ -39,26 +39,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { toast } from "@/lib/toast";
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   Download,
@@ -79,6 +65,10 @@ import {
   ModelDropdown,
   type DirectModeFormatNotice,
 } from "./shared";
+import {
+  REASONING_LEVELS as CODEX_REASONING_LEVELS,
+  ReasoningLevelsPicker,
+} from "./shared/ReasoningLevelsPicker";
 import { XaiOAuthSection } from "./XaiOAuthSection";
 import {
   copilotGetModels,
@@ -248,10 +238,6 @@ interface CodexFormFieldsProps {
   // the catalog rows. Codex only; the Stack layout omits it (aggregation settings apply).
   autoReviewModel?: string;
   onAutoReviewModelChange?: (model: string) => void;
-  // Keep the official Fast speed tier on GPT rows mirrored from Codex's bundled
-  // entries: `modelCatalog.officialSpeedTiers`. Native Responses only.
-  officialSpeedTiers?: boolean;
-  onOfficialSpeedTiersChange?: (keep: boolean) => void;
 
   // Speed Test Endpoints
   speedTestEndpoints: EndpointCandidate[];
@@ -284,6 +270,8 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
     model: seed?.model ?? "",
     displayName: seed?.displayName ?? "",
     contextWindow: seed?.contextWindow ?? "",
+    ...(typeof seed?.fast === "boolean" ? { fast: seed.fast } : {}),
+    ...(typeof seed?.lite === "boolean" ? { lite: seed.lite } : {}),
     // Carry native-profile overrides verbatim (not user-editable in the row UI,
     // but must survive load->save so the official catalog fidelity is kept).
     ...(seed?.supportsParallelToolCalls !== undefined
@@ -405,6 +393,8 @@ function catalogRowsMatchModels(
       (row.displayName ?? "") === (incoming.displayName ?? "") &&
       String(row.contextWindow ?? "") ===
         String(incoming.contextWindow ?? "") &&
+      (row.fast ?? null) === (incoming.fast ?? null) &&
+      (row.lite ?? null) === (incoming.lite ?? null) &&
       (row.supportsParallelToolCalls ?? null) ===
         (incoming.supportsParallelToolCalls ?? null) &&
       (row.baseInstructions ?? "") === (incoming.baseInstructions ?? "") &&
@@ -418,231 +408,18 @@ function catalogRowsMatchModels(
   });
 }
 
-// Reasoning effort levels Codex understands, in ascending depth order. The
-// backend drops unknown values, so the UI only offers canonical ones.
-const CODEX_REASONING_LEVELS = [
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-  "ultra",
-] as const;
-
 // Select value standing for "don't write the effort key" (Radix Select items
 // can't use an empty string). Shared by the main and subagent effort pickers.
 const EFFORT_INHERIT = "__inherit__";
+
+// 模型列表每行的 Fast / Lite 下拉（`modelCatalog.models[].fast` / `.lite`）。
+const CATALOG_TIERS = ["fast", "lite"] as const;
+type CatalogTier = (typeof CATALOG_TIERS)[number];
+const TIER_DEFAULT = "__default__";
 // 自动审批模型下拉的「不写覆盖、用 Codex 的默认」（Radix Select 不收空值）。
 const AUTO_REVIEW_DEFAULT = "__codex_default__";
 // Codex 不写覆盖时用的审批模型（codex-rs `DEFAULT_APPROVAL_REVIEW_PREFERRED_MODEL`）。
 const CODEX_AUTO_REVIEW_MODEL = "codex-auto-review";
-
-// Trigger label for the picked levels, kept narrow for the catalog cell. Each
-// run of three or more adjacent canonical levels collapses to "first → last"
-// ("none, low → max" when minimal is skipped); a range never spans a gap, so
-// it can't imply an unpicked level. Non-canonical order stays a plain list.
-export function formatReasoningLevelsLabel(levels: string[]): string {
-  const canonical = CODEX_REASONING_LEVELS as readonly string[];
-  const positions = levels.map((level) => canonical.indexOf(level));
-  const ordered = positions.every(
-    (position, index) =>
-      position >= 0 && (index === 0 || position > positions[index - 1]),
-  );
-  if (!ordered) return levels.join(", ");
-
-  const parts: string[] = [];
-  let runStart = 0;
-  for (let index = 1; index <= levels.length; index++) {
-    if (
-      index < levels.length &&
-      positions[index] === positions[index - 1] + 1
-    ) {
-      continue;
-    }
-    const run = levels.slice(runStart, index);
-    if (run.length >= 3) {
-      parts.push(`${run[0]} → ${run[run.length - 1]}`);
-    } else {
-      parts.push(...run);
-    }
-    runStart = index;
-  }
-  return parts.join(", ");
-}
-
-// Sentinel for the default-level Select: Radix Select forbids empty item
-// values, so "back to Auto" needs a non-empty value mapped to undefined.
-const AUTO_DEFAULT_REASONING_LEVEL = "__auto__";
-
-function ReasoningLevelsEditor({
-  levels,
-  defaultLevel,
-  onLevelsChange,
-  onDefaultLevelChange,
-}: {
-  levels?: string[];
-  defaultLevel?: string;
-  onLevelsChange: (levels: string[] | undefined) => void;
-  onDefaultLevelChange: (level: string | undefined) => void;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const selected = (levels ?? []).filter((level) =>
-    (CODEX_REASONING_LEVELS as readonly string[]).includes(level),
-  );
-
-  const toggleLevel = (level: string) => {
-    const picked = selected.includes(level)
-      ? selected.filter((item) => item !== level)
-      : [...selected, level];
-    // Store in canonical ascending-depth order (not click order): the Codex
-    // picker and the generated catalog both follow array order.
-    const next = (CODEX_REASONING_LEVELS as readonly string[]).filter((item) =>
-      picked.includes(item),
-    );
-    onLevelsChange(next.length > 0 ? next : undefined);
-    if (defaultLevel && !next.includes(defaultLevel)) {
-      onDefaultLevelChange(undefined);
-    }
-  };
-
-  const triggerLabel =
-    selected.length > 0
-      ? formatReasoningLevelsLabel(selected)
-      : t("codexConfig.reasoningLevelsNotSet", {
-          defaultValue: "Not set",
-        });
-
-  // The label may be a range or truncated, so hovering spells out every
-  // picked level plus the default one.
-  const triggerTip =
-    selected.length > 0 ? (
-      <>
-        <div>{selected.join(", ")}</div>
-        {defaultLevel && (
-          <div>
-            {t("codexConfig.defaultReasoningLevelTip", {
-              level: defaultLevel,
-              defaultValue: "Default level: {{level}}",
-            })}
-          </div>
-        )}
-      </>
-    ) : undefined;
-
-  return (
-    <Popover modal open={open} onOpenChange={setOpen}>
-      <HoverTip content={triggerTip}>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            role="combobox"
-            aria-expanded={open}
-            // 和同一行的 Input、Select 同一套外观，行高才对得齐。
-            className={cn(
-              fieldClass,
-              "flex h-8 items-center justify-between gap-1 whitespace-nowrap text-start data-[state=open]:border-ring data-[state=open]:ring-[3px] data-[state=open]:ring-ring/20",
-            )}
-          >
-            <span
-              className={cn("truncate", selected.length === 0 && "text-fg-3")}
-            >
-              {triggerLabel}
-            </span>
-            <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
-          </button>
-        </PopoverTrigger>
-      </HoverTip>
-      <PopoverContent
-        side="bottom"
-        align="start"
-        sideOffset={6}
-        avoidCollisions
-        collisionPadding={8}
-        // Flipping alone can't help when neither side of the trigger has
-        // room for the whole panel (short window, row mid-form): cap it to
-        // the space Radix measured and let the level list scroll instead of
-        // cutting off the bottom, including the default-level picker.
-        className="z-[1000] flex max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] flex-col p-0 border-border"
-      >
-        <Command className="min-h-0 flex-1">
-          <CommandInput
-            placeholder={t("codexConfig.reasoningLevelsSearch", {
-              defaultValue: "Search reasoning levels...",
-            })}
-          />
-          <CommandList>
-            <CommandEmpty>
-              {t("codexConfig.reasoningLevelsEmpty", {
-                defaultValue: "No levels",
-              })}
-            </CommandEmpty>
-            <CommandGroup>
-              {CODEX_REASONING_LEVELS.map((level) => (
-                <CommandItem
-                  key={level}
-                  value={level}
-                  onSelect={() => toggleLevel(level)}
-                >
-                  <Check
-                    className={cn(
-                      "mr-2 h-4 w-4",
-                      selected.includes(level) ? "opacity-100" : "opacity-0",
-                    )}
-                  />
-                  <span className="flex-1">{level}</span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-        {selected.length > 0 && (
-          <div className="shrink-0 border-t border-border p-2">
-            <span className="text-xs text-fg-2">
-              {t("codexConfig.defaultReasoningLevelLabel", {
-                defaultValue: "Default level",
-              })}
-            </span>
-            <Select
-              value={defaultLevel ?? AUTO_DEFAULT_REASONING_LEVEL}
-              onValueChange={(value) =>
-                onDefaultLevelChange(
-                  value === AUTO_DEFAULT_REASONING_LEVEL ? undefined : value,
-                )
-              }
-            >
-              <SelectTrigger className="mt-1 h-8 w-full">
-                <SelectValue
-                  placeholder={t(
-                    "codexConfig.defaultReasoningLevelPlaceholder",
-                    { defaultValue: "Auto" },
-                  )}
-                />
-              </SelectTrigger>
-              {/* Must render above the enclosing z-[1000] popover: the
-                  default SelectContent z-[100] would hide the menu behind
-                  the panel when it flips upward. */}
-              <SelectContent className="z-[1100]">
-                <SelectItem value={AUTO_DEFAULT_REASONING_LEVEL}>
-                  {t("codexConfig.defaultReasoningLevelPlaceholder", {
-                    defaultValue: "Auto",
-                  })}
-                </SelectItem>
-                {selected.map((level) => (
-                  <SelectItem key={level} value={level}>
-                    {level}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-      </PopoverContent>
-    </Popover>
-  );
-}
 
 export function CodexFormFields({
   appId = "codex",
@@ -711,8 +488,6 @@ export function CodexFormFields({
   catalogModels = [],
   autoReviewModel = "",
   onAutoReviewModelChange,
-  officialSpeedTiers = false,
-  onOfficialSpeedTiersChange,
   onCatalogModelsChange,
   speedTestEndpoints,
   customUserAgent,
@@ -1480,47 +1255,6 @@ export function CodexFormFields({
     </div>
   );
 
-  // 保留官方 Fast 档：镜像官方的 GPT 行默认清空速度档，后面接官方账号的中转（如 CPA）才认
-  // service_tier=priority。Chat、Anthropic 转换会把它转给不认的上游，Copilot 走自己的目录，
-  // 都只给原生 Responses；聚合布局不显示（合并目录不看卡上的设置）。
-  // 这一档只加在模型列表的行上：没有列表时既不生成目录、保存也不会存这个设置，开关就锁住并说明。
-  const speedTiersNeedCatalog = autoReviewChoices.length === 0;
-  const officialSpeedTiersToggle = onOfficialSpeedTiersChange &&
-    !isCopilotPreset &&
-    effectiveApiFormat === "openai_responses" && (
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-4">
-          {labelWithHelp(
-            t("codexConfig.officialSpeedTiersLabel", {
-              defaultValue: "保留官方 Fast 档",
-            }),
-            t("codexConfig.officialSpeedTiersHint", {
-              defaultValue:
-                "让模型列表里的 GPT 模型保留官方的 Fast 速度档，Codex 选了 Fast 后请求会带 service_tier=priority。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。Codex 桌面版要登录 ChatGPT 才显示 Fast：在桌面版登录后，打开设置里的「非接管切换时保留官方登录」（或使用路由模式），请求仍发往这张卡；不登录时只有命令行版能用（/fast）。打开后，之前在官方卡下选过的 Fast 会立刻在这家生效。聚合模式下不生效。改完需要重启 Codex。",
-            }),
-            "codexOfficialSpeedTiers",
-          )}
-          <Switch
-            id="codexOfficialSpeedTiers"
-            checked={officialSpeedTiers && !speedTiersNeedCatalog}
-            disabled={speedTiersNeedCatalog}
-            onCheckedChange={onOfficialSpeedTiersChange}
-            aria-label={t("codexConfig.officialSpeedTiersLabel", {
-              defaultValue: "保留官方 Fast 档",
-            })}
-          />
-        </div>
-        {speedTiersNeedCatalog && (
-          <p className="text-xs leading-relaxed text-fg-2">
-            {t("codexConfig.officialSpeedTiersNoList", {
-              defaultValue:
-                "这张卡没有模型列表：Fast 档只加在模型列表里的 GPT 模型上，所以现在打不开。在上面的模型列表里加上 GPT 模型后才能打开。",
-            })}
-          </p>
-        )}
-      </div>
-    );
-
   const upstreamFormatSelect = (
     <div className="space-y-1.5">
       {labelWithHelp(
@@ -1929,7 +1663,7 @@ export function CodexFormFields({
                       defaultValue: "上下文窗口",
                     })}
                   />
-                  <ReasoningLevelsEditor
+                  <ReasoningLevelsPicker
                     levels={row.reasoningLevels}
                     defaultLevel={row.defaultReasoningLevel}
                     onLevelsChange={(levels) =>
@@ -1957,6 +1691,14 @@ export function CodexFormFields({
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </HoverTip>
+                  {!isCopilotPreset &&
+                    effectiveApiFormat === "openai_responses" && (
+                      <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-2">
+                        {CATALOG_TIERS.map((tier) =>
+                          renderCatalogTierSelect(row, index, tier),
+                        )}
+                      </div>
+                    )}
                   <GptContextWindowHint
                     modelId={row.model}
                     contextWindow={row.contextWindow}
@@ -2118,6 +1860,65 @@ export function CodexFormFields({
       </Button>
     </p>
   );
+
+  // 模型列表每行的 Fast / Lite：不选（默认）就不写这个键，两个都默认关（模型列表里的模型
+  // 不带速度档、不用 Lite）。只给原生 Responses：转换协议不认这些字段。
+  const renderCatalogTierSelect = (
+    row: CodexCatalogRow,
+    index: number,
+    tier: CatalogTier,
+  ) => {
+    const label =
+      tier === "fast"
+        ? t("codexConfig.catalogFastLabel", { defaultValue: "Fast" })
+        : t("codexConfig.catalogLiteLabel", { defaultValue: "Lite" });
+    const defaultLabel = t("codexConfig.tierDefaultOff", {
+      defaultValue: "默认（关）",
+    });
+    const value = row[tier];
+    return (
+      <div key={tier} className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5">
+          <span>{label}</span>
+          <HelpTip title={label}>
+            {tier === "fast"
+              ? t("codexConfig.catalogFastHint", {
+                  defaultValue:
+                    "开启后这个模型在 Codex 里可以选 Fast 速度档，请求会带 service_tier=priority；官方 GPT 模型沿用官方的速度档。只有转发官方 ChatGPT 账号的中转（如 CPA）才认，会更快消耗额度；其他上游可能报错或按更高价计费。Codex 桌面版要登录 ChatGPT 才显示 Fast：在桌面版登录后，打开设置里的「非接管切换时保留官方登录」（或使用路由模式），请求仍发往这张卡；不登录时只有命令行版能用（/fast）。之前在官方卡下选过的 Fast 会立刻在这家生效。聚合模式下也生效。改完需要重启 Codex。",
+                })
+              : t("codexConfig.catalogLiteHint", {
+                  defaultValue:
+                    "开启后 Codex 用 Responses Lite 格式请求这个模型：工具定义放进输入、带上全部轮次的推理，用量按包含历史推理计算，不会因为重复估算推理而提前压缩上下文。只有转发官方 ChatGPT 账号的中转认这种格式；其他上游可能丢工具或报错，那就保持默认。改完需要重启 Codex。",
+                })}
+          </HelpTip>
+        </div>
+        <Select
+          value={value === undefined ? TIER_DEFAULT : String(value)}
+          onValueChange={(next) =>
+            handleUpdateCatalogRow(index, {
+              [tier]: next === TIER_DEFAULT ? undefined : next === "true",
+            })
+          }
+        >
+          <SelectTrigger
+            aria-label={label}
+            className="h-7 w-auto gap-1.5 px-2 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={TIER_DEFAULT}>{defaultLabel}</SelectItem>
+            <SelectItem value="true">
+              {t("codexConfig.tierEnabled", { defaultValue: "开启" })}
+            </SelectItem>
+            <SelectItem value="false">
+              {t("codexConfig.tierDisabled", { defaultValue: "关闭" })}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  };
 
   // 子代理推理强度下拉：第一项是不写这个键；值不在已知档位里时原样列出，
   // 免得手写的值被下拉吞掉。
@@ -2594,7 +2395,6 @@ export function CodexFormFields({
             {(shouldShowSpeedTest || isCopilotPreset) && !isXaiOauthPreset && (
               <div className="space-y-3">
                 {upstreamFormatSelect}
-                {officialSpeedTiersToggle}
                 {isAnthropicFormat && anthropicAuthFieldSelect}
                 {isAnthropicFormat && impersonateClaudeCodeToggle}
                 {isAnthropicFormat && maxOutputTokensField}

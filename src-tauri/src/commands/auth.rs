@@ -319,7 +319,11 @@ pub async fn auth_start_login(
                 LoginSurface::Terminal(bin) => {
                     let start = agy_state.0.start_login().await?;
                     if let Err(error) =
-                        crate::commands::agy_account::open_terminal_with_bin(Some(bin)).await
+                        crate::commands::agy_account::open_terminal_with_bin(
+                            Some(bin),
+                            start.exit_status_file.clone(),
+                        )
+                        .await
                     {
                         agy_state.0.cancel_login(&start.flow_id).await;
                         return Err(error);

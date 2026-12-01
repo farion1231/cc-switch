@@ -1873,7 +1873,7 @@ fn direct_submenu_sends_needs_routing_providers_to_the_app_page() {
 }
 
 #[test]
-fn apps_without_route_mode_have_no_direct_header() {
+fn agy_direct_submenu_has_the_direct_header() {
     let app = snapshot(
         AppType::Agy,
         TrayMode::Direct,
@@ -1886,11 +1886,37 @@ fn apps_without_route_mode_have_no_direct_header() {
     assert_eq!(
         texts_of(&children),
         [
+            "直连",
             "Google Official",
             "PackyCode",
             "---",
             "打开 Antigravity 页面"
         ]
+    );
+}
+
+/// 路由模式下官方卡写「官方订阅不经过路由」，只能直连的第三方卡写「只能直连」。
+#[test]
+fn agy_route_submenu_explains_why_cards_cannot_route() {
+    let mut official = entry("google", "Google Official");
+    official.official = true;
+    official.blocked_from_routing = true;
+    let mut custom_ca = entry("ca", "Corp Gateway");
+    custom_ca.blocked_from_routing = true;
+    let app = snapshot(
+        AppType::Agy,
+        TrayMode::Route,
+        vec![entry("packy", "PackyCode"), official, custom_ca],
+    );
+    let children = children_of(&model(&[], &[app]), &AppType::Agy);
+    let texts = texts_of(&children);
+    assert!(
+        texts.contains(&"Google Official（官方订阅不经过路由）".to_string()),
+        "{texts:?}"
+    );
+    assert!(
+        texts.contains(&"Corp Gateway（只能直连）".to_string()),
+        "{texts:?}"
     );
 }
 
@@ -2538,10 +2564,19 @@ fn agy_official_card_hint_shows_only_its_bound_account() {
 }
 
 #[test]
-fn agy_bound_card_quota_is_opt_in_and_reads_that_account() {
-    // 和卡片一样默认不查：`agy -p /usage` 要起 agy
+fn agy_official_card_quota_defaults_on_and_reads_that_account() {
+    // 没存过用量配置的官方卡默认查（自动导入的 default 卡就是这样，4.0.45 起托盘因此一家都不显示）
     assert_eq!(
         tray_usage_source(&AppType::Agy, &agy_official_provider(Some("acct-1"), None)),
+        Some(TrayUsageSource::AgyAccount("acct-1".to_string()))
+    );
+    assert_eq!(
+        tray_usage_source(&AppType::Agy, &agy_official_provider(None, None)),
+        Some(TrayUsageSource::Subscription)
+    );
+    // 用户关掉的不查
+    assert_eq!(
+        tray_usage_source(&AppType::Agy, &agy_official_provider(None, Some(false))),
         None
     );
     assert_eq!(
@@ -2595,4 +2630,36 @@ fn agy_quota_groups_gemini_claude_and_argon_by_their_lowest_left() {
         "Gemini 40% left · Claude/GPT 5% left · Argon 100% left"
     );
     assert!(almost_out);
+}
+
+#[test]
+fn shown_tray_apps_follow_app_page_order_and_visibility() {
+    let settings = crate::settings::AppSettings {
+        app_order: Some(
+            ["opencode", "agy", "codex", "claude"]
+                .map(String::from)
+                .to_vec(),
+        ),
+        visible_apps: Some(crate::settings::VisibleApps {
+            claude_desktop: false,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // OpenCode 是累加式，不进托盘；Claude Desktop 被隐藏；没排过的 Gemini、Grok Build
+    // 跟在默认顺序里它们前一个应用（Codex）之后
+    assert_eq!(
+        shown_tray_apps(&settings),
+        vec![
+            AppType::Agy,
+            AppType::Codex,
+            AppType::Gemini,
+            AppType::GrokBuild,
+            AppType::Claude,
+        ]
+    );
+    assert_eq!(
+        shown_tray_apps(&crate::settings::AppSettings::default()),
+        TRAY_APPS.to_vec()
+    );
 }

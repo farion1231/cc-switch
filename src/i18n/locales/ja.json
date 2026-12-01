@@ -225,9 +225,9 @@
       "agy": {
         "endpointHelp": "空欄なら Google の既定の API を使います。ドメインかパスのプレフィックスまでを入力してください。/v1beta や /v1 は agy が付け足します。",
         "modelHelp": "モデル一覧の表示名を入力してください（「モデル一覧を取得」から選べます）。そのセッションにのみ適用されます。",
-        "keyFieldsHint": "以下は、このカードに切り替えた後の ~/.gemini/config/config.json です。gateway、models、caCertPath はカードと一緒に切り替わり、上のオプションで決まります。ここで変更しても保存されません。それ以外（プラグイン、ユーザー設定など）は agy のグローバル設定で、保存するとすべてのカードに適用されます。",
+        "keyFieldsHint": "gateway、models、caCertPath は上のオプションで決まり、ここで変更しても保存されません。それ以外は agy のグローバル設定で、保存するとすべてのカードに適用されます。デスクトップ版は再起動後に反映されます。",
         "configJson": "設定ファイル（config.json）",
-        "configJsonHint": "agy CLI と Antigravity デスクトップ版の両方がこのファイルを読みます。デスクトップ版は起動時にしか読まないため、保存後に再起動してください。MCP は MCP パネルで管理します。",
+        "configJsonHelp": "このカードに切り替えた後の ~/.gemini/config/config.json です。agy CLI と Antigravity デスクトップ版の両方がこのファイルを読みます。MCP は MCP パネルで管理します。",
         "configJsonInvalid": "config.json は JSON オブジェクトである必要があります",
         "account": "アカウント",
         "accountFollow": "agy の現在のログインに従う",
@@ -242,8 +242,21 @@
         "modelsEmpty": "モデル未設定：agy はこのエンドポイントからモデル一覧を取得します。",
         "defaultModel": "デフォルト",
         "setDefaultModel": "デフォルトにする",
+        "modelOptions": "その他のオプション",
+        "displayName": "表示名",
+        "contextWindow": "コンテキストウィンドウ",
+        "maxOutputTokens": "最大出力",
+        "limitsHelp": "agy がコンテキストを把握しているのは Gemini・GPT・Claude 系のモデルだけです。それ以外のモデル（DeepSeek、Kimi、Qwen など）はコンテキストウィンドウを設定しないと、会話のたびにエラーになります。コンテキストだけを設定した場合、出力は 4096 トークンです。出力上限はコンテキストウィンドウと一緒に設定し、コンテキストは出力の 2 倍以上にしてください。一覧からモデルを選ぶと models.dev から自動入力されます。",
+        "effortVariants": "思考レベル",
+        "effortVariantsHelp": "選んだ段階が、agy のモデルメニューで切り替えられる思考レベルになります。ルーティングまたは集約モードでのみ有効で、直接接続ではまだ反映されません。一覧からモデルを選ぶと自動で入力されます。",
+        "limitInvalid": "コンテキストウィンドウと出力上限は正の整数で入力してください",
+        "outputNeedsContext": "出力上限を設定する場合はコンテキストウィンドウも必要です。出力上限だけだと agy がエラーになります",
+        "contextTooSmall": "コンテキストウィンドウは出力上限の 2 倍以上にしてください。そうしないと agy の会話が毎回失敗します",
+        "contextRequired": "agy はこのモデルを認識しません。コンテキストウィンドウを設定しないと、会話のたびにエラーになります",
+        "modelIssue": "モデル {{model}}：{{reason}}",
         "caCertPath": "CA 証明書（任意）",
-        "caCertPathHelp": "エンドポイントが自己署名証明書や社内証明書を使う場合は、PEM ファイルのパスを入力します。"
+        "caCertPathHelp": "エンドポイントが自己署名証明書や社内証明書を使う場合は、PEM ファイルのパスを入力します。",
+        "caCertDirectOnly": "設定すると、このカードは直接接続のみになり、ルートにも集約にも使えません。"
       },
       "gemini": {
         "model": "モデル",
@@ -2261,9 +2274,13 @@
     "autoReviewModelCodexDefault": "Codex の既定（codex-auto-review）",
     "autoReviewModelMainDefault": "メインモデル自身が承認（既定）",
     "autoReviewModelNoList": "このカードにはモデル一覧がありません。Codex は公式の codex-auto-review で承認しますが、これを受け付けるのは ChatGPT アカウントへ転送する一部の中継だけで、それ以外では 404 になります。上のモデル一覧にモデルを追加すると選べます。",
-    "officialSpeedTiersLabel": "公式の Fast ティアを残す",
-    "officialSpeedTiersHint": "モデル一覧の GPT モデルに公式の Fast 速度ティアを残します。Codex で Fast を選ぶと service_tier=priority が送られます。受け付けるのは公式 ChatGPT アカウントへ転送する中継（CPA など）だけで、利用枠の消費も速くなります。それ以外の上流ではエラーになったり、より高い料金で課金されたりすることがあります。Codex デスクトップ版は ChatGPT にサインインしているときだけ Fast を表示します。デスクトップ版でサインインし、設定の「直接切替時に公式ログインを保持」をオンにすれば（またはルーティングモードを使えば）使え、リクエストは引き続きこのカードに送られます。サインインしていない場合は CLI 版（/fast）でのみ使えます。オンにすると、公式カードで選んだ Fast がこのプロバイダーですぐに有効になります。集約モードでは使われません。変更後は Codex を再起動してください。",
-    "officialSpeedTiersNoList": "このカードにはモデル一覧がありません。Fast ティアはモデル一覧の GPT モデルにだけ付くため、今はオンにできません。上のモデル一覧に GPT モデルを追加するとオンにできます。",
+    "catalogFastLabel": "Fast",
+    "catalogLiteLabel": "Lite",
+    "catalogFastHint": "オンにすると、Codex でこのモデルに Fast 速度ティアを選べるようになり、リクエストに service_tier=priority が付きます。公式 GPT モデルは公式のティアをそのまま使います。受け付けるのは公式 ChatGPT アカウントへ転送する中継（CPA など）だけで、利用枠の消費も速くなります。それ以外の上流ではエラーになったり、より高い料金で課金されたりすることがあります。Codex デスクトップ版は ChatGPT にサインインしているときだけ Fast を表示します。デスクトップ版でサインインし、設定の「直接切替時に公式ログインを保持」をオンにすれば（またはルーティングモードを使えば）使え、リクエストは引き続きこのカードに送られます。サインインしていない場合は CLI 版（/fast）でのみ使えます。公式カードで選んだ Fast はこのプロバイダーですぐに有効になります。集約モードでも有効です。変更後は Codex を再起動してください。",
+    "catalogLiteHint": "オンにすると、Codex はこのモデルに Responses Lite 形式でリクエストします。ツール定義は入力に入り、全ターンの推論が含まれ、使用量は過去の推論を含むものとして計算されるため、推論の二重見積もりでコンテキストが早めに圧縮されることはありません。この形式を受け付けるのは公式 ChatGPT アカウントへ転送する中継だけです。それ以外の上流ではツールが失われたりエラーになったりするので、既定のままにしてください。変更後は Codex を再起動してください。",
+    "tierDefaultOff": "既定（オフ）",
+    "tierEnabled": "有効",
+    "tierDisabled": "無効",
     "modelListHint": "変更後は Codex を再起動してください。",
     "modelListDefaultHelp": "これらのモデルは Codex の /model に表示され、先頭の行がデフォルトモデルです。公式 GPT モデル名の行は公式エントリから生成されるため、表示名・ウィンドウ・思考レベルは反映されません。",
     "addCatalogModel": "手動で追加",
@@ -4557,6 +4574,7 @@
       "routeSwitched": "ルーティング先を {{provider}} に切り替えました。以降の新しいリクエストはこのプロバイダーを使用します。",
       "stackDefaultChanged": "集約のデフォルトを {{provider}} に設定しました。選択済みの集約モデルは引き続き各モデルのプロバイダーを使用します。",
       "clientConfigChanged": "クライアント設定も更新されました。更新後の設定を読み込むには {{app}} を再起動してください。",
+      "agyDesktopModelList": "Antigravity デスクトップ版で新しいモデル一覧を見るには再起動が必要です。",
       "restartHint": "{{app}} の再起動後に反映されます。",
       "failed": "切り替えに失敗しました：{{detail}}"
     },
@@ -4572,6 +4590,7 @@
       "stackOfficialNote": "公式サブスクリプションを使っている場合は、公式アカウントを既定のプロバイダーにしてください。",
       "routeNoteFile": "{{file}} のアドレスとキーを書き換えます。本物のキーは CC Switch に残り、ほかの設定は変わりません。",
       "routeNoteSwitch": "以後「ルーティング」タブでプロバイダーを変えても設定ファイルは書き換えません。",
+      "agyRouteNoteSwitch": "以後、同じプロトコルのプロバイダーに切り替えても設定ファイルは書き換えず、次のリクエストから新しいプロバイダーに送ります。Antigravity デスクトップ版で新しいモデル一覧を見るには再起動が必要です。",
       "routeNoteKeepRunning": "CC Switch を起動したままにしてください。終了時に直接接続へ書き戻し、次回起動時に再接続します。",
       "desktopRouteNoteModels": "Claude Desktop のモデル一覧がルーティング先のモデルに変わります。あとでルーティング先を変えると設定ファイルを書き換えます。",
       "desktopRouteNoteRestart": "{{app}} は起動時にしか設定を読みません。確認後に {{app}} を再起動してください。",
@@ -4595,7 +4614,10 @@
       "needsRouteTitle": "{{provider}} にはルーティングが必要です",
       "needsRouteLead": "{{provider}}：{{reason}}。直接接続で切り替えると {{app}} では使えません。",
       "switchAnyway": "それでも直接切り替える",
-      "routeAndUse": "ルーティングを開始して使う"
+      "routeAndUse": "ルーティングを開始して使う",
+      "agyStackNoteMembers": "{{names}} の計 {{count}} 個のモデルが、ccs- プレフィックス付きで Antigravity のモデル選択に表示されます。",
+      "agyStackNoteOtherProtocol": "{{names}} はデフォルトとプロトコルが異なるため、モデルは公開されません。リストには残ります。",
+      "agyLeaveStackNote": "ccs- で始まる集約モデルは Antigravity のモデル選択から消えます。集約リストは削除されず、集約モードに戻すと復活します。そのいずれかを使用中なら、通常のモデルに切り替えてください。"
     },
     "help": {
       "title": "接続モードの違い",
@@ -4638,10 +4660,13 @@
       "noModels": "モデルなし",
       "direct": "直接接続",
       "hermesManaged": "Hermes 管理",
-      "defaultModel": "既定モデル {{model}}"
+      "defaultModel": "既定モデル {{model}}",
+      "otherProtocol": "プロトコルが異なる"
     },
     "reason": {
       "noRoute": "公式サブスクリプションはルーティングを通りません。直接接続に戻すと使えます。",
+      "noRouteNoKey": "API キーを入れていないカードは直接接続のみです。",
+      "noRouteCaCert": "カスタム CA 証明書を使うカードは直接接続のみです。ルーティングは上流への接続にその証明書を使いません。",
       "noStack": "公式サブスクリプションは集約では使えません。",
       "officialStack": "公式アカウントは既定にだけでき、集約には追加できません。",
       "defaultWhileRouting": "ルーティング中は、転送先のプロバイダーがそのまま既定になります。集約に切り替えるときに別のプロバイダーを選べます。",
@@ -4649,7 +4674,11 @@
       "defaultCannotRemove": "既定のプロバイダーは削除できません。先にほかを既定にしてください。",
       "inUseCannotDelete": "使用中のプロバイダーは削除できません。先にほかへ切り替えてください。",
       "directDefaultCannotDelete": "ルーティングを終了するとこのプロバイダーに戻るため、削除できません。先に直接接続ページでほかのプロバイダーの「直接接続に戻して使う」を選んでください。",
-      "noFailover": "公式アカウントはフェイルオーバーキューに入れられません。クライアント自身のログインを使うため、ほかと交代できません。"
+      "noFailover": "公式アカウントはフェイルオーバーキューに入れられません。クライアント自身のログインを使うため、ほかと交代できません。",
+      "noFailoverProtocol": "ルーティング中のプロバイダーとプロトコルが異なるため、キューに追加できません。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
+      "otherProtocolSkipped": "ルーティング中のプロバイダーとプロトコルが異なるため、フェイルオーバーでは飛ばされます。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
+      "noStackProtocol": "デフォルトのプロバイダーとプロトコルが異なるため、集約に追加できません。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
+      "stackProtocolUnpublished": "デフォルトのプロバイダーとプロトコルが異なるため、このモデルは今は公開されません。同じプロトコルのプロバイダーをデフォルトに戻すと復活します。"
     },
     "section": {
       "queue": "キュー · 優先順（{{count}}）",
@@ -4667,7 +4696,8 @@
       "addedHelp": "追加したプロバイダーはすべて {{app}} の設定に書き込まれます。モデルは {{app}} の中で選びます。",
       "addedEmpty": "まだプロバイダーを追加していません。",
       "available": "追加できるもの · {{count}}",
-      "stackNoDefault": "既定のプロバイダーはまだありません。集約に切り替えるときに選びます。"
+      "stackNoDefault": "既定のプロバイダーはまだありません。集約に切り替えるときに選びます。",
+      "stackDefaultHelpAgy": "プレフィックスのないモデルはすべてここに送られます。追加した他のプロバイダーは ccs- プレフィックス付きで Antigravity のモデル選択に表示され、同じプロトコルのものだけが対象です。Antigravity はモデル一覧を起動時にしか読まないため、追加・削除後は再起動してください。"
     }
   },
   "routingSettings": {

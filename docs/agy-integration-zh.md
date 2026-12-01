@@ -38,10 +38,16 @@ agy（CLI 和 Antigravity 桌面版）启动时读 `~/.gemini/config/config.json
 - **关键字段**是顶层 `gateway`、`models`（`live/floor.rs` 的 `AGY_FLOOR_TOP`），独有字段是 `caCertPath`。切换时清掉关键字段、写目标卡的，再撤掉上一张卡带进来、值没被改过的独有字段；其余字节原样保留。写入走 `AppWrite`（首写备份、写锁、意图日志）。
 - **第三方卡**投影成网关（`live/project/agy.rs`）：地址去掉末尾的 `/v1beta` 或 `/v1`（agy 自己拼）；没填地址用 `https://generativelanguage.googleapis.com`；`genai` 协议自动加 `x-goog-api-key` 头（agy 一律发 `Authorization: Bearer`，只认这个头的中转靠它兜底）；`models` 只在卡上填了模型 ID 时写，没填由 agy 向网关的 `/v1beta/models` 或 `/v1/models` 自己取。
 - **官方卡**什么都不投影：清掉网关，agy 回到 Google 登录。绑了授权中心账号的官方卡，切换前先把 agy 的登录换成那个号。live 文件不存在时切到官方卡不会替它建空文件。
-- 行的形状沿用旧版（`env.GEMINI_API_KEY`、`env.GOOGLE_GEMINI_BASE_URL`），网关独有的选项放在行的 `gateway` 对象（`wireProtocol`、`models`、`defaultModel`、`customHeaders`、`caCertPath`）。旧卡 `config.model.name` 里的显示名网关不认，不投影。
+- 行的形状沿用旧版（`env.GEMINI_API_KEY`、`env.GOOGLE_GEMINI_BASE_URL`），网关独有的选项放在行的 `gateway` 对象（`wireProtocol`、`models`、`defaultModel`、`modelOptions`、`customHeaders`、`caCertPath`）。
+- **模型选项**：行里 `gateway.modelOptions` 按模型 ID 存 agy `models.list[]` 条目上的同名字段（单独一个键，旧版前端把它当未知键原样保留），表单里是每个模型行的展开项（显示名、上下文、输出上限）。实测 agy 1.5.20：
+  - `supportsThinking: true`：agy 才认启动参数 `--effort`，只有 low / medium / high（xhigh、max 拒绝），不带时默认 low；openai 协议发 `reasoning_effort`，genai 协议发 `thinkingConfig.thinkingLevel`（默认档发 `thinkingBudget: 1024`）。**运行中改不了**：网关模型不论什么 ID（含 Gemini / GPT / Claude）、标不标都是 `/effort` 报 `Effort isn't adjustable`，`/model` 没有强度条，桌面版 2.36.0 的模型菜单也没有档位；`supportedThinkingLevels`、`thinkingLevels`、`thinkingLevel`、`thinkingBudget` 等字段和「显示名 (High)」写法都试过，无效。不标时 agy 不发强度，按供应商默认（DeepSeek 默认就思考、强度 high），所以标了反而默认压到 low。表单因此不提供这个开关：手写的 `supportsThinking` 和其他不认识的键一样原样保留，投影、导入、`agy_direct` 校验照旧支持；等 agy 让网关模型运行中可调再加回界面。
+  - `displayName`：`agy models` 和选择器里显示的名字。
+  - `maxTokens` / `maxOutputTokens`：上下文总长和输出上限。agy 只按模型 ID 里的 `gemini` / `gpt` / `claude`（不分大小写、子串即可，`anthropic/claude-…`、`my-gpt-proxy` 都算）认出模型族、自带上下文；其余（实测 DeepSeek、Kimi、Qwen、GLM、Grok、o3、Llama、Mistral、MiniMax、豆包、Gemma 等）不写 `maxTokens` 时不论哪种协议，每次对话都报 `maxMessageTokens must be positive`、请求根本不发出，所以前端对这类模型要求必填上下文；只写上下文不写输出上限时输出只给 4096。只写输出上限同样报 `maxMessageTokens must be positive`；上下文不到输出的 2 倍也报（64000 / 32000 可以，48000 / 32000 不行），所以前端提交和 `agy_direct` 都按「上下文 ≥ 输出 × 2」拦，投影时没有上下文就不写输出上限。从列表选模型时按 models.dev 补，输出超过上下文一半的按一半补。
+  - 没列模型、由 agy 自己向网关取列表时这些都标不了，只能先列出来。agy 不认的字段（如随手写的 `bogusField`）直接忽略。
+- **请求头**：表单用通用的请求头编辑器编辑 `gateway.customHeaders`；genai 协议下自动补的 `x-goog-api-key` 导入时去掉、不显示，用户自己填了同名头时以用户的为准。
 - 当前卡指针存在设备级的 `current_provider_agy`；在用的卡删不掉。live 里已有网关时，首启导入成一张第三方卡（`category: custom`）。深链接 `enabled=true` 导入后直接切过去。
 - CLI 每次启动都读这个文件；**桌面版只在启动时读**，切换后要重启桌面版。已经运行的 agy 进程不会热切换。
-- 托盘和 Gemini CLI 一样一行列供应商卡，点了直接切换；绑号的官方卡同时切 agy 登录，标题旁显示所绑账号，开了官方额度才查额度（只有 agy 现在登着的号会真的起 agy 查）。
+- 托盘和 Gemini CLI 一样一行列供应商卡，点了直接切换；绑号的官方卡同时切 agy 登录，标题旁显示所绑账号，官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度，在卡片的用量配置里关掉就不查（只有 agy 现在登着的号会真的起 agy 查，别的号显示最后一次查到的）。
 
 「打开终端」：
 

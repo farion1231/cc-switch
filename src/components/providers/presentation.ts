@@ -94,12 +94,67 @@ export interface ProviderSection {
   items: { provider: Provider; presentation: CardPresentation }[];
 }
 
-/** 走路由时不能用的官方订阅（Codex 官方账号可以，靠客户端自己的登录）。 */
+/**
+ * Antigravity 只能直连的第三方卡：没填 Key，或用了自定义 CA 证书（代理连上游不带用户的
+ * CA）。返回原因的文案 key；同后端 `agy_direct::can_route`。
+ */
+function agyDirectOnlyReason(app: AppId, provider: Provider): string | null {
+  if (app !== "agy" || isOfficialAccount(app, provider)) return null;
+  const settings = provider.settingsConfig as {
+    env?: { GEMINI_API_KEY?: unknown };
+    gateway?: { caCertPath?: unknown };
+  };
+  const text = (value: unknown) =>
+    typeof value === "string" ? value.trim() : "";
+  if (!text(settings?.env?.GEMINI_API_KEY))
+    return "providerCard.reason.noRouteNoKey";
+  if (text(settings?.gateway?.caCertPath))
+    return "providerCard.reason.noRouteCaCert";
+  return null;
+}
+
+/** Antigravity 卡的上游协议（同后端 `row_wire_protocol`）：没写就是 genai。 */
+export function agyWireProtocol(provider: Provider): "genai" | "openai" {
+  const gateway = (provider.settingsConfig as { gateway?: unknown })?.gateway;
+  const protocol =
+    gateway && typeof gateway === "object"
+      ? (gateway as { wireProtocol?: unknown }).wireProtocol
+      : undefined;
+  return protocol === "openai" ? "openai" : "genai";
+}
+
+/**
+ * Antigravity 的故障转移队列只收和路由那家同协议的卡（同后端 `same_wire_protocol`）：
+ * agy 一个网关只讲一种协议，代理不转格式。不知道路由那家时不拦。
+ */
+function otherWireProtocol(
+  app: AppId,
+  route: Provider | undefined,
+  provider: Provider,
+): boolean {
+  return (
+    app === "agy" &&
+    route !== undefined &&
+    agyWireProtocol(route) !== agyWireProtocol(provider)
+  );
+}
+
+/**
+ * 走路由时不能用的卡：官方订阅（Codex 官方账号可以，靠客户端自己的登录），以及
+ * Antigravity 只能直连的卡。
+ */
 export function blockedFromRouting(app: AppId, provider: Provider): boolean {
   return (
-    isOfficialAccount(app, provider) &&
-    !supportsOfficialProxyTakeover(app, provider)
+    (isOfficialAccount(app, provider) &&
+      !supportsOfficialProxyTakeover(app, provider)) ||
+    agyDirectOnlyReason(app, provider) !== null
   );
+}
+
+/** [`blockedFromRouting`] 的卡为什么不能路由。 */
+function noRouteReason(app: AppId, provider: Provider, t: TFunction): string {
+  const agy = agyDirectOnlyReason(app, provider);
+  return agy ? t(agy) : t("providerCard.reason.noRoute");
 }
 
 // ─── 切换式应用（Claude Code / Codex / Gemini CLI / Grok Build）──────────────
@@ -144,6 +199,11 @@ export interface SwitchModeInput {
   failoverOn: boolean;
   /** 队列里的 id，按优先级 */
   queue: string[];
+  /**
+   * 正在路由的那家（取自没被搜索过滤的全部供应商）。Antigravity 的队列按它的协议拦卡，
+   * 别的应用用不到
+   */
+  routeProvider?: Provider;
   /** 聚合名单（含默认那家）：id → 发布的模型数 */
   stackMembers: Map<string, number>;
   /** 需要路由的原因（悬停「需要路由」时的说明） */
@@ -205,6 +265,7 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     routeId,
     failoverOn,
     queue,
+    routeProvider,
     stackMembers,
     actions,
   } = input;
@@ -319,14 +380,17 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
   }
 
   if (view === "route") {
-    const noRoute = t("providerCard.reason.noRoute");
     if (active === "route" && !failoverOn) {
       return [
         {
           key: "all",
           items: providers.map((p) => {
             if (blockedFromRouting(app, p))
-              return blocked(p, t("providerCard.action.routeHere"), noRoute);
+              return blocked(
+                p,
+                t("providerCard.action.routeHere"),
+                noRouteReason(app, p, t),
+              );
             const chips = officialOnly(p);
             if (p.id === routeId) {
               return {
@@ -388,6 +452,17 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
                   label: `P${index + 1}`,
                   tone: "outline" as const,
                 },
+                // 入队之后路由换了协议：还在队列里，但请求不会转给它
+                ...(otherWireProtocol(app, routeProvider, p)
+                  ? [
+                      {
+                        key: "otherProtocol",
+                        label: t("providerCard.chip.otherProtocol"),
+                        tone: "warning" as const,
+                        title: t("providerCard.reason.otherProtocolSkipped"),
+                      },
+                    ]
+                  : []),
               ],
               showHealth: input.serviceRunning,
               buttons: [
@@ -412,13 +487,23 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
         .filter((p) => !queue.includes(p.id))
         .map((p) => {
           if (blockedFromRouting(app, p))
-            return blocked(p, t("providerCard.action.addToQueue"), noRoute);
+            return blocked(
+              p,
+              t("providerCard.action.addToQueue"),
+              noRouteReason(app, p, t),
+            );
           // Codex 官方账号卡能路由，但后端不让它进队列（靠客户端自己的登录，不能和别家轮换）
           if (!supportsFailover(app, p))
             return blocked(
               p,
               t("providerCard.action.addToQueue"),
               t("providerCard.reason.noFailover"),
+            );
+          if (otherWireProtocol(app, routeProvider, p))
+            return blocked(
+              p,
+              t("providerCard.action.addToQueue"),
+              t("providerCard.reason.noFailoverProtocol"),
             );
           return {
             provider: p,
@@ -464,7 +549,10 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
             return {
               provider: p,
               presentation: {
-                chips: [{ ...chip.official(), title: noRoute }],
+                // Antigravity 只能直连的第三方卡没有「官方」徽标可挂原因，只置灰
+                chips: isOfficialAccount(app, p)
+                  ? [{ ...chip.official(), title: noRouteReason(app, p, t) }]
+                  : officialOnly(p),
                 dim: true,
                 buttons: [],
               } satisfies CardPresentation,
@@ -489,6 +577,10 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     return p && !blockedFromRouting(app, p) ? p.id : null;
   })();
   const defaultProvider = providers.find((p) => p.id === defaultId);
+  // 协议按默认那家比：搜索把它过滤掉时，正在聚合就用路由那家（同一个指针）
+  const protocolRef =
+    defaultProvider ??
+    (on && routeProvider?.id === routeId ? routeProvider : undefined);
   // 行上的主操作只有名单的添加 / 移除；「设为默认」在「更多」菜单里：进了聚合当场生效，
   // 在直连时只记下选择（切换时的确认框里还能改）。正在路由时不能点：默认和路由目标是同一个
   // 指针，改了就是当场换路由
@@ -556,7 +648,18 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     return {
       provider: p,
       presentation: {
-        chips: [modelsChip(p)],
+        // Antigravity：和默认那家协议不同的成员留在名单里，但不发布模型（同后端
+        // `stack::agy_unpublished_reason`），换回同协议的默认后恢复
+        chips: [
+          otherWireProtocol(app, protocolRef, p)
+            ? {
+                key: "otherProtocol",
+                label: t("providerCard.chip.otherProtocol"),
+                tone: "warning" as const,
+                title: t("providerCard.reason.stackProtocolUnpublished"),
+              }
+            : modelsChip(p),
+        ],
         menuItems: setDefaultItems(p),
         buttons: [
           {
@@ -573,10 +676,18 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     .filter((p) => p.id !== defaultId && !memberIds.includes(p.id))
     .map((p) => {
       if (blockedFromRouting(app, p)) {
+        const agy = agyDirectOnlyReason(app, p);
         return blocked(
           p,
           t("providerCard.action.add"),
-          t("providerCard.reason.noStack"),
+          t(agy ?? "providerCard.reason.noStack"),
+        );
+      }
+      if (otherWireProtocol(app, protocolRef, p)) {
+        return blocked(
+          p,
+          t("providerCard.action.add"),
+          t("providerCard.reason.noStackProtocol"),
         );
       }
       if (official(p)) {
@@ -624,7 +735,9 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
         body: t(
           app === "claude-desktop"
             ? "providerCard.section.stackDefaultHelpDesktop"
-            : "providerCard.section.stackDefaultHelp",
+            : app === "agy"
+              ? "providerCard.section.stackDefaultHelpAgy"
+              : "providerCard.section.stackDefaultHelp",
         ),
       },
       emptyText: t("providerCard.section.stackNoDefault"),

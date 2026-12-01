@@ -1,7 +1,12 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { FormLabel } from "@/components/ui/form";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -15,6 +20,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
+import { useCommittableRef } from "@/hooks/useLatestRef";
+import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
 import {
   fetchModelsForConfig,
   showFetchModelsError,
@@ -24,48 +32,121 @@ import {
   FetchedModelPicker,
   type FetchedModelSelection,
 } from "./FetchedModelPicker";
+import { fillAgyModel, metadataFilledAnything } from "./modelMetadataFill";
+import { RequestHeadersEditor } from "./RequestHeadersEditor";
+import { normalizeRequestHeaders } from "./helpers/requestHeaders";
 import { ModelDropdown } from "./shared";
+import { ReasoningLevelsPicker } from "./shared/ReasoningLevelsPicker";
 
 /** 没填地址的 Key 卡走 Google 自己的 Gemini API（同后端 `GOOGLE_GEMINI_API_URL`） */
 const GOOGLE_GEMINI_API_URL = "https://generativelanguage.googleapis.com";
 
+/** agy 的上下文至少要是输出上限的这么多倍，否则每次对话都报错（同后端 `agy_direct`） */
+const MIN_CONTEXT_TO_OUTPUT_RATIO = 2;
+
 export type AgyWireProtocol = "genai" | "openai";
 
-/** 模型列表的一行：多一个只在前端用的行 id，删行时输入框不串位。 */
+/** 推理强度变体的档位（同后端 `EFFORT_LEVELS`）；genai 只有前三档 */
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+const GENAI_EFFORT_LEVELS = ["low", "medium", "high"] as const;
+type EffortLevel = (typeof EFFORT_LEVELS)[number];
+
+const isEffortLevel = (value: unknown): value is EffortLevel =>
+  typeof value === "string" &&
+  (EFFORT_LEVELS as readonly string[]).includes(value);
+
+/**
+ * 模型列表的一行：多一个只在前端用的行 id，删行时输入框不串位。可选项写进行的
+ * `gateway.modelOptions[<模型 ID>]`，投影成 agy `models.list[]` 条目上的同名字段。
+ */
 export interface AgyModelRow {
   rowId: string;
   id: string;
+  /** `displayName`：agy 选择器里显示的名字 */
+  displayName?: string;
+  /** `maxTokens`：上下文总长（输入框的字符串） */
+  maxTokens?: string;
+  /** `maxOutputTokens`：输出上限；agy 不认识的模型族不填只有 4096 */
+  maxOutputTokens?: string;
+  /**
+   * `effortVariants`：路由模式下发布成 `<模型>@<档位>` 的档位（有档位时不再发布原模型），
+   * 代理去掉标记、覆盖强度。
+   * 换成 genai 后用不到的 xhigh / max 照旧保留（后端发布时跳过），换回 openai 还在。
+   */
+  effortVariants?: EffortLevel[];
+  /** `defaultEffort`：这个模型是默认模型时，路由下默认选的档位；没选后端按 medium、high、第一个取 */
+  defaultEffort?: EffortLevel;
+  /**
+   * 这个模型选项里表单不管的键，原样写回。`supportsThinking` 也在这里：
+   * agy 1.5.20 打开它只是默认发 low、运行中（/effort、桌面版）调不了，
+   * 表单不提供开关，手写的值照旧保留；要固定强度用路由模式的 `effortVariants`。
+   */
+  extra?: Record<string, unknown>;
 }
 
 let nextRowId = 0;
 
-function modelRow(id = ""): AgyModelRow {
+function modelRow(
+  id = "",
+  fields: Omit<AgyModelRow, "rowId" | "id"> = {},
+): AgyModelRow {
   nextRowId += 1;
-  return { rowId: `agy-model-${nextRowId}`, id };
+  return { rowId: `agy-model-${nextRowId}`, id, ...fields };
 }
 
 /**
- * 供应商行 `gateway` 对象的表单草稿。表单不管的键（`customHeaders` 等）原样放在 `rest`，
- * 保存时写回，不因为编辑一次就丢掉。
+ * 供应商行 `gateway` 对象的表单草稿。表单不管的键原样放在 `rest`，保存时写回，
+ * 不因为编辑一次就丢掉。
  */
 export interface AgyGatewayDraft {
   wireProtocol: AgyWireProtocol;
   /** 模型 ID，第一行是默认模型 */
   models: AgyModelRow[];
+  /** `customHeaders`；genai 协议下后端自动补 `x-goog-api-key`，不在这里显示 */
+  headers: Record<string, string>;
   caCertPath: string;
   rest: Record<string, unknown>;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+function rowFields(options: unknown): Omit<AgyModelRow, "rowId" | "id"> {
+  if (!isRecord(options)) return {};
+  const {
+    displayName,
+    maxTokens,
+    maxOutputTokens,
+    effortVariants,
+    defaultEffort,
+    ...extra
+  } = options;
+  const limit = (value: unknown) =>
+    typeof value === "number" && value > 0 ? String(value) : undefined;
+  return {
+    displayName: typeof displayName === "string" ? displayName : undefined,
+    maxTokens: limit(maxTokens),
+    maxOutputTokens: limit(maxOutputTokens),
+    effortVariants: Array.isArray(effortVariants)
+      ? EFFORT_LEVELS.filter((level) => effortVariants.includes(level))
+      : undefined,
+    defaultEffort: isEffortLevel(defaultEffort) ? defaultEffort : undefined,
+    extra: Object.keys(extra).length > 0 ? extra : undefined,
+  };
+}
+
 export function agyGatewayFromSettings(settings: unknown): AgyGatewayDraft {
-  const raw =
-    settings && typeof settings === "object"
-      ? (settings as Record<string, unknown>).gateway
-      : undefined;
-  const gateway =
-    raw && typeof raw === "object" && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : {};
-  const { wireProtocol, models, defaultModel, caCertPath, ...rest } = gateway;
+  const raw = isRecord(settings) ? settings.gateway : undefined;
+  const gateway = isRecord(raw) ? raw : {};
+  const {
+    wireProtocol,
+    models,
+    defaultModel,
+    modelOptions,
+    customHeaders,
+    caCertPath,
+    ...rest
+  } = gateway;
   const ids = Array.isArray(models)
     ? models.filter((id): id is string => typeof id === "string" && !!id.trim())
     : [];
@@ -74,9 +155,17 @@ export function agyGatewayFromSettings(settings: unknown): AgyGatewayDraft {
     ids.splice(ids.indexOf(defaultModel), 1);
     ids.unshift(defaultModel);
   }
+  const options = isRecord(modelOptions) ? modelOptions : {};
+  const headers: Record<string, string> = {};
+  if (isRecord(customHeaders)) {
+    for (const [name, headerValue] of Object.entries(customHeaders)) {
+      if (typeof headerValue === "string") headers[name] = headerValue;
+    }
+  }
   return {
     wireProtocol: wireProtocol === "openai" ? "openai" : "genai",
-    models: ids.map((id) => modelRow(id)),
+    models: ids.map((id) => modelRow(id, rowFields(options[id.trim()]))),
+    headers,
     caCertPath: typeof caCertPath === "string" ? caCertPath : "",
     rest,
   };
@@ -92,6 +181,82 @@ export function agyModelIds(draft: AgyGatewayDraft): string[] {
   return ids;
 }
 
+/** 输入框里的数字：空串是没填（undefined），不是正整数是 NaN。 */
+function parseLimit(text: string | undefined): number | undefined {
+  const trimmed = text?.trim() ?? "";
+  if (!trimmed) return undefined;
+  return /^\d+$/.test(trimmed) && Number(trimmed) > 0
+    ? Number(trimmed)
+    : Number.NaN;
+}
+
+export type AgyModelIssue =
+  | "limitInvalid"
+  | "outputNeedsContext"
+  | "contextTooSmall"
+  | "contextRequired";
+
+/** 每种问题的提示文案 */
+export const AGY_MODEL_ISSUE_KEYS: Record<AgyModelIssue, string> = {
+  limitInvalid: "provider.form.agy.limitInvalid",
+  outputNeedsContext: "provider.form.agy.outputNeedsContext",
+  contextTooSmall: "provider.form.agy.contextTooSmall",
+  contextRequired: "provider.form.agy.contextRequired",
+};
+
+/**
+ * agy 1.5.20 只按模型 ID 里的这几个词认出模型族、自带上下文长度；
+ * 其余模型没写 `maxTokens` 时每次对话都报 `maxMessageTokens must be positive`。
+ */
+const AGY_KNOWN_FAMILY = /gemini|gpt|claude/i;
+
+/** 一行的上下文 / 输出上限不合 agy 的要求时返回原因（i18n key 的末段）。 */
+export function agyModelRowIssue(row: AgyModelRow): AgyModelIssue | null {
+  const context = parseLimit(row.maxTokens);
+  const output = parseLimit(row.maxOutputTokens);
+  if (Number.isNaN(context) || Number.isNaN(output)) return "limitInvalid";
+  if (context === undefined) {
+    if (output !== undefined) return "outputNeedsContext";
+    const id = row.id.trim();
+    return !id || AGY_KNOWN_FAMILY.test(id) ? null : "contextRequired";
+  }
+  if (output === undefined) return null;
+  return context < output * MIN_CONTEXT_TO_OUTPUT_RATIO
+    ? "contextTooSmall"
+    : null;
+}
+
+/** 草稿里第一行有问题的模型，提交前拦下。 */
+export function agyGatewayIssue(
+  draft: AgyGatewayDraft,
+): { model: string; issue: AgyModelIssue } | null {
+  for (const row of draft.models) {
+    if (!row.id.trim()) continue;
+    const issue = agyModelRowIssue(row);
+    if (issue) return { model: row.id.trim(), issue };
+  }
+  return null;
+}
+
+function rowOptions(row: AgyModelRow): Record<string, unknown> | undefined {
+  const options: Record<string, unknown> = { ...row.extra };
+  const displayName = row.displayName?.trim();
+  if (displayName) options.displayName = displayName;
+  for (const [key, text] of [
+    ["maxTokens", row.maxTokens],
+    ["maxOutputTokens", row.maxOutputTokens],
+  ] as const) {
+    const value = parseLimit(text);
+    if (value !== undefined && !Number.isNaN(value)) options[key] = value;
+  }
+  const levels = row.effortVariants?.filter(isEffortLevel) ?? [];
+  if (levels.length > 0) options.effortVariants = levels;
+  if (row.defaultEffort && levels.includes(row.defaultEffort)) {
+    options.defaultEffort = row.defaultEffort;
+  }
+  return Object.keys(options).length > 0 ? options : undefined;
+}
+
 /** 草稿 → 行的 `gateway` 对象；全是默认值时返回 undefined，不往行里多写一个空对象 */
 export function agyGatewayToSettings(
   draft: AgyGatewayDraft,
@@ -102,7 +267,19 @@ export function agyGatewayToSettings(
   if (ids.length > 0) {
     gateway.models = ids;
     gateway.defaultModel = ids[0];
+    const modelOptions: Record<string, unknown> = {};
+    for (const id of ids) {
+      // 同一 ID 填了两行时取第一行，和 agyModelIds 的去重一致
+      const row = draft.models.find((other) => other.id.trim() === id);
+      const options = row && rowOptions(row);
+      if (options) modelOptions[id] = options;
+    }
+    if (Object.keys(modelOptions).length > 0) {
+      gateway.modelOptions = modelOptions;
+    }
   }
+  const headers = normalizeRequestHeaders(draft.headers);
+  if (Object.keys(headers).length > 0) gateway.customHeaders = headers;
   const caCertPath = draft.caCertPath.trim();
   if (caCertPath) gateway.caCertPath = caCertPath;
   return Object.keys(gateway).length > 0 ? gateway : undefined;
@@ -128,16 +305,26 @@ export function AgyGatewayFields({
   const { t } = useTranslation();
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetching, setIsFetching] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  // 请求头和 CA 证书极少用到，收在「高级选项」里；填过的打开时直接展开（只展开，不自动收起）
+  const hasAdvancedValue =
+    Object.keys(value.headers).length > 0 || value.caCertPath.trim() !== "";
+  const [advancedExpanded, setAdvancedExpanded] = useState(hasAdvancedValue);
+  useEffect(() => {
+    if (hasAdvancedValue) setAdvancedExpanded(true);
+  }, [hasAdvancedValue]);
+  // 元数据补全可能晚到，补的时候按最新的草稿改；commit 先写 ref 再通知父组件
+  const [valueRef, commit] = useCommittableRef(value, onChange);
+  const metadataBaseUrl = baseUrl.trim() || GOOGLE_GEMINI_API_URL;
 
   const handleFetch = useCallback(() => {
-    const url = baseUrl.trim() || GOOGLE_GEMINI_API_URL;
     if (!apiKey.trim()) {
       showFetchModelsError(null, t, { hasApiKey: false, hasBaseUrl: true });
       return;
     }
     setIsFetching(true);
     fetchModelsForConfig(
-      url,
+      metadataBaseUrl,
       apiKey,
       false,
       undefined,
@@ -161,36 +348,98 @@ export function AgyGatewayFields({
         showFetchModelsError(err, t);
       })
       .finally(() => setIsFetching(false));
-  }, [apiKey, baseUrl, value.wireProtocol, t]);
+  }, [apiKey, metadataBaseUrl, value.wireProtocol, t]);
 
-  const setRows = (models: AgyModelRow[]) => onChange({ ...value, models });
-  const updateRow = (rowId: string, id: string) =>
-    setRows(
-      value.models.map((row) => (row.rowId === rowId ? { ...row, id } : row)),
+  const fillModelMetadata = useModelMetadataFill({
+    baseUrl: metadataBaseUrl,
+    presets: () => [],
+    prefetch: fetchedModels.length > 0,
+  });
+  const fillRow = (rowId: string, id: string, silent?: boolean) =>
+    fillModelMetadata(
+      id,
+      (metadata) => {
+        const current = valueRef.current;
+        const row = current.models.find((other) => other.rowId === rowId);
+        // 补全晚到时这一行可能已经删了或改成别的模型
+        if (!row || row.id.trim() !== id) return false;
+        const filled = fillAgyModel(row, metadata, EFFORT_LEVELS);
+        if (!metadataFilledAnything(row, filled)) return false;
+        const next = {
+          ...current,
+          models: current.models.map((other) =>
+            other.rowId === rowId ? filled : other,
+          ),
+        };
+        commit(next);
+        return true;
+      },
+      { silent },
     );
+
+  // 按 ref 里最新的草稿改：同一次点击连着改两次（改档位、清默认档位）时后一次不覆盖前一次。
+  const setRows = (models: AgyModelRow[]) =>
+    commit({ ...valueRef.current, models });
+  const updateRow = (rowId: string, patch: Partial<AgyModelRow>) =>
+    setRows(
+      valueRef.current.models.map((row) =>
+        row.rowId === rowId ? { ...row, ...patch } : row,
+      ),
+    );
+  const effortLevels: readonly EffortLevel[] =
+    value.wireProtocol === "openai" ? EFFORT_LEVELS : GENAI_EFFORT_LEVELS;
+  // 当前协议用不到的档位（genai 下的 xhigh / max）不在下拉里，改选时照旧保留。
+  const setEffortVariants = (
+    row: AgyModelRow,
+    picked: string[] | undefined,
+  ) => {
+    const chosen = new Set<string>([
+      ...(row.effortVariants ?? []).filter(
+        (level) => !effortLevels.includes(level),
+      ),
+      ...(picked ?? []),
+    ]);
+    updateRow(row.rowId, {
+      effortVariants: EFFORT_LEVELS.filter((level) => chosen.has(level)),
+    });
+  };
+  const toggleExpanded = (rowId: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowId)) next.delete(rowId);
+      else next.add(rowId);
+      return next;
+    });
 
   // 弹窗里勾选的增删：新勾的追加到末尾，取消勾选的移除
   const applyFetchedModels = ({ add, remove }: FetchedModelSelection) => {
     const kept = value.models.filter((row) => !remove.includes(row.id.trim()));
     const existing = new Set(kept.map((row) => row.id.trim()));
-    setRows([
-      ...kept,
-      ...add.filter((id) => !existing.has(id)).map((id) => modelRow(id)),
-    ]);
+    const added = add
+      .filter((id) => !existing.has(id))
+      .map((id) => modelRow(id));
+    setRows([...kept, ...added]);
+    // 弹窗里已经显示过这些参数，补完不再提示
+    for (const row of added) fillRow(row.rowId, row.id, true);
   };
 
   return (
     <>
       <div className="space-y-2">
-        <Label htmlFor="agy-wire-protocol">
-          {t("provider.form.agy.protocol")}
-        </Label>
+        <div className="flex items-center gap-0.5">
+          <Label htmlFor="agy-wire-protocol">
+            {t("provider.form.agy.protocol")}
+          </Label>
+          <HelpTip title={t("provider.form.agy.protocol")}>
+            {t("provider.form.agy.protocolHelp")}
+          </HelpTip>
+        </div>
         <Select
           value={value.wireProtocol}
           onValueChange={(next) => {
             // Radix Select 在表单里可能回报空串，忽略
             if (next !== "genai" && next !== "openai") return;
-            onChange({ ...value, wireProtocol: next });
+            commit({ ...value, wireProtocol: next });
           }}
         >
           <SelectTrigger id="agy-wire-protocol">
@@ -205,9 +454,6 @@ export function AgyGatewayFields({
             </SelectItem>
           </SelectContent>
         </Select>
-        <p className="text-caption text-fg-2">
-          {t("provider.form.agy.protocolHelp")}
-        </p>
       </div>
 
       <div className="space-y-3">
@@ -225,9 +471,7 @@ export function AgyGatewayFields({
               onApply={applyFetchedModels}
               onFetch={handleFetch}
               isFetching={isFetching}
-              metadataSource={{
-                baseUrl: baseUrl.trim() || GOOGLE_GEMINI_API_URL,
-              }}
+              metadataSource={{ baseUrl: metadataBaseUrl }}
             />
             <Button
               type="button"
@@ -248,84 +492,240 @@ export function AgyGatewayFields({
           </p>
         ) : (
           <div className="space-y-2">
-            {value.models.map((row, index) => (
-              <div key={row.rowId} className="flex items-center gap-1">
-                <Input
-                  value={row.id}
-                  onChange={(event) => updateRow(row.rowId, event.target.value)}
-                  placeholder="gemini-3.8-flash"
-                  aria-label={t("provider.form.agy.models")}
-                  autoComplete="off"
-                  className="flex-1"
-                />
-                {fetchedModels.length > 0 && (
-                  <ModelDropdown
-                    models={fetchedModels}
-                    onSelect={(id) => updateRow(row.rowId, id)}
-                  />
-                )}
-                {index === 0 ? (
-                  <span className="w-16 shrink-0 text-center text-xs font-medium text-fg-2">
-                    {t("provider.form.agy.defaultModel")}
-                  </span>
-                ) : (
-                  <HoverTip content={t("provider.form.agy.setDefaultModel")}>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="w-16 shrink-0"
-                      aria-label={t("provider.form.agy.setDefaultModel")}
-                      onClick={() =>
-                        setRows([
-                          row,
-                          ...value.models.filter(
-                            (other) => other.rowId !== row.rowId,
-                          ),
-                        ])
+            {value.models.map((row, index) => {
+              const isExpanded = expanded.has(row.rowId);
+              const issue = agyModelRowIssue(row);
+              return (
+                <div key={row.rowId} className="space-y-2">
+                  <div className="flex items-center gap-1">
+                    <HoverTip content={t("provider.form.agy.modelOptions")}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t("provider.form.agy.modelOptions")}
+                        aria-expanded={isExpanded}
+                        className={cn(issue && "text-destructive")}
+                        onClick={() => toggleExpanded(row.rowId)}
+                      >
+                        <ChevronRight
+                          className={cn(
+                            "h-4 w-4 transition-transform",
+                            isExpanded && "rotate-90",
+                          )}
+                        />
+                      </Button>
+                    </HoverTip>
+                    <Input
+                      value={row.id}
+                      onChange={(event) =>
+                        updateRow(row.rowId, { id: event.target.value })
                       }
-                    >
-                      <ArrowUp className="h-4 w-4" />
-                    </Button>
-                  </HoverTip>
-                )}
-                <HoverTip content={t("common.delete")}>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t("common.delete")}
-                    onClick={() =>
-                      setRows(
-                        value.models.filter(
-                          (other) => other.rowId !== row.rowId,
-                        ),
-                      )
-                    }
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </HoverTip>
-              </div>
-            ))}
+                      onBlur={(event) => {
+                        const id = event.target.value.trim();
+                        if (id) fillRow(row.rowId, id);
+                      }}
+                      placeholder="gemini-3.8-flash"
+                      aria-label={t("provider.form.agy.models")}
+                      autoComplete="off"
+                      className="flex-1"
+                    />
+                    {fetchedModels.length > 0 && (
+                      <ModelDropdown
+                        models={fetchedModels}
+                        onSelect={(id) => {
+                          updateRow(row.rowId, { id });
+                          fillRow(row.rowId, id);
+                        }}
+                      />
+                    )}
+                    {index === 0 ? (
+                      <span className="w-16 shrink-0 text-center text-xs font-medium text-fg-2">
+                        {t("provider.form.agy.defaultModel")}
+                      </span>
+                    ) : (
+                      <HoverTip
+                        content={t("provider.form.agy.setDefaultModel")}
+                      >
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="w-16 shrink-0"
+                          aria-label={t("provider.form.agy.setDefaultModel")}
+                          onClick={() =>
+                            setRows([
+                              row,
+                              ...value.models.filter(
+                                (other) => other.rowId !== row.rowId,
+                              ),
+                            ])
+                          }
+                        >
+                          <ArrowUp className="h-4 w-4" />
+                        </Button>
+                      </HoverTip>
+                    )}
+                    <HoverTip content={t("common.delete")}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t("common.delete")}
+                        onClick={() =>
+                          setRows(
+                            value.models.filter(
+                              (other) => other.rowId !== row.rowId,
+                            ),
+                          )
+                        }
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </HoverTip>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="ml-10 space-y-2 border-l border-border pl-3">
+                      <div className="hidden grid-cols-4 gap-2 px-1 text-xs font-medium text-fg-2 sm:grid">
+                        <span>{t("provider.form.agy.displayName")}</span>
+                        <span className="flex items-center gap-0.5">
+                          {t("provider.form.agy.contextWindow")}
+                          <HelpTip title={t("provider.form.agy.contextWindow")}>
+                            {t("provider.form.agy.limitsHelp")}
+                          </HelpTip>
+                        </span>
+                        <span>{t("provider.form.agy.maxOutputTokens")}</span>
+                        <span className="flex items-center gap-0.5">
+                          {t("provider.form.agy.effortVariants")}
+                          <HelpTip
+                            title={t("provider.form.agy.effortVariants")}
+                          >
+                            {t("provider.form.agy.effortVariantsHelp")}
+                          </HelpTip>
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                        <Input
+                          value={row.displayName ?? ""}
+                          onChange={(event) =>
+                            updateRow(row.rowId, {
+                              displayName: event.target.value,
+                            })
+                          }
+                          placeholder={t("provider.form.agy.displayName")}
+                          aria-label={t("provider.form.agy.displayName")}
+                          autoComplete="off"
+                        />
+                        <Input
+                          value={row.maxTokens ?? ""}
+                          onChange={(event) =>
+                            updateRow(row.rowId, {
+                              maxTokens: event.target.value,
+                            })
+                          }
+                          inputMode="numeric"
+                          placeholder="1048576"
+                          aria-label={t("provider.form.agy.contextWindow")}
+                          autoComplete="off"
+                        />
+                        <Input
+                          value={row.maxOutputTokens ?? ""}
+                          onChange={(event) =>
+                            updateRow(row.rowId, {
+                              maxOutputTokens: event.target.value,
+                            })
+                          }
+                          inputMode="numeric"
+                          placeholder="65536"
+                          aria-label={t("provider.form.agy.maxOutputTokens")}
+                          autoComplete="off"
+                        />
+                        <ReasoningLevelsPicker
+                          options={effortLevels}
+                          levels={row.effortVariants}
+                          defaultLevel={row.defaultEffort}
+                          // 默认档位只对默认模型（第一行）有用
+                          onDefaultLevelChange={
+                            index === 0
+                              ? (level) =>
+                                  updateRow(row.rowId, {
+                                    defaultEffort: isEffortLevel(level)
+                                      ? level
+                                      : undefined,
+                                  })
+                              : undefined
+                          }
+                          onLevelsChange={(levels) =>
+                            setEffortVariants(row, levels)
+                          }
+                          ariaLabel={t("provider.form.agy.effortVariants")}
+                        />
+                      </div>
+                      {issue && (
+                        <p className="text-caption text-destructive">
+                          {t(AGY_MODEL_ISSUE_KEYS[issue])}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="agy-ca-cert">{t("provider.form.agy.caCertPath")}</Label>
-        <Input
-          id="agy-ca-cert"
-          type="text"
-          value={value.caCertPath}
-          onChange={(e) => onChange({ ...value, caCertPath: e.target.value })}
-          placeholder="/path/to/ca.pem"
-          autoComplete="off"
-        />
-        <p className="text-caption text-fg-2">
-          {t("provider.form.agy.caCertPathHelp")}
-        </p>
-      </div>
+      <Collapsible
+        open={advancedExpanded}
+        onOpenChange={setAdvancedExpanded}
+        className="rounded-lg border border-border p-4"
+      >
+        <CollapsibleTrigger asChild>
+          <Button
+            type="button"
+            variant={null}
+            size="sm"
+            className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+          >
+            {advancedExpanded ? (
+              <ChevronDown className="h-4 w-4" />
+            ) : (
+              <ChevronRight className="h-4 w-4" />
+            )}
+            {t("providerForm.advancedOptionsToggle")}
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="space-y-4 pt-2">
+          <RequestHeadersEditor
+            headers={value.headers}
+            onHeadersChange={(headers) => commit({ ...value, headers })}
+          />
+
+          <div className="space-y-2">
+            <div className="flex items-center gap-0.5">
+              <Label htmlFor="agy-ca-cert">
+                {t("provider.form.agy.caCertPath")}
+              </Label>
+              <HelpTip title={t("provider.form.agy.caCertPath")}>
+                {t("provider.form.agy.caCertPathHelp")}
+              </HelpTip>
+            </div>
+            <Input
+              id="agy-ca-cert"
+              type="text"
+              value={value.caCertPath}
+              onChange={(e) => commit({ ...value, caCertPath: e.target.value })}
+              placeholder="/path/to/ca.pem"
+              autoComplete="off"
+            />
+            {/* 后果留在页面上：代理连上游不带用户的 CA，填了就只能直连 */}
+            <p className="text-caption text-fg-2">
+              {t("provider.form.agy.caCertDirectOnly")}
+            </p>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     </>
   );
 }
