@@ -21,8 +21,28 @@ pub struct ProviderPermit {
 /// Codex Official requests carry the selected account's native Authorization
 /// header. Reusing that request against another account card would cross the
 /// account boundary, so these cards must never participate in provider retry.
+///
+/// Antigravity 的官方卡、没填 Key 或用了自定义 CA 的卡只能直连（`agy_direct::can_route`），
+/// 当不了路由，也就进不了队列。
 pub(crate) fn provider_supports_failover(app_type: &AppType, provider: &Provider) -> bool {
-    *app_type != AppType::Codex || !crate::proxy::providers::is_codex_official_provider(provider)
+    match app_type {
+        AppType::Codex => !crate::proxy::providers::is_codex_official_provider(provider),
+        AppType::Agy => crate::services::provider::agy_direct::can_route(provider),
+        _ => true,
+    }
+}
+
+/// 队列里的 `provider` 能不能接 `route`（路由那家）的请求。Antigravity 一个网关只讲一种协议
+/// （genai 或 OpenAI Chat，写在客户端的契约里），代理不转格式，协议不同的卡收到的请求体根本
+/// 不对，所以跳过。别的应用不受限。
+pub(crate) fn same_wire_protocol(
+    app_type: &AppType,
+    route: &Provider,
+    provider: &Provider,
+) -> bool {
+    use crate::live::project::agy::row_wire_protocol;
+    *app_type != AppType::Agy
+        || row_wire_protocol(&route.settings_config) == row_wire_protocol(&provider.settings_config)
 }
 
 /// 供应商路由器
@@ -103,7 +123,11 @@ impl ProviderRouter {
                 .run_blocking(move |db| db.get_failover_providers(&app))
                 .await?;
             for provider in providers {
-                if !provider_supports_failover(app_type, &provider) {
+                if !provider_supports_failover(app_type, &provider)
+                    || current_provider
+                        .as_ref()
+                        .is_some_and(|route| !same_wire_protocol(app_type, route, &provider))
+                {
                     continue;
                 }
                 total_providers += 1;
@@ -530,6 +554,68 @@ mod tests {
                 .map(|provider| provider.id.as_str())
                 .collect::<Vec<_>>(),
             vec!["fallback"]
+        );
+    }
+
+    fn agy_card(id: &str, sort: usize, settings: serde_json::Value) -> Provider {
+        let mut provider = Provider::with_id(id.to_string(), id.to_string(), settings, None);
+        provider.sort_index = Some(sort);
+        provider
+    }
+
+    /// agy 一个网关一种协议：队列里只有和路由那家同协议、能当路由的卡接请求。
+    #[tokio::test]
+    #[serial]
+    async fn agy_failover_keeps_only_routable_cards_of_the_route_protocol() {
+        let _home = temp_home();
+        let db = Arc::new(Database::memory().unwrap());
+        let genai =
+            |url: &str| json!({"env": {"GEMINI_API_KEY": "k", "GOOGLE_GEMINI_BASE_URL": url}});
+        let mut official = agy_card("google", 0, json!({"env": {}}));
+        official.category = Some("official".into());
+        let cards = [
+            agy_card(
+                "deepseek",
+                1,
+                json!({"env": {"GEMINI_API_KEY": "k",
+                    "GOOGLE_GEMINI_BASE_URL": "https://api.deepseek.com/v1"},
+                    "gateway": {"wireProtocol": "openai"}}),
+            ),
+            official,
+            agy_card(
+                "keyless",
+                2,
+                json!({"env": {"GOOGLE_GEMINI_BASE_URL": "https://k.test"}}),
+            ),
+            agy_card("rc", 3, genai("https://rc.test")),
+            agy_card("packy", 4, genai("https://packy.test")),
+        ];
+        for card in &cards {
+            db.save_provider(&AppType::Agy, card).unwrap();
+            db.add_to_failover_queue(&AppType::Agy, &card.id).unwrap();
+        }
+        db.set_current_provider(&AppType::Agy, "packy").unwrap();
+        let mut config = db.get_proxy_config_for_app(&AppType::Agy).await.unwrap();
+        config.auto_failover_enabled = true;
+        db.update_proxy_config_for_app(config).await.unwrap();
+
+        let router = ProviderRouter::new(db.clone());
+        let ids = |providers: Vec<Provider>| {
+            providers
+                .into_iter()
+                .map(|provider| provider.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(router.select_providers(&AppType::Agy).await.unwrap()),
+            ["rc", "packy"]
+        );
+
+        // 路由换到 openai 那家：只剩它自己
+        db.set_current_provider(&AppType::Agy, "deepseek").unwrap();
+        assert_eq!(
+            ids(router.select_providers(&AppType::Agy).await.unwrap()),
+            ["deepseek"]
         );
     }
 

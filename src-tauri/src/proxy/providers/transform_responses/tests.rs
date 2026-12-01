@@ -3035,3 +3035,51 @@ fn test_build_usage_cache_tokens_without_input_output() {
     assert_eq!(result["cache_read_input_tokens"], json!(60));
     assert_eq!(result["cache_creation_input_tokens"], json!(20));
 }
+
+#[test]
+fn demote_mid_conversation_system_messages_keeps_leading_and_tool_outputs_adjacent() {
+    let mut result = json!({
+        "model": "gemini-4-hydrogen",
+        "instructions": "You are Claude Code.",
+        "input": [
+            { "role": "system", "content": [{ "type": "input_text", "text": "leading" }] },
+            { "role": "user", "content": [{ "type": "input_text", "text": "hello" }] },
+            { "type": "function_call", "call_id": "call_1", "name": "read", "arguments": "{}" },
+            { "role": "system", "content": [{ "type": "input_text", "text": "between" }] },
+            { "type": "function_call_output", "call_id": "call_1", "output": "ok" },
+            { "role": "system", "content": [{ "type": "input_text", "text": "" }] },
+            { "role": "system", "content": "" },
+            { "role": "system", "content": [{ "type": "input_text", "text": "tail" }] }
+        ]
+    });
+
+    demote_mid_conversation_system_messages(&mut result);
+
+    assert_eq!(result["instructions"], "You are Claude Code.");
+    assert_eq!(
+        result["input"],
+        json!([
+            { "role": "system", "content": [{ "type": "input_text", "text": "leading" }] },
+            { "role": "user", "content": [{ "type": "input_text", "text": "hello" }] },
+            { "type": "function_call", "call_id": "call_1", "name": "read", "arguments": "{}" },
+            { "type": "function_call_output", "call_id": "call_1", "output": "ok" },
+            { "role": "user", "content": [{ "type": "input_text", "text": "between" }] },
+            { "role": "user", "content": [{ "type": "input_text", "text": "tail" }] }
+        ])
+    );
+}
+
+#[test]
+fn demote_mid_conversation_system_messages_leaves_requests_without_mid_system_untouched() {
+    let original = json!({
+        "model": "gemini-4-hydrogen",
+        "instructions": "You are Claude Code.",
+        "input": [
+            { "role": "system", "content": [{ "type": "input_text", "text": "leading" }] },
+            { "role": "user", "content": [{ "type": "input_text", "text": "hello" }] }
+        ]
+    });
+    let mut result = original.clone();
+    demote_mid_conversation_system_messages(&mut result);
+    assert_eq!(result, original);
+}

@@ -230,22 +230,26 @@ fn pathext_prefers_cmd_over_exe(pathext: Option<&str>) -> bool {
 }
 
 /// 同一目录里 `<tool>.cmd` 和 `<tool>.exe` 并存时，命令行敲 `<tool>` 只会按 PATHEXT
-/// 顺序命中其中一个，另一个被遮住。调用方只对已知是同一处安装多出来的入口用它
-/// （Hermes 换成 `.exe` 启动器后留下的旧 `hermes.cmd`，#8839）。
+/// 顺序命中其中一个，另一个被遮住。返回遮住 `path` 的那个同目录兄弟（没有则 `None`）。
 #[cfg(any(target_os = "windows", test))]
-fn shadowed_by_pathext_sibling(path: &Path, pathext: Option<&str>) -> bool {
-    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
-        return false;
-    };
+fn pathext_shadowing_sibling(path: &Path, pathext: Option<&str>) -> Option<std::path::PathBuf> {
+    let ext = path.extension().and_then(|ext| ext.to_str())?;
     let cmd_first = pathext_prefers_cmd_over_exe(pathext);
     let shadowing_ext = if ext.eq_ignore_ascii_case("cmd") && !cmd_first {
         "exe"
     } else if ext.eq_ignore_ascii_case("exe") && cmd_first {
         "cmd"
     } else {
-        return false;
+        return None;
     };
-    path.with_extension(shadowing_ext).is_file()
+    Some(path.with_extension(shadowing_ext)).filter(|sibling| sibling.is_file())
+}
+
+/// `path` 是否被同目录的 PATHEXT 兄弟遮住。调用方只对已知是同一处安装多出来的入口用它
+/// （Hermes 的 bin 目录里 `hermes.cmd` 与 `hermes.exe` 并存，#8839 / #9931）。
+#[cfg(any(target_os = "windows", test))]
+fn shadowed_by_pathext_sibling(path: &Path, pathext: Option<&str>) -> bool {
+    pathext_shadowing_sibling(path, pathext).is_some()
 }
 
 pub(super) fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::path::PathBuf> {
@@ -509,6 +513,20 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             push_unique_path(&mut search_paths, home.join(".bun").join("bin"));
         }
     }
+    if tool == "pi" {
+        if let Some(agent_dir) = std::env::var_os("PI_CODING_AGENT_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+        {
+            push_unique_path(&mut search_paths, agent_dir.join("bin"));
+        }
+        if !home.as_os_str().is_empty() {
+            push_unique_path(
+                &mut search_paths,
+                home.join(".pi").join("agent").join("bin"),
+            );
+        }
+    }
     if !home.as_os_str().is_empty() {
         push_unique_path(&mut search_paths, home.join(".local/bin"));
         push_unique_path(&mut search_paths, home.join(".npm-global/bin"));
@@ -604,6 +622,11 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
                 // Antigravity CLI official install.ps1 location.
                 push_unique_path(&mut search_paths, local_data.join("agy").join("bin"));
             }
+        }
+        if tool == "agy" && !home.as_os_str().is_empty() {
+            // The Antigravity desktop installer ships `agy.exe` here without
+            // adding it to PATH (#10105).
+            push_unique_path(&mut search_paths, home.join(".gemini").join("bin"));
         }
         if let Some(appdata) = dirs::data_dir() {
             push_unique_path(&mut search_paths, appdata.join("npm"));
@@ -704,12 +727,12 @@ fn windows_runnable_sibling_for_extensionless_tool(path: &Path) -> Option<std::p
         .find(|candidate| candidate.is_file())
 }
 
-/// Pi ships only through npm, but PyPI has an unrelated Python 2 package also named
-/// `pi` whose console script lands in a Python `Scripts` dir as `pi.exe`. That file is
-/// never the Pi coding agent: probing it reports a Python traceback as "installed but
-/// broken", and uninstall would target it (#9267). Only pip's own layout is matched
-/// (`<tool>.exe` directly inside a `Scripts` dir); npm writes `.cmd` shims, so a custom
-/// npm prefix under some `Scripts` folder is left alone.
+/// Pi ships via npm and its managed installer (both using `.cmd`/script launchers on Windows),
+/// while PyPI has an unrelated Python 2 package also named `pi` whose console script lands in
+/// a Python `Scripts` dir as `pi.exe`. That file is never the Pi coding agent: probing it
+/// reports a Python traceback as "installed but broken", and uninstall would target it (#9267).
+/// Only pip's own layout is matched (`<tool>.exe` directly inside a `Scripts` dir); npm writes
+/// `.cmd` shims, so a custom npm prefix under some `Scripts` folder is left alone.
 #[cfg(any(target_os = "windows", test))]
 fn is_foreign_pip_launcher(tool: &str, path: &Path) -> bool {
     tool == "pi"
@@ -773,15 +796,27 @@ fn windows_preferred_tool_executable(tool: &str, path: &Path) -> Option<std::pat
     )
 }
 
+/// `where` 在同一目录里按文件名顺序列出（`hermes.cmd` 排在 `hermes.exe` 前），不按
+/// PATHEXT；命令行实际执行的是 PATHEXT 靠前的那个，所以先换成遮住它的同目录兄弟，
+/// 兄弟不可探测时再退回 `where` 给的这一行（#9931）。
 #[cfg(target_os = "windows")]
-fn windows_preferred_path_default(tool: &str, raw: &str) -> Option<std::path::PathBuf> {
+fn windows_preferred_path_default(
+    tool: &str,
+    raw: &str,
+    pathext: Option<&str>,
+) -> Option<std::path::PathBuf> {
     raw.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .filter(|line| {
             !is_windows_app_execution_alias_dir(Path::new(line).parent().unwrap_or(Path::new("")))
         })
-        .find_map(|line| windows_preferred_tool_executable(tool, Path::new(line)))
+        .find_map(|line| {
+            let path = Path::new(line);
+            pathext_shadowing_sibling(path, pathext)
+                .and_then(|sibling| windows_preferred_tool_executable(tool, &sibling))
+                .or_else(|| windows_preferred_tool_executable(tool, path))
+        })
 }
 
 #[cfg(target_os = "windows")]
@@ -1099,14 +1134,48 @@ fn first_abs_path_line(raw: &str) -> Option<&str> {
     raw.lines().map(str::trim).find(|l| l.starts_with('/'))
 }
 
-/// 从 `env` 输出里取 `PATH=` 那行的值。要求值以 `/` 开头——PATH 首段必是绝对路径，
-/// 这条约束顺带跳过"某个多行值的环境变量恰好有一行以 `PATH=` 开头"的污染，
-/// 与 `first_abs_path_line` 对交互式 shell 噪音的容错同理。
 #[cfg(not(target_os = "windows"))]
-fn path_line_from_env_output(raw: &str) -> Option<&str> {
-    raw.lines()
-        .filter_map(|line| line.strip_prefix("PATH="))
-        .find(|value| value.starts_with('/'))
+const LOGIN_ENV_MARKER: &str = "\0__CC_SWITCH_ENV__\0";
+
+#[cfg(not(target_os = "windows"))]
+#[derive(Default)]
+pub(super) struct LoginShellEnv {
+    pub(super) path: Option<String>,
+    pub(super) vars: Vec<(String, String)>,
+}
+
+#[cfg(not(target_os = "windows"))]
+fn parse_login_shell_env_output(raw: &str) -> Option<LoginShellEnv> {
+    let (_, records) = raw.split_once(LOGIN_ENV_MARKER)?;
+    let mut env = LoginShellEnv::default();
+    for (key, value) in records
+        .split('\0')
+        .filter_map(|entry| entry.split_once('='))
+    {
+        if !value.starts_with('/') {
+            continue;
+        }
+        match key {
+            "PATH" => env.path = Some(value.to_owned()),
+            "VP_HOME" | "VP_BIN_DIR" | "VP_DATA_DIR" | "VP_CACHE_DIR" | "XDG_DATA_HOME"
+            | "XDG_CONFIG_HOME" | "XDG_CACHE_HOME" | "XDG_STATE_HOME" => {
+                env.vars.push((key.to_owned(), value.to_owned()));
+            }
+            _ => {}
+        }
+    }
+    Some(env)
+}
+
+/// 只补齐当前进程环境里缺失的登录 shell 变量，避免覆盖终端启动（如 `pnpm dev`）或测试里
+/// 显式设置的会话覆盖；调用方再通过 `apply_extra_env` 覆盖应用配置目录等强约束变量。
+#[cfg(not(target_os = "windows"))]
+pub(super) fn apply_login_shell_vars(cmd: &mut std::process::Command, vars: &[(String, String)]) {
+    for (key, value) in vars {
+        if std::env::var_os(key).is_none() {
+            cmd.env(key, value);
+        }
+    }
 }
 
 /// 合并两段 PATH：`primary` 全部保留在前，`extra` 中未出现过的段按序追加。
@@ -1124,32 +1193,10 @@ pub(crate) fn merge_path_segments(primary: &str, extra: &str) -> String {
     merged.join(":")
 }
 
-/// 用与 `resolve_path_default` 相同的登录 shell 解析用户的真实 PATH，
-/// 供 `run_tool_lifecycle_silently` 注入给安装/升级脚本，也供
-/// `run_detected_tool_command_with_timeout` 注入给运行时调用的 CLI。
-///
-/// **要解决的不对称**：探测阶段（`try_get_version` / `resolve_path_default`）跑的是
-/// `$SHELL -lic`，会读 `.zshrc`/`.zprofile`，看得到 nvm / homebrew / volta；而执行阶段
-/// 是非登录 `bash -c`，继承的是 launchd 给 GUI App 的 PATH，通常只有
-/// `/usr/bin:/bin:/usr/sbin:/sbin`。锚定命令自己用绝对路径调用执行体，本不受这条影响
-/// ——但有两类漏网：
-/// 1. **执行体在内部再 spawn 第三方 CLI**：`grok update` 靠 `npm view` 查最新版本
-///    （见 `grok_native_update_command`），npm 又是 `#!/usr/bin/env node` 脚本；
-///    未来任何 self-update 内部调 node/git/python 同理。
-/// 2. **install 分支的 `<官方 installer> || npm i -g <pkg>@latest`**：`||` 右侧是裸命令，
-///    窄 PATH 下必然 exit 127，等于没有兜底。
-///
-/// 把执行阶段的 PATH 拉平到探测阶段的水平，一次消除这两类。
-///
-/// **用 `/usr/bin/env` 而不是 `echo $PATH`**：`$PATH` 在 fish 里是 list 类型，
-/// `"$PATH"` 展开成空格分隔而非冒号分隔；`env` 打印的则是子进程的真实环境，
-/// 任何 shell 下格式都正确。写绝对路径又绕过了 alias / function / PATH 三重不确定性
-/// （交互式 shell 会加载用户 alias）。
-///
-/// 解析不到（含超过 `deadline`）时返回 `None`，调用方保持原有行为（不注入），
-/// 不引入新的失败模式。
+/// 从登录 shell 读取 PATH 和 Vite+ 的目录配置，供 GUI 启动的 CLI 子进程使用。
+/// Homebrew 安装的 Vite+ shim 缺少这些目录时，可能把 `pi list` 当成 `vp list`（#9960）。
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn login_shell_path(deadline: Option<CommandDeadline>) -> Option<String> {
+pub(super) fn login_shell_env(deadline: Option<CommandDeadline>) -> Option<LoginShellEnv> {
     use std::process::{Command, Stdio};
     let shell = std::env::var("SHELL")
         .ok()
@@ -1158,9 +1205,14 @@ pub(crate) fn login_shell_path(deadline: Option<CommandDeadline>) -> Option<Stri
     let flag = default_flag_for_shell(&shell);
     let mut cmd = Command::new(shell);
     cmd.arg(flag)
-        .arg("/usr/bin/env")
-        // 与 `resolve_path_default` 相同：交互式 rc 不能读到继承来的 stdin，
-        // 也不能因持有控制终端被作业控制停住。
+        // ENVIRON includes exported variables and preserves fish's colon-separated PATH.
+        // NUL separates records even on macOS versions without env -0.
+        .arg(
+            r#"exec /usr/bin/env awk 'BEGIN {
+            printf "%c__CC_SWITCH_ENV__%c", 0, 0
+            for (key in ENVIRON) printf "%s=%s%c", key, ENVIRON[key], 0
+        }'"#,
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1170,21 +1222,26 @@ pub(crate) fn login_shell_path(deadline: Option<CommandDeadline>) -> Option<Stri
     if !out.status.success() {
         return None;
     }
-    let raw = decode_command_output(&out.stdout);
-    Some(path_line_from_env_output(&raw)?.to_string())
+    parse_login_shell_env_output(&decode_command_output(&out.stdout))
 }
 
-/// [`login_shell_path`] 的进程级缓存：GUI 启动后 PATH 不会再变，解析一次、全进程共用
-/// （MCP 连通性检测、Codex 模型目录探测）。限时 10 秒，免得卡住的 shell 配置让每次调用都等；
-/// 第一次调用会阻塞，异步代码里放进 `spawn_blocking`。
+/// [`login_shell_env`] 的进程级缓存：GUI 启动后登录 shell 环境不会再变，解析一次、全进程共用。
+/// 限时 10 秒，免得卡住的 shell 配置让每次调用都等；第一次调用会阻塞，异步代码里放进 `spawn_blocking`。
+#[cfg(not(target_os = "windows"))]
+pub(super) fn cached_login_shell_env() -> Option<&'static LoginShellEnv> {
+    static LOGIN_SHELL_ENV: std::sync::LazyLock<Option<LoginShellEnv>> =
+        std::sync::LazyLock::new(|| {
+            login_shell_env(CommandDeadline::from_timeout(Some(
+                std::time::Duration::from_secs(10),
+            )))
+        });
+    LOGIN_SHELL_ENV.as_ref()
+}
+
+/// [`login_shell_env`] 的 PATH 视图（MCP 连通性检测、Codex 模型目录探测复用）。
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn cached_login_shell_path() -> Option<String> {
-    static LOGIN_SHELL_PATH: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
-        login_shell_path(CommandDeadline::from_timeout(Some(
-            std::time::Duration::from_secs(10),
-        )))
-    });
-    LOGIN_SHELL_PATH.clone()
+    cached_login_shell_env().and_then(|env| env.path.clone())
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -1313,7 +1370,8 @@ pub(super) fn resolve_path_default_entry(
     // `where` lists every match on PATH in order. Skip entries that cannot be
     // safely probed (App Execution Aliases and Desktop GUI executables) and keep
     // looking so a later real CLI can still be the PATH default.
-    let Some(preferred) = windows_preferred_path_default(tool, &raw) else {
+    let pathext = std::env::var("PATHEXT").ok();
+    let Some(preferred) = windows_preferred_path_default(tool, &raw, pathext.as_deref()) else {
         return Ok(None);
     };
     let Some(real) = std::fs::canonicalize(&preferred).ok() else {
@@ -1376,6 +1434,9 @@ pub(super) fn run_probe_version_command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(env) = cached_login_shell_env() {
+        apply_login_shell_vars(&mut cmd, &env.vars);
+    }
     isolate_child_process_group(&mut cmd);
     let child = cmd.spawn().map_err(|e| e.to_string())?;
     wait_child_output(
@@ -1499,7 +1560,7 @@ pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> 
     let current_path = effective_path_string();
     #[cfg(not(target_os = "windows"))]
     let current_path = install_probe_base_path(
-        cached_login_shell_path().as_deref(),
+        cached_login_shell_env().and_then(|env| env.path.as_deref()),
         &effective_path_os().unwrap_or_default(),
     );
 
@@ -1572,9 +1633,14 @@ pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation
     if let Some(default) = path_default
         .filter(|path| path.is_file() && !located.iter().any(|install| &install.real == path))
     {
+        // 默认入口是 canonicalize 过的真身，Windows 上带 `\\?\` 前缀，展示时去掉。
+        #[cfg(target_os = "windows")]
+        let shown = windows_shell_compatible_path(&default);
+        #[cfg(not(target_os = "windows"))]
+        let shown = default.clone();
         locations.push(ToolInstallLocation {
             source: infer_install_source_for_tool(tool, &default, &default),
-            path: default.display().to_string(),
+            path: shown.display().to_string(),
             is_path_default: true,
         });
     }

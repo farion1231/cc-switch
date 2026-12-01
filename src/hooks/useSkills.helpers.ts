@@ -2,8 +2,24 @@ import type {
   InstalledSkill,
   SkillAppSyncOutcome,
   SkillDiscoveryResult,
+  SkillRepo,
   SkillUpdateOutcome,
 } from "@/lib/api/skills";
+
+/** 仓库配置也可能被数据库恢复或云同步替换，不能只靠本页的 mutation 使缓存失效。 */
+export function skillRepoConfigKey(repos: SkillRepo[]): string {
+  return JSON.stringify(
+    repos
+      .map((repo) => [
+        repo.host || "github.com",
+        repo.owner,
+        repo.name,
+        repo.branch,
+        repo.enabled,
+      ])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+  );
+}
 
 export function didResyncSkill(
   outcome: SkillAppSyncOutcome,

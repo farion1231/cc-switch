@@ -6,36 +6,71 @@
 //! agy 1.5 起钥匙串里没有 id_token，按 refresh token / 邮箱对回已收录的号（见 `read_live`）。
 //!
 //! 几条规矩：
-//! - 写之前先把钥匙串里现在那份收回来：是已收录的号就更新它（agy 续期后写回的新 access
-//!   token）；不认识的号直接收录，切走也不会丢。认不出格式的整条暂存到 `agy-login-stash.json`。
+//! - 加号、切号前先把钥匙串里现在那份收回来：是已收录的号就更新它（agy 续期后写回的新
+//!   access token）；没收录的号（没见过的、用户删过的、认不出格式的）整条暂存到
+//!   `agy-login-stash.json`，不收进账号表——用户没点「收录」就不进授权中心，切走也不会丢。
+//! - 查看状态、查额度只刷新已收录的号：钥匙串里没收录过的登录不自动收进账号表（不会
+//!   自己冒出来，与其他应用默认不读取一致），由用户在授权中心点「收录当前账号」显式
+//!   收进来（`import_current`）。
 //! - 从 CC Switch 删账号只删自己的副本，永远不动钥匙串（不替 agy 登出）。
 //! - 不自动换号：额度用完、请求出错都不切，切换只由用户触发。
-//! - 查额度时令牌快过期就续期，续期结果只存 CC Switch 的副本，不写钥匙串：agy 在用的号由
-//!   agy 自己续期（Google 不轮换 refresh token，两边各自的 access token 同时有效）。
+//! - 不发任何网络请求，不用 agy 的身份：不用 agy 的 OAuth 客户端登录或续期，也不拿 agy 的令牌
+//!   去问 Google。加号是在 agy 里登录（`start_login` 打开终端运行 agy，钥匙串变了就收录）；
+//!   认账号只解本地的 id_token / 邮箱；令牌由 agy 自己续期（Google 不轮换 refresh token，
+//!   副本里过期的 access token 切过去后 agy 会自己换新）。
+//! - 额度只问 agy 自己的 `/usage`，所以只查得到 agy 当前登着的号；查到的按账号记下
+//!   （`last_quota`），切走的号显示切走前最后一次查到的。
 
+pub mod identity;
 pub mod keychain;
-pub mod oauth;
-pub mod quota;
+mod stash;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::Mutex;
 
 use crate::error::AppError;
+use crate::services::subscription::SubscriptionQuota;
+use crate::sync_utils::MutexExt;
 use keychain::AgyLoginStore;
-use oauth::{AgyOAuthError, TokenResponse};
 
 const STORE_FILENAME: &str = "agy_accounts.json";
 const STASH_FILENAME: &str = "agy-login-stash.json";
-/// 浏览器登录最多等这么久，过了就当放弃。
+/// 在 agy 里登录最多等这么久，过了就当放弃。
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// access token 剩不到这么久就先续期再查额度。
-const TOKEN_MARGIN: Duration = Duration::from_secs(120);
+
+/// 最近一次读到的账号表和 agy 当前登录，见 [`last_known_status`]。
+static LAST_KNOWN: std::sync::Mutex<Option<AgyAccountStatus>> = std::sync::Mutex::new(None);
+
+/// 最近一次读到的账号表和 agy 当前登录。托盘建菜单是同步的，也不该每次都起子进程读钥匙串，
+/// 就读这份：账号表每次存盘后更新，当前登录在查看状态、切号、查额度读过钥匙串后更新。
+/// 还没读过钥匙串时 `current_account_id` 为 `None`。
+pub fn last_known_status() -> Option<AgyAccountStatus> {
+    LAST_KNOWN.lock_recover().clone()
+}
+
+/// 记下账号表；`current` 为 `Some` 时连同刚从钥匙串读到的当前登录一起记，`None` 沿用上次的。
+fn remember(store: &StoreFile, current: Option<Option<String>>) {
+    let mut last = LAST_KNOWN.lock_recover();
+    let current = match current {
+        Some(current) => current,
+        None => last
+            .as_ref()
+            .and_then(|status| status.current_account_id.clone()),
+    }
+    .filter(|id| store.accounts.contains_key(id));
+    *last = Some(AgyAccountStatus {
+        accounts: sorted_accounts(store),
+        current_account_id: current,
+        supported: keychain::supported(),
+        uncollected_login: None,
+    });
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct AccountData {
@@ -51,6 +86,9 @@ struct AccountData {
     authenticated_at: i64,
     #[serde(default)]
     requires_reauth: bool,
+    /// agy 登着这个号时最后一次查到的额度（`/usage`），切走后照样显示
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_quota: Option<SubscriptionQuota>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -68,6 +106,10 @@ struct StoreFile {
     /// 切走时也能按原 `sub` 收回。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     dismissed_emails: BTreeMap<String, String>,
+    /// 写钥匙串前落盘；只有核验、回退文件同步和桌面缓存清理都完成后才清除。
+    /// 失败后即使钥匙串已是目标账号，重试（含重启后）也不能直接当成成功。
+    #[serde(default)]
+    switch_incomplete: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -109,30 +151,61 @@ impl From<&AccountData> for AgyAccount {
 #[derive(Debug, Clone, Serialize)]
 pub struct AgyAccountStatus {
     pub accounts: Vec<AgyAccount>,
-    /// agy 当前登录的是哪个已收录的号；没登录、或读不到钥匙串时为 `None`
+    /// agy 当前登录的是哪个已收录的号；没登录、读不到钥匙串、或钥匙串里的登录没收录时为 `None`
     pub current_account_id: Option<String>,
     /// 这个平台能不能切号（macOS、Windows 和 Linux）。
     pub supported: bool,
+    /// 钥匙串里现在的登录没收录进账号表时给出它的显示名。状态读取不自动收录（不认识的
+    /// 号不会自己冒出来），界面凭它提示用户点「收录当前账号」。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncollected_login: Option<String>,
 }
 
-/// 查某个账号额度失败的原因。
 #[derive(Debug)]
-pub enum AccountQuotaError {
-    NotFound,
-    /// refresh token 失效，只能重新登录
-    NeedsReauth,
-    Failed(String),
-}
-
 pub struct LoginStart {
     pub flow_id: String,
-    pub auth_url: String,
     pub expires_in: u64,
+    /// 桌面端模式：开始时钥匙串里就有一份没收录过的登录，第一次轮询会直接收录它，
+    /// 桌面端不需要再登录，也不用打开。
+    pub already_signed_in: bool,
+    /// 终端模式：终端里的 agy 退出后，启动脚本把退出码写到这里；轮询看到它就立刻结束这次登录，
+    /// 不用干等超时。桌面端模式不开终端，为 `None`。
+    pub exit_status_file: Option<PathBuf>,
 }
 
+/// 终端里 agy 的退出码文件。登录流程结束（完成、取消、超时、被丢弃）时随之删掉。
+struct ExitStatusFile(PathBuf);
+
+impl ExitStatusFile {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!(
+            "cc_switch_agy_exit_{}.status",
+            uuid::Uuid::new_v4()
+        )))
+    }
+}
+
+impl Drop for ExitStatusFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// 取消或超时且钥匙串仍为空时要写回的原登录。
+struct RestoreLogin {
+    raw: String,
+    account_id: Option<String>,
+}
+
+/// 一次「添加账号」：终端模式开始时先把原登录存下来并暂时清掉钥匙串，让新开的 `agy` 直接进
+/// 登录流程；桌面端模式不动钥匙串（登录由 Antigravity 桌面端自己完成，这里只观察）。钥匙串
+/// 变成认得出的新登录（或取消/超时写回原登录）后结束。
 struct PendingLogin {
-    result: oneshot::Receiver<Result<TokenResponse, AgyOAuthError>>,
-    task: tokio::task::AbortHandle,
+    baseline: Option<String>,
+    restore: Option<RestoreLogin>,
+    saw_logged_out: bool,
+    exit_status: Option<ExitStatusFile>,
+    deadline: Instant,
 }
 
 /// 钥匙串里当前那份登录，解出来认得是谁时带上身份。
@@ -140,15 +213,27 @@ enum LiveLogin {
     None,
     Known {
         credential: Value,
-        claims: oauth::IdentityClaims,
+        claims: identity::IdentityClaims,
     },
     /// 读得到但解不开或认不出账号
     Unrecognized(String),
 }
 
+impl LiveLogin {
+    /// 用来判断钥匙串里的登录换没换：认得出的按 refresh token，认不出的按原文。
+    fn fingerprint(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Known { credential, .. } => refresh_token_of(credential).map(str::to_string),
+            Self::Unrecognized(raw) => Some(raw.clone()),
+        }
+    }
+}
+
 pub struct AgyAccountManager {
     data_dir: PathBuf,
     login: Arc<dyn AgyLoginStore>,
+    desktop_user_data_dir: Option<PathBuf>,
     /// 账号表；同时充当所有改动（含写钥匙串）的互斥锁
     store: Mutex<StoreFile>,
     pending: Mutex<HashMap<String, PendingLogin>>,
@@ -156,139 +241,320 @@ pub struct AgyAccountManager {
 
 impl AgyAccountManager {
     pub fn new(data_dir: PathBuf) -> Self {
-        Self::with_login_store(data_dir, Arc::new(keychain::SystemKeychain::agy()))
+        let standalone_token = crate::config::get_home_dir()
+            .join(".gemini")
+            .join(keychain::STANDALONE_TOKEN_FILENAME);
+        Self::with_parts(
+            data_dir,
+            Arc::new(keychain::AgyLogin::new(standalone_token)),
+            keychain::default_desktop_user_data_dir(),
+        )
     }
 
     pub fn with_login_store(data_dir: PathBuf, login: Arc<dyn AgyLoginStore>) -> Self {
+        Self::with_parts(data_dir, login, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_env(
+        data_dir: PathBuf,
+        login: Arc<dyn AgyLoginStore>,
+        desktop_user_data_dir: Option<PathBuf>,
+    ) -> Self {
+        Self::with_parts(data_dir, login, desktop_user_data_dir)
+    }
+
+    fn with_parts(
+        data_dir: PathBuf,
+        login: Arc<dyn AgyLoginStore>,
+        desktop_user_data_dir: Option<PathBuf>,
+    ) -> Self {
         let path = data_dir.join(STORE_FILENAME);
-        let store = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-                log::warn!("[AgyAccount] 账号文件解析失败，按空表处理: {error}");
-                StoreFile::default()
-            }),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => StoreFile::default(),
-            Err(error) => {
-                log::warn!("[AgyAccount] 账号文件读取失败，按空表处理: {error}");
-                StoreFile::default()
-            }
-        };
+        let store = crate::config::load_json_or_set_aside(&path, "AgyAccount");
+        remember(&store, None);
         Self {
             data_dir,
             login,
+            desktop_user_data_dir,
             store: Mutex::new(store),
             pending: Mutex::new(HashMap::new()),
         }
     }
 
-    // ---------- 浏览器登录 ----------
+    #[cfg(test)]
+    pub async fn has_pending_login(&self) -> bool {
+        let now = Instant::now();
+        let mut pending = self.pending.lock().await;
+        pending.retain(|_, entry| now < entry.deadline);
+        !pending.is_empty()
+    }
 
+    // ---------- 在 agy 里登录 ----------
+
+    /// 开始「添加账号」（终端模式）：先把 agy 现在登着的号收回来（已收录的更新副本，没收录的
+    /// 暂存、不进账号表），再暂时清除钥匙串，让新打开的 `agy` 直接进入登录界面。取消、打开终端失败或超时且
+    /// 钥匙串仍为空时自动写回原登录。
     pub async fn start_login(&self) -> Result<LoginStart, AppError> {
+        self.start_login_inner(true).await
+    }
+
+    /// 开始「添加账号」（桌面端模式）：没找到 agy 但装了 Antigravity 桌面端时，登录由桌面端
+    /// 自己完成——桌面端 Sign in 与 CLI 共用同一把系统钥匙串，这里只读钥匙串等它变化。
+    /// 不暂存、不清除、也不写回：原来的登录一直有效。钥匙串里已经是没收录过的登录时，
+    /// 第一次轮询就直接收录它（桌面端已有登录不用重新登，见 `already_signed_in`）；
+    /// 同一个收录过的号重登（refresh token 没变）不会结束，先在桌面端退出再登录才行。
+    pub async fn start_login_desktop(&self) -> Result<LoginStart, AppError> {
+        self.start_login_inner(false).await
+    }
+
+    async fn start_login_inner(&self, clear_keychain: bool) -> Result<LoginStart, AppError> {
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
         }
-        let (listener, port) = oauth::bind_callback()
+        let carried_restore = self
+            .pending
+            .lock()
             .await
-            .map_err(|error| AppError::Message(error.to_string()))?;
-        let pkce = oauth::PkcePair::generate();
-        let redirect_uri = oauth::redirect_uri(port);
-        let auth_url = oauth::authorization_url(&redirect_uri, &pkce);
-        let flow_id = pkce.state.clone();
-
-        let (sender, receiver) = oneshot::channel();
-        let task = tokio::spawn(async move {
-            let outcome = match tokio::time::timeout(
-                LOGIN_TIMEOUT,
-                oauth::wait_for_code(listener, &pkce.state),
-            )
-            .await
-            {
-                Ok(Ok(code)) => oauth::exchange_code(&code, &redirect_uri, &pkce.verifier).await,
-                Ok(Err(error)) => Err(error),
-                Err(_) => Err(AgyOAuthError::Denied("timeout".into())),
-            };
-            let _ = sender.send(outcome);
-        });
-
+            .drain()
+            .find_map(|(_, entry)| entry.restore);
+        let (baseline, restore, saw_logged_out, already_signed_in) = {
+            let mut store = self.store.lock().await;
+            let (raw, live) = self.read_live_with_raw(&store, true).await?;
+            if let Some(raw_value) = raw {
+                let baseline = live.fingerprint();
+                // 桌面端模式：钥匙串里已有的登录还没收录过时（用户删过的号也算没收录——
+                // 点「添加账号」就是要收录这份登录，被删过的也收回来），这次「添加账号」
+                // 要的就是它——baseline 置空，第一次轮询就直接收录，不用再登录；只有
+                // 已收录的号才等新登录。
+                let fresh_desktop_login = match &live {
+                    LiveLogin::Known { credential, .. } => {
+                        !clear_keychain && !is_managed_login(&store, credential)
+                    }
+                    _ => false,
+                };
+                let (current, changed) = if clear_keychain {
+                    // 钥匙串里的登录马上要删掉：没收录的号暂存起来免得弄丢，但不收进账号表
+                    self.refresh_or_stash(&mut store, live, &raw_value)?
+                } else {
+                    // 桌面端模式：登录留在钥匙串里，不用暂存；被用户删过的号也不因此复活
+                    absorb(&mut store, live, true, false)
+                };
+                if changed {
+                    self.persist(&store)?;
+                }
+                if clear_keychain {
+                    let login = Arc::clone(&self.login);
+                    run_blocking(move || login.delete()).await?;
+                    remember(&store, Some(None));
+                    (
+                        baseline,
+                        Some(RestoreLogin {
+                            raw: raw_value,
+                            account_id: current,
+                        }),
+                        true,
+                        false,
+                    )
+                } else {
+                    remember(&store, Some(current.clone()));
+                    (
+                        if fresh_desktop_login { None } else { baseline },
+                        carried_restore,
+                        false,
+                        fresh_desktop_login,
+                    )
+                }
+            } else {
+                let has_restore = carried_restore.is_some();
+                (None, carried_restore, has_restore, false)
+            }
+        };
+        let flow_id = uuid::Uuid::new_v4().to_string();
+        let exit_status = clear_keychain.then(ExitStatusFile::new);
+        let exit_status_file = exit_status.as_ref().map(|file| file.0.clone());
         let mut pending = self.pending.lock().await;
-        // 同时只留一个进行中的登录：再点一次「添加账号」就丢掉上一个
-        for (_, old) in pending.drain() {
-            old.task.abort();
-        }
         pending.insert(
             flow_id.clone(),
             PendingLogin {
-                result: receiver,
-                task: task.abort_handle(),
+                baseline,
+                restore,
+                saw_logged_out,
+                exit_status,
+                deadline: Instant::now() + LOGIN_TIMEOUT,
             },
         );
         Ok(LoginStart {
             flow_id,
-            auth_url,
             expires_in: LOGIN_TIMEOUT.as_secs(),
+            already_signed_in,
+            exit_status_file,
         })
     }
 
-    /// 还没回来时返回 `Ok(None)`；成功时收录账号并返回它。
+    /// 「重新打开终端」：给进行中的终端登录换一个新的退出码文件并返回它。旧终端里的 agy 之后退出
+    /// 只会写旧文件，不会把这次登录判成失败。没有进行中的终端登录时返回 `None`。
+    pub async fn renew_login_exit_file(&self) -> Option<PathBuf> {
+        let mut pending = self.pending.lock().await;
+        let entry = pending
+            .values_mut()
+            .find(|entry| entry.exit_status.is_some() && Instant::now() < entry.deadline)?;
+        let file = ExitStatusFile::new();
+        let path = file.0.clone();
+        entry.exit_status = Some(file);
+        Some(path)
+    }
+
+    /// 钥匙串里还是开始时那份（或没登录）时返回 `Ok(None)`；换成认得出的登录（或观察到登出后
+    /// 重新登录同一账号，或开始时就有没收录过的登录）就收录、同步回退文件与 Desktop scope 并返回它。
     pub async fn poll_login(&self, flow_id: &str) -> Result<Option<AgyAccount>, AppError> {
-        let outcome = {
+        let (baseline, saw_logged_out, exit_status_file) = {
             let mut pending = self.pending.lock().await;
-            let Some(entry) = pending.get_mut(flow_id) else {
-                return Err(AppError::localized(
-                    "agy.account.login_expired",
-                    "这次登录已结束，请重新添加账号",
-                    "This sign-in has ended. Add the account again.",
-                ));
+            let Some(entry) = pending.get(flow_id) else {
+                return Err(login_ended());
             };
-            match entry.result.try_recv() {
-                Err(oneshot::error::TryRecvError::Empty) => return Ok(None),
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    pending.remove(flow_id);
-                    return Err(AppError::Message("登录被中断".into()));
-                }
-                Ok(outcome) => {
-                    pending.remove(flow_id);
-                    outcome
-                }
+            if Instant::now() >= entry.deadline {
+                let expired = pending.remove(flow_id);
+                drop(pending);
+                self.restore_if_empty(expired.and_then(|entry| entry.restore))
+                    .await;
+                return Err(login_ended());
             }
-        };
-        let tokens = outcome.map_err(|error| AppError::Message(error.to_string()))?;
-        let credential = oauth::new_credential(&tokens).ok_or_else(|| {
-            AppError::localized(
-                "agy.account.missing_refresh_token",
-                "Google 没有返回长期登录凭据，请重新添加并在授权页同意全部权限",
-                "Google did not return a long-lived credential. Add the account again and accept all permissions.",
+            (
+                entry.baseline.clone(),
+                entry.saw_logged_out,
+                entry.exit_status.as_ref().map(|file| file.0.clone()),
             )
-        })?;
-        let claims = credential["id_token"]
-            .as_str()
-            .and_then(oauth::identity)
-            .ok_or_else(|| AppError::Message("Google 返回的身份信息不完整".into()))?;
-        let mut store = self.store.lock().await;
-        let account = upsert(&mut store, credential, &claims);
-        self.persist(&store)?;
-        Ok(Some(account))
+        };
+        if let Some(account) = self
+            .poll_live_login(flow_id, baseline, saw_logged_out)
+            .await?
+        {
+            return Ok(Some(account));
+        }
+        // 先看钥匙串再看退出码：agy 登完马上退出时，上面已经收录，不会误报。
+        if let Some(error) = exit_status_file.as_deref().and_then(read_exit_status_error) {
+            let ended = self.pending.lock().await.remove(flow_id);
+            // 和取消一样：钥匙串还空着就写回开始时暂存的原登录
+            self.restore_if_empty(ended.and_then(|entry| entry.restore))
+                .await;
+            return Err(error);
+        }
+        Ok(None)
+    }
+
+    /// 看钥匙串里有没有这次要的新登录；有就收录、结束这次登录并返回它。
+    async fn poll_live_login(
+        &self,
+        flow_id: &str,
+        baseline: Option<String>,
+        saw_logged_out: bool,
+    ) -> Result<Option<AgyAccount>, AppError> {
+        let result = {
+            let mut store = self.store.lock().await;
+            let live = match self.read_live(&store, false).await {
+                Ok(live) => live,
+                Err(error) => {
+                    log::debug!("[AgyAccount] 等待登录时读取钥匙串失败: {error}");
+                    return Ok(None);
+                }
+            };
+            if matches!(live, LiveLogin::None) {
+                drop(store);
+                let mut pending = self.pending.lock().await;
+                if let Some(entry) = pending.get_mut(flow_id) {
+                    entry.saw_logged_out = true;
+                }
+                return Ok(None);
+            }
+            if !matches!(live, LiveLogin::Known { .. })
+                || (!saw_logged_out && live.fingerprint() == baseline)
+            {
+                return Ok(None);
+            }
+            let (id, _) = absorb(&mut store, live, true, true);
+            let Some(id) = id else {
+                return Ok(None);
+            };
+            self.forget_stashed(&id);
+            let data = store
+                .accounts
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| account_not_found(&id))?;
+            // 登录确认也会更新 Desktop 的凭据与缓存；失败后允许切换当前号补齐。
+            store.switch_incomplete = true;
+            self.persist(&store)?;
+            let login = Arc::clone(&self.login);
+            let credential = data.credential.clone();
+            run_blocking(move || login.sync_fallback(&credential)).await?;
+            self.finish_switch(&mut store, &id)?;
+            Some(AgyAccount::from(&data))
+        };
+        self.pending.lock().await.remove(flow_id);
+        Ok(result)
     }
 
     pub async fn cancel_login(&self, flow_id: &str) -> bool {
-        match self.pending.lock().await.remove(flow_id) {
-            Some(entry) => {
-                entry.task.abort();
-                true
+        let removed = self.pending.lock().await.remove(flow_id);
+        let Some(entry) = removed else {
+            return false;
+        };
+        self.restore_if_empty(entry.restore).await;
+        true
+    }
+
+    /// 退出 CC Switch 前调用：「添加账号」还没登完时钥匙串是被临时清空的，写回原登录的记录只在
+    /// 内存里，这里按取消处理（钥匙串仍为空才写回），免得退出后 agy 和桌面版变成未登录。
+    pub async fn abandon_pending_logins(&self) {
+        let entries: Vec<PendingLogin> = self
+            .pending
+            .lock()
+            .await
+            .drain()
+            .map(|(_, entry)| entry)
+            .collect();
+        for entry in entries {
+            self.restore_if_empty(entry.restore).await;
+        }
+    }
+
+    async fn restore_if_empty(&self, restore: Option<RestoreLogin>) {
+        let Some(restore) = restore else {
+            return;
+        };
+        let store = self.store.lock().await;
+        let login = Arc::clone(&self.login);
+        match run_blocking(move || login.read()).await {
+            Ok(None) => {
+                let login = Arc::clone(&self.login);
+                let raw = restore.raw;
+                if let Err(error) = run_blocking(move || login.write(&raw)).await {
+                    log::warn!("[AgyAccount] 恢复取消前的 Antigravity 登录失败: {error}");
+                    return;
+                }
+                remember(&store, Some(restore.account_id));
             }
-            None => false,
+            Ok(Some(_)) => {}
+            Err(error) => {
+                log::warn!("[AgyAccount] 恢复前检查 Antigravity 钥匙串失败: {error}");
+            }
         }
     }
 
     // ---------- 状态与切换 ----------
 
     /// 列出账号，并顺手把钥匙串里的最新登录收回来（agy 续期后的 access token、还没收录的号）。
+    /// 查看账号。只刷新已收录的号：钥匙串里没收录过的登录不自动收进账号表（与其他应用
+    /// 默认不读取一致），只报出它的名字，由用户点「收录当前账号」显式收进来。
     pub async fn status(&self) -> Result<AgyAccountStatus, AppError> {
         let mut store = self.store.lock().await;
         let mut current = None;
+        let mut uncollected = None;
         if keychain::supported() {
             match self.read_live(&store, false).await {
                 Ok(live) => {
-                    let (id, changed) = absorb(&mut store, live, false);
+                    uncollected = uncollected_label(&store, &live);
+                    let (id, changed) = absorb(&mut store, live, false, false);
                     current = id;
                     if changed {
                         self.persist(&store)?;
@@ -296,16 +562,59 @@ impl AgyAccountManager {
                 }
                 Err(error) => log::warn!("[AgyAccount] 读取 agy 当前登录失败: {error}"),
             }
+            remember(&store, Some(current.clone()));
         }
         Ok(AgyAccountStatus {
             accounts: sorted_accounts(&store),
             current_account_id: current,
             supported: keychain::supported(),
+            uncollected_login: uncollected,
         })
     }
 
-    /// 把 agy 的全局登录换成这个账号。已经是它时什么都不写。
+    /// 收录钥匙串里当前的登录（已收录的号就更新副本）。状态读取不自动收录没见过的号，
+    /// 在 agy 或桌面端登录后由用户在这里显式收录；被删过的号也收回来（显式收录即用户要求）。
+    pub async fn import_current(&self) -> Result<AgyAccount, AppError> {
+        if !keychain::supported() {
+            return Err(keychain::unsupported_error());
+        }
+        let mut store = self.store.lock().await;
+        let live = self.read_live(&store, false).await?;
+        match &live {
+            LiveLogin::None => return Err(not_logged_in()),
+            LiveLogin::Unrecognized(raw) => {
+                self.stash_unrecognized(raw)?;
+                return Err(unrecognized_format());
+            }
+            LiveLogin::Known { .. } => {}
+        }
+        let (id, changed) = absorb(&mut store, live, true, true);
+        if changed {
+            self.persist(&store)?;
+        }
+        let id = id.ok_or_else(not_logged_in)?;
+        self.forget_stashed(&id);
+        remember(&store, Some(Some(id.clone())));
+        let data = store
+            .accounts
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| account_not_found(&id))?;
+        Ok(AgyAccount::from(&data))
+    }
+
+    /// 把 agy 的全局登录换成这个账号。已经是它且没有未完成的切换时什么都不写。
+    ///
+    /// 切成功后丢掉进行中的「添加账号」：钥匙串已经换成切过去的号，轮询会把它误当成新登录。
+    /// 开始加号时的原登录已收回（已收录的更新了副本，没收录的写进了 stash），钥匙串也不再是
+    /// 空的，丢掉不会弄丢登录。切换失败时不动，取消或超时仍能写回原登录。
     pub async fn switch_to(&self, account_id: &str) -> Result<(), AppError> {
+        self.switch_to_inner(account_id).await?;
+        self.pending.lock().await.clear();
+        Ok(())
+    }
+
+    async fn switch_to_inner(&self, account_id: &str) -> Result<(), AppError> {
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
         }
@@ -323,40 +632,55 @@ impl AgyAccountManager {
             ));
         }
 
-        let live = self.read_live(&store, true).await?;
-        if let LiveLogin::Unrecognized(raw) = &live {
-            self.stash_unrecognized(raw)?;
-        }
-        let (current, changed) = absorb(&mut store, live, true);
+        // 切走前先收回钥匙串里那份：已收录的号更新副本，没收录的（含用户删过的）只暂存，
+        // 不收进账号表，也不会弄丢
+        let (current, changed) = match self.read_live_with_raw(&store, true).await? {
+            (Some(raw), live) => self.refresh_or_stash(&mut store, live, &raw)?,
+            (None, _) => (None, false),
+        };
         if changed {
             self.persist(&store)?;
         }
-        if current.as_deref() == Some(account_id) {
+        let already_current = current.as_deref() == Some(account_id);
+        if already_current && !store.switch_incomplete {
+            remember(&store, Some(current));
             return Ok(());
         }
 
+        if already_current {
+            // read_live/absorb 已拿到当前凭据，重试时不能拿切换前的副本覆盖它。
+            let credential = store.accounts[account_id].credential.clone();
+            let login = Arc::clone(&self.login);
+            run_blocking(move || login.sync_fallback(&credential)).await?;
+            return self.finish_switch(&mut store, account_id);
+        }
+
+        store.switch_incomplete = true;
+        self.persist(&store)?;
         let credential = target.credential;
         let expected = refresh_token_of(&credential).map(str::to_string);
-        let encoded = keychain::encode(&credential)?;
         let login = Arc::clone(&self.login);
-        run_blocking(move || login.write(&encoded)).await?;
+        let credential_for_write = credential.clone();
+        run_blocking(move || login.write_credential(&credential_for_write)).await?;
 
-        // 写完读回来核对，钥匙串偶尔会静默失败
-        let written = match self.read_live(&store, false).await? {
-            LiveLogin::Known { credential, .. } => {
-                refresh_token_of(&credential).map(str::to_string)
+        // 核验失败时只重读，避免再次覆盖 agy 可能已经更新过的登录。
+        for _ in 0..2 {
+            if let Ok(LiveLogin::Known { credential, .. }) = self.read_live(&store, false).await {
+                let written = refresh_token_of(&credential);
+                if written.is_some() && written == expected.as_deref() {
+                    let login = Arc::clone(&self.login);
+                    run_blocking(move || login.sync_fallback(&credential)).await?;
+                    self.finish_switch(&mut store, account_id)?;
+                    log::info!("[AgyAccount] 已切换 Antigravity 登录");
+                    return Ok(());
+                }
             }
-            _ => None,
-        };
-        if written.is_none() || written != expected {
-            return Err(AppError::localized(
-                "agy.account.write_verify_failed",
-                "写入后核对不一致，agy 的登录可能没有切换成功",
-                "The written sign-in did not verify; agy may not have switched accounts.",
-            ));
         }
-        log::info!("[AgyAccount] 已切换 agy 登录");
-        Ok(())
+        Err(AppError::localized(
+            "agy.account.write_verify_failed",
+            "已写入钥匙串，但无法确认 agy 当前登录的账号。请先在授权中心检查当前登录，再重试。",
+            "The keychain write completed, but agy's current account could not be verified. Check the current sign-in in Auth Center before retrying.",
+        ))
     }
 
     /// 只删 CC Switch 里的副本。删的是 agy 正登着的号时记下来，免得查看状态时又被收回来。
@@ -395,31 +719,10 @@ impl AgyAccountManager {
 
     // ---------- 额度 ----------
 
-    /// 用这个账号自己的令牌查剩余额度（不用先切号）。令牌被拒时强制续期再试一次。
-    pub async fn quota(&self, account_id: &str) -> Result<quota::AccountQuota, AccountQuotaError> {
-        let token = self.access_token(account_id).await?;
-        match quota::fetch(&token).await {
-            Ok(result) => Ok(result),
-            Err(quota::QuotaError::Unauthorized) => {
-                let token = self.refresh_account(account_id).await?;
-                quota::fetch(&token)
-                    .await
-                    .map_err(|error| AccountQuotaError::Failed(error.to_string()))
-            }
-            Err(error) => Err(AccountQuotaError::Failed(error.to_string())),
-        }
-    }
-
-    /// agy 现在登着的号的额度（跟随 agy 登录的卡片用）。钥匙串里没有认得出的已收录账号时
-    /// 返回 `None`（没登录、读不到、格式不认识、或用户在 CC Switch 里删过这个号），由调用方
-    /// 改问 agy 自己。
-    pub async fn live_quota(&self) -> Option<Result<quota::AccountQuota, AccountQuotaError>> {
-        let account_id = self.live_account_id().await?;
-        Some(self.quota(&account_id).await)
-    }
-
-    /// 把钥匙串里的登录收进账号表，返回它对应的已收录账号。
-    async fn live_account_id(&self) -> Option<String> {
+    /// agy 现在登着哪个已收录的号。只刷新已收录的号，不自动收录没见过的登录（不认识的
+    /// 号不会自己冒出来）。没登录、读不到、格式不认识、没收录、或用户在 CC Switch 里
+    /// 删过这个号时为 `None`。
+    pub async fn current_account_id(&self) -> Option<String> {
         if !keychain::supported() {
             return None;
         }
@@ -431,91 +734,57 @@ impl AgyAccountManager {
                 return None;
             }
         };
-        let (id, changed) = absorb(&mut store, live, false);
+        let (id, changed) = absorb(&mut store, live, false, false);
         if changed {
             if let Err(error) = self.persist(&store) {
                 log::warn!("[AgyAccount] 保存账号文件失败: {error}");
             }
         }
+        remember(&store, Some(id.clone()));
         id
     }
 
-    /// 这个账号还能用的 access token。agy 在用的号先从钥匙串收回 agy 续过的那份。
-    async fn access_token(&self, account_id: &str) -> Result<String, AccountQuotaError> {
-        {
-            let mut store = self.store.lock().await;
-            if keychain::supported() {
-                if let Ok(live) = self.read_live(&store, false).await {
-                    if absorb(&mut store, live, false).1 {
-                        if let Err(error) = self.persist(&store) {
-                            log::warn!("[AgyAccount] 保存账号文件失败: {error}");
-                        }
-                    }
-                }
-            }
-            let account = store
-                .accounts
-                .get(account_id)
-                .ok_or(AccountQuotaError::NotFound)?;
-            if account.requires_reauth {
-                return Err(AccountQuotaError::NeedsReauth);
-            }
-            if let Some(token) = oauth::usable_access_token(&account.credential, TOKEN_MARGIN) {
-                return Ok(token.to_string());
-            }
-        }
-        self.refresh_account(account_id).await
-    }
-
-    /// 续期并存回 CC Switch 的副本（不写钥匙串）。续期时不持锁，存回前确认副本没被换掉。
-    async fn refresh_account(&self, account_id: &str) -> Result<String, AccountQuotaError> {
-        let refresh_token = {
-            let store = self.store.lock().await;
-            let account = store
-                .accounts
-                .get(account_id)
-                .ok_or(AccountQuotaError::NotFound)?;
-            refresh_token_of(&account.credential)
-                .ok_or(AccountQuotaError::NeedsReauth)?
-                .to_string()
-        };
-        let outcome = oauth::refresh(&refresh_token).await;
+    /// 记下 agy 登着这个号时查到的额度。
+    pub async fn record_quota(&self, account_id: &str, quota: &SubscriptionQuota) {
         let mut store = self.store.lock().await;
-        let account = store.accounts.get_mut(account_id).filter(|account| {
-            refresh_token_of(&account.credential) == Some(refresh_token.as_str())
-        });
-        let result = match outcome {
-            Ok(tokens) => {
-                if let Some(account) = account {
-                    oauth::apply_refresh(&mut account.credential, &tokens);
-                }
-                Ok(tokens.access_token)
-            }
-            Err(AgyOAuthError::InvalidGrant) => {
-                if let Some(account) = account {
-                    account.requires_reauth = true;
-                }
-                Err(AccountQuotaError::NeedsReauth)
-            }
-            Err(error) => return Err(AccountQuotaError::Failed(error.to_string())),
+        let Some(account) = store.accounts.get_mut(account_id) else {
+            return;
         };
+        account.last_quota = Some(quota.clone());
         if let Err(error) = self.persist(&store) {
             log::warn!("[AgyAccount] 保存账号文件失败: {error}");
         }
-        result
+    }
+
+    /// 这个号最后一次查到的额度（可能是很久以前的，看 `queried_at`）。
+    pub async fn last_quota(&self, account_id: &str) -> Option<SubscriptionQuota> {
+        self.store
+            .lock()
+            .await
+            .accounts
+            .get(account_id)?
+            .last_quota
+            .clone()
     }
 
     // ---------- 内部 ----------
 
-    /// 读钥匙串里 agy 当前的登录并认出是谁。`store` 用来认 agy 1.5 起的新格式：那份 JSON 不再带
-    /// id_token，只有 `id_token_email`（可能带 `writer_id`），先按 refresh token、再按邮箱对已收录的号；
-    /// 都对不上（agy 里新登录的号）时用 access token 问 Google（若 access token 已过期则先拿
-    /// refresh token 续期）。
+    /// 读钥匙串里 agy 当前的登录并认出是谁（只看本地数据，见 [`identify`]）。
     async fn read_live(
         &self,
         store: &StoreFile,
         allow_unlock: bool,
     ) -> Result<LiveLogin, AppError> {
+        self.read_live_with_raw(store, allow_unlock)
+            .await
+            .map(|(_, live)| live)
+    }
+
+    async fn read_live_with_raw(
+        &self,
+        store: &StoreFile,
+        allow_unlock: bool,
+    ) -> Result<(Option<String>, LiveLogin), AppError> {
         let login = Arc::clone(&self.login);
         let raw = run_blocking(move || {
             if allow_unlock {
@@ -526,54 +795,61 @@ impl AgyAccountManager {
         })
         .await?;
         let Some(raw) = raw else {
-            return Ok(LiveLogin::None);
+            return Ok((None, LiveLogin::None));
         };
-        let Some(mut credential) = keychain::decode(&raw)
-            .ok()
-            .filter(|credential| refresh_token_of(credential).is_some())
+        let decoded = keychain::decode(&raw).ok();
+        // agy 1.5 `/logout` 后条目里只剩元信息（writer_id、auth_method），按未登录处理：
+        // 不暂存进 stash，「添加账号」也不把它当原登录暂存、写回。
+        if decoded.as_ref().is_some_and(is_logged_out_metadata) {
+            return Ok((None, LiveLogin::None));
+        }
+        let Some(credential) = decoded.filter(|credential| refresh_token_of(credential).is_some())
         else {
-            return Ok(LiveLogin::Unrecognized(raw));
+            return Ok((Some(raw.clone()), LiveLogin::Unrecognized(raw)));
         };
-        if let Some(claims) = credential["id_token"].as_str().and_then(oauth::identity) {
-            return Ok(LiveLogin::Known { credential, claims });
-        }
-        if let Some(claims) = match_stored(store, &credential) {
-            return Ok(LiveLogin::Known { credential, claims });
-        }
-        let token = oauth::usable_access_token(&credential, Duration::ZERO).map(str::to_string);
-        if let Some(token) = token {
-            if let Some(mut claims) = oauth::fetch_identity(&token).await {
-                if claims.email.is_none() {
-                    claims.email = live_email(&credential);
-                }
-                return Ok(LiveLogin::Known { credential, claims });
-            }
-        }
-        if let Some(refresh_token) = refresh_token_of(&credential).map(str::to_string) {
-            if let Ok(tokens) = oauth::refresh(&refresh_token).await {
-                oauth::apply_refresh(&mut credential, &tokens);
-                let claims = match credential["id_token"].as_str().and_then(oauth::identity) {
-                    Some(claims) => Some(claims),
-                    None => oauth::fetch_identity(&tokens.access_token).await,
-                };
-                if let Some(mut claims) = claims {
-                    if claims.email.is_none() {
-                        claims.email = live_email(&credential);
-                    }
-                    return Ok(LiveLogin::Known { credential, claims });
-                }
-            }
-        }
-        Ok(LiveLogin::Unrecognized(raw))
+        let live = match identify(store, &credential) {
+            Some(claims) => LiveLogin::Known { credential, claims },
+            None => LiveLogin::Unrecognized(raw.clone()),
+        };
+        Ok((Some(raw), live))
     }
 
     fn stash_unrecognized(&self, raw: &str) -> Result<(), AppError> {
-        let content = serde_json::to_vec_pretty(&serde_json::json!({
-            "raw": raw,
-            "saved_at": chrono::Utc::now().timestamp_millis(),
-        }))
-        .map_err(|source| AppError::JsonSerialize { source })?;
-        crate::config::atomic_write_private(&self.data_dir.join(STASH_FILENAME), &content)
+        stash::put(
+            &self.data_dir.join(STASH_FILENAME),
+            stash::UNRECOGNIZED_KEY,
+            raw,
+        )
+    }
+
+    /// 钥匙串里的登录要被覆盖（切号、终端「添加账号」）前收回它：已收录的号更新副本；没收录的
+    /// （没见过的、用户删过的、认不出格式的）原文写进暂存，不收进账号表。返回同 [`absorb`]。
+    /// 暂存写不进去（文件坏了）时报错，调用方不能接着覆盖钥匙串。
+    fn refresh_or_stash(
+        &self,
+        store: &mut StoreFile,
+        live: LiveLogin,
+        raw: &str,
+    ) -> Result<(Option<String>, bool), AppError> {
+        match &live {
+            LiveLogin::Known { claims, .. } => {
+                let key = claims.sub.as_deref().unwrap_or(stash::UNRECOGNIZED_KEY);
+                if !store.accounts.contains_key(key) {
+                    stash::put(&self.data_dir.join(STASH_FILENAME), key, raw)?;
+                }
+            }
+            LiveLogin::Unrecognized(raw) => self.stash_unrecognized(raw)?,
+            LiveLogin::None => {}
+        }
+        // 只刷新已收录的号；删过的号顺手补记邮箱（见 absorb）
+        Ok(absorb(store, live, false, false))
+    }
+
+    /// 这个号正式收录了：暂存里它的那份登录用不上了。暂存读不出时只记日志，不挡收录。
+    fn forget_stashed(&self, account_id: &str) {
+        if let Err(error) = stash::forget(&self.data_dir.join(STASH_FILENAME), account_id) {
+            log::warn!("[AgyAccount] 清理已收录账号的登录暂存失败: {error}");
+        }
     }
 
     fn persist(&self, store: &StoreFile) -> Result<(), AppError> {
@@ -582,18 +858,43 @@ impl AgyAccountManager {
             accounts: store.accounts.clone(),
             dismissed: store.dismissed.clone(),
             dismissed_emails: store.dismissed_emails.clone(),
+            switch_incomplete: store.switch_incomplete,
         };
         let content = serde_json::to_vec_pretty(&snapshot)
             .map_err(|source| AppError::JsonSerialize { source })?;
-        crate::config::atomic_write_private(&self.data_dir.join(STORE_FILENAME), &content)
+        crate::config::atomic_write_private(&self.data_dir.join(STORE_FILENAME), &content)?;
+        remember(store, None);
+        Ok(())
+    }
+
+    fn finish_switch(&self, store: &mut StoreFile, account_id: &str) -> Result<(), AppError> {
+        self.clear_desktop_credential_scope()?;
+        store.switch_incomplete = false;
+        if let Err(error) = self.persist(store) {
+            store.switch_incomplete = true;
+            return Err(error);
+        }
+        remember(store, Some(Some(account_id.to_string())));
+        Ok(())
+    }
+
+    fn clear_desktop_credential_scope(&self) -> Result<(), AppError> {
+        if let Some(dir) = &self.desktop_user_data_dir {
+            keychain::clear_desktop_user_scope_in(dir)?;
+        }
+        Ok(())
     }
 }
 
 /// 把钥匙串里的登录并进账号表，返回它对应的账号 id 和表有没有变。
-/// `import_dismissed`：切换时为 true，被用户删过的号也收回来（切走不能弄丢登录）。
+/// `import_unknown`：没收录的号也收进来，只在用户亲手要收这份登录时传 `true`（加号后轮询到的
+/// 新登录、桌面端加号、手动收录）；查看状态、切号只传 `false`，只刷新已收录的号，没收录的
+/// 不会自己冒出来（切号时由 [`AgyAccountManager::refresh_or_stash`] 暂存）。
+/// `import_dismissed`：被用户删过的号也收回来（同样只在用户亲手收录时）。
 fn absorb(
     store: &mut StoreFile,
     live: LiveLogin,
+    import_unknown: bool,
     import_dismissed: bool,
 ) -> (Option<String>, bool) {
     let LiveLogin::Known { credential, claims } = live else {
@@ -602,15 +903,7 @@ fn absorb(
     let sub = claims.sub.clone().unwrap_or_default();
     if let Some(existing) = store.accounts.get_mut(&sub) {
         let mut changed = false;
-        // CC Switch 查额度续期只存自己的副本、不写钥匙串：同一条 refresh token 下若副本里的
-        // 过期时间比钥匙串那份还新，保留副本，别被钥匙串里的旧令牌冲掉。
-        let stored_is_newer = refresh_token_of(&existing.credential)
-            == refresh_token_of(&credential)
-            && matches!(
-                (token_expiry(&existing.credential), token_expiry(&credential)),
-                (Some(stored), Some(live_exp)) if stored > live_exp
-            );
-        if !stored_is_newer && existing.credential != credential {
+        if existing.credential != credential {
             existing.credential = credential;
             existing.requires_reauth = false;
             changed = true;
@@ -623,8 +916,8 @@ fn absorb(
     }
     let dismissed = store.dismissed.contains(&sub);
     if dismissed && !import_dismissed {
-        // 旧版删过的号只有 `dismissed` 里的 sub、没有邮箱：第一次经 userinfo 认出后顺手把邮箱
-        // 补进 `dismissed_emails`，往后查看状态就能直接走本地 `match_stored`，不再每次持锁发请求。
+        // 旧版删过的号只有 `dismissed` 里的 sub、没有邮箱：经 id_token 认出后顺手把邮箱
+        // 补进 `dismissed_emails`，agy 换成只存邮箱的格式后也能靠 `match_stored` 认出来。
         let changed = claims
             .email
             .or_else(|| live_email(&credential))
@@ -639,10 +932,37 @@ fn absorb(
             });
         return (None, changed);
     }
+    if !import_unknown {
+        // 没收录的号：查看状态不自动收录，只报名字让用户点「收录」
+        return (None, false);
+    }
     store.dismissed.retain(|id| *id != sub);
     store.dismissed_emails.remove(&sub);
     upsert(store, credential, &claims);
     (Some(sub), true)
+}
+
+/// 钥匙串里没收录过的登录的显示名（查看状态时带给界面，提示用户点「收录」）。
+/// 已收录的号、没登录或认不出的返回 `None`。名字同 [`AgyAccount::label`]：邮箱 > 名字 >
+/// `Google (<sub 前 6 位>)`。
+fn uncollected_label(store: &StoreFile, live: &LiveLogin) -> Option<String> {
+    let LiveLogin::Known { claims, .. } = live else {
+        return None;
+    };
+    let sub = claims.sub.clone().unwrap_or_default();
+    if store.accounts.contains_key(&sub) {
+        return None;
+    }
+    let label = claims
+        .email
+        .clone()
+        .or_else(|| claims.name.clone())
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| {
+            let short: String = sub.chars().take(6).collect();
+            format!("Google ({short})")
+        });
+    Some(label)
 }
 
 fn fill(slot: &mut Option<String>, value: Option<String>) -> bool {
@@ -655,7 +975,11 @@ fn fill(slot: &mut Option<String>, value: Option<String>) -> bool {
     }
 }
 
-fn upsert(store: &mut StoreFile, credential: Value, claims: &oauth::IdentityClaims) -> AgyAccount {
+fn upsert(
+    store: &mut StoreFile,
+    credential: Value,
+    claims: &identity::IdentityClaims,
+) -> AgyAccount {
     let sub = claims.sub.clone().unwrap_or_default();
     store.dismissed.retain(|id| *id != sub);
     store.dismissed_emails.remove(&sub);
@@ -671,6 +995,7 @@ fn upsert(store: &mut StoreFile, credential: Value, claims: &oauth::IdentityClai
             credential: Value::Null,
             authenticated_at: now,
             requires_reauth: false,
+            last_quota: None,
         });
     entry.credential = credential;
     entry.requires_reauth = false;
@@ -694,12 +1019,47 @@ fn refresh_token_of(credential: &Value) -> Option<&str> {
         .filter(|token| !token.is_empty())
 }
 
-fn token_expiry(credential: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {
-    let expiry = credential.pointer("/token/expiry")?.as_str()?;
-    chrono::DateTime::parse_from_rfc3339(expiry).ok()
+/// agy 1.5 `/logout` 后钥匙串可能留下不带令牌的元信息 JSON（如 writer_id / auth_method）。
+/// 带 refresh token 或 access token 的都不算；`token` 是别的形状的仍按认不出的格式暂存。
+fn is_logged_out_metadata(credential: &Value) -> bool {
+    if !credential.is_object() {
+        return false;
+    }
+    if refresh_token_of(credential).is_some()
+        || credential
+            .pointer("/token/access_token")
+            .and_then(Value::as_str)
+            .is_some_and(|token| !token.is_empty())
+    {
+        return false;
+    }
+    match credential.get("token") {
+        None | Some(Value::Null) => true,
+        Some(Value::Object(map)) => map.is_empty(),
+        _ => false,
+    }
 }
 
-/// agy 1.5 起写进钥匙串的邮箱（替代了 id_token）。
+/// 终端里的 agy 退出后写下的退出码：读到就说明终端已经结束、这次登录不会完成了。
+fn read_exit_status_error(path: &Path) -> Option<AppError> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    match raw.trim().parse::<i32>() {
+        Ok(0) | Err(_) => Some(AppError::localized(
+            "agy.account.login_not_completed",
+            "终端里的 agy 已退出，但还没有完成登录",
+            "agy in the terminal exited before sign-in completed.",
+        )),
+        Ok(code) => Some(AppError::localized(
+            "agy.account.login_command_failed",
+            format!("终端里的 agy 异常退出（退出码 {code}），请查看终端窗口里的提示后重试"),
+            format!(
+                "agy in the terminal exited with code {code}. Check the terminal window and try again."
+            ),
+        )),
+    }
+}
+
+/// agy 1.5 起写进钥匙串的邮箱（替代了 id_token）；没有 `id_token_email` 时兜底从 `id_token` 解出 `email`。
 fn live_email(credential: &Value) -> Option<String> {
     credential
         .get("id_token_email")
@@ -707,11 +1067,19 @@ fn live_email(credential: &Value) -> Option<String> {
         .map(str::trim)
         .filter(|email| !email.is_empty())
         .map(str::to_string)
+        .or_else(|| {
+            credential["id_token"]
+                .as_str()
+                .and_then(identity::identity)
+                .and_then(|claims| claims.email)
+                .map(|email| email.trim().to_string())
+                .filter(|email| !email.is_empty())
+        })
 }
 
-/// 不带 id_token 的登录对应哪个已收录（或已删但仍在钥匙串里）的号：同一个 refresh token
-/// 优先，其次邮箱相同（在 agy 里重新登录过同一个号，或刚在 CC Switch 里删掉的号）。
-fn match_stored(store: &StoreFile, credential: &Value) -> Option<oauth::IdentityClaims> {
+/// 这份登录对应哪个已收录（或已删但仍在钥匙串里）的号：同一个 refresh token 优先，
+/// 其次邮箱相同（在 agy 里重新登录过同一个号，或刚在 CC Switch 里删掉的号）。
+fn match_stored(store: &StoreFile, credential: &Value) -> Option<identity::IdentityClaims> {
     let refresh_token = refresh_token_of(credential)?;
     let email = live_email(credential);
     if let Some(account) = store
@@ -728,7 +1096,7 @@ fn match_stored(store: &StoreFile, credential: &Value) -> Option<oauth::Identity
             })
         })
     {
-        return Some(oauth::IdentityClaims {
+        return Some(identity::IdentityClaims {
             sub: Some(account.sub.clone()),
             email: email.or_else(|| account.email.clone()),
             name: None,
@@ -740,12 +1108,77 @@ fn match_stored(store: &StoreFile, credential: &Value) -> Option<oauth::Identity
         .dismissed_emails
         .iter()
         .find(|(_, stored)| stored.eq_ignore_ascii_case(&email))?;
-    Some(oauth::IdentityClaims {
+    Some(identity::IdentityClaims {
         sub: Some(sub.clone()),
         email: Some(stored_email.clone()),
         name: None,
         picture: None,
     })
+}
+
+/// 钥匙串里这份登录是谁：新凭据自带 `id_token.sub` 且仓库已有（或已删）对应 `sub` 键时优先精确匹配，
+/// 消除 `sub` 与 `email:` 混用产生的重复账号；否则再按已收录（或已删）的 refresh token / 邮箱对回，
+/// 再没有就用 `id_token` 或 `id_token_email` 当 id。都没有的认不出。
+fn identify(store: &StoreFile, credential: &Value) -> Option<identity::IdentityClaims> {
+    let token_claims = credential["id_token"].as_str().and_then(identity::identity);
+    if let Some(claims) = token_claims.as_ref() {
+        if let Some(sub) = claims.sub.as_deref() {
+            if store.accounts.contains_key(sub) || store.dismissed.iter().any(|id| id == sub) {
+                return Some(claims.clone());
+            }
+        }
+    }
+    match (match_stored(store, credential), token_claims) {
+        (Some(stored), Some(mut claims)) => {
+            claims.sub = stored.sub;
+            claims.email = claims.email.or(stored.email);
+            Some(claims)
+        }
+        (Some(stored), None) => Some(stored),
+        (None, Some(claims)) => Some(claims),
+        (None, None) => live_email(credential).map(|email| identity::IdentityClaims {
+            sub: Some(identity::email_account_id(&email)),
+            email: Some(email),
+            name: None,
+            picture: None,
+        }),
+    }
+}
+
+/// 钥匙串里这份登录是不是已收录的号（用户删过的不算：dismissed 只防 status 的静默复活，
+/// 点「添加账号」是显式要收录这份登录，被删过的也收回）。已收录的号才等新的登录。
+fn is_managed_login(store: &StoreFile, credential: &Value) -> bool {
+    let Some(claims) = identify(store, credential) else {
+        return false;
+    };
+    let Some(sub) = claims.sub.as_deref() else {
+        return false;
+    };
+    store.accounts.contains_key(sub)
+}
+
+fn not_logged_in() -> AppError {
+    AppError::localized(
+        "agy.account.not_logged_in",
+        "Antigravity 当前没有登录",
+        "Antigravity is not signed in.",
+    )
+}
+
+fn unrecognized_format() -> AppError {
+    AppError::localized(
+        "agy.account.unrecognized",
+        "Antigravity 的登录格式认不出，已原样暂存，没有改动它",
+        "Antigravity's sign-in is in a format CC Switch does not recognize. It was backed up as-is and left untouched.",
+    )
+}
+
+fn login_ended() -> AppError {
+    AppError::localized(
+        "agy.account.login_expired",
+        "这次登录已结束，请重新添加账号",
+        "This sign-in has ended. Add the account again.",
+    )
 }
 
 async fn run_blocking<T: Send + 'static>(
@@ -758,29 +1191,6 @@ async fn run_blocking<T: Send + 'static>(
 
 fn account_not_found(account_id: &str) -> AppError {
     AppError::Message(format!("找不到这个 Antigravity 账号: {account_id}"))
-}
-
-/// agy 有没有在跑。在跑的 agy 会继续用切换前的账号，续期时还可能把旧登录写回钥匙串。
-pub fn agy_running() -> bool {
-    #[cfg(unix)]
-    {
-        let Ok(output) = std::process::Command::new("ps")
-            .args(["-axo", "comm="])
-            .stdin(std::process::Stdio::null())
-            .output()
-        else {
-            return false;
-        };
-        String::from_utf8_lossy(&output.stdout).lines().any(|line| {
-            std::path::Path::new(line.trim())
-                .file_name()
-                .is_some_and(|name| name == "agy")
-        })
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
 }
 
 #[cfg(test)]

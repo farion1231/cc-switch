@@ -1,10 +1,12 @@
 //! Exact counters exported by agy; absent models remain unknown (never use today's provider).
 //! Amounts are the matching Gemini API prices, like every other session-log import.
 use super::{
-    session_usage::{cost_columns, metadata_modified_nanos, SessionSyncResult},
+    session_usage::{metadata_modified_nanos, SessionSyncResult},
     sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH,
 };
-use crate::proxy::usage::calculator::ModelPricing;
+use crate::app_config::AppType;
+use crate::live::engine::DeviceStore;
+use crate::proxy::usage::calculator::{CostCalculator, ModelPricing};
 use crate::proxy::usage::parser::TokenUsage;
 use crate::{
     database::{lock_conn, Database},
@@ -185,7 +187,25 @@ fn costs(
     let pricing = pricing_cache
         .entry(model.to_string())
         .or_insert_with(|| crate::services::usage_stats::find_model_pricing(conn, model));
-    cost_columns("agy", &usage, pricing.as_ref(), rust_decimal::Decimal::ONE)
+    let Some(pricing) = pricing.as_ref() else {
+        return std::array::from_fn(|_| "0".to_string());
+    };
+    // 会话日志里的输入不含缓存（行也标成 fresh）。不能按 app_type 算：agy 的代理行是含缓存的
+    // 口径（`sql_helpers::CACHE_INCLUSIVE_APP_TYPES`），按它算会把缓存从输入里再扣一遍。
+    let cost = CostCalculator::calculate_with_cache_semantics(
+        &usage,
+        pricing,
+        rust_decimal::Decimal::ONE,
+        false,
+    );
+    [
+        cost.input_cost,
+        cost.output_cost,
+        cost.cache_read_cost,
+        cost.cache_creation_cost,
+        cost.total_cost,
+    ]
+    .map(|value| value.to_string())
 }
 
 #[cfg(test)]
@@ -266,6 +286,10 @@ fn import_records_with_cursor(
         }
     }
 
+    // 聚合模式的 key 登记簿：key 永不改指向，按它认出 `ccs-<key>--<模型>` 是哪家的。
+    let stack_keys = crate::mode::state::stack(&DeviceStore::for_device(), AppType::Agy.as_str())
+        .map(|stack| stack.keys)
+        .unwrap_or_default();
     let mut conn = lock_conn!(db.conn);
     let tx = conn.transaction()?;
     let mut pricing_cache = HashMap::new();
@@ -317,7 +341,24 @@ fn import_records_with_cursor(
         } else {
             &display
         };
+        // 路由下选的推理强度变体（`gemini-3.5-flash@high`），agy 记的是带标记的 ID：`model`
+        // 存去掉标记的（和代理记的、定价表对得上），`request_model` 留着标记，看得出选了哪档。
+        //
+        // 聚合模式的模型（`ccs-<key>--<模型>`）同理：`model` 存上游名，供应商按 key 记成那家
+        // （openai 的成功请求只靠导入，不这样就看不出是哪家）。
         let model = model_id_of(actual);
+        let (model, provider_id) = match crate::mode::stack::decode(&AppType::Agy, &model) {
+            crate::mode::stack::Decoded::Stack { key, model, .. } => (
+                model.to_string(),
+                stack_keys
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_else(|| "_agy_session".to_string()),
+            ),
+            _ => (model.clone(), "_agy_session".to_string()),
+        };
+        let model = crate::live::project::agy::split_effort_marker(&model)
+            .map_or(model.clone(), |(base, _)| base.to_string());
         // 原生库暂时不可读时，保留已恢复的模型；Token 仍按最新日志更新。
         let (model, display) = if (model == "unknown"
             || is_orchestrator(&model)
@@ -327,7 +368,7 @@ fn import_records_with_cursor(
             let previous = tx
                 .prepare_cached(
                     "SELECT model, COALESCE(request_model, model) FROM proxy_request_logs
-                  WHERE request_id=?1 AND model!='unknown'",
+                  WHERE request_id=?1 AND model!='unknown' AND data_source='agy_session'",
                 )?
                 .query_row([&id], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -372,7 +413,7 @@ fn import_records_with_cursor(
             // If retention already removed it, its tombstone still forbids resurrection.
             // Timing is only ever filled in: an unreadable native database keeps what was stored.
             let changed = tx
-                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms) WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR total_cost_usd!=?12 OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14))")?
+                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms) WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR total_cost_usd!=?12 OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14)) AND data_source='agy_session'")?
                 .execute(params![id,model,input,output,cache,write,display,input_cost,output_cost,cache_cost,write_cost,total_cost,latency_ms,first_token_ms])?;
             imported += changed as u32;
             skipped += u32::from(changed == 0);
@@ -381,14 +422,17 @@ fn import_records_with_cursor(
         // Native agy was verified with a local mock: input excludes cache, output includes
         // thinking. Never subtract cache or add thinking a second time. Missing historical
         // models remain unknown and unpriced; never fall back to the active provider.
-        tx.prepare_cached("INSERT INTO proxy_request_logs (
+        // 路由模式下代理可能已经用同一个 ID 记了这一步（genai 请求，见 `proxy::providers::agy::
+        // session_usage_id`）：以代理那份为准，这里不插；上面的 UPDATE 也只改会话导入的行。
+        let inserted = tx.prepare_cached("INSERT OR IGNORE INTO proxy_request_logs (
             request_id,provider_id,app_type,model,request_model,input_tokens,output_tokens,
             cache_read_tokens,cache_creation_tokens,input_cost_usd,output_cost_usd,
             cache_read_cost_usd,cache_creation_cost_usd,total_cost_usd,latency_ms,first_token_ms,status_code,
             session_id,provider_type,is_streaming,cost_multiplier,created_at,data_source,input_token_semantics
-        ) VALUES (?1,'_agy_session','agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9)")?
-        .execute(params![id, model, input, output, cache, write, session, agy::timestamp(row).unwrap_or(0)/1000, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms])?;
-        imported += 1;
+        ) VALUES (?1,?18,'agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9)")?
+        .execute(params![id, model, input, output, cache, write, session, agy::timestamp(row).unwrap_or(0)/1000, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms, provider_id])?;
+        imported += inserted as u32;
+        skipped += u32::from(inserted == 0);
     }
     if let Some(cursor) = sync_cursor {
         let parser_state = native_ok.then_some(cursor.native_state);
@@ -897,6 +941,165 @@ mod tests {
         assert_eq!(import_records(&db, "session", &rows, None).unwrap(), (0, 1));
         assert_eq!(import_records(&db, "other", &rows, None).unwrap(), (1, 0));
     }
+
+    #[test]
+    fn effort_variant_steps_store_the_base_model() {
+        let db = Database::memory().unwrap();
+        // 实测 agy 1.5.20：选了变体，会话日志的 `model` 就是带标记的 ID
+        let rows = vec![
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-3.5-flash@high","input_tokens":1000,"output_tokens":7}),
+            json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","model":"claude-sonnet-4@20250514","input_tokens":1000,"output_tokens":7}),
+        ];
+        assert_eq!(import_records(&db, "v", &rows, None).unwrap(), (2, 0));
+        let conn = db.conn.lock().unwrap();
+        let got = conn
+            .prepare("SELECT model, request_model FROM proxy_request_logs ORDER BY request_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "gemini-3.5-flash".to_string(),
+                    "gemini-3.5-flash@high".to_string()
+                ),
+                // 不是 CC Switch 档位的 `@` 段原样保留
+                (
+                    "claude-sonnet-4@20250514".to_string(),
+                    "claude-sonnet-4@20250514".to_string()
+                ),
+            ]
+        );
+    }
+
+    /// 聚合模式选的成员模型（`ccs-<key>--<模型>`）：`model` 存上游名，供应商按 key 登记簿记成
+    /// 那家（key 永不改指向）；登记簿里没有的 key 照旧记成会话导入。
+    #[test]
+    #[serial_test::serial]
+    fn stacked_steps_are_attributed_to_the_member() {
+        let _home = crate::test_support::TestHome::new();
+        crate::mode::state::update(&DeviceStore::for_device(), |live| {
+            let agy = live.apps.entry("agy".to_string()).or_default();
+            agy.stack
+                .keys
+                .insert("ds".to_string(), "deepseek-row".to_string());
+        })
+        .unwrap();
+        let db = Database::memory().unwrap();
+        let rows = vec![
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"ccs-ds--deepseek-flash@max","input_tokens":1000,"output_tokens":7}),
+            json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","model":"ccs-gone--m","input_tokens":1000,"output_tokens":7}),
+        ];
+        assert_eq!(import_records(&db, "s", &rows, None).unwrap(), (2, 0));
+        let conn = db.conn.lock().unwrap();
+        let got = conn
+            .prepare("SELECT provider_id, model, request_model FROM proxy_request_logs ORDER BY request_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "deepseek-row".to_string(),
+                    "deepseek-flash".to_string(),
+                    "ccs-ds--deepseek-flash@max".to_string()
+                ),
+                (
+                    "_agy_session".to_string(),
+                    "m".to_string(),
+                    "ccs-gone--m".to_string()
+                ),
+            ]
+        );
+    }
+
+    /// 路由模式下代理和会话导入记的是同一步（`agy:<会话>:<步骤>`）：不论谁先到，都只剩一行，
+    /// 以代理那份为准（带着路由那家的供应商），之后的导入也不改它。
+    #[test]
+    fn proxy_and_session_import_share_one_row_per_step() {
+        use crate::proxy::usage::logger::UsageLogger;
+        let db = Database::memory().unwrap();
+        let proxy_log = |id: &str| {
+            UsageLogger::new(&db)
+                .log_with_calculation(
+                    id.to_string(),
+                    "packy".into(),
+                    rust_decimal::Decimal::ONE,
+                    "agy".into(),
+                    "gemini-4-argon".into(),
+                    "gemini-4-argon".into(),
+                    "gemini-4-argon".into(),
+                    TokenUsage {
+                        input_tokens: 1000,
+                        output_tokens: 50,
+                        cache_read_tokens: 400,
+                        ..Default::default()
+                    },
+                    900,
+                    Some(300),
+                    200,
+                    None,
+                    None,
+                    true,
+                )
+                .unwrap()
+        };
+        let rows = vec![
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":600,"output_tokens":50,"cache_read_tokens":400}),
+            json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":700,"output_tokens":60,"cache_read_tokens":400}),
+        ];
+        let rows_of = |db: &Database| {
+            let conn = db.conn.lock().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT request_id, provider_id, data_source, input_tokens FROM proxy_request_logs ORDER BY request_id")
+                .unwrap();
+            stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+        };
+
+        // 第 1 步代理先记；第 3 步会话先导入，代理后到
+        proxy_log("agy:s:1");
+        assert_eq!(import_records(&db, "s", &rows, None).unwrap(), (1, 1));
+        proxy_log("agy:s:3");
+        let expected = vec![
+            (
+                "agy:s:1".to_string(),
+                "packy".to_string(),
+                "proxy".to_string(),
+                1000,
+            ),
+            (
+                "agy:s:3".to_string(),
+                "packy".to_string(),
+                "proxy".to_string(),
+                1000,
+            ),
+        ];
+        assert_eq!(rows_of(&db), expected);
+
+        // 会话日志改写了计数（重新导入）也不碰代理的行
+        let mut rewritten = rows.clone();
+        rewritten[0]["output_tokens"] = json!(99);
+        rewritten[1]["output_tokens"] = json!(99);
+        import_records(&db, "s", &rewritten, None).unwrap();
+        assert_eq!(rows_of(&db), expected);
+    }
+
     #[test]
     fn model_selection_change_labels_later_responses() {
         let db = Database::memory().unwrap();

@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { APP_PROFILE_SCOPE } from "@/components/profiles/scope";
 import { WARN_BELOW_PERCENT } from "@/components/quota/quotaRules";
+import { TIER_I18N_KEYS } from "@/components/SubscriptionQuotaFooter";
 import { DISPLAY_CURRENCIES } from "@/components/usage/format";
 import type { AppId } from "@/lib/api/types";
 import { isValidUserAgentHeader } from "@/lib/userAgent";
+import { orderAppIds } from "@/config/appConfig";
 import type { Provider } from "@/types";
 import {
   CUSTOM_ICON_PREFIX,
@@ -18,7 +20,7 @@ import {
   HERMES_PROVIDER_SOURCE_CUSTOM_LIST,
   HERMES_PROVIDER_SOURCE_DICT,
   HERMES_PROVIDER_SOURCE_FIELD,
-} from "@/config/hermesProviderPresets";
+} from "@/config/hermesProviderMeta";
 import {
   CODEX_ANTHROPIC_WIRE_API_VALUES,
   CODEX_CHAT_WIRE_API_VALUES,
@@ -85,6 +87,14 @@ describe("frontend copies of backend constants", () => {
     expect(WARN_BELOW_PERCENT).toBe(backend.quotaWarnBelowPercent);
   });
 
+  it("displays both Kimi monthly tiers emitted by the backend", () => {
+    expect(
+      Object.keys(TIER_I18N_KEYS).filter((name) =>
+        name.startsWith("kimi_monthly_"),
+      ),
+    ).toEqual(backend.kimiMonthlyTiers);
+  });
+
   it("offers USD plus exactly the currencies the backend fetches rates for", () => {
     // Compared as sets: the menu order is a UI choice, not the backend's
     // fetch order.
@@ -121,6 +131,13 @@ describe("frontend copies of backend constants", () => {
           app,
         ).toBe(needs);
       }
+    },
+  );
+
+  it.each(backend.appOrder)(
+    "resolves saved app order $saved the same way",
+    ({ saved, ordered }) => {
+      expect(orderAppIds(saved)).toEqual(ordered);
     },
   );
 });

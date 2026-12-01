@@ -323,7 +323,7 @@ fn launch_warp(command: &str, cwd: Option<&str>) -> Result<(), String> {
 
         rm -- "$0"
 
-        exec {command}
+        exec env {command}
         "#,
     )
     .map_err(|e| format!("Failed to write to temporary script file for Warp: {e}"))?;
