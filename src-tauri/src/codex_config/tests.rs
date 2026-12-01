@@ -1676,6 +1676,31 @@ fn copilot_catalog_preserves_context_and_explicit_parallel_capabilities() {
 }
 
 #[test]
+fn provider_config_disables_web_search_only_for_top_level_disabled() {
+    for (config, expected) in [
+        ("web_search = \"disabled\"\n", true),
+        ("web_search = 'disabled' # provider preference\n", true),
+        ("", false),
+        ("web_search = \"live\"\n", false),
+        ("web_search = \"cached\"\n", false),
+        ("web_search = \"DISABLED\"\n", false),
+        ("web_search = false\n", false),
+        (
+            "[model_providers.custom]\nweb_search = \"disabled\"\n",
+            false,
+        ),
+        ("web_search = \"disabled\"\nbroken = [", false),
+        ("model = \"glm-5.2\"\n", false),
+    ] {
+        assert_eq!(
+            codex_provider_config_disables_web_search(config),
+            expected,
+            "{config:?}"
+        );
+    }
+}
+
+#[test]
 fn web_search_blacklist_disables_only_known_reject_gateways() {
     let cfg = |model: &str, base_url: &str| {
         format!(
