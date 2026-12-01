@@ -858,6 +858,19 @@ mod switching {
             err,
             AppError::Localized { key, .. } if key == "agy.account.login_not_completed"
         ));
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert!(!exit_file.exists());
+
+        // Windows 终端直接点 X 关闭（管道 EOF 写入 `closed`）：同样立刻结束并恢复原登录
+        let start = manager.start_login().await.unwrap();
+        let exit_file = start.exit_status_file.clone().unwrap();
+        std::fs::write(&exit_file, "closed\n").unwrap();
+        let err = manager.poll_login(&start.flow_id).await.unwrap_err();
+        assert!(matches!(
+            err,
+            AppError::Localized { key, .. } if key == "agy.account.login_not_completed"
+        ));
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
         assert!(!exit_file.exists());
 
         // 登录完成后才退出：先看钥匙串，照常收录

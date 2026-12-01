@@ -283,9 +283,9 @@ pub(crate) async fn open_agy_login_terminal(exit_file: Option<PathBuf>) -> Resul
 /// .bat 里的命令要交给 cmd 按 PATH 解析，残留的启动器脚本（如被卸载 CLI 留下的
 /// `agy.cmd`）会把客户端文件重新下载回来；没定位到 `agy.exe` 时直接报错，不开必死终端。
 /// cmd 分支给路径多包一层双引号，用户名带 `&`、`(`、`)` 等字符（agy 安装目录随之带上）
-/// 也能跑。macOS/Linux 仍走启动脚本——探测只认真正的可执行文件，脚本只负责跑它；`exit_file`
-/// 给了时脚本在 agy 退出后把退出码写进去，轮询看到就结束等待。Windows 不经脚本，拿不到
-/// 退出码，仍等登录或超时。两边都带上全局代理。
+/// 也能跑；同时经本地命名管道把 `agy.exe` 退出码或用户直接关窗写回 `exit_file`。
+/// macOS/Linux 仍走启动脚本——探测只认真正的可执行文件，脚本只负责跑它；`exit_file`
+/// 给了时脚本在 agy 退出后把退出码写进去，轮询看到就结束等待。两边都带上全局代理。
 pub(crate) async fn open_terminal_with_bin(
     bin: Option<PathBuf>,
     exit_file: Option<PathBuf>,
@@ -303,23 +303,18 @@ pub(crate) async fn open_terminal_with_bin(
             )
             .to_string());
         };
-        // Windows 不经脚本，没有地方写退出码
-        let _ = exit_file;
+        if let Some(path) = exit_file.as_deref() {
+            let _ = std::fs::remove_file(path);
+        }
         // 清掉旧凭据环境变量，保证 agy 走自己的登录流程（等价于原 .bat 里的 `set "VAR="`）
-        tokio::task::spawn_blocking(move || {
-            let envs: Vec<(&str, &str)> = proxy_vars
-                .iter()
-                .map(|(key, value)| (*key, value.as_str()))
-                .collect();
-            crate::commands::terminal_launch::launch_terminal_command(
-                &bin,
-                &[],
-                &envs,
-                &["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
-            )
-        })
+        crate::commands::terminal_launch::launch_terminal_command_with_exit_file(
+            bin,
+            Vec::new(),
+            proxy_vars,
+            &["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
+            exit_file,
+        )
         .await
-        .map_err(|e| format!("launch task join error: {e}"))?
     }
     #[cfg(not(target_os = "windows"))]
     {
