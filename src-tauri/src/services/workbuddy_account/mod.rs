@@ -109,7 +109,6 @@ impl WorkBuddyEditionPaths {
             || self.keyblob.is_file()
             || self.wbipc_discovery.is_file()
             || self.profile_snapshot.is_file()
-            || self.keyblob.parent().is_some_and(|dir| dir.is_dir())
     }
 }
 
@@ -143,6 +142,36 @@ impl WorkBuddyPaths {
             WorkBuddyEdition::Ai => &self.ai,
         }
     }
+
+    fn ensure_isolated(&self) -> Result<(), AppError> {
+        for (cn, ai) in [
+            (&self.cn.keyblob, &self.ai.keyblob),
+            (&self.cn.profile_snapshot, &self.ai.profile_snapshot),
+            (&self.cn.wbipc_discovery, &self.ai.wbipc_discovery),
+        ] {
+            if credential_target(cn) == credential_target(ai) {
+                return Err(AppError::localized(
+                    "workbuddy.account.shared_data_path",
+                    "WorkBuddy 与 WorkBuddy AI 共用了凭据文件。请检查 WORKBUDDY_CONFIG_DIR、WORKBUDDY_AI_CONFIG_DIR 及符号链接，为两个版本使用独立的数据目录后重试。",
+                    "WorkBuddy and WorkBuddy AI share credential files. Check WORKBUDDY_CONFIG_DIR, WORKBUDDY_AI_CONFIG_DIR and symbolic links, then use separate data directories for the two editions and try again.",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 与原子写保持一致地解析文件软链；目录软链也要解析，文件尚未创建时比较实际父目录。
+fn credential_target(path: &Path) -> PathBuf {
+    let target = crate::config::resolve_symlink_target(path);
+    std::fs::canonicalize(&target).unwrap_or_else(|_| {
+        target
+            .parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .zip(target.file_name())
+            .map(|(parent, name)| parent.join(name))
+            .unwrap_or_else(|| target.clone())
+    })
 }
 
 /// 一组凭据文件的原样字节（base64 存在账号表里）。
@@ -1014,6 +1043,7 @@ impl WorkBuddyAccountManager {
     }
 
     fn read_live_for(&self, edition: WorkBuddyEdition) -> Result<LiveLogin, AppError> {
+        self.paths.ensure_isolated()?;
         let paths = self.paths.for_edition(edition);
         if paths.logout_marker().exists() {
             return Ok(LiveLogin::None);
@@ -1079,6 +1109,7 @@ impl WorkBuddyAccountManager {
 
     /// 把一组文件写回到对应版本：keyblob → 观测文件 → `.info` → 删登出标记。每个文件都是临时文件 + rename。
     fn restore_for(&self, edition: WorkBuddyEdition, bundle: &Bundle) -> Result<(), AppError> {
+        self.paths.ensure_isolated()?;
         let paths = self.paths.for_edition(edition);
         let info = decode(&bundle.info)?;
         let keyblob = bundle.keyblob.as_deref().map(decode).transpose()?;

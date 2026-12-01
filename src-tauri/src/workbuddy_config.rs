@@ -217,12 +217,43 @@ fn system_shared_data_dir() -> PathBuf {
 }
 
 pub(crate) fn data_dir_for(edition: WorkBuddyEdition) -> PathBuf {
-    let env_key = match edition {
-        WorkBuddyEdition::Cn => "WORKBUDDY_CONFIG_DIR",
-        WorkBuddyEdition::Ai => "WORKBUDDY_AI_CONFIG_DIR",
-    };
-    explicit_data_dir(std::env::var(env_key).ok().as_deref())
-        .unwrap_or_else(|| get_home_dir().join(edition.dir_name()))
+    resolve_data_dir(
+        &get_home_dir(),
+        edition,
+        explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref()).as_deref(),
+        explicit_data_dir(std::env::var("WORKBUDDY_AI_CONFIG_DIR").ok().as_deref()).as_deref(),
+    )
+}
+
+fn override_edition(path: &Path) -> WorkBuddyEdition {
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(".workbuddy-ai"))
+    {
+        WorkBuddyEdition::Ai
+    } else {
+        WorkBuddyEdition::Cn
+    }
+}
+
+fn resolve_data_dir(
+    home: &Path,
+    edition: WorkBuddyEdition,
+    config_override: Option<&Path>,
+    ai_override: Option<&Path>,
+) -> PathBuf {
+    // 默认配置的覆盖也可用来选择国际版；只覆盖那个版本的目录，不能挪走另一版本的密钥。
+    // 选中版本的凭据和 models.json / mcp.json 必须使用同一目录。
+    if let Some(path) = config_override.filter(|path| override_edition(path) == edition) {
+        return path.to_path_buf();
+    }
+    if edition == WorkBuddyEdition::Ai {
+        if let Some(path) = ai_override {
+            return path.to_path_buf();
+        }
+    }
+    home.join(edition.dir_name())
 }
 
 fn dir_has_workbuddy_data(dir: &Path) -> bool {
@@ -265,13 +296,17 @@ fn resolve_active_edition_in(
     if ai_auth {
         return WorkBuddyEdition::Ai;
     }
+    // 空目录或仅有 logs 的残留不能盖过真正安装的客户端。
+    if ai_installed && !cn_installed {
+        return WorkBuddyEdition::Ai;
+    }
+    if cn_installed {
+        return WorkBuddyEdition::Cn;
+    }
     if cn_dir.is_dir() {
         return WorkBuddyEdition::Cn;
     }
     if ai_dir.is_dir() {
-        return WorkBuddyEdition::Ai;
-    }
-    if ai_installed && !cn_installed {
         return WorkBuddyEdition::Ai;
     }
     WorkBuddyEdition::Cn
@@ -283,14 +318,7 @@ fn resolve_active_edition_in(
 pub(crate) fn active_edition() -> WorkBuddyEdition {
     if let Some(explicit) = explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref())
     {
-        if explicit
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case(".workbuddy-ai"))
-        {
-            return WorkBuddyEdition::Ai;
-        }
-        return WorkBuddyEdition::Cn;
+        return override_edition(&explicit);
     }
     let cn_dir = data_dir_for(WorkBuddyEdition::Cn);
     let ai_dir = data_dir_for(WorkBuddyEdition::Ai);
@@ -998,6 +1026,105 @@ mod tests {
     }
 
     #[test]
+    fn data_dir_overrides_only_redirect_the_selected_edition() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let custom_cn = home.join("custom-cn");
+        let custom_ai = home.join("custom-ai");
+        let selected_ai = home.join("selected").join(".workbuddy-ai");
+        assert_eq!(
+            resolve_data_dir(
+                home,
+                WorkBuddyEdition::Cn,
+                Some(&custom_cn),
+                Some(&custom_ai)
+            ),
+            custom_cn
+        );
+        assert_eq!(
+            resolve_data_dir(
+                home,
+                WorkBuddyEdition::Ai,
+                Some(&custom_cn),
+                Some(&custom_ai)
+            ),
+            custom_ai
+        );
+        assert_eq!(
+            resolve_data_dir(home, WorkBuddyEdition::Ai, Some(&custom_cn), None),
+            home.join(".workbuddy-ai")
+        );
+        assert_eq!(
+            resolve_data_dir(home, WorkBuddyEdition::Cn, Some(&selected_ai), None),
+            home.join(".workbuddy")
+        );
+        // 显式选择国际版时，凭据目录跟随默认配置目录，不被另一个 AI 覆盖值拆开。
+        assert_eq!(
+            resolve_data_dir(
+                home,
+                WorkBuddyEdition::Ai,
+                Some(&selected_ai),
+                Some(&custom_ai)
+            ),
+            selected_ai
+        );
+    }
+
+    #[test]
+    fn selecting_ai_data_dir_keeps_cn_switches_away_from_ai_credentials() {
+        use crate::services::workbuddy_account::{
+            WorkBuddyAccountManager, WorkBuddyEditionPaths, WorkBuddyPaths,
+        };
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let auth = home.join("auth");
+        let selected_ai = home.join(".workbuddy-ai");
+        let cn_dir = resolve_data_dir(home, WorkBuddyEdition::Cn, Some(&selected_ai), None);
+        let ai_dir = resolve_data_dir(home, WorkBuddyEdition::Ai, Some(&selected_ai), None);
+        for path in [&auth, &cn_dir, &ai_dir] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let cn_info = auth.join(WorkBuddyEdition::Cn.info_filename());
+        let ai_info = auth.join(WorkBuddyEdition::Ai.info_filename());
+        let cn_login = br#"{"account":{"uid":"cn-a"}}"#;
+        let ai_login = br#"{"account":{"uid":"ai-user"}}"#;
+        fs::write(&cn_info, cn_login).unwrap();
+        fs::write(&ai_info, ai_login).unwrap();
+        fs::write(cn_dir.join("keyblob"), b"cn-original-key").unwrap();
+        fs::write(ai_dir.join("keyblob"), b"ai-original-key").unwrap();
+        let manager = WorkBuddyAccountManager::with_paths(
+            home.join("cc-switch"),
+            WorkBuddyPaths {
+                cn: WorkBuddyEditionPaths::in_dirs(
+                    WorkBuddyEdition::Cn,
+                    auth.clone(),
+                    cn_dir.clone(),
+                ),
+                ai: WorkBuddyEditionPaths::in_dirs(WorkBuddyEdition::Ai, auth, ai_dir.clone()),
+            },
+            Arc::new(|edition| edition == WorkBuddyEdition::Ai),
+        );
+        manager
+            .import_current_edition(Some(WorkBuddyEdition::Cn))
+            .unwrap();
+
+        fs::write(&cn_info, br#"{"account":{"uid":"cn-b"}}"#).unwrap();
+        fs::write(cn_dir.join("keyblob"), b"cn-next-key").unwrap();
+        fs::write(ai_dir.join("keyblob"), b"ai-rotated-key").unwrap();
+        manager.switch_to("cn-a").unwrap();
+
+        assert_eq!(fs::read(cn_info).unwrap(), cn_login);
+        assert_eq!(
+            fs::read(cn_dir.join("keyblob")).unwrap(),
+            b"cn-original-key"
+        );
+        assert_eq!(fs::read(ai_info).unwrap(), ai_login);
+        assert_eq!(fs::read(ai_dir.join("keyblob")).unwrap(), b"ai-rotated-key");
+    }
+
+    #[test]
     fn writes_entries_and_preserves_user_models() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("models.json");
@@ -1184,6 +1311,13 @@ mod tests {
         assert_eq!(
             resolve_active_edition_in(&cn, &ai, &auth, false, false),
             WorkBuddyEdition::Cn
+        );
+
+        // 仅有 logs 的国内版残留目录不能把仅安装国际版的默认模型/MCP目录选错。
+        fs::create_dir_all(cn.join("logs")).unwrap();
+        assert_eq!(
+            resolve_active_edition_in(&cn, &ai, &auth, false, true),
+            WorkBuddyEdition::Ai
         );
 
         // 仅存在国际版凭据文件 → AI

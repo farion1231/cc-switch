@@ -1523,6 +1523,122 @@ fn legacy_store_without_edition_field_defaults_to_cn() {
 }
 
 #[test]
+fn logs_only_cn_directory_does_not_override_the_installed_ai_client() {
+    let fx = Fixture::new();
+    std::fs::create_dir_all(fx.paths.keyblob.parent().unwrap().join("logs")).unwrap();
+    let manager = WorkBuddyAccountManager::with_checks(
+        fx.data_dir.clone(),
+        WorkBuddyPaths {
+            cn: fx.paths.clone(),
+            ai: fx.ai_paths.clone(),
+        },
+        Arc::new(|_| false),
+        Arc::new(|edition| edition == WorkBuddyEdition::Ai),
+    );
+    let state = manager.live_state();
+    assert_eq!(state.primary_edition, WorkBuddyEdition::Ai);
+    assert!(
+        !state
+            .editions
+            .iter()
+            .find(|s| s.edition == WorkBuddyEdition::Cn)
+            .unwrap()
+            .installed
+    );
+    assert!(
+        state
+            .editions
+            .iter()
+            .find(|s| s.edition == WorkBuddyEdition::Ai)
+            .unwrap()
+            .installed
+    );
+    assert_eq!(manager.preferred_edition(), WorkBuddyEdition::Ai);
+    assert!(fx
+        .manager()
+        .live_state()
+        .editions
+        .iter()
+        .all(|state| !state.installed));
+}
+
+#[test]
+fn overlapping_edition_files_block_import_and_switch_without_changing_credentials() {
+    let fx = Fixture::new();
+    fx.sign_in("cn-a", 1);
+    fx.sign_in_ai("ai-user", 1);
+    fx.manager().import_current().unwrap();
+    fx.sign_in("cn-b", 2);
+    let ai_keyblob = fx.ai_keyblob();
+    let cn_keyblob = fx.keyblob();
+    let ai_info = fx.ai_info();
+    let cn_info = fx.info();
+
+    for file in ["keyblob", "profile_snapshot", "wbipc_discovery"] {
+        let mut cn = fx.paths.clone();
+        match file {
+            "keyblob" => cn.keyblob = fx.ai_paths.keyblob.clone(),
+            "profile_snapshot" => cn.profile_snapshot = fx.ai_paths.profile_snapshot.clone(),
+            "wbipc_discovery" => cn.wbipc_discovery = fx.ai_paths.wbipc_discovery.clone(),
+            _ => unreachable!(),
+        }
+        let manager = WorkBuddyAccountManager::with_paths(
+            fx.data_dir.clone(),
+            WorkBuddyPaths {
+                cn,
+                ai: fx.ai_paths.clone(),
+            },
+            Arc::new(|_| false),
+        );
+        let err = manager
+            .import_current_edition(Some(WorkBuddyEdition::Cn))
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("WORKBUDDY_CONFIG_DIR"),
+            "{file}: {err}"
+        );
+        assert!(manager.status().unwrap().current_account_ids.is_empty());
+        assert!(manager.switch_to("cn-a").is_err(), "{file}");
+        assert!(
+            manager
+                .prepare_new_login_edition(Some(WorkBuddyEdition::Cn))
+                .is_err(),
+            "{file}"
+        );
+        assert_eq!(fx.ai_keyblob(), ai_keyblob, "{file}");
+        assert_eq!(fx.keyblob(), cn_keyblob, "{file}");
+        assert_eq!(fx.ai_info(), ai_info, "{file}");
+        assert_eq!(fx.info(), cn_info, "{file}");
+        assert!(!fx.paths.logout_marker().exists(), "{file}");
+        assert!(!fx.ai_paths.logout_marker().exists(), "{file}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn credential_isolation_resolves_directory_and_file_symlinks() {
+    let fx = Fixture::new();
+    fx.sign_in("cn-a", 1);
+    fx.sign_in_ai("ai-user", 1);
+    let alias = fx._dir.path().join("cn-alias");
+    std::os::unix::fs::symlink(fx.paths.keyblob.parent().unwrap(), &alias).unwrap();
+    let paths = WorkBuddyPaths {
+        cn: fx.paths.clone(),
+        ai: WorkBuddyEditionPaths::in_dirs(
+            WorkBuddyEdition::Ai,
+            fx.ai_paths.auth_dir.clone(),
+            alias,
+        ),
+    };
+    assert!(paths.ensure_isolated().is_err());
+
+    std::fs::remove_file(&fx.ai_paths.keyblob).unwrap();
+    std::os::unix::fs::symlink(&fx.paths.keyblob, &fx.ai_paths.keyblob).unwrap();
+    assert!(fx.manager().import_current().is_err());
+    assert_eq!(fx.keyblob(), "keyblob-cn-a-1");
+}
+
+#[test]
 fn detects_windows_and_unix_processes_per_edition_including_5_12_1_rename() {
     // Windows 国内版：既认 WorkBuddy.exe 也认 5.12.1 起的 WorkBuddy-app.exe
     assert!(is_windows_workbuddy_process(
