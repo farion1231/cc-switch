@@ -1291,7 +1291,7 @@
       "accountDeletedChip": "账号已删除",
       "accountUnsetChip": "未选账号",
       "emptyTitle": "还没有 WorkBuddy 账号",
-      "emptyBody": "打开 WorkBuddy 登录后，账号会自动收录到这里。",
+      "emptyBody": "点「登录另一个账号」，在 WorkBuddy 里登录后，账号会自动收录到这里。",
       "addAnotherTitle": "要用另一个账号？",
       "addAnotherBody": "先完全退出 WorkBuddy，点「登录另一个账号」（只在本机让 WorkBuddy 停在登录页，不会在服务端登出当前账号），在 WorkBuddy 里登录后它会自动出现在列表里。",
       "addAnotherRunning": "WorkBuddy 正在运行：先完全退出它（含菜单栏/托盘），再点「登录另一个账号」。",
@@ -5399,7 +5399,7 @@
       "signedOutTitle": "WorkBuddy 当前没有登录",
       "signedOutBody": "在 WorkBuddy 里登录后，回到这里点「添加账号」收录。",
       "prepareNewLogin": "登录另一个账号",
-      "preparedNewLogin": "已收录当前账号，WorkBuddy 打开后会停在登录页。登录另一个账号后回到这里点「添加账号」。",
+      "preparedNewLogin": "已收录当前账号，WorkBuddy 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
       "openApp": "打开 WorkBuddy"
     },
     "claude": {

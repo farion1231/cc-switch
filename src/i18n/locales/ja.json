@@ -1291,7 +1291,7 @@
       "accountDeletedChip": "アカウント削除済み",
       "accountUnsetChip": "アカウント未選択",
       "emptyTitle": "WorkBuddy アカウントがまだありません",
-      "emptyBody": "WorkBuddy を開いてログインすると、アカウントが自動でここに取り込まれます。",
+      "emptyBody": "「別のアカウントでログイン」をクリックして WorkBuddy でログインすると、アカウントが自動でここに取り込まれます。",
       "addAnotherTitle": "別のアカウントを使いますか？",
       "addAnotherBody": "WorkBuddy を完全に終了してから「別のアカウントでログイン」を押してください（このコンピューター上で WorkBuddy をログイン画面で開くだけで、サーバー側で現在のアカウントをログアウトしません）。WorkBuddy でログインすると、自動で一覧に表示されます。",
       "addAnotherRunning": "WorkBuddy が実行中です。完全に終了してから（メニューバー／トレイを含む）「別のアカウントでログイン」を押してください。",
@@ -5399,7 +5399,7 @@
       "signedOutTitle": "WorkBuddy はログインしていません",
       "signedOutBody": "WorkBuddy でログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
       "prepareNewLogin": "別のアカウントでログイン",
-      "preparedNewLogin": "現在のアカウントを取り込みました。WorkBuddy はログイン画面で開きます。別のアカウントにログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
+      "preparedNewLogin": "現在のアカウントを取り込みました。WorkBuddy はログイン画面で開きます。別のアカウントでログインすると、自動でアカウント一覧に表示されます。",
       "openApp": "WorkBuddy を開く"
     },
     "claude": {

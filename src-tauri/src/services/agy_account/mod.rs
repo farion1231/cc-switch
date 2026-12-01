@@ -7,8 +7,8 @@
 //!
 //! 几条规矩：
 //! - 加号、切号前先把钥匙串里现在那份收回来：是已收录的号就更新它（agy 续期后写回的新
-//!   access token）；不认识的号直接收录，切走也不会丢。认不出格式的整条暂存到
-//!   `agy-login-stash.json`。
+//!   access token）；没收录的号（没见过的、用户删过的、认不出格式的）整条暂存到
+//!   `agy-login-stash.json`，不收进账号表——用户没点「收录」就不进授权中心，切走也不会丢。
 //! - 查看状态、查额度只刷新已收录的号：钥匙串里没收录过的登录不自动收进账号表（不会
 //!   自己冒出来，与其他应用默认不读取一致），由用户在授权中心点「收录当前账号」显式
 //!   收进来（`import_current`）。
@@ -23,6 +23,7 @@
 
 pub mod identity;
 pub mod keychain;
+mod stash;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -290,8 +291,8 @@ impl AgyAccountManager {
 
     // ---------- 在 agy 里登录 ----------
 
-    /// 开始「添加账号」（终端模式）：先把 agy 现在登着的号收进账号表（认不出格式就暂存），
-    /// 再暂时清除钥匙串，让新打开的 `agy` 直接进入登录界面。取消、打开终端失败或超时且
+    /// 开始「添加账号」（终端模式）：先把 agy 现在登着的号收回来（已收录的更新副本，没收录的
+    /// 暂存、不进账号表），再暂时清除钥匙串，让新打开的 `agy` 直接进入登录界面。取消、打开终端失败或超时且
     /// 钥匙串仍为空时自动写回原登录。
     pub async fn start_login(&self) -> Result<LoginStart, AppError> {
         self.start_login_inner(true).await
@@ -332,11 +333,8 @@ impl AgyAccountManager {
                     _ => false,
                 };
                 let (current, changed) = if clear_keychain {
-                    if let LiveLogin::Unrecognized(raw_str) = &live {
-                        self.stash_unrecognized(raw_str)?;
-                    }
-                    // 钥匙串里的登录马上要删掉：没见过的、被用户删过的号都得收进账号表，免得弄丢
-                    absorb(&mut store, live, true, true)
+                    // 钥匙串里的登录马上要删掉：没收录的号暂存起来免得弄丢，但不收进账号表
+                    self.refresh_or_stash(&mut store, live, &raw_value)?
                 } else {
                     // 桌面端模式：登录留在钥匙串里，不用暂存；被用户删过的号也不因此复活
                     absorb(&mut store, live, true, false)
@@ -477,6 +475,7 @@ impl AgyAccountManager {
             let Some(id) = id else {
                 return Ok(None);
             };
+            self.forget_stashed(&id);
             let data = store
                 .accounts
                 .get(&id)
@@ -594,6 +593,7 @@ impl AgyAccountManager {
             self.persist(&store)?;
         }
         let id = id.ok_or_else(not_logged_in)?;
+        self.forget_stashed(&id);
         remember(&store, Some(Some(id.clone())));
         let data = store
             .accounts
@@ -606,8 +606,8 @@ impl AgyAccountManager {
     /// 把 agy 的全局登录换成这个账号。已经是它且没有未完成的切换时什么都不写。
     ///
     /// 切成功后丢掉进行中的「添加账号」：钥匙串已经换成切过去的号，轮询会把它误当成新登录。
-    /// 开始加号时暂存的原登录已收进账号表（认不出的写进了 stash），钥匙串也不再是空的，丢掉不会
-    /// 弄丢登录。切换失败时不动，取消或超时仍能写回原登录。
+    /// 开始加号时的原登录已收回（已收录的更新了副本，没收录的写进了 stash），钥匙串也不再是
+    /// 空的，丢掉不会弄丢登录。切换失败时不动，取消或超时仍能写回原登录。
     pub async fn switch_to(&self, account_id: &str) -> Result<(), AppError> {
         self.switch_to_inner(account_id).await?;
         self.pending.lock().await.clear();
@@ -632,11 +632,12 @@ impl AgyAccountManager {
             ));
         }
 
-        let live = self.read_live(&store, true).await?;
-        if let LiveLogin::Unrecognized(raw) = &live {
-            self.stash_unrecognized(raw)?;
-        }
-        let (current, changed) = absorb(&mut store, live, true, true);
+        // 切走前先收回钥匙串里那份：已收录的号更新副本，没收录的（含用户删过的）只暂存，
+        // 不收进账号表，也不会弄丢
+        let (current, changed) = match self.read_live_with_raw(&store, true).await? {
+            (Some(raw), live) => self.refresh_or_stash(&mut store, live, &raw)?,
+            (None, _) => (None, false),
+        };
         if changed {
             self.persist(&store)?;
         }
@@ -814,12 +815,41 @@ impl AgyAccountManager {
     }
 
     fn stash_unrecognized(&self, raw: &str) -> Result<(), AppError> {
-        let content = serde_json::to_vec_pretty(&serde_json::json!({
-            "raw": raw,
-            "saved_at": chrono::Utc::now().timestamp_millis(),
-        }))
-        .map_err(|source| AppError::JsonSerialize { source })?;
-        crate::config::atomic_write_private(&self.data_dir.join(STASH_FILENAME), &content)
+        stash::put(
+            &self.data_dir.join(STASH_FILENAME),
+            stash::UNRECOGNIZED_KEY,
+            raw,
+        )
+    }
+
+    /// 钥匙串里的登录要被覆盖（切号、终端「添加账号」）前收回它：已收录的号更新副本；没收录的
+    /// （没见过的、用户删过的、认不出格式的）原文写进暂存，不收进账号表。返回同 [`absorb`]。
+    /// 暂存写不进去（文件坏了）时报错，调用方不能接着覆盖钥匙串。
+    fn refresh_or_stash(
+        &self,
+        store: &mut StoreFile,
+        live: LiveLogin,
+        raw: &str,
+    ) -> Result<(Option<String>, bool), AppError> {
+        match &live {
+            LiveLogin::Known { claims, .. } => {
+                let key = claims.sub.as_deref().unwrap_or(stash::UNRECOGNIZED_KEY);
+                if !store.accounts.contains_key(key) {
+                    stash::put(&self.data_dir.join(STASH_FILENAME), key, raw)?;
+                }
+            }
+            LiveLogin::Unrecognized(raw) => self.stash_unrecognized(raw)?,
+            LiveLogin::None => {}
+        }
+        // 只刷新已收录的号；删过的号顺手补记邮箱（见 absorb）
+        Ok(absorb(store, live, false, false))
+    }
+
+    /// 这个号正式收录了：暂存里它的那份登录用不上了。暂存读不出时只记日志，不挡收录。
+    fn forget_stashed(&self, account_id: &str) {
+        if let Err(error) = stash::forget(&self.data_dir.join(STASH_FILENAME), account_id) {
+            log::warn!("[AgyAccount] 清理已收录账号的登录暂存失败: {error}");
+        }
     }
 
     fn persist(&self, store: &StoreFile) -> Result<(), AppError> {
@@ -857,9 +887,10 @@ impl AgyAccountManager {
 }
 
 /// 把钥匙串里的登录并进账号表，返回它对应的账号 id 和表有没有变。
-/// `import_unknown`：没收录的号也收进来（加号、切号、手动收录时）；查看状态只传 `false`，
-/// 只刷新已收录的号，没见过的等用户点「收录」，不会自己冒出来。
-/// `import_dismissed`：切换时为 true，被用户删过的号也收回来（切走不能弄丢登录）。
+/// `import_unknown`：没收录的号也收进来，只在用户亲手要收这份登录时传 `true`（加号后轮询到的
+/// 新登录、桌面端加号、手动收录）；查看状态、切号只传 `false`，只刷新已收录的号，没收录的
+/// 不会自己冒出来（切号时由 [`AgyAccountManager::refresh_or_stash`] 暂存）。
+/// `import_dismissed`：被用户删过的号也收回来（同样只在用户亲手收录时）。
 fn absorb(
     store: &mut StoreFile,
     live: LiveLogin,

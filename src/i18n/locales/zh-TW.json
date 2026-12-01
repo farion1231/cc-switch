@@ -1291,7 +1291,7 @@
       "accountDeletedChip": "帳號已刪除",
       "accountUnsetChip": "未選帳號",
       "emptyTitle": "還沒有 WorkBuddy 帳號",
-      "emptyBody": "開啟 WorkBuddy 登入後，帳號會自動收錄到這裡。",
+      "emptyBody": "點「登入另一個帳號」，在 WorkBuddy 裡登入後，帳號會自動收錄到這裡。",
       "addAnotherTitle": "要用另一個帳號？",
       "addAnotherBody": "先完全結束 WorkBuddy，點「登入另一個帳號」（只在本機讓 WorkBuddy 停在登入頁，不會在伺服器端登出目前帳號），在 WorkBuddy 裡登入後它會自動出現在列表裡。",
       "addAnotherRunning": "WorkBuddy 正在執行：先完全結束它（含選單列／系統匣），再點「登入另一個帳號」。",
@@ -5399,7 +5399,7 @@
       "signedOutTitle": "WorkBuddy 目前沒有登入",
       "signedOutBody": "在 WorkBuddy 裡登入後，回到這裡點「新增帳號」收錄。",
       "prepareNewLogin": "登入另一個帳號",
-      "preparedNewLogin": "已收錄目前帳號，WorkBuddy 開啟後會停在登入頁。登入另一個帳號後回到這裡點「新增帳號」。",
+      "preparedNewLogin": "已收錄目前帳號，WorkBuddy 開啟後會停在登入頁。登入另一個帳號後，它會自動出現在帳號列表裡。",
       "openApp": "開啟 WorkBuddy"
     },
     "claude": {

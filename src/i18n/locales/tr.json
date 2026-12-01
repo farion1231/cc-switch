@@ -5335,7 +5335,7 @@
       "signedOutTitle": "WorkBuddy'de oturum açık değil",
       "signedOutBody": "WorkBuddy'de oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
       "prepareNewLogin": "Başka bir hesapla oturum aç",
-      "preparedNewLogin": "Geçerli hesap kaydedildi. WorkBuddy oturum açma sayfasında açılacak; başka bir hesapla oturum açıp buraya dönün ve Hesap ekle'ye tıklayın.",
+      "preparedNewLogin": "Mevcut hesap kaydedildi. WorkBuddy oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
       "openApp": "WorkBuddy'yi aç",
       "plan": {
         "free": "Ücretsiz",
@@ -5558,7 +5558,7 @@
       "accountDeletedChip": "Hesap silindi",
       "accountUnsetChip": "Hesap yok",
       "emptyTitle": "Henüz WorkBuddy hesabı yok",
-      "emptyBody": "WorkBuddy'yi açıp oturum açın; hesap buraya otomatik eklenir.",
+      "emptyBody": "Başka bir hesapla oturum aç düğmesine tıklayıp WorkBuddy'de oturum açın; hesap buraya otomatik eklenir.",
       "addAnotherTitle": "Başka bir hesap mı kullanmak istiyorsunuz?",
       "addAnotherBody": "WorkBuddy'den tamamen çıkın, Başka bir hesapla oturum aç'a tıklayın (WorkBuddy yalnızca bu bilgisayarda oturum açma sayfasında açılır; mevcut hesabın sunucudaki oturumu kapatılmaz), ardından WorkBuddy'de oturum açın. Hesap listede otomatik görünür.",
       "addAnotherRunning": "WorkBuddy çalışıyor. Tamamen çıkın (menü çubuğu / tepsi dahil), sonra Başka bir hesapla oturum aç'a tıklayın.",

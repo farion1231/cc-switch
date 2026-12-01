@@ -264,9 +264,11 @@ pub struct WorkBuddyReauthOutcome {
     pub created: bool,
 }
 
-/// 等着 WorkBuddy 出现新登录的「重新登录」。
+/// 等着 WorkBuddy 出现新登录的「重新登录」或「登录另一个账号」：用户自己点的加号流程，
+/// 登进来的新号照常收录（查看状态不自动收录没见过的号，这两个流程是例外）。
 struct PendingReauth {
-    target: String,
+    /// 重新登录的账号；`None` 是「登录另一个账号」，只等一个发起时之外的号
+    target: Option<String>,
     /// 发起时 WorkBuddy 这边那份登录（`.info` 的 base64）和它的 uid：没变就不算新登录
     baseline_info: Option<String>,
     baseline_uid: Option<String>,
@@ -596,10 +598,11 @@ impl WorkBuddyAccountManager {
             Ok(LiveLogin::Unrecognized(bundle)) => (Some(bundle.info.clone()), None),
             Ok(LiveLogin::None) | Err(_) => (None, None),
         };
-        // 新的一轮：旧结果不再提示；普通的「登录另一个账号」也会取消之前没等到的重新登录
+        // 新的一轮：旧结果不再提示；普通的「登录另一个账号」也会取消之前没等到的重新登录，
+        // 改为等一个新号（登进来后照常收录，不靠查看状态自动收录）
         *self.reauth_outcome.lock_recover() = None;
-        *self.reauth.lock_recover() = reauth_target.map(|target| PendingReauth {
-            target: target.to_string(),
+        *self.reauth.lock_recover() = Some(PendingReauth {
+            target: reauth_target.map(str::to_string),
             baseline_info,
             baseline_uid,
             started: Instant::now(),
@@ -634,7 +637,10 @@ impl WorkBuddyAccountManager {
         }
         store.dismissed.insert(account_id.to_string());
         let mut pending = self.reauth.lock_recover();
-        if pending.as_ref().is_some_and(|p| p.target == account_id) {
+        if pending
+            .as_ref()
+            .is_some_and(|p| p.target.as_deref() == Some(account_id))
+        {
             *pending = None;
         }
         drop(pending);
@@ -709,7 +715,7 @@ impl WorkBuddyAccountManager {
                 *pending = None;
                 return None;
             }
-            Some(p) if identity.id == p.target => {
+            Some(p) if p.target.as_deref() == Some(identity.id.as_str()) => {
                 p.baseline_info.as_deref() != Some(bundle.info.as_str())
             }
             Some(p) => p.baseline_uid.as_deref() != Some(identity.id.as_str()),
@@ -721,7 +727,7 @@ impl WorkBuddyAccountManager {
         }
     }
 
-    /// 收下重新登录得到的新登录，记下结果等 `live_state` 报给界面。
+    /// 收下重新登录（或登录另一个账号）得到的新登录；重新登录的记下结果等 `live_state` 报给界面。
     fn settle_reauth(
         &self,
         store: &mut StoreFile,
@@ -729,13 +735,19 @@ impl WorkBuddyAccountManager {
         bundle: Bundle,
         identity: Identity,
     ) -> WorkBuddyAccount {
+        let Some(target) = pending.target else {
+            // 登录另一个账号：新号收录即可，界面会在账号列表里看到它
+            store.dismissed.remove(&identity.id);
+            let account = upsert(store, bundle, identity);
+            log::info!("[WorkBuddyAccount] 已收录新登录的账号");
+            return account;
+        };
         let target_login = store
             .accounts
-            .get(&pending.target)
+            .get(&target)
             .map(|data| WorkBuddyAccount::from(data).label())
-            .unwrap_or_else(|| pending.target.clone());
-        let same_account =
-            identity.id == pending.target && store.accounts.contains_key(&pending.target);
+            .unwrap_or_else(|| target.clone());
+        let same_account = identity.id == target && store.accounts.contains_key(&target);
         let created = !store.accounts.contains_key(&identity.id);
         store.dismissed.remove(&identity.id);
         // 同一个号时 `upsert` 就是替换快照：账号 id、收录时间、额度缓存不变（绑定它的官方卡按 id
@@ -753,7 +765,7 @@ impl WorkBuddyAccountManager {
             Instant::now(),
             WorkBuddyReauthOutcome {
                 id: chrono::Utc::now().timestamp_millis(),
-                target_id: pending.target,
+                target_id: target,
                 target_login,
                 account_id: account.id.clone(),
                 login: account.label(),

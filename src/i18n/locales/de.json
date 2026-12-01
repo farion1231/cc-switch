@@ -1291,7 +1291,7 @@
       "accountDeletedChip": "Konto gelöscht",
       "accountUnsetChip": "Kein Konto",
       "emptyTitle": "Noch keine WorkBuddy-Konten",
-      "emptyBody": "Öffnen Sie WorkBuddy und melden Sie sich an; das Konto wird hier automatisch hinzugefügt.",
+      "emptyBody": "Klicken Sie auf „Mit anderem Konto anmelden“ und melden Sie sich in WorkBuddy an; das Konto wird hier automatisch hinzugefügt.",
       "addAnotherTitle": "Möchten Sie ein anderes Konto verwenden?",
       "addAnotherBody": "Beenden Sie WorkBuddy vollständig, klicken Sie auf „Mit anderem Konto anmelden“ (WorkBuddy öffnet sich nur auf diesem Computer auf der Anmeldeseite; das aktuelle Konto wird auf dem Server nicht abgemeldet) und melden Sie sich dann in WorkBuddy an. Das Konto erscheint automatisch in der Liste.",
       "addAnotherRunning": "WorkBuddy läuft. Beenden Sie es vollständig (einschließlich Menüleiste/Tray) und klicken Sie dann auf „Mit anderem Konto anmelden“.",
@@ -5399,7 +5399,7 @@
       "signedOutTitle": "WorkBuddy ist nicht angemeldet",
       "signedOutBody": "Melden Sie sich in WorkBuddy an und klicken Sie danach hier auf „Konto hinzufügen“.",
       "prepareNewLogin": "Mit anderem Konto anmelden",
-      "preparedNewLogin": "Aktuelles Konto gespeichert. WorkBuddy öffnet sich auf seiner Anmeldeseite; melden Sie sich mit einem anderen Konto an und klicken Sie danach hier auf „Konto hinzufügen“.",
+      "preparedNewLogin": "Aktuelles Konto gespeichert. WorkBuddy öffnet sich auf der Anmeldeseite; nachdem Sie sich mit einem anderen Konto angemeldet haben, erscheint es automatisch in der Kontoliste.",
       "openApp": "WorkBuddy öffnen"
     },
     "claude": {

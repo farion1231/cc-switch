@@ -1291,7 +1291,7 @@
       "accountDeletedChip": "계정 삭제됨",
       "accountUnsetChip": "계정 없음",
       "emptyTitle": "아직 WorkBuddy 계정이 없습니다",
-      "emptyBody": "WorkBuddy를 열고 로그인하면 계정이 여기에 자동으로 추가됩니다.",
+      "emptyBody": "‘다른 계정으로 로그인’을 클릭한 뒤 WorkBuddy에서 로그인하면 계정이 여기에 자동으로 추가됩니다.",
       "addAnotherTitle": "다른 계정을 사용하시겠습니까?",
       "addAnotherBody": "WorkBuddy를 완전히 종료한 다음 ‘다른 계정으로 로그인’을 클릭하세요. 이 작업은 이 컴퓨터에서 WorkBuddy의 로그인 화면을 표시하도록 준비하며, 서버에서는 현재 계정의 로그인 상태를 유지합니다. WorkBuddy에서 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
       "addAnotherRunning": "WorkBuddy가 실행 중입니다. 메뉴 막대나 시스템 트레이에 남아 있는 WorkBuddy도 완전히 종료한 다음 ‘다른 계정으로 로그인’을 클릭하세요.",
@@ -5399,7 +5399,7 @@
       "signedOutTitle": "WorkBuddy에 로그인되어 있지 않습니다",
       "signedOutBody": "WorkBuddy에서 로그인한 다음 돌아와 ‘계정 추가’를 클릭하세요.",
       "prepareNewLogin": "다른 계정으로 로그인",
-      "preparedNewLogin": "현재 계정을 저장했습니다. WorkBuddy가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인한 다음 이곳으로 돌아와 ‘계정 추가’를 클릭하세요.",
+      "preparedNewLogin": "현재 계정을 저장했습니다. WorkBuddy가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
       "openApp": "WorkBuddy 열기"
     },
     "claude": {

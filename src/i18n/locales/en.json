@@ -1291,7 +1291,7 @@
       "accountDeletedChip": "Account deleted",
       "accountUnsetChip": "No account",
       "emptyTitle": "No WorkBuddy accounts yet",
-      "emptyBody": "Open WorkBuddy and sign in; the account is added here automatically.",
+      "emptyBody": "Click Sign in to another account, then sign in in WorkBuddy; the account is added here automatically.",
       "addAnotherTitle": "Want to use another account?",
       "addAnotherBody": "Quit WorkBuddy completely, click Sign in to another account (WorkBuddy opens at its sign-in page on this computer only; the current account is not signed out on the server), then sign in in WorkBuddy. The account appears in the list automatically.",
       "addAnotherRunning": "WorkBuddy is running. Quit it completely (including the menu bar / tray), then click Sign in to another account.",
@@ -5399,7 +5399,7 @@
       "signedOutTitle": "WorkBuddy isn't signed in",
       "signedOutBody": "Sign in in WorkBuddy, then come back and click Add account.",
       "prepareNewLogin": "Sign in to another account",
-      "preparedNewLogin": "Current account saved. WorkBuddy will open at its sign-in page; sign in to another account, then come back and click Add account.",
+      "preparedNewLogin": "Current account saved. WorkBuddy will open at its sign-in page; after you sign in to another account, it appears in the account list automatically.",
       "openApp": "Open WorkBuddy"
     },
     "claude": {
