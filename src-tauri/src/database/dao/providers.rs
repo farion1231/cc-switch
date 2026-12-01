@@ -527,6 +527,30 @@ impl Database {
         Ok(())
     }
 
+    /// Patch only the relay block, preserving other metadata, endpoints and live settings.
+    pub fn update_provider_local_relay(
+        &self,
+        app_type: &AppType,
+        provider_id: &str,
+        config: &crate::proxy::local_relay::LocalRelayConfig,
+    ) -> Result<(), AppError> {
+        let serialized =
+            serde_json::to_string(config).map_err(|e| AppError::Config(e.to_string()))?;
+        let conn = lock_conn!(self.conn);
+        let changed = conn
+            .execute(
+                "UPDATE providers SET meta = json_set(
+                CASE WHEN json_type(meta) = 'object' THEN meta ELSE '{}' END,
+                '$.localRelay', json(?1)) WHERE id = ?2 AND app_type = ?3",
+                params![serialized, provider_id, app_type],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        if changed != 1 {
+            return Err(AppError::Config("供应商不存在，请刷新后重试".into()));
+        }
+        Ok(())
+    }
+
     pub fn update_provider_settings_config(
         &self,
         app_type: &AppType,

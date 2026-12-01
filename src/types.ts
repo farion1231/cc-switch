@@ -178,7 +178,25 @@ export interface LocalProxyRequestOverrides {
 }
 
 // 供应商元数据（字段名与后端一致，保持 snake_case）
+export type LocalRelayProtocol = "chat" | "responses" | "anthropic";
+export interface LocalRelayConfig {
+  enabled: boolean;
+  chatBaseUrl: string;
+  responsesBaseUrl: string;
+  anthropicBaseUrl: string;
+  apiKey: string;
+  chatApiKey: string;
+  responsesApiKey: string;
+  anthropicApiKey: string;
+  localKey: string;
+  models: string[];
+  catalog: Record<string, LocalRelayProtocol[]>;
+  clientProfile: "standard" | "claude-desktop" | "claude-code" | "chatgpt";
+  systemPromptAppend: string;
+}
+
 export interface ProviderMeta {
+  localRelay?: LocalRelayConfig;
   /** Explicit multiplier for future local-proxy reference costs; absent means 1. */
   billingMultiplier?: string;
   // 自定义端点：以 URL 为键，值为端点信息

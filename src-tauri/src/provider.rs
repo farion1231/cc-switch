@@ -564,6 +564,9 @@ impl LocalProxyRequestOverrides {
 /// 供应商元数据
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProviderMeta {
+    /// Provider-scoped native relay and append-only prompt configuration.
+    #[serde(rename = "localRelay", skip_serializing_if = "Option::is_none")]
+    pub local_relay: Option<crate::proxy::local_relay::LocalRelayConfig>,
     /// 自定义端点列表（按 URL 去重存储）
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub custom_endpoints: HashMap<String, crate::settings::CustomEndpoint>,

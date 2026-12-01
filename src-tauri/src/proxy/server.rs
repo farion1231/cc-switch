@@ -312,6 +312,10 @@ impl ProxyServer {
 
     fn build_router(&self) -> Router {
         Router::new()
+            .route(
+                "/relay/:app/:provider_id/v1/*endpoint",
+                get(super::local_relay::handle).post(super::local_relay::handle),
+            )
             // 健康检查
             .route("/health", get(handlers::health_check))
             .route("/status", get(handlers::get_status))

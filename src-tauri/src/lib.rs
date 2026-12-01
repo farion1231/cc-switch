@@ -1779,6 +1779,9 @@ pub fn run() {
             commands::set_auto_launch,
             // Proxy server management
             commands::start_proxy_server,
+            commands::discover_local_relay_models,
+            commands::probe_local_relay_model,
+            commands::save_local_relay_config,
             commands::stop_proxy_server,
             commands::stop_proxy_with_restore,
             commands::get_proxy_takeover_status,

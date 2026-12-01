@@ -2351,6 +2351,22 @@ impl RequestForwarder {
                 privacy_dirty |= apply_local_proxy_body_overrides(&mut filtered_body, overrides);
             }
         }
+        if let Some(relay) = provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.local_relay.as_ref())
+        {
+            if relay.enabled {
+                // Use the outbound URL: the incoming protocol may have been converted.
+                let protocol = crate::proxy::local_relay::protocol_for_url(&url);
+                privacy_dirty |= crate::proxy::system_prompt::append_system_prompt(
+                    &mut filtered_body,
+                    protocol,
+                    &relay.system_prompt_append,
+                )
+                .map_err(ProxyError::InvalidRequest)?;
+            }
+        }
         // 请求体到这里定稿；之后只读不改（日志哈希、序列化）
         let mut filtered_body = prepare_upstream_request_body(filtered_body);
         if privacy_dirty {

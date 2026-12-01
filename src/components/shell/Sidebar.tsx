@@ -274,6 +274,11 @@ function MainDirectory({
     trailingLabel?: string;
     alert?: string;
   }[] = [
+    {
+      page: "localRelay",
+      label: t("nav.localRelay"),
+      icon: Route,
+    },
     { page: "mcp", label: "MCP", icon: Server },
     { page: "skills", label: t("nav.skills"), icon: SkillsIcon },
     { page: "plugins", label: t("nav.plugins"), icon: Puzzle },

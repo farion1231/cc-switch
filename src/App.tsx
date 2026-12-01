@@ -152,6 +152,11 @@ const AddProviderDialog = lazy(() =>
     default: m.AddProviderDialog,
   })),
 );
+const LocalRelayPage = lazy(() =>
+  import("@/components/local-relay/LocalRelayPage").then((m) => ({
+    default: m.LocalRelayPage,
+  })),
+);
 const SettingsPage = lazy(() =>
   import("@/components/settings/SettingsPage").then((m) => ({
     default: m.SettingsPage,
@@ -282,6 +287,7 @@ function App() {
   const [mcpManagementBusy, setMcpManagementBusy] = useState(false);
   const [skillsNavigationBusy, setSkillsNavigationBusy] = useState(false);
   const [promptNavigationBusy, setPromptNavigationBusy] = useState(false);
+  const [localRelayBusy, setLocalRelayBusy] = useState(false);
 
   useEffect(() => {
     storeView(currentView);
@@ -925,7 +931,10 @@ function App() {
 
   const currentViewRef = useRef(currentView);
   const managementBusy =
-    mcpManagementBusy || skillsNavigationBusy || promptNavigationBusy;
+    mcpManagementBusy ||
+    skillsNavigationBusy ||
+    promptNavigationBusy ||
+    localRelayBusy;
   const managementBusyRef = useRef(false);
   managementBusyRef.current = managementBusy;
 
@@ -1790,6 +1799,13 @@ function App() {
 
   const renderGlobalPage = () => {
     switch (currentView) {
+      case "localRelay":
+        return (
+          <LocalRelayPage
+            initialApp={activeApp}
+            onNavigationBlockedChange={setLocalRelayBusy}
+          />
+        );
       case "usage":
         return (
           <UsagePage
