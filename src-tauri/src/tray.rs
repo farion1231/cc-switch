@@ -3019,10 +3019,13 @@ fn icon_with_problem_dot(icon: &Image<'_>, template: bool) -> Image<'static> {
 /// 出现在鼠标停留的别处，只有退出应用才消失。macOS 上出问题时照样有图标圆点，点开面板能看到问题区。
 pub const TRAY_TOOLTIP_ENABLED: bool = cfg!(not(target_os = "macos"));
 
+/// 托盘默认悬停提示（构建托盘时已设置；无问题时与之相同，启动首轮无需再调 `set_tooltip`）。
+pub const DEFAULT_TRAY_TOOLTIP: &str = "CC Switch";
+
 /// 悬停提示：平时 `CC Switch`，出问题时 `CC Switch · 需要处理：<问题区第一条>`。额度不算问题。
 fn tray_tooltip(texts: &TrayTexts, problems: &[TrayProblem]) -> String {
     match problems.first() {
-        None => "CC Switch".to_string(),
+        None => DEFAULT_TRAY_TOOLTIP.to_string(),
         Some(problem) => truncate_chars(
             &fill(
                 texts.tooltip_problem,
@@ -3033,8 +3036,34 @@ fn tray_tooltip(texts: &TrayTexts, problems: &[TrayProblem]) -> String {
     }
 }
 
-/// 现在托盘上的（有没有圆点，悬停提示）；`None` = 托盘图标还没建好，还是建图标时的样子。
+/// 现在托盘上的（有没有圆点，悬停提示）；`None` = 托盘图标还是建图标时的样子（无圆点、默认提示）。
 static APPLIED_INDICATOR: Mutex<Option<(bool, String)>> = Mutex::new(None);
+
+fn plan_indicator_update(
+    applied: &mut Option<(bool, String)>,
+    has_dot: bool,
+    tooltip: String,
+    tooltip_enabled: bool,
+) -> (bool, bool) {
+    let (prev_dot, prev_tip) = match applied.as_ref() {
+        Some((dot, tip)) => (*dot, tip.as_str()),
+        None => (
+            false,
+            if tooltip_enabled {
+                DEFAULT_TRAY_TOOLTIP
+            } else {
+                ""
+            },
+        ),
+    };
+    if applied.is_some() && prev_dot == has_dot && prev_tip == tooltip {
+        return (false, false);
+    }
+    let icon_changed = prev_dot != has_dot;
+    let tooltip_changed = tooltip_enabled && prev_tip != tooltip;
+    *applied = Some((has_dot, tooltip));
+    (icon_changed, tooltip_changed)
+}
 
 /// 问题区有内容时托盘图标加圆点、悬停提示写第一条问题（macOS 不设提示，见
 /// `TRAY_TOOLTIP_ENABLED`）；问题都消失后换回原图标和提示。只在变了时才动（Linux 每次换图标
@@ -3051,15 +3080,13 @@ fn update_problem_indicator(app: &tauri::AppHandle, texts: &TrayTexts, problems:
         String::new()
     };
     // 只在锁里比对和记账：换图标要回主线程执行，不能拿着锁等。
-    let icon_changed = {
+    let (icon_changed, tooltip_changed) = {
         let mut applied = APPLIED_INDICATOR.lock_recover();
-        if applied.as_ref() == Some(&(has_dot, tooltip.clone())) {
-            return;
-        }
-        let changed = applied.as_ref().map_or(has_dot, |(dot, _)| *dot != has_dot);
-        *applied = Some((has_dot, tooltip.clone()));
-        changed
+        plan_indicator_update(&mut applied, has_dot, tooltip.clone(), TRAY_TOOLTIP_ENABLED)
     };
+    if !icon_changed && !tooltip_changed {
+        return;
+    }
     if icon_changed {
         if let Some((base, template)) = base_tray_icon(app) {
             let icon = if has_dot {
@@ -3079,7 +3106,7 @@ fn update_problem_indicator(app: &tauri::AppHandle, texts: &TrayTexts, problems:
         }
     }
     // Linux（AppIndicator）不显示悬停提示，设了也无害。
-    if TRAY_TOOLTIP_ENABLED {
+    if tooltip_changed {
         if let Err(e) = tray.set_tooltip(Some(&tooltip)) {
             log::warn!("[Tray] 更新托盘悬停提示失败: {e}");
         }

@@ -501,6 +501,40 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length * 2);
   });
 
+  it("deduplicates concurrent StrictMode mounts without doubling tool probes", async () => {
+    const React = await import("react");
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    const gate = deferred<void>();
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
+      await gate.promise;
+      return getVersions(tools);
+    });
+    const [{ TOOL_NAMES }, { AppsPage }] = await Promise.all([
+      import("@/components/apps/useToolManagement"),
+      import("@/components/apps/AppsPage"),
+    ]);
+
+    const { render } = await import("@testing-library/react");
+    const { QueryClientProvider } = await import("@tanstack/react-query");
+    const { createTestQueryClient } = await import("../utils/testQueryClient");
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <React.StrictMode>
+          <AppsPage />
+        </React.StrictMode>
+      </QueryClientProvider>,
+    );
+
+    expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length);
+
+    await act(async () => {
+      gate.resolve();
+    });
+
+    expect(await card("Claude Code").findByText("1.0.0")).toBeInTheDocument();
+    expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length);
+  });
+
   it("groups rows from the local install list before version probes finish", async () => {
     const pending = deferred<void>();
     const getVersions = mocks.getToolVersions.getMockImplementation()!;

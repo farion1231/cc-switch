@@ -2663,3 +2663,46 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
         TRAY_APPS.to_vec()
     );
 }
+
+#[test]
+fn indicator_update_skips_initial_default_tooltip_and_tracks_problem_transitions() {
+    let mut applied: Option<(bool, String)> = None;
+
+    // 启动首轮无问题：TrayIconBuilder 已设默认提示，不重复调用 set_icon / set_tooltip
+    assert_eq!(
+        plan_indicator_update(&mut applied, false, DEFAULT_TRAY_TOOLTIP.to_string(), true),
+        (false, false)
+    );
+    assert_eq!(applied, Some((false, DEFAULT_TRAY_TOOLTIP.to_string())));
+
+    // 同一状态再次同步：完全跳过
+    assert_eq!(
+        plan_indicator_update(&mut applied, false, DEFAULT_TRAY_TOOLTIP.to_string(), true),
+        (false, false)
+    );
+
+    // 出现问题：图标和提示都需要更新
+    let problem_tip = "CC Switch · 需要处理：路由服务没在运行".to_string();
+    assert_eq!(
+        plan_indicator_update(&mut applied, true, problem_tip.clone(), true),
+        (true, true)
+    );
+    assert_eq!(applied, Some((true, problem_tip.clone())));
+
+    // 问题恢复：图标和提示都需要恢复
+    assert_eq!(
+        plan_indicator_update(&mut applied, false, DEFAULT_TRAY_TOOLTIP.to_string(), true),
+        (true, true)
+    );
+
+    // macOS 禁用提示时只更新图标圆点
+    let mut mac_applied: Option<(bool, String)> = None;
+    assert_eq!(
+        plan_indicator_update(&mut mac_applied, false, String::new(), false),
+        (false, false)
+    );
+    assert_eq!(
+        plan_indicator_update(&mut mac_applied, true, String::new(), false),
+        (true, false)
+    );
+}
