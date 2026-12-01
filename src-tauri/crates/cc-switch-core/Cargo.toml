@@ -1,0 +1,24 @@
+[package]
+name = "cc-switch-core"
+version = "4.0.46"
+description = "Core pure types, error definitions, sync helpers, and redaction primitives for CC Switch"
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+rusqlite = ["dep:rusqlite"]
+
+[dependencies]
+log = { workspace = true }
+# Keep rusqlite optional without bundled SQLite so leaf crates depending on
+# cc-switch-core without the `rusqlite` feature do not compile SQLite.
+rusqlite = { version = "0.31", default-features = false, optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+url = { workspace = true }
