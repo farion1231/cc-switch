@@ -2850,7 +2850,8 @@ impl TestHomeGuard {
         let env = EnvVars::new()
             .set("DSH_HOME", home.join(".dsh"))
             .set("CC_SWITCH_TEST_HOME", home)
-            .set("KIMI_CODE_HOME", home.join(".kimi-code"));
+            .set("KIMI_CODE_HOME", home.join(".kimi-code"))
+            .set("WORKBUDDY_CONFIG_DIR", home.join(".workbuddy"));
         Self {
             home: home.to_path_buf(),
             _env: env,
