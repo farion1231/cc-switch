@@ -16,6 +16,7 @@ use tempfile::tempdir;
 
 use crate::error::AppError;
 use crate::services::skill::{skill_state_read_guard, skill_state_write_guard};
+use crate::services::sync_crypto;
 
 // Re-export archive functions for use by transport layers.
 pub(crate) use super::webdav_sync::archive::{
@@ -36,6 +37,9 @@ pub(crate) const REMOTE_MANIFEST: &str = "manifest.json";
 pub(crate) const MAX_DEVICE_NAME_LEN: usize = 64;
 pub(crate) const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_SYNC_ARTIFACT_BYTES: u64 = 512 * 1024 * 1024;
+/// Download size cap allowing for encryption framing overhead on top of [`MAX_SYNC_ARTIFACT_BYTES`].
+pub(crate) const MAX_SYNC_DOWNLOAD_BYTES: usize =
+    MAX_SYNC_ARTIFACT_BYTES as usize + sync_crypto::ENCRYPTION_OVERHEAD;
 
 // ─── Transfer timeouts ──────────────────────────────────────
 
@@ -143,6 +147,59 @@ pub(crate) fn io_context_localized(
         context: format!("{zh_msg} ({en_msg})"),
         source,
     }
+}
+
+// ─── Cloud-data encryption helpers ───────────────────────────
+
+/// Seal an artifact before upload when an encryption key is configured.
+///
+/// Returns `(bytes, content_type)`. Encrypted payloads are opaque binary
+/// (`application/octet-stream`) because the ciphertext no longer matches the
+/// artifact's natural format; when no key is set the plaintext and its
+/// original content type pass through unchanged. Call this in every transport
+/// upload path (WebDAV, S3, ...) so remote copies are encrypted uniformly.
+pub(crate) fn encrypt_artifact_for_upload(
+    plaintext: Vec<u8>,
+    plaintext_content_type: &'static str,
+    key: &str,
+) -> Result<(Vec<u8>, &'static str), AppError> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Ok((plaintext, plaintext_content_type));
+    }
+    let sealed = sync_crypto::encrypt(&plaintext, key)
+        .map_err(|e| AppError::Config(format!("Encryption failed: {e}")))?;
+    Ok((sealed, "application/octet-stream"))
+}
+
+/// Open a downloaded artifact when it is encrypted.
+///
+/// Encrypted artifacts are detected by their header, so plaintext artifacts
+/// from older/other clients are returned unchanged. An encrypted artifact
+/// without a configured key is a hard error rather than a silent mismatch,
+/// since the caller could not verify or apply it anyway.
+pub(crate) fn decrypt_artifact_from_download(
+    bytes: Vec<u8>,
+    key: &str,
+    artifact_name: &str,
+) -> Result<Vec<u8>, AppError> {
+    if !sync_crypto::is_encrypted(&bytes) {
+        return Ok(bytes);
+    }
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(localized(
+            "sync.encryption.missing_key",
+            format!(
+                "远端 artifact {artifact_name} 已加密，但未配置加密密钥。请在同步设置中填写云数据加密密钥。"
+            ),
+            format!(
+                "Remote artifact {artifact_name} is encrypted but no encryption key is configured. Set the cloud data encryption key in sync settings."
+            ),
+        ));
+    }
+    sync_crypto::decrypt(&bytes, key)
+        .map_err(|e| AppError::Config(format!("Decryption of {artifact_name} failed: {e}")))
 }
 
 // ─── Types ───────────────────────────────────────────────────
@@ -822,5 +879,48 @@ mod tests {
             size: data.len() as u64,
         };
         assert!(verify_artifact(data, "test.bin", &meta).is_ok());
+    }
+
+    #[test]
+    fn encrypt_artifact_passthrough_when_key_blank() {
+        let (bytes, mime) =
+            encrypt_artifact_for_upload(b"plain sql".to_vec(), "application/sql", "   ").unwrap();
+        assert_eq!(bytes, b"plain sql");
+        assert_eq!(mime, "application/sql");
+        let opened = decrypt_artifact_from_download(bytes, "", "db.sql").unwrap();
+        assert_eq!(opened, b"plain sql");
+    }
+
+    #[test]
+    fn encrypt_and_decrypt_artifact_roundtrip() {
+        let (bytes, mime) =
+            encrypt_artifact_for_upload(b"secret sql".to_vec(), "application/sql", " my-key ")
+                .unwrap();
+        assert_eq!(mime, "application/octet-stream");
+        assert!(sync_crypto::is_encrypted(&bytes));
+        assert_ne!(bytes, b"secret sql");
+
+        let opened = decrypt_artifact_from_download(bytes, "my-key", "db.sql").unwrap();
+        assert_eq!(opened, b"secret sql");
+    }
+
+    #[test]
+    fn decrypt_artifact_requires_key_when_encrypted() {
+        let (bytes, _) =
+            encrypt_artifact_for_upload(b"secret sql".to_vec(), "application/sql", "my-key")
+                .unwrap();
+        let err = decrypt_artifact_from_download(bytes, "", "db.sql").unwrap_err();
+        assert!(
+            err.to_string().contains("encryption key") || err.to_string().contains("加密密钥"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn decrypt_artifact_rejects_wrong_key() {
+        let (bytes, _) =
+            encrypt_artifact_for_upload(b"secret sql".to_vec(), "application/sql", "right-key")
+                .unwrap();
+        assert!(decrypt_artifact_from_download(bytes, "wrong-key", "db.sql").is_err());
     }
 }

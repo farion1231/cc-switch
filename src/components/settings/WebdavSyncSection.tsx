@@ -293,6 +293,7 @@ export function WebdavSyncSection({
     remoteRoot: config?.remoteRoot ?? "cc-switch-sync",
     profile: config?.profile ?? "default",
     autoSync: config?.autoSync ?? false,
+    encryptionKey: config?.encryptionKey ?? "",
   }));
 
   // ─── S3 form state ─────────────────────────────────────────
@@ -314,6 +315,9 @@ export function WebdavSyncSection({
   );
   const [s3Profile, setS3Profile] = useState(s3Config?.profile ?? "default");
   const [s3AutoSync, setS3AutoSync] = useState(s3Config?.autoSync ?? false);
+  const [s3EncryptionKey, setS3EncryptionKey] = useState(
+    s3Config?.encryptionKey ?? "",
+  );
   const [s3Enabled, setS3Enabled] = useState(s3Config?.enabled ?? false);
   const [s3SecretTouched, setS3SecretTouched] = useState(false);
   const [s3Dirty, setS3Dirty] = useState(false);
@@ -402,6 +406,7 @@ export function WebdavSyncSection({
         remoteRoot: nextRemoteRoot,
         profile: nextProfile,
         autoSync: config.autoSync ?? false,
+        encryptionKey: config.encryptionKey ?? "",
       };
     });
     setPasswordTouched(false);
@@ -424,6 +429,7 @@ export function WebdavSyncSection({
     setS3RemoteRoot(s3Config.remoteRoot ?? "cc-switch-sync");
     setS3Profile(s3Config.profile ?? "default");
     setS3AutoSync(s3Config.autoSync ?? false);
+    setS3EncryptionKey(s3Config.encryptionKey ?? "");
     setS3Enabled(s3Config.enabled ?? false);
     setS3SecretTouched(false);
   }, [s3Config, s3Dirty]);
@@ -505,6 +511,7 @@ export function WebdavSyncSection({
       remoteRoot: form.remoteRoot.trim() || "cc-switch-sync",
       profile: form.profile.trim() || "default",
       autoSync: form.autoSync,
+      encryptionKey: form.encryptionKey,
     };
   }, [form, passwordTouched]);
 
@@ -599,6 +606,7 @@ export function WebdavSyncSection({
         remoteRoot: "cc-switch-sync",
         profile: "default",
         autoSync: false,
+        encryptionKey: "",
       });
       setPresetId(detectPreset(""));
       setDirty(false);
@@ -755,6 +763,7 @@ export function WebdavSyncSection({
       remoteRoot: s3RemoteRoot.trim() || "cc-switch-sync",
       profile: s3Profile.trim() || "default",
       preset: s3Preset,
+      encryptionKey: s3EncryptionKey,
     };
   }, [
     s3Enabled,
@@ -767,6 +776,7 @@ export function WebdavSyncSection({
     s3RemoteRoot,
     s3Profile,
     s3Preset,
+    s3EncryptionKey,
   ]);
 
   // ─── S3 Handlers ──────────────────────────────────────────
@@ -854,6 +864,7 @@ export function WebdavSyncSection({
       setS3RemoteRoot("cc-switch-sync");
       setS3Profile("default");
       setS3AutoSync(false);
+      setS3EncryptionKey("");
       setS3Enabled(false);
       setS3Dirty(false);
       setS3SecretTouched(false);
@@ -999,7 +1010,8 @@ export function WebdavSyncSection({
     closeDialog();
     try {
       if (pendingSyncType === "s3") {
-        // Disable WebDAV
+        // Disable WebDAV (keep the saved encryption key so re-enabling
+        // doesn't silently drop it)
         const disabledWebdav: WebDavSyncSettings = {
           ...config,
           enabled: false,
@@ -1204,6 +1216,25 @@ export function WebdavSyncSection({
                 onChange={(e) => updateField("profile", e.target.value)}
                 placeholder="default"
                 className="text-xs flex-1"
+                disabled={isLoading}
+              />
+            </div>
+
+            {/* Cloud Data Encryption Key */}
+            <div className="flex items-center gap-4">
+              <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
+                {t("settings.webdavSync.encryptionKey")}
+                <span className="block text-badge font-normal text-fg-2">
+                  {t("settings.webdavSync.encryptionKeyHint")}
+                </span>
+              </label>
+              <Input
+                type="password"
+                value={form.encryptionKey}
+                onChange={(e) => updateField("encryptionKey", e.target.value)}
+                placeholder={t("settings.webdavSync.encryptionKeyPlaceholder")}
+                className="text-xs flex-1"
+                autoComplete="off"
                 disabled={isLoading}
               />
             </div>
@@ -1497,6 +1528,28 @@ export function WebdavSyncSection({
                 }}
                 placeholder="default"
                 className="text-xs flex-1"
+                disabled={isS3Loading}
+              />
+            </div>
+
+            {/* Cloud Data Encryption Key */}
+            <div className="flex items-center gap-4">
+              <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
+                {t("settings.webdavSync.encryptionKey")}
+                <span className="block text-badge font-normal text-fg-2">
+                  {t("settings.webdavSync.encryptionKeyHint")}
+                </span>
+              </label>
+              <Input
+                type="password"
+                value={s3EncryptionKey}
+                onChange={(e) => {
+                  setS3EncryptionKey(e.target.value);
+                  markS3Dirty();
+                }}
+                placeholder={t("settings.webdavSync.encryptionKeyPlaceholder")}
+                className="text-xs flex-1"
+                autoComplete="off"
                 disabled={isS3Loading}
               />
             </div>

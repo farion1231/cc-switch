@@ -865,4 +865,48 @@ describe("WebdavSyncSection", () => {
       expect(s3PresetSelect().value).toBe("s3-oss");
     });
   });
+
+  describe("Cloud Data Encryption Key", () => {
+    it("saves and clears the WebDAV encryption key", async () => {
+      renderSection(baseConfig);
+
+      const input = screen.getByPlaceholderText(
+        "settings.webdavSync.encryptionKeyPlaceholder",
+      ) as HTMLInputElement;
+      expect(input.value).toBe("");
+
+      fireEvent.change(input, { target: { value: "my-cloud-passphrase" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.webdavSync.save" }),
+      );
+
+      await waitFor(() => {
+        expect(settingsApiMock.webdavSyncSaveSettings).toHaveBeenCalledWith(
+          expect.objectContaining({ encryptionKey: "my-cloud-passphrase" }),
+          false,
+        );
+      });
+    });
+
+    it("saves the S3 encryption key", async () => {
+      renderSection(undefined, baseS3Config);
+
+      const input = screen.getByPlaceholderText(
+        "settings.webdavSync.encryptionKeyPlaceholder",
+      ) as HTMLInputElement;
+      expect(input.value).toBe("");
+
+      fireEvent.change(input, { target: { value: "s3-passphrase" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.s3Sync.save" }),
+      );
+
+      await waitFor(() => {
+        expect(settingsApiMock.s3SyncSaveSettings).toHaveBeenCalledWith(
+          expect.objectContaining({ encryptionKey: "s3-passphrase" }),
+          false,
+        );
+      });
+    });
+  });
 });

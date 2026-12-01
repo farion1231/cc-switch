@@ -16,10 +16,11 @@ use crate::services::webdav::{
 use crate::settings::{update_webdav_sync_status, WebDavSyncSettings, WebDavSyncStatus};
 
 use super::sync_protocol::{
-    apply_snapshot, build_local_snapshot, effective_db_compat_version, localized,
+    apply_snapshot, build_local_snapshot, decrypt_artifact_from_download,
+    effective_db_compat_version, encrypt_artifact_for_upload, localized,
     persist_sync_success_best_effort, sha256_hex, validate_artifact_size_limit,
     validate_manifest_compat, verify_artifact, ArtifactMeta, RemoteLayout, SyncManifest,
-    DB_COMPAT_VERSION, MAX_MANIFEST_BYTES, MAX_SYNC_ARTIFACT_BYTES, PROTOCOL_VERSION,
+    DB_COMPAT_VERSION, MAX_MANIFEST_BYTES, MAX_SYNC_DOWNLOAD_BYTES, PROTOCOL_VERSION,
     REMOTE_DB_SQL, REMOTE_MANIFEST, REMOTE_SKILLS_ZIP,
 };
 
@@ -66,12 +67,20 @@ pub async fn upload(
 
     let snapshot = build_local_snapshot(db)?;
 
+    // Optionally encrypt artifacts before upload (content type becomes opaque
+    // binary when encryption is active).
+    let enc_key = settings.encryption_key.trim();
+    let (db_bytes, db_mime) =
+        encrypt_artifact_for_upload(snapshot.db_sql, "application/sql", enc_key)?;
+    let (skills_bytes, skills_mime) =
+        encrypt_artifact_for_upload(snapshot.skills_zip, "application/zip", enc_key)?;
+
     // Upload order: artifacts first, manifest last (best-effort consistency)
     let db_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_DB_SQL)?;
-    put_bytes(&db_url, &auth, snapshot.db_sql, "application/sql").await?;
+    put_bytes(&db_url, &auth, db_bytes, db_mime).await?;
 
     let skills_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_SKILLS_ZIP)?;
-    put_bytes(&skills_url, &auth, snapshot.skills_zip, "application/zip").await?;
+    put_bytes(&skills_url, &auth, skills_bytes, skills_mime).await?;
 
     let manifest_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_MANIFEST)?;
     put_bytes(
@@ -253,7 +262,7 @@ async fn download_and_verify(
     validate_artifact_size_limit(artifact_name, meta.size)?;
 
     let url = remote_file_url(settings, layout, artifact_name)?;
-    let (bytes, _) = get_bytes(&url, auth, MAX_SYNC_ARTIFACT_BYTES as usize)
+    let (bytes, _) = get_bytes(&url, auth, MAX_SYNC_DOWNLOAD_BYTES)
         .await?
         .ok_or_else(|| {
             localized(
@@ -262,6 +271,10 @@ async fn download_and_verify(
                 format!("Remote artifact file missing: {artifact_name}"),
             )
         })?;
+
+    // Decrypt if encrypted and key is configured
+    let bytes =
+        decrypt_artifact_from_download(bytes, settings.encryption_key.trim(), artifact_name)?;
 
     verify_artifact(&bytes, artifact_name, meta)?;
     Ok(bytes)

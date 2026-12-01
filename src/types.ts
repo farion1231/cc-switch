@@ -339,6 +339,7 @@ export interface WebDavSyncSettings {
   password?: string;
   remoteRoot?: string;
   profile?: string;
+  encryptionKey?: string;
   status?: WebDavSyncStatus;
 }
 
@@ -355,6 +356,7 @@ export interface S3SyncSettings {
   profile?: string;
   /** Selected S3 provider preset id; presentational, persisted so it survives reopening. */
   preset?: string;
+  encryptionKey?: string;
   status?: WebDavSyncStatus;
 }
 
