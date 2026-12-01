@@ -1,9 +1,15 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
-import { Switch } from "@/components/ui/switch";
 import { useUsageFirstDate, useUsageTrends } from "@/lib/query/usage";
 import { cn } from "@/lib/utils";
 import type { UsageRangeSelection } from "@/types/usage";
@@ -143,6 +149,11 @@ export interface HeatmapDayRange {
   end: Date;
 }
 
+export interface HeatmapSelectionState {
+  selectedRange: HeatmapDayRange | null;
+  rangeAnchor: Date | null;
+}
+
 export interface HeatmapRangeSummary {
   days: number;
   activeDays: number;
@@ -159,6 +170,58 @@ export function normalizeHeatmapRange(a: Date, b: Date): HeatmapDayRange {
   return start.getTime() <= end.getTime()
     ? { start, end }
     : { start: end, end: start };
+}
+
+/**
+ * 解析热力图日期格点击后的选区与锚点状态：
+ * - 普通点击：切换关闭当前单日，或选中新的单日并将其设为下一次 Shift+点击的锚点
+ * - Shift+点击：以现有锚点（或已选区间起点）为基准归一化连续闭区间并保留锚点，
+ *   便于继续 Shift+点击调整范围；若此前未选中任何日期，则将该日同时设为选区与锚点
+ */
+export function resolveHeatmapDayClick(
+  current: HeatmapSelectionState,
+  rawDate: Date,
+  shiftKey: boolean,
+): HeatmapSelectionState {
+  const clicked = startOfDay(rawDate);
+
+  if (shiftKey) {
+    const anchor = current.rangeAnchor ?? current.selectedRange?.start ?? null;
+    if (anchor) {
+      return {
+        selectedRange: normalizeHeatmapRange(anchor, clicked),
+        rangeAnchor: anchor,
+      };
+    }
+    return {
+      selectedRange: { start: clicked, end: clicked },
+      rangeAnchor: clicked,
+    };
+  }
+
+  if (
+    current.selectedRange &&
+    daysBetween(current.selectedRange.start, current.selectedRange.end) === 0 &&
+    dayKey(current.selectedRange.start) === dayKey(clicked)
+  ) {
+    return {
+      selectedRange: null,
+      rangeAnchor: null,
+    };
+  }
+
+  return {
+    selectedRange: { start: clicked, end: clicked },
+    rangeAnchor: clicked,
+  };
+}
+
+function isShiftKeyboardEvent(event: KeyboardEvent): boolean {
+  return (
+    event.key === "Shift" ||
+    event.code === "ShiftLeft" ||
+    event.code === "ShiftRight"
+  );
 }
 
 export function isDayInHeatmapRange(
@@ -441,8 +504,7 @@ export function UsageHeatmap({
   const [hover, setHover] = useState<HoverState | null>(null);
   // 默认只画最近 53 周，点「显示更多」才把更早的段全部展开；不记住，每次进来都是收起
   const [showEarlier, setShowEarlier] = useState(false);
-  // 行内详情与连续区间多选：默认点击单日行内展开，开启开关后可连续点选起止日期
-  const [multiSelect, setMultiSelect] = useState(false);
+  // 行内详情与连续区间选择：点击单日展开，按住 Shift 点击可划定连续日期区间
   const [rangeAnchor, setRangeAnchor] = useState<Date | null>(null);
   const [selectedRange, setSelectedRange] = useState<HeatmapDayRange | null>(
     null,
@@ -451,12 +513,55 @@ export function UsageHeatmap({
   const [closingRange, setClosingRange] = useState<HeatmapDayRange | null>(
     null,
   );
+  const shiftPressedRef = useRef(false);
+  const pointerDownShiftCellRef = useRef<string | null>(null);
+  const [isShiftPressed, setIsShiftPressed] = useState(false);
+
+  const syncShiftPressed = useCallback((pressed: boolean) => {
+    shiftPressedRef.current = pressed;
+    setIsShiftPressed((prev) => (prev === pressed ? prev : pressed));
+  }, []);
 
   useEffect(() => {
     if (selectedRange != null || closingRange == null) return;
     const timer = window.setTimeout(() => setClosingRange(null), 240);
     return () => window.clearTimeout(timer);
   }, [selectedRange, closingRange]);
+
+  useEffect(() => {
+    const handleWindowKeyDown = (event: KeyboardEvent) => {
+      if (isShiftKeyboardEvent(event) || event.shiftKey) {
+        syncShiftPressed(true);
+      }
+    };
+    const handleWindowKeyUp = (event: KeyboardEvent) => {
+      // On Linux X11/WebKitGTK, keyup for Shift can still carry shiftKey=true
+      // (pre-release modifier state), so always reset on Shift keyup.
+      if (isShiftKeyboardEvent(event) || !event.shiftKey) {
+        syncShiftPressed(false);
+      }
+    };
+    const handleResetShift = () => {
+      syncShiftPressed(false);
+      pointerDownShiftCellRef.current = null;
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        handleResetShift();
+      }
+    };
+
+    window.addEventListener("keydown", handleWindowKeyDown);
+    window.addEventListener("keyup", handleWindowKeyUp);
+    window.addEventListener("blur", handleResetShift);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("keydown", handleWindowKeyDown);
+      window.removeEventListener("keyup", handleWindowKeyUp);
+      window.removeEventListener("blur", handleResetShift);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [syncShiftPressed]);
 
   const showTooltip = (cell: DayCell, target: HTMLElement) => {
     const section = sectionRef.current;
@@ -536,51 +641,19 @@ export function UsageHeatmap({
     setRangeAnchor(null);
   };
 
-  const handleMultiSelectChange = (checked: boolean) => {
-    setMultiSelect(checked);
-    if (checked) {
-      // 如果当前已展开某一天，切换为多选时自动把它延续为区间起点，用户再点一天就能完成区间
-      setRangeAnchor(
-        selectedRange &&
-          daysBetween(selectedRange.start, selectedRange.end) === 0
-          ? selectedRange.start
-          : null,
-      );
-      return;
-    }
-    setRangeAnchor(null);
-  };
-
-  const handleDayClick = (rawDate: Date) => {
-    const clicked = startOfDay(rawDate);
-    setClosingRange(null);
-    if (!multiSelect) {
-      if (
-        selectedRange &&
-        daysBetween(selectedRange.start, selectedRange.end) === 0 &&
-        dayKey(selectedRange.start) === dayKey(clicked)
-      ) {
-        clearSelection();
-        return;
-      }
-      setRangeAnchor(null);
-      setSelectedRange({ start: clicked, end: clicked });
-      return;
-    }
-
-    if (!rangeAnchor) {
-      setRangeAnchor(clicked);
-      setSelectedRange({ start: clicked, end: clicked });
-      return;
-    }
-
-    if (dayKey(clicked) === dayKey(rangeAnchor)) {
+  const handleDayClick = (rawDate: Date, shiftKey: boolean) => {
+    const next = resolveHeatmapDayClick(
+      { selectedRange, rangeAnchor },
+      rawDate,
+      shiftKey,
+    );
+    if (next.selectedRange == null) {
       clearSelection();
       return;
     }
-
-    setSelectedRange(normalizeHeatmapRange(rangeAnchor, clicked));
-    setRangeAnchor(null);
+    setClosingRange(null);
+    setSelectedRange(next.selectedRange);
+    setRangeAnchor(next.rangeAnchor);
   };
 
   const earlierCount = heat.spans.length - 1;
@@ -589,7 +662,7 @@ export function UsageHeatmap({
   const isDrawerOpen = selectedRange != null;
   const displayedRange = selectedRange ?? closingRange;
   const previewRange =
-    multiSelect && rangeAnchor && hover && !hover.cell.future
+    isShiftPressed && rangeAnchor && hover && !hover.cell.future
       ? normalizeHeatmapRange(rangeAnchor, hover.cell.date)
       : null;
 
@@ -643,15 +716,9 @@ export function UsageHeatmap({
             {t("usage.heatmap.subtitle")}
           </p>
         </div>
-        <label className="inline-flex cursor-pointer select-none items-center gap-2 text-caption text-fg-2">
-          <span>{t("usage.heatmap.rangeSelect")}</span>
-          <Switch
-            size="sm"
-            checked={multiSelect}
-            onCheckedChange={handleMultiSelectChange}
-            aria-label={t("usage.heatmap.rangeSelect")}
-          />
-        </label>
+        <span className="select-none text-caption text-fg-3">
+          {t("usage.heatmap.rangeHint")}
+        </span>
       </div>
 
       {isLoading ? (
@@ -659,114 +726,135 @@ export function UsageHeatmap({
           <Loader2 className="h-5 w-5 animate-spin text-fg-3" />
         </div>
       ) : (
-        visibleSpans.map((span, index) => (
-          <div
-            key={dayKey(span.start)}
-            className={index === 0 ? "mt-3" : "mt-4"}
-          >
-            <div className="flex flex-wrap items-baseline gap-x-2">
-              <h3 className="m-0 text-body font-semibold tabular-nums text-fg-1">
-                {`${shortDayFormatter.format(span.start)} – ${shortDayFormatter.format(span.end)}`}
-              </h3>
-              <span className="text-caption tabular-nums text-fg-3">
-                {t("usage.heatmap.spanSummary", {
-                  tokens: formatTokensShort(span.totals.tokens, language),
-                  requests: formatTokensShort(span.totals.requests, language),
-                  cost: money(span.totals.cost, 2),
-                })}
-              </span>
-            </div>
-            <div
-              className="mt-1.5 grid items-center gap-[3px]"
-              style={{
-                gridTemplateColumns: `max-content repeat(${WEEKS}, minmax(0, 1fr))`,
-              }}
-            >
-              <span />
-              {span.weeks.map((_, w) => (
-                <span
-                  key={`m${w}`}
-                  className="h-4 overflow-visible whitespace-nowrap text-badge leading-4 text-fg-3"
-                >
-                  {span.monthLabels[w] != null
-                    ? monthFormatter.format(
-                        new Date(2024, span.monthLabels[w]! - 1, 1),
-                      )
-                    : ""}
+        <div className="mt-3 space-y-4 select-none">
+          {visibleSpans.map((span) => (
+            <div key={dayKey(span.start)}>
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <h3 className="m-0 text-body font-semibold tabular-nums text-fg-1">
+                  {`${shortDayFormatter.format(span.start)} – ${shortDayFormatter.format(span.end)}`}
+                </h3>
+                <span className="text-caption tabular-nums text-fg-3">
+                  {t("usage.heatmap.spanSummary", {
+                    tokens: formatTokensShort(span.totals.tokens, language),
+                    requests: formatTokensShort(span.totals.requests, language),
+                    cost: money(span.totals.cost, 2),
+                  })}
                 </span>
-              ))}
-              {weekdayLabels.map((label, d) => (
-                <Fragment key={`r${d}`}>
-                  <span className="pe-1.5 text-badge leading-none text-fg-3">
-                    {d % 2 === 0 ? label : ""}
+              </div>
+              <div
+                className="mt-1.5 grid items-center gap-[3px]"
+                style={{
+                  gridTemplateColumns: `max-content repeat(${WEEKS}, minmax(0, 1fr))`,
+                }}
+              >
+                <span />
+                {span.weeks.map((_, w) => (
+                  <span
+                    key={`m${w}`}
+                    className="h-4 overflow-visible whitespace-nowrap text-badge leading-4 text-fg-3"
+                  >
+                    {span.monthLabels[w] != null
+                      ? monthFormatter.format(
+                          new Date(2024, span.monthLabels[w]! - 1, 1),
+                        )
+                      : ""}
                   </span>
-                  {span.weeks.map((column) => {
-                    const cell = column[d];
-                    if (cell.future) {
+                ))}
+                {weekdayLabels.map((label, d) => (
+                  <Fragment key={`r${d}`}>
+                    <span className="pe-1.5 text-badge leading-none text-fg-3">
+                      {d % 2 === 0 ? label : ""}
+                    </span>
+                    {span.weeks.map((column) => {
+                      const cell = column[d];
+                      if (cell.future) {
+                        return (
+                          <div
+                            key={cell.key}
+                            aria-hidden="true"
+                            className="aspect-square w-full rounded-[3px]"
+                          />
+                        );
+                      }
+                      const level = levelOf(cell.value, heat.thresholds);
+                      const isSelected = isDayInHeatmapRange(
+                        cell.date,
+                        selectedRange,
+                      );
+                      const isEndpoint = isHeatmapRangeEndpoint(
+                        cell.date,
+                        selectedRange,
+                      );
+                      const isPreview =
+                        previewRange != null &&
+                        isDayInHeatmapRange(cell.date, previewRange) &&
+                        !isSelected;
+                      const cellCostDigits =
+                        cell.cost > 0 && cell.cost < 0.01 ? 4 : 2;
                       return (
-                        <div
+                        <button
                           key={cell.key}
-                          aria-hidden="true"
-                          className="aspect-square w-full rounded-[3px]"
+                          type="button"
+                          data-day-key={cell.key}
+                          data-preview={isPreview ? "true" : undefined}
+                          aria-pressed={isSelected}
+                          aria-label={t("usage.heatmap.cellAriaSingle", {
+                            date: fullDayFormatter.format(cell.date),
+                            tokens: formatTokensShort(cell.tokens, language),
+                            requests: fmtInt(cell.requests, locale),
+                            cost: money(cell.cost, cellCostDigits),
+                          })}
+                          onMouseDown={(event) => {
+                            if (event.button !== 0) return;
+                            syncShiftPressed(event.shiftKey);
+                            pointerDownShiftCellRef.current = event.shiftKey
+                              ? cell.key
+                              : null;
+                            if (event.shiftKey) {
+                              // Prevent native text-range selection on Windows/macOS/Linux WebViews
+                              event.preventDefault();
+                            }
+                          }}
+                          onClick={(event) => {
+                            const fromPointerDown =
+                              pointerDownShiftCellRef.current === cell.key;
+                            pointerDownShiftCellRef.current = null;
+                            const shiftHeld =
+                              event.shiftKey ||
+                              fromPointerDown ||
+                              (event.detail === 0 && shiftPressedRef.current);
+                            handleDayClick(cell.date, shiftHeld);
+                          }}
+                          onMouseEnter={(event) => {
+                            syncShiftPressed(event.shiftKey);
+                            showTooltip(cell, event.currentTarget);
+                          }}
+                          onMouseLeave={() => setHover(null)}
+                          onFocus={(event) =>
+                            showTooltip(cell, event.currentTarget)
+                          }
+                          onBlur={() => setHover(null)}
+                          className={cn(
+                            "relative block aspect-square w-full cursor-pointer appearance-none rounded-[3px] border-0 p-0 transition-transform duration-100 hover:scale-110 focus-visible:z-10 motion-reduce:transition-none",
+                            level === 0 && "bg-subtle",
+                            isEndpoint &&
+                              "z-10 after:pointer-events-none after:absolute after:-inset-[1px] after:rounded-[4px] after:border-2 after:border-action",
+                            isSelected &&
+                              !isEndpoint &&
+                              "after:pointer-events-none after:absolute after:inset-0 after:rounded-[3px] after:border after:border-action",
+                            isPreview &&
+                              "after:pointer-events-none after:absolute after:inset-0 after:rounded-[3px] after:border after:border-dashed after:border-action",
+                          )}
+                          style={cellStyle(level)}
                         />
                       );
-                    }
-                    const level = levelOf(cell.value, heat.thresholds);
-                    const isSelected = isDayInHeatmapRange(
-                      cell.date,
-                      selectedRange,
-                    );
-                    const isEndpoint = isHeatmapRangeEndpoint(
-                      cell.date,
-                      selectedRange,
-                    );
-                    const isPreview =
-                      previewRange != null &&
-                      isDayInHeatmapRange(cell.date, previewRange) &&
-                      !isSelected;
-                    const cellCostDigits =
-                      cell.cost > 0 && cell.cost < 0.01 ? 4 : 2;
-                    return (
-                      <button
-                        key={cell.key}
-                        type="button"
-                        data-day-key={cell.key}
-                        aria-pressed={isSelected}
-                        aria-label={t("usage.heatmap.cellAriaSingle", {
-                          date: fullDayFormatter.format(cell.date),
-                          tokens: formatTokensShort(cell.tokens, language),
-                          requests: fmtInt(cell.requests, locale),
-                          cost: money(cell.cost, cellCostDigits),
-                        })}
-                        onClick={() => handleDayClick(cell.date)}
-                        onMouseEnter={(event) =>
-                          showTooltip(cell, event.currentTarget)
-                        }
-                        onMouseLeave={() => setHover(null)}
-                        onFocus={(event) =>
-                          showTooltip(cell, event.currentTarget)
-                        }
-                        onBlur={() => setHover(null)}
-                        className={cn(
-                          "relative block aspect-square w-full cursor-pointer appearance-none rounded-[3px] border-0 p-0 transition-transform duration-100 hover:scale-110 focus-visible:z-10 motion-reduce:transition-none",
-                          level === 0 && "bg-subtle",
-                          isEndpoint &&
-                            "z-10 after:pointer-events-none after:absolute after:-inset-[1px] after:rounded-[4px] after:border-2 after:border-action",
-                          isSelected &&
-                            !isEndpoint &&
-                            "after:pointer-events-none after:absolute after:inset-0 after:rounded-[3px] after:border after:border-action",
-                          isPreview &&
-                            "after:pointer-events-none after:absolute after:inset-0 after:rounded-[3px] after:border after:border-dashed after:border-action",
-                        )}
-                        style={cellStyle(level)}
-                      />
-                    );
-                  })}
-                </Fragment>
-              ))}
+                    })}
+                  </Fragment>
+                ))}
+              </div>
             </div>
-          </div>
-        ))
+          ))}
+        </div>
       )}
 
       {hover && (
@@ -861,11 +949,6 @@ export function UsageHeatmap({
                       {t("usage.heatmap.dayCount", {
                         count: drawerSummary.days,
                       })}
-                    </span>
-                  )}
-                  {multiSelect && rangeAnchor && (
-                    <span className="rounded-control bg-action-soft px-2 py-0.5 text-badge font-medium text-action-text">
-                      {t("usage.heatmap.pickRangeEnd")}
                     </span>
                   )}
                 </div>
