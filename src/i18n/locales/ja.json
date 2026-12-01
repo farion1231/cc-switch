@@ -741,6 +741,9 @@
       "encryptionKey": "クラウドデータ暗号化キー",
       "encryptionKeyHint": "アップロード前に同期データを暗号化（空欄で無効）",
       "encryptionKeyPlaceholder": "暗号化キーを入力（任意）",
+      "encryptionKeyMismatch": "この端末のクラウドデータ暗号化キーがリモートの暗号化データと一致しません。他の端末と同じキーを入力してください。",
+      "encryptionMissingKey": "リモートの同期データは暗号化されています。先にクラウドデータ暗号化キーを入力してください。",
+      "encryptionUnsupported": "リモートの同期データは未対応または無効な暗号化形式を使用しています。CC Switch を更新して再試行してください。",
       "test": "接続テスト",
       "testing": "テスト中...",
       "testSuccess": "接続成功",
@@ -814,6 +817,8 @@
         "dbCompat": "DB 互換レイヤー",
         "warning": "リモートの既存同期データが上書きされます",
         "legacyNotice": "旧レイアウトのリモートデータを検出しました。今回のアップロードは新しい v2/db-v6 パスに書き込み、旧パスは上書きしません。",
+        "plaintextDowngradeWarning": "リモートの同期データは現在暗号化されていますが、この端末には暗号化キーが設定されていません。続行すると平文で上書きされます。",
+        "plaintextDowngradeCheckbox": "理解したうえで、暗号化されたリモートデータを平文で上書きする",
         "confirm": "アップロードを実行"
       }
     },

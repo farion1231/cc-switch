@@ -12,18 +12,33 @@ use ring::aead::{
     Aad, BoundKey, Nonce, NonceSequence, OpeningKey, SealingKey, UnboundKey, AES_256_GCM, NONCE_LEN,
 };
 use ring::error::Unspecified;
+use ring::hmac;
 use ring::pbkdf2;
 use ring::rand::{SecureRandom, SystemRandom};
 
 const SALT_LEN: usize = 16;
 const KEY_LEN: usize = 32;
 const TAG_LEN: usize = 16;
+const HMAC_LEN: usize = 32;
 const HEADER_PREFIX: &[u8] = b"CCSWITCH ENC ";
 const HEADER: &[u8] = b"CCSWITCH ENC v2";
+const KEY_CHECK_MESSAGE: &[u8] = b"cc-switch-sync-key-check-v2";
 const PBKDF2_ITERATIONS: NonZeroU32 = NonZeroU32::new(600_000).unwrap();
+
+/// Encryption format version recorded in remote sync manifests.
+pub const FORMAT_VERSION: u32 = 2;
 
 /// Byte overhead added by [`encrypt`] (`HEADER || SALT || NONCE || TAG`).
 pub const ENCRYPTION_OVERHEAD: usize = HEADER.len() + SALT_LEN + NONCE_LEN + TAG_LEN;
+
+/// Result of checking a local passphrase against a remote manifest's encryption metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyCheckResult {
+    Matched,
+    Mismatched,
+    UnsupportedVersion,
+    MalformedMetadata,
+}
 
 /// A simple nonce sequence that returns the nonce once then errors.
 struct SingleNonce {
@@ -133,6 +148,85 @@ pub fn is_encrypted(data: &[u8]) -> bool {
     data.starts_with(HEADER_PREFIX)
 }
 
+/// Compute a random salt and HMAC-SHA256 key-check token derived via PBKDF2-HMAC-SHA256.
+///
+/// Returned as `(salt_hex, key_check_hex)`. Stored in `manifest.json` so other devices
+/// can detect whether a remote snapshot is encrypted and verify key equality before
+/// overwriting or downloading, without ever storing or revealing the key itself.
+pub fn compute_key_check(passphrase: &str) -> Result<(String, String), String> {
+    let rng = SystemRandom::new();
+    let mut salt = [0u8; SALT_LEN];
+    rng.fill(&mut salt)
+        .map_err(|_| "Failed to generate key-check salt")?;
+
+    let derived = derive_key(&salt, passphrase);
+    let mac_key = hmac::Key::new(hmac::HMAC_SHA256, &derived);
+    let tag = hmac::sign(&mac_key, KEY_CHECK_MESSAGE);
+    Ok((hex_encode(&salt), hex_encode(tag.as_ref())))
+}
+
+/// Verify a passphrase against a remote manifest's `(version, salt_hex, key_check_hex)`.
+pub fn verify_key_check(
+    passphrase: &str,
+    version: u32,
+    salt_hex: &str,
+    key_check_hex: &str,
+) -> KeyCheckResult {
+    if version != FORMAT_VERSION {
+        return KeyCheckResult::UnsupportedVersion;
+    }
+
+    let Some(salt) = hex_decode(salt_hex) else {
+        return KeyCheckResult::MalformedMetadata;
+    };
+    let Some(expected_tag) = hex_decode(key_check_hex) else {
+        return KeyCheckResult::MalformedMetadata;
+    };
+    if salt.len() != SALT_LEN || expected_tag.len() != HMAC_LEN {
+        return KeyCheckResult::MalformedMetadata;
+    }
+
+    let derived = derive_key(&salt, passphrase);
+    let mac_key = hmac::Key::new(hmac::HMAC_SHA256, &derived);
+    match hmac::verify(&mac_key, KEY_CHECK_MESSAGE, &expected_tag) {
+        Ok(()) => KeyCheckResult::Matched,
+        Err(_) => KeyCheckResult::Mismatched,
+    }
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn hex_decode(hex: &str) -> Option<Vec<u8>> {
+    let bytes = hex.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let hi = hex_nibble(pair[0])?;
+        let lo = hex_nibble(pair[1])?;
+        out.push((hi << 4) | lo);
+    }
+    Some(out)
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,5 +285,33 @@ mod tests {
     fn unencrypted_data_detected() {
         assert!(!is_encrypted(b"plain text"));
         assert!(!is_encrypted(b""));
+    }
+
+    #[test]
+    fn key_check_roundtrip_and_mismatch() {
+        let (salt, check) = compute_key_check("shared-passphrase").unwrap();
+        assert_eq!(salt.len(), SALT_LEN * 2);
+        assert_eq!(check.len(), HMAC_LEN * 2);
+
+        assert_eq!(
+            verify_key_check("shared-passphrase", FORMAT_VERSION, &salt, &check),
+            KeyCheckResult::Matched
+        );
+        assert_eq!(
+            verify_key_check("other-passphrase", FORMAT_VERSION, &salt, &check),
+            KeyCheckResult::Mismatched
+        );
+        assert_eq!(
+            verify_key_check("shared-passphrase", FORMAT_VERSION + 1, &salt, &check),
+            KeyCheckResult::UnsupportedVersion
+        );
+        assert_eq!(
+            verify_key_check("shared-passphrase", FORMAT_VERSION, "not-hex", &check),
+            KeyCheckResult::MalformedMetadata
+        );
+        assert_eq!(
+            verify_key_check("shared-passphrase", FORMAT_VERSION, &salt, "abcd"),
+            KeyCheckResult::MalformedMetadata
+        );
     }
 }

@@ -908,5 +908,139 @@ describe("WebdavSyncSection", () => {
         );
       });
     });
+
+    it("refuses WebDAV upload when local encryption key mismatches remote", async () => {
+      settingsApiMock.webdavSyncFetchRemoteInfo.mockResolvedValueOnce({
+        deviceName: "Device A",
+        createdAt: "2026-11-30T00:00:00Z",
+        snapshotId: "snap-enc",
+        version: 2,
+        protocolVersion: 2,
+        dbCompatVersion: 6,
+        compatible: true,
+        artifacts: ["db.sql", "skills.zip"],
+        layout: "current",
+        remotePath: "/cc-switch-sync/v2/db-v6/default",
+        encrypted: true,
+        encryptionStatus: "key_mismatch",
+      });
+      renderSection({ ...baseConfig, encryptionKey: "wrong-key" });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.webdavSync.upload" }),
+      );
+
+      await waitFor(() => {
+        expect(toastErrorMock).toHaveBeenCalledWith(
+          "settings.webdavSync.encryptionKeyMismatch",
+        );
+      });
+      expect(
+        screen.queryByRole("button", {
+          name: "settings.webdavSync.confirmUpload.confirm",
+        }),
+      ).not.toBeInTheDocument();
+      expect(settingsApiMock.webdavSyncUpload).not.toHaveBeenCalled();
+    });
+
+    it("requires explicit confirmation before overwriting encrypted WebDAV remote with plaintext", async () => {
+      settingsApiMock.webdavSyncFetchRemoteInfo.mockResolvedValueOnce({
+        deviceName: "Device A",
+        createdAt: "2026-11-30T00:00:00Z",
+        snapshotId: "snap-enc",
+        version: 2,
+        protocolVersion: 2,
+        dbCompatVersion: 6,
+        compatible: true,
+        artifacts: ["db.sql", "skills.zip"],
+        layout: "current",
+        remotePath: "/cc-switch-sync/v2/db-v6/default",
+        encrypted: true,
+        encryptionStatus: "missing_key",
+      });
+      settingsApiMock.webdavSyncUpload.mockResolvedValueOnce({
+        status: "uploaded",
+      });
+      renderSection(baseConfig);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.webdavSync.upload" }),
+      );
+
+      const confirmBtn = await screen.findByRole("button", {
+        name: "settings.webdavSync.confirmUpload.confirm",
+      });
+      expect(confirmBtn).toBeDisabled();
+
+      const checkbox = screen.getByRole("checkbox");
+      fireEvent.click(checkbox);
+      expect(confirmBtn).not.toBeDisabled();
+
+      fireEvent.click(confirmBtn);
+      await waitFor(() => {
+        expect(settingsApiMock.webdavSyncUpload).toHaveBeenCalledWith(true);
+      });
+    });
+
+    it("refuses S3 upload when local encryption key mismatches remote", async () => {
+      settingsApiMock.s3SyncFetchRemoteInfo.mockResolvedValueOnce({
+        deviceName: "Device A",
+        createdAt: "2026-11-30T00:00:00Z",
+        snapshotId: "snap-enc",
+        version: 2,
+        protocolVersion: 2,
+        dbCompatVersion: 6,
+        compatible: true,
+        artifacts: ["db.sql", "skills.zip"],
+        layout: "current",
+        remotePath: "my-bucket/cc-switch-sync/v2/db-v6/default",
+        encrypted: true,
+        encryptionStatus: "key_mismatch",
+      });
+      renderSection(undefined, {
+        ...baseS3Config,
+        encryptionKey: "wrong-key",
+      });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.s3Sync.upload" }),
+      );
+
+      await waitFor(() => {
+        expect(toastErrorMock).toHaveBeenCalledWith(
+          "settings.webdavSync.encryptionKeyMismatch",
+        );
+      });
+      expect(settingsApiMock.s3SyncUpload).not.toHaveBeenCalled();
+    });
+
+    it("blocks WebDAV download early when remote is encrypted and key is missing", async () => {
+      settingsApiMock.webdavSyncFetchRemoteInfo.mockResolvedValueOnce({
+        deviceName: "Device A",
+        createdAt: "2026-11-30T00:00:00Z",
+        snapshotId: "snap-enc",
+        version: 2,
+        protocolVersion: 2,
+        dbCompatVersion: 6,
+        compatible: true,
+        artifacts: ["db.sql", "skills.zip"],
+        layout: "current",
+        remotePath: "/cc-switch-sync/v2/db-v6/default",
+        encrypted: true,
+        encryptionStatus: "missing_key",
+      });
+      renderSection(baseConfig);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.webdavSync.download" }),
+      );
+
+      await waitFor(() => {
+        expect(toastErrorMock).toHaveBeenCalledWith(
+          "settings.webdavSync.encryptionMissingKey",
+        );
+      });
+      expect(settingsApiMock.webdavSyncDownload).not.toHaveBeenCalled();
+    });
   });
 });

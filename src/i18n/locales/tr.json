@@ -741,6 +741,9 @@
       "encryptionKey": "Bulut Veri Şifreleme Anahtarı",
       "encryptionKeyHint": "Yüklemeden önce bulut eşitleme verilerini şifreler; devre dışı bırakmak için boş bırakın",
       "encryptionKeyPlaceholder": "Şifreleme anahtarını girin (isteğe bağlı)",
+      "encryptionKeyMismatch": "Bu cihazdaki Bulut Veri Şifreleme Anahtarı şifrelenmiş uzak anlık görüntüyle eşleşmiyor. Diğer cihazlarınızda kullandığınız anahtarı girin.",
+      "encryptionMissingKey": "Uzak eşitleme verileri şifrelenmiş. Önce Bulut Veri Şifreleme Anahtarınızı girin.",
+      "encryptionUnsupported": "Uzak eşitleme verileri desteklenmeyen veya geçersiz bir şifreleme biçimi kullanıyor. Lütfen CC Switch'i güncelleyip tekrar deneyin.",
       "test": "Bağlantıyı Test Et",
       "testing": "Test ediliyor...",
       "testSuccess": "Bağlantı başarılı",
@@ -814,6 +817,8 @@
         "dbCompat": "Veritabanı uyumluluğu",
         "warning": "Bu, uzak sunucudaki mevcut eşitleme verilerinin üzerine yazılacaktır",
         "legacyNotice": "Eski uzak veriler algılandı. Bu yükleme, yeni v2/db-v6 yoluna yazacak ve eski yolun üzerine yazılmayacaktır.",
+        "plaintextDowngradeWarning": "Uzak eşitleme verileri şu anda şifrelenmiş durumda ancak bu cihazda şifreleme anahtarı ayarlı değil. Şimdi yüklerseniz şifrelenmemiş düz metinle üzerine yazılacaktır.",
+        "plaintextDowngradeCheckbox": "Riski anlıyorum ve şifrelenmiş uzak verilerin üzerine düz metinle yazmak istiyorum",
         "confirm": "Yüklemeyi Onayla"
       }
     },

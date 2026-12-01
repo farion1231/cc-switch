@@ -741,6 +741,9 @@
       "encryptionKey": "클라우드 데이터 암호화 키",
       "encryptionKeyHint": "업로드 전에 동기화 데이터를 암호화합니다 (비워 두면 비활성화)",
       "encryptionKeyPlaceholder": "암호화 키 입력 (선택 사항)",
+      "encryptionKeyMismatch": "이 기기의 클라우드 데이터 암호화 키가 원격 암호화 스냅샷과 일치하지 않습니다. 다른 기기와 동일한 키를 입력하세요.",
+      "encryptionMissingKey": "원격 동기화 데이터가 암호화되어 있습니다. 먼저 클라우드 데이터 암호화 키를 입력하세요.",
+      "encryptionUnsupported": "원격 동기화 데이터가 지원되지 않거나 잘못된 암호화 형식을 사용합니다. CC Switch를 업데이트한 후 다시 시도하세요.",
       "test": "연결 테스트",
       "testing": "테스트 중...",
       "testSuccess": "연결 성공",
@@ -805,6 +808,8 @@
         "dbCompat": "DB 호환성",
         "warning": "원격 서버의 기존 동기화 데이터를 덮어쓰게 됩니다.",
         "legacyNotice": "이전 버전의 클라우드 경로에 있는 데이터가 감지되었습니다. 이번 업로드는 새 경로 v2/db-v6에 저장하며 이전 경로는 덮어쓰지 않습니다.",
+        "plaintextDowngradeWarning": "원격 동기화 데이터가 현재 암호화되어 있지만 이 기기에 암호화 키가 설정되어 있지 않습니다. 지금 업로드하면 암호화되지 않은 평문으로 덮어쓰게 됩니다.",
+        "plaintextDowngradeCheckbox": "위험을 이해했으며 암호화된 원격 데이터를 평문으로 덮어쓰겠습니다",
         "confirm": "업로드 확인"
       },
       "clear": "설정 지우기",

@@ -741,6 +741,9 @@
       "encryptionKey": "Cloud Data Encryption Key",
       "encryptionKeyHint": "Encrypts synced cloud data; leave empty to disable",
       "encryptionKeyPlaceholder": "Enter encryption key (optional)",
+      "encryptionKeyMismatch": "This device's Cloud Data Encryption Key does not match the encrypted remote snapshot. Enter the same key used on your other devices.",
+      "encryptionMissingKey": "Remote sync data is encrypted. Enter your Cloud Data Encryption Key first.",
+      "encryptionUnsupported": "Remote sync data uses an unsupported or invalid encryption format. Please upgrade CC Switch and try again.",
       "test": "Test Connection",
       "testing": "Testing...",
       "testSuccess": "Connection successful",
@@ -814,6 +817,8 @@
         "dbCompat": "DB compatibility",
         "warning": "This will overwrite existing sync data on the remote server",
         "legacyNotice": "Legacy remote data was detected. This upload will write to the new v2/db-v6 path and will not overwrite the legacy path.",
+        "plaintextDowngradeWarning": "Remote sync data is currently encrypted, but no encryption key is set on this device. Uploading now will overwrite it with unencrypted plaintext.",
+        "plaintextDowngradeCheckbox": "I understand and want to overwrite the encrypted remote data with plaintext",
         "confirm": "Confirm Upload"
       }
     },

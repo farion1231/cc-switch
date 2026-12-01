@@ -741,6 +741,9 @@
       "encryptionKey": "Cloud-Daten-Verschlüsselungsschlüssel",
       "encryptionKeyHint": "Verschlüsselt synchronisierte Cloud-Daten vor dem Hochladen; leer lassen zum Deaktivieren",
       "encryptionKeyPlaceholder": "Verschlüsselungsschlüssel eingeben (optional)",
+      "encryptionKeyMismatch": "Der Cloud-Daten-Verschlüsselungsschlüssel dieses Geräts stimmt nicht mit dem verschlüsselten Remote-Snapshot überein. Geben Sie denselben Schlüssel wie auf Ihren anderen Geräten ein.",
+      "encryptionMissingKey": "Die Remote-Synchronisierungsdaten sind verschlüsselt. Geben Sie zuerst den Cloud-Daten-Verschlüsselungsschlüssel ein.",
+      "encryptionUnsupported": "Die Remote-Synchronisierungsdaten verwenden ein nicht unterstütztes oder ungültiges Verschlüsselungsformat. Bitte aktualisieren Sie CC Switch und versuchen Sie es erneut.",
       "test": "Verbindung testen",
       "testing": "Wird getestet …",
       "testSuccess": "Verbindung erfolgreich",
@@ -814,6 +817,8 @@
         "dbCompat": "DB-Kompatibilität",
         "warning": "Dadurch werden vorhandene Synchronisierungsdaten auf dem Remote-Server überschrieben",
         "legacyNotice": "Alte Remote-Daten wurden erkannt. Dieser Upload schreibt in den neuen v2/db-v6-Pfad und überschreibt den alten Pfad nicht.",
+        "plaintextDowngradeWarning": "Die Remote-Synchronisierungsdaten sind derzeit verschlüsselt, aber auf diesem Gerät ist kein Verschlüsselungsschlüssel festgelegt. Ein Upload überschreibt sie mit unverschlüsseltem Klartext.",
+        "plaintextDowngradeCheckbox": "Ich verstehe das Risiko und möchte die verschlüsselten Remote-Daten mit Klartext überschreiben",
         "confirm": "Upload bestätigen"
       }
     },

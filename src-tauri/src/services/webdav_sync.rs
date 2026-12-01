@@ -17,10 +17,11 @@ use crate::settings::{update_webdav_sync_status, WebDavSyncSettings, WebDavSyncS
 
 use super::sync_protocol::{
     apply_snapshot, build_local_snapshot, decrypt_artifact_from_download,
-    effective_db_compat_version, encrypt_artifact_for_upload, localized,
+    effective_db_compat_version, encrypt_artifact_for_upload, inspect_remote_encryption, localized,
     persist_sync_success_best_effort, sha256_hex, validate_artifact_size_limit,
-    validate_manifest_compat, verify_artifact, ArtifactMeta, RemoteLayout, SyncManifest,
-    DB_COMPAT_VERSION, MAX_MANIFEST_BYTES, MAX_SYNC_DOWNLOAD_BYTES, PROTOCOL_VERSION,
+    validate_download_against_remote_encryption, validate_manifest_compat,
+    validate_upload_against_remote_encryption, verify_artifact, ArtifactMeta, RemoteLayout,
+    SyncManifest, DB_COMPAT_VERSION, MAX_MANIFEST_BYTES, MAX_SYNC_DOWNLOAD_BYTES, PROTOCOL_VERSION,
     REMOTE_DB_SQL, REMOTE_MANIFEST, REMOTE_SKILLS_ZIP,
 };
 
@@ -59,17 +60,28 @@ pub async fn check_connection(settings: &WebDavSyncSettings) -> Result<(), AppEr
 pub async fn upload(
     db: &crate::database::Database,
     settings: &mut WebDavSyncSettings,
+    allow_plaintext_overwrite: bool,
 ) -> Result<Value, AppError> {
     settings.validate()?;
     let auth = auth_for(settings);
+    let enc_key = settings.encryption_key.trim();
+
+    // Check existing remote manifest before writing anything so a device without
+    // the key (or with a mismatched key) never overwrites an encrypted snapshot.
+    let existing_remote = fetch_remote_snapshot(settings, &auth, RemoteLayout::Current).await?;
+    validate_upload_against_remote_encryption(
+        existing_remote.as_ref().map(|s| &s.manifest),
+        enc_key,
+        allow_plaintext_overwrite,
+    )?;
+
     let dir_segs = remote_dir_segments(settings, RemoteLayout::Current);
     ensure_remote_directories(&settings.base_url, &dir_segs, &auth).await?;
 
-    let snapshot = build_local_snapshot(db)?;
+    let snapshot = build_local_snapshot(db, enc_key)?;
 
     // Optionally encrypt artifacts before upload (content type becomes opaque
     // binary when encryption is active).
-    let enc_key = settings.encryption_key.trim();
     let (db_bytes, db_mime) =
         encrypt_artifact_for_upload(snapshot.db_sql, "application/sql", enc_key)?;
     let (skills_bytes, skills_mime) =
@@ -127,6 +139,10 @@ pub async fn download(
         })?;
 
     validate_manifest_compat(&snapshot.manifest, snapshot.layout)?;
+    validate_download_against_remote_encryption(
+        &snapshot.manifest,
+        settings.encryption_key.trim(),
+    )?;
 
     // Download and verify artifacts
     let db_sql = download_and_verify(
@@ -172,6 +188,8 @@ pub async fn fetch_remote_info(settings: &WebDavSyncSettings) -> Result<Option<V
     };
     let compatible = validate_manifest_compat(&snapshot.manifest, snapshot.layout).is_ok();
     let db_compat_version = effective_db_compat_version(&snapshot.manifest, snapshot.layout);
+    let encryption_status =
+        inspect_remote_encryption(Some(&snapshot.manifest), settings.encryption_key.trim());
 
     let payload = serde_json::json!({
         "deviceName": snapshot.manifest.device_name,
@@ -184,6 +202,8 @@ pub async fn fetch_remote_info(settings: &WebDavSyncSettings) -> Result<Option<V
         "artifacts": snapshot.manifest.artifacts.keys().collect::<Vec<_>>(),
         "layout": snapshot.layout.as_str(),
         "remotePath": remote_dir_display(settings, snapshot.layout),
+        "encrypted": snapshot.manifest.encryption.is_some(),
+        "encryptionStatus": encryption_status.as_str(),
     });
 
     Ok(Some(payload))
