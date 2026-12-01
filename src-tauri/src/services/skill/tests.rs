@@ -1582,6 +1582,54 @@ fn write_skill(dir: &Path, name: &str) {
 
 #[test]
 #[serial_test::serial]
+fn hermes_bundled_filter_uses_manifest_names_and_imports_other_sources() {
+    let temp = tempdir().unwrap();
+    let home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&home, SkillStorageLocation::CcSwitch);
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let hermes = SkillService::get_app_skills_dir(&AppType::Hermes).unwrap();
+    write_skill(&hermes.join("legacy-dir"), "legacy");
+    write_skill(&hermes.join("shared-dir"), "shipped");
+    write_skill(&hermes.join("personal"), "personal");
+    write_skill(&temp.path().join(".agents/skills/shared-dir"), "user-copy");
+    let scan = || SkillService::scan_unmanaged_for_import(&db, true).unwrap();
+    assert!(scan().iter().any(|skill| skill.name == "legacy"));
+    fs::write(
+        hermes.join(".bundled_manifest"),
+        "\u{feff}legacy\r\nshipped:abc123\r\n",
+    )
+    .unwrap();
+
+    assert!(SkillService::scan_unmanaged(&db)
+        .unwrap()
+        .iter()
+        .any(|skill| skill.name == "legacy"));
+    let filtered = scan();
+    assert!(!filtered.iter().any(|skill| skill.directory == "legacy-dir"));
+    assert!(filtered.iter().any(|skill| skill.name == "personal"));
+    let shared = filtered
+        .iter()
+        .find(|skill| skill.directory == "shared-dir")
+        .unwrap();
+    assert_eq!(shared.name, "user-copy");
+    assert_eq!(shared.found_in, ["agents"]);
+
+    let imports = ["legacy-dir", "shared-dir"].map(|directory| ImportSkillSelection {
+        directory: directory.into(),
+        apps: SkillApps::only(&AppType::Claude),
+    });
+    let imported = SkillService::import_from_apps_filtered(&db, imports.into(), true).unwrap();
+    assert_eq!(imported.len(), 1);
+    assert_eq!(imported[0].name, "user-copy");
+    assert!(!SkillService::get_ssot_dir()
+        .unwrap()
+        .join("legacy-dir")
+        .exists());
+}
+
+#[test]
+#[serial_test::serial]
 fn pi_skill_state_follows_native_directory_presence() {
     let temp = tempdir().expect("tempdir");
     let _home = TestHomeGuard::set(temp.path());

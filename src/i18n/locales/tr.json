@@ -5085,6 +5085,8 @@
       "selectNone": "Hiçbirini seçme",
       "foundIn": "Bulunan: {{places}}",
       "foundCcSwitch": "CC Switch klasörü",
+      "excludeBundledHermes": "Hermes ile gelen becerileri hariç tut",
+      "noUnbundledSkills": "Hermes ile gelen beceriler hariç tutulduğunda içe aktarılacak beceri kalmıyor.",
       "appsTitle": "İçe aktardıktan sonra bu uygulamalarda etkinleştirin",
       "appsHelpTitle": "Varsayılan olarak hangi uygulamalar işaretlenir",
       "appsHelp": "\"Bulundu\" altında listelenen uygulamalar işaretlenir ve yalnızca orada bulunan Becerileri etkinleştirir; işaretlediğiniz herhangi bir uygulama, içe aktarılan her Beceriyi etkinleştirir. Pi, klasörüne göre belirlendiğinden listelenmez.",

@@ -5156,6 +5156,8 @@
       "selectNone": "Keine auswählen",
       "foundIn": "Gefunden in: {{places}}",
       "foundCcSwitch": "CC-Switch-Ordner",
+      "excludeBundledHermes": "Mitgelieferte Hermes-Skills ausschließen",
+      "noUnbundledSkills": "Nach dem Ausschließen der mitgelieferten Hermes-Skills sind keine Skills zum Importieren übrig.",
       "appsTitle": "Nach dem Import in diesen Apps aktivieren",
       "appsHelpTitle": "Welche Apps standardmäßig angehakt sind",
       "appsHelp": "Apps, die unter „Gefunden in“ aufgeführt sind, sind angehakt und aktivieren nur die dort gefundenen Skills; jede andere App, die Sie anhaken, aktiviert jeden importierten Skill. Pi wird anhand seines Ordners bestimmt und ist daher nicht aufgeführt.",

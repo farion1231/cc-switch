@@ -252,15 +252,19 @@ export const skillsApi = {
   },
 
   /** 扫描未管理的 Skills */
-  async scanUnmanaged(): Promise<UnmanagedSkill[]> {
-    return await invoke("scan_unmanaged_skills");
+  async scanUnmanaged(excludeBundledHermes = false): Promise<UnmanagedSkill[]> {
+    return await invoke("scan_unmanaged_skills", { excludeBundledHermes });
   },
 
   /** 从应用目录导入 Skills */
   async importFromApps(
     imports: ImportSkillSelection[],
+    excludeBundledHermes = false,
   ): Promise<InstalledSkill[]> {
-    return await invoke("import_skills_from_apps", { imports });
+    return await invoke("import_skills_from_apps", {
+      imports,
+      excludeBundledHermes,
+    });
   },
 
   /**

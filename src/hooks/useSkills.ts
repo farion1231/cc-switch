@@ -414,10 +414,16 @@ export function useBulkToggleSkillApp() {
  * - 默认 enabled: false：仅订阅共享缓存（如顶栏「导入」按钮的绿点提示），
  *   不主动触发扫描。两者共用同一 queryKey，面板扫描完成后绿点会自动亮起。
  */
-export function useScanUnmanagedSkills(options?: { enabled?: boolean }) {
+export function useScanUnmanagedSkills(options?: {
+  enabled?: boolean;
+  excludeBundledHermes?: boolean;
+}) {
+  const excludeBundledHermes = options?.excludeBundledHermes ?? false;
   return useQuery({
-    queryKey: ["skills", "unmanaged"],
-    queryFn: () => skillsApi.scanUnmanaged(),
+    queryKey: excludeBundledHermes
+      ? ["skills", "unmanaged", "exclude-bundled-hermes"]
+      : ["skills", "unmanaged"],
+    queryFn: () => skillsApi.scanUnmanaged(excludeBundledHermes),
     enabled: options?.enabled ?? false,
     staleTime: 30 * 1000,
     placeholderData: keepPreviousData,
@@ -428,11 +434,11 @@ export function useScanUnmanagedSkills(options?: { enabled?: boolean }) {
  * 从应用目录导入 Skills
  * 成功后先合并缓存，并在结束后刷新所有可能受影响的列表
  */
-export function useImportSkillsFromApps() {
+export function useImportSkillsFromApps(excludeBundledHermes = false) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (imports: ImportSkillSelection[]) =>
-      skillsApi.importFromApps(imports),
+      skillsApi.importFromApps(imports, excludeBundledHermes),
     onSuccess: (importedSkills) => {
       queryClient.setQueryData<InstalledSkill[]>(
         ["skills", "installed"],
