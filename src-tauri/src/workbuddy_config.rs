@@ -20,11 +20,157 @@
 use crate::config::{atomic_write_private, get_home_dir};
 use crate::error::AppError;
 use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+/// WorkBuddy 有两个可并存的独立版本：国内版（WorkBuddy）和国际版（WorkBuddy AI）。
+/// 二者客户端代码同源，但数据目录、凭据文件名、macOS bundle id 和 Windows 进程名各自独立，
+/// 账号体系也互不相通，不能混用凭据。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkBuddyEdition {
+    /// 国内版 WorkBuddy（`~/.workbuddy`、`workbuddy-desktop.info`）
+    #[default]
+    Cn,
+    /// 国际版 WorkBuddy AI（`~/.workbuddy-ai`、`workbuddy-desktop-ai.info`）
+    Ai,
+}
+
+impl WorkBuddyEdition {
+    pub const ALL: [Self; 2] = [Self::Cn, Self::Ai];
+
+    pub const fn dir_name(self) -> &'static str {
+        match self {
+            Self::Cn => ".workbuddy",
+            Self::Ai => ".workbuddy-ai",
+        }
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Cn => "WorkBuddy",
+            Self::Ai => "WorkBuddy AI",
+        }
+    }
+
+    /// 供授权中心 `ManagedAuthAccount.github_domain` 区分版本。
+    pub const fn auth_domain(self) -> &'static str {
+        match self {
+            Self::Cn => "workbuddy",
+            Self::Ai => "workbuddy-ai",
+        }
+    }
+
+    pub const fn info_filename(self) -> &'static str {
+        match self {
+            Self::Cn => "workbuddy-desktop.info",
+            Self::Ai => "workbuddy-desktop-ai.info",
+        }
+    }
+
+    pub const fn logout_marker_filename(self) -> &'static str {
+        match self {
+            Self::Cn => "workbuddy-desktop.info.logged-out",
+            Self::Ai => "workbuddy-desktop-ai.info.logged-out",
+        }
+    }
+
+    /// WorkBuddy 写凭据时拿的锁（proper-lockfile 建的目录，`log-acl-guard.js` 的
+    /// `resolveCredentialFileLockPath`：`.${basename}.workbuddy.lock`）。
+    pub const fn lock_dirname(self) -> &'static str {
+        match self {
+            Self::Cn => ".workbuddy-desktop.info.workbuddy.lock",
+            Self::Ai => ".workbuddy-desktop-ai.info.workbuddy.lock",
+        }
+    }
+
+    pub const fn observation_prefix(self) -> &'static str {
+        match self {
+            Self::Cn => "workbuddy-desktop.info.",
+            Self::Ai => "workbuddy-desktop-ai.info.",
+        }
+    }
+
+    pub const fn stash_filename(self) -> &'static str {
+        match self {
+            Self::Cn => "workbuddy-login-stash.json",
+            Self::Ai => "workbuddy-ai-login-stash.json",
+        }
+    }
+
+    pub const fn mac_bundle_id(self) -> &'static str {
+        match self {
+            Self::Cn => "com.tencent.workbuddy.mac",
+            Self::Ai => "com.workbuddy.workbuddy-ai",
+        }
+    }
+
+    pub const fn mac_app_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Cn => &["WorkBuddy"],
+            Self::Ai => &["WorkBuddy AI", "WorkBuddyAI"],
+        }
+    }
+
+    pub const fn mac_app_bundle_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Cn => &["WorkBuddy.app"],
+            Self::Ai => &["WorkBuddy AI.app", "WorkBuddyAI.app"],
+        }
+    }
+
+    /// Windows 任务列表里可能出现的进程名（5.12.1 起国内版主进程改名为 `WorkBuddy-app.exe`）。
+    pub const fn windows_process_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Cn => &["WorkBuddy.exe", "WorkBuddy-app.exe"],
+            Self::Ai => &[
+                "WorkBuddyAI.exe",
+                "WorkBuddyAI-app.exe",
+                "WorkBuddy AI.exe",
+                "WorkBuddy AI-app.exe",
+            ],
+        }
+    }
+
+    /// Windows 启动器可执行文件名。
+    pub const fn windows_exe_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Cn => &["WorkBuddy.exe"],
+            Self::Ai => &["WorkBuddyAI.exe", "WorkBuddy AI.exe"],
+        }
+    }
+
+    /// Windows 默认安装目录名。
+    pub const fn windows_install_dir_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Cn => &["WorkBuddy"],
+            Self::Ai => &["WorkBuddyAI", "WorkBuddy AI"],
+        }
+    }
+
+    pub const fn linux_bin_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Cn => &["workbuddy", "workbuddy-app"],
+            Self::Ai => &["workbuddy-ai", "workbuddyai", "workbuddy-ai-app"],
+        }
+    }
+
+    pub fn is_observation_name(self, name: &str) -> bool {
+        const OBSERVATION_SUFFIX: &str = ".observation.json";
+        let prefix = self.observation_prefix();
+        name.len() > prefix.len() + OBSERVATION_SUFFIX.len()
+            && name.starts_with(prefix)
+            && name.ends_with(OBSERVATION_SUFFIX)
+            && !name.contains(['/', '\\'])
+            && !name.contains("..")
+    }
+}
 
 /// 条目归属标记：值是 CC Switch 的供应商 id。WorkBuddy 不校验未知字段，会原样保留。
 pub(crate) const OWNER_FIELD: &str = "ccSwitchProviderId";
@@ -39,9 +185,446 @@ pub(crate) fn is_official_provider(provider: &crate::provider::Provider) -> bool
     provider.has_official_category()
 }
 
+/// WorkBuddy 的 `filePathService.sharedDataPath/auth`。国内版与国际版共享此目录，靠文件名区分。
+pub(crate) fn shared_auth_dir() -> PathBuf {
+    system_shared_data_dir().join("auth")
+}
+
+fn system_shared_data_dir() -> PathBuf {
+    let home = get_home_dir();
+    #[cfg(target_os = "macos")]
+    {
+        home.join("Library/Application Support/CodeBuddyExtension/Data/Public")
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| home.join("AppData").join("Local"))
+            .join("CodeBuddyExtension")
+            .join("Data")
+            .join("Public")
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(".local/share"))
+            .join("CodeBuddyExtension/Data/Public")
+    }
+}
+
+pub(crate) fn data_dir_for(edition: WorkBuddyEdition) -> PathBuf {
+    let env_key = match edition {
+        WorkBuddyEdition::Cn => "WORKBUDDY_CONFIG_DIR",
+        WorkBuddyEdition::Ai => "WORKBUDDY_AI_CONFIG_DIR",
+    };
+    explicit_data_dir(std::env::var(env_key).ok().as_deref())
+        .unwrap_or_else(|| get_home_dir().join(edition.dir_name()))
+}
+
+fn dir_has_workbuddy_data(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    ["models.json", "mcp.json", "keyblob"]
+        .iter()
+        .any(|file| dir.join(file).is_file())
+        || ["storage", "wbipc", "projects", "skills"]
+            .iter()
+            .any(|sub| dir.join(sub).is_dir())
+}
+
+fn auth_file_exists(auth_dir: &Path, edition: WorkBuddyEdition) -> bool {
+    auth_dir.join(edition.info_filename()).is_file()
+        || auth_dir.join(edition.logout_marker_filename()).is_file()
+}
+
+fn resolve_active_edition_in(
+    cn_dir: &Path,
+    ai_dir: &Path,
+    auth_dir: &Path,
+    cn_installed: bool,
+    ai_installed: bool,
+) -> WorkBuddyEdition {
+    let cn_has_data = dir_has_workbuddy_data(cn_dir);
+    let ai_has_data = dir_has_workbuddy_data(ai_dir);
+    if cn_has_data {
+        return WorkBuddyEdition::Cn;
+    }
+    if ai_has_data {
+        return WorkBuddyEdition::Ai;
+    }
+    let cn_auth = auth_file_exists(auth_dir, WorkBuddyEdition::Cn);
+    let ai_auth = auth_file_exists(auth_dir, WorkBuddyEdition::Ai);
+    if cn_auth {
+        return WorkBuddyEdition::Cn;
+    }
+    if ai_auth {
+        return WorkBuddyEdition::Ai;
+    }
+    if cn_dir.is_dir() {
+        return WorkBuddyEdition::Cn;
+    }
+    if ai_dir.is_dir() {
+        return WorkBuddyEdition::Ai;
+    }
+    if ai_installed && !cn_installed {
+        return WorkBuddyEdition::Ai;
+    }
+    WorkBuddyEdition::Cn
+}
+
+/// 当前用于读写 `models.json` / `mcp.json` / `skills` 的默认版本：
+/// 若仅存在国际版 WorkBuddy AI 的数据目录、凭据或安装包，自动指向国际版；
+/// 国内版存在或两者并存时保持指向国内版（可用 `WORKBUDDY_CONFIG_DIR` 显式覆盖）。
+pub(crate) fn active_edition() -> WorkBuddyEdition {
+    if let Some(explicit) = explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref())
+    {
+        if explicit
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case(".workbuddy-ai"))
+        {
+            return WorkBuddyEdition::Ai;
+        }
+        return WorkBuddyEdition::Cn;
+    }
+    let cn_dir = data_dir_for(WorkBuddyEdition::Cn);
+    let ai_dir = data_dir_for(WorkBuddyEdition::Ai);
+    let auth_dir = shared_auth_dir();
+    if dir_has_workbuddy_data(&cn_dir) {
+        return WorkBuddyEdition::Cn;
+    }
+    if dir_has_workbuddy_data(&ai_dir) {
+        return WorkBuddyEdition::Ai;
+    }
+    resolve_active_edition_in(
+        &cn_dir,
+        &ai_dir,
+        &auth_dir,
+        is_app_installed(WorkBuddyEdition::Cn),
+        is_app_installed(WorkBuddyEdition::Ai),
+    )
+}
+
 pub(crate) fn data_dir() -> PathBuf {
-    explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref())
-        .unwrap_or_else(|| get_home_dir().join(".workbuddy"))
+    if let Some(explicit) = explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref())
+    {
+        return explicit;
+    }
+    data_dir_for(active_edition())
+}
+
+/// 本机已存在的所有 WorkBuddy 数据目录（国内版与国际版并存时两个都返回，供会话与用量扫描）。
+pub(crate) fn all_existing_data_dirs() -> Vec<PathBuf> {
+    if let Some(explicit) = explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref())
+    {
+        return vec![explicit];
+    }
+    let mut dirs = Vec::new();
+    for edition in WorkBuddyEdition::ALL {
+        let dir = data_dir_for(edition);
+        if dir.is_dir() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// 检测指定版本的 WorkBuddy 桌面端是否已安装（仅本地文件/注册表检查，不启动子进程）。
+pub(crate) fn is_app_installed(edition: WorkBuddyEdition) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let home = get_home_dir();
+        edition.mac_app_bundle_names().iter().any(|bundle| {
+            Path::new("/Applications").join(bundle).is_dir()
+                || home.join("Applications").join(bundle).is_dir()
+        })
+    }
+    #[cfg(windows)]
+    {
+        find_windows_exe(edition).is_some()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        find_linux_bin(edition).is_some()
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub(crate) fn find_linux_bin(edition: WorkBuddyEdition) -> Option<PathBuf> {
+    let home = get_home_dir();
+    for name in edition.linux_bin_names() {
+        for dir in [
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/opt/WorkBuddy"),
+            PathBuf::from("/opt/WorkBuddyAI"),
+            home.join(".local/bin"),
+        ] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[derive(Debug, Clone)]
+pub(crate) struct WindowsUninstallEntry {
+    pub display_icon: Option<String>,
+    pub install_location: Option<String>,
+    pub uninstall_string: Option<String>,
+}
+
+/// 按 Windows 卸载项 `DisplayName` 判断归属版本：先识别国际版（WorkBuddy AI / WorkBuddyAI），
+/// 再识别国内版（WorkBuddy / WorkBuddy 5.x），避免把国际版或第三方扩展误判为国内版。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn classify_windows_display_name(name: &str) -> Option<WorkBuddyEdition> {
+    let lower = name.trim().to_ascii_lowercase();
+    let is_version_or_desktop = |rest: &str| {
+        let rest = rest.trim();
+        if rest.is_empty() || rest == "desktop" || rest.starts_with('(') {
+            return true;
+        }
+        let version = rest.strip_prefix('v').unwrap_or(rest);
+        version.starts_with(|c: char| c.is_ascii_digit())
+    };
+    for prefix in ["workbuddy ai", "workbuddyai", "workbuddy-ai"] {
+        if lower == prefix {
+            return Some(WorkBuddyEdition::Ai);
+        }
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            if rest.starts_with(' ') && is_version_or_desktop(rest) {
+                return Some(WorkBuddyEdition::Ai);
+            }
+        }
+    }
+    if lower == "workbuddy" {
+        return Some(WorkBuddyEdition::Cn);
+    }
+    if let Some(rest) = lower.strip_prefix("workbuddy ") {
+        if is_version_or_desktop(rest) {
+            return Some(WorkBuddyEdition::Cn);
+        }
+    }
+    None
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn strip_wrapping_quotes(raw: &str) -> &str {
+    raw.trim().trim_matches('"').trim()
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn parse_windows_display_icon_exe(
+    raw: &str,
+    edition: WorkBuddyEdition,
+) -> Option<PathBuf> {
+    let trimmed = strip_wrapping_quotes(raw);
+    let path_str = match trimmed.rsplit_once(',') {
+        Some((head, idx))
+            if !idx.is_empty()
+                && idx
+                    .trim()
+                    .trim_start_matches('-')
+                    .chars()
+                    .all(|c| c.is_ascii_digit()) =>
+        {
+            strip_wrapping_quotes(head)
+        }
+        _ => trimmed,
+    };
+    if path_str.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(path_str);
+    let file_name = path.file_name().and_then(|n| n.to_str())?;
+    let matches_edition = edition
+        .windows_process_names()
+        .iter()
+        .any(|expected| file_name.eq_ignore_ascii_case(expected));
+    matches_edition.then_some(path)
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn parse_windows_uninstall_dir(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let exe_str = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split_once('"')?.0
+    } else if let Some(idx) = trimmed.to_ascii_lowercase().find(".exe") {
+        &trimmed[..idx + 4]
+    } else {
+        trimmed.split_whitespace().next()?
+    };
+    let parent = Path::new(exe_str).parent()?;
+    (!parent.as_os_str().is_empty()).then(|| parent.to_path_buf())
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn windows_exe_candidates_from_registry(
+    entry: &WindowsUninstallEntry,
+    edition: WorkBuddyEdition,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let mut push_unique = |path: PathBuf| {
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    };
+    if let Some(icon_exe) = entry
+        .display_icon
+        .as_deref()
+        .and_then(|raw| parse_windows_display_icon_exe(raw, edition))
+    {
+        if let Some(parent) = icon_exe.parent() {
+            for exe in edition.windows_exe_names() {
+                push_unique(parent.join(exe));
+            }
+        }
+        push_unique(icon_exe);
+    }
+    if let Some(dir) = entry
+        .install_location
+        .as_deref()
+        .map(strip_wrapping_quotes)
+        .filter(|s| !s.is_empty())
+    {
+        for exe in edition.windows_exe_names() {
+            push_unique(PathBuf::from(dir).join(exe));
+        }
+    }
+    if let Some(dir) = entry
+        .uninstall_string
+        .as_deref()
+        .and_then(parse_windows_uninstall_dir)
+    {
+        for exe in edition.windows_exe_names() {
+            push_unique(dir.join(exe));
+        }
+    }
+    candidates
+}
+
+#[cfg(windows)]
+fn read_windows_uninstall_entries(edition: WorkBuddyEdition) -> Vec<WindowsUninstallEntry> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    let roots = [
+        (
+            HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+    ];
+    let mut entries = Vec::new();
+    for (hive, subkey) in roots {
+        let Ok(parent) = RegKey::predef(hive).open_subkey(subkey) else {
+            continue;
+        };
+        for name in parent.enum_keys().flatten() {
+            let Ok(item) = parent.open_subkey(&name) else {
+                continue;
+            };
+            let Ok(display_name) = item.get_value::<String, _>("DisplayName") else {
+                continue;
+            };
+            if classify_windows_display_name(&display_name) != Some(edition) {
+                continue;
+            }
+            entries.push(WindowsUninstallEntry {
+                display_icon: item.get_value::<String, _>("DisplayIcon").ok(),
+                install_location: item.get_value::<String, _>("InstallLocation").ok(),
+                uninstall_string: item.get_value::<String, _>("UninstallString").ok(),
+            });
+        }
+    }
+    entries
+}
+
+#[cfg(windows)]
+fn read_windows_app_paths(edition: WorkBuddyEdition) -> Vec<PathBuf> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    let mut paths = Vec::new();
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        for exe in edition.windows_exe_names() {
+            let subkey = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+            let Ok(key) = RegKey::predef(hive).open_subkey(&subkey) else {
+                continue;
+            };
+            let Ok(raw) = key.get_value::<String, _>("") else {
+                continue;
+            };
+            let trimmed = strip_wrapping_quotes(&raw);
+            if !trimmed.is_empty() {
+                paths.push(PathBuf::from(trimmed));
+            }
+        }
+    }
+    paths
+}
+
+#[cfg(windows)]
+pub(crate) fn find_windows_exe(edition: WorkBuddyEdition) -> Option<PathBuf> {
+    for entry in read_windows_uninstall_entries(edition) {
+        for candidate in windows_exe_candidates_from_registry(&entry, edition) {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    for candidate in read_windows_app_paths(edition) {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    let mut roots = Vec::new();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        roots.push(PathBuf::from(local).join("Programs"));
+    }
+    if let Some(pf) = std::env::var_os("ProgramFiles").filter(|v| !v.is_empty()) {
+        roots.push(PathBuf::from(pf));
+    }
+    if let Some(pf86) = std::env::var_os("ProgramFiles(x86)").filter(|v| !v.is_empty()) {
+        roots.push(PathBuf::from(pf86));
+    }
+    for root in roots {
+        for dir_name in edition.windows_install_dir_names() {
+            for exe_name in edition.windows_exe_names() {
+                let candidate = root.join(dir_name).join(exe_name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn explicit_data_dir(value: Option<&str>) -> Option<PathBuf> {
@@ -558,5 +1141,129 @@ mod tests {
         let providers = providers_at(&path).unwrap();
         assert_eq!(providers.len(), 1);
         assert_eq!(providers["ds"], provider());
+    }
+
+    #[test]
+    fn resolves_active_edition_across_cn_and_ai_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        let cn = dir.path().join(".workbuddy");
+        let ai = dir.path().join(".workbuddy-ai");
+        let auth = dir.path().join("auth");
+        fs::create_dir_all(&auth).unwrap();
+
+        // 都没有数据时，已安装 AI 且未安装国内版 → AI
+        assert_eq!(
+            resolve_active_edition_in(&cn, &ai, &auth, false, true),
+            WorkBuddyEdition::Ai
+        );
+        // 都没装 → 默认国内版
+        assert_eq!(
+            resolve_active_edition_in(&cn, &ai, &auth, false, false),
+            WorkBuddyEdition::Cn
+        );
+
+        // 仅存在国际版凭据文件 → AI
+        fs::write(auth.join("workbuddy-desktop-ai.info"), "{}").unwrap();
+        assert_eq!(
+            resolve_active_edition_in(&cn, &ai, &auth, false, false),
+            WorkBuddyEdition::Ai
+        );
+
+        // 国内版空目录 + 国际版有实际数据 → AI（避免残留空目录遮蔽国际版）
+        fs::create_dir_all(&cn).unwrap();
+        fs::create_dir_all(&ai).unwrap();
+        fs::write(ai.join("keyblob"), "kb").unwrap();
+        assert_eq!(
+            resolve_active_edition_in(&cn, &ai, &auth, true, true),
+            WorkBuddyEdition::Ai
+        );
+
+        // 两个目录都有实际数据时优先国内版（保持既有行为）
+        fs::write(cn.join("models.json"), "{}").unwrap();
+        assert_eq!(
+            resolve_active_edition_in(&cn, &ai, &auth, true, true),
+            WorkBuddyEdition::Cn
+        );
+    }
+
+    #[test]
+    fn classifies_windows_uninstall_display_names_without_mixing_editions() {
+        assert_eq!(
+            classify_windows_display_name("WorkBuddy"),
+            Some(WorkBuddyEdition::Cn)
+        );
+        assert_eq!(
+            classify_windows_display_name("WorkBuddy 5.12.1"),
+            Some(WorkBuddyEdition::Cn)
+        );
+        assert_eq!(
+            classify_windows_display_name("WorkBuddy AI"),
+            Some(WorkBuddyEdition::Ai)
+        );
+        assert_eq!(
+            classify_windows_display_name("WorkBuddy AI 5.11.4"),
+            Some(WorkBuddyEdition::Ai)
+        );
+        assert_eq!(
+            classify_windows_display_name("WorkBuddyAI 5.11.4"),
+            Some(WorkBuddyEdition::Ai)
+        );
+        assert_eq!(
+            classify_windows_display_name("workbuddy-ai"),
+            Some(WorkBuddyEdition::Ai)
+        );
+        assert_eq!(classify_windows_display_name("CodeBuddy"), None);
+        assert_eq!(classify_windows_display_name("WorkBuddy Helper"), None);
+    }
+
+    #[test]
+    fn parses_windows_registry_exe_candidates_for_both_editions() {
+        let ai_entry = WindowsUninstallEntry {
+            display_icon: Some(r#""D:\Tools\WorkBuddyAI\WorkBuddyAI.exe",0"#.into()),
+            install_location: Some(r"D:\Tools\WorkBuddyAI".into()),
+            uninstall_string: Some(
+                r#""D:\Tools\WorkBuddyAI\Uninstall WorkBuddyAI.exe" /allusers"#.into(),
+            ),
+        };
+        let ai_candidates = windows_exe_candidates_from_registry(&ai_entry, WorkBuddyEdition::Ai);
+        assert_eq!(
+            ai_candidates[0],
+            PathBuf::from(r"D:\Tools\WorkBuddyAI").join("WorkBuddyAI.exe")
+        );
+
+        // 未加引号且带空格的 UninstallString
+        assert_eq!(
+            parse_windows_uninstall_dir(
+                r"C:\Program Files\WorkBuddy AI\Uninstall WorkBuddyAI.exe /allusers"
+            ),
+            Some(PathBuf::from(r"C:\Program Files\WorkBuddy AI"))
+        );
+
+        // 5.12.1 国内版：DisplayIcon 指向 WorkBuddy-app.exe 时也能解析出启动器 WorkBuddy.exe
+        let cn_entry = WindowsUninstallEntry {
+            display_icon: Some(r"C:\Program Files\WorkBuddy\WorkBuddy-app.exe,0".into()),
+            install_location: None,
+            uninstall_string: Some(
+                r#""C:\Program Files\WorkBuddy\Uninstall WorkBuddy.exe" /allusers"#.into(),
+            ),
+        };
+        let cn_candidates = windows_exe_candidates_from_registry(&cn_entry, WorkBuddyEdition::Cn);
+        assert!(cn_candidates
+            .contains(&PathBuf::from(r"C:\Program Files\WorkBuddy").join("WorkBuddy.exe")));
+        assert!(cn_candidates.contains(&PathBuf::from(
+            r"C:\Program Files\WorkBuddy\WorkBuddy-app.exe"
+        )));
+    }
+
+    #[test]
+    fn observation_names_are_scoped_per_edition() {
+        assert!(WorkBuddyEdition::Cn
+            .is_observation_name("workbuddy-desktop.info.5d63bdd69323e571.observation.json"));
+        assert!(!WorkBuddyEdition::Cn
+            .is_observation_name("workbuddy-desktop-ai.info.4e3ccffb96908f46.observation.json"));
+        assert!(WorkBuddyEdition::Ai
+            .is_observation_name("workbuddy-desktop-ai.info.4e3ccffb96908f46.observation.json"));
+        assert!(!WorkBuddyEdition::Ai
+            .is_observation_name("workbuddy-desktop.info.5d63bdd69323e571.observation.json"));
     }
 }

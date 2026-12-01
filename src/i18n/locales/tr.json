@@ -5341,7 +5341,16 @@
         "enterprise": "Kurumsal",
         "personal": "Kişisel",
         "_raw": "{{plan}}"
-      }
+      },
+      "reauthPreparedEdition": "{{app}} oturum açma sayfasında açılacak. {{login}} ile oturum açın; CC Switch anlık görüntüyü otomatik günceller.",
+      "reauthRunningEditionTitle": "{{app}} çalışıyor, oturum açma sayfasına yönlendirilemedi",
+      "reauthRunningEditionBody": "{{app}} uygulamasını tamamen kapatıp (menü çubuğu/tepsi dahil) yeniden oturum açın veya doğrudan {{app}} içinde çıkış yapıp {{login}} ile oturum açın.",
+      "runningEditionTitle": "{{app}} çalışıyor",
+      "runningEditionBody": "Hesap değiştirmeden veya başka bir hesapla oturum açmadan önce {{app}} uygulamasını tamamen kapatın (menü çubuğu/sistem tepsisi dahil).",
+      "notInstalledTitle": "WorkBuddy veya WorkBuddy AI istemcisi algılanmadı",
+      "notInstalledBody": "WorkBuddy (~/.workbuddy) veya WorkBuddy AI (~/.workbuddy-ai) için kurulum ya da oturum verisi bulunamadı. Uygulamayı kurup oturum açtıktan sonra buraya dönüp hesap ekleyin.",
+      "preparedNewLoginEdition": "Mevcut hesap kaydedildi. {{app}} oturum açma sayfasında açılacak; başka bir hesapla oturum açıp buraya dönerek hesap ekleyin.",
+      "openEdition": "{{app}} uygulamasını aç"
     },
     "openBrowser": {
       "title": "Oturum açarken tarayıcıyı aç",
@@ -5565,7 +5574,15 @@
       "quitFirst": "Hesap değiştirmeden önce WorkBuddy'den çıkın",
       "quitFirstBody": "WorkBuddy'den tamamen çıkın (menü çubuğu / tepsi dahil), sonra yeniden deneyin; aksi halde mevcut oturumu geri yazar.",
       "switched": "\"{{name}}\" hesabına geçildi. WorkBuddy bir sonraki açılışta bu hesabı kullanacak.",
-      "switchFailed": "WorkBuddy hesabı değiştirilemedi"
+      "switchFailed": "WorkBuddy hesabı değiştirilemedi",
+      "emptyBodyEdition": "{{app}} uygulamasını açıp oturum açın; hesap buraya otomatik olarak eklenir.",
+      "notInstalledTitle": "WorkBuddy veya WorkBuddy AI istemcisi algılanmadı",
+      "notInstalledBody": "WorkBuddy (~/.workbuddy) veya WorkBuddy AI (~/.workbuddy-ai) için kurulum ya da oturum verisi bulunamadı. Uygulamayı kurup oturum açın; hesaplar otomatik olarak eklenir.",
+      "addAnotherRunningEdition": "{{app}} çalışıyor. Başka bir hesapla oturum açmadan önce uygulamayı tamamen kapatın (menü çubuğu/sistem tepsisi dahil).",
+      "preparedNewLoginEdition": "Mevcut hesap kaydedildi. {{app}} oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda listede otomatik görünür.",
+      "quitFirstEdition": "Hesap değiştirmeden önce {{app}} uygulamasını kapatın",
+      "quitFirstEditionBody": "{{app}} uygulamasını tamamen kapatın (menü çubuğu/sistem tepsisi dahil) ve tekrar deneyin, aksi halde mevcut oturum geri yazılır.",
+      "switchedEdition": "\"{{name}}\" hesabına geçildi. {{app}} bir sonraki açılışta bu hesabı kullanacak."
     },
     "quota": {
       "title": "Kota",

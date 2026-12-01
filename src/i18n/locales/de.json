@@ -1301,7 +1301,15 @@
       "quitFirst": "Beenden Sie WorkBuddy, bevor Sie das Konto wechseln",
       "quitFirstBody": "Beenden Sie WorkBuddy vollständig (einschließlich Menüleiste/Tray) und wechseln Sie dann erneut, sonst schreibt es seine aktuelle Anmeldung zurück.",
       "switched": "Zu „{{name}}“ gewechselt. WorkBuddy verwendet dieses Konto beim nächsten Öffnen.",
-      "switchFailed": "WorkBuddy-Konto konnte nicht gewechselt werden"
+      "switchFailed": "WorkBuddy-Konto konnte nicht gewechselt werden",
+      "emptyBodyEdition": "Öffne {{app}} und melde dich an; das Konto wird hier automatisch hinzugefügt.",
+      "notInstalledTitle": "Kein WorkBuddy- oder WorkBuddy-AI-Client erkannt",
+      "notInstalledBody": "Es wurden keine Installations- oder Anmeldedaten für WorkBuddy (~/.workbuddy) oder WorkBuddy AI (~/.workbuddy-ai) gefunden. Installiere die App und melde dich dort an; Konten werden automatisch erkannt.",
+      "addAnotherRunningEdition": "{{app}} läuft. Beende die App vollständig (inkl. Menüleiste/Infobereich) und klicke dann auf „Mit anderem Konto anmelden“.",
+      "preparedNewLoginEdition": "Aktuelles Konto gespeichert. {{app}} öffnet auf der Anmeldeseite; nach dem Anmelden erscheint das neue Konto automatisch in der Liste.",
+      "quitFirstEdition": "Beende {{app}} vor dem Kontowechsel",
+      "quitFirstEditionBody": "Beende {{app}} vollständig (inkl. Menüleiste/Infobereich) und wechsle erneut, sonst wird die aktuelle Anmeldung zurückgeschrieben.",
+      "switchedEdition": "Zu „{{name}}“ gewechselt. Beim nächsten Start verwendet {{app}} dieses Konto."
     },
     "quota": {
       "title": "Kontingent",
@@ -5397,7 +5405,16 @@
       "signedOutBody": "Melden Sie sich in WorkBuddy an und klicken Sie danach hier auf „Konto hinzufügen“.",
       "prepareNewLogin": "Mit anderem Konto anmelden",
       "preparedNewLogin": "Aktuelles Konto gespeichert. WorkBuddy öffnet sich auf seiner Anmeldeseite; melden Sie sich mit einem anderen Konto an und klicken Sie danach hier auf „Konto hinzufügen“.",
-      "openApp": "WorkBuddy öffnen"
+      "openApp": "WorkBuddy öffnen",
+      "reauthPreparedEdition": "{{app}} öffnet auf der Anmeldeseite. Melde dich als {{login}} an; CC Switch ersetzt den Schnappschuss automatisch.",
+      "reauthRunningEditionTitle": "{{app}} läuft und kann nicht zur Anmeldeseite geschickt werden",
+      "reauthRunningEditionBody": "Beende {{app}} vollständig (inkl. Menüleiste/Infobereich) und klicke auf „Erneut anmelden“, oder melde dich direkt in {{app}} ab und als {{login}} wieder an.",
+      "runningEditionTitle": "{{app}} läuft",
+      "runningEditionBody": "Beende {{app}} vollständig (inkl. Menüleiste/Infobereich), bevor du das Konto wechselst oder dich mit einem anderen Konto anmeldest.",
+      "notInstalledTitle": "Kein WorkBuddy- oder WorkBuddy-AI-Client erkannt",
+      "notInstalledBody": "Es wurden keine Installations- oder Anmeldedaten für WorkBuddy (~/.workbuddy) oder WorkBuddy AI (~/.workbuddy-ai) gefunden. Installiere die App, melde dich an und klicke hier auf „Konto hinzufügen“.",
+      "preparedNewLoginEdition": "Aktuelles Konto gespeichert. {{app}} öffnet auf der Anmeldeseite; melde dich mit einem anderen Konto an und klicke hier auf „Konto hinzufügen“.",
+      "openEdition": "{{app}} öffnen"
     },
     "claude": {
       "pasteSubmitted": "Gesendet. Anmeldung wird abgeschlossen …",

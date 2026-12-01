@@ -439,4 +439,95 @@ describe("WorkBuddyAccountSection", () => {
       expect(mocks.toastSuccess).not.toHaveBeenCalled();
     });
   });
+
+  it("labels WorkBuddy AI accounts and isolates running checks per edition", async () => {
+    const auth = baseAuth();
+    auth.accounts = [
+      account("u-cn", { is_default: true }),
+      account("u-cn-2"),
+      account("ai:u-ai", {
+        login: "Alice AI",
+        github_domain: "workbuddy-ai",
+        is_default: true,
+      }),
+    ];
+    auth.defaultAccountId = "u-cn";
+    mocks.useManagedAuth.mockReturnValue(auth);
+    mocks.setDefault.mockResolvedValue(undefined);
+    mocks.liveState.mockResolvedValue({
+      ...live({ running: true }),
+      editions: [
+        {
+          edition: "cn",
+          installed: true,
+          running: false,
+          signedIn: true,
+          recognized: true,
+          imported: true,
+        },
+        {
+          edition: "ai",
+          installed: true,
+          running: true,
+          signedIn: true,
+          recognized: true,
+          imported: true,
+        },
+      ],
+      primaryEdition: "cn",
+    });
+    renderWithClient(<WorkBuddyAccountSection />);
+
+    expect(
+      await screen.findByText("WorkBuddy AI 正在运行"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("WorkBuddy AI")).toBeInTheDocument();
+
+    // 国际版运行中不影响切换国内版账号
+    await userEvent.click(
+      screen.getByRole("button", { name: "u-cn-2 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "切换 WorkBuddy 到这个账号",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.setDefault).toHaveBeenCalledWith(
+        "workbuddy_account",
+        "u-cn-2",
+      ),
+    );
+  });
+
+  it("shows a non-silent warning when neither WorkBuddy nor WorkBuddy AI is detected", async () => {
+    mocks.useManagedAuth.mockReturnValue(baseAuth());
+    mocks.liveState.mockResolvedValue({
+      ...live({ signedIn: false, recognized: false, imported: false }),
+      editions: [
+        {
+          edition: "cn",
+          installed: false,
+          running: false,
+          signedIn: false,
+          recognized: false,
+          imported: false,
+        },
+        {
+          edition: "ai",
+          installed: false,
+          running: false,
+          signedIn: false,
+          recognized: false,
+          imported: false,
+        },
+      ],
+      primaryEdition: "cn",
+    });
+    renderWithClient(<WorkBuddyAccountSection />);
+
+    expect(
+      await screen.findByText("未检测到 WorkBuddy 或 WorkBuddy AI 客户端"),
+    ).toBeInTheDocument();
+  });
 });

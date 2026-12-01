@@ -1301,7 +1301,15 @@
       "quitFirst": "請先結束 WorkBuddy 再切換帳號",
       "quitFirstBody": "完全結束 WorkBuddy（含選單列／系統匣）後再切換，否則它會把目前的登入寫回去。",
       "switched": "已切換到「{{name}}」，下次開啟 WorkBuddy 會使用這個帳號。",
-      "switchFailed": "切換 WorkBuddy 帳號失敗"
+      "switchFailed": "切換 WorkBuddy 帳號失敗",
+      "emptyBodyEdition": "開啟 {{app}} 登入後，帳號會自動收錄到這裡。",
+      "notInstalledTitle": "未偵測到 WorkBuddy 或 WorkBuddy AI 用戶端",
+      "notInstalledBody": "未在本機找到 WorkBuddy（~/.workbuddy）或 WorkBuddy AI（~/.workbuddy-ai）的安裝或登入記錄。請先安裝並開啟用戶端登入，帳號會自動收錄到這裡。",
+      "addAnotherRunningEdition": "{{app}} 正在執行：先完全結束它（含選單列/系統匣），再點「登入另一個帳號」。",
+      "preparedNewLoginEdition": "已收錄目前帳號，{{app}} 開啟後會停在登入頁。登入另一個帳號後，它會自動出現在帳號清單裡。",
+      "quitFirstEdition": "請先結束 {{app}} 再切換帳號",
+      "quitFirstEditionBody": "完全結束 {{app}}（含選單列/系統匣）後再切換，否則它會把目前登入寫回去。",
+      "switchedEdition": "已切換到「{{name}}」，下次開啟 {{app}} 會使用這個帳號。"
     },
     "quota": {
       "title": "額度",
@@ -5397,7 +5405,16 @@
       "signedOutBody": "在 WorkBuddy 裡登入後，回到這裡點「新增帳號」收錄。",
       "prepareNewLogin": "登入另一個帳號",
       "preparedNewLogin": "已收錄目前帳號，WorkBuddy 開啟後會停在登入頁。登入另一個帳號後回到這裡點「新增帳號」。",
-      "openApp": "開啟 WorkBuddy"
+      "openApp": "開啟 WorkBuddy",
+      "reauthPreparedEdition": "{{app}} 開啟後會停在登入頁。請登入 {{login}}，登入後 CC Switch 會用新的登入替換它的快照。",
+      "reauthRunningEditionTitle": "{{app}} 正在執行，沒法讓它停在登入頁",
+      "reauthRunningEditionBody": "可以先完全結束 {{app}}（含選單列/系統匣）再點「重新登入」；也可以直接在 {{app}} 裡登出目前帳號、重新登入 {{login}}，CC Switch 會自動替換它的快照。",
+      "runningEditionTitle": "{{app}} 正在執行",
+      "runningEditionBody": "切換帳號或登入另一個帳號前，請先完全結束 {{app}}（含選單列/系統匣），否則它會把目前登入寫回去。",
+      "notInstalledTitle": "未偵測到 WorkBuddy 或 WorkBuddy AI 用戶端",
+      "notInstalledBody": "未在本機找到 WorkBuddy（~/.workbuddy）或 WorkBuddy AI（~/.workbuddy-ai）的安裝或登入記錄。安裝並登入後回到這裡點「新增帳號」。",
+      "preparedNewLoginEdition": "已收錄目前帳號，{{app}} 開啟後會停在登入頁。登入另一個帳號後回到這裡點「新增帳號」。",
+      "openEdition": "開啟 {{app}}"
     },
     "claude": {
       "pasteSubmitted": "已送出，正在完成登入…",

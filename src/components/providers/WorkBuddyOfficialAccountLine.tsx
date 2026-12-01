@@ -8,6 +8,8 @@ import { workbuddyPlanLabel } from "@/components/settings/auth/workbuddyPlan";
 import {
   WORKBUDDY_STATUS_KEY,
   boundWorkBuddyAccountId,
+  workbuddyAccountEdition,
+  workbuddyAppName,
 } from "./workbuddyOfficial";
 import { useWorkBuddyAccountQuota } from "./workbuddyQuota";
 
@@ -40,12 +42,17 @@ export function WorkBuddyOfficialAccountLine({
   const planName = quota?.snapshot?.planName?.trim();
 
   if (account) {
+    const edition = workbuddyAccountEdition(account);
     const plan =
       planName ||
       (account.account_kind
         ? workbuddyPlanLabel(t, account.account_kind)
         : undefined);
-    const parts = [account.login, ...(plan ? [plan] : [])].join(" · ");
+    const parts = [
+      account.login,
+      ...(edition === "ai" ? [workbuddyAppName(edition)] : []),
+      ...(plan ? [plan] : []),
+    ].join(" · ");
     return (
       <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption text-fg-2">
         <span className="min-w-0 truncate" title={note ?? parts}>

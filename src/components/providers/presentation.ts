@@ -923,7 +923,7 @@ function workbuddyOfficialCard(
   const bound = boundWorkBuddyAccountId(p);
   const missing =
     !bound || (state?.accountIds != null && !state.accountIds.has(bound));
-  const current = !missing && bound === state?.currentAccountId;
+  const current = !missing && !!bound && !!state?.currentAccountIds.has(bound);
   const chips: CardChip[] = [
     {
       key: "official",
@@ -956,6 +956,10 @@ function workbuddyOfficialCard(
       },
     };
   }
+  const editionRunning =
+    bound && state?.isAccountRunning
+      ? state.isAccountRunning(bound)
+      : state?.running;
   return {
     added: false,
     presentation: {
@@ -969,7 +973,7 @@ function workbuddyOfficialCard(
             ? bound
               ? t("workbuddy.official.accountDeleted")
               : t("workbuddy.official.accountUnset")
-            : state?.running
+            : editionRunning
               ? t("workbuddy.official.quitFirst")
               : state?.switching
                 ? t("workbuddy.official.switching")

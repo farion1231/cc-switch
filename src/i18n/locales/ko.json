@@ -1301,7 +1301,15 @@
       "quitFirst": "계정을 전환하기 전에 WorkBuddy를 종료하세요",
       "quitFirstBody": "메뉴 막대나 시스템 트레이에 남아 있는 WorkBuddy도 완전히 종료한 다음 계정을 다시 전환하세요. 종료하지 않으면 WorkBuddy가 기존 로그인 정보를 다시 저장할 수 있습니다.",
       "switched": "\"{{name}}\"(으)로 전환했습니다. 다음에 WorkBuddy를 열면 이 계정을 사용합니다.",
-      "switchFailed": "WorkBuddy 계정을 전환할 수 없습니다"
+      "switchFailed": "WorkBuddy 계정을 전환할 수 없습니다",
+      "emptyBodyEdition": "{{app}}을(를) 열어 로그인하면 계정이 여기에 자동으로 추가됩니다.",
+      "notInstalledTitle": "WorkBuddy 또는 WorkBuddy AI 클라이언트를 찾을 수 없습니다",
+      "notInstalledBody": "WorkBuddy(~/.workbuddy) 또는 WorkBuddy AI(~/.workbuddy-ai) 설치 또는 로그인 기록을 찾을 수 없습니다. 앱을 설치하고 로그인하면 계정이 자동으로 추가됩니다.",
+      "addAnotherRunningEdition": "{{app}}이(가) 실행 중입니다. 메뉴 막대/트레이를 포함해 완전히 종료한 뒤 다른 계정으로 로그인을 클릭하세요.",
+      "preparedNewLoginEdition": "현재 계정을 저장했습니다. {{app}}이(가) 로그인 화면으로 열립니다. 다른 계정으로 로그인하면 목록에 자동으로 나타납니다.",
+      "quitFirstEdition": "계정을 전환하기 전에 {{app}}을(를) 종료하세요",
+      "quitFirstEditionBody": "메뉴 막대/트레이를 포함해 {{app}}을(를) 완전히 종료한 뒤 전환하세요. 그렇지 않으면 현재 로그인이 다시 덮어씌워집니다.",
+      "switchedEdition": "\"{{name}}\"(으)로 전환했습니다. 다음에 {{app}}을(를) 열면 이 계정이 사용됩니다."
     },
     "quota": {
       "title": "할당량",
@@ -5397,7 +5405,16 @@
       "signedOutBody": "WorkBuddy에서 로그인한 다음 돌아와 ‘계정 추가’를 클릭하세요.",
       "prepareNewLogin": "다른 계정으로 로그인",
       "preparedNewLogin": "현재 계정을 저장했습니다. WorkBuddy가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인한 다음 이곳으로 돌아와 ‘계정 추가’를 클릭하세요.",
-      "openApp": "WorkBuddy 열기"
+      "openApp": "WorkBuddy 열기",
+      "reauthPreparedEdition": "{{app}}이(가) 로그인 화면으로 열립니다. {{login}}(으)로 로그인하면 CC Switch가 스냅샷을 새 로그인으로 교체합니다.",
+      "reauthRunningEditionTitle": "{{app}}이(가) 실행 중이어서 로그인 화면으로 보낼 수 없습니다",
+      "reauthRunningEditionBody": "{{app}}을(를) 완전히 종료(메뉴 막대/트레이 포함)한 뒤 다시 로그인을 클릭하거나, {{app}}에서 직접 로그아웃하고 {{login}}(으)로 다시 로그인하세요.",
+      "runningEditionTitle": "{{app}}이(가) 실행 중입니다",
+      "runningEditionBody": "계정을 전환하거나 다른 계정으로 로그인하기 전에 {{app}}을(를) 완전히 종료(메뉴 막대/트레이 포함)하세요.",
+      "notInstalledTitle": "WorkBuddy 또는 WorkBuddy AI 클라이언트를 찾을 수 없습니다",
+      "notInstalledBody": "WorkBuddy(~/.workbuddy) 또는 WorkBuddy AI(~/.workbuddy-ai) 설치 또는 로그인 기록을 찾을 수 없습니다. 앱을 설치하고 로그인한 뒤 여기로 돌아와 계정을 추가하세요.",
+      "preparedNewLoginEdition": "현재 계정을 저장했습니다. {{app}}이(가) 로그인 화면으로 열립니다. 다른 계정으로 로그인한 뒤 여기로 돌아와 계정을 추가하세요.",
+      "openEdition": "{{app}} 열기"
     },
     "claude": {
       "pasteSubmitted": "제출되었습니다. 로그인을 완료하는 중…",

@@ -155,17 +155,19 @@ fn map_agy_account(account: AgyAccount, current_account_id: Option<&str>) -> Man
     }
 }
 
-/// WorkBuddy 的「默认」是桌面端现在登着的那个号；明文刷新期限已过的标成需要重新登录。
+/// WorkBuddy 的「默认」是对应版本桌面端现在登着的那个号（国内版、国际版可同时各登一个）；
+/// 明文刷新期限已过的标成需要重新登录。`github_domain` 存放版本标识（`workbuddy` / `workbuddy-ai`）。
 pub(crate) fn map_workbuddy_account(
     account: WorkBuddyAccount,
-    current_account_id: Option<&str>,
+    current_account_ids: &[String],
 ) -> ManagedAuthAccount {
+    let is_default = current_account_ids.iter().any(|id| id == &account.id);
     ManagedAuthAccount {
-        is_default: current_account_id == Some(account.id.as_str()),
+        is_default,
         login: account.label(),
         avatar_url: None,
         authenticated_at: account.added_at,
-        github_domain: "workbuddy".to_string(),
+        github_domain: account.edition.auth_domain().to_string(),
         reauth_required: false,
         requires_reauth: account.expired,
         provider: AUTH_PROVIDER_WORKBUDDY_ACCOUNT.to_string(),
@@ -638,19 +640,20 @@ pub async fn auth_get_status(
                     .collect(),
             })
         }
-        // 「默认账号」是 WorkBuddy 桌面端当前登录的那个号
+        // 「默认账号」是对应版本桌面端当前登录的号（国内版 / 国际版可并存）
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
             let status = run_workbuddy(&workbuddy_state.0, |manager| manager.status()).await?;
             let current = status.current_account_id;
+            let current_ids = status.current_account_ids;
             Ok(ManagedAuthStatus {
                 provider: auth_provider.to_string(),
                 authenticated: !status.accounts.is_empty(),
-                default_account_id: current.clone(),
+                default_account_id: current,
                 migration_error: None,
                 accounts: status
                     .accounts
                     .into_iter()
-                    .map(|account| map_workbuddy_account(account, current.as_deref()))
+                    .map(|account| map_workbuddy_account(account, &current_ids))
                     .collect(),
             })
         }

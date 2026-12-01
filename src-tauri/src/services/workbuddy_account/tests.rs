@@ -4,26 +4,31 @@ use serde_json::json;
 
 use super::*;
 
-/// 全部落在临时目录里：CC Switch 数据目录、假的 auth 目录、假的 keyblob。
+/// 全部落在临时目录里：CC Switch 数据目录、假的 auth 目录、假的国内版与国际版数据目录。
 struct Fixture {
     _dir: tempfile::TempDir,
     data_dir: PathBuf,
-    paths: WorkBuddyPaths,
+    paths: WorkBuddyEditionPaths,
+    ai_paths: WorkBuddyEditionPaths,
     running: Arc<AtomicBool>,
+    ai_running: Arc<AtomicBool>,
 }
 
 impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = dir.path().join("cc-switch");
-        let paths = WorkBuddyPaths {
-            auth_dir: dir.path().join("CodeBuddyExtension/Data/Public/auth"),
-            keyblob: dir.path().join(".workbuddy/keyblob"),
-            profile_snapshot: dir
-                .path()
-                .join(".workbuddy/storage/skeleton/account-snapshot.json"),
-            wbipc_discovery: dir.path().join(".workbuddy/wbipc/endpoint.json"),
-        };
+        let auth_dir = dir.path().join("CodeBuddyExtension/Data/Public/auth");
+        let paths = WorkBuddyEditionPaths::in_dirs(
+            WorkBuddyEdition::Cn,
+            auth_dir.clone(),
+            dir.path().join(".workbuddy"),
+        );
+        let ai_paths = WorkBuddyEditionPaths::in_dirs(
+            WorkBuddyEdition::Ai,
+            auth_dir,
+            dir.path().join(".workbuddy-ai"),
+        );
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&paths.auth_dir).unwrap();
         std::fs::create_dir_all(paths.keyblob.parent().unwrap()).unwrap();
@@ -31,24 +36,36 @@ impl Fixture {
             _dir: dir,
             data_dir,
             paths,
+            ai_paths,
             running: Arc::new(AtomicBool::new(false)),
+            ai_running: Arc::new(AtomicBool::new(false)),
         }
     }
 
     fn manager(&self) -> WorkBuddyAccountManager {
-        let running = Arc::clone(&self.running);
+        let cn_running = Arc::clone(&self.running);
+        let ai_running = Arc::clone(&self.ai_running);
         WorkBuddyAccountManager::with_paths(
             self.data_dir.clone(),
-            self.paths.clone(),
-            Arc::new(move || running.load(Ordering::SeqCst)),
+            WorkBuddyPaths {
+                cn: self.paths.clone(),
+                ai: self.ai_paths.clone(),
+            },
+            Arc::new(move |edition| match edition {
+                WorkBuddyEdition::Cn => cn_running.load(Ordering::SeqCst),
+                WorkBuddyEdition::Ai => ai_running.load(Ordering::SeqCst),
+            }),
         )
     }
 
-    /// 模拟 WorkBuddy 登着 `uid`：写 `.info`、观测文件和 keyblob。
+    /// 模拟 WorkBuddy（国内版）登着 `uid`：写 `.info`、观测文件和 keyblob。
     fn sign_in(&self, uid: &str, generation: u32) {
         std::fs::write(self.paths.info(), info_doc(uid, generation)).unwrap();
         for entry in std::fs::read_dir(&self.paths.auth_dir).unwrap().flatten() {
-            if is_observation_name(&entry.file_name().to_string_lossy()) {
+            if self
+                .paths
+                .is_observation_name(&entry.file_name().to_string_lossy())
+            {
                 std::fs::remove_file(entry.path()).unwrap();
             }
         }
@@ -63,11 +80,60 @@ impl Fixture {
         let _ = std::fs::remove_file(self.paths.logout_marker());
     }
 
-    /// 模拟 WorkBuddy 写的明文登录画像（`account-snapshot.json`）。
+    /// 模拟 WorkBuddy AI（国际版）登着 `uid`：写 `workbuddy-desktop-ai.info`、观测文件和 `~/.workbuddy-ai/keyblob`。
+    fn sign_in_ai(&self, uid: &str, generation: u32) {
+        std::fs::create_dir_all(self.ai_paths.keyblob.parent().unwrap()).unwrap();
+        std::fs::write(self.ai_paths.info(), info_doc(uid, generation)).unwrap();
+        for entry in std::fs::read_dir(&self.ai_paths.auth_dir)
+            .unwrap()
+            .flatten()
+        {
+            if self
+                .ai_paths
+                .is_observation_name(&entry.file_name().to_string_lossy())
+            {
+                std::fs::remove_file(entry.path()).unwrap();
+            }
+        }
+        std::fs::write(
+            self.ai_paths
+                .auth_dir
+                .join("workbuddy-desktop-ai.info.1234567890abcdef.observation.json"),
+            format!("{{\"owner\":\"{uid}\",\"edition\":\"ai\",\"generation\":{generation}}}"),
+        )
+        .unwrap();
+        std::fs::write(
+            &self.ai_paths.keyblob,
+            format!("ai-keyblob-{uid}-{generation}"),
+        )
+        .unwrap();
+        let _ = std::fs::remove_file(self.ai_paths.logout_marker());
+    }
+
+    /// 模拟 WorkBuddy（国内版）写的明文登录画像（`account-snapshot.json`）。
     fn write_profile(&self, uid: &str, nickname: &str, edition: &str) {
         std::fs::create_dir_all(self.paths.profile_snapshot.parent().unwrap()).unwrap();
         std::fs::write(
             &self.paths.profile_snapshot,
+            serde_json::to_vec(&json!({
+                "primary": {
+                    "version": 1,
+                    "uid": uid,
+                    "nickname": nickname,
+                    "type": "personal",
+                    "editionType": edition,
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// 模拟 WorkBuddy AI（国际版）写的明文登录画像（`~/.workbuddy-ai/storage/skeleton/account-snapshot.json`）。
+    fn write_profile_ai(&self, uid: &str, nickname: &str, edition: &str) {
+        std::fs::create_dir_all(self.ai_paths.profile_snapshot.parent().unwrap()).unwrap();
+        std::fs::write(
+            &self.ai_paths.profile_snapshot,
             serde_json::to_vec(&json!({
                 "primary": {
                     "version": 1,
@@ -95,6 +161,23 @@ impl Fixture {
             self.paths
                 .auth_dir
                 .join("workbuddy-desktop.info.abcdef0123456789.observation.json"),
+        )
+        .unwrap()
+    }
+
+    fn ai_info(&self) -> String {
+        std::fs::read_to_string(self.ai_paths.info()).unwrap()
+    }
+
+    fn ai_keyblob(&self) -> String {
+        std::fs::read_to_string(&self.ai_paths.keyblob).unwrap()
+    }
+
+    fn ai_observation(&self) -> String {
+        std::fs::read_to_string(
+            self.ai_paths
+                .auth_dir
+                .join("workbuddy-desktop-ai.info.1234567890abcdef.observation.json"),
         )
         .unwrap()
     }
@@ -352,7 +435,10 @@ fn unrecognized_login_is_stashed_not_imported() {
     .unwrap();
     let manager = fixture.manager();
     assert!(manager.import_current().is_err());
-    assert!(fixture.data_dir.join(STASH_FILENAME).exists());
+    assert!(fixture
+        .data_dir
+        .join(WorkBuddyEdition::Cn.stash_filename())
+        .exists());
     assert!(manager.status().unwrap().accounts.is_empty());
     let live = manager.live_state();
     assert!(live.signed_in && !live.recognized);
@@ -483,7 +569,20 @@ fn restore_rejects_tampered_observation_names() {
         )]),
         keyblob: None,
     };
-    assert!(manager.restore(&bundle).is_err());
+    assert!(manager.restore_for(WorkBuddyEdition::Cn, &bundle).is_err());
+    assert!(!fixture.paths.info().exists());
+    // 跨版本观测文件名也必须被拒绝（防止国际版观测文件写进国内版，或反之）
+    let cross_edition = Bundle {
+        info: STANDARD.encode(b"{}"),
+        observations: BTreeMap::from([(
+            "workbuddy-desktop-ai.info.abcdef0123456789.observation.json".to_string(),
+            STANDARD.encode(b"x"),
+        )]),
+        keyblob: None,
+    };
+    assert!(manager
+        .restore_for(WorkBuddyEdition::Cn, &cross_edition)
+        .is_err());
     assert!(!fixture.paths.info().exists());
 }
 
@@ -1291,4 +1390,225 @@ fn an_unreadable_account_file_is_kept_instead_of_overwritten() {
         crate::test_support::dir_holds_file_with(&fx.data_dir, &unreadable),
         "the unreadable account file was overwritten"
     );
+}
+
+#[test]
+fn workbuddy_ai_accounts_import_switch_and_prepare_logout_marker() {
+    let fx = Fixture::new();
+    // 删掉预先建好的 .workbuddy 目录，模拟只装了 WorkBuddy AI 的机器
+    std::fs::remove_dir_all(fx.paths.keyblob.parent().unwrap()).unwrap();
+
+    fx.sign_in_ai("u-ai-1", 0);
+    fx.write_profile_ai("u-ai-1", "Alice AI", "pro");
+    let manager = fx.manager();
+
+    let live = manager.live_state();
+    assert_eq!(live.primary_edition, WorkBuddyEdition::Ai);
+    assert!(live.signed_in && live.recognized && !live.imported);
+
+    let first = manager.import_current().unwrap();
+    assert!(first.created);
+    assert_eq!(first.account.id, "ai:u-ai-1");
+    assert_eq!(first.account.edition, WorkBuddyEdition::Ai);
+    assert_eq!(first.account.label(), "Alice AI");
+    assert_eq!(first.account.plan.as_deref(), Some("pro"));
+
+    // 准备登录另一个账号应把登出标记写到 workbuddy-desktop-ai.info.logged-out，绝不碰国内版
+    manager.prepare_new_login().unwrap();
+    assert!(fx.ai_paths.logout_marker().exists());
+    assert!(!fx.paths.logout_marker().exists());
+
+    // 登进第二个 AI 账号并收录
+    fx.sign_in_ai("u-ai-2", 0);
+    fx.write_profile_ai("u-ai-2", "Bob AI", "free");
+    let second = manager.import_current().unwrap();
+    assert!(second.created);
+    assert_eq!(second.account.id, "ai:u-ai-2");
+
+    // 切回第一个 AI 账号：只写回 AI 的 .info、观测文件和 ~/.workbuddy-ai/keyblob
+    manager.switch_to("ai:u-ai-1").unwrap();
+    assert_eq!(fx.ai_info(), info_doc("u-ai-1", 0));
+    assert_eq!(fx.ai_keyblob(), "ai-keyblob-u-ai-1-0");
+    assert!(fx.ai_observation().contains("u-ai-1"));
+    assert!(!fx.paths.info().exists());
+    assert!(!fx.paths.keyblob.exists());
+}
+
+#[test]
+fn dual_editions_coexist_and_never_cross_contaminate() {
+    let fx = Fixture::new();
+    let manager = fx.manager();
+
+    // 国内版和国际版同时登录，甚至使用相同原始 uid
+    fx.sign_in("same-uid", 1);
+    fx.write_profile("same-uid", "国内号", "pro");
+    fx.sign_in_ai("same-uid", 2);
+    fx.write_profile_ai("same-uid", "国际号", "free");
+
+    let status = manager.status().unwrap();
+    assert_eq!(status.accounts.len(), 2);
+    assert!(status.current_account_ids.contains(&"same-uid".to_string()));
+    assert!(status
+        .current_account_ids
+        .contains(&"ai:same-uid".to_string()));
+
+    // 再各收录一个备用号
+    fx.sign_in("cn-2", 0);
+    fx.sign_in_ai("ai-2", 0);
+    let status = manager.status().unwrap();
+    assert_eq!(status.accounts.len(), 4);
+
+    // 当国际版正在运行、国内版已退出时：切国内版应成功，且不触碰国际版任何文件
+    fx.running.store(false, Ordering::SeqCst);
+    fx.ai_running.store(true, Ordering::SeqCst);
+    manager.switch_to("same-uid").unwrap();
+    assert_eq!(fx.info(), info_doc("same-uid", 1));
+    assert_eq!(fx.keyblob(), "keyblob-same-uid-1");
+    assert_eq!(fx.ai_info(), info_doc("ai-2", 0));
+    assert_eq!(fx.ai_keyblob(), "ai-keyblob-ai-2-0");
+
+    // 此时切国际版应被拦下（国际版正在运行）
+    let err = manager.switch_to("ai:same-uid").unwrap_err().to_string();
+    assert!(err.contains("WorkBuddy AI"));
+
+    // 关闭国际版、打开国内版：切国际版应成功，且国内版文件完全不动
+    fx.running.store(true, Ordering::SeqCst);
+    fx.ai_running.store(false, Ordering::SeqCst);
+    manager.switch_to("ai:same-uid").unwrap();
+    assert_eq!(fx.ai_info(), info_doc("same-uid", 2));
+    assert_eq!(fx.ai_keyblob(), "ai-keyblob-same-uid-2");
+    assert_eq!(fx.info(), info_doc("same-uid", 1));
+    assert_eq!(fx.keyblob(), "keyblob-same-uid-1");
+
+    // 检查锁目录也按版本隔离
+    fx.ai_running.store(false, Ordering::SeqCst);
+    std::fs::create_dir_all(fx.paths.lock_dir()).unwrap();
+    // 国内版锁目录不影响国际版切换
+    manager.switch_to("ai:ai-2").unwrap();
+    assert_eq!(fx.ai_info(), info_doc("ai-2", 0));
+    std::fs::remove_dir(fx.paths.lock_dir()).unwrap();
+}
+
+#[test]
+fn legacy_store_without_edition_field_defaults_to_cn() {
+    let fx = Fixture::new();
+    let legacy = json!({
+        "version": 1,
+        "accounts": {
+            "u-legacy": {
+                "id": "u-legacy",
+                "kind": "personal",
+                "nickname": "Legacy",
+                "bundle": {
+                    "info": STANDARD.encode(info_doc("u-legacy", 0).as_bytes()),
+                    "observations": {},
+                    "keyblob": STANDARD.encode(b"kb-legacy")
+                },
+                "added_at": 1700000000,
+                "captured_at": 1700000000
+            }
+        }
+    });
+    std::fs::write(
+        fx.data_dir.join(STORE_FILENAME),
+        serde_json::to_vec_pretty(&legacy).unwrap(),
+    )
+    .unwrap();
+
+    let manager = fx.manager();
+    let status = manager.status().unwrap();
+    assert_eq!(status.accounts.len(), 1);
+    assert_eq!(status.accounts[0].id, "u-legacy");
+    assert_eq!(status.accounts[0].edition, WorkBuddyEdition::Cn);
+}
+
+#[test]
+fn detects_windows_and_unix_processes_per_edition_including_5_12_1_rename() {
+    // Windows 国内版：既认 WorkBuddy.exe 也认 5.12.1 起的 WorkBuddy-app.exe
+    assert!(is_windows_workbuddy_process(
+        "WorkBuddy.exe",
+        WorkBuddyEdition::Cn
+    ));
+    assert!(is_windows_workbuddy_process(
+        "WorkBuddy-app.exe",
+        WorkBuddyEdition::Cn
+    ));
+    assert!(is_windows_workbuddy_process(
+        "workbuddy-app.exe",
+        WorkBuddyEdition::Cn
+    ));
+    assert!(!is_windows_workbuddy_process(
+        "WorkBuddyAI.exe",
+        WorkBuddyEdition::Cn
+    ));
+    assert!(!is_windows_workbuddy_process(
+        "Uninstall WorkBuddy.exe",
+        WorkBuddyEdition::Cn
+    ));
+
+    // Windows 国际版：认 WorkBuddyAI.exe 及 -app 变体，不认国内版
+    assert!(is_windows_workbuddy_process(
+        "WorkBuddyAI.exe",
+        WorkBuddyEdition::Ai
+    ));
+    assert!(is_windows_workbuddy_process(
+        "WorkBuddyAI-app.exe",
+        WorkBuddyEdition::Ai
+    ));
+    assert!(is_windows_workbuddy_process(
+        "WorkBuddy AI.exe",
+        WorkBuddyEdition::Ai
+    ));
+    assert!(!is_windows_workbuddy_process(
+        "WorkBuddy.exe",
+        WorkBuddyEdition::Ai
+    ));
+    assert!(!is_windows_workbuddy_process(
+        "WorkBuddy-app.exe",
+        WorkBuddyEdition::Ai
+    ));
+
+    // macOS / Linux 进程识别严格区分国内版和国际版
+    assert!(is_workbuddy_process_for(
+        "/Applications/WorkBuddy.app/Contents/MacOS/Electron",
+        WorkBuddyEdition::Cn
+    ));
+    assert!(!is_workbuddy_process_for(
+        "/Applications/WorkBuddy AI.app/Contents/MacOS/Electron",
+        WorkBuddyEdition::Cn
+    ));
+    assert!(is_workbuddy_process_for(
+        "/Applications/WorkBuddy AI.app/Contents/MacOS/Electron",
+        WorkBuddyEdition::Ai
+    ));
+    assert!(is_workbuddy_process_for(
+        "/opt/WorkBuddyAI/workbuddy-ai",
+        WorkBuddyEdition::Ai
+    ));
+    assert!(!is_workbuddy_process_for(
+        "/Applications/WorkBuddy.app/Contents/MacOS/Electron",
+        WorkBuddyEdition::Ai
+    ));
+}
+
+#[test]
+fn quota_context_uses_each_editions_own_discovery_and_running_state() {
+    let fx = Fixture::new();
+    fx.sign_in("u-cn", 0);
+    fx.sign_in_ai("u-ai", 0);
+    let manager = fx.manager();
+    manager.status().unwrap();
+
+    fx.running.store(false, Ordering::SeqCst);
+    fx.ai_running.store(true, Ordering::SeqCst);
+
+    let cn_ctx = manager.quota_context("u-cn").unwrap();
+    assert!(cn_ctx.current);
+    assert!(!cn_ctx.running);
+    assert_eq!(cn_ctx.discovery, fx.paths.wbipc_discovery);
+
+    let ai_ctx = manager.quota_context("ai:u-ai").unwrap();
+    assert!(ai_ctx.current);
+    assert!(ai_ctx.running);
+    assert_eq!(ai_ctx.discovery, fx.ai_paths.wbipc_discovery);
 }

@@ -1301,7 +1301,15 @@
       "quitFirst": "アカウントを切り替える前に WorkBuddy を終了してください",
       "quitFirstBody": "WorkBuddy を完全に終了（メニューバー／トレイを含む）してからもう一度切り替えてください。終了しないと現在のログインが書き戻されます。",
       "switched": "「{{name}}」に切り替えました。次に WorkBuddy を開くとこのアカウントが使われます。",
-      "switchFailed": "WorkBuddy アカウントを切り替えられませんでした"
+      "switchFailed": "WorkBuddy アカウントを切り替えられませんでした",
+      "emptyBodyEdition": "{{app}} を開いてサインインすると、アカウントがここに自動で追加されます。",
+      "notInstalledTitle": "WorkBuddy または WorkBuddy AI が見つかりません",
+      "notInstalledBody": "WorkBuddy（~/.workbuddy）および WorkBuddy AI（~/.workbuddy-ai）のインストールやサインイン記録が見つかりませんでした。アプリをインストールしてサインインすると自動で追加されます。",
+      "addAnotherRunningEdition": "{{app}} が実行中です。完全に終了（メニューバー/トレイを含む）してから「別のアカウントでサインイン」をクリックしてください。",
+      "preparedNewLoginEdition": "現在のアカウントを保存しました。{{app}} はサインイン画面で開きます。別のアカウントでサインインすると自動で一覧に表示されます。",
+      "quitFirstEdition": "アカウントを切り替える前に {{app}} を終了してください",
+      "quitFirstEditionBody": "{{app}} を完全に終了（メニューバー/トレイを含む）してから切り替えてください。起動したままだと現在のサインインで上書きされます。",
+      "switchedEdition": "「{{name}}」に切り替えました。次回 {{app}} を開くとこのアカウントが使われます。"
     },
     "quota": {
       "title": "クォータ",
@@ -5397,7 +5405,16 @@
       "signedOutBody": "WorkBuddy でログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
       "prepareNewLogin": "別のアカウントでログイン",
       "preparedNewLogin": "現在のアカウントを取り込みました。WorkBuddy はログイン画面で開きます。別のアカウントにログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
-      "openApp": "WorkBuddy を開く"
+      "openApp": "WorkBuddy を開く",
+      "reauthPreparedEdition": "{{app}} はサインイン画面で開きます。{{login}} でサインインすると、CC Switch がスナップショットを自動で更新します。",
+      "reauthRunningEditionTitle": "{{app}} が実行中のためサインイン画面にできません",
+      "reauthRunningEditionBody": "{{app}} を完全に終了（メニューバー/トレイを含む）してから「再サインイン」をクリックするか、{{app}} 内でサインアウトして {{login}} でサインインしてください。",
+      "runningEditionTitle": "{{app}} が実行中です",
+      "runningEditionBody": "アカウントを切り替える前、または別のアカウントでサインインする前に、{{app}} を完全に終了（メニューバー/トレイを含む）してください。",
+      "notInstalledTitle": "WorkBuddy または WorkBuddy AI が見つかりません",
+      "notInstalledBody": "WorkBuddy（~/.workbuddy）および WorkBuddy AI（~/.workbuddy-ai）のインストールやサインイン記録が見つかりませんでした。インストールしてサインイン後、ここでアカウントを追加してください。",
+      "preparedNewLoginEdition": "現在のアカウントを保存しました。{{app}} はサインイン画面で開きます。別のアカウントでサインイン後、ここに戻ってアカウントを追加してください。",
+      "openEdition": "{{app}} を開く"
     },
     "claude": {
       "pasteSubmitted": "送信しました。ログインを完了しています…",
