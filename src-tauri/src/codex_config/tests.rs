@@ -266,6 +266,18 @@ fn managed_chatgpt_login_matches_local_marker_and_workspace() {
         !codex_live_auth_matches_managed_request("local-account-a", "other-access").unwrap(),
         "another user's bearer in the same workspace must not match"
     );
+    // Codex CLI 0.172 自刷新会往 tokens 里加簿记字段，同一个账号仍须认出来 (#10157)。
+    let mut cli_refreshed = full_bundle.clone();
+    cli_refreshed["tokens"]["login_owner_id"] = json!("owner");
+    cli_refreshed["tokens"]["oauth_provenance"] = json!("codex-cli");
+    crate::config::write_json_file(&get_codex_auth_path(), &cli_refreshed)
+        .expect("write CLI-refreshed live auth");
+    assert!(
+        codex_live_auth_matches_managed_request("local-account-a", "access").unwrap(),
+        "extra Codex CLI bookkeeping keys in tokens must not break ownership"
+    );
+    crate::config::write_json_file(&get_codex_auth_path(), &full_bundle)
+        .expect("restore managed live auth");
     let managed_id_token = full_bundle
         .pointer("/tokens/id_token")
         .and_then(Value::as_str)
