@@ -38,10 +38,10 @@ with unsaved changes uses the existing unsaved-editor confirmation.
 
 ## Local API
 
-The copied URL uses the existing proxy's configured port and this namespace:
+API clients can use the existing proxy listener with a standard Base URL:
 
 ```text
-http://127.0.0.1:15721/relay/claude/provider-id/v1
+http://127.0.0.1:15721/v1
 ```
 
 `15721` is the default proxy port. Use the generated URL rather than assembling
@@ -121,3 +121,7 @@ Use `CC_SWITCH_TEST_HOME` as described in [CONTRIBUTING.md](../CONTRIBUTING.md)
 when running backend tests. The relay tests use local HTTP fixtures and in-memory
 databases; they do not require real API keys or paid inference. Linux and macOS
 runtime behavior still needs verification on those platforms.
+
+## Cherry Studio standard Base URL
+
+Save and start the relay first. For an OpenAI-compatible provider, copy the displayed Base URL, local API key and a selected model ID into Cherry Studio. The local key selects the provider; use a different key for each enabled relay. Ambiguous keys return HTTP 409. Existing namespaced URLs remain available. For an Anthropic provider, use http://127.0.0.1:15721 and let the SDK append /v1/messages; use the actual port shown by CC Switch.

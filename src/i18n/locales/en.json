@@ -5701,7 +5701,7 @@
     "copied": "Copied",
     "startHelp": "Enable the relay, select models and start it, then copy its address and local key to your client.",
     "selectSavedProvider": "Select a saved provider on the Local routing page first.",
-    "clientHelp": "Use this Base URL, the local API Key and a selected model ID. Endpoints are /chat/completions, /responses and /messages.",
+    "clientHelp": "In Cherry Studio or another API client, enter this Base URL, the local API key and a selected model ID. The local key selects the route; use a different local key for each provider.",
     "processing": "Working…",
     "loopbackError": "Set the proxy listen address to 127.0.0.1 or a wildcard address first",
     "started": "Local proxy started; saved route configuration is active.",

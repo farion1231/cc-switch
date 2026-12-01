@@ -5701,7 +5701,7 @@
     "copied": "已复制",
     "startHelp": "启用并选择模型后启动本地代理，复制地址和本地密钥到客户端。",
     "selectSavedProvider": "先在本地路由页面选择一个已保存的供应商。",
-    "clientHelp": "客户端填写此 Base URL、本地 API Key 和已选择的模型 ID。协议分别对应 /chat/completions、/responses、/messages。",
+    "clientHelp": "在 Cherry Studio 等客户端填写此 Base URL、本地 API Key 和已选择的模型 ID。标准地址按本地密钥选择路由；不同供应商请使用不同的本地密钥。",
     "processing": "正在处理…",
     "loopbackError": "请先在代理设置中把监听地址设为 127.0.0.1 或通配地址",
     "started": "本地代理已启动，已保存的路由配置已生效。",

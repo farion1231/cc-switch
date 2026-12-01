@@ -228,3 +228,257 @@ fn local_relay_save_rejects_missing_provider_without_creating_rows() {
         .is_err());
     assert!(!db.provider_exists("missing", &AppType::Claude).unwrap());
 }
+
+#[tokio::test]
+async fn local_relay_standard_base_selects_provider_by_local_key() {
+    let db = Arc::new(Database::memory().unwrap());
+    saved_provider(
+        &db,
+        "same-id",
+        &AppType::Claude,
+        "cherry-local-key-a",
+        "model-a",
+    );
+    saved_provider(
+        &db,
+        "same-id",
+        &AppType::Codex,
+        "cherry-local-key-b",
+        "model-b",
+    );
+    let proxy = ProxyServer::new(
+        ProxyConfig {
+            listen_port: 0,
+            ..Default::default()
+        },
+        db,
+        None,
+    );
+    let info = proxy.start().await.unwrap();
+    let base = format!("http://127.0.0.1:{}", info.port);
+    let client = reqwest::Client::new();
+    for (key, model) in [
+        ("cherry-local-key-a", "model-a"),
+        ("cherry-local-key-b", "model-b"),
+    ] {
+        for path in ["/v1/models", "/models", "/v1/v1/models"] {
+            let response = client
+                .get(format!("{base}{path}"))
+                .bearer_auth(key)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let body: Value = response.json().await.unwrap();
+            assert_eq!(body["data"][0]["id"], model);
+            assert_eq!(body["data"].as_array().unwrap().len(), 1);
+        }
+    }
+    let body: Value = client
+        .get(format!("{base}/v1/models"))
+        .header("x-api-key", "cherry-local-key-b")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(body["data"][0]["id"], "model-b");
+    assert_eq!(
+        client
+            .get(format!("{base}/v1/models"))
+            .bearer_auth("ccs-unknown-local-key")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    for key in [None, Some("native-proxy-placeholder")] {
+        let request = client.get(format!("{base}/v1/models"));
+        let response = match key {
+            Some(key) => request.bearer_auth(key),
+            None => request,
+        }
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = response.json().await.unwrap();
+        assert!(!body.to_string().contains("model-a"));
+        assert!(!body.to_string().contains("model-b"));
+    }
+    proxy.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn local_relay_standard_base_rejects_ambiguous_and_disabled_keys() {
+    let db = Arc::new(Database::memory().unwrap());
+    saved_provider(
+        &db,
+        "first",
+        &AppType::Claude,
+        "shared-local-key-123",
+        "first-model",
+    );
+    saved_provider(
+        &db,
+        "second",
+        &AppType::Codex,
+        "shared-local-key-123",
+        "second-model",
+    );
+    let proxy = ProxyServer::new(
+        ProxyConfig {
+            listen_port: 0,
+            ..Default::default()
+        },
+        db.clone(),
+        None,
+    );
+    let info = proxy.start().await.unwrap();
+    let base = format!("http://127.0.0.1:{}", info.port);
+    let client = reqwest::Client::new();
+    let request = || {
+        client
+            .get(format!("{base}/v1/models"))
+            .bearer_auth("shared-local-key-123")
+    };
+    assert_eq!(
+        request().send().await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let response: Value = client
+        .get(format!("{base}/relay/claude/first/v1/models"))
+        .bearer_auth("shared-local-key-123")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(response["data"][0]["id"], "first-model");
+    for (app, id, status) in [
+        (AppType::Codex, "second", StatusCode::OK),
+        (AppType::Claude, "first", StatusCode::NOT_FOUND),
+    ] {
+        let mut provider = db.get_provider_by_id(id, &app).unwrap().unwrap();
+        provider
+            .meta
+            .as_mut()
+            .unwrap()
+            .local_relay
+            .as_mut()
+            .unwrap()
+            .enabled = false;
+        db.save_provider(&app, &provider).unwrap();
+        assert_eq!(request().send().await.unwrap().status(), status);
+    }
+    proxy.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn local_relay_standard_base_forwards_protocols_and_appends_instructions() {
+    async fn receive(headers: HeaderMap, Json(body): Json<Value>) -> Json<Value> {
+        Json(
+            json!({"body":body,"upstream_auth":headers.get("authorization").and_then(|v|v.to_str().ok()),"upstream_api_key":headers.get("x-api-key").and_then(|v|v.to_str().ok())}),
+        )
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = format!("http://{}", listener.local_addr().unwrap());
+    let router = axum::Router::new()
+        .route("/v1/chat/completions", axum::routing::post(receive))
+        .route("/v1/responses", axum::routing::post(receive))
+        .route("/v1/messages", axum::routing::post(receive))
+        .route("/v1/messages/count_tokens", axum::routing::post(receive));
+    let fixture = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let db = Arc::new(Database::memory().unwrap());
+    saved_provider(
+        &db,
+        "cherry",
+        &AppType::Claude,
+        "cherry-local-key-123",
+        "fixture-model",
+    );
+    let mut provider = db
+        .get_provider_by_id("cherry", &AppType::Claude)
+        .unwrap()
+        .unwrap();
+    let config = provider
+        .meta
+        .as_mut()
+        .unwrap()
+        .local_relay
+        .as_mut()
+        .unwrap();
+    config.chat_base_url = upstream.clone();
+    config.responses_base_url = upstream.clone();
+    config.anthropic_base_url = upstream;
+    config.api_key = "fixture-upstream-key".into();
+    config.system_prompt_append = "append instruction".into();
+    db.save_provider(&AppType::Claude, &provider).unwrap();
+    let proxy = ProxyServer::new(
+        ProxyConfig {
+            listen_port: 0,
+            ..Default::default()
+        },
+        db,
+        None,
+    );
+    let info = proxy.start().await.unwrap();
+    let base = format!("http://127.0.0.1:{}", info.port);
+    let client = reqwest::Client::new();
+    for path in [
+        "/v1/chat/completions",
+        "/chat/completions",
+        "/v1/v1/chat/completions",
+        "/v1/responses",
+        "/responses",
+        "/v1/messages",
+        "/messages",
+        "/v1/v1/messages",
+        "/v1/messages/count_tokens",
+    ] {
+        let mut input = json!({"model":"fixture-model","messages":[{"role":"system","content":"original"}],"system":"original","instructions":"original","max_tokens":8,"input":"hello"});
+        if path.contains("messages") {
+            input["messages"] = json!([{"role":"user","content":"hello"}]);
+        }
+        let response = client
+            .post(format!("{base}{path}"))
+            .bearer_auth("cherry-local-key-123")
+            .json(&input)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let data: Value = response.json().await.unwrap();
+        let content = if path.contains("chat/completions") {
+            &data["body"]["messages"][0]["content"]
+        } else if path.contains("responses") {
+            &data["body"]["instructions"]
+        } else {
+            &data["body"]["system"]
+        };
+        assert_eq!(content, "original\n\nappend instruction", "{path}");
+        assert!(!data.to_string().contains("cherry-local-key-123"));
+        assert!(data.to_string().contains("fixture-upstream-key"));
+    }
+    let disallowed = client
+        .post(format!("{base}/v1/chat/completions"))
+        .bearer_auth("cherry-local-key-123")
+        .json(&json!({"model":"not-selected","messages":[]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(disallowed.status(), StatusCode::FORBIDDEN);
+    let unsupported = client
+        .post(format!("{base}/v1/images/generations"))
+        .bearer_auth("cherry-local-key-123")
+        .json(&json!({"model":"fixture-model"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsupported.status(), StatusCode::NOT_FOUND);
+    proxy.stop().await.unwrap();
+    fixture.abort();
+}

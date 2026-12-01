@@ -5701,7 +5701,7 @@
     "copied": "복사됨",
     "startHelp": "릴레이를 활성화하고 모델을 선택한 후 시작하여 주소와 로컬 키를 클라이언트에 복사하세요.",
     "selectSavedProvider": "먼저 로컬 라우팅 페이지에서 저장된 공급자를 선택하세요.",
-    "clientHelp": "이 Base URL, 로컬 API Key, 선택한 모델 ID를 사용하세요. 엔드포인트는 /chat/completions, /responses, /messages입니다.",
+    "clientHelp": "Cherry Studio 등의 클라이언트에 이 Base URL, 로컬 API 키와 선택한 모델 ID를 입력하세요. 로컬 키로 경로를 선택하므로 공급자마다 다른 로컬 키를 사용하세요.",
     "processing": "처리 중…",
     "loopbackError": "먼저 프록시 수신 주소를 127.0.0.1 또는 와일드카드 주소로 설정하세요",
     "started": "로컬 프록시가 시작되었고 저장된 라우팅 설정이 적용되었습니다.",

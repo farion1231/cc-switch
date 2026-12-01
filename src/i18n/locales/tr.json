@@ -5701,7 +5701,7 @@
     "copied": "Kopyalandı",
     "startHelp": "Aktarıcıyı etkinleştirin, modelleri seçip başlatın ve adresle yerel anahtarı istemcinize kopyalayın.",
     "selectSavedProvider": "Önce Yerel yönlendirme sayfasında kayıtlı bir sağlayıcı seçin.",
-    "clientHelp": "Bu Base URL, yerel API Key ve seçilen model ID değerini kullanın. Uç noktalar: /chat/completions, /responses, /messages.",
+    "clientHelp": "Cherry Studio veya başka bir API istemcisinde bu Base URL, yerel API anahtarı ve seçilen model kimliğini girin. Yerel anahtar rotayı seçer; her sağlayıcı için farklı bir yerel anahtar kullanın.",
     "processing": "İşleniyor…",
     "loopbackError": "Önce vekil dinleme adresini 127.0.0.1 veya joker adres olarak ayarlayın",
     "started": "Yerel vekil başlatıldı; kayıtlı yönlendirme ayarları etkin.",

@@ -35,9 +35,13 @@ export function localRelayUrl(
   providerId: string,
   port: number,
   address = "127.0.0.1",
+  scoped = false,
 ): string {
   const host = address === "::" || address === "::1" ? "[::1]" : "127.0.0.1";
-  return `http://${host}:${port}/relay/${encodeURIComponent(appId)}/${encodeURIComponent(providerId)}/v1`;
+  const prefix = scoped
+    ? `/relay/${encodeURIComponent(appId)}/${encodeURIComponent(providerId)}`
+    : "";
+  return `http://${host}:${port}${prefix}/v1`;
 }
 
 export const localRelayApi = {

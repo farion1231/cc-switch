@@ -527,6 +527,29 @@ impl Database {
         Ok(())
     }
 
+    /// Read relay metadata only; standard endpoints select a provider by its local key.
+    /// O(number of relay configurations), without loading provider API/live settings.
+    pub fn get_local_relay_configs(
+        &self,
+    ) -> Result<Vec<crate::proxy::local_relay::LocalRelayConfig>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare(
+                "SELECT json_extract(meta, '$.localRelay') FROM providers
+                 WHERE CASE WHEN json_valid(meta)
+                   THEN json_type(meta, '$.localRelay') = 'object' ELSE 0 END",
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        rows.map(|row| {
+            let raw = row.map_err(|e| AppError::Database(e.to_string()))?;
+            serde_json::from_str(&raw).map_err(|e| AppError::Database(e.to_string()))
+        })
+        .collect()
+    }
+
     /// Patch only the relay block, preserving other metadata, endpoints and live settings.
     pub fn update_provider_local_relay(
         &self,

@@ -127,7 +127,7 @@ describe("standalone local routing", () => {
       target: { value: "start prompt" },
     });
     fireEvent.click(screen.getByRole("button", { name: "启动本地中转" }));
-    await screen.findByText("http://127.0.0.1:15721/relay/claude/a/v1");
+    await screen.findByText("http://127.0.0.1:15721/v1");
     expect(localRelayApi.save).toHaveBeenCalledWith(
       "claude",
       "a",

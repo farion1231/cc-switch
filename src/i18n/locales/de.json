@@ -5701,7 +5701,7 @@
     "copied": "Kopiert",
     "startHelp": "Relay aktivieren, Modelle auswählen und starten. Danach Adresse und lokalen Schlüssel in den Client kopieren.",
     "selectSavedProvider": "Zuerst einen gespeicherten Anbieter auf der Seite Lokales Routing auswählen.",
-    "clientHelp": "Diese Base URL, den lokalen API Key und eine ausgewählte Modell-ID verwenden. Endpunkte: /chat/completions, /responses und /messages.",
+    "clientHelp": "Tragen Sie in Cherry Studio oder einem anderen API-Client diese Base URL, den lokalen API-Schlüssel und eine ausgewählte Modell-ID ein. Der lokale Schlüssel wählt die Route; verwenden Sie pro Anbieter einen eigenen Schlüssel.",
     "processing": "Wird verarbeitet…",
     "loopbackError": "Zuerst die Proxy-Listenadresse auf 127.0.0.1 oder eine Wildcard-Adresse setzen",
     "started": "Lokaler Proxy gestartet; gespeicherte Routing-Konfiguration ist aktiv.",

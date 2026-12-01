@@ -117,13 +117,11 @@ describe("provider local relay settings", () => {
       "first",
     );
   });
-  it("starts the existing server and shows a provider-specific URL", async () => {
+  it("starts the existing server and shows a standard client URL", async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "启动本地中转" }));
     expect(
-      await screen.findByText(
-        "http://127.0.0.1:15721/relay/claude/provider-a/v1",
-      ),
+      await screen.findByText("http://127.0.0.1:15721/v1"),
     ).toBeInTheDocument();
     expect(proxyApi.startProxyServer).toHaveBeenCalledOnce();
   });
@@ -134,7 +132,7 @@ describe("provider local relay settings", () => {
       port: 18222,
     } as Awaited<ReturnType<typeof proxyApi.getProxyStatus>>);
     render(<Harness />);
-    await screen.findByText("http://[::1]:18222/relay/claude/provider-a/v1");
+    await screen.findByText("http://[::1]:18222/v1");
     fireEvent.click(screen.getByRole("button", { name: "启动本地中转" }));
     await waitFor(() =>
       expect(screen.getByRole("status")).toHaveTextContent("本地代理已启动"),
@@ -159,10 +157,13 @@ describe("provider local relay settings", () => {
   });
   it("encodes provider identifiers and keeps namespaces separate", () => {
     expect(localRelayUrl("claude", "a b", 15721)).toBe(
+      "http://127.0.0.1:15721/v1",
+    );
+    expect(localRelayUrl("claude", "a b", 15721, "127.0.0.1", true)).toBe(
       "http://127.0.0.1:15721/relay/claude/a%20b/v1",
     );
-    expect(localRelayUrl("codex", "a b", 15721)).not.toBe(
-      localRelayUrl("claude", "a b", 15721),
+    expect(localRelayUrl("codex", "a b", 15721, "127.0.0.1", true)).not.toBe(
+      localRelayUrl("claude", "a b", 15721, "127.0.0.1", true),
     );
   });
 });

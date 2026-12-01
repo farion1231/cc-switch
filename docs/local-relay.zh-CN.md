@@ -23,10 +23,10 @@
 
 ## 接入接口
 
-地址使用现有代理配置的端口，以及独立的应用和供应商命名空间，例如：
+Cherry Studio 等客户端使用现有代理端口的标准接入地址：
 
 ```text
-http://127.0.0.1:15721/relay/claude/provider-id/v1
+http://127.0.0.1:15721/v1
 ```
 
 `15721` 是默认端口。实际连接请复制界面生成的地址，无需手动拼接标识。支持 IPv6 回环地址。
@@ -66,3 +66,7 @@ http://127.0.0.1:15721/relay/claude/provider-id/v1
 配置保存在供应商可选元数据 `meta.localRelay`，旧供应商无需迁移。密钥沿用现有供应商数据库的存储方式。独立保存命令只更新这一配置块，保留其他已知及未知元数据，并通过数据库更新钩子清除供应商读取缓存。
 
 [英文说明](./local-relay.md#storage-and-testing)列出了类型、格式、国际化、前端构建、组件和 Rust 测试命令。后端测试使用 `CONTRIBUTING.md` 中说明的 `CC_SWITCH_TEST_HOME` 隔离目录。本地路由测试使用本机 HTTP 测试服务和内存数据库，不需要真实 API Key 或付费模型。Linux 与 macOS 的运行行为仍需在对应平台验证。
+
+## Cherry Studio 标准地址
+
+先保存路由配置并启动本地中转。在 Cherry Studio 的 OpenAI 兼容服务中填写页面复制的 Base URL、本地 API Key 和已选择的模型 ID。标准地址按本地密钥选择供应商，每个启用路由须使用不同密钥；重复密钥返回 HTTP 409。原有带应用和供应商标识的专属路径继续可用。Anthropic 服务可使用 http://127.0.0.1:15721，由 SDK 附加 /v1/messages；实际端口以界面为准。

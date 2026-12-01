@@ -5701,7 +5701,7 @@
     "copied": "コピーしました",
     "startHelp": "中継を有効にし、モデルを選んで起動したら、アドレスとローカルキーをクライアントにコピーしてください。",
     "selectSavedProvider": "先にローカルルーティングページで保存済みプロバイダーを選択してください。",
-    "clientHelp": "この Base URL、ローカル API Key、選択したモデル ID を設定します。エンドポイントは /chat/completions、/responses、/messages です。",
+    "clientHelp": "Cherry Studio などのクライアントに、この Base URL、ローカル API キー、選択したモデル ID を入力します。ローカルキーでルートを選択するため、プロバイダーごとに異なるキーを使用してください。",
     "processing": "処理中…",
     "loopbackError": "先にプロキシの待受アドレスを 127.0.0.1 またはワイルドカードに設定してください",
     "started": "ローカルプロキシが起動し、保存済みルート設定が有効になりました。",

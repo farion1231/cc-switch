@@ -297,17 +297,77 @@ fn authenticate(config: &LocalRelayConfig, headers: &HeaderMap) -> bool {
     if config.local_key.len() < 16 {
         return false;
     }
-    let bearer = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    let key = bearer
-        .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()))
-        .unwrap_or("");
+    let key = request_key(headers);
     key.as_bytes().ct_eq(config.local_key.as_bytes()).into()
 }
 
-/// All routes load their provider by namespace, never the currently active provider.
+fn request_key(headers: &HeaderMap) -> &str {
+    headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()))
+        .unwrap_or("")
+}
+
+/// Standard API clients use /v1; the independent local key selects the provider.
+/// Unrelated credentials continue through the existing CC Switch proxy handlers.
+pub async fn dispatch_standard(
+    State(state): State<ProxyState>,
+    request: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let path = request.uri().path();
+    let endpoint = if let Some(endpoint) = path.strip_prefix("/v1/") {
+        // Some SDKs append /v1 even when their configured Base URL includes it.
+        endpoint.strip_prefix("v1/").unwrap_or(endpoint)
+    } else {
+        match path {
+            "/models"
+            | "/chat/completions"
+            | "/responses"
+            | "/messages"
+            | "/messages/count_tokens" => &path[1..],
+            _ => return next.run(request).await,
+        }
+    }
+    .to_owned();
+    let key = request_key(request.headers());
+    if key.is_empty() {
+        return next.run(request).await;
+    }
+    let configs = match state.db.get_local_relay_configs() {
+        Ok(configs) => configs,
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "读取本地路由配置失败"),
+    };
+    let mut selected = None;
+    let mut disabled_match = false;
+    for config in configs {
+        if !authenticate(&config, request.headers()) {
+            continue;
+        }
+        if !config.enabled {
+            disabled_match = true;
+            continue;
+        }
+        if selected.is_some() {
+            return error(
+                StatusCode::CONFLICT,
+                "多个路由使用了相同本地 API Key，请为每个供应商设置不同的本地密钥",
+            );
+        }
+        selected = Some(config);
+    }
+    match selected {
+        Some(config) => serve(&config, &endpoint, request).await,
+        None if disabled_match => error(StatusCode::NOT_FOUND, "此供应商未启用本地中转"),
+        // Generated relay keys must never fall through to a normal upstream.
+        None if key.starts_with("ccs-") => error(StatusCode::UNAUTHORIZED, "本地 API Key 无效"),
+        None => next.run(request).await,
+    }
+}
+
+/// Namespaced routes select their provider explicitly, never the active provider.
 pub async fn handle(
     State(state): State<ProxyState>,
     Path((app, id, endpoint)): Path<(String, String, String)>,
@@ -338,13 +398,24 @@ pub async fn handle(
         Some(config) => config,
         None => return error(StatusCode::NOT_FOUND, "此供应商未启用本地中转"),
     };
+    serve(config, &endpoint, request).await
+}
+
+async fn serve(config: &LocalRelayConfig, endpoint: &str, request: Request) -> Response {
+    if !request
+        .extensions()
+        .get::<ConnectionAddrs>()
+        .is_some_and(|a| a.remote.ip().is_loopback())
+    {
+        return error(StatusCode::FORBIDDEN, "本地中转只接受本机连接");
+    }
     if !authenticate(config, request.headers()) {
         return error(StatusCode::UNAUTHORIZED, "本地 API Key 无效");
     }
     if endpoint == "models" && request.method() == Method::GET {
         return Json(json!({"object":"list","data":config.models.iter().map(|id|json!({"id":id,"object":"model","owned_by":"local-relay"})).collect::<Vec<_>>()})).into_response();
     }
-    let protocol = match endpoint.as_str() {
+    let protocol = match endpoint {
         "chat/completions" => "chat",
         "responses" => "responses",
         "messages" | "messages/count_tokens" => "anthropic",
@@ -362,7 +433,7 @@ pub async fn handle(
         Ok(body) => body,
         Err(_) => return error(StatusCode::BAD_REQUEST, "请求体不是 JSON"),
     };
-    forward(config, protocol, &endpoint, &parts.headers, body).await
+    forward(config, protocol, endpoint, &parts.headers, body).await
 }
 
 async fn forward(

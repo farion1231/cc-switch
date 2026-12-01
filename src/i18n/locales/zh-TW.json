@@ -5701,7 +5701,7 @@
     "copied": "已複製",
     "startHelp": "啟用並選擇模型後啟動本機代理，再將位址與本機金鑰複製到用戶端。",
     "selectSavedProvider": "請先在本機路由頁面選擇已儲存的供應商。",
-    "clientHelp": "用戶端填入此 Base URL、本機 API Key 與已選模型 ID。端點為 /chat/completions、/responses、/messages。",
+    "clientHelp": "在 Cherry Studio 等用戶端填入此 Base URL、本機 API Key 和已選擇的模型 ID。標準位址依本機金鑰選擇路由；不同供應商請使用不同的本機金鑰。",
     "processing": "處理中…",
     "loopbackError": "請先將代理監聽位址設為 127.0.0.1 或萬用位址",
     "started": "本機代理已啟動，已儲存的路由設定已生效。",
