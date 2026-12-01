@@ -1697,9 +1697,13 @@ export function SessionManagerPage({
 
       <SessionDeleteDialog
         targets={deleteTargets}
-        archiveStatus={
+        archiveSelection={
           appFilter === "codex" && deleteSourceRef.current === "bar"
-            ? archiveLabels[activeArchiveFilter]
+            ? {
+                status: archiveLabels[activeArchiveFilter],
+                query: trimmedQuery,
+                hiddenCount: hiddenSelected,
+              }
             : undefined
         }
         pending={isDeleting}

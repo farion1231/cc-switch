@@ -957,7 +957,9 @@ describe("SessionManagerPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "全选匹配结果" }));
       fireEvent.click(screen.getByRole("button", { name: "删除 1 个会话…" }));
       const dialog = within(await screen.findByRole("alertdialog"));
-      expect(dialog.getByText("已归档 · 已选 1 个会话")).toBeInTheDocument();
+      expect(
+        dialog.getByText("archived_sessions").parentElement,
+      ).toHaveTextContent("已归档 · archived_sessions · 已选 1 个会话");
       expect(dialog.getByRole("heading")).toHaveTextContent("Gamma Session");
     } finally {
       bodyHit.mockRestore();
