@@ -444,4 +444,31 @@ describe("useDirectorySettings", () => {
     expect(result.current.resolvedDirs.opencode).toBe("/server/opencode");
     expect(result.current.resolvedDirs.openclaw).toBe("/server/openclaw");
   });
+
+  it("skips all path and directory IPCs when disabled and avoids path join calls when enabled", async () => {
+    const disabled = renderHook(() =>
+      useDirectorySettings({
+        settings: createSettings(),
+        onUpdateSettings,
+        enabled: false,
+      }),
+    );
+    await waitFor(() => expect(disabled.result.current.isLoading).toBe(false));
+    expect(homeDirMock).not.toHaveBeenCalled();
+    expect(joinMock).not.toHaveBeenCalled();
+    expect(getConfigDirMock).not.toHaveBeenCalled();
+    expect(getAppConfigDirOverrideMock).not.toHaveBeenCalled();
+
+    const enabled = renderHook(() =>
+      useDirectorySettings({
+        settings: createSettings(),
+        onUpdateSettings,
+        enabled: true,
+      }),
+    );
+    await waitFor(() => expect(enabled.result.current.isLoading).toBe(false));
+    expect(homeDirMock).toHaveBeenCalledTimes(1);
+    expect(joinMock).not.toHaveBeenCalled();
+    expect(getAppConfigDirOverrideMock).toHaveBeenCalledTimes(1);
+  });
 });
