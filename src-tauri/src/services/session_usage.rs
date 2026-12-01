@@ -125,7 +125,7 @@ pub(crate) fn load_sync_cursors(db: &Database) -> Result<SyncCursors, AppError> 
         .map_err(|e| AppError::Database(format!("预取同步游标失败: {e}")))
 }
 
-fn merge_sync_step(
+pub(super) fn merge_sync_step(
     aggregate: &mut SessionSyncResult,
     name: &str,
     step: Result<SessionSyncResult, AppError>,

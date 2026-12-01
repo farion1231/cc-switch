@@ -539,6 +539,9 @@ pub struct AppSettings {
     pub usage_confirmed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_dashboard_refresh_interval_ms: Option<u32>,
+    /// Additional local OpenCode databases used only for session usage accounting.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opencode_usage_extra_dbs: Vec<PathBuf>,
     /// 用量金额的显示币种与汇率（只影响显示）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_display: Option<UsageDisplaySettings>,
@@ -793,6 +796,7 @@ impl Default for AppSettings {
             proxy_confirmed: None,
             usage_confirmed: None,
             usage_dashboard_refresh_interval_ms: None,
+            opencode_usage_extra_dbs: Vec::new(),
             usage_display: None,
             session_auto_sync_enabled: true,
             session_content_search_enabled: false,
@@ -1160,6 +1164,10 @@ pub(crate) fn resolve_override_path(raw: &str) -> PathBuf {
 
 pub fn get_settings() -> AppSettings {
     read_settings().clone()
+}
+
+pub(crate) fn opencode_usage_extra_dbs() -> Vec<PathBuf> {
+    read_settings().opencode_usage_extra_dbs.clone()
 }
 
 pub fn get_settings_for_frontend() -> AppSettings {

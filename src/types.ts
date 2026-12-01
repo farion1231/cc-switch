@@ -444,6 +444,8 @@ export interface Settings {
   // User has confirmed the usage query first-run notice
   usageConfirmed?: boolean;
   usageDashboardRefreshIntervalMs?: number;
+  // Additional local OpenCode databases to scan for usage.
+  opencodeUsageExtraDbs?: string[];
   // 用量金额的显示币种与汇率（只影响显示，库里一律存美元）
   usageDisplay?: UsageDisplaySettings;
   // 会话用量自动扫描开关（默认开启=自动模式；关闭后仅手动同步时扫描会话日志，代理记账不受影响）

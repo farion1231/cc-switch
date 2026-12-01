@@ -1,6 +1,6 @@
 //! OpenCode 会话日志使用追踪
 //!
-//! 从 ~/.local/share/opencode/opencode.db (SQLite) 中提取精确 token 使用数据。
+//! 从 OpenCode 主库和用户指定的额外本地 SQLite 库中提取 token 用量。
 //!
 //! ## 数据流
 //! ```text
@@ -21,12 +21,13 @@ use crate::error::AppError;
 use crate::opencode_config::get_opencode_db_path;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::session_usage::{
-    cost_columns, metadata_modified_nanos, update_sync_state, SessionSyncResult,
+    cost_columns, merge_sync_step, metadata_modified_nanos, update_sync_state, SessionSyncResult,
 };
 use crate::services::usage_stats::{find_model_pricing, should_skip_session_insert, DedupKey};
 use rust_decimal::Decimal;
 use std::collections::HashSet;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// 从 opencode message.data JSON 中提取的 token 和费用数据
@@ -88,7 +89,56 @@ pub(crate) fn sync_opencode_usage(
     db: &Database,
     cursors: &crate::services::session_usage::SyncCursors,
 ) -> Result<SessionSyncResult, AppError> {
-    sync_opencode_usage_from_path_with_cursors(db, &get_opencode_db_path(), cursors)
+    let primary = get_opencode_db_path();
+    let primary_scan = sync_opencode_usage_from_path_with_cursors(db, &primary, cursors);
+    let extras = crate::settings::opencode_usage_extra_dbs();
+    if extras.is_empty() {
+        return primary_scan;
+    }
+
+    let mut result = SessionSyncResult::default();
+    merge_sync_step(&mut result, &primary.to_string_lossy(), primary_scan);
+    // Keep the primary database's original cursor keys across upgrades. Canonical
+    // paths identify aliases and give each additional source stable cursor keys.
+    let mut seen: HashSet<_> = fs::canonicalize(&primary).into_iter().collect();
+    for path in extras {
+        let scan = match local_extra_db(&path) {
+            Ok(Some(db_path)) if seen.insert(db_path.clone()) => {
+                sync_opencode_usage_from_path_with_cursors(db, &db_path, cursors)
+            }
+            Ok(_) => continue,
+            Err(error) => Err(error),
+        };
+        merge_sync_step(&mut result, &path.to_string_lossy(), scan);
+    }
+    Ok(result)
+}
+
+fn local_extra_db(path: &Path) -> Result<Option<PathBuf>, AppError> {
+    let invalid_path = || AppError::Config("额外的 OpenCode 用量库须使用本机绝对路径".into());
+    if !is_local_absolute(path) {
+        return Err(invalid_path());
+    }
+    match fs::canonicalize(path) {
+        Ok(resolved) if is_local_absolute(&resolved) => Ok(Some(resolved)),
+        Ok(_) => Err(invalid_path()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(AppError::io(path, error)),
+    }
+}
+
+fn is_local_absolute(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        path.is_absolute()
+            && matches!(path.components().next(), Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+    }
+    #[cfg(not(windows))]
+    {
+        path.is_absolute() && !path.as_os_str().as_encoded_bytes().starts_with(b"//")
+    }
 }
 
 #[cfg(test)]
@@ -129,7 +179,8 @@ fn sync_opencode_usage_from_path_with_cursors(
         .map_err(|e| AppError::Config(format!("无法读取 opencode.db 元数据: {e}")))?;
     let mut file_modified = metadata_modified_nanos(&metadata);
 
-    let wal_path = db_path.with_extension("db-wal");
+    let mut wal_path = db_path.as_os_str().to_owned();
+    wal_path.push("-wal");
     if let Ok(wal_meta) = fs::metadata(&wal_path) {
         file_modified = file_modified.max(metadata_modified_nanos(&wal_meta));
     }
@@ -804,6 +855,137 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap()
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn syncs_configured_usage_databases_independently() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let home = crate::test_support::TestHome::new();
+        let main = home.path().join("opencode.db");
+        let extra = home.path().join("worker.sqlite");
+        let bad = home.path().join("damaged.db");
+        let missing = home.path().join("missing.db");
+        let _env = crate::test_support::EnvVars::new().set("OPENCODE_DB", &main);
+        let source = mixed_database();
+        source
+            .execute_batch(
+                "DROP TABLE message; DROP TABLE session;
+                 INSERT INTO session_v2 VALUES ('s', 100);",
+            )
+            .unwrap();
+        let insert = |id, updated, input| {
+            source
+                .execute(
+                    "INSERT INTO session_message VALUES (?1, 's', 'assistant', 100, ?2, ?3)",
+                    rusqlite::params![id, updated, usage_message(input, true)],
+                )
+                .unwrap();
+        };
+        insert("shared", 100, 20);
+        source
+            .backup(rusqlite::DatabaseName::Main, &main, None)
+            .unwrap();
+        insert("worker-only", 200, 50);
+        source
+            .backup(rusqlite::DatabaseName::Main, &extra, None)
+            .unwrap();
+        fs::write(&bad, b"not a SQLite database").unwrap();
+
+        let db = Database::memory().unwrap();
+        let sync = || {
+            let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+            sync_opencode_usage(&db, &cursors).unwrap()
+        };
+        assert_eq!(sync().imported, 1);
+        assert_eq!(imported_request_ids(&db), ["opencode_session:s:shared"]);
+        crate::settings::update_settings(
+            serde_json::from_value(serde_json::json!({
+                "opencodeUsageExtraDbs": [&main, &bad, &missing, &extra, &extra]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        crate::settings::reload_settings().unwrap();
+
+        let result = sync();
+        assert_eq!(result.imported, 1, "{result:?}");
+        assert_eq!(result.skipped, 1);
+        assert_eq!(result.files_scanned, 2);
+        assert_eq!(result.errors.len(), 1);
+        assert!(result.errors[0].contains("damaged.db"));
+        assert!(!missing.exists());
+        assert_eq!(get_opencode_db_path(), main);
+        assert_eq!(
+            imported_request_ids(&db),
+            [
+                "opencode_session:s:shared",
+                "opencode_session:s:worker-only"
+            ]
+        );
+        let unchanged = sync();
+        assert_eq!((unchanged.imported, unchanged.skipped), (0, 0));
+
+        let _broken_primary = crate::test_support::EnvVars::new().set("OPENCODE_DB", &bad);
+        let fresh = Database::memory().unwrap();
+        let result = sync_opencode_usage(&fresh, &Default::default()).unwrap();
+        assert_eq!(result.imported, 2);
+        assert_eq!(result.errors.len(), 1);
+        assert!(result.errors[0].contains("damaged.db"));
+    }
+
+    #[test]
+    fn extra_usage_database_must_be_an_absolute_local_path() {
+        for path in [
+            "worker.db",
+            "//server/share/worker.db",
+            r"\\wsl$\Ubuntu\worker.db",
+            r"\\?\UNC\server\share\worker.db",
+        ] {
+            assert!(!is_local_absolute(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn reads_wal_updates_for_database_with_custom_filename() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let (dir, original) = write_database(&mixed_database());
+        let path = dir.path().join("worker.sqlite");
+        fs::rename(original, &path).unwrap();
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode=WAL;
+                 PRAGMA wal_autocheckpoint=0;
+                 INSERT INTO session_v2 VALUES ('s', 100);",
+            )
+            .unwrap();
+        let db = Database::memory().unwrap();
+        assert_eq!(
+            sync_opencode_usage_from_path(&db, &path).unwrap().imported,
+            0
+        );
+        writer
+            .execute(
+                "INSERT INTO session_message VALUES ('m', 's', 'assistant', 100, 200, ?1)",
+                [usage_message(20, true)],
+            )
+            .unwrap();
+        // Make the later WAL commit distinguishable even on a coarse filesystem.
+        let wal = fs::File::options()
+            .write(true)
+            .open(dir.path().join("worker.sqlite-wal"))
+            .unwrap();
+        wal.set_modified(SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        assert_eq!(
+            sync_opencode_usage_from_path(&db, &path).unwrap().imported,
+            1
+        );
     }
 
     fn mixed_cutoff(db: &Database, path: &std::path::Path) -> Option<i64> {
