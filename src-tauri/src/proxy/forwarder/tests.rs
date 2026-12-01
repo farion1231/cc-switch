@@ -4819,6 +4819,98 @@ mod bookkeeping {
         )
     }
 
+    fn responses_provider(upstream: &Upstream) -> Provider {
+        let mut provider = provider("p-responses", upstream);
+        provider.meta = Some(crate::provider::ProviderMeta {
+            api_format: Some("openai_responses".to_string()),
+            ..Default::default()
+        });
+        provider
+    }
+
+    #[tokio::test]
+    async fn retries_once_without_a_rejected_optional_sampling_param() {
+        // #6394: gateways that reject temperature/top_p must not break Auto Mode.
+        let upstream = upstream(vec![
+            (
+                400,
+                json!({
+                    "error": {
+                        "type": "invalid_request_error",
+                        "param": "temperature",
+                        "message": "Unsupported parameter: temperature"
+                    }
+                }),
+            ),
+            (
+                200,
+                json!({ "id": "resp_1", "object": "response", "output": [] }),
+            ),
+        ])
+        .await;
+        let provider = responses_provider(&upstream);
+        let forwarder = forwarder(1, "p-responses");
+
+        let result = send(
+            &forwarder,
+            vec![provider],
+            json!({
+                "model": "claude-sonnet-4-5",
+                "max_tokens": 16,
+                "temperature": 0.2,
+                "messages": [{ "role": "user", "content": "hi" }]
+            }),
+        )
+        .await
+        .map_err(|error| error.error.to_string());
+
+        assert!(result.is_ok(), "{:?}", result.err());
+        let requests = upstream.requests.lock().await;
+        assert_eq!(
+            requests.len(),
+            2,
+            "one retry without the rejected parameter"
+        );
+        assert_eq!(
+            requests[0].get("temperature").and_then(Value::as_f64),
+            Some(0.2)
+        );
+        assert!(requests[1].get("temperature").is_none(), "{}", requests[1]);
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_when_the_optional_param_error_is_a_value_error() {
+        let upstream = upstream(vec![(
+            400,
+            json!({
+                "error": {
+                    "type": "invalid_request_error",
+                    "param": "temperature",
+                    "code": "invalid_value",
+                    "message": "temperature must be <= 1.0"
+                }
+            }),
+        )])
+        .await;
+        let provider = responses_provider(&upstream);
+        let forwarder = forwarder(1, "p-responses");
+
+        let result = send(
+            &forwarder,
+            vec![provider],
+            json!({
+                "model": "claude-sonnet-4-5",
+                "max_tokens": 16,
+                "temperature": 2.0,
+                "messages": [{ "role": "user", "content": "hi" }]
+            }),
+        )
+        .await;
+
+        assert!(result.is_err(), "value errors must not trigger the retry");
+        assert_eq!(upstream.requests.lock().await.len(), 1);
+    }
+
     const SIGNATURE_ERROR: &str = "messages.1.content.0: Invalid `signature` in `thinking` block";
     const BUDGET_ERROR: &str =
         "thinking.budget_tokens: Input should be greater than or equal to 1024";

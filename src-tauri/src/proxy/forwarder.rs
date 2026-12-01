@@ -2607,6 +2607,18 @@ impl RequestForwarder {
             short_value_hash(Some(&filtered_body))
         );
 
+        // Claude→Responses gateways sometimes reject optional sampling fields; keep a
+        // copy of the final body/headers so a structured 400/422 can be retried once
+        // on the same route without that field.
+        let optional_param_retry = (adapter.name() == "Claude"
+            && matches!(
+                resolved_claude_api_format.as_deref(),
+                Some("openai_responses")
+            )
+            && (filtered_body.get("temperature").is_some()
+                || filtered_body.get("top_p").is_some()))
+        .then(|| (filtered_body.clone(), ordered_headers.clone()));
+
         // 序列化后释放工作副本；只有带着上游签发状态的流式请求，判流内拒绝时还要用请求体。
         let opaque_state_request = (matches!(app_type, AppType::Codex | AppType::GrokBuild)
             && !codex_responses_to_chat
@@ -2688,6 +2700,62 @@ impl RequestForwarder {
             }
             Ok((response, resolved_claude_api_format, outbound_model))
         } else {
+            if let Some((mut retry_body, retry_headers)) = optional_param_retry {
+                if matches!(status.as_u16(), 400 | 422) {
+                    let (status_code, body_text) = decoded_upstream_error(response).await?;
+                    let retry_param = super::responses_optional_params::optional_param_from_error(
+                        status_code,
+                        body_text.as_deref(),
+                    );
+                    if let Some(param) = retry_param {
+                        let removed = retry_body
+                            .as_object_mut()
+                            .is_some_and(|object| object.remove(param.field_name()).is_some());
+                        if removed {
+                            log::warn!(
+                                "[{tag}] upstream rejected optional parameter {}; retrying once without it",
+                                param.field_name()
+                            );
+                            let retry_bytes = serde_json::to_vec(&retry_body).map_err(|error| {
+                                ProxyError::Internal(format!(
+                                    "Failed to serialize optional-parameter retry body: {error}"
+                                ))
+                            })?;
+                            let retry_response = self
+                                .send_upstream(
+                                    &url,
+                                    &target_for_log,
+                                    method,
+                                    retry_headers,
+                                    extensions,
+                                    retry_bytes,
+                                    request_is_streaming,
+                                    preserve_exact_header_case,
+                                    auto_deadline,
+                                )
+                                .await?;
+                            if retry_response.status().is_success() {
+                                let response = self
+                                    .validate_success_response(
+                                        retry_response,
+                                        request_is_streaming,
+                                        codex_responses_to_anthropic,
+                                        resolved_claude_api_format.as_deref(),
+                                        opaque_state_request.as_ref(),
+                                        auto_deadline,
+                                    )
+                                    .await?;
+                                return Ok((response, resolved_claude_api_format, outbound_model));
+                            }
+                            return Err(upstream_error(retry_response).await?);
+                        }
+                    }
+                    return Err(ProxyError::UpstreamError {
+                        status: status_code,
+                        body: body_text,
+                    });
+                }
+            }
             Err(upstream_error(response).await?)
         }
     }

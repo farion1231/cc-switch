@@ -545,7 +545,11 @@ impl RequestForwarder {
 
 /// The `UpstreamError` for a non-2xx response, with its (decoded, size-capped)
 /// body kept when it is UTF-8.
-pub(super) async fn upstream_error(response: ProxyResponse) -> Result<ProxyError, ProxyError> {
+/// Decode a non-2xx response into its status and decoded body text. Callers that
+/// may retry need the body before deciding to surface the error.
+pub(super) async fn decoded_upstream_error(
+    response: ProxyResponse,
+) -> Result<(u16, Option<String>), ProxyError> {
     let status_code = response.status().as_u16();
     // 错误响应同样可能被上游压缩（content-encoding）。reqwest 未启用任何
     // 自动解压 feature，这里拿到的是原始字节；不解压的话，压缩过的错误体会
@@ -563,10 +567,10 @@ pub(super) async fn upstream_error(response: ProxyResponse) -> Result<ProxyError
         }
         None => raw.to_vec(),
     };
-    let body_text = String::from_utf8(decoded).ok();
+    Ok((status_code, String::from_utf8(decoded).ok()))
+}
 
-    Ok(ProxyError::UpstreamError {
-        status: status_code,
-        body: body_text,
-    })
+pub(super) async fn upstream_error(response: ProxyResponse) -> Result<ProxyError, ProxyError> {
+    let (status, body) = decoded_upstream_error(response).await?;
+    Ok(ProxyError::UpstreamError { status, body })
 }
