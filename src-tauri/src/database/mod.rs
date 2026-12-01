@@ -270,7 +270,10 @@ impl Database {
                 .map_err(|e| AppError::Database(e.to_string()))?;
         }
         Self::configure_connection(&conn)?;
-        let read_cache = Arc::new(read_cache::ProxyReadCache::default());
+        let read_cache = Arc::new(read_cache::ProxyReadCache {
+            failover_reader: Some(Mutex::new(dao::failover::FailoverReader::open(&db_path)?)),
+            ..Default::default()
+        });
         register_db_change_hook(&conn, read_cache.clone());
 
         let db = Self {

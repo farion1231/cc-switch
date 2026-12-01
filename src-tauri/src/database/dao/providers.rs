@@ -5,7 +5,7 @@ use crate::error::AppError;
 use crate::provider::{Provider, ProviderMeta};
 use indexmap::IndexMap;
 use rusqlite::{params, OptionalExtension};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::LazyLock};
 
 #[cfg(test)]
 #[path = "providers_tests.rs"]
@@ -23,6 +23,18 @@ type OmoProviderRow = (
 );
 
 const PROVIDER_SELECT: &str = "SELECT id, name, settings_config, website_url, category, created_at, sort_index, notes, icon, icon_color, meta, in_failover_queue FROM providers";
+
+pub(super) static FAILOVER_PROVIDER_SELECT: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{PROVIDER_SELECT} WHERE app_type = ?1 AND in_failover_queue = 1
+         ORDER BY COALESCE(sort_index, 999999), id ASC"
+    )
+});
+pub(super) const PROVIDER_ENDPOINTS_SELECT: &str = "SELECT e.provider_id, e.url, e.added_at
+     FROM provider_endpoints e
+     INNER JOIN providers p ON p.id = e.provider_id AND p.app_type = e.app_type
+     WHERE e.app_type = ?1 AND (?2 = 0 OR p.in_failover_queue = 1)
+     ORDER BY e.added_at ASC, e.url ASC, e.provider_id ASC";
 
 /// 按 [`PROVIDER_SELECT`] 的列序（`id, name, settings_config, website_url, category, created_at, sort_index, notes, icon,
 /// icon_color, meta, in_failover_queue`）读一行供应商。
@@ -199,19 +211,26 @@ impl Database {
         failover_only: bool,
     ) -> Result<Rows<Provider>, AppError> {
         let conn = lock_conn!(self.conn);
+        Self::load_providers_on_conn(&conn, app_type, failover_only)
+    }
+
+    pub(super) fn load_providers_on_conn(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        failover_only: bool,
+    ) -> Result<Rows<Provider>, AppError> {
+        let listing;
         let query = if failover_only {
-            format!(
-                "{PROVIDER_SELECT} WHERE app_type = ?1 AND in_failover_queue = 1
-                 ORDER BY COALESCE(sort_index, 999999), id ASC"
-            )
+            FAILOVER_PROVIDER_SELECT.as_str()
         } else {
-            format!(
+            listing = format!(
                 "{PROVIDER_SELECT} WHERE app_type = ?1
                  ORDER BY COALESCE(sort_index, 999999), created_at ASC, id ASC"
-            )
+            );
+            &listing
         };
         let mut stmt = conn
-            .prepare_cached(&query)
+            .prepare_cached(query)
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         let provider_iter = stmt
@@ -245,13 +264,7 @@ impl Database {
         }
 
         let mut stmt_endpoints = conn
-            .prepare_cached(
-                "SELECT e.provider_id, e.url, e.added_at
-             FROM provider_endpoints e
-             INNER JOIN providers p ON p.id = e.provider_id AND p.app_type = e.app_type
-             WHERE e.app_type = ?1 AND (?2 = 0 OR p.in_failover_queue = 1)
-             ORDER BY e.added_at ASC, e.url ASC",
-            )
+            .prepare_cached(PROVIDER_ENDPOINTS_SELECT)
             .map_err(|e| AppError::Database(e.to_string()))?;
         let endpoints = stmt_endpoints
             .query_map(params![app_type, failover_only], |row| {
