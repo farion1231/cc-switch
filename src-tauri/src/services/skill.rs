@@ -1680,7 +1680,7 @@ impl SkillService {
                 }
 
                 let skill_md = path.join("SKILL.md");
-                if !skill_md.exists() {
+                if !skill_md.is_file() {
                     continue;
                 }
                 let (name, description) = Self::read_skill_name_desc(&skill_md, &dir_name);
@@ -1752,17 +1752,21 @@ impl SkillService {
                 let skill_path = base.join(&dir_name);
                 if skill_path.exists() {
                     if source_path.is_none() {
-                        source_path = Some(skill_path);
+                        // Match the preview's manifest check before selecting a source.
+                        source_path = skill_path.join("SKILL.md").is_file().then_some(skill_path);
                     }
-                    log::debug!("Skill '{dir_name}' found in source '{label}'");
+                    log::debug!("Found an entry named '{dir_name}' in source '{label}'");
                 }
             }
 
             let source = match source_path {
                 Some(p) => p,
-                None => continue,
+                None => {
+                    log::warn!("Skip importing '{dir_name}': no local source contains SKILL.md");
+                    continue;
+                }
             };
-            if !source.join("SKILL.md").exists() {
+            if !source.join("SKILL.md").is_file() {
                 log::warn!(
                     "Skip importing '{}' because source '{}' has no SKILL.md",
                     dir_name,

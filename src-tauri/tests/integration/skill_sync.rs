@@ -26,6 +26,50 @@ fn symlink_dir(src: &std::path::Path, dest: &std::path::Path) {
 }
 
 #[test]
+fn import_uses_discovered_skill_when_an_earlier_root_has_a_placeholder() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let home = ensure_test_home();
+    let state = create_test_state().unwrap();
+
+    for (directory, manifest_is_directory) in [("release-notes", false), ("draft-notes", true)] {
+        let placeholder = home.join(".claude/skills").join(directory);
+        let codex = home.join(".codex/skills").join(directory);
+        fs::create_dir_all(&placeholder).unwrap();
+        fs::write(placeholder.join("README.md"), "Reserved for later").unwrap();
+        if manifest_is_directory {
+            fs::create_dir(placeholder.join("SKILL.md")).unwrap();
+        }
+        write_skill(&codex, directory);
+        let manifest = fs::read(codex.join("SKILL.md")).unwrap();
+
+        let candidate = SkillService::scan_unmanaged(&state.db)
+            .unwrap()
+            .into_iter()
+            .find(|skill| skill.directory == directory)
+            .expect("the preview should find the Codex skill");
+        assert_eq!(candidate.found_in, ["codex"]);
+
+        let imported = SkillService::import_from_apps(
+            &state.db,
+            vec![ImportSkillSelection {
+                directory: candidate.directory,
+                apps: SkillApps::only(&AppType::Codex),
+            }],
+        )
+        .unwrap();
+        assert_eq!(imported.len(), 1, "preview listed {directory}");
+        assert_eq!(imported[0].name, directory);
+        let managed = SkillService::get_ssot_dir().unwrap().join(directory);
+        assert_eq!(fs::read(managed.join("SKILL.md")).unwrap(), manifest);
+        assert_eq!(
+            fs::read_to_string(placeholder.join("README.md")).unwrap(),
+            "Reserved for later"
+        );
+    }
+}
+
+#[test]
 fn import_from_apps_respects_explicit_app_selection() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
     reset_test_fs();
