@@ -122,11 +122,13 @@ export function KimiProviderForm({
   const [config, setConfig] = useState<KimiProviderConfig>(() =>
     kimiConfigSchema.parse(initialData?.settingsConfig ?? emptyKimiConfig()),
   );
-  const [providerKey, setProviderKey] = useState(providerId ?? "");
+  const [providerKey, setProviderKey] = useState(
+    providerId ?? initialData?.providerKey ?? "",
+  );
   // 编辑器里显示的是这一家在 config.toml 里的表；键还没填时先用 custom 占位。
   const textKey = providerKey || "custom";
   const [text, setText] = useState(() =>
-    kimiConfigToToml(config, providerId || "custom"),
+    kimiConfigToToml(config, providerKey || "custom"),
   );
   const [textError, setTextError] = useState<KimiTomlError | null>(null);
   const [presetId, setPresetId] = useState("custom");
@@ -136,7 +138,7 @@ export function KimiProviderForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { data: existing } = useProvidersQuery("kimi");
-  const isEdit = Boolean(initialData);
+  const isEdit = Boolean(initialData) && initialData?.providerKey === undefined;
   const step = usePresetStep();
   const isAccountLogin = !isEdit && presetId === KIMI_ACCOUNT_PRESET_ID;
   const showAccountLogin = isAccountLogin && (!step || step.step === "form");

@@ -1,4 +1,12 @@
 {
+  "copyProvider": {
+    "title": "“{{name}}” sağlayıcısını kopyala",
+    "here": "Geçerli uygulama ({{app}})",
+    "other": "Başka uygulamaya kopyala",
+    "target": "Hedef uygulama",
+    "confirm": "Kopyala",
+    "protocolFallback": "{{app}}, {{from}} desteklemediği için {{to}} kullanılıyor. Kaydetmeden önce üst sunucunun bunu desteklediğinden emin olun."
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code, Codex ve Gemini CLI için Hepsi Bir Arada Asistan"

@@ -177,8 +177,10 @@ export function WorkBuddyProviderForm({
   const [error, setError] = useState("");
   // The key is stored on every models.json entry this provider owns, so it is
   // fixed once the provider exists.
-  const isEdit = Boolean(initialData);
-  const [providerKey, setProviderKey] = useState(providerId ?? "");
+  const isEdit = Boolean(initialData) && initialData?.providerKey === undefined;
+  const [providerKey, setProviderKey] = useState(
+    providerId ?? initialData?.providerKey ?? "",
+  );
   const { data: existing } = useProvidersQuery("workbuddy");
   const keyTaken =
     !isEdit &&

@@ -138,8 +138,10 @@ export function CodebuddyProviderForm({
   const [error, setError] = useState("");
   // The key is the model `id` in models.json and the value of `/model`, so it
   // is fixed once the model exists.
-  const isEdit = Boolean(initialData);
-  const [modelId, setModelId] = useState(providerId ?? "");
+  const isEdit = Boolean(initialData) && initialData?.providerKey === undefined;
+  const [modelId, setModelId] = useState(
+    providerId ?? initialData?.providerKey ?? "",
+  );
   const { data: existing } = useProvidersQuery("codebuddy");
   const trimmedId = modelId.trim();
   const keyTaken =

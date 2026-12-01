@@ -1,4 +1,12 @@
 {
+  "copyProvider": {
+    "title": "「{{name}}」をコピー",
+    "here": "現在のアプリ（{{app}}）",
+    "other": "別のアプリにコピー",
+    "target": "コピー先",
+    "confirm": "コピー",
+    "protocolFallback": "{{app}} は {{from}} に対応していないため、{{to}} を使用します。保存する前に、上流がこのプロトコルに対応しているか確認してください。"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code・Codex・Gemini CLI のためのオールインワンアシスタント"

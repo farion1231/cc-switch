@@ -10,6 +10,7 @@ import {
 
 interface UseZcodeFormStateParams {
   initialData?: {
+    providerKey?: string;
     settingsConfig?: Record<string, unknown>;
   };
   appId: string;
@@ -100,7 +101,7 @@ export function useZcodeFormState({
   };
 
   const [zcodeProviderKey, setZcodeProviderKey] = useState<string>(
-    appId === "zcode" ? providerId || "" : "",
+    appId === "zcode" ? providerId || initialData?.providerKey || "" : "",
   );
   const [fields, setFields] = useState<ZcodeFieldState>(
     appId === "zcode"
