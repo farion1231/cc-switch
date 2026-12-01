@@ -3296,10 +3296,13 @@ impl ResponsesToAnthropicState {
                 return;
             }
             if self.tool_name_by_index.get(&index).map(String::as_str) == Some("Read") {
+                // 有的兼容网关在 done 事件里给空串 arguments，完整参数只在分片里：
+                // 空串当作没给，回退到已缓冲的分片
                 let raw = data
                     .get("arguments")
                     .or_else(|| data.pointer("/item/arguments"))
                     .and_then(|v| v.as_str())
+                    .filter(|value| !value.is_empty())
                     .map(str::to_string)
                     .unwrap_or_else(|| {
                         self.tool_args_by_index
@@ -4623,7 +4626,12 @@ fn create_anthropic_sse_stream_from_responses_raw<E: std::error::Error + Send + 
         'stream_loop: while let Some((chunk, is_eof)) = stream.next().await {
             match chunk {
                 Ok(bytes) => {
-                    sse.push_bytes(&bytes);
+                    if let Err(error) = sse.try_push_bytes(&bytes) {
+                        if !state.terminated {
+                            yield Ok(anthropic_error_sse(&error.to_string(), "stream_error"));
+                        }
+                        return;
+                    }
 
                     // A few compatible gateways ignore stream:true and return one
                     // JSON document. Hold it intact until EOF, including any pretty-
@@ -4636,6 +4644,10 @@ fn create_anthropic_sse_stream_from_responses_raw<E: std::error::Error + Send + 
                         Some(b'{') | Some(b'[')
                     );
                     if looks_like_json && !is_eof {
+                        if let Err(error) = sse.check_pending_document_size() {
+                            yield Ok(anthropic_error_sse(&error.to_string(), "stream_error"));
+                            return;
+                        }
                         continue;
                     }
                     if looks_like_json && is_eof {

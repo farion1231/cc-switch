@@ -623,6 +623,11 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
                 push_unique_path(&mut search_paths, local_data.join("agy").join("bin"));
             }
         }
+        if tool == "agy" && !home.as_os_str().is_empty() {
+            // The Antigravity desktop installer ships `agy.exe` here without
+            // adding it to PATH (#10105).
+            push_unique_path(&mut search_paths, home.join(".gemini").join("bin"));
+        }
         if let Some(appdata) = dirs::data_dir() {
             push_unique_path(&mut search_paths, appdata.join("npm"));
             if tool == "hermes" {

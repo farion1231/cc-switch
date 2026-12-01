@@ -55,7 +55,6 @@ import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
 import { WorkBuddyQuotaFooter } from "@/components/providers/WorkBuddyQuotaFooter";
 import {
-  AgyInUseChip,
   AgyOfficialSubtitle,
   CodebuddyOfficialAccountLine,
   CodebuddyOfficialQuota,
@@ -200,17 +199,6 @@ function extractCopilotSummary(provider: Provider): string | null {
   return model || baseUrl || null;
 }
 
-/** Antigravity 卡片直接显示当前模型，省得进编辑才知道。 */
-function extractAgyModel(provider: Provider): string | null {
-  const config = provider.settingsConfig as Record<string, any>;
-  const model = config?.config?.model?.name;
-  if (typeof model === "string" && model.trim()) return model.trim();
-  const envModel = config?.env?.GEMINI_MODEL;
-  return typeof envModel === "string" && envModel.trim()
-    ? envModel.trim()
-    : null;
-}
-
 const extractApiUrl = (provider: Provider, fallbackText: string) => {
   if (provider.notes?.trim()) {
     return provider.notes.trim();
@@ -271,13 +259,8 @@ export function ProviderCard({
     return extractApiUrl(provider, fallbackUrlText);
   }, [provider, fallbackUrlText]);
 
-  const agyModel = useMemo(
-    () =>
-      appId === "agy"
-        ? extractAgyModel(provider)
-        : appId === "copilot"
-          ? extractCopilotSummary(provider)
-          : null,
+  const copilotSummary = useMemo(
+    () => (appId === "copilot" ? extractCopilotSummary(provider) : null),
     [appId, provider],
   );
 
@@ -306,17 +289,22 @@ export function ProviderCard({
           PROVIDER_TYPES.XAI_OAUTH,
         )?.trim() || null
       : null;
+  // Antigravity 官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度（同托盘）
+  const agyOfficialDefaultsOn =
+    appId === "agy" && isOfficial && !provider.meta?.usage_script;
   // 绑了账号的官方卡（Codex / Claude / Grok）默认查额度，和 Kimi、agy 的账号卡一样（同托盘）
   const usageEnabled =
     provider.meta?.usage_script?.enabled ??
     (isBoundCodexOfficial ||
       Boolean(claudeBoundAccountId) ||
-      Boolean(grokBoundAccountId));
+      Boolean(grokBoundAccountId) ||
+      agyOfficialDefaultsOn);
   const supportsOfficialSubscription =
     isOfficial && appHas(appId, "officialSubscription");
   const isOfficialSubscriptionUsage =
+    agyOfficialDefaultsOn ||
     provider.meta?.usage_script?.templateType ===
-    TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
+      TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
   const officialSubscriptionEnabled =
     supportsOfficialSubscription && usageEnabled && isOfficialSubscriptionUsage;
   // 没绑账号的 Claude 官方卡用 Claude Code 的默认登录：开了额度查询时，地址后面跟默认登录的套餐
@@ -571,12 +559,6 @@ export function ProviderCard({
             {presentation.chips.map((chip) => (
               <CardChipBadge key={chip.key} chip={chip} />
             ))}
-            {canShowAgyAccount && (
-              <AgyInUseChip
-                boundAccountId={agyBoundAccountId}
-                renderChip={(chip) => <CardChipBadge chip={chip} />}
-              />
-            )}
             {presentation.showHealth && health && (
               <HealthChip
                 consecutiveFailures={health.consecutive_failures}
@@ -629,14 +611,13 @@ export function ProviderCard({
           ) : canShowAgyAccount ? (
             <AgyOfficialSubtitle
               boundAccountId={agyBoundAccountId}
-              agyModel={agyModel}
               planSuffix={planSuffix("-ms-0.5")}
               fallback={oauthSubtitle}
             />
-          ) : agyModel ? (
+          ) : copilotSummary ? (
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
-              <span className="min-w-0 truncate" title={agyModel}>
-                {agyModel}
+              <span className="min-w-0 truncate" title={copilotSummary}>
+                {copilotSummary}
               </span>
               {planSuffix("-ms-0.5")}
             </div>

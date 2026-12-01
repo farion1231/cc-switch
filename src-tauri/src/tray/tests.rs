@@ -128,7 +128,7 @@ fn tray_id_is_unique_to_app() {
 
 #[test]
 fn tray_lists_switch_apps_in_sidebar_order_without_additive_apps() {
-    let names: Vec<&str> = TRAY_APPS.iter().map(app_display_name).collect();
+    let names: Vec<&str> = TRAY_APPS.iter().map(AppType::display_name).collect();
     assert_eq!(
         names,
         [
@@ -136,7 +136,8 @@ fn tray_lists_switch_apps_in_sidebar_order_without_additive_apps() {
             "Claude Desktop",
             "Codex",
             "Gemini CLI",
-            "Grok Build"
+            "Grok Build",
+            "Antigravity"
         ]
     );
     for app in TRAY_APPS {
@@ -371,6 +372,57 @@ fn script_provider(template_type: &str, provider_type: Option<&str>) -> Provider
     .unwrap()
 }
 
+/// #10106：预设新建的 Copilot 反代卡不存用量配置（入口已隐藏），卡片照样显示额度；
+/// 托盘（含聚合成员）也要按 Copilot 路径取，并受「自动查询额度」开关约束。
+#[test]
+fn copilot_proxy_without_usage_config_still_shows_quota_in_tray() {
+    let copilot: Provider = serde_json::from_value(serde_json::json!({
+        "id": "copilot",
+        "name": "GitHub Copilot",
+        "settingsConfig": {},
+        "meta": { "providerType": "github_copilot" }
+    }))
+    .unwrap();
+    for app in [AppType::Codex, AppType::Claude, AppType::GrokBuild] {
+        assert_eq!(
+            tray_usage_source(&app, &copilot),
+            Some(TrayUsageSource::Script)
+        );
+    }
+    assert!(auto_refresh_allowed(
+        &TrayUsageSource::Script,
+        &copilot,
+        false
+    ));
+    assert!(!auto_refresh_allowed(
+        &TrayUsageSource::Script,
+        &copilot,
+        true
+    ));
+
+    // 缓存里有 Copilot 结果时面板行 / 在用行都能读到
+    let cache = UsageCache::new();
+    cache.put_script(
+        AppType::Codex,
+        "copilot".to_string(),
+        UsageResult {
+            success: true,
+            data: Some(vec![UsageData {
+                plan_name: Some("copilot_pro".to_string()),
+                remaining: Some(180.0),
+                total: Some(300.0),
+                used: Some(120.0),
+                unit: Some(COPILOT_UNIT_PREMIUM.to_string()),
+                is_valid: Some(true),
+                invalid_message: None,
+                extra: None,
+            }]),
+            error: None,
+        },
+    );
+    assert!(usage_view(&cache, &zh(), &AppType::Codex, &copilot, "copilot").is_some());
+}
+
 #[test]
 fn manual_only_quota_skips_official_accounts_but_not_third_party_scripts() {
     let any_provider = script_provider("balance", None);
@@ -591,6 +643,39 @@ fn fable_stays_separate_and_weekly_aliases_use_the_highest() {
     assert_eq!(
         texts,
         ["5-hour 88% left", "Weekly 5% left", "Fable 70% left"]
+    );
+}
+
+#[test]
+fn kimi_monthly_pools_stay_separate_in_the_tray() {
+    let quota = make_quota(
+        "kimi_oauth",
+        true,
+        vec![
+            tier(TIER_FIVE_HOUR, 23.0),
+            tier("kimi_monthly_total", 40.0),
+            tier("kimi_monthly_code", 35.0),
+        ],
+    );
+    assert_eq!(
+        sub_title(&en(), &quota).as_deref(),
+        Some("5-hour 77% left · Monthly total 60% left · Monthly coding 65% left")
+    );
+    let result = usage_result(
+        true,
+        vec![
+            usage_data(Some(TIER_FIVE_HOUR), 23.0),
+            usage_data(Some("kimi_monthly_total"), 40.0),
+            usage_data(Some("kimi_monthly_code"), 35.0),
+        ],
+    );
+    let Some(QuotaView::Lines(lines)) = format_script_result(&zh(), &result) else {
+        panic!("expected lines");
+    };
+    let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["5 小时剩余 77%", "月总额度剩余 60%", "月编程额度剩余 65%"]
     );
 }
 
@@ -1788,6 +1873,54 @@ fn direct_submenu_sends_needs_routing_providers_to_the_app_page() {
 }
 
 #[test]
+fn agy_direct_submenu_has_the_direct_header() {
+    let app = snapshot(
+        AppType::Agy,
+        TrayMode::Direct,
+        vec![
+            entry("google", "Google Official"),
+            entry("packy", "PackyCode"),
+        ],
+    );
+    let children = children_of(&model(&[], &[app]), &AppType::Agy);
+    assert_eq!(
+        texts_of(&children),
+        [
+            "直连",
+            "Google Official",
+            "PackyCode",
+            "---",
+            "打开 Antigravity 页面"
+        ]
+    );
+}
+
+/// 路由模式下官方卡写「官方订阅不经过路由」，只能直连的第三方卡写「只能直连」。
+#[test]
+fn agy_route_submenu_explains_why_cards_cannot_route() {
+    let mut official = entry("google", "Google Official");
+    official.official = true;
+    official.blocked_from_routing = true;
+    let mut custom_ca = entry("ca", "Corp Gateway");
+    custom_ca.blocked_from_routing = true;
+    let app = snapshot(
+        AppType::Agy,
+        TrayMode::Route,
+        vec![entry("packy", "PackyCode"), official, custom_ca],
+    );
+    let children = children_of(&model(&[], &[app]), &AppType::Agy);
+    let texts = texts_of(&children);
+    assert!(
+        texts.contains(&"Google Official（官方订阅不经过路由）".to_string()),
+        "{texts:?}"
+    );
+    assert!(
+        texts.contains(&"Corp Gateway（只能直连）".to_string()),
+        "{texts:?}"
+    );
+}
+
+#[test]
 fn route_submenu_disables_official_plans_with_the_reason() {
     let mut official = entry("xai", "xAI Official");
     official.official = true;
@@ -2377,113 +2510,104 @@ fn problems_drop_attach_failures_once_the_app_routes_again() {
     assert!(collect_problems(None, &rerouted).is_empty());
 }
 
-// ─── Antigravity 官方账号区 ───
+// ─── Antigravity ───
 
-fn agy_account(id: &str, email: Option<&str>) -> crate::services::agy_account::AgyAccount {
-    crate::services::agy_account::AgyAccount {
-        id: id.to_string(),
-        email: email.map(str::to_string),
-        name: None,
-        picture: None,
-        authenticated_at: 0,
-        requires_reauth: false,
+fn agy_official_provider(account_id: Option<&str>, enabled: Option<bool>) -> Provider {
+    serde_json::from_value(serde_json::json!({
+        "id": "agy-official",
+        "name": "Google Official",
+        "settingsConfig": {"env": {}, "config": {}},
+        "category": "official",
+        "websiteUrl": "https://antigravity.google",
+        "meta": {
+            "authBinding": account_id.map(|id| serde_json::json!({
+                "source": "managed_account",
+                "authProvider": "agy_oauth",
+                "accountId": id
+            })),
+            "usage_script": enabled.map(|enabled| serde_json::json!({
+                "enabled": enabled,
+                "language": "javascript",
+                "code": "",
+                "templateType": "official_subscription"
+            }))
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn agy_official_card_hint_shows_only_its_bound_account() {
+    let accounts = TrayAccountLabels {
+        agy: HashMap::from([("acct-1".to_string(), "me@gmail.test".to_string())]),
+        ..Default::default()
+    };
+    assert_eq!(
+        provider_hint(
+            &AppType::Agy,
+            &agy_official_provider(Some("acct-1"), None),
+            &accounts
+        )
+        .as_deref(),
+        Some("me@gmail.test")
+    );
+    // 没绑号的跟随 agy 当前登录，绑的号不在本机：都退回官网域名
+    for provider in [
+        agy_official_provider(None, None),
+        agy_official_provider(Some("gone"), None),
+    ] {
+        assert_eq!(
+            provider_hint(&AppType::Agy, &provider, &accounts).as_deref(),
+            Some("antigravity.google")
+        );
     }
 }
 
-fn agy_status(
-    accounts: Vec<crate::services::agy_account::AgyAccount>,
-    current: Option<&str>,
-) -> crate::services::agy_account::AgyAccountStatus {
-    crate::services::agy_account::AgyAccountStatus {
-        accounts,
-        current_account_id: current.map(str::to_string),
-        supported: true,
-    }
-}
-
 #[test]
-fn agy_section_appears_only_with_accounts_on_a_platform_that_can_switch() {
-    assert!(agy_snapshot(None, |_| None).is_none());
-    assert!(agy_snapshot(Some(agy_status(vec![], None)), |_| None).is_none());
-    let mut unsupported = agy_status(vec![agy_account("1", Some("a@x.com"))], None);
-    unsupported.supported = false;
-    assert!(agy_snapshot(Some(unsupported), |_| None).is_none());
-}
-
-#[test]
-fn agy_section_lists_accounts_and_only_the_signed_in_one_feeds_the_title_quota() {
-    let status = agy_status(
-        vec![
-            agy_account("111111111", Some("a@x.com")),
-            agy_account("222222222", None),
-        ],
-        Some("222222222"),
-    );
-    let asked = std::cell::RefCell::new(Vec::new());
-    let snapshot = agy_snapshot(Some(status), |id| {
-        asked.borrow_mut().push(id.to_string());
-        Some(QuotaView::Failed(QuotaFailure::Other))
-    })
-    .expect("section");
-    assert_eq!(snapshot.app, AppType::Agy);
-    let names: Vec<&str> = snapshot.providers.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["a@x.com", "Google (222222)"]);
-    assert_eq!(snapshot.current_id.as_deref(), Some("222222222"));
-    assert_eq!(*asked.borrow(), ["222222222"]);
-
-    // 钥匙串里是没收录的号：不勾任何一个，标题也不写额度
-    let stray = agy_snapshot(
-        Some(agy_status(
-            vec![agy_account("1", Some("a@x.com"))],
-            Some("9"),
-        )),
-        |_| panic!("no current account, no quota"),
-    )
-    .expect("section");
-    assert_eq!(stray.current_id, None);
-    assert_eq!(stray.quota, None);
-}
-
-#[test]
-fn agy_submenu_switches_accounts_and_sends_management_to_the_auth_center() {
-    let snapshot = agy_snapshot(
-        Some(agy_status(
-            vec![
-                agy_account("1", Some("a@x.com")),
-                agy_account("2", Some("b@x.com")),
-            ],
-            Some("2"),
-        )),
-        |_| None,
-    )
-    .expect("section");
-    let menu = model(&[], &[snapshot]);
-    assert!(texts_of(&menu).contains(&"Antigravity · b@x.com".to_string()));
-    let children = children_of(&menu, &AppType::Agy);
+fn agy_official_card_quota_defaults_on_and_reads_that_account() {
+    // 没存过用量配置的官方卡默认查（自动导入的 default 卡就是这样，4.0.45 起托盘因此一家都不显示）
     assert_eq!(
-        texts_of(&children),
-        ["官方账号", "a@x.com", "b@x.com", "---", "管理账号…"]
+        tray_usage_source(&AppType::Agy, &agy_official_provider(Some("acct-1"), None)),
+        Some(TrayUsageSource::AgyAccount("acct-1".to_string()))
     );
-    assert!(matches!(
-        &children[1],
-        TrayEntry::Check { id, checked: false, enabled: true, .. } if id == "prov:agy:1"
-    ));
-    assert!(matches!(
-        &children[2],
-        TrayEntry::Check { id, checked: true, .. } if id == "prov:agy:2"
-    ));
-    assert!(matches!(
-        &children[4],
-        TrayEntry::Item { id, .. } if id == AUTH_PAGE_NAV_ID
-    ));
     assert_eq!(
-        parse_nav_id(AUTH_PAGE_NAV_ID),
-        Some(TrayNavigation {
-            page: Some("auth".to_string()),
-            ..Default::default()
-        })
+        tray_usage_source(&AppType::Agy, &agy_official_provider(None, None)),
+        Some(TrayUsageSource::Subscription)
     );
-    assert_eq!(parse_nav_id("nav:page:nope"), None);
+    // 用户关掉的不查
+    assert_eq!(
+        tray_usage_source(&AppType::Agy, &agy_official_provider(None, Some(false))),
+        None
+    );
+    assert_eq!(
+        tray_usage_source(
+            &AppType::Agy,
+            &agy_official_provider(Some("acct-1"), Some(false))
+        ),
+        None
+    );
+    assert_eq!(
+        tray_usage_source(
+            &AppType::Agy,
+            &agy_official_provider(Some("acct-1"), Some(true))
+        ),
+        Some(TrayUsageSource::AgyAccount("acct-1".to_string()))
+    );
+    // 没绑号的官方卡读 agy 当前登录的应用级订阅缓存
+    assert_eq!(
+        tray_usage_source(&AppType::Agy, &agy_official_provider(None, Some(true))),
+        Some(TrayUsageSource::Subscription)
+    );
+}
+
+#[test]
+fn agy_switch_feedback_says_the_desktop_app_needs_a_restart() {
+    let feedback =
+        switch_feedback(&AppType::Agy, TrayMode::Direct, "Relay".to_string()).expect("feedback");
+    assert_eq!(
+        feedback_text(&zh(), &feedback),
+        "Antigravity 已切换到 Relay，重启 Antigravity 后生效"
+    );
 }
 
 #[test]
@@ -2509,18 +2633,33 @@ fn agy_quota_groups_gemini_claude_and_argon_by_their_lowest_left() {
 }
 
 #[test]
-fn agy_switch_failures_point_to_the_auth_center_and_feedback_names_the_account() {
-    let problem = TrayProblem::SwitchFailed {
-        app: AppType::Agy,
-        reason: "expired".to_string(),
+fn shown_tray_apps_follow_app_page_order_and_visibility() {
+    let settings = crate::settings::AppSettings {
+        app_order: Some(
+            ["opencode", "agy", "codex", "claude"]
+                .map(String::from)
+                .to_vec(),
+        ),
+        visible_apps: Some(crate::settings::VisibleApps {
+            claude_desktop: false,
+            ..Default::default()
+        }),
+        ..Default::default()
     };
-    assert_eq!(problem_id(&problem), AUTH_PAGE_NAV_ID);
-    let feedback = TrayFeedback::AccountSwitched {
-        app: AppType::Agy,
-        name: "b@x.com".to_string(),
-    };
+    // OpenCode 是累加式，不进托盘；Claude Desktop 被隐藏；没排过的 Gemini、Grok Build
+    // 跟在默认顺序里它们前一个应用（Codex）之后
     assert_eq!(
-        feedback_text(&zh(), &feedback),
-        "Antigravity 已切换到账号 b@x.com，已打开的 Antigravity 重启后生效"
+        shown_tray_apps(&settings),
+        vec![
+            AppType::Agy,
+            AppType::Codex,
+            AppType::Gemini,
+            AppType::GrokBuild,
+            AppType::Claude,
+        ]
+    );
+    assert_eq!(
+        shown_tray_apps(&crate::settings::AppSettings::default()),
+        TRAY_APPS.to_vec()
     );
 }

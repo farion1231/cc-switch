@@ -376,15 +376,16 @@ pub(crate) fn inject_openai_stream_include_usage(result: &mut Value) {
 
 /// Send mid-conversation system messages as `user` messages at their position.
 ///
-/// Only for upstreams that hoist every `role: system` message into one leading
-/// instruction (GitHub Copilot's chat endpoint does this for Gemini models).
-/// Claude Code appends a new system message each turn, so hoisting rewrites
-/// the start of the request and the upstream prefix cache misses the whole
-/// history. The leading run of system messages is kept as is; later ones
-/// become `user` messages in place, so the converted request is append-only
-/// across turns. A system message between an assistant `tool_calls` message
-/// and its `tool` results is moved right after the results, keeping them
-/// adjacent. Same approach as `anthropic_to_gemini` (#9450).
+/// For upstreams that hoist every `role: system` message into Gemini's leading
+/// `systemInstruction` (GitHub Copilot and OpenAI-compatible Gemini gateways,
+/// #9613 / #10090). Claude Code / Claude Desktop append new `role: system`
+/// messages each turn, so hoisting rewrites the start of the request and the
+/// upstream prefix cache misses the whole history. The leading run of system
+/// messages is kept as is; later ones become `user` messages in place, so the
+/// converted request is append-only across turns. A system message between an
+/// assistant `tool_calls` message and its `tool` results is moved right after
+/// the results, keeping them adjacent. Same approach as `anthropic_to_gemini`
+/// (#9450).
 pub(crate) fn demote_mid_conversation_system_messages(result: &mut Value) {
     fn has_role(message: &Value, role: &str) -> bool {
         message.get("role").and_then(Value::as_str) == Some(role)

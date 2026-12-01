@@ -1496,6 +1496,8 @@ struct CodexCatalogModelSpec {
     /// template default is kept if it is still in the list, otherwise the last
     /// (highest) declared level wins.
     default_reasoning_level: Option<String>,
+    fast: Option<bool>,
+    lite: Option<bool>,
 }
 
 fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
@@ -1593,6 +1595,8 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             base_instructions,
             reasoning_levels,
             default_reasoning_level,
+            fast: model_config.get("fast").and_then(Value::as_bool),
+            lite: model_config.get("lite").and_then(Value::as_bool),
         });
     }
 
@@ -2359,17 +2363,89 @@ fn codex_model_catalog_from_settings(
         return Ok(None);
     }
     let mut catalog = codex_catalog_from_specs_for_row(&specs, config_text, profile)?;
+    let keep_official_speed_tiers = codex_card_keeps_official_speed_tiers(settings);
+    catalog["cc_switch_official_speed_tiers"] = json!(keep_official_speed_tiers);
     if let Some(model) = codex_card_auto_review_model(settings) {
         apply_codex_auto_review_model(&mut catalog, model);
     }
-    if codex_card_keeps_official_speed_tiers(settings) {
+    if keep_official_speed_tiers {
         apply_codex_official_speed_tiers(&mut catalog, config_text, profile);
+    }
+    if let Some(entries) = catalog.get_mut("models").and_then(Value::as_array_mut) {
+        apply_codex_per_model_tiers(entries, &specs, profile);
     }
     Ok(Some(catalog))
 }
 
-/// 卡上的「保留官方 Fast 档」（`modelCatalog.officialSpeedTiers`）。和自动审批模型一样只在
-/// 直连、路由下生效，聚合下不看。
+/// 模型列表里逐行设的 Fast / Lite（`modelCatalog.models[].fast` / `.lite`），覆盖旧版卡上的
+/// 「保留官方 Fast 档」和 Lite 的默认值（显式目录行默认不用 Lite），聚合下也生效。只在原生 Responses 下写进
+/// 目录：Chat / Anthropic 转换不认识这些字段。不论哪种格式都留 `cc_switch_*` 标记，编辑当前卡时
+/// 从 live 目录反向解析才还原得出用户的选择。
+fn apply_codex_per_model_tiers(
+    entries: &mut [Value],
+    specs: &[CodexCatalogModelSpec],
+    profile: CodexCatalogToolProfile,
+) {
+    let native = profile == CodexCatalogToolProfile::NativeResponses;
+    let official = if native && specs.iter().any(|spec| spec.fast == Some(true)) {
+        codex_openai_official_models()
+    } else {
+        Vec::new()
+    };
+    for (entry, spec) in entries.iter_mut().zip(specs) {
+        let Some(obj) = entry.as_object_mut() else {
+            continue;
+        };
+        if let Some(fast) = spec.fast {
+            obj.insert("cc_switch_fast".into(), json!(fast));
+        }
+        if let Some(lite) = spec.lite {
+            obj.insert("cc_switch_lite".into(), json!(lite));
+        }
+        if !native {
+            continue;
+        }
+        if let Some(fast) = spec.fast {
+            let (service_tiers, speed_tiers) = if fast {
+                codex_fast_tiers_for(&spec.model, &official)
+            } else {
+                (json!([]), json!([]))
+            };
+            obj.insert("service_tiers".into(), service_tiers);
+            obj.insert("additional_speed_tiers".into(), speed_tiers);
+        }
+        if let Some(lite) = spec.lite {
+            obj.insert("use_responses_lite".into(), json!(lite));
+        }
+    }
+}
+
+/// 打开 Fast 的行用哪套速度档：命中官方条目且官方带速度档时照搬官方的（同卡上的「保留官方
+/// Fast 档」），否则用 Codex 认的最小声明——`priority` 档，Codex 选 Fast 时据此发
+/// `service_tier = "priority"`。
+fn codex_fast_tiers_for(model: &str, official: &[Value]) -> (Value, Value) {
+    let non_empty = |value: Option<&Value>| {
+        value
+            .filter(|tiers| tiers.as_array().is_some_and(|tiers| !tiers.is_empty()))
+            .cloned()
+    };
+    if let Some(found) = find_codex_official_model(model, official) {
+        if let Some(service_tiers) = non_empty(found.get("service_tiers")) {
+            let speed_tiers =
+                non_empty(found.get("additional_speed_tiers")).unwrap_or_else(|| json!(["fast"]));
+            return (service_tiers, speed_tiers);
+        }
+    }
+    (
+        json!([{ "id": "priority", "name": "Fast", "description": "Faster responses" }]),
+        json!(["fast"]),
+    )
+}
+
+/// 旧版卡上的「保留官方 Fast 档」（`modelCatalog.officialSpeedTiers`）。界面已改成逐行的
+/// Fast（[`apply_codex_per_model_tiers`]）：表单打开旧卡时把它换成 GPT 行的 `fast: true`，
+/// 保存后就不再写这个键。没重新保存过的卡（含旧版设备同步来的）仍按它生成目录，和以前一样
+/// 只在直连、路由下生效；反向解析也照旧还原它，交给表单去换。
 fn codex_card_keeps_official_speed_tiers(settings: &Value) -> bool {
     settings
         .get("modelCatalog")
@@ -2861,6 +2937,12 @@ pub(crate) fn plan_codex_stack_catalog(
     stack: &[CodexStackCatalogMember<'_>],
     classic_subagents: bool,
 ) -> Result<Value, AppError> {
+    let route_speed_tiers = match &route {
+        CodexStackRoute::ThirdParty(row) => {
+            Some(codex_card_keeps_official_speed_tiers(row.settings))
+        }
+        CodexStackRoute::Official { .. } => None,
+    };
     let mut entries = match route {
         CodexStackRoute::ThirdParty(row) => {
             let mut rows = codex_stack_third_party_rows(&row)?;
@@ -2941,7 +3023,11 @@ pub(crate) fn plan_codex_stack_catalog(
             }
         }
     }
-    Ok(json!({ "models": entries }))
+    let mut catalog = json!({ "models": entries });
+    if let Some(keep) = route_speed_tiers {
+        catalog["cc_switch_official_speed_tiers"] = json!(keep);
+    }
+    Ok(catalog)
 }
 
 /// Codex 按目录行的 `multi_agent_version` 决定子 agent 用哪套工具（codex-rs
@@ -2974,6 +3060,7 @@ pub(crate) fn codex_stack_third_party_rows(
         sink_row_windows(entry, &windows, true);
     }
     apply_codex_responses_lite(&mut entries, &specs, row.profile, follows_codex_default);
+    apply_codex_per_model_tiers(&mut entries, &specs, row.profile);
     Ok(entries)
 }
 
@@ -3264,10 +3351,11 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                 {
                     restored["displayName"] = json!(name);
                 }
-                official_speed_tiers |= entry
-                    .get("additional_speed_tiers")
-                    .and_then(Value::as_array)
-                    .is_some_and(|tiers| !tiers.is_empty());
+                official_speed_tiers |= entry.get("cc_switch_fast").is_none()
+                    && entry
+                        .get("additional_speed_tiers")
+                        .and_then(Value::as_array)
+                        .is_some_and(|tiers| !tiers.is_empty());
                 // Compare effort IDs, not descriptions: wording changes in the official
                 // catalog must not become sticky user overrides on recovery.
                 let efforts = |row: &Value| {
@@ -3292,6 +3380,12 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                         restored["defaultReasoningLevel"] = json!(default);
                     }
                 }
+                if let Some(lite) = entry.get("cc_switch_lite").and_then(Value::as_bool) {
+                    restored["lite"] = json!(lite);
+                }
+                if let Some(fast) = entry.get("cc_switch_fast").and_then(Value::as_bool) {
+                    restored["fast"] = json!(fast);
+                }
                 entries.push(restored);
                 continue;
             }
@@ -3299,6 +3393,12 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
 
         let mut obj = serde_json::Map::new();
         obj.insert("model".to_string(), json!(model));
+        if let Some(lite) = entry.get("cc_switch_lite").and_then(Value::as_bool) {
+            obj.insert("lite".into(), json!(lite));
+        }
+        if let Some(fast) = entry.get("cc_switch_fast").and_then(Value::as_bool) {
+            obj.insert("fast".into(), json!(fast));
+        }
 
         if let Some(display_name) = entry
             .get("display_name")
@@ -3369,7 +3469,11 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
     if let Some(model) = auto_review {
         simplified["autoReviewModel"] = json!(model);
     }
-    if official_speed_tiers {
+    if catalog
+        .get("cc_switch_official_speed_tiers")
+        .and_then(Value::as_bool)
+        .unwrap_or(official_speed_tiers)
+    {
         simplified["officialSpeedTiers"] = json!(true);
     }
     Some(simplified)

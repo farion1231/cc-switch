@@ -37,6 +37,7 @@ pub(crate) trait SyncBackend {
     fn upload<'a>(
         db: &'a Database,
         settings: &'a mut Self::Settings,
+        allow_plaintext_overwrite: bool,
     ) -> impl Future<Output = Result<Value, AppError>> + Send + 'a;
     fn download<'a>(
         db: &'a Database,
@@ -125,11 +126,14 @@ pub(crate) async fn test_connection<B: SyncBackend>(
     }))
 }
 
-pub(crate) async fn sync_upload<B: SyncBackend>(state: &AppState) -> Result<Value, String> {
+pub(crate) async fn sync_upload<B: SyncBackend>(
+    state: &AppState,
+    allow_plaintext_overwrite: bool,
+) -> Result<Value, String> {
     let db = state.db.clone();
     let mut settings = require_enabled_settings::<B>()?;
 
-    let result = run_with_sync_lock(B::upload(&db, &mut settings)).await;
+    let result = run_with_sync_lock(B::upload(&db, &mut settings, allow_plaintext_overwrite)).await;
     map_sync_result(result, |error| {
         persist_sync_error::<B>(&mut settings, error, "manual")
     })

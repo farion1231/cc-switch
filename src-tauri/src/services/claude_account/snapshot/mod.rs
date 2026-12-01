@@ -6,7 +6,8 @@
 //!
 //! 一次切换（[`check_out`]）：
 //! 1. 收回：默认槽位里现在是谁（O），就把它的账号键写回 O 的账号槽位；O 还不是 CC Switch
-//!    管的账号时，先给它建一个账号目录（[`Adopter`]）。
+//!    管的账号时，写进 O 的暂存槽位（[`layout::stash_dir`]）。不收录成账号：用户没要求就不进
+//!    账号表，暂存只为不丢掉这份登录、切换失败时能换回去（换回后删掉）。
 //! 2. 放入：默认槽位 = 原来的共享键（MCP 的 OAuth 等，属于这台电脑）+ T 的账号键。这一步
 //!    是提交点，在 Claude Code 的写锁里先比对再写（期间被 Claude Code 改过就放弃）。
 //! 3. 默认的 `.claude.json`：`oauthAccount` 换成 T 的，删掉跟账号走的缓存。
@@ -33,16 +34,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use serde_json::Value;
-
-use super::identity;
+use super::{identity, layout};
 use crate::error::AppError;
+use crate::sync_utils::MutexExt;
 use store::{CredentialStore, Slot};
 
 pub use files::backup_dir;
 pub use recover::recover;
 pub use state::{confirm, load_state, update_state, Journal, State, Step};
-pub use switch::{check_out, replace_live, vacate};
+pub use switch::{check_back, check_out, replace_live, vacate};
 
 #[cfg(test)]
 use creds::{account_fingerprint, login_expiry, merge};
@@ -197,12 +197,6 @@ pub fn note_login_expiry(data_dir: &Path, account: &str, config_dir: &Path) {
     });
 }
 
-/// 默认槽位里的登录属于一个还没收录的账号时，给它建账号目录并收录，返回目录。
-/// `profile` 是默认 `.claude.json` 里的 `oauthAccount`。
-pub trait Adopter {
-    fn adopt(&self, identity: &identity::Identity, profile: &Value) -> Result<PathBuf, AppError>;
-}
-
 /// 账号 key → 本机账号目录（已收录的）。
 pub trait Accounts {
     fn dir_of(&self, account: &str) -> Option<PathBuf>;
@@ -214,7 +208,6 @@ pub struct Ctx<'a> {
     pub default: Slot,
     pub store: &'a dyn CredentialStore,
     pub accounts: &'a dyn Accounts,
-    pub adopter: &'a dyn Adopter,
 }
 
 /// 切换的结果。
@@ -223,11 +216,53 @@ pub enum Outcome {
     /// 默认槽位里本来就是 T
     AlreadyLive,
     Switched {
-        /// 原来默认槽位里的号刚被收录成新账号（第一次切换时常见）
-        adopted: Option<String>,
-        /// 原来默认槽位里的号和它被收回到的目录：后面的步骤失败时用它切回去
+        /// 原来默认槽位里的号和它被收回到的目录（账号目录或暂存槽位）：后面的步骤失败时用它切回去
         previous: Option<(String, PathBuf)>,
     },
+}
+
+/// 账号 `account`（没收录的）暂存着的登录目录：目录在、资料认得出是它时才有。
+pub fn stashed_dir(data_dir: &Path, account: &str) -> Option<PathBuf> {
+    let dir = layout::stash_dir(data_dir, account);
+    let profile = files::read_profile(&Slot::Account(dir.clone()).global_config())?;
+    let found = identity::identity_from_profile(&profile)?;
+    (found.key == account).then_some(dir)
+}
+
+/// 删掉一个暂存槽位：凭据（含它的备份槽位）和整个暂存目录。切换失败换回原来的号之后用。
+/// `dir` 不是暂存槽位时什么都不做。
+fn discard_stash(ctx: &Ctx<'_>, dir: &Path) -> Result<(), AppError> {
+    let _serial = SWITCH.lock_recover();
+    remove_stash(ctx.store, ctx.data_dir, dir)
+}
+
+/// 账号 `account` 正式收录成账号之后：它要是还有暂存着的登录，删掉（尽力而为，失败只记日志）。
+pub fn discard_stash_of(data_dir: &Path, account: &str) {
+    let dir = layout::stash_dir(data_dir, account);
+    if !dir.is_dir() {
+        return;
+    }
+    let _serial = SWITCH.lock_recover();
+    if let Err(error) = remove_stash(store::platform_store().as_ref(), data_dir, &dir) {
+        log::warn!("[ClaudeAccount] 删除暂存的登录失败: {error}");
+    } else {
+        log::info!("[ClaudeAccount] 账号已收录，删掉它暂存的登录");
+    }
+}
+
+fn remove_stash(store: &dyn CredentialStore, data_dir: &Path, dir: &Path) -> Result<(), AppError> {
+    if !layout::is_stash_dir(data_dir, dir) {
+        return Ok(());
+    }
+    store.delete(&Slot::Account(files::backup_dir(dir)))?;
+    store.delete(&Slot::Account(dir.to_path_buf()))?;
+    // 外层是 `<暂存根>/<hash>`，里面只有这个槽位和它的备份
+    let home = dir.parent().unwrap_or(dir);
+    match std::fs::remove_dir_all(home) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(AppError::io(home, source)),
+    }
 }
 
 #[cfg(test)]

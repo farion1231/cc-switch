@@ -451,9 +451,9 @@ impl AppType {
             AppType::Agy => AppSpec {
                 id: "agy",
                 additive: false,
-                local_proxy: false,
-                route_mode: false,
-                stack: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: true,
             },
             AppType::Omp => AppSpec {
                 id: "omp",
@@ -497,6 +497,31 @@ impl AppType {
         self.spec().id
     }
 
+    /// 应用全称（产品名，不翻译）。Claude 与 Claude Desktop、Pi 与 Oh My Pi
+    /// 必须能区分，用户可见的错误文案和托盘菜单都用它，不要另建映射。
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            AppType::Claude => "Claude Code",
+            AppType::ClaudeDesktop => "Claude Desktop",
+            AppType::Codex => "Codex",
+            AppType::Gemini => "Gemini CLI",
+            AppType::GrokBuild => "Grok Build",
+            AppType::OpenCode => "OpenCode",
+            AppType::OpenClaw => "OpenClaw",
+            AppType::Hermes => "Hermes",
+            AppType::Pi => "Pi",
+            AppType::Mcode => "MiniMax Code",
+            AppType::Kimi => "Kimi Code",
+            AppType::Dsh => "DeepSeek Harness",
+            AppType::WorkBuddy => "WorkBuddy",
+            AppType::Agy => "Antigravity",
+            AppType::Omp => "Oh My Pi",
+            AppType::Copilot => "Copilot CLI",
+            AppType::Codebuddy => "CodeBuddy",
+            AppType::ZCode => "ZCode",
+        }
+    }
+
     /// 所有应用，按默认顺序
     pub const ALL: [AppType; 18] = [
         AppType::Claude,
@@ -521,6 +546,32 @@ impl AppType {
 
     pub fn all() -> impl Iterator<Item = AppType> {
         Self::ALL.into_iter()
+    }
+
+    /// 按设置里的 `appOrder` 排好的全部应用（与前端 `orderAppIds` 同一规则）：保存的 ID
+    /// 依次在前，不认识的和重复的忽略；没保存的应用插在默认顺序里它前一个应用之后，
+    /// 前面都没有就放最前。
+    pub fn ordered(saved: Option<&[String]>) -> Vec<AppType> {
+        let mut ordered: Vec<AppType> = Vec::with_capacity(Self::ALL.len());
+        for id in saved.unwrap_or_default() {
+            if let Some(app) = Self::ALL.iter().find(|app| app.as_str() == id) {
+                if !ordered.contains(app) {
+                    ordered.push(app.clone());
+                }
+            }
+        }
+        for (index, app) in Self::ALL.iter().enumerate() {
+            if ordered.contains(app) {
+                continue;
+            }
+            let at = Self::ALL[..index]
+                .iter()
+                .rev()
+                .find_map(|prev| ordered.iter().position(|o| o == prev))
+                .map_or(0, |pos| pos + 1);
+            ordered.insert(at, app.clone());
+        }
+        ordered
     }
 }
 

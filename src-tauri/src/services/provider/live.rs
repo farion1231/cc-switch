@@ -484,10 +484,14 @@ pub(crate) fn write_live_for_state(
         super::grok_direct::reapply(state, Some(provider), provider)?;
         return Ok(());
     }
-    if matches!(app_type, AppType::Agy | AppType::Copilot) {
-        // Antigravity 的卡只作用于它打开的终端，全量同步不写真实 settings.json。Copilot 自带
-        // 模型卡只经「添加 / 编辑」写进 providers.json（文件里的条目归 Copilot，列表从文件读回），
-        // 全量同步不重写它；官方卡从不写文件。
+    if matches!(app_type, AppType::Agy) {
+        // Antigravity 同理：只替换 config.json 的网关块，不换登录。
+        super::agy_direct::reapply(db, Some(provider), provider)?;
+        return Ok(());
+    }
+    if matches!(app_type, AppType::Copilot) {
+        // Copilot 自带模型卡只经「添加 / 编辑」写进 providers.json（文件里的条目归 Copilot，
+        // 列表从文件读回），全量同步不重写它；官方卡从不写文件。
         return Ok(());
     }
 
@@ -1310,7 +1314,14 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
             })
         }
         AppType::Agy => {
-            let live = crate::agy_config::read_live_settings()?;
+            // 只装了桌面版、从没跑过 agy CLI 时没有 settings.json：没什么可导入，不报错。
+            let live = match crate::agy_config::read_live_settings() {
+                Err(AppError::Localized {
+                    key: "agy.config.missing",
+                    ..
+                }) => return Ok(false),
+                other => other?,
+            };
             // agy 首次启动就会写出空的 settings.json；没有 Key、端点、模型的配置
             // 不是用户的供应商，不导入。
             if !crate::agy_config::has_managed_content(&live) {
@@ -1374,8 +1385,15 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
             } else {
                 "custom"
             }
-        } else if matches!(app_type, AppType::Agy | AppType::Copilot) {
-            // Key 只在进程环境里，从不落盘：从 live 导入的一定是客户端自己的登录。
+        } else if matches!(app_type, AppType::Agy) {
+            // config.json 里有网关（带 Key）的导入成第三方卡，否则是 agy 自己的登录。
+            if crate::agy_config::has_gateway_key(&provider.settings_config) {
+                "custom"
+            } else {
+                "official"
+            }
+        } else if matches!(app_type, AppType::Copilot) {
+            // 从 live 导入的一定是 Copilot 自己的登录。
             "official"
         } else {
             "custom"

@@ -237,6 +237,34 @@ describe("Auth Center account groups", () => {
     expect(screen.getByRole("combobox")).toBeInTheDocument();
     expect(screen.queryByTestId("xai-quota")).not.toBeInTheDocument();
   });
+
+  it("forwards helpSide and updated help copy to HelpTip", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<CopilotAuthSection helpSide="top" />);
+
+    await user.click(
+      screen.getByRole("button", { name: "GitHub Copilot 账号怎么用" }),
+    );
+    const copilotTip = await screen.findByRole("tooltip");
+    expect(copilotTip).toHaveAttribute("data-side", "top");
+    expect(copilotTip).toHaveTextContent(/Codex/);
+    expect(copilotTip).toHaveTextContent(/Copilot CLI/);
+
+    rerender(<CodexOAuthSection showAccountQuota helpSide="top" />);
+    await user.click(
+      screen.getByRole("button", { name: "ChatGPT 账号怎么用" }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveAttribute(
+      "data-side",
+      "top",
+    );
+
+    rerender(<XaiOAuthSection mode="manage" helpSide="bottom" />);
+    await user.click(screen.getByRole("button", { name: "xAI 账号怎么用" }));
+    const xaiTip = await screen.findByRole("tooltip");
+    expect(xaiTip).toHaveAttribute("data-side", "bottom");
+    expect(xaiTip).toHaveTextContent(/Grok Build/);
+  });
 });
 
 describe("subscriptionQuotaState", () => {
@@ -413,6 +441,57 @@ describe("AccountQuotaColumn", () => {
       "whitespace-nowrap",
     );
     expect(valueCell).not.toHaveClass("truncate");
+  });
+
+  it("keeps long note text within the static column and exposes it via title", async () => {
+    const { AccountQuotaColumn } = await import(
+      "@/components/settings/auth/AccountQuota"
+    );
+    const longNote = "Wechsle zu diesem Konto, um sein Kontingent abzufragen";
+    const { container, rerender } = render(
+      <AccountQuotaColumn
+        login="me@example.com"
+        loading={false}
+        onRefresh={vi.fn()}
+        state={{ kind: "note", text: longNote }}
+      />,
+    );
+
+    expect(container.querySelector(".auth-quota-col")).toHaveClass(
+      "auth-quota-col-static",
+    );
+    const note = screen.getByText(longNote);
+    expect(note).toHaveAttribute("title", longNote);
+    expect(note).toHaveClass(
+      "me-[calc(var(--auth-quota-reset)+var(--auth-quota-gap))]",
+      "max-w-[calc(100%-var(--auth-quota-reset)-var(--auth-quota-gap))]",
+      "truncate",
+      "self-end",
+    );
+    expect(note).not.toHaveClass("max-w-full");
+
+    rerender(
+      <AccountQuotaColumn
+        login="me@example.com"
+        loading={false}
+        onRefresh={vi.fn()}
+        state={null}
+        idle
+      />,
+    );
+
+    expect(container.querySelector(".auth-quota-col")).toHaveClass(
+      "auth-quota-col-static",
+    );
+    const idleNote = screen.getByText("quota.manualIdle");
+    expect(idleNote).toHaveAttribute("title", "quota.manualIdle");
+    expect(idleNote).toHaveClass(
+      "me-[calc(var(--auth-quota-reset)+var(--auth-quota-gap))]",
+      "max-w-[calc(100%-var(--auth-quota-reset)-var(--auth-quota-gap))]",
+      "truncate",
+      "self-end",
+    );
+    expect(idleNote).not.toHaveClass("max-w-full");
   });
 
   it("keeps the last-updated text while refreshing so the quota bar does not shift", async () => {
