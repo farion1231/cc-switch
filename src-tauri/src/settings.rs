@@ -165,6 +165,9 @@ pub struct WebDavSyncSettings {
     pub remote_root: String,
     #[serde(default = "default_profile")]
     pub profile: String,
+    /// 云数据加密密钥（留空则不加密）
+    #[serde(default)]
+    pub encryption_key: String,
     #[serde(default)]
     pub status: WebDavSyncStatus,
 }
@@ -179,6 +182,7 @@ impl Default for WebDavSyncSettings {
             password: String::new(),
             remote_root: default_remote_root(),
             profile: default_profile(),
+            encryption_key: String::new(),
             status: WebDavSyncStatus::default(),
         }
     }
@@ -249,6 +253,9 @@ pub struct S3SyncSettings {
     /// inferred) survives reopening the page (#6663).
     #[serde(default)]
     pub preset: String,
+    /// 云数据加密密钥（留空则不加密）
+    #[serde(default)]
+    pub encryption_key: String,
     #[serde(default)]
     pub status: WebDavSyncStatus,
 }
@@ -266,6 +273,7 @@ impl Default for S3SyncSettings {
             remote_root: default_remote_root(),
             profile: default_profile(),
             preset: String::new(),
+            encryption_key: String::new(),
             status: WebDavSyncStatus::default(),
         }
     }

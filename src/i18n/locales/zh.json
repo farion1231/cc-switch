@@ -738,6 +738,12 @@
       "profile": "同步配置名",
       "autoSync": "自动同步",
       "autoSyncHint": "开启后每次数据库变更都会自动上传到 WebDAV。",
+      "encryptionKey": "云数据加密密钥",
+      "encryptionKeyHint": "上传前加密云端同步数据；留空则以明文存储",
+      "encryptionKeyPlaceholder": "输入加密密钥（可选）",
+      "encryptionKeyMismatch": "当前设备的云数据加密密钥与远端加密数据不匹配，请填写与其他设备一致的加密密钥。",
+      "encryptionMissingKey": "远端同步数据已加密，请先填写云数据加密密钥。",
+      "encryptionUnsupported": "远端同步数据使用了不受支持或无效的加密格式，请升级 CC Switch 后重试。",
       "test": "测试连接",
       "testing": "测试中...",
       "testSuccess": "连接成功",
@@ -811,6 +817,8 @@
         "dbCompat": "数据库兼容层",
         "warning": "将覆盖云端已有的同步数据",
         "legacyNotice": "检测到旧版云端路径数据。本次上传将写入新路径 v2/db-v6，不会覆盖旧路径。",
+        "plaintextDowngradeWarning": "远端同步数据当前已加密，但本机未配置加密密钥。继续上传将用明文覆盖远端加密数据。",
+        "plaintextDowngradeCheckbox": "我已了解风险，确认用明文覆盖远端已加密的数据",
         "confirm": "确认上传"
       }
     },

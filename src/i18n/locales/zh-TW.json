@@ -738,6 +738,12 @@
       "profile": "同步設定名稱",
       "autoSync": "自動同步",
       "autoSyncHint": "開啟後每次資料庫變更都會自動上傳至 WebDAV。",
+      "encryptionKey": "雲端資料加密金鑰",
+      "encryptionKeyHint": "上傳前加密雲端同步資料；留空則以明文儲存",
+      "encryptionKeyPlaceholder": "輸入加密金鑰（選填）",
+      "encryptionKeyMismatch": "目前裝置的雲端資料加密金鑰與遠端加密資料不相符，請輸入與其他裝置一致的加密金鑰。",
+      "encryptionMissingKey": "遠端同步資料已加密，請先輸入雲端資料加密金鑰。",
+      "encryptionUnsupported": "遠端同步資料使用了不支援或無效的加密格式，請升級 CC Switch 後重試。",
       "test": "測試連線",
       "testing": "測試中...",
       "testSuccess": "連線成功",
@@ -811,6 +817,8 @@
         "dbCompat": "資料庫相容層",
         "warning": "將覆寫雲端已有的同步資料",
         "legacyNotice": "檢測到舊版雲端路徑資料。本次上傳將寫入新路徑 v2/db-v6，不會覆寫舊路徑。",
+        "plaintextDowngradeWarning": "遠端同步資料目前已加密，但本機未設定加密金鑰。繼續上傳將以明文覆寫遠端加密資料。",
+        "plaintextDowngradeCheckbox": "我已了解風險，確認以明文覆寫遠端已加密的資料",
         "confirm": "確認上傳"
       }
     },
