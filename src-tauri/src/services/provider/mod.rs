@@ -4987,6 +4987,43 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn deleting_current_omo_provider_keeps_the_row_when_config_removal_fails() {
+        with_test_home(|state, home| {
+            let provider = opencode_omo_provider("omo-current", "omo");
+            state
+                .db
+                .save_provider(&AppType::OpenCode, &provider)
+                .unwrap_or_else(|err| panic!("seed current omo provider: {err}"));
+            state
+                .db
+                .set_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .unwrap_or_else(|err| panic!("set current omo provider: {err}"));
+
+            // 坏掉的 opencode.json 让删除 OMO 配置时同步 plugin 失败。
+            let opencode_dir = home.join(".config").join("opencode");
+            fs::create_dir_all(&opencode_dir).expect("create opencode dir");
+            fs::write(opencode_dir.join("opencode.json"), "{broken").expect("break opencode.json");
+
+            ProviderService::delete(state, AppType::OpenCode, &provider.id)
+                .expect_err("delete should fail when the OMO config cannot be removed");
+
+            assert!(
+                state
+                    .db
+                    .get_provider_by_id(&provider.id, &AppType::OpenCode)
+                    .expect("query omo provider")
+                    .is_some(),
+                "row must survive a failed config removal"
+            );
+            assert!(state
+                .db
+                .is_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .expect("query omo current flag"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn update_current_omo_variant_does_not_persist_database_when_file_write_fails() {
         with_test_home(|state, home| {
             let provider = opencode_omo_provider("omo-current", "omo");
@@ -7221,9 +7258,22 @@ impl ProviderService {
                         state
                             .db
                             .is_omo_provider_current(&app_type, id, variant.category)?;
-                    state.db.delete_provider(&app_type, id)?;
+                    // 先删 live（失败时 delete_config_file 自己回滚），再删记录；删记录失败时
+                    // 行还在、仍是当前，按它把配置写回去，两边保持一致。
                     if was_current {
                         crate::services::OmoService::delete_config_file(variant)?;
+                    }
+                    if let Err(err) = state.db.delete_provider(&app_type, id) {
+                        if was_current {
+                            if let Err(restore_err) =
+                                crate::services::OmoService::write_config_to_file(state, variant)
+                            {
+                                log::warn!(
+                                    "删除 OMO 供应商记录失败后写回配置也失败: {restore_err}"
+                                );
+                            }
+                        }
+                        return Err(err);
                     }
                     return Ok(());
                 }
