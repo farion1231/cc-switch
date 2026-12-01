@@ -424,6 +424,111 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
+    fn reads_multica_codex_rollouts_without_duplicating_or_deleting_them() {
+        let home = crate::test_support::TestHome::new();
+        let codex_home = home.path().join(".codex");
+        let native = codex_home.join("sessions");
+        let store = codex_home.join("multica-sessions/default/agent/issue");
+        let workspace = home.path().join("multica_workspaces");
+        let _env = crate::test_support::EnvVars::new().remove("MULTICA_WORKSPACES_ROOT");
+        let task = workspace.join("project-123/task-456");
+        let local = task.join("codex-home/sessions/2026/11/22");
+        let unrelated = task.join("workdir/checkout");
+        for dir in [&native, &store, &local, &unrelated] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let shared = native.join("rollout-existing.jsonl");
+        write_codex_session(&shared, "existing");
+        std::fs::hard_link(&shared, store.join("rollout-existing.jsonl")).unwrap();
+        let persistent = store.join("rollout-issue.jsonl");
+        write_codex_session(&persistent, "issue");
+        let task_local = local.join("rollout-task.jsonl");
+        write_codex_session(&task_local, "task");
+        let other = unrelated.join("rollout-unrelated.jsonl");
+        write_codex_session(&other, "unrelated");
+        let config = task.join("codex-home/auth.json");
+        std::fs::write(&config, "{}").unwrap();
+
+        let sessions = codex::scan_sessions();
+        assert_eq!(sessions.len(), 3);
+        let native_session = sessions
+            .iter()
+            .find(|s| s.session_id == "existing")
+            .unwrap();
+        assert_eq!(
+            native_session.source_path.as_deref().map(Path::new),
+            Some(shared.as_path())
+        );
+        assert_eq!(
+            native_session.resume_command.as_deref(),
+            Some("codex resume existing")
+        );
+        for (id, path) in [("issue", persistent), ("task", task_local)] {
+            let meta = sessions.iter().find(|s| s.session_id == id).unwrap();
+            assert!(meta.resume_command.is_none());
+            let source = meta.source_path.as_deref().unwrap();
+            assert_eq!(Path::new(source), path);
+            let read = load_transcript("codex", source).unwrap();
+            assert_eq!(read.transcript.messages[0].content, "hello");
+            assert!(delete_session("codex", id, source).is_err());
+            assert!(path.is_file());
+        }
+        for path in [&other, &config] {
+            assert!(content::validate_source("codex", path.to_str().unwrap()).is_err());
+        }
+
+        // Multica can move its workspace tree; a stale reader can also outlive
+        // Codex converting the selected rollout to its compressed sibling.
+        let relocated = home.path().join("separate-workspaces");
+        std::fs::rename(&workspace, &relocated).unwrap();
+        let _override =
+            crate::test_support::EnvVars::new().set("MULTICA_WORKSPACES_ROOT", &relocated);
+        let plain = relocated
+            .join("project-123/task-456/codex-home/sessions/2026/11/22/rollout-task.jsonl");
+        let compressed = plain.with_extension("jsonl.zst");
+        let encoded = zstd::stream::encode_all(std::fs::File::open(&plain).unwrap(), 3).unwrap();
+        std::fs::write(&compressed, encoded).unwrap();
+        std::fs::remove_file(&plain).unwrap();
+        // Once two same-ID files are independent, both transcripts are useful.
+        let fork = store.join("rollout-existing.jsonl");
+        std::fs::remove_file(&fork).unwrap();
+        let continued = std::fs::read_to_string(&shared)
+            .unwrap()
+            .replace("hello", "continued in Multica");
+        std::fs::write(&fork, continued).unwrap();
+        let sessions = codex::scan_sessions();
+        assert_eq!(
+            sessions
+                .iter()
+                .filter(|s| s.session_id == "existing")
+                .count(),
+            2
+        );
+        assert_eq!(
+            load_transcript("codex", fork.to_str().unwrap())
+                .unwrap()
+                .transcript
+                .messages[0]
+                .content,
+            "continued in Multica"
+        );
+        let meta = sessions.iter().find(|s| s.session_id == "task").unwrap();
+        assert_eq!(
+            meta.source_path.as_deref().map(Path::new),
+            Some(compressed.as_path())
+        );
+        assert_eq!(
+            load_transcript("codex", plain.to_str().unwrap())
+                .unwrap()
+                .transcript
+                .messages[0]
+                .content,
+            "hello"
+        );
+    }
+
+    #[test]
     fn accepts_source_path_under_any_allowed_provider_root() {
         let active_root = tempdir().expect("active root");
         let archived_root = tempdir().expect("archived root");

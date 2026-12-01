@@ -1581,6 +1581,7 @@
     "selectSessionLabel": "Выбрать {{title}}",
     "agyDeleteHint": "Удалите эту сессию в Antigravity, чтобы заодно удалить её состояние выполнения",
     "mcodeDeleteHint": "Удалите её в MiniMax Code",
+    "multicaSessionHint": "В CC Switch этот сеанс Multica доступен только для чтения.",
     "codebuddyDeleteHint": "Управляйте этим сессией в CodeBuddy: фоновые задачи, участники команды и история файлов ссылаются на его журнал",
     "zcodeDeleteHint": "Удалите эту сессию в ZCode, чтобы история и записи об использовании оставались согласованными",
     "groupMeta": "Сессий: {{count}} · {{time}}",

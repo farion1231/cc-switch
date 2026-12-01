@@ -19,6 +19,27 @@ const stubUserAgent = (userAgent: string) =>
   vi.stubGlobal("navigator", { userAgent });
 
 describe("session utils", () => {
+  it("leaves Multica-managed Codex logs read-only in either storage layout", () => {
+    for (const sourcePath of [
+      "/home/u/.codex/multica-sessions/default/agent/issue/rollout-1.jsonl",
+      "C:\\runs\\project\\task\\codex-home\\sessions\\2026\\11\\22\\rollout-1.jsonl.zst",
+    ]) {
+      const session = { providerId: "codex", sessionId: "1", sourcePath };
+      expect(canDeleteSession(session)).toBe(false);
+      expect(nativeDeleteHintKey(session)).toBe(
+        "sessionManager.multicaSessionHint",
+      );
+    }
+    expect(
+      canDeleteSession({
+        providerId: "codex",
+        sessionId: "1",
+        sourcePath: "/home/u/.codex/sessions/rollout-1.jsonl",
+        resumeCommand: "codex resume 1",
+      }),
+    ).toBe(true);
+  });
+
   it("lets Antigravity CLI sessions be deleted but keeps IDE, ACP, and index-only ones native", () => {
     const agy = (sourcePath?: string): SessionMeta => ({
       providerId: "agy",

@@ -1,3 +1,5 @@
+pub(crate) mod multica;
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -60,9 +62,11 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
 
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let roots = session_roots();
-    scan_sessions_in_roots_with_titles_and_status(&roots, &load_thread_titles(), status)
+    let external = multica::rollout_files(status);
+    scan_sessions_in_roots_with_titles_and_status(&roots, &load_thread_titles(), external, status)
 }
 
+/// Native roots are also used for deletion and in-place rollout compression.
 pub fn session_roots() -> Vec<PathBuf> {
     let config_dir = get_codex_config_dir();
     vec![
@@ -82,23 +86,53 @@ fn scan_sessions_in_roots_with_titles(
     roots: &[PathBuf],
     thread_titles: &HashMap<String, String>,
 ) -> Vec<SessionMeta> {
-    scan_sessions_in_roots_with_titles_and_status(roots, thread_titles, &mut ScanStatus::default())
+    scan_sessions_in_roots_with_titles_and_status(
+        roots,
+        thread_titles,
+        Vec::new(),
+        &mut ScanStatus::default(),
+    )
 }
 
 fn scan_sessions_in_roots_with_titles_and_status(
     roots: &[PathBuf],
     thread_titles: &HashMap<String, String>,
+    external: Vec<PathBuf>,
     status: &mut ScanStatus,
 ) -> Vec<SessionMeta> {
     let mut files = Vec::new();
     for root in roots {
         collect_jsonl_files_with_status(root, &mut files, status);
     }
+    let has_external = !external.is_empty();
+    files.extend(external);
     let files = codex_rollout_file::dedupe_siblings(files);
 
     // 缓存里只放文件本身解析出的结果；线程标题来自外部索引 / 数据库，
     // 每轮重新读取后再覆盖上去，和逐个调用 parse_session_with_titles 等价。
     let mut sessions = PARSE_CACHE.scan_with_status(files, scan_session_file, status);
+    if has_external {
+        // Multica may hard-link a native rollout on resume. Prefer its native
+        // entry, but keep independent files if the two histories have diverged.
+        let mut paths_by_id: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        sessions.retain_mut(|session| {
+            let Some(path) = session.source_path.as_deref().map(Path::new) else {
+                return true;
+            };
+            let seen = paths_by_id.entry(session.session_id.clone()).or_default();
+            if !roots.iter().any(|root| path.starts_with(root)) {
+                session.resume_command = None;
+                if seen
+                    .iter()
+                    .any(|other| same_file::is_same_file(other, path).unwrap_or(false))
+                {
+                    return false;
+                }
+            }
+            seen.push(path.to_owned());
+            true
+        });
+    }
     for meta in &mut sessions {
         if let Some(title) = thread_titles.get(&meta.session_id) {
             meta.title = Some(truncate_summary(title, TITLE_MAX_CHARS));
@@ -2331,6 +2365,7 @@ mod tests {
         let sessions = scan_sessions_in_roots_with_titles_and_status(
             &[temp.path().to_path_buf()],
             &HashMap::new(),
+            Vec::new(),
             &mut failed,
         );
         assert!(sessions.is_empty());
@@ -2345,6 +2380,7 @@ mod tests {
         let sessions = scan_sessions_in_roots_with_titles_and_status(
             &[temp.path().to_path_buf()],
             &HashMap::new(),
+            Vec::new(),
             &mut recovered,
         );
         assert!(!recovered.incomplete);

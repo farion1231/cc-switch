@@ -117,7 +117,14 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
         _ => {
             let roots = provider_roots(provider_id)?;
             let source = codex_source_or_sibling(provider_id, Path::new(source_path));
-            let (root, path) = resolve_under_roots(provider_id, &source, &roots)?;
+            let native = resolve_under_roots(provider_id, &source, &roots);
+            let (root, path) = if provider_id == "codex" {
+                native.or_else(|error| {
+                    super::providers::codex::multica::resolve_source(&source).ok_or(error)
+                })
+            } else {
+                native
+            }?;
             SourceLocation::Path { path, root }
         }
     };

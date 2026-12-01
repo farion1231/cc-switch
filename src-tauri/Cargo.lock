@@ -811,6 +811,7 @@ dependencies = [
  "rust_decimal",
  "rustls",
  "rustls-native-certs",
+ "same-file",
  "secret-service",
  "serde",
  "serde_json",

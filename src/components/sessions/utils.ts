@@ -35,7 +35,12 @@ export const isSessionAppId = (value: string): value is SessionAppId =>
 /** 「会话记录在哪里」对话框：各来源的默认位置（改过配置目录的按改过的读）。 */
 export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   claude: ["~/.claude/projects"],
-  codex: ["~/.codex/sessions", "~/.codex/archived_sessions"],
+  codex: [
+    "~/.codex/sessions",
+    "~/.codex/archived_sessions",
+    "~/.codex/multica-sessions/<profile>/<agent>/<conversation>",
+    "~/multica_workspaces/<workspace>/<task>/codex-home/sessions",
+  ],
   gemini: ["~/.gemini/tmp/<project>/chats"],
   grokbuild: ["~/.grok/sessions", "~/.grok/archived_sessions"],
   opencode: ["~/.local/share/opencode"],
@@ -80,12 +85,23 @@ const agyDeleteBlocked = (session: SessionMeta) =>
 /** 不能在 CC Switch 里删除时，提示去哪里删的文案 key。 */
 export const nativeDeleteHintKey = (
   session: SessionMeta,
-): string | undefined =>
-  session.providerId === "agy"
-    ? agyDeleteBlocked(session)
+): string | undefined => {
+  if (
+    session.providerId === "codex" &&
+    !session.resumeCommand &&
+    /[\\/](?:multica-sessions|codex-home[\\/]sessions)[\\/]/.test(
+      session.sourcePath ?? "",
+    )
+  ) {
+    return "sessionManager.multicaSessionHint";
+  }
+  if (session.providerId === "agy") {
+    return agyDeleteBlocked(session)
       ? "sessionManager.agyDeleteHint"
-      : undefined
-    : NATIVE_DELETE_HINT_KEYS[session.providerId];
+      : undefined;
+  }
+  return NATIVE_DELETE_HINT_KEYS[session.providerId];
+};
 
 export const canDeleteSession = (session: SessionMeta) =>
   Boolean(session.sourcePath) && !nativeDeleteHintKey(session);
