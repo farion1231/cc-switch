@@ -146,6 +146,7 @@ interface UnifiedMcpPanelProps {
 interface ImportReport {
   added: string[];
   hadExisting: boolean;
+  dshHomeCount: number | null;
   error?: string;
 }
 
@@ -532,6 +533,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   const handleImport = async () => {
     if (!beginWrite()) return;
     const before = new Set(Object.keys(serversMap ?? {}));
+    const dshHome = mcpApi.countDshHomeEntries().catch(() => null);
     let error: string | undefined;
     try {
       await importMutation.mutateAsync();
@@ -540,12 +542,17 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
       error = extractErrorMessage(err) || String(err);
     }
     try {
-      const { data } = await refetch();
+      const [{ data }, dshHomeCount] = await Promise.all([refetch(), dshHome]);
       const added = Object.keys(data ?? {})
         .filter((id) => !before.has(id))
         .sort();
       setImportFilesOpen(false);
-      setImportReport({ added, hadExisting: before.size > 0, error });
+      setImportReport({
+        added,
+        hadExisting: before.size > 0,
+        dshHomeCount,
+        error,
+      });
     } finally {
       endWrite();
     }
@@ -1188,6 +1195,15 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
               {importReport.hadExisting && (
                 <p className="m-0 text-body text-fg-2">
                   {t("mcpPage.import.sameName")}
+                </p>
+              )}
+              {importReport.dshHomeCount !== 0 && (
+                <p className="m-0 text-body text-fg-2">
+                  {importReport.dshHomeCount === null
+                    ? t("mcpPage.import.dshHomeUnreadable")
+                    : t("mcpPage.import.dshHomeCount", {
+                        count: importReport.dshHomeCount,
+                      })}
                 </p>
               )}
             </div>

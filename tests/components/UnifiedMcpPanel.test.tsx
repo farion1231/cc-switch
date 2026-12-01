@@ -6,6 +6,7 @@ import {
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "i18next";
 
 import { http, HttpResponse } from "msw";
 import UnifiedMcpPanel from "@/components/mcp/UnifiedMcpPanel";
@@ -734,6 +735,36 @@ describe("UnifiedMcpPanel", () => {
     );
     expect(mocks.importServers).toHaveBeenCalled();
     expect(screen.getByText("mcpPage.import.added")).toBeInTheDocument();
+  });
+
+  it("reports unmanaged DSH home entries even when another app fails to import", async () => {
+    mocks.visibleApps = ["dsh"];
+    mocks.importServers.mockRejectedValue(new Error("codex: invalid TOML"));
+    server.use(
+      http.post("http://tauri.local/count_dsh_home_mcp_entries", () =>
+        HttpResponse.json(2),
+      ),
+    );
+    const translate = vi.spyOn(i18n, "t");
+    try {
+      renderPanel();
+      await userEvent.click(
+        screen.getAllByRole("button", { name: "mcpPage.importFromApps" })[0],
+      );
+      expect(
+        await screen.findByText("mcpPage.import.none"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("codex: invalid TOML")).toBeInTheDocument();
+      expect(
+        screen.getByText("mcpPage.import.dshHomeCount"),
+      ).toBeInTheDocument();
+      expect(translate).toHaveBeenCalledWith(
+        "mcpPage.import.dshHomeCount",
+        expect.objectContaining({ count: 2 }),
+      );
+    } finally {
+      translate.mockRestore();
+    }
   });
 
   it("locks navigation while the editor page is saving", async () => {

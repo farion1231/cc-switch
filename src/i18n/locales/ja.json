@@ -4897,7 +4897,9 @@
       "filesTitle": "読み込んだファイル",
       "claudeNote": "（トップレベルの mcpServers）",
       "codebuddyNote": "（.mcp.json → mcp.json → ~/.codebuddy.json の順で最初に見つかったファイル）",
-      "dshNote": "（初期化済みのすべての profile に書き込みます：web、desktop、headless、acp。ホームレベルの ~/.dsh/cordis.patch.yml は読み書きしません。そこにある MCP はそのファイルで管理してください）",
+      "dshHomeCount": "DeepSeek Harness の $DSH_HOME/cordis.patch.yml に別途管理されている MCP エントリが {{count}} 件あります。",
+      "dshHomeUnreadable": "DeepSeek Harness の $DSH_HOME/cordis.patch.yml を読み込めず、MCP エントリ数を確認できませんでした。",
+      "dshNote": "（web、desktop と、初期化済みの headless、acp プロファイルからインポートします。ホームレベルの MCP は $DSH_HOME/cordis.patch.yml で管理してください）",
       "ok": "OK"
     },
     "templateLabels": {

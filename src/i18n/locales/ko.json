@@ -4898,7 +4898,9 @@
       "claudeNote": " (최상위 mcpServers)",
       "codebuddyNote": " (.mcp.json, mcp.json, ~/.codebuddy.json 중 처음 존재하는 파일)",
       "ok": "확인",
-      "dshNote": " (초기화된 모든 프로필에 기록: web, desktop, headless, acp. 홈 수준의 ~/.dsh/cordis.patch.yml은 읽거나 쓰지 않으므로, 그 안의 MCP는 해당 파일에서 관리하세요)"
+      "dshHomeCount": "DeepSeek Harness의 $DSH_HOME/cordis.patch.yml에서 별도로 관리하는 MCP 항목이 {{count}}개 있습니다.",
+      "dshHomeUnreadable": "DeepSeek Harness의 $DSH_HOME/cordis.patch.yml을 읽을 수 없어 MCP 항목 수를 확인할 수 없습니다.",
+      "dshNote": " (web, desktop 및 초기화된 headless, acp 프로필에서 가져옵니다. 홈 수준의 MCP 항목은 $DSH_HOME/cordis.patch.yml에서 관리하세요)"
     },
     "templateLabels": {
       "sequential-thinking": "순차적 사고"

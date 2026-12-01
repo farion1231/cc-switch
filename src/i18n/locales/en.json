@@ -4897,7 +4897,9 @@
       "filesTitle": "Which files were read",
       "claudeNote": " (top-level mcpServers)",
       "codebuddyNote": " (the first existing of .mcp.json, mcp.json, ~/.codebuddy.json)",
-      "dshNote": " (written to every initialized profile: web, desktop, headless, acp. The home-level ~/.dsh/cordis.patch.yml is neither read nor written; manage the MCP servers in it there)",
+      "dshHomeCount": "MCP entries managed separately in DeepSeek Harness’s $DSH_HOME/cordis.patch.yml: {{count}}.",
+      "dshHomeUnreadable": "Couldn’t read DeepSeek Harness’s $DSH_HOME/cordis.patch.yml to count its MCP entries.",
+      "dshNote": " (imported from web, desktop and any initialized headless or acp profiles. Manage home-level MCP entries in $DSH_HOME/cordis.patch.yml)",
       "ok": "Got it"
     },
     "templateLabels": {

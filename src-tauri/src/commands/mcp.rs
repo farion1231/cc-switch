@@ -87,6 +87,14 @@ pub async fn import_mcp_from_apps(state: State<'_, AppState>) -> Result<usize, A
     McpService::import_from_all_apps(&state)
 }
 
+#[tauri::command]
+pub async fn count_dsh_home_mcp_entries() -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(crate::dsh_config::home_mcp_entry_count)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(Into::into)
+}
+
 /// 按数据库里的开关把 MCP 重新写进各应用的 live 配置，逐应用返回结果。
 ///
 /// `apps` 缺省或为空时同步全部受管应用。每个应用先拿它的切换锁再写，

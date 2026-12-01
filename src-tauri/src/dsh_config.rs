@@ -1471,6 +1471,18 @@ fn mcp_entries_from(text: &str) -> Result<Vec<Yaml>, AppError> {
         .collect())
 }
 
+/// Home-level MCP entries belong to DSH. Import reports only their count.
+pub(crate) fn home_mcp_entry_count() -> Result<usize, AppError> {
+    Ok(mcp_entries_from(&read_text(&home_patch_path())?)?
+        .iter()
+        .filter(|entry| {
+            entry["config"]["serverName"]
+                .as_str()
+                .is_some_and(|name| !name.trim().is_empty())
+        })
+        .count())
+}
+
 fn plugin_entries(patches: &[Yaml]) -> impl Iterator<Item = (usize, Option<usize>, &Yaml)> {
     patches.iter().enumerate().flat_map(|(index, patch)| {
         std::iter::once((index, None, patch)).chain(
@@ -2301,6 +2313,43 @@ mod tests {
 
     fn profile_text(home: &Path, name: &str) -> Option<String> {
         fs::read_to_string(home.join("profiles").join(name).join("cordis.patch.yml")).ok()
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn home_mcp_count_is_separate_from_profile_import() {
+        let home = DshHome::new();
+        let path = home.dir.path().join("cordis.patch.yml");
+        assert_eq!(home_mcp_entry_count().unwrap(), 0);
+        fs::write(&path, "[]\n").unwrap();
+        assert_eq!(home_mcp_entry_count().unwrap(), 0);
+        let home_patch = r#"
+- insert:
+    - name: '@deepseek-ai/dsh-mcp-client'
+      config: { serverName: shared, transport: stdio, command: home-command }
+    - name: other-plugin
+      config: { serverName: unrelated }
+- name: '@deepseek-ai/dsh-mcp-client'
+  disabled: true
+  config: { serverName: home-only, transport: stdio, command: home-only-command }
+"#;
+        fs::write(&path, home_patch).unwrap();
+        init_profiles(home.dir.path(), &["web"]);
+        fs::write(
+            profile_path("web"),
+            "- insert:\n    - name: '@deepseek-ai/dsh-mcp-client'\n      config: { serverName: shared, transport: stdio, command: profile-command }\n",
+        )
+        .unwrap();
+        let db = crate::database::Database::memory().unwrap();
+        let state = crate::store::AppState::new(std::sync::Arc::new(db));
+        assert_eq!(home_mcp_entry_count().unwrap(), 2);
+        assert_eq!(crate::mcp::dsh::import(&state).unwrap(), 1);
+        let servers = state.db.get_all_mcp_servers().unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers["shared"].server["command"], "profile-command");
+        assert_eq!(fs::read_to_string(&path).unwrap(), home_patch);
+        fs::write(&path, "- [broken").unwrap();
+        assert!(home_mcp_entry_count().is_err());
     }
 
     /// Makes `link` an alias of the `target` directory. Returns false where the platform refuses

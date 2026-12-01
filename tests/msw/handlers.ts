@@ -243,6 +243,10 @@ export const handlers = [
   }),
 
   // MCP APIs
+  http.post(`${TAURI_ENDPOINT}/count_dsh_home_mcp_entries`, () =>
+    HttpResponse.json(0),
+  ),
+
   http.post(`${TAURI_ENDPOINT}/resync_mcp_to_apps`, async ({ request }) => {
     const { apps } = await withJson<{ apps?: AppId[] | null }>(request);
     const targets = apps?.length

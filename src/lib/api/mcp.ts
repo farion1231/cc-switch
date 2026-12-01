@@ -73,6 +73,10 @@ export const mcpApi = {
     return await invoke("import_mcp_from_apps");
   },
 
+  async countDshHomeEntries(): Promise<number> {
+    return await invoke("count_dsh_home_mcp_entries");
+  },
+
   /**
    * 按这里的开关把 MCP 重新写进各应用的配置，逐应用返回结果。
    * 不传 apps 时同步全部受管应用；单个应用失败不影响其余应用。
