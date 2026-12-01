@@ -621,7 +621,7 @@ fn claude_terminal_launch(
     provider_name: &str,
     drops: &crate::services::provider::SwitchDrops,
 ) -> Result<ProviderLaunch, String> {
-    let config_file = unique_temp_path(&format!("claude_{provider_id}"), "json");
+    let config_file = unique_temp_path(&format!("claude_{}", ascii_file_stem(provider_id)), "json");
     write_claude_config(&config_file, env_vars, provider_name, drops)?;
     let config_name = config_file
         .file_name()
@@ -921,6 +921,17 @@ const AGY_MODEL_BATCH_VAR: &str = "CC_SWITCH_AGY_MODEL";
 /// 程序：用户 shell 的 rc 文件在中间执行，直接用原名会被 rc 里的 export 覆盖。
 #[cfg_attr(windows, allow(dead_code))]
 const LAUNCH_ENV_PREFIX: &str = "CC_SWITCH_LAUNCH_ENV_";
+
+/// 临时文件名里只留 ASCII 字母、数字、`-`、`_`：Windows 上文件名写进 .bat，cmd 按控制台
+/// 代码页解码，供应商 id 含中文时会乱码，`claude --settings` 报找不到文件（#10156）。
+/// 名字只为好认，唯一性由 [`unique_temp_path`] 的进程号、时间和序号保证。
+fn ascii_file_stem(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(48)
+        .collect()
+}
 
 /// 同一进程里连开几个终端也不会撞名。
 fn unique_temp_path(stem: &str, ext: &str) -> PathBuf {
@@ -3481,6 +3492,19 @@ mod tests {
             ]
         );
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn claude_terminal_config_file_name_is_ascii() {
+        let launch =
+            claude_terminal_launch(&[], "随时跑路-relay 1", "随时跑路", &Default::default())
+                .unwrap();
+        let file = &launch.cleanup[0];
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        std::fs::remove_file(file).unwrap();
+        assert!(name.is_ascii(), "{name}");
+        assert!(name.starts_with("claude_-relay1_"), "{name}");
+        assert!(launch.batch_command.is_ascii());
     }
 
     #[test]
