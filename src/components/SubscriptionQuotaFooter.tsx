@@ -94,6 +94,19 @@ const INLINE_TIER_GROUPS: Record<string, string> = {
   kimi_monthly_code: "subscription.monthly",
 };
 
+/**
+ * Antigravity 卡片按组合并后，使用各语言的短档名（`subscription.short.agy*`，
+ * 如中文「Gemini 每周 85%」「Claude 5 小时 100%」，英文「Gemini Wk 85%」「Claude 5h 100%」），
+ * 省掉「剩余」二字，既跟其他 App 保持 locale 一致，又能一眼分清窗口且不拉宽额度列。
+ */
+const AGY_COMPACT_INLINE_TIERS = new Set([
+  "agy_gemini_five_hour",
+  "agy_gemini_weekly",
+  "agy_gemini_argon_weekly",
+  "agy_third_party_five_hour",
+  "agy_third_party_weekly",
+]);
+
 export function collapseInlineGroups(tiers: QuotaTier[]): QuotaTier[] {
   const kept = new Map<string, QuotaTier>();
   for (const tier of tiers) {
@@ -165,13 +178,19 @@ export function tierLines(
     .filter((tier) => tier.name in TIER_I18N_KEYS)
     .filter((tier) => !inline || !HIDDEN_INLINE_TIERS.has(tier.name));
   return (inline ? collapseInlineGroups(known) : known).map((tier) => {
+    const compact = inline && AGY_COMPACT_INLINE_TIERS.has(tier.name);
     const group = inline ? INLINE_TIER_GROUPS[tier.name] : undefined;
-    const label = group ? t(group) : tierLabel(t, tier.name);
+    const label = compact
+      ? tierShortLabel(t, tier.name)
+      : group
+        ? t(group)
+        : tierLabel(t, tier.name);
     return {
       label,
       line: tierLine(t, tier, label, {
-        short: group ? label : tierShortLabel(t, tier.name),
+        short: compact ? label : group ? label : tierShortLabel(t, tier.name),
         display,
+        compact,
       }),
     };
   });

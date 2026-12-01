@@ -323,14 +323,14 @@ describe("Antigravity quota groups", () => {
     renderQuota(agyTiers);
     const lines = screen.getByRole("button", { name: "查看各档额度" }).children;
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toHaveTextContent("Gemini 剩余 60%");
-    expect(lines[1]).toHaveTextContent("Claude/GPT 剩余 5%");
+    expect(lines[0]).toHaveTextContent("Gemini 每周 60%");
+    expect(lines[1]).toHaveTextContent("Claude 5 小时 5%");
     // 倒计时跟着留下的那档（Gemini 每周）
     expect(screen.getByText("2d12h")).toBeInTheDocument();
   });
 
   it("counts the Argon weekly window in the Gemini line, so the card stays two rows", () => {
-    // 按后端排好的顺序：Argon 在 Gemini 每周之后、Claude/GPT 之前
+    // 按后端排好的顺序：Argon 在 Gemini 每周之后、Claude 之前
     renderQuota([
       ...agyTiers.slice(0, 2),
       { name: "agy_gemini_argon_weekly", utilization: 70, resetsAt: null },
@@ -338,8 +338,8 @@ describe("Antigravity quota groups", () => {
     ]);
     const lines = screen.getByRole("button", { name: "查看各档额度" }).children;
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toHaveTextContent("Gemini 剩余 30%");
-    expect(lines[1]).toHaveTextContent("Claude/GPT 剩余 5%");
+    expect(lines[0]).toHaveTextContent("Argon 每周 30%");
+    expect(lines[1]).toHaveTextContent("Claude 5 小时 5%");
   });
 
   it("opens one dropdown listing all four windows; ↻ still refreshes", async () => {
@@ -355,8 +355,8 @@ describe("Antigravity quota groups", () => {
     ).toEqual([
       "Gemini 5 小时剩余 90%",
       "Gemini 每周2d12h后重置剩余 60%",
-      "Claude/GPT 5 小时剩余 5%",
-      "Claude/GPT 每周剩余 80%",
+      "Claude 5 小时剩余 5%",
+      "Claude 每周剩余 80%",
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: "点击重新查询" }));
@@ -375,8 +375,8 @@ describe("Antigravity quota groups", () => {
     for (const name of [
       "Gemini 5 小时: 剩余 90%",
       "Gemini 每周: 剩余 60%",
-      "Claude/GPT 5 小时: 剩余 5%",
-      "Claude/GPT 每周: 剩余 80%",
+      "Claude 5 小时: 剩余 5%",
+      "Claude 每周: 剩余 80%",
     ]) {
       expect(screen.getByRole("meter", { name })).toBeInTheDocument();
     }
