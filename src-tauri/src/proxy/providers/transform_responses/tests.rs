@@ -2327,13 +2327,33 @@ fn test_responses_thinking_disabled_sets_reasoning_none() {
 #[test]
 fn test_responses_thinking_disabled_older_model_omits_reasoning() {
     let input = json!({
-        "model": "gpt-5.4",
+        "model": "gpt-5",
         "max_tokens": 1024,
         "thinking": {"type": "disabled"},
         "messages": [{"role": "user", "content": "Hello"}]
     });
     let result = anthropic_to_responses(input, None, false, false).unwrap();
     assert!(result.get("reasoning").is_none());
+}
+
+#[test]
+fn test_responses_codex_oauth_keeps_previous_disabled_thinking_behavior() {
+    let input = json!({
+        "model": "gpt-5.6-sol",
+        "max_tokens": 1024,
+        "thinking": {"type": "disabled"},
+        "messages": [{"role": "user", "content": "Hello"}]
+    });
+    let standard = anthropic_to_responses(input.clone(), None, false, false).unwrap();
+    assert_eq!(standard["reasoning"]["effort"], "none");
+
+    let codex_oauth = anthropic_to_responses(input.clone(), None, true, false).unwrap();
+    assert!(codex_oauth.get("reasoning").is_none());
+
+    let mut with_effort = input;
+    with_effort["output_config"] = json!({"effort": "high"});
+    let codex_oauth = anthropic_to_responses(with_effort, None, true, false).unwrap();
+    assert_eq!(codex_oauth["reasoning"]["effort"], "low");
 }
 
 #[test]
