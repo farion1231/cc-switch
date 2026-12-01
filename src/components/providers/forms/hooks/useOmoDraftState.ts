@@ -1,86 +1,121 @@
-import { useState, useCallback, useMemo } from "react";
-import { buildOmoProfilePreview } from "@/types/omo";
+import { useMemo, useState } from "react";
+import { z } from "zod";
+import { buildOmoProfilePreview, parseOmoOtherFieldsObject } from "@/types/omo";
 
-interface UseOmoDraftStateParams {
-  initialOmoSettings: Record<string, unknown> | undefined;
-  isEditMode: boolean;
-  appId: string;
-  category?: string;
-}
+type Entries = Record<string, Record<string, unknown>>;
+const emptyEntries: Entries = {};
+const entries = z
+  .record(z.string(), z.record(z.string(), z.unknown()))
+  .optional();
+const slimProfile = z.object({ agents: entries }).passthrough();
+const standardProfile = slimProfile.extend({ categories: entries });
 
-export interface OmoDraftState {
-  omoAgents: Record<string, Record<string, unknown>>;
-  setOmoAgents: React.Dispatch<
-    React.SetStateAction<Record<string, Record<string, unknown>>>
-  >;
-  omoCategories: Record<string, Record<string, unknown>>;
-  setOmoCategories: React.Dispatch<
-    React.SetStateAction<Record<string, Record<string, unknown>>>
-  >;
-  omoOtherFieldsStr: string;
-  setOmoOtherFieldsStr: React.Dispatch<React.SetStateAction<string>>;
-  mergedOmoJsonPreview: string;
-  resetOmoDraftState: () => void;
+interface Draft {
+  agents?: Entries;
+  categories?: Entries;
+  otherFieldsStr: string;
+  // Keep the user's spelling and incomplete edits until a structured field changes.
+  jsonText?: string;
+  jsonError?: { key: string; field?: string };
 }
 
 export function useOmoDraftState({
   initialOmoSettings,
   category,
-}: UseOmoDraftStateParams): OmoDraftState {
+}: {
+  initialOmoSettings?: Record<string, unknown>;
+  category?: string;
+}) {
   const isSlim = category === "omo-slim";
+  const [draft, setDraft] = useState<Draft>(() => ({
+    agents: initialOmoSettings?.agents as Entries | undefined,
+    categories: initialOmoSettings?.categories as Entries | undefined,
+    otherFieldsStr: initialOmoSettings?.otherFields
+      ? JSON.stringify(initialOmoSettings.otherFields, null, 2)
+      : "",
+  }));
 
-  const [omoAgents, setOmoAgents] = useState<
-    Record<string, Record<string, unknown>>
-  >(
+  const configJson = useMemo(
     () =>
-      (initialOmoSettings?.agents as Record<string, Record<string, unknown>>) ||
-      {},
-  );
-  const [omoCategories, setOmoCategories] = useState<
-    Record<string, Record<string, unknown>>
-  >(
-    () =>
-      (initialOmoSettings?.categories as Record<
-        string,
-        Record<string, unknown>
-      >) || {},
-  );
-  const [omoOtherFieldsStr, setOmoOtherFieldsStr] = useState(() => {
-    const otherFields = initialOmoSettings?.otherFields;
-    return otherFields ? JSON.stringify(otherFields, null, 2) : "";
-  });
-
-  const mergedOmoJsonPreview = useMemo(() => {
-    if (isSlim) {
-      return JSON.stringify(
-        buildOmoProfilePreview(omoAgents, undefined, omoOtherFieldsStr, {
-          slim: true,
-        }),
+      draft.jsonText ??
+      JSON.stringify(
+        buildOmoProfilePreview(
+          draft.agents,
+          draft.categories,
+          draft.otherFieldsStr,
+          { slim: isSlim },
+        ),
         null,
         2,
-      );
-    }
-    return JSON.stringify(
-      buildOmoProfilePreview(omoAgents, omoCategories, omoOtherFieldsStr),
-      null,
-      2,
-    );
-  }, [omoAgents, omoCategories, omoOtherFieldsStr, isSlim]);
+      ),
+    [draft, isSlim],
+  );
 
-  const resetOmoDraftState = useCallback(() => {
-    setOmoAgents({});
-    setOmoCategories({});
-    setOmoOtherFieldsStr("");
-  }, []);
+  function changeJson(text: string) {
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      setDraft((prev) => ({
+        ...prev,
+        jsonText: text,
+        jsonError: { key: "jsonEditor.invalidJson" },
+      }));
+      return;
+    }
+    const parsed = (isSlim ? slimProfile : standardProfile).safeParse(value);
+    if (!parsed.success) {
+      const field = parsed.error.issues[0].path.join(".");
+      const jsonError = field
+        ? { key: "omo.jsonMustBeObject", field }
+        : { key: "jsonEditor.mustBeObject" };
+      setDraft((prev) => ({ ...prev, jsonText: text, jsonError }));
+      return;
+    }
+
+    const { agents, ...otherFields } = parsed.data;
+    const categories = isSlim
+      ? undefined
+      : (otherFields.categories as Entries | undefined);
+    if (!isSlim) delete otherFields.categories;
+    setDraft({
+      agents,
+      categories,
+      otherFieldsStr: Object.keys(otherFields).length
+        ? JSON.stringify(otherFields, null, 2)
+        : "",
+      jsonText: text,
+    });
+  }
+
+  function changeFields(
+    patch: Partial<Pick<Draft, "agents" | "categories" | "otherFieldsStr">>,
+  ) {
+    setDraft((prev) =>
+      prev.jsonError ? prev : { ...prev, ...patch, jsonText: undefined },
+    );
+  }
 
   return {
-    omoAgents,
-    setOmoAgents,
-    omoCategories,
-    setOmoCategories,
-    omoOtherFieldsStr,
-    setOmoOtherFieldsStr,
-    mergedOmoJsonPreview,
-    resetOmoDraftState,
+    omoAgents: draft.agents ?? emptyEntries,
+    setOmoAgents: (value: Entries) =>
+      changeFields({ agents: Object.keys(value).length ? value : undefined }),
+    omoCategories: draft.categories ?? emptyEntries,
+    setOmoCategories: (value: Entries) =>
+      changeFields({
+        categories: Object.keys(value).length ? value : undefined,
+      }),
+    omoOtherFieldsStr: draft.otherFieldsStr,
+    setOmoOtherFieldsStr: (otherFieldsStr: string) =>
+      changeFields({ otherFieldsStr }),
+    configJson,
+    changeJson,
+    jsonError: draft.jsonError,
+    getSettingsConfig: () => ({
+      agents: draft.agents,
+      categories: isSlim ? undefined : draft.categories,
+      otherFields: parseOmoOtherFieldsObject(draft.otherFieldsStr),
+    }),
+    resetOmoDraftState: () => setDraft({ otherFieldsStr: "" }),
   };
 }
