@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { Check, Eye, EyeOff, Plus, X } from "lucide-react";
@@ -84,6 +84,10 @@ interface McpFormModalProps {
   existingServers?: Record<string, McpServer>;
   /** 「写入到」里列出的应用（应用页里设为显示的） */
   visibleAppIds?: AppIdWith<"mcp">[];
+  /** 已安装的应用 ID（未传或探测失败时为 undefined，新建时回退到全选可见应用） */
+  installedAppIds?: readonly AppIdWith<"mcp">[];
+  /** 是否仍在探测已安装应用 */
+  installedAppsLoading?: boolean;
   onSave: () => void | Promise<void>;
   onClose: () => void;
 }
@@ -128,6 +132,8 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
   initialData,
   existingServers = {},
   visibleAppIds = APP_IDS_WITH.mcp,
+  installedAppIds,
+  installedAppsLoading = false,
   onSave,
   onClose,
 }) => {
@@ -138,14 +144,48 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     () => Object.keys(existingServers),
     [existingServers],
   );
+  const visibleInstalledAppIds = useMemo(
+    () =>
+      installedAppIds === undefined
+        ? undefined
+        : visibleAppIds.filter((app) => installedAppIds.includes(app)),
+    [installedAppIds, visibleAppIds],
+  );
+  const installedSet = useMemo(
+    () => (visibleInstalledAppIds ? new Set(visibleInstalledAppIds) : null),
+    [visibleInstalledAppIds],
+  );
 
   const [name, setName] = useState(editingId ?? "");
   const [conn, setConn] = useState<McpDraftConnection>(() =>
     connectionOf(initialData?.server ?? { type: "stdio" }),
   );
-  const [apps, setApps] = useState<AppsState>(() =>
-    appsOf(initialData, visibleAppIds),
+  const userEditedAppsRef = useRef(false);
+  const syncedInitialAppsRef = useRef(
+    isEdit || (!installedAppsLoading && visibleAppIds.length > 0),
   );
+  const [apps, setApps] = useState<AppsState>(() => {
+    if (initialData) return appsOf(initialData, visibleAppIds);
+    if (visibleInstalledAppIds !== undefined) {
+      return appsOf(undefined, visibleInstalledAppIds);
+    }
+    if (installedAppsLoading) return appsOf(undefined, []);
+    return appsOf(undefined, visibleAppIds);
+  });
+
+  useEffect(() => {
+    if (
+      syncedInitialAppsRef.current ||
+      installedAppsLoading ||
+      visibleAppIds.length === 0
+    ) {
+      return;
+    }
+    syncedInitialAppsRef.current = true;
+    if (!isEdit && !userEditedAppsRef.current) {
+      setApps(appsOf(undefined, visibleInstalledAppIds ?? visibleAppIds));
+    }
+  }, [installedAppsLoading, isEdit, visibleAppIds, visibleInstalledAppIds]);
   const [meta, setMeta] = useState<MetaDraft>(() => metaOf(initialData));
   const [metaOpen, setMetaOpen] = useState(false);
   const [tab, setTab] = useState<"form" | "json">("form");
@@ -192,9 +232,13 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     }
     return conn.transport === "sse";
   }, [conn, jsonText, tab]);
-  // 隐藏的应用编辑时原样保留、照样写入，所以按全部启用状态判断
+  // 隐藏的应用编辑时原样保留、照样写入，所以按全部启用状态判断；新建时只检查可见应用
   const sseAppsIn = (list: readonly AppIdWith<"mcp">[]) =>
-    isSse && !batch ? list.filter((app) => apps[app]) : [];
+    isSse && !batch
+      ? isEdit
+        ? list.filter((app) => apps[app])
+        : list.filter((app) => visibleAppIds.includes(app) && apps[app])
+      : [];
   const sseAsHttpApps = sseAppsIn(SSE_AS_HTTP_APPS);
   const sseRejectedApps = sseAppsIn(SSE_REJECTED_APPS);
   const appNames = (list: AppIdWith<"mcp">[]) =>
@@ -632,6 +676,22 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
   const extraKeys = Object.keys(conn.extra);
   const hasSecrets = secretCountOf(conn) > 0;
 
+  const applyVisibleApps = (predicate: (app: AppIdWith<"mcp">) => boolean) => {
+    userEditedAppsRef.current = true;
+    setApps((prev) => {
+      const next = { ...prev };
+      for (const app of visibleAppIds) {
+        next[app] = predicate(app);
+      }
+      return next;
+    });
+  };
+
+  const selectedVisibleCount = visibleAppIds.filter((app) => apps[app]).length;
+  const allVisibleSelected =
+    visibleAppIds.length > 0 && selectedVisibleCount === visibleAppIds.length;
+  const noneVisibleSelected = selectedVisibleCount === 0;
+
   return (
     <Sheet
       open
@@ -659,10 +719,10 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                 >
                   {mcpPresets.map((preset) => (
                     <HoverTip
+                      key={preset.id}
                       content={t(`mcp.presets.${preset.id}.description`)}
                     >
                       <button
-                        key={preset.id}
                         type="button"
                         aria-pressed={template === preset.id}
                         onClick={() => pickTemplate(preset.id)}
@@ -1212,37 +1272,83 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
             aria-labelledby="mcp-apps-label"
             className="flex min-w-0 flex-col gap-2"
           >
-            <div className="flex items-center gap-0.5">
-              <span id="mcp-apps-label" className={LABEL_CLASS}>
-                {t("mcpPage.drawer.writeTo")}
-              </span>
-              <HelpTip title={t("mcpPage.drawer.writeToHelpTitle")}>
-                {t("mcpPage.drawer.writeToHelp")}
-              </HelpTip>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-0.5">
+                <span id="mcp-apps-label" className={LABEL_CLASS}>
+                  {t("mcpPage.drawer.writeTo")}
+                </span>
+                <HelpTip title={t("mcpPage.drawer.writeToHelpTitle")}>
+                  {t("mcpPage.drawer.writeToHelp")}
+                </HelpTip>
+                <span className="ms-1.5 text-caption tabular-nums text-fg-2">
+                  {selectedVisibleCount}/{visibleAppIds.length}
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="quiet"
+                  size="compact"
+                  data-unsaved-edit
+                  disabled={allVisibleSelected}
+                  onClick={() => applyVisibleApps(() => true)}
+                >
+                  {t("mcpPage.drawer.selectAll")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="quiet"
+                  size="compact"
+                  data-unsaved-edit
+                  disabled={noneVisibleSelected}
+                  onClick={() => applyVisibleApps(() => false)}
+                >
+                  {t("mcpPage.drawer.selectNone")}
+                </Button>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-x-4 gap-y-2">
-              {visibleAppIds.map((app) => (
-                <label
-                  key={app}
-                  className="flex h-6 cursor-pointer items-center gap-2 text-body"
-                >
-                  <input
-                    type="checkbox"
-                    className={CHECKBOX_CLASS}
-                    checked={apps[app]}
-                    onChange={(event) =>
-                      setApps((prev) => ({
-                        ...prev,
-                        [app]: event.target.checked,
-                      }))
-                    }
-                  />
-                  <AppGlyph app={app} size={16} badgeClassName="bg-surface" />
-                  <span className="whitespace-nowrap">
-                    {APP_DISPLAY_NAME[app]}
-                  </span>
-                </label>
-              ))}
+              {visibleAppIds.map((app) => {
+                const inputId = `mcp-write-to-${app}`;
+                return (
+                  <div
+                    key={app}
+                    className="flex h-6 items-center gap-2 text-body"
+                  >
+                    <input
+                      id={inputId}
+                      type="checkbox"
+                      className={CHECKBOX_CLASS}
+                      checked={apps[app]}
+                      onChange={(event) => {
+                        userEditedAppsRef.current = true;
+                        setApps((prev) => ({
+                          ...prev,
+                          [app]: event.target.checked,
+                        }));
+                      }}
+                    />
+                    <label
+                      htmlFor={inputId}
+                      className={cn(
+                        "flex min-w-0 select-none items-center gap-2 text-body",
+                        installedSet !== null &&
+                          !installedSet.has(app) &&
+                          "text-fg-2",
+                      )}
+                    >
+                      <AppGlyph
+                        app={app}
+                        size={16}
+                        badgeClassName="bg-surface"
+                      />
+                      <span className="whitespace-nowrap">
+                        {APP_DISPLAY_NAME[app]}
+                      </span>
+                    </label>
+                  </div>
+                );
+              })}
             </div>
             {sseAsHttpApps.length > 0 && (
               <Notice

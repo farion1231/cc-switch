@@ -553,6 +553,10 @@ export const handlers = [
       gatewayTokenConfigured: false,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/list_tool_installations`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_config_status`, () =>
+    success({ exists: false, path: "" }),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_agy_desktop_status`, () =>
     success({
       supported: true,

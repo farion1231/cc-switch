@@ -56,4 +56,13 @@ describe("ProviderIcon component fallback", () => {
     );
     expect(container.firstChild).toBeNull();
   });
+
+  it("strips SVG <title> for decorative icons (name='') while keeping brand color", () => {
+    const { container } = render(<ProviderIcon icon="claude" name="" />);
+    const wrapper = container.firstElementChild as HTMLElement | null;
+    expect(wrapper).not.toBeNull();
+    expect(wrapper?.hasAttribute("title")).toBe(false);
+    expect(wrapper?.querySelector("title")).toBeNull();
+    expect(wrapper?.style.color).toBeTruthy();
+  });
 });
