@@ -24,6 +24,7 @@ vi.mock("@/lib/api/model-fetch", () => ({
 const authMocks = vi.hoisted(() => ({
   getStatus: vi.fn(),
   liveState: vi.fn(),
+  importCurrent: vi.fn(),
   prepareNewLogin: vi.fn(),
   openApp: vi.fn(),
 }));
@@ -36,6 +37,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       ...actual.authApi,
       authGetStatus: authMocks.getStatus,
       workbuddyAccountLiveState: authMocks.liveState,
+      workbuddyAccountImportCurrent: authMocks.importCurrent,
       workbuddyAccountPrepareNewLogin: authMocks.prepareNewLogin,
       workbuddyAccountOpenApp: authMocks.openApp,
     },
@@ -164,6 +166,70 @@ describe("WorkBuddyProviderForm", () => {
       },
     });
     expect(JSON.parse(call.settingsConfig)).toEqual({});
+  });
+
+  it("collects the displayed AI login without switching the existing China account binding", async () => {
+    authMocks.liveState.mockResolvedValue({
+      running: false,
+      signedIn: true,
+      recognized: true,
+      imported: false,
+      primaryEdition: "cn",
+      editions: [
+        {
+          edition: "cn",
+          installed: true,
+          running: false,
+          signedIn: true,
+          recognized: true,
+          imported: true,
+        },
+        {
+          edition: "ai",
+          installed: true,
+          running: false,
+          signedIn: true,
+          recognized: true,
+          imported: false,
+          uncollectedLogin: "AI user",
+        },
+      ],
+    });
+    authMocks.importCurrent.mockResolvedValue({
+      account: {
+        ...wbAccount("ai:new", "AI user"),
+        github_domain: "workbuddy-ai",
+      },
+      created: true,
+    });
+    const submit = vi.fn();
+    render(
+      <WorkBuddyProviderForm
+        appId="workbuddy"
+        providerId="workbuddy-official"
+        initialData={officialCard("u-1")}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    expect(
+      await screen.findByText(
+        "WorkBuddy AI 当前登着 AI user，还没收录到这里。",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "authCenter.workbuddy.importNow" }),
+    );
+    await waitFor(() =>
+      expect(authMocks.importCurrent).toHaveBeenCalledWith("ai"),
+    );
+    expect(authMocks.importCurrent).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0]).toMatchObject({
+      meta: { authBinding: { accountId: "u-1" } },
+    });
   });
 
   it("keeps the binding when editing an official card", async () => {

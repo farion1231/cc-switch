@@ -246,6 +246,7 @@ fn fills_nickname_and_plan_from_the_plaintext_profile() {
     // 切到一个画像对不上的号：u-1 的昵称/版型作为缓存保留，不被清掉
     fixture.sign_in("u-2", 0);
     fixture.write_profile("u-2", "Bob", "free");
+    manager.import_current().unwrap();
     let status = manager.status().unwrap();
     let u1 = status.accounts.iter().find(|a| a.id == "u-1").unwrap();
     assert_eq!(u1.nickname.as_deref(), Some("Ada"));
@@ -345,15 +346,29 @@ fn imports_the_current_account_with_its_whole_bundle() {
 }
 
 #[test]
-fn status_auto_absorbs_the_current_login_and_keeps_it_fresh() {
+fn status_reports_an_uncollected_login_and_keeps_collected_ones_fresh() {
     let fixture = Fixture::new();
     let manager = fixture.manager();
     fixture.sign_in("u-1", 0);
 
-    // 没有手动收录，光读 status 就把当前登录收了进来
+    // 没有手动收录：查看状态不收录，只提示当前登着一个没收录的号
+    let status = manager.status().unwrap();
+    assert!(status.accounts.is_empty());
+    assert_eq!(status.current_account_id, None);
+    let live = manager.live_state();
+    assert!(!live.imported);
+    assert_eq!(live.uncollected_login.as_deref(), Some("u-1"));
+    assert!(
+        !fixture.data_dir.join(STORE_FILENAME).exists(),
+        "查看不写账号表"
+    );
+
+    // 用户点「收录」后才进来
+    manager.import_current().unwrap();
     let status = manager.status().unwrap();
     assert_eq!(status.accounts.len(), 1);
     assert_eq!(status.current_account_id.as_deref(), Some("u-1"));
+    assert_eq!(manager.live_state().uncollected_login, None);
 
     // WorkBuddy 刷新 token（换了 keyblob/.info 的字节）后，再读 status 把快照更新成最新
     fixture.sign_in("u-1", 5);
@@ -375,7 +390,7 @@ fn removed_account_is_not_auto_absorbed_until_re_imported() {
     let fixture = Fixture::new();
     let manager = fixture.manager();
     fixture.sign_in("u-1", 0);
-    manager.status().unwrap();
+    manager.import_current().unwrap();
 
     // 删掉后，即便 WorkBuddy 还登着它，自动收录也不把它加回来
     manager.remove("u-1").unwrap();
@@ -402,7 +417,7 @@ fn switching_away_recaptures_even_a_removed_live_login() {
     fixture.sign_in("u-1", 0);
     manager.import_current().unwrap();
     fixture.sign_in("u-2", 0);
-    manager.status().unwrap();
+    manager.import_current().unwrap();
 
     // 用户删掉了当前登着的 u-2，但它仍是 WorkBuddy 的 live 登录
     manager.remove("u-2").unwrap();
@@ -1304,6 +1319,40 @@ fn reauth_while_workbuddy_runs_waits_for_a_login_inside_workbuddy() {
 }
 
 #[test]
+fn signing_in_another_account_collects_the_new_login() {
+    let fixture = Fixture::new();
+    let manager = fixture.manager();
+    fixture.sign_in("u-1", 0);
+    manager.import_current().unwrap();
+
+    manager.prepare_new_login().unwrap();
+    // 登录页上还没登：等着，原来的号自己刷新 token 也不算新登录
+    // （WorkBuddy 登录后自己会清掉登出标记）
+    fixture.sign_in("u-1", 3);
+    let _ = std::fs::remove_file(fixture.paths.logout_marker());
+    assert_eq!(manager.status().unwrap().accounts.len(), 1);
+
+    // 用户在 WorkBuddy 里登了另一个号：这是用户自己点的加号流程，照常收录
+    fixture.sign_in("u-2", 0);
+    let live = manager.live_state();
+    assert!(live.imported);
+    assert_eq!(live.uncollected_login, None);
+    assert_eq!(live.reauth, None, "不是重新登录，不报重新登录的结果");
+    let status = manager.status().unwrap();
+    assert_eq!(status.accounts.len(), 2);
+    assert_eq!(status.current_account_id.as_deref(), Some("u-2"));
+
+    // 只收这一次：之后再换的号回到「提示后手动收录」
+    fixture.sign_in("u-3", 0);
+    let status = manager.status().unwrap();
+    assert_eq!(status.accounts.len(), 2);
+    assert_eq!(
+        manager.live_state().uncollected_login.as_deref(),
+        Some("u-3")
+    );
+}
+
+#[test]
 fn plain_new_login_and_removal_cancel_a_pending_reauth() {
     let fixture = Fixture::new();
     let manager = fixture.manager();
@@ -1369,21 +1418,23 @@ fn user_data_dir_falls_back_when_the_account_is_unreadable() {
 }
 
 /// An account file that can't be read (a hand-edit typo, a newer format after a
-/// downgrade) holds the only copies of the other accounts' logins. Listing accounts
-/// adopts the live login and saves; that save must not destroy the old file.
+/// downgrade) holds the only copies of the other accounts' logins. Collecting the
+/// live login saves; that save must not destroy the old file.
 #[test]
 fn an_unreadable_account_file_is_kept_instead_of_overwritten() {
     let fx = Fixture::new();
     fx.sign_in("u-1", 0);
-    fx.manager().status().unwrap();
+    fx.manager().import_current().unwrap();
     fx.sign_in("u-2", 0);
-    fx.manager().status().unwrap();
+    fx.manager().import_current().unwrap();
     let store_path = fx.data_dir.join(STORE_FILENAME);
     let mut unreadable = std::fs::read(&store_path).unwrap();
     unreadable.extend_from_slice(b"\n}");
     std::fs::write(&store_path, &unreadable).unwrap();
 
-    let status = fx.manager().status().unwrap();
+    let manager = fx.manager();
+    manager.import_current().unwrap();
+    let status = manager.status().unwrap();
 
     assert_eq!(status.current_account_id.as_deref(), Some("u-2"));
     assert!(
@@ -1445,6 +1496,28 @@ fn dual_editions_coexist_and_never_cross_contaminate() {
     fx.sign_in_ai("same-uid", 2);
     fx.write_profile_ai("same-uid", "国际号", "free");
 
+    // 两版都只提示未收录登录，轮询不会把任一版本自动收进账号表。
+    assert!(manager.status().unwrap().accounts.is_empty());
+    let live = manager.live_state();
+    assert_eq!(
+        live.editions[0].uncollected_login.as_deref(),
+        Some("国内号")
+    );
+    assert_eq!(
+        live.editions[1].uncollected_login.as_deref(),
+        Some("国际号")
+    );
+    assert!(!fx.data_dir.join(STORE_FILENAME).exists());
+    manager
+        .import_current_edition(Some(WorkBuddyEdition::Cn))
+        .unwrap();
+    assert_eq!(manager.status().unwrap().accounts.len(), 1);
+    let live = manager.live_state();
+    assert!(live.editions[0].imported);
+    assert!(!live.editions[1].imported);
+    manager
+        .import_current_edition(Some(WorkBuddyEdition::Ai))
+        .unwrap();
     let status = manager.status().unwrap();
     assert_eq!(status.accounts.len(), 2);
     assert!(status.current_account_ids.contains(&"same-uid".to_string()));
@@ -1455,6 +1528,8 @@ fn dual_editions_coexist_and_never_cross_contaminate() {
     // 再各收录一个备用号
     fx.sign_in("cn-2", 0);
     fx.sign_in_ai("ai-2", 0);
+    assert_eq!(manager.status().unwrap().accounts.len(), 2);
+    manager.import_current().unwrap();
     let status = manager.status().unwrap();
     assert_eq!(status.accounts.len(), 4);
 
@@ -1487,6 +1562,50 @@ fn dual_editions_coexist_and_never_cross_contaminate() {
     manager.switch_to("ai:ai-2").unwrap();
     assert_eq!(fx.ai_info(), info_doc("ai-2", 0));
     std::fs::remove_dir(fx.paths.lock_dir()).unwrap();
+}
+
+#[test]
+fn a_requested_new_login_only_collects_the_requested_edition_once() {
+    for edition in WorkBuddyEdition::ALL {
+        let fx = Fixture::new();
+        let manager = fx.manager();
+        fx.sign_in("cn-old", 0);
+        fx.sign_in_ai("ai-old", 0);
+        manager.import_current().unwrap();
+        manager.prepare_new_login_edition(Some(edition)).unwrap();
+
+        // 另一版独立换号不能完成这次登录，也不能自动收录。
+        match edition {
+            WorkBuddyEdition::Cn => fx.sign_in_ai("unrequested", 1),
+            WorkBuddyEdition::Ai => fx.sign_in("unrequested", 1),
+        }
+        assert_eq!(manager.status().unwrap().accounts.len(), 2);
+        assert!(manager.reauth.lock_recover().is_some());
+
+        match edition {
+            WorkBuddyEdition::Cn => fx.sign_in("requested", 1),
+            WorkBuddyEdition::Ai => fx.sign_in_ai("requested", 1),
+        }
+        assert_eq!(manager.live_state().reauth, None);
+        let status = manager.status().unwrap();
+        assert_eq!(status.accounts.len(), 3);
+        assert!(status
+            .accounts
+            .iter()
+            .any(|account| { account.edition == edition && account.label() == "requested" }));
+        assert!(!status
+            .accounts
+            .iter()
+            .any(|account| account.label() == "unrequested"));
+        assert!(manager.reauth.lock_recover().is_none());
+
+        // 主动登录流程只收录一次，后续切换回到手动收录。
+        match edition {
+            WorkBuddyEdition::Cn => fx.sign_in("later", 2),
+            WorkBuddyEdition::Ai => fx.sign_in_ai("later", 2),
+        }
+        assert_eq!(manager.status().unwrap().accounts.len(), 3);
+    }
 }
 
 #[test]
@@ -1713,7 +1832,7 @@ fn quota_context_uses_each_editions_own_discovery_and_running_state() {
     fx.sign_in("u-cn", 0);
     fx.sign_in_ai("u-ai", 0);
     let manager = fx.manager();
-    manager.status().unwrap();
+    manager.import_current().unwrap();
 
     fx.running.store(false, Ordering::SeqCst);
     fx.ai_running.store(true, Ordering::SeqCst);

@@ -25,6 +25,7 @@ import {
   workbuddyAccountEdition,
   workbuddyAppName,
   workbuddyInstalledEditions,
+  workbuddyUncollectedLogins,
 } from "@/components/providers/workbuddyOfficial";
 import { openWorkBuddyApp } from "@/components/providers/useWorkBuddyOfficial";
 import { workbuddyPlanLabel } from "@/components/settings/auth/workbuddyPlan";
@@ -37,8 +38,9 @@ interface WorkBuddyOfficialSectionProps {
 }
 
 /**
- * 「WorkBuddy 官方登录」卡的账号区：从授权中心已收录的 WorkBuddy 账号里选一个绑定。没有账号
- * 或要加新号时，「登录另一个账号」让 WorkBuddy 下次打开停在登录页，登录后会自动收录进列表。
+ * 「WorkBuddy 官方登录」卡的账号区：从授权中心已收录的 WorkBuddy 账号里选一个绑定。WorkBuddy
+ * 现在登着、但还没收录的号只提示，用户点「收录」才收进来。要加新号时，「登录另一个账号」让
+ * WorkBuddy 下次打开停在登录页，登录后新号会自动收录进列表。
  */
 export function WorkBuddyOfficialSection({
   value,
@@ -46,7 +48,7 @@ export function WorkBuddyOfficialSection({
 }: WorkBuddyOfficialSectionProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  // 读状态时后端会自动收录 WorkBuddy 当前登录的号：轮询让刚登录的号出现在下拉里
+  // 读状态不收录没见过的号；点过「登录另一个账号」后新登录的号会被收录，轮询让它出现在下拉里
   const { data: status, isSuccess } = useQuery({
     queryKey: WORKBUDDY_STATUS_KEY,
     queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
@@ -118,6 +120,22 @@ export function WorkBuddyOfficialSection({
     },
   });
 
+  const importCurrent = useMutation({
+    mutationFn: (edition: WorkBuddyEdition) =>
+      authApi.workbuddyAccountImportCurrent(edition),
+    onSuccess: async (result) => {
+      await refresh();
+      // 还没选账号时直接绑上刚收录的号
+      if (value === null && !result.account.requires_reauth) {
+        onChange(result.account);
+      }
+    },
+    onError: async (error) => {
+      toast.error(extractErrorMessage(error) || String(error));
+      await refresh();
+    },
+  });
+  const uncollected = workbuddyUncollectedLogins(live);
   const accountLabel = (account: ManagedAuthAccount) => {
     const edition = workbuddyAccountEdition(account);
     const parts = [
@@ -207,6 +225,29 @@ export function WorkBuddyOfficialSection({
         )}
       </div>
 
+      {uncollected.map(({ edition, login }) => (
+        <Notice
+          key={edition}
+          tone="neutral"
+          title={t("authCenter.workbuddy.notImportedTitle", {
+            defaultValue: "{{app}} 当前登着 {{login}}，还没收录到这里。",
+            app: workbuddyAppName(edition),
+            login,
+          })}
+          actions={
+            <Button
+              type="button"
+              variant="neutral"
+              size="compact"
+              disabled={importCurrent.isPending}
+              onClick={() => importCurrent.mutate(edition)}
+            >
+              {t("authCenter.workbuddy.importNow")}
+            </Button>
+          }
+        />
+      ))}
+
       <Notice
         tone={noClientDetected ? "warning" : "neutral"}
         title={
@@ -251,7 +292,7 @@ export function WorkBuddyOfficialSection({
         {noClientDetected
           ? t("workbuddy.official.notInstalledBody", {
               defaultValue:
-                "未在本机找到 WorkBuddy（~/.workbuddy）或 WorkBuddy AI（~/.workbuddy-ai）的安装或登录记录。请先安装并打开客户端登录，账号会自动收录到这里。",
+                "未在本机找到 WorkBuddy（~/.workbuddy）或 WorkBuddy AI（~/.workbuddy-ai）的安装或登录记录。安装并登录后回到这里点「添加账号」。",
             })
           : targetRunning
             ? t("workbuddy.official.addAnotherRunningEdition", {
@@ -261,7 +302,8 @@ export function WorkBuddyOfficialSection({
               })
             : isSuccess && accounts.length === 0
               ? t("workbuddy.official.emptyBodyEdition", {
-                  defaultValue: "打开 {{app}} 登录后，账号会自动收录到这里。",
+                  defaultValue:
+                    "点「登录另一个账号」，在 {{app}} 里登录后，账号会自动收录到这里。",
                   app: targetAppName,
                 })
               : t("workbuddy.official.addAnotherBody")}

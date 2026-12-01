@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::Mutex;
 
+use crate::commands::auth::map_agy_account;
 use crate::error::AppError;
 use crate::services::agy_account::AgyAccountManager;
 use crate::services::subscription::SubscriptionQuota;
@@ -84,6 +85,16 @@ pub async fn agy_account_last_quota(
     state: tauri::State<'_, AgyAccountState>,
 ) -> Result<Option<SubscriptionQuota>, String> {
     Ok(state.0.last_quota(&account_id).await)
+}
+
+/// 收录 Antigravity 当前登录的账号（已收录的号就更新副本）。状态读取不自动收录没见过
+/// 的号，在 agy 或桌面端登录后由用户在授权中心显式收录。
+#[tauri::command]
+pub async fn agy_account_import_current(
+    state: tauri::State<'_, AgyAccountState>,
+) -> Result<crate::commands::auth::ManagedAuthAccount, String> {
+    let account = state.0.import_current().await.map_err(|e| e.to_string())?;
+    Ok(map_agy_account(account.clone(), Some(&account.id)))
 }
 
 /// 「添加账号」等待中「重新打开终端」：只再开一个终端，不重置这次登录。新终端换一个退出码文件，

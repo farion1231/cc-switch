@@ -1925,6 +1925,7 @@ pub fn run() {
             commands::auth_logout,
             commands::agy_account_quota,
             commands::agy_account_last_quota,
+            commands::agy_account_import_current,
             commands::agy_account_open_login_terminal,
             commands::agy_account_open_desktop,
             commands::workbuddy_account_live_state,

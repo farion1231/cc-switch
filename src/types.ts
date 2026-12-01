@@ -339,6 +339,7 @@ export interface WebDavSyncSettings {
   password?: string;
   remoteRoot?: string;
   profile?: string;
+  encryptionKey?: string;
   status?: WebDavSyncStatus;
 }
 
@@ -355,10 +356,19 @@ export interface S3SyncSettings {
   profile?: string;
   /** Selected S3 provider preset id; presentational, persisted so it survives reopening. */
   preset?: string;
+  encryptionKey?: string;
   status?: WebDavSyncStatus;
 }
 
 export type RemoteSnapshotLayout = "current" | "legacy";
+
+export type RemoteEncryptionStatus =
+  | "none"
+  | "matched"
+  | "missing_key"
+  | "key_mismatch"
+  | "unsupported_version"
+  | "malformed";
 
 // 远端快照信息（下载前预览）
 export interface RemoteSnapshotInfo {
@@ -372,6 +382,8 @@ export interface RemoteSnapshotInfo {
   artifacts: string[];
   layout: RemoteSnapshotLayout;
   remotePath: string;
+  encrypted?: boolean;
+  encryptionStatus?: RemoteEncryptionStatus;
 }
 
 /** 用量金额的显示方式；对应 Rust `UsageDisplaySettings`。值由前端校验兜底。 */

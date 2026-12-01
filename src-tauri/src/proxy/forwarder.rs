@@ -2521,11 +2521,8 @@ impl RequestForwarder {
             codex_official_auth_passthrough,
             codex_impersonate_claude_code,
             codex_responses_to_anthropic,
-            codex_responses_to_chat,
-            codex_stack_request,
             codex_unmanaged_upstream: matches!(app_type, AppType::Codex)
                 && !provider.is_codex_oauth(),
-            effective_endpoint: &effective_endpoint,
             force_identity_encoding,
             is_copilot,
             custom_user_agent,

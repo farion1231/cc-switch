@@ -53,6 +53,25 @@ export function workbuddyInstalledEditions(
     .map((item) => item.edition);
 }
 
+/** 未收录登录按版本列出，让「收录」操作始终对应提示中的客户端。 */
+export function workbuddyUncollectedLogins(
+  live: WorkBuddyLiveState | null | undefined,
+): { edition: WorkBuddyEdition; login: string }[] {
+  if (live?.editions) {
+    return live.editions
+      .filter((item) => item.signedIn && item.recognized && !item.imported)
+      .map((item) => ({
+        edition: item.edition,
+        login: item.uncollectedLogin ?? workbuddyAppName(item.edition),
+      }));
+  }
+  if (!live?.signedIn || !live.recognized || live.imported) return [];
+  const edition = live.primaryEdition ?? "cn";
+  return [
+    { edition, login: live.uncollectedLogin ?? workbuddyAppName(edition) },
+  ];
+}
+
 export function workbuddyRunningAppNames(
   live: WorkBuddyLiveState | null | undefined,
 ): string {

@@ -738,6 +738,12 @@
       "profile": "Eşitleme profili adı",
       "autoSync": "Otomatik eşitleme",
       "autoSyncHint": "Etkinleştirildiğinde, her veritabanı değişikliği otomatik bir WebDAV yüklemesini tetikler.",
+      "encryptionKey": "Bulut Veri Şifreleme Anahtarı",
+      "encryptionKeyHint": "Yüklemeden önce bulut eşitleme verilerini şifreler; devre dışı bırakmak için boş bırakın",
+      "encryptionKeyPlaceholder": "Şifreleme anahtarını girin (isteğe bağlı)",
+      "encryptionKeyMismatch": "Bu cihazdaki Bulut Veri Şifreleme Anahtarı şifrelenmiş uzak anlık görüntüyle eşleşmiyor. Diğer cihazlarınızda kullandığınız anahtarı girin.",
+      "encryptionMissingKey": "Uzak eşitleme verileri şifrelenmiş. Önce Bulut Veri Şifreleme Anahtarınızı girin.",
+      "encryptionUnsupported": "Uzak eşitleme verileri desteklenmeyen veya geçersiz bir şifreleme biçimi kullanıyor. Lütfen CC Switch'i güncelleyip tekrar deneyin.",
       "test": "Bağlantıyı Test Et",
       "testing": "Test ediliyor...",
       "testSuccess": "Bağlantı başarılı",
@@ -811,6 +817,8 @@
         "dbCompat": "Veritabanı uyumluluğu",
         "warning": "Bu, uzak sunucudaki mevcut eşitleme verilerinin üzerine yazılacaktır",
         "legacyNotice": "Eski uzak veriler algılandı. Bu yükleme, yeni v2/db-v6 yoluna yazacak ve eski yolun üzerine yazılmayacaktır.",
+        "plaintextDowngradeWarning": "Uzak eşitleme verileri şu anda şifrelenmiş durumda ancak bu cihazda şifreleme anahtarı ayarlı değil. Şimdi yüklerseniz şifrelenmemiş düz metinle üzerine yazılacaktır.",
+        "plaintextDowngradeCheckbox": "Riski anlıyorum ve şifrelenmiş uzak verilerin üzerine düz metinle yazmak istiyorum",
         "confirm": "Yüklemeyi Onayla"
       }
     },
@@ -4934,7 +4942,10 @@
     "viewAria": "Beceri görünümü",
     "viewInstalled": "Yüklendi",
     "viewInstalledCount": "{{count}} kuruldu",
-    "viewDiscover": "Keşfet",
+    "viewRepos": "Depolar",
+    "countOne": "{{count}} Beceri",
+    "count": "{{count}} Beceri",
+    "countFiltered": "{{shown}} / {{count}}",
     "searchPlaceholder": "Ad, klasör, açıklama veya repoyu arayın",
     "lastChecked": "Son kontrol: {{when}}",
     "justNow": "şimdi",
@@ -4945,11 +4956,13 @@
       "close": "Reddet"
     },
     "filter": {
+      "button": "Filtrele",
+      "statusHeading": "Durum",
+      "sourceHeading": "Kaynak",
       "all": "Tümü",
       "updates": "Güncellemeler var",
       "none": "Hiçbir yerde etkinleştirilmedi",
-      "inApp": "{{app}}'de etkinleştirildi",
-      "sourceButton": "Kaynak: {{source}}"
+      "inApp": "{{app}}'de etkinleştirildi"
     },
     "source": {
       "local": "Yerel"
@@ -5025,8 +5038,6 @@
       "skillsShAria": "Skills.sh'de arama yapın",
       "skillsShHint": "Skills.sh'yi aramak için yukarıya en az 2 karakter yazın ve Enter tuşuna basın.",
       "skillsShNone": "skills.sh'de “{{query}}” için hiçbir şey bulunamadı",
-      "sourceAria": "Kaynağı keşfedin",
-      "sourceRepos": "Depolar · {{count}}",
       "reload": "Depoları yenile",
       "listLabel": "Yükleyebileceğiniz beceriler",
       "installed": "Yüklendi",
@@ -5046,7 +5057,6 @@
       "onlyUninstalled": "Yalnızca yüklü değil"
     },
     "repos": {
-      "buttonAll": "Kaynak: hepsi",
       "buttonSome": "Kaynak: {{count}} / {{total}}",
       "popoverAria": "Discover tarafından kullanılan depolar",
       "enableAria": "Keşfet'te {{repo}}'yi kullanın",
@@ -5256,7 +5266,10 @@
       "reauthNote": "Oturum süresi doldu, bu hesaba geçilemiyor",
       "addedOn": "{{date}} tarihinde eklendi",
       "statusLoadFailed": "Antigravity hesapları okunamadı. Yeniden deneyin.",
-      "empty": "Henüz Antigravity hesabı yok. Antigravity içinde oturum açılmış hesap burada otomatik olarak görünür; agy içinde oturum açmak için Hesap ekle'ye de tıklayabilirsiniz.",
+      "empty": "Henüz Antigravity hesabı yok. agy içinde oturum açmak için Hesap ekle'ye tıklayın ya da Antigravity içinde oturum açılmış hesabı içe aktarın.",
+      "uncollected": "Antigravity şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz aktarılmadı.",
+      "importCurrent": "Geçerli hesabı içe aktar",
+      "imported": "{{login}} içe aktarıldı.",
       "removeNote": "agy'nin oturumu açık kalır: agy bu hesabı kullanıyorsa kaldırdıktan sonra da çalışmaya devam eder.",
       "switched": "Değiştirildi. Antigravity çalışıyorsa değişikliğin geçerli olması için yeniden başlatın.",
       "pendingNote": "agy bir terminalde açıldı (mevcut oturumunuz kaydedildi). Eklenecek hesapla oturum açmak için yönergeleri izleyin; tamamlandığında buraya otomatik olarak eklenir. İptal ederseniz önceki oturumunuz geri yüklenir.",
@@ -5326,13 +5339,13 @@
       "runningBody": "Hesap değiştirmeden veya başka bir hesapla oturum açmadan önce WorkBuddy'den tamamen çıkın (menü çubuğu / tepsi dahil); aksi halde mevcut oturumu geri yazar.",
       "unrecognizedTitle": "WorkBuddy'nin geçerli hesabı tanınamadı",
       "unrecognizedBody": "Oturum dosyası biçimi değişmiş olabilir, bu yüzden henüz eklenemiyor. Sağlayıcı listesinden başka bir hesaba geçmeden önce olduğu gibi saklanır.",
-      "notImportedTitle": "WorkBuddy'nin geçerli hesabı henüz eklenmedi",
+      "notImportedTitle": "{{app}} şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz eklenmedi.",
       "alreadyTitle": "Geçerli hesap zaten listede (anlık görüntü güncellendi)",
       "alreadyBody": "Başka bir hesap eklemek için: WorkBuddy'den tamamen çıkın, Başka bir hesapla oturum aç'a tıklayın (CC Switch yalnızca bu bilgisayarda WorkBuddy'nin oturum açma sayfasında açılmasını sağlar; geçerli hesabın sunucudaki oturumu kapatılmaz), WorkBuddy'de diğer hesapla oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
       "signedOutTitle": "WorkBuddy'de oturum açık değil",
       "signedOutBody": "WorkBuddy'de oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
       "prepareNewLogin": "Başka bir hesapla oturum aç",
-      "preparedNewLogin": "Geçerli hesap kaydedildi. WorkBuddy oturum açma sayfasında açılacak; başka bir hesapla oturum açıp buraya dönün ve Hesap ekle'ye tıklayın.",
+      "preparedNewLogin": "Mevcut hesap kaydedildi. WorkBuddy oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
       "openApp": "WorkBuddy'yi aç",
       "plan": {
         "free": "Ücretsiz",
@@ -5349,7 +5362,7 @@
       "runningEditionBody": "Hesap değiştirmeden veya başka bir hesapla oturum açmadan önce {{app}} uygulamasını tamamen kapatın (menü çubuğu/sistem tepsisi dahil).",
       "notInstalledTitle": "WorkBuddy veya WorkBuddy AI istemcisi algılanmadı",
       "notInstalledBody": "WorkBuddy (~/.workbuddy) veya WorkBuddy AI (~/.workbuddy-ai) için kurulum ya da oturum verisi bulunamadı. Uygulamayı kurup oturum açtıktan sonra buraya dönüp hesap ekleyin.",
-      "preparedNewLoginEdition": "Mevcut hesap kaydedildi. {{app}} oturum açma sayfasında açılacak; başka bir hesapla oturum açıp buraya dönerek hesap ekleyin.",
+      "preparedNewLoginEdition": "Mevcut hesap kaydedildi. {{app}} oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
       "openEdition": "{{app}} uygulamasını aç"
     },
     "openBrowser": {
@@ -5564,7 +5577,7 @@
       "accountDeletedChip": "Hesap silindi",
       "accountUnsetChip": "Hesap yok",
       "emptyTitle": "Henüz WorkBuddy hesabı yok",
-      "emptyBody": "WorkBuddy'yi açıp oturum açın; hesap buraya otomatik eklenir.",
+      "emptyBody": "Başka bir hesapla oturum aç düğmesine tıklayıp WorkBuddy'de oturum açın; hesap buraya otomatik eklenir.",
       "addAnotherTitle": "Başka bir hesap mı kullanmak istiyorsunuz?",
       "addAnotherBody": "WorkBuddy'den tamamen çıkın, Başka bir hesapla oturum aç'a tıklayın (WorkBuddy yalnızca bu bilgisayarda oturum açma sayfasında açılır; mevcut hesabın sunucudaki oturumu kapatılmaz), ardından WorkBuddy'de oturum açın. Hesap listede otomatik görünür.",
       "addAnotherRunning": "WorkBuddy çalışıyor. Tamamen çıkın (menü çubuğu / tepsi dahil), sonra Başka bir hesapla oturum aç'a tıklayın.",
@@ -5575,11 +5588,11 @@
       "quitFirstBody": "WorkBuddy'den tamamen çıkın (menü çubuğu / tepsi dahil), sonra yeniden deneyin; aksi halde mevcut oturumu geri yazar.",
       "switched": "\"{{name}}\" hesabına geçildi. WorkBuddy bir sonraki açılışta bu hesabı kullanacak.",
       "switchFailed": "WorkBuddy hesabı değiştirilemedi",
-      "emptyBodyEdition": "{{app}} uygulamasını açıp oturum açın; hesap buraya otomatik olarak eklenir.",
+      "emptyBodyEdition": "Başka bir hesapla oturum aç düğmesine tıklayıp {{app}}'de oturum açın; hesap buraya otomatik eklenir.",
       "notInstalledTitle": "WorkBuddy veya WorkBuddy AI istemcisi algılanmadı",
-      "notInstalledBody": "WorkBuddy (~/.workbuddy) veya WorkBuddy AI (~/.workbuddy-ai) için kurulum ya da oturum verisi bulunamadı. Uygulamayı kurup oturum açın; hesaplar otomatik olarak eklenir.",
+      "notInstalledBody": "WorkBuddy (~/.workbuddy) veya WorkBuddy AI (~/.workbuddy-ai) için kurulum ya da oturum verisi bulunamadı. Uygulamayı kurup oturum açtıktan sonra buraya dönüp hesap ekleyin.",
       "addAnotherRunningEdition": "{{app}} çalışıyor. Başka bir hesapla oturum açmadan önce uygulamayı tamamen kapatın (menü çubuğu/sistem tepsisi dahil).",
-      "preparedNewLoginEdition": "Mevcut hesap kaydedildi. {{app}} oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda listede otomatik görünür.",
+      "preparedNewLoginEdition": "Mevcut hesap kaydedildi. {{app}} oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
       "quitFirstEdition": "Hesap değiştirmeden önce {{app}} uygulamasını kapatın",
       "quitFirstEditionBody": "{{app}} uygulamasını tamamen kapatın (menü çubuğu/sistem tepsisi dahil) ve tekrar deneyin, aksi halde mevcut oturum geri yazılır.",
       "switchedEdition": "\"{{name}}\" hesabına geçildi. {{app}} bir sonraki açılışta bu hesabı kullanacak."

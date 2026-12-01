@@ -28,6 +28,8 @@
 //! - 切换前对应版本的桌面端必须已退出：运行中的客户端会 fs.watch 这些文件并回写覆盖。
 //! - 切换前先把当前那组文件收回到当前账号的副本（客户端可能已经刷新过 token）。
 //!   认不出账号的整组原样暂存到各自版本的 stash 文件，切走也不会丢。
+//! - 查看状态只刷新已收录的号：桌面端没收录过的登录不自动收进账号表，由用户点「收录」
+//!   显式收进来（`import_current`）。用户主动发起的新登录和重新登录照常收录。
 //! - 从 CC Switch 删账号只删自己的副本，不替客户端登出。
 //! - 只管 `workbuddy-desktop` 与 `workbuddy-desktop-ai`：不碰 CodeBuddy
 //!   （`Tencent-Cloud.coding-copilot.info`）。
@@ -290,6 +292,9 @@ pub struct WorkBuddyEditionLiveState {
     pub signed_in: bool,
     pub recognized: bool,
     pub imported: bool,
+    /// 该版本当前未收录登录的显示名。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncollected_login: Option<String>,
 }
 
 /// WorkBuddy / WorkBuddy AI 这边当前的登录情况（界面提示用）。
@@ -307,6 +312,9 @@ pub struct WorkBuddyLiveState {
     pub editions: Vec<WorkBuddyEditionLiveState>,
     /// 默认操作目标版本（如仅安装或登录国际版时为 `ai`）
     pub primary_edition: WorkBuddyEdition,
+    /// 兼容字段：第一个未收录登录的显示名（昵称 > uid），各版本提示使用 `editions`。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncollected_login: Option<String>,
     /// 最近一次「重新登录」的结果（留一会儿，界面按 `id` 只提示一次）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reauth: Option<WorkBuddyReauthOutcome>,
@@ -330,10 +338,12 @@ pub struct WorkBuddyReauthOutcome {
     pub created: bool,
 }
 
-/// 等着 WorkBuddy 出现新登录的「重新登录」。
+/// 等着 WorkBuddy 出现新登录的「重新登录」或「登录另一个账号」：用户自己点的加号流程，
+/// 登进来的新号照常收录（查看状态不自动收录没见过的号，这两个流程是例外）。
 struct PendingReauth {
     edition: WorkBuddyEdition,
-    target: String,
+    /// 重新登录的账号；`None` 是「登录另一个账号」，只等一个发起时之外的号
+    target: Option<String>,
     /// 发起时客户端这边那份登录（`.info` 的 base64）和它的账号 id：没变就不算新登录
     baseline_info: Option<String>,
     baseline_uid: Option<String>,
@@ -456,9 +466,9 @@ impl WorkBuddyAccountManager {
         self.store.lock_recover()
     }
 
-    /// 列出账号，并把 WorkBuddy / WorkBuddy AI 当前登着的号自动收录进来（没收录过就加，已收录
-    /// 就把快照更新成最新——客户端会刷新 token）。用户删过的号不会被自动加回来。只写
-    /// CC Switch 自己的账号表，绝不碰客户端的凭据文件。
+    /// 列出账号，只刷新各版本已收录的号（客户端可能刷新 token）；没收录过的登录由用户
+    /// 显式收录。用户主动发起的新登录和重新登录照常在这里了结。只写 CC Switch 自己的
+    /// 账号表，绝不碰客户端的凭据文件。
     pub fn status(&self) -> Result<WorkBuddyAccountStatus, AppError> {
         let mut store = self.lock();
         let mut current_account_ids = Vec::new();
@@ -471,7 +481,8 @@ impl WorkBuddyAccountManager {
                         dirty = true;
                         current_account_ids.push(account.id);
                     } else {
-                        let (id, changed) = absorb_known(&mut store, bundle, identity, false);
+                        let (id, changed) =
+                            absorb_known(&mut store, bundle, identity, false, false);
                         dirty |= changed;
                         if let Some(id) = id {
                             current_account_ids.push(id);
@@ -506,17 +517,32 @@ impl WorkBuddyAccountManager {
         for edition in WorkBuddyEdition::ALL {
             let running = (self.running)(edition);
             let paths = self.paths.for_edition(edition);
-            let (signed_in, recognized, imported) = match self.read_live_for(edition) {
+            let (signed_in, recognized, imported, uncollected_login) = match self
+                .read_live_for(edition)
+            {
                 Ok(LiveLogin::Known { bundle, identity }) => {
                     // 等着重新登录时顺手收下新登录，好把结果告诉界面
                     if let Some(pending) = self.take_settled_reauth(edition, &bundle, &identity) {
                         self.settle_reauth(&mut store, pending, bundle, identity.clone());
                         dirty = true;
                     }
-                    (true, true, store.accounts.contains_key(&identity.id))
+                    let imported = store.accounts.contains_key(&identity.id);
+                    let label = identity.nickname.unwrap_or_else(|| {
+                        identity
+                            .id
+                            .strip_prefix("ai:")
+                            .unwrap_or(&identity.id)
+                            .to_string()
+                    });
+                    (
+                        true,
+                        true,
+                        imported,
+                        if imported { None } else { Some(label) },
+                    )
                 }
-                Ok(LiveLogin::Unrecognized(_)) => (true, false, false),
-                Ok(LiveLogin::None) | Err(_) => (false, false, false),
+                Ok(LiveLogin::Unrecognized(_)) => (true, false, false, None),
+                Ok(LiveLogin::None) | Err(_) => (false, false, false, None),
             };
             let installed =
                 running || signed_in || paths.has_local_footprint() || (self.installed)(edition);
@@ -527,6 +553,7 @@ impl WorkBuddyAccountManager {
                 signed_in,
                 recognized,
                 imported,
+                uncollected_login,
             });
         }
         if dirty {
@@ -546,6 +573,9 @@ impl WorkBuddyAccountManager {
                 .filter(|state| state.signed_in && state.recognized)
                 .all(|state| state.imported);
         let primary_edition = pick_primary_edition(&editions, &store);
+        let uncollected_login = editions
+            .iter()
+            .find_map(|state| state.uncollected_login.clone());
 
         let reauth = {
             let mut outcome = self.reauth_outcome.lock_recover();
@@ -564,6 +594,7 @@ impl WorkBuddyAccountManager {
             imported,
             editions,
             primary_edition,
+            uncollected_login,
             reauth,
         }
     }
@@ -798,11 +829,12 @@ impl WorkBuddyAccountManager {
             Ok(LiveLogin::Unrecognized(bundle)) => (Some(bundle.info.clone()), None),
             Ok(LiveLogin::None) | Err(_) => (None, None),
         };
-        // 新的一轮：旧结果不再提示；普通的「登录另一个账号」也会取消之前没等到的重新登录
+        // 新的一轮：旧结果不再提示；普通的「登录另一个账号」也会取消之前没等到的重新登录，
+        // 改为等一个新号（登进来后照常收录，不靠查看状态自动收录）
         *self.reauth_outcome.lock_recover() = None;
-        *self.reauth.lock_recover() = reauth_target.map(|target| PendingReauth {
+        *self.reauth.lock_recover() = Some(PendingReauth {
             edition,
-            target: target.to_string(),
+            target: reauth_target.map(str::to_string),
             baseline_info,
             baseline_uid,
             started: Instant::now(),
@@ -840,7 +872,10 @@ impl WorkBuddyAccountManager {
         }
         store.dismissed.insert(account_id.to_string());
         let mut pending = self.reauth.lock_recover();
-        if pending.as_ref().is_some_and(|p| p.target == account_id) {
+        if pending
+            .as_ref()
+            .is_some_and(|p| p.target.as_deref() == Some(account_id))
+        {
             *pending = None;
         }
         drop(pending);
@@ -928,6 +963,7 @@ impl WorkBuddyAccountManager {
                 signed_in,
                 recognized,
                 imported,
+                uncollected_login: None,
             });
         }
         pick_primary_edition(&editions, store)
@@ -957,7 +993,7 @@ impl WorkBuddyAccountManager {
                 return None;
             }
             Some(p) if p.edition != edition => return None,
-            Some(p) if identity.id == p.target => {
+            Some(p) if p.target.as_deref() == Some(identity.id.as_str()) => {
                 p.baseline_info.as_deref() != Some(bundle.info.as_str())
             }
             Some(p) => p.baseline_uid.as_deref() != Some(identity.id.as_str()),
@@ -969,7 +1005,7 @@ impl WorkBuddyAccountManager {
         }
     }
 
-    /// 收下重新登录得到的新登录，记下结果等 `live_state` 报给界面。
+    /// 收下重新登录（或登录另一个账号）得到的新登录；重新登录的记下结果等 `live_state` 报给界面。
     fn settle_reauth(
         &self,
         store: &mut StoreFile,
@@ -977,13 +1013,19 @@ impl WorkBuddyAccountManager {
         bundle: Bundle,
         identity: Identity,
     ) -> WorkBuddyAccount {
+        let Some(target) = pending.target else {
+            // 登录另一个账号：新号收录即可，界面会在账号列表里看到它
+            store.dismissed.remove(&identity.id);
+            let account = upsert(store, bundle, identity);
+            log::info!("[WorkBuddyAccount] 已收录新登录的账号");
+            return account;
+        };
         let target_login = store
             .accounts
-            .get(&pending.target)
+            .get(&target)
             .map(|data| WorkBuddyAccount::from(data).label())
-            .unwrap_or_else(|| pending.target.clone());
-        let same_account =
-            identity.id == pending.target && store.accounts.contains_key(&pending.target);
+            .unwrap_or_else(|| target.clone());
+        let same_account = identity.id == target && store.accounts.contains_key(&target);
         let created = !store.accounts.contains_key(&identity.id);
         store.dismissed.remove(&identity.id);
         // 同一个号时 `upsert` 就是替换快照：账号 id、收录时间、额度缓存不变（绑定它的官方卡按 id
@@ -1001,7 +1043,7 @@ impl WorkBuddyAccountManager {
             Instant::now(),
             WorkBuddyReauthOutcome {
                 id: chrono::Utc::now().timestamp_millis(),
-                target_id: pending.target,
+                target_id: target,
                 target_login,
                 account_id: account.id.clone(),
                 login: account.label(),
@@ -1228,11 +1270,14 @@ fn pick_primary_edition(
 }
 
 /// 把识别出的当前登录并进账号表。返回它的 id 和账号表是否真的变了（变了才需要落盘）。
+/// `import_unknown` 为 false 时，没收录的号不自动收录（查看状态只刷新已收录的号，没见过的
+/// 等用户点「收录」，不会自己冒出来）。
 /// `import_dismissed` 为 false 时，用户删过的号不会被自动加回来；切换/收录等明确意愿为 true。
 fn absorb_known(
     store: &mut StoreFile,
     bundle: Bundle,
     identity: Identity,
+    import_unknown: bool,
     import_dismissed: bool,
 ) -> (Option<String>, bool) {
     let id = identity.id.clone();
@@ -1252,6 +1297,10 @@ fn absorb_known(
         return (Some(id), true);
     }
     if store.dismissed.contains(&id) && !import_dismissed {
+        return (None, false);
+    }
+    if !import_unknown {
+        // 没收录的号：查看状态不自动收录，等用户点「收录」
         return (None, false);
     }
     store.dismissed.remove(&id);

@@ -500,6 +500,37 @@ describe("WorkBuddyAccountSection", () => {
     );
   });
 
+  it("collects the uncollected AI login even while the collected China edition is running", async () => {
+    const auth = baseAuth();
+    auth.accounts = [account("cn-user")];
+    mocks.useManagedAuth.mockReturnValue(auth);
+    mocks.liveState.mockResolvedValue({
+      ...live({ running: true, imported: false }),
+      primaryEdition: "cn",
+      editions: [
+        { edition: "cn", installed: true, ...live({ running: true }) },
+        {
+          edition: "ai",
+          installed: true,
+          ...live({ imported: false }),
+          uncollectedLogin: "Alice",
+        },
+      ],
+    });
+    mocks.importCurrent.mockResolvedValue({
+      account: account("ai:alice", { github_domain: "workbuddy-ai" }),
+      created: true,
+    });
+    renderWithClient(<WorkBuddyAccountSection />);
+
+    expect(
+      await screen.findByText("WorkBuddy AI 当前登着 Alice，还没收录到这里。"),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "收录" }));
+    await waitFor(() => expect(mocks.importCurrent).toHaveBeenCalledWith("ai"));
+    expect(mocks.importCurrent).toHaveBeenCalledTimes(1);
+  });
+
   it("shows a non-silent warning when neither WorkBuddy nor WorkBuddy AI is detected", async () => {
     mocks.useManagedAuth.mockReturnValue(baseAuth());
     mocks.liveState.mockResolvedValue({

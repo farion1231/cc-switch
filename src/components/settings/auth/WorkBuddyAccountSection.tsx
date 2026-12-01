@@ -25,6 +25,7 @@ import {
   workbuddyAppName,
   workbuddyInstalledEditions,
   workbuddyRunningAppNames,
+  workbuddyUncollectedLogins,
 } from "@/components/providers/workbuddyOfficial";
 import { useWorkBuddySwitch } from "@/components/providers/useWorkBuddyOfficial";
 import { WORKBUDDY_QUOTA_KEY } from "@/components/providers/workbuddyQuota";
@@ -106,7 +107,8 @@ export function WorkBuddyAccountSection({
     installedEditions.length === 0;
 
   const importMutation = useMutation({
-    mutationFn: () => authApi.workbuddyAccountImportCurrent(),
+    mutationFn: (edition?: WorkBuddyEdition) =>
+      authApi.workbuddyAccountImportCurrent(edition),
     onSuccess: async (result) => {
       if (result.created) {
         setAddHint(null);
@@ -147,7 +149,7 @@ export function WorkBuddyAccountSection({
       toast.success(
         t("authCenter.workbuddy.preparedNewLoginEdition", {
           defaultValue:
-            "已收录当前账号，{{app}} 打开后会停在登录页。登录另一个账号后回到这里点「添加账号」。",
+            "已收录当前账号，{{app}} 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
           app: workbuddyAppName(target),
         }),
       );
@@ -315,6 +317,7 @@ export function WorkBuddyAccountSection({
   });
 
   const runningNames = workbuddyRunningAppNames(live);
+  const uncollected = workbuddyUncollectedLogins(live);
   const liveNotice = live?.running ? (
     <Notice
       tone="neutral"
@@ -341,27 +344,6 @@ export function WorkBuddyAccountSection({
           "登录文件的格式可能变了，暂时不能收录。在供应商列表切换到别的账号前会把它原样暂存。",
       })}
     </Notice>
-  ) : live?.signedIn &&
-    live.recognized &&
-    !live.imported &&
-    accounts.length > 0 ? (
-    <Notice
-      tone="neutral"
-      title={t("authCenter.workbuddy.notImportedTitle", {
-        defaultValue: "WorkBuddy 当前登录的账号还没收录",
-      })}
-      actions={
-        <Button
-          type="button"
-          variant="neutral"
-          size="compact"
-          disabled={importMutation.isPending}
-          onClick={() => importMutation.mutate()}
-        >
-          {t("authCenter.workbuddy.importNow", { defaultValue: "收录" })}
-        </Button>
-      }
-    />
   ) : noClientDetected ? (
     <Notice
       tone="warning"
@@ -454,12 +436,42 @@ export function WorkBuddyAccountSection({
         defaultValue: "无法读取 WorkBuddy 账号，请重试。",
       })}
       onRetryStatus={() => void refresh()}
-      notice={liveNotice}
+      notice={
+        liveNotice || uncollected.length > 0 ? (
+          <div className="space-y-2">
+            {liveNotice}
+            {uncollected.map(({ edition, login }) => (
+              <Notice
+                key={edition}
+                tone="neutral"
+                title={t("authCenter.workbuddy.notImportedTitle", {
+                  defaultValue: "{{app}} 当前登着 {{login}}，还没收录到这里。",
+                  app: workbuddyAppName(edition),
+                  login,
+                })}
+                actions={
+                  <Button
+                    type="button"
+                    variant="neutral"
+                    size="compact"
+                    disabled={importMutation.isPending}
+                    onClick={() => importMutation.mutate(edition)}
+                  >
+                    {t("authCenter.workbuddy.importNow", {
+                      defaultValue: "收录",
+                    })}
+                  </Button>
+                }
+              />
+            ))}
+          </div>
+        ) : null
+      }
       emptyText={t("authCenter.workbuddy.empty", {
         defaultValue:
           "还没有 WorkBuddy 账号。先在 WorkBuddy 里登录，再收录当前登录的账号。",
       })}
-      onAdd={() => importMutation.mutate()}
+      onAdd={() => importMutation.mutate(undefined)}
       chooser={addHintPanel || undefined}
       defaultLabel={t("authCenter.inUseBy", {
         defaultValue: "{{app}} 在用",
@@ -493,7 +505,7 @@ export function WorkBuddyAccountSection({
         deviceCode: null,
         error: null,
         onCancel: () => {},
-        onRetry: () => importMutation.mutate(),
+        onRetry: () => importMutation.mutate(undefined),
       }}
     >
       <p className="m-0 border-t border-border py-2.5 pe-3 ps-4 text-caption text-fg-2">
