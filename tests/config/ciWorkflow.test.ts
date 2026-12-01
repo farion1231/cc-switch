@@ -227,6 +227,15 @@ describe("CI backend scope", () => {
     expect(scopeFor(ordinaryBackend, ["bug,full-ci"]).macos_full).toBe(false);
   });
 
+  it.each([
+    "src-tauri/crates/cc-switch-core/src/error.rs",
+    "src-tauri/crates/cc-switch-core/src/sync_utils.rs",
+  ])("keeps WSL checks enabled for moved core module %s", (file) => {
+    const scope = scopeFor([file]);
+    expect(scope.backend).toBe(true);
+    expect(scope.wsl).toBe(true);
+  });
+
   it.each(["push", "schedule", "workflow_dispatch"])(
     "%s runs all backend platform checks",
     (event) => {
