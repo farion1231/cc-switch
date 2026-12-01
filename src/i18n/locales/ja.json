@@ -5660,8 +5660,8 @@
     "providerNameHint": "ZCode に表示される名前",
     "providerNamePlaceholder": "マイプロバイダー",
     "toggleModelDetails": "モデルの詳細を切り替え",
-    "routeHint": "ルーティングモードでは、cc-switch は現在のプロバイダーの最初のモデルを使います。ZCode で個別のモデルを選ぶこともできます。",
-    "exitRouteHint": "ZCode から CC Switch プロバイダーを削除します。選択中の場合は、以前の既定モデルに戻します。",
+    "routeHint": "ルーティングモードでは、ZCode に現在のプロバイダーで設定したモデルが表示されます。最初のモデルが既定になります。",
+    "exitRouteHint": "ZCode からローカルルートを削除します。選択中の場合は、以前の既定モデルに戻します。",
     "activationHint": "ZCode はすべてのプロバイダーを同時に保持します。保存すると ZCode のプロバイダーリストに追加されますが、実際に使用するには ZCode アプリ内のプロバイダーセレクターで切り替える必要があります。"
   },
   "agy": {

@@ -5660,8 +5660,8 @@
     "providerNameHint": "ZCode'da gösterilen ad",
     "providerNamePlaceholder": "Sağlayıcım",
     "toggleModelDetails": "Model ayrıntılarını aç/kapat",
-    "routeHint": "Yönlendirme modunda cc-switch, etkin sağlayıcının ilk modelini kullanır. ZCode içinde belirli bir model de seçebilirsiniz.",
-    "exitRouteHint": "CC Switch sağlayıcısını ZCode’dan kaldırır. Hâlâ seçiliyse önceki varsayılan modeli geri yükler.",
+    "routeHint": "Yönlendirme modunda ZCode, etkin sağlayıcı için yapılandırılan modelleri gösterir. İlk model varsayılan olarak seçilir.",
+    "exitRouteHint": "Yerel rotayı ZCode’dan kaldırır. Hâlâ seçiliyse önceki varsayılan modeli geri yükler.",
     "activationHint": "ZCode tüm sağlayıcıları aynı anda kayıtlı tutar: kaydettiğinizde bu sağlayıcı ZCode'un listesine eklenir; etkili olması için ZCode'un sağlayıcı seçicisinden ona geçmeniz gerekir."
   },
   "agy": {

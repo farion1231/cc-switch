@@ -5660,8 +5660,8 @@
     "providerNameHint": "Name, der in ZCode angezeigt wird",
     "providerNamePlaceholder": "Mein Anbieter",
     "toggleModelDetails": "Modelldetails ein-/ausblenden",
-    "routeHint": "Im Routing-Modus verwendet cc-switch das erste Modell des aktiven Anbieters. In ZCode kann auch ein bestimmtes Modell gewählt werden.",
-    "exitRouteHint": "Entfernt den Anbieter CC Switch aus ZCode. Ist er noch ausgewählt, wird das vorherige Standardmodell wiederhergestellt.",
+    "routeHint": "Im Routing-Modus zeigt ZCode die Modelle des aktiven Anbieters an. Das erste Modell ist die Vorgabe.",
+    "exitRouteHint": "Entfernt die lokale Route aus ZCode. Ist sie noch ausgewählt, wird das vorherige Standardmodell wiederhergestellt.",
     "activationHint": "In ZCode sind alle Anbieter gleichzeitig eingetragen: Beim Speichern wird dieser Anbieter in die Liste von ZCode aufgenommen. Damit er wirkt, wählen Sie ihn in ZCode in der Anbieterauswahl aus."
   },
   "agy": {

@@ -5660,8 +5660,8 @@
     "providerNameHint": "在 ZCode 中显示的名称",
     "providerNamePlaceholder": "我的供应商",
     "toggleModelDetails": "切换模型详情",
-    "routeHint": "路由模式下，cc-switch 使用当前供应商的第一个模型。也可以在 ZCode 中选择具体模型。",
-    "exitRouteHint": "从 ZCode 移除 CC Switch 供应商。如果当前仍选中它，将恢复之前的默认模型。",
+    "routeHint": "路由模式下，ZCode 显示当前供应商配置的模型，第一项为默认模型。",
+    "exitRouteHint": "从 ZCode 移除本地路由。如果仍选中该路由，将恢复之前的默认模型。",
     "activationHint": "ZCode 的供应商是叠加式的：保存后写入 ZCode 的供应商列表，但需要在 ZCode 应用的供应商选择器中手动切换到该供应商才会实际生效。"
   },
   "agy": {

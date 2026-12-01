@@ -94,7 +94,7 @@ pub fn supports_reasoning_effort(model: &str) -> bool {
 /// model on the OpenAI model pages and in the Codex catalog accepts `max`, e.g.
 /// gpt-5.6-sol, gpt-6-astra, gpt-6.1-sol, gpt-6.1-terra). Other variants
 /// (`-pro`, `-codex`, `-mini`, dated snapshots, …) keep falling back to `xhigh`.
-fn supports_max_reasoning_effort(model: &str) -> bool {
+pub(crate) fn supports_max_reasoning_effort(model: &str) -> bool {
     let normalized = model.to_ascii_lowercase();
     let Some(rest) = normalized.strip_prefix("gpt-") else {
         return false;

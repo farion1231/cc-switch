@@ -39,7 +39,7 @@ function ModelIdInput({
   placeholder,
 }: {
   modelId: string;
-  onChange: (newId: string) => void;
+  onChange: (newId: string) => boolean;
   placeholder?: string;
 }) {
   const [localValue, setLocalValue] = useState(modelId);
@@ -53,8 +53,13 @@ function ModelIdInput({
       value={localValue}
       onChange={(e) => setLocalValue(e.target.value)}
       onBlur={() => {
-        if (localValue !== modelId && localValue.trim()) {
-          onChange(localValue);
+        const id = localValue.trim();
+        if (!id || id === modelId || !onChange(id)) setLocalValue(modelId);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
         }
       }}
       placeholder={placeholder}
@@ -126,6 +131,8 @@ export function ZCodeFormFields({
   onModelsChange,
 }: ZCodeFormFieldsProps) {
   const { t } = useTranslation();
+
+  const [addingModel, setAddingModel] = useState(false);
 
   // Track which models have expanded details panel
   const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());
@@ -235,12 +242,18 @@ export function ZCodeFormFields({
     });
   };
 
-  const handleAddModel = () => {
-    const newKey = `model-${Date.now()}`;
-    onModelsChange({
-      ...models,
-      [newKey]: {},
-    });
+  const addModel = (input: string) => {
+    const id = input.trim();
+    setAddingModel(false);
+    if (!id) return;
+    if (Object.prototype.hasOwnProperty.call(models, id)) {
+      toast.error(t("codebuddy.modelIdDuplicate"));
+      return;
+    }
+    const next = { ...models, [id]: {} };
+    modelsRef.current = next;
+    onModelsChange(next);
+    fillModelMetadataFor(id, id);
   };
 
   const handleRemoveModel = (key: string) => {
@@ -255,7 +268,11 @@ export function ZCodeFormFields({
   };
 
   const handleModelIdChange = (oldKey: string, newKey: string) => {
-    if (oldKey === newKey || !newKey.trim()) return;
+    if (oldKey === newKey || !newKey) return false;
+    if (Object.prototype.hasOwnProperty.call(models, newKey)) {
+      toast.error(t("codebuddy.modelIdDuplicate"));
+      return false;
+    }
     const newModels: Record<string, ZCodeModel> = {};
     for (const [k, v] of Object.entries(models)) {
       if (k === oldKey) {
@@ -279,6 +296,7 @@ export function ZCodeFormFields({
         return next;
       });
     }
+    return true;
   };
 
   const handleModelLimitChange = (
@@ -442,7 +460,8 @@ export function ZCodeFormFields({
               type="button"
               variant="outline"
               size="sm"
-              onClick={handleAddModel}
+              disabled={addingModel}
+              onClick={() => setAddingModel(true)}
               className="h-7 gap-1"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -451,6 +470,25 @@ export function ZCodeFormFields({
           </div>
         </div>
 
+        {addingModel && (
+          <Input
+            autoFocus
+            aria-label={t("zcode.modelId")}
+            placeholder={t("zcode.modelId")}
+            onBlur={(event) => addModel(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.currentTarget.blur();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                event.currentTarget.value = "";
+                event.currentTarget.blur();
+              }
+            }}
+          />
+        )}
         {Object.keys(models).length === 0 ? (
           <p className="text-sm text-muted-foreground py-2">
             {t("zcode.noModels", { defaultValue: "No models configured" })}

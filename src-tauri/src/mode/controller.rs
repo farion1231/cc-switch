@@ -1874,6 +1874,11 @@ pub async fn record_failover_route(
     let Some(target) = provider(state, app, provider_id)? else {
         return Err(format!("供应商不存在: {provider_id}"));
     };
+    if *app == AppType::ZCode {
+        // ZCode displays the routed provider's name, models and effort choices.
+        switch_route_locked(state, app, &target).await?;
+        return Ok(true);
+    }
     commit_state(
         state,
         app,

@@ -109,3 +109,20 @@ describe("ZCodeFormFields model fetch", () => {
     expect(fetchModelsForConfig).not.toHaveBeenCalled();
   });
 });
+
+it("keeps a new model local until the user supplies an ID", () => {
+  const props = renderZCodeForm();
+  const add = screen.getByRole("button", { name: "Add Model" });
+  fireEvent.click(add);
+  expect(props.onModelsChange).not.toHaveBeenCalled();
+  fireEvent.blur(screen.getByRole("textbox", { name: "zcode.modelId" }));
+  expect(props.onModelsChange).not.toHaveBeenCalled();
+  fireEvent.click(add);
+  const draft = screen.getByRole("textbox", { name: "zcode.modelId" });
+  fireEvent.change(draft, { target: { value: " grok-4.7 " } });
+  fireEvent.keyDown(draft, { key: "Enter" });
+  expect(props.onModelsChange).toHaveBeenCalledWith({
+    "kept-model": {},
+    "grok-4.7": {},
+  });
+});
