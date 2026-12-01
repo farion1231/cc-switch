@@ -1064,7 +1064,7 @@ fn contract_of(
             unified: true,
         } => (
             ROUTE_ID,
-            table_text(&official_mirror_table(Some(base_url), false)),
+            table_text(&official_mirror_table(Some(base_url), true)),
         ),
         // 不写选路，改道写在顶层（地址已经在 `url` 里）。
         RouteWrite::OfficialProxy { unified: false, .. } => ("", "openai_base_url".to_string()),

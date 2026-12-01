@@ -560,6 +560,40 @@ async fn exchange_raw_request(
         .map_err(fresh_error)
 }
 
+/// Open a raw TCP or TLS stream to `uri` (optionally tunneling via an HTTP CONNECT proxy).
+/// Reused by the Codex Responses WebSocket forwarder so WebSocket connections inherit
+/// Happy Eyeballs dialing, HTTP CONNECT tunneling, and native+webpki TLS roots.
+pub(crate) async fn connect_raw_stream(
+    uri: &http::Uri,
+    proxy_url: Option<&str>,
+) -> Result<PooledStream, ProxyError> {
+    let scheme = uri.scheme_str().unwrap_or("https");
+    let use_tls = matches!(scheme, "https" | "wss");
+    let host = uri
+        .host()
+        .ok_or_else(|| ProxyError::ForwardFailed("URI has no host".into()))?;
+    let port = uri.port_u16().unwrap_or(if use_tls { 443 } else { 80 });
+
+    let stream = if let Some(proxy) = proxy_url {
+        connect_via_proxy(proxy, host, port).await?
+    } else {
+        ProxyStream::tcp(connect_direct(host, port).await?)
+    };
+
+    if use_tls {
+        let tls_connector = global_tls_connector();
+        let server_name = rustls::pki_types::ServerName::try_from(host.to_string())
+            .map_err(|e| ProxyError::ForwardFailed(format!("Invalid server name: {e}")))?;
+        let tls_stream = tls_connector
+            .connect(server_name, stream)
+            .await
+            .map_err(|e| ProxyError::ForwardFailed(format!("TLS handshake failed: {e}")))?;
+        Ok(PooledStream::Tls(Box::new(tls_stream)))
+    } else {
+        Ok(PooledStream::Plain(stream))
+    }
+}
+
 /// Open a direct TCP connection to `host:port` with Happy Eyeballs.
 ///
 /// `TcpStream::connect` tries every resolved address one after another and only
