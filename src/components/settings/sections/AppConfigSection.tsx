@@ -1,17 +1,21 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "lucide-react";
+import { ChevronDown, Info } from "lucide-react";
 import type {
   ResolvedDirectories,
   SettingsFormState,
 } from "@/hooks/useSettings";
 import type { Settings } from "@/types";
-import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { DirectoryInput } from "@/components/settings/DirectorySettings";
 import {
   DIRECTORY_APP,
   DIRECTORY_APPS,
   type DirectoryAppId,
-  sanitizeDir,
 } from "@/config/directoryApps";
 import { CodexAuthSettings } from "@/components/settings/CodexAuthSettings";
 import { CopilotVscodeSettings } from "@/components/settings/CopilotVscodeSettings";
@@ -22,6 +26,7 @@ import {
   SettingsRow,
   SettingsSwitchRow,
 } from "@/components/settings/SettingsLayout";
+import { cn } from "@/lib/utils";
 
 interface AppConfigSectionProps {
   settings: SettingsFormState;
@@ -32,12 +37,18 @@ interface AppConfigSectionProps {
   onDirectoryChange: (app: DirectoryAppId, value?: string) => void;
   onBrowseDirectory: (app: DirectoryAppId) => Promise<void>;
   onResetDirectory: (app: DirectoryAppId) => Promise<void>;
-  onSaveDirectories: () => Promise<void>;
 }
 
+const FEATURED_APPS: readonly DirectoryAppId[] = ["claude", "codex"];
+const DIRECTORY_ONLY_APPS = DIRECTORY_APPS.filter(
+  ({ app }) => !FEATURED_APPS.includes(app),
+);
+
 /**
- * 设置 → 应用配置：每个应用一节，放只属于它的开关和配置目录。
- * 目录改动要点「保存」才写入（各节自己的保存按钮，保存时一并写入所有改过的目录）。
+ * 设置 → 应用配置：
+ * 1. 顶部收口一份可折叠 WSL/自定义目录通用说明，避免逐条重复。
+ * 2. Claude Code / Codex 保留独立分节（含专属开关 + 配置目录）。
+ * 3. 其余只改目录的应用合并为紧凑列表，底部由统一提示条处理「放弃 / 保存」。
  */
 export function AppConfigSection({
   settings,
@@ -48,47 +59,23 @@ export function AppConfigSection({
   onDirectoryChange,
   onBrowseDirectory,
   onResetDirectory,
-  onSaveDirectories,
 }: AppConfigSectionProps) {
   const { t } = useTranslation();
+  const [guideOpen, setGuideOpen] = useState(false);
 
-  const isDirty = (app: DirectoryAppId) => {
-    const { field } = DIRECTORY_APP[app];
-    return sanitizeDir(settings[field]) !== sanitizeDir(savedSettings?.[field]);
-  };
-
-  const directoryRow = (app: DirectoryAppId) => (
-    <SettingsRow
-      label={t("settings.appConfig.configDir")}
-      help={{
-        title: t("settings.appConfig.configDir"),
-        body: t("settings.configDirectoryDescription"),
-      }}
-    >
-      <DirectoryInput
-        label=""
-        value={settings[DIRECTORY_APP[app].field]}
-        resolvedValue={resolvedDirs[app]}
-        placeholder={t(DIRECTORY_APP[app].placeholderKey)}
-        onChange={(value) => onDirectoryChange(app, value)}
-        onBrowse={() => onBrowseDirectory(app)}
-        onReset={() => onResetDirectory(app)}
-      />
-    </SettingsRow>
+  const directoryInput = (app: DirectoryAppId, inputId?: string) => (
+    <DirectoryInput
+      inputId={inputId}
+      ariaLabel={`${APP_DISPLAY_NAME[app]} ${t("settings.appConfig.configDir")}`}
+      label=""
+      value={settings[DIRECTORY_APP[app].field]}
+      resolvedValue={resolvedDirs[app]}
+      placeholder={t(DIRECTORY_APP[app].placeholderKey)}
+      onChange={(value) => onDirectoryChange(app, value)}
+      onBrowse={() => onBrowseDirectory(app)}
+      onReset={() => onResetDirectory(app)}
+    />
   );
-
-  const saveButton = (app: DirectoryAppId) =>
-    isDirty(app) ? (
-      <Button
-        variant="solid"
-        size="compact"
-        disabled={isSaving}
-        onClick={() => void onSaveDirectories()}
-      >
-        {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-        {t("common.save")}
-      </Button>
-    ) : null;
 
   const blockTitle = (app: DirectoryAppId) => (
     <span className="flex items-center gap-2">
@@ -99,13 +86,47 @@ export function AppConfigSection({
 
   return (
     <>
-      {DIRECTORY_APPS.map(({ app }) => (
+      <Collapsible
+        open={guideOpen}
+        onOpenChange={setGuideOpen}
+        className="rounded-panel border border-border bg-subtle/60 px-4 py-2.5"
+      >
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 text-left text-body font-medium text-fg-1 transition-colors hover:text-fg-1"
+          >
+            <Info
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-fg-2"
+              strokeWidth={1.5}
+            />
+            <span className="min-w-0 flex-1">
+              {t("settings.appConfig.directoryGuideTitle")}
+            </span>
+            <ChevronDown
+              aria-hidden="true"
+              className={cn(
+                "h-4 w-4 shrink-0 text-fg-3 transition-transform duration-150",
+                guideOpen && "rotate-180",
+              )}
+              strokeWidth={1.5}
+            />
+          </button>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <p className="mt-2 ps-6 text-caption text-fg-2">
+            {t("settings.configDirectoryDescription")}
+          </p>
+        </CollapsibleContent>
+      </Collapsible>
+
+      {FEATURED_APPS.map((app) => (
         <SettingsBlock
           key={app}
           id={`app-config-${app}`}
           className="rounded-panel"
           title={blockTitle(app)}
-          actions={saveButton(app)}
         >
           <SettingsCard>
             {app === "claude" && (
@@ -143,10 +164,39 @@ export function AppConfigSection({
                 codexConfigDir={savedSettings?.codexConfigDir}
               />
             )}
-            {directoryRow(app)}
+            <SettingsRow label={t("settings.appConfig.configDir")}>
+              {directoryInput(app)}
+            </SettingsRow>
           </SettingsCard>
         </SettingsBlock>
       ))}
+
+      <SettingsBlock title={t("settings.appConfig.otherAppsTitle")}>
+        <SettingsCard>
+          {DIRECTORY_ONLY_APPS.map(({ app }) => {
+            const inputId = `app-config-dir-${app}`;
+            return (
+              <section
+                key={app}
+                id={`app-config-${app}`}
+                className="flex flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-4"
+              >
+                <label
+                  htmlFor={inputId}
+                  className="flex w-[156px] shrink-0 items-center gap-2 text-body font-medium text-fg-1"
+                >
+                  <AppGlyph app={app} size={16} badgeClassName="bg-app" />
+                  <span className="truncate">{APP_DISPLAY_NAME[app]}</span>
+                </label>
+                <div className="min-w-0 flex-1">
+                  {directoryInput(app, inputId)}
+                </div>
+              </section>
+            );
+          })}
+        </SettingsCard>
+      </SettingsBlock>
+
       <CopilotVscodeSettings
         settings={settings}
         isSaving={isSaving}

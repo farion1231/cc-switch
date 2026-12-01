@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,14 +8,26 @@ import { Save, Loader2, Info } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { useAppProxyConfig, useUpdateAppProxyConfig } from "@/lib/query/proxy";
 
+export interface AutoFailoverConfigHandle {
+  save: () => Promise<boolean>;
+  reset: () => void;
+}
+
 export interface AutoFailoverConfigPanelProps {
   appType: string;
   disabled?: boolean;
+  /** 嵌入统一保存栏的设置页时隐藏自带「重置 / 保存」按钮 */
+  hideActions?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  actionsRef?: React.MutableRefObject<AutoFailoverConfigHandle | null>;
 }
 
 export function AutoFailoverConfigPanel({
   appType,
   disabled = false,
+  hideActions = false,
+  onDirtyChange,
+  actionsRef,
 }: AutoFailoverConfigPanelProps) {
   const { t } = useTranslation();
   const { data: config, isLoading, error } = useAppProxyConfig(appType);
@@ -54,8 +66,45 @@ export function AutoFailoverConfigPanel({
     }
   }, [config]);
 
-  const handleSave = async () => {
-    if (!config) return;
+  const isDirty = useMemo(() => {
+    if (!config) return false;
+    return (
+      formData.autoFailoverEnabled !== config.autoFailoverEnabled ||
+      formData.maxRetries.trim() !== String(config.maxRetries) ||
+      formData.streamingFirstByteTimeout.trim() !==
+        String(config.streamingFirstByteTimeout) ||
+      formData.streamingIdleTimeout.trim() !==
+        String(config.streamingIdleTimeout) ||
+      formData.nonStreamingTimeout.trim() !==
+        String(config.nonStreamingTimeout) ||
+      formData.circuitFailureThreshold.trim() !==
+        String(config.circuitFailureThreshold) ||
+      formData.circuitSuccessThreshold.trim() !==
+        String(config.circuitSuccessThreshold) ||
+      formData.circuitTimeoutSeconds.trim() !==
+        String(config.circuitTimeoutSeconds) ||
+      formData.circuitErrorRateThreshold.trim() !==
+        String(Math.round(config.circuitErrorRateThreshold * 100)) ||
+      formData.circuitMinRequests.trim() !== String(config.circuitMinRequests)
+    );
+  }, [config, formData]);
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+
+  useEffect(
+    () => () => {
+      onDirtyChangeRef.current?.(false);
+    },
+    [],
+  );
+
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    if (!config) return false;
     // 解析数字，返回 NaN 表示无效输入
     const parseNum = (val: string) => {
       const trimmed = val.trim();
@@ -155,7 +204,7 @@ export function AutoFailoverConfigPanel({
           defaultValue: `以下字段超出有效范围: ${errors.join("; ")}`,
         }),
       );
-      return;
+      return false;
     }
 
     try {
@@ -173,18 +222,14 @@ export function AutoFailoverConfigPanel({
         circuitErrorRateThreshold: raw.circuitErrorRateThreshold / 100,
         circuitMinRequests: raw.circuitMinRequests,
       });
-      toast.success(
-        t("proxy.autoFailover.configSaved", "自动故障转移配置已保存"),
-        { closeButton: true },
-      );
-    } catch (e) {
-      toast.error(
-        t("proxy.autoFailover.configSaveFailed", "保存失败") + ":" + String(e),
-      );
+      return true;
+    } catch {
+      // useUpdateAppProxyConfig 的 onError 已经弹过 toast
+      return false;
     }
-  };
+  }, [appType, config, formData, t, updateConfig]);
 
-  const handleReset = () => {
+  const handleReset = useCallback(() => {
     if (config) {
       setFormData({
         autoFailoverEnabled: config.autoFailoverEnabled,
@@ -201,7 +246,18 @@ export function AutoFailoverConfigPanel({
         circuitMinRequests: String(config.circuitMinRequests),
       });
     }
-  };
+  }, [config]);
+
+  useEffect(() => {
+    if (!actionsRef) return;
+    actionsRef.current = {
+      save: handleSave,
+      reset: handleReset,
+    };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, handleReset, handleSave]);
 
   if (isLoading) {
     return (
@@ -495,34 +551,36 @@ export function AutoFailoverConfigPanel({
         </div>
 
         {/* 操作按钮 */}
-        <div className="flex justify-end gap-2 pt-2">
-          <Button
-            variant="neutral"
-            size="regular"
-            onClick={handleReset}
-            disabled={isDisabled}
-          >
-            {t("common.reset", "重置")}
-          </Button>
-          <Button
-            variant="solid"
-            size="regular"
-            onClick={handleSave}
-            disabled={isDisabled}
-          >
-            {updateConfig.isPending ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {t("common.saving", "保存中...")}
-              </>
-            ) : (
-              <>
-                <Save className="h-4 w-4" />
-                {t("common.save", "保存")}
-              </>
-            )}
-          </Button>
-        </div>
+        {!hideActions && (
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              variant="neutral"
+              size="regular"
+              onClick={handleReset}
+              disabled={!isDirty || isDisabled}
+            >
+              {t("common.reset", "重置")}
+            </Button>
+            <Button
+              variant="solid"
+              size="regular"
+              onClick={() => void handleSave()}
+              disabled={!isDirty || isDisabled}
+            >
+              {updateConfig.isPending ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {t("common.saving", "保存中...")}
+                </>
+              ) : (
+                <>
+                  <Save className="h-4 w-4" />
+                  {t("common.save", "保存")}
+                </>
+              )}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

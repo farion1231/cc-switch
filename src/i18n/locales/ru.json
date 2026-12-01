@@ -1057,7 +1057,7 @@
     "browsePlaceholderDsh": "например, /home/<your-username>/.dsh",
     "browsePlaceholderZcode": "например, /home/<your-username>/.zcode",
     "browseDirectory": "Выбрать каталог",
-    "resetDefault": "Сбросить к каталогу по умолчанию (вступает в силу после сохранения)",
+    "resetDefault": "Сбросить к каталогу по умолчанию",
     "checkForUpdates": "Проверить обновления",
     "updateTo": "Обновить до v{{version}}",
     "updating": "Обновление...",
@@ -1180,7 +1180,9 @@
       "pricingModelSourceResponse": "Модель ответа",
       "pricingSaved": "Настройки цен по умолчанию сохранены",
       "pricingSaveFailed": "Не удалось сохранить настройки цен по умолчанию: {{error}}",
-      "pricingLoadFailed": "Не удалось загрузить настройки цен по умолчанию: {{error}}"
+      "pricingLoadFailed": "Не удалось загрузить настройки цен по умолчанию: {{error}}",
+      "showPassword": "Показать пароль",
+      "hidePassword": "Скрыть пароль"
     },
     "saveFailedGeneric": "Не удалось сохранить, попробуйте ещё раз",
     "sections": {
@@ -1192,13 +1194,20 @@
       "about": "О программе"
     },
     "appConfig": {
-      "configDir": "Каталог конфигурации"
+      "configDir": "Каталог конфигурации",
+      "directoryGuideTitle": "Справка по пользовательским каталогам и WSL",
+      "otherAppsTitle": "Каталоги конфигурации других приложений"
     },
     "routing": {
       "service": "Служба"
     },
     "data": {
-      "location": "Расположение"
+      "location": "Расположение",
+      "tabs": {
+        "storage": "Хранилище и журналы",
+        "backup": "Резервное копирование и восстановление",
+        "cloudSync": "Синхронизация с облаком"
+      }
     },
     "ipDiagnostics": {
       "title": "Диагностика IP",
@@ -1239,6 +1248,13 @@
         "invalidResponse": "Сервис вернул неверные данные",
         "unavailable": "Сервис не смог предоставить данные"
       }
+    },
+    "dismissStarPrompt": "Скрыть напоминание о звезде",
+    "unsavedBar": {
+      "message": "Есть несохранённые изменения",
+      "discard": "Отменить",
+      "routingRestartMessage": "Есть несохранённые изменения — сохранение перезапустит службу маршрутизации",
+      "dataDirRestartMessage": "Расположение изменено — после сохранения потребуется перезапуск приложения"
     }
   },
   "apps": {

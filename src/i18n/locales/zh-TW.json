@@ -1057,7 +1057,7 @@
     "browsePlaceholderDsh": "例如：/home/<您的帳號>/.dsh",
     "browsePlaceholderZcode": "例如：/home/<您的帳號>/.zcode",
     "browseDirectory": "瀏覽目錄",
-    "resetDefault": "還原預設目錄（需儲存後生效）",
+    "resetDefault": "還原預設目錄",
     "checkForUpdates": "檢查更新",
     "updateTo": "更新至 v{{version}}",
     "updating": "更新中...",
@@ -1180,7 +1180,9 @@
       "pricingModelSourceResponse": "回傳模型",
       "pricingSaved": "計費設定已儲存",
       "pricingSaveFailed": "儲存計費設定失敗：{{error}}",
-      "pricingLoadFailed": "載入計費設定失敗：{{error}}"
+      "pricingLoadFailed": "載入計費設定失敗：{{error}}",
+      "showPassword": "顯示密碼",
+      "hidePassword": "隱藏密碼"
     },
     "saveFailedGeneric": "儲存失敗，請重試",
     "sections": {
@@ -1192,13 +1194,20 @@
       "about": "關於"
     },
     "appConfig": {
-      "configDir": "設定目錄"
+      "configDir": "設定目錄",
+      "directoryGuideTitle": "WSL 等自訂目錄說明",
+      "otherAppsTitle": "其他應用設定目錄"
     },
     "routing": {
       "service": "服務"
     },
     "data": {
-      "location": "儲存位置"
+      "location": "儲存位置",
+      "tabs": {
+        "storage": "儲存與日誌",
+        "backup": "備份與還原",
+        "cloudSync": "雲端同步"
+      }
     },
     "ipDiagnostics": {
       "title": "IP 檢測",
@@ -1239,6 +1248,13 @@
         "invalidResponse": "服務回傳無效資料",
         "unavailable": "服務無法提供資料"
       }
+    },
+    "dismissStarPrompt": "關閉 Star 提示",
+    "unsavedBar": {
+      "message": "有未儲存的變更",
+      "discard": "放棄",
+      "routingRestartMessage": "有未儲存的變更，儲存後將重啟路由服務",
+      "dataDirRestartMessage": "儲存位置已變更，儲存後需重新啟動應用生效"
     }
   },
   "apps": {

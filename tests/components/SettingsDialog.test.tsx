@@ -273,7 +273,7 @@ describe("SettingsPage", () => {
     expect(toastErrorMock).toHaveBeenCalledWith("settings.saveFailedGeneric");
   });
 
-  it("wires import, export and sync into the data section", () => {
+  it("wires import, export and sync into the data section tabs without privacy filter", () => {
     renderSettingsPage({ section: "data" });
 
     fireEvent.click(screen.getByRole("button", { name: /settings\.import/ }));
@@ -285,9 +285,70 @@ describe("SettingsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "common.clear" }));
     expect(importExportMock.clearSelection).toHaveBeenCalled();
 
-    expect(screen.getByText("webdav-sync-section")).toBeInTheDocument();
-    expect(screen.getByText("backup-list-section")).toBeInTheDocument();
     expect(screen.getByText("log-config-panel")).toBeInTheDocument();
+    expect(screen.queryByText("backup-list-section")).not.toBeInTheDocument();
+    expect(screen.queryByText("webdav-sync-section")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("settings.advanced.privacyFilter.title"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("tab", { name: "settings.data.tabs.backup" }),
+    );
+    expect(screen.getByText("backup-list-section")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("tab", { name: "settings.data.tabs.cloudSync" }),
+    );
+    expect(screen.getByText("webdav-sync-section")).toBeInTheDocument();
+  });
+
+  it("renders a single collapsible WSL guide in appConfig and discards dirty drafts via the save bar", () => {
+    const { rerenderWith } = renderSettingsPage({ section: "appConfig" });
+
+    // 折叠区默认收起，点开后仅有一份 WSL 说明文案
+    expect(
+      screen.queryByText("settings.configDirectoryDescription"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.appConfig.directoryGuideTitle",
+      }),
+    );
+    expect(
+      screen.getAllByText("settings.configDirectoryDescription"),
+    ).toHaveLength(1);
+
+    // 修改应用目录后显示吸底保存栏，点击「放弃」恢复已保存的值
+    settingsMock = createSettingsMock({
+      settings: { ...savedSettings, codexConfigDir: "/new/codex" },
+    });
+    rerenderWith({ section: "appConfig" });
+    expect(
+      screen.getByRole("region", { name: "settings.unsavedBar.message" }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.unsavedBar.discard" }),
+    );
+    expect(settingsMock.updateSettings).toHaveBeenCalledWith({
+      codexConfigDir: "/codex",
+    });
+
+    // 数据页更改存储位置时，吸底保存栏也可放弃更改
+    settingsMock = createSettingsMock({
+      appConfigDir: "/moved",
+      initialAppConfigDir: "/app-config",
+    });
+    rerenderWith({ section: "data" });
+    expect(
+      screen.getByRole("region", {
+        name: "settings.unsavedBar.dataDirRestartMessage",
+      }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.unsavedBar.discard" }),
+    );
+    expect(settingsMock.updateAppConfigDir).toHaveBeenCalledWith("/app-config");
   });
 
   it("drives per-app directories and saves only after a change", async () => {

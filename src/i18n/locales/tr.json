@@ -1057,7 +1057,7 @@
     "browsePlaceholderDsh": "örn. /home/<kullanıcı-adınız>/.dsh",
     "browsePlaceholderZcode": "örn. /home/<kullanıcı-adınız>/.zcode",
     "browseDirectory": "Dizine Göz Atın",
-    "resetDefault": "Varsayılan dizine sıfırla (kaydettikten sonra etkili olur)",
+    "resetDefault": "Varsayılan dizine sıfırla",
     "checkForUpdates": "Güncellemeleri Kontrol Et",
     "updateTo": "v{{version}}'ye güncelleme",
     "updating": "Güncelleniyor...",
@@ -1180,7 +1180,9 @@
       "pricingModelSourceResponse": "Yanıt modeli",
       "pricingSaved": "Fiyatlandırma varsayılanları kaydedildi",
       "pricingSaveFailed": "Fiyatlandırma varsayılanları kaydedilemedi: {{error}}",
-      "pricingLoadFailed": "Fiyatlandırma varsayılanları yüklenemedi: {{error}}"
+      "pricingLoadFailed": "Fiyatlandırma varsayılanları yüklenemedi: {{error}}",
+      "showPassword": "Parolayı göster",
+      "hidePassword": "Parolayı gizle"
     },
     "saveFailedGeneric": "Kaydetme başarısız oldu, lütfen tekrar deneyin",
     "sections": {
@@ -1192,13 +1194,20 @@
       "about": "Hakkında"
     },
     "appConfig": {
-      "configDir": "Yapılandırma dizini"
+      "configDir": "Yapılandırma dizini",
+      "directoryGuideTitle": "Özel dizin ve WSL açıklaması",
+      "otherAppsTitle": "Diğer uygulama yapılandırma dizinleri"
     },
     "routing": {
       "service": "Hizmet"
     },
     "data": {
-      "location": "Konum"
+      "location": "Konum",
+      "tabs": {
+        "storage": "Depolama ve Günlükler",
+        "backup": "Yedekleme ve Geri Yükleme",
+        "cloudSync": "Bulut eşitleme"
+      }
     },
     "ipDiagnostics": {
       "title": "IP tanılama",
@@ -1239,6 +1248,13 @@
         "invalidResponse": "Hizmet geçersiz veri döndürdü",
         "unavailable": "Hizmet veri sağlayamadı"
       }
+    },
+    "dismissStarPrompt": "Yıldız istemini kapat",
+    "unsavedBar": {
+      "message": "Kaydedilmemiş değişiklikler var",
+      "discard": "Vazgeç",
+      "routingRestartMessage": "Kaydedilmemiş değişiklikler var — kaydetmek yönlendirme hizmetini yeniden başlatır",
+      "dataDirRestartMessage": "Depolama konumu değişti — kaydettikten sonra uygulamayı yeniden başlatmanız gerekir"
     }
   },
   "apps": {

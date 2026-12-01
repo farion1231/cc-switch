@@ -6,6 +6,8 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { useTranslation } from "react-i18next";
 
 export interface DirectoryInputProps {
+  inputId?: string;
+  ariaLabel?: string;
   label: string;
   description?: string;
   value?: string;
@@ -17,6 +19,8 @@ export interface DirectoryInputProps {
 }
 
 export function DirectoryInput({
+  inputId,
+  ariaLabel,
   label,
   description,
   value,
@@ -46,6 +50,8 @@ export function DirectoryInput({
       ) : null}
       <div className="flex items-center gap-2">
         <Input
+          id={inputId}
+          aria-label={ariaLabel}
           value={displayValue}
           placeholder={placeholder}
           className="text-xs"

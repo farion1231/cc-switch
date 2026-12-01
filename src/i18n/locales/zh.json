@@ -1057,7 +1057,7 @@
     "browsePlaceholderDsh": "例如：/home/<你的用户名>/.dsh",
     "browsePlaceholderZcode": "例如：/home/<你的用户名>/.zcode",
     "browseDirectory": "浏览目录",
-    "resetDefault": "恢复默认目录（需保存后生效）",
+    "resetDefault": "恢复默认目录",
     "checkForUpdates": "检查更新",
     "updateTo": "更新到 v{{version}}",
     "updating": "更新中...",
@@ -1180,7 +1180,9 @@
       "pricingModelSourceResponse": "返回模型",
       "pricingSaved": "计费配置已保存",
       "pricingSaveFailed": "保存计费配置失败：{{error}}",
-      "pricingLoadFailed": "加载计费配置失败：{{error}}"
+      "pricingLoadFailed": "加载计费配置失败：{{error}}",
+      "showPassword": "显示密码",
+      "hidePassword": "隐藏密码"
     },
     "saveFailedGeneric": "保存失败，请重试",
     "sections": {
@@ -1192,13 +1194,20 @@
       "about": "关于"
     },
     "appConfig": {
-      "configDir": "配置目录"
+      "configDir": "配置目录",
+      "directoryGuideTitle": "WSL 等自定义目录说明",
+      "otherAppsTitle": "其他应用配置目录"
     },
     "routing": {
       "service": "服务"
     },
     "data": {
-      "location": "存储位置"
+      "location": "存储位置",
+      "tabs": {
+        "storage": "存储与日志",
+        "backup": "备份与恢复",
+        "cloudSync": "云同步"
+      }
     },
     "ipDiagnostics": {
       "title": "IP 检测",
@@ -1239,6 +1248,13 @@
         "invalidResponse": "服务返回无效数据",
         "unavailable": "服务无法提供数据"
       }
+    },
+    "dismissStarPrompt": "关闭 Star 提示",
+    "unsavedBar": {
+      "message": "有未保存的更改",
+      "discard": "放弃",
+      "routingRestartMessage": "有未保存的更改，保存后将重启路由服务",
+      "dataDirRestartMessage": "存储位置已更改，保存后需重启应用生效"
     }
   },
   "apps": {

@@ -1,4 +1,7 @@
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { HelpTip } from "@/components/ui/help-tip";
 import { cn } from "@/lib/utils";
@@ -146,4 +149,70 @@ export function SettingsBody({ children }: { children: ReactNode }) {
       {children}
     </div>
   );
+}
+
+export interface SettingsSaveBarProps {
+  dirty: boolean;
+  isSaving?: boolean;
+  message: string;
+  saveLabel: string;
+  discardLabel: string;
+  onSave: () => void;
+  onDiscard: () => void;
+  portalTarget?: HTMLElement | null;
+}
+
+/** 吸底未保存更改提示条：所有需手动保存的设置页共用同一套「放弃 / 保存」交互。 */
+export function SettingsSaveBar({
+  dirty,
+  isSaving = false,
+  message,
+  saveLabel,
+  discardLabel,
+  onSave,
+  onDiscard,
+  portalTarget,
+}: SettingsSaveBarProps) {
+  if (!dirty) return null;
+
+  const bar = (
+    <div
+      role="region"
+      aria-label={message}
+      className="shrink-0 border-t border-border bg-surface/95 backdrop-blur supports-[backdrop-filter]:bg-surface/85"
+    >
+      <div className="mx-auto flex w-full max-w-[760px] flex-wrap items-center justify-between gap-3 px-6 py-3">
+        <div className="flex min-w-0 items-center gap-2 text-body font-medium text-fg-1">
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 rounded-full bg-action"
+          />
+          <span className="truncate">{message}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            type="button"
+            variant="neutral"
+            size="compact"
+            disabled={isSaving}
+            onClick={onDiscard}
+          >
+            {discardLabel}
+          </Button>
+          <Button
+            type="button"
+            variant="solid"
+            size="compact"
+            disabled={isSaving}
+            onClick={onSave}
+          >
+            {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {saveLabel}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return portalTarget ? createPortal(bar, portalTarget) : bar;
 }

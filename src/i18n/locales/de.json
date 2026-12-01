@@ -1057,7 +1057,7 @@
     "browsePlaceholderDsh": "z. B. /home/<your-username>/.dsh",
     "browsePlaceholderZcode": "z. B. /home/<your-username>/.zcode",
     "browseDirectory": "Verzeichnis auswählen",
-    "resetDefault": "Auf Standardverzeichnis zurücksetzen (wirkt nach dem Speichern)",
+    "resetDefault": "Auf Standardverzeichnis zurücksetzen",
     "checkForUpdates": "Nach Updates suchen",
     "updateTo": "Auf v{{version}} aktualisieren",
     "updating": "Wird aktualisiert …",
@@ -1180,7 +1180,9 @@
       "pricingModelSourceResponse": "Antwortmodell",
       "pricingSaved": "Preis-Standardwerte gespeichert",
       "pricingSaveFailed": "Preis-Standardwerte konnten nicht gespeichert werden: {{error}}",
-      "pricingLoadFailed": "Preis-Standardwerte konnten nicht geladen werden: {{error}}"
+      "pricingLoadFailed": "Preis-Standardwerte konnten nicht geladen werden: {{error}}",
+      "showPassword": "Passwort anzeigen",
+      "hidePassword": "Passwort verbergen"
     },
     "saveFailedGeneric": "Speichern fehlgeschlagen, bitte versuchen Sie es erneut",
     "sections": {
@@ -1192,13 +1194,20 @@
       "about": "Über"
     },
     "appConfig": {
-      "configDir": "Konfigurationsverzeichnis"
+      "configDir": "Konfigurationsverzeichnis",
+      "directoryGuideTitle": "Hinweise zu benutzerdefinierten Verzeichnissen & WSL",
+      "otherAppsTitle": "Konfigurationsverzeichnisse weiterer Apps"
     },
     "routing": {
       "service": "Dienst"
     },
     "data": {
-      "location": "Speicherort"
+      "location": "Speicherort",
+      "tabs": {
+        "storage": "Speicher & Protokolle",
+        "backup": "Sichern & Wiederherstellen",
+        "cloudSync": "Cloud-Synchronisierung"
+      }
     },
     "ipDiagnostics": {
       "title": "IP-Diagnose",
@@ -1239,6 +1248,13 @@
         "invalidResponse": "Der Dienst hat ungültige Daten zurückgegeben",
         "unavailable": "Der Dienst konnte keine Daten liefern"
       }
+    },
+    "dismissStarPrompt": "Hinweis für GitHub-Stern schließen",
+    "unsavedBar": {
+      "message": "Nicht gespeicherte Änderungen",
+      "discard": "Verwerfen",
+      "routingRestartMessage": "Nicht gespeicherte Änderungen – beim Speichern wird der Routing-Dienst neu gestartet",
+      "dataDirRestartMessage": "Speicherort geändert – nach dem Speichern ist ein Neustart der App erforderlich"
     }
   },
   "apps": {

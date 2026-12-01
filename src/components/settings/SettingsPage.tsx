@@ -27,8 +27,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { PageTabs } from "@/components/ui/page-tabs";
 import { settingsApi, type AppId } from "@/lib/api";
 import { useSettingsQuery } from "@/lib/query";
+import { DIRECTORY_APPS, sanitizeDir } from "@/config/directoryApps";
 import type { SettingsSection } from "@/lib/navigation";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { DirectoryInput } from "@/components/settings/DirectorySettings";
@@ -37,7 +39,6 @@ import { BackupListSection } from "@/components/settings/BackupListSection";
 import { WebdavSyncSection } from "@/components/settings/WebdavSyncSection";
 import { AboutSection } from "@/components/settings/AboutSection";
 import { RoutingSection } from "@/components/settings/sections/RoutingSection";
-import { PrivacyFilterConfigPanel } from "@/components/settings/PrivacyFilterConfigPanel";
 import { GlobalProxySettings } from "@/components/settings/GlobalProxySettings";
 import { IpDiagnostics } from "@/components/settings/IpDiagnostics";
 import { LogConfigPanel } from "@/components/settings/LogConfigPanel";
@@ -48,6 +49,7 @@ import {
   SettingsBody,
   SettingsCard,
   SettingsRow,
+  SettingsSaveBar,
 } from "@/components/settings/SettingsLayout";
 import { useSettings } from "@/hooks/useSettings";
 import { useImportExport } from "@/hooks/useImportExport";
@@ -77,9 +79,11 @@ interface SettingsPageProps {
   onOpenApp: (app: AppId) => void;
 }
 
+type DataTab = "storage" | "backup" | "cloudSync";
+
 /**
  * 设置（v7）：侧栏换成设置目录，这里只渲染当前分组。设置里只放偏好，功能页都在侧栏。
- * 开关类即时保存；路径类改完点本节的「保存」。
+ * 开关类即时保存；需确认保存的路径/路由参数统一由底部提示条控制「放弃 / 保存」。
  */
 export function SettingsPage({
   section,
@@ -128,11 +132,19 @@ export function SettingsPage({
   } = useImportExport({ onImportSuccess });
 
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
+  const [dataTab, setDataTab] = useState<DataTab>("storage");
+  const [saveBarHost, setSaveBarHost] = useState<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     resetStatus();
   }, [resetStatus]);
+
+  useEffect(() => {
+    if (section !== "data") {
+      setDataTab("storage");
+    }
+  }, [section]);
 
   useEffect(() => {
     if (requiresRestart) {
@@ -222,13 +234,13 @@ export function SettingsPage({
         ),
       );
 
-      // 定位后用两次描边闪烁提示目标，不改变条目尺寸或位置。
+      // 定位后用两次描边闪烁提示目标，不改变条目尺寸或位置；inset 避免被卡片的 overflow-hidden 裁切。
       const flashTarget = () => {
         highlight = target.animate?.(
           [
-            { boxShadow: "0 0 0 2px transparent" },
-            { boxShadow: "0 0 0 2px hsl(var(--ring))" },
-            { boxShadow: "0 0 0 2px transparent" },
+            { boxShadow: "inset 0 0 0 2px transparent" },
+            { boxShadow: "inset 0 0 0 2px hsl(var(--ring))" },
+            { boxShadow: "inset 0 0 0 2px transparent" },
           ],
           { duration: 650, iterations: 2, easing: "ease-in-out" },
         );
@@ -369,6 +381,32 @@ export function SettingsPage({
     (appConfigDir?.trim() || undefined) !==
     (initialAppConfigDir?.trim() || undefined);
 
+  const dirtyAppDirCount = useMemo(() => {
+    if (!settings || !savedSettings) return 0;
+    return DIRECTORY_APPS.reduce((count, { field }) => {
+      const current = sanitizeDir(settings[field]);
+      const saved = sanitizeDir(savedSettings[field]);
+      return current !== saved ? count + 1 : count;
+    }, 0);
+  }, [savedSettings, settings]);
+
+  const handleDiscardAppDirs = useCallback(() => {
+    if (!settings || !savedSettings) return;
+    const restored: Partial<SettingsFormState> = {};
+    for (const { field } of DIRECTORY_APPS) {
+      if (sanitizeDir(settings[field]) !== sanitizeDir(savedSettings[field])) {
+        restored[field] = sanitizeDir(savedSettings[field]);
+      }
+    }
+    if (Object.keys(restored).length > 0) {
+      updateSettings(restored);
+    }
+  }, [savedSettings, settings, updateSettings]);
+
+  const handleDiscardAppConfigDir = useCallback(() => {
+    updateAppConfigDir(initialAppConfigDir);
+  }, [initialAppConfigDir, updateAppConfigDir]);
+
   const renderSection = () => {
     if (!settings) return null;
     switch (section) {
@@ -391,11 +429,12 @@ export function SettingsPage({
             onDirectoryChange={updateDirectory}
             onBrowseDirectory={browseDirectory}
             onResetDirectory={resetDirectory}
-            onSaveDirectories={handleSave}
           />
         );
       case "routing":
-        return <RoutingSection onOpenApp={onOpenApp} />;
+        return (
+          <RoutingSection onOpenApp={onOpenApp} saveBarHost={saveBarHost} />
+        );
       case "network":
         return (
           <>
@@ -416,127 +455,123 @@ export function SettingsPage({
       case "data":
         return (
           <>
-            <SettingsBlock
-              title={t("settings.data.location")}
-              actions={
-                appConfigDirty ? (
-                  <Button
-                    variant="solid"
-                    size="compact"
-                    disabled={isSaving}
-                    onClick={() => void handleSave()}
-                  >
-                    {isSaving && (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    )}
-                    {t("common.save")}
-                  </Button>
-                ) : null
-              }
-            >
-              <SettingsCard>
-                <SettingsRow
-                  label={t("settings.appConfigDir")}
+            <PageTabs
+              aria-label={t("settings.sections.data")}
+              value={dataTab}
+              onValueChange={setDataTab}
+              items={[
+                { value: "storage", label: t("settings.data.tabs.storage") },
+                { value: "backup", label: t("settings.data.tabs.backup") },
+                {
+                  value: "cloudSync",
+                  label: t("settings.data.tabs.cloudSync"),
+                },
+              ]}
+            />
+            {dataTab === "storage" && (
+              <>
+                <SettingsBlock title={t("settings.data.location")}>
+                  <SettingsCard>
+                    <SettingsRow
+                      label={t("settings.appConfigDir")}
+                      help={{
+                        title: t("settings.appConfigDir"),
+                        body: t("settings.appConfigDirDescription"),
+                      }}
+                    >
+                      <DirectoryInput
+                        ariaLabel={t("settings.appConfigDir")}
+                        label=""
+                        value={appConfigDir}
+                        resolvedValue={resolvedDirs.appConfig}
+                        placeholder={t("settings.browsePlaceholderApp")}
+                        onChange={updateAppConfigDir}
+                        onBrowse={browseAppConfigDir}
+                        onReset={resetAppConfigDir}
+                      />
+                    </SettingsRow>
+                  </SettingsCard>
+                </SettingsBlock>
+                <SettingsBlock
+                  title={t("settings.advanced.data.title")}
                   help={{
-                    title: t("settings.appConfigDir"),
-                    body: t("settings.appConfigDirDescription"),
+                    title: t("settings.advanced.data.title"),
+                    body: t("settings.advanced.data.description"),
                   }}
                 >
-                  <DirectoryInput
-                    label=""
-                    value={appConfigDir}
-                    resolvedValue={resolvedDirs.appConfig}
-                    placeholder={t("settings.browsePlaceholderApp")}
-                    onChange={updateAppConfigDir}
-                    onBrowse={browseAppConfigDir}
-                    onReset={resetAppConfigDir}
-                  />
-                </SettingsRow>
-              </SettingsCard>
-            </SettingsBlock>
-            <SettingsBlock
-              title={t("settings.advanced.data.title")}
-              help={{
-                title: t("settings.advanced.data.title"),
-                body: t("settings.advanced.data.description"),
-              }}
-            >
-              <div className="rounded-panel border border-border bg-surface p-5">
-                <ImportExportSection
-                  status={importStatus}
-                  selectedFile={selectedFile}
-                  errorMessage={errorMessage}
-                  backupId={backupId}
-                  isImporting={isImporting}
-                  onSelectFile={selectImportFile}
-                  onImport={importConfig}
-                  onExport={exportConfig}
-                  onClear={clearSelection}
-                />
-              </div>
-            </SettingsBlock>
-            <SettingsBlock
-              title={t("settings.advanced.backup.title")}
-              help={{
-                title: t("settings.advanced.backup.title"),
-                body: t("settings.advanced.backup.description"),
-              }}
-            >
-              <div className="rounded-panel border border-border bg-surface p-5">
-                <BackupListSection
-                  backupIntervalHours={settings.backupIntervalHours}
-                  backupRetainCount={settings.backupRetainCount}
-                  backupMaxTotalMb={settings.backupMaxTotalMb}
-                  onSettingsChange={(updates) => handleAutoSave(updates)}
-                />
-              </div>
-            </SettingsBlock>
-            <SettingsBlock
-              title={t("settings.advanced.cloudSync.title")}
-              help={{
-                title: t("settings.advanced.cloudSync.title"),
-                body: t("settings.advanced.cloudSync.description"),
-              }}
-            >
-              <div className="rounded-panel border border-border bg-surface p-5">
-                <WebdavSyncSection
-                  config={settings.webdavSync}
-                  s3Config={settings.s3Sync}
-                  settings={settings}
-                  onAutoSave={handleAutoSave}
-                />
-              </div>
-            </SettingsBlock>
-            <SettingsBlock
-              title={t("settings.advanced.privacyFilter.title")}
-              help={{
-                title: t("settings.advanced.privacyFilter.title"),
-                body: t("settings.advanced.privacyFilter.description"),
-              }}
-            >
-              <PrivacyFilterConfigPanel />
-            </SettingsBlock>
-            <SettingsBlock
-              title={t("settings.advanced.logConfig.title")}
-              help={{
-                title: t("settings.advanced.logConfig.title"),
-                body: t("settings.advanced.logConfig.description"),
-              }}
-              actions={
-                <Button
-                  variant="neutral"
-                  size="compact"
-                  onClick={() => void handleRevealLogFile()}
+                  <div className="rounded-panel border border-border bg-surface p-5">
+                    <ImportExportSection
+                      status={importStatus}
+                      selectedFile={selectedFile}
+                      errorMessage={errorMessage}
+                      backupId={backupId}
+                      isImporting={isImporting}
+                      onSelectFile={selectImportFile}
+                      onImport={importConfig}
+                      onExport={exportConfig}
+                      onClear={clearSelection}
+                    />
+                  </div>
+                </SettingsBlock>
+                <SettingsBlock
+                  title={t("settings.advanced.logConfig.title")}
+                  help={{
+                    title: t("settings.advanced.logConfig.title"),
+                    body: t("settings.advanced.logConfig.description"),
+                  }}
+                  actions={
+                    <Button
+                      variant="neutral"
+                      size="compact"
+                      onClick={() => void handleRevealLogFile()}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      {t("settings.advanced.logConfig.openLog")}
+                    </Button>
+                  }
                 >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  {t("settings.advanced.logConfig.openLog")}
-                </Button>
-              }
-            >
-              <div className="rounded-panel border border-border bg-surface p-5">
-                <LogConfigPanel />
-              </div>
-            </SettingsBlock>
+                  <div className="rounded-panel border border-border bg-surface p-5">
+                    <LogConfigPanel />
+                  </div>
+                </SettingsBlock>
+              </>
+            )}
+            {dataTab === "backup" && (
+              <SettingsBlock
+                title={t("settings.advanced.backup.title")}
+                help={{
+                  title: t("settings.advanced.backup.title"),
+                  body: t("settings.advanced.backup.description"),
+                }}
+              >
+                <div className="rounded-panel border border-border bg-surface p-5">
+                  <BackupListSection
+                    backupIntervalHours={settings.backupIntervalHours}
+                    backupRetainCount={settings.backupRetainCount}
+                    backupMaxTotalMb={settings.backupMaxTotalMb}
+                    onSettingsChange={(updates) => handleAutoSave(updates)}
+                  />
+                </div>
+              </SettingsBlock>
+            )}
+            {dataTab === "cloudSync" && (
+              <SettingsBlock
+                title={t("settings.advanced.cloudSync.title")}
+                help={{
+                  title: t("settings.advanced.cloudSync.title"),
+                  body: t("settings.advanced.cloudSync.description"),
+                }}
+              >
+                <div className="rounded-panel border border-border bg-surface p-5">
+                  <WebdavSyncSection
+                    config={settings.webdavSync}
+                    s3Config={settings.s3Sync}
+                    settings={settings}
+                    onAutoSave={handleAutoSave}
+                  />
+                </div>
+              </SettingsBlock>
+            )}
           </>
         );
       case "about":
@@ -569,6 +604,30 @@ export function SettingsPage({
           <SettingsBody>{renderSection()}</SettingsBody>
         )}
       </div>
+
+      {section === "appConfig" && (
+        <SettingsSaveBar
+          dirty={dirtyAppDirCount > 0}
+          isSaving={isSaving}
+          message={t("settings.unsavedBar.message")}
+          saveLabel={t("common.save")}
+          discardLabel={t("settings.unsavedBar.discard")}
+          onSave={() => void handleSave()}
+          onDiscard={handleDiscardAppDirs}
+        />
+      )}
+      {section === "data" && (
+        <SettingsSaveBar
+          dirty={appConfigDirty}
+          isSaving={isSaving}
+          message={t("settings.unsavedBar.dataDirRestartMessage")}
+          saveLabel={t("common.save")}
+          discardLabel={t("settings.unsavedBar.discard")}
+          onSave={() => void handleSave()}
+          onDiscard={handleDiscardAppConfigDir}
+        />
+      )}
+      <div ref={setSaveBarHost} className="shrink-0" />
 
       <Dialog
         open={showRestartPrompt}

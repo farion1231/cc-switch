@@ -1057,7 +1057,7 @@
     "browsePlaceholderDsh": "例: /home/<your-username>/.dsh",
     "browsePlaceholderZcode": "例: /home/<your-username>/.zcode",
     "browseDirectory": "ディレクトリを選択",
-    "resetDefault": "デフォルトに戻す（保存後に反映）",
+    "resetDefault": "デフォルトに戻す",
     "checkForUpdates": "アップデートを確認",
     "updateTo": "v{{version}} に更新",
     "updating": "更新中...",
@@ -1180,7 +1180,9 @@
       "pricingModelSourceResponse": "レスポンスモデル",
       "pricingSaved": "課金設定を保存しました",
       "pricingSaveFailed": "課金設定の保存に失敗しました: {{error}}",
-      "pricingLoadFailed": "課金設定の読み込みに失敗しました: {{error}}"
+      "pricingLoadFailed": "課金設定の読み込みに失敗しました: {{error}}",
+      "showPassword": "パスワードを表示",
+      "hidePassword": "パスワードを隠す"
     },
     "saveFailedGeneric": "保存に失敗しました。もう一度お試しください",
     "sections": {
@@ -1192,13 +1194,20 @@
       "about": "情報"
     },
     "appConfig": {
-      "configDir": "設定ディレクトリ"
+      "configDir": "設定ディレクトリ",
+      "directoryGuideTitle": "WSL などのカスタムディレクトリについて",
+      "otherAppsTitle": "その他のアプリ設定ディレクトリ"
     },
     "routing": {
       "service": "サービス"
     },
     "data": {
-      "location": "保存場所"
+      "location": "保存場所",
+      "tabs": {
+        "storage": "ストレージとログ",
+        "backup": "バックアップと復元",
+        "cloudSync": "クラウド同期"
+      }
     },
     "ipDiagnostics": {
       "title": "IP 診断",
@@ -1239,6 +1248,13 @@
         "invalidResponse": "サービスが無効なデータを返しました",
         "unavailable": "サービスからデータを取得できません"
       }
+    },
+    "dismissStarPrompt": "スターのお願いを閉じる",
+    "unsavedBar": {
+      "message": "未保存の変更があります",
+      "discard": "破棄",
+      "routingRestartMessage": "未保存の変更があります（保存するとルーティングサービスを再起動します）",
+      "dataDirRestartMessage": "保存先が変更されました（保存後、アプリの再起動が必要です）"
     }
   },
   "apps": {

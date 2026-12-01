@@ -67,9 +67,13 @@ export function RectifierConfigPanel() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div className="space-y-0.5">
-          <Label>{t("settings.advanced.rectifier.enabled")}</Label>
+          <Label htmlFor="rectifier-enabled">
+            {t("settings.advanced.rectifier.enabled")}
+          </Label>
         </div>
         <Switch
+          id="rectifier-enabled"
+          aria-label={t("settings.advanced.rectifier.enabled")}
           checked={config.enabled}
           onCheckedChange={(checked) => handleChange({ enabled: checked })}
         />
@@ -81,12 +85,16 @@ export function RectifierConfigPanel() {
         </h4>
         <div className="flex items-center justify-between pl-4">
           <div className="space-y-0.5">
-            <Label>{t("settings.advanced.rectifier.thinkingSignature")}</Label>
+            <Label htmlFor="rectifier-thinking-signature">
+              {t("settings.advanced.rectifier.thinkingSignature")}
+            </Label>
             <p className="text-xs text-fg-2">
               {t("settings.advanced.rectifier.thinkingSignatureDescription")}
             </p>
           </div>
           <Switch
+            id="rectifier-thinking-signature"
+            aria-label={t("settings.advanced.rectifier.thinkingSignature")}
             checked={config.requestThinkingSignature}
             disabled={!config.enabled}
             onCheckedChange={(checked) =>
@@ -96,12 +104,16 @@ export function RectifierConfigPanel() {
         </div>
         <div className="flex items-center justify-between pl-4">
           <div className="space-y-0.5">
-            <Label>{t("settings.advanced.rectifier.thinkingBudget")}</Label>
+            <Label htmlFor="rectifier-thinking-budget">
+              {t("settings.advanced.rectifier.thinkingBudget")}
+            </Label>
             <p className="text-xs text-fg-2">
               {t("settings.advanced.rectifier.thinkingBudgetDescription")}
             </p>
           </div>
           <Switch
+            id="rectifier-thinking-budget"
+            aria-label={t("settings.advanced.rectifier.thinkingBudget")}
             checked={config.requestThinkingBudget}
             disabled={!config.enabled}
             onCheckedChange={(checked) =>
@@ -111,12 +123,16 @@ export function RectifierConfigPanel() {
         </div>
         <div className="flex items-center justify-between pl-4">
           <div className="space-y-0.5">
-            <Label>{t("settings.advanced.rectifier.mediaFallback")}</Label>
+            <Label htmlFor="rectifier-media-fallback">
+              {t("settings.advanced.rectifier.mediaFallback")}
+            </Label>
             <p className="text-xs text-fg-2">
               {t("settings.advanced.rectifier.mediaFallbackDescription")}
             </p>
           </div>
           <Switch
+            id="rectifier-media-fallback"
+            aria-label={t("settings.advanced.rectifier.mediaFallback")}
             checked={config.requestMediaFallback}
             disabled={!config.enabled}
             onCheckedChange={(checked) =>
@@ -126,12 +142,16 @@ export function RectifierConfigPanel() {
         </div>
         <div className="flex items-center justify-between pl-8">
           <div className="space-y-0.5">
-            <Label>{t("settings.advanced.rectifier.mediaHeuristic")}</Label>
+            <Label htmlFor="rectifier-media-heuristic">
+              {t("settings.advanced.rectifier.mediaHeuristic")}
+            </Label>
             <p className="text-xs text-fg-2">
               {t("settings.advanced.rectifier.mediaHeuristicDescription")}
             </p>
           </div>
           <Switch
+            id="rectifier-media-heuristic"
+            aria-label={t("settings.advanced.rectifier.mediaHeuristic")}
             checked={config.requestMediaHeuristic}
             disabled={!config.enabled || !config.requestMediaFallback}
             onCheckedChange={(checked) =>
@@ -154,9 +174,13 @@ export function RectifierConfigPanel() {
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <div className="space-y-0.5">
-              <Label>{t("settings.advanced.optimizer.enabled")}</Label>
+              <Label htmlFor="optimizer-enabled">
+                {t("settings.advanced.optimizer.enabled")}
+              </Label>
             </div>
             <Switch
+              id="optimizer-enabled"
+              aria-label={t("settings.advanced.optimizer.enabled")}
               checked={optimizerConfig.enabled}
               onCheckedChange={(checked) =>
                 handleOptimizerChange({ enabled: checked })
@@ -167,7 +191,7 @@ export function RectifierConfigPanel() {
           <div className="space-y-4 pl-4">
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
-                <Label>
+                <Label htmlFor="optimizer-thinking">
                   {t("settings.advanced.optimizer.thinkingOptimizer")}
                 </Label>
                 <p className="text-xs text-fg-2">
@@ -177,6 +201,8 @@ export function RectifierConfigPanel() {
                 </p>
               </div>
               <Switch
+                id="optimizer-thinking"
+                aria-label={t("settings.advanced.optimizer.thinkingOptimizer")}
                 checked={optimizerConfig.thinkingOptimizer}
                 disabled={!optimizerConfig.enabled}
                 onCheckedChange={(checked) =>
@@ -187,12 +213,16 @@ export function RectifierConfigPanel() {
 
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
-                <Label>{t("settings.advanced.optimizer.cacheInjection")}</Label>
+                <Label htmlFor="optimizer-cache-injection">
+                  {t("settings.advanced.optimizer.cacheInjection")}
+                </Label>
                 <p className="text-xs text-fg-2">
                   {t("settings.advanced.optimizer.cacheInjectionDescription")}
                 </p>
               </div>
               <Switch
+                id="optimizer-cache-injection"
+                aria-label={t("settings.advanced.optimizer.cacheInjection")}
                 checked={optimizerConfig.cacheInjection}
                 disabled={!optimizerConfig.enabled}
                 onCheckedChange={(checked) =>

@@ -1057,7 +1057,7 @@
     "browsePlaceholderDsh": "예: /home/<사용자 이름>/.dsh",
     "browsePlaceholderZcode": "예: /home/<사용자 이름>/.zcode",
     "browseDirectory": "디렉터리 찾아보기",
-    "resetDefault": "기본 디렉터리로 재설정(저장 후 적용)",
+    "resetDefault": "기본 디렉터리로 재설정",
     "checkForUpdates": "업데이트 확인",
     "updateTo": "v{{version}} 버전으로 업데이트",
     "updating": "업데이트 중...",
@@ -1180,7 +1180,9 @@
       "pricingModelSourceResponse": "응답 모델",
       "pricingSaved": "기본 요금 설정을 저장했습니다",
       "pricingSaveFailed": "기본 요금 설정 저장 실패: {{error}}",
-      "pricingLoadFailed": "기본 요금 설정을 불러오지 못했습니다: {{error}}"
+      "pricingLoadFailed": "기본 요금 설정을 불러오지 못했습니다: {{error}}",
+      "showPassword": "비밀번호 표시",
+      "hidePassword": "비밀번호 숨기기"
     },
     "saveFailedGeneric": "저장하지 못했습니다. 다시 시도해 주세요.",
     "sections": {
@@ -1192,13 +1194,20 @@
       "about": "정보"
     },
     "appConfig": {
-      "configDir": "설정 디렉터리"
+      "configDir": "설정 디렉터리",
+      "directoryGuideTitle": "WSL 등 사용자 지정 디렉터리 안내",
+      "otherAppsTitle": "기타 앱 설정 디렉터리"
     },
     "routing": {
       "service": "서비스"
     },
     "data": {
-      "location": "저장 위치"
+      "location": "저장 위치",
+      "tabs": {
+        "storage": "저장소 및 로그",
+        "backup": "백업 및 복원",
+        "cloudSync": "클라우드 동기화"
+      }
     },
     "ipDiagnostics": {
       "title": "IP 진단",
@@ -1239,6 +1248,13 @@
         "invalidResponse": "서비스가 잘못된 데이터를 반환했습니다",
         "unavailable": "서비스에서 데이터를 제공할 수 없습니다"
       }
+    },
+    "dismissStarPrompt": "Star 안내 닫기",
+    "unsavedBar": {
+      "message": "저장되지 않은 변경 사항이 있습니다",
+      "discard": "취소",
+      "routingRestartMessage": "저장되지 않은 변경 사항이 있으며 저장 시 라우팅 서비스가 다시 시작됩니다",
+      "dataDirRestartMessage": "저장 위치가 변경되었습니다. 저장 후 앱을 다시 시작해야 적용됩니다"
     }
   },
   "apps": {

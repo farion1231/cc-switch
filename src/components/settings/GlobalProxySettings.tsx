@@ -148,6 +148,10 @@ export function GlobalProxySettings() {
     );
   }
 
+  const passwordToggleLabel = showPassword
+    ? t("settings.globalProxy.hidePassword")
+    : t("settings.globalProxy.showPassword");
+
   return (
     <div className="space-y-3">
       {/* 描述 */}
@@ -242,20 +246,23 @@ export function GlobalProxySettings() {
             onKeyDown={handleKeyDown}
             className="font-mono text-sm pr-10"
           />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
-            onClick={() => setShowPassword(!showPassword)}
-            tabIndex={-1}
-          >
-            {showPassword ? (
-              <EyeOff className="h-4 w-4 text-fg-2" />
-            ) : (
-              <Eye className="h-4 w-4 text-fg-2" />
-            )}
-          </Button>
+          <HoverTip content={passwordToggleLabel}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
+              onClick={() => setShowPassword(!showPassword)}
+              aria-label={passwordToggleLabel}
+              aria-pressed={showPassword}
+            >
+              {showPassword ? (
+                <EyeOff className="h-4 w-4 text-fg-2" />
+              ) : (
+                <Eye className="h-4 w-4 text-fg-2" />
+              )}
+            </Button>
+          </HoverTip>
         </div>
       </div>
 

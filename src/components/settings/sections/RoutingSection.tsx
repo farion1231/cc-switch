@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useQueries } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
-import { ChevronRight, Loader2 } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import { proxyApi } from "@/lib/api/proxy";
 import { useProvidersQuery } from "@/lib/query";
@@ -20,7 +20,11 @@ import { Input } from "@/components/ui/input";
 import { HelpTip, DisabledReason } from "@/components/ui/help-tip";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { AutoFailoverConfigPanel } from "@/components/proxy/AutoFailoverConfigPanel";
+import {
+  AutoFailoverConfigPanel,
+  type AutoFailoverConfigHandle,
+} from "@/components/proxy/AutoFailoverConfigPanel";
+import { PrivacyFilterConfigPanel } from "@/components/settings/PrivacyFilterConfigPanel";
 import { RectifierConfigPanel } from "@/components/settings/RectifierConfigPanel";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { MODE_TONE } from "@/components/providers/mode/ModeTabs";
@@ -28,6 +32,7 @@ import {
   SettingsBlock,
   SettingsCard,
   SettingsRow,
+  SettingsSaveBar,
   SettingsSwitchRow,
 } from "@/components/settings/SettingsLayout";
 import type { AppMode } from "@/types/proxy";
@@ -41,6 +46,8 @@ import {
 interface RoutingSectionProps {
   /** 「前往」打开这个应用的供应商页 */
   onOpenApp: (app: AppId) => void;
+  /** 吸底统一保存栏挂载点（由 SettingsPage 传入） */
+  saveBarHost?: HTMLElement | null;
 }
 
 const isValidListenAddress = (address: string): boolean => {
@@ -87,10 +94,14 @@ function formatUptime(seconds: number, t: TFunction) {
 }
 
 /**
- * 设置 → 本地路由（v7）：服务（状态、统计、启停、监听地址、请求日志）→ 正在使用路由的应用
- * → 全部回到直连 → 故障转移参数 → 整流与优化。进出路由在各应用页的模式 tab 里。
+ * 设置 → 本地路由（v7）：服务（状态、统计、启停、监听地址、连接地址、请求日志）
+ * → 正在使用路由的应用 → 全部回到直连 → 故障转移参数 → 整流与优化 → 隐私过滤器。
+ * 所有手动保存项由底部统一提示条一并「放弃 / 保存」。
  */
-export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
+export function RoutingSection({
+  onOpenApp,
+  saveBarHost,
+}: RoutingSectionProps) {
   const { t } = useTranslation();
   const { data: status } = useProxyStatusQuery();
   const running = status?.running ?? false;
@@ -109,6 +120,9 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
   const [confirmExitAll, setConfirmExitAll] = useState(false);
   const [failoverApp, setFailoverApp] =
     useState<AppIdWith<"localProxy">>("claude");
+  const [failoverDirty, setFailoverDirty] = useState(false);
+  const [isSavingAll, setIsSavingAll] = useState(false);
+  const failoverRef = useRef<AutoFailoverConfigHandle | null>(null);
 
   useEffect(() => {
     if (config) {
@@ -147,41 +161,78 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
   });
   const usingCount = usingApps.length;
 
-  const saveListen = async () => {
-    if (!config) return;
-    const trimmed = address.trim();
-    const portValue = Number(port.trim());
-    const addressOk = isValidListenAddress(trimmed);
-    const portOk =
-      /^\d+$/.test(port.trim()) && portValue >= 1024 && portValue <= 65535;
-    setAddressError(addressOk ? null : t("proxy.settings.invalidAddress"));
-    setPortError(portOk ? null : t("proxy.settings.invalidPort"));
-    if (!addressOk || !portOk) return;
-    try {
-      await updateConfig.mutateAsync({
-        ...config,
-        listenAddress: trimmed === "localhost" ? "127.0.0.1" : trimmed,
-        listenPort: portValue,
-      });
-    } catch {
-      // useUpdateGlobalProxyConfig 的 onSuccess / onError 已经弹过 toast
-    }
-  };
-
   const listenDirty =
     !!config &&
     (address.trim() !== config.listenAddress ||
       port.trim() !== String(config.listenPort));
 
-  const saveClientHost = async () => {
-    const trimmed = clientHost.trim();
-    const ok = isValidClientHost(trimmed);
-    setClientHostError(ok ? null : t("routingSettings.clientHostInvalid"));
-    if (!ok) return;
+  const clientHostDirty =
+    savedClientHost !== undefined &&
+    clientHost.trim() !== savedClientHost.trim();
+
+  const anyDirty = listenDirty || clientHostDirty || failoverDirty;
+
+  const handleDiscardAll = () => {
+    if (listenDirty && config) {
+      setAddress(config.listenAddress);
+      setPort(String(config.listenPort));
+      setAddressError(null);
+      setPortError(null);
+    }
+    if (clientHostDirty && savedClientHost !== undefined) {
+      setClientHost(savedClientHost);
+      setClientHostError(null);
+    }
+    if (failoverDirty) {
+      failoverRef.current?.reset();
+    }
+  };
+
+  const handleSaveAll = async () => {
+    const trimmedAddress = address.trim();
+    const portValue = Number(port.trim());
+    let listenOk = true;
+    if (listenDirty) {
+      if (!config) return;
+      const addressOk = isValidListenAddress(trimmedAddress);
+      const portOk =
+        /^\d+$/.test(port.trim()) && portValue >= 1024 && portValue <= 65535;
+      setAddressError(addressOk ? null : t("proxy.settings.invalidAddress"));
+      setPortError(portOk ? null : t("proxy.settings.invalidPort"));
+      listenOk = addressOk && portOk;
+    }
+
+    const trimmedClientHost = clientHost.trim();
+    let clientHostOk = true;
+    if (clientHostDirty) {
+      clientHostOk = isValidClientHost(trimmedClientHost);
+      setClientHostError(
+        clientHostOk ? null : t("routingSettings.clientHostInvalid"),
+      );
+    }
+
+    if (!listenOk || !clientHostOk) return;
+
+    setIsSavingAll(true);
     try {
-      await saveClientHostMutation.mutateAsync(trimmed);
+      if (listenDirty && config) {
+        await updateConfig.mutateAsync({
+          ...config,
+          listenAddress:
+            trimmedAddress === "localhost" ? "127.0.0.1" : trimmedAddress,
+          listenPort: portValue,
+        });
+      }
+      if (clientHostDirty) {
+        await saveClientHostMutation.mutateAsync(trimmedClientHost);
+      }
+      if (failoverDirty) {
+        await failoverRef.current?.save();
+      }
     } catch {
-      // useSetProxyClientHost 的 onSuccess / onError 已经弹过 toast
+      // 各 mutation 的 onError 已提示错误
+    } finally {
+      setIsSavingAll(false);
     }
   };
 
@@ -284,7 +335,10 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
                   </span>
                   <Input
                     value={address}
-                    onChange={(event) => setAddress(event.target.value)}
+                    onChange={(event) => {
+                      setAddress(event.target.value);
+                      if (addressError) setAddressError(null);
+                    }}
                     aria-invalid={addressError ? true : undefined}
                     className="w-[150px]"
                   />
@@ -304,7 +358,10 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
                   <Input
                     value={port}
                     inputMode="numeric"
-                    onChange={(event) => setPort(event.target.value)}
+                    onChange={(event) => {
+                      setPort(event.target.value);
+                      if (portError) setPortError(null);
+                    }}
                     aria-invalid={portError ? true : undefined}
                     className="w-[96px]"
                   />
@@ -317,19 +374,6 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
                     {portError ?? "1024–65535"}
                   </span>
                 </label>
-                <Button
-                  variant="neutral"
-                  size="regular"
-                  // 和输入框顶边对齐：上面的小标题 18 + 间距 4
-                  className="mt-[22px]"
-                  disabled={!listenDirty || updateConfig.isPending}
-                  onClick={() => void saveListen()}
-                >
-                  {updateConfig.isPending && (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  )}
-                  {t("routingSettings.saveAndRestart")}
-                </Button>
               </div>
             }
           />
@@ -340,39 +384,29 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
               body: t("routingSettings.clientHostHelp"),
             }}
             control={
-              <div className="flex items-start gap-3">
-                <label className="space-y-1">
-                  <Input
-                    value={clientHost}
-                    placeholder={defaultClientHost(
-                      config?.listenAddress ?? "127.0.0.1",
-                    )}
-                    onChange={(event) => setClientHost(event.target.value)}
-                    aria-label={t("routingSettings.clientHost")}
-                    aria-invalid={clientHostError ? true : undefined}
-                    className="w-[262px]"
-                  />
-                  <span
-                    className={cn(
-                      "block text-caption",
-                      clientHostError ? "text-danger-text" : "text-fg-3",
-                    )}
-                  >
-                    {clientHostError ?? t("routingSettings.clientHostHint")}
-                  </span>
-                </label>
-                <Button
-                  variant="neutral"
-                  size="regular"
-                  disabled={
-                    savedClientHost === undefined ||
-                    saveClientHostMutation.isPending
-                  }
-                  onClick={() => void saveClientHost()}
+              <label className="space-y-1">
+                <Input
+                  value={clientHost}
+                  placeholder={defaultClientHost(
+                    config?.listenAddress ?? "127.0.0.1",
+                  )}
+                  onChange={(event) => {
+                    setClientHost(event.target.value);
+                    if (clientHostError) setClientHostError(null);
+                  }}
+                  aria-label={t("routingSettings.clientHost")}
+                  aria-invalid={clientHostError ? true : undefined}
+                  className="w-[262px]"
+                />
+                <span
+                  className={cn(
+                    "block text-caption",
+                    clientHostError ? "text-danger-text" : "text-fg-3",
+                  )}
                 >
-                  {t("common.save")}
-                </Button>
-              </div>
+                  {clientHostError ?? t("routingSettings.clientHostHint")}
+                </span>
+              </label>
             }
           />
           <SettingsSwitchRow
@@ -442,7 +476,13 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
               label: APP_DISPLAY_NAME[app],
             }))}
           />
-          <AutoFailoverConfigPanel key={failoverApp} appType={failoverApp} />
+          <AutoFailoverConfigPanel
+            key={failoverApp}
+            appType={failoverApp}
+            hideActions
+            onDirtyChange={setFailoverDirty}
+            actionsRef={failoverRef}
+          />
         </div>
       </SettingsBlock>
 
@@ -458,6 +498,16 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
         </div>
       </SettingsBlock>
 
+      <SettingsBlock
+        title={t("settings.advanced.privacyFilter.title")}
+        help={{
+          title: t("settings.advanced.privacyFilter.title"),
+          body: t("settings.advanced.privacyFilter.description"),
+        }}
+      >
+        <PrivacyFilterConfigPanel />
+      </SettingsBlock>
+
       {/* 可恢复的操作（路由目标、队列、聚合名单都保留），不用红色 */}
       <ConfirmDialog
         isOpen={confirmExitAll}
@@ -470,6 +520,29 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
           void stopWithRestore();
         }}
         onCancel={() => setConfirmExitAll(false)}
+      />
+
+      <SettingsSaveBar
+        dirty={anyDirty}
+        isSaving={
+          isSavingAll ||
+          updateConfig.isPending ||
+          saveClientHostMutation.isPending
+        }
+        message={
+          listenDirty && running
+            ? t("settings.unsavedBar.routingRestartMessage")
+            : t("settings.unsavedBar.message")
+        }
+        saveLabel={
+          listenDirty && running
+            ? t("routingSettings.saveAndRestart")
+            : t("common.save")
+        }
+        discardLabel={t("settings.unsavedBar.discard")}
+        onSave={() => void handleSaveAll()}
+        onDiscard={handleDiscardAll}
+        portalTarget={saveBarHost}
       />
     </>
   );

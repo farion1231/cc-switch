@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HoverTip } from "@/components/ui/hover-tip";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { getVersion } from "@tauri-apps/api/app";
@@ -410,16 +411,17 @@ export function AboutSection({
               <Github className="h-3.5 w-3.5" />
               {t("settings.starOnGithub")}
             </Button>
-            <Button
-              type="button"
-              variant="quiet"
-              size="icon-compact"
-              onClick={handleDismissStarPrompt}
-              aria-label={t("common.close")}
-              title={t("common.close")}
-            >
-              <X className="h-3.5 w-3.5" />
-            </Button>
+            <HoverTip content={t("settings.dismissStarPrompt")}>
+              <Button
+                type="button"
+                variant="quiet"
+                size="icon-compact"
+                onClick={handleDismissStarPrompt}
+                aria-label={t("settings.dismissStarPrompt")}
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </HoverTip>
           </div>
         </div>
       )}

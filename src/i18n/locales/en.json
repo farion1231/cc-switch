@@ -1057,7 +1057,7 @@
     "browsePlaceholderDsh": "e.g., /home/<your-username>/.dsh",
     "browsePlaceholderZcode": "e.g., /home/<your-username>/.zcode",
     "browseDirectory": "Browse Directory",
-    "resetDefault": "Reset to default directory (takes effect after saving)",
+    "resetDefault": "Reset to default directory",
     "checkForUpdates": "Check for Updates",
     "updateTo": "Update to v{{version}}",
     "updating": "Updating...",
@@ -1180,7 +1180,9 @@
       "pricingModelSourceResponse": "Response model",
       "pricingSaved": "Pricing defaults saved",
       "pricingSaveFailed": "Failed to save pricing defaults: {{error}}",
-      "pricingLoadFailed": "Failed to load pricing defaults: {{error}}"
+      "pricingLoadFailed": "Failed to load pricing defaults: {{error}}",
+      "showPassword": "Show password",
+      "hidePassword": "Hide password"
     },
     "saveFailedGeneric": "Save failed, please try again",
     "sections": {
@@ -1192,13 +1194,20 @@
       "about": "About"
     },
     "appConfig": {
-      "configDir": "Config directory"
+      "configDir": "Config directory",
+      "directoryGuideTitle": "Custom directory & WSL guide",
+      "otherAppsTitle": "Other app config directories"
     },
     "routing": {
       "service": "Service"
     },
     "data": {
-      "location": "Location"
+      "location": "Location",
+      "tabs": {
+        "storage": "Storage & Logs",
+        "backup": "Backup & Restore",
+        "cloudSync": "Cloud Sync"
+      }
     },
     "ipDiagnostics": {
       "title": "IP diagnostics",
@@ -1239,6 +1248,13 @@
         "invalidResponse": "Service returned invalid data",
         "unavailable": "Service could not provide data"
       }
+    },
+    "dismissStarPrompt": "Dismiss star prompt",
+    "unsavedBar": {
+      "message": "Unsaved changes",
+      "discard": "Discard",
+      "routingRestartMessage": "Unsaved changes — saving will restart the routing service",
+      "dataDirRestartMessage": "Storage location changed — saving requires restarting the app"
     }
   },
   "apps": {

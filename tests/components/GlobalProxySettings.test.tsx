@@ -81,4 +81,26 @@ describe("GlobalProxySettings", () => {
 
     expect(urlInput).toHaveValue("");
   });
+
+  it("provides accessible name and state on the password visibility toggle", async () => {
+    render(<GlobalProxySettings />);
+
+    const passwordInput = await screen.findByPlaceholderText(
+      "settings.globalProxy.password",
+    );
+    expect(passwordInput).toHaveAttribute("type", "password");
+
+    const toggleButton = screen.getByRole("button", {
+      name: "settings.globalProxy.showPassword",
+    });
+    expect(toggleButton).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(toggleButton);
+
+    expect(passwordInput).toHaveAttribute("type", "text");
+    const hideButton = screen.getByRole("button", {
+      name: "settings.globalProxy.hidePassword",
+    });
+    expect(hideButton).toHaveAttribute("aria-pressed", "true");
+  });
 });
