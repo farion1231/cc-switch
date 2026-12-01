@@ -103,7 +103,7 @@ jobs:
           $extractDir = Join-Path $env:RUNNER_TEMP "cc-switch-lib-tests"
           # --extract-to requires an existing directory
           New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
-          cargo nextest archive --lib --manifest-path src-tauri/Cargo.toml --archive-file $archive
+          cargo nextest archive --lib --workspace --manifest-path src-tauri/Cargo.toml --archive-file $archive
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
