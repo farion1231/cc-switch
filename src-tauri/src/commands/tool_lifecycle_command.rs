@@ -1357,7 +1357,9 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
 /// ① hermes / Grok native → `<bin_path> update`;CLI 自己处理安装环境。
 ///    MiniMax Code 脚本安装 → 带 `MCODE_INSTALL_DIR` 重跑官方 PowerShell installer。
 ///    Codex 独立安装 → 带 `CODEX_INSTALL_DIR` / `CODEX_HOME` 重跑官方 PowerShell installer。
-/// ② 支持官方自升级且 Windows 可安全静默执行的工具 → `<bin_path> update/upgrade || call <包管理器 fallback>`。
+/// ② 支持官方自升级且 Windows 可安全静默执行的工具 → `<bin_path> update/upgrade || call <包管理器 fallback>`；
+///    例外：包管理器来源的 Claude 直接锚定包管理器命令，因为 `claude update` 在 stable
+///    落后 latest 时可能 exit 0 而不升级，从而短路 `||` 兜底。
 /// ③ 其余 npm 工具 → sibling `npm.cmd`/`.exe` i -g <pkg>@latest。
 ///
 /// 包管理器 fallback 的 sibling 探测都通过 `sibling_bin_with_ext`(碰 fs):该处无候选
@@ -1390,6 +1392,15 @@ pub(super) fn anchored_command_from_paths(
     }
     let package_command = package_manager_anchored_command_from_paths(tool, bin_path);
     if prefers_official_update(tool, LifecycleCommandShell::WindowsBatch) {
+        // `claude update` follows `autoUpdatesChannel`; when the `stable` dist-tag
+        // trails `latest` it can exit 0 without upgrading an npm install, which
+        // short-circuits the `||` package-manager fallback. For package-manager
+        // sourced Claude the anchored package command is the only path that
+        // reliably installs @latest; native installs (no sibling manager) keep
+        // the official self-update.
+        if tool == "claude" && package_command.is_some() {
+            return package_command;
+        }
         let update = anchored_official_update_command(tool, bin_path)?;
         return Some(match package_command {
             Some(fallback) => {
@@ -2154,6 +2165,25 @@ mod tests {
                 )
             );
             assert!(!grok.contains("|| call") && !grok.contains("npm"), "{grok}");
+        }
+
+        #[test]
+        fn windows_npm_claude_uses_package_manager_before_stable_self_update() {
+            // #7102: `claude update` follows autoUpdatesChannel=stable and can exit 0
+            // without upgrading while `latest` is ahead, which short-circuits the npm
+            // fallback. For npm-sourced installs the sibling npm command must be primary.
+            let (_dir, sub, bin_path) = setup_sibling("v22.0.0", "claude.cmd", &["npm.cmd"]);
+            let npm = win_quote_path_for_batch(&format!("{}\\npm.cmd", sub.to_string_lossy()));
+            let command = anchored_command_from_paths("claude", &bin_path, &bin_path)
+                .expect("npm-sourced claude should have an anchored update command");
+            assert_eq!(
+                command,
+                format!(
+                    "{npm} i -g @anthropic-ai/claude-code@latest{}",
+                    tool_spec("claude").npm_install_args
+                )
+            );
+            assert!(!command.contains("claude.cmd"), "{command}");
         }
 
         #[test]
