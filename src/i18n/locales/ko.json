@@ -2753,7 +2753,14 @@
       "showMore": "더 보기",
       "showLess": "간략히 보기",
       "less": "적음",
-      "more": "많음"
+      "more": "많음",
+      "rangeHint": "Shift+클릭으로 범위 선택",
+      "dayCount": "{{count}}일",
+      "applyRange": "필터에 적용",
+      "closeDetail": "세부 정보 닫기",
+      "archivedTitle": "일별 집계만 보관됨",
+      "archivedBody": "{{days}}일이 지난 원본 요청은 일별 집계로 보관되어 시간별 추이를 볼 수 없습니다. 다른 날짜를 Shift+클릭하면 여러 날의 추이를 볼 수 있습니다.",
+      "cellAriaSingle": "{{date}}: {{tokens}} 토큰, {{requests}} 요청, {{cost}}"
     },
     "trend": {
       "title": "사용량 추이 · {{range}}",

@@ -2758,7 +2758,14 @@
       "showMore": "Mehr anzeigen",
       "showLess": "Weniger anzeigen",
       "less": "Weniger",
-      "more": "Mehr"
+      "more": "Mehr",
+      "rangeHint": "Shift+Klick für Bereichsauswahl",
+      "dayCount": "{{count}} Tage",
+      "applyRange": "Auf Filter anwenden",
+      "closeDetail": "Details schließen",
+      "archivedTitle": "Nur Tageszusammenfassung",
+      "archivedBody": "Rohdaten, die älter als {{days}} Tage sind, werden zu Tageswerten verdichtet, sodass kein Stundenverlauf verfügbar ist. Mit Shift+Klick auf einen anderen Tag lassen sich mehrtägige Verläufe anzeigen.",
+      "cellAriaSingle": "{{date}}: {{tokens}} Token, {{requests}} Anfragen, {{cost}}"
     },
     "trend": {
       "title": "Nutzungstrend · {{range}}",
