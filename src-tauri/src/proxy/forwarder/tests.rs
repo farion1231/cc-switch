@@ -3149,11 +3149,19 @@ mod codex_stack {
             ("chatgpt-account-id", "acct-workspace"),
             ("originator", "codex_cli_rs"),
             ("session_id", "session-1"),
+            ("session-id", "session-1"),
+            ("thread-id", "thread-1"),
+            ("conversation_id", "conversation-1"),
+            ("x-client-request-id", "request-1"),
             ("x-codex-beta-features", "remote_compaction_v2"),
             ("x-codex-turn-state", "state"),
             ("openai-beta", "responses=experimental"),
             ("x-oai-attestation", "device-proof"),
             ("x-openai-fedramp", "true"),
+            ("openai-organization", "org-1"),
+            ("openai-project", "project-1"),
+            ("version", "codex-version"),
+            ("x-responsesapi-include-timing-metrics", "true"),
         ] {
             headers.insert(
                 http::HeaderName::from_static(name),
@@ -3342,102 +3350,100 @@ mod codex_stack {
     }
 
     #[tokio::test]
-    async fn stacked_requests_drop_chatgpt_identity_but_keep_native_responses_beta_marker() {
+    async fn routing_and_stack_preserve_codex_session_headers_for_third_parties() {
         let upstream = upstream().await;
-        for api_format in ["openai_responses", "openai_chat", "anthropic"] {
-            let seen = send(
-                &forwarder(true),
-                &upstream,
-                provider(&upstream, api_format),
-                "/responses",
-                body("listed", json!([])),
-            )
-            .await;
-            for name in [
-                "chatgpt-account-id",
-                "originator",
-                "session_id",
-                "x-codex-turn-state",
-                "openai-beta",
-                "x-oai-attestation",
-                "x-openai-fedramp",
-            ] {
-                assert!(
-                    !seen.headers.contains_key(name),
-                    "{api_format}: {name} reached a third party"
-                );
-            }
-            assert_eq!(
-                seen.headers.contains_key("x-codex-beta-features"),
-                api_format == "openai_responses",
-                "{api_format}: protocol marker handling"
-            );
-            let auth = seen
-                .headers
-                .get("authorization")
-                .or_else(|| seen.headers.get("x-api-key"))
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or_default()
-                .to_string();
-            assert!(auth.contains("sk-third-party"), "{api_format}: {auth}");
-            assert!(!auth.contains("chatgpt"), "{api_format}: {auth}");
-        }
-
-        // Routing requests to a third party keep the session and client headers
-        // (cache keys, protocol marker) but never the ChatGPT account identity:
-        // the client may be the built-in `openai` provider carrying the login.
+        let incoming = chatgpt_headers();
         for api_format in ["openai_responses", "openai_chat"] {
+            for stack in [false, true] {
+                let mut target = provider(&upstream, api_format);
+                // Unknown Chat gateways require an explicit opt-in for this body field.
+                target.meta.as_mut().unwrap().prompt_cache_routing = Some("enabled".into());
+                let mut request = body("listed", json!([]));
+                request["prompt_cache_key"] = json!("cache-session-1");
+                let seen = send(&forwarder(stack), &upstream, target, "/responses", request).await;
+                for name in [
+                    "session_id",
+                    "session-id",
+                    "thread-id",
+                    "conversation_id",
+                    "x-client-request-id",
+                    "originator",
+                    "x-codex-turn-state",
+                    "x-codex-beta-features",
+                    "openai-beta",
+                ] {
+                    assert_eq!(
+                        seen.headers.get(name),
+                        Some(&incoming[name]),
+                        "{api_format}, stack={stack}: {name} must retain its client value"
+                    );
+                }
+                for name in [
+                    "chatgpt-account-id",
+                    "openai-organization",
+                    "openai-project",
+                    "version",
+                    "x-oai-attestation",
+                    "x-openai-fedramp",
+                    "x-responsesapi-include-timing-metrics",
+                ] {
+                    assert!(
+                        !seen.headers.contains_key(name),
+                        "{api_format}, stack={stack}: {name} reached a third party"
+                    );
+                }
+                assert_eq!(
+                    seen.headers["authorization"], "Bearer sk-third-party",
+                    "{api_format}, stack={stack}: use the target provider's credential"
+                );
+                assert_eq!(seen.body["prompt_cache_key"], "cache-session-1");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn routing_and_stack_still_strip_codex_fingerprint_for_anthropic() {
+        let upstream = upstream().await;
+        for stack in [false, true] {
             let seen = send(
-                &forwarder(false),
+                &forwarder(stack),
                 &upstream,
-                provider(&upstream, api_format),
+                provider(&upstream, "anthropic"),
                 "/responses",
                 body("listed", json!([])),
             )
             .await;
-            for name in ["session_id", "originator", "x-codex-turn-state"] {
-                assert!(seen.headers.contains_key(name), "{api_format}: {name}");
-            }
             for name in [
+                "session_id",
+                "session-id",
+                "thread-id",
+                "conversation_id",
+                "x-client-request-id",
+                "originator",
+                "x-codex-turn-state",
+                "x-codex-beta-features",
+                "openai-beta",
                 "chatgpt-account-id",
+                "openai-organization",
+                "openai-project",
+                "version",
                 "x-oai-attestation",
                 "x-openai-fedramp",
+                "x-responsesapi-include-timing-metrics",
             ] {
                 assert!(
                     !seen.headers.contains_key(name),
-                    "{api_format}: {name} reached a third party"
+                    "stack={stack}: {name} reached an Anthropic upstream"
                 );
             }
-            let auth = seen
-                .headers
-                .get("authorization")
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or_default();
-            assert!(auth.contains("sk-third-party"), "{api_format}: {auth}");
+            assert_eq!(seen.headers["authorization"], "Bearer sk-third-party");
         }
-        let seen = send(
-            &forwarder(false),
-            &upstream,
-            provider(&upstream, "openai_responses"),
-            "/responses",
-            body("listed", json!([])),
-        )
-        .await;
-        assert!(seen.headers.contains_key("x-codex-beta-features"));
     }
 
     #[test]
     fn chatgpt_identity_reaches_only_official_or_managed_account_upstreams() {
         let strip = |key: &str, passthrough: bool, unmanaged: bool| {
-            should_strip_codex_client_fingerprint_header(
-                key,
-                "/responses",
-                false,
-                false,
-                false,
-                passthrough,
-                unmanaged,
-            )
+            should_strip_codex_client_fingerprint_header(key, false, passthrough, unmanaged)
         };
         for key in ["chatgpt-account-id", "x-oai-attestation", "version"] {
             assert!(strip(key, false, true), "{key} to a third party");
