@@ -588,6 +588,13 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         push_unique_path(&mut search_paths, std::path::PathBuf::from("/usr/bin"));
     }
 
+    #[cfg(not(target_os = "windows"))]
+    if tool == "agy" && !home.as_os_str().is_empty() {
+        // The Antigravity desktop app ships `agy` here without adding it to
+        // PATH (#10162; the Windows counterpart is #10105).
+        push_unique_path(&mut search_paths, home.join(".gemini").join("bin"));
+    }
+
     #[cfg(target_os = "windows")]
     {
         // Official standalone (non-npm) installer locations — belt-and-suspenders
