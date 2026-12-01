@@ -319,17 +319,17 @@ describe("Antigravity quota groups", () => {
     { name: "agy_third_party_weekly", utilization: 20, resetsAt: null },
   ];
 
-  it("keeps one line per group on the card: the window with the least left", () => {
+  it("keeps the 5-hour window per group on the card even when weekly is tighter", () => {
     renderQuota(agyTiers);
     const lines = screen.getByRole("button", { name: "查看各档额度" }).children;
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toHaveTextContent("Gemini 每周 60%");
+    expect(lines[0]).toHaveTextContent("Gemini 5 小时 90%");
     expect(lines[1]).toHaveTextContent("Claude 5 小时 5%");
-    // 倒计时跟着留下的那档（Gemini 每周）
-    expect(screen.getByText("2d12h")).toBeInTheDocument();
+    // 5 小时档没有重置时间，卡片不显示每周那档的 2d12h
+    expect(screen.queryByText("2d12h")).not.toBeInTheDocument();
   });
 
-  it("counts the Argon weekly window in the Gemini line, so the card stays two rows", () => {
+  it("keeps the Gemini 5-hour line even when Argon weekly is tighter, so the card stays two rows", () => {
     // 按后端排好的顺序：Argon 在 Gemini 每周之后、Claude 之前
     renderQuota([
       ...agyTiers.slice(0, 2),
@@ -338,7 +338,7 @@ describe("Antigravity quota groups", () => {
     ]);
     const lines = screen.getByRole("button", { name: "查看各档额度" }).children;
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toHaveTextContent("Argon 每周 30%");
+    expect(lines[0]).toHaveTextContent("Gemini 5 小时 90%");
     expect(lines[1]).toHaveTextContent("Claude 5 小时 5%");
   });
 

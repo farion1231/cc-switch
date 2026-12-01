@@ -107,12 +107,37 @@ const AGY_COMPACT_INLINE_TIERS = new Set([
   "agy_third_party_weekly",
 ]);
 
+/**
+ * 卡片按组折叠时优先保留的档位：Antigravity 卡片固定展示 5 小时档（每周 / Argon 放在下拉明细里），
+ * 避免两行在「5 小时」和「每周」之间来回跳动；若某组缺失 5 小时档则回退到组内剩余最少的一档。
+ */
+const PREFERRED_INLINE_GROUP_TIERS: Record<string, string> = {
+  "subscription.agyGemini": "agy_gemini_five_hour",
+  "subscription.agyThirdParty": "agy_third_party_five_hour",
+};
+
 export function collapseInlineGroups(tiers: QuotaTier[]): QuotaTier[] {
   const kept = new Map<string, QuotaTier>();
   for (const tier of tiers) {
     const group = INLINE_TIER_GROUPS[tier.name] ?? tier.name;
+    const preferred = PREFERRED_INLINE_GROUP_TIERS[group];
     const current = kept.get(group);
-    if (!current || tier.utilization > current.utilization) {
+    if (!current) {
+      kept.set(group, tier);
+      continue;
+    }
+    if (preferred) {
+      if (tier.name === preferred) {
+        kept.set(group, tier);
+      } else if (
+        current.name !== preferred &&
+        tier.utilization > current.utilization
+      ) {
+        kept.set(group, tier);
+      }
+      continue;
+    }
+    if (tier.utilization > current.utilization) {
       kept.set(group, tier);
     }
   }
