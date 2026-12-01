@@ -144,9 +144,9 @@ mod tests {
 
     /// 直接读直连指针的地方：定义处、这里，以及只关心直连指针的写入路径。
     const ALLOWED: &[&str] = &[
-        "settings.rs",
-        "database/dao/providers.rs",
-        "mode/current.rs",
+        "src/settings.rs",
+        "src/database/dao/providers.rs",
+        "src/mode/current.rs",
     ];
 
     fn scan(dir: &Path, root: &Path, hits: &mut Vec<String>) {
@@ -196,9 +196,21 @@ mod tests {
 
     #[test]
     fn current_provider_is_read_through_provider_for() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest_dir.join("src");
         let mut hits = Vec::new();
-        scan(&root, &root, &mut hits);
+        scan(&root, manifest_dir, &mut hits);
+
+        let crates_dir = manifest_dir.join("crates");
+        if crates_dir.is_dir() {
+            for entry in fs::read_dir(&crates_dir).unwrap() {
+                let crate_src = entry.unwrap().path().join("src");
+                if crate_src.is_dir() {
+                    scan(&crate_src, manifest_dir, &mut hits);
+                }
+            }
+        }
+
         assert!(
             hits.is_empty(),
             "读当前供应商要经 mode::current::provider_for 并说明用途（直连指针还是正在用的那家）:\n{}",

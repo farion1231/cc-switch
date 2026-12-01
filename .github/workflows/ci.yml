@@ -406,7 +406,7 @@ jobs:
       # 格式和系统无关，只在 Linux 上查一次；放在装依赖、恢复缓存之前，格式不对几秒就报错
       - name: Check Rust formatting
         if: runner.os == 'Linux'
-        run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
+        run: cargo fmt --all --check --manifest-path src-tauri/Cargo.toml
 
       - name: Install Linux system deps
         if: runner.os == 'Linux'
@@ -456,25 +456,25 @@ jobs:
 
       - name: Clippy
         if: steps.scope.outputs.run_clippy == 'true'
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
 
       # 普通 PR 未命中 macos_full 路径时，在 macOS 上只做全目标类型/条件编译检查，不触发高内存全量代码生成与单测
       - name: Check macOS compilation
         if: steps.scope.outputs.run_check_only == 'true'
-        run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+        run: cargo check --manifest-path src-tauri/Cargo.toml --workspace --all-targets
 
       # macOS runner 仅 3 vCPU / 7 GB RAM；先单独编 --lib 测试二进制再跑全量，
       # 避免 cc_switch_lib (rlib) 与 cc_switch_lib (--test) 两个 ~400k LOC rustc 进程并发争抢内存触发 swap，
       # 同时在冷缓存时仍保留外部依赖的并发编译能力。
       - name: Prebuild lib tests on macOS (avoid 7 GB RAM swap)
         if: runner.os == 'macOS' && steps.scope.outputs.run_tests == 'true'
-        run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci --lib --no-run
+        run: cargo nextest run --manifest-path src-tauri/Cargo.toml --workspace --profile ci --lib --no-run
 
       # 每个测试一个进程，单测超时见 src-tauri/.config/nextest.toml。doctest 目前只有两个
       # ignored，nextest 不跑 doctest 也不漏。
       - name: Run tests
         if: steps.scope.outputs.run_tests == 'true'
-        run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci
+        run: cargo nextest run --manifest-path src-tauri/Cargo.toml --workspace --profile ci
 
       # WSL2 契约测试并入 Windows backend，直接复用 nextest 刚编好的 cc_switch_lib 测试二进制，
       # PR 命中 wsl 路径或 full-ci/test:windows 标签时触发，push/定时/手动必跑。
