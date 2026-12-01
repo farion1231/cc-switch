@@ -1,4 +1,12 @@
 {
+  "copyProvider": {
+    "title": "复制「{{name}}」",
+    "here": "当前应用（{{app}}）",
+    "other": "复制到其他应用",
+    "target": "目标应用",
+    "confirm": "复制",
+    "protocolFallback": "{{app}} 不支持 {{from}}，已改用 {{to}}。请确认上游支持该协议后再保存。"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code / Codex / Gemini CLI 全方位辅助工具"

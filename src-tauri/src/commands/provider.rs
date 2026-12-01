@@ -23,6 +23,24 @@ const TEMPLATE_TYPE_BALANCE: &str = "balance";
 const TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION: &str = "official_subscription";
 const COPILOT_UNIT_PREMIUM: &str = "requests";
 
+/// 把一张供应商卡片转成另一个应用新增表单的预填内容（只读）。
+#[tauri::command]
+pub(crate) async fn prepare_provider_copy(
+    state: State<'_, AppState>,
+    source_app: String,
+    source_id: String,
+    target_app: String,
+) -> Result<crate::services::provider::copy::Draft, String> {
+    let from = AppType::from_str(&source_app)?;
+    let to = AppType::from_str(&target_app)?;
+    let state = state.inner().clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        crate::services::provider::copy::prepare(&state, from, &source_id, to)
+    })
+    .await
+    .map_err(|e| format!("准备复制供应商任务失败: {e}"))??)
+}
+
 #[tauri::command]
 pub async fn get_providers(
     state: State<'_, AppState>,

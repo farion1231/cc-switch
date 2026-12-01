@@ -1,4 +1,12 @@
 {
+  "copyProvider": {
+    "title": "Copy “{{name}}”",
+    "here": "Current app ({{app}})",
+    "other": "Copy to another app",
+    "target": "Destination app",
+    "confirm": "Copy",
+    "protocolFallback": "{{app}} does not support {{from}}, so {{to}} is used instead. Make sure the upstream supports it before saving."
+  },
   "app": {
     "title": "CC Switch",
     "description": "All-in-One Assistant for Claude Code, Codex & Gemini CLI"

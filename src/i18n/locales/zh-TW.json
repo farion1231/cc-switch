@@ -1,4 +1,12 @@
 {
+  "copyProvider": {
+    "title": "複製「{{name}}」",
+    "here": "目前的應用程式（{{app}}）",
+    "other": "複製到其他應用程式",
+    "target": "目標應用程式",
+    "confirm": "複製",
+    "protocolFallback": "{{app}} 不支援 {{from}}，已改用 {{to}}。請確認上游支援此協定後再儲存。"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code / Codex / Gemini CLI 全方位輔助工具"

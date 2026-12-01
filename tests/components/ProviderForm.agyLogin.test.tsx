@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { ProviderForm } from "@/components/providers/forms/ProviderForm";
+import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 vi.mock("@/components/JsonEditor", () => ({
@@ -55,6 +56,55 @@ function renderLogin(
 }
 
 describe("Antigravity login and API authentication", () => {
+  it("opens a copied draft directly in the Agy add form and saves the edited fields", async () => {
+    Element.prototype.scrollIntoView ??= vi.fn();
+    const submit = vi.fn();
+    const close = vi.fn();
+    const draft = {
+      provider: {
+        id: "new",
+        name: "Original name",
+        category: "custom" as const,
+        settingsConfig: {
+          env: {
+            GEMINI_API_KEY: "sample-key",
+            GOOGLE_GEMINI_BASE_URL: "https://gateway.example/v1",
+          },
+          gateway: {
+            models: ["example"],
+            defaultModel: "example",
+            modelOptions: { example: { maxTokens: 200000 } },
+            wireProtocol: "genai",
+          },
+        },
+      },
+    };
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AddProviderDialog
+          open
+          appId="agy"
+          draft={draft}
+          onSubmit={submit}
+          onOpenChange={close}
+        />
+      </QueryClientProvider>,
+    );
+    const name = await screen.findByDisplayValue("Original name");
+    const add = screen.getByRole("button", { name: "common.add" });
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.change(name, { target: { value: "Edited Agy gateway" } });
+    fireEvent.click(add);
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0]).toMatchObject({
+      name: "Edited Agy gateway",
+      settingsConfig: {
+        env: { GEMINI_API_KEY: "sample-key" },
+        gateway: { models: ["example"] },
+      },
+    });
+    expect(close).toHaveBeenCalledWith(false);
+  });
   it("saves an imported login after changing its model without a missing-key warning", async () => {
     // 导入的登录卡一律是 official（agy_config 导入时设定）
     const onSubmit = renderLogin({}, "agy", "official");

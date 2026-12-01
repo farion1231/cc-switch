@@ -252,7 +252,7 @@ impl ApiFormat {
     /// 其余应用写进各自配置里选择协议的字段：OpenCode 的 `npm`、OpenClaw / Pi 的 `api`、
     /// Hermes 的 `api_mode`。Gemini CLI 只有原生接口。WorkBuddy 的自定义模型只走
     /// Chat Completions，卡片不写协议字段，这里只用来放行这一种格式。
-    fn native_value(self, app_type: &AppType) -> Option<&'static str> {
+    pub(crate) fn native_value(self, app_type: &AppType) -> Option<&'static str> {
         use ApiFormat::*;
         match (app_type, self) {
             (AppType::Claude | AppType::ClaudeDesktop, Anthropic) => Some("anthropic"),
@@ -307,7 +307,7 @@ impl ApiFormat {
     }
 
     /// 链接没写 `apiFormat` 时各应用用的格式（保持旧链接的行为）。
-    fn default_for(app_type: &AppType) -> Self {
+    pub(crate) fn default_for(app_type: &AppType) -> Self {
         match app_type {
             AppType::Claude | AppType::ClaudeDesktop => Self::Anthropic,
             AppType::Codex | AppType::GrokBuild => Self::OpenAiResponses,
@@ -1282,7 +1282,7 @@ fn build_kimi_settings(
 
 /// Kimi Code 的模型表是全局的，键和别家供应商撞了写入会被拒，所以键写成 `<供应商 id>/<模型>`，
 /// 和预设一致。
-fn namespace_kimi_models(settings: &mut serde_json::Value, id: &str) {
+pub(crate) fn namespace_kimi_models(settings: &mut serde_json::Value, id: &str) {
     if let Some(models) = settings
         .get_mut("models")
         .and_then(serde_json::Value::as_object_mut)
