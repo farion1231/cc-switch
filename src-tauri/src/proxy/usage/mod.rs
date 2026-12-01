@@ -4,4 +4,4 @@
 
 pub mod calculator;
 pub mod logger;
-pub mod parser;
+pub use cc_switch_proxy_codec::usage::parser;

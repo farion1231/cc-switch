@@ -1,0 +1,36 @@
+[package]
+name = "cc-switch-proxy-codec"
+version = "4.0.46"
+description = "Proxy protocol codecs, SSE/streaming transforms, privacy filtering, rectifiers, and HTTP response error adapters for CC Switch"
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aho-corasick = { workspace = true }
+async-stream = { workspace = true }
+axum = { workspace = true }
+base64 = { workspace = true }
+brotli = { workspace = true }
+bytes = { workspace = true }
+cc-switch-core = { workspace = true }
+chrono = { workspace = true }
+flate2 = { workspace = true }
+futures = { workspace = true }
+http = { workspace = true }
+log = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "sync"] }
+toml = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+zstd = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt"] }

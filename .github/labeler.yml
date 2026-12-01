@@ -70,4 +70,5 @@ proxy:
           - "src/components/proxy/**"
           - "src/lib/api/proxy.ts"
           - "src-tauri/src/proxy/**"
+          - "src-tauri/crates/cc-switch-proxy-codec/**"
           - "src-tauri/src/commands/proxy.rs"

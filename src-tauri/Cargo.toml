@@ -1,7 +1,7 @@
 [workspace]
 # Child crates are listed explicitly under `crates/*` as they are extracted.
-members = [".", "crates/cc-switch-core"]
-default-members = [".", "crates/cc-switch-core"]
+members = [".", "crates/cc-switch-core", "crates/cc-switch-proxy-codec"]
+default-members = [".", "crates/cc-switch-core", "crates/cc-switch-proxy-codec"]
 resolver = "2"
 
 [workspace.package]
@@ -16,13 +16,29 @@ repository = "https://github.com/farion1231/cc-switch"
 # Keep only versions and minimal shared features here; heavy crate features stay
 # on the root `[dependencies]` so member crates are never forced to inherit them.
 [workspace.dependencies]
+aho-corasick = "1.1"
+async-stream = "0.3"
+axum = "0.7"
+base64 = "0.22"
+brotli = "7"
+bytes = "1.5"
 cc-switch-core = { path = "crates/cc-switch-core" }
+cc-switch-proxy-codec = { path = "crates/cc-switch-proxy-codec" }
+chrono = "0.4"
+flate2 = "1"
+futures = "0.3"
+http = "1"
 log = "0.4"
+regex = "1.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+sha2 = "0.10"
 thiserror = "2.0"
+tokio = "1"
 toml = "0.8"
 url = "2.5"
+uuid = "1.11"
+zstd = "0.13"
 
 [package]
 name = "cc-switch"
@@ -58,10 +74,11 @@ tauri-build = { version = "2.4.0", features = [] }
 
 [dependencies]
 cc-switch-core = { workspace = true, features = ["rusqlite"] }
+cc-switch-proxy-codec = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
 serde = { workspace = true }
 log = { workspace = true }
-chrono = { version = "0.4", features = ["serde"] }
+chrono = { workspace = true, features = ["serde"] }
 tauri = { version = "2.8.2", features = ["tray-icon", "protocol-asset", "image-png", "macos-private-api"] }
 tauri-plugin-log = "2"
 tauri-plugin-opener = "2"
@@ -76,31 +93,31 @@ toml = { workspace = true }
 toml_edit = "0.22"
 reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream", "socks"] }
 arboard = "3.6"
-flate2 = "1"
-brotli = "7"
-zstd = "0.13"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net", "process"] }
-futures = "0.3"
+flate2 = { workspace = true }
+brotli = { workspace = true }
+zstd = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "sync", "net", "process"] }
+futures = { workspace = true }
 # Keep legacy SSE support alongside Streamable HTTP; newer SDKs removed SSE.
 rmcp = { version = "0.8.5", features = ["client", "transport-async-rw", "transport-sse-client-reqwest", "transport-streamable-http-client-reqwest"] }
 process-wrap = { version = "10.0.2", features = ["tokio1"] }
-async-stream = "0.3"
-bytes = "1.5"
+async-stream = { workspace = true }
+bytes = { workspace = true }
 prost = "0.14"
-axum = "0.7"
+axum = { workspace = true }
 tower = "0.4"
 hyper = { version = "1.0", features = ["full"] }
 hyper-util = { version = "0.1", features = ["tokio", "http1", "client-legacy"] }
 hyper-rustls = { version = "0.27", features = ["http1", "tls12", "ring", "webpki-tokio"] }
-http = "1"
+http = { workspace = true }
 http-body-util = "0.1"
 httparse = "1"
 tokio-rustls = "0.26"
 rustls = "0.23"
 webpki-roots = "0.26"
 rustls-native-certs = "0.8"
-regex = "1.10"
-aho-corasick = "1.1"
+regex = { workspace = true }
+aho-corasick = { workspace = true }
 rquickjs = { version = "0.8", features = ["array-buffer", "classes"] }
 thiserror = { workspace = true }
 anyhow = "1.0"
@@ -109,14 +126,14 @@ serde_yaml = "0.9"
 tempfile = "3"
 url = { workspace = true }
 auto-launch = "0.5"
-base64 = "0.22"
+base64 = { workspace = true }
 # 校验自定义供应商图标；tauri 经 image 已依赖同一版本，不增加编译量
 png = "0.18"
 rusqlite = { version = "0.31", features = ["bundled", "backup", "hooks"] }
 indexmap = { version = "2", features = ["serde"] }
 rust_decimal = "1.33"
-uuid = { version = "1.11", features = ["v4"] }
-sha2 = "0.10"
+uuid = { workspace = true, features = ["v4"] }
+sha2 = { workspace = true }
 hmac = "0.12"
 subtle = "2.6"
 ring = "0.17"
@@ -197,4 +214,4 @@ strip = "symbols"
 [dev-dependencies]
 serial_test = "3"
 tauri = { version = "2.8.2", features = ["test"] }
-tokio = { version = "1", features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
