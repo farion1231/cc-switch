@@ -429,6 +429,28 @@ fn strip_wrapping_quotes(raw: &str) -> &str {
     raw.trim().trim_matches('"').trim()
 }
 
+/// 按 Windows 路径分隔符（`\` 与 `/`）拆分父目录与文件名，确保注册表解析与单测在
+/// macOS / Linux 下行为一致（Unix 的 `std::path::Path` 不将 `\` 视为分隔符）。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn split_windows_path(path: &str) -> (Option<&str>, &str) {
+    let trimmed = path.trim_end_matches(['\\', '/']);
+    match trimmed.rfind(['\\', '/']) {
+        Some(idx) => {
+            let parent = &trimmed[..idx];
+            let name = &trimmed[idx + 1..];
+            let parent = if parent.is_empty() {
+                None
+            } else if parent.ends_with(':') {
+                Some(&trimmed[..=idx])
+            } else {
+                Some(parent)
+            };
+            (parent, name)
+        }
+        None => (None, trimmed),
+    }
+}
+
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub(crate) fn parse_windows_display_icon_exe(
     raw: &str,
@@ -451,13 +473,12 @@ pub(crate) fn parse_windows_display_icon_exe(
     if path_str.is_empty() {
         return None;
     }
-    let path = PathBuf::from(path_str);
-    let file_name = path.file_name().and_then(|n| n.to_str())?;
+    let (_, file_name) = split_windows_path(path_str);
     let matches_edition = edition
         .windows_process_names()
         .iter()
         .any(|expected| file_name.eq_ignore_ascii_case(expected));
-    matches_edition.then_some(path)
+    matches_edition.then(|| PathBuf::from(path_str))
 }
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
@@ -473,8 +494,7 @@ pub(crate) fn parse_windows_uninstall_dir(raw: &str) -> Option<PathBuf> {
     } else {
         trimmed.split_whitespace().next()?
     };
-    let parent = Path::new(exe_str).parent()?;
-    (!parent.as_os_str().is_empty()).then(|| parent.to_path_buf())
+    split_windows_path(exe_str).0.map(PathBuf::from)
 }
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
@@ -493,7 +513,11 @@ pub(crate) fn windows_exe_candidates_from_registry(
         .as_deref()
         .and_then(|raw| parse_windows_display_icon_exe(raw, edition))
     {
-        if let Some(parent) = icon_exe.parent() {
+        if let Some(parent) = icon_exe
+            .to_str()
+            .and_then(|s| split_windows_path(s).0)
+            .map(PathBuf::from)
+        {
             for exe in edition.windows_exe_names() {
                 push_unique(parent.join(exe));
             }
