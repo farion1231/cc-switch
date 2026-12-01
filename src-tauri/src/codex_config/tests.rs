@@ -805,6 +805,64 @@ fn codex_model_catalog_uses_provider_models_and_context() {
 }
 
 #[test]
+fn proxy_chat_profile_applies_explicit_base_instructions_override() {
+    let template = json!({
+        "slug": "gpt-5.5",
+        "base_instructions": "You are Codex, a coding agent based on GPT-5.",
+        "model_messages": {
+            "instructions_template": "You are Codex, a coding agent based on GPT-5."
+        }
+    });
+    let settings = json!({
+        "modelCatalog": {
+            "models": [
+                {
+                    "model": "deepseek-v4-flash",
+                    "baseInstructions": "You are Codex, a coding agent based on DeepSeek V4 Flash."
+                },
+                { "model": "kimi-k2" }
+            ]
+        }
+    });
+
+    let specs = codex_catalog_model_specs(&settings);
+    let catalog = codex_model_catalog_from_specs(
+        &specs,
+        &template,
+        CodexCatalogToolProfile::ProxyChat,
+        128_000,
+    );
+    let models = catalog["models"].as_array().expect("models array");
+
+    assert_eq!(
+        models[0].get("base_instructions").and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on DeepSeek V4 Flash."),
+        "ProxyChat must apply an explicit, non-empty baseInstructions override"
+    );
+    assert_eq!(
+        models[0]
+            .get("model_messages")
+            .and_then(|messages| messages.get("instructions_template"))
+            .and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on DeepSeek V4 Flash."),
+        "Codex reads instructions_template first, so it must be updated together"
+    );
+    assert_eq!(
+        models[1].get("base_instructions").and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on GPT-5."),
+        "ProxyChat must keep the template default when baseInstructions is absent"
+    );
+    assert_eq!(
+        models[1]
+            .get("model_messages")
+            .and_then(|messages| messages.get("instructions_template"))
+            .and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on GPT-5."),
+        "absent override must keep the template instructions_template"
+    );
+}
+
+#[test]
 fn native_responses_catalog_honors_per_model_reasoning_levels() {
     // The native template only declares none/high. A per-model
     // reasoningLevels override must replace supported_reasoning_levels and

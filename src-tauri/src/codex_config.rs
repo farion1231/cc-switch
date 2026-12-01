@@ -1397,6 +1397,29 @@ fn codex_catalog_model_entry(
         )),
     );
 
+    // Explicit, non-empty user instructions override the template identity for
+    // every catalog profile. ProxyChat keeps the full tool set below, but it
+    // must not keep the template's GPT-5 identity when the user selected a
+    // third-party model. Codex reads `model_messages.instructions_template`
+    // first when present, so keep both instruction fields in sync.
+    if let Some(base_instructions) = spec
+        .base_instructions
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        entry_obj.insert("base_instructions".to_string(), json!(base_instructions));
+        if let Some(messages) = entry_obj
+            .get_mut("model_messages")
+            .and_then(Value::as_object_mut)
+        {
+            messages.insert(
+                "instructions_template".to_string(),
+                json!(base_instructions),
+            );
+        }
+    }
+
     if !matches!(
         profile,
         CodexCatalogToolProfile::ProxyChat | CodexCatalogToolProfile::Copilot
@@ -1409,8 +1432,9 @@ fn codex_catalog_model_entry(
         //
         // NOTE: `base_instructions` is NOT stripped — Codex's catalog parser
         // treats it as a REQUIRED field and refuses to load the file without
-        // it ("missing field `base_instructions`"). The template carries a
-        // neutral identity default; per-vendor official text overrides below.
+        // it ("missing field `base_instructions`"). Explicit per-row overrides
+        // were applied above; the template keeps its neutral identity default
+        // otherwise.
         for key in [
             "apply_patch_tool_type",
             "web_search_tool_type",
@@ -1420,15 +1444,6 @@ fn codex_catalog_model_entry(
             entry_obj.remove(key);
         }
         entry_obj.insert("shell_type".to_string(), json!("shell_command"));
-
-        if let Some(base_instructions) = spec
-            .base_instructions
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            entry_obj.insert("base_instructions".to_string(), json!(base_instructions));
-        }
         if let Some(parallel) = spec.supports_parallel_tool_calls {
             entry_obj.insert("supports_parallel_tool_calls".to_string(), json!(parallel));
         }
