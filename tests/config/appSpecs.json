@@ -121,8 +121,8 @@
   {
     "id": "zcode",
     "additive": true,
-    "localProxy": false,
-    "routeMode": false,
+    "localProxy": true,
+    "routeMode": true,
     "stack": false
   }
 ]

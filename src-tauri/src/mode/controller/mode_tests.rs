@@ -6831,3 +6831,71 @@ async fn codex_adding_a_keyless_first_provider_is_refused() {
         .is_none());
     assert_eq!(codex_text(), before);
 }
+
+#[tokio::test]
+#[serial]
+async fn zcode_route_preserves_native_providers_and_selection() {
+    use crate::zcode_config::{
+        get_zcode_provider_config_path, read_zcode_provider_config, ROUTE_PROVIDER_ID,
+    };
+    let home = Home::new();
+    let app = AppType::ZCode;
+    let row = Provider::with_id(
+        "subscription".into(),
+        "Account".into(),
+        json!({"kind":"openai","models":{"first":{}, "second":{}}}),
+        None,
+    );
+    let state = state_with(app.clone(), &[row], "subscription").await;
+    let path = get_zcode_provider_config_path();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let original = json!({"schemaVersion":1,"config":{
+        "defaultModelSelection":{"providerId":"account:zai","modelId":"glm"},
+        "providerConfigRules":{"providerRules":[{"providerId":"account:zai","enabled":true}]},
+        "modelConfigRules":{"providerModelRules":[],"manualProviderModelRules":[]}
+    }});
+    fs::write(&path, original.to_string()).unwrap();
+    let auth = home.dir.path().join(".zcode/v2/credentials.json");
+    fs::write(&auth, b"native encrypted credentials").unwrap();
+    enter_with_route(&state, &app, false, Some("subscription"))
+        .await
+        .unwrap();
+    assert_eq!(
+        ProviderService::current(&state, app.clone()).unwrap(),
+        "subscription"
+    );
+    let mut empty = state
+        .db
+        .get_provider_by_id("subscription", &app)
+        .unwrap()
+        .unwrap();
+    empty.settings_config["models"] = json!({});
+    assert!(!crate::proxy::provider_router::provider_supports_failover(
+        &app, &empty
+    ));
+    assert!(ProviderService::update(&state, app.clone(), Some("subscription"), empty).is_err());
+    let live = read_zcode_provider_config().unwrap();
+    assert_eq!(
+        live["config"]["defaultModelSelection"]["providerId"],
+        ROUTE_PROVIDER_ID
+    );
+    assert_eq!(
+        live["config"]["defaultModelSelection"]["options"]["reasoningLevel"],
+        "enabled"
+    );
+    assert!(!crate::zcode_config::get_providers()
+        .unwrap()
+        .contains_key(ROUTE_PROVIDER_ID));
+    exit(&state, &app).await.unwrap();
+    assert_eq!(read_zcode_provider_config().unwrap(), original);
+    assert_eq!(fs::read(auth).unwrap(), b"native encrypted credentials");
+    // A provider created by ZCode at the reserved ID must never be overwritten.
+    let mut collision = original.clone();
+    collision["config"]["providerConfigRules"]["providerRules"][0]["providerId"] =
+        json!(ROUTE_PROVIDER_ID);
+    fs::write(&path, collision.to_string()).unwrap();
+    assert!(enter_with_route(&state, &app, false, Some("subscription"))
+        .await
+        .is_err());
+    assert_eq!(read_zcode_provider_config().unwrap(), collision);
+}

@@ -39,6 +39,9 @@
 //! 推断模板（见 [`ZCODE_TEMPLATES`]），模板自带 endpoint 与内置模型；未知
 //! endpoint 写成无模板规则并覆写 `config.api`。
 
+mod routing;
+pub(crate) use routing::{has_route_model, prepare_upstream, write_route, ROUTE_PROVIDER_ID};
+
 use crate::config::atomic_write_private;
 use crate::error::AppError;
 use crate::provider::{ZCodeModel, ZCodeModelLimit, ZCodeProviderConfig};
@@ -1179,6 +1182,9 @@ pub fn get_providers() -> Result<Map<String, Value>, AppError> {
 
     let model_rules = doc.get("config").and_then(|c| c.get("modelConfigRules"));
     for rule in read_provider_rules(&doc) {
+        if rule["providerId"] == ROUTE_PROVIDER_ID {
+            continue;
+        }
         match provider_rule_to_config(&rule, model_rules) {
             Some((id, config)) => {
                 let value = match serde_json::to_value(&config) {

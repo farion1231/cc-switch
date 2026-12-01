@@ -29,6 +29,7 @@ it("orders route-mode apps with local-proxy apps first", () => {
     "gemini",
     "grokbuild",
     "agy",
+    "zcode",
     "claude-desktop",
   ]);
 });

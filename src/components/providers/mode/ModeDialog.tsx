@@ -34,6 +34,7 @@ const CLIENT_FILE: Partial<Record<AppId, string>> = {
   codex: "~/.codex/config.toml",
   gemini: "~/.gemini/.env",
   grokbuild: "~/.grok/config.toml",
+  zcode: "~/.zcode/v2/provider_config.json",
   agy: "~/.gemini/config/config.json",
 };
 
@@ -451,10 +452,14 @@ function ExitBody({
             t("mode.dialog.desktopExitNoteRouteKept"),
           ]
         : [
-            t("mode.dialog.exitNoteFile", {
-              file: CLIENT_FILE[app] ?? "",
-              provider,
-            }),
+            ...(app === "zcode"
+              ? []
+              : [
+                  t("mode.dialog.exitNoteFile", {
+                    file: CLIENT_FILE[app] ?? "",
+                    provider,
+                  }),
+                ]),
             active === "stack"
               ? t("mode.dialog.leaveStackNote")
               : t("mode.dialog.exitNoteRouteKept"),
@@ -485,7 +490,9 @@ function ExitBody({
           })}
         </DialogTitle>
         <DialogDescription className="text-body text-fg-2">
-          {t("mode.dialog.exitLead", { app: appName, provider })}
+          {app === "zcode"
+            ? t("zcode.exitRouteHint")
+            : t("mode.dialog.exitLead", { app: appName, provider })}
         </DialogDescription>
       </div>
 

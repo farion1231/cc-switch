@@ -15,6 +15,7 @@ fn route_mode_apps_keep_desktop_last() {
             AppType::Gemini,
             AppType::GrokBuild,
             AppType::Agy,
+            AppType::ZCode,
             AppType::ClaudeDesktop,
         ]
     );

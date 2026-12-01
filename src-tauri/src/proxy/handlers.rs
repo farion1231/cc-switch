@@ -293,6 +293,24 @@ pub async fn handle_messages(
     handle_messages_for_app(state, request, AppType::Claude, "Claude", "claude", None).await
 }
 
+pub async fn handle_zcode_messages(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    if !crate::mode::current::mode_state(&AppType::ZCode).attached {
+        return Err(ProxyError::NoProvidersConfigured);
+    }
+    handle_messages_for_app(
+        state,
+        request,
+        AppType::ZCode,
+        "ZCode",
+        "zcode",
+        Some("/zcode"),
+    )
+    .await
+}
+
 pub async fn handle_claude_desktop_messages(
     State(state): State<ProxyState>,
     request: axum::extract::Request,

@@ -81,6 +81,8 @@ import {
 import { OpenCodeFormFields } from "./OpenCodeFormFields";
 import { OpenClawFormFields } from "./OpenClawFormFields";
 import { HermesFormFields } from "./HermesFormFields";
+import { CodexOAuthSection } from "./CodexOAuthSection";
+import { XaiOAuthSection } from "./XaiOAuthSection";
 import { ZCodeFormFields } from "./ZCodeFormFields";
 import type { UniversalProviderPreset } from "@/config/universalProviderPresets";
 import {
@@ -1098,12 +1100,12 @@ function ProviderFormFull({
   const isCodexChatFormat = isCopilotProvider
     ? effectiveCodexCopilotApiFormat !== "openai_responses"
     : localCodexApiFormat === "openai_chat";
-  const isClaudeCodexOauthProvider =
-    appId === "claude" &&
+  const isManagedCodexOauthProvider =
+    (appId === "claude" || appId === "zcode") &&
     (presetProviderType === "codex_oauth" ||
       initialProviderType === "codex_oauth");
   const isXaiOauthProvider =
-    (appId === "claude" || appId === "codex") &&
+    (appId === "claude" || appId === "codex" || appId === "zcode") &&
     (presetProviderType === "xai_oauth" || initialProviderType === "xai_oauth");
   const wasCodexOfficialManagedOauthBound =
     appId === "codex" &&
@@ -1129,7 +1131,7 @@ function ProviderFormFull({
   const requiresExplicitCodexOfficialSelection =
     isCodexOfficialProvider && !hasValidCodexOfficialSelection;
   const requiresCodexOauthLogin =
-    isClaudeCodexOauthProvider || isCodexOfficialManagedOauthBound;
+    isManagedCodexOauthProvider || isCodexOfficialManagedOauthBound;
 
   const {
     templateValues,
@@ -1706,10 +1708,19 @@ function ProviderFormFull({
         toast.error(t("zcode.providerKeyDuplicate"));
         return;
       }
-      if (zcodeForm.zcodeApiKeyRequired && !zcodeForm.zcodeApiKey.trim()) {
+      if (
+        !isManagedCodexOauthProvider &&
+        !isXaiOauthProvider &&
+        zcodeForm.zcodeApiKeyRequired &&
+        !zcodeForm.zcodeApiKey.trim()
+      ) {
         issues.push(t("zcode.apiKeyRequired"));
       }
-      if (!zcodeForm.zcodeBaseUrl.trim()) {
+      if (
+        !isManagedCodexOauthProvider &&
+        !isXaiOauthProvider &&
+        !zcodeForm.zcodeBaseUrl.trim()
+      ) {
         issues.push(t("zcode.baseUrlRequired"));
       }
     }
@@ -1884,7 +1895,7 @@ function ProviderFormFull({
     if (category !== "official" && category !== "cloud_provider") {
       if (appId === "claude") {
         if (
-          !isClaudeCodexOauthProvider &&
+          !isManagedCodexOauthProvider &&
           !isXaiOauthProvider &&
           !submitBaseUrl.trim()
         ) {
@@ -1896,7 +1907,7 @@ function ProviderFormFull({
         }
         if (
           !isCopilotProviderAtSubmit &&
-          !isClaudeCodexOauthProvider &&
+          !isManagedCodexOauthProvider &&
           !isXaiOauthProvider &&
           !submitApiKey.trim()
         ) {
@@ -2225,7 +2236,7 @@ function ProviderFormFull({
           readSubmitTimeCredentials().baseUrl.includes("githubcopilot.com")));
     const providerType = isCopilotProviderForSubmit
       ? "github_copilot"
-      : isClaudeCodexOauthProvider || isCodexOfficialManagedOauthBound
+      : isManagedCodexOauthProvider || isCodexOfficialManagedOauthBound
         ? "codex_oauth"
         : isXaiOauthProvider
           ? "xai_oauth"
@@ -2256,7 +2267,7 @@ function ProviderFormFull({
             authProvider: "github_copilot",
             accountId: selectedGitHubAccountId ?? undefined,
           }
-        : isClaudeCodexOauthProvider
+        : isManagedCodexOauthProvider
           ? {
               source: "managed_account",
               authProvider: "codex_oauth",
@@ -2296,7 +2307,7 @@ function ProviderFormFull({
         isCopilotProviderForSubmit && selectedGitHubAccountId
           ? selectedGitHubAccountId
           : undefined,
-      codexFastMode: isClaudeCodexOauthProvider ? codexFastMode : undefined,
+      codexFastMode: isManagedCodexOauthProvider ? codexFastMode : undefined,
       codexChatReasoning:
         appId === "codex" && category !== "official" && isCodexChatFormat
           ? normalizeCodexChatReasoningForSave(codexChatReasoning)
@@ -2382,7 +2393,7 @@ function ProviderFormFull({
     if (appId === "codex" && isCopilotProvider) {
       delete nextMeta.apiFormat;
     }
-    if (!isClaudeCodexOauthProvider && "codexFastMode" in nextMeta) {
+    if (!isManagedCodexOauthProvider && "codexFastMode" in nextMeta) {
       delete nextMeta.codexFastMode;
     }
     if (!providerType && "providerType" in nextMeta) {
@@ -2704,6 +2715,11 @@ function ProviderFormFull({
       const config = preset.settingsConfig;
 
       zcodeForm.resetZcodeState(config);
+      if (preset.providerType) {
+        const key = preset.providerType === "codex_oauth" ? "codex" : "grok";
+        if (!additiveExistingProviderKeys.includes(key))
+          zcodeForm.setZcodeProviderKey(key);
+      }
 
       form.reset({
         name: preset.name,
@@ -3065,12 +3081,12 @@ function ProviderFormFull({
               isPartner={isClaudePartner}
               partnerPromotionKey={claudePartnerPromotionKey}
               isCopilotPreset={isCopilotProvider}
-              isCodexOauthPreset={isClaudeCodexOauthProvider}
+              isCodexOauthPreset={isManagedCodexOauthProvider}
               isXaiOauthPreset={isXaiOauthProvider}
               usesOAuth={
                 templatePreset?.requiresOAuth === true ||
                 isCopilotProvider ||
-                isClaudeCodexOauthProvider ||
+                isManagedCodexOauthProvider ||
                 isXaiOauthProvider
               }
               isCopilotAuthenticated={isCopilotAuthenticated}
@@ -3399,6 +3415,26 @@ function ProviderFormFull({
           {/* ZCode 专属字段 */}
           {appId === "zcode" && (
             <ZCodeFormFields
+              accountSection={
+                isManagedCodexOauthProvider ? (
+                  <CodexOAuthSection
+                    mode="select"
+                    selectedAccountId={selectedCodexAccountId}
+                    onAccountSelect={setSelectedCodexAccountId}
+                    onManageAccounts={
+                      onManageAuthAccounts
+                        ? () => onManageAuthAccounts("codex_oauth")
+                        : undefined
+                    }
+                  />
+                ) : isXaiOauthProvider ? (
+                  <XaiOAuthSection
+                    mode="select"
+                    selectedAccountId={selectedXaiAccountId}
+                    onAccountSelect={setSelectedXaiAccountId}
+                  />
+                ) : undefined
+              }
               kind={zcodeForm.zcodeKind}
               onKindChange={zcodeForm.handleZcodeKindChange}
               name={zcodeForm.zcodeName}

@@ -166,7 +166,7 @@ fn sync_zcode_usage_from_path_with_cursors(
 
     let mut has_error = false;
     for row in &rows {
-        if is_skippable_empty_row(row) {
+        if should_skip_row(row) {
             result.skipped += 1;
             continue;
         }
@@ -390,8 +390,12 @@ fn format_error_message(row: &ZCodeUsageRow) -> Option<String> {
     }
 }
 
-fn is_skippable_empty_row(row: &ZCodeUsageRow) -> bool {
+fn should_skip_row(row: &ZCodeUsageRow) -> bool {
     // 跳过非错误类的全零 token 空记录；失败请求（status = 'error'）即使 token 为 0 也应保留错误信息
+    if row.provider_id.as_deref() == Some(crate::zcode_config::ROUTE_PROVIDER_ID) {
+        // The local proxy accounts for these requests under the upstream card.
+        return true;
+    }
     row.status != "error"
         && row.input_tokens == 0
         && row.output_tokens == 0
@@ -403,7 +407,7 @@ fn is_skippable_empty_row(row: &ZCodeUsageRow) -> bool {
 /// 插入单条 ZCode 用量记录到 proxy_request_logs（单行测试入口）
 #[cfg(test)]
 fn insert_zcode_usage(db: &Database, row: &ZCodeUsageRow) -> Result<bool, AppError> {
-    if is_skippable_empty_row(row) {
+    if should_skip_row(row) {
         return Ok(false);
     }
 
@@ -618,6 +622,17 @@ mod tests {
             query_model_usage(&conn).is_err(),
             "an existing but incompatible table must surface a schema error"
         );
+    }
+
+    #[test]
+    fn local_route_usage_is_counted_only_by_the_proxy() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let mut row = sample_row("routed");
+        row.provider_id = Some(crate::zcode_config::ROUTE_PROVIDER_ID.into());
+        assert!(!insert_zcode_usage(&db, &row)?);
+        row.provider_id = Some("native".into());
+        assert!(insert_zcode_usage(&db, &row)?);
+        Ok(())
     }
 
     #[test]

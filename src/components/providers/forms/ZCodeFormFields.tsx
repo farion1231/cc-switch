@@ -64,6 +64,7 @@ function ModelIdInput({
 }
 
 interface ZCodeFormFieldsProps {
+  accountSection?: React.ReactNode;
   // Provider Kind
   kind: string;
   onKindChange: (value: string) => void;
@@ -100,6 +101,7 @@ interface ZCodeFormFieldsProps {
 }
 
 export function ZCodeFormFields({
+  accountSection,
   kind,
   onKindChange,
   name,
@@ -310,7 +312,7 @@ export function ZCodeFormFields({
     });
   };
 
-  return (
+  const directFields = (
     <>
       {/* ZCode 是 additive 模式：写入的供应商不会自动生效，必须在 ZCode 内手动选择 */}
       <div className="rounded-md border border-border-default bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
@@ -411,20 +413,31 @@ export function ZCodeFormFields({
           onCustomEndpointsChange={onCustomEndpointsChange}
         />
       )}
+    </>
+  );
+
+  return (
+    <>
+      {accountSection ?? directFields}
+      {accountSection && (
+        <p className="text-xs text-muted-foreground">{t("zcode.routeHint")}</p>
+      )}
 
       {/* Models Editor */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <FormLabel>{t("zcode.models", { defaultValue: "Models" })}</FormLabel>
           <div className="flex gap-1">
-            <FetchedModelPicker
-              models={fetchedModels}
-              configuredModelIds={Object.keys(models)}
-              onApply={handleApplyFetchedModels}
-              onFetch={handleFetchModels}
-              isFetching={isFetchingModels}
-              metadataSource={{ baseUrl }}
-            />
+            {!accountSection && (
+              <FetchedModelPicker
+                models={fetchedModels}
+                configuredModelIds={Object.keys(models)}
+                onApply={handleApplyFetchedModels}
+                onFetch={handleFetchModels}
+                isFetching={isFetchingModels}
+                metadataSource={{ baseUrl }}
+              />
+            )}
             <Button
               type="button"
               variant="outline"

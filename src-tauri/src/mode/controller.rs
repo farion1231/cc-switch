@@ -561,6 +561,15 @@ async fn write_proxy(
             .map_err(err)?;
             unchanged
         }
+        AppType::ZCode => {
+            return crate::zcode_config::write_route(
+                &state.db,
+                op_name,
+                Some((&proxy_url, route)),
+                pending(target),
+            )
+            .map_err(err);
+        }
         AppType::ClaudeDesktop => {
             let members = published_members(state, app, &stack, route)?;
             let profile = claude_desktop_config::route_profile(
@@ -714,6 +723,11 @@ fn write_direct(
             )
             .map_err(err)?;
         }
+        AppType::ZCode if attached => {
+            crate::zcode_config::write_route(&state.db, op_name, None, pending_target)
+                .map_err(err)?;
+        }
+        AppType::ZCode => commit_state(state, app, &pending_target)?,
         AppType::ClaudeDesktop => {
             // 直连那家写不进去（模型映射卡、配置不全）也不能让 Desktop 一直指着路由：退回官方。
             let profile = if attached {

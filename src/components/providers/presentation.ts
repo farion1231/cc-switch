@@ -139,6 +139,13 @@ function otherWireProtocol(
   );
 }
 
+function zcodeMissingRouteModel(app: AppId, provider: Provider): boolean {
+  return (
+    app === "zcode" &&
+    Object.keys(provider.settingsConfig.models ?? {}).length === 0
+  );
+}
+
 /**
  * 走路由时不能用的卡：官方订阅（Codex 官方账号可以，靠客户端自己的登录），以及
  * Antigravity 只能直连的卡。
@@ -147,12 +154,15 @@ export function blockedFromRouting(app: AppId, provider: Provider): boolean {
   return (
     (isOfficialAccount(app, provider) &&
       !supportsOfficialProxyTakeover(app, provider)) ||
-    agyDirectOnlyReason(app, provider) !== null
+    agyDirectOnlyReason(app, provider) !== null ||
+    zcodeMissingRouteModel(app, provider)
   );
 }
 
 /** [`blockedFromRouting`] 的卡为什么不能路由。 */
 function noRouteReason(app: AppId, provider: Provider, t: TFunction): string {
+  if (zcodeMissingRouteModel(app, provider))
+    return t("opencode.modelsRequired");
   const agy = agyDirectOnlyReason(app, provider);
   return agy ? t(agy) : t("providerCard.reason.noRoute");
 }

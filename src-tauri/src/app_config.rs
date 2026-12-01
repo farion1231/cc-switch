@@ -486,8 +486,8 @@ impl AppType {
             AppType::ZCode => AppSpec {
                 id: "zcode",
                 additive: true,
-                local_proxy: false,
-                route_mode: false,
+                local_proxy: true,
+                route_mode: true,
                 stack: false,
             },
         }

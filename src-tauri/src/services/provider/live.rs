@@ -784,6 +784,11 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
             crate::mcode_config::set_provider(&provider.id, provider.settings_config.clone())?
         }
         AppType::ZCode => {
+            if provider.uses_managed_account_auth() {
+                return Err(AppError::InvalidInput(
+                    "ZCode account providers require routing mode".into(),
+                ));
+            }
             use crate::provider::ZCodeProviderConfig;
             match serde_json::from_value::<ZCodeProviderConfig>(provider.settings_config.clone()) {
                 Ok(config) => crate::zcode_config::set_typed_provider(&provider.id, &config)?,
