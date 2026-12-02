@@ -849,10 +849,12 @@ pub fn sync_codex_managed_oauth_live_auth_after_refresh(
     Ok(true)
 }
 
+const CODEX_UNMANAGED_MCP_SERVERS: [&str; 1] = ["node_repl"];
+
 /// Codex 自己生成和更新的 MCP 条目。它们的可执行文件位于版本化运行时目录，
 /// Codex 升级后会换路径，因此不能由 CC Switch 的数据库快照接管。
 pub(crate) fn is_codex_unmanaged_mcp_server(id: &str) -> bool {
-    id == "node_repl"
+    CODEX_UNMANAGED_MCP_SERVERS.contains(&id)
 }
 
 /// 整文件重写 `config.toml` 时保留 Codex 自管 MCP 的 live 状态。
@@ -874,11 +876,7 @@ pub(crate) fn preserve_codex_unmanaged_mcp_servers(
             .map_err(|e| AppError::McpValidation(format!("解析 live config.toml 失败: {e}")))?
     };
 
-    for id in ["node_repl"] {
-        if !is_codex_unmanaged_mcp_server(id) {
-            continue;
-        }
-
+    for id in CODEX_UNMANAGED_MCP_SERVERS {
         remove_mcp_entry_from_doc(&mut proposed, id);
         if let Some(entry) = live
             .get("mcp_servers")

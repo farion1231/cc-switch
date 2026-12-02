@@ -61,6 +61,48 @@ command = "keep"
 }
 
 #[test]
+#[serial]
+fn atomic_codex_write_preserves_live_node_repl() {
+    let home = TestHome::new();
+    let codex_dir = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_dir).expect("create codex dir");
+    let config_path = codex_dir.join("config.toml");
+    std::fs::write(
+        &config_path,
+        "[mcp_servers.node_repl]\ncommand = \"C:/current-runtime/node_repl.exe\"\n",
+    )
+    .expect("write live config");
+
+    write_codex_live_atomic(
+        &json!({}),
+        Some("model = \"gpt-5\"\n[mcp_servers.node_repl]\ncommand = \"C:/stale-runtime/node_repl.exe\"\n"),
+    )
+    .expect("atomic write");
+
+    let written = std::fs::read_to_string(&config_path).expect("read written config");
+    let doc: toml::Table = toml::from_str(&written).expect("parse written config");
+    assert_eq!(
+        doc["mcp_servers"]["node_repl"]["command"].as_str(),
+        Some("C:/current-runtime/node_repl.exe")
+    );
+    assert_eq!(doc["model"].as_str(), Some("gpt-5"));
+}
+
+#[test]
+#[serial]
+fn atomic_codex_write_refuses_invalid_live_config_instead_of_overwriting_it() {
+    let home = TestHome::new();
+    let codex_dir = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_dir).expect("create codex dir");
+    let config_path = codex_dir.join("config.toml");
+    let invalid = "[mcp_servers.node_repl\ncommand = \"broken\"\n";
+    std::fs::write(&config_path, invalid).expect("write invalid live config");
+
+    assert!(write_codex_live_atomic(&json!({}), Some("model = \"gpt-5\"\n")).is_err());
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), invalid);
+}
+
+#[test]
 fn official_proxy_route_is_recognized_by_its_address() {
     let proxy = |url: &str| url == "http://127.0.0.1:15721/v1";
     for (config, expected) in [
