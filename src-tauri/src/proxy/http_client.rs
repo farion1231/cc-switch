@@ -6,8 +6,9 @@
 use reqwest::Client;
 use std::env;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{OnceLock, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// 全局代理 URL、主客户端和辅助客户端缓存共享同一把锁。
 struct ProxyHttpState {
@@ -37,6 +38,9 @@ static CC_SWITCH_PROXY_PORT: OnceLock<RwLock<u16>> = OnceLock::new();
 
 /// 当前活跃的 CC Switch 代理监听地址与端口（用于防止内部请求回打自身代理）
 static ACTIVE_PROXY_LISTENERS: OnceLock<RwLock<Vec<(String, u16)>>> = OnceLock::new();
+
+/// 上一次按系统代理状态重建客户端的时间（UNIX 毫秒；0 表示从未重建）
+static LAST_SYSTEM_PROXY_REFRESH_MS: AtomicI64 = AtomicI64::new(0);
 
 /// 活跃代理监听器的 RAII 注册句柄，释放时自动反注册
 pub(crate) struct ActiveProxyListenerGuard {
@@ -166,6 +170,40 @@ pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
     );
 
     Ok(())
+}
+
+/// 按当前系统代理状态重建「跟随系统代理」的全局客户端
+///
+/// reqwest 在构建客户端时一次性解析系统代理并固化：此后系统代理退出、更换端口
+/// 或新出现，缓存的客户端都不会感知，仍会往旧代理地址建 CONNECT 隧道，表现为
+/// 持续 `Connection refused` 直到重启应用。上游连接失败时调用本函数再重试一次，
+/// 请求即可拿到最新的系统代理状态。
+///
+/// 仅在未配置显式全局代理时生效；带 1 秒去抖，避免并发失败风暴重复重建。
+pub fn refresh_system_proxy_client() {
+    if get_current_proxy_url().is_some() {
+        return; // 显式代理由用户管理，重建只会得到同样的配置
+    }
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default();
+    let last = LAST_SYSTEM_PROXY_REFRESH_MS.load(Ordering::Relaxed);
+    if last != 0 && now_ms.saturating_sub(last) < 1_000 {
+        return;
+    }
+    if LAST_SYSTEM_PROXY_REFRESH_MS
+        .compare_exchange(last, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return; // 另一个线程刚刚重建过
+    }
+    match apply_proxy(None) {
+        Ok(()) => {
+            log::info!("[GlobalProxy] [GP-010] Rebuilt client to follow current system proxy")
+        }
+        Err(e) => log::warn!("[GlobalProxy] [GP-011] Failed to rebuild system-proxy client: {e}"),
+    }
 }
 
 fn fallback_client() -> Client {
@@ -789,5 +827,40 @@ mod tests {
 
         // 还原直连状态，避免影响同进程其他测试
         apply_proxy(None).expect("restore direct proxy");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_refresh_system_proxy_client_noop_with_explicit_proxy() {
+        let _guard = env_lock().lock().unwrap();
+
+        apply_proxy(Some("http://127.0.0.1:9")).expect("apply explicit proxy");
+        let gen_before = PROXY_STATE.read().unwrap().generation;
+
+        // 显式代理模式下刷新应该是 no-op：代际不变、代理配置不变
+        refresh_system_proxy_client();
+        let state = PROXY_STATE.read().unwrap();
+        assert_eq!(state.generation, gen_before);
+        assert_eq!(state.proxy_url.as_deref(), Some("http://127.0.0.1:9"));
+        drop(state);
+
+        apply_proxy(None).expect("restore direct proxy");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_refresh_system_proxy_client_rebuilds_in_system_mode() {
+        let _guard = env_lock().lock().unwrap();
+
+        apply_proxy(None).expect("reset proxy to direct");
+        LAST_SYSTEM_PROXY_REFRESH_MS.store(0, Ordering::Relaxed);
+        let gen_before = PROXY_STATE.read().unwrap().generation;
+
+        // 直连（跟随系统代理）模式下刷新应重建客户端：代际递增、仍是系统代理模式
+        refresh_system_proxy_client();
+        let state = PROXY_STATE.read().unwrap();
+        assert_ne!(state.generation, gen_before);
+        assert_eq!(state.proxy_url, None);
+        assert!(state.client.is_some());
     }
 }
