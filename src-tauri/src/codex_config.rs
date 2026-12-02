@@ -145,6 +145,20 @@ pub(crate) fn codex_top_level_model(config_text: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// Whether the selected provider's Codex configuration sets
+/// top-level `web_search` to `"disabled"`.
+pub(crate) fn codex_provider_config_disables_web_search(provider_config_text: &str) -> bool {
+    provider_config_text
+        .parse::<toml::Value>()
+        .ok()
+        .is_some_and(|config| {
+            config
+                .get(CODEX_WEB_SEARCH_FIELD)
+                .and_then(toml::Value::as_str)
+                == Some(CODEX_WEB_SEARCH_DISABLED)
+        })
+}
+
 /// Whether a native `/responses` provider's gateway is known to reject the Codex
 /// `web_search` hosted tool — by `base_url` host OR by the active model's brand
 /// (so an aggregator fronting a reject vendor's model is caught too). Driven by
@@ -306,7 +320,7 @@ pub(crate) fn codex_managed_oauth_live_auth_marker_exists() -> bool {
 ///
 /// 仅接受 ChatGPT 登录形状（`auth_mode == "chatgpt"`、`OPENAI_API_KEY` 可清空）。
 /// 托管账号写入的完整 bundle 会额外带 `tokens.refresh_token` 与顶层 `last_refresh`，
-/// 这里一并容忍。Codex CLI 自刷新会轮换 access_token，因此短期 token 指纹不能
+/// 这里一并容忍；`tokens` 下其余由 Codex CLI 写入的键也不影响判定。Codex CLI 自刷新会轮换 access_token，因此短期 token 指纹不能
 /// 作为稳定的所有权谓词；cc-switch 的本地账号 ID 单独记录在 marker 中。
 fn extract_codex_managed_oauth_account_id(auth: &Value) -> Option<String> {
     let auth_obj = auth.as_object()?;
@@ -331,16 +345,10 @@ fn extract_codex_managed_oauth_account_id(auth: &Value) -> Option<String> {
         return None;
     }
 
+    // `tokens` 里多出的键不作数：Codex CLI 0.172 自刷新时会写入 `login_owner_id`、
+    // `oauth_provenance` 这类簿记字段。所有权由 marker 里的 workspace ID + id_token
+    // 用户身份判定，不靠这里的键集合。
     let tokens = auth.get("tokens").and_then(|value| value.as_object())?;
-
-    if tokens.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "access_token" | "account_id" | "id_token" | "refresh_token"
-        )
-    }) {
-        return None;
-    }
 
     let account_id = tokens
         .get("account_id")

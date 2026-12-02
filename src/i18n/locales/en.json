@@ -225,9 +225,9 @@
       "agy": {
         "endpointHelp": "Leave empty to use Google's default API. Enter the domain or path prefix only; agy appends /v1beta or /v1 itself.",
         "modelHelp": "Use the display name from the model list (Fetch Models). Applies to that session only.",
-        "keyFieldsHint": "Below is ~/.gemini/config/config.json as it will look after switching to this card. gateway, models and caCertPath switch with the card and come from the options above; edits to them here are not saved. Everything else (plugins, user settings, …) is agy's global configuration and applies to every card once saved.",
+        "keyFieldsHint": "gateway, models and caCertPath come from the options above; edits to them here are not saved. Everything else is agy's global configuration and applies to every card once saved; the desktop app picks it up after a restart.",
         "configJson": "Config file (config.json)",
-        "configJsonHint": "Both the agy CLI and the Antigravity desktop app read this file; the desktop app reads it only at startup, so restart it after saving. MCP servers are managed in the MCP panel.",
+        "configJsonHelp": "~/.gemini/config/config.json as it will look after switching to this card. Both the agy CLI and the Antigravity desktop app read this file; MCP servers are managed in the MCP panel.",
         "configJsonInvalid": "config.json must be a JSON object",
         "account": "Account",
         "accountFollow": "Follow agy's current sign-in",
@@ -242,8 +242,24 @@
         "modelsEmpty": "No models: agy fetches the model list from this endpoint.",
         "defaultModel": "Default",
         "setDefaultModel": "Make default",
+        "modelOptions": "More options",
+        "displayName": "Display name",
+        "contextWindow": "Context window",
+        "maxOutputTokens": "Max output",
+        "limitsHelp": "agy only knows the context window of Gemini, GPT and Claude models. Other models (such as DeepSeek, Kimi or Qwen) need a context window, or every agy turn fails; with a context window alone they get 4096 output tokens. Set the context window together with the output limit, at least twice as large. Picking a model from the list fills these from models.dev.",
+        "effortVariants": "Reasoning Levels",
+        "effortVariantsHelp": "The levels you pick become thinking options you can switch between in agy's model menu. They only take effect in Routing or Aggregation mode, not yet when connecting directly. Picking a model from the list fills them in.",
+        "imageInput": "Supports image input",
+        "imageInputHelp": "agy only lets models whose ID contains gemini, claude or gpt read images; other models fail with \"not supported by the current model\". Turn this on if the upstream model can see images. It is turned on from models.dev when you pick a model from the list.",
+        "imageInputGenaiOnly": "With the OpenAI-compatible protocol agy does not send images upstream, so this switch only works with the Gemini native protocol.",
+        "limitInvalid": "The context window and output limit must be positive integers",
+        "outputNeedsContext": "Set the context window too; agy fails with an output limit alone",
+        "contextTooSmall": "The context window must be at least twice the output limit, or every agy turn fails",
+        "contextRequired": "agy doesn't recognize this model: set a context window, or every agy turn fails",
+        "modelIssue": "Model {{model}}: {{reason}}",
         "caCertPath": "CA certificate (optional)",
-        "caCertPathHelp": "If the endpoint uses a self-signed or internal certificate, enter the path to its PEM file."
+        "caCertPathHelp": "If the endpoint uses a self-signed or internal certificate, enter the path to its PEM file.",
+        "caCertDirectOnly": "With a CA certificate set, this card can only connect directly; it can't be the route or join Aggregation."
       },
       "gemini": {
         "model": "Model",
@@ -725,6 +741,12 @@
       "profile": "Sync Profile Name",
       "autoSync": "Auto Sync",
       "autoSyncHint": "When enabled, each database change triggers an automatic WebDAV upload.",
+      "encryptionKey": "Cloud Data Encryption Key",
+      "encryptionKeyHint": "Encrypts synced cloud data; leave empty to disable",
+      "encryptionKeyPlaceholder": "Enter encryption key (optional)",
+      "encryptionKeyMismatch": "This device's Cloud Data Encryption Key does not match the encrypted remote snapshot. Enter the same key used on your other devices.",
+      "encryptionMissingKey": "Remote sync data is encrypted. Enter your Cloud Data Encryption Key first.",
+      "encryptionUnsupported": "Remote sync data uses an unsupported or invalid encryption format. Please upgrade CC Switch and try again.",
       "test": "Test Connection",
       "testing": "Testing...",
       "testSuccess": "Connection successful",
@@ -798,6 +820,8 @@
         "dbCompat": "DB compatibility",
         "warning": "This will overwrite existing sync data on the remote server",
         "legacyNotice": "Legacy remote data was detected. This upload will write to the new v2/db-v6 path and will not overwrite the legacy path.",
+        "plaintextDowngradeWarning": "Remote sync data is currently encrypted, but no encryption key is set on this device. Uploading now will overwrite it with unencrypted plaintext.",
+        "plaintextDowngradeCheckbox": "I understand and want to overwrite the encrypted remote data with plaintext",
         "confirm": "Confirm Upload"
       }
     },
@@ -1278,7 +1302,7 @@
       "accountDeletedChip": "Account deleted",
       "accountUnsetChip": "No account",
       "emptyTitle": "No WorkBuddy accounts yet",
-      "emptyBody": "Open WorkBuddy and sign in; the account is added here automatically.",
+      "emptyBody": "Click Sign in to another account, then sign in in WorkBuddy; the account is added here automatically.",
       "addAnotherTitle": "Want to use another account?",
       "addAnotherBody": "Quit WorkBuddy completely, click Sign in to another account (WorkBuddy opens at its sign-in page on this computer only; the current account is not signed out on the server), then sign in in WorkBuddy. The account appears in the list automatically.",
       "addAnotherRunning": "WorkBuddy is running. Quit it completely (including the menu bar / tray), then click Sign in to another account.",
@@ -2737,7 +2761,14 @@
       "showMore": "Show more",
       "showLess": "Show less",
       "less": "Less",
-      "more": "More"
+      "more": "More",
+      "rangeHint": "Shift+click to select a range",
+      "dayCount": "{{count}} days",
+      "applyRange": "Apply to filter",
+      "closeDetail": "Close details",
+      "archivedTitle": "Daily rollup only",
+      "archivedBody": "Raw requests older than {{days}} days are rolled up into daily totals, so hourly trends are unavailable. Shift+click another day to inspect multi-day trends.",
+      "cellAriaSingle": "{{date}}: {{tokens}} tokens, {{requests}} requests, {{cost}}"
     },
     "trend": {
       "title": "Usage trend · {{range}}",
@@ -4561,6 +4592,7 @@
       "routeSwitched": "Route switched to {{provider}}. New requests will use this provider.",
       "stackDefaultChanged": "Aggregation default set to {{provider}}. Selected aggregated models still use their respective providers.",
       "clientConfigChanged": " Client configuration also changed. Restart {{app}} to load the updated configuration.",
+      "agyDesktopModelList": " The Antigravity desktop app needs a restart to show the new model list.",
       "restartHint": " Restart {{app}} to apply.",
       "failed": "Couldn't switch: {{detail}}"
     },
@@ -4576,6 +4608,7 @@
       "stackOfficialNote": "If you use an official subscription, set the official account as the default provider.",
       "routeNoteFile": "Rewrites the address and key in {{file}}. The real key stays in CC Switch; other settings are untouched.",
       "routeNoteSwitch": "Changing providers later on the Routing tab won't rewrite the config file.",
+      "agyRouteNoteSwitch": "Switching later to a provider with the same protocol won't rewrite the config file; the next request goes to the new provider. The Antigravity desktop app needs a restart to show the new model list.",
       "routeNoteKeepRunning": "Keep CC Switch running. Quitting writes the direct config back; it reconnects on the next start.",
       "desktopRouteNoteModels": "Claude Desktop's model list becomes the routed provider's models; switching the routed provider later rewrites the config file.",
       "desktopRouteNoteRestart": "{{app}} only reads its config at launch: restart {{app}} after confirming.",
@@ -4599,7 +4632,10 @@
       "needsRouteTitle": "{{provider}} needs routing",
       "needsRouteLead": "{{provider}}: {{reason}}. If you switch to it directly, {{app}} won't be able to use it.",
       "switchAnyway": "Switch directly anyway",
-      "routeAndUse": "Start routing and use it"
+      "routeAndUse": "Start routing and use it",
+      "agyStackNoteMembers": "{{names}} add {{count}} models, shown in the Antigravity model picker with the ccs- prefix.",
+      "agyStackNoteOtherProtocol": "{{names}} use a different protocol than the default, so their models aren't published; they stay on the list.",
+      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model."
     },
     "help": {
       "title": "How the connection modes differ",
@@ -4642,10 +4678,13 @@
       "noModels": "No models",
       "direct": "Direct",
       "hermesManaged": "Managed by Hermes",
-      "defaultModel": "Default model {{model}}"
+      "defaultModel": "Default model {{model}}",
+      "otherProtocol": "Other protocol"
     },
     "reason": {
       "noRoute": "Official subscriptions don't go through routing; available again in direct mode.",
+      "noRouteNoKey": "Cards without an API key can only connect directly.",
+      "noRouteCaCert": "Cards with a custom CA certificate can only connect directly: routing doesn't use your certificate upstream.",
       "noStack": "Official subscriptions can't be used in Aggregation.",
       "officialStack": "Official accounts can only be the default; they can't join the aggregation.",
       "defaultWhileRouting": "While routing, the default is the provider you route to. You can pick another one when switching to Aggregation.",
@@ -4653,7 +4692,11 @@
       "defaultCannotRemove": "The default can't be removed. Make another provider the default first.",
       "inUseCannotDelete": "The provider in use can't be deleted. Switch to another one first.",
       "directDefaultCannotDelete": "Leaving routing switches back to this provider, so it can't be deleted. On the direct page, choose \"Back to direct and use\" on another provider first.",
-      "noFailover": "Official accounts can't join the failover queue: they use the client's own login and can't rotate with other providers."
+      "noFailover": "Official accounts can't join the failover queue: they use the client's own login and can't rotate with other providers.",
+      "noFailoverProtocol": "Uses a different protocol than the provider being routed to, so it can't join the queue: an Antigravity gateway speaks only one protocol.",
+      "otherProtocolSkipped": "Uses a different protocol than the provider being routed to, so failover skips it: an Antigravity gateway speaks only one protocol.",
+      "noStackProtocol": "Uses a different protocol than the default provider, so it can't join the aggregation: an Antigravity gateway speaks only one protocol.",
+      "stackProtocolUnpublished": "Uses a different protocol than the default provider, so its models aren't published for now. They come back once the default is a provider with the same protocol."
     },
     "section": {
       "queue": "Queue · by priority ({{count}})",
@@ -4671,7 +4714,8 @@
       "addedHelp": "Added providers are all written into {{app}}'s config; pick the model inside {{app}}.",
       "addedEmpty": "No providers added yet.",
       "available": "Available · {{count}}",
-      "stackNoDefault": "No default provider yet. You pick one when switching to Aggregation."
+      "stackNoDefault": "No default provider yet. You pick one when switching to Aggregation.",
+      "stackDefaultHelpAgy": "Models without a prefix go to it; other added providers appear in the Antigravity model picker with the ccs- prefix, and only those with the same protocol are included. Antigravity reads the model list only at launch, so restart it to see added or removed providers."
     }
   },
   "routingSettings": {
@@ -4979,7 +5023,10 @@
     "viewAria": "Skills view",
     "viewInstalled": "Installed",
     "viewInstalledCount": "Installed {{count}}",
-    "viewDiscover": "Discover",
+    "viewRepos": "Repositories",
+    "countOne": "{{count}} Skill",
+    "count": "{{count}} Skills",
+    "countFiltered": "{{shown}} of {{count}}",
     "searchPlaceholder": "Search name, folder, description or repo",
     "lastChecked": "Last checked: {{when}}",
     "justNow": "just now",
@@ -4990,11 +5037,13 @@
       "close": "Dismiss"
     },
     "filter": {
+      "button": "Filter",
+      "statusHeading": "Status",
+      "sourceHeading": "Source",
       "all": "All",
       "updates": "Has updates",
       "none": "Not enabled anywhere",
-      "inApp": "Enabled in {{app}}",
-      "sourceButton": "Source: {{source}}"
+      "inApp": "Enabled in {{app}}"
     },
     "source": {
       "local": "Local"
@@ -5070,8 +5119,6 @@
       "skillsShAria": "Search skills.sh",
       "skillsShHint": "Type at least 2 characters above and press Enter to search skills.sh.",
       "skillsShNone": "Nothing found on skills.sh for “{{query}}”",
-      "sourceAria": "Discover source",
-      "sourceRepos": "Repos · {{count}}",
       "reload": "Refresh repos",
       "listLabel": "Skills you can install",
       "installed": "Installed",
@@ -5091,7 +5138,6 @@
       "onlyUninstalled": "Not installed only"
     },
     "repos": {
-      "buttonAll": "Source: all",
       "buttonSome": "Source: {{count}} of {{total}}",
       "popoverAria": "Repositories used by Discover",
       "enableAria": "Use {{repo}} in Discover",
@@ -5301,7 +5347,10 @@
       "reauthNote": "Sign-in expired, can't switch to it",
       "addedOn": "Added {{date}}",
       "statusLoadFailed": "Couldn't read Antigravity accounts. Try again.",
-      "empty": "No Antigravity accounts yet. The account Antigravity is signed in with appears here automatically, or click Add account to sign in within agy.",
+      "empty": "No Antigravity accounts yet. Click Add account to sign in within agy, or import the account Antigravity is signed in with.",
+      "uncollected": "Antigravity is signed in with {{login}}, which hasn't been imported here.",
+      "importCurrent": "Import current account",
+      "imported": "Imported {{login}}.",
       "removeNote": "agy stays signed in: if agy is using this account, it keeps working after removal.",
       "switched": "Switched. If Antigravity is running, restart it for the change to take effect.",
       "pendingNote": "agy is open in a terminal (your current sign-in is saved). Follow its prompts to sign in with the account to add; it's added here automatically once done. Cancelling restores your previous sign-in.",
@@ -5364,13 +5413,13 @@
       "runningBody": "Quit WorkBuddy completely (including the menu bar / tray) before switching accounts or signing in to another one, or it will write its current sign-in back.",
       "unrecognizedTitle": "Can't recognize WorkBuddy's current account",
       "unrecognizedBody": "The sign-in file format may have changed, so it can't be added yet. It's stashed as-is before you switch to another account from the provider list.",
-      "notImportedTitle": "WorkBuddy's current account hasn't been added",
+      "notImportedTitle": "WorkBuddy is signed in with {{login}}, which hasn't been added here.",
       "alreadyTitle": "The current account is already in the list (snapshot updated)",
       "alreadyBody": "To add another account: quit WorkBuddy completely, click Sign in to another account (CC Switch only makes WorkBuddy open at its sign-in page on this computer; the current account is not signed out on the server), sign in to the other account in WorkBuddy, then come back and click Add account.",
       "signedOutTitle": "WorkBuddy isn't signed in",
       "signedOutBody": "Sign in in WorkBuddy, then come back and click Add account.",
       "prepareNewLogin": "Sign in to another account",
-      "preparedNewLogin": "Current account saved. WorkBuddy will open at its sign-in page; sign in to another account, then come back and click Add account.",
+      "preparedNewLogin": "Current account saved. WorkBuddy will open at its sign-in page; after you sign in to another account, it appears in the account list automatically.",
       "openApp": "Open WorkBuddy"
     },
     "claude": {

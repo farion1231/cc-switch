@@ -3320,13 +3320,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    name: "TeleAI",
+    name: "XingChenAGI",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
-      name: "TeleAI",
+      name: "XingChenAGI",
       options: {
         baseURL: "https://api-maas.teleai.com.cn/v1",
         apiKey: "",
@@ -3340,7 +3340,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
     templateValues: {
       baseURL: {
         label: "Base URL",

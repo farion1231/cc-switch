@@ -1967,7 +1967,7 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#29E154",
   },
   {
-    name: "TeleAI",
+    name: "XingChenAGI",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
@@ -1983,7 +1983,7 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
   },
   {
     name: "MiniMax",

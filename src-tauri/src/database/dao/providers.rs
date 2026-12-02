@@ -671,6 +671,26 @@ impl Database {
         Ok(())
     }
 
+    /// 这一类（`omo` / `omo-slim`）当前项的 id。只读 id，不解析各行存的 JSON。
+    pub fn get_current_omo_provider_id(
+        &self,
+        app_type: &AppType,
+        category: &str,
+    ) -> Result<Option<String>, AppError> {
+        let conn = lock_conn!(self.conn);
+        match conn.query_row(
+            "SELECT id FROM providers
+             WHERE app_type = ?1 AND category = ?2 AND is_current = 1
+             LIMIT 1",
+            params![app_type, category],
+            |row| row.get(0),
+        ) {
+            Ok(id) => Ok(Some(id)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(AppError::Database(e.to_string())),
+        }
+    }
+
     pub fn get_current_omo_provider(
         &self,
         app_type: &AppType,

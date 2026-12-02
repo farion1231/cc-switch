@@ -160,7 +160,10 @@ export function SessionManagerPage({
     useSessionsQuery();
   const sessions = useMemo(() => data ?? [], [data]);
   const { data: settings } = useSettingsQuery();
-  const { updateSettings, autoSaveSettings } = useSettings();
+  const { updateSettings, autoSaveSettings } = useSettings({
+    loadDirectories: false,
+    loadMetadata: false,
+  });
   const contentSearchEnabled = settings?.sessionContentSearchEnabled ?? false;
 
   const [appFilter, setAppFilter] = useState<AppFilter>(

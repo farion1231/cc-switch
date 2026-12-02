@@ -266,6 +266,18 @@ fn managed_chatgpt_login_matches_local_marker_and_workspace() {
         !codex_live_auth_matches_managed_request("local-account-a", "other-access").unwrap(),
         "another user's bearer in the same workspace must not match"
     );
+    // Codex CLI 0.172 自刷新会往 tokens 里加簿记字段，同一个账号仍须认出来 (#10157)。
+    let mut cli_refreshed = full_bundle.clone();
+    cli_refreshed["tokens"]["login_owner_id"] = json!("owner");
+    cli_refreshed["tokens"]["oauth_provenance"] = json!("codex-cli");
+    crate::config::write_json_file(&get_codex_auth_path(), &cli_refreshed)
+        .expect("write CLI-refreshed live auth");
+    assert!(
+        codex_live_auth_matches_managed_request("local-account-a", "access").unwrap(),
+        "extra Codex CLI bookkeeping keys in tokens must not break ownership"
+    );
+    crate::config::write_json_file(&get_codex_auth_path(), &full_bundle)
+        .expect("restore managed live auth");
     let managed_id_token = full_bundle
         .pointer("/tokens/id_token")
         .and_then(Value::as_str)
@@ -1672,6 +1684,31 @@ fn copilot_catalog_preserves_context_and_explicit_parallel_capabilities() {
         for key in CODEX_CATALOG_PARSER_REQUIRED_FIELDS {
             assert!(entry.get(*key).is_some(), "{key} is required by Codex");
         }
+    }
+}
+
+#[test]
+fn provider_config_disables_web_search_only_for_top_level_disabled() {
+    for (config, expected) in [
+        ("web_search = \"disabled\"\n", true),
+        ("web_search = 'disabled' # provider preference\n", true),
+        ("", false),
+        ("web_search = \"live\"\n", false),
+        ("web_search = \"cached\"\n", false),
+        ("web_search = \"DISABLED\"\n", false),
+        ("web_search = false\n", false),
+        (
+            "[model_providers.custom]\nweb_search = \"disabled\"\n",
+            false,
+        ),
+        ("web_search = \"disabled\"\nbroken = [", false),
+        ("model = \"glm-5.2\"\n", false),
+    ] {
+        assert_eq!(
+            codex_provider_config_disables_web_search(config),
+            expected,
+            "{config:?}"
+        );
     }
 }
 

@@ -364,6 +364,18 @@ pub(crate) fn no_redirect_with_proxy(
     )
 }
 
+/// 用调用方自己的参数建客户端，代理规则同 [`get_for_url`]：本机地址直连，其余走设置里的
+/// 全局代理，没配时跟随系统代理。
+pub(crate) fn build_for_url(builder: reqwest::ClientBuilder, url: &str) -> Result<Client, String> {
+    if is_loopback_url(url) {
+        return builder
+            .no_proxy()
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client: {e}"));
+    }
+    build_client_from(builder, get_current_proxy_url().as_deref())
+}
+
 /// 不跟随重定向、按目标地址选代理的客户端：本机地址直连，其余同 [`no_redirect`]。
 pub fn no_redirect_for_url(url: &str) -> Result<Client, String> {
     if is_loopback_url(url) {

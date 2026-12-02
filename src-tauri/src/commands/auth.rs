@@ -62,6 +62,10 @@ pub struct ManagedAuthStatus {
     pub default_account_id: Option<String>,
     pub migration_error: Option<String>,
     pub accounts: Vec<ManagedAuthAccount>,
+    /// agy-only：钥匙串里现在的登录还没收录进账号表，这里给出它的显示名，界面凭它
+    /// 提示用户点「收录当前账号」（状态读取不自动收录，见 agy_account 模块文档）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncollected_login: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -137,7 +141,10 @@ fn map_xai_account(
     }
 }
 
-fn map_agy_account(account: AgyAccount, current_account_id: Option<&str>) -> ManagedAuthAccount {
+pub(crate) fn map_agy_account(
+    account: AgyAccount,
+    current_account_id: Option<&str>,
+) -> ManagedAuthAccount {
     ManagedAuthAccount {
         is_default: current_account_id == Some(account.id.as_str()),
         login: account.label(),
@@ -579,6 +586,7 @@ pub async fn auth_get_status(
                 authenticated: status.authenticated,
                 default_account_id: default_account_id.clone(),
                 migration_error: status.migration_error,
+                uncollected_login: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -597,6 +605,7 @@ pub async fn auth_get_status(
                 authenticated: status.authenticated,
                 default_account_id: default_account_id.clone(),
                 migration_error: None,
+                uncollected_login: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -620,6 +629,7 @@ pub async fn auth_get_status(
                     .into_iter()
                     .map(|account| map_xai_account(account, default_account_id.as_deref()))
                     .collect(),
+                uncollected_login: None,
             })
         }
         // 「默认账号」在这里是 agy 当前登录的那个号
@@ -631,6 +641,7 @@ pub async fn auth_get_status(
                 authenticated: !status.accounts.is_empty(),
                 default_account_id: current.clone(),
                 migration_error: None,
+                uncollected_login: status.uncollected_login,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -652,6 +663,7 @@ pub async fn auth_get_status(
                     .into_iter()
                     .map(|account| map_workbuddy_account(account, current.as_deref()))
                     .collect(),
+                uncollected_login: None,
             })
         }
         // 「默认账号」在这里是 CodeBuddy 当前登录的那个号
@@ -672,6 +684,7 @@ pub async fn auth_get_status(
                     .into_iter()
                     .map(|account| map_codebuddy_account(account, current.as_deref()))
                     .collect(),
+                uncollected_login: None,
             })
         }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
@@ -681,6 +694,7 @@ pub async fn auth_get_status(
                 authenticated: !accounts.is_empty(),
                 default_account_id: None,
                 migration_error: None,
+                uncollected_login: None,
                 accounts: accounts.into_iter().map(map_claude_account).collect(),
             })
         }

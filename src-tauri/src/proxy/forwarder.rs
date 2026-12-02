@@ -2287,8 +2287,8 @@ impl RequestForwarder {
             );
         }
 
-        // Stack 请求发往拒收托管 `web_search` 的原生 Responses 上游：去掉这个工具，和 Chat、
-        // Anthropic 转换丢掉托管工具是同一件事。只对 Stack 请求、只对名单上的上游生效；
+        // Stack 请求发往禁用或拒收托管 `web_search` 的原生 Responses 上游时，去掉这个工具，
+        // 和 Chat、Anthropic 转换丢掉托管工具是同一件事。仅检查 Stack 成员的配置和兼容性规则；
         // 路由请求和其他 Stack 请求逐字节不变。
         if codex_stack_request && !codex_responses_to_chat && !codex_responses_to_anthropic {
             let request_model = request_body
@@ -2521,11 +2521,8 @@ impl RequestForwarder {
             codex_official_auth_passthrough,
             codex_impersonate_claude_code,
             codex_responses_to_anthropic,
-            codex_responses_to_chat,
-            codex_stack_request,
             codex_unmanaged_upstream: matches!(app_type, AppType::Codex)
                 && !provider.is_codex_oauth(),
-            effective_endpoint: &effective_endpoint,
             force_identity_encoding,
             is_copilot,
             custom_user_agent,
@@ -2569,6 +2566,13 @@ impl RequestForwarder {
                 .and_then(|meta| meta.local_proxy_request_overrides.as_ref()),
             is_copilot,
         );
+
+        if matches!(app_type, AppType::Agy) {
+            apply_agy_row_headers(
+                &mut ordered_headers,
+                crate::proxy::providers::agy::upstream_headers(provider),
+            );
+        }
 
         // 托管 OAuth 的 workspace 由账号绑定决定，覆盖客户端或本地代理配置的旧值。
         if let Some(ref account_id) = codex_oauth_account_id {

@@ -5,6 +5,7 @@ import { TIER_I18N_KEYS } from "@/components/SubscriptionQuotaFooter";
 import { DISPLAY_CURRENCIES } from "@/components/usage/format";
 import type { AppId } from "@/lib/api/types";
 import { isValidUserAgentHeader } from "@/lib/userAgent";
+import { orderAppIds } from "@/config/appConfig";
 import type { Provider } from "@/types";
 import {
   CUSTOM_ICON_PREFIX,
@@ -130,6 +131,13 @@ describe("frontend copies of backend constants", () => {
           app,
         ).toBe(needs);
       }
+    },
+  );
+
+  it.each(backend.appOrder)(
+    "resolves saved app order $saved the same way",
+    ({ saved, ordered }) => {
+      expect(orderAppIds(saved)).toEqual(ordered);
     },
   );
 });

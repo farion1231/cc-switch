@@ -223,9 +223,9 @@
       "agy": {
         "endpointHelp": "비워 두면 Google 기본 API를 사용합니다. 도메인이나 경로 접두사까지만 입력하세요. /v1beta 또는 /v1은 agy가 직접 붙입니다.",
         "modelHelp": "모델 목록에 표시되는 이름을 입력하세요. ‘모델 목록 가져오기’를 눌러 선택할 수 있습니다. 해당 세션에만 적용됩니다.",
-        "keyFieldsHint": "아래는 이 카드로 전환한 뒤의 ~/.gemini/config/config.json입니다. gateway, models, caCertPath는 카드와 함께 전환되며 위의 옵션으로 정해집니다. 여기서 바꿔도 저장되지 않습니다. 나머지(플러그인, 사용자 설정 등)는 agy의 전역 설정이며, 저장하면 모든 카드에 적용됩니다.",
+        "keyFieldsHint": "gateway, models, caCertPath는 위의 옵션으로 정해지며 여기서 바꿔도 저장되지 않습니다. 나머지는 agy의 전역 설정으로, 저장하면 모든 카드에 적용되고 데스크톱 앱은 다시 시작한 뒤에 반영됩니다.",
         "configJson": "설정 파일(config.json)",
-        "configJsonHint": "agy CLI와 Antigravity 데스크톱 앱 모두 이 파일을 읽습니다. 데스크톱 앱은 시작할 때만 읽으므로 저장한 뒤 다시 시작하세요. MCP 서버는 MCP 패널에서 관리합니다.",
+        "configJsonHelp": "이 카드로 전환한 뒤의 ~/.gemini/config/config.json입니다. agy CLI와 Antigravity 데스크톱 앱 모두 이 파일을 읽습니다. MCP 서버는 MCP 패널에서 관리합니다.",
         "configJsonInvalid": "config.json은 JSON 객체여야 합니다",
         "account": "계정",
         "accountFollow": "agy의 현재 로그인 따르기",
@@ -240,8 +240,24 @@
         "modelsEmpty": "모델 없음: agy가 이 엔드포인트에서 모델 목록을 가져옵니다.",
         "defaultModel": "기본",
         "setDefaultModel": "기본으로 설정",
+        "modelOptions": "추가 옵션",
+        "displayName": "표시 이름",
+        "contextWindow": "컨텍스트 창",
+        "maxOutputTokens": "최대 출력",
+        "limitsHelp": "agy는 Gemini, GPT, Claude 계열 모델의 컨텍스트만 알고 있습니다. 그 밖의 모델(DeepSeek, Kimi, Qwen 등)은 컨텍스트 창을 설정해야 하며, 그렇지 않으면 대화할 때마다 오류가 납니다. 컨텍스트만 설정하면 출력은 4096 토큰입니다. 출력 상한은 컨텍스트 창과 함께 설정하고, 컨텍스트는 출력의 2배 이상이어야 합니다. 목록에서 모델을 고르면 models.dev 값으로 자동 입력됩니다.",
+        "effortVariants": "추론 수준",
+        "effortVariantsHelp": "고른 단계가 agy 모델 메뉴에서 전환할 수 있는 추론 수준이 됩니다. 라우팅 또는 통합 모드에서만 적용되며, 직접 연결에서는 아직 적용되지 않습니다. 목록에서 모델을 고르면 자동으로 채워집니다.",
+        "imageInput": "이미지 입력 지원",
+        "imageInputHelp": "agy는 모델 ID에 gemini, claude, gpt가 들어간 모델만 이미지를 읽게 하고, 나머지 모델은 \"not supported by the current model\" 오류가 납니다. 업스트림 모델이 이미지를 볼 수 있으면 켜세요. 목록에서 모델을 고르면 models.dev 기준으로 자동으로 켜집니다.",
+        "imageInputGenaiOnly": "OpenAI 호환 프로토콜에서는 agy가 이미지를 업스트림으로 보내지 않으므로, 이 스위치는 Gemini 네이티브 프로토콜에서만 적용됩니다.",
+        "limitInvalid": "컨텍스트 창과 출력 상한은 양의 정수여야 합니다",
+        "outputNeedsContext": "출력 상한을 설정하면 컨텍스트 창도 필요합니다. 출력 상한만 있으면 agy가 오류를 냅니다",
+        "contextTooSmall": "컨텍스트 창은 출력 상한의 2배 이상이어야 합니다. 그렇지 않으면 agy 대화가 매번 실패합니다",
+        "contextRequired": "agy가 이 모델을 모릅니다. 컨텍스트 창을 설정하지 않으면 대화할 때마다 오류가 납니다",
+        "modelIssue": "모델 {{model}}: {{reason}}",
         "caCertPath": "CA 인증서(선택)",
-        "caCertPathHelp": "엔드포인트가 자체 서명 인증서나 사내 인증서를 사용하면 PEM 파일 경로를 입력하세요."
+        "caCertPathHelp": "엔드포인트가 자체 서명 인증서나 사내 인증서를 사용하면 PEM 파일 경로를 입력하세요.",
+        "caCertDirectOnly": "설정하면 이 카드는 직접 연결만 가능하며 라우트로 쓰거나 통합에 넣을 수 없습니다."
       },
       "gemini": {
         "model": "모델",
@@ -725,6 +741,12 @@
       "profile": "동기화 프로필 이름",
       "autoSync": "자동 동기화",
       "autoSyncHint": "켜면 데이터베이스가 변경될 때마다 WebDAV에 자동으로 업로드합니다.",
+      "encryptionKey": "클라우드 데이터 암호화 키",
+      "encryptionKeyHint": "업로드 전에 동기화 데이터를 암호화합니다 (비워 두면 비활성화)",
+      "encryptionKeyPlaceholder": "암호화 키 입력 (선택 사항)",
+      "encryptionKeyMismatch": "이 기기의 클라우드 데이터 암호화 키가 원격 암호화 스냅샷과 일치하지 않습니다. 다른 기기와 동일한 키를 입력하세요.",
+      "encryptionMissingKey": "원격 동기화 데이터가 암호화되어 있습니다. 먼저 클라우드 데이터 암호화 키를 입력하세요.",
+      "encryptionUnsupported": "원격 동기화 데이터가 지원되지 않거나 잘못된 암호화 형식을 사용합니다. CC Switch를 업데이트한 후 다시 시도하세요.",
       "test": "연결 테스트",
       "testing": "테스트 중...",
       "testSuccess": "연결 성공",
@@ -789,6 +811,8 @@
         "dbCompat": "DB 호환성",
         "warning": "원격 서버의 기존 동기화 데이터를 덮어쓰게 됩니다.",
         "legacyNotice": "이전 버전의 클라우드 경로에 있는 데이터가 감지되었습니다. 이번 업로드는 새 경로 v2/db-v6에 저장하며 이전 경로는 덮어쓰지 않습니다.",
+        "plaintextDowngradeWarning": "원격 동기화 데이터가 현재 암호화되어 있지만 이 기기에 암호화 키가 설정되어 있지 않습니다. 지금 업로드하면 암호화되지 않은 평문으로 덮어쓰게 됩니다.",
+        "plaintextDowngradeCheckbox": "위험을 이해했으며 암호화된 원격 데이터를 평문으로 덮어쓰겠습니다",
         "confirm": "업로드 확인"
       },
       "clear": "설정 지우기",
@@ -1278,7 +1302,7 @@
       "accountDeletedChip": "계정 삭제됨",
       "accountUnsetChip": "계정 없음",
       "emptyTitle": "아직 WorkBuddy 계정이 없습니다",
-      "emptyBody": "WorkBuddy를 열고 로그인하면 계정이 여기에 자동으로 추가됩니다.",
+      "emptyBody": "‘다른 계정으로 로그인’을 클릭한 뒤 WorkBuddy에서 로그인하면 계정이 여기에 자동으로 추가됩니다.",
       "addAnotherTitle": "다른 계정을 사용하시겠습니까?",
       "addAnotherBody": "WorkBuddy를 완전히 종료한 다음 ‘다른 계정으로 로그인’을 클릭하세요. 이 작업은 이 컴퓨터에서 WorkBuddy의 로그인 화면을 표시하도록 준비하며, 서버에서는 현재 계정의 로그인 상태를 유지합니다. WorkBuddy에서 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
       "addAnotherRunning": "WorkBuddy가 실행 중입니다. 메뉴 막대나 시스템 트레이에 남아 있는 WorkBuddy도 완전히 종료한 다음 ‘다른 계정으로 로그인’을 클릭하세요.",
@@ -2732,7 +2756,14 @@
       "showMore": "더 보기",
       "showLess": "간략히 보기",
       "less": "적음",
-      "more": "많음"
+      "more": "많음",
+      "rangeHint": "Shift+클릭으로 범위 선택",
+      "dayCount": "{{count}}일",
+      "applyRange": "필터에 적용",
+      "closeDetail": "세부 정보 닫기",
+      "archivedTitle": "일별 집계만 보관됨",
+      "archivedBody": "{{days}}일이 지난 원본 요청은 일별 집계로 보관되어 시간별 추이를 볼 수 없습니다. 다른 날짜를 Shift+클릭하면 여러 날의 추이를 볼 수 있습니다.",
+      "cellAriaSingle": "{{date}}: {{tokens}} 토큰, {{requests}} 요청, {{cost}}"
     },
     "trend": {
       "title": "사용량 추이 · {{range}}",
@@ -4561,6 +4592,7 @@
       "routeSwitched": "라우팅 대상을 {{provider}}(으)로 전환했습니다. 이후 새 요청은 이 공급자를 사용합니다.",
       "stackDefaultChanged": "통합 기본 공급자를 {{provider}}(으)로 설정했습니다. 이미 선택한 통합 모델은 각자의 공급자를 계속 사용합니다.",
       "clientConfigChanged": " 클라이언트 설정도 변경되었습니다. 업데이트된 설정을 로드하려면 {{app}}을(를) 다시 시작하세요.",
+      "agyDesktopModelList": " Antigravity 데스크톱 앱은 다시 시작해야 새 모델 목록이 보입니다.",
       "restartHint": "적용하려면 {{app}}을(를) 다시 시작하세요.",
       "failed": "전환할 수 없음: {{detail}}"
     },
@@ -4576,6 +4608,7 @@
       "stackOfficialNote": "공식 구독을 사용하는 경우 공식 계정을 기본 공급자로 설정하세요.",
       "routeNoteFile": "{{file}}의 주소와 API 키를 변경하여 저장합니다. 실제 API 키는 CC Switch에 보관하며 다른 설정은 변경하지 않습니다.",
       "routeNoteSwitch": "이후 ‘라우팅’ 탭에서 공급자를 바꿀 때는 설정 파일을 다시 저장하지 않습니다.",
+      "agyRouteNoteSwitch": "이후 같은 프로토콜의 공급자로 바꿀 때는 설정 파일을 다시 쓰지 않고, 다음 요청부터 새 공급자로 보냅니다. Antigravity 데스크톱 앱은 다시 시작해야 새 모델 목록이 보입니다.",
       "routeNoteKeepRunning": "CC Switch를 실행 상태로 유지하세요. 종료하면 직접 연결 설정이 복원되며, 다음 실행 시 다시 연결됩니다.",
       "desktopRouteNoteModels": "Claude Desktop의 모델 목록을 라우팅 대상 공급자의 모델로 바꿉니다. 이후 라우팅 대상 공급자를 전환하면 설정 파일을 다시 저장합니다.",
       "desktopRouteNoteRestart": "{{app}}은(는) 시작할 때만 설정을 읽으므로 확인 후 {{app}}을(를) 다시 시작해야 적용됩니다.",
@@ -4599,7 +4632,10 @@
       "needsRouteTitle": "{{provider}}에는 라우팅이 필요합니다",
       "needsRouteLead": "{{provider}}: {{reason}}. 직접 연결로 전환하면 {{app}}에서 이 공급자를 사용할 수 없습니다.",
       "switchAnyway": "그래도 직접 연결로 전환",
-      "routeAndUse": "라우팅을 시작하고 사용"
+      "routeAndUse": "라우팅을 시작하고 사용",
+      "agyStackNoteMembers": "{{names}}의 모델 {{count}}개가 ccs- 접두사로 Antigravity 모델 선택기에 표시됩니다.",
+      "agyStackNoteOtherProtocol": "{{names}}은(는) 기본 공급자와 프로토콜이 달라 모델이 게시되지 않으며, 목록에는 남아 있습니다.",
+      "agyLeaveStackNote": "ccs-로 시작하는 집계 모델은 Antigravity 모델 선택기에서 사라집니다. 집계 목록은 삭제되지 않으며 집계 모드로 돌아가면 다시 나타납니다. 그중 하나를 사용 중이라면 일반 모델로 바꾸세요."
     },
     "help": {
       "title": "연결 모드의 차이점",
@@ -4642,10 +4678,13 @@
       "noModels": "모델 없음",
       "direct": "직접 연결",
       "hermesManaged": "Hermes에서 관리함",
-      "defaultModel": "기본 모델 {{model}}"
+      "defaultModel": "기본 모델 {{model}}",
+      "otherProtocol": "다른 프로토콜"
     },
     "reason": {
       "noRoute": "공식 구독은 라우팅을 거치지 않습니다. 직접 연결 모드로 돌아가면 사용할 수 있습니다.",
+      "noRouteNoKey": "API 키가 없는 카드는 직접 연결만 할 수 있습니다.",
+      "noRouteCaCert": "사용자 지정 CA 인증서를 쓰는 카드는 직접 연결만 할 수 있습니다. 라우팅은 업스트림 연결에 그 인증서를 쓰지 않습니다.",
       "noStack": "공식 구독은 통합 모드에서 사용할 수 없습니다.",
       "officialStack": "공식 계정은 기본 공급자로만 사용할 수 있으며 통합 목록에는 추가할 수 없습니다.",
       "defaultWhileRouting": "라우팅 중에는 라우팅 대상이 기본 공급자입니다. 통합 모드로 전환할 때 다른 공급자를 선택할 수 있습니다.",
@@ -4653,7 +4692,11 @@
       "defaultCannotRemove": "기본값은 제거할 수 없습니다. 먼저 다른 공급자를 기본값으로 설정하세요.",
       "inUseCannotDelete": "사용 중인 공급자는 삭제할 수 없습니다. 먼저 다른 것으로 전환하세요.",
       "directDefaultCannotDelete": "라우팅을 종료하면 이 공급자로 돌아오므로 삭제할 수 없습니다. 먼저 직접 연결 페이지에서 다른 공급자의 ‘직접 연결로 돌아가서 사용’을 선택하세요.",
-      "noFailover": "공식 계정은 장애 조치 대기열에 참여할 수 없습니다. 클라이언트 자체 로그인을 사용하고 다른 공급자와 순환할 수 없습니다."
+      "noFailover": "공식 계정은 장애 조치 대기열에 참여할 수 없습니다. 클라이언트 자체 로그인을 사용하고 다른 공급자와 순환할 수 없습니다.",
+      "noFailoverProtocol": "라우팅 중인 공급자와 프로토콜이 달라 대기열에 추가할 수 없습니다. Antigravity 게이트웨이는 한 가지 프로토콜만 사용합니다.",
+      "otherProtocolSkipped": "라우팅 중인 공급자와 프로토콜이 달라 장애 조치에서 건너뜁니다. Antigravity 게이트웨이는 한 가지 프로토콜만 사용합니다.",
+      "noStackProtocol": "기본 공급자와 프로토콜이 달라 집계에 추가할 수 없습니다. Antigravity 게이트웨이는 한 가지 프로토콜만 사용합니다.",
+      "stackProtocolUnpublished": "기본 공급자와 프로토콜이 달라 이 공급자의 모델은 지금 게시되지 않습니다. 같은 프로토콜의 공급자를 기본으로 되돌리면 다시 나타납니다."
     },
     "section": {
       "queue": "대기열 · 우선순위별({{count}})",
@@ -4671,7 +4714,8 @@
       "addedHelp": "추가된 공급자는 모두 {{app}}의 설정에 함께 저장됩니다. {{app}}에서 모델을 선택하면 됩니다.",
       "addedEmpty": "아직 추가된 공급자가 없습니다.",
       "available": "추가 가능 · {{count}}",
-      "stackNoDefault": "기본 공급자가 없습니다. 통합 모드로 전환할 때 선택하세요."
+      "stackNoDefault": "기본 공급자가 없습니다. 통합 모드로 전환할 때 선택하세요.",
+      "stackDefaultHelpAgy": "접두사 없는 모델은 모두 여기로 전송됩니다. 추가한 다른 공급자는 ccs- 접두사로 Antigravity 모델 선택기에 표시되며, 같은 프로토콜인 공급자만 포함됩니다. Antigravity는 시작할 때만 모델 목록을 읽으므로 공급자를 추가하거나 제거한 뒤에는 다시 시작해야 보입니다."
     }
   },
   "routingSettings": {
@@ -4979,7 +5023,10 @@
     "viewAria": "스킬 보기",
     "viewInstalled": "설치됨",
     "viewInstalledCount": "{{count}}개 설치됨",
-    "viewDiscover": "탐색",
+    "viewRepos": "저장소",
+    "countOne": "{{count}}개 Skill",
+    "count": "{{count}}개 Skill",
+    "countFiltered": "{{shown}} / {{count}}",
     "searchPlaceholder": "이름, 폴더, 설명 또는 저장소 검색",
     "lastChecked": "마지막 확인: {{when}}",
     "justNow": "방금",
@@ -4990,11 +5037,13 @@
       "close": "닫기"
     },
     "filter": {
+      "button": "필터",
+      "statusHeading": "상태",
+      "sourceHeading": "소스",
       "all": "모두",
       "updates": "업데이트 있음",
       "none": "활성화된 앱 없음",
-      "inApp": "{{app}}에서 활성화됨",
-      "sourceButton": "출처: {{source}}"
+      "inApp": "{{app}}에서 활성화됨"
     },
     "source": {
       "local": "로컬"
@@ -5070,8 +5119,6 @@
       "skillsShAria": "skills.sh 검색",
       "skillsShHint": "위에 2자 이상 입력하고 Enter를 눌러 skills.sh를 검색하세요.",
       "skillsShNone": "skills.sh에서 “{{query}}”에 대한 결과가 없습니다",
-      "sourceAria": "탐색 출처",
-      "sourceRepos": "저장소 · {{count}}개",
       "reload": "저장소 새로 고침",
       "listLabel": "설치 가능한 스킬",
       "installed": "설치됨",
@@ -5091,7 +5138,6 @@
       "onlyUninstalled": "미설치 항목만"
     },
     "repos": {
-      "buttonAll": "출처: 전체",
       "buttonSome": "출처: {{total}}개 중 {{count}}개",
       "popoverAria": "탐색에 사용하는 저장소",
       "enableAria": "탐색에서 {{repo}} 사용",
@@ -5301,7 +5347,10 @@
       "reauthNote": "로그인이 만료되어 전환할 수 없습니다",
       "addedOn": "{{date}}에 추가됨",
       "statusLoadFailed": "Antigravity 계정을 읽을 수 없습니다. 다시 시도하세요.",
-      "empty": "Antigravity 계정이 아직 없습니다. Antigravity에 로그인된 계정은 여기에 자동으로 표시되며, '계정 추가'를 눌러 agy에서 로그인할 수도 있습니다.",
+      "empty": "Antigravity 계정이 아직 없습니다. '계정 추가'를 눌러 agy에서 로그인하거나, Antigravity에 로그인된 계정을 가져올 수 있습니다.",
+      "uncollected": "Antigravity가 현재 {{login}}(으)로 로그인되어 있으며, 아직 여기에 가져오지 않았습니다.",
+      "importCurrent": "현재 계정 가져오기",
+      "imported": "{{login}}을(를) 가져왔습니다.",
       "removeNote": "agy의 로그인은 유지됩니다. 이 계정을 사용 중인 경우 여기서 제거해도 계속 작동합니다.",
       "switched": "전환했습니다. Antigravity가 실행 중인 경우 다시 시작하면 적용됩니다.",
       "pendingNote": "터미널에서 agy를 열었습니다(현재 로그인은 임시 저장되었습니다). 안내에 따라 추가할 계정으로 로그인하면 완료 후 여기에 자동으로 추가됩니다. 취소하면 이전 로그인이 복원됩니다.",
@@ -5364,13 +5413,13 @@
       "runningBody": "계정을 전환하거나 다른 계정으로 로그인하기 전에 메뉴 막대나 시스템 트레이에 남아 있는 WorkBuddy도 완전히 종료하세요. 종료하지 않으면 WorkBuddy가 기존 로그인 정보를 다시 저장할 수 있습니다.",
       "unrecognizedTitle": "WorkBuddy의 현재 계정을 인식할 수 없습니다",
       "unrecognizedBody": "로그인 파일 형식이 변경되었을 수 있어 현재 계정을 아직 추가할 수 없습니다. 공급자 목록에서 다른 계정으로 전환하기 전에 현재 로그인 파일을 원본 그대로 임시 보관합니다.",
-      "notImportedTitle": "WorkBuddy의 현재 계정이 아직 추가되지 않았습니다",
+      "notImportedTitle": "WorkBuddy가 현재 {{login}}(으)로 로그인되어 있으며, 아직 여기에 추가되지 않았습니다.",
       "alreadyTitle": "현재 계정은 이미 목록에 있습니다(스냅샷 업데이트됨)",
       "alreadyBody": "다른 계정을 추가하려면 WorkBuddy를 완전히 종료한 다음 ‘다른 계정으로 로그인’을 클릭하세요. CC Switch는 이 컴퓨터에서 WorkBuddy의 로그인 화면을 표시하도록 준비하며, 서버에서는 현재 계정의 로그인 상태를 유지합니다. WorkBuddy에서 다른 계정으로 로그인한 다음 이곳으로 돌아와 ‘계정 추가’를 클릭하세요.",
       "signedOutTitle": "WorkBuddy에 로그인되어 있지 않습니다",
       "signedOutBody": "WorkBuddy에서 로그인한 다음 돌아와 ‘계정 추가’를 클릭하세요.",
       "prepareNewLogin": "다른 계정으로 로그인",
-      "preparedNewLogin": "현재 계정을 저장했습니다. WorkBuddy가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인한 다음 이곳으로 돌아와 ‘계정 추가’를 클릭하세요.",
+      "preparedNewLogin": "현재 계정을 저장했습니다. WorkBuddy가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
       "openApp": "WorkBuddy 열기"
     },
     "claude": {

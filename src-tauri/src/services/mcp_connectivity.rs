@@ -156,6 +156,26 @@ async fn connect(
                 let inherited = std::env::var("PATH").unwrap_or_default();
                 apply_login_shell_path(&mut command, login_path.as_deref(), &inherited);
             }
+            // 设置里的全局代理也给检测拉起的服务（npx / uvx 首次运行要下载包）；配置里
+            // 自己写了代理的以配置为准，整组不加，免得大小写两套变量指向不同代理。
+            let configures_proxy = spec.env.keys().any(|key| {
+                ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+            });
+            if !configures_proxy {
+                if let Some(url) = crate::proxy::http_client::get_current_proxy_url() {
+                    let set_by_config = |key: &str| {
+                        std::env::var_os(key).is_some()
+                            || spec.env.keys().any(|name| name.eq_ignore_ascii_case(key))
+                    };
+                    command.envs(crate::services::claude_account::login::global_proxy_env(
+                        &url,
+                        false,
+                        set_by_config,
+                    ));
+                }
+            }
             command
                 .args(&spec.args)
                 .envs(&spec.env)
@@ -193,12 +213,14 @@ async fn connect(
                     reqwest::header::HeaderValue::from_str(value)?,
                 );
             }
-            let client = reqwest::Client::builder()
-                .default_headers(headers)
-                .connect_timeout(CHECK_TIMEOUT)
-                .timeout(CHECK_TIMEOUT)
-                .redirect(reqwest::redirect::Policy::none())
-                .build()?;
+            let client = crate::proxy::http_client::build_for_url(
+                reqwest::Client::builder()
+                    .default_headers(headers)
+                    .connect_timeout(CHECK_TIMEOUT)
+                    .timeout(CHECK_TIMEOUT)
+                    .redirect(reqwest::redirect::Policy::none()),
+                url,
+            )?;
             if transport == "sse" {
                 let transport = SseClientTransport::start_with_client(
                     SameOriginSseClient {

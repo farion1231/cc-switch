@@ -1262,7 +1262,7 @@ pub fn run() {
                 .show_menu_on_left_click(tray::native_menu_on_left_click(native_menu));
             // 鼠标悬停提示（macOS 不设，见 `tray::TRAY_TOOLTIP_ENABLED`）
             if tray::TRAY_TOOLTIP_ENABLED {
-                tray_builder = tray_builder.tooltip("CC Switch");
+                tray_builder = tray_builder.tooltip(tray::DEFAULT_TRAY_TOOLTIP);
             }
             if native_menu {
                 let menu = tray::create_tray_menu(app.handle(), &app_state)?;
@@ -1925,6 +1925,7 @@ pub fn run() {
             commands::auth_logout,
             commands::agy_account_quota,
             commands::agy_account_last_quota,
+            commands::agy_account_import_current,
             commands::agy_account_open_login_terminal,
             commands::agy_account_open_desktop,
             commands::workbuddy_account_live_state,

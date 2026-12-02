@@ -225,9 +225,9 @@
       "agy": {
         "endpointHelp": "空欄なら Google の既定の API を使います。ドメインかパスのプレフィックスまでを入力してください。/v1beta や /v1 は agy が付け足します。",
         "modelHelp": "モデル一覧の表示名を入力してください（「モデル一覧を取得」から選べます）。そのセッションにのみ適用されます。",
-        "keyFieldsHint": "以下は、このカードに切り替えた後の ~/.gemini/config/config.json です。gateway、models、caCertPath はカードと一緒に切り替わり、上のオプションで決まります。ここで変更しても保存されません。それ以外（プラグイン、ユーザー設定など）は agy のグローバル設定で、保存するとすべてのカードに適用されます。",
+        "keyFieldsHint": "gateway、models、caCertPath は上のオプションで決まり、ここで変更しても保存されません。それ以外は agy のグローバル設定で、保存するとすべてのカードに適用されます。デスクトップ版は再起動後に反映されます。",
         "configJson": "設定ファイル（config.json）",
-        "configJsonHint": "agy CLI と Antigravity デスクトップ版の両方がこのファイルを読みます。デスクトップ版は起動時にしか読まないため、保存後に再起動してください。MCP は MCP パネルで管理します。",
+        "configJsonHelp": "このカードに切り替えた後の ~/.gemini/config/config.json です。agy CLI と Antigravity デスクトップ版の両方がこのファイルを読みます。MCP は MCP パネルで管理します。",
         "configJsonInvalid": "config.json は JSON オブジェクトである必要があります",
         "account": "アカウント",
         "accountFollow": "agy の現在のログインに従う",
@@ -242,8 +242,24 @@
         "modelsEmpty": "モデル未設定：agy はこのエンドポイントからモデル一覧を取得します。",
         "defaultModel": "デフォルト",
         "setDefaultModel": "デフォルトにする",
+        "modelOptions": "その他のオプション",
+        "displayName": "表示名",
+        "contextWindow": "コンテキストウィンドウ",
+        "maxOutputTokens": "最大出力",
+        "limitsHelp": "agy がコンテキストを把握しているのは Gemini・GPT・Claude 系のモデルだけです。それ以外のモデル（DeepSeek、Kimi、Qwen など）はコンテキストウィンドウを設定しないと、会話のたびにエラーになります。コンテキストだけを設定した場合、出力は 4096 トークンです。出力上限はコンテキストウィンドウと一緒に設定し、コンテキストは出力の 2 倍以上にしてください。一覧からモデルを選ぶと models.dev から自動入力されます。",
+        "effortVariants": "思考レベル",
+        "effortVariantsHelp": "選んだ段階が、agy のモデルメニューで切り替えられる思考レベルになります。ルーティングまたは集約モードでのみ有効で、直接接続ではまだ反映されません。一覧からモデルを選ぶと自動で入力されます。",
+        "imageInput": "画像入力に対応",
+        "imageInputHelp": "agy はモデル ID に gemini・claude・gpt を含むモデルにしか画像を読ませず、それ以外は「not supported by the current model」で失敗します。上流モデルが画像を扱えるならオンにしてください。一覧からモデルを選ぶと models.dev に従って自動でオンになります。",
+        "imageInputGenaiOnly": "OpenAI 互換プロトコルでは agy が画像を上流に送らないため、このスイッチは Gemini ネイティブプロトコルでのみ有効です。",
+        "limitInvalid": "コンテキストウィンドウと出力上限は正の整数で入力してください",
+        "outputNeedsContext": "出力上限を設定する場合はコンテキストウィンドウも必要です。出力上限だけだと agy がエラーになります",
+        "contextTooSmall": "コンテキストウィンドウは出力上限の 2 倍以上にしてください。そうしないと agy の会話が毎回失敗します",
+        "contextRequired": "agy はこのモデルを認識しません。コンテキストウィンドウを設定しないと、会話のたびにエラーになります",
+        "modelIssue": "モデル {{model}}：{{reason}}",
         "caCertPath": "CA 証明書（任意）",
-        "caCertPathHelp": "エンドポイントが自己署名証明書や社内証明書を使う場合は、PEM ファイルのパスを入力します。"
+        "caCertPathHelp": "エンドポイントが自己署名証明書や社内証明書を使う場合は、PEM ファイルのパスを入力します。",
+        "caCertDirectOnly": "設定すると、このカードは直接接続のみになり、ルートにも集約にも使えません。"
       },
       "gemini": {
         "model": "モデル",
@@ -725,6 +741,12 @@
       "profile": "同期プロファイル名",
       "autoSync": "自動同期",
       "autoSyncHint": "有効にすると、データベース変更のたびに WebDAV へ自動アップロードします。",
+      "encryptionKey": "クラウドデータ暗号化キー",
+      "encryptionKeyHint": "アップロード前に同期データを暗号化（空欄で無効）",
+      "encryptionKeyPlaceholder": "暗号化キーを入力（任意）",
+      "encryptionKeyMismatch": "この端末のクラウドデータ暗号化キーがリモートの暗号化データと一致しません。他の端末と同じキーを入力してください。",
+      "encryptionMissingKey": "リモートの同期データは暗号化されています。先にクラウドデータ暗号化キーを入力してください。",
+      "encryptionUnsupported": "リモートの同期データは未対応または無効な暗号化形式を使用しています。CC Switch を更新して再試行してください。",
       "test": "接続テスト",
       "testing": "テスト中...",
       "testSuccess": "接続成功",
@@ -798,6 +820,8 @@
         "dbCompat": "DB 互換レイヤー",
         "warning": "リモートの既存同期データが上書きされます",
         "legacyNotice": "旧レイアウトのリモートデータを検出しました。今回のアップロードは新しい v2/db-v6 パスに書き込み、旧パスは上書きしません。",
+        "plaintextDowngradeWarning": "リモートの同期データは現在暗号化されていますが、この端末には暗号化キーが設定されていません。続行すると平文で上書きされます。",
+        "plaintextDowngradeCheckbox": "理解したうえで、暗号化されたリモートデータを平文で上書きする",
         "confirm": "アップロードを実行"
       }
     },
@@ -1278,7 +1302,7 @@
       "accountDeletedChip": "アカウント削除済み",
       "accountUnsetChip": "アカウント未選択",
       "emptyTitle": "WorkBuddy アカウントがまだありません",
-      "emptyBody": "WorkBuddy を開いてログインすると、アカウントが自動でここに取り込まれます。",
+      "emptyBody": "「別のアカウントでログイン」をクリックして WorkBuddy でログインすると、アカウントが自動でここに取り込まれます。",
       "addAnotherTitle": "別のアカウントを使いますか？",
       "addAnotherBody": "WorkBuddy を完全に終了してから「別のアカウントでログイン」を押してください（このコンピューター上で WorkBuddy をログイン画面で開くだけで、サーバー側で現在のアカウントをログアウトしません）。WorkBuddy でログインすると、自動で一覧に表示されます。",
       "addAnotherRunning": "WorkBuddy が実行中です。完全に終了してから（メニューバー／トレイを含む）「別のアカウントでログイン」を押してください。",
@@ -2737,7 +2761,14 @@
       "showMore": "もっと見る",
       "showLess": "折りたたむ",
       "less": "少",
-      "more": "多"
+      "more": "多",
+      "rangeHint": "Shift+クリックで範囲選択",
+      "dayCount": "{{count}} 日間",
+      "applyRange": "フィルターに適用",
+      "closeDetail": "詳細を閉じる",
+      "archivedTitle": "日別集計のみ保持",
+      "archivedBody": "{{days}} 日より前の生ログは日別集計にアーカイブされるため、時間別の推移は表示できません。別の日にちを Shift+クリックすると複数日の日別推移を確認できます。",
+      "cellAriaSingle": "{{date}}: {{tokens}} トークン、{{requests}} リクエスト、{{cost}}"
     },
     "trend": {
       "title": "使用状況の推移 · {{range}}",
@@ -4561,6 +4592,7 @@
       "routeSwitched": "ルーティング先を {{provider}} に切り替えました。以降の新しいリクエストはこのプロバイダーを使用します。",
       "stackDefaultChanged": "集約のデフォルトを {{provider}} に設定しました。選択済みの集約モデルは引き続き各モデルのプロバイダーを使用します。",
       "clientConfigChanged": "クライアント設定も更新されました。更新後の設定を読み込むには {{app}} を再起動してください。",
+      "agyDesktopModelList": "Antigravity デスクトップ版で新しいモデル一覧を見るには再起動が必要です。",
       "restartHint": "{{app}} の再起動後に反映されます。",
       "failed": "切り替えに失敗しました：{{detail}}"
     },
@@ -4576,6 +4608,7 @@
       "stackOfficialNote": "公式サブスクリプションを使っている場合は、公式アカウントを既定のプロバイダーにしてください。",
       "routeNoteFile": "{{file}} のアドレスとキーを書き換えます。本物のキーは CC Switch に残り、ほかの設定は変わりません。",
       "routeNoteSwitch": "以後「ルーティング」タブでプロバイダーを変えても設定ファイルは書き換えません。",
+      "agyRouteNoteSwitch": "以後、同じプロトコルのプロバイダーに切り替えても設定ファイルは書き換えず、次のリクエストから新しいプロバイダーに送ります。Antigravity デスクトップ版で新しいモデル一覧を見るには再起動が必要です。",
       "routeNoteKeepRunning": "CC Switch を起動したままにしてください。終了時に直接接続へ書き戻し、次回起動時に再接続します。",
       "desktopRouteNoteModels": "Claude Desktop のモデル一覧がルーティング先のモデルに変わります。あとでルーティング先を変えると設定ファイルを書き換えます。",
       "desktopRouteNoteRestart": "{{app}} は起動時にしか設定を読みません。確認後に {{app}} を再起動してください。",
@@ -4599,7 +4632,10 @@
       "needsRouteTitle": "{{provider}} にはルーティングが必要です",
       "needsRouteLead": "{{provider}}：{{reason}}。直接接続で切り替えると {{app}} では使えません。",
       "switchAnyway": "それでも直接切り替える",
-      "routeAndUse": "ルーティングを開始して使う"
+      "routeAndUse": "ルーティングを開始して使う",
+      "agyStackNoteMembers": "{{names}} の計 {{count}} 個のモデルが、ccs- プレフィックス付きで Antigravity のモデル選択に表示されます。",
+      "agyStackNoteOtherProtocol": "{{names}} はデフォルトとプロトコルが異なるため、モデルは公開されません。リストには残ります。",
+      "agyLeaveStackNote": "ccs- で始まる集約モデルは Antigravity のモデル選択から消えます。集約リストは削除されず、集約モードに戻すと復活します。そのいずれかを使用中なら、通常のモデルに切り替えてください。"
     },
     "help": {
       "title": "接続モードの違い",
@@ -4642,10 +4678,13 @@
       "noModels": "モデルなし",
       "direct": "直接接続",
       "hermesManaged": "Hermes 管理",
-      "defaultModel": "既定モデル {{model}}"
+      "defaultModel": "既定モデル {{model}}",
+      "otherProtocol": "プロトコルが異なる"
     },
     "reason": {
       "noRoute": "公式サブスクリプションはルーティングを通りません。直接接続に戻すと使えます。",
+      "noRouteNoKey": "API キーを入れていないカードは直接接続のみです。",
+      "noRouteCaCert": "カスタム CA 証明書を使うカードは直接接続のみです。ルーティングは上流への接続にその証明書を使いません。",
       "noStack": "公式サブスクリプションは集約では使えません。",
       "officialStack": "公式アカウントは既定にだけでき、集約には追加できません。",
       "defaultWhileRouting": "ルーティング中は、転送先のプロバイダーがそのまま既定になります。集約に切り替えるときに別のプロバイダーを選べます。",
@@ -4653,7 +4692,11 @@
       "defaultCannotRemove": "既定のプロバイダーは削除できません。先にほかを既定にしてください。",
       "inUseCannotDelete": "使用中のプロバイダーは削除できません。先にほかへ切り替えてください。",
       "directDefaultCannotDelete": "ルーティングを終了するとこのプロバイダーに戻るため、削除できません。先に直接接続ページでほかのプロバイダーの「直接接続に戻して使う」を選んでください。",
-      "noFailover": "公式アカウントはフェイルオーバーキューに入れられません。クライアント自身のログインを使うため、ほかと交代できません。"
+      "noFailover": "公式アカウントはフェイルオーバーキューに入れられません。クライアント自身のログインを使うため、ほかと交代できません。",
+      "noFailoverProtocol": "ルーティング中のプロバイダーとプロトコルが異なるため、キューに追加できません。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
+      "otherProtocolSkipped": "ルーティング中のプロバイダーとプロトコルが異なるため、フェイルオーバーでは飛ばされます。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
+      "noStackProtocol": "デフォルトのプロバイダーとプロトコルが異なるため、集約に追加できません。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
+      "stackProtocolUnpublished": "デフォルトのプロバイダーとプロトコルが異なるため、このモデルは今は公開されません。同じプロトコルのプロバイダーをデフォルトに戻すと復活します。"
     },
     "section": {
       "queue": "キュー · 優先順（{{count}}）",
@@ -4671,7 +4714,8 @@
       "addedHelp": "追加したプロバイダーはすべて {{app}} の設定に書き込まれます。モデルは {{app}} の中で選びます。",
       "addedEmpty": "まだプロバイダーを追加していません。",
       "available": "追加できるもの · {{count}}",
-      "stackNoDefault": "既定のプロバイダーはまだありません。集約に切り替えるときに選びます。"
+      "stackNoDefault": "既定のプロバイダーはまだありません。集約に切り替えるときに選びます。",
+      "stackDefaultHelpAgy": "プレフィックスのないモデルはすべてここに送られます。追加した他のプロバイダーは ccs- プレフィックス付きで Antigravity のモデル選択に表示され、同じプロトコルのものだけが対象です。Antigravity はモデル一覧を起動時にしか読まないため、追加・削除後は再起動してください。"
     }
   },
   "routingSettings": {
@@ -4979,7 +5023,10 @@
     "viewAria": "Skills の表示",
     "viewInstalled": "インストール済み",
     "viewInstalledCount": "インストール済み {{count}}",
-    "viewDiscover": "見つける",
+    "viewRepos": "リポジトリ",
+    "countOne": "{{count}} 件の Skill",
+    "count": "{{count}} 件の Skill",
+    "countFiltered": "{{shown}} / {{count}}",
     "searchPlaceholder": "名前・フォルダー・説明・リポジトリを検索",
     "lastChecked": "前回の確認：{{when}}",
     "justNow": "たった今",
@@ -4990,11 +5037,13 @@
       "close": "閉じる"
     },
     "filter": {
+      "button": "フィルター",
+      "statusHeading": "状態",
+      "sourceHeading": "ソース",
       "all": "すべて",
       "updates": "更新あり",
       "none": "どのアプリでも無効",
-      "inApp": "{{app}} で有効",
-      "sourceButton": "ソース：{{source}}"
+      "inApp": "{{app}} で有効"
     },
     "source": {
       "local": "ローカル"
@@ -5070,8 +5119,6 @@
       "skillsShAria": "skills.sh で検索",
       "skillsShHint": "上に 2 文字以上入力し、Enter で skills.sh を検索します。",
       "skillsShNone": "skills.sh で「{{query}}」は見つかりませんでした",
-      "sourceAria": "探す場所",
-      "sourceRepos": "リポジトリ · {{count}}",
       "reload": "リポジトリを更新",
       "listLabel": "インストールできる Skill",
       "installed": "インストール済み",
@@ -5091,7 +5138,6 @@
       "onlyUninstalled": "未インストールのみ"
     },
     "repos": {
-      "buttonAll": "ソース：すべて",
       "buttonSome": "ソース：{{total}} 件中 {{count}}",
       "popoverAria": "「見つける」で使うリポジトリ",
       "enableAria": "「見つける」で {{repo}} を使う",
@@ -5301,7 +5347,10 @@
       "reauthNote": "ログイン情報が失効しているため切り替えできません",
       "addedOn": "{{date}}に追加",
       "statusLoadFailed": "Antigravity アカウントを読み込めませんでした。再試行してください。",
-      "empty": "Antigravity アカウントがまだありません。Antigravity にログイン済みのアカウントは自動的にここへ表示されます。「アカウントを追加」から agy でログインすることもできます。",
+      "empty": "Antigravity アカウントがまだありません。「アカウントを追加」から agy でログインするか、Antigravity でログイン中のアカウントを取り込めます。",
+      "uncollected": "Antigravity は現在 {{login}} でログインしています。まだここに取り込まれていません。",
+      "importCurrent": "現在のアカウントを取り込む",
+      "imported": "{{login}} を取り込みました。",
       "removeNote": "agy からはログアウトしません。agy が現在このアカウントを使っている場合、削除後もそのまま使えます。",
       "switched": "切り替えました。Antigravity が実行中の場合は、再起動すると有効になります。",
       "pendingNote": "ターミナルで agy を開きました（現在のログインは一時退避されています）。案内に従って追加するアカウントでログインすると、完了後に自動でここに追加されます。キャンセルすると元のログインが復元されます。",
@@ -5364,13 +5413,13 @@
       "runningBody": "アカウントを切り替える前や別のアカウントでログインする前に、WorkBuddy を完全に終了してください（メニューバー／トレイを含む）。終了しないと現在のログインが書き戻されます。",
       "unrecognizedTitle": "WorkBuddy の現在のアカウントを認識できません",
       "unrecognizedBody": "ログインファイルの形式が変わった可能性があり、まだ取り込めません。プロバイダー一覧で別のアカウントに切り替える前に、そのまま退避します。",
-      "notImportedTitle": "WorkBuddy の現在のアカウントはまだ取り込まれていません",
+      "notImportedTitle": "WorkBuddy は現在 {{login}} でログインしています。まだここに取り込まれていません。",
       "alreadyTitle": "現在のアカウントはすでに一覧にあります（スナップショットを更新しました）",
       "alreadyBody": "別のアカウントを追加するには：WorkBuddy を完全に終了し、「別のアカウントでログイン」をクリックします（CC Switch はこのコンピューター上で WorkBuddy をログイン画面で開くようにするだけで、サーバー側で現在のアカウントをログアウトしません）。WorkBuddy で別のアカウントにログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
       "signedOutTitle": "WorkBuddy はログインしていません",
       "signedOutBody": "WorkBuddy でログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
       "prepareNewLogin": "別のアカウントでログイン",
-      "preparedNewLogin": "現在のアカウントを取り込みました。WorkBuddy はログイン画面で開きます。別のアカウントにログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
+      "preparedNewLogin": "現在のアカウントを取り込みました。WorkBuddy はログイン画面で開きます。別のアカウントでログインすると、自動でアカウント一覧に表示されます。",
       "openApp": "WorkBuddy を開く"
     },
     "claude": {

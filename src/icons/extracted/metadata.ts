@@ -986,11 +986,20 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     keywords: ["apione", "api one", "aggregator"],
   },
-  teleai: {
-    name: "teleai",
-    displayName: "TeleAI",
+  xingchenagi: {
+    name: "xingchenagi",
+    displayName: "XingChenAGI",
     category: "ai-provider",
-    keywords: ["teleai", "天翼", "中国电信", "星辰", "xing", "telechat"],
+    keywords: [
+      "xingchenagi",
+      "xingchen",
+      "星辰",
+      "teleai",
+      "天翼",
+      "中国电信",
+      "xing",
+      "telechat",
+    ],
   },
   stringai: {
     name: "stringai",
