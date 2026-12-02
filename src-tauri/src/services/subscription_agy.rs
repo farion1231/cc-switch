@@ -138,10 +138,7 @@ impl Drop for ChildTreeGuard {
     }
 }
 
-async fn run_command_output(
-    mut command: tokio::process::Command,
-    timeout: Duration,
-) -> Result<Output, CommandExecError> {
+fn wrap_background_command(mut command: tokio::process::Command) -> CommandWrap {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -158,7 +155,14 @@ async fn run_command_output(
         flags.0 .0 = 0x0800_0000; // CREATE_NO_WINDOW
         wrapped.wrap(flags).wrap(process_wrap::tokio::JobObject);
     }
+    wrapped
+}
 
+async fn run_command_output(
+    command: tokio::process::Command,
+    timeout: Duration,
+) -> Result<Output, CommandExecError> {
+    let mut wrapped = wrap_background_command(command);
     let mut guard = ChildTreeGuard(Some(wrapped.spawn().map_err(CommandExecError::Io)?));
     let outcome = tokio::time::timeout(timeout, async {
         async fn read_to_end<A: AsyncRead + Unpin>(io: &mut Option<A>) -> std::io::Result<Vec<u8>> {
@@ -204,6 +208,20 @@ pub(crate) async fn gateway_in_use() -> bool {
     tokio::task::spawn_blocking(crate::agy_config::live_gateway_enabled)
         .await
         .unwrap_or(false)
+}
+
+/// 构造后台查询 Antigravity 额度的命令：带全局代理与自动更新禁用，固定中性工作目录，
+/// 并在 Windows 上对原生 `.exe` 清空 `PATH` 与当前目录回退以防拉起外部控制台子进程。
+fn build_usage_command(bin: &std::path::Path) -> tokio::process::Command {
+    let mut command = crate::agy_config::background_command(bin);
+    command
+        .args(["--print", "/usage", "--output-format", "json"])
+        // 只问官方登录：GUI 进程里残留的 Key 会让 agy 改走 Key 模式。
+        .env_remove("GEMINI_API_KEY")
+        .env_remove("GOOGLE_GEMINI_BASE_URL");
+    crate::agy_config::apply_neutral_current_dir(&mut command);
+    crate::agy_config::isolate_windows_background_exe(&mut command, bin);
+    command
 }
 
 fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<SubscriptionQuota> {
@@ -271,14 +289,9 @@ pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, St
             return Ok(quota);
         }
     }
-    // background_command 带上设置里的全局代理（agy 只认环境变量里的代理）；进程树的清理
+    // build_usage_command 带上设置里的全局代理并隔离后台子进程环境；进程树的清理
     // 和 Windows 隐藏窗口由 run_command_output 负责。
-    let mut command = crate::agy_config::background_command(&bin);
-    command
-        .args(["--print", "/usage", "--output-format", "json"])
-        // 只问官方登录：GUI 进程里残留的 Key 会让 agy 改走 Key 模式。
-        .env_remove("GEMINI_API_KEY")
-        .env_remove("GOOGLE_GEMINI_BASE_URL");
+    let command = build_usage_command(&bin);
     let output = match run_command_output(command, TIMEOUT).await {
         Ok(output) => output,
         Err(CommandExecError::Io(error)) => {
@@ -466,5 +479,55 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, CommandExecError::Timeout));
+    }
+
+    #[test]
+    fn usage_command_disables_auto_update_and_isolates_windows_exe() {
+        use std::ffi::OsStr;
+        use std::path::Path;
+
+        let exe_cmd = build_usage_command(Path::new(r"C:\agy\agy.exe"));
+        let std_exe = exe_cmd.as_std();
+        let envs: Vec<(&OsStr, Option<&OsStr>)> = std_exe.get_envs().collect();
+        assert!(envs.contains(&(
+            OsStr::new("AGY_CLI_DISABLE_AUTO_UPDATE"),
+            Some(OsStr::new("true"))
+        )));
+        assert!(envs.contains(&(OsStr::new("GEMINI_API_KEY"), None)));
+        assert!(envs.contains(&(OsStr::new("GOOGLE_GEMINI_BASE_URL"), None)));
+        assert!(std_exe.get_current_dir().is_some());
+
+        #[cfg(windows)]
+        {
+            assert!(envs.contains(&(
+                OsStr::new("NoDefaultCurrentDirectoryInExePath"),
+                Some(OsStr::new("1"))
+            )));
+            assert!(envs.contains(&(OsStr::new("PATH"), Some(OsStr::new("")))));
+
+            let cmd_wrapper = build_usage_command(Path::new(r"C:\agy\agy.cmd"));
+            let cmd_envs: Vec<(&OsStr, Option<&OsStr>)> = cmd_wrapper.as_std().get_envs().collect();
+            assert!(cmd_envs.contains(&(
+                OsStr::new("NoDefaultCurrentDirectoryInExePath"),
+                Some(OsStr::new("1"))
+            )));
+            assert!(!cmd_envs
+                .iter()
+                .any(|(k, _)| k.to_str().is_some_and(|s| s.eq_ignore_ascii_case("PATH"))));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wrap_background_command_preserves_create_no_window_with_job_object() {
+        use std::path::Path;
+
+        let cmd = build_usage_command(Path::new(r"C:\agy\agy.exe"));
+        let wrapped = wrap_background_command(cmd);
+        let flags = wrapped
+            .get_wrap::<process_wrap::tokio::CreationFlags>()
+            .expect("CreationFlags wrapper must be present");
+        assert_eq!(flags.0 .0, 0x0800_0000);
+        assert!(wrapped.has_wrap::<process_wrap::tokio::JobObject>());
     }
 }

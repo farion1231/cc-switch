@@ -14,7 +14,8 @@ use crate::services::subscription::SubscriptionQuota;
 
 const TOOL: &str = "agy";
 
-/// `login_surface` 的取值：终端里跑 agy（现有方式）/ Antigravity 桌面端登录。
+/// `login_surface` 的取值：ACP 应用内登录 / 终端里跑 agy / Antigravity 桌面端登录。
+pub(crate) const LOGIN_SURFACE_ACP: &str = "acp";
 pub(crate) const LOGIN_SURFACE_TERMINAL: &str = "terminal";
 pub(crate) const LOGIN_SURFACE_DESKTOP: &str = "desktop";
 
@@ -111,6 +112,20 @@ pub async fn agy_account_open_login_terminal(
 #[tauri::command]
 pub async fn agy_account_open_desktop() -> Result<(), String> {
     open_agy_desktop().await
+}
+
+/// ACP 登录（`agy acp --login`）：把用户粘贴的授权码或回调地址写进正在等待的子进程。
+#[tauri::command(rename_all = "camelCase")]
+pub async fn agy_account_submit_paste(
+    flow_id: String,
+    value: String,
+    state: tauri::State<'_, AgyAccountState>,
+) -> Result<(), String> {
+    state
+        .0
+        .submit_paste(&flow_id, &value)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// 按账号查到的额度写进托盘的缓存（托盘逐个账号显示）。不能切号的平台查的是 agy 自己的
