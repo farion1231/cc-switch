@@ -717,6 +717,23 @@ describe("AppsPage visibility column", () => {
     }
   });
 
+  it.each([false, true])(
+    "shows Desktop under an installed Antigravity CLI only when Desktop is installed (%s)",
+    async (desktopInstalled) => {
+      missing.clear();
+      mocks.agyDesktopStatus.installed = desktopInstalled;
+
+      await renderApps();
+
+      expect(rowApps("appsPage.sectionInstalled")).toContain("agy");
+      const row = card("Antigravity CLI");
+      expect(row.getAllByRole("switch")).toHaveLength(1);
+      expect(row.queryByText("Antigravity Desktop") !== null).toBe(
+        desktopInstalled,
+      );
+    },
+  );
+
   it("attaches Antigravity Desktop detection under Antigravity CLI and shares the single sidebar switch", async () => {
     vi.resetModules();
     missing.clear();
