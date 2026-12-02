@@ -771,6 +771,8 @@ export interface AdditiveInput {
   t: TFunction;
   providers: Provider[];
   isInConfig: (provider: Provider) => boolean;
+  /** 聚合统一管理视图：取消「已添加 / 可添加」分区，默认全部直接启用 */
+  aggregationManaged?: boolean;
   /** OpenCode：当前启用的 OMO / OMO Slim */
   currentOmoId?: string | null;
   currentOmoSlimId?: string | null;
@@ -987,7 +989,133 @@ function workbuddyOfficialCard(
   };
 }
 
+function buildAggregationAdditiveSections(
+  input: AdditiveInput,
+): ProviderSection[] {
+  const { app, t, providers, actions } = input;
+  const piBlocked =
+    appHas(app, "piFamily") && input.piStateUnavailable
+      ? t(`${app}.current.stateUnavailableHint`)
+      : undefined;
+
+  const items: ProviderSection["items"] = providers.map((p) => {
+    const chips: CardChip[] = [];
+    if (isAggregationProvidedProvider(p)) {
+      chips.push({
+        key: "aggregation",
+        label: t("provider.stackBadge"),
+        tone: "stack",
+      });
+    }
+
+    const managed = app === "hermes" && (input.isHermesManaged?.(p) ?? false);
+    if (managed) {
+      chips.push({
+        key: "managed",
+        label: t("providerCard.chip.hermesManaged"),
+        tone: "outline",
+        title: t("provider.managedByHermesHint"),
+      });
+    }
+    const readOnlyReason = managed
+      ? t("provider.managedByHermesHint")
+      : undefined;
+
+    const menuItems: CardMenuItem[] = [];
+    let status: CardPresentation["status"];
+    let isDefault = false;
+    let deleteDisabledReason: string | undefined = readOnlyReason ?? piBlocked;
+
+    if (app === "openclaw" || app === "opencode") {
+      isDefault = input.defaultModel?.providerId === p.id;
+      if (isDefault) {
+        status = { label: t("providerCard.status.default"), dot: "direct" };
+        chips.push({
+          key: "defaultModel",
+          label: t("providerCard.chip.defaultModel", {
+            model: input.defaultModel?.model ?? "",
+          }),
+          tone: "outline",
+        });
+      } else {
+        const models = input.defaultModelOptions?.(p) ?? [];
+        if (app === "openclaw" || models.length > 0) {
+          menuItems.push({
+            key: "setDefault",
+            label: t("providerCard.action.setDefault"),
+            onSelect: () => actions.setDefault(p, models[0]?.id),
+            submenu:
+              models.length > 1
+                ? {
+                    title: t("openclaw.selectDefaultModel"),
+                    options: models.map((model) => ({
+                      key: model.id,
+                      label: model.name?.trim() || model.id,
+                      detail:
+                        model.name?.trim() && model.name.trim() !== model.id
+                          ? model.id
+                          : undefined,
+                      onSelect: () => actions.setDefault(p, model.id),
+                    })),
+                  }
+                : undefined,
+          });
+        }
+      }
+    } else if (app === "hermes") {
+      if (p.id === input.hermesCurrentId) {
+        isDefault = true;
+        status = { label: t("providerCard.status.default"), dot: "direct" };
+      } else {
+        menuItems.push({
+          key: "setDefault",
+          label: t("providerCard.action.setDefault"),
+          onSelect: () => actions.setDefault(p),
+          disabledReason: readOnlyReason,
+        });
+      }
+    } else if (app === "kimi") {
+      if (p.id === input.kimiCurrentId) {
+        isDefault = true;
+        status = { label: t("providerCard.status.default"), dot: "direct" };
+        deleteDisabledReason = t("providerCard.reason.inUseCannotDelete");
+      } else {
+        menuItems.push({
+          key: "setDefault",
+          label: t("providerCard.action.setDefault"),
+          onSelect: () => actions.setDefault(p),
+        });
+      }
+    } else if (app === "copilot") {
+      if (p.id === input.copilotDefaultId) {
+        isDefault = true;
+        status = { label: t("providerCard.status.default"), dot: "direct" };
+        deleteDisabledReason = t("copilot.defaultCannotRemove");
+      }
+    }
+
+    return {
+      provider: p,
+      presentation: {
+        tone: isDefault ? "direct" : undefined,
+        status,
+        chips,
+        dim: managed,
+        editDisabledReason: readOnlyReason,
+        deleteDisabledReason,
+        buttons: [],
+        menuItems: menuItems.length ? menuItems : undefined,
+      },
+    };
+  });
+
+  return [{ key: "all", items }];
+}
+
 export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
+  if (input.aggregationManaged) {
+    return buildAggregationAdditiveSections(input);
+  }
   const { app, t, providers, actions } = input;
   const added: ProviderSection["items"] = [];
   const available: ProviderSection["items"] = [];

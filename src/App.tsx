@@ -1725,12 +1725,6 @@ function App() {
                   ? handleEnablePiProvider(provider, activeApp)
                   : switchProvider(provider))
               }
-              onRemoveFromConfig={
-                appHas(activeApp, "additive")
-                  ? (provider) =>
-                      setConfirmAction({ provider, action: "remove" })
-                  : undefined
-              }
               onDisableOmo={
                 activeApp === "opencode" ? handleDisableOmo : undefined
               }
@@ -1777,10 +1771,9 @@ function App() {
               aggregationOnly
               onOpenAggregation={() => openPage("aggregation")}
               onSwitch={(provider) => void switchProvider(provider)}
-              onRemoveFromConfig={
-                appHas(activeApp, "additive")
-                  ? (provider) =>
-                      setConfirmAction({ provider, action: "remove" })
+              onSetAsDefault={
+                activeApp === "kimi"
+                  ? (provider) => void switchProvider(provider)
                   : undefined
               }
             />

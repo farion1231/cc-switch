@@ -926,41 +926,39 @@ describe("App integration with MSW", () => {
     );
   });
 
-  it("refreshes Oh My Pi provider membership after removing it from live config", async () => {
+  it("deletes aggregation-managed Oh My Pi provider cleanly and ignores legacy remove-from-live", async () => {
     localStorage.setItem("cc-switch-last-app", "omp");
-    let liveConfigManaged = true;
-    let providerRequests = 0;
+    let present = true;
+    const deleteCalls: unknown[] = [];
     server.use(
       http.post("http://tauri.local/get_pi_current_state", () =>
         HttpResponse.json({
-          enabledProviderIds: liveConfigManaged ? ["agg-custom"] : [],
+          enabledProviderIds: present ? ["agg-custom"] : [],
           defaultProviderId: null,
         }),
       ),
       http.post("http://tauri.local/get_providers", async ({ request }) => {
         const { app } = (await request.json()) as { app: string };
         if (app !== "omp") return;
-        providerRequests += 1;
-        return HttpResponse.json({
-          "agg-custom": {
-            id: "agg-custom",
-            name: "Custom Oh My Pi",
-            settingsConfig: {},
-            meta: { liveConfigManaged },
-          },
-        });
+        return HttpResponse.json(
+          present
+            ? {
+                "agg-custom": {
+                  id: "agg-custom",
+                  name: "Custom Oh My Pi",
+                  settingsConfig: {},
+                  meta: { liveConfigManaged: true },
+                },
+              }
+            : {},
+        );
       }),
-      http.post(
-        "http://tauri.local/remove_provider_from_live_config",
-        async ({ request }) => {
-          expect(await request.json()).toEqual({
-            id: "agg-custom",
-            app: "omp",
-          });
-          liveConfigManaged = false;
-          return HttpResponse.json(true);
-        },
-      ),
+      http.post("http://tauri.local/delete_provider", async ({ request }) => {
+        const payload = await request.json();
+        deleteCalls.push(payload);
+        present = false;
+        return HttpResponse.json(true);
+      }),
     );
 
     const { default: App } = await import("@/App");
@@ -968,25 +966,22 @@ describe("App integration with MSW", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("provider-list")).toHaveTextContent(
-        '"liveConfigManaged":true',
+        "Custom Oh My Pi",
       ),
     );
-    const requestsBeforeRemoval = providerRequests;
+    // 聚合直管的累加式应用不再区分「已添加/可添加」，点击 remove 不弹出仅移出 live 的确认框
     fireEvent.click(screen.getByText("remove"));
+    expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("delete"));
     fireEvent.click(screen.getByText("confirm-delete"));
 
     await waitFor(() =>
       expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument(),
     );
-    expect(liveConfigManaged).toBe(false);
+    expect(deleteCalls).toEqual([{ id: "agg-custom", app: "omp" }]);
     await waitFor(() =>
-      expect(screen.getByTestId("provider-list")).toHaveTextContent(
-        '"liveConfigManaged":false',
-      ),
-    );
-    expect(providerRequests).toBeGreaterThan(requestsBeforeRemoval);
-    expect(screen.getByTestId("provider-list")).toHaveTextContent(
-      "Custom Oh My Pi",
+      expect(screen.getByTestId("provider-list").textContent).toBe("{}"),
     );
   });
 
@@ -1068,7 +1063,7 @@ describe("App integration with MSW", () => {
     expect(await screen.findByText("nav.auth")).toBeInTheDocument();
   });
 
-  it("warns without blocking when removing Pi's global default provider", async () => {
+  it("warns without blocking when deleting Pi's global default provider", async () => {
     localStorage.setItem("cc-switch-last-app", "pi");
     setProviders("pi", {
       "universal-custom": {
@@ -1102,7 +1097,7 @@ describe("App integration with MSW", () => {
         "Custom Pi",
       ),
     );
-    fireEvent.click(screen.getByText("remove"));
+    fireEvent.click(screen.getByText("delete"));
 
     expect(screen.getByTestId("confirm-message")).toHaveTextContent(
       "confirm.piDefaultProviderWarning",

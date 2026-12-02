@@ -2069,11 +2069,6 @@ async fn save_synced_provider_for_app(
         .db
         .get_provider_by_id(&provider.id, target_app)
         .map_err(|e| e.to_string())?;
-    let was_live_managed = existing
-        .as_ref()
-        .and_then(|p| p.meta.as_ref())
-        .and_then(|m| m.live_config_managed)
-        .unwrap_or(false);
 
     if let Some(existing) = existing {
         // 保留已有应用内排序和用户自定义元数据（如 endpoints / usage_script）
@@ -2111,6 +2106,13 @@ async fn save_synced_provider_for_app(
         }
     }
 
+    if target_app.spec().additive {
+        provider
+            .meta
+            .get_or_insert_with(Default::default)
+            .live_config_managed = Some(true);
+    }
+
     let provider_id = provider.id.clone();
     state
         .db
@@ -2124,29 +2126,10 @@ async fn save_synced_provider_for_app(
         }
     }
 
-    // 正在使用或处于聚合模式开启状态的累加式应用，自动启用并写入 live 配置
+    // 累加式应用默认直接写入 live 配置，不再区分"已添加/可添加"
     if target_app.spec().additive {
-        let agg_enabled = crate::settings::get_settings().enable_stack_mode;
-        if agg_enabled || (was_live_managed && additive_app_has_live_config(target_app)) {
-            let mut managed_provider = provider.clone();
-            if agg_enabled
-                && managed_provider
-                    .meta
-                    .as_ref()
-                    .and_then(|m| m.live_config_managed)
-                    != Some(true)
-            {
-                managed_provider
-                    .meta
-                    .get_or_insert_with(Default::default)
-                    .live_config_managed = Some(true);
-                if let Err(e) = state.db.save_provider(target_app, &managed_provider) {
-                    warning = Some(format!("{} 更新启用状态失败: {e}", target_app.as_str()));
-                }
-            }
-            if let Err(e) = sync_additive_child_live(state, target_app, &managed_provider) {
-                warning = Some(format!("{} 更新配置文件失败: {e}", target_app.as_str()));
-            }
+        if let Err(e) = sync_additive_child_live(state, target_app, &provider) {
+            warning = Some(format!("{} 更新配置文件失败: {e}", target_app.as_str()));
         }
     } else {
         let is_current = crate::mode::current::provider_for(
@@ -2397,6 +2380,55 @@ pub fn repair_synced_providers_direct_format(state: &AppState) {
     if repaired > 0 {
         log::info!("已将 {repaired} 条历史聚合同步供应商自动转换为目标应用原生直连格式");
     }
+
+    let mut additive_repaired = 0usize;
+    for app in AppType::ALL {
+        if !app.spec().additive {
+            continue;
+        }
+        let providers = match state.db.get_all_providers(&app) {
+            Ok(map) => map,
+            Err(err) => {
+                log::warn!(
+                    "读取 {} 供应商列表以默认写入 live 配置失败: {err}",
+                    app.as_str()
+                );
+                continue;
+            }
+        };
+        for (id, mut provider) in providers {
+            if !is_generated_sync_id(&id) {
+                continue;
+            }
+            if provider.meta.as_ref().and_then(|m| m.live_config_managed) == Some(true) {
+                continue;
+            }
+            provider
+                .meta
+                .get_or_insert_with(Default::default)
+                .live_config_managed = Some(true);
+            if let Err(err) = state.db.save_provider(&app, &provider) {
+                log::warn!(
+                    "保存默认启用状态后的 {} 同步供应商 {} 失败: {err}",
+                    app.as_str(),
+                    id
+                );
+                continue;
+            }
+            if let Err(err) = sync_additive_child_live(state, &app, &provider) {
+                log::warn!(
+                    "启动时默认同步 {} 同步供应商 {} 到配置文件失败: {err}",
+                    app.as_str(),
+                    id
+                );
+            }
+            additive_repaired += 1;
+        }
+    }
+
+    if additive_repaired > 0 {
+        log::info!("已将 {additive_repaired} 条历史累加式同步供应商默认添加到 live 配置");
+    }
 }
 
 fn can_join_stack_for_route(state: &AppState, app: &AppType, candidate: &Provider) -> bool {
@@ -2432,26 +2464,6 @@ async fn ensure_in_stack(state: &AppState, app: &AppType, provider_id: &str) -> 
         .await
         .map(|_| ())
         .map_err(|e| e.message)
-}
-
-fn additive_app_has_live_config(app: &AppType) -> bool {
-    match app {
-        AppType::OpenCode => {
-            crate::opencode_config::get_opencode_config_path().is_ok_and(|p| p.exists())
-        }
-        AppType::OpenClaw => crate::openclaw_config::get_openclaw_config_path().exists(),
-        AppType::Hermes => crate::hermes_config::get_hermes_config_path().exists(),
-        AppType::Pi => crate::pi_config::get_pi_models_path().is_ok_and(|p| p.exists()),
-        AppType::Omp => crate::omp_config::get_omp_models_path().is_ok_and(|p| p.exists()),
-        AppType::Kimi => crate::kimi_config::config_path().exists(),
-        AppType::Copilot => crate::copilot_config::providers_path().exists(),
-        AppType::Mcode => crate::mcode_config::config_path().exists(),
-        AppType::Dsh => crate::dsh_config::config_path().exists(),
-        AppType::WorkBuddy => crate::workbuddy_config::config_path().exists(),
-        AppType::Codebuddy => crate::codebuddy_config::config_path().exists(),
-        AppType::ZCode => crate::zcode_config::get_zcode_provider_config_path().exists(),
-        _ => false,
-    }
 }
 
 fn sync_additive_child_live(
@@ -3823,13 +3835,21 @@ mod tests {
                     .is_some(),
                 "universal codex child must exist in DB"
             );
+            let pi_child = state
+                .db
+                .get_provider_by_id(&pi_child_id, &AppType::Pi)
+                .expect("query pi")
+                .expect("universal pi child must exist in DB");
+            assert_eq!(
+                pi_child.meta.as_ref().and_then(|m| m.live_config_managed),
+                Some(true),
+                "additive synced child must be marked live_config_managed=true even when agg_enabled={agg_enabled}"
+            );
             assert!(
-                state
-                    .db
-                    .get_provider_by_id(&pi_child_id, &AppType::Pi)
-                    .expect("query pi")
-                    .is_some(),
-                "universal pi child must exist in DB"
+                crate::pi_config::read_pi_native_providers()
+                    .expect("read pi live")
+                    .contains_key(&pi_child_id),
+                "additive synced child must be written to live config by default (agg_enabled={agg_enabled})"
             );
         }
     }
@@ -4077,5 +4097,75 @@ mod tests {
         assert!(crate::zcode_config::get_providers()
             .unwrap()
             .contains_key(&zcode_id));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn repair_synced_providers_enables_and_syncs_additive_children_by_default() {
+        let _home = AggTestHome::new();
+        let db = std::sync::Arc::new(crate::database::Database::memory().expect("in-memory db"));
+        let state = AppState::new(db);
+
+        let stale_pi = Provider::with_id(
+            "universal-pi-u1".to_string(),
+            "Relay".to_string(),
+            json!({
+                "baseUrl": "https://api.example.com/v1",
+                "apiKey": "sk-pi",
+                "api": "openai-completions",
+                "models": [{ "id": "gpt-4o", "name": "gpt-4o" }]
+            }),
+            Some("aggregator".to_string()),
+        );
+        let manual_pi = Provider::with_id(
+            "manual-pi".to_string(),
+            "Manual Pi".to_string(),
+            json!({
+                "baseUrl": "https://manual.example.com/v1",
+                "apiKey": "sk-manual",
+                "api": "openai-completions",
+                "models": [{ "id": "gpt-4o", "name": "gpt-4o" }]
+            }),
+            None,
+        );
+        state
+            .db
+            .save_provider(&AppType::Pi, &stale_pi)
+            .expect("save stale pi");
+        state
+            .db
+            .save_provider(&AppType::Pi, &manual_pi)
+            .expect("save manual pi");
+
+        repair_synced_providers_direct_format(&state);
+
+        let repaired_pi = state
+            .db
+            .get_provider_by_id("universal-pi-u1", &AppType::Pi)
+            .unwrap()
+            .expect("repaired pi");
+        assert_eq!(
+            repaired_pi
+                .meta
+                .as_ref()
+                .and_then(|m| m.live_config_managed),
+            Some(true)
+        );
+        let live_pi = crate::pi_config::read_pi_native_providers().expect("read pi live");
+        assert!(live_pi.contains_key("universal-pi-u1"));
+        assert!(!live_pi.contains_key("manual-pi"));
+
+        let untouched_manual = state
+            .db
+            .get_provider_by_id("manual-pi", &AppType::Pi)
+            .unwrap()
+            .expect("manual pi");
+        assert_eq!(
+            untouched_manual
+                .meta
+                .as_ref()
+                .and_then(|m| m.live_config_managed),
+            None
+        );
     }
 }

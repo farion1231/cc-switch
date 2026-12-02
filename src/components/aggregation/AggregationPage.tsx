@@ -138,6 +138,7 @@ export function AggregationPage({
         queryKey: ["openclaw", "liveProviderIds"],
       }),
       queryClient.invalidateQueries({ queryKey: ["hermes"] }),
+      queryClient.invalidateQueries({ queryKey: ["zcode"] }),
     ]);
   };
 

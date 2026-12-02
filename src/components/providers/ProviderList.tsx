@@ -375,10 +375,14 @@ export function ProviderList({
 
   const searchKeyword = isSearchOpen ? searchTerm.trim().toLowerCase() : "";
 
-  // DSH 登录了 DeepSeek 账号时，「已添加」最前面画一张官方账号卡（不是供应商行，见 DshAccountCard）
-  const { data: dshAccount } = useDshAccountStatus(appId === "dsh");
+  // DSH 登录了 DeepSeek 账号时，「已添加」最前面画一张官方账号卡（聚合直管视图下已由上方 OfficialAccountsPanel 展示，不重复绘制）
+  const { data: dshAccount } = useDshAccountStatus(
+    appId === "dsh" && !aggregationOnly,
+  );
   const dshAccountCard =
-    appId === "dsh" && dshAccount?.signedIn ? dshAccount : null;
+    !aggregationOnly && appId === "dsh" && dshAccount?.signedIn
+      ? dshAccount
+      : null;
   const showDshAccountCard = Boolean(
     dshAccountCard &&
       (!searchKeyword ||
@@ -453,6 +457,7 @@ export function ProviderList({
       t,
       providers: filteredProviders,
       isInConfig,
+      aggregationManaged: aggregationOnly,
       currentOmoId,
       currentOmoSlimId,
       defaultModel:
@@ -513,6 +518,7 @@ export function ProviderList({
     t,
     sortedProviders,
     filteredProviders,
+    aggregationOnly,
     onSwitch,
     onOpenTerminal,
     openclawDefaultModel?.primary,
@@ -596,7 +602,10 @@ export function ProviderList({
     />
   );
 
-  if (isLoading || (isLiveMembershipPending && sortedProviders.length > 0)) {
+  if (
+    isLoading ||
+    (!aggregationOnly && isLiveMembershipPending && sortedProviders.length > 0)
+  ) {
     return (
       <div className="space-y-2">
         {[0, 1, 2].map((index) => (
