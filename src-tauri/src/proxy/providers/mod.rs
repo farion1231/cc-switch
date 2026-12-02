@@ -16,69 +16,47 @@ mod auth;
 mod claude;
 mod claude_reasoning;
 mod codex;
-pub(crate) mod codex_chat_common;
-pub mod codex_chat_history;
-mod codex_chat_tool_history;
-pub(crate) mod codex_compaction;
 pub mod codex_oauth_auth;
-pub(crate) mod codex_responses_arguments;
-pub(crate) mod codex_responses_sse;
 pub mod copilot_auth;
 pub mod copilot_auto;
 pub mod copilot_model_map;
-pub(crate) mod copilot_responses;
 mod gemini;
-pub(crate) mod gemini_schema;
-pub mod gemini_shadow;
-pub(crate) mod inline_think;
-pub(crate) mod reasoning_bridge;
-pub(crate) mod responses_late_arguments;
-pub mod streaming;
-pub mod streaming_codex_anthropic;
-pub mod streaming_codex_chat;
-pub mod streaming_gemini;
-pub mod streaming_responses;
-pub mod transform;
-pub mod transform_codex_anthropic;
-pub mod transform_codex_chat;
-pub mod transform_codex_chat_gemini_schema;
-pub mod transform_codex_chat_moonshot_schema;
-pub mod transform_codex_responses_kimi_history;
-pub mod transform_codex_responses_namespace;
-pub mod transform_codex_responses_reorder;
-pub mod transform_codex_responses_xai_sanitize;
-pub mod transform_gemini;
-pub mod transform_responses;
 pub mod xai_oauth_auth;
+
+// Pure provider transform, streaming, and schema codec modules extracted to
+// `cc-switch-proxy-codec`.
+pub(crate) use cc_switch_proxy_codec::providers::codex_chat_common;
+pub use cc_switch_proxy_codec::providers::codex_chat_history;
+pub(crate) use cc_switch_proxy_codec::providers::codex_compaction;
+pub(crate) use cc_switch_proxy_codec::providers::codex_responses_arguments;
+pub(crate) use cc_switch_proxy_codec::providers::codex_responses_sse;
+pub(crate) use cc_switch_proxy_codec::providers::copilot_responses;
+pub use cc_switch_proxy_codec::providers::gemini_shadow;
+#[cfg(test)]
+pub(crate) use cc_switch_proxy_codec::providers::reasoning_bridge;
+pub(crate) use cc_switch_proxy_codec::providers::responses_late_arguments;
+pub use cc_switch_proxy_codec::providers::streaming;
+pub use cc_switch_proxy_codec::providers::streaming_codex_anthropic;
+pub use cc_switch_proxy_codec::providers::streaming_codex_chat;
+pub use cc_switch_proxy_codec::providers::streaming_gemini;
+pub use cc_switch_proxy_codec::providers::streaming_responses;
+pub use cc_switch_proxy_codec::providers::transform;
+pub use cc_switch_proxy_codec::providers::transform_codex_anthropic;
+pub use cc_switch_proxy_codec::providers::transform_codex_chat;
+pub use cc_switch_proxy_codec::providers::transform_codex_chat_gemini_schema;
+pub use cc_switch_proxy_codec::providers::transform_codex_chat_moonshot_schema;
+pub use cc_switch_proxy_codec::providers::transform_codex_responses_kimi_history;
+pub use cc_switch_proxy_codec::providers::transform_codex_responses_namespace;
+pub use cc_switch_proxy_codec::providers::transform_codex_responses_reorder;
+pub use cc_switch_proxy_codec::providers::transform_codex_responses_xai_sanitize;
+pub use cc_switch_proxy_codec::providers::transform_gemini;
+pub use cc_switch_proxy_codec::providers::transform_responses;
 
 use crate::app_config::AppType;
 
-pub const CHATGPT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api/codex";
-pub const XAI_API_BASE_URL: &str = "https://api.x.ai/v1";
-
-/// 上游是不是 Mistral 官方 API。只认 `api.mistral.ai` 这个主机：名字、路径或
-/// 模型名里带 "mistral" 的中转站不算，它们照各自的协议处理。
-pub fn is_mistral_api(base_url: &str) -> bool {
-    url::Url::parse(base_url).is_ok_and(|url| url.host_str() == Some("api.mistral.ai"))
-}
-
-/// 上游主机是 `suffixes` 里的某一个，或是它的子域名（按标签边界比，不按子串）。
-/// 解析不了或没有主机时为 false。
-fn url_host_is_or_under(base_url: &str, suffixes: &[&str]) -> bool {
-    let Ok(url) = url::Url::parse(base_url.trim()) else {
-        return false;
-    };
-    let Some(host) = url.host_str() else {
-        return false;
-    };
-    let host = host.to_ascii_lowercase();
-    suffixes.iter().any(|suffix| {
-        host == *suffix
-            || host
-                .strip_suffix(suffix)
-                .is_some_and(|prefix| prefix.ends_with('.'))
-    })
-}
+pub use cc_switch_proxy_codec::providers::{
+    is_mistral_api, CHATGPT_CODEX_BASE_URL, XAI_API_BASE_URL,
+};
 
 // 公开导出
 pub use adapter::ProviderAdapter;
@@ -143,26 +121,4 @@ pub fn get_adapter(app_type: &AppType) -> Option<Box<dyn ProviderAdapter>> {
         | AppType::Codebuddy => return None,
         AppType::ZCode => return None,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mistral_api_is_only_the_official_host() {
-        // 官方域名（含带路径 / 大小写差异 / 首尾空白的写法）。
-        assert!(is_mistral_api("https://api.mistral.ai/v1"));
-        assert!(is_mistral_api("https://api.mistral.ai"));
-        assert!(is_mistral_api("https://API.MISTRAL.AI/v1/chat/completions"));
-        assert!(is_mistral_api(" https://api.mistral.ai/v1\n"));
-
-        // 其他网关、相似域名、路径里带官方域名的中转、非法 URL 都不算。
-        assert!(!is_mistral_api("https://api.deepseek.com"));
-        assert!(!is_mistral_api("https://api.mistral.ai.example/v1"));
-        assert!(!is_mistral_api("https://relay.example/api.mistral.ai"));
-        assert!(!is_mistral_api("https://mistral-relay.example/v1"));
-        assert!(!is_mistral_api("not a url"));
-        assert!(!is_mistral_api(""));
-    }
 }

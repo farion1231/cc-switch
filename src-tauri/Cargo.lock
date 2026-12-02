@@ -780,6 +780,7 @@ dependencies = [
  "brotli 7.0.0",
  "bytes",
  "cc-switch-core",
+ "cc-switch-proxy-codec",
  "chrono",
  "dirs 5.0.1",
  "flate2",
@@ -861,6 +862,34 @@ dependencies = [
  "thiserror 2.0.18",
  "toml 0.8.23",
  "url",
+]
+
+[[package]]
+name = "cc-switch-proxy-codec"
+version = "4.0.46"
+dependencies = [
+ "aho-corasick",
+ "async-stream",
+ "axum",
+ "base64 0.22.1",
+ "brotli 7.0.0",
+ "bytes",
+ "cc-switch-core",
+ "chrono",
+ "flate2",
+ "futures",
+ "http",
+ "log",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.18",
+ "tokio",
+ "toml 0.8.23",
+ "url",
+ "uuid",
+ "zstd",
 ]
 
 [[package]]

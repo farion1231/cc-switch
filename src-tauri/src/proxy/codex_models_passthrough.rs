@@ -330,9 +330,10 @@ mod tests {
         let response = forward(&upstream, &uri, &headers).await.expect("forwarded");
         assert_eq!(response.headers().get("content-encoding").unwrap(), "gzip");
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        let plain = crate::proxy::content_encoding::decompress_body("gzip", &bytes)
-            .unwrap()
-            .unwrap();
+        let plain =
+            crate::proxy::content_encoding::decompress_body_with_limit("gzip", &bytes, 1024 * 1024)
+                .unwrap()
+                .unwrap();
         let body: Value = serde_json::from_slice(&plain).unwrap();
         assert_eq!(body["headers"]["accept-encoding"], "gzip, br");
     }
