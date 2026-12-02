@@ -105,8 +105,11 @@ impl RequestForwarder {
                 // 解析一次系统代理，系统代理在运行期退出/更换端口后，缓存的客户端仍会
                 // 往旧地址建 CONNECT 隧道，表现为持续 Connection refused。重建客户端
                 // 拿到当前系统代理状态后重试一次。
+                // 连接超时同样满足 is_connect()（连接器内部失败），但上游丢包不可达
+                // 与系统代理无关，重试只会把 failover 前的等待翻倍，故排除 is_timeout()。
                 Err(err)
                     if err.is_connect()
+                        && !err.is_timeout()
                         && upstream_proxy_url.is_none()
                         && !crate::proxy::http_client::is_loopback_url(url) =>
                 {
@@ -137,6 +140,11 @@ impl RequestForwarder {
                                     send_timeout.as_secs()
                                 ))
                             })?
+                    } else if let Some(at) = effective_deadline {
+                        // 重试仍受原始截止时间约束，不重新获得完整的 send_timeout
+                        tokio::time::timeout_at(at, retry_send).await.map_err(|_| {
+                            ProxyError::Timeout("Copilot Auto request deadline elapsed".into())
+                        })?
                     } else {
                         retry_send.await
                     };
