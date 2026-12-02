@@ -16,6 +16,88 @@ import type { ToolVersions } from "./appsPageTestHelpers";
 import userEvent from "@testing-library/user-event";
 
 describe("AppsPage install commands", () => {
+  it.each(["Macintosh", "Windows NT 10.0", "X11; Linux x86_64"])(
+    "offers ZCode desktop downloads without a CLI environment picker on %s",
+    async (userAgent) => {
+      const platform = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue(userAgent);
+      try {
+        mocks.getConfigStatus.mockImplementation(async (app?: string) => ({
+          exists: app !== "zcode",
+          path: `/home/me/.${app}`,
+        }));
+        const user = userEvent.setup();
+        await renderApps();
+        await user.click(
+          card("ZCode").getByRole("button", { name: "settings.toolInstall" }),
+        );
+        const dialog = within(screen.getByRole("dialog"));
+        expect(dialog.getByRole("heading", { name: "ZCode" })).toBeVisible();
+        expect(
+          dialog.getByText(
+            userAgent.includes("Windows")
+              ? "Windows"
+              : userAgent.includes("Linux")
+                ? "Linux"
+                : "macOS",
+          ),
+        ).toBeVisible();
+        expect(dialog.queryByRole("button", { name: "WSL" })).toBeNull();
+        expect(
+          dialog.queryByRole("button", { name: /^common.copy/ }),
+        ).toBeNull();
+        expect(
+          dialog.queryByRole("button", { name: "settings.toolInstall" }),
+        ).toBeNull();
+        await user.click(
+          dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
+        );
+        expect(mocks.openExternal).toHaveBeenLastCalledWith(
+          "https://zcode.z.ai/#all-downloads",
+        );
+        await user.click(
+          dialog.getByRole("button", {
+            name: "appsPage.installDownload Desktop downloads",
+          }),
+        );
+        expect(mocks.openExternal).toHaveBeenLastCalledWith(
+          "https://zcode.z.ai/docs/install",
+        );
+        expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+        expect(mocks.getInstallManagerAvailability).not.toHaveBeenCalled();
+      } finally {
+        platform.mockRestore();
+      }
+    },
+    15000,
+  );
+
+  it("keeps ZCode downloads available without treating configuration as an installation", async () => {
+    const user = userEvent.setup();
+    await renderApps();
+    expect(
+      card("ZCode").getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeEnabled();
+    await openInstallCommands(user);
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getByRole("searchbox"), "zCoDe");
+    await user.click(dialog.getByRole("button", { name: "ZCode" }));
+    expect(dialog.queryByText("appsPage.installAlreadyInstalled")).toBeNull();
+    expect(
+      dialog.queryByText("appsPage.installedFromOfficialClient"),
+    ).toBeNull();
+    expect(
+      dialog.getByRole("button", {
+        name: "appsPage.installDownload Desktop downloads",
+      }),
+    ).toBeVisible();
+    for (const [tools] of mocks.probeToolInstallations.mock.calls) {
+      expect(tools).not.toContain("zcode");
+    }
+    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+  });
+
   it("copies only the selected application's manual command and switches installation methods", async () => {
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     mocks.getToolVersions.mockImplementation(async (tools: string[]) =>

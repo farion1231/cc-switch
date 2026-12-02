@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { isPrereleaseVersion } from "@/lib/version";
 import {
   getInstallChannels,
+  isDesktopInstallApp,
   OFFICIAL_INSTALL_PAGES,
   type InstallApp,
 } from "./installCommands";
@@ -36,15 +37,14 @@ import {
 const PLATFORM_LABELS = { macos: "macOS", windows: "Windows", linux: "Linux" };
 
 const installAppId = (app: InstallApp) =>
-  app === "workbuddy" || app === "claude-desktop" ? app : TOOL_APP_IDS[app];
+  isDesktopInstallApp(app) ? app : TOOL_APP_IDS[app];
 const installAppName = (app: InstallApp) =>
-  app === "workbuddy" || app === "claude-desktop"
-    ? APP_DISPLAY_NAME[app]
-    : toolDisplayName(app);
+  isDesktopInstallApp(app) ? APP_DISPLAY_NAME[app] : toolDisplayName(app);
 const INSTALL_APPS: InstallApp[] = [
   ...TOOL_NAMES,
   "workbuddy",
   "claude-desktop",
+  "zcode",
 ];
 INSTALL_APPS.sort((left, right) =>
   installAppName(left).localeCompare(installAppName(right), "en"),
@@ -103,8 +103,7 @@ export function InstallCommandsDialog({
     installAppName(name).toLowerCase().includes(query),
   );
   const environment = toolVersionByName.get(tool);
-  const canSelectEnvironment =
-    isWindows() && tool !== "workbuddy" && tool !== "claude-desktop";
+  const canSelectEnvironment = isWindows() && !isDesktopInstallApp(tool);
   const waitingForEnvironment =
     canSelectEnvironment && !environment && !manualEnvironment;
   const isWsl = manualEnvironment
@@ -145,10 +144,9 @@ export function InstallCommandsDialog({
           environment?.installed_but_broken ||
           environment?.desktop_installation,
       ));
-  const report =
-    tool === "workbuddy" || tool === "claude-desktop"
-      ? undefined
-      : installationReports?.[tool];
+  const report = isDesktopInstallApp(tool)
+    ? undefined
+    : installationReports?.[tool];
   const desktopCliReport = useDesktopCliInstallations(
     tool,
     lastCheckedAt,

@@ -2,7 +2,13 @@ import installers from "@/config/appInstallers.json";
 import type { InstallMethod } from "@/lib/api/settings";
 import type { ToolName } from "./useToolManagement";
 
-export type InstallApp = ToolName | "workbuddy" | "claude-desktop";
+export type DesktopInstallApp = "workbuddy" | "claude-desktop" | "zcode";
+export type InstallApp = ToolName | DesktopInstallApp;
+
+export const isDesktopInstallApp = (
+  app: InstallApp,
+): app is DesktopInstallApp =>
+  app === "workbuddy" || app === "claude-desktop" || app === "zcode";
 
 export type InstallPlatform = "macos" | "linux" | "windows";
 
@@ -73,6 +79,7 @@ export const OFFICIAL_INSTALL_PAGES: Record<
     global: "https://www.workbuddy.ai/",
   },
   "claude-desktop": "https://claude.com/download",
+  zcode: "https://zcode.z.ai/#all-downloads",
   copilot:
     "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
 };
@@ -89,6 +96,9 @@ const channels: Record<InstallApp, PlatformChannels> = {
   },
   workbuddy: {},
   "claude-desktop": {},
+  zcode: {
+    all: [guide("Desktop downloads", "https://zcode.z.ai/docs/install")],
+  },
   claude: {
     all: [packageChannel("claude", "npm", "npm")],
     linux: [

@@ -89,7 +89,11 @@ import {
 } from "@/components/settings/ToolInstallRow";
 import { ToolErrorMessage } from "@/components/settings/ToolErrorMessage";
 import { ToolUninstallConfirmDialog } from "./ToolUninstallConfirmDialog";
-import type { InstallApp } from "./installCommands";
+import {
+  isDesktopInstallApp,
+  type DesktopInstallApp,
+  type InstallApp,
+} from "./installCommands";
 import "./appsPage.css";
 import { InstallCommandsDialog } from "./InstallCommandsDialog";
 import { ManualUninstallDialog } from "./ManualUninstallDialog";
@@ -244,7 +248,7 @@ export function AppsPage() {
   });
 
   const installFromChannel = async (app: InstallApp, method: InstallMethod) => {
-    if (app === "workbuddy") return;
+    if (app === "workbuddy" || app === "zcode") return;
     if (app !== "claude-desktop") {
       await tools.handleRunToolAction([app], "install", {
         installMethod: method,
@@ -505,7 +509,7 @@ export function AppsPage() {
     );
   };
 
-  const desktopInstallButton = (app: "workbuddy" | "claude-desktop") => (
+  const desktopInstallButton = (app: DesktopInstallApp) => (
     <Button
       variant="neutral"
       size="compact"
@@ -597,6 +601,8 @@ export function AppsPage() {
           </span>
         }
         visibility={visibilitySwitch("zcode")}
+        // Configuration may outlive the desktop client; keep downloads available.
+        action={desktopInstallButton("zcode")}
       />
     ) : row.kind === "workbuddy" ? (
       <AppRow
@@ -926,21 +932,18 @@ export function AppsPage() {
           officialClaudeDesktop={Boolean(officialClaude)}
           officialWorkbuddy={Boolean(officialWorkbuddy)}
           isAppInstalled={(app) => {
-            const id =
-              app === "workbuddy" || app === "claude-desktop"
-                ? app
-                : TOOL_APP_IDS[app];
+            if (app === "zcode") return false;
+            const id = isDesktopInstallApp(app) ? app : TOOL_APP_IDS[app];
             return rowInstalled(ROW_BY_APP[id]) === true;
           }}
           onInstall={installFromChannel}
           isInstallBusy={(app) =>
             app === "claude-desktop"
               ? desktopInstalling
-              : app !== "workbuddy" && tools.busyTools.has(app)
+              : !isDesktopInstallApp(app) && tools.busyTools.has(app)
           }
           isInstallQueued={(app) =>
-            app !== "claude-desktop" &&
-            app !== "workbuddy" &&
+            !isDesktopInstallApp(app) &&
             tools.toolProgress.get(app)?.stage === "queued"
           }
         />
