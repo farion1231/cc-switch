@@ -53,7 +53,7 @@
   },
   "firstRunNotice": {
     "title": "CC Switch에 오신 것을 환영합니다",
-    "bodyDefault": "CC Switch를 사용하면 Claude Code, Codex, Gemini CLI 등 AI 코딩 도구의 공급자를 클릭 한 번으로 전환하고 MCP, Skills, 세션을 한곳에서 관리할 수 있습니다.",
+    "bodyDefault": "CC Switch를 사용하면 Claude Code, Codex, Gemini CLI 등 AI 코딩 도구의 공급자를 클릭 한 번으로 전환하고 MCP, 스킬, 플러그인, 세션을 한곳에서 관리할 수 있습니다.",
     "bodyBackup": "이러한 도구를 이미 설정해 두셨다면 CC Switch가 기존 구성을 ‘default’라는 공급자로 자동 저장해 두었으므로 기존 설정을 잃을 걱정 없이 안심하고 사용해 보세요.",
     "bodyOfficial": "‘공식(Official)’ 프리셋도 함께 제공되므로 언제든지 공식 기본 설정으로 돌아갈 수 있습니다. 전환할 때마다 현재 설정을 ‘default’에 자동 백업하므로 자유롭게 오갈 수 있습니다."
   },
@@ -86,12 +86,12 @@
       "routeTitle": "라우팅",
       "routeDesc": "이 기기의 로컬 라우팅 서비스를 거쳐 요청을 전달하며, 즉시 전환, 대기열 기반 장애 조치 및 사용량 기록을 지원합니다.",
       "stackTitle": "통합",
-      "stackDesc": "Claude Code, Codex 및 Claude Desktop에서는 상단 탭에서 바로 ‘통합’으로 전환하여 여러 공급자의 모델을 모델 목록에 함께 표시할 수 있습니다.",
-      "unavailable": "현재 앱은 연결 모드 전환을 지원하지 않습니다. Claude Code, Codex, Gemini CLI, Grok Build 또는 Claude Desktop을 선택하면 페이지 상단에 모드 탭이 나타납니다."
+      "stackDesc": "Claude Code, Codex, Antigravity 및 Claude Desktop에서는 상단 탭에서 바로 ‘통합’으로 전환하여 여러 공급자의 모델을 모델 목록에 함께 표시할 수 있습니다.",
+      "unavailable": "현재 앱은 연결 모드 전환을 지원하지 않습니다. Claude Code, Codex, Gemini CLI, Grok Build, Antigravity 또는 Claude Desktop을 선택하면 페이지 상단에 모드 탭이 나타납니다."
     },
     "shared": {
-      "title": "MCP·Skills·프롬프트·세션",
-      "body": "MCP, Skills, 프롬프트 페이지에서 공용 설정을 한곳에서 관리하고 항목별로 동기화할 앱을 고를 수 있습니다. ‘세션’ 페이지에서는 각 앱의 이전 대화를 둘러보고 이어서 진행할 수 있습니다."
+      "title": "MCP·스킬·플러그인·프롬프트·세션",
+      "body": "MCP, 스킬, 프롬프트 페이지에서 공용 설정을 한곳에서 관리하고 항목별로 동기화할 앱을 고를 수 있습니다. ‘플러그인’에서는 각 앱의 공식 플러그인을 설치·관리하고, ‘세션’에서는 이전 대화를 둘러보고 이어서 진행할 수 있습니다."
     },
     "more": {
       "title": "인증 센터·사용량·설정",

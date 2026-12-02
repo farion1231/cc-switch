@@ -169,7 +169,7 @@ describe("WhatsNewNotice", () => {
       newLayoutNoticeConfirmed: true,
     };
     view.rerender(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={createTestQueryClient()}>
         <WhatsNewNotice />
       </QueryClientProvider>,
     );

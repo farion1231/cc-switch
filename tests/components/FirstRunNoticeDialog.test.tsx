@@ -5,8 +5,9 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
@@ -28,9 +29,7 @@ import { OnboardingTour, TOUR_STEPS } from "@/components/OnboardingTour";
 import { startOnboardingTour } from "@/lib/onboardingTour";
 
 function withClient(ui: React.ReactNode) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client = createTestQueryClient();
   return <QueryClientProvider client={client}>{ui}</QueryClientProvider>;
 }
 
@@ -409,5 +408,54 @@ describe("OnboardingTour", () => {
     expect(spotlight().style.top).toBe("38px");
     expect(spotlight().style.height).toBe("268px");
     scroller.remove();
+  });
+
+  it("includes nav-plugins in the shared sidebar spotlight group", () => {
+    addAnchor("nav-mcp", {
+      top: 260,
+      left: 8,
+      right: 192,
+      bottom: 288,
+      width: 184,
+      height: 28,
+    });
+    addAnchor("nav-skills", {
+      top: 288,
+      left: 8,
+      right: 192,
+      bottom: 316,
+      width: 184,
+      height: 28,
+    });
+    addAnchor("nav-plugins", {
+      top: 316,
+      left: 8,
+      right: 192,
+      bottom: 344,
+      width: 184,
+      height: 28,
+    });
+    addAnchor("nav-prompts", {
+      top: 344,
+      left: 8,
+      right: 192,
+      bottom: 372,
+      width: 184,
+      height: 28,
+    });
+    addAnchor("nav-sessions", {
+      top: 372,
+      left: 8,
+      right: 192,
+      bottom: 400,
+      width: 184,
+      height: 28,
+    });
+
+    render(<OnboardingTour open onClose={vi.fn()} />);
+    goTo("shared");
+    const box = spotlight();
+    expect(box.style.top).toBe("254px");
+    expect(box.style.height).toBe("152px");
   });
 });

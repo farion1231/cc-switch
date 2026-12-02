@@ -34,6 +34,7 @@ export type TourAnchor =
   | "mode-tabs"
   | "nav-mcp"
   | "nav-skills"
+  | "nav-plugins"
   | "nav-prompts"
   | "nav-sessions"
   | "nav-auth"
@@ -145,7 +146,7 @@ export const TOUR_STEPS: TourStep[] = [
     titleKey: "tutorial.modes.title",
     bodyKeys: ["tutorial.modes.body"],
     modeItems: MODE_GUIDE_ITEMS,
-    // 只有 Claude Code / Codex / Gemini CLI / Grok Build / Claude Desktop 有这组切换；
+    // 只有 Claude Code / Codex / Gemini CLI / Grok Build / Antigravity / Claude Desktop 有这组切换；
     // 其他应用没有时，卡片居中并用提示条说明去哪里找
     targets: [{ groups: [["mode-tabs"]] }],
     missingCalloutKey: "tutorial.modes.unavailable",
@@ -157,7 +158,15 @@ export const TOUR_STEPS: TourStep[] = [
     bodyKeys: ["tutorial.shared.body"],
     targets: [
       {
-        groups: [["nav-mcp", "nav-skills", "nav-prompts", "nav-sessions"]],
+        groups: [
+          [
+            "nav-mcp",
+            "nav-skills",
+            "nav-plugins",
+            "nav-prompts",
+            "nav-sessions",
+          ],
+        ],
       },
     ],
   },
