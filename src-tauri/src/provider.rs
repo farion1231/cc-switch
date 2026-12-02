@@ -841,11 +841,17 @@ pub struct UniversalProviderApps {
     pub copilot: bool,
     #[serde(default)]
     pub workbuddy: bool,
+    #[serde(default)]
+    pub agy: bool,
+    #[serde(default)]
+    pub codebuddy: bool,
+    #[serde(default)]
+    pub zcode: bool,
 }
 
 impl UniversalProviderApps {
-    /// 所有兼容聚合分发的应用列表（除启动器式的 Agy）
-    pub const COMPATIBLE_APPS: [crate::app_config::AppType; 15] = [
+    /// 所有兼容聚合分发的应用列表（覆盖全部 18 个应用）
+    pub const COMPATIBLE_APPS: [crate::app_config::AppType; 18] = [
         crate::app_config::AppType::Claude,
         crate::app_config::AppType::ClaudeDesktop,
         crate::app_config::AppType::Codex,
@@ -861,6 +867,9 @@ impl UniversalProviderApps {
         crate::app_config::AppType::Dsh,
         crate::app_config::AppType::Copilot,
         crate::app_config::AppType::WorkBuddy,
+        crate::app_config::AppType::Agy,
+        crate::app_config::AppType::Codebuddy,
+        crate::app_config::AppType::ZCode,
     ];
 
     /// 启用全部兼容应用
@@ -881,6 +890,9 @@ impl UniversalProviderApps {
             dsh: true,
             copilot: true,
             workbuddy: true,
+            agy: true,
+            codebuddy: true,
+            zcode: true,
         }
     }
 
@@ -902,7 +914,9 @@ impl UniversalProviderApps {
             AppType::Dsh => self.dsh,
             AppType::Copilot => self.copilot,
             AppType::WorkBuddy => self.workbuddy,
-            AppType::Agy | AppType::Codebuddy | AppType::ZCode => false,
+            AppType::Agy => self.agy,
+            AppType::Codebuddy => self.codebuddy,
+            AppType::ZCode => self.zcode,
         }
     }
 
@@ -924,7 +938,9 @@ impl UniversalProviderApps {
             AppType::Dsh => self.dsh = enabled,
             AppType::Copilot => self.copilot = enabled,
             AppType::WorkBuddy => self.workbuddy = enabled,
-            AppType::Agy | AppType::Codebuddy | AppType::ZCode => {}
+            AppType::Agy => self.agy = enabled,
+            AppType::Codebuddy => self.codebuddy = enabled,
+            AppType::ZCode => self.zcode = enabled,
         }
     }
 }

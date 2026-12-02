@@ -25,6 +25,7 @@ const OFFICIAL_LOGIN_APP_IDS = new Set<AppId>([
   "agy",
   "copilot",
   "workbuddy",
+  "codebuddy",
   "kimi",
   "mcode",
   "dsh",
@@ -41,12 +42,16 @@ export function authCenterTargetForApp(appId: AppId): AuthCenterTarget | null {
       return "claude_official";
     case "codex":
       return "codex_oauth";
+    case "grokbuild":
+      return "xai_oauth";
     case "agy":
       return canSwitchAgyAccount() ? "agy_oauth" : null;
     case "copilot":
       return "github_copilot";
     case "workbuddy":
       return "workbuddy_account";
+    case "codebuddy":
+      return "codebuddy_oauth";
     case "kimi":
       return "kimi_oauth";
     case "mcode":

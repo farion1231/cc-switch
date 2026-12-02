@@ -30,7 +30,10 @@ import {
   isAggregationProvidedProvider,
   isOfficialAccount,
 } from "@/utils/providerCapabilities";
-import { resolveManagedAccountId } from "@/lib/authBinding";
+import {
+  canSwitchAgyAccount,
+  resolveManagedAccountId,
+} from "@/lib/authBinding";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { Button } from "@/components/ui/button";
@@ -164,7 +167,9 @@ export function SwitchModePanel({
       ? "claude_official"
       : app === "codex"
         ? "codex_oauth"
-        : null;
+        : app === "agy" && canSwitchAgyAccount()
+          ? "agy_oauth"
+          : null;
 
   const { data: authStatus, isPending: isAuthPending } =
     useQuery<ManagedAuthStatus>({
@@ -188,7 +193,8 @@ export function SwitchModePanel({
           boundByAccountId.set(accountId, provider);
         }
       }
-      for (const account of authStatus?.accounts ?? []) {
+      const accounts = authStatus?.accounts ?? [];
+      for (const account of accounts) {
         const existing = boundByAccountId.get(account.id);
         if (existing) {
           out[existing.id] = existing;
@@ -200,6 +206,14 @@ export function SwitchModePanel({
             account.login,
           );
           out[synthetic.id] = synthetic;
+        }
+      }
+      // Antigravity 原生登录卡可能尚未收录进授权中心：若授权中心无账号则保留本机未绑定官方卡
+      if (managedAuthProvider === "agy_oauth" && accounts.length === 0) {
+        for (const [id, provider] of Object.entries(providers)) {
+          if (isOfficialAccount(app, provider)) {
+            out[id] = provider;
+          }
         }
       }
       return out;

@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   AgyAccountQuota,
+  CodebuddyAccountQuota,
   CopilotAccountQuota,
   KimiAccountQuota,
   McodeAccountQuota,
@@ -43,6 +44,7 @@ export type OfficialPanelAppId =
   | "agy"
   | "copilot"
   | "workbuddy"
+  | "codebuddy"
   | "kimi"
   | "mcode"
   | "dsh";
@@ -69,6 +71,7 @@ const APP_ICON_HINT: Record<OfficialPanelAppId, string> = {
   agy: "antigravity",
   copilot: "copilot",
   workbuddy: "workbuddy",
+  codebuddy: "codebuddy",
   kimi: "kimi",
   mcode: "minimax",
   dsh: "deepseek",
@@ -80,6 +83,7 @@ const APP_TO_MANAGED_AUTH: Partial<
   agy: "agy_oauth",
   copilot: "github_copilot",
   workbuddy: WORKBUDDY_ACCOUNT_AUTH_PROVIDER,
+  codebuddy: "codebuddy_oauth",
 };
 
 export function OfficialAccountsPanel({
@@ -197,6 +201,16 @@ export function OfficialAccountsPanel({
         await queryClient.invalidateQueries({
           queryKey: subscriptionKeys.quota("agy"),
         });
+      } else if (provider === "codebuddy_oauth") {
+        toast.success(
+          t("codebuddy.official.switched", {
+            defaultValue:
+              "已切换当前账号，正在运行的 CodeBuddy 会自动换过去。",
+          }),
+        );
+        await queryClient.invalidateQueries({
+          queryKey: ["codebuddy-account-live"],
+        });
       } else {
         toast.success(
           t("provider.accountSwitched", {
@@ -277,6 +291,13 @@ export function OfficialAccountsPanel({
           } else if (appId === "workbuddy") {
             quota = (
               <WorkBuddyAccountQuota
+                accountId={account.id}
+                login={account.login}
+              />
+            );
+          } else if (appId === "codebuddy") {
+            quota = (
+              <CodebuddyAccountQuota
                 accountId={account.id}
                 login={account.login}
               />

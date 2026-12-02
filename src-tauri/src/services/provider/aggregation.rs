@@ -208,6 +208,7 @@ pub fn is_official_provider(app: &AppType, provider: &Provider) -> bool {
     }
     match app {
         AppType::Codex => crate::proxy::providers::is_codex_official_provider(provider),
+        AppType::Agy => crate::services::provider::agy_direct::is_official(provider),
         AppType::Copilot => crate::services::provider::copilot_direct::is_official(provider),
         AppType::WorkBuddy => crate::workbuddy_config::is_official_provider(provider),
         AppType::Codebuddy => crate::codebuddy_config::is_official_provider(provider),
@@ -404,7 +405,16 @@ pub fn inspect_app_provider(
                     "openai_responses".to_string()
                 }
             }
-            AppType::Gemini | AppType::Agy => "gemini_native".to_string(),
+            AppType::Gemini => "gemini_native".to_string(),
+            AppType::Agy => {
+                if crate::live::project::agy::row_wire_protocol(settings)
+                    == crate::live::project::agy::WIRE_OPENAI
+                {
+                    "openai_chat".to_string()
+                } else {
+                    "gemini_native".to_string()
+                }
+            }
             AppType::OpenCode => settings
                 .get("npm")
                 .and_then(Value::as_str)
@@ -438,8 +448,13 @@ pub fn inspect_app_provider(
                 .and_then(Value::as_str)
                 .map(normalize_api_format)
                 .unwrap_or_else(|| "openai_chat".to_string()),
-            AppType::WorkBuddy | AppType::Codebuddy => settings
+            AppType::WorkBuddy => settings
                 .get("protocol")
+                .and_then(Value::as_str)
+                .map(normalize_api_format)
+                .unwrap_or_else(|| "openai_chat".to_string()),
+            AppType::Codebuddy => settings
+                .get("api")
                 .and_then(Value::as_str)
                 .map(normalize_api_format)
                 .unwrap_or_else(|| "openai_chat".to_string()),
@@ -534,7 +549,7 @@ fn extract_models_for_app(app: &AppType, provider: &Provider) -> Vec<String> {
                 }
             }
         }
-        AppType::Gemini | AppType::Agy => {
+        AppType::Gemini => {
             if let Some(model) = settings
                 .pointer("/env/GEMINI_MODEL")
                 .and_then(Value::as_str)
@@ -542,7 +557,31 @@ fn extract_models_for_app(app: &AppType, provider: &Provider) -> Vec<String> {
                 push(model);
             }
         }
-        AppType::OpenCode | AppType::Mcode | AppType::Dsh => {
+        AppType::Agy => {
+            if let Some(model) = settings
+                .pointer("/gateway/defaultModel")
+                .and_then(Value::as_str)
+            {
+                push(model);
+            }
+            if let Some(arr) = settings
+                .pointer("/gateway/models")
+                .and_then(Value::as_array)
+            {
+                for entry in arr {
+                    if let Some(s) = entry.as_str() {
+                        push(s);
+                    }
+                }
+            }
+            if let Some(model) = settings
+                .pointer("/env/GEMINI_MODEL")
+                .and_then(Value::as_str)
+            {
+                push(model);
+            }
+        }
+        AppType::OpenCode | AppType::Mcode | AppType::Dsh | AppType::ZCode => {
             if let Some(map) = settings.get("models").and_then(Value::as_object) {
                 for key in map.keys() {
                     push(key);
@@ -583,13 +622,7 @@ fn extract_models_for_app(app: &AppType, provider: &Provider) -> Vec<String> {
                 push(m);
             }
         }
-        AppType::OpenClaw
-        | AppType::Pi
-        | AppType::Omp
-        | AppType::Copilot
-        | AppType::WorkBuddy
-        | AppType::Codebuddy
-        | AppType::ZCode => {
+        AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::Copilot | AppType::WorkBuddy => {
             if let Some(arr) = settings.get("models").and_then(Value::as_array) {
                 for entry in arr {
                     if let Some(id) = entry
@@ -603,6 +636,9 @@ fn extract_models_for_app(app: &AppType, provider: &Provider) -> Vec<String> {
                     }
                 }
             }
+        }
+        AppType::Codebuddy => {
+            push(&provider.id);
         }
         AppType::Kimi => {
             if let Some(map) = settings.get("models").and_then(Value::as_object) {
@@ -717,6 +753,15 @@ fn sanitize_copilot_id(raw: &str) -> String {
 
 fn ensure_v1_url(base_url: &str) -> String {
     crate::provider::normalize_openai_base_url(base_url)
+}
+
+fn ensure_chat_completions_url(base_url: &str) -> String {
+    let base = ensure_v1_url(base_url);
+    if base.ends_with("/chat/completions") {
+        base
+    } else {
+        format!("{base}/chat/completions")
+    }
 }
 
 /// 生成目标应用可直接使用、可通过 `ProviderService::validate_provider_settings` 的 `Provider`。
@@ -1150,7 +1195,90 @@ pub fn build_compatible_provider(
                 None,
             ))
         }
-        AppType::Agy | AppType::Codebuddy | AppType::ZCode => None,
+        AppType::Agy => {
+            let wire_protocol = if spec.api_format == "gemini_native" {
+                crate::live::project::agy::WIRE_GENAI
+            } else {
+                crate::live::project::agy::WIRE_OPENAI
+            };
+            let stripped = spec
+                .base_url
+                .trim()
+                .trim_end_matches('/')
+                .strip_suffix("/anthropic")
+                .unwrap_or(spec.base_url.trim().trim_end_matches('/'));
+            let agy_base = crate::live::project::agy::gateway_url(stripped);
+            let settings_config = json!({
+                "env": {
+                    "GEMINI_API_KEY": spec.api_key,
+                    "GOOGLE_GEMINI_BASE_URL": agy_base,
+                    "GEMINI_MODEL": primary_model,
+                },
+                "gateway": {
+                    "wireProtocol": wire_protocol,
+                    "models": all_models,
+                    "defaultModel": primary_model,
+                }
+            });
+            let api_format = if wire_protocol == crate::live::project::agy::WIRE_OPENAI {
+                "openai_chat"
+            } else {
+                "gemini_native"
+            };
+            let meta = Some(ProviderMeta {
+                api_format: Some(api_format.to_string()),
+                ..Default::default()
+            });
+            Some(make_provider(
+                target_id_seed.to_string(),
+                spec,
+                settings_config,
+                meta,
+            ))
+        }
+        AppType::Codebuddy => {
+            let id = sanitize_alnum_id(target_id_seed);
+            let chat_url = ensure_chat_completions_url(&spec.base_url);
+            let settings_config = json!({
+                "name": primary_model,
+                "vendor": spec.name,
+                "url": chat_url,
+                "apiKey": spec.api_key,
+                "maxInputTokens": 128000,
+                "maxOutputTokens": 8192,
+                "supportsToolCall": true,
+            });
+            Some(make_provider(id, spec, settings_config, None))
+        }
+        AppType::ZCode => {
+            let id = sanitize_alnum_id(target_id_seed);
+            let kind = match spec.api_format.as_str() {
+                "anthropic" => "anthropic",
+                "openai_responses" => "openai",
+                _ => "openai-compatible",
+            };
+            let base = if kind == "anthropic" {
+                crate::provider::normalize_anthropic_base_url(&spec.base_url, false)
+            } else {
+                ensure_v1_url(&spec.base_url)
+            };
+            let mut models_map = serde_json::Map::new();
+            for m in &all_models {
+                models_map.insert(m.clone(), json!({ "name": m }));
+            }
+            let settings_config = json!({
+                "name": spec.name,
+                "kind": kind,
+                "enabled": true,
+                "source": "custom",
+                "options": {
+                    "baseURL": base,
+                    "apiKey": spec.api_key,
+                },
+                "models": models_map,
+            });
+            Some(make_provider(id, spec, settings_config, None))
+        }
     }
 }
 
@@ -1191,7 +1319,9 @@ pub fn synced_child_id_for_universal(app: &AppType, universal_id: &str) -> Strin
         | AppType::Pi
         | AppType::Omp
         | AppType::Mcode
-        | AppType::WorkBuddy => sanitize_alnum_id(&raw),
+        | AppType::WorkBuddy
+        | AppType::Codebuddy
+        | AppType::ZCode => sanitize_alnum_id(&raw),
         _ => raw,
     }
 }
@@ -1215,7 +1345,9 @@ fn synced_child_id_for_app_provider(
         | AppType::Pi
         | AppType::Omp
         | AppType::Mcode
-        | AppType::WorkBuddy => sanitize_alnum_id(&raw),
+        | AppType::WorkBuddy
+        | AppType::Codebuddy
+        | AppType::ZCode => sanitize_alnum_id(&raw),
         _ => raw,
     }
 }
@@ -1986,7 +2118,7 @@ async fn save_synced_provider_for_app(
         .map_err(|e| e.to_string())?;
 
     let mut warning = None;
-    if target_app.spec().stack {
+    if target_app.spec().stack && can_join_stack_for_route(state, target_app, &provider) {
         if let Err(e) = ensure_in_stack(state, target_app, &provider_id).await {
             warning = Some(format!("{} 加入聚合名单失败: {e}", target_app.as_str()));
         }
@@ -2027,7 +2159,14 @@ async fn save_synced_provider_for_app(
         .as_deref()
             == Some(provider_id.as_str());
         if is_current {
-            if let Err(e) =
+            if *target_app == AppType::Agy {
+                if !crate::mode::current::is_proxy(target_app) {
+                    if let Err(e) = ProviderService::switch(state, target_app.clone(), &provider_id)
+                    {
+                        warning = Some(format!("{} 刷新当前配置失败: {e}", target_app.as_str()));
+                    }
+                }
+            } else if let Err(e) =
                 ProviderService::sync_current_provider_for_app(state, target_app.clone())
             {
                 warning = Some(format!("{} 刷新当前配置失败: {e}", target_app.as_str()));
@@ -2260,6 +2399,25 @@ pub fn repair_synced_providers_direct_format(state: &AppState) {
     }
 }
 
+fn can_join_stack_for_route(state: &AppState, app: &AppType, candidate: &Provider) -> bool {
+    if *app != AppType::Agy {
+        return true;
+    }
+    if !crate::services::provider::agy_direct::can_route(candidate) {
+        return false;
+    }
+    if let Some(route_id) = crate::mode::current::mode_state(app).proxy_route {
+        if let Ok(Some(route_provider)) = state.db.get_provider_by_id(&route_id, app) {
+            return crate::proxy::provider_router::same_wire_protocol(
+                app,
+                &route_provider,
+                candidate,
+            );
+        }
+    }
+    true
+}
+
 async fn ensure_in_stack(state: &AppState, app: &AppType, provider_id: &str) -> Result<(), String> {
     let store = crate::live::engine::DeviceStore::for_device();
     let already = crate::mode::state::stack(&store, app.as_str())
@@ -2290,6 +2448,8 @@ fn additive_app_has_live_config(app: &AppType) -> bool {
         AppType::Mcode => crate::mcode_config::config_path().exists(),
         AppType::Dsh => crate::dsh_config::config_path().exists(),
         AppType::WorkBuddy => crate::workbuddy_config::config_path().exists(),
+        AppType::Codebuddy => crate::codebuddy_config::config_path().exists(),
+        AppType::ZCode => crate::zcode_config::get_zcode_provider_config_path().exists(),
         _ => false,
     }
 }
@@ -2314,6 +2474,20 @@ fn sync_additive_child_live(
             true,
             || Ok(()),
         ),
+        // CodeBuddy 官方登录卡与自定义模型同库；单独写单条避免 sync_additive_app_to_live 触发官方卡报错
+        AppType::Codebuddy => {
+            crate::codebuddy_config::set_provider(&provider.id, provider.settings_config.clone())
+        }
+        AppType::ZCode => {
+            use crate::provider::ZCodeProviderConfig;
+            match serde_json::from_value::<ZCodeProviderConfig>(provider.settings_config.clone()) {
+                Ok(cfg) => crate::zcode_config::set_typed_provider(&provider.id, &cfg),
+                Err(_) => crate::zcode_config::set_provider(
+                    &provider.id,
+                    provider.settings_config.clone(),
+                ),
+            }
+        }
         _ => crate::services::provider::live::sync_additive_app_to_live(state, app),
     }
 }
@@ -2321,6 +2495,9 @@ fn sync_additive_child_live(
 /// 判断某应用下的记录是否为可用于聚合接入/转发的外部供应商（排除官方登录、缺凭据条目及裸客户端设置快照）。
 fn is_routable_external_provider(app: &AppType, id: &str, provider: &Provider) -> bool {
     if is_official_provider(app, provider) {
+        return false;
+    }
+    if *app == AppType::Agy && !crate::services::provider::agy_direct::can_route(provider) {
         return false;
     }
     if is_generated_sync_id(id) {
@@ -2399,9 +2576,15 @@ async fn reconcile_attached_aggregation_apps(state: &AppState) -> Vec<String> {
         };
 
         if app.spec().stack {
+            let route_provider = providers.get(&route_id);
             let mut ids: Vec<&String> = providers
                 .iter()
-                .filter(|(id, p)| is_routable_external_provider(app, id, p))
+                .filter(|(id, p)| {
+                    is_routable_external_provider(app, id, p)
+                        && route_provider.is_none_or(|r| {
+                            crate::proxy::provider_router::same_wire_protocol(app, r, p)
+                        })
+                })
                 .map(|(id, _)| id)
                 .collect();
             ids.sort();
@@ -2445,7 +2628,7 @@ async fn remove_synced_child_for_app(
         return Ok(false);
     }
 
-    if target_app.spec().additive || matches!(target_app, AppType::Agy) {
+    if target_app.spec().additive {
         ProviderService::delete(state, target_app.clone(), child_id).map_err(|e| e.to_string())?;
         return Ok(true);
     }
@@ -2631,9 +2814,15 @@ async fn set_aggregation_app_mode_inner(
                 .ok_or_else(|| "请先在聚合页为该应用分配至少一个外部供应商".to_string())?;
 
         if app.spec().stack {
+            let route_provider = providers.get(&effective_route);
             let mut ids: Vec<&String> = providers
                 .iter()
-                .filter(|(id, p)| is_routable_external_provider(&app, id, p))
+                .filter(|(id, p)| {
+                    is_routable_external_provider(&app, id, p)
+                        && route_provider.is_none_or(|r| {
+                            crate::proxy::provider_router::same_wire_protocol(&app, r, p)
+                        })
+                })
                 .map(|(id, _)| id)
                 .collect();
             ids.sort();
@@ -2660,7 +2849,8 @@ mod tests {
     use crate::provider::{UniversalProviderApps, UniversalProviderModels};
 
     #[test]
-    fn builds_valid_compatible_provider_for_all_15_apps() {
+    fn builds_valid_compatible_provider_for_all_18_apps() {
+        assert_eq!(UniversalProviderApps::COMPATIBLE_APPS.len(), 18);
         let u = UniversalProvider {
             id: "u1".to_string(),
             name: "Test Universal".to_string(),
@@ -2741,6 +2931,53 @@ mod tests {
                         Some("gemini_native")
                     );
                 }
+                AppType::Agy => {
+                    assert_eq!(
+                        built
+                            .settings_config
+                            .pointer("/env/GEMINI_API_KEY")
+                            .and_then(Value::as_str),
+                        Some("sk-test-123")
+                    );
+                    assert_eq!(
+                        crate::live::project::agy::row_wire_protocol(&built.settings_config),
+                        crate::live::project::agy::WIRE_OPENAI
+                    );
+                    assert!(built
+                        .settings_config
+                        .pointer("/gateway/models")
+                        .and_then(Value::as_array)
+                        .is_some_and(|arr| arr.len() == 2));
+                    assert!(crate::services::provider::agy_direct::can_route(&built));
+                }
+                AppType::Codebuddy => {
+                    assert_eq!(
+                        built.settings_config.get("url").and_then(Value::as_str),
+                        Some("https://api.example.com/v1/chat/completions")
+                    );
+                    assert_eq!(
+                        built.settings_config.get("apiKey").and_then(Value::as_str),
+                        Some("sk-test-123")
+                    );
+                }
+                AppType::ZCode => {
+                    assert_eq!(
+                        built.settings_config.get("kind").and_then(Value::as_str),
+                        Some("openai-compatible")
+                    );
+                    assert_eq!(
+                        built
+                            .settings_config
+                            .pointer("/options/baseURL")
+                            .and_then(Value::as_str),
+                        Some("https://api.example.com/v1")
+                    );
+                    assert!(built
+                        .settings_config
+                        .get("models")
+                        .and_then(Value::as_object)
+                        .is_some_and(|m| m.contains_key("gpt-4o")));
+                }
                 AppType::Pi => {
                     assert_eq!(
                         built.settings_config.get("api").and_then(Value::as_str),
@@ -2750,7 +2987,25 @@ mod tests {
                 _ => {}
             }
         }
-        assert!(build_compatible_provider(&spec, &AppType::Agy, "universal-u1").is_none());
+
+        // Gemini 原生格式应投影出 Agy 的 genai wireProtocol
+        let mut gemini_u = u.clone();
+        gemini_u.api_format = Some("gemini_native".to_string());
+        gemini_u.base_url = "https://generativelanguage.googleapis.com/v1beta".to_string();
+        let gemini_spec = spec_from_universal(&gemini_u);
+        let agy_genai = build_compatible_provider(&gemini_spec, &AppType::Agy, "universal-u2")
+            .expect("agy genai provider");
+        assert_eq!(
+            crate::live::project::agy::row_wire_protocol(&agy_genai.settings_config),
+            crate::live::project::agy::WIRE_GENAI
+        );
+        assert_eq!(
+            agy_genai
+                .settings_config
+                .pointer("/env/GOOGLE_GEMINI_BASE_URL")
+                .and_then(Value::as_str),
+            Some("https://generativelanguage.googleapis.com")
+        );
     }
 
     #[test]
@@ -3734,5 +3989,93 @@ mod tests {
             .and_then(Value::as_str)
             .unwrap()
             .contains("wire_api = \"chat\""));
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn sync_universal_to_compatible_apps_persists_agy_codebuddy_and_zcode_together() {
+        let _home = AggTestHome::new();
+        let db = std::sync::Arc::new(crate::database::Database::memory().expect("in-memory db"));
+        let state = AppState::new(db);
+
+        // CodeBuddy 库里已有官方登录卡时，聚合同步仍应成功写入自定义模型而不触发官方卡报错
+        let mut official_cb = Provider::with_id(
+            "codebuddy-official-1".to_string(),
+            "CodeBuddy Official".to_string(),
+            json!({}),
+            Some("official".to_string()),
+        );
+        official_cb.meta = None;
+        state
+            .db
+            .save_provider(&AppType::Codebuddy, &official_cb)
+            .expect("save codebuddy official card");
+
+        let mut settings = crate::settings::get_settings();
+        settings.enable_stack_mode = true;
+        settings.visible_apps = Some(crate::settings::VisibleApps {
+            claude: false,
+            codex: false,
+            gemini: false,
+            claude_desktop: false,
+            grokbuild: false,
+            opencode: false,
+            openclaw: false,
+            hermes: false,
+            pi: false,
+            omp: false,
+            mcode: false,
+            kimi: false,
+            dsh: false,
+            copilot: false,
+            workbuddy: false,
+            agy: true,
+            codebuddy: true,
+            zcode: true,
+        });
+        crate::settings::update_settings(settings).expect("update settings");
+
+        let mut universal = UniversalProvider::new(
+            "u-new-apps".to_string(),
+            "Multi Relay".to_string(),
+            "custom_gateway".to_string(),
+            "https://api.example.com".to_string(),
+            "sk-test-new".to_string(),
+        );
+        universal.api_format = Some("openai_chat".to_string());
+        universal.extra_models = vec!["gpt-4o".to_string()];
+        universal.apps.agy = true;
+        universal.apps.codebuddy = true;
+        universal.apps.zcode = true;
+        state
+            .db
+            .save_universal_provider(&universal)
+            .expect("save universal");
+
+        let result = sync_universal_to_compatible_apps(&state, &universal)
+            .await
+            .expect("sync agy, codebuddy, zcode");
+        assert!(
+            result.warnings.is_empty(),
+            "unexpected sync warnings: {:?}",
+            result.warnings
+        );
+        assert!(result.synced_apps.contains(&"agy".to_string()));
+        assert!(result.synced_apps.contains(&"codebuddy".to_string()));
+        assert!(result.synced_apps.contains(&"zcode".to_string()));
+
+        let agy_id = synced_child_id_for_universal(&AppType::Agy, &universal.id);
+        let cb_id = synced_child_id_for_universal(&AppType::Codebuddy, &universal.id);
+        let zcode_id = synced_child_id_for_universal(&AppType::ZCode, &universal.id);
+
+        assert!(state
+            .db
+            .get_provider_by_id(&agy_id, &AppType::Agy)
+            .unwrap()
+            .is_some());
+        assert!(crate::codebuddy_config::provider_key_exists(&cb_id).unwrap());
+        assert!(crate::zcode_config::get_providers()
+            .unwrap()
+            .contains_key(&zcode_id));
     }
 }

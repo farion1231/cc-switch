@@ -17,6 +17,9 @@ export const COMPATIBLE_APP_IDS: readonly AppId[] = [
   "dsh",
   "copilot",
   "workbuddy",
+  "agy",
+  "codebuddy",
+  "zcode",
 ];
 
 export const APP_FLAG_KEY: Partial<Record<AppId, keyof UniversalProviderApps>> =
@@ -36,6 +39,9 @@ export const APP_FLAG_KEY: Partial<Record<AppId, keyof UniversalProviderApps>> =
     dsh: "dsh",
     copilot: "copilot",
     workbuddy: "workbuddy",
+    agy: "agy",
+    codebuddy: "codebuddy",
+    zcode: "zcode",
   };
 
 /**
@@ -64,6 +70,9 @@ export function buildVisibleUniversalApps(
     dsh: false,
     copilot: false,
     workbuddy: false,
+    agy: false,
+    codebuddy: false,
+    zcode: false,
   };
 
   for (const appId of COMPATIBLE_APP_IDS) {

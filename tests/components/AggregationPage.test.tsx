@@ -7,6 +7,7 @@ import type { UniversalProvider } from "@/types";
 import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
 import { AggregationPage } from "@/components/aggregation/AggregationPage";
 import { AggregationProviderModal } from "@/components/aggregation/AggregationProviderModal";
+import { COMPATIBLE_APP_IDS } from "@/components/aggregation/aggregationApps";
 import { server } from "../msw/server";
 import { getSettings, setSettings } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -717,5 +718,12 @@ describe("AggregationPage", () => {
     const opencodeChip = screen.getByRole("button", { name: "OpenCode" }).parentElement!;
     expect(opencodeChip).toHaveTextContent(/未分配|Unassigned/);
     expect(screen.getByText(/未分配应用|No apps assigned/)).toBeInTheDocument();
+  });
+
+  it("includes agy, codebuddy, and zcode across all 18 compatible apps", () => {
+    expect(COMPATIBLE_APP_IDS).toHaveLength(18);
+    expect(COMPATIBLE_APP_IDS).toContain("agy");
+    expect(COMPATIBLE_APP_IDS).toContain("codebuddy");
+    expect(COMPATIBLE_APP_IDS).toContain("zcode");
   });
 });

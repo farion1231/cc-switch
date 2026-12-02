@@ -919,6 +919,9 @@ export interface UniversalProviderApps {
   dsh?: boolean;
   copilot?: boolean;
   workbuddy?: boolean;
+  agy?: boolean;
+  codebuddy?: boolean;
+  zcode?: boolean;
 }
 
 // Claude 模型配置

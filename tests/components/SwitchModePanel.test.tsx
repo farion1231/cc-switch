@@ -53,6 +53,11 @@ vi.mock("@/hooks/useStreamCheck", () => ({
   useStreamCheck: () => ({ checkProvider: vi.fn(), isChecking: () => false }),
 }));
 
+vi.mock("@/lib/authBinding", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/authBinding")>()),
+  canSwitchAgyAccount: () => true,
+}));
+
 const TAURI_ENDPOINT = "http://tauri.local";
 
 const provider = (id: string, official = false): Provider => ({
@@ -83,7 +88,7 @@ function mockMode(
 }
 
 function mockAuthAccounts(
-  authProvider: "claude_official" | "codex_oauth",
+  authProvider: "claude_official" | "codex_oauth" | "agy_oauth",
   accounts: Array<{ id: string; login: string }>,
   defaultAccountId: string | null = accounts[0]?.id ?? null,
 ) {
@@ -635,5 +640,20 @@ describe("SwitchModePanel — aggregation-synced external providers", () => {
     ).toBeInTheDocument();
     expect(screen.queryByTestId("card-codex-official")).not.toBeInTheDocument();
     expect(screen.queryByText("尚未登录官方账号")).not.toBeInTheDocument();
+  });
+
+  it("renders agy_oauth accounts alongside aggregation-synced providers in Antigravity", async () => {
+    mockMode("direct", null, "__auth_agy_oauth_agy-1");
+    mockAuthAccounts("agy_oauth", [
+      { id: "agy-1", login: "alice@gmail.com" },
+    ]);
+    renderPanel("agy", {
+      "universal-agy-u1": provider("universal-agy-u1", false),
+    });
+
+    expect(
+      await screen.findByTestId("card-__auth_agy_oauth_agy-1"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("card-universal-agy-u1")).toBeInTheDocument();
   });
 });

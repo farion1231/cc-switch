@@ -415,4 +415,58 @@ describe("OfficialAccountsPanel", () => {
       expect(switchedTo).toEqual(["mcode-2"]);
     });
   });
+
+  it("renders codebuddy_oauth accounts and switches via auth_set_default_account", async () => {
+    const user = userEvent.setup();
+    const switchedTo: string[] = [];
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/codebuddy_account_quota`, () =>
+        HttpResponse.json({
+          planName: "Free",
+          remaining: 100,
+          total: 200,
+          used: 100,
+          queriedAt: Date.now(),
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/auth_get_status`, () =>
+        HttpResponse.json({
+          provider: "codebuddy_oauth",
+          authenticated: true,
+          default_account_id: "cb-1",
+          accounts: [
+            { id: "cb-1", login: "alice@codebuddy.ai", authenticated_at: 100 },
+            { id: "cb-2", login: "bob@codebuddy.ai", authenticated_at: 200 },
+          ],
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/auth_set_default_account`, async ({ request }) => {
+        const body = (await request.json()) as {
+          authProvider: string;
+          accountId: string;
+        };
+        switchedTo.push(`${body.authProvider}:${body.accountId}`);
+        return HttpResponse.json(null);
+      }),
+    );
+
+    renderPanel("codebuddy");
+
+    expect(
+      await screen.findByRole("heading", { name: "alice@codebuddy.ai" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "bob@codebuddy.ai" }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: /providerCard\.action\.switch|切换/,
+      }),
+    );
+    await waitFor(() => {
+      expect(switchedTo).toEqual(["codebuddy_oauth:cb-2"]);
+    });
+  });
 });
