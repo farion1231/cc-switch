@@ -374,6 +374,83 @@ describe("App integration with MSW", () => {
     });
   });
 
+  // 托盘切到 Antigravity 供应商时只等快速的登录状态，不能被 7–30s 的额度查询卡住后续事件处理
+  it("refreshes Antigravity auth status and fires quota invalidations without blocking on provider-switched", async () => {
+    server.use(
+      http.post("http://tauri.local/auth_get_status", async ({ request }) => {
+        const body = (await request.json()) as { authProvider?: string };
+        if (body.authProvider === "agy_oauth") {
+          return HttpResponse.json({
+            provider: "agy_oauth",
+            authenticated: true,
+            default_account_id: "b",
+            accounts: [],
+          });
+        }
+        return HttpResponse.json({
+          provider: body.authProvider ?? "",
+          authenticated: false,
+          default_account_id: null,
+          accounts: [],
+        });
+      }),
+    );
+
+    const { default: App } = await import("@/App");
+    const { client } = renderApp(App);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list").textContent).toContain(
+        "claude-1",
+      ),
+    );
+
+    client.setQueryData(["managed-auth-status", "agy_oauth"], {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+
+    const originalInvalidate = client.invalidateQueries.bind(client);
+    const invalidateSpy = vi
+      .spyOn(client, "invalidateQueries")
+      .mockImplementation((filters, options) => {
+        const key = filters?.queryKey;
+        if (
+          Array.isArray(key) &&
+          (key[0] === "subscription" || key[0] === "agy_oauth")
+        ) {
+          return new Promise<void>(() => {});
+        }
+        return originalInvalidate(filters, options);
+      });
+
+    emitTauriEvent("provider-switched", {
+      appType: "agy",
+      providerId: "agy-2",
+    });
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["managed-auth-status", "agy_oauth"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["subscription", "quota", "agy"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["agy_oauth", "last_quota"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["agy_oauth", "quota"],
+      });
+      // 必须已越过 await invalidateAgyLoginCaches 继续跑到后面的 codex_oauth 失效，证明未被挂起的额度查询阻塞
+      expect(invalidateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ predicate: expect.any(Function) }),
+      );
+    });
+  });
+
   it("invalidates OpenCode membership and both OMO selections after a tray add", async () => {
     const { default: App } = await import("@/App");
     const { client } = renderApp(App);

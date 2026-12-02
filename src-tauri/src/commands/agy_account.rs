@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use tokio::sync::Mutex;
 
 use crate::commands::auth::map_agy_account;
@@ -64,6 +65,17 @@ struct LiveQuery {
 
 static LAST_LIVE_QUERY: LazyLock<Mutex<Option<LiveQuery>>> = LazyLock::new(|| Mutex::new(None));
 
+/// 授权中心 / 绑号卡的 Antigravity 账号额度：Enterprise Gateway 在用时附带 `gatewayInUse: true`，
+/// 供界面区分「未检测到 agy」与「网关在用且无快照」，避免对网关在用状态给出无效重试提示。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyAccountQuota {
+    #[serde(flatten)]
+    pub quota: SubscriptionQuota,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gateway_in_use: bool,
+}
+
 /// 授权中心逐个账号、以及绑了账号的官方卡显示的剩余额度。agy 正登着这个号时问 agy 的
 /// `/usage`；别的号返回切走前最后一次查到的（没查到过时为「没有凭据」，界面不显示）。
 #[tauri::command(rename_all = "camelCase")]
@@ -73,16 +85,16 @@ pub async fn agy_account_quota(
     account_id: String,
     force: Option<bool>,
     state: tauri::State<'_, AgyAccountState>,
-) -> Result<SubscriptionQuota, String> {
-    let quota = agy_quota(
+) -> Result<AgyAccountQuota, String> {
+    let result = agy_quota_with_gateway(
         &state.0,
         Some(&account_id),
         QUOTA_REUSE_INTERACTIVE,
         force.unwrap_or(false),
     )
     .await?;
-    remember_account_quota(&app, &app_state, account_id, &quota);
-    Ok(quota)
+    remember_account_quota(&app, &app_state, account_id, &result.quota);
+    Ok(result)
 }
 
 /// 只读本地保存的上次额度快照，不读钥匙串、不启动 `agy`。
@@ -168,8 +180,28 @@ pub(crate) async fn agy_quota(
     reuse: Duration,
     force: bool,
 ) -> Result<SubscriptionQuota, String> {
+    agy_quota_with_gateway(manager, account_id, reuse, force)
+        .await
+        .map(|result| result.quota)
+}
+
+async fn agy_quota_with_gateway(
+    manager: &AgyAccountManager,
+    account_id: Option<&str>,
+    reuse: Duration,
+    force: bool,
+) -> Result<AgyAccountQuota, String> {
     if !crate::services::agy_account::keychain::supported() {
-        return crate::services::subscription_agy::get_agy_subscription_quota().await;
+        let gateway = crate::services::subscription_agy::gateway_in_use().await;
+        let quota = if gateway {
+            SubscriptionQuota::not_found(TOOL)
+        } else {
+            crate::services::subscription_agy::get_agy_subscription_quota().await?
+        };
+        return Ok(AgyAccountQuota {
+            quota,
+            gateway_in_use: gateway,
+        });
     }
     let current = manager.current_account_id().await;
     let gateway = crate::services::subscription_agy::gateway_in_use().await;
@@ -179,7 +211,10 @@ pub(crate) async fn agy_quota(
             Some(id) => manager.last_quota(id).await,
             None => None,
         };
-        return Ok(last.unwrap_or_else(|| SubscriptionQuota::not_found(TOOL)));
+        return Ok(AgyAccountQuota {
+            quota: last.unwrap_or_else(|| SubscriptionQuota::not_found(TOOL)),
+            gateway_in_use: gateway,
+        });
     }
 
     let outcome = query_live_with_cache(
@@ -194,10 +229,13 @@ pub(crate) async fn agy_quota(
     if !outcome.still_current {
         // 查询期间已切到别的号：这份实时结果不能归到指定账号上，改回它已保存的上次快照
         if let Some(account_id) = account_id {
-            return Ok(manager
-                .last_quota(account_id)
-                .await
-                .unwrap_or_else(|| SubscriptionQuota::not_found(TOOL)));
+            return Ok(AgyAccountQuota {
+                quota: manager
+                    .last_quota(account_id)
+                    .await
+                    .unwrap_or_else(|| SubscriptionQuota::not_found(TOOL)),
+                gateway_in_use: false,
+            });
         }
     }
     if outcome.should_record {
@@ -205,7 +243,10 @@ pub(crate) async fn agy_quota(
             manager.record_quota(account_id, &outcome.quota).await;
         }
     }
-    Ok(outcome.quota)
+    Ok(AgyAccountQuota {
+        quota: outcome.quota,
+        gateway_in_use: false,
+    })
 }
 
 struct LiveQueryResult {
@@ -715,5 +756,109 @@ mod tests {
         assert!(snapshot_only(true, None, Some("a")));
         assert!(snapshot_only(true, Some("a"), Some("a")));
         assert!(snapshot_only(true, None, None));
+    }
+
+    #[test]
+    fn agy_account_quota_serializes_gateway_in_use_only_when_true() {
+        let without_gateway = serde_json::to_value(AgyAccountQuota {
+            quota: SubscriptionQuota::not_found(TOOL),
+            gateway_in_use: false,
+        })
+        .unwrap();
+        assert_eq!(without_gateway["credentialStatus"], "not_found");
+        assert!(without_gateway.get("gatewayInUse").is_none());
+
+        let with_gateway = serde_json::to_value(AgyAccountQuota {
+            quota: SubscriptionQuota::not_found(TOOL),
+            gateway_in_use: true,
+        })
+        .unwrap();
+        assert_eq!(with_gateway["credentialStatus"], "not_found");
+        assert_eq!(with_gateway["gatewayInUse"], true);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn agy_quota_with_gateway_flags_gateway_in_use_when_enterprise_gateway_is_active() {
+        use crate::services::agy_account::keychain::{encode, AgyLoginStore};
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
+        struct StubLogin(std::sync::Mutex<Option<String>>);
+        impl AgyLoginStore for StubLogin {
+            fn read(&self) -> Result<Option<String>, AppError> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn write(&self, value: &str) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = Some(value.to_string());
+                Ok(())
+            }
+            fn delete(&self) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = None;
+                Ok(())
+            }
+        }
+
+        let _home = crate::test_support::TestHome::new();
+        let store_dir = tempfile::tempdir().unwrap();
+        let payload = URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(&serde_json::json!({"sub": "alice", "email": "alice@example.com"}))
+                .unwrap(),
+        );
+        let raw_cred = encode(&serde_json::json!({
+            "token": {
+                "access_token": "a1",
+                "token_type": "Bearer",
+                "refresh_token": "r1",
+                "expiry": "2099-01-01T00:00:00Z",
+                "expires_in": 3599
+            },
+            "auth_method": "consumer",
+            "id_token": format!("e30.{payload}.sig")
+        }))
+        .unwrap();
+        let login = Arc::new(StubLogin(std::sync::Mutex::new(Some(raw_cred))));
+        let manager = AgyAccountManager::with_login_store(store_dir.path().to_path_buf(), login);
+        manager.import_current().await.unwrap();
+
+        let gateway_path = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(gateway_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &gateway_path,
+            r#"{"gateway":{"enabled":true,"url":"https://relay.example","apiKey":"k"}}"#,
+        )
+        .unwrap();
+
+        // 1. 网关在用且无本地快照：返回 not_found + gateway_in_use = true
+        let no_snapshot =
+            agy_quota_with_gateway(&manager, Some("alice"), QUOTA_REUSE_INTERACTIVE, false)
+                .await
+                .unwrap();
+        assert!(matches!(
+            no_snapshot.quota.credential_status,
+            CredentialStatus::NotFound
+        ));
+        assert!(no_snapshot.gateway_in_use);
+
+        // 2. 网关在用但有历史快照：照常返回快照且保留 gateway_in_use = true
+        manager.record_quota("alice", &ok_quota(35.0)).await;
+        let with_snapshot =
+            agy_quota_with_gateway(&manager, Some("alice"), QUOTA_REUSE_INTERACTIVE, false)
+                .await
+                .unwrap();
+        assert!(with_snapshot.quota.success);
+        assert_eq!(with_snapshot.quota.tiers[0].utilization, 35.0);
+        assert!(with_snapshot.gateway_in_use);
+
+        // 3. 关闭网关后，非当前号缺快照不带 gateway_in_use
+        std::fs::write(&gateway_path, r#"{"gateway":{"enabled":false}}"#).unwrap();
+        let without_gateway =
+            agy_quota_with_gateway(&manager, Some("bob"), QUOTA_REUSE_INTERACTIVE, false)
+                .await
+                .unwrap();
+        assert!(matches!(
+            without_gateway.quota.credential_status,
+            CredentialStatus::NotFound
+        ));
+        assert!(!without_gateway.gateway_in_use);
     }
 }

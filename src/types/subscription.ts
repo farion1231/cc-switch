@@ -55,3 +55,8 @@ export interface ClaudeAccountPlan {
 export interface ClaudeAccountQuota extends SubscriptionQuota {
   plan?: ClaudeAccountPlan | null;
 }
+
+/** Antigravity 账号额度（Enterprise Gateway 在用时附带 `gatewayInUse: true`） */
+export interface AgyAccountQuota extends SubscriptionQuota {
+  gatewayInUse?: boolean;
+}

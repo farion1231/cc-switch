@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AgyAccountQuota,
   ClaudeAccountPlan,
   ClaudeAccountQuota,
   SubscriptionQuota,
@@ -21,7 +22,7 @@ export const subscriptionApi = {
   getAgyAccountQuota: (
     accountId: string,
     force = false,
-  ): Promise<SubscriptionQuota> =>
+  ): Promise<AgyAccountQuota> =>
     invoke(
       "agy_account_quota",
       force ? { accountId, force: true } : { accountId },
