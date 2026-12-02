@@ -1998,7 +1998,7 @@ exit 0
             );
             // 先收录并删除一个旧号，验证 start_login_acp 不会把刚删掉的号重新拉回来，也不清空钥匙串
             set_live(&mem_keychain, &credential("alice", "a1"));
-            manager.status().await.unwrap();
+            manager.import_current().await.unwrap();
             manager.remove("alice").await.unwrap();
             assert!(manager.list().await.is_empty());
 
