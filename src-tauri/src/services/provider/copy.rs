@@ -97,6 +97,7 @@ fn first_model(node: &Value) -> String {
 
 fn is_login_card(app: &AppType, card: &Provider) -> bool {
     card.has_official_category()
+        || card.uses_managed_account_auth()
         || match app {
             AppType::Codex => providers::is_codex_official_provider(card),
             AppType::Copilot => copilot_direct::is_official(card),
@@ -468,6 +469,37 @@ mod tests {
         let mut card = claude();
         card.category = Some("official".into());
         assert!(draft_for(&AppType::Claude, &AppType::Codex, &card).is_err());
+
+        for provider_type in ["codex_oauth", "xai_oauth", "github_copilot"] {
+            let mut managed = claude();
+            managed.category = Some("third_party".into());
+            managed.meta = Some(crate::provider::ProviderMeta {
+                provider_type: Some(provider_type.into()),
+                ..Default::default()
+            });
+            assert!(
+                draft_for(&AppType::Claude, &AppType::OpenCode, &managed).is_err(),
+                "managed card `{provider_type}` should not be copied across apps"
+            );
+        }
+
+        let mut legacy_copilot = Provider::with_id(
+            "legacy-copilot".into(),
+            "GitHub Copilot".into(),
+            json!({"env": {"ANTHROPIC_BASE_URL": "https://api.githubcopilot.com"}}),
+            None,
+        );
+        legacy_copilot.category = Some("third_party".into());
+        assert!(draft_for(&AppType::Claude, &AppType::OpenCode, &legacy_copilot).is_err());
+
+        let mut legacy_codex = Provider::with_id(
+            "legacy-codex".into(),
+            "ChatGPT Codex".into(),
+            json!({"env": {"ANTHROPIC_BASE_URL": "https://chatgpt.com/backend-api/codex"}}),
+            None,
+        );
+        legacy_codex.category = Some("third_party".into());
+        assert!(draft_for(&AppType::Claude, &AppType::OpenCode, &legacy_codex).is_err());
     }
 
     #[test]

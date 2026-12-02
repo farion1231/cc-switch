@@ -66,7 +66,10 @@ import {
 import { isTextEditableTarget } from "@/utils/domUtils";
 import { setZoom, stepZoom } from "@/lib/interfacePrefs";
 import { deepClone } from "@/utils/deepClone";
-import { isOfficialAccount } from "@/utils/providerCapabilities";
+import {
+  isOfficialAccount,
+  usesManagedAccountAuth,
+} from "@/utils/providerCapabilities";
 import {
   COPILOT_PROVIDER_ID_MAX,
   normalizeCopilotProviderId,
@@ -1649,9 +1652,9 @@ function App() {
       editProviderStore.open(provider, currentModeView),
     onDelete: (provider: Provider) =>
       setConfirmAction({ provider, action: "delete" }),
-    // 官方登录卡只能在当前应用里复制（原有行为），不提供复制到其他应用
+    // 官方登录卡及托管 OAuth 订阅卡只能在当前应用里复制（原有行为），不提供复制到其他应用
     onDuplicate: (provider: Provider) =>
-      isOfficialAccount(activeApp, provider)
+      isOfficialAccount(activeApp, provider) || usesManagedAccountAuth(provider)
         ? void handleDuplicateProvider(provider)
         : setCopyProvider(provider),
     onConfigureUsage: setUsageProvider,
