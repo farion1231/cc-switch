@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import picomatch from "picomatch";
@@ -300,21 +306,24 @@ describe("live PR metadata and macOS diff guard", () => {
 });
 
 function rustFiles(dir: string): string[] {
-  return readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap(
-    (entry) => {
-      const file = `${dir}/${entry.name}`;
-      return entry.isDirectory()
-        ? rustFiles(file)
-        : file.endsWith(".rs")
-          ? [file]
-          : [];
-    },
-  );
+  const fullDir = path.join(root, dir);
+  if (!existsSync(fullDir)) {
+    return [];
+  }
+  return readdirSync(fullDir, { withFileTypes: true }).flatMap((entry) => {
+    const file = `${dir}/${entry.name}`;
+    return entry.isDirectory()
+      ? rustFiles(file)
+      : file.endsWith(".rs")
+        ? [file]
+        : [];
+  });
 }
 
 describe("CI platform path coverage", () => {
   const sources = [
     ...rustFiles("src-tauri/src"),
+    ...rustFiles("src-tauri/crates"),
     ...rustFiles("src-tauri/tests"),
   ].map((file) => ({
     file,
@@ -323,7 +332,12 @@ describe("CI platform path coverage", () => {
 
   it("runs the coverage check for Rust-only PRs, including new modules", () => {
     const matches = picomatch(filters.frontend_contracts, { dot: true });
+    const matchesBackend = picomatch(filters.backend, { dot: true });
     expect(matches("src-tauri/src/new_platform_module.rs")).toBe(true);
+    expect(matches("src-tauri/crates/cc-switch-core/src/lib.rs")).toBe(true);
+    expect(matchesBackend("src-tauri/crates/cc-switch-core/src/lib.rs")).toBe(
+      true,
+    );
     expect(sources.filter(({ file }) => !matches(file))).toEqual([]);
     const job = workflow.jobs["frontend-contracts"];
     expect(job.if).toBe(

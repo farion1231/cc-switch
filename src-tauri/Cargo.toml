@@ -1,12 +1,26 @@
+[workspace]
+# Child crates are listed explicitly under `crates/*` as they are extracted.
+members = ["."]
+resolver = "2"
+
+[workspace.package]
+# Keep `version` explicit in `[package]` below so release version bumps continue
+# updating `src-tauri/Cargo.toml` directly.
+edition = "2021"
+rust-version = "1.85.0"
+authors = ["Jason Young"]
+license = "MIT"
+repository = "https://github.com/farion1231/cc-switch"
+
 [package]
 name = "cc-switch"
 version = "4.0.46"
 description = "All-in-One Assistant for Claude Code, Codex & Gemini CLI"
-authors = ["Jason Young"]
-license = "MIT"
-repository = "https://github.com/farion1231/cc-switch"
-edition = "2021"
-rust-version = "1.85.0"
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

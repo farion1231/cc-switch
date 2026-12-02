@@ -164,29 +164,33 @@ mod tests {
 
     #[test]
     fn identity_checks_stay_in_provider_kind() {
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let src = manifest_dir.join("src");
         let mut files = Vec::new();
         rust_files(&src, &mut files);
+        let crates_dir = manifest_dir.join("crates");
+        if crates_dir.is_dir() {
+            for entry in std::fs::read_dir(&crates_dir).expect("read crates dir") {
+                let crate_src = entry.expect("crates dir entry").path().join("src");
+                if crate_src.is_dir() {
+                    rust_files(&crate_src, &mut files);
+                }
+            }
+        }
         files.sort();
 
         let mut violations = Vec::new();
         for path in files {
             // `tests.rs` files are `#[cfg(test)]` child modules: all test code.
-            if path
-                .file_name()
-                .is_some_and(|name| name == OWNER || name == "tests.rs")
-            {
+            let is_owner = path == src.join(OWNER);
+            if is_owner || path.file_name().is_some_and(|name| name == "tests.rs") {
                 continue;
             }
             let source = std::fs::read_to_string(&path).expect("read source");
             for (index, line) in production_part(&source).lines().enumerate() {
                 if let Some(pattern) = FORBIDDEN.iter().find(|p| line.contains(*p)) {
-                    let relative = path.strip_prefix(&src).unwrap_or(&path);
-                    violations.push(format!(
-                        "src/{}:{}: `{pattern}`",
-                        relative.display(),
-                        index + 1
-                    ));
+                    let relative = path.strip_prefix(manifest_dir).unwrap_or(&path);
+                    violations.push(format!("{}:{}: `{pattern}`", relative.display(), index + 1));
                 }
             }
         }
