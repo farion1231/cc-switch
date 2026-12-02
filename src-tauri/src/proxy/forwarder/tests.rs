@@ -3676,7 +3676,7 @@ mod codex_stack {
             }
 
             // This model and the localhost gateway are not on the rejection lists.
-            let mut request = body("gemini-4-hydrogen", tools.clone());
+            let mut request = body("deepseek-v4-pro", tools.clone());
             request["tool_choice"] = json!({ "type": "web_search" });
             let seen = send(&forwarder(stack), &upstream, target, "/responses", request).await;
 
