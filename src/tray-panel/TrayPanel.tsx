@@ -177,13 +177,32 @@ export function formatResetCompact(iso: string, now: Date): string | null {
 
 function quotaHasReset(
   quota: PanelQuota | null | undefined,
-  compact: boolean,
   now: Date,
 ): boolean {
   if (!quota) return false;
-  return quota.lines
-    .slice(0, compact ? 2 : 3)
-    .some((line) => line.resetsAt && formatResetCompact(line.resetsAt, now));
+  return quota.lines.some(
+    (line) => line.resetsAt && formatResetCompact(line.resetsAt, now),
+  );
+}
+
+/**
+ * 短档名列宽：同一块面板里的各应用 / 各账号共用一个宽度，进度条才对得齐；
+ * 按其中最长的短档名放宽（Antigravity 的「Gemini 7d」、Kimi 的「Mo total」），至少 50px。
+ * `ch` 按额度网格的字号算，多留 1ch 给粗体。
+ */
+function shortLabelWidth(quotas: Array<PanelQuota | null | undefined>): string {
+  const longest = Math.max(
+    0,
+    ...quotas.flatMap(
+      (quota) => quota?.lines.map((line) => line.shortLabel?.length ?? 0) ?? [],
+    ),
+  );
+  return `max(50px, ${longest + 1}ch)`;
+}
+
+/** 进度条画多长：「已用」显示时画已用的部分，同主界面额度条。 */
+function barPercent(left: number, showsUsed: boolean | undefined): number {
+  return Math.max(showsUsed ? 100 - left : left, 2);
 }
 
 /** 单行正余额时收进标题行右侧纵向居中展示，省去一整行高度。 */
@@ -237,15 +256,18 @@ function QuotaBlock({
   compact = false,
   inlineResetCredits = false,
   reserveResetCol = false,
+  labelWidth = "50px",
 }: {
   quota: PanelQuota;
   texts: PanelTexts;
-  /** 子面板里：最多两档 */
+  /** 子面板里：间距更紧 */
   compact?: boolean;
   /** 重置次数已内联到标题行，不再单独占一行 */
   inlineResetCredits?: boolean;
   /** 同面板有其它应用带重置时间时，无重置时间的块也保留第四列让进度条对齐 */
   reserveResetCol?: boolean;
+  /** 短档名列宽（`shortLabelWidth`），同一面板共用 */
+  labelWidth?: string;
 }) {
   const showResetCredits =
     !inlineResetCredits && quota.resetCredits != null && quota.resetCredits > 0;
@@ -253,7 +275,8 @@ function QuotaBlock({
     return null;
   }
   const now = new Date();
-  const lines = quota.lines.slice(0, compact ? 2 : 3).map((line) => ({
+  // 每档都显示，同主界面卡片（Antigravity 有 4–5 档，截断会丢掉周限）；面板超高时滚动
+  const lines = quota.lines.map((line) => ({
     ...line,
     when: line.resetsAt ? formatResetIn(line.resetsAt, now, texts) : null,
     whenCompact: line.resetsAt ? formatResetCompact(line.resetsAt, now) : null,
@@ -269,12 +292,15 @@ function QuotaBlock({
       <div
         data-quota-grid={showResetCol ? "4col" : "3col"}
         className={cn(
-          "grid items-center gap-x-2 gap-y-1",
-          showResetCol
-            ? "grid-cols-[50px_minmax(1.5rem,1fr)_34px_60px]"
-            : "grid-cols-[50px_minmax(1.5rem,1fr)_34px]",
+          // 字号同短档名，`labelWidth` 里的 ch 才按它算
+          "grid items-center gap-x-2 gap-y-1 text-[11.5px]",
           compact ? "mt-1" : "mt-1.5",
         )}
+        style={{
+          gridTemplateColumns: `${labelWidth} minmax(1.5rem,1fr) 34px${
+            showResetCol ? " 60px" : ""
+          }`,
+        }}
       >
         {lines.map((line, index) => {
           const left = line.left ?? 0;
@@ -300,7 +326,7 @@ function QuotaBlock({
                         ? "bg-amber-500"
                         : "bg-blue-500",
                   )}
-                  style={{ width: `${Math.max(left, 2)}%` }}
+                  style={{ width: `${barPercent(left, quota.showsUsed)}%` }}
                 />
               </span>
               <span
@@ -371,7 +397,9 @@ function QuotaBlock({
                         ? "bg-amber-500"
                         : "bg-blue-500",
                   )}
-                  style={{ width: `${Math.max(line.left, 2)}%` }}
+                  style={{
+                    width: `${barPercent(line.left, quota.showsUsed)}%`,
+                  }}
                 />
               </span>
             )}
@@ -415,6 +443,7 @@ function AppRow({
   active,
   side,
   reserveResetCol,
+  labelWidth,
   onHover,
   onLeave,
   onOpen,
@@ -424,6 +453,7 @@ function AppRow({
   active: boolean;
   side: "left" | "right";
   reserveResetCol: boolean;
+  labelWidth: string;
   onHover: () => void;
   onLeave: () => void;
   onOpen: () => void;
@@ -510,6 +540,7 @@ function AppRow({
             texts={texts}
             inlineResetCredits
             reserveResetCol={reserveResetCol}
+            labelWidth={labelWidth}
           />
         </span>
       )}
@@ -531,11 +562,13 @@ function SubRow({
   row,
   texts,
   reserveResetCol,
+  labelWidth,
   onAction,
 }: {
   row: PanelRow;
   texts: PanelTexts;
   reserveResetCol: boolean;
+  labelWidth: string;
   onAction: (id: string) => void;
 }) {
   if (row.kind === "separator") {
@@ -629,6 +662,7 @@ function SubRow({
             compact
             inlineResetCredits
             reserveResetCol={reserveResetCol}
+            labelWidth={labelWidth}
           />
         </span>
       )}
@@ -660,7 +694,10 @@ function SubPanel({
   const providerCount = rows.filter((row) => row.kind === "provider").length;
   const now = new Date();
   const subHasReset = shown.some((row) =>
-    quotaHasReset(row.provider?.quota, true, now),
+    quotaHasReset(row.provider?.quota, now),
+  );
+  const subLabelWidth = shortLabelWidth(
+    shown.map((row) => row.provider?.quota),
   );
 
   return (
@@ -699,6 +736,7 @@ function SubPanel({
               row={row}
               texts={texts}
               reserveResetCol={subHasReset}
+              labelWidth={subLabelWidth}
               onAction={onAction}
             />
           ))
@@ -1363,7 +1401,10 @@ export function TrayPanel() {
               {(() => {
                 const now = new Date();
                 const mainHasReset = apps.some((entry) =>
-                  quotaHasReset(entry.quota, false, now),
+                  quotaHasReset(entry.quota, now),
+                );
+                const mainLabelWidth = shortLabelWidth(
+                  apps.map((entry) => entry.quota),
                 );
                 return apps.map((app) => (
                   <AppRow
@@ -1373,6 +1414,7 @@ export function TrayPanel() {
                     active={openEntry?.app === app.app}
                     side={placement.side}
                     reserveResetCol={mainHasReset}
+                    labelWidth={mainLabelWidth}
                     onHover={() => hoverApp(app)}
                     onLeave={leaveApp}
                     onOpen={() =>

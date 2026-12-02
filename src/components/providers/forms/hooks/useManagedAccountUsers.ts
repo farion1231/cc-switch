@@ -30,8 +30,13 @@ export function useManagedAccountUsers(
   defaultAccountId: string | null,
 ) {
   const relevantApps = AUTH_PROVIDER_APPS[authProvider];
+  // 30 秒只加在这里的订阅上：进出授权中心复用供应商页刚拉的列表。供应商页自己的订阅
+  // 仍是默认 0，切回窗口照常重读（staleTime 按订阅分别判断）。
   const results = useQueries({
-    queries: relevantApps.map((appId) => providersQueryOptions(appId)),
+    queries: relevantApps.map((appId) => ({
+      ...providersQueryOptions(appId),
+      staleTime: 30_000,
+    })),
   });
 
   const providersByApp: ProvidersByApp = {};
