@@ -143,7 +143,6 @@ import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
 import { CodebuddyProviderForm } from "./CodebuddyProviderForm";
 import { PiProviderForm } from "./PiProviderForm";
 import { OmoFormFields } from "./OmoFormFields";
-import { parseOmoOtherFieldsObject } from "@/types/omo";
 import type { AppMode } from "@/types/proxy";
 import {
   useProviderCategory,
@@ -1333,6 +1332,10 @@ function ProviderFormFull({
     initialOmoSettings,
     category,
   });
+  const omoConfigError = omoDraft.otherFieldsError
+    ? t(omoDraft.otherFieldsError, { field: t("omo.otherFields") })
+    : omoDraft.jsonError &&
+      t(omoDraft.jsonError.key, { field: omoDraft.jsonError.field });
 
   const openclawForm = useOpenclawFormState({
     initialData,
@@ -1846,42 +1849,9 @@ function ProviderFormFull({
       return;
     }
 
-    if (appId === "opencode" && isAnyOmoCategory && omoDraft.jsonError) {
-      toast.error(
-        t(omoDraft.jsonError.key, { field: omoDraft.jsonError.field }),
-      );
+    if (appId === "opencode" && isAnyOmoCategory && omoConfigError) {
+      toast.error(omoConfigError);
       return;
-    }
-
-    // OMO Other Fields JSON：B 类（格式错了保存下去数据就坏了）
-    if (
-      appId === "opencode" &&
-      isAnyOmoCategory &&
-      omoDraft.omoOtherFieldsStr.trim()
-    ) {
-      try {
-        const otherFields = parseOmoOtherFieldsObject(
-          omoDraft.omoOtherFieldsStr,
-        );
-        if (!otherFields) {
-          toast.error(
-            t("omo.jsonMustBeObject", {
-              field: t("omo.otherFields", {
-                defaultValue: "Other Config",
-              }),
-              defaultValue: "{{field}} must be a JSON object",
-            }),
-          );
-          return;
-        }
-      } catch {
-        toast.error(
-          t("omo.invalidJson", {
-            defaultValue: "Other Fields contains invalid JSON",
-          }),
-        );
-        return;
-      }
     }
 
     // 非官方供应商端点 / API Key 空：A 类
@@ -3465,15 +3435,14 @@ function ProviderFormFull({
                 ariaLabel={t("provider.configJson")}
                 value={omoDraft.configJson}
                 onChange={omoDraft.changeJson}
+                readOnly={Boolean(omoDraft.otherFieldsError)}
                 rows={3}
                 language="json"
                 darkMode={isDarkMode}
               />
-              {omoDraft.jsonError && (
+              {omoConfigError && (
                 <p role="alert" className="text-sm text-destructive">
-                  {t(omoDraft.jsonError.key, {
-                    field: omoDraft.jsonError.field,
-                  })}
+                  {omoConfigError}
                 </p>
               )}
             </div>

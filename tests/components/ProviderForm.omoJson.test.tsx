@@ -1,6 +1,7 @@
 import {
   act,
   fireEvent,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -17,6 +18,7 @@ import {
 } from "vitest";
 import { http, HttpResponse } from "msw";
 import { ProviderForm } from "@/components/providers/forms/ProviderForm";
+import { useOmoDraftState } from "@/components/providers/forms/hooks/useOmoDraftState";
 import { renderWithQueryClient } from "../utils/testQueryClient";
 import { server } from "../msw/server";
 
@@ -143,5 +145,74 @@ describe("editing the complete OMO profile JSON", () => {
     expect(JSON.parse(form.onSubmit.mock.calls[0][0].settingsConfig)).toEqual(
       {},
     );
+  });
+
+  it.each([
+    ["omo", '{"fallback":{"enabled":true},}'],
+    ["omo-slim", "[]"],
+  ] as const)(
+    "protects incomplete Other Fields in a %s profile",
+    async (category, invalid) => {
+      const otherFields = {
+        fallback: { enabled: true },
+        disabled_agents: ["oracle"],
+      };
+      const form = renderProfile(category, { otherFields });
+      fireEvent.click(
+        screen.getByRole("button", { name: /Other Fields \(JSON\)/ }),
+      );
+      const input = screen.getByPlaceholderText('{ "custom_key": "value" }');
+      fireEvent.change(input, { target: { value: invalid } });
+      expect(screen.getByLabelText("provider.configJson")).toHaveAttribute(
+        "contenteditable",
+        "false",
+      );
+      expect(
+        screen.queryByRole("button", { name: "格式化" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        category === "omo" ? "omo.invalidJson" : "omo.jsonMustBeObject",
+      );
+      expect(input).toBeEnabled();
+      form.save();
+      await waitFor(() => expect(toastError).toHaveBeenCalled());
+      expect(form.onSubmit).not.toHaveBeenCalled();
+      expect(input).toHaveValue(invalid);
+
+      fireEvent.change(input, {
+        target: { value: JSON.stringify(otherFields) },
+      });
+      expect(screen.getByLabelText("provider.configJson")).toHaveAttribute(
+        "contenteditable",
+        "true",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "格式化" }));
+      form.save();
+      await waitFor(() => expect(form.onSubmit).toHaveBeenCalledTimes(1));
+      expect(JSON.parse(form.onSubmit.mock.calls[0][0].settingsConfig)).toEqual(
+        { otherFields },
+      );
+    },
+  );
+
+  it("ignores a full JSON callback queued while Other Fields becomes invalid", () => {
+    const { result } = renderHook(() =>
+      useOmoDraftState({
+        initialOmoSettings: {
+          otherFields: {
+            fallback: { enabled: true },
+            disabled_agents: ["oracle"],
+          },
+        },
+        category: "omo",
+      }),
+    );
+    const invalid =
+      '{"fallback":{"enabled":true},"disabled_agents":["oracle"],}';
+    act(() => {
+      result.current.setOmoOtherFieldsStr(invalid);
+      result.current.changeJson("{}");
+    });
+    expect(result.current.omoOtherFieldsStr).toBe(invalid);
   });
 });
