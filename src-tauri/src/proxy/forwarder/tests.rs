@@ -5813,3 +5813,200 @@ fn no_op_copilot_rewrites_do_not_require_another_privacy_scan() {
         assert_eq!(merged, body);
     }
 }
+
+/// pooled reqwest 路径遇上过期的系统代理：只有连接被拒才值得换客户端重试
+mod stale_system_proxy_refusal {
+    use super::super::send::is_stale_system_proxy_refusal;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// 连接超时在 reqwest 里也是连接错误，但上游丢包不可达和系统代理无关，
+    /// 重试只会把 failover 前的等待翻倍
+    #[tokio::test]
+    async fn connect_timeout_is_not_treated_as_stale_system_proxy() {
+        // DNS 永不返回：连接阶段一直挂着，直到 connect_timeout
+        struct HangingResolver;
+        impl reqwest::dns::Resolve for HangingResolver {
+            fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+                Box::pin(std::future::pending())
+            }
+        }
+        let error = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_millis(50))
+            .dns_resolver(Arc::new(HangingResolver))
+            .build()
+            .expect("build client")
+            .get("http://upstream.invalid/")
+            .send()
+            .await
+            .expect_err("connect must time out");
+        assert!(
+            error.is_connect() && error.is_timeout(),
+            "a connect timeout is both: {error}"
+        );
+        assert!(!is_stale_system_proxy_refusal(
+            &error,
+            "http://upstream.invalid/"
+        ));
+
+        // 连接被拒才值得换客户端重试
+        let refused = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build client")
+            .get("http://127.0.0.1:1/")
+            .send()
+            .await
+            .expect_err("port 1 refuses");
+        assert!(is_stale_system_proxy_refusal(
+            &refused,
+            "https://api.example.com/v1"
+        ));
+        // 本机上游走直连客户端，与系统代理无关
+        assert!(!is_stale_system_proxy_refusal(
+            &refused,
+            "http://127.0.0.1:1/"
+        ));
+    }
+}
+
+/// 系统代理在应用运行期间退出时的端到端行为
+///
+/// 用 `0.0.0.0` 访问本机服务：它不算本机地址（本机地址走直连客户端，碰不到这个问题），
+/// Unix 上连接它会落到本机，所以整个模块只在 Unix 上编译。
+#[cfg(unix)]
+mod system_proxy_quit {
+    use super::super::RequestForwarder;
+    use super::test_forwarder;
+    use crate::proxy::error::ProxyError;
+    use crate::proxy::http_client::test_support::{self, SystemProxyEnv};
+    use crate::proxy::http_client::{self, is_loopback_url};
+    use crate::proxy::hyper_client::ProxyResponse;
+    use std::time::Duration;
+
+    fn non_loopback_url(server: &str) -> String {
+        let url = format!("{}/v1/messages", server.replacen("127.0.0.1", "0.0.0.0", 1));
+        assert!(!is_loopback_url(&url));
+        url
+    }
+
+    async fn send(
+        forwarder: &RequestForwarder,
+        url: &str,
+        streaming: bool,
+    ) -> Result<ProxyResponse, ProxyError> {
+        forwarder
+            .send_upstream(
+                url,
+                "upstream",
+                &http::Method::POST,
+                http::HeaderMap::new(),
+                &http::Extensions::new(),
+                b"{}".to_vec(),
+                streaming,
+                false, // preserve_exact_header_case → pooled reqwest path
+                None,
+            )
+            .await
+    }
+
+    /// 全局客户端还往旧代理端口连、立刻被拒。转发器要用按当前系统代理状态新建的
+    /// 客户端重试一次，成功后替换全局客户端
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn retries_with_client_built_after_system_proxy_quit() {
+        for streaming in [false, true] {
+            let env = SystemProxyEnv::enter();
+            let url = non_loopback_url(&test_support::spawn_ok_server());
+
+            // 代理还在时构建的全局客户端固化了它，代理随后退出
+            env.set(Some("http://127.0.0.1:1"));
+            http_client::apply_proxy(None).expect("build global client while proxy is running");
+            env.set(None);
+            let generation = http_client::generation();
+
+            let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+            let response = send(&forwarder, &url, streaming)
+                .await
+                .unwrap_or_else(|error| panic!("streaming={streaming}: {error}"));
+            assert_eq!(response.status().as_u16(), 200, "streaming={streaming}");
+
+            // 重试成功后全局客户端被替换：别的调用方也直接连得上
+            assert_eq!(http_client::generation(), generation.wrapping_add(1));
+            let healed = http_client::get()
+                .get(&url)
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .expect("global client no longer tunnels to the quit proxy");
+            assert_eq!(healed.status().as_u16(), 200);
+        }
+    }
+
+    /// 重试也被拒，说明连不上与系统代理无关：如实报错，不替换全局客户端
+    /// （否则一个上游挂了，别的上游的连接池也跟着遭殃）
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn keeps_global_client_when_retry_is_refused_too() {
+        let _env = SystemProxyEnv::enter();
+        http_client::apply_proxy(None).expect("apply system proxy");
+        let generation = http_client::generation();
+        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+
+        // 端口 1 要 root 才能监听，连接一定被拒
+        let error = send(&forwarder, "http://0.0.0.0:1/v1/messages", false)
+            .await
+            .err()
+            .expect("upstream is down");
+        assert!(
+            matches!(&error, ProxyError::ForwardFailed(message) if message.starts_with("上游连接失败")),
+            "unexpected error: {error:?}"
+        );
+        assert_eq!(http_client::generation(), generation);
+    }
+
+    /// 系统还配置着代理、只是代理进程没在监听：候选客户端照样跟着系统设置走代理，
+    /// 不静默直连（用户可能靠代理做流量隔离），重试也被拒就如实报错
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn never_bypasses_system_proxy_that_is_still_configured() {
+        let env = SystemProxyEnv::enter();
+        let url = non_loopback_url(&test_support::spawn_ok_server());
+        env.set(Some("http://127.0.0.1:1"));
+        http_client::apply_proxy(None).expect("build global client behind the proxy");
+        let generation = http_client::generation();
+        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+
+        let error = send(&forwarder, &url, false)
+            .await
+            .err()
+            .expect("proxy is configured but not listening");
+        assert!(
+            matches!(&error, ProxyError::ForwardFailed(_)),
+            "request must not bypass the configured system proxy: {error:?}"
+        );
+        assert_eq!(http_client::generation(), generation);
+    }
+
+    /// 用户显式配置的代理不通时不绕过它：上游直连本来能通，也不该偷偷换成直连
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn never_bypasses_explicit_proxy() {
+        let _env = SystemProxyEnv::enter();
+        let url = non_loopback_url(&test_support::spawn_ok_server());
+        http_client::apply_proxy(Some("http://127.0.0.1:1")).expect("apply explicit proxy");
+        let generation = http_client::generation();
+        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+
+        let error = send(&forwarder, &url, false)
+            .await
+            .err()
+            .expect("explicit proxy is unreachable");
+        assert!(
+            matches!(&error, ProxyError::ForwardFailed(_)),
+            "request must not bypass the explicit proxy: {error:?}"
+        );
+        assert_eq!(http_client::generation(), generation);
+    }
+}

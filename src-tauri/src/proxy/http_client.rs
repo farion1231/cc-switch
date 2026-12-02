@@ -6,9 +6,8 @@
 use reqwest::Client;
 use std::env;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{OnceLock, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 /// 全局代理 URL、主客户端和辅助客户端缓存共享同一把锁。
 struct ProxyHttpState {
@@ -38,9 +37,6 @@ static CC_SWITCH_PROXY_PORT: OnceLock<RwLock<u16>> = OnceLock::new();
 
 /// 当前活跃的 CC Switch 代理监听地址与端口（用于防止内部请求回打自身代理）
 static ACTIVE_PROXY_LISTENERS: OnceLock<RwLock<Vec<(String, u16)>>> = OnceLock::new();
-
-/// 上一次按系统代理状态重建客户端的时间（UNIX 毫秒；0 表示从未重建）
-static LAST_SYSTEM_PROXY_REFRESH_MS: AtomicI64 = AtomicI64::new(0);
 
 /// 活跃代理监听器的 RAII 注册句柄，释放时自动反注册
 pub(crate) struct ActiveProxyListenerGuard {
@@ -172,38 +168,54 @@ pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// 按当前系统代理状态重建「跟随系统代理」的全局客户端
+/// 按当前系统代理状态新建的候选客户端，不改动全局客户端
 ///
-/// reqwest 在构建客户端时一次性解析系统代理并固化：此后系统代理退出、更换端口
-/// 或新出现，缓存的客户端都不会感知，仍会往旧代理地址建 CONNECT 隧道，表现为
-/// 持续 `Connection refused` 直到重启应用。上游连接失败时调用本函数再重试一次，
-/// 请求即可拿到最新的系统代理状态。
+/// reqwest 只在构建客户端时解析一次系统代理：系统代理在应用运行期间退出或更换端口，
+/// 全局客户端不会感知，之后每个请求都往旧端口建连接、立刻被拒，直到重启应用。
+/// 连接被拒的请求可以用这里的候选客户端重试一次，成功后再用
+/// [`adopt_system_proxy_candidate`] 替换全局客户端。
 ///
-/// 仅在未配置显式全局代理时生效；带 1 秒去抖，避免并发失败风暴重复重建。
-pub fn refresh_system_proxy_client() {
-    if get_current_proxy_url().is_some() {
-        return; // 显式代理由用户管理，重建只会得到同样的配置
-    }
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default();
-    let last = LAST_SYSTEM_PROXY_REFRESH_MS.load(Ordering::Relaxed);
-    if last != 0 && now_ms.saturating_sub(last) < 1_000 {
+/// 配置了显式代理时返回 `None`：显式代理由用户管理，新建只会得到同样的配置。
+/// 返回值带新建时看到的全局代际。
+pub(crate) fn system_proxy_candidate() -> Option<(Client, u64)> {
+    let generation = {
+        let state = PROXY_STATE.read().ok()?;
+        if state.proxy_url.is_some() {
+            return None;
+        }
+        state.generation
+    };
+    let client = build_client(None).ok()?;
+    Some((client, generation))
+}
+
+/// 用重试成功的候选客户端替换全局客户端，辅助客户端随之失效、按需重建
+///
+/// 候选新建后全局代际已变（别的请求先替换了，或用户改了代理设置）就放弃：
+/// 全局客户端已经更新，再替换只会白白丢掉它的连接池。
+pub(crate) fn adopt_system_proxy_candidate(candidate: Client, generation: u64) {
+    let Ok(mut state) = PROXY_STATE.write() else {
+        log::warn!("[GlobalProxy] [GP-010] Failed to adopt system-proxy client: lock poisoned");
+        return;
+    };
+    if state.generation != generation {
         return;
     }
-    if LAST_SYSTEM_PROXY_REFRESH_MS
-        .compare_exchange(last, now_ms, Ordering::Relaxed, Ordering::Relaxed)
-        .is_err()
-    {
-        return; // 另一个线程刚刚重建过
-    }
-    match apply_proxy(None) {
-        Ok(()) => {
-            log::info!("[GlobalProxy] [GP-010] Rebuilt client to follow current system proxy")
-        }
-        Err(e) => log::warn!("[GlobalProxy] [GP-011] Failed to rebuild system-proxy client: {e}"),
-    }
+    state.client = Some(candidate);
+    state.generation = generation.wrapping_add(1);
+    state.no_redirect = None;
+    state.https_only = None;
+    drop(state);
+    log::info!("[GlobalProxy] [GP-011] System proxy changed, rebuilt client for the current one");
+}
+
+/// 全局客户端的代际，每次替换递增
+#[cfg(test)]
+pub(crate) fn generation() -> u64 {
+    PROXY_STATE
+        .read()
+        .map(|state| state.generation)
+        .unwrap_or(0)
 }
 
 fn fallback_client() -> Client {
@@ -536,15 +548,104 @@ pub fn mask_url(url: &str) -> String {
     }
 }
 
+/// 代理环境变量是进程级的：改它的测试要拿这把锁，并标记 `#[serial_test::serial]`
+#[cfg(test)]
+pub(crate) fn lock_proxy_env() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// 代理相关测试的夹具
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{apply_proxy, get_current_proxy_url, lock_proxy_env};
+    use crate::test_support::EnvVars;
+    use std::sync::MutexGuard;
+
+    const PROXY_KEYS: [&str; 6] = [
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ];
+    const BYPASS_KEYS: [&str; 2] = ["NO_PROXY", "no_proxy"];
+
+    /// 用环境变量模拟系统代理的来去：reqwest 优先读环境变量里的代理，其次才是系统设置
+    ///
+    /// Drop 时还原环境变量和全局代理配置。
+    pub(crate) struct SystemProxyEnv {
+        _lock: MutexGuard<'static, ()>,
+        vars: Option<EnvVars>,
+        previous_proxy_url: Option<String>,
+    }
+
+    impl SystemProxyEnv {
+        /// 进入「没有系统代理」的状态
+        pub(crate) fn enter() -> Self {
+            let env = Self {
+                _lock: lock_proxy_env(),
+                vars: Some(
+                    PROXY_KEYS
+                        .iter()
+                        .chain(BYPASS_KEYS.iter())
+                        .fold(EnvVars::new(), |vars, key| vars.remove(key)),
+                ),
+                previous_proxy_url: get_current_proxy_url(),
+            };
+            env.set(None);
+            env
+        }
+
+        /// 切换「系统代理」：`None` 表示代理已退出
+        ///
+        /// 没有代理时把所有地址放进 NO_PROXY：测试机上可能真开着系统代理，这样请求一定直连。
+        pub(crate) fn set(&self, proxy: Option<&str>) {
+            std::env::remove_var("NO_PROXY");
+            match proxy {
+                Some(proxy) => std::env::set_var("HTTP_PROXY", proxy),
+                None => std::env::set_var("NO_PROXY", "0.0.0.0/0,::/0"),
+            }
+        }
+    }
+
+    impl Drop for SystemProxyEnv {
+        fn drop(&mut self) {
+            // 先还原环境变量再重建全局客户端，别把测试里的代理状态带出去
+            drop(self.vars.take());
+            let _ = apply_proxy(self.previous_proxy_url.as_deref());
+        }
+    }
+
+    /// 起一个只回 200 的一次性本机 HTTP 服务（最多 4 个连接），返回它的地址
+    pub(crate) fn spawn_ok_server() -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(4) {
+                let Ok(mut stream) = stream else {
+                    continue;
+                };
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            }
+        });
+        format!("http://{addr}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_support::spawn_ok_server;
     use super::*;
-    use std::sync::{Mutex, OnceLock};
-
-    fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
+    use crate::proxy::error::{classify_reqwest_error, NetworkErrorKind};
 
     #[test]
     fn test_mask_url() {
@@ -605,24 +706,6 @@ mod tests {
         ] {
             assert!(!is_loopback_url(url), "{url} should not be loopback");
         }
-    }
-
-    /// 起一个只回 200 的一次性本机 HTTP 服务，返回它的地址
-    fn spawn_ok_server() -> String {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().take(4) {
-                let Ok(mut stream) = stream else { continue };
-                let mut buf = [0u8; 1024];
-                let _ = stream.read(&mut buf);
-                let _ = stream.write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-                );
-            }
-        });
-        format!("http://{addr}/v1/models")
     }
 
     #[tokio::test]
@@ -686,7 +769,7 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn test_system_proxy_points_to_loopback() {
-        let _guard = env_lock().lock().unwrap();
+        let _guard = lock_proxy_env();
 
         // 设置 CC Switch 代理端口
         set_proxy_port(15721);
@@ -829,38 +912,99 @@ mod tests {
         apply_proxy(None).expect("restore direct proxy");
     }
 
-    #[test]
+    /// 客户端在构建时读一次系统代理：之后代理退出，已构建的客户端还往代理端口连，新建的才直连
+    #[tokio::test]
     #[serial_test::serial]
-    fn test_refresh_system_proxy_client_noop_with_explicit_proxy() {
-        let _guard = env_lock().lock().unwrap();
+    async fn test_system_proxy_is_resolved_when_client_is_built() {
+        let env = test_support::SystemProxyEnv::enter();
+        let url = spawn_ok_server();
 
-        apply_proxy(Some("http://127.0.0.1:9")).expect("apply explicit proxy");
-        let gen_before = PROXY_STATE.read().unwrap().generation;
+        env.set(Some("http://127.0.0.1:1"));
+        let while_proxy_running = build_client(None).expect("build client while proxy is running");
+        let error = while_proxy_running
+            .get(&url)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect_err("client built with the proxy keeps tunneling to it");
+        assert_eq!(classify_reqwest_error(&error), NetworkErrorKind::Refused);
 
-        // 显式代理模式下刷新应该是 no-op：代际不变、代理配置不变
-        refresh_system_proxy_client();
-        let state = PROXY_STATE.read().unwrap();
-        assert_eq!(state.generation, gen_before);
-        assert_eq!(state.proxy_url.as_deref(), Some("http://127.0.0.1:9"));
-        drop(state);
-
-        apply_proxy(None).expect("restore direct proxy");
+        env.set(None);
+        let after_proxy_quit = build_client(None).expect("build client after proxy quits");
+        let response = after_proxy_quit
+            .get(&url)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect("client built afterwards connects directly");
+        assert_eq!(response.status().as_u16(), 200);
     }
 
     #[test]
     #[serial_test::serial]
-    fn test_refresh_system_proxy_client_rebuilds_in_system_mode() {
-        let _guard = env_lock().lock().unwrap();
+    fn test_system_proxy_candidate_not_offered_for_explicit_proxy() {
+        let _env = test_support::SystemProxyEnv::enter();
+        apply_proxy(Some("http://127.0.0.1:1")).expect("apply explicit proxy");
 
-        apply_proxy(None).expect("reset proxy to direct");
-        LAST_SYSTEM_PROXY_REFRESH_MS.store(0, Ordering::Relaxed);
-        let gen_before = PROXY_STATE.read().unwrap().generation;
+        // 显式代理由用户管理：新建客户端只会得到同样的配置，没有候选可言
+        assert!(system_proxy_candidate().is_none());
+    }
 
-        // 直连（跟随系统代理）模式下刷新应重建客户端：代际递增、仍是系统代理模式
-        refresh_system_proxy_client();
-        let state = PROXY_STATE.read().unwrap();
-        assert_ne!(state.generation, gen_before);
-        assert_eq!(state.proxy_url, None);
-        assert!(state.client.is_some());
+    /// 候选客户端重试成功后替换全局客户端，之后所有调用方都不再经过期的代理
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn test_adopted_system_proxy_candidate_replaces_global_client() {
+        let env = test_support::SystemProxyEnv::enter();
+        let url = spawn_ok_server();
+
+        env.set(Some("http://127.0.0.1:1"));
+        apply_proxy(None).expect("build global client while proxy is running");
+        env.set(None);
+        assert!(
+            get()
+                .get(&url)
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .is_err(),
+            "global client still tunnels to the quit proxy"
+        );
+
+        let (candidate, seen) = system_proxy_candidate().expect("no explicit proxy");
+        assert_eq!(
+            candidate
+                .get(&url)
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .expect("candidate follows the current system proxy")
+                .status()
+                .as_u16(),
+            200
+        );
+
+        // 新建之后全局代际已变（别的请求先替换了）：过期候选不覆盖新的全局客户端
+        adopt_system_proxy_candidate(candidate.clone(), seen.wrapping_sub(1));
+        assert_eq!(generation(), seen);
+        assert!(get()
+            .get(&url)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .is_err());
+
+        adopt_system_proxy_candidate(candidate, seen);
+        assert_eq!(generation(), seen.wrapping_add(1));
+        assert_eq!(
+            get()
+                .get(&url)
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .expect("global client replaced by the candidate")
+                .status()
+                .as_u16(),
+            200
+        );
     }
 }
