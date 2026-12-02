@@ -96,7 +96,8 @@ export function useDeleteSkillBackup() {
  * 发现可安装的 Skills（从仓库获取）
  * 先显示本地缓存；挂载时只比对本地仓库配置，配置未变时不重新访问远端仓库。
  */
-const DISCOVER_CACHE_KEY = "skills.discoverable.v1";
+// Earlier discovery results omitted same-name manifests before matching imports.
+const DISCOVER_CACHE_KEY = "skills.discoverable.v2";
 const DISCOVERABLE_QUERY_KEY = ["skills", "discoverable"];
 const DEFAULT_REPO_HOST = "github.com";
 type CachedSkillDiscovery = SkillDiscoveryResult & { repoConfig?: string };
@@ -263,10 +264,12 @@ export function useInstallSkill() {
     mutationFn: ({
       skill,
       currentApp,
+      alias,
     }: {
       skill: DiscoverableSkill;
       currentApp: AppId;
-    }) => skillsApi.installUnified(skill, currentApp),
+      alias?: string;
+    }) => skillsApi.installUnified(skill, currentApp, alias),
     onSuccess: (installedSkill) => {
       queryClient.setQueryData<InstalledSkill[]>(
         ["skills", "installed"],

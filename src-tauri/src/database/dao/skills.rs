@@ -152,8 +152,9 @@ impl Database {
                      readme_url = ?7,
                      installed_at = ?8,
                      content_hash = ?9,
-                     updated_at = ?10
-                 WHERE id = ?11 AND installed_at = ?12",
+                     updated_at = ?10,
+                     repo_host = ?11
+                 WHERE id = ?12 AND installed_at = ?13",
                 params![
                     skill.name,
                     skill.description,
@@ -165,6 +166,7 @@ impl Database {
                     skill.installed_at,
                     skill.content_hash,
                     skill.updated_at,
+                    skill.repo_host,
                     skill.id,
                     skill.installed_at,
                 ],
@@ -389,6 +391,7 @@ mod tests {
 
         let mut candidate = skill(&original.id, "updated", SkillApps::only(&AppType::Claude));
         candidate.repo_branch = Some("next".to_string());
+        candidate.repo_host = Some("github.com".to_string());
         candidate.updated_at = 42;
 
         assert!(db
@@ -403,6 +406,7 @@ mod tests {
         assert_eq!(stored.description, candidate.description);
         assert_eq!(stored.directory, candidate.directory);
         assert_eq!(stored.repo_branch, candidate.repo_branch);
+        assert_eq!(stored.repo_host, candidate.repo_host);
         assert_eq!(stored.readme_url, candidate.readme_url);
         assert_eq!(stored.content_hash, candidate.content_hash);
         assert_eq!(stored.updated_at, candidate.updated_at);

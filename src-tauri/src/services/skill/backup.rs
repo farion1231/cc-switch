@@ -108,7 +108,7 @@ impl SkillService {
         Self::copy_dir_recursive(&backup_skill_dir, &restore_path)?;
 
         // 重新计算内容哈希
-        restored_skill.content_hash = Self::compute_dir_hash(&restore_path).ok();
+        restored_skill.content_hash = Self::compute_stored_skill_hash(&restore_path).ok();
 
         if let Err(err) = db.save_skill(&restored_skill) {
             let _ = fs::remove_dir_all(&restore_path);
@@ -116,13 +116,14 @@ impl SkillService {
         }
 
         if !restored_skill.apps.is_empty() {
-            if let Err(err) = Self::sync_to_app_dir(&restored_skill.directory, current_app) {
+            if let Err(err) = Self::sync_installed_to_app(&restored_skill, current_app) {
                 let _ = db.delete_skill(&restored_skill.id);
                 let _ = fs::remove_dir_all(&restore_path);
                 return Err(err);
             }
         }
 
+        Self::refresh_repo_skill_references(db, &restored_skill);
         log::info!(
             "Skill {} 已从备份恢复到 {}",
             restored_skill.name,
@@ -147,6 +148,9 @@ impl SkillService {
                 .any(|path| Self::paths_overlap(&ssot_path, path))
         {
             return Ok(Some(ssot_path));
+        }
+        if Self::skill_alias(skill).is_some() {
+            return Ok(None);
         }
 
         for app in AppType::all() {

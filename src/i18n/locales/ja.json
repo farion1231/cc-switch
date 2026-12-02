@@ -3596,6 +3596,8 @@
       "downloadStalled": "リポジトリ {{owner}}/{{name}} のダウンロードが止まりました（{{timeout}} 秒間データを受信していません）",
       "skillDirNotFound": "スキルディレクトリが見つかりません: {{path}}",
       "directoryConflict": "スキルディレクトリ '{{directory}}' は既に {{existing_repo}} で使用されています。{{new_repo}} からインストールできません",
+      "invalidAlias": "別名は 1～64 文字で、英小文字、数字、単語間のハイフン（1 つ）のみ使用できます。",
+      "aliasTaken": "別名「{{alias}}」はすでに使われています。",
       "emptyArchive": "ダウンロードしたアーカイブが空です",
       "archiveInvalid": "ダウンロードしたものは ZIP アーカイブではありません。このサイトは GitHub / GitLab / Gitea のリポジトリではない可能性があり、現在はサポートされていません",
       "invalidRepoRef": "リポジトリの指定が不正です：{{owner}}/{{name}}",
@@ -5007,6 +5009,13 @@
     "resync": "ここのスイッチで各アプリの設定を書き直す"
   },
   "skillsPage": {
+    "alias": {
+      "title": "別名でインストール",
+      "label": "別名（任意）",
+      "description": "空欄の場合はリポジトリ名とスキル名が使われます。英小文字、数字、単語間のハイフン（1 つ）を使用できます。",
+      "directoryTaken": "フォルダー「{{directory}}」は既にローカルスキルに使われています。",
+      "references": "このスキルの呼び出しにはエイリアスを使用してください。{{qualified}} などのプラグイン呼び出しや、コード、他のリポジトリ、アプリ設定内の {{name}} への参照を確認してください。これらの参照は手動での変更が必要な場合があります。"
+    },
     "noun": "Skill",
     "helpTitle": "Skills の同期のしくみ",
     "help": "本体は CC Switch のフォルダーに置き、チェックしたアプリへ同期します。Claude Desktop と OpenClaw は Skills 非対応のため列がありません。",

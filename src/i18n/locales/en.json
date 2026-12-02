@@ -3596,6 +3596,8 @@
       "downloadStalled": "Download of repository {{owner}}/{{name}} stalled: no data received for {{timeout}}s",
       "skillDirNotFound": "Skill directory not found: {{path}}",
       "directoryConflict": "Skill directory '{{directory}}' is already occupied by {{existing_repo}}, cannot install from {{new_repo}}",
+      "invalidAlias": "An alias must be 1–64 characters and use only lowercase letters, numbers, and single hyphens between words.",
+      "aliasTaken": "The alias ‘{{alias}}’ is already in use.",
       "emptyArchive": "Downloaded archive is empty",
       "archiveInvalid": "The download isn't a ZIP archive: this site may not be a GitHub / GitLab / Gitea repository, which isn't supported yet",
       "invalidRepoRef": "Invalid repository reference: {{owner}}/{{name}}",
@@ -5007,6 +5009,13 @@
     "resync": "Rewrite every app's config from these switches"
   },
   "skillsPage": {
+    "alias": {
+      "title": "Install with alias",
+      "label": "Alias (optional)",
+      "description": "Leave blank to use the repository and skill names. Use lowercase letters, numbers, and single hyphens between words.",
+      "directoryTaken": "A local skill already uses the folder ‘{{directory}}’.",
+      "references": "Use the alias to invoke this skill. Check plugin invocations such as {{qualified}}, and references to {{name}} in code, other repositories, or app settings. These references may require manual changes."
+    },
     "noun": "Skills",
     "helpTitle": "How Skills sync",
     "help": "The main copy lives in CC Switch's folder and is synced to the apps you tick. Claude Desktop and OpenClaw don't support Skills, so they have no column.",

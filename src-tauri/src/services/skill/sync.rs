@@ -108,14 +108,8 @@ impl SkillService {
         app_dir.join(directory).is_dir()
     }
 
-    pub(super) fn preflight_install_destination(
-        source: &Path,
-        directory: &str,
-        app: &AppType,
-    ) -> Result<()> {
-        let ssot_dir = Self::get_ssot_dir()?;
-        let app_dir = Self::get_distinct_app_skills_dir(&ssot_dir, app)?;
-        if !matches!(
+    pub(super) fn requires_verified_destination(app: &AppType) -> bool {
+        matches!(
             app,
             AppType::Pi
                 | AppType::Mcode
@@ -126,7 +120,17 @@ impl SkillService {
                 | AppType::Copilot
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
-        ) {
+        )
+    }
+
+    pub(super) fn preflight_install_destination(
+        source: &Path,
+        directory: &str,
+        app: &AppType,
+    ) -> Result<()> {
+        let ssot_dir = Self::get_ssot_dir()?;
+        let app_dir = Self::get_distinct_app_skills_dir(&ssot_dir, app)?;
+        if !Self::requires_verified_destination(app) {
             return Ok(());
         }
         let destination = app_dir.join(directory);
@@ -144,7 +148,7 @@ impl SkillService {
         let source = Self::get_ssot_dir()?.join(&skill.directory);
         Self::preflight_install_destination(&source, &skill.directory, app)?;
         db.save_skill(skill)?;
-        if let Err(error) = Self::sync_to_app_dir(&skill.directory, app) {
+        if let Err(error) = Self::sync_installed_to_app(skill, app) {
             if let Err(rollback_error) = db.delete_skill(&skill.id) {
                 log::error!(
                     "Failed to roll back Skill {} after sync error: {rollback_error}",
@@ -286,6 +290,10 @@ impl SkillService {
         crate::settings::get_skill_sync_method()
     }
 
+    pub(super) fn sync_installed_to_app(skill: &InstalledSkill, app: &AppType) -> Result<()> {
+        Self::sync_skill_directory(&skill.directory, app, Self::skill_alias(skill).is_some())
+    }
+
     /// 同步 Skill 到应用目录（使用 symlink 或 copy）
     ///
     /// 根据配置和平台选择最佳同步方式：
@@ -293,6 +301,10 @@ impl SkillService {
     /// - Symlink: 仅使用 symlink
     /// - Copy: 仅使用文件复制
     pub fn sync_to_app_dir(directory: &str, app: &AppType) -> Result<()> {
+        Self::sync_skill_directory(directory, app, false)
+    }
+
+    fn sync_skill_directory(directory: &str, app: &AppType, aliased: bool) -> Result<()> {
         if matches!(app, AppType::ClaudeDesktop) {
             return Ok(());
         }
@@ -310,19 +322,7 @@ impl SkillService {
 
         let dest = app_dir.join(&directory);
 
-        if matches!(
-            app,
-            AppType::Pi
-                | AppType::Mcode
-                | AppType::Agy
-                | AppType::Kimi
-                | AppType::Dsh
-                | AppType::Omp
-                | AppType::Copilot
-                | AppType::WorkBuddy
-                | AppType::Codebuddy
-        ) && (dest.exists() || Self::is_symlink(&dest))
-        {
+        if aliased || Self::requires_verified_destination(app) {
             Self::ensure_pi_skill_destination_matches(&source, &dest, &directory, app)?;
         }
 
@@ -490,13 +490,14 @@ impl SkillService {
 
     /// 从应用目录删除 Skill（支持 symlink 和真实目录）
     pub fn remove_from_app(directory: &str, app: &AppType) -> Result<()> {
-        Self::remove_from_app_preserving(directory, app, &[])
+        Self::remove_from_app_preserving(directory, app, &[], false)
     }
 
     pub(super) fn remove_from_app_preserving(
         directory: &str,
         app: &AppType,
         preserved_paths: &[PathBuf],
+        aliased: bool,
     ) -> Result<()> {
         if matches!(app, AppType::ClaudeDesktop) {
             return Ok(());
@@ -519,18 +520,7 @@ impl SkillService {
         }
 
         if skill_path.exists() || Self::is_symlink(&skill_path) {
-            if matches!(
-                app,
-                AppType::Pi
-                    | AppType::Mcode
-                    | AppType::Agy
-                    | AppType::Kimi
-                    | AppType::Dsh
-                    | AppType::Omp
-                    | AppType::Copilot
-                    | AppType::WorkBuddy
-                    | AppType::Codebuddy
-            ) {
+            if aliased || Self::requires_verified_destination(app) {
                 let source = ssot_dir.join(&directory);
                 Self::ensure_pi_skill_destination_matches(&source, &skill_path, &directory, app)?;
             }
@@ -627,6 +617,19 @@ impl SkillService {
 
                 if let Some(skill) = indexed_skills.get(&dir_name.to_lowercase()) {
                     if !skill.apps.is_enabled_for(app) {
+                        if Self::skill_alias(skill).is_some() {
+                            let source = ssot_dir.join(&skill.directory);
+                            if Self::ensure_pi_skill_destination_matches(
+                                &source,
+                                &path,
+                                &skill.directory,
+                                app,
+                            )
+                            .is_err()
+                            {
+                                continue;
+                            }
+                        }
                         Self::remove_path(&path)?;
                     }
                     continue;
@@ -643,7 +646,7 @@ impl SkillService {
                 // 逐条容错而非 `?` 传播：本函数在切换供应商时被调用，一条脏
                 // directory（存量点开头目录、或同步导入灌进来的行）不得让整个
                 // 应用的 skill 同步全部失效。
-                if let Err(err) = Self::sync_to_app_dir(&skill.directory, app) {
+                if let Err(err) = Self::sync_installed_to_app(skill, app) {
                     log::warn!(
                         "同步 skill {} 到 {app:?} 失败，跳过该条: {err}",
                         skill.directory

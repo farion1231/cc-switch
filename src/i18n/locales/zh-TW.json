@@ -3596,6 +3596,8 @@
       "downloadStalled": "下載儲存庫 {{owner}}/{{name}} 時連續 {{timeout}} 秒沒有收到資料，已中止",
       "skillDirNotFound": "技能目錄不存在：{{path}}",
       "directoryConflict": "技能目錄 '{{directory}}' 已被 {{existing_repo}} 佔用，無法從 {{new_repo}} 安裝",
+      "invalidAlias": "別名須為 1–64 個字元，只能包含小寫字母、數字和詞之間的單一連字號。",
+      "aliasTaken": "別名「{{alias}}」已被使用。",
       "emptyArchive": "下載的壓縮檔為空",
       "archiveInvalid": "下載到的不是壓縮檔：這個站點可能不是 GitHub / GitLab / Gitea 儲存庫，暫不支援",
       "invalidRepoRef": "倉庫位址不合法：{{owner}}/{{name}}",
@@ -5007,6 +5009,13 @@
     "resync": "按這裡的開關重寫各應用設定"
   },
   "skillsPage": {
+    "alias": {
+      "title": "使用別名安裝",
+      "label": "別名（選填）",
+      "description": "留白時使用儲存庫名稱和技能名稱。別名可包含小寫字母、數字和單一連字號，連字號只能位於詞之間。",
+      "directoryTaken": "本機已有技能使用「{{directory}}」資料夾。",
+      "references": "請使用別名呼叫此技能。檢查 {{qualified}} 等外掛呼叫，以及程式碼、其他儲存庫或應用程式設定中對 {{name}} 的參照。這些參照可能需要手動修改。"
+    },
     "noun": "Skill",
     "helpTitle": "Skills 怎麼同步",
     "help": "主副本放在 CC Switch 的目錄裡，再同步到你勾選的應用。Claude Desktop、OpenClaw 不支援 Skills，所以表格裡沒有這兩欄。",

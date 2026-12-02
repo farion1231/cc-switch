@@ -92,6 +92,7 @@ export interface DiscoverableSkill {
   repoOwner: string;
   repoName: string;
   repoBranch: string;
+  installedId?: string;
 }
 
 /** 未管理的 Skill（用于导入） */
@@ -229,8 +230,9 @@ export const skillsApi = {
   async installUnified(
     skill: DiscoverableSkill,
     currentApp: AppId,
+    alias?: string,
   ): Promise<InstalledSkill> {
-    return await invoke("install_skill_unified", { skill, currentApp });
+    return await invoke("install_skill_unified", { skill, currentApp, alias });
   },
 
   /** 卸载 Skill（统一卸载） */

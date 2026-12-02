@@ -83,7 +83,7 @@ impl SkillService {
                             Self::persist_resolved_branch(db, &repo, &resolved_branch);
                         }
                     }
-                    skills.extend(repo_skills);
+                    skills.extend(Self::prepare_discovery(repo_skills, db));
                 }
                 Err(e) => {
                     log::warn!("获取仓库 {}/{} 技能失败: {}", repo.owner, repo.name, e);
@@ -121,12 +121,13 @@ impl SkillService {
             return SkillDiscoveryResult::default();
         }
         match self.fetch_repo_skills_cached(repo, false).await {
-            Ok((mut skills, resolved_branch, from_head_symref)) => {
+            Ok((skills, resolved_branch, from_head_symref)) => {
                 if let Some(db) = db {
                     if from_head_symref {
                         Self::persist_resolved_branch(db, repo, &resolved_branch);
                     }
                 }
+                let mut skills = Self::prepare_discovery(skills, db);
                 Self::deduplicate_discoverable_skills(&mut skills);
                 skills.sort_by_key(|skill| skill.name.to_lowercase());
                 SkillDiscoveryResult {
@@ -142,6 +143,55 @@ impl SkillService {
                 }
             }
         }
+    }
+
+    pub(super) fn prepare_discovery(
+        mut skills: Vec<DiscoverableSkill>,
+        db: Option<&Database>,
+    ) -> Vec<DiscoverableSkill> {
+        if let (Some(db), Some(first)) = (db, skills.first()) {
+            let host = first.repo_host.clone();
+            let owner = first.repo_owner.clone();
+            let repo = first.repo_name.clone();
+            let _state_guard = skill_state_read_guard();
+            if let Ok(installed) = db.get_all_installed_skills() {
+                for existing in installed
+                    .values()
+                    .filter(|skill| Self::same_skill_repo(skill, &host, &owner, &repo))
+                {
+                    let matched_key = if Self::provisional_lock_import(existing) {
+                        Self::get_ssot_dir()
+                            .ok()
+                            .and_then(|ssot| Self::installed_manifest_hash(&ssot, existing))
+                            .and_then(|hash| {
+                                Self::provisional_import_source(existing, &hash, &skills)
+                            })
+                            .map(|skill| skill.key.clone())
+                    } else {
+                        Self::saved_skill_doc_path(existing).and_then(|path| {
+                            skills
+                                .iter()
+                                .find(|skill| {
+                                    skill.readme_url.as_deref().and_then(|url| {
+                                        Self::skill_install_doc_path(url, &skill.repo_branch)
+                                    }) == Some(path)
+                                })
+                                .map(|skill| skill.key.clone())
+                        })
+                    };
+                    if let Some(matched) =
+                        matched_key.and_then(|key| skills.iter_mut().find(|skill| skill.key == key))
+                    {
+                        matched.installed_id = Some(existing.id.clone());
+                    }
+                }
+            }
+        }
+        Self::keep_one_per_install_name(&mut skills);
+        for skill in &mut skills {
+            skill.manifest_hash = None;
+        }
+        skills
     }
 
     pub(super) fn persist_resolved_branch(db: &Database, repo: &SkillRepo, resolved_branch: &str) {
@@ -296,7 +346,6 @@ impl SkillService {
             let mut resolved_repo = repo.clone();
             resolved_repo.branch = resolved_branch.clone();
             self.scan_dir_recursive(fixture, fixture, &resolved_repo, &mut skills)?;
-            Self::keep_one_per_install_name(&mut skills);
             self.store_discovery_cache(
                 repo,
                 started_at,
@@ -491,7 +540,7 @@ impl SkillService {
             first.name().split('/').next().unwrap_or("").to_string()
         };
 
-        let mut regular_candidates: Vec<(String, String, SkillMetadata)> = Vec::new();
+        let mut regular_candidates: Vec<(String, String, SkillMetadata, String)> = Vec::new();
         let mut symlinks: Vec<(String, String)> = Vec::new();
         let mut scan_bytes: u64 = 0;
         let mut metadata_bytes: usize = 0;
@@ -545,7 +594,12 @@ impl SkillService {
             let content = Self::read_limited_utf8(&mut file, MAX_SKILL_MD_BYTES, &mut scan_bytes)?;
             let meta = Self::parse_skill_metadata_str(&content);
             Self::charge_metadata_budget(&mut metadata_bytes, &meta, &parent_rel)?;
-            regular_candidates.push((parent_rel, doc_path, meta));
+            regular_candidates.push((
+                parent_rel,
+                doc_path,
+                meta,
+                Self::skill_manifest_hash(content.as_bytes()),
+            ));
         }
 
         let symlink_targets: HashMap<String, String> = symlinks.iter().cloned().collect();
@@ -573,7 +627,12 @@ impl SkillService {
                     Self::read_limited_utf8(&mut target_file, MAX_SKILL_MD_BYTES, &mut scan_bytes)?;
                 let meta = Self::parse_skill_metadata_str(&content);
                 Self::charge_metadata_budget(&mut metadata_bytes, &meta, &parent_rel)?;
-                candidates.push((parent_rel, link_rel.clone(), meta));
+                candidates.push((
+                    parent_rel,
+                    link_rel.clone(),
+                    meta,
+                    Self::skill_manifest_hash(content.as_bytes()),
+                ));
             }
         }
 
@@ -581,11 +640,11 @@ impl SkillService {
         // 工作队列传播这些候选；完整路径解析拒绝循环，去重和元数据预算限制展开量。
         let mut seen_docs: HashSet<String> = candidates
             .iter()
-            .map(|(_, doc_path, _)| doc_path.clone())
+            .map(|(_, doc_path, _, _)| doc_path.clone())
             .collect();
         let mut next_candidate = 0;
         while next_candidate < candidates.len() {
-            let (parent_rel, _, meta) = candidates[next_candidate].clone();
+            let (parent_rel, _, meta, hash) = candidates[next_candidate].clone();
             next_candidate += 1;
             for (link_rel, resolved_target) in &symlinks {
                 if link_rel == "SKILL.md" || link_rel.ends_with("/SKILL.md") {
@@ -607,7 +666,7 @@ impl SkillService {
                 }
                 Self::charge_metadata_budget(&mut metadata_bytes, &meta, &mapped_parent)?;
                 seen_docs.insert(mapped_doc.clone());
-                candidates.push((mapped_parent, mapped_doc, meta.clone()));
+                candidates.push((mapped_parent, mapped_doc, meta.clone(), hash.clone()));
             }
         }
 
@@ -625,7 +684,7 @@ impl SkillService {
 
         let mut accepted_dirs: HashSet<String> = HashSet::new();
         let mut skills = Vec::new();
-        for (parent_rel, doc_path, meta) in candidates {
+        for (parent_rel, doc_path, meta, hash) in candidates {
             if accepted_dirs.contains("") || Self::has_ancestor_dir(&parent_rel, &accepted_dirs) {
                 continue;
             }
@@ -635,12 +694,12 @@ impl SkillService {
                 parent_rel.clone()
             };
             accepted_dirs.insert(parent_rel);
-            skills.push(Self::build_skill_from_parsed_metadata(
-                meta, &directory, &doc_path, repo, platform,
-            ));
+            let mut skill =
+                Self::build_skill_from_parsed_metadata(meta, &directory, &doc_path, repo, platform);
+            skill.manifest_hash = Some(hash);
+            skills.push(skill);
         }
 
-        Self::keep_one_per_install_name(&mut skills);
         Ok(skills)
     }
 
@@ -805,7 +864,10 @@ impl SkillService {
                 .then_with(|| a.directory.cmp(&b.directory))
         });
         let mut seen = HashSet::new();
-        skills.retain(|skill| seen.insert(install_name(skill)));
+        skills.retain(|skill| {
+            let first = seen.insert(install_name(skill));
+            first || skill.installed_id.is_some()
+        });
     }
 
     /// 递归扫描目录查找 SKILL.md
@@ -864,14 +926,16 @@ impl SkillService {
         doc_path: &str,
         repo: &SkillRepo,
     ) -> Result<DiscoverableSkill> {
-        let meta = self.parse_skill_metadata(skill_md)?;
-        Ok(Self::build_skill_from_parsed_metadata(
-            meta,
+        let content = fs::read_to_string(skill_md)?;
+        let mut skill = Self::build_skill_from_parsed_metadata(
+            Self::parse_skill_metadata_str(&content),
             directory,
             doc_path,
             repo,
             self.known_platform(&repo.host),
-        ))
+        );
+        skill.manifest_hash = Some(Self::skill_manifest_hash(content.as_bytes()));
+        Ok(skill)
     }
 
     fn build_skill_from_parsed_metadata(
@@ -898,12 +962,9 @@ impl SkillService {
             repo_owner: repo.owner.clone(),
             repo_name: repo.name.clone(),
             repo_branch: repo.branch.clone(),
+            manifest_hash: None,
+            installed_id: None,
         }
-    }
-
-    /// 解析技能元数据
-    pub(super) fn parse_skill_metadata(&self, path: &Path) -> Result<SkillMetadata> {
-        Self::parse_skill_metadata_static(path)
     }
 
     /// 静态方法：解析技能元数据

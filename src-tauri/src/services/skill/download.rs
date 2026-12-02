@@ -78,6 +78,64 @@ impl SkillService {
             })
     }
 
+    pub(super) fn resolve_skill_doc_path(root: &Path, doc_path: &str) -> Option<PathBuf> {
+        let relative = Path::new(doc_path);
+        if relative.file_name()?.to_str()? != "SKILL.md"
+            || doc_path
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+            || doc_path.contains('\\')
+            || relative
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return None;
+        }
+        let manifest = root.join(relative);
+        let source = root.join(relative.parent()?);
+        manifest.is_file().then_some(source)
+    }
+
+    pub(super) fn resolve_update_source(
+        root: &Path,
+        remote_skills: &[DiscoverableSkill],
+        installed: &InstalledSkill,
+    ) -> Option<PathBuf> {
+        if Self::provisional_lock_import(installed) {
+            let hash = Self::installed_manifest_hash(&Self::get_ssot_dir().ok()?, installed)?;
+            let skill = Self::provisional_import_source(installed, &hash, remote_skills)?;
+            let path =
+                Self::skill_install_doc_path(skill.readme_url.as_deref()?, &skill.repo_branch)?;
+            return Self::resolve_skill_doc_path(root, path);
+        }
+        if let Some(source) = Self::saved_skill_doc_path(installed)
+            .and_then(|path| Self::resolve_skill_doc_path(root, path))
+        {
+            return Some(source);
+        }
+
+        // An alias stays bound to its original manifest even if it disappears.
+        if Self::skill_alias(installed).is_some() {
+            return None;
+        }
+        let skill = Self::find_remote_skill_for_install(
+            remote_skills,
+            &installed.directory,
+            installed.readme_url.as_deref(),
+        )?;
+        let path = Self::skill_install_doc_path(skill.readme_url.as_deref()?, &skill.repo_branch)?;
+        Self::resolve_skill_doc_path(root, path)
+    }
+
+    pub(super) fn source_skill_name<'a>(root: &Path, source: &'a Path, repo: &'a str) -> &'a str {
+        source
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .unwrap_or(repo)
+    }
+
     /// 将 discoverable skill 的目录信息重新解析为解压目录中的真实源目录。
     ///
     /// **核心原则：返回的目录必定含 `SKILL.md`**（以 SKILL.md 为锚点）。解析顺序：

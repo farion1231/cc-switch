@@ -3596,6 +3596,8 @@
       "downloadStalled": "Download des Repositorys {{owner}}/{{name}} abgebrochen: {{timeout}} s lang keine Daten empfangen",
       "skillDirNotFound": "Skill-Verzeichnis nicht gefunden: {{path}}",
       "directoryConflict": "Das Skill-Verzeichnis „{{directory}}“ ist bereits von {{existing_repo}} belegt und kann nicht aus {{new_repo}} installiert werden",
+      "invalidAlias": "Ein Alias muss 1–64 Zeichen lang sein und darf nur Kleinbuchstaben, Ziffern und einzelne Bindestriche zwischen Wörtern enthalten.",
+      "aliasTaken": "Der Alias „{{alias}}“ wird bereits verwendet.",
       "emptyArchive": "Das heruntergeladene Archiv ist leer",
       "archiveInvalid": "Der Download ist kein ZIP-Archiv: Diese Seite ist möglicherweise kein GitHub-/GitLab-/Gitea-Repository und wird noch nicht unterstützt",
       "invalidRepoRef": "Ungültiger Repository-Verweis: {{owner}}/{{name}}",
@@ -5007,6 +5009,13 @@
     "resync": "Konfiguration jeder App anhand dieser Schalter neu schreiben"
   },
   "skillsPage": {
+    "alias": {
+      "title": "Mit Alias installieren",
+      "label": "Alias (optional)",
+      "description": "Wenn das Feld leer bleibt, werden der Repository- und der Skillname verwendet. Verwende Kleinbuchstaben, Ziffern und einzelne Bindestriche zwischen Wörtern.",
+      "directoryTaken": "Der Ordner „{{directory}}“ wird bereits von einem lokalen Skill verwendet.",
+      "references": "Rufe diesen Skill über den Alias auf. Prüfe Plugin-Aufrufe wie {{qualified}} und Verweise auf {{name}} in Code, anderen Repositorys oder App-Einstellungen. Diese Verweise müssen eventuell manuell angepasst werden."
+    },
     "noun": "Skills",
     "helpTitle": "So werden Skills synchronisiert",
     "help": "Die Hauptkopie liegt im Ordner von CC Switch und wird mit den von Ihnen angehakten Apps synchronisiert. Claude Desktop und OpenClaw unterstützen keine Skills und haben daher keine Spalte.",
