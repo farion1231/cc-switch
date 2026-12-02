@@ -19,6 +19,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { ModalDragStrip } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -374,37 +375,45 @@ function computeCaret(
     case "right":
       return {
         side: "left",
-        offset: clamp(
-          spotCenterY - cardPos.top,
-          edgePadding,
-          card.height - edgePadding,
+        offset: Math.round(
+          clamp(
+            spotCenterY - cardPos.top,
+            edgePadding,
+            card.height - edgePadding,
+          ),
         ),
       };
     case "left":
       return {
         side: "right",
-        offset: clamp(
-          spotCenterY - cardPos.top,
-          edgePadding,
-          card.height - edgePadding,
+        offset: Math.round(
+          clamp(
+            spotCenterY - cardPos.top,
+            edgePadding,
+            card.height - edgePadding,
+          ),
         ),
       };
     case "bottom":
       return {
         side: "top",
-        offset: clamp(
-          spotCenterX - cardPos.left,
-          edgePadding,
-          card.width - edgePadding,
+        offset: Math.round(
+          clamp(
+            spotCenterX - cardPos.left,
+            edgePadding,
+            card.width - edgePadding,
+          ),
         ),
       };
     case "top":
       return {
         side: "bottom",
-        offset: clamp(
-          spotCenterX - cardPos.left,
-          edgePadding,
-          card.width - edgePadding,
+        offset: Math.round(
+          clamp(
+            spotCenterX - cardPos.left,
+            edgePadding,
+            card.width - edgePadding,
+          ),
         ),
       };
     default:
@@ -428,8 +437,8 @@ function placeCard(
 
   if (!spot) {
     return {
-      top: clamp((vh - card.height) / 2, VIEWPORT_MARGIN, maxTop),
-      left: clamp((vw - card.width) / 2, VIEWPORT_MARGIN, maxLeft),
+      top: Math.round(clamp((vh - card.height) / 2, VIEWPORT_MARGIN, maxTop)),
+      left: Math.round(clamp((vw - card.width) / 2, VIEWPORT_MARGIN, maxLeft)),
       placement: "center",
       caret: null,
     };
@@ -479,11 +488,14 @@ function placeCard(
 
   const exact = candidates.find((c) => c.fits);
   if (exact) {
+    const pos = {
+      top: Math.round(exact.top),
+      left: Math.round(exact.left),
+    };
     return {
-      top: exact.top,
-      left: exact.left,
+      ...pos,
       placement: exact.placement,
-      caret: computeCaret(spot, exact, card, exact.placement),
+      caret: computeCaret(spot, pos, card, exact.placement),
     };
   }
 
@@ -502,8 +514,8 @@ function placeCard(
   }
 
   return {
-    top: best.top,
-    left: best.left,
+    top: Math.round(best.top),
+    left: Math.round(best.left),
     placement: "fallback",
     caret: null,
   };
@@ -664,30 +676,61 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
   };
   const goBack = () => setIndex((i) => Math.max(0, i - 1));
 
-  const handleKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onClose();
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault();
-      goNext();
-    } else if (event.key === "ArrowLeft" && !isFirst) {
-      event.preventDefault();
-      goBack();
-    } else if (event.key === "Tab") {
-      // 焦点只在卡片里的按钮间打转，不会跑到压暗的界面上
-      const buttons = Array.from(
-        cardRef.current?.querySelectorAll<HTMLElement>("button") ?? [],
-      );
-      if (buttons.length === 0) return;
-      const at = buttons.indexOf(document.activeElement as HTMLElement);
-      const next = event.shiftKey
-        ? (at <= 0 ? buttons.length : at) - 1
-        : (at + 1) % buttons.length;
-      event.preventDefault();
-      buttons[next].focus();
-    }
-  };
+  const keyStateRef = useRef({ isFirst, isLast, onClose });
+  keyStateRef.current = { isFirst, isLast, onClose };
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const {
+        isFirst: firstStep,
+        isLast: lastStep,
+        onClose: closeTour,
+      } = keyStateRef.current;
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeTour();
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (lastStep) closeTour();
+        else setIndex((i) => i + 1);
+      } else if (event.key === "ArrowLeft" && !firstStep) {
+        event.preventDefault();
+        event.stopPropagation();
+        setIndex((i) => Math.max(0, i - 1));
+      } else if (event.key === "Tab") {
+        // 焦点只在卡片里的按钮间打转，不会跑到压暗的界面上
+        const buttons = Array.from(
+          cardRef.current?.querySelectorAll<HTMLElement>("button") ?? [],
+        );
+        if (buttons.length === 0) return;
+        const at = buttons.indexOf(document.activeElement as HTMLElement);
+        const next =
+          at === -1
+            ? event.shiftKey
+              ? buttons.length - 1
+              : 0
+            : event.shiftKey
+              ? (at <= 0 ? buttons.length : at) - 1
+              : (at + 1) % buttons.length;
+        event.preventDefault();
+        event.stopPropagation();
+        buttons[next].focus();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [open]);
 
   if (!open) return null;
 
@@ -697,13 +740,13 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
   const caret = cardPos.caret ? caretStyle(cardPos.caret) : null;
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[110]"
-      onKeyDown={handleKeyDown}
-      data-testid="onboarding-tour"
-    >
-      {/* 整片挡住点击：教程期间不让误点到下面的界面 */}
-      <div className="absolute inset-0" aria-hidden="true" />
+    <div className="fixed inset-0 z-[110]" data-testid="onboarding-tour">
+      {/* 整片挡住点击：教程期间不让误点到下面的界面，也不让点击遮罩抢走按钮焦点 */}
+      <div
+        className="absolute inset-0"
+        aria-hidden="true"
+        onMouseDown={(event) => event.preventDefault()}
+      />
 
       {/* SVG 遮罩：支持同时挖出多个独立圆角亮框，且居中步骤无需出现缩放点 */}
       <svg
@@ -736,6 +779,8 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
           className="fill-black/45 dark:fill-black/60"
         />
       </svg>
+
+      <ModalDragStrip />
 
       {/* 每个亮框自己的高亮描边与轻柔外发光 */}
       {spots.map((spot, i) => (
@@ -802,7 +847,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
           </Button>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-5 pb-4 pt-1">
+        <div className="min-h-0 flex-auto space-y-2.5 overflow-y-auto px-5 pb-4 pt-1">
           {bodyKeys.map((key) => (
             <p
               key={key}

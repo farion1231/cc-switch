@@ -306,7 +306,10 @@ export function DshAccountCard({ status }: { status: DshAccountStatus }) {
   }
   const balance = status.wallets.map(formatWallet).join(" · ");
   return (
-    <div className="group relative rounded-panel border border-border bg-surface transition-[border-color,box-shadow,background-color] duration-150 hover:border-border-strong hover:shadow-v7-sm">
+    <div
+      data-tour="provider-card"
+      className="group relative rounded-panel border border-border bg-surface transition-[border-color,box-shadow,background-color] duration-150 hover:border-border-strong hover:shadow-v7-sm"
+    >
       <div className="flex min-h-[58px] items-center gap-3 py-2.5 pe-3 ps-2">
         <span className="w-4 shrink-0" />
         <ProviderIconBox

@@ -94,9 +94,9 @@
       "body": "Auf den Seiten MCP, Skills und Prompts verwalten Sie gemeinsame Konfigurationen zentral und synchronisieren jeden Eintrag mit ausgewählten Apps. Unter „Plugins“ verwalten Sie offizielle CLI-Plugins je App, und unter „Sitzungen“ durchsuchen und setzen Sie frühere Gespräche fort."
     },
     "more": {
-      "title": "Konten, Nutzung & Einstellungen",
-      "body": "Unter „Konten“ verwalten Sie Anmeldungen für Abonnements wie GitHub Copilot oder ChatGPT. „Nutzung“ zeigt Anfragen, Tokens und Kosten. In den „Einstellungen“ passen Sie allgemeine Optionen, Konfigurationsordner, lokales Routing, Netzwerk und Backups an.",
-      "replay": "Möchten Sie die Einführung erneut ansehen? Sie können sie jederzeit unter Einstellungen → Über wieder öffnen."
+      "title": "Konten, Nutzung & Optionen",
+      "body": "Unter „Konten“ verwalten Sie Anmeldungen für Abonnements wie GitHub Copilot oder ChatGPT. „Nutzung“ zeigt Anfragen, Tokens und Kosten. In den „Optionen“ passen Sie allgemeine Einstellungen, Konfigurationsordner, lokales Routing, Netzwerk und Backups an.",
+      "replay": "Möchten Sie die Einführung erneut ansehen? Sie können sie jederzeit unter Optionen → Über wieder öffnen."
     }
   },
   "apiKeyInput": {

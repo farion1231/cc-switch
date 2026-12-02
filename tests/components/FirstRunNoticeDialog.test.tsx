@@ -26,6 +26,7 @@ vi.mock("@tauri-apps/api/app", () => ({
 
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
 import { OnboardingTour, TOUR_STEPS } from "@/components/OnboardingTour";
+import { WindowControlsContext } from "@/components/shell/AppPageHeader";
 import { startOnboardingTour } from "@/lib/onboardingTour";
 
 function withClient(ui: React.ReactNode) {
@@ -457,5 +458,71 @@ describe("OnboardingTour", () => {
     const box = spotlight();
     expect(box.style.top).toBe("254px");
     expect(box.style.height).toBe("152px");
+  });
+
+  it("renders ModalDragStrip window controls in the overlay outside the dialog card", () => {
+    render(
+      <WindowControlsContext.Provider
+        value={<button type="button">WindowClose</button>}
+      >
+        <OnboardingTour open onClose={vi.fn()} />
+      </WindowControlsContext.Provider>,
+    );
+    const closeWin = screen.getByRole("button", { name: "WindowClose" });
+    const overlay = screen.getByTestId("onboarding-tour");
+    const dialog = screen.getByRole("dialog");
+    expect(overlay).toContainElement(closeWin);
+    expect(dialog).not.toContainElement(closeWin);
+  });
+
+  it("handles navigation keys globally and blocks Ctrl+F while open", () => {
+    const onClose = vi.fn();
+    render(<OnboardingTour open onClose={onClose} />);
+
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(screen.getByText(TOUR_STEPS[1].titleKey)).toBeInTheDocument();
+
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    expect(screen.getByText(TOUR_STEPS[0].titleKey)).toBeInTheDocument();
+
+    const ctrlF = new KeyboardEvent("keydown", {
+      key: "f",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(ctrlF);
+    expect(ctrlF.defaultPrevented).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("snaps centered card coordinates to whole pixels on odd viewports", () => {
+    const prevWidth = window.innerWidth;
+    const prevHeight = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: 1001,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      value: 701,
+    });
+    try {
+      render(<OnboardingTour open onClose={vi.fn()} />);
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.style.left).toBe("321px");
+      expect(dialog.style.top).toBe("241px");
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: prevWidth,
+      });
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        value: prevHeight,
+      });
+    }
   });
 });
