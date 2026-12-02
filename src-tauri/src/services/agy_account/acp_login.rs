@@ -6,10 +6,11 @@
 //! 打开浏览器的唯一控制点（遵循授权中心开关并避免重复打开）；`agy` 把 Google 授权链接打到
 //! stdout、等待用户在 stdin 粘贴回调地址或授权码，最后把令牌写回系统钥匙串。
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, SystemTime};
 
 use futures::future::try_join3;
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
@@ -17,15 +18,23 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufRead
 use tokio::process::ChildStdin;
 use tokio::sync::{oneshot, watch, Mutex};
 
+#[cfg(test)]
+pub(crate) use crate::agy_config::is_windows_native_exe;
+use crate::agy_config::{apply_neutral_current_dir, isolate_windows_background_exe};
 use crate::error::AppError;
+use crate::sync_utils::MutexExt;
 
 const ANTIGRAVITY_CODE_REDIRECT_URI: &str = "https://antigravity.google/oauth-callback";
 const MAX_AUTHORIZATION_URL_LEN: usize = 16_384;
 const MAX_STATE_LEN: usize = 512;
 const MAX_CODE_LEN: usize = 2_048;
 
-const HELP_TIMEOUT: Duration = Duration::from_secs(5);
+const HELP_TIMEOUT: Duration = Duration::from_secs(15);
 const LINK_WAIT: Duration = Duration::from_secs(30);
+
+type ProbeCacheEntry = (Option<SystemTime>, u64, bool);
+static ACP_LOGIN_SUPPORT_CACHE: LazyLock<std::sync::Mutex<HashMap<PathBuf, ProbeCacheEntry>>> =
+    LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
 /// 从 `agy acp --login` 的 stdout 提取并校验过的授权链接信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,7 +110,7 @@ impl Drop for ChildTreeGuard {
     }
 }
 
-fn wrap_acp_command(command: tokio::process::Command) -> CommandWrap {
+pub(crate) fn wrap_acp_command(command: tokio::process::Command) -> CommandWrap {
     let mut wrapped = CommandWrap::from(command);
     wrapped.wrap(KillOnDrop);
     #[cfg(unix)]
@@ -115,15 +124,32 @@ fn wrap_acp_command(command: tokio::process::Command) -> CommandWrap {
     wrapped
 }
 
-/// 探测 `agy` 是否支持 `acp --login`（5 秒超时，不弹控制台窗口、不保留后代进程）。
+fn bin_fingerprint(bin: &Path) -> Option<(Option<SystemTime>, u64)> {
+    let meta = std::fs::metadata(bin).ok()?;
+    Some((meta.modified().ok(), meta.len()))
+}
+
+/// 探测 `agy` 是否支持 `acp --login`（15 秒超时，不弹控制台窗口、不保留后代进程），
+/// 并按二进制的修改时间与大小在当前进程内缓存确定性的探测结果。
 pub async fn supports_acp_login(bin: &Path) -> bool {
+    let fingerprint = bin_fingerprint(bin);
+    if let Some((modified, len)) = fingerprint {
+        let cache = ACP_LOGIN_SUPPORT_CACHE.lock_recover();
+        if let Some(&(cached_mod, cached_len, supported)) = cache.get(bin) {
+            if cached_mod == modified && cached_len == len {
+                return supported;
+            }
+        }
+    }
+
     let mut command = crate::agy_config::background_command(bin);
     command
         .args(["acp", "--help"])
-        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    apply_neutral_current_dir(&mut command);
+    isolate_windows_background_exe(&mut command, bin);
 
     let mut wrapped = wrap_acp_command(command);
     let Ok(child) = wrapped.spawn() else {
@@ -160,9 +186,15 @@ pub async fn supports_acp_login(bin: &Path) -> bool {
 
     match outcome {
         Ok(Ok((status, stdout, stderr))) => {
-            status.success()
+            let supported = status.success()
                 && (String::from_utf8_lossy(&stdout).contains("--login")
-                    || String::from_utf8_lossy(&stderr).contains("--login"))
+                    || String::from_utf8_lossy(&stderr).contains("--login"));
+            if let Some((modified, len)) = fingerprint {
+                ACP_LOGIN_SUPPORT_CACHE
+                    .lock_recover()
+                    .insert(bin.to_path_buf(), (modified, len, supported));
+            }
+            supported
         }
         _ => {
             guard.kill_and_wait().await;
@@ -505,14 +537,6 @@ pub(crate) mod unix_browser_shim {
     }
 }
 
-/// Windows 上判断目标是否为原生 `.exe`（而不是 `.cmd` / `.bat` 包装脚本）。
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn is_windows_native_exe(bin: &Path) -> bool {
-    bin.extension()
-        .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-}
-
 /// 拦截 `agy acp --login` 内部的 `auth.OpenBrowser(authURL)` 调用，避免绕过 CC Switch 的
 /// 「登录时自动打开浏览器」开关或在开关开启时重复打开浏览器。
 pub(crate) fn apply_browser_suppression(
@@ -530,14 +554,9 @@ pub(crate) fn apply_browser_suppression(
     #[cfg(windows)]
     {
         let _ = data_dir;
-        // 禁止 Windows 从当前工作目录解析相对可执行名（如 rundll32）。
-        command.env("NoDefaultCurrentDirectoryInExePath", "1");
         // 原生 .exe 直接启动不依赖 PATH；清空 PATH 让 Go 的 exec.LookPath("rundll32")
         // 返回 ErrNotFound，在不写伪造可执行文件的情况下阻止 agy 自己弹浏览器。
-        // .cmd / .bat 包装脚本可能依赖 PATH 查找底层二进制，保留原 PATH。
-        if is_windows_native_exe(bin) {
-            command.env("PATH", "");
-        }
+        isolate_windows_background_exe(command, bin);
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -561,15 +580,11 @@ impl RunningAcpLogin {
             .env_remove("SSH_CLIENT")
             .env_remove("SSH_TTY")
             .env_remove("AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
-            .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         apply_browser_suppression(&mut command, bin, data_dir);
-        let home_dir = crate::config::get_home_dir();
-        if home_dir.is_dir() {
-            command.current_dir(home_dir);
-        }
+        apply_neutral_current_dir(&mut command);
 
         let mut wrapped = wrap_acp_command(command);
         let child = wrapped.spawn().map_err(|error| {

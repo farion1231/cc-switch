@@ -420,6 +420,24 @@ impl AgyAccountManager {
         })
     }
 
+    fn stash_live_before_acp_login(
+        &self,
+        store: &mut StoreFile,
+        raw: Option<String>,
+        live: LiveLogin,
+    ) -> Result<(), AppError> {
+        if let Some(raw_value) = raw {
+            // 钥匙串里的登录不要因为开始 ACP 登录而自动收录进账号表：未收录或已删的号先暂存，
+            // 避免用户没点「收录」就自己冒出来，后续被新登录覆盖也不会丢。
+            let (current, changed) = self.refresh_or_stash(store, live, &raw_value)?;
+            if changed {
+                self.persist(store)?;
+            }
+            remember(store, Some(current));
+        }
+        Ok(())
+    }
+
     /// 开始「添加账号」（ACP 应用内模式）：启动 `agy acp --login` 返回 Google 授权链接，
     /// 不清空钥匙串（仅先把当前未删除/不认识的登录收好，避免后续写入钥匙串丢登录）；
     /// 失败或取消若导致钥匙串为空且携带了此前未恢复的原登录，仍按约定写回。
@@ -431,15 +449,7 @@ impl AgyAccountManager {
         {
             let mut store = self.store.lock().await;
             let (raw, live) = self.read_live_with_raw(&store, true).await?;
-            if let Some(raw_value) = raw {
-                // 钥匙串里的登录不要因为开始 ACP 登录而自动收录进账号表：未收录或已删的号先暂存，
-                // 避免用户没点「收录」就自己冒出来，后续被新登录覆盖也不会丢。
-                let (current, changed) = self.refresh_or_stash(&mut store, live, &raw_value)?;
-                if changed {
-                    self.persist(&store)?;
-                }
-                remember(&store, Some(current));
-            }
+            self.stash_live_before_acp_login(&mut store, raw, live)?;
         }
         let acp = match acp_login::RunningAcpLogin::start(bin, &self.data_dir, LOGIN_TIMEOUT).await
         {

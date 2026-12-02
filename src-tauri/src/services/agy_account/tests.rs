@@ -1767,6 +1767,81 @@ mod acp {
         .is_none());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_wrap_acp_command_preserves_create_no_window_with_job_object() {
+        use crate::services::agy_account::acp_login::wrap_acp_command;
+
+        let cmd = tokio::process::Command::new(r"C:\agy\agy.exe");
+        let wrapped = wrap_acp_command(cmd);
+        let flags = wrapped
+            .get_wrap::<process_wrap::tokio::CreationFlags>()
+            .expect("CreationFlags wrapper must be present");
+        assert_eq!(flags.0 .0, 0x0800_0000);
+        assert!(wrapped.has_wrap::<process_wrap::tokio::JobObject>());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_supports_acp_login_caches_probe_result_by_file_metadata() {
+        use crate::services::agy_account::acp_login::supports_acp_login;
+
+        let dir = tempfile::tempdir().unwrap();
+        let probe_cmd = dir.path().join("agy-probe.cmd");
+        let count_file = dir.path().join("calls.txt");
+        let body = format!(
+            "@echo off\r\necho call>>\"{}\"\r\necho   --login  Log in\r\nexit /b 0\r\n",
+            count_file.display()
+        );
+        std::fs::write(&probe_cmd, body).unwrap();
+
+        assert!(supports_acp_login(&probe_cmd).await);
+        assert!(supports_acp_login(&probe_cmd).await);
+        let calls = std::fs::read_to_string(&count_file).unwrap();
+        assert_eq!(calls.lines().count(), 1, "second probe should hit cache");
+    }
+
+    #[tokio::test]
+    async fn acp_login_stashes_uncollected_login_without_importing_and_clears_stash_on_finalize() {
+        use super::*;
+
+        let (dir, login, manager) = manager();
+        set_live(&login, &credential("alice", "r-alice"));
+
+        {
+            let mut store = manager.store.lock().await;
+            let (raw, live) = manager.read_live_with_raw(&store, true).await.unwrap();
+            manager
+                .stash_live_before_acp_login(&mut store, raw, live)
+                .unwrap();
+            assert!(
+                !store.accounts.contains_key("alice"),
+                "start_login_acp must not auto-import an uncollected login"
+            );
+        }
+        let stash_path = dir.path().join(STASH_FILENAME);
+        assert!(
+            stash::raw_of(&stash_path, "alice").is_some(),
+            "uncollected login must be stashed before ACP overwrites the keychain"
+        );
+
+        {
+            let mut store = manager.store.lock().await;
+            let live = manager.read_live(&store, true).await.unwrap();
+            let account = manager
+                .finalize_live_login(&mut store, live)
+                .await
+                .unwrap()
+                .expect("finalized account");
+            assert_eq!(account.id, "alice");
+            assert!(store.accounts.contains_key("alice"));
+        }
+        assert!(
+            stash::raw_of(&stash_path, "alice").is_none(),
+            "collecting the account must remove its stash entry"
+        );
+    }
+
     #[cfg(unix)]
     mod unix_mock {
         use super::super::*;
