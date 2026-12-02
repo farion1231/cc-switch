@@ -23,6 +23,25 @@ struct FailoverSnapshot {
     data_version: i64,
     digest: [u8; 32],
     providers: Vec<Provider>,
+    current: Option<Provider>,
+    pointers: Option<RoutePointers>,
+}
+
+#[derive(PartialEq, Eq)]
+struct RoutePointers {
+    proxy_id: Option<String>,
+    local_id: Option<String>,
+}
+
+impl RoutePointers {
+    fn read(&self, conn: &Connection, app_type: &AppType) -> Result<Option<Provider>, AppError> {
+        Database::routing_current_on_conn(
+            conn,
+            app_type,
+            self.proxy_id.as_deref(),
+            self.local_id.as_deref(),
+        )
+    }
 }
 
 impl FailoverReader {
@@ -34,7 +53,11 @@ impl FailoverReader {
         })
     }
 
-    fn get(&mut self, app_type: &AppType) -> Result<Vec<Provider>, AppError> {
+    fn get(
+        &mut self,
+        app_type: &AppType,
+        pointers: Option<RoutePointers>,
+    ) -> Result<(Option<Provider>, Vec<Provider>), AppError> {
         let data_version = self
             .conn
             .prepare_cached("PRAGMA main.data_version")?
@@ -43,13 +66,17 @@ impl FailoverReader {
         let previous = self.queues.get_mut(key);
         if let Some(entry) = previous
             .as_ref()
-            .filter(|entry| entry.data_version == data_version)
+            .filter(|entry| entry.data_version == data_version && entry.pointers == pointers)
         {
-            return Ok(entry.providers.clone());
+            return Ok((entry.current.clone(), entry.providers.clone()));
         }
 
-        // Usage writes also advance data_version. Only decode providers when routing rows change.
+        // Read current policy and retry targets from the same SQLite snapshot.
         let tx = self.conn.transaction()?;
+        let current = match &pointers {
+            Some(pointers) => pointers.read(&tx, app_type)?,
+            None => None,
+        };
         let mut digest = Sha256::new();
         digest_rows(
             &tx,
@@ -67,7 +94,9 @@ impl FailoverReader {
         if let Some(entry) = previous.filter(|entry| entry.digest == digest) {
             tx.commit()?;
             entry.data_version = data_version;
-            return Ok(entry.providers.clone());
+            entry.current = current.clone();
+            entry.pointers = pointers;
+            return Ok((current, entry.providers.clone()));
         }
 
         let providers = load_failover_providers(&tx, app_type)?;
@@ -78,9 +107,11 @@ impl FailoverReader {
                 data_version,
                 digest,
                 providers: providers.clone(),
+                current: current.clone(),
+                pointers,
             },
         );
-        Ok(providers)
+        Ok((current, providers))
     }
 }
 
@@ -187,13 +218,34 @@ impl Database {
     /// 获取故障转移队列中的供应商（完整 Provider 信息，与队列的排序一致）
     pub fn get_failover_providers(&self, app_type: &AppType) -> Result<Vec<Provider>, AppError> {
         if let Some(reader) = &self.read_cache.failover_reader {
-            return lock_conn!(reader).get(app_type);
+            return lock_conn!(reader)
+                .get(app_type, None)
+                .map(|(_, queue)| queue);
         }
 
         self.read_cache.failover.get_or_load(app_type.as_str(), || {
             let conn = lock_conn!(self.conn);
             load_failover_providers(&conn, app_type)
         })
+    }
+
+    pub(crate) fn get_failover_route(
+        &self,
+        app_type: &AppType,
+        proxy_id: Option<String>,
+        local_id: Option<String>,
+    ) -> Result<(Option<Provider>, Vec<Provider>), AppError> {
+        let pointers = RoutePointers { proxy_id, local_id };
+        if let Some(reader) = &self.read_cache.failover_reader {
+            return lock_conn!(reader).get(app_type, Some(pointers));
+        }
+
+        let mut conn = lock_conn!(self.conn);
+        let tx = conn.transaction()?;
+        let current = pointers.read(&tx, app_type)?;
+        let queue = load_failover_providers(&tx, app_type)?;
+        tx.commit()?;
+        Ok((current, queue))
     }
 
     /// 添加供应商到故障转移队列

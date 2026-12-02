@@ -204,6 +204,43 @@ impl Database {
         .map_err(|e| AppError::Database(e.to_string()))
     }
 
+    pub(super) fn routing_current_on_conn(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        proxy_id: Option<&str>,
+        local_id: Option<&str>,
+    ) -> Result<Option<Provider>, AppError> {
+        // Match mode::current's pointer precedence within the routing snapshot.
+        static QUERY: LazyLock<String> = LazyLock::new(|| {
+            format!(
+                "{PROVIDER_SELECT}
+                 WHERE app_type = ?1 AND id = COALESCE(
+                     (SELECT id FROM providers WHERE app_type = ?1 AND id = ?2),
+                     (SELECT id FROM providers WHERE app_type = ?1 AND id = ?3),
+                     (SELECT id FROM providers WHERE app_type = ?1 AND is_current = 1 LIMIT 1)
+                 )"
+            )
+        });
+        let current = conn
+            .prepare_cached(&QUERY)?
+            .query_row(params![app_type, proxy_id, local_id], |row| {
+                super::read_row(row, row_to_provider)
+            })
+            .optional()?;
+        match current {
+            Some(Ok(provider)) => Ok(Some(provider)),
+            Some(Err(entry)) => {
+                log::warn!(
+                    "故障转移: 跳过读不出来的当前供应商 {}: {}",
+                    entry.id,
+                    entry.error
+                );
+                Ok(None)
+            }
+            None => Ok(None),
+        }
+    }
+
     /// 路由只加载故障转移队列；端点一次批量读取，避免每张卡再查一次。
     pub(super) fn load_providers(
         &self,
