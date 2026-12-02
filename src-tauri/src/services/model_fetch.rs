@@ -16,6 +16,53 @@ use std::time::Duration;
 pub struct FetchedModel {
     pub id: String,
     pub owned_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<CatalogCapabilities>,
+}
+
+/// Optional limits advertised by the authenticated upstream catalog.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCapabilities {
+    pub context_window: Option<u64>,
+    pub max_output_tokens: Option<u64>,
+    pub reasoning_efforts: Option<Vec<String>>,
+    pub default_reasoning_effort: Option<String>,
+}
+
+impl CatalogCapabilities {
+    pub(crate) fn from_model(row: &serde_json::Value) -> Option<Self> {
+        let context_window = ["max_context_window", "context_window"]
+            .iter()
+            .find_map(|key| row[key].as_u64().filter(|n| *n > 0));
+        let max_output_tokens = row["max_output_tokens"].as_u64().filter(|n| *n > 0);
+        let reasoning_efforts = row
+            .get("supported_reasoning_levels")
+            .or_else(|| row.pointer("/capabilities/reasoning_effort"))
+            .and_then(|v| v.as_array())
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(|v| v.as_str().or_else(|| v["effort"].as_str()))
+                    .map(str::to_owned)
+                    .collect()
+            });
+        let default_reasoning_effort = row
+            .get("default_reasoning_level")
+            .or_else(|| row.pointer("/capabilities/default_reasoning_effort"))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        (context_window.is_some()
+            || max_output_tokens.is_some()
+            || reasoning_efforts.is_some()
+            || default_reasoning_effort.is_some())
+        .then_some(Self {
+            context_window,
+            max_output_tokens,
+            reasoning_efforts,
+            default_reasoning_effort,
+        })
+    }
 }
 
 /// 模型列表响应的兼容格式。
@@ -71,6 +118,7 @@ fn data_models(data: Vec<ModelEntry>, include_non_chat_models: bool) -> Vec<Fetc
         .map(|m| FetchedModel {
             id: m.id,
             owned_by: m.owned_by,
+            capabilities: None,
         })
         .collect()
 }
@@ -188,7 +236,11 @@ pub async fn fetch_models(
             } else {
                 catalog_model_ids(resp.models)
                     .into_iter()
-                    .map(|id| FetchedModel { id, owned_by: None })
+                    .map(|id| FetchedModel {
+                        id,
+                        owned_by: None,
+                        capabilities: None,
+                    })
                     .collect()
             };
 
@@ -862,5 +914,22 @@ mod tests {
         let resp: ModelsResponse =
             serde_json::from_str(r#"{"models":[{"slug":"glm","id":123}]}"#).unwrap();
         assert_eq!(catalog_model_ids(resp.models), vec!["glm".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod catalog_capability_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn authenticated_catalog_limits_and_defaults() {
+        let codex=CatalogCapabilities::from_model(&json!({"context_window":272000,"max_context_window":872000,"supported_reasoning_levels":[{"effort":"max"}],"default_reasoning_level":"max"})).unwrap();
+        assert_eq!(codex.context_window, Some(872000));
+        assert_eq!(codex.reasoning_efforts.unwrap(), ["max"]);
+        let xai=CatalogCapabilities::from_model(&json!({"long_context_threshold":200000,"capabilities":{"reasoning_effort":["low","xhigh"],"default_reasoning_effort":"high"}})).unwrap();
+        assert_eq!(xai.context_window, None);
+        assert_eq!(xai.reasoning_efforts.unwrap(), ["low", "xhigh"]);
+        assert_eq!(xai.default_reasoning_effort.as_deref(), Some("high"));
     }
 }

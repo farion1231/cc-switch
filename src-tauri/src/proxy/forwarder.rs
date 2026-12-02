@@ -281,7 +281,10 @@ impl RequestForwarder {
         if already_retried {
             return None;
         }
-        if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
+        if matches!(
+            app_type,
+            AppType::Claude | AppType::ClaudeDesktop | AppType::ZCode
+        ) {
             return detect_opaque_state_rejection(error, &self.rectifier_config, request, false);
         }
         if !matches!(app_type, AppType::Codex | AppType::GrokBuild)
@@ -808,8 +811,10 @@ impl RequestForwarder {
         extensions: Extensions,
         providers: &[Provider],
     ) -> Result<ForwardResult, ForwardError> {
-        if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
-            && super::classifier_guard::classifier_retry_loop(body.initial())
+        if matches!(
+            app_type,
+            AppType::Claude | AppType::ClaudeDesktop | AppType::ZCode
+        ) && super::classifier_guard::classifier_retry_loop(body.initial())
         {
             let error = ProxyError::InvalidRequest(
                 super::classifier_guard::CLASSIFIER_LOOP_MESSAGE.to_string(),
@@ -952,8 +957,11 @@ impl RequestForwarder {
 
                     // 检测是否需要触发整流器（上游为 Anthropic Messages 的供应商）
                     let is_anthropic_provider = uses_anthropic_rectifiers(
-                        matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
-                            .then(|| ClaudeAdapter::new().provider_type(provider)),
+                        matches!(
+                            app_type,
+                            AppType::Claude | AppType::ClaudeDesktop | AppType::ZCode
+                        )
+                        .then(|| ClaudeAdapter::new().provider_type(provider)),
                     );
                     let mut signature_rectifier_non_retryable_client_error = false;
 
@@ -1110,12 +1118,14 @@ impl RequestForwarder {
                             provider_body.get().map_err(replay_error)?,
                         );
                         let mut opaque_body = provider_body.get().map_err(replay_error)?.clone();
-                        let rectified =
-                            if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
-                                rectify_claude_responses_replay(&mut opaque_body, rejection)
-                            } else {
-                                rectify_opaque_state(&mut opaque_body, rejection)
-                            };
+                        let rectified = if matches!(
+                            app_type,
+                            AppType::Claude | AppType::ClaudeDesktop | AppType::ZCode
+                        ) {
+                            rectify_claude_responses_replay(&mut opaque_body, rejection)
+                        } else {
+                            rectify_opaque_state(&mut opaque_body, rejection)
+                        };
                         if !rectified.applied && agent_task {
                             log::warn!(
                                 "[{app_type_str}] [RECT-023] provider={} 解不开子 agent 任务的密文（主、子 agent 不在同一家），不重试",

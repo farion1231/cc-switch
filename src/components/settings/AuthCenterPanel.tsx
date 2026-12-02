@@ -1,3 +1,4 @@
+import { AUTH_PROVIDER_APPS } from "@/lib/managedAccountUsage";
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CopilotAuthSection } from "@/components/providers/forms/CopilotAuthSection";
@@ -82,24 +83,24 @@ interface AuthCard {
 const AUTH_CARDS: readonly AuthCard[] = [
   {
     target: "claude_official",
-    apps: ["claude"],
+    apps: AUTH_PROVIDER_APPS.claude_official,
     render: (helpSide) => <ClaudeOfficialSection helpSide={helpSide} />,
   },
   {
     target: "github_copilot",
-    apps: ["copilot", "claude", "claude-desktop", "codex"],
+    apps: AUTH_PROVIDER_APPS.github_copilot,
     render: (helpSide) => <CopilotAuthSection helpSide={helpSide} />,
   },
   {
     target: "codex_oauth",
-    apps: ["codex", "claude", "claude-desktop"],
+    apps: AUTH_PROVIDER_APPS.codex_oauth,
     render: (helpSide) => (
       <CodexOAuthSection showAccountQuota helpSide={helpSide} />
     ),
   },
   {
     target: "xai_oauth",
-    apps: ["grokbuild", "claude", "claude-desktop", "codex"],
+    apps: AUTH_PROVIDER_APPS.xai_oauth,
     render: (helpSide) => <XaiOAuthSection mode="manage" helpSide={helpSide} />,
   },
   {
@@ -114,18 +115,18 @@ const AUTH_CARDS: readonly AuthCard[] = [
   },
   {
     target: "agy_oauth",
-    apps: ["agy"],
+    apps: AUTH_PROVIDER_APPS.agy_oauth,
     render: (helpSide) => <AgyOAuthSection helpSide={helpSide} />,
     available: canSwitchAgyAccount,
   },
   {
     target: "workbuddy_account",
-    apps: ["workbuddy"],
+    apps: AUTH_PROVIDER_APPS.workbuddy_account,
     render: (helpSide) => <WorkBuddyAccountSection helpSide={helpSide} />,
   },
   {
     target: "codebuddy_oauth",
-    apps: ["codebuddy"],
+    apps: AUTH_PROVIDER_APPS.codebuddy_oauth,
     render: (helpSide) => <CodebuddyAccountSection helpSide={helpSide} />,
   },
 ];

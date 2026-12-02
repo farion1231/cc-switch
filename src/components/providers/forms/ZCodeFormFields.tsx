@@ -14,6 +14,8 @@ import { Plus, Trash2, ChevronRight } from "lucide-react";
 import { toast } from "@/lib/toast";
 import {
   fetchModelsForConfig,
+  fetchCodexOauthModels,
+  fetchXaiOauthModels,
   showFetchModelsError,
   type FetchedModel,
 } from "@/lib/api/model-fetch";
@@ -39,7 +41,7 @@ function ModelIdInput({
   placeholder,
 }: {
   modelId: string;
-  onChange: (newId: string) => void;
+  onChange: (newId: string) => boolean;
   placeholder?: string;
 }) {
   const [localValue, setLocalValue] = useState(modelId);
@@ -53,8 +55,13 @@ function ModelIdInput({
       value={localValue}
       onChange={(e) => setLocalValue(e.target.value)}
       onBlur={() => {
-        if (localValue !== modelId && localValue.trim()) {
-          onChange(localValue);
+        const id = localValue.trim();
+        if (!id || id === modelId || !onChange(id)) setLocalValue(modelId);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
         }
       }}
       placeholder={placeholder}
@@ -64,6 +71,9 @@ function ModelIdInput({
 }
 
 interface ZCodeFormFieldsProps {
+  accountSection?: React.ReactNode;
+  accountType?: "codex_oauth" | "xai_oauth";
+  accountId?: string | null;
   // Provider Kind
   kind: string;
   onKindChange: (value: string) => void;
@@ -100,6 +110,9 @@ interface ZCodeFormFieldsProps {
 }
 
 export function ZCodeFormFields({
+  accountSection,
+  accountType,
+  accountId,
   kind,
   onKindChange,
   name,
@@ -125,6 +138,8 @@ export function ZCodeFormFields({
 }: ZCodeFormFieldsProps) {
   const { t } = useTranslation();
 
+  const [addingModel, setAddingModel] = useState(false);
+
   // Track which models have expanded details panel
   const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());
 
@@ -143,10 +158,10 @@ export function ZCodeFormFields({
     return () => {
       modelFetchGeneration.current += 1;
     };
-  }, [baseUrl, apiKey, kind]);
+  }, [baseUrl, apiKey, kind, accountType, accountId]);
 
   const handleFetchModels = useCallback(() => {
-    if (!baseUrl || !apiKey) {
+    if (!accountType && (!baseUrl || !apiKey)) {
       showFetchModelsError(null, t, {
         hasApiKey: Boolean(apiKey),
         hasBaseUrl: Boolean(baseUrl),
@@ -157,9 +172,23 @@ export function ZCodeFormFields({
     setFetchedModels([]);
     setIsFetchingModels(true);
     // Anthropic 协议的模型列表要用 x-api-key 认证，其余按默认的 Bearer
-    fetchModelsForConfig(baseUrl, apiKey, undefined, undefined, undefined, {
-      apiFormat: kind === "anthropic" ? "anthropic-messages" : undefined,
-    })
+    const request =
+      accountType === "codex_oauth"
+        ? fetchCodexOauthModels(accountId)
+        : accountType === "xai_oauth"
+          ? fetchXaiOauthModels(accountId, true)
+          : fetchModelsForConfig(
+              baseUrl,
+              apiKey,
+              undefined,
+              undefined,
+              undefined,
+              {
+                apiFormat:
+                  kind === "anthropic" ? "anthropic-messages" : undefined,
+              },
+            );
+    request
       .then((result) => {
         if (generation !== modelFetchGeneration.current) return;
         const unique = [
@@ -180,7 +209,7 @@ export function ZCodeFormFields({
           setIsFetchingModels(false);
         }
       });
-  }, [baseUrl, apiKey, kind, t]);
+  }, [baseUrl, apiKey, kind, t, accountType, accountId]);
 
   // 预设不带窗口参数：只从 models.dev 补。手填的在 Model ID 提交（blur）那一刻补，
   // 从列表选的在加入时补。
@@ -210,6 +239,33 @@ export function ZCodeFormFields({
       (id) => !Object.prototype.hasOwnProperty.call(next, id),
     );
     for (const id of additions) next[id] = {};
+    if (accountType) {
+      for (const { id, capabilities } of fetchedModels) {
+        if (!Object.prototype.hasOwnProperty.call(next, id) || !capabilities)
+          continue;
+        const updated = { ...next[id] };
+        if (capabilities.contextWindow || capabilities.maxOutputTokens) {
+          updated.limit = {
+            ...updated.limit,
+            ...(capabilities.contextWindow && {
+              context: capabilities.contextWindow,
+            }),
+            ...(capabilities.maxOutputTokens && {
+              output: capabilities.maxOutputTokens,
+            }),
+          };
+        }
+        if (capabilities.reasoningEfforts) {
+          updated.reasoning = {
+            ...updated.reasoning,
+            enabled: capabilities.reasoningEfforts.length > 0,
+            variants: capabilities.reasoningEfforts,
+            defaultVariant: capabilities.defaultReasoningEffort ?? undefined,
+          };
+        }
+        next[id] = updated;
+      }
+    }
     onModelsChange(next);
     // fill 的「当场」一拨在父组件重渲染前运行，先把 ref 对齐到刚提交的行。
     modelsRef.current = next;
@@ -221,7 +277,8 @@ export function ZCodeFormFields({
       });
     }
     // 弹窗里已经显示过这些参数，补完不再提示。
-    for (const id of additions) fillModelMetadataFor(id, id, true);
+    if (!accountType)
+      for (const id of additions) fillModelMetadataFor(id, id, true);
   };
 
   const toggleModelExpand = (key: string) => {
@@ -233,12 +290,18 @@ export function ZCodeFormFields({
     });
   };
 
-  const handleAddModel = () => {
-    const newKey = `model-${Date.now()}`;
-    onModelsChange({
-      ...models,
-      [newKey]: {},
-    });
+  const addModel = (input: string) => {
+    const id = input.trim();
+    setAddingModel(false);
+    if (!id) return;
+    if (Object.prototype.hasOwnProperty.call(models, id)) {
+      toast.error(t("zcode.modelIdDuplicate"));
+      return;
+    }
+    const next = { ...models, [id]: {} };
+    modelsRef.current = next;
+    onModelsChange(next);
+    if (!accountType) fillModelMetadataFor(id, id);
   };
 
   const handleRemoveModel = (key: string) => {
@@ -253,7 +316,11 @@ export function ZCodeFormFields({
   };
 
   const handleModelIdChange = (oldKey: string, newKey: string) => {
-    if (oldKey === newKey || !newKey.trim()) return;
+    if (oldKey === newKey || !newKey) return false;
+    if (Object.prototype.hasOwnProperty.call(models, newKey)) {
+      toast.error(t("zcode.modelIdDuplicate"));
+      return false;
+    }
     const newModels: Record<string, ZCodeModel> = {};
     for (const [k, v] of Object.entries(models)) {
       if (k === oldKey) {
@@ -268,7 +335,7 @@ export function ZCodeFormFields({
     onModelsChange(newModels);
     // fill 的「当场」一拨在父组件重渲染前运行，先把 ref 对齐到刚提交的行。
     modelsRef.current = newModels;
-    fillModelMetadataFor(newKey, newKey);
+    if (!accountType) fillModelMetadataFor(newKey, newKey);
     if (expandedModels.has(oldKey)) {
       setExpandedModels((prev) => {
         const next = new Set(prev);
@@ -277,6 +344,7 @@ export function ZCodeFormFields({
         return next;
       });
     }
+    return true;
   };
 
   const handleModelLimitChange = (
@@ -310,7 +378,7 @@ export function ZCodeFormFields({
     });
   };
 
-  return (
+  const directFields = (
     <>
       {/* ZCode 是 additive 模式：写入的供应商不会自动生效，必须在 ZCode 内手动选择 */}
       <div className="rounded-md border border-border-default bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
@@ -411,6 +479,15 @@ export function ZCodeFormFields({
           onCustomEndpointsChange={onCustomEndpointsChange}
         />
       )}
+    </>
+  );
+
+  return (
+    <>
+      {accountSection ?? directFields}
+      {accountSection && (
+        <p className="text-xs text-muted-foreground">{t("zcode.routeHint")}</p>
+      )}
 
       {/* Models Editor */}
       <div className="space-y-3">
@@ -418,18 +495,20 @@ export function ZCodeFormFields({
           <FormLabel>{t("zcode.models", { defaultValue: "Models" })}</FormLabel>
           <div className="flex gap-1">
             <FetchedModelPicker
+              applyUnchanged={Boolean(accountType)}
               models={fetchedModels}
               configuredModelIds={Object.keys(models)}
               onApply={handleApplyFetchedModels}
               onFetch={handleFetchModels}
               isFetching={isFetchingModels}
-              metadataSource={{ baseUrl }}
+              metadataSource={accountType ? undefined : { baseUrl }}
             />
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={handleAddModel}
+              disabled={addingModel}
+              onClick={() => setAddingModel(true)}
               className="h-7 gap-1"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -438,6 +517,25 @@ export function ZCodeFormFields({
           </div>
         </div>
 
+        {addingModel && (
+          <Input
+            autoFocus
+            aria-label={t("zcode.modelId")}
+            placeholder={t("zcode.modelId")}
+            onBlur={(event) => addModel(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.currentTarget.blur();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                event.currentTarget.value = "";
+                event.currentTarget.blur();
+              }
+            }}
+          />
+        )}
         {Object.keys(models).length === 0 ? (
           <p className="text-sm text-muted-foreground py-2">
             {t("zcode.noModels", { defaultValue: "No models configured" })}

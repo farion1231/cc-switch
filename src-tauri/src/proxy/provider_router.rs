@@ -26,6 +26,7 @@ pub struct ProviderPermit {
 /// 当不了路由，也就进不了队列。
 pub(crate) fn provider_supports_failover(app_type: &AppType, provider: &Provider) -> bool {
     match app_type {
+        AppType::ZCode => crate::zcode_config::has_route_model(provider),
         AppType::Codex => !crate::proxy::providers::is_codex_official_provider(provider),
         AppType::Agy => crate::services::provider::agy_direct::can_route(provider),
         _ => true,

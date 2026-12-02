@@ -5660,6 +5660,16 @@
     "providerNameHint": "在 ZCode 中显示的名称",
     "providerNamePlaceholder": "我的供应商",
     "toggleModelDetails": "切换模型详情",
+    "routeHint": "路由模式下，ZCode 显示当前供应商配置的模型，第一项为默认模型。",
+    "leaveStackHint": "退出聚合后，ZCode 会移除聚合账号卡。成员名单会保留，重新开启聚合即可恢复。",
+    "modelIdDuplicate": "此模型 ID 已被使用，请更换",
+    "stackMembers": "{{names}} 将向 ZCode 模型选择器添加 {{count}} 个模型。",
+    "nativeSelection": "在 ZCode 中选择",
+    "directRestored": "已恢复 ZCode 直连模式",
+    "backToDirectAndAdd": "回到直连并添加至 ZCode",
+    "modelsRequired": "请至少配置一个模型",
+    "stackHint": "在 ZCode 里先选账号卡，再选模型。每个请求使用所选卡片的凭据，即使其他卡片也配置了同名模型。",
+    "exitRouteHint": "从 ZCode 移除本地路由。如果仍选中该路由，将恢复之前的默认模型。",
     "activationHint": "ZCode 的供应商是叠加式的：保存后写入 ZCode 的供应商列表，但需要在 ZCode 应用的供应商选择器中手动切换到该供应商才会实际生效。"
   },
   "agy": {

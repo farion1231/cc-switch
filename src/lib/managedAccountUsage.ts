@@ -5,6 +5,19 @@ import { resolveManagedAccountId } from "@/lib/authBinding";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import { APP_IDS_WITH, type AppIdWith } from "@/config/appSpecs";
 
+export const AUTH_PROVIDER_APPS: Record<
+  ManagedAuthProvider,
+  readonly AppIdWith<"managedAccount">[]
+> = {
+  claude_official: ["claude"],
+  github_copilot: ["copilot", "claude", "claude-desktop", "codex"],
+  codex_oauth: ["codex", "claude", "claude-desktop", "zcode"],
+  xai_oauth: ["grokbuild", "claude", "claude-desktop", "codex", "zcode"],
+  agy_oauth: ["agy"],
+  workbuddy_account: ["workbuddy"],
+  codebuddy_oauth: ["codebuddy"],
+};
+
 export type ProvidersByApp = Partial<
   Record<AppIdWith<"managedAccount">, Record<string, Provider> | undefined>
 >;

@@ -5660,6 +5660,16 @@
     "providerNameHint": "ZCode'da gösterilen ad",
     "providerNamePlaceholder": "Sağlayıcım",
     "toggleModelDetails": "Model ayrıntılarını aç/kapat",
+    "routeHint": "Yönlendirme modunda ZCode, etkin sağlayıcı için yapılandırılan modelleri gösterir. İlk model varsayılan olarak seçilir.",
+    "leaveStackHint": "Toplama modundan çıkıldığında bu moddaki sağlayıcı kartları ZCode’dan kaldırılır. Üye listesi bir sonraki kullanım için saklanır.",
+    "modelIdDuplicate": "Bu model kimliği zaten kullanılıyor",
+    "stackMembers": "{{names}}, ZCode seçicisine {{count}} model ekler.",
+    "nativeSelection": "ZCode içinde seçilir",
+    "directRestored": "ZCode doğrudan bağlantı moduna döndü",
+    "backToDirectAndAdd": "Doğrudan bağlantıya dön ve ZCode’a ekle",
+    "modelsRequired": "En az bir model yapılandırın",
+    "stackHint": "ZCode’da önce bir sağlayıcı kartı, ardından modeli seçin. Diğer kartlarda aynı model olsa bile her istek seçilen kartın kimlik bilgilerini kullanır.",
+    "exitRouteHint": "Yerel rotayı ZCode’dan kaldırır. Hâlâ seçiliyse önceki varsayılan modeli geri yükler.",
     "activationHint": "ZCode tüm sağlayıcıları aynı anda kayıtlı tutar: kaydettiğinizde bu sağlayıcı ZCode'un listesine eklenir; etkili olması için ZCode'un sağlayıcı seçicisinden ona geçmeniz gerekir."
   },
   "agy": {

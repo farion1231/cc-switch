@@ -5,6 +5,7 @@ import { toast } from "@/lib/toast";
 import type { AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
+import { zcodeKeys } from "@/hooks/useZcode";
 import { proxyKeys } from "@/lib/query/proxy";
 import type { AppMode } from "@/types/proxy";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
@@ -33,6 +34,13 @@ export function useModeActions(app: AppId) {
       queryClient.invalidateQueries({ queryKey: proxyKeys.status }),
       queryClient.invalidateQueries({ queryKey: proxyKeys.takeoverStatus }),
       queryClient.invalidateQueries({ queryKey: ["providers", app] }),
+      ...(app === "zcode"
+        ? [
+            queryClient.invalidateQueries({
+              queryKey: zcodeKeys.liveProviderIds,
+            }),
+          ]
+        : []),
     ]);
     providersApi.updateTrayMenu().catch(() => undefined);
   }, [app, queryClient]);
@@ -97,13 +105,23 @@ export function useModeActions(app: AppId) {
       setPending(true);
       try {
         await proxyApi.setProxyTakeoverForApp(app, false);
-        if (useProviderId && useProviderId !== directProviderId) {
+        if (
+          useProviderId &&
+          (app === "zcode" || useProviderId !== directProviderId)
+        ) {
           await providersApi.switch(useProviderId, app);
         }
         await refresh();
         toast.success(
           [
-            t("mode.toast.exited", { app: appName, provider: providerName }),
+            app === "zcode"
+              ? useProviderId
+                ? t("notifications.addToConfigSuccess")
+                : t("zcode.directRestored")
+              : t("mode.toast.exited", {
+                  app: appName,
+                  provider: providerName,
+                }),
             restartHint,
           ]
             .filter(Boolean)

@@ -25,6 +25,21 @@ fn validate_pricing_source(value: &str) -> Result<&str, AppError> {
     }
 }
 
+// v30 restricts proxy_config.app_type. Keep new ZCode preferences in the synced
+// settings store; read an existing preview-build row until the first settings write.
+const ZCODE_PROXY: &str = "zcode_proxy_config";
+const ZCODE_PRICING: &str = "zcode_pricing_model_source";
+
+fn store_zcode_proxy(conn: &rusqlite::Connection, config: &AppProxyConfig) -> Result<(), AppError> {
+    let json =
+        serde_json::to_string(config).map_err(|source| AppError::JsonSerialize { source })?;
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key,value) VALUES (?1,?2)",
+        (ZCODE_PROXY, json),
+    )?;
+    Ok(())
+}
+
 impl Database {
     // ==================== Global Proxy Config ====================
 
@@ -126,6 +141,11 @@ impl Database {
     }
 
     fn load_pricing_model_source(&self, app_type: &AppType) -> Result<String, AppError> {
+        if *app_type == AppType::ZCode {
+            if let Some(value) = self.get_setting(ZCODE_PRICING)? {
+                return Ok(value);
+            }
+        }
         let result = {
             let conn = lock_conn!(self.conn);
             conn.query_row(
@@ -138,7 +158,9 @@ impl Database {
         match result {
             Ok(value) => Ok(value),
             Err(rusqlite::Error::QueryReturnedNoRows) => {
-                self.init_proxy_config_rows()?;
+                if *app_type != AppType::ZCode {
+                    self.init_proxy_config_rows()?;
+                }
                 Ok(PRICING_SOURCE_RESPONSE.to_string())
             }
             Err(e) => Err(AppError::Database(e.to_string())),
@@ -163,6 +185,9 @@ impl Database {
         value: &str,
     ) -> Result<(), AppError> {
         let trimmed = validate_pricing_source(value)?;
+        if *app_type == AppType::ZCode {
+            return self.set_setting(ZCODE_PRICING, trimmed);
+        }
 
         // 确保行存在
         self.ensure_proxy_config_row_exists(app_type)?;
@@ -201,17 +226,44 @@ impl Database {
         &self,
         app_type: &AppType,
     ) -> Result<AppProxyConfig, AppError> {
-        // 使用 block 限制 conn 的作用域，避免跨 await 持有锁
-        let result = {
-            let conn = lock_conn!(self.conn);
-            let mut stmt = conn.prepare_cached(
+        let stored = Self::read_app_proxy_config(&*lock_conn!(self.conn), app_type)?;
+        if let Some(config) = stored {
+            return Ok(config);
+        }
+        if *app_type != AppType::ZCode {
+            self.init_proxy_config_rows()?;
+        }
+        Ok(Self::default_app_proxy_config(app_type))
+    }
+
+    fn read_app_proxy_config(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+    ) -> Result<Option<AppProxyConfig>, AppError> {
+        if *app_type == AppType::ZCode {
+            let value: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM settings WHERE key=?1",
+                    [ZCODE_PROXY],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(json) = value {
+                let mut config: AppProxyConfig = serde_json::from_str(&json)
+                    .map_err(|e| AppError::Config(format!("Invalid ZCode proxy settings: {e}")))?;
+                config.app_type = app_type.to_string();
+                return Ok(Some(config));
+            }
+        }
+        let mut stmt = conn.prepare_cached(
                 "SELECT app_type, enabled, auto_failover_enabled,
                         max_retries, streaming_first_byte_timeout, streaming_idle_timeout, non_streaming_timeout,
                         circuit_failure_threshold, circuit_success_threshold, circuit_timeout_seconds,
                         circuit_error_rate_threshold, circuit_min_requests
                  FROM proxy_config WHERE app_type = ?1"
             ).map_err(|e| AppError::Database(e.to_string()))?;
-            stmt.query_row([app_type], |row| {
+        let row = stmt
+            .query_row([app_type], |row| {
                 Ok(AppProxyConfig {
                     app_type: row.get(0)?,
                     enabled: row.get::<_, i32>(1)? != 0,
@@ -227,30 +279,24 @@ impl Database {
                     circuit_min_requests: row.get::<_, i32>(11)? as u32,
                 })
             })
-        };
-        // conn 已在 block 结束时释放
+            .optional()?;
+        Ok(row)
+    }
 
-        match result {
-            Ok(config) => Ok(config),
-            Err(rusqlite::Error::QueryReturnedNoRows) => {
-                // 如果不存在，创建默认配置
-                self.init_proxy_config_rows()?;
-                Ok(AppProxyConfig {
-                    app_type: app_type.to_string(),
-                    enabled: false,
-                    auto_failover_enabled: false,
-                    max_retries: 3,
-                    streaming_first_byte_timeout: 60,
-                    streaming_idle_timeout: 120,
-                    non_streaming_timeout: 600,
-                    circuit_failure_threshold: 4,
-                    circuit_success_threshold: 2,
-                    circuit_timeout_seconds: 60,
-                    circuit_error_rate_threshold: 0.6,
-                    circuit_min_requests: 10,
-                })
-            }
-            Err(e) => Err(AppError::Database(e.to_string())),
+    fn default_app_proxy_config(app_type: &AppType) -> AppProxyConfig {
+        AppProxyConfig {
+            app_type: app_type.to_string(),
+            enabled: false,
+            auto_failover_enabled: false,
+            max_retries: 3,
+            streaming_first_byte_timeout: 60,
+            streaming_idle_timeout: 120,
+            non_streaming_timeout: 600,
+            circuit_failure_threshold: 4,
+            circuit_success_threshold: 2,
+            circuit_timeout_seconds: 60,
+            circuit_error_rate_threshold: 0.6,
+            circuit_min_requests: 10,
         }
     }
 
@@ -265,6 +311,15 @@ impl Database {
 
     fn update_proxy_config_for_app_sync(&self, config: AppProxyConfig) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
+        if config.app_type == "zcode" {
+            let previous = Self::read_app_proxy_config(&conn, &AppType::ZCode)?
+                .is_some_and(|c| c.auto_failover_enabled);
+            store_zcode_proxy(&conn, &config)?;
+            if previous != config.auto_failover_enabled {
+                self.advance_route_revision(&AppType::ZCode);
+            }
+            return Ok(());
+        }
         let previous_failover = conn
             .query_row(
                 "SELECT auto_failover_enabled != 0 FROM proxy_config WHERE app_type = ?1",
@@ -731,6 +786,12 @@ impl Database {
     }
 
     pub fn get_proxy_flags_sync(&self, app_type: &AppType) -> (bool, bool) {
+        if *app_type == AppType::ZCode {
+            return self
+                .get_proxy_config_for_app_sync(app_type)
+                .map(|c| (c.enabled, c.auto_failover_enabled))
+                .unwrap_or_default();
+        }
         let conn = match lock_recovering(&self.conn) {
             Ok(c) => c,
             Err(_) => return (false, false),
@@ -755,6 +816,14 @@ impl Database {
     ) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
 
+        if *app_type == AppType::ZCode {
+            let mut config = Self::read_app_proxy_config(&conn, app_type)?
+                .unwrap_or_else(|| Self::default_app_proxy_config(app_type));
+            config.enabled = enabled;
+            config.auto_failover_enabled = auto_failover_enabled;
+            return store_zcode_proxy(&conn, &config);
+        }
+
         conn.execute(
             "UPDATE proxy_config SET enabled = ?2, auto_failover_enabled = ?3, updated_at = datetime('now') WHERE app_type = ?1",
             rusqlite::params![
@@ -774,6 +843,53 @@ mod tests {
     use crate::app_config::AppType;
     use crate::database::Database;
     use crate::error::AppError;
+
+    #[tokio::test]
+    async fn zcode_proxy_settings_round_trip_on_the_released_schema() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let z = AppType::ZCode;
+        assert!(db
+            .conn
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO proxy_config(app_type) VALUES ('zcode')", [])
+            .is_err());
+        let mut c = db.get_proxy_config_for_app(&z).await?;
+        c.max_retries = 7;
+        c.auto_failover_enabled = true;
+        db.update_proxy_config_for_app(c).await?;
+        db.set_proxy_flags_sync(&z, true, true)?;
+        assert_eq!(db.get_proxy_flags_sync(&z), (true, true));
+        assert_eq!(db.get_proxy_config_for_app(&z).await?.max_retries, 7);
+        assert_eq!(db.get_pricing_model_source(&z).await?, "response");
+        db.set_pricing_model_source(&z, "request").await?;
+        assert_eq!(db.get_pricing_model_source(&z).await?, "request");
+        assert_eq!(
+            db.get_pricing_model_source(&AppType::Claude).await?,
+            "response"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn zcode_preview_preferences_survive_the_first_settings_write() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let z = AppType::ZCode;
+        // Simulate the optional ZCode row produced by an earlier preview build.
+        db.conn.lock().unwrap().execute_batch("PRAGMA ignore_check_constraints=ON; INSERT INTO proxy_config(app_type,max_retries,pricing_model_source) VALUES ('zcode',9,'request'); PRAGMA ignore_check_constraints=OFF;")?;
+        assert_eq!(db.get_pricing_model_source(&z).await?, "request");
+        db.set_proxy_flags_sync(&z, true, true)?;
+        let config = db.get_proxy_config_for_app(&z).await?;
+        assert_eq!(
+            (
+                config.max_retries,
+                config.enabled,
+                config.auto_failover_enabled
+            ),
+            (9, true, true)
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn test_pricing_model_source_round_trip_and_validation() -> Result<(), AppError> {

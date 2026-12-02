@@ -127,7 +127,7 @@ pub enum ProviderType {
 /// 根据 AppType 获取对应的适配器
 pub fn get_adapter(app_type: &AppType) -> Option<Box<dyn ProviderAdapter>> {
     Some(match app_type {
-        AppType::Claude | AppType::ClaudeDesktop => Box::new(ClaudeAdapter::new()),
+        AppType::Claude | AppType::ClaudeDesktop | AppType::ZCode => Box::new(ClaudeAdapter::new()),
         AppType::Codex => Box::new(CodexAdapter::new()),
         AppType::Gemini => Box::new(GeminiAdapter::new()),
         AppType::Agy => Box::new(agy::AgyAdapter::new()),
@@ -141,7 +141,6 @@ pub fn get_adapter(app_type: &AppType) -> Option<Box<dyn ProviderAdapter>> {
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy => return None,
-        AppType::ZCode => return None,
     })
 }
 

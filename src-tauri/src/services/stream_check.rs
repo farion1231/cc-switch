@@ -190,6 +190,9 @@ impl StreamCheckService {
             AppType::Hermes => Self::extract_hermes_base_url(provider),
             AppType::Pi => crate::pi_config::provider_base_url(&provider.settings_config),
             AppType::Omp => crate::omp_config::provider_base_url(&provider.settings_config),
+            AppType::ZCode if provider.uses_managed_account_auth() => ClaudeAdapter::new()
+                .extract_base_url(provider)
+                .map_err(|e| AppError::Message(e.to_string())),
             AppType::ZCode => provider
                 .settings_config
                 .get("options")
@@ -695,6 +698,24 @@ mod tests {
         official.id = crate::database::CODEX_OFFICIAL_PROVIDER_ID.to_string();
         official.category = Some("official".to_string());
         assert!(StreamCheckService::resolve_base_url(&AppType::Codex, &official).is_err());
+    }
+
+    #[test]
+    fn zcode_reachability_uses_the_managed_origin() {
+        for (kind, base) in [
+            (
+                "codex_oauth",
+                crate::proxy::providers::CHATGPT_CODEX_BASE_URL,
+            ),
+            ("xai_oauth", crate::proxy::providers::XAI_API_BASE_URL),
+        ] {
+            let mut p = make_provider(serde_json::json!({"kind":"openai","options":{}}));
+            p.meta.get_or_insert_with(Default::default).provider_type = Some(kind.into());
+            assert_eq!(
+                StreamCheckService::resolve_base_url(&AppType::ZCode, &p).unwrap(),
+                base
+            );
+        }
     }
 
     #[test]

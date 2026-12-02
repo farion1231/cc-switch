@@ -11,6 +11,12 @@ const GENESIS_CHAT_MODELS_URL = `${GENESIS_ORIGIN}/v1/models?type=chat`;
 export interface FetchedModel {
   id: string;
   ownedBy: string | null;
+  capabilities?: {
+    contextWindow?: number | null;
+    maxOutputTokens?: number | null;
+    reasoningEfforts?: string[] | null;
+    defaultReasoningEffort?: string | null;
+  };
   billing?: { auto_discount?: number };
   /** Marker for the Copilot virtual Auto entry; it is not an upstream model. */
   isCopilotAuto?: boolean;
@@ -140,9 +146,11 @@ export async function fetchCodexOauthModels(
 /** 获取当前 xAI OAuth 账号可访问的模型列表。 */
 export async function fetchXaiOauthModels(
   accountId?: string | null,
+  withCapabilities = false,
 ): Promise<FetchedModel[]> {
   return invoke("get_xai_oauth_models", {
     accountId: accountId || null,
+    ...(withCapabilities && { withCapabilities }),
   });
 }
 

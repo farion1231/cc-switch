@@ -88,7 +88,12 @@ impl ProxyReadCache {
                 self.proxy.invalidate();
                 self.pricing_source.invalidate();
             }
-            "settings" => self.settings.invalidate(),
+            "settings" => {
+                // ZCode proxy preferences and pricing source share this table.
+                self.settings.invalidate();
+                self.proxy.invalidate();
+                self.pricing_source.invalidate();
+            }
             "model_pricing" => self.pricing.invalidate(),
             "providers" | "provider_endpoints" => {
                 self.providers.invalidate();

@@ -561,6 +561,17 @@ async fn write_proxy(
             .map_err(err)?;
             unchanged
         }
+        AppType::ZCode => {
+            let members = published_members(state, app, &stack, route)?;
+            return crate::zcode_config::write_route(
+                &state.db,
+                op_name,
+                Some((&proxy_url, route)),
+                &members,
+                pending(target),
+            )
+            .map_err(err);
+        }
         AppType::ClaudeDesktop => {
             let members = published_members(state, app, &stack, route)?;
             let profile = claude_desktop_config::route_profile(
@@ -714,6 +725,11 @@ fn write_direct(
             )
             .map_err(err)?;
         }
+        AppType::ZCode if attached => {
+            crate::zcode_config::write_route(&state.db, op_name, None, &[], pending_target)
+                .map_err(err)?;
+        }
+        AppType::ZCode => commit_state(state, app, &pending_target)?,
         AppType::ClaudeDesktop => {
             // 直连那家写不进去（模型映射卡、配置不全）也不能让 Desktop 一直指着路由：退回官方。
             let profile = if attached {
@@ -1391,6 +1407,9 @@ fn check_stack_member(app: &AppType, provider: &Provider) -> Result<(), String> 
         ));
     }
     match app {
+        AppType::ZCode if !crate::zcode_config::has_route_model(provider) => {
+            return Err("Configure at least one model for the ZCode route".into())
+        }
         AppType::Codex => codex_direct::check_stack_member(provider).map_err(err)?,
         // 映射表不完整的卡发布不出模型，做默认时写入也会失败
         AppType::ClaudeDesktop => {
@@ -1499,6 +1518,31 @@ async fn set_stack_member_locked(
         return Ok(());
     }
     publish_stack(state, app, next).await
+}
+
+/// Deletion ends this card's identity. Removing a membership alone keeps its key.
+pub(crate) async fn retire_zcode_card_locked(state: &AppState, id: &str) -> Result<(), String> {
+    let app = AppType::ZCode;
+    let mut stack = settled_stack(&app)?;
+    if let Some(key) = stack.key_of(id).map(str::to_owned) {
+        stack.keys.remove(&key);
+        stack.retired_keys.insert(key);
+        let was_published = stack.enabled && stack.is_member(id);
+        stack.members.retain(|member| member != id);
+        if was_published {
+            publish_stack(state, &app, stack).await?;
+        } else {
+            commit_state(
+                state,
+                &app,
+                &PendingTarget {
+                    stack: Some(stack),
+                    ..Default::default()
+                },
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// 落定新的 Stack 名单：代理模式且已接上时和契约一起提交，否则只落定名单。
@@ -1860,6 +1904,11 @@ pub async fn record_failover_route(
     let Some(target) = provider(state, app, provider_id)? else {
         return Err(format!("供应商不存在: {provider_id}"));
     };
+    if *app == AppType::ZCode {
+        // ZCode displays the routed provider's name, models and effort choices.
+        switch_route_locked(state, app, &target).await?;
+        return Ok(true);
+    }
     commit_state(
         state,
         app,

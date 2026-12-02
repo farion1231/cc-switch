@@ -5660,6 +5660,16 @@
     "providerNameHint": "ZCode に表示される名前",
     "providerNamePlaceholder": "マイプロバイダー",
     "toggleModelDetails": "モデルの詳細を切り替え",
+    "routeHint": "ルーティングモードでは、ZCode に現在のプロバイダーで設定したモデルが表示されます。最初のモデルが既定になります。",
+    "leaveStackHint": "集約を終了すると、そのプロバイダーカードが ZCode から削除されます。次回用にメンバー一覧は保存されます。",
+    "modelIdDuplicate": "このモデル ID は既に使用されています",
+    "stackMembers": "ZCode の選択リストに {{names}} のモデルが {{count}} 件追加されます。",
+    "nativeSelection": "ZCode 内で選択",
+    "directRestored": "ZCode の直接接続に戻りました",
+    "backToDirectAndAdd": "直接接続に戻して ZCode に追加",
+    "modelsRequired": "モデルを 1 つ以上設定してください",
+    "stackHint": "ZCode でプロバイダーカードを選んでからモデルを選択します。他のカードに同名のモデルがあっても、選択したカードの認証情報が使われます。",
+    "exitRouteHint": "ZCode からローカルルートを削除します。選択中の場合は、以前の既定モデルに戻します。",
     "activationHint": "ZCode はすべてのプロバイダーを同時に保持します。保存すると ZCode のプロバイダーリストに追加されますが、実際に使用するには ZCode アプリ内のプロバイダーセレクターで切り替える必要があります。"
   },
   "agy": {

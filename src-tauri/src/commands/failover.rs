@@ -32,6 +32,7 @@ fn require_failover_provider(
                 "这张卡只能直连（官方订阅、没填 Key 或用了自定义 CA 证书），不能加入故障转移队列"
                     .to_string()
             }
+            AppType::ZCode => "Configure at least one model for the ZCode route".into(),
             _ => "Codex Official 账号卡不支持自动故障转移".to_string(),
         });
     }

@@ -190,6 +190,7 @@ fn uses_native_lock(app_type: &AppType) -> bool {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy
+            | AppType::ZCode
             | AppType::Agy
     )
 }
@@ -6071,8 +6072,8 @@ impl ProviderService {
                 }),
             );
         }
-        // Additive mode apps have no "current" provider concept
-        if app_type.spec().additive {
+        // Coexisting direct providers have no current card. A local route does.
+        if app_type.spec().additive && !crate::mode::current::is_proxy(&app_type) {
             return Ok(String::new());
         }
         // 代理模式下界面上的「当前」是代理路由到的那家。
@@ -6217,6 +6218,8 @@ impl ProviderService {
             return pi::add(state, provider, add_to_live);
         }
         // CodeBuddy 官方登录卡只绑定账号，永远不写进 models.json
+        let add_to_live =
+            add_to_live && !(app_type == AppType::ZCode && provider.uses_managed_account_auth());
         let add_to_live = add_to_live && !Self::is_codebuddy_official(&app_type, &provider);
 
         if app_type == AppType::Omp {
@@ -6740,6 +6743,44 @@ impl ProviderService {
         .map_err(AppError::Message)
     }
 
+    /// A direct ZCode entry and its routed projection share one document. Publish
+    /// both in the same native-locked file operation before accepting the DB edit.
+    async fn publish_zcode_edit(
+        state: &AppState,
+        provider: &Provider,
+        direct: bool,
+    ) -> Result<(), AppError> {
+        let app = AppType::ZCode;
+        let store = crate::live::engine::DeviceStore::for_device();
+        let mode = crate::mode::state::mode_state(&store, app.as_str())?;
+        let stack = crate::mode::state::stack(&store, app.as_str())?;
+        if mode.attached
+            && (mode.routes_to(&provider.id) || (stack.enabled && stack.is_member(&provider.id)))
+        {
+            let route = crate::mode::current::provider_in_use(&state.db, &app)?
+                .ok_or_else(|| AppError::InvalidInput("Missing active ZCode route".into()))?;
+            let members =
+                crate::mode::stack::published_members(&state.db, &app, &stack, Some(&route.id))?;
+            let (url, _) = state
+                .proxy_service
+                .build_proxy_urls()
+                .await
+                .map_err(AppError::Message)?;
+            crate::zcode_config::write_route_and_card(
+                &state.db,
+                crate::mode::state::op::APPLY,
+                Some((&url, &route)),
+                &members,
+                crate::mode::state::PendingTarget::mode(mode),
+                direct.then_some(provider),
+            )?;
+            state.proxy_service.set_active_target(&app, &route).await;
+        } else if direct {
+            write_live_for_state(state, &app, provider)?;
+        }
+        Ok(())
+    }
+
     fn add_claude_from_editor(
         state: &AppState,
         provider: Provider,
@@ -6869,6 +6910,15 @@ impl ProviderService {
         Self::normalize_usage_script_credential_overrides(&app_type, &mut provider);
 
         if provider_id_changed {
+            if app_type == AppType::ZCode
+                && (crate::mode::current::mode_state(&app_type).routes_to(&original_id)
+                    || crate::mode::stack::is_member(&app_type, &original_id)?)
+            {
+                return Err(AppError::InvalidInput(
+                    "Remove the ZCode provider from routing or aggregation before renaming its ID"
+                        .into(),
+                ));
+            }
             if !app_type.spec().additive {
                 return Err(AppError::Message(
                     "Only additive-mode providers support changing provider key".to_string(),
@@ -6931,6 +6981,13 @@ impl ProviderService {
             Self::set_provider_live_config_managed(&mut provider, false);
             let was_current = crate::mode::current::local_direct_pointer(&app_type).as_deref()
                 == Some(original_id.as_str());
+            if app_type == AppType::ZCode {
+                futures::executor::block_on(crate::mode::controller::retire_zcode_card_locked(
+                    state,
+                    &original_id,
+                ))
+                .map_err(AppError::Message)?;
+            }
             state.db.save_provider(&app_type, &provider)?;
             state.db.delete_provider(&app_type, &original_id)?;
 
@@ -6984,7 +7041,9 @@ impl ProviderService {
                 state.db.save_provider(&app_type, &provider)?;
                 return Ok(true);
             }
-            let live_config_managed = !Self::is_codebuddy_official(&app_type, &provider)
+            let route_only = app_type == AppType::ZCode && provider.uses_managed_account_auth();
+            let live_config_managed = !(route_only
+                || Self::is_codebuddy_official(&app_type, &provider))
                 && Self::check_live_config_exists(
                     &app_type,
                     &provider.id,
@@ -7029,10 +7088,23 @@ impl ProviderService {
             // do not report failure after already mutating DB state.
             state.db.save_provider(&app_type, &provider)?;
 
-            if !live_config_managed {
-                return Ok(true);
+            if app_type == AppType::ZCode {
+                let written = futures::executor::block_on(Self::publish_zcode_edit(
+                    state,
+                    &provider,
+                    live_config_managed,
+                ));
+                return Self::keep_row_if_written(
+                    state,
+                    &app_type,
+                    &provider.id,
+                    existing_provider.as_ref(),
+                    written,
+                );
             }
-            write_live_for_state(state, &app_type, &provider)?;
+            if live_config_managed {
+                write_live_for_state(state, &app_type, &provider)?;
+            }
             return Ok(true);
         }
 
@@ -7158,6 +7230,18 @@ impl ProviderService {
     /// 对于累加模式应用（OpenCode, OpenClaw），可以随时删除任意供应商，同时从 live 配置中移除。
     pub fn delete(state: &AppState, app_type: AppType, id: &str) -> Result<(), AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
+        if app_type == AppType::ZCode {
+            crate::mode::controller::settle_locked(state, &app_type)?;
+            if crate::mode::current::mode_state(&app_type).routes_to(id) {
+                return Err(AppError::InvalidInput(
+                    "Cannot delete the active ZCode route".into(),
+                ));
+            }
+            futures::executor::block_on(crate::mode::controller::retire_zcode_card_locked(
+                state, id,
+            ))
+            .map_err(AppError::Message)?;
+        }
         if state.db.get_unreadable_provider(&app_type, id)?.is_some() {
             return Self::delete_unreadable(state, &app_type, id);
         }
@@ -7208,6 +7292,13 @@ impl ProviderService {
         if app_type.spec().additive {
             // Single DB read shared across all additive-mode sub-paths below.
             let existing = state.db.get_provider_by_id(id, &app_type)?;
+            if app_type == AppType::ZCode
+                && existing
+                    .as_ref()
+                    .is_some_and(Provider::uses_managed_account_auth)
+            {
+                return state.db.delete_provider(&app_type, id);
+            }
 
             if matches!(app_type, AppType::OpenCode) {
                 let provider_category = existing.as_ref().and_then(|p| p.category.clone());
@@ -7346,6 +7437,16 @@ impl ProviderService {
         id: &str,
     ) -> Result<(), AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
+        if app_type == AppType::ZCode
+            && state
+                .db
+                .get_provider_by_id(id, &app_type)?
+                .is_some_and(|p| p.uses_managed_account_auth())
+        {
+            return Err(AppError::InvalidInput(
+                "ZCode subscription cards have no direct provider entry".into(),
+            ));
+        }
         if app_type == AppType::Pi {
             return pi::remove(state, id);
         }
@@ -8840,6 +8941,20 @@ impl ProviderService {
                 crate::omp_config::validate_provider(&provider.id, &provider.settings_config)?;
             }
             AppType::ZCode => {
+                if (provider.uses_managed_account_auth()
+                    || crate::mode::current::mode_state(app_type).routes_to(&provider.id)
+                    || crate::mode::stack::is_member(app_type, &provider.id)?)
+                    && !crate::zcode_config::has_route_model(provider)
+                {
+                    return Err(AppError::InvalidInput(
+                        "Configure at least one model for the ZCode route".into(),
+                    ));
+                }
+                if crate::zcode_config::is_route_provider_id(&provider.id) {
+                    return Err(AppError::InvalidInput(
+                        "Reserved ZCode routing provider ID".into(),
+                    ));
+                }
                 if !provider.settings_config.is_object() {
                     return Err(AppError::InvalidInput(
                         "ZCode configuration must be a JSON object".into(),

@@ -161,7 +161,13 @@ impl RequestContext {
 
         let is_stack = stack.is_some();
         let (provider, providers, current_provider_id, request_model) = match stack {
-            Some(target) => {
+            Some(mut target) => {
+                if app_type == AppType::ZCode {
+                    crate::zcode_config::prepare_upstream(
+                        &mut target.provider,
+                        &target.upstream_model,
+                    );
+                }
                 // Stack 模型：只发往 Stack 里的那一家，不读代理路由、不经熔断器选家。按「单家、
                 // 不转移」处理：换成有效副本，转发和读响应两个阶段都从这里取，超时和重试
                 // 跟着关掉（见 `create_forwarder`）。
@@ -197,7 +203,7 @@ impl RequestContext {
 
                 // Stack 模式不做故障转移：只发往默认那家，和故障转移关着时一样跳过熔断器选家；
                 // 队列留着，回到路由模式恢复。故障转移本来就关着时不用读模式。
-                let providers = if stack_mode {
+                let mut providers = if stack_mode {
                     app_config.auto_failover_enabled = false;
                     vec![current_provider.ok_or(ProxyError::NoProvidersConfigured)?]
                 } else {
@@ -222,6 +228,11 @@ impl RequestContext {
                         })?
                 };
 
+                if app_type == AppType::ZCode {
+                    for provider in &mut providers {
+                        crate::zcode_config::prepare_upstream(provider, &request_model);
+                    }
+                }
                 let provider = providers
                     .first()
                     .cloned()

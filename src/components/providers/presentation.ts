@@ -12,6 +12,7 @@ import {
   isOfficialAccount,
   providerNeedsRouting,
   supportsFailover,
+  zcodeMissingRouteModel,
   supportsOfficialProxyTakeover,
 } from "@/utils/providerCapabilities";
 import { appHas } from "@/config/appSpecs";
@@ -147,12 +148,14 @@ export function blockedFromRouting(app: AppId, provider: Provider): boolean {
   return (
     (isOfficialAccount(app, provider) &&
       !supportsOfficialProxyTakeover(app, provider)) ||
-    agyDirectOnlyReason(app, provider) !== null
+    agyDirectOnlyReason(app, provider) !== null ||
+    zcodeMissingRouteModel(app, provider)
   );
 }
 
 /** [`blockedFromRouting`] 的卡为什么不能路由。 */
 function noRouteReason(app: AppId, provider: Provider, t: TFunction): string {
+  if (zcodeMissingRouteModel(app, provider)) return t("zcode.modelsRequired");
   const agy = agyDirectOnlyReason(app, provider);
   return agy ? t(agy) : t("providerCard.reason.noRoute");
 }
@@ -363,7 +366,11 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
               buttons: [
                 {
                   key: "exitAndUse",
-                  label: t("providerCard.action.backToDirectAndUse"),
+                  label: t(
+                    app === "zcode"
+                      ? "zcode.backToDirectAndAdd"
+                      : "providerCard.action.backToDirectAndUse",
+                  ),
                   onClick: () => actions.exitAndUse(p),
                   disabledReason: providerNeedsRouting(app, p)
                     ? t("providerCard.reason.needsRoute", {
@@ -733,11 +740,13 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
       help: {
         title: t("providerCard.section.stackDefault"),
         body: t(
-          app === "claude-desktop"
-            ? "providerCard.section.stackDefaultHelpDesktop"
-            : app === "agy"
-              ? "providerCard.section.stackDefaultHelpAgy"
-              : "providerCard.section.stackDefaultHelp",
+          app === "zcode"
+            ? "zcode.stackHint"
+            : app === "claude-desktop"
+              ? "providerCard.section.stackDefaultHelpDesktop"
+              : app === "agy"
+                ? "providerCard.section.stackDefaultHelpAgy"
+                : "providerCard.section.stackDefaultHelp",
         ),
       },
       emptyText: t("providerCard.section.stackNoDefault"),
@@ -993,6 +1002,14 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
 
   for (const p of providers) {
     const chips: CardChip[] = [];
+    const routedSubscription = app === "zcode" && providerNeedsRouting(app, p);
+    if (routedSubscription) {
+      chips.push({
+        key: "needsRoute",
+        label: t("providerCard.chip.needsRoute"),
+        tone: "outline",
+      });
+    }
     if (app === "codebuddy" && p.category === "official") {
       const { added: isAdded, item } = codebuddyOfficialItem(
         t,
@@ -1186,7 +1203,7 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
       ? t("provider.managedByHermesHint")
       : undefined;
 
-    if (!input.isInConfig(p)) {
+    if (routedSubscription || !input.isInConfig(p)) {
       available.push({
         provider: p,
         presentation: {
@@ -1197,9 +1214,11 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
           buttons: [
             {
               key: "add",
-              label: appHas(app, "piFamily")
-                ? t("providerCard.action.enable")
-                : t("providerCard.action.add"),
+              label: routedSubscription
+                ? t("mode.dialog.routeAndUse")
+                : appHas(app, "piFamily")
+                  ? t("providerCard.action.enable")
+                  : t("providerCard.action.add"),
               onClick: () => actions.add(p),
               disabledReason: piBlocked,
             },

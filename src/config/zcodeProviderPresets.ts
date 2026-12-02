@@ -26,6 +26,7 @@ export interface ZCodeProviderPreset {
   icon?: string;
   iconColor?: string;
   isCustomTemplate?: boolean;
+  providerType?: "codex_oauth" | "xai_oauth";
 }
 
 /**
@@ -282,5 +283,25 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
         editorValue: "",
       },
     },
+  },
+  {
+    name: "Codex (ChatGPT)",
+    websiteUrl: "https://openai.com/chatgpt/pricing",
+    category: "third_party",
+    providerType: "codex_oauth",
+    icon: "openai",
+    settingsConfig: {
+      kind: "openai",
+      options: {},
+      models: { "gpt-5.6-sol": {} },
+    },
+  },
+  {
+    name: "xAI (Grok)",
+    websiteUrl: "https://x.ai/grok",
+    category: "third_party",
+    providerType: "xai_oauth",
+    icon: "xai",
+    settingsConfig: { kind: "openai", options: {}, models: { "grok-4.7": {} } },
   },
 ];

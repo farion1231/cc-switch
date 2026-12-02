@@ -2571,6 +2571,17 @@ fn codex_openai_official_models() -> Vec<Value> {
         .unwrap_or_else(codex_static_official_models)
 }
 
+/// Wire effort values from the official catalog, for a model the user has already selected.
+pub(crate) fn official_model_reasoning_levels(model: &str) -> Vec<String> {
+    let catalog = codex_openai_official_models();
+    find_codex_official_model(model, &catalog)
+        .and_then(|row| row["supported_reasoning_levels"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|level| level["effort"].as_str().map(str::to_owned))
+        .collect()
+}
+
 /// 按 Codex 自己查模型信息的规则找官方条目（codex-rs `models-manager/src/manager.rs` 的
 /// `construct_model_info_from_candidates`）：先按最长前缀，没有再去掉一层命名空间
 /// （`openai/gpt-5.5`）重试；区分大小写。结果就是没有 CC Switch 的目录时 Codex 会用的那条。

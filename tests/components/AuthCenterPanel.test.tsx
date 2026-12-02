@@ -249,6 +249,7 @@ describe("AuthCenterPanel card order and visibility", () => {
         claude: false,
         "claude-desktop": false,
         codex: false,
+        zcode: false,
         grokbuild: false,
         kimi: false,
       } as Settings["visibleApps"],
@@ -271,6 +272,7 @@ describe("AuthCenterPanel card order and visibility", () => {
         claude: false,
         "claude-desktop": false,
         codex: false,
+        zcode: false,
       } as Settings["visibleApps"],
     };
     const { rerender } = render(<AuthCenterPanel />);
@@ -355,6 +357,10 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["xai", "bottom"],
       ["codex", "top"],
     ]);
+
+    mocks.settings = { visibleApps: onlyVisibleApps("zcode") };
+    rerender(<AuthCenterPanel />);
+    expect(cardOrder().sort()).toEqual(["codex", "xai"].sort());
 
     // 只剩一张卡片（即使是原本垫底的 WorkBuddy）时贴近顶部，向下弹
     mocks.settings = {

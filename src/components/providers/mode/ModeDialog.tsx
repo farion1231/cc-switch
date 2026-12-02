@@ -34,6 +34,7 @@ const CLIENT_FILE: Partial<Record<AppId, string>> = {
   codex: "~/.codex/config.toml",
   gemini: "~/.gemini/.env",
   grokbuild: "~/.grok/config.toml",
+  zcode: "~/.zcode/v2/provider_config.json",
   agy: "~/.gemini/config/config.json",
 };
 
@@ -255,10 +256,15 @@ function EnterBody({
                 ]
               : [
                   otherMembers.length > 0
-                    ? t("mode.dialog.stackNoteMembers", {
-                        names: otherMembers.map((m) => m.name).join("、"),
-                        count: memberModels,
-                      })
+                    ? t(
+                        app === "zcode"
+                          ? "zcode.stackMembers"
+                          : "mode.dialog.stackNoteMembers",
+                        {
+                          names: otherMembers.map((m) => m.name).join("、"),
+                          count: memberModels,
+                        },
+                      )
                     : t("mode.dialog.stackNoteEmpty"),
                   t("mode.dialog.stackNoteNoFailover"),
                   // Claude Code 运行中就会读到改过的 settings.json，不用重启。
@@ -271,9 +277,11 @@ function EnterBody({
       t(
         app === "claude-desktop"
           ? "mode.dialog.desktopLeaveStackNote"
-          : app === "agy"
-            ? "mode.dialog.agyLeaveStackNote"
-            : "mode.dialog.leaveStackNote",
+          : app === "zcode"
+            ? "zcode.leaveStackHint"
+            : app === "agy"
+              ? "mode.dialog.agyLeaveStackNote"
+              : "mode.dialog.leaveStackNote",
       ),
     );
   }
@@ -307,7 +315,7 @@ function EnterBody({
   const lead =
     target === "route"
       ? t("mode.dialog.routeLead")
-      : t("mode.dialog.stackLead");
+      : t(app === "zcode" ? "zcode.stackHint" : "mode.dialog.stackLead");
   const pickLabel =
     target === "route"
       ? t("mode.dialog.routeTo")
@@ -451,12 +459,20 @@ function ExitBody({
             t("mode.dialog.desktopExitNoteRouteKept"),
           ]
         : [
-            t("mode.dialog.exitNoteFile", {
-              file: CLIENT_FILE[app] ?? "",
-              provider,
-            }),
+            ...(app === "zcode"
+              ? []
+              : [
+                  t("mode.dialog.exitNoteFile", {
+                    file: CLIENT_FILE[app] ?? "",
+                    provider,
+                  }),
+                ]),
             active === "stack"
-              ? t("mode.dialog.leaveStackNote")
+              ? t(
+                  app === "zcode"
+                    ? "zcode.leaveStackHint"
+                    : "mode.dialog.leaveStackNote",
+                )
               : t("mode.dialog.exitNoteRouteKept"),
           ];
 
@@ -485,7 +501,9 @@ function ExitBody({
           })}
         </DialogTitle>
         <DialogDescription className="text-body text-fg-2">
-          {t("mode.dialog.exitLead", { app: appName, provider })}
+          {app === "zcode"
+            ? t("zcode.exitRouteHint")
+            : t("mode.dialog.exitLead", { app: appName, provider })}
         </DialogDescription>
       </div>
 
@@ -596,7 +614,7 @@ function NeedsRouteBody({
           {t("common.cancel")}
         </Button>
         {/* Claude Desktop 直连写不进要经路由的卡，后端会拒绝 */}
-        {app !== "claude-desktop" && (
+        {app !== "claude-desktop" && app !== "zcode" && (
           <Button
             variant="neutral"
             size="regular"

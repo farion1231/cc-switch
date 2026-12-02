@@ -224,21 +224,28 @@ fn resolve_stack_target(
     state: &ProxyState,
     app_type: &AppType,
     body: &mut Value,
+    member_key: Option<&str>,
 ) -> Result<Option<crate::mode::stack::StackTarget>, Box<axum::response::Response>> {
     use crate::mode::stack::{self, Decoded, Resolved};
 
-    let Some(model) = body.get("model").and_then(Value::as_str) else {
-        return Ok(None);
+    let model = body.get("model").and_then(Value::as_str).unwrap_or("");
+    let decoded = match member_key {
+        Some(key) => Decoded::Stack {
+            key,
+            model,
+            one_m: false,
+        },
+        None => stack::decode(app_type, model),
     };
-    if matches!(stack::decode(app_type, model), Decoded::Plain) {
+    if matches!(decoded, Decoded::Plain) {
         return Ok(None);
     }
-    let model = model.to_string();
-    let resolved = stack::resolve(
+    let resolved = stack::resolve_decoded(
         &state.db,
         &crate::live::engine::DeviceStore::for_device(),
         app_type,
-        &model,
+        model,
+        decoded,
     )
     .map_err(|error| Box::new(ProxyError::DatabaseError(error.to_string()).into_response()))?;
     match resolved {
@@ -248,7 +255,7 @@ fn resolve_stack_target(
             Ok(Some(*target))
         }
         Resolved::Miss(miss) => {
-            let message = miss.message(&model);
+            let message = miss.message(model);
             log::warn!("[{}] {message}", app_type.as_str());
             let body = stack_miss_body(app_type, &message);
             Err(Box::new(
@@ -262,7 +269,7 @@ fn resolve_stack_target(
 /// OpenAI 的。
 fn stack_miss_body(app_type: &AppType, message: &str) -> Value {
     match app_type {
-        AppType::Claude | AppType::ClaudeDesktop => json!({
+        AppType::Claude | AppType::ClaudeDesktop | AppType::ZCode => json!({
             "type": "error",
             "error": { "type": "invalid_request_error", "message": message },
         }),
@@ -290,7 +297,60 @@ pub async fn handle_messages(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
 ) -> Result<axum::response::Response, ProxyError> {
-    handle_messages_for_app(state, request, AppType::Claude, "Claude", "claude", None).await
+    handle_messages_for_app(
+        state,
+        request,
+        AppType::Claude,
+        "Claude",
+        "claude",
+        None,
+        None,
+    )
+    .await
+}
+
+pub async fn handle_zcode_messages(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    if !crate::mode::current::mode_state(&AppType::ZCode).attached {
+        return Err(ProxyError::NoProvidersConfigured);
+    }
+    handle_messages_for_app(
+        state,
+        request,
+        AppType::ZCode,
+        "ZCode",
+        "zcode",
+        Some("/zcode"),
+        None,
+    )
+    .await
+}
+
+pub async fn handle_zcode_member_messages(
+    State(state): State<ProxyState>,
+    axum::extract::Path(key): axum::extract::Path<String>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    if !crate::mode::current::mode_state(&AppType::ZCode).attached {
+        return Err(ProxyError::NoProvidersConfigured);
+    }
+    let prefix = request
+        .uri()
+        .path()
+        .trim_end_matches("/v1/messages")
+        .to_owned();
+    handle_messages_for_app(
+        state,
+        request,
+        AppType::ZCode,
+        "ZCode",
+        "zcode",
+        Some(&prefix),
+        Some(&key),
+    )
+    .await
 }
 
 pub async fn handle_claude_desktop_messages(
@@ -305,6 +365,7 @@ pub async fn handle_claude_desktop_messages(
         "Claude Desktop",
         "claude-desktop",
         Some("/claude-desktop"),
+        None,
     )
     .await
 }
@@ -360,7 +421,8 @@ async fn handle_messages_for_app(
     app_type: AppType,
     tag: &'static str,
     app_type_str: &'static str,
-    strip_prefix: Option<&'static str>,
+    strip_prefix: Option<&str>,
+    member_key: Option<&str>,
 ) -> Result<axum::response::Response, ProxyError> {
     let (parts, body) = request.into_parts();
     let method = parts.method.clone();
@@ -370,7 +432,7 @@ async fn handle_messages_for_app(
     let body_bytes = read_request_body_limited(body, MAX_REQUEST_BODY_BYTES).await?;
     let mut body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
-    let stack = match resolve_stack_target(&state, &app_type, &mut body) {
+    let stack = match resolve_stack_target(&state, &app_type, &mut body, member_key) {
         Ok(stack) => stack,
         Err(rejected) => return Ok(*rejected),
     };
@@ -1122,7 +1184,7 @@ pub async fn handle_chat_completions(
     let body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
     let mut body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
-    let stack = match resolve_stack_target(&state, &AppType::Codex, &mut body) {
+    let stack = match resolve_stack_target(&state, &AppType::Codex, &mut body, None) {
         Ok(stack) => stack,
         Err(rejected) => return Ok(*rejected),
     };
@@ -1264,7 +1326,7 @@ async fn handle_responses_for_app(
     let body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
     let mut body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
-    let stack = match resolve_stack_target(&state, &app_type, &mut body) {
+    let stack = match resolve_stack_target(&state, &app_type, &mut body, None) {
         Ok(stack) => stack,
         Err(rejected) => return Ok(*rejected),
     };
@@ -1539,7 +1601,7 @@ async fn handle_codex_standalone_passthrough(
         .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?;
 
     let stack = if canonical_endpoint == "/alpha/search" {
-        match resolve_stack_target(&state, &AppType::Codex, &mut body) {
+        match resolve_stack_target(&state, &AppType::Codex, &mut body, None) {
             Ok(stack) => stack,
             Err(rejected) => return Ok(*rejected),
         }

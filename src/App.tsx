@@ -1658,6 +1658,11 @@ function App() {
           isLoading={isLoading}
           scrollRef={providerScrollContainerRef}
           onSwitch={switchProvider}
+          onRemoveFromConfig={
+            modeAppId === "zcode"
+              ? (provider) => setConfirmAction({ provider, action: "remove" })
+              : undefined
+          }
           onOpenRoutingSettings={() => openSettings("routing")}
           needsRouteRequest={
             trayNeedsRoute?.app === modeAppId ? trayNeedsRoute : undefined

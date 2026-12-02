@@ -28,6 +28,7 @@ interface ModelMetadataSourceProps {
 }
 
 interface FetchedModelPickerProps {
+  applyUnchanged?: boolean;
   models: FetchedModel[];
   /** 列表里已有的模型 ID（调用方按自己的规则归一，如去掉 [1m]） */
   configuredModelIds: string[];
@@ -59,6 +60,7 @@ function formatContextWindow(tokens: number): string {
  * 才把增删交给调用方，取消则什么都不改。配置里有、供应商没返回的模型单独列在最前面。
  */
 export function FetchedModelPicker({
+  applyUnchanged,
   models,
   configuredModelIds,
   onApply,
@@ -112,7 +114,11 @@ export function FetchedModelPicker({
           models={models}
           configuredModelIds={configuredModelIds}
           onApply={(selection) => {
-            if (selection.add.length > 0 || selection.remove.length > 0) {
+            if (
+              applyUnchanged ||
+              selection.add.length > 0 ||
+              selection.remove.length > 0
+            ) {
               onApply(selection);
             }
             setOpen(false);
@@ -173,7 +179,18 @@ function FetchedModelPickerBody({
   const allIdsKey = allIds.join("\n");
   const summaries = useMemo(() => {
     const result = new Map<string, string>();
-    if (baseUrl === undefined) return result;
+    if (baseUrl === undefined) {
+      for (const { id, capabilities } of models) {
+        if (!capabilities) continue;
+        const details = [
+          capabilities.contextWindow &&
+            formatContextWindow(capabilities.contextWindow),
+          capabilities.reasoningEfforts?.join(" / "),
+        ].filter(Boolean);
+        if (details.length) result.set(id, details.join(" · "));
+      }
+      return result;
+    }
     const presetSources = presets?.();
     for (const id of allIdsKey.split("\n")) {
       const metadata = resolveModelMetadata(id, {
@@ -195,7 +212,7 @@ function FetchedModelPickerBody({
       if (parts.length > 0) result.set(id, parts.join(" · "));
     }
     return result;
-  }, [allIdsKey, baseUrl, modelsDev, presets, t]);
+  }, [allIdsKey, baseUrl, models, modelsDev, presets, t]);
 
   const setChecked = (ids: string[], checked: boolean) =>
     setDraft((prev) => {

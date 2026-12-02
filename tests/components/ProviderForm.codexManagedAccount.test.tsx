@@ -1,4 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { server } from "../msw/server";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -195,6 +197,39 @@ describe("ProviderForm Codex Official managed account", () => {
       auth: {},
       config: "",
     });
+  });
+
+  it("saves a ZCode subscription card without a native API key", async () => {
+    server.use(
+      http.post("http://tauri.local/get_zcode_live_provider_ids", () =>
+        HttpResponse.json([]),
+      ),
+    );
+    const onSubmit = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <ProviderForm
+          appId="zcode"
+          submitLabel="save-provider"
+          onSubmit={onSubmit}
+          onCancel={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Codex \(ChatGPT\)/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "select-managed-account" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const values = onSubmit.mock.calls[0][0] as ProviderFormValues;
+    expect(values.providerKey).toBe("codex");
+    expect(values.meta?.authBinding).toEqual({
+      source: "managed_account",
+      authProvider: "codex_oauth",
+      accountId: "acct-managed",
+    });
+    expect(JSON.parse(values.settingsConfig).options).toEqual({});
   });
 
   it("defaults every new Official card to the current Codex login", async () => {

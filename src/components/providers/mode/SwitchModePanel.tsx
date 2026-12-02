@@ -29,7 +29,10 @@ import {
 } from "@/lib/query/failover";
 import { useModeActions } from "@/hooks/useModeActions";
 import { getRoutingReason } from "@/utils/routingReason";
-import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
+import {
+  CODEX_OFFICIAL_PROVIDER_ID,
+  providerNeedsRouting,
+} from "@/utils/providerCapabilities";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { Button } from "@/components/ui/button";
@@ -60,6 +63,7 @@ type ListCallbacks = Pick<
   React.ComponentProps<typeof ProviderList>,
   | "onEdit"
   | "onDelete"
+  | "onRemoveFromConfig"
   | "onDuplicate"
   | "onConfigureUsage"
   | "onOpenWebsite"
@@ -296,7 +300,11 @@ export function SwitchModePanel({
   );
   const status =
     active === "direct"
-      ? { lead: t("mode.status.directLead"), value: nameOf(directId) }
+      ? {
+          lead: t("mode.status.directLead"),
+          value:
+            app === "zcode" ? t("zcode.nativeSelection") : nameOf(directId),
+        }
       : active === "route"
         ? {
             lead: t("mode.status.routeLead"),
@@ -580,7 +588,8 @@ export function SwitchModePanel({
                   "me-1 h-1.5 w-1.5 shrink-0 rounded-full",
                   (
                     active === "direct"
-                      ? Boolean(directId && providers[directId])
+                      ? app === "zcode" ||
+                        Boolean(directId && providers[directId])
                       : serviceRunning &&
                         modeView?.attached &&
                         Boolean(routeId && providers[routeId])
@@ -644,8 +653,18 @@ export function SwitchModePanel({
           currentProviderId={currentProviderId}
           appId={app}
           isLoading={isLoading}
-          onSwitch={(provider) => void onSwitch(provider)}
-          switchMode={switchMode}
+          onSwitch={(provider) => {
+            if (app === "zcode" && providerNeedsRouting(app, provider)) {
+              switchMode.actions.needsRouteDialog(provider);
+            } else {
+              void onSwitch(provider);
+            }
+          }}
+          switchMode={
+            app === "zcode" && active === "direct" && view === "direct"
+              ? undefined
+              : switchMode
+          }
           searchSlot={searchSlot}
         />
       </div>

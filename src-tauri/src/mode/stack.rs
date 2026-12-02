@@ -84,7 +84,7 @@ pub fn allocate_key(stack: &mut StackState, provider: &Provider) -> String {
         });
     let mut key = base.clone();
     let mut suffix = 2;
-    while stack.keys.contains_key(&key) {
+    while stack.keys.contains_key(&key) || stack.retired_keys.contains(&key) {
         key = format!("{base}-{suffix}");
         suffix += 1;
     }
@@ -584,6 +584,11 @@ fn model_ids_of(
             .into_iter()
             .map(|model| model.id)
             .collect(),
+        AppType::ZCode => provider.settings_config["models"]
+            .as_object()
+            .into_iter()
+            .flat_map(|models| models.keys().cloned())
+            .collect(),
         AppType::Codex if !route => codex_model_ids(key, provider),
         AppType::ClaudeDesktop if !route => desktop_models(key, provider)
             .into_iter()
@@ -853,7 +858,18 @@ pub fn resolve(
     app: &AppType,
     model: &str,
 ) -> Result<Resolved, AppError> {
-    let (key, model_part, one_m) = match decode(app, model) {
+    resolve_decoded(db, store, app, model, decode(app, model))
+}
+
+/// ZCode carries the member key in its provider URL and sends the real model ID.
+pub(crate) fn resolve_decoded(
+    db: &Database,
+    store: &DeviceStore,
+    app: &AppType,
+    model: &str,
+    decoded: Decoded<'_>,
+) -> Result<Resolved, AppError> {
+    let (key, model_part, one_m) = match decoded {
         Decoded::Plain => return Ok(Resolved::Plain),
         Decoded::Malformed => return Ok(Resolved::Miss(StackMiss::Unknown)),
         Decoded::Code(code) => return resolve_desktop(db, store, app, model, code),
@@ -872,6 +888,13 @@ pub fn resolve(
     };
     if !stack.is_member(provider_id) {
         return Ok(Resolved::Miss(StackMiss::Removed));
+    }
+    if *app == AppType::ZCode
+        && !provider.settings_config["models"]
+            .as_object()
+            .is_some_and(|models| models.contains_key(model_part))
+    {
+        return Ok(Resolved::Miss(StackMiss::Unknown));
     }
     if *app == AppType::Agy {
         let route = state::mode_state(store, app.as_str())?.proxy_route;

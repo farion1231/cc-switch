@@ -4,7 +4,6 @@ use crate::proxy::providers::xai_oauth_auth::{XaiOAuthError, XaiOAuthManager};
 use crate::proxy::providers::XAI_API_BASE_URL;
 use crate::services::model_fetch::FetchedModel;
 use crate::services::subscription::{CredentialStatus, SubscriptionQuota};
-use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::State;
@@ -151,22 +150,10 @@ pub async fn get_xai_oauth_quota(
     query_and_cache_xai_account(&app, &app_state, &state, account_id, true).await
 }
 
-#[derive(Debug, Deserialize)]
-struct ModelsResponse {
-    #[serde(default)]
-    data: Vec<ModelEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ModelEntry {
-    id: String,
-    #[serde(default)]
-    owned_by: Option<String>,
-}
-
 #[tauri::command(rename_all = "camelCase")]
 pub async fn get_xai_oauth_models(
     account_id: Option<String>,
+    with_capabilities: Option<bool>,
     state: State<'_, XaiOAuthState>,
 ) -> Result<Vec<FetchedModel>, String> {
     let manager = state.0.read().await;
@@ -178,27 +165,60 @@ pub async fn get_xai_oauth_models(
         .await
         .map_err(|error| format!("xAI OAuth token unavailable: {error}"))?;
 
-    let response = crate::proxy::http_client::get()
-        .get(format!("{XAI_API_BASE_URL}/models"))
-        .bearer_auth(token)
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|error| format!("xAI models request failed: {error}"))?;
+    drop(manager);
+    fetch_xai_models(
+        &crate::proxy::http_client::get(),
+        XAI_API_BASE_URL,
+        &token,
+        with_capabilities.unwrap_or(false),
+    )
+    .await
+}
+
+async fn fetch_xai_models(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    mut detailed: bool,
+) -> Result<Vec<FetchedModel>, String> {
+    let fetch = |endpoint: &str| {
+        client
+            .get(format!("{base}/{endpoint}"))
+            .bearer_auth(token)
+            .timeout(Duration::from_secs(15))
+            .send()
+    };
+    let mut response = fetch(if detailed {
+        "language-models"
+    } else {
+        "models"
+    })
+    .await
+    .map_err(|e| format!("xAI models request failed: {e}"))?;
+    if detailed && matches!(response.status().as_u16(), 403 | 404) {
+        detailed = false;
+        response = fetch("models")
+            .await
+            .map_err(|e| format!("xAI models request failed: {e}"))?;
+    }
     let status = response.status();
     if !status.is_success() {
         return Err(format!("xAI models request failed: HTTP {status}"));
     }
-    let payload: ModelsResponse = response
+    let payload: serde_json::Value = response
         .json()
         .await
         .map_err(|_| "xAI models response was not valid JSON".to_string())?;
-    let mut models: Vec<FetchedModel> = payload
-        .data
-        .into_iter()
-        .map(|model| FetchedModel {
-            id: model.id,
-            owned_by: model.owned_by,
+    let mut models: Vec<_> = payload[if detailed { "models" } else { "data" }]
+        .as_array()
+        .ok_or_else(|| "xAI model catalog is missing its model list".to_string())?
+        .iter()
+        .filter_map(|model| {
+            Some(FetchedModel {
+                id: model["id"].as_str()?.to_owned(),
+                owned_by: model["owned_by"].as_str().map(str::to_owned),
+                capabilities: crate::services::model_fetch::CatalogCapabilities::from_model(model),
+            })
         })
         .collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
@@ -214,6 +234,35 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn zcode_xai_catalog_falls_back_only_for_missing_or_forbidden_details() {
+        use axum::{http::StatusCode, routing::get, Json, Router};
+        for status in [
+            StatusCode::FORBIDDEN,
+            StatusCode::NOT_FOUND,
+            StatusCode::UNAUTHORIZED,
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let routes = Router::new()
+                .route("/language-models", get(move || async move { status }))
+                .route(
+                    "/models",
+                    get(|| async { Json(serde_json::json!({"data":[{"id":"grok-test"}]})) }),
+                );
+            let server = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+            let result = fetch_xai_models(&reqwest::Client::new(), &base, "fixture", true).await;
+            if status == StatusCode::UNAUTHORIZED {
+                assert!(result.is_err());
+            } else {
+                let list = result.unwrap();
+                assert_eq!(list[0].id, "grok-test");
+                assert!(list[0].capabilities.is_none());
+            }
+            server.abort();
+        }
+    }
 
     async fn serve_single_http_response(
         status_line: &'static str,
