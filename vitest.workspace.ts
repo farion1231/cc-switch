@@ -62,6 +62,7 @@ const NODE_UNISOLATED_INCLUDE = [
   "tests/components/sessions/reader/toolSummary.test.ts",
   "tests/components/sessions/reader/turns.test.ts",
   // tests/config (excluding tokenplusProviderPresets.test.ts which uses renderHook)
+  "tests/config/affectedCrates.test.ts",
   "tests/config/appConfig.test.tsx",
   "tests/config/appSpecs.test.ts",
   "tests/config/backendConstants.test.ts",
@@ -105,6 +106,7 @@ const NODE_UNISOLATED_INCLUDE = [
   "tests/config/tokenplusMinimalModels.test.ts",
   "tests/config/tools.test.ts",
   "tests/config/whatsNewEntries.test.ts",
+  "tests/config/workspaceBoundary.test.ts",
   "tests/config/xaiOauthProviderPresets.test.ts",
   // tests/icons
   "tests/icons/themeAdapt.test.ts",
