@@ -165,6 +165,9 @@ pub struct WebDavSyncSettings {
     pub remote_root: String,
     #[serde(default = "default_profile")]
     pub profile: String,
+    /// 云数据加密密钥（留空则不加密）
+    #[serde(default)]
+    pub encryption_key: String,
     #[serde(default)]
     pub status: WebDavSyncStatus,
 }
@@ -179,6 +182,7 @@ impl Default for WebDavSyncSettings {
             password: String::new(),
             remote_root: default_remote_root(),
             profile: default_profile(),
+            encryption_key: String::new(),
             status: WebDavSyncStatus::default(),
         }
     }
@@ -249,6 +253,9 @@ pub struct S3SyncSettings {
     /// inferred) survives reopening the page (#6663).
     #[serde(default)]
     pub preset: String,
+    /// 云数据加密密钥（留空则不加密）
+    #[serde(default)]
+    pub encryption_key: String,
     #[serde(default)]
     pub status: WebDavSyncStatus,
 }
@@ -266,6 +273,7 @@ impl Default for S3SyncSettings {
             remote_root: default_remote_root(),
             profile: default_profile(),
             preset: String::new(),
+            encryption_key: String::new(),
             status: WebDavSyncStatus::default(),
         }
     }
@@ -520,7 +528,7 @@ pub struct AppSettings {
     #[serde(default)]
     pub enable_local_proxy: bool,
     /// 是否在主页面显示 Stack 模式开关（默认关闭）。和 `enable_local_proxy` 二选一，只影响
-    /// Claude Code、Codex：它们的开关换成 Stack 模式开关，其余应用仍显示路由开关。
+    /// 有聚合模式的应用（能力表 `stack`）：它们的开关换成 Stack 模式开关，其余应用仍显示路由开关。
     #[serde(default)]
     pub enable_stack_mode: bool,
     /// User has confirmed the local proxy first-run notice

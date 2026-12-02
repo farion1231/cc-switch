@@ -83,8 +83,8 @@ const relay: Provider = {
   },
 };
 
-describe("ProviderCard Antigravity model", () => {
-  it("shows the gateway default model on key cards, not the legacy display name", () => {
+describe("ProviderCard Antigravity subtitle", () => {
+  it("shows the endpoint on key cards like Claude Code / Codex, not the gateway models", () => {
     renderCard({
       ...relay,
       settingsConfig: {
@@ -95,27 +95,19 @@ describe("ProviderCard Antigravity model", () => {
         },
       },
     });
-    expect(screen.getByText("gemini-3.8-flash +1")).toBeInTheDocument();
-    expect(screen.queryByText("Gemini 3.1 Pro (High)")).not.toBeInTheDocument();
-  });
-
-  it("shows the endpoint on key cards without gateway models", () => {
-    renderCard(relay);
     expect(screen.getByText("https://relay.example.com")).toBeInTheDocument();
+    expect(screen.queryByText("gemini-3.8-flash +1")).not.toBeInTheDocument();
     expect(screen.queryByText("Gemini 3.1 Pro (High)")).not.toBeInTheDocument();
   });
 
-  it("falls back to GEMINI_MODEL and leaves other apps alone", () => {
+  it("does not show the legacy display-name model", () => {
     renderCard({
       ...relay,
       settingsConfig: { env: { GEMINI_MODEL: "Gemini 3.8 Flash (Low)" } },
     });
-    expect(screen.getByText("Gemini 3.8 Flash (Low)")).toBeInTheDocument();
-  });
-
-  it("keeps showing the endpoint for Gemini CLI cards", () => {
-    renderCard(relay, "gemini");
-    expect(screen.queryByText("Gemini 3.1 Pro (High)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Gemini 3.8 Flash (Low)"),
+    ).not.toBeInTheDocument();
   });
 });
 

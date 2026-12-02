@@ -193,8 +193,10 @@ export const settingsApi = {
     });
   },
 
-  async webdavSyncUpload(): Promise<WebDavSyncResult> {
-    return await invoke("webdav_sync_upload");
+  async webdavSyncUpload(
+    allowPlaintextOverwrite = false,
+  ): Promise<WebDavSyncResult> {
+    return await invoke("webdav_sync_upload", { allowPlaintextOverwrite });
   },
 
   async webdavSyncDownload(): Promise<WebDavSyncResult> {
@@ -233,8 +235,10 @@ export const settingsApi = {
     });
   },
 
-  async s3SyncUpload(): Promise<WebDavSyncResult> {
-    return await invoke("s3_sync_upload");
+  async s3SyncUpload(
+    allowPlaintextOverwrite = false,
+  ): Promise<WebDavSyncResult> {
+    return await invoke("s3_sync_upload", { allowPlaintextOverwrite });
   },
 
   async s3SyncDownload(): Promise<WebDavSyncResult> {

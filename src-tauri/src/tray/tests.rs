@@ -1873,7 +1873,7 @@ fn direct_submenu_sends_needs_routing_providers_to_the_app_page() {
 }
 
 #[test]
-fn apps_without_route_mode_have_no_direct_header() {
+fn agy_direct_submenu_has_the_direct_header() {
     let app = snapshot(
         AppType::Agy,
         TrayMode::Direct,
@@ -1886,11 +1886,37 @@ fn apps_without_route_mode_have_no_direct_header() {
     assert_eq!(
         texts_of(&children),
         [
+            "直连",
             "Google Official",
             "PackyCode",
             "---",
             "打开 Antigravity 页面"
         ]
+    );
+}
+
+/// 路由模式下官方卡写「官方订阅不经过路由」，只能直连的第三方卡写「只能直连」。
+#[test]
+fn agy_route_submenu_explains_why_cards_cannot_route() {
+    let mut official = entry("google", "Google Official");
+    official.official = true;
+    official.blocked_from_routing = true;
+    let mut custom_ca = entry("ca", "Corp Gateway");
+    custom_ca.blocked_from_routing = true;
+    let app = snapshot(
+        AppType::Agy,
+        TrayMode::Route,
+        vec![entry("packy", "PackyCode"), official, custom_ca],
+    );
+    let children = children_of(&model(&[], &[app]), &AppType::Agy);
+    let texts = texts_of(&children);
+    assert!(
+        texts.contains(&"Google Official（官方订阅不经过路由）".to_string()),
+        "{texts:?}"
+    );
+    assert!(
+        texts.contains(&"Corp Gateway（只能直连）".to_string()),
+        "{texts:?}"
     );
 }
 
@@ -2025,6 +2051,7 @@ fn service_down_shows_the_problem_row_and_needs_attention_instead_of_quota() {
     desktop.quota = Some(QuotaView::Lines(vec![tier_line(
         &zh(),
         zh().tier_weekly,
+        "7d",
         20.0,
         None,
     )]));
@@ -2538,10 +2565,19 @@ fn agy_official_card_hint_shows_only_its_bound_account() {
 }
 
 #[test]
-fn agy_bound_card_quota_is_opt_in_and_reads_that_account() {
-    // 和卡片一样默认不查：`agy -p /usage` 要起 agy
+fn agy_official_card_quota_defaults_on_and_reads_that_account() {
+    // 没存过用量配置的官方卡默认查（自动导入的 default 卡就是这样，4.0.45 起托盘因此一家都不显示）
     assert_eq!(
         tray_usage_source(&AppType::Agy, &agy_official_provider(Some("acct-1"), None)),
+        Some(TrayUsageSource::AgyAccount("acct-1".to_string()))
+    );
+    assert_eq!(
+        tray_usage_source(&AppType::Agy, &agy_official_provider(None, None)),
+        Some(TrayUsageSource::Subscription)
+    );
+    // 用户关掉的不查
+    assert_eq!(
+        tray_usage_source(&AppType::Agy, &agy_official_provider(None, Some(false))),
         None
     );
     assert_eq!(
@@ -2576,7 +2612,7 @@ fn agy_switch_feedback_says_the_desktop_app_needs_a_restart() {
 }
 
 #[test]
-fn agy_quota_groups_gemini_claude_and_argon_by_their_lowest_left() {
+fn agy_quota_shows_every_window_including_the_weekly_limits() {
     use crate::services::subscription_agy as agy;
     let quota = make_quota(
         "agy",
@@ -2590,9 +2626,222 @@ fn agy_quota_groups_gemini_claude_and_argon_by_their_lowest_left() {
         ],
     );
     let (text, almost_out) = title(format_subscription_quota(&en(), &quota)).expect("lines");
+    // 每档各一行：周限不再被同模型的 5 小时档挤掉
     assert_eq!(
         text,
-        "Gemini 40% left · Claude/GPT 5% left · Argon 100% left"
+        "Gemini 5-hour 90% left · Gemini weekly 40% left · Claude 5-hour 5% left · \
+         Claude weekly 70% left · Argon weekly 100% left"
     );
     assert!(almost_out);
+    let (text, _) = title(format_subscription_quota(&zh(), &quota)).expect("lines");
+    assert!(text.contains("Gemini 每周"), "{text}");
+    assert!(text.contains("Claude 每周"), "{text}");
+}
+
+#[test]
+fn shown_tray_apps_follow_app_page_order_and_visibility() {
+    let settings = crate::settings::AppSettings {
+        app_order: Some(
+            ["opencode", "agy", "codex", "claude"]
+                .map(String::from)
+                .to_vec(),
+        ),
+        visible_apps: Some(crate::settings::VisibleApps {
+            claude_desktop: false,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // OpenCode 是累加式，不进托盘；Claude Desktop 被隐藏；没排过的 Gemini、Grok Build
+    // 跟在默认顺序里它们前一个应用（Codex）之后
+    assert_eq!(
+        shown_tray_apps(&settings),
+        vec![
+            AppType::Agy,
+            AppType::Codex,
+            AppType::Gemini,
+            AppType::GrokBuild,
+            AppType::Claude,
+        ]
+    );
+    assert_eq!(
+        shown_tray_apps(&crate::settings::AppSettings::default()),
+        TRAY_APPS.to_vec()
+    );
+}
+
+#[test]
+fn indicator_update_skips_initial_default_tooltip_and_tracks_problem_transitions() {
+    let mut applied: Option<(bool, String)> = None;
+
+    // 启动首轮无问题：TrayIconBuilder 已设默认提示，不重复调用 set_icon / set_tooltip
+    assert_eq!(
+        plan_indicator_update(&mut applied, false, DEFAULT_TRAY_TOOLTIP.to_string(), true),
+        (false, false)
+    );
+    assert_eq!(applied, Some((false, DEFAULT_TRAY_TOOLTIP.to_string())));
+
+    // 同一状态再次同步：完全跳过
+    assert_eq!(
+        plan_indicator_update(&mut applied, false, DEFAULT_TRAY_TOOLTIP.to_string(), true),
+        (false, false)
+    );
+
+    // 出现问题：图标和提示都需要更新
+    let problem_tip = "CC Switch · 需要处理：路由服务没在运行".to_string();
+    assert_eq!(
+        plan_indicator_update(&mut applied, true, problem_tip.clone(), true),
+        (true, true)
+    );
+    assert_eq!(applied, Some((true, problem_tip.clone())));
+
+    // 问题恢复：图标和提示都需要恢复
+    assert_eq!(
+        plan_indicator_update(&mut applied, false, DEFAULT_TRAY_TOOLTIP.to_string(), true),
+        (true, true)
+    );
+
+    // macOS 禁用提示时只更新图标圆点
+    let mut mac_applied: Option<(bool, String)> = None;
+    assert_eq!(
+        plan_indicator_update(&mut mac_applied, false, String::new(), false),
+        (false, false)
+    );
+    assert_eq!(
+        plan_indicator_update(&mut mac_applied, true, String::new(), false),
+        (true, false)
+    );
+}
+
+#[test]
+fn panel_quota_emits_short_labels_and_distinguishes_monthly_and_kimi_tiers() {
+    use crate::services::subscription as s;
+    use crate::services::subscription_agy as agy;
+
+    let now = chrono::Local::now();
+
+    let monthly_quota = make_quota(
+        "test",
+        true,
+        vec![
+            tier(s::TIER_FIVE_HOUR, 10.0),
+            tier(s::TIER_WEEKLY_LIMIT, 20.0),
+            tier(s::TIER_MONTHLY, 30.0),
+            tier(s::TIER_KIMI_MONTHLY_TOTAL, 40.0),
+            tier(s::TIER_KIMI_MONTHLY_CODE, 50.0),
+            tier(s::TIER_CREDITS, 60.0),
+        ],
+    );
+
+    let en_view = format_subscription_quota(&en(), &monthly_quota).expect("en lines");
+    let en_panel = panel_quota(&en(), &en_view, now, Some(2));
+    let en_labels: Vec<_> = en_panel
+        .lines
+        .iter()
+        .map(|line| line.short_label.as_deref())
+        .collect();
+    assert_eq!(
+        en_labels,
+        vec![
+            Some("5h"),
+            Some("7d"),
+            Some("Mo"),
+            Some("Mo total"),
+            Some("Mo code"),
+            Some("Credits"),
+        ]
+    );
+    assert_eq!(en_panel.reset_credits, Some(2));
+    assert!(!en_panel.shows_used);
+
+    // 滚动 30 天窗口与自然月区分
+    let thirty_day_quota = make_quota("codex", true, vec![tier(s::TIER_THIRTY_DAY, 25.0)]);
+    let thirty_en = panel_quota(
+        &en(),
+        &format_subscription_quota(&en(), &thirty_day_quota).expect("30d en"),
+        now,
+        None,
+    );
+    assert_eq!(thirty_en.lines[0].short_label.as_deref(), Some("30d"));
+
+    // Antigravity & Gemini 模型短名
+    let model_quota = make_quota(
+        "agy",
+        true,
+        vec![
+            tier(s::TIER_GEMINI_PRO, 10.0),
+            tier(s::TIER_GEMINI_FLASH, 20.0),
+            tier(s::TIER_GEMINI_FLASH_LITE, 30.0),
+            tier(agy::TIER_AGY_GEMINI_FIVE_HOUR, 15.0),
+            tier(agy::TIER_AGY_GEMINI_WEEKLY, 5.0),
+            tier(agy::TIER_AGY_THIRD_PARTY_FIVE_HOUR, 25.0),
+            tier(agy::TIER_AGY_THIRD_PARTY_WEEKLY, 45.0),
+            tier(agy::TIER_AGY_GEMINI_ARGON_WEEKLY, 35.0),
+        ],
+    );
+    let model_panel = panel_quota(
+        &zh(),
+        &format_subscription_quota(&zh(), &model_quota).expect("models"),
+        now,
+        None,
+    );
+    let model_labels: Vec<_> = model_panel
+        .lines
+        .iter()
+        .map(|line| line.short_label.as_deref())
+        .collect();
+    assert_eq!(
+        model_labels,
+        vec![
+            Some("Pro"),
+            Some("Flash"),
+            Some("Lite"),
+            Some("Gemini 5h"),
+            Some("Gemini 7d"),
+            Some("Claude 5h"),
+            Some("Claude 7d"),
+            Some("Argon 7d"),
+        ]
+    );
+
+    // 余额行没有 short_label
+    let balance = plan_line(
+        &zh(),
+        &crate::provider::UsageData {
+            plan_name: None,
+            extra: None,
+            is_valid: None,
+            invalid_message: None,
+            total: None,
+            used: None,
+            remaining: Some(4.2),
+            unit: Some("CNY".to_string()),
+        },
+    )
+    .expect("balance");
+    let balance_panel = panel_quota(&zh(), &QuotaView::Lines(vec![balance]), now, None);
+    assert_eq!(balance_panel.lines[0].short_label, None);
+}
+
+#[test]
+fn panel_quota_serializes_shows_used_only_when_enabled() {
+    use crate::services::subscription as s;
+
+    let now = chrono::Local::now();
+    let quota = make_quota("claude", true, vec![tier(s::TIER_FIVE_HOUR, 35.0)]);
+
+    let left_texts = en();
+    let left_view = format_subscription_quota(&left_texts, &quota).expect("left");
+    let left_json = serde_json::to_value(panel_quota(&left_texts, &left_view, now, None)).unwrap();
+    assert!(left_json.get("showsUsed").is_none());
+    assert_eq!(left_json["lines"][0]["shortLabel"], "5h");
+
+    let used_texts = TrayTexts {
+        quota_used: true,
+        ..en()
+    };
+    let used_view = format_subscription_quota(&used_texts, &quota).expect("used");
+    let used_json = serde_json::to_value(panel_quota(&used_texts, &used_view, now, None)).unwrap();
+    assert_eq!(used_json["showsUsed"], serde_json::json!(true));
+    assert_eq!(used_json["lines"][0]["shortLabel"], "5h");
 }

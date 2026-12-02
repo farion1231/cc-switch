@@ -1,15 +1,19 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { authApi } from "@/lib/api";
 import { readAuthOpenBrowser } from "@/lib/authLoginLink";
-import { agyAuthStatusQuery } from "@/lib/query/subscription";
+import {
+  agyAuthStatusQuery,
+  invalidateAgyLoginCaches,
+} from "@/lib/query/subscription";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Notice } from "@/components/ui/notice";
 import {
   Select,
   SelectContent,
@@ -130,15 +134,18 @@ interface AgyOAuthSectionProps {
  * 授权中心的 Antigravity 账号组。agy 只有一份全局登录（系统钥匙串），「默认」就是 agy 现在
  * 登着的那个号；「切换」把选中的号写进去。在这里删账号只删 CC Switch 的副本，不让 agy 登出。
  * 「添加账号」优先走 `agy acp --login`（打开或复制 Google 授权页，粘贴代码/回调地址完成），
- * 旧版 agy 退回终端登录，未装 agy 但装了桌面端时走桌面端登录。额度只问得到 agy 当前登着的号。
+ * 旧版 agy 退回终端登录，未装 agy 但装了桌面端时走桌面端登录。查看状态不自动收录没见过的登录
+ * （与其他应用默认不读取一致），钥匙串里登着没收录的号时提示用户点「收录当前账号」。额度只问得到 agy 当前登着的号。
  */
 export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
   helpSide,
 }) => {
   const { t, i18n } = useTranslation();
+  const queryClient = useQueryClient();
   const {
     accounts,
     defaultAccountId,
+    authStatus,
     isStatusSuccess,
     isStatusError,
     pollingState,
@@ -156,6 +163,45 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
     refetchStatus,
   } = useManagedAuth("agy_oauth");
   const { switchToAccount, switching } = useAgyAccountSwitch();
+  // 钥匙串里登着还没收录的号：状态读取不自动收录，由用户点「收录」显式收进来
+  const uncollectedLogin = authStatus?.uncollected_login ?? null;
+  const importCurrent = useMutation({
+    mutationFn: authApi.agyAccountImportCurrent,
+    onSuccess: async (account) => {
+      toast.success(
+        t("authCenter.agy.imported", {
+          defaultValue: "已收录 {{login}}。",
+          login: account.login,
+        }),
+      );
+      await refetchStatus();
+      await invalidateAgyLoginCaches(queryClient);
+    },
+    onError: (e) => {
+      toast.error(extractErrorMessage(e) || String(e));
+    },
+  });
+  const notice = uncollectedLogin ? (
+    <Notice
+      title={t("authCenter.agy.uncollected", {
+        defaultValue: "Antigravity 现在登着 {{login}}，还没收录到这里。",
+        login: uncollectedLogin,
+      })}
+      actions={
+        <Button
+          type="button"
+          variant="neutral"
+          size="compact"
+          disabled={importCurrent.isPending}
+          onClick={() => importCurrent.mutate()}
+        >
+          {t("authCenter.agy.importCurrent", {
+            defaultValue: "收录当前账号",
+          })}
+        </Button>
+      }
+    />
+  ) : null;
   const accountUsers = useManagedAccountUsers("agy_oauth", defaultAccountId);
   const [removeTarget, setRemoveTarget] =
     React.useState<ManagedAccountRemoveTarget | null>(null);
@@ -235,9 +281,10 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
         defaultValue: "无法读取 Antigravity 账号，请重试。",
       })}
       onRetryStatus={() => void refetchStatus()}
+      notice={notice}
       emptyText={t("authCenter.agy.empty", {
         defaultValue:
-          "还没有 Antigravity 账号。Antigravity 里已登录的号会自动出现在这里，也可以点「添加账号」在 agy 里登录。",
+          "还没有 Antigravity 账号。点「添加账号」在 agy 里登录，或收录 Antigravity 当前登录的号。",
       })}
       onAdd={addAccount}
       defaultLabel={t("authCenter.inUseBy", {

@@ -225,9 +225,9 @@
       "agy": {
         "endpointHelp": "留空使用 Google 預設 API。位址填到網域或路徑前綴即可，agy 會自己加上 /v1beta 或 /v1。",
         "modelHelp": "填模型清單裡的顯示名稱，可點「取得模型清單」選擇。只對那次工作階段生效。",
-        "keyFieldsHint": "下面是切到這張卡之後 ~/.gemini/config/config.json 的樣子。gateway、models、caCertPath 隨卡片切換，由上面的選項決定，在這裡改不會儲存；其餘（外掛、使用者設定等）是 agy 的全域設定，儲存後對所有卡生效。",
+        "keyFieldsHint": "gateway、models、caCertPath 由上面的選項決定，在這裡改不會儲存；其餘是 agy 全域設定，儲存後對所有卡生效，桌面版重新啟動後才讀到。",
         "configJson": "設定檔（config.json）",
-        "configJsonHint": "agy CLI 和 Antigravity 桌面版都讀這個檔案；桌面版只在啟動時讀，儲存後要重新啟動。MCP 在 MCP 面板中管理。",
+        "configJsonHelp": "切到這張卡之後 ~/.gemini/config/config.json 的樣子。agy CLI 和 Antigravity 桌面版都讀這個檔案；MCP 在 MCP 面板中管理。",
         "configJsonInvalid": "config.json 必須是一個 JSON 物件",
         "account": "帳號",
         "accountFollow": "跟隨 agy 目前登入",
@@ -242,8 +242,24 @@
         "modelsEmpty": "未填模型：agy 會向這個位址取得模型列表。",
         "defaultModel": "預設",
         "setDefaultModel": "設為預設",
+        "modelOptions": "更多選項",
+        "displayName": "顯示名稱",
+        "contextWindow": "上下文視窗",
+        "maxOutputTokens": "輸出上限",
+        "limitsHelp": "agy 只認得 Gemini、GPT、Claude 系列的上下文，其他模型（如 DeepSeek、Kimi、Qwen）必須填上下文視窗，否則一對話就報錯；只填上下文時輸出只有 4096 tokens。填輸出上限要同時填上下文視窗，上下文至少是輸出的 2 倍。從清單選模型時會依 models.dev 自動補上。",
+        "effortVariants": "思考等級",
+        "effortVariantsHelp": "選了哪些檔位，agy 的模型選單裡就能切換哪些思考強度。只在路由和聚合模式下生效，直連時暫不生效。從清單選模型時會自動填好。",
+        "imageInput": "支援圖片輸入",
+        "imageInputHelp": "agy 只讓模型 ID 裡含 gemini、claude、gpt 的模型讀圖片，其餘模型讀圖會報「目前模型不支援」。上游模型能看圖就打開它；從列表選模型時按 models.dev 自動打開。",
+        "imageInputGenaiOnly": "OpenAI 相容協定下 agy 不把圖片傳給上游，這個開關只在 Gemini 原生協定下生效。",
+        "limitInvalid": "上下文視窗和輸出上限要填正整數",
+        "outputNeedsContext": "填了輸出上限也要填上下文視窗，agy 只收到輸出上限會報錯",
+        "contextTooSmall": "上下文視窗至少要是輸出上限的 2 倍，否則 agy 每次對話都會報錯",
+        "contextRequired": "agy 不認識這個模型，要填上下文視窗，否則一對話就報錯",
+        "modelIssue": "模型 {{model}}：{{reason}}",
         "caCertPath": "CA 憑證（選填）",
-        "caCertPathHelp": "這個位址使用自簽或企業內部憑證時，填 PEM 檔案的路徑。"
+        "caCertPathHelp": "這個位址使用自簽或企業內部憑證時，填 PEM 檔案的路徑。",
+        "caCertDirectOnly": "填了之後這張卡只能直連，不能當路由，也不能進聚合。"
       },
       "gemini": {
         "model": "模型",
@@ -725,6 +741,12 @@
       "profile": "同步設定名稱",
       "autoSync": "自動同步",
       "autoSyncHint": "開啟後每次資料庫變更都會自動上傳至 WebDAV。",
+      "encryptionKey": "雲端資料加密金鑰",
+      "encryptionKeyHint": "上傳前加密雲端同步資料；留空則以明文儲存",
+      "encryptionKeyPlaceholder": "輸入加密金鑰（選填）",
+      "encryptionKeyMismatch": "目前裝置的雲端資料加密金鑰與遠端加密資料不相符，請輸入與其他裝置一致的加密金鑰。",
+      "encryptionMissingKey": "遠端同步資料已加密，請先輸入雲端資料加密金鑰。",
+      "encryptionUnsupported": "遠端同步資料使用了不支援或無效的加密格式，請升級 CC Switch 後重試。",
       "test": "測試連線",
       "testing": "測試中...",
       "testSuccess": "連線成功",
@@ -798,6 +820,8 @@
         "dbCompat": "資料庫相容層",
         "warning": "將覆寫雲端已有的同步資料",
         "legacyNotice": "檢測到舊版雲端路徑資料。本次上傳將寫入新路徑 v2/db-v6，不會覆寫舊路徑。",
+        "plaintextDowngradeWarning": "遠端同步資料目前已加密，但本機未設定加密金鑰。繼續上傳將以明文覆寫遠端加密資料。",
+        "plaintextDowngradeCheckbox": "我已了解風險，確認以明文覆寫遠端已加密的資料",
         "confirm": "確認上傳"
       }
     },
@@ -1278,7 +1302,7 @@
       "accountDeletedChip": "帳號已刪除",
       "accountUnsetChip": "未選帳號",
       "emptyTitle": "還沒有 WorkBuddy 帳號",
-      "emptyBody": "開啟 WorkBuddy 登入後，帳號會自動收錄到這裡。",
+      "emptyBody": "點「登入另一個帳號」，在 WorkBuddy 裡登入後，帳號會自動收錄到這裡。",
       "addAnotherTitle": "要用另一個帳號？",
       "addAnotherBody": "先完全結束 WorkBuddy，點「登入另一個帳號」（只在本機讓 WorkBuddy 停在登入頁，不會在伺服器端登出目前帳號），在 WorkBuddy 裡登入後它會自動出現在列表裡。",
       "addAnotherRunning": "WorkBuddy 正在執行：先完全結束它（含選單列／系統匣），再點「登入另一個帳號」。",
@@ -2737,7 +2761,14 @@
       "showMore": "顯示更多",
       "showLess": "收起",
       "less": "少",
-      "more": "多"
+      "more": "多",
+      "rangeHint": "按住 Shift 點擊可選擇連續日期",
+      "dayCount": "{{count}} 天",
+      "applyRange": "套用到主篩選",
+      "closeDetail": "收起詳情",
+      "archivedTitle": "僅保留每日彙總",
+      "archivedBody": "超過 {{days}} 天的原始請求已歸檔為按日彙總，暫不支援按小時曲線；按住 Shift 點擊另一天可查看多日趨勢。",
+      "cellAriaSingle": "{{date}}：{{tokens}} Token，{{requests}} 次請求，{{cost}}"
     },
     "trend": {
       "title": "使用趨勢 · {{range}}",
@@ -4561,6 +4592,7 @@
       "routeSwitched": "路由已切換至 {{provider}}，後續新請求將使用此供應商。",
       "stackDefaultChanged": "聚合預設供應商已設為 {{provider}}；已選聚合模型仍使用各自的供應商。",
       "clientConfigChanged": "用戶端設定也已更新；重新啟動 {{app}} 以載入更新後的設定。",
+      "agyDesktopModelList": "Antigravity 桌面版要重新啟動才能看到新的模型清單。",
       "restartHint": "重新啟動 {{app}} 後生效。",
       "failed": "切換失敗：{{detail}}"
     },
@@ -4576,6 +4608,7 @@
       "stackOfficialNote": "如果你在用官方訂閱，請把官方帳號設為預設供應商。",
       "routeNoteFile": "會改寫 {{file}} 裡的位址和金鑰；真實金鑰留在 CC Switch 裡，其他設定不動。",
       "routeNoteSwitch": "之後在「路由」分頁裡換供應商，不再改寫設定檔。",
+      "agyRouteNoteSwitch": "之後換同協定的供應商不再改寫設定檔，下一個請求就換家；Antigravity 桌面版要重新啟動才能看到新的模型清單。",
       "routeNoteKeepRunning": "CC Switch 需要保持執行；結束時自動寫回直連，下次啟動再接上。",
       "desktopRouteNoteModels": "Claude Desktop 的模型清單換成路由那家的模型；之後換路由那家會改寫設定檔。",
       "desktopRouteNoteRestart": "{{app}} 只在啟動時讀設定，確認後要重新啟動 {{app}} 才生效。",
@@ -4599,7 +4632,10 @@
       "needsRouteTitle": "{{provider}} 需要路由",
       "needsRouteLead": "{{provider}}：{{reason}}。直連切換過去，{{app}} 會無法使用它。",
       "switchAnyway": "仍然直連切換",
-      "routeAndUse": "開始路由並使用它"
+      "routeAndUse": "開始路由並使用它",
+      "agyStackNoteMembers": "另有 {{names}} 共 {{count}} 個模型，會以 ccs- 前綴出現在 Antigravity 的模型選擇器裡。",
+      "agyStackNoteOtherProtocol": "{{names}} 和預設的那家協定不同，模型暫不發布，留在名單裡。",
+      "agyLeaveStackNote": "以 ccs- 開頭的聚合模型會從 Antigravity 的模型選擇器裡消失；聚合名單不會刪，切回聚合模式就回來。正在用其中某個的話，要換回一般模型。"
     },
     "help": {
       "title": "連線模式的差別",
@@ -4642,10 +4678,13 @@
       "noModels": "沒有模型",
       "direct": "直連",
       "hermesManaged": "Hermes 託管",
-      "defaultModel": "預設模型 {{model}}"
+      "defaultModel": "預設模型 {{model}}",
+      "otherProtocol": "協定不同"
     },
     "reason": {
       "noRoute": "官方訂閱不經過路由，回到直連後可用。",
+      "noRouteNoKey": "沒填 API Key 的卡只能直連。",
+      "noRouteCaCert": "用了自訂 CA 憑證的卡只能直連：路由連上游不帶你的憑證。",
       "noStack": "官方訂閱不能用於聚合模式。",
       "officialStack": "官方帳號只能當預設，不能加入聚合。",
       "defaultWhileRouting": "正在路由時，預設就是路由到的那家；切換到聚合模式時可以另選。",
@@ -4653,7 +4692,11 @@
       "defaultCannotRemove": "預設那家不能移除，先把別家設為預設。",
       "inUseCannotDelete": "正在用的這家不能刪除，先切到別家。",
       "directDefaultCannotDelete": "退出路由後會回到這家，所以不能刪除。先在直連頁對別家點「回到直連並使用」，再刪除。",
-      "noFailover": "官方帳號不進故障轉移佇列：它用客戶端自己的登入，不能和別家輪換。"
+      "noFailover": "官方帳號不進故障轉移佇列：它用客戶端自己的登入，不能和別家輪換。",
+      "noFailoverProtocol": "和正在路由的那家協定不同，不能加入佇列：Antigravity 一個閘道只能用一種協定。",
+      "otherProtocolSkipped": "和正在路由的那家協定不同，故障轉移時會跳過它：Antigravity 一個閘道只能用一種協定。",
+      "noStackProtocol": "和預設的那家協定不同，不能加入聚合：Antigravity 一個閘道只能用一種協定。",
+      "stackProtocolUnpublished": "和預設的那家協定不同，它的模型暫不發布；把預設換回同協定的供應商後恢復。"
     },
     "section": {
       "queue": "佇列 · 依優先順序（{{count}}）",
@@ -4671,7 +4714,8 @@
       "addedHelp": "已加入的供應商會同時寫進 {{app}} 的設定，在 {{app}} 裡選模型即可。",
       "addedEmpty": "還沒有加入供應商。",
       "available": "可加入 · {{count}}",
-      "stackNoDefault": "還沒有預設供應商；切換到聚合模式時選一家。"
+      "stackNoDefault": "還沒有預設供應商；切換到聚合模式時選一家。",
+      "stackDefaultHelpAgy": "不帶前綴的模型都發給它；其他已新增的供應商以 ccs- 前綴出現在 Antigravity 的模型選擇器裡，只收和它同協定的。Antigravity 只在啟動時讀模型清單，增刪供應商後要重新啟動才看得到。"
     }
   },
   "routingSettings": {
@@ -4979,7 +5023,10 @@
     "viewAria": "Skills 檢視",
     "viewInstalled": "已安裝",
     "viewInstalledCount": "已安裝 {{count}}",
-    "viewDiscover": "探索",
+    "viewRepos": "倉庫",
+    "countOne": "{{count}} 個 Skill",
+    "count": "{{count}} 個 Skill",
+    "countFiltered": "{{shown}} / {{count}}",
     "searchPlaceholder": "搜尋名稱、目錄、描述或倉庫",
     "lastChecked": "上次檢查：{{when}}",
     "justNow": "剛剛",
@@ -4990,11 +5037,13 @@
       "close": "關閉提示"
     },
     "filter": {
+      "button": "篩選",
+      "statusHeading": "狀態",
+      "sourceHeading": "來源",
       "all": "全部",
       "updates": "可更新",
       "none": "未在任何應用啟用",
-      "inApp": "在 {{app}} 啟用",
-      "sourceButton": "來源：{{source}}"
+      "inApp": "在 {{app}} 啟用"
     },
     "source": {
       "local": "本機"
@@ -5070,8 +5119,6 @@
       "skillsShAria": "在 skills.sh 搜尋",
       "skillsShHint": "在上面輸入至少 2 個字，按 Enter 搜尋 skills.sh。",
       "skillsShNone": "skills.sh 上沒有找到「{{query}}」",
-      "sourceAria": "探索來源",
-      "sourceRepos": "倉庫 · {{count}}",
       "reload": "重新整理倉庫",
       "listLabel": "可安裝的 Skill",
       "installed": "已安裝",
@@ -5091,7 +5138,6 @@
       "onlyUninstalled": "只看未安裝"
     },
     "repos": {
-      "buttonAll": "來源：全部",
       "buttonSome": "來源：{{count}} / {{total}}",
       "popoverAria": "參與探索的倉庫",
       "enableAria": "在探索裡使用 {{repo}}",
@@ -5301,7 +5347,10 @@
       "reauthNote": "登入憑證已失效，無法切換過去",
       "addedOn": "{{date}}新增",
       "statusLoadFailed": "無法讀取 Antigravity 帳號，請重試。",
-      "empty": "還沒有 Antigravity 帳號。Antigravity 裡已登入的帳號會自動出現在這裡，也可以點「新增帳號」在終端機的 agy 裡登入。",
+      "empty": "還沒有 Antigravity 帳號。點「新增帳號」在終端機的 agy 裡登入，或收錄 Antigravity 目前登入的帳號。",
+      "uncollected": "Antigravity 目前登著 {{login}}，還沒收錄到這裡。",
+      "importCurrent": "收錄目前帳號",
+      "imported": "已收錄 {{login}}。",
       "removeNote": "不會讓 agy 登出：agy 目前登入的帳號刪除後仍然可用。",
       "switched": "已切換，若 Antigravity 正在執行，重新啟動後生效。",
       "pendingNote": "已在終端機開啟 agy（目前登入已暫存），請依提示登入要新增的帳號，完成後這裡會自動收錄。取消將恢復原來的登入。",
@@ -5370,13 +5419,13 @@
       "runningBody": "切換帳號或登入另一個帳號前，請先完全結束 WorkBuddy（含選單列／系統匣），否則它會把目前的登入寫回去。",
       "unrecognizedTitle": "無法辨識 WorkBuddy 目前登入的帳號",
       "unrecognizedBody": "登入檔案的格式可能變了，暫時無法收錄。在供應商列表切換到別的帳號前會把它原樣暫存。",
-      "notImportedTitle": "WorkBuddy 目前登入的帳號尚未收錄",
+      "notImportedTitle": "WorkBuddy 目前登著 {{login}}，還沒收錄到這裡。",
       "alreadyTitle": "目前登入的帳號已在清單中（副本已更新）",
       "alreadyBody": "要新增另一個帳號：先完全結束 WorkBuddy，點「登入另一個帳號」（CC Switch 只在本機讓 WorkBuddy 停在登入頁，不會在伺服器端登出目前帳號），在 WorkBuddy 裡登入另一個帳號，再回來點「新增帳號」。",
       "signedOutTitle": "WorkBuddy 目前沒有登入",
       "signedOutBody": "在 WorkBuddy 裡登入後，回到這裡點「新增帳號」收錄。",
       "prepareNewLogin": "登入另一個帳號",
-      "preparedNewLogin": "已收錄目前帳號，WorkBuddy 開啟後會停在登入頁。登入另一個帳號後回到這裡點「新增帳號」。",
+      "preparedNewLogin": "已收錄目前帳號，WorkBuddy 開啟後會停在登入頁。登入另一個帳號後，它會自動出現在帳號列表裡。",
       "openApp": "開啟 WorkBuddy"
     },
     "claude": {

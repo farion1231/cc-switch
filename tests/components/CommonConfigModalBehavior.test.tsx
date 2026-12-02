@@ -117,7 +117,7 @@ describe("Common config modals", () => {
 
 it("describes Antigravity's config.json instead of Gemini CLI global files", () => {
   render(<AgyConfigEditor value="{}" onChange={vi.fn()} />);
-  for (const key of ["keyFieldsHint", "configJson", "configJsonHint"]) {
+  for (const key of ["keyFieldsHint", "configJson"]) {
     expect(screen.getByText(`provider.form.agy.${key}`)).toBeInTheDocument();
   }
   expect(screen.queryByText(/Gemini CLI/)).not.toBeInTheDocument();

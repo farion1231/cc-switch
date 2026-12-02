@@ -674,8 +674,40 @@ fn read_gateway_settings() -> Result<Option<Value>, AppError> {
         .flatten()
         .filter_map(|entry| text(entry.get("modelId")).map(Value::String))
         .collect();
+    // 条目上 agy 认的模型选项原样读回行的 `modelOptions`（投影的逆向，见 live::project::agy）。
+    let mut model_options = serde_json::Map::new();
+    for entry in models
+        .and_then(|models| models.get("list"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = text(entry.get("modelId")) else {
+            continue;
+        };
+        let mut own = serde_json::Map::new();
+        if let Some(name) = text(entry.get("displayName")) {
+            own.insert("displayName".into(), json!(name));
+        }
+        for key in ["maxTokens", "maxOutputTokens"] {
+            if let Some(value) = entry.get(key).and_then(Value::as_u64).filter(|v| *v > 0) {
+                own.insert(key.into(), json!(value));
+            }
+        }
+        for key in ["supportsThinking", "supportsImages"] {
+            if entry.get(key).and_then(Value::as_bool) == Some(true) {
+                own.insert(key.into(), json!(true));
+            }
+        }
+        if !own.is_empty() {
+            model_options.insert(id, Value::Object(own));
+        }
+    }
     if !ids.is_empty() {
         options.insert("models".into(), Value::Array(ids));
+        if !model_options.is_empty() {
+            options.insert("modelOptions".into(), Value::Object(model_options));
+        }
         if let Some(default) = text(models.and_then(|models| models.get("defaultModelId"))) {
             options.insert("defaultModel".into(), json!(default));
         }
@@ -1060,10 +1092,7 @@ pub(crate) fn real_agy_bin() -> Option<PathBuf> {
     let system_dirs: Vec<PathBuf> = if cfg!(windows) {
         windows_agy_dirs(dirs::data_local_dir(), &get_home_dir())
     } else {
-        vec![
-            PathBuf::from("/opt/homebrew/bin"),
-            PathBuf::from("/usr/local/bin"),
-        ]
+        unix_agy_dirs(&get_home_dir())
     };
     resolve_real_agy(
         &path_var,
@@ -1083,6 +1112,16 @@ fn windows_agy_dirs(local_data: Option<PathBuf>, home: &Path) -> Vec<PathBuf> {
         .collect();
     dirs.push(home.join(".gemini").join("bin"));
     dirs
+}
+
+/// macOS / Linux 上不在 PATH 里的安装位置：Homebrew 的 bin；只装了桌面版时 `agy`
+/// 在 `~/.gemini/bin`，桌面版不把它加进 PATH（#10162，与 Windows 的 #10105 同源）。
+fn unix_agy_dirs(home: &Path) -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        home.join(".gemini").join("bin"),
+    ]
 }
 
 fn resolve_real_agy(
@@ -1314,6 +1353,18 @@ mod tests {
         fs::write(shim_dir.join("agy"), "node entry").unwrap();
         let path = std::env::join_paths([&shim_dir]).unwrap();
         assert_eq!(resolve_real_agy(&path, &home, &[], false), None);
+    }
+
+    #[test]
+    fn unix_dirs_include_desktop_bin_after_system_dirs() {
+        assert_eq!(
+            unix_agy_dirs(Path::new("/home/me")),
+            vec![
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/local/bin"),
+                PathBuf::from("/home/me/.gemini/bin")
+            ]
+        );
     }
 
     fn patched(patch: &JsonPatch, before: &str) -> Value {
@@ -1897,7 +1948,7 @@ mod integration_tests {
         fs::create_dir_all(customizations_dir()).unwrap();
         fs::write(
             gateway_config_path(),
-            r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"fixture","wireProtocol":"openai","customHeaders":{"x-goog-api-key":"fixture","X-Team":"dev"}},"models":{"defaultModelId":"b","list":[{"modelId":"a"},{"modelId":"b"}]},"caCertPath":"/ca.pem"}"#,
+            r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"fixture","wireProtocol":"openai","customHeaders":{"x-goog-api-key":"fixture","X-Team":"dev"}},"models":{"defaultModelId":"b","list":[{"modelId":"a"},{"modelId":"b","displayName":"Bee","maxTokens":200000,"maxOutputTokens":32000,"supportsThinking":true}]},"caCertPath":"/ca.pem"}"#,
         )
         .unwrap();
         let db = Arc::new(Database::memory().unwrap());
@@ -1920,6 +1971,8 @@ mod integration_tests {
                     "customHeaders": {"x-goog-api-key": "fixture", "X-Team": "dev"},
                     "models": ["a", "b"],
                     "defaultModel": "b",
+                    "modelOptions": {"b": {"displayName": "Bee", "maxTokens": 200000,
+                                           "maxOutputTokens": 32000, "supportsThinking": true}},
                     "caCertPath": "/ca.pem",
                 },
             })
@@ -2120,6 +2173,26 @@ mod integration_tests {
         let local = fake_agy(&home.join(".local/bin"));
         assert_eq!(
             resolve_real_agy(&gui_path, &home, &[brew], false),
+            Some(local)
+        );
+    }
+
+    #[test]
+    fn resolver_finds_desktop_only_agy_in_gemini_bin() {
+        // 只装了桌面版：agy 在 ~/.gemini/bin，GUI 的 PATH 里没有（#10162）。
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let gui_path = std::ffi::OsString::from("/usr/bin:/bin:/usr/sbin:/sbin");
+        let dirs = vec![home.join(".gemini").join("bin")];
+        let desktop = fake_agy(&dirs[0]);
+        assert_eq!(
+            resolve_real_agy(&gui_path, &home, &dirs, false),
+            Some(desktop)
+        );
+        // 另装了 CLI 时官方位置 ~/.local/bin 优先。
+        let local = fake_agy(&home.join(".local/bin"));
+        assert_eq!(
+            resolve_real_agy(&gui_path, &home, &dirs, false),
             Some(local)
         );
     }

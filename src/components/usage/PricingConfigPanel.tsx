@@ -50,6 +50,7 @@ const DEFAULT_SOURCES: SourceState = {
   codex: "response",
   gemini: "response",
   grokbuild: "response",
+  agy: "response",
 };
 
 const errorText = (error: unknown) =>

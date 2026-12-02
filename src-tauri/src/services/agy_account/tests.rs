@@ -121,6 +121,7 @@ mod switching {
         let (_dir, login, manager) = manager();
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         set_live(&login, &credential("alice", "a1"));
+        tauri::async_runtime::block_on(manager.import_current()).unwrap();
         tauri::async_runtime::block_on(add(&manager, "bob"));
         state
             .db
@@ -184,17 +185,42 @@ mod switching {
     }
 
     #[tokio::test]
-    async fn status_collects_the_login_agy_already_has() {
+    async fn status_reports_an_uncollected_login_and_import_collects_it() {
         let (_dir, login, manager) = manager();
         set_live(&login, &credential("alice", "a1"));
+        // 查看状态不收录没见过的号，只报出它的名字
+        let status = manager.status().await.unwrap();
+        assert_eq!(status.current_account_id, None);
+        assert!(status.accounts.is_empty());
+        assert_eq!(
+            status.uncollected_login.as_deref(),
+            Some("alice@example.com")
+        );
+        assert_eq!(manager.current_account_id().await, None);
+        // 用户点「收录」才收进来
+        let account = manager.import_current().await.unwrap();
+        assert_eq!(account.id, "alice");
         let status = manager.status().await.unwrap();
         assert_eq!(status.current_account_id.as_deref(), Some("alice"));
         assert_eq!(status.accounts.len(), 1);
+        assert_eq!(status.uncollected_login, None);
+        assert_eq!(*login.writes.lock().unwrap(), 0, "查看、收录都不写钥匙串");
+    }
+
+    #[tokio::test]
+    async fn status_refreshes_the_copy_of_a_collected_login() {
+        let (_dir, login, manager) = manager();
+        add(&manager, "alice").await;
+        // agy 续期后写回新的 access token：已收录的号照样跟上
+        set_live(&login, &credential("alice", "renewed"));
+        let status = manager.status().await.unwrap();
+        assert_eq!(status.current_account_id.as_deref(), Some("alice"));
+        assert_eq!(status.uncollected_login, None);
+        let store = manager.store.lock().await;
         assert_eq!(
-            status.accounts[0].email.as_deref(),
-            Some("alice@example.com")
+            store.accounts["alice"].credential["token"]["access_token"],
+            "renewed"
         );
-        assert_eq!(*login.writes.lock().unwrap(), 0, "查看状态不写钥匙串");
     }
 
     #[test]
@@ -266,7 +292,8 @@ mod switching {
 
         manager.switch_to("bob").await.unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("bob"));
-        assert!(manager
+        // 没收录过的 alice 只暂存，不进账号表
+        assert!(!manager
             .list()
             .await
             .iter()
@@ -274,22 +301,71 @@ mod switching {
     }
 
     #[tokio::test]
-    async fn switching_writes_the_target_and_keeps_the_displaced_login() {
+    async fn switching_stashes_an_uncollected_displaced_login_without_collecting_it() {
         let (dir, login, manager) = manager();
         add(&manager, "bob").await;
         // agy 登着一个 CC Switch 还没见过的号
         set_live(&login, &credential("alice", "a1"));
+        let original = login.value.lock().unwrap().clone().unwrap();
 
         manager.switch_to("bob").await.unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("bob"));
 
-        // 被顶掉的 alice 收录了，能切回去
+        // 被顶掉的 alice 没收进账号表，原文整条进了暂存，不会弄丢
         let reopened = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login.clone());
         let ids: Vec<_> = reopened.list().await.into_iter().map(|a| a.id).collect();
-        assert_eq!(ids.len(), 2);
-        assert!(ids.contains(&"alice".to_string()));
-        reopened.switch_to("alice").await.unwrap();
+        assert_eq!(ids, vec!["bob".to_string()]);
+        let stash_path = dir.path().join(STASH_FILENAME);
+        assert_eq!(stash::raw_of(&stash_path, "alice"), Some(original.clone()));
+
+        // 之后用户在 agy 里登回 alice 并收录：暂存里那份用不上了，删掉
+        *login.value.lock().unwrap() = Some(original);
+        reopened.import_current().await.unwrap();
+        assert_eq!(stash::raw_of(&stash_path, "alice"), None);
+    }
+
+    #[tokio::test]
+    async fn stash_keeps_one_entry_per_account_and_reads_the_legacy_format() {
+        let (dir, login, manager) = manager();
+        let stash_path = dir.path().join(STASH_FILENAME);
+        // 旧版的单条格式：读出来当作认不出格式的那一条，不丢
+        std::fs::write(
+            &stash_path,
+            serde_json::to_vec(&json!({"raw": "legacy", "saved_at": 1})).unwrap(),
+        )
+        .unwrap();
+        add(&manager, "bob").await;
+        set_live(&login, &credential("alice", "a1"));
+        manager.switch_to("bob").await.unwrap();
+        set_live(&login, &credential("carol", "c1"));
+        manager.switch_to("bob").await.unwrap();
+
+        assert_eq!(
+            stash::raw_of(&stash_path, stash::UNRECOGNIZED_KEY).as_deref(),
+            Some("legacy")
+        );
+        assert!(stash::raw_of(&stash_path, "alice").is_some());
+        assert!(stash::raw_of(&stash_path, "carol").is_some());
+        assert_eq!(manager.list().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_stash_stops_the_switch_and_is_kept() {
+        let (dir, login, manager) = manager();
+        let stash_path = dir.path().join(STASH_FILENAME);
+        std::fs::write(&stash_path, b"{ not json").unwrap();
+        add(&manager, "bob").await;
+        set_live(&login, &credential("alice", "a1"));
+
+        let error = manager.switch_to("bob").await.unwrap_err();
+        assert!(matches!(
+            error,
+            AppError::Localized { key, .. } if key == "agy.account.login_stash_unreadable"
+        ));
+        // 钥匙串没被覆盖，暂存文件原样留着
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(*login.writes.lock().unwrap(), 0);
+        assert_eq!(std::fs::read(&stash_path).unwrap(), b"{ not json");
     }
 
     #[tokio::test]
@@ -312,7 +388,7 @@ mod switching {
     async fn switching_to_the_current_login_writes_nothing() {
         let (_dir, login, manager) = manager();
         set_live(&login, &credential("alice", "a1"));
-        manager.status().await.unwrap();
+        manager.import_current().await.unwrap();
         manager.switch_to("alice").await.unwrap();
         assert_eq!(*login.writes.lock().unwrap(), 0);
     }
@@ -365,20 +441,21 @@ mod switching {
     }
 
     #[tokio::test]
-    async fn removing_the_live_account_keeps_it_out_until_switched_away() {
-        let (_dir, login, manager) = manager();
+    async fn removing_the_live_account_keeps_it_out_and_stashes_it_on_switch() {
+        let (dir, login, manager) = manager();
         add(&manager, "bob").await;
         set_live(&login, &credential("alice", "a1"));
-        manager.status().await.unwrap();
+        manager.import_current().await.unwrap();
         manager.remove("alice").await.unwrap();
         // 删掉后查看状态不会又收回来，钥匙串也没动
         let status = manager.status().await.unwrap();
         assert_eq!(status.current_account_id, None);
         assert_eq!(status.accounts.len(), 1);
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
-        // 切走时照样收录，不丢登录
+        // 切走时不复活，登录暂存起来不丢
         manager.switch_to("bob").await.unwrap();
-        assert_eq!(manager.list().await.len(), 2);
+        assert_eq!(manager.list().await.len(), 1);
+        assert!(stash::raw_of(&dir.path().join(STASH_FILENAME), "alice").is_some());
     }
 
     #[tokio::test]
@@ -387,10 +464,10 @@ mod switching {
         add(&manager, "bob").await;
         *login.value.lock().unwrap() = Some("something-else".into());
         manager.switch_to("bob").await.unwrap();
-        let stash: Value =
-            serde_json::from_slice(&std::fs::read(dir.path().join(STASH_FILENAME)).unwrap())
-                .unwrap();
-        assert_eq!(stash["raw"], "something-else");
+        assert_eq!(
+            stash::raw_of(&dir.path().join(STASH_FILENAME), stash::UNRECOGNIZED_KEY).as_deref(),
+            Some("something-else")
+        );
         assert_eq!(live_sub(&login).as_deref(), Some("bob"));
     }
 
@@ -429,9 +506,12 @@ mod switching {
 
         add(&manager, "alice").await;
         set_live(&login, &credential("bob", "b1"));
-        // 还没收录的号也收进来
+        // 还没收录的号不收进来，跟随卡查不到它
+        assert_eq!(manager.current_account_id().await, None);
+        assert_eq!(manager.list().await.len(), 1);
+        // 收录之后就能查到
+        manager.import_current().await.unwrap();
         assert_eq!(manager.current_account_id().await.as_deref(), Some("bob"));
-        assert_eq!(manager.list().await.len(), 2);
 
         // 在 CC Switch 里删掉的号不再收回来
         manager.remove("bob").await.unwrap();
@@ -441,11 +521,12 @@ mod switching {
 
     #[tokio::test]
     async fn adding_an_account_waits_for_a_new_login_in_agy() {
-        let (_dir, login, manager) = manager();
+        let (dir, login, manager) = manager();
         set_live(&login, &credential("alice", "a1"));
         let start = manager.start_login().await.unwrap();
-        // agy 原来登着的号先收进来，并暂时清掉钥匙串让终端直接进登录流程
-        assert_eq!(manager.list().await.len(), 1);
+        // agy 原来登着的号没收录过：只暂存不收录，并暂时清掉钥匙串让终端直接进登录流程
+        assert!(manager.list().await.is_empty());
+        assert!(stash::raw_of(&dir.path().join(STASH_FILENAME), "alice").is_some());
         assert_eq!(*login.deletes.lock().unwrap(), 1);
         assert!(login.value.lock().unwrap().is_none());
         // 钥匙串为空：继续等
@@ -456,7 +537,7 @@ mod switching {
         let account = manager.poll_login(&start.flow_id).await.unwrap().unwrap();
         assert_eq!(account.id, "email:bob@example.com");
         assert_eq!(account.email.as_deref(), Some("bob@example.com"));
-        assert_eq!(manager.list().await.len(), 2);
+        assert_eq!(manager.list().await.len(), 1);
         assert!(manager.poll_login(&start.flow_id).await.is_err());
         assert_eq!(*login.writes.lock().unwrap(), 0, "加号不写钥匙串");
     }
@@ -684,10 +765,12 @@ mod switching {
         assert_eq!(status.accounts.len(), 1);
         assert_eq!(manager.current_account_id().await, None);
 
-        // 切走时照样收录回 accounts，不会当成不认识的登录存进 stash
+        // 切走时不复活，按识别出的账号 id 暂存（不当成认不出格式的那条）
         manager.switch_to("bob").await.unwrap();
-        assert!(!dir.path().join(STASH_FILENAME).exists());
-        assert_eq!(manager.list().await.len(), 2);
+        assert_eq!(manager.list().await.len(), 1);
+        let stash_path = dir.path().join(STASH_FILENAME);
+        assert!(stash::raw_of(&stash_path, "alice").is_some());
+        assert_eq!(stash::raw_of(&stash_path, stash::UNRECOGNIZED_KEY), None);
     }
 
     #[tokio::test]
@@ -775,6 +858,19 @@ mod switching {
             err,
             AppError::Localized { key, .. } if key == "agy.account.login_not_completed"
         ));
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert!(!exit_file.exists());
+
+        // Windows 终端直接点 X 关闭（管道 EOF 写入 `closed`）：同样立刻结束并恢复原登录
+        let start = manager.start_login().await.unwrap();
+        let exit_file = start.exit_status_file.clone().unwrap();
+        std::fs::write(&exit_file, "closed\n").unwrap();
+        let err = manager.poll_login(&start.flow_id).await.unwrap_err();
+        assert!(matches!(
+            err,
+            AppError::Localized { key, .. } if key == "agy.account.login_not_completed"
+        ));
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
         assert!(!exit_file.exists());
 
         // 登录完成后才退出：先看钥匙串，照常收录
@@ -997,14 +1093,31 @@ mod running_guard_and_scope {
     }
 
     #[tokio::test]
-    async fn start_login_absorbs_current_account_and_records_pending_flow() {
-        let (_dir, _desktop_dir, login, manager) = test_env();
+    async fn start_login_stashes_an_uncollected_current_login_and_records_pending_flow() {
+        let (dir, _desktop_dir, login, manager) = test_env();
         set_live(&login, &credential("alice", "a1"));
 
         let start = manager.start_login().await.unwrap();
         assert!(!start.flow_id.is_empty());
         assert!(manager.has_pending_login().await);
-        assert_eq!(manager.list().await.len(), 1);
+        // 钥匙串马上要清空：没收录的 alice 只暂存，不收进账号表
+        assert!(manager.list().await.is_empty());
+        assert!(stash::raw_of(&dir.path().join(STASH_FILENAME), "alice").is_some());
+    }
+
+    #[tokio::test]
+    async fn start_login_refreshes_a_collected_current_login_without_stashing_it() {
+        let (dir, _desktop_dir, login, manager) = test_env();
+        add(&manager, "alice").await;
+        set_live(&login, &credential("alice", "renewed"));
+
+        manager.start_login().await.unwrap();
+        assert!(!dir.path().join(STASH_FILENAME).exists());
+        let store = manager.store.lock().await;
+        assert_eq!(
+            store.accounts["alice"].credential["token"]["access_token"],
+            "renewed"
+        );
     }
 
     #[tokio::test]
@@ -1151,14 +1264,12 @@ mod running_guard_and_scope {
 
         assert!(manager.cancel_login(&start.flow_id).await);
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        // 还原的是没收录的号：照样只提示，不收录
+        let status = manager.status().await.unwrap();
+        assert_eq!(status.current_account_id, None);
         assert_eq!(
-            manager
-                .status()
-                .await
-                .unwrap()
-                .current_account_id
-                .as_deref(),
-            Some("alice")
+            status.uncollected_login.as_deref(),
+            Some("alice@example.com")
         );
     }
 
@@ -1235,6 +1346,7 @@ mod running_guard_and_scope {
 
         // Existing account stored by email:<address> (e.g. from agy 1.5 without id_token).
         set_live(&login, &switching::agy15_credential("alice", "a1"));
+        manager.import_current().await.unwrap();
         let status = manager.status().await.unwrap();
         assert_eq!(
             status.current_account_id.as_deref(),

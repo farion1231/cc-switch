@@ -458,8 +458,9 @@ export function isDesktopManagedTool(
   return defaultInstall?.source === "desktop";
 }
 
-// 进行中的后台检查：此时打开「应用」页直接等它，不再重复起一轮全量探测。
+// 进行中的后台检查或全量探测：同时或快速重挂打开「应用」页直接复用，不再重复起全量探测。
 let backgroundToolCheck: Promise<void> | null = null;
+let inflightToolVersionsLoad: Promise<void> | null = null;
 
 /**
  * 设置里打开了「启动时检查应用更新」时，启动后在后台查一次（结果进同一个模块缓存）。
@@ -644,8 +645,8 @@ export function useToolManagement() {
         await backgroundToolCheck;
       }
       const cache = toolManagementState.toolVersionsCache;
-      // 命中新鲜缓存：切回「关于」Tab 触发的重挂直接复用上次结果，跳过 6 个 `--version`
-      // 子进程 + 6 个 latest 版本网络请求。手动「刷新」传 force 绕过缓存强制重查。
+      // 命中新鲜缓存：切回「应用」Tab 触发的重挂直接复用上次结果，跳过版本探测。
+      // 手动「刷新」传 force 绕过缓存强制重查。
       if (
         !force &&
         cache &&
@@ -654,29 +655,42 @@ export function useToolManagement() {
         setIsLoadingTools(false);
         return;
       }
-      setIsLoadingTools(true);
-      try {
-        // 逐工具并发探测：每个工具一完成就合并进 toolVersions（并写模块缓存）、清掉自己
-        // 的 loadingTools 标志，对应卡片随即独立刷新——而非等全部探测完才一次性显示（后端
-        // 原本对 6 个工具串行 await，总耗时累加；并发后压成「最慢的那一个」）。refreshTool-
-        // Versions 已内建按 name 合并 + per-tool loading + try/catch 兜底（单工具失败返回 []
-        // 不拖累其余），故 Promise.all 永不 reject。Respect current shell/flag overrides.
-        // 切页后即使缓存已过期，也跳过忙碌工具，由原任务在执行结束后刷新版本。
-        await Promise.all(
-          TOOL_NAMES.filter(
-            (toolName) => !toolManagementState.busyTools.has(toolName),
-          ).map((toolName) => refreshToolVersions([toolName], wslShellByTool)),
-        );
-      } finally {
-        // 全量探测结束：把缓存时间戳刷新为现在，标记「刚完成一次全量加载」、重置 TTL。
-        const latestCache = toolManagementState.toolVersionsCache;
-        if (latestCache) {
-          updateToolManagementState({
-            toolVersionsCache: { ...latestCache, at: Date.now() },
-          });
-        }
+      if (!force && inflightToolVersionsLoad) {
+        setIsLoadingTools(true);
+        await inflightToolVersionsLoad;
         setIsLoadingTools(false);
+        return;
       }
+      setIsLoadingTools(true);
+      let load!: Promise<void>;
+      load = (async () => {
+        try {
+          // 逐工具并发探测：每个工具一完成就合并进 toolVersions（并写模块缓存）、清掉自己
+          // 的 loadingTools 标志，对应卡片随即独立刷新——而非等全部探测完才一次性显示。
+          // 切页后即使缓存已过期，也跳过忙碌工具，由原任务在执行结束后刷新版本。
+          await Promise.all(
+            TOOL_NAMES.filter(
+              (toolName) => !toolManagementState.busyTools.has(toolName),
+            ).map((toolName) =>
+              refreshToolVersions([toolName], wslShellByTool),
+            ),
+          );
+        } finally {
+          // 全量探测结束：把缓存时间戳刷新为现在，标记「刚完成一次全量加载」、重置 TTL。
+          const latestCache = toolManagementState.toolVersionsCache;
+          if (latestCache) {
+            updateToolManagementState({
+              toolVersionsCache: { ...latestCache, at: Date.now() },
+            });
+          }
+          if (inflightToolVersionsLoad === load) {
+            inflightToolVersionsLoad = null;
+          }
+          setIsLoadingTools(false);
+        }
+      })();
+      inflightToolVersionsLoad = load;
+      await load;
     },
     [wslShellByTool, refreshToolVersions],
   );
