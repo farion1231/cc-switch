@@ -71,9 +71,9 @@ describe("Antigravity gateway draft", () => {
             maxTokens: 200000,
             maxOutputTokens: 32000,
             supportsThinking: true,
-            supportsImages: false,
+            futureFlag: false,
           },
-          c: { supportsThinking: true },
+          c: { supportsThinking: true, supportsImages: true },
           gone: { displayName: "dropped with its model" },
         },
       },
@@ -81,11 +81,19 @@ describe("Antigravity gateway draft", () => {
     // supportsThinking 表单不提供开关，和其他不认识的键一样原样保留
     expect(
       draft.models.map(
-        ({ id, displayName, maxTokens, maxOutputTokens, extra }) => [
+        ({
           id,
           displayName,
           maxTokens,
           maxOutputTokens,
+          supportsImages,
+          extra,
+        }) => [
+          id,
+          displayName,
+          maxTokens,
+          maxOutputTokens,
+          supportsImages,
           extra,
         ],
       ),
@@ -95,23 +103,24 @@ describe("Antigravity gateway draft", () => {
         "Model A",
         "200000",
         "32000",
-        { supportsThinking: true, supportsImages: false },
+        undefined,
+        { supportsThinking: true, futureFlag: false },
       ],
-      ["b", undefined, undefined, undefined, undefined],
-      ["c", undefined, undefined, undefined, { supportsThinking: true }],
+      ["b", undefined, undefined, undefined, undefined, undefined],
+      ["c", undefined, undefined, undefined, true, { supportsThinking: true }],
     ]);
     expect(agyGatewayToSettings(draft)).toEqual({
       models: ["a", "b", "c"],
       defaultModel: "a",
       modelOptions: {
         a: {
-          supportsImages: false,
+          futureFlag: false,
           displayName: "Model A",
           maxTokens: 200000,
           maxOutputTokens: 32000,
           supportsThinking: true,
         },
-        c: { supportsThinking: true },
+        c: { supportsThinking: true, supportsImages: true },
       },
     });
   });
@@ -257,5 +266,23 @@ describe("Antigravity model limits", () => {
     expect(
       fillAgyModel(row({}), { reasoningEfforts: ["none"] }, LEVELS),
     ).not.toHaveProperty("effortVariants");
+  });
+
+  it("turns image input on only when the metadata lists images (#10219)", () => {
+    expect(
+      fillAgyModel(row({}), { inputModalities: ["text", "image"] }, LEVELS)
+        .supportsImages,
+    ).toBe(true);
+    expect(
+      fillAgyModel(row({}), { inputModalities: ["text"] }, LEVELS),
+    ).not.toHaveProperty("supportsImages");
+    // 只往「支持」补，不替用户关掉
+    expect(
+      fillAgyModel(
+        row({ supportsImages: true }),
+        { inputModalities: ["text"] },
+        LEVELS,
+      ).supportsImages,
+    ).toBe(true);
   });
 });

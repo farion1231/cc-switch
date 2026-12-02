@@ -694,8 +694,10 @@ fn read_gateway_settings() -> Result<Option<Value>, AppError> {
                 own.insert(key.into(), json!(value));
             }
         }
-        if entry.get("supportsThinking").and_then(Value::as_bool) == Some(true) {
-            own.insert("supportsThinking".into(), json!(true));
+        for key in ["supportsThinking", "supportsImages"] {
+            if entry.get(key).and_then(Value::as_bool) == Some(true) {
+                own.insert(key.into(), json!(true));
+            }
         }
         if !own.is_empty() {
             model_options.insert(id, Value::Object(own));

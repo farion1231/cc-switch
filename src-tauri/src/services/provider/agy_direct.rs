@@ -580,6 +580,16 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
                 ))
             }
         }
+        match options.get("supportsImages") {
+            None | Some(Value::Null) | Some(Value::Bool(_)) => {}
+            Some(_) => {
+                return Err(invalid(
+                    model,
+                    "图片输入开关格式不对",
+                    "supportsImages must be a boolean",
+                ))
+            }
+        }
         // 推理强度变体只在路由模式下发布；genai 协议用不到的档位（xhigh、max）发布时跳过，
         // 不在这里拦，换协议不会让已存的卡存不进去。
         let levels_ok = match options.get("effortVariants") {
@@ -741,6 +751,8 @@ mod tests {
         assert!(!check(json!({"maxTokens": "200000"})));
         assert!(!check(json!({"displayName": "a\nb"})));
         assert!(!check(json!({"supportsThinking": "yes"})));
+        assert!(check(json!({"supportsImages": true})));
+        assert!(!check(json!({"supportsImages": "yes"})));
         assert!(check(json!({"effortVariants": ["low", "max"]})));
         assert!(!check(json!({"effortVariants": ["ultra"]})));
         assert!(check(

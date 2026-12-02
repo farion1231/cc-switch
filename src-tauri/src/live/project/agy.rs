@@ -262,7 +262,8 @@ fn models_block(options: Option<&Map<String, Value>>, variants: bool) -> Option<
         .filter(|id| ids.contains(id))
         .unwrap_or(first);
     let per_model = options.and_then(|options| options.get("modelOptions"));
-    let levels: &[&str] = if wire_protocol(options) == WIRE_OPENAI {
+    let openai = wire_protocol(options) == WIRE_OPENAI;
+    let levels: &[&str] = if openai {
         &EFFORT_LEVELS
     } else {
         &GENAI_EFFORT_LEVELS
@@ -271,7 +272,7 @@ fn models_block(options: Option<&Map<String, Value>>, variants: bool) -> Option<
     let mut default_id = default.clone();
     for id in &ids {
         let own = per_model.and_then(|all| all.get(id));
-        let entry = model_entry(id, own);
+        let entry = model_entry(id, own, !openai);
         let chosen: Vec<&str> = if variants {
             let picked = own
                 .and_then(|own| own.get("effortVariants"))
@@ -451,7 +452,12 @@ pub fn genai_models_of<'a>(entries: impl Iterator<Item = &'a Value>) -> Vec<Valu
 ///   4096；只写输出上限 agy 会直接报错，所以没有上下文时不写它（`agy_direct` 保存时已拦）。
 /// - `supportsThinking`：agy 才给自定义模型开放思考强度（低 / 中 / 高）。认得的模型族
 ///   （Gemini 等）不标也有，标了不变。
-fn model_entry(id: &str, options: Option<&Value>) -> Value {
+/// - `supportsImages`：agy 才让自定义模型读图片（实测 1.5.21，#10219）。不标时 `read_file`
+///   读图报 `binary file type "image/jpeg" is not supported by the current model`；认得的
+///   模型族（ID 含 gemini / claude / gpt）不标也能读。只有 genai 协议真把图片发给上游
+///   （`functionResponse.parts[].inlineData`）；openai 协议标了只是不报错，图片字节不发，
+///   模型会以为自己看过图，所以 `images` 为假（openai）时不写，行里的值照存，换回 genai 还在。
+fn model_entry(id: &str, options: Option<&Value>, images: bool) -> Value {
     let mut entry = Map::new();
     entry.insert("modelId".into(), json!(id));
     let options = options.and_then(Value::as_object);
@@ -476,6 +482,14 @@ fn model_entry(id: &str, options: Option<&Value>) -> Value {
         == Some(true)
     {
         entry.insert("supportsThinking".into(), json!(true));
+    }
+    if images
+        && options
+            .and_then(|options| options.get("supportsImages"))
+            .and_then(Value::as_bool)
+            == Some(true)
+    {
+        entry.insert("supportsImages".into(), json!(true));
     }
     Value::Object(entry)
 }
@@ -546,9 +560,10 @@ mod tests {
                 "models": ["a", "b", "c"],
                 "modelOptions": {
                     "b": {"displayName": " B ", "maxTokens": 200000, "maxOutputTokens": 32000,
-                          "supportsThinking": true},
+                          "supportsThinking": true, "supportsImages": true},
                     // 没有上下文就不写输出上限：agy 单收输出上限会报错。
-                    "c": {"displayName": "", "maxOutputTokens": 8000, "supportsThinking": false},
+                    "c": {"displayName": "", "maxOutputTokens": 8000, "supportsThinking": false,
+                          "supportsImages": false},
                     "x": {"displayName": "gone"},
                 },
             })),
@@ -559,9 +574,35 @@ mod tests {
             json!([
                 {"modelId": "a"},
                 {"modelId": "b", "displayName": "B", "maxTokens": 200000,
-                 "maxOutputTokens": 32000, "supportsThinking": true},
+                 "maxOutputTokens": 32000, "supportsThinking": true, "supportsImages": true},
                 {"modelId": "c"},
             ])
+        );
+    }
+
+    #[test]
+    fn images_flag_is_projected_only_for_genai() {
+        let gateway = |protocol: &str| {
+            json!({
+                "wireProtocol": protocol,
+                "models": ["deepseek-v4"],
+                "modelOptions": {"deepseek-v4": {"maxTokens": 128000, "supportsImages": true}},
+            })
+        };
+        let genai = AgyProjection::of(&relay(gateway("genai")), false);
+        assert_eq!(
+            genai.top["models"]["list"],
+            json!([{"modelId": "deepseek-v4", "maxTokens": 128000, "supportsImages": true}])
+        );
+        // openai：agy 不把图片发给上游，标了只会让模型以为看过图。
+        let openai = AgyProjection::of(&relay(gateway("openai")), false);
+        assert_eq!(
+            openai.top["models"]["list"],
+            json!([{"modelId": "deepseek-v4", "maxTokens": 128000}])
+        );
+        assert_eq!(
+            openai.route_models.unwrap()["list"],
+            json!([{"modelId": "deepseek-v4", "maxTokens": 128000}])
         );
     }
 
