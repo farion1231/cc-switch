@@ -98,9 +98,14 @@ pub async fn save_settings(
         merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;
     let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
         != existing.preserve_codex_official_auth_on_switch;
+    let codex_directories_changed = merged.codex_config_dir != existing.codex_config_dir
+        || merged.codex_wsl_config_dir != existing.codex_wsl_config_dir;
     let next_copilot_vscode = merged.copilot_vscode.clone();
     let previous_copilot_vscode = existing.copilot_vscode.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        if codex_directories_changed {
+            merged.codex_wsl_target()?;
+        }
         crate::copilot_config::save_vscode_settings(
             &previous_copilot_vscode,
             &next_copilot_vscode,

@@ -295,11 +295,7 @@ pub(crate) const CODEX_RESERVED_MODEL_PROVIDER_IDS: &[&str] = &[
 
 /// 获取 Codex 配置目录路径
 pub fn get_codex_config_dir() -> PathBuf {
-    if let Some(custom) = crate::settings::get_override_dir(&crate::app_config::AppType::Codex) {
-        return custom;
-    }
-
-    get_home_dir().join(".codex")
+    crate::settings::codex_primary_target()
 }
 
 /// 获取 Codex auth.json 路径

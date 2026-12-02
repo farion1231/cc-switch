@@ -94,8 +94,13 @@ export const DIRECTORY_APPS = [
 
 type DirectoryApp = (typeof DIRECTORY_APPS)[number];
 export type DirectoryAppId = DirectoryApp["app"];
-export type DirectoryField = DirectoryApp["field"];
+export type DirectoryField = DirectoryApp["field"] | "codexWslConfigDir";
 export type DirectoryFields = Pick<Settings, DirectoryField>;
+
+export const DIRECTORY_FIELDS: readonly DirectoryField[] = [
+  ...DIRECTORY_APPS.map(({ field }) => field),
+  "codexWslConfigDir",
+];
 
 export const DIRECTORY_APP = Object.fromEntries(
   DIRECTORY_APPS.map((entry) => [entry.app, entry]),
@@ -112,5 +117,5 @@ export const sanitizeDirectoryFields = (
   source: Partial<DirectoryFields> | null | undefined,
 ): DirectoryFields =>
   Object.fromEntries(
-    DIRECTORY_APPS.map(({ field }) => [field, sanitizeDir(source?.[field])]),
+    DIRECTORY_FIELDS.map((field) => [field, sanitizeDir(source?.[field])]),
   ) as DirectoryFields;

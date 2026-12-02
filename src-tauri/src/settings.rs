@@ -654,6 +654,9 @@ pub struct AppSettings {
     pub claude_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_config_dir: Option<String>,
+    /// Additional Codex directory for provider writes from Windows to WSL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_wsl_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gemini_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -824,6 +827,7 @@ impl Default for AppSettings {
             app_order: None,
             claude_config_dir: None,
             codex_config_dir: None,
+            codex_wsl_config_dir: None,
             gemini_config_dir: None,
             grok_config_dir: None,
             opencode_config_dir: None,
@@ -860,6 +864,59 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    pub(crate) fn codex_primary_target(&self) -> PathBuf {
+        self.codex_config_dir
+            .as_deref()
+            .map(resolve_override_path)
+            .unwrap_or_else(|| crate::config::get_home_dir().join(".codex"))
+    }
+
+    pub(crate) fn codex_wsl_target(&self) -> Result<Option<PathBuf>, AppError> {
+        if !cfg!(windows) {
+            return Ok(None);
+        }
+        let Some(raw) = self
+            .codex_wsl_config_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+        else {
+            return Ok(None);
+        };
+        let target = PathBuf::from(raw);
+        if !crate::config::is_wsl_path(&target) || target.file_name().is_none() {
+            return Err(AppError::localized(
+                "codex.wsl.invalid_path",
+                "请为 Codex WSL 配置目录填写 WSL 网络路径",
+                "Use a WSL network path for the Codex WSL configuration directory",
+            ));
+        }
+        if self
+            .codex_config_dir
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|dir| crate::config::is_wsl_path(&resolve_override_path(dir)))
+        {
+            return Err(AppError::localized(
+                "codex.wsl.primary_must_be_windows",
+                "同时管理 Windows 和 WSL 时，请把主 Codex 配置目录设为 Windows 路径或留空",
+                "Set the primary Codex configuration directory to a Windows path or leave it empty to manage Windows and WSL together",
+            ));
+        }
+        let metadata = fs::metadata(&target).map_err(|error| AppError::io(&target, error))?;
+        if !metadata.is_dir() {
+            return Err(AppError::localized(
+                "codex.wsl.not_directory",
+                format!("Codex WSL 路径不是目录：{}", target.display()),
+                format!(
+                    "The Codex WSL path is not a directory: {}",
+                    target.display()
+                ),
+            ));
+        }
+        Ok(Some(target))
+    }
+
     /// 额度百分比按「已用」写（默认按剩余）
     pub fn quota_shows_used(&self) -> bool {
         self.quota_display.as_deref() == Some("used")
@@ -878,6 +935,7 @@ impl AppSettings {
         for dir in [
             &mut self.claude_config_dir,
             &mut self.codex_config_dir,
+            &mut self.codex_wsl_config_dir,
             &mut self.gemini_config_dir,
             &mut self.grok_config_dir,
             &mut self.opencode_config_dir,
@@ -1161,6 +1219,10 @@ pub(crate) fn resolve_override_path(raw: &str) -> PathBuf {
 
 pub fn get_settings() -> AppSettings {
     read_settings().clone()
+}
+
+pub(crate) fn codex_primary_target() -> PathBuf {
+    read_settings().codex_primary_target()
 }
 
 pub fn get_settings_for_frontend() -> AppSettings {

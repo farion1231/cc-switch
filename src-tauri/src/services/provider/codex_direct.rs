@@ -23,11 +23,12 @@ use crate::codex_config::{
     CodexCatalogRow, CodexStackCatalogMember, CodexStackRoute,
 };
 use crate::codex_config::{
-    codex_auth_has_credential_login_material, codex_config_auth_store_mode,
-    codex_disables_web_search, codex_live_auth_is_managed_chatgpt_login,
-    codex_managed_oauth_marker_bytes, extract_codex_auth_api_key, get_codex_auth_path,
-    get_codex_config_path, get_codex_managed_oauth_live_auth_marker_path,
-    get_codex_model_catalog_path, plan_codex_model_catalog, CodexAuthStoreMode,
+    codex_auth_has_credential_login_material, codex_auth_has_openai_account_material,
+    codex_config_auth_store_mode, codex_disables_web_search,
+    codex_live_auth_is_managed_chatgpt_login, codex_managed_oauth_marker_bytes,
+    extract_codex_auth_api_key, get_codex_auth_path, get_codex_config_path,
+    get_codex_managed_oauth_live_auth_marker_path, plan_codex_model_catalog, CodexAuthStoreMode,
+    CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME,
 };
 use crate::config::sorted_json_bytes;
 use crate::database::Database;
@@ -48,6 +49,7 @@ use crate::provider::Provider;
 use crate::proxy::providers::codex_oauth_auth::CodexLiveAuthSwitchGuard;
 use crate::proxy::providers::codex_oauth_auth::CodexOAuthManager;
 use crate::services::subscription::CodexKeychainLogin;
+use std::path::Path;
 use std::sync::Arc;
 
 use super::codex_login::{self, AuthInput, AuthPlan, AuthTarget, LoginStash, STASH_FILENAME};
@@ -357,7 +359,11 @@ fn login_after(
 
 /// live 的 `config.toml`（读不出时为空）。
 pub(crate) fn read_config_text() -> String {
-    read_current(&get_codex_config_path())
+    read_config_file(&get_codex_config_path())
+}
+
+fn read_config_file(path: &Path) -> String {
+    read_current(path)
         .ok()
         .flatten()
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
@@ -1175,6 +1181,43 @@ fn guarded(pre: Option<&[u8]>, then: WholeFile) -> Guarded {
     }
 }
 
+fn config_for_login(
+    mut config: CodexConfigPatch,
+    openai_route: Option<&str>,
+    stamp: Option<RouteAuth>,
+    login: bool,
+) -> CodexConfigPatch {
+    if let Some(base_url) = openai_route.filter(|_| login) {
+        config.route = RouteWrite::OfficialProxy {
+            base_url: base_url.to_owned(),
+            unified: false,
+        };
+    }
+    if let (Some(kind @ (RouteAuth::Bearer | RouteAuth::EnvKey)), RouteWrite::Custom(table)) =
+        (stamp, &mut config.route)
+    {
+        table.insert(
+            "requires_openai_auth",
+            toml_edit::value(requires_openai_auth(kind, login)),
+        );
+    }
+    config
+}
+
+/// Only a local file login can be verified from Windows. Never infer a WSL
+/// login from the Windows account or touch the WSL credential store.
+fn wsl_file_login(dir: &Path) -> bool {
+    let config = read_config_file(&dir.join("config.toml"));
+    matches!(
+        codex_config_auth_store_mode(&config),
+        CodexAuthStoreMode::File
+    ) && std::fs::read(dir.join("auth.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .as_ref()
+        .is_some_and(codex_auth_has_openai_account_material)
+}
+
 /// 执行一次 Codex 写入：拿写锁，决定 `auth.json` 的去向，和 `config.toml`、模型目录、
 /// 托管账号标记、登录暂存一起提交，最后落定 `pending`（指针、模式状态）。
 pub(crate) fn run(
@@ -1199,7 +1242,31 @@ pub(crate) fn run_with_edits(
     // 先补完上一次的操作，再读 auth.json 和登录暂存：补完会改写它们，按补完前读到的内容
     // 写下去会被当成外部修改；`owner` 也是调用方按补完前的指针定的。
     let write = AppWrite::begin(db, app())?;
+    let settings = crate::settings::get_settings();
+    let primary_dir = settings.codex_primary_target();
+    let wsl_dir = settings.codex_wsl_target()?;
+    apply_to_config_dirs(
+        &write,
+        op,
+        planned,
+        prepared,
+        pending,
+        edits,
+        (&primary_dir, wsl_dir.as_deref()),
+    )
+}
+
+fn apply_to_config_dirs(
+    write: &AppWrite<'_>,
+    op: &str,
+    planned: Planned,
+    prepared: &Prepared,
+    pending: PendingTarget,
+    edits: Option<&super::editor_toml::TomlEdits>,
+    (primary_dir, wsl_dir): (&Path, Option<&Path>),
+) -> Result<OperationReport, AppError> {
     let store = &write.store;
+    let config_path = primary_dir.join("config.toml");
 
     // 切走的托管账号：采纳之后 CLI 又刷新了就停下，免得删掉新 token。
     if let Some((account, outgoing)) = &prepared.outgoing {
@@ -1207,7 +1274,7 @@ pub(crate) fn run_with_edits(
     }
 
     // auth.json 读不了（比如被换成了目录）：不碰它，其余照常写。
-    let auth_path = get_codex_auth_path();
+    let auth_path = primary_dir.join("auth.json");
     let (auth_pre, auth_readable) = match read_current(&auth_path) {
         Ok(pre) => (pre, true),
         Err(err) => {
@@ -1239,7 +1306,7 @@ pub(crate) fn run_with_edits(
         stash,
         now: chrono::Utc::now().timestamp(),
     });
-    let config_text = read_config_text();
+    let config_text = read_config_file(&config_path);
     // 目录里的官方行是按拿锁前预测的登录取的：实际的目标登录换了人（Codex 恰好重新登录、
     // settle 补完了上一次操作），就停下，什么都不写。不能换成别的来源：目录已经算进契约。
     // 钥匙串用取完官方行后读到的那次（见 `prepare_official_rows`），不在锁里读。
@@ -1288,21 +1355,20 @@ pub(crate) fn run_with_edits(
             !matches!(planned.auth, AuthGoal::ThirdParty) || preserve
         }
     };
-    let mut config = planned.config;
-    if let Some(base_url) = planned.openai_route.filter(|_| login) {
-        config.route = RouteWrite::OfficialProxy {
-            base_url,
-            unified: false,
-        };
-    }
-    if let (Some(kind), RouteWrite::Custom(table)) = (planned.stamp, &mut config.route) {
-        if matches!(kind, RouteAuth::Bearer | RouteAuth::EnvKey) {
-            table.insert(
-                "requires_openai_auth",
-                toml_edit::value(requires_openai_auth(kind, login)),
-            );
-        }
-    }
+    let wsl_config = wsl_dir.map(|dir| {
+        config_for_login(
+            planned.config.clone(),
+            planned.openai_route.as_deref(),
+            planned.stamp,
+            wsl_file_login(dir),
+        )
+    });
+    let config = config_for_login(
+        planned.config,
+        planned.openai_route.as_deref(),
+        planned.stamp,
+        login,
+    );
 
     let auth_patch = auth_plan
         .auth
@@ -1359,14 +1425,26 @@ pub(crate) fn run_with_edits(
         });
     }
     changes.push(FileChange {
-        file: LiveFile::private(get_codex_config_path()),
+        file: LiveFile::private(config_path),
         patch: &config_patch,
     });
     if let Some(patch) = &catalog_patch {
         changes.push(FileChange {
-            file: LiveFile::shared(get_codex_model_catalog_path()),
+            file: LiveFile::shared(primary_dir.join(CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME)),
             patch,
         });
+    }
+    if let (Some(dir), Some(config)) = (wsl_dir, &wsl_config) {
+        changes.push(FileChange {
+            file: LiveFile::private(dir.join("config.toml")),
+            patch: config,
+        });
+        if let Some(patch) = &catalog_patch {
+            changes.push(FileChange {
+                file: LiveFile::shared(dir.join(CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME)),
+                patch,
+            });
+        }
     }
     if let Some(patch) = &marker_patch {
         changes.push(FileChange {
@@ -1410,8 +1488,107 @@ pub(crate) fn preflight(db: &Database, provider: &Provider) -> Result<(), AppErr
 
 #[cfg(test)]
 mod tests {
-    use super::{is_proxy_base_url, stack_subagent_nested};
+    use super::*;
+    use crate::test_support::TestHome;
     use serde_json::json;
+    use std::fs;
+
+    #[test]
+    #[serial_test::serial]
+    fn codex_wsl_sync_updates_both_provider_configs_and_keeps_local_settings() {
+        let home = TestHome::new();
+        let primary_dir = home.path().join(".codex");
+        let wsl_dir = home.path().join("wsl-codex");
+        fs::create_dir_all(&primary_dir).unwrap();
+        fs::create_dir_all(&wsl_dir).unwrap();
+        let primary_config = primary_dir.join("config.toml");
+        let wsl_config = wsl_dir.join("config.toml");
+        let primary_before = "[mcp_servers.local]\ncommand = 'windows-tool.exe'\n";
+        fs::write(&primary_config, primary_before).unwrap();
+        let wsl_auth = r#"{"OPENAI_API_KEY":"wsl-test-account"}"#;
+        fs::write(wsl_dir.join("auth.json"), wsl_auth).unwrap();
+
+        let db = Database::memory().unwrap();
+        let provider = Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            json!({
+                "auth": { "OPENAI_API_KEY": "test-relay-key" },
+                "config": "model = 'test-model'\nmodel_provider = 'custom'\n[model_providers.custom]\nname = 'Relay'\nbase_url = 'https://relay.example/v1'\nwire_api = 'responses'\n",
+                "modelCatalog": { "models": [{ "model": "test-model" }] }
+            }),
+            None,
+        );
+        let prepared = Prepared::default();
+        let direct = Target::Direct(Some(&provider));
+        let apply = |target: &Target<'_>| {
+            let planned = plan(&db, &Owner::None, target, &prepared).unwrap();
+            let write = AppWrite::begin(&db, app()).unwrap();
+            apply_to_config_dirs(
+                &write,
+                op::SWITCH,
+                planned,
+                &prepared,
+                PendingTarget::default(),
+                None,
+                (&primary_dir, Some(&wsl_dir)),
+            )
+        };
+
+        fs::write(&wsl_config, "[broken\n").unwrap();
+        assert!(apply(&direct).is_err());
+        assert_eq!(fs::read_to_string(&primary_config).unwrap(), primary_before);
+        assert!(!primary_dir
+            .join(CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME)
+            .exists());
+
+        fs::write(
+            &wsl_config,
+            "[mcp_servers.local]\ncommand = '/usr/bin/wsl-tool'\n",
+        )
+        .unwrap();
+        apply(&direct).unwrap();
+        for (path, command, logged_in) in [
+            (&primary_config, "windows-tool.exe", false),
+            (&wsl_config, "/usr/bin/wsl-tool", true),
+        ] {
+            let doc: toml_edit::DocumentMut = fs::read_to_string(path).unwrap().parse().unwrap();
+            assert_eq!(doc["model"].as_str(), Some("test-model"));
+            assert_eq!(
+                doc["mcp_servers"]["local"]["command"].as_str(),
+                Some(command)
+            );
+            let route = &doc["model_providers"]["custom"];
+            assert_eq!(route["base_url"].as_str(), Some("https://relay.example/v1"));
+            assert_eq!(route["requires_openai_auth"].as_bool(), Some(logged_in));
+            let catalog = path
+                .parent()
+                .unwrap()
+                .join(CC_SWITCH_CODEX_MODEL_CATALOG_FILENAME);
+            assert_eq!(doc["model_catalog_json"].as_str(), catalog.to_str());
+            let models: Value = serde_json::from_slice(&fs::read(catalog).unwrap()).unwrap();
+            assert_eq!(models["models"][0]["slug"], "test-model");
+        }
+        let local_proxy = "http://127.0.0.1:15721/v1";
+        apply(&Target::Proxy {
+            route: &provider,
+            base_url: local_proxy,
+            stack: &[],
+        })
+        .unwrap();
+        let primary: toml_edit::DocumentMut =
+            fs::read_to_string(primary_config).unwrap().parse().unwrap();
+        let wsl: toml_edit::DocumentMut = fs::read_to_string(wsl_config).unwrap().parse().unwrap();
+        assert_eq!(
+            primary["model_providers"][ROUTE_ID]["base_url"].as_str(),
+            Some(local_proxy)
+        );
+        assert_eq!(wsl["openai_base_url"].as_str(), Some(local_proxy));
+        assert_eq!(
+            fs::read_to_string(wsl_dir.join("auth.json")).unwrap(),
+            wsl_auth
+        );
+    }
 
     /// 子代理设置按合并目录校验：不在目录里、或者父 agent 用新版工具时会拒收的
     /// （`multi_agent_version = "disabled"`）都不写；强度不在档位里只写模型。

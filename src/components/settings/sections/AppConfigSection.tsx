@@ -7,6 +7,9 @@ import type {
 import type { Settings } from "@/types";
 import { Button } from "@/components/ui/button";
 import { DirectoryInput } from "@/components/settings/DirectorySettings";
+import { settingsApi } from "@/lib/api";
+import { isWindows } from "@/lib/platform";
+import { toast } from "@/lib/toast";
 import {
   DIRECTORY_APP,
   DIRECTORY_APPS,
@@ -32,6 +35,7 @@ interface AppConfigSectionProps {
   onDirectoryChange: (app: DirectoryAppId, value?: string) => void;
   onBrowseDirectory: (app: DirectoryAppId) => Promise<void>;
   onResetDirectory: (app: DirectoryAppId) => Promise<void>;
+  onWslDirectoryChange: (value?: string) => void;
   onSaveDirectories: () => Promise<void>;
 }
 
@@ -48,6 +52,7 @@ export function AppConfigSection({
   onDirectoryChange,
   onBrowseDirectory,
   onResetDirectory,
+  onWslDirectoryChange,
   onSaveDirectories,
 }: AppConfigSectionProps) {
   const { t } = useTranslation();
@@ -77,8 +82,25 @@ export function AppConfigSection({
     </SettingsRow>
   );
 
+  const showWslDirectory = isWindows();
+  const wslLabel = t("settings.codexWslConfigDir");
+  const browseWslDirectory = async () => {
+    try {
+      const picked = await settingsApi.selectConfigDirectory(
+        sanitizeDir(settings.codexWslConfigDir),
+      );
+      if (picked) onWslDirectoryChange(picked);
+    } catch {
+      toast.error(t("settings.selectFileFailed"));
+    }
+  };
+
   const saveButton = (app: DirectoryAppId) =>
-    isDirty(app) ? (
+    isDirty(app) ||
+    (app === "codex" &&
+      showWslDirectory &&
+      sanitizeDir(settings.codexWslConfigDir) !==
+        sanitizeDir(savedSettings?.codexWslConfigDir)) ? (
       <Button
         variant="solid"
         size="compact"
@@ -144,6 +166,27 @@ export function AppConfigSection({
               />
             )}
             {directoryRow(app)}
+            {app === "codex" && showWslDirectory && (
+              <SettingsRow
+                label={wslLabel}
+                htmlFor="codex-wsl-config-dir"
+                help={{
+                  title: wslLabel,
+                  body: t("settings.codexWslConfigDirDescription"),
+                }}
+              >
+                <DirectoryInput
+                  id="codex-wsl-config-dir"
+                  label=""
+                  value={settings.codexWslConfigDir}
+                  resolvedValue=""
+                  placeholder={"\\\\wsl.localhost\\Ubuntu\\home\\user\\.codex"}
+                  onChange={onWslDirectoryChange}
+                  onBrowse={browseWslDirectory}
+                  onReset={async () => onWslDirectoryChange(undefined)}
+                />
+              </SettingsRow>
+            )}
           </SettingsCard>
         </SettingsBlock>
       ))}

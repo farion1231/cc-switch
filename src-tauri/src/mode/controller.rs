@@ -509,15 +509,22 @@ async fn write_proxy(
                 .await
                 .map_err(err)?;
             let planned = codex_direct::plan(&state.db, &owner, &spec, &prepared).map_err(err)?;
+            // The contract describes the route, not whether it has reached a new WSL directory.
+            let wsl_sync_enabled = cfg!(windows)
+                && crate::settings::get_settings()
+                    .codex_wsl_config_dir
+                    .is_some();
             let unchanged = !force && live_now.has_contract(&planned.contract.key);
             target.contract = Some(planned.contract.clone());
             let pending = pending(target);
-            if unchanged {
+            if unchanged && !wsl_sync_enabled {
                 commit_state(state, app, &pending)?;
+                true
             } else {
-                codex_direct::run(&state.db, op_name, planned, &prepared, pending).map_err(err)?;
+                let report = codex_direct::run(&state.db, op_name, planned, &prepared, pending)
+                    .map_err(err)?;
+                unchanged && report.changed.is_empty()
             }
-            unchanged
         }
         AppType::GrokBuild => {
             let base_url = format!("{}/grokbuild/v1", proxy_url.trim_end_matches('/'));

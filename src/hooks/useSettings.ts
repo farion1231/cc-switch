@@ -12,6 +12,7 @@ import {
 import type { Settings } from "@/types";
 import {
   DIRECTORY_APPS,
+  DIRECTORY_FIELDS,
   type DirectoryAppId,
   type DirectoryField,
   sanitizeDir,
@@ -199,7 +200,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       if (!mergedSettings) return null;
 
       // 目录草稿只由显式「保存」写入，自动保存沿用已确认的值
-      for (const { field } of DIRECTORY_APPS) {
+      for (const field of DIRECTORY_FIELDS) {
         if (!(field in updates)) mergedSettings[field] = data?.[field];
       }
 
@@ -418,11 +419,16 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
         const previousDirs = sanitizeDirectoryFields(data);
         const dirChanged = (field: DirectoryField) =>
           payload[field] !== previousDirs[field];
+        const syncCodexWsl =
+          !!payload.codexWslConfigDir &&
+          (dirChanged("codexWslConfigDir") || dirChanged("codexConfigDir"));
+        let wslSyncFailed = false;
         if (
           !pluginSynced &&
-          DIRECTORY_APPS.some(
-            ({ field, syncsLive }) => syncsLive && dirChanged(field),
-          )
+          (syncCodexWsl ||
+            DIRECTORY_APPS.some(
+              ({ field, syncsLive }) => syncsLive && dirChanged(field),
+            ))
         ) {
           const syncResult = await syncCurrentProvidersLiveSafe();
           if (!syncResult.ok) {
@@ -430,6 +436,14 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
               "[useSettings] Failed to sync current providers after directory change",
               syncResult.error,
             );
+            if (syncCodexWsl) {
+              wslSyncFailed = true;
+              toast.error(
+                t("settings.codexWslSyncFailed", {
+                  error: syncResult.error?.message,
+                }),
+              );
+            }
           }
         }
         if (dirChanged("piConfigDir")) {
@@ -455,7 +469,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
         const appDirChanged = sanitizedAppDir !== (previousAppDir ?? undefined);
         setRequiresRestart(appDirChanged);
 
-        if (!options?.silent) {
+        if (!options?.silent && !wslSyncFailed) {
           toast.success(
             t("notifications.settingsSaved", {
               defaultValue: "设置已保存",

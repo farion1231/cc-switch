@@ -391,6 +391,9 @@ export function SettingsPage({
             onDirectoryChange={updateDirectory}
             onBrowseDirectory={browseDirectory}
             onResetDirectory={resetDirectory}
+            onWslDirectoryChange={(codexWslConfigDir) =>
+              updateSettings({ codexWslConfigDir })
+            }
             onSaveDirectories={handleSave}
           />
         );

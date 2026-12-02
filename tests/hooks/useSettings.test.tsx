@@ -367,6 +367,7 @@ describe("useSettings hook", () => {
   it.each([
     ["claudeConfigDir", 1],
     ["codexConfigDir", 1],
+    ["codexWslConfigDir", 1],
     ["geminiConfigDir", 1],
     ["grokConfigDir", 1],
     ["opencodeConfigDir", 1],
@@ -378,8 +379,12 @@ describe("useSettings hook", () => {
   ] as const)(
     "saves a changed %s and projects providers %i time(s)",
     async (field, syncCalls) => {
+      const directory =
+        field === "codexWslConfigDir"
+          ? String.raw`\\wsl.localhost\Ubuntu\home\user\.codex`
+          : "/custom/dir";
       settingsFormMock = createSettingsFormMock({
-        settings: { ...serverSettings, [field]: "  /custom/dir  " },
+        settings: { ...serverSettings, [field]: `  ${directory}  ` },
       });
 
       const { result } = renderHook(() => useSettings());
@@ -389,7 +394,7 @@ describe("useSettings hook", () => {
       });
 
       const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
-      expect(payload[field]).toBe("/custom/dir");
+      expect(payload[field]).toBe(directory);
       expect(syncCurrentProvidersLiveMock).toHaveBeenCalledTimes(syncCalls);
     },
   );
@@ -419,6 +424,7 @@ describe("useSettings hook", () => {
     // auto-save (a General tab toggle) must not smuggle the half-typed path in.
     serverSettings = {
       ...serverSettings,
+      codexWslConfigDir: String.raw`\\wsl.localhost\Ubuntu\home\user\.codex`,
       ompConfigDir: "/server/omp",
       hermesConfigDir: "/server/hermes",
     };
@@ -429,6 +435,7 @@ describe("useSettings hook", () => {
     settingsFormMock = createSettingsFormMock({
       settings: {
         ...serverSettings,
+        codexWslConfigDir: String.raw`\\wsl.localhost\Ubuntu\home\other\.codex`,
         ompConfigDir: "/draft/omp",
         hermesConfigDir: "/draft/hermes",
       },
@@ -441,6 +448,7 @@ describe("useSettings hook", () => {
     });
 
     const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
+    expect(payload.codexWslConfigDir).toBe(serverSettings.codexWslConfigDir);
     expect(payload.ompConfigDir).toBe("/server/omp");
     expect(payload.hermesConfigDir).toBe("/server/hermes");
   });
