@@ -6,6 +6,61 @@ use serial_test::serial;
 mod reasoning_overrides;
 
 #[test]
+fn preserving_codex_owned_mcp_keeps_the_live_entry_and_drops_stale_proposed_copy() {
+    let live = r#"
+[mcp_servers.node_repl]
+command = "C:/current-runtime/node_repl.exe"
+
+[mcp_servers.keep]
+command = "keep"
+"#;
+    let proposed = r#"
+model = "gpt-5"
+
+[mcp_servers.node_repl]
+command = "C:/stale-runtime/node_repl.exe"
+
+[mcp_servers.keep]
+command = "keep"
+
+[mcp_servers.added]
+command = "added"
+"#;
+
+    let preserved = preserve_codex_unmanaged_mcp_servers(live, proposed).expect("preserve");
+    let doc: toml::Table = toml::from_str(&preserved).expect("parse preserved");
+
+    assert_eq!(
+        doc["mcp_servers"]["node_repl"]["command"].as_str(),
+        Some("C:/current-runtime/node_repl.exe")
+    );
+    assert_eq!(doc["mcp_servers"]["keep"]["command"].as_str(), Some("keep"));
+    assert_eq!(
+        doc["mcp_servers"]["added"]["command"].as_str(),
+        Some("added")
+    );
+    assert_eq!(doc["model"].as_str(), Some("gpt-5"));
+}
+
+#[test]
+fn preserving_codex_owned_mcp_does_not_resurrect_a_removed_live_entry() {
+    let proposed = r#"
+[mcp_servers.node_repl]
+command = "C:/stale-runtime/node_repl.exe"
+
+[mcp_servers.keep]
+command = "keep"
+"#;
+
+    let preserved =
+        preserve_codex_unmanaged_mcp_servers("model = \"gpt-5\"\n", proposed).expect("preserve");
+    let doc: toml::Table = toml::from_str(&preserved).expect("parse preserved");
+
+    assert!(doc["mcp_servers"].get("node_repl").is_none());
+    assert_eq!(doc["mcp_servers"]["keep"]["command"].as_str(), Some("keep"));
+}
+
+#[test]
 fn official_proxy_route_is_recognized_by_its_address() {
     let proxy = |url: &str| url == "http://127.0.0.1:15721/v1";
     for (config, expected) in [
