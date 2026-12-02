@@ -1930,6 +1930,9 @@ exit 2
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
+            if still_alive {
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
             assert!(!still_alive, "{context}: descendant {pid} still alive");
         }
 
@@ -2221,6 +2224,233 @@ exit 0
                 std::fs::read_to_string(&paste_out).unwrap(),
                 "4/0AeanS0_clean-code"
             );
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn closed_or_invalid_stdout_before_url_terminates_the_process() {
+            for output in ["exec 1>&-", "printf '\\377\\n'"] {
+                let dir = tempfile::tempdir().unwrap();
+                let pid_file = dir.path().join("parent.pid");
+                let bin = write_script(
+                    dir.path(),
+                    "agy-closed-output",
+                    &format!(
+                        "echo $$ > '{}'\n{output}\nexec sleep 30",
+                        pid_file.display()
+                    ),
+                );
+                let result = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    RunningAcpLogin::start(&bin, dir.path(), Duration::from_secs(60)),
+                )
+                .await
+                .expect("stdout failure must not wait for the still-running parent");
+                assert!(matches!(
+                    result,
+                    Err(AppError::Localized { key, .. }) if key == "agy.account.acp_no_auth_url"
+                ));
+                assert_process_exited(wait_pid(&pid_file).await, "startup output failure").await;
+            }
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn parent_exit_cleans_descendants_and_preserves_exit_status() {
+            for code in [0, 1] {
+                let dir = tempfile::tempdir().unwrap();
+                let pid_file = dir.path().join("child.pid");
+                let bin = mock_agy(
+                    dir.path(),
+                    &format!(
+                        "sleep 30 &\necho $! > '{}'\nprintf '%s\\n' '{VALID_URL}'\nexit {code}",
+                        pid_file.display()
+                    ),
+                    true,
+                );
+                let mut running = RunningAcpLogin::start(&bin, dir.path(), Duration::from_secs(60))
+                    .await
+                    .unwrap();
+                let exit = tokio::time::timeout(Duration::from_secs(2), &mut running.done)
+                    .await
+                    .expect("parent exit must complete even when descendants keep pipes open")
+                    .unwrap();
+                assert_eq!(exit.success, code == 0);
+                assert_process_exited(wait_pid(&pid_file).await, "parent exit").await;
+            }
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn help_probe_cleans_descendants_holding_output_pipes() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("child.pid");
+            let bin = write_script(
+                dir.path(),
+                "agy-help-child",
+                &format!(
+                    "sleep 30 &\necho $! > '{}'\necho '  --login  Log in'\nexit 0",
+                    pid_file.display()
+                ),
+            );
+            assert!(
+                tokio::time::timeout(Duration::from_secs(2), supports_acp_login(&bin))
+                    .await
+                    .expect("an exited help command must not wait for inherited pipes")
+            );
+            assert_process_exited(wait_pid(&pid_file).await, "help probe").await;
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn cancel_and_wait_finishes_cleanup_and_can_be_repeated() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("parent.pid");
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    "echo $$ > '{}'\nprintf '%s\\n' '{VALID_URL}'\nexec sleep 30",
+                    pid_file.display()
+                ),
+                true,
+            );
+            let mut running = RunningAcpLogin::start(&bin, dir.path(), Duration::from_secs(60))
+                .await
+                .unwrap();
+            let target = running.paste_target();
+            running.cancel_and_wait().await;
+            assert!(
+                !running
+                    .done
+                    .try_recv()
+                    .expect("cleanup already finished")
+                    .success
+            );
+            assert_process_exited(wait_pid(&pid_file).await, "awaited cancellation").await;
+            assert!(target.submit("code-after-cancel").await.is_err());
+            tokio::time::timeout(Duration::from_secs(2), running.cancel_and_wait())
+                .await
+                .expect("cancellation stays awaitable after the result was consumed");
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn switch_stops_acp_before_it_can_overwrite_the_target_login() {
+            struct FileLogin {
+                live: PathBuf,
+                gate: PathBuf,
+                completed: PathBuf,
+                pid_file: PathBuf,
+            }
+
+            impl AgyLoginStore for FileLogin {
+                fn read(&self) -> Result<Option<String>, AppError> {
+                    std::fs::read_to_string(&self.live)
+                        .map(Some)
+                        .map_err(|e| AppError::io(&self.live, e))
+                }
+
+                fn write(&self, value: &str) -> Result<(), AppError> {
+                    std::fs::write(&self.live, value).map_err(|e| AppError::io(&self.live, e))
+                }
+
+                fn delete(&self) -> Result<(), AppError> {
+                    unreachable!("ACP does not clear the keychain")
+                }
+
+                fn sync_fallback(&self, _: &Value) -> Result<(), AppError> {
+                    // 模拟官方登录在切号核验之后、回退凭据同步期间写入新账号。
+                    // 只有切号前已等 ACP 退出，才能保证目标账号不被覆盖。
+                    std::fs::write(&self.gate, "ready").unwrap();
+                    let pid: i32 = std::fs::read_to_string(&self.pid_file)
+                        .unwrap()
+                        .trim()
+                        .parse()
+                        .unwrap();
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    while !self.completed.exists()
+                        && unsafe { libc::kill(pid, 0) } == 0
+                        && Instant::now() < deadline
+                    {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(())
+                }
+            }
+
+            let dir = tempfile::tempdir().unwrap();
+            let login = Arc::new(FileLogin {
+                live: dir.path().join("keychain.json"),
+                gate: dir.path().join("switch-verified"),
+                completed: dir.path().join("oauth-finished"),
+                pid_file: dir.path().join("parent.pid"),
+            });
+            login
+                .write(&keychain::encode(&credential("bob", "old-bob")).unwrap())
+                .unwrap();
+            let manager =
+                AgyAccountManager::with_login_store(dir.path().to_path_buf(), login.clone());
+            add(&manager, "alice").await;
+            let replacement = dir.path().join("new-login.json");
+            std::fs::write(
+                &replacement,
+                keychain::encode(&credential("charlie", "new-charlie")).unwrap(),
+            )
+            .unwrap();
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    "echo $$ > '{}'\nprintf '%s\\n' '{VALID_URL}'\nIFS= read -r code\nwhile [ ! -f '{}' ]; do sleep 0.01; done\ncp '{}' '{}'\nprintf done > '{}'\nexit 0",
+                    login.pid_file.display(), login.gate.display(), replacement.display(), login.live.display(), login.completed.display()
+                ),
+                true,
+            );
+            let flow = manager.start_login_acp(&bin).await.unwrap();
+            manager
+                .submit_paste(&flow.flow_id, "fake-code")
+                .await
+                .unwrap();
+            manager.switch_to("alice").await.unwrap();
+            assert_eq!(manager.current_account_id().await.as_deref(), Some("alice"));
+            assert!(
+                !login.completed.exists(),
+                "the old login must not overwrite the selected account"
+            );
+            assert!(manager.poll_login(&flow.flow_id).await.is_err());
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn switch_during_acp_startup_waits_and_cancels_the_registered_flow() {
+            let (dir, login, manager) = manager();
+            let manager = Arc::new(manager);
+            set_live(&login, &credential("bob", "b1"));
+            add(&manager, "alice").await;
+            let pid_file = dir.path().join("parent.pid");
+            let release = dir.path().join("release-url");
+            let bin = mock_agy(
+                dir.path(),
+                &format!(
+                    "echo $$ > '{}'\nwhile [ ! -f '{}' ]; do sleep 0.01; done\nprintf '%s\\n' '{VALID_URL}'\nexec sleep 30",
+                    pid_file.display(), release.display()
+                ),
+                true,
+            );
+            let starter = Arc::clone(&manager);
+            let starting = tokio::spawn(async move { starter.start_login_acp(&bin).await });
+            let pid = wait_pid(&pid_file).await;
+            let mut switching = Box::pin(manager.switch_to("alice"));
+            tokio::select! {
+                result = &mut switching => panic!("switch overtook ACP startup: {result:?}"),
+                _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+            }
+            std::fs::write(release, "ready").unwrap();
+            let flow = starting.await.unwrap().unwrap();
+            switching.await.unwrap();
+            assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+            assert!(!manager.has_pending_login().await);
+            assert!(manager.poll_login(&flow.flow_id).await.is_err());
+            assert_process_exited(pid, "switch during startup").await;
         }
 
         const OPENER_BIN: &str = if cfg!(target_os = "macos") {

@@ -220,9 +220,9 @@ struct PendingLogin {
 }
 
 impl PendingLogin {
-    fn cancel(&self) {
+    async fn cancel_and_wait(&self) {
         if let PendingLoginKind::Acp(acp) = &self.kind {
-            acp.cancel();
+            acp.cancel_and_wait().await;
         }
     }
 }
@@ -256,6 +256,8 @@ pub struct AgyAccountManager {
     /// 账号表；同时充当所有改动（含写钥匙串）的互斥锁
     store: Mutex<StoreFile>,
     pending: Mutex<HashMap<String, PendingLogin>>,
+    /// 串行化登录启动、收尾与切号，覆盖 ACP 等待链接但尚未登记 pending 的阶段。
+    login_transition: Mutex<()>,
 }
 
 impl AgyAccountManager {
@@ -297,6 +299,7 @@ impl AgyAccountManager {
             desktop_user_data_dir,
             store: Mutex::new(store),
             pending: Mutex::new(HashMap::new()),
+            login_transition: Mutex::new(()),
         }
     }
 
@@ -327,10 +330,16 @@ impl AgyAccountManager {
     }
 
     async fn drain_pending(&self) -> Option<RestoreLogin> {
-        let mut pending = self.pending.lock().await;
+        let entries: Vec<_> = self
+            .pending
+            .lock()
+            .await
+            .drain()
+            .map(|(_, entry)| entry)
+            .collect();
         let mut carried = None;
-        for (_, entry) in pending.drain() {
-            entry.cancel();
+        for entry in entries {
+            entry.cancel_and_wait().await;
             if carried.is_none() {
                 carried = entry.restore;
             }
@@ -339,6 +348,7 @@ impl AgyAccountManager {
     }
 
     async fn start_login_inner(&self, clear_keychain: bool) -> Result<LoginStart, AppError> {
+        let _transition = self.login_transition.lock().await;
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
         }
@@ -442,6 +452,7 @@ impl AgyAccountManager {
     /// 不清空钥匙串（仅先把当前未删除/不认识的登录收好，避免后续写入钥匙串丢登录）；
     /// 失败或取消若导致钥匙串为空且携带了此前未恢复的原登录，仍按约定写回。
     pub async fn start_login_acp(&self, bin: &Path) -> Result<LoginStart, AppError> {
+        let _transition = self.login_transition.lock().await;
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
         }
@@ -481,6 +492,7 @@ impl AgyAccountManager {
     /// ACP 登录（`agy acp --login`）：把用户粘贴的授权码或回调 URL 写入子进程 stdin。
     pub async fn submit_paste(&self, flow_id: &str, input: &str) -> Result<(), AppError> {
         let paste_target = {
+            let _transition = self.login_transition.lock().await;
             let mut pending = self.pending.lock().await;
             let Some(entry) = pending.get(flow_id) else {
                 return Err(login_ended());
@@ -489,7 +501,7 @@ impl AgyAccountManager {
                 let expired = pending.remove(flow_id);
                 drop(pending);
                 if let Some(entry) = expired {
-                    entry.cancel();
+                    entry.cancel_and_wait().await;
                     self.restore_if_empty(entry.restore).await;
                 }
                 return Err(login_ended());
@@ -556,6 +568,7 @@ impl AgyAccountManager {
     /// 重新登录同一账号，或开始时就有没收录过的登录）就收录、同步回退文件与 Desktop scope 并返回它。
     /// ACP 流程则等待 `agy acp --login` 完成退出后再校验钥匙串、收录并同步 Desktop scope。
     pub async fn poll_login(&self, flow_id: &str) -> Result<Option<AgyAccount>, AppError> {
+        let _transition = self.login_transition.lock().await;
         enum PollAction {
             Keychain {
                 baseline: Option<String>,
@@ -576,7 +589,7 @@ impl AgyAccountManager {
             if Instant::now() >= entry.deadline {
                 let expired = pending.remove(flow_id);
                 if let Some(entry) = expired {
-                    entry.cancel();
+                    entry.cancel_and_wait().await;
                     PollAction::Expired(entry.restore)
                 } else {
                     PollAction::Expired(None)
@@ -712,11 +725,12 @@ impl AgyAccountManager {
     }
 
     pub async fn cancel_login(&self, flow_id: &str) -> bool {
+        let _transition = self.login_transition.lock().await;
         let removed = self.pending.lock().await.remove(flow_id);
         let Some(entry) = removed else {
             return false;
         };
-        entry.cancel();
+        entry.cancel_and_wait().await;
         self.restore_if_empty(entry.restore).await;
         true
     }
@@ -724,6 +738,7 @@ impl AgyAccountManager {
     /// 退出 CC Switch 前调用：「添加账号」还没登完时钥匙串是被临时清空的，写回原登录的记录只在
     /// 内存里，这里按取消处理（钥匙串仍为空才写回），免得退出后 agy 和桌面版变成未登录。
     pub async fn abandon_pending_logins(&self) {
+        let _transition = self.login_transition.lock().await;
         let entries: Vec<PendingLogin> = self
             .pending
             .lock()
@@ -732,7 +747,7 @@ impl AgyAccountManager {
             .map(|(_, entry)| entry)
             .collect();
         for entry in entries {
-            entry.cancel();
+            entry.cancel_and_wait().await;
             self.restore_if_empty(entry.restore).await;
         }
     }
@@ -826,19 +841,12 @@ impl AgyAccountManager {
     ///
     /// 切成功后丢掉进行中的「添加账号」：钥匙串已经换成切过去的号，轮询会把它误当成新登录。
     /// 开始加号时的原登录已收回（已收录的更新了副本，没收录的写进了 stash），钥匙串也不再是
-    /// 空的，丢掉不会弄丢登录。切换失败时不动，取消或超时仍能写回原登录。
+    /// 空的，丢掉不会弄丢登录。ACP 必须在写入前停止；切换失败时保留 pending 的恢复记录，
+    /// 取消或超时仍能写回原登录。
     pub async fn switch_to(&self, account_id: &str) -> Result<(), AppError> {
+        let _transition = self.login_transition.lock().await;
         self.switch_to_inner(account_id).await?;
-        let stale: Vec<PendingLogin> = self
-            .pending
-            .lock()
-            .await
-            .drain()
-            .map(|(_, entry)| entry)
-            .collect();
-        for entry in stale {
-            entry.cancel();
-        }
+        self.pending.lock().await.clear();
         Ok(())
     }
 
@@ -858,6 +866,12 @@ impl AgyAccountManager {
                 "这个账号的登录已失效，请重新添加",
                 "This account's sign-in has expired. Add it again.",
             ));
+        }
+
+        // 先校验目标，再等旧 ACP 完全退出，避免它在写入/核验/同步期间覆盖目标凭据。
+        // 失败时仍保留终端登录的 restore；不能提前 drain 丢掉恢复原登录的机会。
+        for entry in self.pending.lock().await.values() {
+            entry.cancel_and_wait().await;
         }
 
         // 切走前先收回钥匙串里那份：已收录的号更新副本，没收录的（含用户删过的）只暂存，

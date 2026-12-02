@@ -82,6 +82,12 @@ impl RunningAcpLogin {
     pub fn cancel(&self) {
         let _ = self.cancel_tx.send(true);
     }
+
+    /// 等待持有进程的任务完成清理；不能只发取消通知就开始改写钥匙串。
+    pub(crate) async fn cancel_and_wait(&self) {
+        self.cancel();
+        self.cancel_tx.closed().await;
+    }
 }
 
 impl Drop for RunningAcpLogin {
@@ -93,11 +99,24 @@ impl Drop for RunningAcpLogin {
 struct ChildTreeGuard(Option<Box<dyn ChildWrapper>>);
 
 impl ChildTreeGuard {
+    async fn wait_for_parent(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        // wrap_acp_command 只在原生 Child 外加一层 ProcessGroup / JobObject。
+        // 先等父进程，再显式清理整个组，避免后代占着管道或 JobObject 阻止流程结束。
+        self.0
+            .as_mut()
+            .expect("child present")
+            .inner_mut()
+            .wait()
+            .await
+    }
+
     async fn kill_and_wait(&mut self) {
-        if let Some(mut child) = self.0.take() {
+        if let Some(child) = self.0.as_mut() {
             let _ = child.start_kill();
             let _ = child.wait().await;
         }
+        // 等待期间保留 guard 所有权，future 被取消时 Drop 仍会清理进程组。
+        self.0 = None;
     }
 }
 
@@ -169,9 +188,12 @@ pub async fn supports_acp_login(bin: &Path) -> bool {
         let mut stdout_pipe = guard.0.as_mut().expect("child present").stdout().take();
         let mut stderr_pipe = guard.0.as_mut().expect("child present").stderr().take();
 
-        let child = guard.0.as_mut().expect("child present");
         let (status, stdout, stderr) = try_join3(
-            child.wait(),
+            async {
+                let status = guard.wait_for_parent().await?;
+                guard.kill_and_wait().await;
+                Ok::<_, std::io::Error>(status)
+            },
             read_to_end(&mut stdout_pipe),
             read_to_end(&mut stderr_pipe),
         )
@@ -179,7 +201,6 @@ pub async fn supports_acp_login(bin: &Path) -> bool {
 
         drop(stdout_pipe);
         drop(stderr_pipe);
-        guard.0 = None;
         Ok::<_, std::io::Error>((status, stdout, stderr))
     })
     .await;
@@ -638,14 +659,9 @@ impl RunningAcpLogin {
         let parsed_url = match read_result {
             Ok(Ok(Some(parsed))) => parsed,
             Ok(Ok(None)) | Ok(Err(())) => {
-                // 进程在给出链接前提前退出：立刻回收并给出安全提示（不泄漏原始输出）
-                if let Some(mut child) = guard.0.take() {
-                    let status = child.wait().await.ok();
-                    log::warn!(
-                        "[AgyAcpLogin] agy acp --login 在给出登录链接前退出 (exit={:?})",
-                        status.and_then(|s| s.code())
-                    );
-                }
+                // stdout 关闭或读取失败不代表进程退出，必须先杀掉进程组再等待。
+                guard.kill_and_wait().await;
+                log::warn!("[AgyAcpLogin] agy acp --login 在给出登录链接前关闭输出");
                 return Err(AppError::localized(
                     "agy.account.acp_no_auth_url",
                     "Antigravity CLI 未返回有效的登录链接，请确认 agy 版本或重试",
@@ -675,8 +691,7 @@ impl RunningAcpLogin {
 
         tokio::spawn(async move {
             let outcome = tokio::select! {
-                status = guard.0.as_mut().expect("child present").wait() => {
-                    drop(guard.0.take());
+                status = guard.wait_for_parent() => {
                     match status {
                         Ok(s) if s.success() => AcpLoginExit {
                             success: true,
@@ -709,7 +724,6 @@ impl RunningAcpLogin {
                     }
                 }
                 _ = wait_for_cancel(&mut cancel_rx) => {
-                    guard.kill_and_wait().await;
                     AcpLoginExit {
                         success: false,
                         message: AppError::localized(
@@ -721,7 +735,6 @@ impl RunningAcpLogin {
                     }
                 }
                 _ = tokio::time::sleep(timeout) => {
-                    guard.kill_and_wait().await;
                     AcpLoginExit {
                         success: false,
                         message: AppError::localized(
@@ -733,8 +746,12 @@ impl RunningAcpLogin {
                     }
                 }
             };
+            // 正常退出、失败、取消和超时都清理后代；保留父进程的真实退出结果。
+            guard.kill_and_wait().await;
             *stdin_for_waiter.lock().await = None;
             let _ = done_tx.send(outcome);
+            // cancel_and_wait 的完成信号，必须晚于进程回收与 stdin 关闭。
+            drop(cancel_rx);
         });
 
         Ok(Self {
