@@ -689,7 +689,12 @@ describe("buildAdditiveSections", () => {
   it("splits added and available providers and keeps OMO to one at a time", () => {
     const omo = provider("omo", { category: "omo" });
     const otherOmo = provider("omo-2", { category: "omo" });
-    const actions = additiveActions();
+    const actions = {
+      add: vi.fn(),
+      remove: vi.fn(),
+      disableOmo: vi.fn(),
+      setDefault: vi.fn(),
+    };
     const sections = buildAdditiveSections({
       app: "opencode",
       t,
@@ -725,7 +730,12 @@ describe("buildAdditiveSections", () => {
         models: [{ id: "m-1", name: "Model 1" }, { id: "m-2" }],
       },
     });
-    const actions = additiveActions();
+    const actions = {
+      add: vi.fn(),
+      remove: vi.fn(),
+      disableOmo: vi.fn(),
+      setDefault: vi.fn(),
+    };
     const sections = buildAdditiveSections({
       app: "openclaw",
       t,
@@ -765,7 +775,12 @@ describe("buildAdditiveSections", () => {
 
   it("lets OpenCode set the top-level default model without blocking removal", () => {
     const multi = provider("multi");
-    const actions = additiveActions();
+    const actions = {
+      add: vi.fn(),
+      remove: vi.fn(),
+      disableOmo: vi.fn(),
+      setDefault: vi.fn(),
+    };
     const sections = buildAdditiveSections({
       app: "opencode",
       t,
@@ -861,7 +876,12 @@ describe("buildAdditiveSections", () => {
 
   it("puts Hermes set-default in the more menu like other additive apps", () => {
     const other = provider("other");
-    const actions = additiveActions();
+    const actions = {
+      add: vi.fn(),
+      remove: vi.fn(),
+      disableOmo: vi.fn(),
+      setDefault: vi.fn(),
+    };
     const sections = buildAdditiveSections({
       app: "hermes",
       t,
@@ -945,7 +965,12 @@ describe("buildAdditiveSections", () => {
     const current = provider("current");
     const other = provider("other");
     const saved = provider("saved");
-    const actions = additiveActions();
+    const actions = {
+      add: vi.fn(),
+      remove: vi.fn(),
+      disableOmo: vi.fn(),
+      setDefault: vi.fn(),
+    };
     const sections = buildAdditiveSections({
       app: "kimi",
       t,
@@ -1290,5 +1315,62 @@ describe("Antigravity switch cards", () => {
     ]);
     button(sections, "official", "switch").onClick();
     expect(input.actions.switchDirect).toHaveBeenCalledWith(official);
+  });
+});
+
+describe("buildAdditiveSections with aggregationManaged", () => {
+  it("renders one flat section with no added/available split or add/remove buttons", () => {
+    const aggRelay = provider("universal-opencode-u1", {
+      settingsConfig: { models: { "gpt-4o": { name: "gpt-4o" } } },
+    });
+    const aggBackup = provider("agg-opencode-claude-p1", {
+      settingsConfig: { models: { "claude-sonnet-4": { name: "Sonnet" } } },
+    });
+    const actions = {
+      add: vi.fn(),
+      remove: vi.fn(),
+      disableOmo: vi.fn(),
+      setDefault: vi.fn(),
+    };
+    const sections = buildAdditiveSections({
+      app: "opencode",
+      t,
+      providers: [aggRelay, aggBackup],
+      isInConfig: () => false,
+      aggregationManaged: true,
+      defaultModel: { providerId: "universal-opencode-u1", model: "gpt-4o" },
+      defaultModelOptions: (p) =>
+        Object.keys(
+          (p.settingsConfig as { models?: Record<string, unknown> }).models ??
+            {},
+        ).map((id) => ({ id })),
+      actions,
+    });
+
+    expect(sections).toHaveLength(1);
+    expect(sections[0].key).toBe("all");
+    expect(sections[0].title).toBeUndefined();
+    expect(sections[0].items.map((entry) => entry.provider.id)).toEqual([
+      "universal-opencode-u1",
+      "agg-opencode-claude-p1",
+    ]);
+    expect(item(sections, "universal-opencode-u1")).toMatchObject({
+      tone: "direct",
+      status: { label: "providerCard.status.default" },
+      buttons: [],
+    });
+    expect(item(sections, "agg-opencode-claude-p1").buttons).toEqual([]);
+    expect(
+      item(sections, "agg-opencode-claude-p1").chips.map((c) => c.key),
+    ).toContain("aggregation");
+    const setDefault = item(sections, "agg-opencode-claude-p1").menuItems?.find(
+      (m) => m.key === "setDefault",
+    );
+    expect(setDefault).toBeDefined();
+    setDefault?.onSelect();
+    expect(actions.setDefault).toHaveBeenCalledWith(
+      aggBackup,
+      "claude-sonnet-4",
+    );
   });
 });

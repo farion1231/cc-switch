@@ -328,18 +328,18 @@ fn mode_names_follow_the_v7_terms_in_every_language() {
     let zh = zh();
     assert_eq!(
         (zh.header_direct, zh.mode_route, zh.mode_stack),
-        ("直连", "路由", "聚合")
+        ("直连", "故障转移", "聚合")
     );
-    assert_eq!(zh.header_failover, "路由 · 故障转移开启中");
+    assert_eq!(zh.header_failover, "故障转移 · 队列开启中");
     let tw = TrayTexts::from_language("zh-TW");
     assert_eq!((tw.header_direct, tw.mode_stack), ("直連", "聚合"));
     let en = en();
     assert_eq!(
         (en.header_direct, en.mode_route, en.mode_stack),
-        ("Direct", "Routing", "Aggregation")
+        ("Direct", "Failover", "Aggregation")
     );
     let ja = TrayTexts::from_language("ja");
-    assert_eq!(ja.mode_route, "ルーティング");
+    assert_eq!(ja.mode_route, "フェイルオーバー");
     for texts in [zh, tw, en, ja] {
         // 托盘不用 emoji 表达状态（Windows 菜单里彩色 emoji 会变成单色轮廓）。
         for text in [
@@ -1931,9 +1931,9 @@ fn route_submenu_disables_official_plans_with_the_reason() {
         vec![entry("or", "OpenRouter"), official],
     );
     let menu = model(&[], &[app]);
-    assert_eq!(text_of(&menu[2]), "Grok Build · 路由 · OpenRouter");
+    assert_eq!(text_of(&menu[2]), "Grok Build · 故障转移 · OpenRouter");
     let children = children_of(&menu, &AppType::GrokBuild);
-    assert_eq!(text_of(&children[0]), "路由");
+    assert_eq!(text_of(&children[0]), "故障转移");
     assert!(
         matches!(&children[2], TrayEntry::Item { enabled: false, text, .. }
         if text == "xAI Official（官方订阅不经过路由）")
@@ -1956,7 +1956,7 @@ fn failover_submenu_is_read_only_and_lists_only_the_queue() {
     assert_eq!(
         texts_of(&children),
         [
-            "路由 · 故障转移开启中",
+            "故障转移 · 队列开启中",
             "按队列自动选择，要调整请到应用页",
             "1. DeepSeek",
             "2. 智谱 GLM Coding Plan",
@@ -2035,7 +2035,10 @@ fn desktop_uses_the_same_mode_rows_as_the_routing_apps() {
     );
     routed.current_id = Some("kimi".to_string());
     let menu = model(&[], &[routed]);
-    assert_eq!(text_of(&menu[2]), "Claude Desktop · 路由 · Kimi For Coding");
+    assert_eq!(
+        text_of(&menu[2]),
+        "Claude Desktop · 故障转移 · Kimi For Coding"
+    );
     let children = children_of(&menu, &AppType::ClaudeDesktop);
     assert!(
         matches!(&children[1], TrayEntry::Check { id, checked: true, .. } if id == "prov:claude-desktop:kimi")
@@ -2067,11 +2070,11 @@ fn service_down_shows_the_problem_row_and_needs_attention_instead_of_quota() {
     assert_eq!(text_of(&menu[2]), "打开 CC Switch");
     assert_eq!(
         text_of(&menu[4]),
-        "Claude Desktop · 路由 · Kimi For Coding · 需要处理"
+        "Claude Desktop · 故障转移 · Kimi For Coding · 需要处理"
     );
     // 子菜单和其他路由应用一样以模式标题开头，服务没在跑由顶部问题区说。
     let children = children_of(&menu, &AppType::ClaudeDesktop);
-    assert_eq!(text_of(&children[0]), "路由");
+    assert_eq!(text_of(&children[0]), "故障转移");
 }
 
 #[test]
@@ -2092,7 +2095,7 @@ fn problem_area_keeps_two_rows_then_says_how_many_more() {
         texts_of(&menu[..4]),
         [
             "路由服务没在运行（端口 15721）",
-            "Claude Code：上次的路由没能接上，已回到直连",
+            "Claude Code：上次的故障转移没能接上，已回到直连",
             "还有 1 个问题，打开 CC Switch 查看",
             "---"
         ]

@@ -108,6 +108,12 @@ interface ProviderListProps {
    * 与第一个分组标题同行
    */
   searchSlot?: HTMLElement | null;
+  /** 应用内部直连模式：仅允许官方登录，外部供应商引导至聚合页 */
+  officialOnly?: boolean;
+  /** 不支持官方登录的应用：仅展示通过聚合模式提供的供应商 */
+  aggregationOnly?: boolean;
+  onOpenAuthCenter?: () => void;
+  onOpenAggregation?: () => void;
 }
 
 export function ProviderList({
@@ -131,6 +137,10 @@ export function ProviderList({
   searchOpen,
   onSearchOpenChange,
   searchSlot,
+  officialOnly = false,
+  aggregationOnly = false,
+  onOpenAuthCenter,
+  onOpenAggregation,
 }: ProviderListProps) {
   const { t } = useTranslation();
   const { checkProvider, isChecking } = useStreamCheck(appId);
@@ -365,10 +375,14 @@ export function ProviderList({
 
   const searchKeyword = isSearchOpen ? searchTerm.trim().toLowerCase() : "";
 
-  // DSH 登录了 DeepSeek 账号时，「已添加」最前面画一张官方账号卡（不是供应商行，见 DshAccountCard）
-  const { data: dshAccount } = useDshAccountStatus(appId === "dsh");
+  // DSH 登录了 DeepSeek 账号时，「已添加」最前面画一张官方账号卡（聚合直管视图下已由上方 OfficialAccountsPanel 展示，不重复绘制）
+  const { data: dshAccount } = useDshAccountStatus(
+    appId === "dsh" && !aggregationOnly,
+  );
   const dshAccountCard =
-    appId === "dsh" && dshAccount?.signedIn ? dshAccount : null;
+    !aggregationOnly && appId === "dsh" && dshAccount?.signedIn
+      ? dshAccount
+      : null;
   const showDshAccountCard = Boolean(
     dshAccountCard &&
       (!searchKeyword ||
@@ -443,6 +457,7 @@ export function ProviderList({
       t,
       providers: filteredProviders,
       isInConfig,
+      aggregationManaged: aggregationOnly,
       currentOmoId,
       currentOmoSlimId,
       defaultModel:
@@ -503,6 +518,7 @@ export function ProviderList({
     t,
     sortedProviders,
     filteredProviders,
+    aggregationOnly,
     onSwitch,
     onOpenTerminal,
     openclawDefaultModel?.primary,
@@ -586,7 +602,10 @@ export function ProviderList({
     />
   );
 
-  if (isLoading || (isLiveMembershipPending && sortedProviders.length > 0)) {
+  if (
+    isLoading ||
+    (!aggregationOnly && isLiveMembershipPending && sortedProviders.length > 0)
+  ) {
     return (
       <div className="space-y-2">
         {[0, 1, 2].map((index) => (
@@ -607,8 +626,18 @@ export function ProviderList({
         {unreadableNotice}
         <ProviderEmptyState
           appId={appId}
-          onCreate={appHas(appId, "piFamily") ? undefined : onCreate}
+          officialOnly={officialOnly}
+          aggregationOnly={aggregationOnly}
+          onOpenAuthCenter={onOpenAuthCenter}
+          onOpenAggregation={onOpenAggregation}
+          onCreate={
+            officialOnly || aggregationOnly || appHas(appId, "piFamily")
+              ? undefined
+              : onCreate
+          }
           onImport={
+            officialOnly ||
+            aggregationOnly ||
             appHas(appId, "piFamily") ||
             appId === "mcode" ||
             appId === "kimi" ||
@@ -635,30 +664,55 @@ export function ProviderList({
     return provider.id === currentProviderId;
   };
 
-  const renderCard = (provider: Provider, presentation: CardPresentation) => (
-    <SortableProviderCard
-      key={provider.id}
-      provider={provider}
-      appId={appId}
-      presentation={presentation}
-      isCurrent={isCurrentFor(provider)}
-      onEdit={onEdit}
-      onDelete={onDelete}
-      onDuplicate={onDuplicate}
-      onConfigureUsage={
-        onConfigureUsage ? (item) => onConfigureUsage(item) : () => undefined
-      }
-      onOpenWebsite={onOpenWebsite}
-      // Copilot CLI 官方卡的「打开终端」已经是主按钮，「更多」菜单里不再重复
-      onOpenTerminal={
-        appId === "copilot" && isOfficialAccount(appId, provider)
-          ? undefined
-          : onOpenTerminal
-      }
-      onTest={handleTest}
-      isTesting={isChecking(provider.id)}
-    />
-  );
+  const renderCard = (provider: Provider, presentation: CardPresentation) => {
+    const isManagedAuthCard =
+      officialOnly &&
+      isOfficialAccount(appId, provider) &&
+      (appId === "claude" ||
+        appId === "codex" ||
+        appId === "agy" ||
+        appId === "grokbuild");
+    const effectivePresentation: CardPresentation = isManagedAuthCard
+      ? {
+          ...presentation,
+          editDisabledReason:
+            presentation.editDisabledReason ??
+            t("provider.managedInAuthCenterHint", {
+              defaultValue: "账号在授权中心管理",
+            }),
+          deleteDisabledReason:
+            presentation.deleteDisabledReason ??
+            t("provider.managedInAuthCenterHint", {
+              defaultValue: "账号在授权中心管理",
+            }),
+        }
+      : presentation;
+
+    return (
+      <SortableProviderCard
+        key={provider.id}
+        provider={provider}
+        appId={appId}
+        presentation={effectivePresentation}
+        isCurrent={isCurrentFor(provider)}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        onDuplicate={officialOnly ? undefined : onDuplicate}
+        onConfigureUsage={
+          onConfigureUsage ? (item) => onConfigureUsage(item) : () => undefined
+        }
+        onOpenWebsite={onOpenWebsite}
+        // Copilot CLI 官方卡的「打开终端」已经是主按钮，「更多」菜单里不再重复
+        onOpenTerminal={
+          appId === "copilot" && isOfficialAccount(appId, provider)
+            ? undefined
+            : onOpenTerminal
+        }
+        onTest={handleTest}
+        isTesting={isChecking(provider.id)}
+      />
+    );
+  };
 
   // 搜索框放在列表上方第一行的最右端，不盖住卡片、打开时卡片也不下移
   const searchField = (
@@ -815,7 +869,7 @@ interface SortableProviderCardProps {
   isCurrent: boolean;
   onEdit: (provider: Provider) => void;
   onDelete: (provider: Provider) => void;
-  onDuplicate: (provider: Provider) => void;
+  onDuplicate?: (provider: Provider) => void;
   onConfigureUsage: (provider: Provider) => void;
   onOpenWebsite: (url: string) => void;
   onOpenTerminal?: (provider: Provider) => void;

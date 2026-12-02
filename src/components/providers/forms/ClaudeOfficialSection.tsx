@@ -4,6 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { authApi } from "@/lib/api";
+import { resolveManagedAccountId } from "@/lib/authBinding";
+import { providersQueryOptions } from "@/lib/query/queries";
+import { isOfficialAccount } from "@/utils/providerCapabilities";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useManagedAuth } from "./hooks/useManagedAuth";
@@ -173,6 +176,17 @@ export const ClaudeOfficialSection: React.FC<ClaudeOfficialSectionProps> = ({
     refetchStatus,
   } = useManagedAuth("claude_official");
   const accountUsers = useManagedAccountUsers("claude_official", null);
+  const { data: claudeProvidersData } = useQuery({
+    ...providersQueryOptions("claude"),
+    staleTime: 30_000,
+  });
+  const activeClaudeProvider = claudeProvidersData?.currentProviderId
+    ? claudeProvidersData.providers[claudeProvidersData.currentProviderId]
+    : undefined;
+  const activeClaudeAccountId =
+    activeClaudeProvider && isOfficialAccount("claude", activeClaudeProvider)
+      ? resolveManagedAccountId(activeClaudeProvider.meta, "claude_official")
+      : null;
   const [removeTarget, setRemoveTarget] =
     React.useState<ManagedAccountRemoveTarget | null>(null);
 
@@ -233,7 +247,7 @@ export const ClaudeOfficialSection: React.FC<ClaudeOfficialSectionProps> = ({
       login: account.login,
       avatarUrl: account.avatar_url,
       details,
-      isDefault: false,
+      isDefault: activeClaudeAccountId === account.id,
       needsReauth,
       users: accountUsers([account.id]),
       quota: needsReauth ? undefined : (
@@ -287,6 +301,10 @@ export const ClaudeOfficialSection: React.FC<ClaudeOfficialSectionProps> = ({
       reauthOnlyWhenExpired
       // 用同一个账号再登录一次就会替换掉原来的登录
       onReauth={() => addAccount()}
+      defaultLabel={t("authCenter.inUseBy", {
+        app: "Claude Code",
+        defaultValue: "{{app}} 在用",
+      })}
       settingDefault={false}
       onRemove={(accountId, login) =>
         setRemoveTarget({ kind: "one", accountId, login })

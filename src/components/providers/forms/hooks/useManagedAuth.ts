@@ -425,6 +425,30 @@ export function useManagedAuth(
       }
       await refetchStatus();
       await queryClient.invalidateQueries({ queryKey });
+      if (authProvider === "codex_oauth") {
+        await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+      } else if (authProvider === "xai_oauth") {
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", "grokbuild"],
+        });
+      } else if (authProvider === "github_copilot") {
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", "copilot"],
+        });
+      } else if (authProvider === "codebuddy_oauth") {
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: ["providers", "codebuddy"],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["codebuddy-account-live"],
+          }),
+        ]);
+      } else if (authProvider === "workbuddy_account") {
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", "workbuddy"],
+        });
+      }
     },
     onError: (e) => {
       console.error("[ManagedAuth] Failed to set default account:", e);

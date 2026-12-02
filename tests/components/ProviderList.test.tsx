@@ -1591,4 +1591,51 @@ describe("ProviderList Component", () => {
     ).toBeInTheDocument();
     expect(screen.queryByTestId("dsh-account-card")).not.toBeInTheDocument();
   });
+
+  it("renders aggregationOnly additive apps in a flat list without Added/Available headings or add/remove buttons", async () => {
+    const p1 = createProvider({
+      id: "universalpiu1",
+      name: "Pi Relay",
+    });
+    const p2 = createProvider({
+      id: "aggpiclaudec1",
+      name: "Pi Backup",
+    });
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [p1, p2],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+
+    renderWithQueryClient(
+      <ProviderList
+        {...baseProps}
+        providers={{ universalpiu1: p1, aggpiclaudec1: p2 }}
+        appId="pi"
+        aggregationOnly
+      />,
+    );
+
+    expect(
+      await screen.findByTestId("provider-card-universalpiu1"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("provider-card-aggpiclaudec1"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("providerCard.section.added"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("providerCard.section.available"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "providerCard.action.add" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "providerCard.action.enable" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "providerCard.action.remove" }),
+    ).not.toBeInTheDocument();
+  });
 });

@@ -718,6 +718,13 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack_models: Option<Vec<ClaudeStackModel>>,
+    /// 是否在全局聚合中手动取消跨应用兼容；为 `true` 时自动全量同步会跳过该供应商。
+    #[serde(
+        rename = "aggregationDisabled",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub aggregation_disabled: Option<bool>,
 }
 
 /// Stack 模式下 Claude Code 供应商发布的一个模型。
@@ -806,10 +813,136 @@ impl ProviderManager {
 pub struct UniversalProviderApps {
     #[serde(default)]
     pub claude: bool,
+    #[serde(default, rename = "claudeDesktop", alias = "claude-desktop")]
+    pub claude_desktop: bool,
     #[serde(default)]
     pub codex: bool,
     #[serde(default)]
     pub gemini: bool,
+    #[serde(default)]
+    pub grokbuild: bool,
+    #[serde(default)]
+    pub opencode: bool,
+    #[serde(default)]
+    pub openclaw: bool,
+    #[serde(default)]
+    pub hermes: bool,
+    #[serde(default)]
+    pub pi: bool,
+    #[serde(default)]
+    pub omp: bool,
+    #[serde(default)]
+    pub mcode: bool,
+    #[serde(default)]
+    pub kimi: bool,
+    #[serde(default)]
+    pub dsh: bool,
+    #[serde(default)]
+    pub copilot: bool,
+    #[serde(default)]
+    pub workbuddy: bool,
+    #[serde(default)]
+    pub agy: bool,
+    #[serde(default)]
+    pub codebuddy: bool,
+    #[serde(default)]
+    pub zcode: bool,
+}
+
+impl UniversalProviderApps {
+    /// 所有兼容聚合分发的应用列表（覆盖全部 18 个应用）
+    pub const COMPATIBLE_APPS: [crate::app_config::AppType; 18] = [
+        crate::app_config::AppType::Claude,
+        crate::app_config::AppType::ClaudeDesktop,
+        crate::app_config::AppType::Codex,
+        crate::app_config::AppType::Gemini,
+        crate::app_config::AppType::GrokBuild,
+        crate::app_config::AppType::OpenCode,
+        crate::app_config::AppType::OpenClaw,
+        crate::app_config::AppType::Hermes,
+        crate::app_config::AppType::Pi,
+        crate::app_config::AppType::Omp,
+        crate::app_config::AppType::Mcode,
+        crate::app_config::AppType::Kimi,
+        crate::app_config::AppType::Dsh,
+        crate::app_config::AppType::Copilot,
+        crate::app_config::AppType::WorkBuddy,
+        crate::app_config::AppType::Agy,
+        crate::app_config::AppType::Codebuddy,
+        crate::app_config::AppType::ZCode,
+    ];
+
+    /// 启用全部兼容应用
+    pub fn all_compatible() -> Self {
+        Self {
+            claude: true,
+            claude_desktop: true,
+            codex: true,
+            gemini: true,
+            grokbuild: true,
+            opencode: true,
+            openclaw: true,
+            hermes: true,
+            pi: true,
+            omp: true,
+            mcode: true,
+            kimi: true,
+            dsh: true,
+            copilot: true,
+            workbuddy: true,
+            agy: true,
+            codebuddy: true,
+            zcode: true,
+        }
+    }
+
+    pub fn is_enabled_for(&self, app: &crate::app_config::AppType) -> bool {
+        use crate::app_config::AppType;
+        match app {
+            AppType::Claude => self.claude,
+            AppType::ClaudeDesktop => self.claude_desktop,
+            AppType::Codex => self.codex,
+            AppType::Gemini => self.gemini,
+            AppType::GrokBuild => self.grokbuild,
+            AppType::OpenCode => self.opencode,
+            AppType::OpenClaw => self.openclaw,
+            AppType::Hermes => self.hermes,
+            AppType::Pi => self.pi,
+            AppType::Omp => self.omp,
+            AppType::Mcode => self.mcode,
+            AppType::Kimi => self.kimi,
+            AppType::Dsh => self.dsh,
+            AppType::Copilot => self.copilot,
+            AppType::WorkBuddy => self.workbuddy,
+            AppType::Agy => self.agy,
+            AppType::Codebuddy => self.codebuddy,
+            AppType::ZCode => self.zcode,
+        }
+    }
+
+    pub fn set_enabled_for(&mut self, app: &crate::app_config::AppType, enabled: bool) {
+        use crate::app_config::AppType;
+        match app {
+            AppType::Claude => self.claude = enabled,
+            AppType::ClaudeDesktop => self.claude_desktop = enabled,
+            AppType::Codex => self.codex = enabled,
+            AppType::Gemini => self.gemini = enabled,
+            AppType::GrokBuild => self.grokbuild = enabled,
+            AppType::OpenCode => self.opencode = enabled,
+            AppType::OpenClaw => self.openclaw = enabled,
+            AppType::Hermes => self.hermes = enabled,
+            AppType::Pi => self.pi = enabled,
+            AppType::Omp => self.omp = enabled,
+            AppType::Mcode => self.mcode = enabled,
+            AppType::Kimi => self.kimi = enabled,
+            AppType::Dsh => self.dsh = enabled,
+            AppType::Copilot => self.copilot = enabled,
+            AppType::WorkBuddy => self.workbuddy = enabled,
+            AppType::Agy => self.agy = enabled,
+            AppType::Codebuddy => self.codebuddy = enabled,
+            AppType::ZCode => self.zcode = enabled,
+        }
+    }
 }
 
 /// Claude 模型配置
@@ -884,6 +1017,12 @@ pub struct UniversalProvider {
     /// 各应用的模型配置
     #[serde(default)]
     pub models: UniversalProviderModels,
+    /// 上游接口协议（"anthropic" | "openai_chat" | "openai_responses" | "gemini_native"）
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "apiFormat")]
+    pub api_format: Option<String>,
+    /// 聚合模式下附加发布的模型列表
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "extraModels")]
+    pub extra_models: Vec<String>,
     /// 网站链接
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "websiteUrl")]
@@ -911,6 +1050,55 @@ pub struct UniversalProvider {
     pub sort_index: Option<usize>,
 }
 
+/// 规范化 Anthropic 直连端点的 `base_url`（Anthropic SDK 会自行拼接 `/v1/messages`）。
+///
+/// 去除首尾空白与末尾 `/`；除非显式标记 `is_full_url == true`，否则同时剥离末尾的 `/v1`。
+pub(crate) fn normalize_anthropic_base_url(base_url: &str, is_full_url: bool) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if is_full_url {
+        return trimmed.to_string();
+    }
+    trimmed
+        .strip_suffix("/v1")
+        .unwrap_or(trimmed)
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// 规范化 OpenAI 兼容端点（Codex / GrokBuild 等）的 `base_url`。
+///
+/// 去除首尾空白与末尾 `/`；若误带 `/anthropic` 后缀则剥离；
+/// 若仅为纯 origin（不含路径）则补全 `/v1`，自定义路径前缀与已有 `/v1` 保持不变。
+pub(crate) fn normalize_openai_base_url(base_url: &str) -> String {
+    let mut trimmed = base_url.trim().trim_end_matches('/');
+    if let Some(stripped) = trimmed.strip_suffix("/anthropic") {
+        trimmed = stripped.trim_end_matches('/');
+    }
+    let origin_only = match trimmed.split_once("://") {
+        Some((_scheme, rest)) => !rest.contains('/'),
+        None => !trimmed.contains('/'),
+    };
+    if trimmed.ends_with("/v1") {
+        trimmed.to_string()
+    } else if origin_only {
+        format!("{trimmed}/v1")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// 规范化 Gemini 原生端点的 `base_url`。
+///
+/// 去除首尾空白与末尾 `/`，并剥离末尾的 `/v1` 或 `/anthropic`。
+pub(crate) fn normalize_gemini_base_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let stripped = trimmed
+        .strip_suffix("/v1")
+        .or_else(|| trimmed.strip_suffix("/anthropic"))
+        .unwrap_or(trimmed);
+    stripped.trim_end_matches('/').to_string()
+}
+
 impl UniversalProvider {
     /// 创建新的统一供应商
     pub fn new(
@@ -928,6 +1116,8 @@ impl UniversalProvider {
             base_url,
             api_key,
             models: UniversalProviderModels::default(),
+            api_format: None,
+            extra_models: Vec::new(),
             website_url: None,
             notes: None,
             icon: None,
@@ -938,7 +1128,24 @@ impl UniversalProvider {
         }
     }
 
-    /// 生成 Claude 供应商配置
+    /// 按目标应用原生格式生成投影后的元数据；若源未声明格式则保持 `api_format` 为空，避免影响旧同步路径的元数据对比。
+    fn projected_meta_with_format(&self, target_format: &str) -> Option<ProviderMeta> {
+        let mut meta = self.meta.clone();
+        let has_explicit_format = self
+            .api_format
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || meta
+                .as_ref()
+                .and_then(|m| m.api_format.as_deref())
+                .is_some_and(|s| !s.trim().is_empty());
+        if has_explicit_format {
+            meta.get_or_insert_with(Default::default).api_format = Some(target_format.to_string());
+        }
+        meta
+    }
+
+    /// 生成 Claude 供应商配置（始终转换为 Claude 直连可用的原生 Anthropic 格式）
     pub fn to_claude_provider(&self) -> Option<Provider> {
         if !self.apps.claude {
             return None;
@@ -958,9 +1165,16 @@ impl UniversalProvider {
             .and_then(|m| m.opus_model.clone())
             .unwrap_or_else(|| model.clone());
 
+        let is_full_url = self
+            .meta
+            .as_ref()
+            .and_then(|m| m.is_full_url)
+            .unwrap_or(false);
+        let claude_base_url = normalize_anthropic_base_url(&self.base_url, is_full_url);
+
         let settings_config = serde_json::json!({
             "env": {
-                "ANTHROPIC_BASE_URL": self.base_url,
+                "ANTHROPIC_BASE_URL": claude_base_url,
                 "ANTHROPIC_AUTH_TOKEN": self.api_key,
                 "ANTHROPIC_MODEL": model,
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL": haiku,
@@ -968,6 +1182,26 @@ impl UniversalProvider {
                 "ANTHROPIC_DEFAULT_OPUS_MODEL": opus,
             }
         });
+
+        let mut meta = self.projected_meta_with_format("anthropic");
+        if !self.extra_models.is_empty() {
+            let mut stack_models: Vec<ClaudeStackModel> = vec![ClaudeStackModel {
+                model: model.clone(),
+                display_name: None,
+                one_m: false,
+            }];
+            for extra in &self.extra_models {
+                let trimmed = extra.trim();
+                if !trimmed.is_empty() && !stack_models.iter().any(|m| m.model == trimmed) {
+                    stack_models.push(ClaudeStackModel {
+                        model: trimmed.to_string(),
+                        display_name: None,
+                        one_m: false,
+                    });
+                }
+            }
+            meta.get_or_insert_with(Default::default).stack_models = Some(stack_models);
+        }
 
         Some(Provider {
             id: format!("universal-claude-{}", self.id),
@@ -978,14 +1212,14 @@ impl UniversalProvider {
             created_at: self.created_at,
             sort_index: self.sort_index,
             notes: self.notes.clone(),
-            meta: self.meta.clone(),
+            meta,
             icon: self.icon.clone(),
             icon_color: self.icon_color.clone(),
             in_failover_queue: false,
         })
     }
 
-    /// 生成 Codex 供应商配置
+    /// 生成 Codex 供应商配置（始终转换为 Codex 直连可用的 Responses 格式）
     pub fn to_codex_provider(&self) -> Option<Provider> {
         if !self.apps.codex {
             return None;
@@ -999,19 +1233,8 @@ impl UniversalProvider {
             .and_then(|m| m.reasoning_effort.clone())
             .unwrap_or_else(|| "high".to_string());
 
-        // Codex/OpenAI 的 base_url 既可能是纯 origin（需要补 /v1），也可能包含自定义前缀（不应强行补版本）
-        let base_trimmed = self.base_url.trim_end_matches('/');
-        let origin_only = match base_trimmed.split_once("://") {
-            Some((_scheme, rest)) => !rest.contains('/'),
-            None => !base_trimmed.contains('/'),
-        };
-        let codex_base_url = if base_trimmed.ends_with("/v1") {
-            base_trimmed.to_string()
-        } else if origin_only {
-            format!("{base_trimmed}/v1")
-        } else {
-            base_trimmed.to_string()
-        };
+        let codex_base_url = normalize_openai_base_url(&self.base_url);
+        let wire_api = "responses";
 
         // 生成 Codex 的 config.toml 内容
         let config_toml = format!(
@@ -1022,16 +1245,30 @@ model_reasoning_effort = "{reasoning_effort}"
 [model_providers.custom]
 name = "NewAPI"
 base_url = "{codex_base_url}"
-wire_api = "responses"
+wire_api = "{wire_api}"
 requires_openai_auth = true"#
         );
 
-        let settings_config = serde_json::json!({
-            "auth": {
+        let mut settings_map = serde_json::Map::new();
+        settings_map.insert(
+            "auth".to_string(),
+            serde_json::json!({
                 "OPENAI_API_KEY": self.api_key
-            },
-            "config": config_toml
-        });
+            }),
+        );
+        settings_map.insert("config".to_string(), serde_json::json!(config_toml));
+        if !self.extra_models.is_empty() {
+            let primary = config_toml
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("model = "))
+                .map(|v| v.trim().trim_matches('"'));
+            if let Some(catalog) = build_codex_model_catalog(primary, &self.extra_models) {
+                settings_map.insert("modelCatalog".to_string(), catalog);
+            }
+        }
+        let settings_config = serde_json::Value::Object(settings_map);
+
+        let meta = self.projected_meta_with_format("openai_responses");
 
         Some(Provider {
             id: format!("universal-codex-{}", self.id),
@@ -1042,14 +1279,14 @@ requires_openai_auth = true"#
             created_at: self.created_at,
             sort_index: self.sort_index,
             notes: self.notes.clone(),
-            meta: self.meta.clone(),
+            meta,
             icon: self.icon.clone(),
             icon_color: self.icon_color.clone(),
             in_failover_queue: false,
         })
     }
 
-    /// 生成 Gemini 供应商配置
+    /// 生成 Gemini 供应商配置（始终转换为 Gemini 直连可用的原生格式）
     pub fn to_gemini_provider(&self) -> Option<Provider> {
         if !self.apps.gemini {
             return None;
@@ -1059,14 +1296,17 @@ requires_openai_auth = true"#
         let model = models
             .and_then(|m| m.model.clone())
             .unwrap_or_else(|| "gemini-2.5-pro".to_string());
+        let gemini_base_url = normalize_gemini_base_url(&self.base_url);
 
         let settings_config = serde_json::json!({
             "env": {
-                "GOOGLE_GEMINI_BASE_URL": self.base_url,
+                "GOOGLE_GEMINI_BASE_URL": gemini_base_url,
                 "GEMINI_API_KEY": self.api_key,
                 "GEMINI_MODEL": model,
             }
         });
+
+        let meta = self.projected_meta_with_format("gemini_native");
 
         Some(Provider {
             id: format!("universal-gemini-{}", self.id),
@@ -1077,7 +1317,7 @@ requires_openai_auth = true"#
             created_at: self.created_at,
             sort_index: self.sort_index,
             notes: self.notes.clone(),
-            meta: self.meta.clone(),
+            meta,
             icon: self.icon.clone(),
             icon_color: self.icon_color.clone(),
             in_failover_queue: false,
@@ -1098,6 +1338,29 @@ pub enum OpenCodeConfigFormat {
 
 /// OpenCode 供应商的 settings_config 结构
 ///
+/// 为 Codex 多模型配置构建 `settings_config.modelCatalog` 对象（`{ "models": [...] }`，去重保序）
+pub fn build_codex_model_catalog(
+    primary: Option<&str>,
+    extras: &[String],
+) -> Option<serde_json::Value> {
+    let mut seen = std::collections::HashSet::new();
+    let mut catalog = Vec::new();
+    for raw in primary.into_iter().chain(extras.iter().map(|s| s.as_str())) {
+        let model = raw.trim();
+        if !model.is_empty() && seen.insert(model.to_string()) {
+            catalog.push(serde_json::json!({
+                "model": model,
+                "displayName": model
+            }));
+        }
+    }
+    if catalog.is_empty() {
+        None
+    } else {
+        Some(serde_json::json!({ "models": catalog }))
+    }
+}
+
 /// OpenCode 使用 AI SDK 包名来指定供应商类型，与其他应用的配置格式不同。
 /// 配置示例：
 /// ```json
@@ -1782,6 +2045,78 @@ mod tests {
 
         assert!(toml.contains("base_url = \"https://example.com/openai\""));
         assert!(!toml.contains("https://example.com/openai/v1"));
+    }
+
+    #[test]
+    fn universal_projections_convert_openai_chat_to_each_app_native_direct_format() {
+        let mut p = UniversalProvider::new(
+            "u-fmt".to_string(),
+            "Gateway".to_string(),
+            "custom_gateway".to_string(),
+            "https://api.example.com/v1".to_string(),
+            "sk-test".to_string(),
+        );
+        p.api_format = Some("openai_chat".to_string());
+        p.apps.codex = true;
+        p.apps.claude = true;
+        p.apps.gemini = true;
+
+        let codex = p.to_codex_provider().expect("codex provider");
+        assert_eq!(
+            codex.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+            Some("openai_responses")
+        );
+        let codex_toml = codex
+            .settings_config
+            .get("config")
+            .and_then(|v| v.as_str())
+            .expect("codex config toml");
+        assert!(codex_toml.contains("wire_api = \"responses\""));
+        assert!(codex_toml.contains("base_url = \"https://api.example.com/v1\""));
+
+        let claude = p.to_claude_provider().expect("claude provider");
+        assert_eq!(
+            claude.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+            Some("anthropic")
+        );
+        assert_eq!(
+            claude
+                .settings_config
+                .pointer("/env/ANTHROPIC_BASE_URL")
+                .and_then(|v| v.as_str()),
+            Some("https://api.example.com")
+        );
+
+        let gemini = p.to_gemini_provider().expect("gemini provider");
+        assert_eq!(
+            gemini.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+            Some("gemini_native")
+        );
+        assert_eq!(
+            gemini
+                .settings_config
+                .pointer("/env/GOOGLE_GEMINI_BASE_URL")
+                .and_then(|v| v.as_str()),
+            Some("https://api.example.com")
+        );
+
+        // /anthropic 后缀传入 Codex 与 Gemini 时自动规范化
+        p.base_url = "https://api.example.com/anthropic/".to_string();
+        let codex_from_ant = p.to_codex_provider().expect("codex provider");
+        let codex_ant_toml = codex_from_ant
+            .settings_config
+            .get("config")
+            .and_then(|v| v.as_str())
+            .expect("codex config toml");
+        assert!(codex_ant_toml.contains("base_url = \"https://api.example.com/v1\""));
+        let gemini_from_ant = p.to_gemini_provider().expect("gemini provider");
+        assert_eq!(
+            gemini_from_ant
+                .settings_config
+                .pointer("/env/GOOGLE_GEMINI_BASE_URL")
+                .and_then(|v| v.as_str()),
+            Some("https://api.example.com")
+        );
     }
 
     // ── resolve_usage_credentials (per-app credential extraction) ──
