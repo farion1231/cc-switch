@@ -1,12 +1,14 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ClaudeAccountSelect,
   ClaudeBoundAccountLine,
   ClaudeOfficialSection,
 } from "@/components/providers/forms/ClaudeOfficialSection";
+import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
@@ -434,5 +436,40 @@ describe("ClaudeOfficialSection", () => {
     // 额度查询关着的卡不写套餐
     expect(screen.getAllByText("· Pro")).toHaveLength(1);
     expect(screen.getByText("额度关了")).toBeInTheDocument();
+  });
+
+  it("marks the account bound to the current active claude official provider as in use", async () => {
+    const auth = baseAuth();
+    auth.accounts = [
+      account("acc-a:org", "alice@example.com"),
+      account("acc-b:org", "bob@example.com"),
+    ];
+    mocks.useManagedAuth.mockReturnValue(auth);
+
+    server.use(
+      http.post("http://tauri.local/get_providers", () =>
+        HttpResponse.json({
+          "claude-acc-b": {
+            id: "claude-acc-b",
+            name: "Claude Official (bob)",
+            category: "official",
+            settingsConfig: {},
+            meta: {
+              authBinding: {
+                source: "managed_account",
+                authProvider: "claude_official",
+                accountId: "acc-b:org",
+              },
+            },
+          },
+        }),
+      ),
+      http.post("http://tauri.local/get_current_provider", () =>
+        HttpResponse.json("claude-acc-b"),
+      ),
+    );
+
+    renderSection();
+    expect(await screen.findByText("Claude Code 在用")).toBeInTheDocument();
   });
 });

@@ -6,6 +6,7 @@ import type { AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
 import { proxyKeys } from "@/lib/query/proxy";
+import { invalidateAgyLoginCaches } from "@/lib/query/subscription";
 import type { AppMode } from "@/types/proxy";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 
@@ -29,11 +30,33 @@ export function useModeActions(app: AppId) {
     : "";
 
   const refresh = useCallback(async () => {
-    await Promise.all([
+    const tasks: Promise<unknown>[] = [
       queryClient.invalidateQueries({ queryKey: proxyKeys.status }),
       queryClient.invalidateQueries({ queryKey: proxyKeys.takeoverStatus }),
       queryClient.invalidateQueries({ queryKey: ["providers", app] }),
-    ]);
+    ];
+    if (app === "agy") {
+      tasks.push(invalidateAgyLoginCaches(queryClient));
+    } else if (app === "codex") {
+      tasks.push(
+        queryClient.invalidateQueries({
+          queryKey: ["managed-auth-status", "codex_oauth"],
+        }),
+      );
+    } else if (app === "grokbuild") {
+      tasks.push(
+        queryClient.invalidateQueries({
+          queryKey: ["managed-auth-status", "xai_oauth"],
+        }),
+      );
+    } else if (app === "claude") {
+      tasks.push(
+        queryClient.invalidateQueries({
+          queryKey: ["managed-auth-status", "claude_official"],
+        }),
+      );
+    }
+    await Promise.all(tasks);
     providersApi.updateTrayMenu().catch(() => undefined);
   }, [app, queryClient]);
 

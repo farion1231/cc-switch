@@ -95,10 +95,15 @@ export async function invalidateAgyQuotaCaches(
  */
 export async function invalidateAgyLoginCaches(queryClient: QueryClient) {
   await resetAgyNotFoundQuotas(queryClient);
-  // 先刷新当前登录号，再按最新的当前号失效额度缓存。
-  await queryClient.invalidateQueries({
-    queryKey: agyAuthStatusQuery.queryKey,
-  });
+  // 先刷新当前登录号，再按最新的当前号失效额度缓存，并同步 agy 应用页缓存。
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: agyAuthStatusQuery.queryKey,
+    }),
+    queryClient.invalidateQueries({
+      queryKey: ["providers", "agy"],
+    }),
+  ]);
   const statusState = queryClient.getQueryState<ManagedAuthStatus>(
     agyAuthStatusQuery.queryKey,
   );

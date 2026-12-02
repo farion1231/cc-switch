@@ -110,7 +110,12 @@ function buildSyntheticAuthProvider(
           auth: { OPENAI_API_KEY: null },
           config: "",
         }
-      : {};
+      : app === "grokbuild"
+        ? {
+            auth: {},
+            config: "",
+          }
+        : {};
   return {
     id: `${SYNTHETIC_AUTH_PREFIX}${authProvider}_${accountId}`,
     name: login,
@@ -158,7 +163,10 @@ export function SwitchModePanel({
       modeView.mode === "stack")
       ? modeView.mode
       : "direct";
-  const directId = modeView?.directProviderId ?? null;
+  const rawDirectId =
+    modeView !== undefined
+      ? modeView.directProviderId
+      : currentProviderId || null;
   const routeId = modeView?.routeProviderId ?? null;
   const view: AppMode = "direct";
 
@@ -167,9 +175,11 @@ export function SwitchModePanel({
       ? "claude_official"
       : app === "codex"
         ? "codex_oauth"
-        : app === "agy" && canSwitchAgyAccount()
-          ? "agy_oauth"
-          : null;
+        : app === "grokbuild"
+          ? "xai_oauth"
+          : app === "agy" && canSwitchAgyAccount()
+            ? "agy_oauth"
+            : null;
 
   const { data: authStatus, isPending: isAuthPending } =
     useQuery<ManagedAuthStatus>({
@@ -208,13 +218,27 @@ export function SwitchModePanel({
           out[synthetic.id] = synthetic;
         }
       }
-      // Antigravity 原生登录卡可能尚未收录进授权中心：若授权中心无账号则保留本机未绑定官方卡
-      if (managedAuthProvider === "agy_oauth" && accounts.length === 0) {
+      // Antigravity / Grok CLI 原生登录卡可能尚未收录进授权中心：若授权中心无账号则保留本机未绑定官方卡
+      if (
+        (managedAuthProvider === "agy_oauth" ||
+          managedAuthProvider === "xai_oauth") &&
+        accounts.length === 0
+      ) {
         for (const [id, provider] of Object.entries(providers)) {
           if (isOfficialAccount(app, provider)) {
             out[id] = provider;
           }
         }
+      }
+      // Claude 原生默认登录（~/.claude）可能作为当前直连官方卡与托管账号共存：保持它可见
+      if (
+        managedAuthProvider === "claude_official" &&
+        rawDirectId &&
+        providers[rawDirectId] &&
+        isOfficialAccount(app, providers[rawDirectId]) &&
+        !out[rawDirectId]
+      ) {
+        out[rawDirectId] = providers[rawDirectId];
       }
       return out;
     }
@@ -225,7 +249,7 @@ export function SwitchModePanel({
       }
     }
     return out;
-  }, [providers, app, managedAuthProvider, authStatus]);
+  }, [providers, app, managedAuthProvider, authStatus, rawDirectId]);
 
   const aggregationProviders = useMemo(() => {
     const out: Record<string, Provider> = {};
@@ -247,21 +271,77 @@ export function SwitchModePanel({
     [providers, officialProviders],
   );
 
+  const defaultAuthCardId = useMemo(() => {
+    const defaultAccountId = authStatus?.default_account_id;
+    if (!managedAuthProvider || !defaultAccountId) return null;
+    const match = Object.values(officialProviders).find(
+      (provider) =>
+        resolveManagedAccountId(provider.meta, managedAuthProvider) ===
+        defaultAccountId,
+    );
+    return match?.id ?? null;
+  }, [authStatus?.default_account_id, managedAuthProvider, officialProviders]);
+
+  const effectiveDirectId = useMemo(() => {
+    const rawDirectProvider = rawDirectId ? providers[rawDirectId] : undefined;
+    const rawDirectDisplayed = Boolean(
+      rawDirectId && displayedProviders[rawDirectId],
+    );
+    const rawDirectIsThirdParty = Boolean(
+      rawDirectProvider && !isOfficialAccount(app, rawDirectProvider),
+    );
+
+    if (rawDirectDisplayed && rawDirectIsThirdParty) {
+      return rawDirectId;
+    }
+
+    if (managedAuthProvider === "agy_oauth") {
+      if (!rawDirectIsThirdParty && defaultAuthCardId) {
+        return defaultAuthCardId;
+      }
+      return rawDirectDisplayed ? rawDirectId : null;
+    }
+
+    if (
+      managedAuthProvider === "codex_oauth" ||
+      managedAuthProvider === "xai_oauth"
+    ) {
+      if (rawDirectDisplayed) {
+        return rawDirectId;
+      }
+      if (!rawDirectIsThirdParty && defaultAuthCardId) {
+        return defaultAuthCardId;
+      }
+    }
+
+    return rawDirectId;
+  }, [
+    app,
+    defaultAuthCardId,
+    displayedProviders,
+    managedAuthProvider,
+    providers,
+    rawDirectId,
+  ]);
+
   const fallbackDirectId = useMemo(() => {
-    if (directId && officialProviders[directId]) return directId;
+    if (effectiveDirectId && officialProviders[effectiveDirectId])
+      return effectiveDirectId;
     const firstOfficial = Object.keys(officialProviders)[0];
     if (firstOfficial) return firstOfficial;
-    if (directId && displayedProviders[directId]) return directId;
-    if (directId && providers[directId]) return directId;
+    if (effectiveDirectId && displayedProviders[effectiveDirectId])
+      return effectiveDirectId;
+    if (effectiveDirectId && providers[effectiveDirectId])
+      return effectiveDirectId;
     return (
       Object.values(providers).find((provider) =>
         isOfficialAccount(app, provider),
       )?.id ??
       Object.keys(aggregationProviders)[0] ??
-      directId
+      effectiveDirectId
     );
   }, [
-    directId,
+    effectiveDirectId,
     officialProviders,
     displayedProviders,
     aggregationProviders,
@@ -293,7 +373,7 @@ export function SwitchModePanel({
   const [staleDismissed, setStaleDismissed] = useState<string | null>(null);
   useEffect(() => {
     setStaleDismissed(null);
-  }, [app, active, directId, routeId, stack?.staleClients?.auth]);
+  }, [app, active, effectiveDirectId, routeId, stack?.staleClients?.auth]);
   const staleRevision = stack?.staleRevision ?? "";
 
   // 供应商还没加载完时先等着，到了再弹
@@ -400,7 +480,7 @@ export function SwitchModePanel({
   const switchMode = {
     active,
     view,
-    directId,
+    directId: effectiveDirectId,
     routeId,
     failoverOn,
     queue: queueIds,
@@ -680,7 +760,11 @@ export function SwitchModePanel({
               : undefined
           }
           providers={displayedProviders}
-          currentProviderId={currentProviderId}
+          currentProviderId={
+            active === "direct"
+              ? (effectiveDirectId ?? "")
+              : (routeId ?? currentProviderId)
+          }
           appId={app}
           isLoading={
             isLoading || (Boolean(managedAuthProvider) && isAuthPending)
@@ -722,14 +806,14 @@ export function SwitchModePanel({
           if (target && isSyntheticAuthProviderId(target.id)) {
             const real = await materializeProvider(target);
             await modeActions.exitToDirect({
-              directProviderId: fallbackDirectId,
+              directProviderId: rawDirectId,
               useProviderId: real.id,
               providerName: real.name,
             });
             return;
           }
           await modeActions.exitToDirect({
-            directProviderId: fallbackDirectId,
+            directProviderId: rawDirectId,
             useProviderId,
             providerName: nameOf(targetId),
           });

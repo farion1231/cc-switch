@@ -23,8 +23,16 @@ vi.mock("sonner", () => ({
 
 // 只关心模式层：卡片画成按钮，按 presentation 的 key 找；「更多」菜单里的项加 menu- 前缀
 vi.mock("@/components/providers/ProviderCard", () => ({
-  ProviderCard: ({ provider, presentation }: any) => (
-    <div data-testid={`card-${provider.id}`}>
+  ProviderCard: ({ provider, presentation, isCurrent }: any) => (
+    <div
+      data-testid={`card-${provider.id}`}
+      data-current={String(Boolean(isCurrent))}
+    >
+      {presentation.status && (
+        <span data-testid={`status-${provider.id}`}>
+          {presentation.status.label}
+        </span>
+      )}
       {presentation.buttons.map((button: any) => (
         <button
           key={button.key}
@@ -88,7 +96,11 @@ function mockMode(
 }
 
 function mockAuthAccounts(
-  authProvider: "claude_official" | "codex_oauth" | "agy_oauth",
+  authProvider:
+    | "claude_official"
+    | "codex_oauth"
+    | "agy_oauth"
+    | "xai_oauth",
   accounts: Array<{ id: string; login: string }>,
   defaultAccountId: string | null = accounts[0]?.id ?? null,
 ) {
@@ -153,7 +165,11 @@ beforeEach(() => {
 
 const boundOfficial = (
   id: string,
-  authProvider: "claude_official" | "codex_oauth",
+  authProvider:
+    | "claude_official"
+    | "codex_oauth"
+    | "agy_oauth"
+    | "xai_oauth",
   accountId: string,
 ): Provider => ({
   ...provider(id, true),
@@ -655,5 +671,155 @@ describe("SwitchModePanel — aggregation-synced external providers", () => {
       await screen.findByTestId("card-__auth_agy_oauth_agy-1"),
     ).toBeInTheDocument();
     expect(screen.getByTestId("card-universal-agy-u1")).toBeInTheDocument();
+  });
+
+  it("shows inUse badge for agy_oauth active account when directProviderId is null", async () => {
+    mockMode("direct", null, null);
+    mockAuthAccounts(
+      "agy_oauth",
+      [
+        { id: "agy-1", login: "alice@gmail.com" },
+        { id: "agy-2", login: "bob@gmail.com" },
+      ],
+      "agy-1",
+    );
+    renderPanel("agy", {
+      "universal-agy-u1": provider("universal-agy-u1", false),
+    });
+
+    expect(
+      await screen.findByTestId("status-__auth_agy_oauth_agy-1"),
+    ).toHaveTextContent("providerCard.status.inUse");
+    expect(
+      screen.getByTestId("card-__auth_agy_oauth_agy-1"),
+    ).toHaveAttribute("data-current", "true");
+    expect(
+      screen.queryByTestId("switch-__auth_agy_oauth_agy-1"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("switch-__auth_agy_oauth_agy-2"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows inUse badge for agy_oauth active account when directProviderId is unbound agy-official", async () => {
+    mockMode("direct", null, "agy-official");
+    mockAuthAccounts(
+      "agy_oauth",
+      [{ id: "agy-1", login: "alice@gmail.com" }],
+      "agy-1",
+    );
+    renderPanel("agy", {
+      "agy-official": provider("agy-official", true),
+    });
+
+    expect(
+      await screen.findByTestId("status-__auth_agy_oauth_agy-1"),
+    ).toHaveTextContent("providerCard.status.inUse");
+    expect(screen.queryByTestId("card-agy-official")).not.toBeInTheDocument();
+  });
+
+  it("follows agy_oauth keychain default account even when DB directProviderId points to an older bound card", async () => {
+    mockMode("direct", null, "agy_oauth-agy-1");
+    mockAuthAccounts(
+      "agy_oauth",
+      [
+        { id: "agy-1", login: "alice@gmail.com" },
+        { id: "agy-2", login: "bob@gmail.com" },
+      ],
+      "agy-2",
+    );
+    renderPanel("agy", {
+      "agy_oauth-agy-1": boundOfficial("agy_oauth-agy-1", "agy_oauth", "agy-1"),
+    });
+
+    expect(
+      await screen.findByTestId("status-__auth_agy_oauth_agy-2"),
+    ).toHaveTextContent("providerCard.status.inUse");
+    expect(screen.getByTestId("switch-agy_oauth-agy-1")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("status-agy_oauth-agy-1"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps inUse badge on aggregation gateway in agy when directProviderId is the gateway", async () => {
+    mockMode("direct", null, "universal-agy-u1");
+    mockAuthAccounts(
+      "agy_oauth",
+      [{ id: "agy-1", login: "alice@gmail.com" }],
+      "agy-1",
+    );
+    renderPanel("agy", {
+      "universal-agy-u1": provider("universal-agy-u1", false),
+    });
+
+    expect(
+      await screen.findByTestId("status-universal-agy-u1"),
+    ).toHaveTextContent("providerCard.status.inUse");
+    expect(
+      screen.getByTestId("switch-__auth_agy_oauth_agy-1"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("status-__auth_agy_oauth_agy-1"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows inUse badge for codex_oauth default account when directProviderId is null or unbound codex-official", async () => {
+    mockMode("direct", null, "codex-official");
+    mockAuthAccounts(
+      "codex_oauth",
+      [{ id: "acc-1", login: "alice@openai.com" }],
+      "acc-1",
+    );
+    renderPanel("codex", {
+      "codex-official": provider("codex-official", true),
+    });
+
+    expect(
+      await screen.findByTestId("status-__auth_codex_oauth_acc-1"),
+    ).toHaveTextContent("providerCard.status.inUse");
+
+    mockMode("direct", null, null);
+    renderPanel("codex", {});
+    expect(
+      await screen.findByTestId("status-__auth_codex_oauth_acc-1"),
+    ).toHaveTextContent("providerCard.status.inUse");
+  });
+
+  it("shows inUse badge for xai_oauth default account in grokbuild when directProviderId is null", async () => {
+    mockMode("direct", null, null);
+    mockAuthAccounts(
+      "xai_oauth",
+      [{ id: "xai-1", login: "grok@x.ai" }],
+      "xai-1",
+    );
+    renderPanel("grokbuild", {
+      "universal-grokbuild-u1": provider("universal-grokbuild-u1", false),
+    });
+
+    expect(
+      await screen.findByTestId("status-__auth_xai_oauth_xai-1"),
+    ).toHaveTextContent("providerCard.status.inUse");
+    expect(
+      screen.getByTestId("card-universal-grokbuild-u1"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps unbound active claude-official card visible with inUse badge alongside claude_official accounts", async () => {
+    mockMode("direct", null, "claude-official");
+    mockAuthAccounts(
+      "claude_official",
+      [{ id: "claude-1", login: "alice@anthropic.com" }],
+      null,
+    );
+    renderPanel("claude", {
+      "claude-official": provider("claude-official", true),
+    });
+
+    expect(
+      await screen.findByTestId("status-claude-official"),
+    ).toHaveTextContent("providerCard.status.inUse");
+    expect(
+      screen.getByTestId("card-__auth_claude_official_claude-1"),
+    ).toBeInTheDocument();
   });
 });

@@ -5921,6 +5921,10 @@ impl ProviderService {
             .filter(|id| !id.is_empty())
     }
 
+    pub(crate) fn managed_xai_oauth_account_id(provider: &Provider) -> Option<String> {
+        grok_direct::bound_account(provider)
+    }
+
     fn normalize_provider_if_claude(app_type: &AppType, provider: &mut Provider) {
         if matches!(app_type, AppType::Claude) {
             let mut v = provider.settings_config.clone();

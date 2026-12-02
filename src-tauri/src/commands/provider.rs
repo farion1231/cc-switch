@@ -226,6 +226,44 @@ pub fn switch_provider_test_hook(
     switch_provider_internal(state, app_type, id)
 }
 
+async fn sync_default_account_after_provider_switch(
+    state: &AppState,
+    app_type: &AppType,
+    id: &str,
+) {
+    match app_type {
+        AppType::Codex => {
+            if let Ok(Some(provider)) = state.db.get_provider_by_id(id, app_type) {
+                if let Some(account_id) = ProviderService::managed_codex_oauth_account_id(&provider)
+                {
+                    if let Err(err) = state
+                        .codex_oauth_manager
+                        .set_default_account(&account_id)
+                        .await
+                    {
+                        log::warn!(
+                            "[CodexOAuth] Failed to sync default account {account_id} after provider switch: {err}"
+                        );
+                    }
+                }
+            }
+        }
+        AppType::GrokBuild => {
+            if let Ok(Some(provider)) = state.db.get_provider_by_id(id, app_type) {
+                if let Some(account_id) = ProviderService::managed_xai_oauth_account_id(&provider) {
+                    let xai = state.xai_oauth_manager.write().await;
+                    if let Err(err) = xai.set_default_account(&account_id).await {
+                        log::warn!(
+                            "[XaiOAuth] Failed to sync default account {account_id} after provider switch: {err}"
+                        );
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 #[tauri::command]
 pub async fn switch_provider(
     app_handle: tauri::AppHandle,
@@ -234,22 +272,28 @@ pub async fn switch_provider(
 ) -> Result<SwitchResult, String> {
     let app_type = AppType::from_str(&app)?;
     let handle = app_handle.clone();
+    let app_for_blocking = app_type.clone();
+    let id_for_blocking = id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let state = handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
-        if app_type == AppType::Agy {
+        if app_for_blocking == AppType::Agy {
             return agy_direct::switch_with_login(
                 state.inner(),
                 &handle.state::<AgyAccountState>().0,
-                &id,
+                &id_for_blocking,
             )
             .map_err(|e| e.to_string());
         }
-        switch_provider_internal(state.inner(), app_type, &id).map_err(|e| e.to_string())
+        switch_provider_internal(state.inner(), app_for_blocking, &id_for_blocking)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("供应商切换任务执行失败: {e}"))??;
+    if let Some(state) = app_handle.try_state::<AppState>() {
+        sync_default_account_after_provider_switch(state.inner(), &app_type, &id).await;
+    }
     Ok(result)
 }
 
@@ -1350,5 +1394,77 @@ mod native_query_credentials_tests {
                 "sk-provider".to_string()
             )
         );
+    }
+}
+
+#[cfg(test)]
+mod switch_default_account_sync_tests {
+    use super::sync_default_account_after_provider_switch;
+    use crate::app_config::AppType;
+    use crate::database::Database;
+    use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
+    use crate::store::AppState;
+    use crate::test_support::TestHome;
+    use serde_json::json;
+    use serial_test::serial;
+    use std::sync::Arc;
+
+    #[test]
+    #[serial]
+    fn sync_default_account_after_provider_switch_updates_codex_default() {
+        let _home = TestHome::new();
+        let db = Arc::new(Database::memory().expect("create memory db"));
+        let state = AppState::new(db.clone());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build runtime");
+        rt.block_on(async {
+            state
+                .codex_oauth_manager
+                .add_test_account_with_user_identity("acct-a", "access-a", "alice@openai.com")
+                .await;
+            state
+                .codex_oauth_manager
+                .add_test_account_with_user_identity("acct-b", "access-b", "bob@openai.com")
+                .await;
+            state
+                .codex_oauth_manager
+                .set_default_account("acct-a")
+                .await
+                .unwrap();
+
+            let mut official_b = Provider::with_id(
+                "codex_oauth-acct-b".to_string(),
+                "bob@openai.com".to_string(),
+                json!({ "auth": { "OPENAI_API_KEY": null }, "config": "" }),
+                Some("official".to_string()),
+            );
+            official_b.meta = Some(ProviderMeta {
+                auth_binding: Some(AuthBinding {
+                    source: AuthBindingSource::ManagedAccount,
+                    auth_provider: Some("codex_oauth".to_string()),
+                    account_id: Some("acct-b".to_string()),
+                }),
+                ..Default::default()
+            });
+            db.save_provider(&AppType::Codex, &official_b).unwrap();
+
+            sync_default_account_after_provider_switch(
+                &state,
+                &AppType::Codex,
+                "codex_oauth-acct-b",
+            )
+            .await;
+
+            assert_eq!(
+                state
+                    .codex_oauth_manager
+                    .default_account_id()
+                    .await
+                    .as_deref(),
+                Some("acct-b")
+            );
+        });
     }
 }

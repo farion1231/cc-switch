@@ -385,6 +385,29 @@ export const useSwitchProviderMutation = (appId: AppId) => {
           queryKey: ["managed-auth-status", "claude_official"],
         });
       }
+      if (appId === "agy") {
+        await invalidateAgyLoginCaches(queryClient);
+      }
+      if (appId === "codex") {
+        await queryClient.invalidateQueries({
+          queryKey: ["managed-auth-status", "codex_oauth"],
+        });
+      }
+      if (appId === "grokbuild") {
+        await queryClient.invalidateQueries({
+          queryKey: ["managed-auth-status", "xai_oauth"],
+        });
+      }
+      if (appId === "kimi") {
+        await queryClient.invalidateQueries({
+          queryKey: ["kimi-oauth-status"],
+        });
+      }
+      if (appId === "mcode") {
+        await queryClient.invalidateQueries({
+          queryKey: ["mcode-oauth-status"],
+        });
+      }
       if (appId === "claude-desktop") {
         await queryClient.invalidateQueries({ queryKey: proxyKeys.status });
         await queryClient.invalidateQueries({
