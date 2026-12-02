@@ -1140,6 +1140,34 @@ pub(crate) fn real_agy_bin() -> Option<PathBuf> {
     )
 }
 
+/// Runtime actions honor the Apps CLI policy without accepting stale installer shims.
+pub(crate) fn agy_bin_for_cc_switch() -> Result<Option<PathBuf>, String> {
+    let (_, disabled) = crate::settings::cli_installation_policy("agy");
+    let deadline =
+        crate::commands::CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(10)));
+    let mut eligible = |path: &Path| {
+        (!cfg!(windows)
+            || path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
+            && is_real_binary(path)
+            && crate::commands::agy_installation_is_runnable(path, deadline)
+    };
+    match crate::commands::locate_cli_for_cc_switch_typed("agy", deadline, &mut eligible) {
+        Ok(path) => Ok(Some(path)),
+        Err(crate::commands::CliLookupError::Missing) => Ok(real_agy_bin().filter(|path| {
+            let real = path.canonicalize().ok();
+            !disabled.iter().any(|saved| {
+                crate::settings::matches_cli_installation(saved, path, real.as_deref())
+            }) && eligible(path)
+        })),
+        Err(error) => Err(format!(
+            "{}; select an enabled CLI in Apps",
+            error.into_message("agy")
+        )),
+    }
+}
+
 /// Windows 上不在 PATH 里的安装位置（GUI 进程的 PATH 常缺用户级条目）：
 /// install.ps1 装到 `%LOCALAPPDATA%\agy\bin`；只装了桌面版时 `agy.exe` 在
 /// `%USERPROFILE%\.gemini\bin`，安装器不把它加进 PATH（#10105）。
