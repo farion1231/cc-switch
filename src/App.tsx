@@ -133,7 +133,7 @@ import {
   useDisableCurrentOmoSlim,
 } from "@/lib/query/omo";
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
-import { refreshAdditiveLiveState as refreshAdditiveLiveStateFor } from "@/lib/query/additiveLiveState";
+import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
@@ -486,6 +486,12 @@ function App() {
     } finally {
       await queryClient.invalidateQueries({ queryKey: ["providers", app] });
     }
+    await providersApi.updateTrayMenu().catch((error) => {
+      console.error(
+        "Failed to update tray menu after adding provider to config",
+        error,
+      );
+    });
     toast.success(
       t("notifications.addToConfigSuccess", { defaultValue: "已添加到配置" }),
       { closeButton: true },
@@ -539,9 +545,8 @@ function App() {
             await queryClient.invalidateQueries({
               queryKey: ["providers", event.appType],
             });
-            if (event.appType === "pi") {
-              await invalidatePiProviderCaches(queryClient);
-            }
+            // 托盘里添加累加式应用的供应商时，主界面的「已添加」也要跟上
+            await refreshAdditiveLiveState(queryClient, event.appType);
             if (event.appType === "claude") {
               // 托盘切卡、应用项目同样可能把默认登录收成新账号
               await invalidateClaudeOfficialLoginCaches(queryClient);
@@ -1120,10 +1125,6 @@ function App() {
     await updateProvider(provider, originalId, editorSave);
   };
 
-  // 累加式应用的「已添加」和「默认」都现读客户端文件，移除前后重读一遍
-  const refreshAdditiveLiveState = (app: AppId) =>
-    refreshAdditiveLiveStateFor(queryClient, app);
-
   const handleConfirmAction = async () => {
     if (!confirmAction) return;
     const { provider, action } = confirmAction;
@@ -1142,14 +1143,22 @@ function App() {
               ? translateKimiProviderMutationError(detail, t)
               : "") || detail;
         // 默认模型可能在客户端里改过、页面还是旧的：失败了也重读，让「默认」和移除按钮跟上
-        void refreshAdditiveLiveState(activeApp).catch(() => undefined);
+        void refreshAdditiveLiveState(queryClient, activeApp).catch(
+          () => undefined,
+        );
         toast.error(t("notifications.removeFromConfigFailed"), {
           description: description || t("common.unknown"),
           closeButton: true,
         });
         return;
       }
-      await refreshAdditiveLiveState(activeApp);
+      await refreshAdditiveLiveState(queryClient, activeApp);
+      await providersApi.updateTrayMenu().catch((error) => {
+        console.error(
+          "Failed to update tray menu after removing provider from config",
+          error,
+        );
+      });
       toast.success(
         appHas(activeApp, "piFamily")
           ? t(`${activeApp}.provider.removed`, {

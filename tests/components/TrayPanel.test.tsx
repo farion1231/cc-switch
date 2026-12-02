@@ -67,6 +67,7 @@ const state: TrayPanelState = {
       mode: "Direct",
       modeKind: "direct",
       header: null,
+      checkedText: null,
       attention: null,
       quota: null,
       addId: null,
@@ -759,6 +760,49 @@ describe("TrayPanel window layout", () => {
     vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
     renderPanel();
     await screen.findByRole("button", { name: "Claude Code default" });
+  });
+
+  it("labels the checked row of an additive app as added, not in use", async () => {
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          app: "opencode",
+          name: "OpenCode",
+          current: null,
+          mode: "1 added",
+          checkedText: "Added",
+          rows: [
+            {
+              kind: "provider",
+              id: "prov:opencode:a",
+              text: "Alpha",
+              enabled: true,
+              checked: true,
+              provider: {
+                name: "Alpha",
+                hint: null,
+                icon: null,
+                iconColor: null,
+                quota: null,
+              },
+            },
+          ],
+        },
+      ],
+    });
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+    const row = await screen.findByRole("button", {
+      name: "OpenCode 1 added",
+    });
+
+    fireEvent.click(row);
+    await paint();
+
+    expect(screen.getByText("Added")).toBeVisible();
+    expect(screen.queryByText("In use")).not.toBeInTheDocument();
   });
 
   it("opens Windows top/left taskbars toward the opposite edges", async () => {
