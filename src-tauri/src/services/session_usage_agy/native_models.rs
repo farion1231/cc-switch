@@ -316,8 +316,13 @@ fn read_missing_usage(
     exported: &HashSet<u64>,
 ) -> rusqlite::Result<Vec<RecoveredStep>> {
     let tx = conn.transaction()?;
+    // A build without these tables/columns has nothing to recover; deferring would
+    // re-read the whole transcript on every sync.
     let mut query =
-        tx.prepare("SELECT idx, metadata FROM steps WHERE step_type=15 AND status=3")?;
+        match tx.prepare("SELECT idx, metadata FROM steps WHERE step_type=15 AND status=3") {
+            Err(error) if is_schema_gap(&error) => return Ok(Vec::new()),
+            query => query?,
+        };
     let mut rows = query.query([])?;
     let mut recovered = Vec::new();
     while let Some(row) = rows.next()? {
@@ -363,13 +368,16 @@ fn read_missing_usage(
                     continue;
                 }
             }
-            tx.prepare_cached("SELECT data FROM gen_metadata WHERE idx=?1")?
-                .query_row([reference.index], |row| {
-                    let data: Vec<u8> = row.get(0)?;
-                    Ok(generation_of(&data))
-                })
-                .optional()?
-                .unwrap_or_default()
+            match tx.prepare_cached("SELECT data FROM gen_metadata WHERE idx=?1") {
+                Err(error) if is_schema_gap(&error) => Generation::default(),
+                statement => statement?
+                    .query_row([reference.index], |row| {
+                        let data: Vec<u8> = row.get(0)?;
+                        Ok(generation_of(&data))
+                    })
+                    .optional()?
+                    .unwrap_or_default(),
+            }
         } else {
             Generation::default()
         };
@@ -381,6 +389,12 @@ fn read_missing_usage(
         });
     }
     Ok(recovered)
+}
+
+/// Prepare errors arrive as `SqliteFailure` or `SqlInputError` depending on the SQLite build.
+fn is_schema_gap(error: &rusqlite::Error) -> bool {
+    let message = error.to_string();
+    message.contains("no such table") || message.contains("no such column")
 }
 
 #[cfg(test)]
@@ -493,6 +507,26 @@ pub(super) fn test_timing(first_token_ms: i64, streaming_ms: i64) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_usage_treats_an_older_schema_as_nothing_to_recover() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);",
+        )
+        .unwrap();
+        drop(conn);
+        assert!(missing_usage(&path, "old", &HashSet::new())
+            .unwrap()
+            .is_empty());
+        // Unreadable databases still fail, so the sync defers instead of settling.
+        assert!(missing_usage(&dir.path().join("absent.db"), "absent", &HashSet::new()).is_err());
+    }
 
     #[test]
     fn orchestrator_native_aliases_use_generation_role_instead_of_generic_display() {
