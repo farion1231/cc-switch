@@ -9,7 +9,7 @@ use crate::live::engine::LiveFile;
 use crate::live::patch::WholeFile;
 use crate::live::project::claude::PROXY_TOKEN_PLACEHOLDER;
 use crate::mode::operation::{AppWrite, FileChange};
-use crate::mode::state::{mode_state, Contract, PendingTarget};
+use crate::mode::state::{mode_state, op, written, Contract, PendingTarget};
 use crate::provider::{Provider, ZCodeProviderConfig, ZCodeProviderOptions};
 use serde_json::{json, Value};
 
@@ -20,6 +20,8 @@ pub(crate) fn is_route_provider_id(id: &str) -> bool {
     id == ROUTE_PROVIDER_ID || id.starts_with(STACK_PREFIX)
 }
 
+const TOGGLE_EFFORT_MAP: &str = r#"reasoningLevel == "disabled" ? {"thinking":{"type":"disabled"}} : {"thinking":{"type":"adaptive"},"output_config":{"effort":reasoningLevel == "enabled" ? "high" : reasoningLevel}}"#;
+const AUTOMATIC_EFFORT_MAP: &str = "{}";
 const EFFORT_PATH: &[&str] = &["config", "optionSpecs", "reasoningLevel"];
 // ZCode evaluates this map for the selected tier. The Messages adapter reads both
 // fields: output_config.effort with thinking disabled would be forwarded as low.
@@ -48,9 +50,51 @@ pub(crate) fn prepare_upstream(provider: &mut Provider, requested: &str) {
         Some("openai-compatible") => "openai_chat",
         _ => "anthropic",
     };
+    let mut base = config
+        .pointer("/options/baseURL")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if !provider.uses_managed_account_auth() {
+        let meta = provider.meta.get_or_insert_with(Default::default);
+        meta.api_format = Some(format.into());
+        if let Some(headers) = config
+            .pointer("/options/headers")
+            .and_then(Value::as_object)
+        {
+            let overrides = meta
+                .local_proxy_request_overrides
+                .get_or_insert_with(Default::default);
+            for (key, value) in headers {
+                if overrides
+                    .headers
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case(key))
+                {
+                    continue;
+                }
+                if let Some(value) = value.as_str() {
+                    overrides.headers.insert(key.clone(), value.to_owned());
+                }
+            }
+        }
+        // The ZCode OpenAI SDK appends the operation to the supplied base path,
+        // including non-v1 gateways. Hand the forwarder the exact final URL.
+        if matches!(format, "openai_chat" | "openai_responses") {
+            if let Some(mut url) = base.as_deref().and_then(|s| url::Url::parse(s.trim()).ok()) {
+                let operation = if format == "openai_chat" {
+                    "chat/completions"
+                } else {
+                    "responses"
+                };
+                url.set_path(&format!("{}/{operation}", url.path().trim_end_matches('/')));
+                base = Some(url.into());
+                meta.is_full_url = Some(true);
+            }
+        }
+    }
     provider.settings_config = json!({
         "env": {
-            "ANTHROPIC_BASE_URL": config.pointer("/options/baseURL"),
+            "ANTHROPIC_BASE_URL": base,
             "ANTHROPIC_API_KEY": config.pointer("/options/apiKey"),
             "ANTHROPIC_MODEL": model,
         },
@@ -82,7 +126,7 @@ fn route_profile(url: &str, provider: &Provider) -> Result<ZCodeProviderConfig, 
     })
 }
 
-fn subscription_efforts(provider: &Provider, model: &str) -> Vec<String> {
+fn routed_efforts(provider: &Provider, model: &str) -> Vec<String> {
     use crate::proxy::providers::transform::{
         supports_max_reasoning_effort, supports_reasoning_effort,
     };
@@ -93,7 +137,12 @@ fn subscription_efforts(provider: &Provider, model: &str) -> Vec<String> {
     {
         // Only expose tiers the Messages → Responses converter can carry. Codex
         // Ultra is a client-side multi-agent alias, not an ordinary inference tier.
-        if (provider.is_xai_oauth() || provider.is_codex_oauth())
+        if (provider.is_xai_oauth()
+            || provider.is_codex_oauth()
+            || matches!(
+                provider.settings_config["kind"].as_str(),
+                Some("openai" | "openai-compatible")
+            ))
             && supports_reasoning_effort(model)
         {
             return declared
@@ -107,17 +156,40 @@ fn subscription_efforts(provider: &Provider, model: &str) -> Vec<String> {
                 .collect();
         }
     }
-    let levels = if provider.is_xai_oauth() {
-        // Grok 4.5 supports up to high; 4.6 and 4.7 add xhigh, including fast/build variants.
-        match model
-            .strip_prefix("grok-")
-            .and_then(|s| s.split('-').next())
+    let openai_wire = matches!(
+        provider.settings_config["kind"].as_str(),
+        Some("openai" | "openai-compatible")
+    );
+    if !openai_wire && !provider.uses_managed_account_auth() {
+        if let Some(variants) = provider.settings_config["models"][model]
+            .pointer("/reasoning/variants")
+            .and_then(Value::as_array)
         {
-            Some("4.5") => &STANDARD[..3],
-            Some("4.6" | "4.7") => &STANDARD[..4],
-            _ => return Vec::new(),
+            return variants
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|v| STANDARD.contains(v) || matches!(*v, "enabled" | "disabled"))
+                .map(str::to_owned)
+                .collect();
         }
-    } else if provider.is_codex_oauth() && supports_reasoning_effort(model) {
+    }
+    let normalized = model.to_ascii_lowercase();
+    let levels = if provider.is_xai_oauth() || (openai_wire && normalized.starts_with("grok-")) {
+        // Align fallback coverage with the wire converter. Explicit catalog tiers take precedence.
+        if !supports_reasoning_effort(model) {
+            return Vec::new();
+        }
+        if normalized
+            .strip_prefix("grok-4.")
+            .and_then(|s| s.split('-').next())
+            .and_then(|s| s.parse::<u32>().ok())
+            .is_some_and(|minor| minor >= 6)
+        {
+            &STANDARD[..4]
+        } else {
+            &STANDARD[..3]
+        }
+    } else if (provider.is_codex_oauth() || openai_wire) && supports_reasoning_effort(model) {
         if supports_max_reasoning_effort(model) {
             STANDARD
         } else {
@@ -142,7 +214,13 @@ fn publish_efforts(doc: &mut Value, id: &str, provider: &Provider, profile: &ZCo
             && rule
                 .pointer("/config/optionSpecs/reasoningLevel/map")
                 .and_then(Value::as_str)
-                == Some(EFFORT_MAP)
+                .is_some_and(|m| {
+                    m == EFFORT_MAP
+                        || m == TOGGLE_EFFORT_MAP
+                        || (m == AUTOMATIC_EFFORT_MAP
+                            && rule.pointer("/config/optionSpecs/reasoningLevel/values")
+                                == Some(&json!(["auto"])))
+                })
         {
             clear_leaf(rule, EFFORT_PATH);
             return rule.get("config").is_some();
@@ -150,10 +228,24 @@ fn publish_efforts(doc: &mut Value, id: &str, provider: &Provider, profile: &ZCo
         true
     });
     for model in profile.models.keys() {
-        let levels = subscription_efforts(provider, model);
-        if levels.is_empty() {
-            continue;
+        let mut levels = routed_efforts(provider, model);
+        if levels.is_empty()
+            && profile.models[model]
+                .reasoning
+                .as_ref()
+                .and_then(|r| r["enabled"].as_bool())
+                == Some(true)
+        {
+            levels = vec!["disabled".into(), "enabled".into()];
         }
+        let map = if levels
+            .iter()
+            .any(|v| matches!(v.as_str(), "disabled" | "enabled"))
+        {
+            TOGGLE_EFFORT_MAP
+        } else {
+            EFFORT_MAP
+        };
         let index = rules
             .iter()
             .position(|r| is_exact_model_rule(r, id, model))
@@ -161,11 +253,24 @@ fn publish_efforts(doc: &mut Value, id: &str, provider: &Provider, profile: &ZCo
                 rules.push(json!({"providerId":id, "modelId":model}));
                 rules.len() - 1
             });
-        set_leaf(
-            &mut rules[index],
-            EFFORT_PATH,
-            json!({"values":levels,"map": EFFORT_MAP}),
-        );
+        if !levels.is_empty() {
+            set_leaf(
+                &mut rules[index],
+                EFFORT_PATH,
+                json!({"values":levels,"map":map}),
+            );
+        } else if rules[index]
+            .pointer("/config/optionSpecs/reasoningLevel/values")
+            .is_none()
+        {
+            // A valid default selection must belong to the resolved list. For an
+            // unknown API, let the upstream choose its default without sending effort.
+            set_leaf(
+                &mut rules[index],
+                EFFORT_PATH,
+                json!({"values":["auto"],"map":AUTOMATIC_EFFORT_MAP}),
+            );
+        }
     }
 }
 
@@ -206,17 +311,18 @@ fn default_selection(
                 levels
                     .iter()
                     .find(|v| **v == "high")
+                    .or_else(|| levels.iter().find(|v| **v == "enabled"))
                     .or_else(|| levels.first())
                     .and_then(Value::as_str)
             }),
         None => old_level,
     }
-    .unwrap_or("enabled");
+    .unwrap_or("auto");
     let mut selection = previous
         .cloned()
         .unwrap_or_else(|| json!({"providerId":id,"modelId":model}));
     selection["providerId"] = json!(id);
-    selection["options"]["reasoningLevel"] = json!(level);
+    set_leaf(&mut selection, &["options", "reasoningLevel"], json!(level));
     selection
 }
 
@@ -267,7 +373,18 @@ pub(crate) fn write_route(
     op: &str,
     route: Option<(&str, &Provider)>,
     members: &[crate::mode::stack::Member],
+    pending: PendingTarget,
+) -> Result<bool, AppError> {
+    write_route_and_card(db, op, route, members, pending, None)
+}
+
+pub(crate) fn write_route_and_card(
+    db: &Database,
+    op: &str,
+    route: Option<(&str, &Provider)>,
+    members: &[crate::mode::stack::Member],
     mut pending: PendingTarget,
+    direct: Option<&Provider>,
 ) -> Result<bool, AppError> {
     let path = get_zcode_provider_config_path();
     with_zcode_file_lock(&path, || {
@@ -279,6 +396,12 @@ pub(crate) fn write_route(
             .unwrap_or_default();
         let before = read_zcode_provider_config()?;
         let mut doc = before.clone();
+        if let Some(card) = direct {
+            let config: ZCodeProviderConfig = serde_json::from_value(card.settings_config.clone())
+                .map_err(|e| AppError::Config(e.to_string()))?;
+            let rule = provider_config_to_rule(&card.id, &config);
+            upsert_provider_rule(&mut doc, &card.id, rule, Some(&config.models))?;
+        }
         let selection = doc.pointer("/config/defaultModelSelection").cloned();
         let selected_id = selection.as_ref().and_then(|s| s["providerId"].as_str());
         // Older single-route contracts predate the explicit ownership list.
@@ -300,6 +423,13 @@ pub(crate) fn write_route(
         let selected_owned = existing
             .iter()
             .any(|rule| owned(rule) && rule["providerId"].as_str() == selected_id);
+        let mut last_write = written(&write.store, "zcode")?.unwrap_or_default();
+        let resume = last_write.extra.remove("zcodeSelection");
+        let had_resume = resume.is_some();
+        let on_attach = resume.as_ref().filter(|_| op == op::ATTACH);
+        let remembered = on_attach
+            .filter(|record| record.get("native") == selection.as_ref())
+            .and_then(|record| record.get("managed"));
         let cards = published_profiles(route, members)?;
 
         for rule in existing.iter().filter(|rule| owned(rule)) {
@@ -337,16 +467,20 @@ pub(crate) fn write_route(
                 upsert_provider_rule(&mut doc, id, rule.clone(), Some(&profile.models))?;
                 publish_efforts(&mut doc, id, provider, profile);
                 contract_rules.push(rule);
-                if selected_id == Some(id) && selected_id != Some(previous_default) {
+                if (selected_id == Some(id) && selected_id != Some(previous_default))
+                    || remembered.is_some_and(|s| s["providerId"] == *id)
+                {
                     chosen = card;
                 }
             }
-            if old.is_none() || selected_owned {
+            if selected_owned || (old.is_none() && (on_attach.is_none() || remembered.is_some())) {
                 doc["config"]["defaultModelSelection"] = default_selection(
                     &doc,
                     &chosen.id,
                     &chosen.profile,
-                    selection.as_ref().filter(|_| selected_owned),
+                    remembered
+                        .filter(|s| s["providerId"] == chosen.id)
+                        .or_else(|| selection.as_ref().filter(|_| selected_owned)),
                 );
             }
             if old.is_none() {
@@ -369,6 +503,19 @@ pub(crate) fn write_route(
             if let Some(previous) = restore.get("selection") {
                 doc["config"]["defaultModelSelection"] = previous.clone();
             }
+        }
+        if op == op::DETACH && old.is_some() {
+            let mut record = json!({});
+            if selected_owned {
+                record["managed"] = json!(selection);
+            }
+            if let Some(native) = doc.pointer("/config/defaultModelSelection") {
+                record["native"] = native.clone();
+            }
+            last_write.extra.insert("zcodeSelection".into(), record);
+        }
+        if had_resume || last_write.extra.contains_key("zcodeSelection") {
+            pending.written = Some(last_write);
         }
         let empty = json!({"schemaVersion":1,"config":{"providerConfigRules":{"providerRules":[]},
             "modelConfigRules":{"providerModelRules":[],"manualProviderModelRules":[]}}});
@@ -396,6 +543,64 @@ pub(crate) fn write_route(
 mod tests {
     use super::*;
     use crate::proxy::providers::transform_responses::anthropic_to_responses;
+
+    #[test]
+    fn api_key_routes_use_the_configured_protocol_and_a_selectable_default() {
+        for (kind, model, base, operation, level) in [
+            (
+                "openai-compatible",
+                "grok-4.6",
+                "https://api.x.ai/v1",
+                "chat/completions",
+                "high",
+            ),
+            (
+                "openai",
+                "custom-model",
+                "https://example.org/api/v4",
+                "responses",
+                "auto",
+            ),
+            (
+                "openai-compatible",
+                "GROK-4.8",
+                "https://example.org/v1beta/openai",
+                "chat/completions",
+                "high",
+            ),
+        ] {
+            let mut card = Provider::with_id(
+                "sub".into(),
+                "Gateway".into(),
+                json!({"kind":kind,"models":{model:{}},"options":{"baseURL":base,"apiKey":"fixture","headers":{"X-Project":"example"}}}),
+                None,
+            );
+            let profile = route_profile("http://localhost/v1", &card).unwrap();
+            let mut doc = json!({});
+            let rule = provider_config_to_rule(ROUTE_PROVIDER_ID, &profile);
+            upsert_provider_rule(&mut doc, ROUTE_PROVIDER_ID, rule, Some(&profile.models)).unwrap();
+            publish_efforts(&mut doc, ROUTE_PROVIDER_ID, &card, &profile);
+            let bad = json!({"providerId":ROUTE_PROVIDER_ID,"modelId":model,"options":"malformed"});
+            let selection = default_selection(&doc, ROUTE_PROVIDER_ID, &profile, Some(&bad));
+            assert_eq!(selection["options"]["reasoningLevel"], level);
+            let levels = doc["config"]["modelConfigRules"]["providerModelRules"][0]["config"]
+                ["optionSpecs"]["reasoningLevel"]["values"]
+                .as_array()
+                .unwrap();
+            assert!(levels.contains(&json!(level)));
+            prepare_upstream(&mut card, model);
+            assert_eq!(
+                card.settings_config["env"]["ANTHROPIC_BASE_URL"],
+                format!("{base}/{operation}")
+            );
+            let meta = card.meta.unwrap();
+            assert_eq!(meta.is_full_url, Some(true));
+            assert_eq!(
+                meta.local_proxy_request_overrides.unwrap().headers["X-Project"],
+                "example"
+            );
+        }
+    }
 
     #[test]
     fn picker_and_responses_use_the_same_model_and_effort() {

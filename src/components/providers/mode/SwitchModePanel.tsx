@@ -300,7 +300,11 @@ export function SwitchModePanel({
   );
   const status =
     active === "direct"
-      ? { lead: t("mode.status.directLead"), value: nameOf(directId) }
+      ? {
+          lead: t("mode.status.directLead"),
+          value:
+            app === "zcode" ? t("zcode.nativeSelection") : nameOf(directId),
+        }
       : active === "route"
         ? {
             lead: t("mode.status.routeLead"),
@@ -584,7 +588,8 @@ export function SwitchModePanel({
                   "me-1 h-1.5 w-1.5 shrink-0 rounded-full",
                   (
                     active === "direct"
-                      ? Boolean(directId && providers[directId])
+                      ? app === "zcode" ||
+                        Boolean(directId && providers[directId])
                       : serviceRunning &&
                         modeView?.attached &&
                         Boolean(routeId && providers[routeId])

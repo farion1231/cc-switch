@@ -6840,12 +6840,13 @@ async fn zcode_route_preserves_native_providers_and_selection() {
     };
     let home = Home::new();
     let app = AppType::ZCode;
-    let row = Provider::with_id(
+    let mut row = Provider::with_id(
         "subscription".into(),
         "Account".into(),
-        json!({"kind":"openai","models":{"first":{}, "second":{}}}),
+        json!({"kind":"openai","models":{"gpt-6.2-astra":{"limit":{"context":872000}}, "second":{}}}),
         None,
     );
+    row.meta.get_or_insert_with(Default::default).provider_type = Some("codex_oauth".into());
     let state = state_with(app.clone(), &[row], "subscription").await;
     let path = get_zcode_provider_config_path();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -6881,14 +6882,32 @@ async fn zcode_route_preserves_native_providers_and_selection() {
     );
     assert_eq!(
         live["config"]["defaultModelSelection"]["options"]["reasoningLevel"],
-        "enabled"
+        "high"
     );
+    assert!(live["config"]["modelConfigRules"]["providerModelRules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(
+            |r| r.pointer("/config/properties/contextWindow") == Some(&json!(872000))
+                && r.pointer("/config/optionSpecs/reasoningLevel/values")
+                    .is_some()
+        ));
     assert!(!crate::zcode_config::get_providers()
         .unwrap()
         .contains_key(ROUTE_PROVIDER_ID));
     exit(&state, &app).await.unwrap();
     assert_eq!(read_zcode_provider_config().unwrap(), original);
     assert_eq!(fs::read(auth).unwrap(), b"native encrypted credentials");
+    fs::remove_file(&path).unwrap();
+    enter_with_route(&state, &app, false, Some("subscription"))
+        .await
+        .unwrap();
+    exit(&state, &app).await.unwrap();
+    assert!(
+        !path.exists(),
+        "a newly created, otherwise untouched file is removed"
+    );
     // A provider created by ZCode at the reserved ID must never be overwritten.
     let mut collision = original.clone();
     collision["config"]["providerConfigRules"]["providerRules"][0]["providerId"] =
@@ -6977,12 +6996,210 @@ async fn zcode_stack_pins_identical_models_to_the_selected_card() {
     assert_eq!(send(b.clone(), "unlisted").await.unwrap().status(), 400);
     ProviderService::delete(&state, app.clone(), "b").unwrap();
     assert!(!stack::is_member(&app, "b").unwrap());
+    assert_eq!(send(b.clone(), "shared").await.unwrap().status(), 400);
+    let mut replacement = make("b");
+    replacement.settings_config["options"]["apiKey"] = json!("replacement-account");
+    ProviderService::add(&state, app.clone(), replacement, false).unwrap();
+    set_stack_member(&state, &app, "b", true).await.unwrap();
     assert_eq!(send(b, "shared").await.unwrap().status(), 400);
+    let recreated = read_zcode_provider_config().unwrap();
+    let entry = recreated["config"]["providerConfigRules"]["providerRules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["providerName"] == "Subscription (b)")
+        .unwrap();
+    let new_url = format!(
+        "{}/messages",
+        entry["config"]["api"]["baseUrl"].as_str().unwrap()
+    );
+    assert_eq!(
+        send(new_url, "shared")
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["content"][0]["text"],
+        "replacement-account"
+    );
     enter_with_route(&state, &app, false, Some("a"))
         .await
         .unwrap();
     assert_eq!(send(a, "shared").await.unwrap().status(), 400);
     exit(&state, &app).await.unwrap();
     assert_eq!(read_zcode_provider_config().unwrap(), original);
+    server.abort();
+}
+
+#[tokio::test]
+#[serial]
+async fn zcode_resume_restores_member_model_and_effort_and_respects_native_edits() {
+    use crate::zcode_config::{get_zcode_provider_config_path, read_zcode_provider_config};
+    let _home = Home::new();
+    let app = AppType::ZCode;
+    let card = |id: &str| {
+        Provider::with_id(
+            id.into(),
+            id.into(),
+            json!({"kind":"openai","models":{"grok-4.6":{},"grok-4.7":{}},"options":{"baseURL":"https://api.x.ai/v1","apiKey":"fixture"}}),
+            None,
+        )
+    };
+    let state = state_with(app.clone(), &[card("a"), card("b")], "a").await;
+    set_stack_member(&state, &app, "b", true).await.unwrap();
+    enter_with_route(&state, &app, true, Some("a"))
+        .await
+        .unwrap();
+    let path = get_zcode_provider_config_path();
+    let mut doc = read_zcode_provider_config().unwrap();
+    let selected = json!({"providerId":"cc-switch-stack:b","modelId":"grok-4.7","options":{"reasoningLevel":"xhigh"}});
+    doc["config"]["defaultModelSelection"] = selected.clone();
+    fs::write(&path, doc.to_string()).unwrap();
+    detach_all(&state).await;
+    startup(&state).await;
+    assert_eq!(
+        read_zcode_provider_config().unwrap()["config"]["defaultModelSelection"],
+        selected
+    );
+    detach_all(&state).await;
+    let mut native = doc.clone();
+    native["config"]["providerConfigRules"]["providerRules"] =
+        json!([{"providerId":"local","enabled":true}]);
+    native["config"]["modelConfigRules"] =
+        json!({"providerModelRules":[],"manualProviderModelRules":[]});
+    native["config"]["defaultModelSelection"] = json!({"providerId":"local","modelId":"native"});
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, native.to_string()).unwrap();
+    startup(&state).await;
+    assert_eq!(
+        read_zcode_provider_config().unwrap()["config"]["defaultModelSelection"],
+        native["config"]["defaultModelSelection"]
+    );
+    exit(&state, &app).await.unwrap();
+    assert_eq!(read_zcode_provider_config().unwrap(), native);
+}
+
+#[tokio::test]
+#[serial]
+async fn zcode_failed_edit_restores_db_and_never_overwrites_a_native_namesake() {
+    use crate::zcode_config::{get_zcode_provider_config_path, read_zcode_provider_config};
+    let _home = Home::new();
+    let app = AppType::ZCode;
+    let mut row = Provider::with_id(
+        "sub".into(),
+        "Before".into(),
+        json!({"kind":"openai","models":{"gpt-6.2-astra":{}}}),
+        None,
+    );
+    row.meta.get_or_insert_with(Default::default).provider_type = Some("codex_oauth".into());
+    let state = state_with(app.clone(), &[row.clone()], "sub").await;
+    let path = get_zcode_provider_config_path();
+    let native = json!({"providerId":"sub","providerName":"Native","config":{"group":"standard-personal","access":{"type":"api-key","apiKey":"native"},"personalModelIds":["original"]}});
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path,json!({"schemaVersion":1,"config":{"modelConfigRules":{"providerModelRules":[],"manualProviderModelRules":[]},"providerConfigRules":{"providerRules":[native.clone()]}}}).to_string()).unwrap();
+    enter_with_route(&state, &app, false, Some("sub"))
+        .await
+        .unwrap();
+    row.name = "After".into();
+    ProviderService::update(&state, app.clone(), Some("sub"), row.clone()).unwrap();
+    let mut doc = read_zcode_provider_config().unwrap();
+    assert_eq!(
+        doc["config"]["providerConfigRules"]["providerRules"][0],
+        native
+    );
+    assert_eq!(
+        state
+            .db
+            .get_provider_by_id("sub", &app)
+            .unwrap()
+            .unwrap()
+            .meta
+            .unwrap()
+            .live_config_managed,
+        Some(false)
+    );
+    let owned = &mut doc["config"]["providerConfigRules"]["providerRules"][1];
+    owned["config"]["access"]["apiKey"] = json!("native-edit");
+    fs::write(&path, doc.to_string()).unwrap();
+    row.name = "Rejected".into();
+    assert!(ProviderService::update(&state, app.clone(), Some("sub"), row).is_err());
+    assert_eq!(
+        state
+            .db
+            .get_provider_by_id("sub", &app)
+            .unwrap()
+            .unwrap()
+            .name,
+        "After"
+    );
+    assert_eq!(read_zcode_provider_config().unwrap(), doc);
+    exit(&state, &app).await.unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn zcode_chat_gateway_preserves_version_prefix_and_custom_headers() {
+    use axum::{http::HeaderMap, routing::post, Json, Router};
+    let _home = Home::new();
+    let z = AppType::ZCode;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let service = Router::new().route(
+        "/api/v4/chat/completions",
+        post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+            assert_eq!(headers["x-project"], "override");
+            assert_eq!(headers["x-tenant"], "tenant");
+            assert_eq!(headers["authorization"], "Bearer fixture");
+            assert!(body["messages"].is_array());
+            Json(json!({
+                "id": "chat", "object": "chat.completion", "model": "grok-4.6",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "done"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 1}
+            }))
+        }),
+    );
+    let server = tokio::spawn(async move {
+        axum::serve(listener, service).await.unwrap();
+    });
+    let mut card = Provider::with_id(
+        "gateway".into(),
+        "Gateway".into(),
+        json!({
+            "kind": "openai-compatible",
+            "models": {"grok-4.6": {}},
+            "options": {
+                "baseURL": format!("http://{addr}/api/v4"),
+                "apiKey": "fixture",
+                "headers": {"X-Project": "default", "X-Tenant": "tenant", "Authorization": "ignored"}
+            }
+        }),
+        None,
+    );
+    let overrides = card
+        .meta
+        .get_or_insert_with(Default::default)
+        .local_proxy_request_overrides
+        .get_or_insert_with(Default::default);
+    overrides
+        .headers
+        .insert("x-project".into(), "override".into());
+    let state = state_with(z.clone(), &[card], "gateway").await;
+    enter_with_route(&state, &z, false, Some("gateway"))
+        .await
+        .unwrap();
+    let doc = crate::zcode_config::read_zcode_provider_config().unwrap();
+    let base = doc["config"]["providerConfigRules"]["providerRules"][0]["config"]["api"]["baseUrl"]
+        .as_str()
+        .unwrap();
+    let reply = reqwest::Client::new()
+        .post(format!("{base}/messages"))
+        .json(&json!({"model": "grok-4.6", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 10}))
+        .send().await.unwrap();
+    assert_eq!(reply.status(), 200);
+    assert_eq!(
+        reply.json::<Value>().await.unwrap()["content"][0]["text"],
+        "done"
+    );
+    exit(&state, &z).await.unwrap();
     server.abort();
 }

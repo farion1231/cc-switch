@@ -107,6 +107,16 @@ export function isOfficialAccount(
   );
 }
 
+export function zcodeMissingRouteModel(
+  app: AppId,
+  provider: Pick<Provider, "settingsConfig">,
+): boolean {
+  return (
+    app === "zcode" &&
+    Object.keys(provider.settingsConfig.models ?? {}).length === 0
+  );
+}
+
 /**
  * 能进故障转移队列（对应后端 `provider_router::provider_supports_failover`）：
  * Codex 官方账号卡靠客户端自己的登录走路由，不能和别家轮换。
@@ -115,7 +125,10 @@ export function supportsFailover(
   appId: AppId,
   provider: Pick<Provider, "id" | "category" | "meta" | "settingsConfig">,
 ): boolean {
-  return !supportsOfficialProxyTakeover(appId, provider);
+  return (
+    !zcodeMissingRouteModel(appId, provider) &&
+    !supportsOfficialProxyTakeover(appId, provider)
+  );
 }
 
 /**

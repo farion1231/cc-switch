@@ -84,7 +84,7 @@ pub fn allocate_key(stack: &mut StackState, provider: &Provider) -> String {
         });
     let mut key = base.clone();
     let mut suffix = 2;
-    while stack.keys.contains_key(&key) {
+    while stack.keys.contains_key(&key) || stack.retired_keys.contains(&key) {
         key = format!("{base}-{suffix}");
         suffix += 1;
     }

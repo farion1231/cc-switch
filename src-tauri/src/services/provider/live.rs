@@ -859,6 +859,9 @@ fn sync_all_providers_to_live(state: &AppState, app_type: &AppType) -> Result<()
     let mut failures = Vec::new();
 
     for provider in providers.values() {
+        if *app_type == AppType::ZCode && provider.uses_managed_account_auth() {
+            continue;
+        }
         if provider
             .meta
             .as_ref()
@@ -1603,6 +1606,7 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
 
         if existing_ids.contains(&id) {
             match state.db.get_provider_by_id(&id, &AppType::ZCode) {
+                Ok(Some(existing)) if existing.uses_managed_account_auth() => continue,
                 Ok(Some(existing)) => {
                     // 字段级合并：只覆盖 ZCode 原生配置里真正存在的字段，
                     // 保留用户在 CC Switch 里改过的其余内容（如 notes、category）。

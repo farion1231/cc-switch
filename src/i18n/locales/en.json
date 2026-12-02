@@ -5662,6 +5662,12 @@
     "toggleModelDetails": "Toggle model details",
     "routeHint": "In Routing mode, ZCode shows this provider’s configured models. Its first model is the default.",
     "leaveStackHint": "Leaving aggregation removes its provider cards from ZCode. Your member list is kept for the next time you enable it.",
+    "modelIdDuplicate": "This model ID is already in use",
+    "stackMembers": "{{names}} add {{count}} models to the ZCode picker.",
+    "nativeSelection": "Selected in ZCode",
+    "directRestored": "Returned to ZCode direct mode",
+    "backToDirectAndAdd": "Return to direct and add to ZCode",
+    "modelsRequired": "Configure at least one model",
     "stackHint": "Choose a provider card and then a model in ZCode. Each request uses the selected card’s credentials, even when other cards offer the same model.",
     "exitRouteHint": "Removes the local route from ZCode and restores the previous default if the route is still selected.",
     "activationHint": "ZCode keeps all providers live at once: saving adds this provider to ZCode's list, but you must switch to it inside ZCode's provider picker for it to take effect."

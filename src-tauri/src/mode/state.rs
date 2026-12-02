@@ -11,7 +11,7 @@
 //! 文件是设备本地的（0600，不同步），路径见 [`DeviceStore`]。
 
 use crate::sync_utils::MutexExt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -130,13 +130,20 @@ pub struct StackState {
     /// 客户端会一直带着选中过的 id，key 改了指向，旧 id 就会被悄悄发到另一家。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, String>,
+    /// ZCode row IDs are user-chosen. Permanently deleted cards reserve their old URL.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub retired_keys: BTreeSet<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 impl StackState {
     pub fn is_empty(&self) -> bool {
-        !self.enabled && self.members.is_empty() && self.keys.is_empty() && self.extra.is_empty()
+        !self.enabled
+            && self.members.is_empty()
+            && self.keys.is_empty()
+            && self.retired_keys.is_empty()
+            && self.extra.is_empty()
     }
 
     /// 这家在登记簿里的 key。

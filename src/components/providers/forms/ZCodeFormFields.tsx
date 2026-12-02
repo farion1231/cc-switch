@@ -295,7 +295,7 @@ export function ZCodeFormFields({
     setAddingModel(false);
     if (!id) return;
     if (Object.prototype.hasOwnProperty.call(models, id)) {
-      toast.error(t("codebuddy.modelIdDuplicate"));
+      toast.error(t("zcode.modelIdDuplicate"));
       return;
     }
     const next = { ...models, [id]: {} };
@@ -318,7 +318,7 @@ export function ZCodeFormFields({
   const handleModelIdChange = (oldKey: string, newKey: string) => {
     if (oldKey === newKey || !newKey) return false;
     if (Object.prototype.hasOwnProperty.call(models, newKey)) {
-      toast.error(t("codebuddy.modelIdDuplicate"));
+      toast.error(t("zcode.modelIdDuplicate"));
       return false;
     }
     const newModels: Record<string, ZCodeModel> = {};

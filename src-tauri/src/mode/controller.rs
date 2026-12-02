@@ -1476,7 +1476,7 @@ pub async fn set_stack_member(
     })
 }
 
-pub(crate) async fn set_stack_member_locked(
+async fn set_stack_member_locked(
     state: &AppState,
     app: &AppType,
     provider_id: &str,
@@ -1518,6 +1518,31 @@ pub(crate) async fn set_stack_member_locked(
         return Ok(());
     }
     publish_stack(state, app, next).await
+}
+
+/// Deletion ends this card's identity. Removing a membership alone keeps its key.
+pub(crate) async fn retire_zcode_card_locked(state: &AppState, id: &str) -> Result<(), String> {
+    let app = AppType::ZCode;
+    let mut stack = settled_stack(&app)?;
+    if let Some(key) = stack.key_of(id).map(str::to_owned) {
+        stack.keys.remove(&key);
+        stack.retired_keys.insert(key);
+        let was_published = stack.enabled && stack.is_member(id);
+        stack.members.retain(|member| member != id);
+        if was_published {
+            publish_stack(state, &app, stack).await?;
+        } else {
+            commit_state(
+                state,
+                &app,
+                &PendingTarget {
+                    stack: Some(stack),
+                    ..Default::default()
+                },
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// 落定新的 Stack 名单：代理模式且已接上时和契约一起提交，否则只落定名单。

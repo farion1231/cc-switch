@@ -351,7 +351,7 @@ pub struct AppSpec {
     /// GitHub Copilot CLI 是混合的：自带模型卡累加式写进 `providers.json`，官方登录卡仍是
     /// 启动式（只打开终端、不写文件，启动时照旧从 settings.json 导入）。
     pub additive: bool,
-    /// 有完整的本地路由和故障转移（`proxy_config` 行）
+    /// 有完整的本地路由和故障转移
     pub local_proxy: bool,
     /// 有设备级的直连 / 路由模式（`live-state.json`，`mode::controller`）。Claude Desktop 经
     /// 同一个路由服务转发，但没有 `proxy_config` 行、不做故障转移，所以只有这一项。

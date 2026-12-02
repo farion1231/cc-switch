@@ -42,7 +42,9 @@
 mod routing;
 #[cfg(test)]
 pub(crate) use routing::ROUTE_PROVIDER_ID;
-pub(crate) use routing::{has_route_model, is_route_provider_id, prepare_upstream, write_route};
+pub(crate) use routing::{
+    has_route_model, is_route_provider_id, prepare_upstream, write_route, write_route_and_card,
+};
 
 use crate::config::atomic_write_private;
 use crate::error::AppError;

@@ -258,7 +258,7 @@ function EnterBody({
                   otherMembers.length > 0
                     ? t(
                         app === "zcode"
-                          ? "zcode.stackHint"
+                          ? "zcode.stackMembers"
                           : "mode.dialog.stackNoteMembers",
                         {
                           names: otherMembers.map((m) => m.name).join("、"),
@@ -614,7 +614,7 @@ function NeedsRouteBody({
           {t("common.cancel")}
         </Button>
         {/* Claude Desktop 直连写不进要经路由的卡，后端会拒绝 */}
-        {app !== "claude-desktop" && (
+        {app !== "claude-desktop" && app !== "zcode" && (
           <Button
             variant="neutral"
             size="regular"

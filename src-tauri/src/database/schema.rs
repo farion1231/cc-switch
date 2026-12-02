@@ -175,7 +175,7 @@ impl Database {
 
         // 8. Proxy Config 表（三行结构，app_type 主键）
         conn.execute("CREATE TABLE IF NOT EXISTS proxy_config (
-            app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild','agy','zcode')),
+            app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild','agy')),
             proxy_enabled INTEGER NOT NULL DEFAULT 0, listen_address TEXT NOT NULL DEFAULT '127.0.0.1',
             listen_port INTEGER NOT NULL DEFAULT 15721, enable_logging INTEGER NOT NULL DEFAULT 1,
             enabled INTEGER NOT NULL DEFAULT 0, auto_failover_enabled INTEGER NOT NULL DEFAULT 0,
@@ -236,8 +236,7 @@ impl Database {
                 streaming_first_byte_timeout, streaming_idle_timeout, non_streaming_timeout,
                 circuit_failure_threshold, circuit_success_threshold, circuit_timeout_seconds,
                 circuit_error_rate_threshold, circuit_min_requests)
-                VALUES ('agy', 3, 60, 120, 600, 4, 2, 60, 0.6, 10),
-                       ('zcode', 3, 60, 120, 600, 4, 2, 60, 0.6, 10)",
+                VALUES ('agy', 3, 60, 120, 600, 4, 2, 60, 0.6, 10)",
                 [],
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -781,17 +780,6 @@ impl Database {
                 }
                 version = Self::get_user_version(conn)?;
             }
-            // v30 restricts app_type with a CHECK. The seed uses OR IGNORE,
-            // so a missing row after seeding identifies the old table.
-            if Self::table_exists(conn, "proxy_config")?
-                && !conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM proxy_config WHERE app_type = 'zcode')",
-                    [],
-                    |row| row.get::<_, bool>(0),
-                )?
-            {
-                Self::rebuild_proxy_config_with_app(conn, "zcode")?;
-            }
             Ok(())
         })();
 
@@ -1163,7 +1151,7 @@ impl Database {
         // 创建新表
         conn.execute("DROP TABLE IF EXISTS proxy_config_new", [])?;
         conn.execute("CREATE TABLE proxy_config_new (
-            app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild','agy','zcode')),
+            app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild','agy')),
             proxy_enabled INTEGER NOT NULL DEFAULT 0, listen_address TEXT NOT NULL DEFAULT '127.0.0.1',
             listen_port INTEGER NOT NULL DEFAULT 15721, enable_logging INTEGER NOT NULL DEFAULT 1,
             enabled INTEGER NOT NULL DEFAULT 0, auto_failover_enabled INTEGER NOT NULL DEFAULT 0,
@@ -1737,7 +1725,7 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         conn.execute(
             "CREATE TABLE proxy_config_v14 (
-                app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild','agy','zcode')),
+                app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild','agy')),
                 proxy_enabled INTEGER NOT NULL DEFAULT 0,
                 listen_address TEXT NOT NULL DEFAULT '127.0.0.1',
                 listen_port INTEGER NOT NULL DEFAULT 15721,
@@ -4277,45 +4265,6 @@ mod tests {
         )?;
         assert_eq!(log_default, 1);
 
-        Ok(())
-    }
-
-    #[test]
-    fn existing_v30_proxy_table_accepts_zcode_after_upgrade() -> Result<(), AppError> {
-        let conn = Connection::open_in_memory()?;
-        Database::create_tables_on_conn(&conn)?;
-        let ddl: String = conn.query_row(
-            "SELECT sql FROM sqlite_master WHERE name='proxy_config'",
-            [],
-            |row| row.get(0),
-        )?;
-        conn.execute("DELETE FROM proxy_config WHERE app_type='zcode'", [])?;
-        conn.execute(
-            "ALTER TABLE proxy_config RENAME TO previous_proxy_config",
-            [],
-        )?;
-        conn.execute(&ddl.replace(",'zcode'", ""), [])?;
-        conn.execute(
-            "INSERT INTO proxy_config SELECT * FROM previous_proxy_config",
-            [],
-        )?;
-        conn.execute("DROP TABLE previous_proxy_config", [])?;
-        conn.execute(
-            "UPDATE proxy_config SET max_retries=9 WHERE app_type='codex'",
-            [],
-        )?;
-        Database::set_user_version(&conn, 30)?;
-        Database::apply_schema_migrations_on_conn(&conn)?;
-        Database::apply_schema_migrations_on_conn(&conn)?;
-        let retries = |app: &str| {
-            conn.query_row(
-                "SELECT max_retries FROM proxy_config WHERE app_type=?1",
-                [app],
-                |row| row.get::<_, i64>(0),
-            )
-        };
-        assert_eq!(retries("codex")?, 9);
-        assert_eq!(retries("zcode")?, 3);
         Ok(())
     }
 
