@@ -1034,6 +1034,55 @@ pub struct UniversalProvider {
     pub sort_index: Option<usize>,
 }
 
+/// 规范化 Anthropic 直连端点的 `base_url`（Anthropic SDK 会自行拼接 `/v1/messages`）。
+///
+/// 去除首尾空白与末尾 `/`；除非显式标记 `is_full_url == true`，否则同时剥离末尾的 `/v1`。
+pub(crate) fn normalize_anthropic_base_url(base_url: &str, is_full_url: bool) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if is_full_url {
+        return trimmed.to_string();
+    }
+    trimmed
+        .strip_suffix("/v1")
+        .unwrap_or(trimmed)
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// 规范化 OpenAI 兼容端点（Codex / GrokBuild 等）的 `base_url`。
+///
+/// 去除首尾空白与末尾 `/`；若误带 `/anthropic` 后缀则剥离；
+/// 若仅为纯 origin（不含路径）则补全 `/v1`，自定义路径前缀与已有 `/v1` 保持不变。
+pub(crate) fn normalize_openai_base_url(base_url: &str) -> String {
+    let mut trimmed = base_url.trim().trim_end_matches('/');
+    if let Some(stripped) = trimmed.strip_suffix("/anthropic") {
+        trimmed = stripped.trim_end_matches('/');
+    }
+    let origin_only = match trimmed.split_once("://") {
+        Some((_scheme, rest)) => !rest.contains('/'),
+        None => !trimmed.contains('/'),
+    };
+    if trimmed.ends_with("/v1") {
+        trimmed.to_string()
+    } else if origin_only {
+        format!("{trimmed}/v1")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// 规范化 Gemini 原生端点的 `base_url`。
+///
+/// 去除首尾空白与末尾 `/`，并剥离末尾的 `/v1` 或 `/anthropic`。
+pub(crate) fn normalize_gemini_base_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let stripped = trimmed
+        .strip_suffix("/v1")
+        .or_else(|| trimmed.strip_suffix("/anthropic"))
+        .unwrap_or(trimmed);
+    stripped.trim_end_matches('/').to_string()
+}
+
 impl UniversalProvider {
     /// 创建新的统一供应商
     pub fn new(
@@ -1063,7 +1112,24 @@ impl UniversalProvider {
         }
     }
 
-    /// 生成 Claude 供应商配置
+    /// 按目标应用原生格式生成投影后的元数据；若源未声明格式则保持 `api_format` 为空，避免影响旧同步路径的元数据对比。
+    fn projected_meta_with_format(&self, target_format: &str) -> Option<ProviderMeta> {
+        let mut meta = self.meta.clone();
+        let has_explicit_format = self
+            .api_format
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || meta
+                .as_ref()
+                .and_then(|m| m.api_format.as_deref())
+                .is_some_and(|s| !s.trim().is_empty());
+        if has_explicit_format {
+            meta.get_or_insert_with(Default::default).api_format = Some(target_format.to_string());
+        }
+        meta
+    }
+
+    /// 生成 Claude 供应商配置（始终转换为 Claude 直连可用的原生 Anthropic 格式）
     pub fn to_claude_provider(&self) -> Option<Provider> {
         if !self.apps.claude {
             return None;
@@ -1083,9 +1149,16 @@ impl UniversalProvider {
             .and_then(|m| m.opus_model.clone())
             .unwrap_or_else(|| model.clone());
 
+        let is_full_url = self
+            .meta
+            .as_ref()
+            .and_then(|m| m.is_full_url)
+            .unwrap_or(false);
+        let claude_base_url = normalize_anthropic_base_url(&self.base_url, is_full_url);
+
         let settings_config = serde_json::json!({
             "env": {
-                "ANTHROPIC_BASE_URL": self.base_url,
+                "ANTHROPIC_BASE_URL": claude_base_url,
                 "ANTHROPIC_AUTH_TOKEN": self.api_key,
                 "ANTHROPIC_MODEL": model,
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL": haiku,
@@ -1094,15 +1167,7 @@ impl UniversalProvider {
             }
         });
 
-        let mut meta = self.meta.clone();
-        if let Some(fmt) = self
-            .api_format
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            meta.get_or_insert_with(Default::default).api_format = Some(fmt.to_string());
-        }
+        let mut meta = self.projected_meta_with_format("anthropic");
         if !self.extra_models.is_empty() {
             let mut stack_models: Vec<ClaudeStackModel> = vec![ClaudeStackModel {
                 model: model.clone(),
@@ -1138,7 +1203,7 @@ impl UniversalProvider {
         })
     }
 
-    /// 生成 Codex 供应商配置
+    /// 生成 Codex 供应商配置（始终转换为 Codex 直连可用的 Responses 格式）
     pub fn to_codex_provider(&self) -> Option<Provider> {
         if !self.apps.codex {
             return None;
@@ -1152,25 +1217,8 @@ impl UniversalProvider {
             .and_then(|m| m.reasoning_effort.clone())
             .unwrap_or_else(|| "high".to_string());
 
-        // Codex/OpenAI 的 base_url 既可能是纯 origin（需要补 /v1），也可能包含自定义前缀（不应强行补版本）
-        let base_trimmed = self.base_url.trim_end_matches('/');
-        let origin_only = match base_trimmed.split_once("://") {
-            Some((_scheme, rest)) => !rest.contains('/'),
-            None => !base_trimmed.contains('/'),
-        };
-        let codex_base_url = if base_trimmed.ends_with("/v1") {
-            base_trimmed.to_string()
-        } else if origin_only {
-            format!("{base_trimmed}/v1")
-        } else {
-            base_trimmed.to_string()
-        };
-
-        let wire_api = match self.api_format.as_deref().map(str::trim) {
-            Some("openai_chat") => "chat",
-            Some("anthropic") => "anthropic",
-            _ => "responses",
-        };
+        let codex_base_url = normalize_openai_base_url(&self.base_url);
+        let wire_api = "responses";
 
         // 生成 Codex 的 config.toml 内容
         let config_toml = format!(
@@ -1204,15 +1252,7 @@ requires_openai_auth = true"#
         }
         let settings_config = serde_json::Value::Object(settings_map);
 
-        let mut meta = self.meta.clone();
-        if let Some(fmt) = self
-            .api_format
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            meta.get_or_insert_with(Default::default).api_format = Some(fmt.to_string());
-        }
+        let meta = self.projected_meta_with_format("openai_responses");
 
         Some(Provider {
             id: format!("universal-codex-{}", self.id),
@@ -1230,7 +1270,7 @@ requires_openai_auth = true"#
         })
     }
 
-    /// 生成 Gemini 供应商配置
+    /// 生成 Gemini 供应商配置（始终转换为 Gemini 直连可用的原生格式）
     pub fn to_gemini_provider(&self) -> Option<Provider> {
         if !self.apps.gemini {
             return None;
@@ -1240,24 +1280,17 @@ requires_openai_auth = true"#
         let model = models
             .and_then(|m| m.model.clone())
             .unwrap_or_else(|| "gemini-2.5-pro".to_string());
+        let gemini_base_url = normalize_gemini_base_url(&self.base_url);
 
         let settings_config = serde_json::json!({
             "env": {
-                "GOOGLE_GEMINI_BASE_URL": self.base_url,
+                "GOOGLE_GEMINI_BASE_URL": gemini_base_url,
                 "GEMINI_API_KEY": self.api_key,
                 "GEMINI_MODEL": model,
             }
         });
 
-        let mut meta = self.meta.clone();
-        if let Some(fmt) = self
-            .api_format
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            meta.get_or_insert_with(Default::default).api_format = Some(fmt.to_string());
-        }
+        let meta = self.projected_meta_with_format("gemini_native");
 
         Some(Provider {
             id: format!("universal-gemini-{}", self.id),
@@ -1996,6 +2029,78 @@ mod tests {
 
         assert!(toml.contains("base_url = \"https://example.com/openai\""));
         assert!(!toml.contains("https://example.com/openai/v1"));
+    }
+
+    #[test]
+    fn universal_projections_convert_openai_chat_to_each_app_native_direct_format() {
+        let mut p = UniversalProvider::new(
+            "u-fmt".to_string(),
+            "Gateway".to_string(),
+            "custom_gateway".to_string(),
+            "https://api.example.com/v1".to_string(),
+            "sk-test".to_string(),
+        );
+        p.api_format = Some("openai_chat".to_string());
+        p.apps.codex = true;
+        p.apps.claude = true;
+        p.apps.gemini = true;
+
+        let codex = p.to_codex_provider().expect("codex provider");
+        assert_eq!(
+            codex.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+            Some("openai_responses")
+        );
+        let codex_toml = codex
+            .settings_config
+            .get("config")
+            .and_then(|v| v.as_str())
+            .expect("codex config toml");
+        assert!(codex_toml.contains("wire_api = \"responses\""));
+        assert!(codex_toml.contains("base_url = \"https://api.example.com/v1\""));
+
+        let claude = p.to_claude_provider().expect("claude provider");
+        assert_eq!(
+            claude.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+            Some("anthropic")
+        );
+        assert_eq!(
+            claude
+                .settings_config
+                .pointer("/env/ANTHROPIC_BASE_URL")
+                .and_then(|v| v.as_str()),
+            Some("https://api.example.com")
+        );
+
+        let gemini = p.to_gemini_provider().expect("gemini provider");
+        assert_eq!(
+            gemini.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+            Some("gemini_native")
+        );
+        assert_eq!(
+            gemini
+                .settings_config
+                .pointer("/env/GOOGLE_GEMINI_BASE_URL")
+                .and_then(|v| v.as_str()),
+            Some("https://api.example.com")
+        );
+
+        // /anthropic 后缀传入 Codex 与 Gemini 时自动规范化
+        p.base_url = "https://api.example.com/anthropic/".to_string();
+        let codex_from_ant = p.to_codex_provider().expect("codex provider");
+        let codex_ant_toml = codex_from_ant
+            .settings_config
+            .get("config")
+            .and_then(|v| v.as_str())
+            .expect("codex config toml");
+        assert!(codex_ant_toml.contains("base_url = \"https://api.example.com/v1\""));
+        let gemini_from_ant = p.to_gemini_provider().expect("gemini provider");
+        assert_eq!(
+            gemini_from_ant
+                .settings_config
+                .pointer("/env/GOOGLE_GEMINI_BASE_URL")
+                .and_then(|v| v.as_str()),
+            Some("https://api.example.com")
+        );
     }
 
     // ── resolve_usage_credentials (per-app credential extraction) ──

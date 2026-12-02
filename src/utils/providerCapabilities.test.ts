@@ -472,3 +472,45 @@ describe("supportsConnectivityCheck", () => {
     },
   );
 });
+
+describe("aggregation synced providers allow direct switching", () => {
+  it("treats converted synced providers for codex, claude, and claude-desktop as direct-usable", () => {
+    const syncedCodex = mkProvider({
+      id: "universal-codex-1",
+      category: "aggregator",
+      settingsConfig: {
+        auth: { OPENAI_API_KEY: "sk-test" },
+        config: codexConfig("responses"),
+      },
+      meta: { apiFormat: "openai_responses" },
+    });
+    const syncedClaude = mkProvider({
+      id: "universal-claude-1",
+      category: "aggregator",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://api.example.com",
+          ANTHROPIC_AUTH_TOKEN: "sk-test",
+        },
+      },
+      meta: { apiFormat: "anthropic" },
+    });
+    const syncedClaudeDesktop = mkProvider({
+      id: "universal-claude_desktop-1",
+      category: "aggregator",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://api.example.com",
+          ANTHROPIC_AUTH_TOKEN: "sk-test",
+        },
+      },
+      meta: { apiFormat: "anthropic", claudeDesktopMode: "direct" },
+    });
+
+    expect(providerNeedsRouting("codex", syncedCodex)).toBe(false);
+    expect(providerNeedsRouting("claude", syncedClaude)).toBe(false);
+    expect(providerNeedsRouting("claude-desktop", syncedClaudeDesktop)).toBe(
+      false,
+    );
+  });
+});

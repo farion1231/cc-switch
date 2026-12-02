@@ -716,18 +716,7 @@ fn sanitize_copilot_id(raw: &str) -> String {
 }
 
 fn ensure_v1_url(base_url: &str) -> String {
-    let base_trimmed = base_url.trim().trim_end_matches('/');
-    let origin_only = match base_trimmed.split_once("://") {
-        Some((_scheme, rest)) => !rest.contains('/'),
-        None => !base_trimmed.contains('/'),
-    };
-    if base_trimmed.ends_with("/v1") {
-        base_trimmed.to_string()
-    } else if origin_only {
-        format!("{base_trimmed}/v1")
-    } else {
-        base_trimmed.to_string()
-    }
+    crate::provider::normalize_openai_base_url(base_url)
 }
 
 /// 生成目标应用可直接使用、可通过 `ProviderService::validate_provider_settings` 的 `Provider`。
@@ -756,13 +745,12 @@ pub fn build_compatible_provider(
         })
         .collect();
 
-    let api_format_meta = Some(spec.api_format.clone());
-
     match target_app {
         AppType::Claude => {
+            let claude_base = crate::provider::normalize_anthropic_base_url(&spec.base_url, false);
             let settings_config = json!({
                 "env": {
-                    "ANTHROPIC_BASE_URL": spec.base_url,
+                    "ANTHROPIC_BASE_URL": claude_base,
                     "ANTHROPIC_AUTH_TOKEN": spec.api_key,
                     "ANTHROPIC_MODEL": primary_model,
                     "ANTHROPIC_DEFAULT_HAIKU_MODEL": primary_model,
@@ -771,7 +759,7 @@ pub fn build_compatible_provider(
                 }
             });
             let meta = Some(ProviderMeta {
-                api_format: api_format_meta,
+                api_format: Some("anthropic".to_string()),
                 stack_models: Some(stack_models),
                 ..Default::default()
             });
@@ -783,9 +771,10 @@ pub fn build_compatible_provider(
             ))
         }
         AppType::ClaudeDesktop => {
+            let claude_base = crate::provider::normalize_anthropic_base_url(&spec.base_url, false);
             let settings_config = json!({
                 "env": {
-                    "ANTHROPIC_BASE_URL": spec.base_url,
+                    "ANTHROPIC_BASE_URL": claude_base,
                     "ANTHROPIC_AUTH_TOKEN": spec.api_key,
                     "ANTHROPIC_MODEL": primary_model,
                     "ANTHROPIC_DEFAULT_HAIKU_MODEL": primary_model,
@@ -795,18 +784,20 @@ pub fn build_compatible_provider(
             });
             let mut routes = HashMap::new();
             for m in &all_models {
-                routes.insert(
-                    format!("claude-{m}"),
-                    ClaudeDesktopModelRoute {
-                        model: m.clone(),
-                        label_override: None,
-                        supports_1m: None,
-                    },
-                );
+                if crate::claude_desktop_config::is_claude_safe_model_id(m) {
+                    routes.insert(
+                        m.clone(),
+                        ClaudeDesktopModelRoute {
+                            model: m.clone(),
+                            label_override: None,
+                            supports_1m: None,
+                        },
+                    );
+                }
             }
             let meta = Some(ProviderMeta {
-                api_format: api_format_meta,
-                claude_desktop_mode: Some(ClaudeDesktopMode::Proxy),
+                api_format: Some("anthropic".to_string()),
+                claude_desktop_mode: Some(ClaudeDesktopMode::Direct),
                 claude_desktop_model_routes: routes,
                 stack_models: Some(stack_models),
                 ..Default::default()
@@ -819,11 +810,7 @@ pub fn build_compatible_provider(
             ))
         }
         AppType::Codex => {
-            let wire_api = match spec.api_format.as_str() {
-                "openai_chat" => "chat",
-                "anthropic" => "anthropic",
-                _ => "responses",
-            };
+            let wire_api = "responses";
             let codex_base = ensure_v1_url(&spec.base_url);
             let effort = spec.reasoning_effort.as_deref().unwrap_or("high");
             let config_toml = format!(
@@ -845,7 +832,7 @@ pub fn build_compatible_provider(
             }
             let settings_config = serde_json::Value::Object(settings_map);
             let meta = Some(ProviderMeta {
-                api_format: api_format_meta,
+                api_format: Some("openai_responses".to_string()),
                 ..Default::default()
             });
             Some(make_provider(
@@ -856,11 +843,7 @@ pub fn build_compatible_provider(
             ))
         }
         AppType::GrokBuild => {
-            let api_backend = match spec.api_format.as_str() {
-                "openai_chat" => "chat_completions",
-                "anthropic" => "anthropic",
-                _ => crate::grok_config::DEFAULT_API_BACKEND,
-            };
+            let api_backend = crate::grok_config::DEFAULT_API_BACKEND;
             let grok_base = ensure_v1_url(&spec.base_url);
             let model_toml = toml::Value::String(primary_model.clone()).to_string();
             let base_toml = toml::Value::String(grok_base).to_string();
@@ -878,7 +861,7 @@ pub fn build_compatible_provider(
                 "config": config_toml
             });
             let meta = Some(ProviderMeta {
-                api_format: api_format_meta,
+                api_format: Some("openai_responses".to_string()),
                 ..Default::default()
             });
             Some(make_provider(
@@ -889,15 +872,16 @@ pub fn build_compatible_provider(
             ))
         }
         AppType::Gemini => {
+            let gemini_base = crate::provider::normalize_gemini_base_url(&spec.base_url);
             let settings_config = json!({
                 "env": {
-                    "GOOGLE_GEMINI_BASE_URL": spec.base_url,
+                    "GOOGLE_GEMINI_BASE_URL": gemini_base,
                     "GEMINI_API_KEY": spec.api_key,
                     "GEMINI_MODEL": primary_model,
                 }
             });
             let meta = Some(ProviderMeta {
-                api_format: api_format_meta,
+                api_format: Some("gemini_native".to_string()),
                 ..Default::default()
             });
             Some(make_provider(
@@ -1541,9 +1525,17 @@ pub async fn sync_universal_to_compatible_apps(
         };
 
         if target_app.spec().route_mode {
+            let p_meta = provider.meta.get_or_insert_with(Default::default);
+            if p_meta.api_format.is_none() {
+                p_meta.api_format = match target_app {
+                    AppType::Claude | AppType::ClaudeDesktop => Some("anthropic".to_string()),
+                    AppType::Codex | AppType::GrokBuild => Some("openai_responses".to_string()),
+                    AppType::Gemini => Some("gemini_native".to_string()),
+                    _ => None,
+                };
+            }
             if let Some(u_meta) = universal.meta.as_ref() {
-                let p_meta = provider.meta.get_or_insert_with(Default::default);
-                if p_meta.is_full_url.is_none() {
+                if target_app != AppType::ClaudeDesktop && p_meta.is_full_url.is_none() {
                     p_meta.is_full_url = u_meta.is_full_url;
                 }
                 if p_meta.api_key_field.is_none() {
@@ -1967,11 +1959,19 @@ async fn save_synced_provider_for_app(
                 if new_meta.claude_desktop_mode.is_some() {
                     existing_meta.claude_desktop_mode = new_meta.claude_desktop_mode;
                 }
-                if !new_meta.claude_desktop_model_routes.is_empty() {
+                if *target_app == AppType::ClaudeDesktop
+                    && existing_meta.claude_desktop_mode == Some(ClaudeDesktopMode::Direct)
+                {
                     existing_meta.claude_desktop_model_routes =
                         new_meta.claude_desktop_model_routes;
+                    existing_meta.is_full_url = None;
+                } else {
+                    if !new_meta.claude_desktop_model_routes.is_empty() {
+                        existing_meta.claude_desktop_model_routes =
+                            new_meta.claude_desktop_model_routes;
+                    }
+                    existing_meta.is_full_url = new_meta.is_full_url;
                 }
-                existing_meta.is_full_url = new_meta.is_full_url;
                 existing_meta.api_key_field = new_meta.api_key_field;
                 existing_meta.custom_user_agent = new_meta.custom_user_agent;
             }
@@ -2036,6 +2036,228 @@ async fn save_synced_provider_for_app(
     }
 
     Ok(warning)
+}
+
+fn repair_env_base_url(
+    settings_config: &mut Value,
+    env_key: &str,
+    normalize: impl FnOnce(&str) -> String,
+) -> bool {
+    let Some(env) = settings_config
+        .get_mut("env")
+        .and_then(Value::as_object_mut)
+    else {
+        return false;
+    };
+    let Some(current) = env.get(env_key).and_then(Value::as_str) else {
+        return false;
+    };
+    let normalized = normalize(current);
+    if normalized == current {
+        return false;
+    }
+    env.insert(env_key.to_string(), Value::String(normalized));
+    true
+}
+
+fn repair_toml_tables_for_direct(
+    settings_config: &mut Value,
+    parent_table: &str,
+    protocol_key: &str,
+    target_protocol: &str,
+) -> bool {
+    let Some(cfg_str) = settings_config.get("config").and_then(Value::as_str) else {
+        return false;
+    };
+    let Ok(mut doc) = cfg_str.parse::<toml_edit::DocumentMut>() else {
+        return false;
+    };
+    let Some(table) = doc
+        .get_mut(parent_table)
+        .and_then(|item| item.as_table_like_mut())
+    else {
+        return false;
+    };
+
+    let mut changed = false;
+    for (_key, val) in table.iter_mut() {
+        let Some(sub) = val.as_table_like_mut() else {
+            continue;
+        };
+        let current_proto = sub
+            .get(protocol_key)
+            .and_then(|v| v.as_str())
+            .map(str::trim);
+        if current_proto != Some(target_protocol) {
+            sub.insert(protocol_key, toml_edit::value(target_protocol));
+            changed = true;
+        }
+        if let Some(base) = sub.get("base_url").and_then(|v| v.as_str()) {
+            if base.trim().trim_end_matches('/').ends_with("/anthropic") {
+                let normalized = crate::provider::normalize_openai_base_url(base);
+                if normalized != base {
+                    sub.insert("base_url", toml_edit::value(normalized));
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    if changed {
+        if let Some(obj) = settings_config.as_object_mut() {
+            obj.insert("config".to_string(), Value::String(doc.to_string()));
+        }
+    }
+    changed
+}
+
+fn repair_synced_provider_for_app(app: &AppType, provider: &mut Provider) -> bool {
+    let mut changed = false;
+    match app {
+        AppType::Codex => {
+            let meta = provider.meta.get_or_insert_with(Default::default);
+            if meta.api_format.as_deref() != Some("openai_responses") {
+                meta.api_format = Some("openai_responses".to_string());
+                changed = true;
+            }
+            if repair_toml_tables_for_direct(
+                &mut provider.settings_config,
+                "model_providers",
+                "wire_api",
+                "responses",
+            ) {
+                changed = true;
+            }
+        }
+        AppType::GrokBuild => {
+            let meta = provider.meta.get_or_insert_with(Default::default);
+            if meta.api_format.as_deref() != Some("openai_responses") {
+                meta.api_format = Some("openai_responses".to_string());
+                changed = true;
+            }
+            if repair_toml_tables_for_direct(
+                &mut provider.settings_config,
+                "model",
+                "api_backend",
+                crate::grok_config::DEFAULT_API_BACKEND,
+            ) {
+                changed = true;
+            }
+        }
+        AppType::Claude => {
+            let meta = provider.meta.get_or_insert_with(Default::default);
+            if meta.api_format.as_deref() != Some("anthropic") {
+                meta.api_format = Some("anthropic".to_string());
+                changed = true;
+            }
+            let is_full_url = meta.is_full_url.unwrap_or(false);
+            if repair_env_base_url(&mut provider.settings_config, "ANTHROPIC_BASE_URL", |url| {
+                crate::provider::normalize_anthropic_base_url(url, is_full_url)
+            }) {
+                changed = true;
+            }
+        }
+        AppType::ClaudeDesktop => {
+            let meta = provider.meta.get_or_insert_with(Default::default);
+            let has_invalid_route = meta.claude_desktop_model_routes.iter().any(|(k, v)| {
+                let tk = k.trim();
+                let tv = v.model.trim();
+                !tk.is_empty()
+                    && (!crate::claude_desktop_config::is_claude_safe_model_id(tk)
+                        || (!tv.is_empty() && tv != tk))
+            });
+            if meta.api_format.as_deref() != Some("anthropic")
+                || matches!(meta.claude_desktop_mode, Some(ClaudeDesktopMode::Proxy))
+                || meta.is_full_url == Some(true)
+                || has_invalid_route
+            {
+                meta.api_format = Some("anthropic".to_string());
+                meta.claude_desktop_mode = Some(ClaudeDesktopMode::Direct);
+                meta.is_full_url = None;
+                meta.claude_desktop_model_routes.retain(|k, v| {
+                    let tk = k.trim();
+                    let tv = v.model.trim();
+                    !tk.is_empty()
+                        && crate::claude_desktop_config::is_claude_safe_model_id(tk)
+                        && (tv.is_empty() || tv == tk)
+                });
+                changed = true;
+            }
+            if repair_env_base_url(&mut provider.settings_config, "ANTHROPIC_BASE_URL", |url| {
+                crate::provider::normalize_anthropic_base_url(url, false)
+            }) {
+                changed = true;
+            }
+        }
+        AppType::Gemini => {
+            let meta = provider.meta.get_or_insert_with(Default::default);
+            if meta.api_format.as_deref() != Some("gemini_native") {
+                meta.api_format = Some("gemini_native".to_string());
+                changed = true;
+            }
+            if repair_env_base_url(
+                &mut provider.settings_config,
+                "GOOGLE_GEMINI_BASE_URL",
+                crate::provider::normalize_gemini_base_url,
+            ) {
+                changed = true;
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+/// 启动时幂等修复历史上由聚合同步落库的 `universal-*` / `agg-*` 供应商记录，
+/// 确保支持直连切换的路由型应用持有各自直连可用的原生协议格式与规范化 URL（不改动用户手动创建的供应商）。
+pub fn repair_synced_providers_direct_format(state: &AppState) {
+    const ROUTE_APPS: [AppType; 5] = [
+        AppType::Claude,
+        AppType::ClaudeDesktop,
+        AppType::Codex,
+        AppType::GrokBuild,
+        AppType::Gemini,
+    ];
+
+    let mut repaired = 0usize;
+    for app in ROUTE_APPS {
+        let providers = match state.db.get_all_providers(&app) {
+            Ok(map) => map,
+            Err(err) => {
+                log::warn!("读取 {} 供应商列表以修复直连格式失败: {err}", app.as_str());
+                continue;
+            }
+        };
+        for (id, mut provider) in providers {
+            if !id.starts_with(UNIVERSAL_PREFIX) && !id.starts_with(AGG_SYNC_PREFIX) {
+                continue;
+            }
+            if !repair_synced_provider_for_app(&app, &mut provider) {
+                continue;
+            }
+            if let Err(err) = ProviderService::validate_provider_settings(&app, &provider) {
+                log::warn!(
+                    "修复 {} 同步供应商 {} 的直连格式后校验失败，已跳过保存: {err}",
+                    app.as_str(),
+                    id
+                );
+                continue;
+            }
+            if let Err(err) = state.db.save_provider(&app, &provider) {
+                log::warn!(
+                    "保存修复后的 {} 同步供应商 {} 失败: {err}",
+                    app.as_str(),
+                    id
+                );
+                continue;
+            }
+            repaired += 1;
+        }
+    }
+
+    if repaired > 0 {
+        log::info!("已将 {repaired} 条历史聚合同步供应商自动转换为目标应用原生直连格式");
+    }
 }
 
 async fn ensure_in_stack(state: &AppState, app: &AppType, provider_id: &str) -> Result<(), String> {
@@ -2470,6 +2692,63 @@ mod tests {
                 app,
                 ProviderService::validate_provider_settings(&app, &built)
             );
+            match app {
+                AppType::Codex => {
+                    assert_eq!(
+                        built.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+                        Some("openai_responses")
+                    );
+                    let toml = built
+                        .settings_config
+                        .get("config")
+                        .and_then(Value::as_str)
+                        .expect("codex config");
+                    assert!(toml.contains("wire_api = \"responses\""), "{toml}");
+                }
+                AppType::GrokBuild => {
+                    assert_eq!(
+                        built.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+                        Some("openai_responses")
+                    );
+                    let toml = built
+                        .settings_config
+                        .get("config")
+                        .and_then(Value::as_str)
+                        .expect("grokbuild config");
+                    assert!(toml.contains("api_backend = \"responses\""), "{toml}");
+                }
+                AppType::Claude => {
+                    assert_eq!(
+                        built.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+                        Some("anthropic")
+                    );
+                }
+                AppType::ClaudeDesktop => {
+                    let meta = built.meta.as_ref().expect("claude desktop meta");
+                    assert_eq!(meta.api_format.as_deref(), Some("anthropic"));
+                    assert_eq!(meta.claude_desktop_mode, Some(ClaudeDesktopMode::Direct));
+                    assert_eq!(meta.claude_desktop_model_routes.len(), 1);
+                    assert!(meta
+                        .claude_desktop_model_routes
+                        .contains_key("claude-sonnet-4-20250514"));
+                    assert!(!meta
+                        .claude_desktop_model_routes
+                        .contains_key("claude-gpt-4o"));
+                }
+                AppType::Gemini => {
+                    assert_eq!(
+                        built.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+                        Some("gemini_native")
+                    );
+                }
+                AppType::Pi => {
+                    assert_eq!(
+                        built.settings_config.get("api").and_then(Value::as_str),
+                        Some("openai-completions")
+                    );
+                }
+                _ => {}
+            }
         }
         assert!(build_compatible_provider(&spec, &AppType::Agy, "universal-u1").is_none());
     }
@@ -3298,5 +3577,162 @@ mod tests {
                 "universal pi child must exist in DB"
             );
         }
+    }
+
+    #[test]
+    fn repair_synced_providers_direct_format_heals_stale_records_without_touching_manual() {
+        let db = std::sync::Arc::new(crate::database::Database::memory().expect("in-memory db"));
+        let state = AppState::new(db);
+
+        // 1. 历史遗留的 openai_chat Codex 同步条目 -> 应自动转换为 responses
+        let mut stale_codex = Provider::with_id(
+            "universal-codex-1".to_string(),
+            "1".to_string(),
+            json!({
+                "auth": { "OPENAI_API_KEY": "sk-codex" },
+                "config": "model_provider = \"custom\"\nmodel = \"gpt-5\"\nmodel_reasoning_effort = \"high\"\n\n[model_providers.custom]\nname = \"NewAPI\"\nbase_url = \"https://api.example.com/v1\"\nwire_api = \"chat\"\nrequires_openai_auth = true"
+            }),
+            Some("aggregator".to_string()),
+        );
+        stale_codex.meta = Some(ProviderMeta {
+            api_format: Some("openai_chat".to_string()),
+            ..Default::default()
+        });
+        state
+            .db
+            .save_provider(&AppType::Codex, &stale_codex)
+            .expect("save stale codex");
+
+        // 2. 历史遗留的 Proxy 模式 Claude Desktop 同步条目（含不安全路由键） -> 应转为 Direct 原生安全格式
+        let mut bad_routes = HashMap::new();
+        bad_routes.insert(
+            "claude-gpt-4o".to_string(),
+            ClaudeDesktopModelRoute {
+                model: "gpt-4o".to_string(),
+                label_override: None,
+                supports_1m: None,
+            },
+        );
+        bad_routes.insert(
+            "claude-sonnet-4-20250514".to_string(),
+            ClaudeDesktopModelRoute {
+                model: "claude-sonnet-4-20250514".to_string(),
+                label_override: None,
+                supports_1m: None,
+            },
+        );
+        let mut stale_cd = Provider::with_id(
+            "universal-claude_desktop-1".to_string(),
+            "1".to_string(),
+            json!({
+                "env": {
+                    "ANTHROPIC_BASE_URL": "https://api.example.com/v1",
+                    "ANTHROPIC_AUTH_TOKEN": "sk-cd",
+                    "ANTHROPIC_MODEL": "gpt-4o"
+                }
+            }),
+            Some("aggregator".to_string()),
+        );
+        stale_cd.meta = Some(ProviderMeta {
+            api_format: Some("openai_chat".to_string()),
+            claude_desktop_mode: Some(ClaudeDesktopMode::Proxy),
+            claude_desktop_model_routes: bad_routes,
+            is_full_url: Some(true),
+            ..Default::default()
+        });
+        state
+            .db
+            .save_provider(&AppType::ClaudeDesktop, &stale_cd)
+            .expect("save stale claude desktop");
+
+        // 3. 用户手动创建的 Codex openai_chat 供应商 -> 不得改动
+        let mut manual_codex = Provider::with_id(
+            "manual-1".to_string(),
+            "Manual Chat".to_string(),
+            json!({
+                "auth": { "OPENAI_API_KEY": "sk-manual" },
+                "config": "model_provider = \"custom\"\nmodel = \"gpt-4o\"\n\n[model_providers.custom]\nname = \"Manual\"\nbase_url = \"https://manual.example.com/v1\"\nwire_api = \"chat\"\nrequires_openai_auth = true"
+            }),
+            None,
+        );
+        manual_codex.meta = Some(ProviderMeta {
+            api_format: Some("openai_chat".to_string()),
+            ..Default::default()
+        });
+        state
+            .db
+            .save_provider(&AppType::Codex, &manual_codex)
+            .expect("save manual codex");
+
+        repair_synced_providers_direct_format(&state);
+
+        let fixed_codex = state
+            .db
+            .get_provider_by_id("universal-codex-1", &AppType::Codex)
+            .unwrap()
+            .expect("fixed codex");
+        assert_eq!(
+            fixed_codex
+                .meta
+                .as_ref()
+                .and_then(|m| m.api_format.as_deref()),
+            Some("openai_responses")
+        );
+        let fixed_toml = fixed_codex
+            .settings_config
+            .get("config")
+            .and_then(Value::as_str)
+            .unwrap();
+        assert!(
+            fixed_toml.contains("wire_api = \"responses\""),
+            "{fixed_toml}"
+        );
+        assert!(ProviderService::validate_provider_settings(&AppType::Codex, &fixed_codex).is_ok());
+
+        let fixed_cd = state
+            .db
+            .get_provider_by_id("universal-claude_desktop-1", &AppType::ClaudeDesktop)
+            .unwrap()
+            .expect("fixed claude desktop");
+        let fixed_cd_meta = fixed_cd.meta.as_ref().expect("cd meta");
+        assert_eq!(fixed_cd_meta.api_format.as_deref(), Some("anthropic"));
+        assert_eq!(
+            fixed_cd_meta.claude_desktop_mode,
+            Some(ClaudeDesktopMode::Direct)
+        );
+        assert_eq!(fixed_cd_meta.is_full_url, None);
+        assert_eq!(fixed_cd_meta.claude_desktop_model_routes.len(), 1);
+        assert!(fixed_cd_meta
+            .claude_desktop_model_routes
+            .contains_key("claude-sonnet-4-20250514"));
+        assert_eq!(
+            fixed_cd
+                .settings_config
+                .pointer("/env/ANTHROPIC_BASE_URL")
+                .and_then(Value::as_str),
+            Some("https://api.example.com")
+        );
+        assert!(
+            ProviderService::validate_provider_settings(&AppType::ClaudeDesktop, &fixed_cd).is_ok()
+        );
+
+        let untouched_manual = state
+            .db
+            .get_provider_by_id("manual-1", &AppType::Codex)
+            .unwrap()
+            .expect("manual codex");
+        assert_eq!(
+            untouched_manual
+                .meta
+                .as_ref()
+                .and_then(|m| m.api_format.as_deref()),
+            Some("openai_chat")
+        );
+        assert!(untouched_manual
+            .settings_config
+            .get("config")
+            .and_then(Value::as_str)
+            .unwrap()
+            .contains("wire_api = \"chat\""));
     }
 }
