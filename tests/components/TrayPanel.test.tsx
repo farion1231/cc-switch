@@ -1112,4 +1112,56 @@ describe("TrayPanel compact quota presentation", () => {
       expect(grid).toHaveAttribute("data-quota-grid", "4col");
     });
   });
+
+  it("shows every Antigravity window, widens the label column for long short labels, and draws used-mode bars as used", async () => {
+    const line = (shortLabel: string, left: number) => ({
+      text: `${shortLabel} ${100 - left}%`,
+      shortLabel,
+      left,
+      warn: false,
+      resetsAt: new Date(Date.now() + 5 * 3600_000).toISOString(),
+      emphasis: null,
+    });
+    vi.mocked(trayPanelApi.layout).mockResolvedValue(undefined);
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          app: "agy",
+          name: "Antigravity",
+          current: "Google Official",
+          quota: {
+            lines: [
+              line("Gemini 5h", 91),
+              line("Gemini 7d", 98),
+              line("Claude 5h", 100),
+              line("Claude 7d", 0),
+              line("Argon 7d", 60),
+            ],
+            note: null,
+            resetCredits: null,
+            showsUsed: true,
+          },
+        },
+      ],
+    });
+
+    const { container } = renderPanel();
+
+    // 五档都在，周限不再被截掉
+    expect(await screen.findByText("Claude 7d")).toBeVisible();
+    expect(screen.getByText("Argon 7d")).toBeVisible();
+
+    // 列宽按最长的短名（9 个字符）放宽，至少 50px
+    const grid = container.querySelector("[data-quota-grid]") as HTMLElement;
+    expect(grid.style.gridTemplateColumns).toContain("max(50px, 10ch)");
+
+    // 「已用」显示：数字是已用，进度条也画已用的部分
+    expect(screen.getByText("9%")).toBeVisible();
+    const bars = grid.querySelectorAll<HTMLElement>(".rounded-full > span");
+    expect(bars[0].style.width).toBe("9%");
+    expect(bars[3].style.width).toBe("100%");
+  });
 });

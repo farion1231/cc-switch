@@ -2612,7 +2612,7 @@ fn agy_switch_feedback_says_the_desktop_app_needs_a_restart() {
 }
 
 #[test]
-fn agy_quota_groups_gemini_claude_and_argon_by_their_lowest_left() {
+fn agy_quota_shows_every_window_including_the_weekly_limits() {
     use crate::services::subscription_agy as agy;
     let quota = make_quota(
         "agy",
@@ -2626,11 +2626,16 @@ fn agy_quota_groups_gemini_claude_and_argon_by_their_lowest_left() {
         ],
     );
     let (text, almost_out) = title(format_subscription_quota(&en(), &quota)).expect("lines");
+    // 每档各一行：周限不再被同模型的 5 小时档挤掉
     assert_eq!(
         text,
-        "Gemini 40% left · Claude/GPT 5% left · Argon 100% left"
+        "Gemini 5-hour 90% left · Gemini weekly 40% left · Claude 5-hour 5% left · \
+         Claude weekly 70% left · Argon weekly 100% left"
     );
     assert!(almost_out);
+    let (text, _) = title(format_subscription_quota(&zh(), &quota)).expect("lines");
+    assert!(text.contains("Gemini 每周"), "{text}");
+    assert!(text.contains("Claude 每周"), "{text}");
 }
 
 #[test]
@@ -2768,7 +2773,9 @@ fn panel_quota_emits_short_labels_and_distinguishes_monthly_and_kimi_tiers() {
             tier(s::TIER_GEMINI_FLASH, 20.0),
             tier(s::TIER_GEMINI_FLASH_LITE, 30.0),
             tier(agy::TIER_AGY_GEMINI_FIVE_HOUR, 15.0),
+            tier(agy::TIER_AGY_GEMINI_WEEKLY, 5.0),
             tier(agy::TIER_AGY_THIRD_PARTY_FIVE_HOUR, 25.0),
+            tier(agy::TIER_AGY_THIRD_PARTY_WEEKLY, 45.0),
             tier(agy::TIER_AGY_GEMINI_ARGON_WEEKLY, 35.0),
         ],
     );
@@ -2789,9 +2796,11 @@ fn panel_quota_emits_short_labels_and_distinguishes_monthly_and_kimi_tiers() {
             Some("Pro"),
             Some("Flash"),
             Some("Lite"),
-            Some("Gemini"),
-            Some("Claude"),
-            Some("Argon"),
+            Some("Gemini 5h"),
+            Some("Gemini 7d"),
+            Some("Claude 5h"),
+            Some("Claude 7d"),
+            Some("Argon 7d"),
         ]
     );
 
