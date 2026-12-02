@@ -12,7 +12,12 @@ use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
+use super::agy_account::{
+    keychain::{self, AgyLoginStore, SystemKeychain},
+    refresh_token_of,
+};
 use super::subscription::{CredentialStatus, QuotaTier, SubscriptionQuota};
+use crate::error::AppError;
 
 const TOOL: &str = "agy";
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -133,10 +138,7 @@ impl Drop for ChildTreeGuard {
     }
 }
 
-async fn run_command_output(
-    mut command: tokio::process::Command,
-    timeout: Duration,
-) -> Result<Output, CommandExecError> {
+fn wrap_background_command(mut command: tokio::process::Command) -> CommandWrap {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -153,7 +155,14 @@ async fn run_command_output(
         flags.0 .0 = 0x0800_0000; // CREATE_NO_WINDOW
         wrapped.wrap(flags).wrap(process_wrap::tokio::JobObject);
     }
+    wrapped
+}
 
+async fn run_command_output(
+    command: tokio::process::Command,
+    timeout: Duration,
+) -> Result<Output, CommandExecError> {
+    let mut wrapped = wrap_background_command(command);
     let mut guard = ChildTreeGuard(Some(wrapped.spawn().map_err(CommandExecError::Io)?));
     let outcome = tokio::time::timeout(timeout, async {
         async fn read_to_end<A: AsyncRead + Unpin>(io: &mut Option<A>) -> std::io::Result<Vec<u8>> {
@@ -201,9 +210,61 @@ pub(crate) async fn gateway_in_use() -> bool {
         .unwrap_or(false)
 }
 
+/// 构造后台查询 Antigravity 额度的命令：带全局代理与自动更新禁用，固定中性工作目录，
+/// 并在 Windows 上对原生 `.exe` 清空 `PATH` 与当前目录回退以防拉起外部控制台子进程。
+fn build_usage_command(bin: &std::path::Path) -> tokio::process::Command {
+    let mut command = crate::agy_config::background_command(bin);
+    command
+        .args(["--print", "/usage", "--output-format", "json"])
+        // 只问官方登录：GUI 进程里残留的 Key 会让 agy 改走 Key 模式。
+        .env_remove("GEMINI_API_KEY")
+        .env_remove("GOOGLE_GEMINI_BASE_URL");
+    crate::agy_config::apply_neutral_current_dir(&mut command);
+    crate::agy_config::isolate_windows_background_exe(&mut command, bin);
+    command
+}
+
+fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<SubscriptionQuota> {
+    let raw = match read {
+        Ok(raw) => raw,
+        Err(_) => {
+            return Some(SubscriptionQuota::error(
+                TOOL,
+                CredentialStatus::Valid,
+                "Could not read the Antigravity sign-in. Check keychain access and try again."
+                    .to_string(),
+            ));
+        }
+    };
+    if let Some(credential) = raw.as_deref().and_then(|raw| keychain::decode(raw).ok()) {
+        if refresh_token_of(&credential).is_some() {
+            return None;
+        }
+        let has_access_token = credential
+            .pointer("/token/access_token")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|token| !token.is_empty());
+        let access_token_current = match credential.pointer("/token/expiry") {
+            None | Some(serde_json::Value::Null) => true,
+            Some(expiry) => expiry
+                .as_str()
+                .and_then(|expiry| chrono::DateTime::parse_from_rfc3339(expiry).ok())
+                .is_some_and(|expiry| expiry.timestamp() > chrono::Utc::now().timestamp()),
+        };
+        if has_access_token && access_token_current {
+            return None;
+        }
+    }
+    Some(SubscriptionQuota::error(
+        TOOL,
+        CredentialStatus::Expired,
+        "Sign in with Antigravity before checking quota.".to_string(),
+    ))
+}
+
 /// 由 `subscription::get_subscription_quota("agy")` 分发。没装 agy、或网关在用（官方登录没在用）
-/// 时按「没有凭据」处理（卡片不显示）；超时、没登录或输出看不懂都写成查询失败，错误里不带
-/// agy 的原始输出。
+/// 时按「没有凭据」处理（卡片不显示）；已找到可执行文件但启动失败、超时、没登录或输出看不懂
+/// 都写成查询失败，错误里不带 agy 的原始输出。
 pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, String> {
     if gateway_in_use().await {
         return Ok(SubscriptionQuota::not_found(TOOL));
@@ -215,19 +276,38 @@ pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, St
         log::debug!("[AgyQuota] 未找到 agy 可执行文件，跳过额度查询");
         return Ok(SubscriptionQuota::not_found(TOOL));
     };
-    // background_command 带上设置里的全局代理（agy 只认环境变量里的代理）；进程树的清理
+    // 查额度是后台操作，缺少可用的钥匙串凭据时别让 agy 回退到交互式登录。
+    // 显式选择 ADC 的 CLI 不依赖这个钥匙串条目。
+    if keychain::supported()
+        && !std::env::var("AGY_ADC_AUTH").is_ok_and(|value| value.eq_ignore_ascii_case("true"))
+    {
+        let failure =
+            tokio::task::spawn_blocking(|| keychain_quota_failure(SystemKeychain::agy().read()))
+                .await
+                .map_err(|e| e.to_string())?;
+        if let Some(quota) = failure {
+            return Ok(quota);
+        }
+    }
+    // build_usage_command 带上设置里的全局代理并隔离后台子进程环境；进程树的清理
     // 和 Windows 隐藏窗口由 run_command_output 负责。
-    let mut command = crate::agy_config::background_command(&bin);
-    command
-        .args(["--print", "/usage", "--output-format", "json"])
-        // 只问官方登录：GUI 进程里残留的 Key 会让 agy 改走 Key 模式。
-        .env_remove("GEMINI_API_KEY")
-        .env_remove("GOOGLE_GEMINI_BASE_URL");
-    let output = match run_command_output(command, TIMEOUT).await {
+    let command = build_usage_command(&bin);
+    quota_from_command_result(run_command_output(command, TIMEOUT).await)
+}
+
+fn quota_from_command_result(
+    result: Result<Output, CommandExecError>,
+) -> Result<SubscriptionQuota, String> {
+    let output = match result {
         Ok(output) => output,
         Err(CommandExecError::Io(error)) => {
             log::warn!("[AgyQuota] 启动或执行 agy 失败: {error}");
-            return Ok(SubscriptionQuota::not_found(TOOL));
+            return Ok(SubscriptionQuota::error(
+                TOOL,
+                CredentialStatus::Valid,
+                "Failed to run agy to query quota. Check your agy installation and try again."
+                    .to_string(),
+            ));
         }
         Err(CommandExecError::Timeout) => {
             log::warn!("[AgyQuota] agy /usage 查询超时（{}s）", TIMEOUT.as_secs());
@@ -277,6 +357,32 @@ fn now_millis() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quota_requires_a_usable_local_login() {
+        for raw in [
+            None,
+            Some("not JSON"),
+            Some(r#"{"writer_id":"fixture","auth_method":"consumer"}"#),
+            Some(r#"{"token":{"refresh_token":""}}"#),
+            Some(r#"{"token":{"access_token":"fixture","expiry":"2000-01-01T00:00:00Z"}}"#),
+        ] {
+            let quota = keychain_quota_failure(Ok(raw.map(str::to_owned))).unwrap();
+            assert!(matches!(quota.credential_status, CredentialStatus::Expired));
+            assert!(!quota.success);
+        }
+
+        for raw in [
+            r#"{"token":{"refresh_token":"fixture","expiry":"2000-01-01T00:00:00Z"}}"#,
+            r#"{"token":{"access_token":"fixture","expiry":"2099-01-01T00:00:00Z"}}"#,
+        ] {
+            assert!(keychain_quota_failure(Ok(Some(raw.to_owned()))).is_none());
+        }
+
+        let quota = keychain_quota_failure(Err(AppError::Config("PRIVATE".into()))).unwrap();
+        assert!(matches!(quota.credential_status, CredentialStatus::Valid));
+        assert!(!quota.error.unwrap().contains("PRIVATE"));
+    }
 
     // agy 1.4.3 `/usage --output-format json` 的真实结构（数值改过）
     const SAMPLE: &str = r#"{
@@ -384,5 +490,70 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, CommandExecError::Timeout));
+    }
+
+    #[test]
+    fn usage_command_disables_auto_update_and_isolates_windows_exe() {
+        use std::ffi::OsStr;
+        use std::path::Path;
+
+        let exe_cmd = build_usage_command(Path::new(r"C:\agy\agy.exe"));
+        let std_exe = exe_cmd.as_std();
+        let envs: Vec<(&OsStr, Option<&OsStr>)> = std_exe.get_envs().collect();
+        assert!(envs.contains(&(
+            OsStr::new("AGY_CLI_DISABLE_AUTO_UPDATE"),
+            Some(OsStr::new("true"))
+        )));
+        assert!(envs.contains(&(OsStr::new("GEMINI_API_KEY"), None)));
+        assert!(envs.contains(&(OsStr::new("GOOGLE_GEMINI_BASE_URL"), None)));
+        assert!(std_exe.get_current_dir().is_some());
+
+        #[cfg(windows)]
+        {
+            assert!(envs.contains(&(
+                OsStr::new("NoDefaultCurrentDirectoryInExePath"),
+                Some(OsStr::new("1"))
+            )));
+            assert!(envs.contains(&(OsStr::new("PATH"), Some(OsStr::new("")))));
+
+            let cmd_wrapper = build_usage_command(Path::new(r"C:\agy\agy.cmd"));
+            let cmd_envs: Vec<(&OsStr, Option<&OsStr>)> = cmd_wrapper.as_std().get_envs().collect();
+            assert!(cmd_envs.contains(&(
+                OsStr::new("NoDefaultCurrentDirectoryInExePath"),
+                Some(OsStr::new("1"))
+            )));
+            assert!(!cmd_envs
+                .iter()
+                .any(|(k, _)| k.to_str().is_some_and(|s| s.eq_ignore_ascii_case("PATH"))));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wrap_background_command_preserves_create_no_window_with_job_object() {
+        use std::path::Path;
+
+        let cmd = build_usage_command(Path::new(r"C:\agy\agy.exe"));
+        let wrapped = wrap_background_command(cmd);
+        let flags = wrapped
+            .get_wrap::<process_wrap::tokio::CreationFlags>()
+            .expect("CreationFlags wrapper must be present");
+        assert_eq!(flags.0 .0, 0x0800_0000);
+        assert!(wrapped.has_wrap::<process_wrap::tokio::JobObject>());
+    }
+
+    #[test]
+    fn io_exec_error_maps_to_valid_credential_error_instead_of_not_found() {
+        let quota = quota_from_command_result(Err(CommandExecError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "spawn failed",
+        ))))
+        .unwrap();
+        assert!(!quota.success);
+        assert!(matches!(quota.credential_status, CredentialStatus::Valid));
+        assert_eq!(
+            quota.error.as_deref(),
+            Some("Failed to run agy to query quota. Check your agy installation and try again.")
+        );
     }
 }

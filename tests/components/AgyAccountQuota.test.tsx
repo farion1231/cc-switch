@@ -13,6 +13,7 @@ import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgyAccountQuota } from "@/components/settings/auth/AccountQuota";
+import AgyAccountQuotaFooter from "@/components/AgyAccountQuotaFooter";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
 import {
   agyAuthStatusQuery,
@@ -203,7 +204,7 @@ describe("AgyAccountQuota", () => {
 
     fireEvent.click(refreshButton);
     expect(await screen.findByText("剩余 90%")).toBeInTheDocument();
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a");
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", true);
   });
 
   it("recovers to manual-idle instead of hiding the column when a newly current account had cached not_found", async () => {
@@ -321,7 +322,7 @@ describe("AgyAccountQuota", () => {
     await waitFor(() =>
       expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1),
     );
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b");
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", false);
     expect(screen.getByText("refetching-b")).toBeInTheDocument();
     expect(screen.getByText("c:empty")).toBeInTheDocument();
 
@@ -432,7 +433,7 @@ describe("AgyAccountQuota", () => {
 
     expect(await screen.findByText("剩余 90%")).toBeInTheDocument();
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a");
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", false);
 
     mocks.getAgyAccountQuota.mockClear();
 
@@ -442,7 +443,7 @@ describe("AgyAccountQuota", () => {
 
     expect(await screen.findByText("剩余 60%")).toBeInTheDocument();
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b");
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", false);
   });
 
   it("renders expired non-current snapshots truthfully without rewriting percentages or showing past countdowns", async () => {
@@ -635,7 +636,7 @@ describe("AgyAccountQuota", () => {
 
     expect(await screen.findByText("剩余 60%")).toBeInTheDocument();
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a");
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", true);
   });
 
   it("also skips directly observed non-current agy_oauth quota queries during Refresh all", async () => {
@@ -677,6 +678,129 @@ describe("AgyAccountQuota", () => {
 
     expect(await screen.findByText("a-loaded/b-idle")).toBeInTheDocument();
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a");
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", true);
+  });
+
+  it("shows failed state with retry button for current account not_found and recovers with force refresh", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    let resolveRetry!: (quota: SubscriptionQuota) => void;
+    mocks.getAgyAccountQuota
+      .mockResolvedValueOnce(NOT_FOUND_QUOTA)
+      .mockImplementationOnce(
+        () =>
+          new Promise<SubscriptionQuota>((resolve) => {
+            resolveRetry = resolve;
+          }),
+      );
+
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    expect(
+      await screen.findByText(zh.authCenter.agy.quotaNotFound),
+    ).toBeInTheDocument();
+    expect(screen.getByText(zh.quota.failed)).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", false);
+
+    const refreshButton = screen.getByRole("button", {
+      name: "刷新 a@example.com 的额度",
+    });
+    expect(refreshButton).toHaveAttribute("aria-disabled", "false");
+
+    fireEvent.click(refreshButton);
+    await waitFor(() =>
+      expect(refreshButton).toHaveAttribute("aria-busy", "true"),
+    );
+    expect(screen.getByText(zh.authCenter.quota.loading)).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(2, "a", true);
+
+    resolveRetry(
+      makeQuota({
+        tiers: [
+          { name: "agy_gemini_five_hour", utilization: 25, resetsAt: null },
+        ],
+      }),
+    );
+    expect(await screen.findByText("剩余 75%")).toBeInTheDocument();
+  });
+
+  it("passes force=false on automatic queries and force=true only on manual refetch", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountQuota.mockResolvedValue(makeQuota());
+
+    let latestRefetch!: () => Promise<unknown>;
+    function Observer() {
+      const q = useAgyAccountQuota("a");
+      latestRefetch = q.refetch;
+      return <span>{q.data?.success ? "ok" : "idle"}</span>;
+    }
+
+    const client = newClient();
+    render(<Observer />, { wrapper: wrapperFor(client) });
+
+    expect(await screen.findByText("ok")).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(1, "a", false);
+
+    await act(async () => {
+      await latestRefetch();
+    });
+    expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(2, "a", true);
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["agy_oauth", "quota", "a"] });
+    });
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(3),
+    );
+    expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(3, "a", false);
+  });
+
+  it("syncs AgyAccountQuotaFooter auth status and quota on window focus", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        accounts: [],
+      })
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "b",
+        accounts: [],
+      });
+    mocks.getAgyAccountQuota
+      .mockResolvedValueOnce(NOT_FOUND_QUOTA)
+      .mockResolvedValueOnce(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 20, resetsAt: null },
+          ],
+        }),
+      );
+
+    const client = newClient();
+    render(<AgyAccountQuotaFooter accountId="b" isCurrent />, {
+      wrapper: wrapperFor(client),
+    });
+
+    await waitFor(() =>
+      expect(mocks.authGetStatus).toHaveBeenCalledWith("agy_oauth"),
+    );
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", false),
+    );
+    expect(screen.queryByText("剩余 80%")).not.toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(await screen.findByText("剩余 80%")).toBeInTheDocument();
+    expect(mocks.authGetStatus).toHaveBeenCalledTimes(2);
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
+    expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("b", false);
   });
 });

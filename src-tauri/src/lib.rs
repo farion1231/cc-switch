@@ -1928,6 +1928,7 @@ pub fn run() {
             commands::agy_account_import_current,
             commands::agy_account_open_login_terminal,
             commands::agy_account_open_desktop,
+            commands::agy_account_submit_paste,
             commands::workbuddy_account_live_state,
             commands::workbuddy_model_owners,
             commands::workbuddy_account_import_current,

@@ -14,7 +14,8 @@ use crate::services::subscription::SubscriptionQuota;
 
 const TOOL: &str = "agy";
 
-/// `login_surface` 的取值：终端里跑 agy（现有方式）/ Antigravity 桌面端登录。
+/// `login_surface` 的取值：ACP 应用内登录 / 终端里跑 agy / Antigravity 桌面端登录。
+pub(crate) const LOGIN_SURFACE_ACP: &str = "acp";
 pub(crate) const LOGIN_SURFACE_TERMINAL: &str = "terminal";
 pub(crate) const LOGIN_SURFACE_DESKTOP: &str = "desktop";
 
@@ -58,7 +59,7 @@ pub struct AgyAccountState(pub Arc<AgyAccountManager>);
 struct LiveQuery {
     account_id: Option<String>,
     at: Instant,
-    quota: SubscriptionQuota,
+    result: Result<SubscriptionQuota, String>,
 }
 
 static LAST_LIVE_QUERY: LazyLock<Mutex<Option<LiveQuery>>> = LazyLock::new(|| Mutex::new(None));
@@ -70,9 +71,16 @@ pub async fn agy_account_quota(
     app: tauri::AppHandle,
     app_state: tauri::State<'_, crate::store::AppState>,
     account_id: String,
+    force: Option<bool>,
     state: tauri::State<'_, AgyAccountState>,
 ) -> Result<SubscriptionQuota, String> {
-    let quota = agy_quota(&state.0, Some(&account_id), QUOTA_REUSE_INTERACTIVE).await?;
+    let quota = agy_quota(
+        &state.0,
+        Some(&account_id),
+        QUOTA_REUSE_INTERACTIVE,
+        force.unwrap_or(false),
+    )
+    .await?;
     remember_account_quota(&app, &app_state, account_id, &quota);
     Ok(quota)
 }
@@ -113,6 +121,20 @@ pub async fn agy_account_open_desktop() -> Result<(), String> {
     open_agy_desktop().await
 }
 
+/// ACP 登录（`agy acp --login`）：把用户粘贴的授权码或回调地址写进正在等待的子进程。
+#[tauri::command(rename_all = "camelCase")]
+pub async fn agy_account_submit_paste(
+    flow_id: String,
+    value: String,
+    state: tauri::State<'_, AgyAccountState>,
+) -> Result<(), String> {
+    state
+        .0
+        .submit_paste(&flow_id, &value)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 /// 按账号查到的额度写进托盘的缓存（托盘逐个账号显示）。不能切号的平台查的是 agy 自己的
 /// `/usage`，不是这个账号的，不写。
 pub(crate) fn remember_account_quota(
@@ -138,11 +160,13 @@ fn snapshot_only(gateway_in_use: bool, requested: Option<&str>, current: Option<
 
 /// Antigravity 官方登录的额度，只问 agy 自己的 `/usage`（不用 agy 的身份发请求）。
 /// 不指定账号就是 agy 现在登着的号；指定的号不是 agy 当前登录、或者网关在用时，返回它最后
-/// 一次查到的。`reuse` 内查过同一个号就不再起 agy。查成功的结果按账号记下。
+/// 一次查到的。`force` 为 `false` 且 `reuse` 内查过同一个号就不再起 agy；`force` 为 `true` 时
+/// 跳过短时缓存但仍持锁排队。查成功的结果按账号记下。
 pub(crate) async fn agy_quota(
     manager: &AgyAccountManager,
     account_id: Option<&str>,
     reuse: Duration,
+    force: bool,
 ) -> Result<SubscriptionQuota, String> {
     if !crate::services::agy_account::keychain::supported() {
         return crate::services::subscription_agy::get_agy_subscription_quota().await;
@@ -162,6 +186,7 @@ pub(crate) async fn agy_quota(
         &LAST_LIVE_QUERY,
         current.as_deref(),
         reuse,
+        force,
         crate::services::subscription_agy::get_agy_subscription_quota,
         || async { manager.current_account_id().await == current },
     )
@@ -193,6 +218,7 @@ async fn query_live_with_cache<F, Fut, C, CFut>(
     cache: &Mutex<Option<LiveQuery>>,
     current: Option<&str>,
     reuse: Duration,
+    force: bool,
     fetch: F,
     is_still_current: C,
 ) -> Result<LiveQueryResult, String>
@@ -203,33 +229,36 @@ where
     CFut: Future<Output = bool>,
 {
     let mut last = cache.lock().await;
-    if let Some(query) = last.as_ref() {
-        let effective_reuse = if query.quota.success {
-            reuse
-        } else {
-            reuse.min(QUOTA_FAILURE_REUSE)
-        };
-        if query.account_id.as_deref() == current && query.at.elapsed() < effective_reuse {
-            return Ok(LiveQueryResult {
-                quota: query.quota.clone(),
-                should_record: false,
-                still_current: true,
-            });
+    if !force {
+        if let Some(query) = last.as_ref() {
+            let effective_reuse = if query.result.as_ref().is_ok_and(|quota| quota.success) {
+                reuse
+            } else {
+                reuse.min(QUOTA_FAILURE_REUSE)
+            };
+            if query.account_id.as_deref() == current && query.at.elapsed() < effective_reuse {
+                return Ok(LiveQueryResult {
+                    quota: query.result.clone()?,
+                    should_record: false,
+                    still_current: true,
+                });
+            }
         }
     }
-    let quota = fetch().await?;
+    // 超时也走失败缓存，避免排队中的请求立即再次拉起 agy。
+    let result = fetch().await;
     // 查询要七八秒：期间在别处换了号，这份结果就不知道是谁的，不记到任何账号上
     let still_current = is_still_current().await;
-    let should_record = still_current && quota.success;
+    let should_record = still_current && result.as_ref().is_ok_and(|quota| quota.success);
     if still_current {
         *last = Some(LiveQuery {
             account_id: current.map(str::to_string),
             at: Instant::now(),
-            quota: quota.clone(),
+            result: result.clone(),
         });
     }
     Ok(LiveQueryResult {
-        quota,
+        quota: result?,
         should_record,
         still_current,
     })
@@ -422,40 +451,37 @@ mod tests {
         let cache = Mutex::new(None);
         let calls = AtomicUsize::new(0);
         let tray_reuse = Duration::from_secs(300);
+        let timeout = "Antigravity quota query timed out";
 
         // 1. 失败在短 TTL（20s）内复用，防止并发/托盘反复拉起 agy
         let first = query_live_with_cache(
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
-                Ok(SubscriptionQuota::not_found(TOOL))
+                Err(timeout.to_string())
             },
             || async { true },
         )
-        .await
-        .unwrap();
-        assert!(!first.quota.success);
-        assert!(!first.should_record);
-        assert!(first.still_current);
+        .await;
+        assert_eq!(first.err().as_deref(), Some(timeout));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
         let cached_fail = query_live_with_cache(
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(ok_quota(50.0))
             },
             || async { true },
         )
-        .await
-        .unwrap();
-        assert!(!cached_fail.quota.success);
-        assert!(!cached_fail.should_record);
-        assert!(cached_fail.still_current);
+        .await;
+        assert_eq!(cached_fail.err().as_deref(), Some(timeout));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
         // 2. 超过 20s 后失败过期（即使 tray_reuse = 300s），重新触发查询
@@ -464,6 +490,7 @@ mod tests {
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(SubscriptionQuota::error(
@@ -487,6 +514,7 @@ mod tests {
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(ok_quota(12.0))
@@ -498,7 +526,17 @@ mod tests {
         assert!(!switched.should_record);
         assert!(!switched.still_current);
         assert_eq!(calls.load(Ordering::SeqCst), 3);
-        assert!(!cache.lock().await.as_ref().unwrap().quota.success);
+        assert!(
+            !cache
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .result
+                .as_ref()
+                .unwrap()
+                .success
+        );
 
         // 4. 同一账号查询成功写入缓存，25s 后在 300s 复用窗口内仍命中
         cache.lock().await.as_mut().unwrap().at = Instant::now() - Duration::from_secs(25);
@@ -506,6 +544,7 @@ mod tests {
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(ok_quota(35.0))
@@ -524,6 +563,7 @@ mod tests {
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(ok_quota(99.0))
@@ -536,6 +576,102 @@ mod tests {
         assert!(!cached.should_record);
         assert!(cached.still_current);
         assert_eq!(calls.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn live_cache_force_bypasses_cached_failure_and_success_while_false_reuses() {
+        let cache = Mutex::new(None);
+        let calls = AtomicUsize::new(0);
+        let reuse = Duration::from_secs(300);
+
+        // 1. 写入失败缓存
+        let fail = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(SubscriptionQuota::not_found(TOOL))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert!(!fail.quota.success);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // force = false 在 20s 内仍复用失败
+        let reused_fail = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(10.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert!(!reused_fail.quota.success);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // force = true 跳过失败缓存并写回最新成功结果
+        let forced_ok = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            reuse,
+            true,
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(20.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert!(forced_ok.quota.success);
+        assert!(forced_ok.should_record);
+        assert_eq!(forced_ok.quota.tiers[0].utilization, 20.0);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // force = false 复用刚刚写回的成功缓存
+        let reused_ok = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(80.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(reused_ok.quota.tiers[0].utilization, 20.0);
+        assert!(!reused_ok.should_record);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // force = true 同样跳过成功缓存
+        let forced_refresh = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            reuse,
+            true,
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(45.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(forced_refresh.quota.tiers[0].utilization, 45.0);
+        assert!(forced_refresh.should_record);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 
     #[test]

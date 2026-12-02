@@ -19,6 +19,7 @@ import {
 } from "@/components/providers/workbuddyQuota";
 import {
   agyAuthStatusQuery,
+  markAgyQuotaForceRefresh,
   markCodebuddyQuotaForceRefresh,
 } from "@/lib/query/subscription";
 
@@ -89,6 +90,7 @@ export function RefreshAllQuotaButton() {
       size="regular"
       disabled={fetching}
       onClick={() => {
+        markAgyQuotaForceRefresh();
         markCodebuddyQuotaForceRefresh();
         markDshForceRefresh();
         markWorkBuddyQuotaForceRefresh();
