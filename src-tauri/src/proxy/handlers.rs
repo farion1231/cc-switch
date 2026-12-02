@@ -3499,7 +3499,7 @@ pub(crate) fn chat_sse_to_response_value(body: &str) -> Result<Value, ProxyError
                 content.push_str(refusal);
             }
             // reasoning 字段穷举提取直接复用 codex_chat_common（reasoning_content >
-            // reasoning 字符串/对象 > reasoning_details），避免第三份手写实现漏档：
+            // reasoning 字符串/对象 > reasoning_text > reasoning_details），避免第三份手写实现漏档：
             // MiMo/OpenRouter 等只发 reasoning_details 的 provider 否则会丢思考内容
             if let Some(text) = extract_reasoning_field_text(payload) {
                 reasoning_content.push_str(&text);
