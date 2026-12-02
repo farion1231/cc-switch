@@ -74,6 +74,9 @@ pub struct DshAccountStatus {
     /// Profile and balance were asked for (`status(true)`); false means only the
     /// local login record was read.
     pub queried: bool,
+    /// SHA-256 of the stored token. `issuer` is only the platform origin, so this
+    /// is what tells two logins apart when carrying a ↻ balance across a local refresh.
+    pub grant_fingerprint: Option<String>,
 }
 
 enum PlatformError {
@@ -190,6 +193,13 @@ fn validated_origin(issuer: &str) -> Result<&'static str, String> {
     }
 }
 
+fn grant_fingerprint(token: &str) -> String {
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// The shared login plus, when signed in and `remote` is true, the account profile
 /// and balance. With `remote` false nothing is sent to Platform (manual-only quota).
 pub async fn status(remote: bool) -> Result<DshAccountStatus, String> {
@@ -204,6 +214,7 @@ pub async fn status(remote: bool) -> Result<DshAccountStatus, String> {
         top_up_url: Some(format!("{origin}/top_up")),
         issuer: Some(issuer),
         queried: remote,
+        grant_fingerprint: Some(grant_fingerprint(&token)),
         ..Default::default()
     };
     if !remote {
@@ -760,6 +771,16 @@ mod tests {
         assert!(!status.expired, "Platform was contacted");
         assert_eq!(status.error, None, "Platform was contacted");
         assert_eq!(status.profile, None);
+        assert_eq!(
+            status.grant_fingerprint.as_deref(),
+            Some(grant_fingerprint("test-token").as_str())
+        );
+    }
+
+    #[test]
+    fn grant_fingerprint_changes_with_the_token() {
+        assert_eq!(grant_fingerprint("a").len(), 64);
+        assert_ne!(grant_fingerprint("a"), grant_fingerprint("b"));
     }
 
     #[test]

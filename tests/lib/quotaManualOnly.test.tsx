@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  focusManager,
+} from "@tanstack/react-query";
 import {
   act,
   fireEvent,
@@ -426,5 +430,140 @@ describe("manual-only official quota (#8990)", () => {
     });
 
     await waitFor(() => expect(mocks.kimiStatus).toHaveBeenCalledWith(true));
+  });
+
+  it("updates the DeepSeek login state on window focus when automatic queries are off", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.dshAccountStatus.mockResolvedValue({
+      signedIn: true,
+      expired: false,
+      wallets: [],
+      bonusWallets: [],
+      queried: false,
+    });
+    focusManager.setFocused(true);
+    try {
+      const { result } = renderHook(() => useDshAccountStatus(), {
+        wrapper: wrapperFor(newClient()),
+      });
+      await waitFor(() => expect(result.current.data?.signedIn).toBe(true));
+      expect(mocks.dshAccountStatus.mock.calls).toEqual([[false]]);
+
+      mocks.dshAccountStatus.mockResolvedValue({
+        signedIn: false,
+        expired: false,
+        wallets: [],
+        bonusWallets: [],
+        queried: false,
+      });
+      act(() => focusManager.setFocused(false));
+      act(() => focusManager.setFocused(true));
+
+      await waitFor(() => expect(result.current.data?.signedIn).toBe(false));
+      expect(mocks.dshAccountStatus.mock.calls).toEqual([[false], [false]]);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("keeps a manually queried DeepSeek balance across a local login refresh", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    const local = {
+      signedIn: true,
+      expired: false,
+      issuer: "https://platform.deepseek.com",
+      grantFingerprint: "fp-a",
+      profile: null,
+      wallets: [],
+      bonusWallets: [],
+      queried: false,
+    };
+    const remote = {
+      ...local,
+      queried: true,
+      profile: { id: "u1", name: "Jason", contact: null, avatarUrl: null },
+      wallets: [{ currency: "CNY", balance: "10.00" }],
+    };
+    mocks.dshAccountStatus.mockImplementation(async (remoteQuery: boolean) =>
+      remoteQuery ? remote : local,
+    );
+    focusManager.setFocused(true);
+    try {
+      const { result } = renderHook(() => useDshAccountStatus(), {
+        wrapper: wrapperFor(newClient()),
+      });
+      await waitFor(() => expect(result.current.data?.signedIn).toBe(true));
+      await act(async () => {
+        await result.current.refresh();
+      });
+      await waitFor(() => expect(result.current.data?.queried).toBe(true));
+      expect(result.current.data?.wallets).toEqual([
+        { currency: "CNY", balance: "10.00" },
+      ]);
+
+      act(() => focusManager.setFocused(false));
+      act(() => focusManager.setFocused(true));
+      await waitFor(() =>
+        expect(mocks.dshAccountStatus.mock.calls).toEqual([
+          [false],
+          [true],
+          [false],
+        ]),
+      );
+      expect(result.current.data?.queried).toBe(true);
+      expect(result.current.data?.profile?.name).toBe("Jason");
+      expect(result.current.data?.wallets).toEqual([
+        { currency: "CNY", balance: "10.00" },
+      ]);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("drops a cached DeepSeek balance when the local login changes", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    const localA = {
+      signedIn: true,
+      expired: false,
+      issuer: "https://platform.deepseek.com",
+      grantFingerprint: "fp-a",
+      profile: null,
+      wallets: [],
+      bonusWallets: [],
+      queried: false,
+    };
+    const remoteA = {
+      ...localA,
+      queried: true,
+      profile: { id: "u1", name: "Jason", contact: null, avatarUrl: null },
+      wallets: [{ currency: "CNY", balance: "10.00" }],
+    };
+    mocks.dshAccountStatus.mockImplementation(async (remoteQuery: boolean) =>
+      remoteQuery ? remoteA : localA,
+    );
+    focusManager.setFocused(true);
+    try {
+      const { result } = renderHook(() => useDshAccountStatus(), {
+        wrapper: wrapperFor(newClient()),
+      });
+      await waitFor(() => expect(result.current.data?.signedIn).toBe(true));
+      await act(async () => {
+        await result.current.refresh();
+      });
+      await waitFor(() => expect(result.current.data?.queried).toBe(true));
+
+      mocks.dshAccountStatus.mockResolvedValue({
+        ...localA,
+        grantFingerprint: "fp-b",
+      });
+      act(() => focusManager.setFocused(false));
+      act(() => focusManager.setFocused(true));
+      await waitFor(() => expect(result.current.data?.queried).toBe(false));
+      expect(result.current.data?.signedIn).toBe(true);
+      expect(result.current.data?.wallets).toEqual([]);
+      expect(result.current.data?.profile).toBeNull();
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 });

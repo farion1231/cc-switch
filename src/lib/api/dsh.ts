@@ -23,6 +23,8 @@ export interface DshAccountStatus {
   /** 平台拒绝了保存的登录（已过期），DeepSeek Harness 下次请求账号时会清掉 */
   expired: boolean;
   issuer: string | null;
+  /** SHA-256 of the stored token; issuer is only the platform origin. */
+  grantFingerprint: string | null;
   profile: DshAccountProfile | null;
   /** 充值余额 */
   wallets: DshWallet[];

@@ -9,6 +9,7 @@ const signedIn: DshAccountStatus = {
   signedIn: true,
   expired: false,
   issuer: "https://platform.deepseek.com",
+  grantFingerprint: "fp-jason",
   profile: { id: "u1", name: "Jason", contact: null, avatarUrl: null },
   wallets: [{ currency: "CNY", balance: "102.11" }],
   bonusWallets: [],

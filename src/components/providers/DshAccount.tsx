@@ -38,27 +38,47 @@ export function markDshForceRefresh() {
  * 点 ↻ 或「全部刷新」才去平台查。
  */
 export function useDshAccountStatus(enabled = true) {
+  const queryClient = useQueryClient();
   const { autoAllowed, manualOnly } = useQuotaPolicy();
   const force = useRef(false);
   const seenForceEpoch = useRef(dshForceRefreshEpoch);
   const query = useQuery({
     queryKey: DSH_ACCOUNT_STATUS_KEY,
-    queryFn: () => {
+    queryFn: async () => {
       const remote =
         autoAllowed ||
         force.current ||
         seenForceEpoch.current !== dshForceRefreshEpoch;
       force.current = false;
       seenForceEpoch.current = dshForceRefreshEpoch;
-      return dshApi.accountStatus(remote);
+      const next = await dshApi.accountStatus(remote);
+      if (remote || !next.signedIn) return next;
+      const prev = queryClient.getQueryData<DshAccountStatus>(
+        DSH_ACCOUNT_STATUS_KEY,
+      );
+      // 同一登录则留下一次 ↻ 的资料和余额，避免本机刷新把它们冲掉
+      return prev?.signedIn &&
+        prev.queried &&
+        prev.grantFingerprint &&
+        prev.grantFingerprint === next.grantFingerprint
+        ? {
+            ...next,
+            profile: prev.profile,
+            wallets: prev.wallets,
+            bonusWallets: prev.bonusWallets,
+            queried: true,
+            error: prev.error,
+            expired: prev.expired,
+          }
+        : next;
     },
-    // 只手动查询时别让重新挂载把查到的余额换回只读本机的结果
-    staleTime: manualOnly ? Infinity : 60_000,
-    refetchOnWindowFocus: autoAllowed,
+    // 只手动查询时本机登录立刻算过期：切回窗口或重新挂载就会重读，登入登出能马上看到。
+    // 余额仍靠下面把同一登录的上次 ↻ 结果补回去，不会被本机刷新冲掉。
+    staleTime: manualOnly ? 0 : 60_000,
+    refetchOnWindowFocus: true,
     enabled: enabled && (autoAllowed || manualOnly),
   });
-  // 只手动查询时缓存的是 queried: false（staleTime 为 Infinity）。开关重新打开后，
-  // 查询本来就是 enabled，60 秒内不会自动重查，行会一直停在「点刷新查询额度」。
+  // 开关重新打开后查询本来就是 enabled，60 秒内不会自动重查，行会一直停在「点刷新查询额度」。
   useEffect(() => {
     if (autoAllowed && query.data?.signedIn && query.data.queried === false) {
       void query.refetch();
