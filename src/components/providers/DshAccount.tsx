@@ -57,6 +57,13 @@ export function useDshAccountStatus(enabled = true) {
     refetchOnWindowFocus: autoAllowed,
     enabled: enabled && (autoAllowed || manualOnly),
   });
+  // 只手动查询时缓存的是 queried: false（staleTime 为 Infinity）。开关重新打开后，
+  // 查询本来就是 enabled，60 秒内不会自动重查，行会一直停在「点刷新查询额度」。
+  useEffect(() => {
+    if (autoAllowed && query.data?.signedIn && query.data.queried === false) {
+      void query.refetch();
+    }
+  }, [autoAllowed, query.data?.signedIn, query.data?.queried, query.refetch]);
   const refresh = () => {
     force.current = true;
     return query.refetch();

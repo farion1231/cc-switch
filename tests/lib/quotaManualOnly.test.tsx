@@ -383,4 +383,48 @@ describe("manual-only official quota (#8990)", () => {
     for (const call of mocks.kimiStatus.mock.calls)
       expect(call).toEqual([false]);
   });
+
+  it("queries the DeepSeek balance when automatic queries are turned back on", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.dshAccountStatus.mockImplementation(async (remote: boolean) => ({
+      signedIn: true,
+      expired: false,
+      wallets: [],
+      bonusWallets: [],
+      queried: remote,
+    }));
+    const client = newClient();
+    const { result } = renderHook(() => useDshAccountStatus(), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.data?.queried).toBe(false));
+    expect(mocks.dshAccountStatus.mock.calls).toEqual([[false]]);
+
+    mocks.getSettings.mockResolvedValue({});
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["settings"] });
+    });
+
+    await waitFor(() => expect(result.current.data?.queried).toBe(true));
+    expect(mocks.dshAccountStatus).toHaveBeenCalledWith(true);
+  });
+
+  it("asks Kimi for account identities when automatic queries are turned back on", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    const client = newClient();
+    render(
+      <KimiAccountQuotaFooter accountId="kimi-a" name="Kimi" isCurrent />,
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() => expect(mocks.kimiStatus).toHaveBeenCalled());
+    expect(mocks.kimiStatus.mock.calls).toEqual([[false]]);
+    expect(mocks.kimiQuota).not.toHaveBeenCalled();
+
+    mocks.getSettings.mockResolvedValue({});
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["settings"] });
+    });
+
+    await waitFor(() => expect(mocks.kimiStatus).toHaveBeenCalledWith(true));
+  });
 });
