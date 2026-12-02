@@ -374,6 +374,17 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
+        conn.execute(
+            "INSERT OR IGNORE INTO proxy_config (
+                app_type, max_retries,
+                streaming_first_byte_timeout, streaming_idle_timeout, non_streaming_timeout,
+                circuit_failure_threshold, circuit_success_threshold, circuit_timeout_seconds,
+                circuit_error_rate_threshold, circuit_min_requests
+            ) VALUES ('claude-desktop', 3, 60, 120, 600, 4, 2, 60, 0.6, 10)",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
         // codex: 默认配置
         conn.execute(
             "INSERT OR IGNORE INTO proxy_config (
@@ -774,6 +785,21 @@ mod tests {
     use crate::app_config::AppType;
     use crate::database::Database;
     use crate::error::AppError;
+
+    #[tokio::test]
+    async fn claude_desktop_proxy_config_persists_failover() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let mut config = db.get_proxy_config_for_app(&AppType::ClaudeDesktop).await?;
+        config.auto_failover_enabled = true;
+        db.update_proxy_config_for_app(config).await?;
+
+        assert!(
+            db.get_proxy_config_for_app(&AppType::ClaudeDesktop)
+                .await?
+                .auto_failover_enabled
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn test_pricing_model_source_round_trip_and_validation() -> Result<(), AppError> {

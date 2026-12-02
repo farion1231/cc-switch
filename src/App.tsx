@@ -1566,10 +1566,13 @@ function App() {
             <Button
               variant="solid"
               size="regular"
+              aria-label={t("provider.addProvider")}
               onClick={() => openAddProvider(currentModeView)}
             >
               <Plus className="h-4 w-4" />
-              {t("provider.addProvider")}
+              <span className="hidden sm:inline">
+                {t("provider.addProvider")}
+              </span>
             </Button>
           )}
           {currentView === "hermesMemory" && (

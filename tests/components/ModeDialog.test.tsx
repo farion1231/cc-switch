@@ -71,7 +71,7 @@ describe("ModeDialog exit", () => {
     expect(props.onClose).not.toHaveBeenCalled();
   });
 
-  it("gives Claude Desktop its own notes: restart, no file, no failover", () => {
+  it("gives Claude Desktop its own restart and no-file notes", () => {
     renderExit({ app: "claude-desktop" });
 
     expect(

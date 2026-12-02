@@ -14,6 +14,7 @@ import {
 
 export const CODEX_OFFICIAL_PROVIDER_ID = "codex-official";
 export const GROKBUILD_OFFICIAL_PROVIDER_ID = "grokbuild-official";
+const CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID = "claude-desktop-official";
 
 export type CodexOfficialIdentity =
   | "native_login"
@@ -115,6 +116,12 @@ export function supportsFailover(
   appId: AppId,
   provider: Pick<Provider, "id" | "category" | "meta" | "settingsConfig">,
 ): boolean {
+  if (
+    appId === "claude-desktop" &&
+    provider.id === CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID
+  ) {
+    return false;
+  }
   return !supportsOfficialProxyTakeover(appId, provider);
 }
 

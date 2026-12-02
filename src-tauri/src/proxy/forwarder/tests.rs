@@ -1391,6 +1391,7 @@ fn invalid_client_history_is_not_retryable() {
     let provider = test_provider_with_type(None);
     assert_eq!(
         forwarder.categorize_proxy_error(
+            &AppType::Claude,
             &ProxyError::InvalidRequest("invalid historical tool arguments".to_string()),
             &provider,
         ),
@@ -1422,10 +1423,39 @@ fn official_codex_failures_are_not_retryable() {
         ProxyError::Timeout("timeout".to_string()),
     ] {
         assert_eq!(
-            forwarder.categorize_proxy_error(&error, &provider),
+            forwarder.categorize_proxy_error(&AppType::Codex, &error, &provider),
             ErrorCategory::NonRetryable
         );
     }
+}
+
+#[test]
+fn claude_desktop_codex_quota_is_retryable() {
+    let forwarder = test_forwarder(Duration::ZERO, Duration::ZERO);
+    let mut provider = test_provider_with_type(Some("codex_oauth"));
+    provider.category = Some("third_party".to_string());
+    provider.settings_config = json!({ "auth": {}, "config": "" });
+    provider.meta.as_mut().expect("provider meta").auth_binding =
+        Some(crate::provider::AuthBinding {
+            source: crate::provider::AuthBindingSource::ManagedAccount,
+            auth_provider: Some("codex_oauth".to_string()),
+            account_id: Some("desktop-account".to_string()),
+        });
+    assert!(super::super::providers::is_codex_official_provider(
+        &provider
+    ));
+
+    assert_eq!(
+        forwarder.categorize_proxy_error(
+            &AppType::ClaudeDesktop,
+            &ProxyError::UpstreamError {
+                status: 429,
+                body: None,
+            },
+            &provider,
+        ),
+        ErrorCategory::Retryable
+    );
 }
 
 #[test]
@@ -1436,6 +1466,7 @@ fn xai_oauth_token_auth_failures_are_not_retryable() {
     // 本地取 token 失败 = 账号级问题（需重新登录），failover 无济于事
     assert_eq!(
         forwarder.categorize_proxy_error(
+            &AppType::GrokBuild,
             &ProxyError::AuthError("xAI OAuth 认证失败".to_string()),
             &provider,
         ),
@@ -1444,6 +1475,7 @@ fn xai_oauth_token_auth_failures_are_not_retryable() {
     // 上游 401/403 保持 Retryable：换 provider 可能持有可用的 key
     assert_eq!(
         forwarder.categorize_proxy_error(
+            &AppType::GrokBuild,
             &ProxyError::UpstreamError {
                 status: 401,
                 body: None,
@@ -2202,7 +2234,7 @@ fn codex_copilot_lookup_errors_preserve_cause_and_allow_failover() {
         assert!(message.contains("gpt-5.5"), "{message}");
         assert!(!message.contains("unavailable"), "{message}");
         assert_eq!(
-            forwarder.categorize_proxy_error(&error, &copilot),
+            forwarder.categorize_proxy_error(&AppType::Codex, &error, &copilot),
             ErrorCategory::Retryable
         );
     }
@@ -2246,14 +2278,14 @@ async fn codex_copilot_validates_client_model_before_runtime_lookup() {
             assert!(matches!(&error, ProxyError::ConfigError(message)
                 if message.contains("AppHandle") && message.contains("gpt-5.5")));
             assert_eq!(
-                forwarder.categorize_proxy_error(&error, &copilot),
+                forwarder.categorize_proxy_error(&AppType::Codex, &error, &copilot),
                 ErrorCategory::Retryable
             );
         } else {
             assert!(matches!(&error, ProxyError::InvalidRequest(message)
                 if message.contains("model")));
             assert_eq!(
-                forwarder.categorize_proxy_error(&error, &copilot),
+                forwarder.categorize_proxy_error(&AppType::Codex, &error, &copilot),
                 ErrorCategory::NonRetryable
             );
         }
@@ -2274,7 +2306,7 @@ fn codex_copilot_unavailable_model_is_provider_scoped() {
         assert!(matches!(&error, ProxyError::ConfigError(message)
             if message.contains("gpt-6-astra") && message.contains("unavailable")));
         assert_eq!(
-            forwarder.categorize_proxy_error(&error, &copilot),
+            forwarder.categorize_proxy_error(&AppType::Codex, &error, &copilot),
             ErrorCategory::Retryable
         );
         assert_eq!(body["model"], "gpt-6-astra");
@@ -2652,7 +2684,7 @@ fn codex_copilot_metadata_selects_advertised_transport_at_forwarding_seam() {
         } else {
             let error = result.unwrap_err();
             assert_eq!(
-                forwarder.categorize_proxy_error(&error, &copilot),
+                forwarder.categorize_proxy_error(&AppType::Codex, &error, &copilot),
                 ErrorCategory::Retryable,
                 "{metadata}: {error}"
             );
@@ -5549,7 +5581,6 @@ mod bookkeeping {
 
         assert!(result.is_ok());
         if app_type == AppType::Claude {
-            // 熔断记录只按 claude 查（Claude Desktop 没有故障转移队列）
             assert_eq!(breaker(&fwd, "p1").await, Some((1, 0)));
         }
         let requests = up.requests.lock().await;

@@ -58,7 +58,7 @@ export function AppPageHeader({
   return (
     <header
       className={cn(
-        "flex h-[52px] shrink-0 items-center gap-5 border-b border-border pe-4 ps-6",
+        "flex h-[52px] shrink-0 items-center gap-2 border-b border-border pe-2 ps-3 sm:gap-5 sm:pe-4 sm:ps-6",
         className,
       )}
       {...dragRegionAttr}
@@ -68,7 +68,7 @@ export function AppPageHeader({
       <div
         {...dragRegionAttr}
         className={cn(
-          "flex min-w-0 items-center gap-2.5",
+          "flex min-w-0 items-center gap-1.5 sm:gap-2.5",
           truncateTitle ? "flex-1" : "shrink-0",
         )}
       >
@@ -90,13 +90,19 @@ export function AppPageHeader({
           className={cn(
             "m-0 whitespace-nowrap",
             variant === "app" ? "text-title" : "text-page",
-            truncateTitle && "min-w-0 truncate",
+            truncateTitle && "sr-only sm:not-sr-only sm:min-w-0 sm:truncate",
           )}
         >
           {title}
         </h1>
         {(subtitle || titleExtra) && (
-          <div className="flex min-w-0 items-center gap-1" style={NO_DRAG}>
+          <div
+            className={cn(
+              "min-w-0 items-center gap-1",
+              truncateTitle ? "hidden sm:flex" : "flex",
+            )}
+            style={NO_DRAG}
+          >
             {subtitle && (
               <span className="whitespace-nowrap text-body text-fg-3">
                 {subtitle}

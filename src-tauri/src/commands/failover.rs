@@ -32,6 +32,9 @@ fn require_failover_provider(
                 "这张卡只能直连（官方订阅、没填 Key 或用了自定义 CA 证书），不能加入故障转移队列"
                     .to_string()
             }
+            AppType::ClaudeDesktop => {
+                "Claude Desktop Official 账号卡不经过本地路由，不能加入故障转移队列".to_string()
+            }
             _ => "Codex Official 账号卡不支持自动故障转移".to_string(),
         });
     }
@@ -66,8 +69,8 @@ mod tests {
     #[test]
     fn failover_rejects_apps_without_a_proxy_data_plane() {
         assert!(require_failover_app("claude").is_ok());
+        assert!(require_failover_app("claude-desktop").is_ok());
         assert!(require_failover_app("agy").is_ok());
-        assert!(require_failover_app("claude-desktop").is_err());
         assert!(require_failover_app("pi").is_err());
     }
 
@@ -93,6 +96,21 @@ mod tests {
             .expect("save official");
 
         assert!(require_failover_provider(&db, &AppType::Codex, &official.id).is_err());
+    }
+
+    #[test]
+    fn failover_rejects_claude_desktop_official_card() {
+        let db = Database::memory().expect("memory db");
+        let official = Provider::with_id(
+            crate::database::CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID.to_string(),
+            "Claude Desktop Official".to_string(),
+            json!({}),
+            None,
+        );
+        db.save_provider(&AppType::ClaudeDesktop, &official)
+            .expect("save official");
+
+        assert!(require_failover_provider(&db, &AppType::ClaudeDesktop, &official.id).is_err());
     }
 
     /// agy：只能直连的卡、和路由那家协议不同的卡都进不了队列。
@@ -161,7 +179,10 @@ pub async fn get_failover_queue(
 ) -> Result<Vec<FailoverQueueItem>, String> {
     let app_enum = require_failover_app(&app_type)?;
     let queue = state.db.get_failover_queue(&app_enum)?;
-    if !matches!(app_enum, AppType::Codex | AppType::Agy) {
+    if !matches!(
+        app_enum,
+        AppType::ClaudeDesktop | AppType::Codex | AppType::Agy
+    ) {
         return Ok(queue);
     }
     let providers = state

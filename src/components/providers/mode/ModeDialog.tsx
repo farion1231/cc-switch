@@ -431,7 +431,7 @@ function ExitBody({
   const provider =
     providers.find((p) => p.id === targetId)?.name ?? t("mode.noProvider");
 
-  // Claude Desktop 没有单个配置文件可指，也没有故障转移队列和路由设置
+  // Claude Desktop has no single client config file to name.
   const notes =
     app === "claude-desktop"
       ? [

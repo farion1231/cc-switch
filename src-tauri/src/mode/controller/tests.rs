@@ -4,18 +4,18 @@ use crate::provider::ProviderMeta;
 use serde_json::Map;
 use std::path::Path;
 
-/// 启动、退出、重写路由按这个顺序处理各应用：本地路由的在前，Claude Desktop 在最后。
+/// 启动、退出、重写路由按应用定义顺序处理所有本地路由应用。
 #[test]
-fn route_mode_apps_keep_desktop_last() {
+fn route_mode_apps_keep_local_proxy_order() {
     assert_eq!(
         route_mode_apps().collect::<Vec<_>>(),
         [
             AppType::Claude,
+            AppType::ClaudeDesktop,
             AppType::Codex,
             AppType::Gemini,
             AppType::GrokBuild,
             AppType::Agy,
-            AppType::ClaudeDesktop,
         ]
     );
 }

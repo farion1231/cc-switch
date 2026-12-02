@@ -370,7 +370,7 @@ describe("SwitchModePanel — Stack mode", () => {
 });
 
 describe("SwitchModePanel — Claude Desktop", () => {
-  it("offers all three modes, without failover or route settings", async () => {
+  it("offers all three modes with failover", async () => {
     mockMode("route", "map", "direct");
     let failoverReads = 0;
     server.use(
@@ -395,8 +395,8 @@ describe("SwitchModePanel — Claude Desktop", () => {
     expect(
       screen.getByRole("button", { name: /mode\.names\.stack/ }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
-    expect(failoverReads).toBe(0);
+    expect(screen.getByRole("switch")).toBeInTheDocument();
+    await waitFor(() => expect(failoverReads).toBe(2));
   });
 
   it("enters Stack with Desktop's own notes and asks for a restart", async () => {

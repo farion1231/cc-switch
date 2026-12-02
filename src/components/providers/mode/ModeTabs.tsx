@@ -77,12 +77,12 @@ export function ModeTabs({
   );
 
   return (
-    <div className="flex min-h-12 shrink-0 items-center gap-4 px-6 pt-3">
+    <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-2 px-3 pt-3 sm:flex-nowrap sm:gap-4 sm:px-6">
       <div
         ref={indicator.ref}
         role="group"
         aria-label={t("mode.tabsLabel")}
-        className="relative inline-flex h-9 shrink-0 items-center gap-0.5 rounded-[10px] bg-subtle p-[3px]"
+        className="relative inline-flex h-9 min-w-0 basis-[calc(100%-2rem)] items-center gap-0.5 rounded-[10px] bg-subtle p-[3px] sm:basis-auto sm:shrink-0"
       >
         <SegmentThumb
           rect={indicator.rect}
@@ -100,7 +100,7 @@ export function ModeTabs({
               aria-pressed={selected}
               onClick={() => onView(mode)}
               className={cn(
-                "relative inline-flex h-[30px] min-w-[96px] items-center justify-center gap-1.5 rounded-[7px] px-4 text-body transition-colors duration-150",
+                "relative inline-flex h-[30px] min-w-0 flex-1 items-center justify-center gap-1 rounded-[7px] px-2 text-body transition-colors duration-150 sm:min-w-[96px] sm:flex-none sm:gap-1.5 sm:px-4",
                 isActive
                   ? MODE_TONE[mode].text
                   : selected
@@ -129,7 +129,7 @@ export function ModeTabs({
           );
         })}
       </div>
-      <HelpTip title={t("mode.help.title")} className="-ms-2">
+      <HelpTip title={t("mode.help.title")} className="sm:-ms-2">
         {modes.map((mode) => (
           <span key={mode} className="block">
             {t(`mode.help.${mode}`)}
@@ -137,11 +137,11 @@ export function ModeTabs({
         ))}
       </HelpTip>
 
-      <div className="flex-1" />
+      <div className="hidden sm:block sm:flex-1" />
       {searchSlotRef && (
         <div
           ref={searchSlotRef}
-          className="flex min-w-0 shrink items-center empty:hidden"
+          className="order-3 flex w-full min-w-0 items-center empty:hidden sm:order-none sm:w-auto sm:shrink"
         />
       )}
 

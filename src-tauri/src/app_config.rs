@@ -353,8 +353,7 @@ pub struct AppSpec {
     pub additive: bool,
     /// 有完整的本地路由和故障转移（`proxy_config` 行）
     pub local_proxy: bool,
-    /// 有设备级的直连 / 路由模式（`live-state.json`，`mode::controller`）。Claude Desktop 经
-    /// 同一个路由服务转发，但没有 `proxy_config` 行、不做故障转移，所以只有这一项。
+    /// 有设备级的直连 / 路由模式（`live-state.json`，`mode::controller`）。
     pub route_mode: bool,
     /// 支持 Stack 模式（`mode::stack`）
     pub stack: bool,
@@ -374,7 +373,7 @@ impl AppType {
             AppType::ClaudeDesktop => AppSpec {
                 id: "claude-desktop",
                 additive: false,
-                local_proxy: false,
+                local_proxy: true,
                 route_mode: true,
                 stack: true,
             },

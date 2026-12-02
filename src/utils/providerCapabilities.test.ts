@@ -6,6 +6,7 @@ import {
   resolveCodexOfficialIdentity,
   supportsOfficialProxyTakeover,
   supportsConnectivityCheck,
+  supportsFailover,
   isOfficialAccount,
 } from "@/utils/providerCapabilities";
 
@@ -70,6 +71,37 @@ describe("Kimi official account identity", () => {
 // wire_api 取自 config.toml；chat_completions 需转换（需路由），responses 直连。
 const codexConfig = (wireApi: "chat_completions" | "responses") =>
   `model_provider = "custom"\n\n[model_providers.custom]\nname = "X"\nbase_url = "https://x.example/v1"\nwire_api = "${wireApi}"\n`;
+
+describe("supportsFailover", () => {
+  it("excludes the Claude Desktop official card but keeps routed OAuth cards", () => {
+    expect(
+      supportsFailover(
+        "claude-desktop",
+        mkProvider({
+          id: "claude-desktop-official",
+          category: "official",
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      supportsFailover(
+        "claude-desktop",
+        mkProvider({
+          id: "managed-codex",
+          category: "third_party",
+          meta: {
+            providerType: "codex_oauth",
+            authBinding: {
+              source: "managed_account",
+              authProvider: "codex_oauth",
+              accountId: "desktop-account",
+            },
+          },
+        }),
+      ),
+    ).toBe(true);
+  });
+});
 
 describe("providerNeedsRouting", () => {
   it("allows explicit Codex Official cards during takeover", () => {

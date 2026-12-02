@@ -514,7 +514,7 @@ export function ProviderCard({
         dragHandleProps?.isDragging && "cursor-grabbing shadow-v7-md",
       )}
     >
-      <div className="flex min-h-card items-center gap-3 py-card-y pe-3 ps-2">
+      <div className="flex min-h-card flex-wrap items-center gap-x-3 gap-y-2 py-card-y pe-3 ps-2 sm:flex-nowrap sm:gap-y-0">
         {dragHandleProps ? (
           <button
             type="button"
@@ -546,7 +546,7 @@ export function ProviderCard({
         />
 
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <h3
               className={cn(
                 "m-0 min-w-0 truncate text-strong",
@@ -626,9 +626,9 @@ export function ProviderCard({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex w-full shrink-0 flex-wrap items-center gap-2 ps-7 sm:w-auto sm:flex-nowrap sm:gap-3 sm:ps-0">
           {/* 额度列 136 宽，带重置倒计时时 194 宽（见 QuotaLines） */}
-          <div className="max-w-[208px] text-end">
+          <div className="w-full max-w-none text-start sm:w-auto sm:max-w-[208px] sm:text-end">
             <div className="flex items-center justify-end gap-1">
               {copilotCliQuotaEnabled ? (
                 <CopilotCliQuotaFooter
