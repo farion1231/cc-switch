@@ -284,7 +284,7 @@ static TOOLS: [ToolSpec; 15] = [
         .official_update("upgrade"),
     ToolSpec::npm("openclaw", "OpenClaw", "openclaw").official_update("update --yes"),
     ToolSpec::not_on_npm("hermes", "Hermes").official_update("update"),
-    ToolSpec::npm("pi", "Pi", "@earendil-works/pi-coding-agent"),
+    ToolSpec::npm("pi", "Pi", "@earendil-works/pi-coding-agent").official_update("update"),
     ToolSpec::npm("mcode", "MiniMax Code", "@minimax-ai/code").npm_install_args(
         " --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\"",
     ),
@@ -309,6 +309,76 @@ fn known_tool(id: &str) -> Option<&'static ToolSpec> {
 
 fn tool_spec(id: &str) -> &'static ToolSpec {
     known_tool(id).unwrap_or(&UNKNOWN_TOOL)
+}
+
+/// 一处安装归属的 npm 包，以及 `npm i -g` 它时要追加的参数（前导空格已含）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct NpmPackage {
+    pub(super) name: &'static str,
+    pub(super) install_args: &'static str,
+}
+
+/// OpenCode 2 是与 1.x 并行发布的另一条线：npm 包 `@opencode/cli`、安装脚本
+/// `opencode.ai/v2/install`、brew `anomalyco/tap/opencode-v2`，从 1.x 升上去要用户自己跑
+/// `opencode upgrade --major`（首次启动会迁移共用的 opencode.db）。`TOOLS` 里登记的仍是 1.x
+/// 的 `opencode-ai`，安装按钮也只装 1.x；应用页只跟着本地已装的那条线查版本、升级、卸载，
+/// 从不替用户换线。两个包都提供 `opencode` 命令，pnpm 给 2.x 装 `opencode-ai` 会静默顶掉
+/// 2.x 的入口（npm 则 EEXIST 失败），所以拼包管理器命令前必须先认对是哪条线。
+pub(super) const OPENCODE_V2_NPM: NpmPackage = NpmPackage {
+    name: "@opencode/cli",
+    install_args: " --ignore-scripts=false --include=optional --allow-scripts=@opencode/cli",
+};
+
+/// 版本号是否属于 OpenCode 2 及以后（1.x 之外的线）。认不出的版本按 1.x 处理。
+pub(super) fn is_opencode_v2_version(version: &str) -> bool {
+    parse_semver(version).is_some_and(|([major, ..], _)| major >= 2)
+}
+
+/// 真身路径（或 Windows npm `.cmd` shim 的内容）是否落在 `@opencode/cli` 包里。
+/// npm / pnpm / bun 的全局安装都形如 `.../node_modules/@opencode/cli/bin/opencode.exe`。
+pub(super) fn mentions_opencode_v2_package(text: &str) -> bool {
+    text.replace('\\', "/")
+        .to_ascii_lowercase()
+        .contains("node_modules/@opencode/cli/")
+}
+
+/// 看版本号挑 npm 包：版本探测、Node 要求检查用（此时只有 `--version` 的结果）。
+pub(super) fn npm_package_for_version(tool: &str, version: Option<&str>) -> Option<NpmPackage> {
+    if tool == "opencode" && version.is_some_and(is_opencode_v2_version) {
+        return Some(OPENCODE_V2_NPM);
+    }
+    let spec = tool_spec(tool);
+    spec.npm_package.map(|name| NpmPackage {
+        name,
+        install_args: spec.npm_install_args,
+    })
+}
+
+/// 看安装位置挑 npm 包：锚定升级、卸载用。POSIX 只看真身路径（纯函数）；Windows 的
+/// npm / pnpm 入口是 `.cmd` shim、不是软链，真身就是它自己，要读 shim 内容才知道指向哪个包。
+/// Volta 的入口是它自己的 shim 程序，两边都看不出，按 1.x 处理。
+pub(super) fn npm_package_for_install(
+    tool: &str,
+    bin_path: &str,
+    real: &str,
+) -> Option<NpmPackage> {
+    if tool == "opencode"
+        && (mentions_opencode_v2_package(real) || windows_shim_mentions_opencode_v2(bin_path))
+    {
+        return Some(OPENCODE_V2_NPM);
+    }
+    npm_package_for_version(tool, None)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_shim_mentions_opencode_v2(bin_path: &str) -> bool {
+    bin_path.to_ascii_lowercase().ends_with(".cmd")
+        && std::fs::read_to_string(bin_path).is_ok_and(|shim| mentions_opencode_v2_package(&shim))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn windows_shim_mentions_opencode_v2(_bin_path: &str) -> bool {
+    false
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -574,6 +644,8 @@ fn run_tool_lifecycle_silently(
         }
         apply_login_shell_vars(&mut cmd, &login_env.vars);
     }
+    // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理。
+    crate::services::claude_account::login::apply_global_proxy_env(&mut cmd);
     let output = tool_lifecycle_progress::run_with_progress(cmd, progress)
         .map_err(|e| format!("启动安装进程失败: {e}"))?;
     finish_lifecycle_output(&output)
@@ -595,10 +667,10 @@ fn run_tool_lifecycle_silently(
     let bat_file = script_dir.path().join(format!("{label}.bat"));
     std::fs::write(&bat_file, command_line).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
-    let output = tool_lifecycle_progress::run_with_progress(
-        windows_lifecycle_command(&bat_file, &effective_path_string()),
-        progress,
-    );
+    let mut command = windows_lifecycle_command(&bat_file, &effective_path_string());
+    // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理（WSL 里的安装不经这里）。
+    crate::services::claude_account::login::apply_global_proxy_env(&mut command);
+    let output = tool_lifecycle_progress::run_with_progress(command, progress);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
 }
@@ -607,8 +679,16 @@ fn run_tool_lifecycle_silently(
 fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::process::Command {
     let mut command = std::process::Command::new("cmd");
     command
-        .arg("/C")
-        .arg(bat_file)
+        // 用户目录含空格加括号、`&`、`^` 等字符时（%TEMP% 随之带上），`cmd /C "<路径>"`
+        // 按 `cmd /?` 的引号规则会剥掉首尾引号，把路径在空格处切开，报
+        // "'C:\Users\<名字前半>' 不是内部或外部命令"（#10067）。`/S` 固定只剥最外层一对，
+        // 内层引号原样保留；路径经子进程环境变量展开，展开结果不会再被解析 `%`/`^`。
+        .args(["/D", "/V:OFF", "/S", "/C"])
+        .raw_arg("\"\"%CC_SWITCH_LIFECYCLE_SCRIPT%\"\"")
+        .env(
+            "CC_SWITCH_LIFECYCLE_SCRIPT",
+            windows_shell_compatible_path(bat_file),
+        )
         // MSI 自动重启可能丢失用户 PATH（#8171）。执行与探测共用补全后的 PATH，
         // 让裸 npm 兜底及工具内部启动的 node/npm 都能找到；仅设置子进程环境。
         .env("PATH", effective_path)
@@ -1403,6 +1483,27 @@ mod tests {
             "restored-user-path"
         );
         assert_eq!(std::env::var_os("PATH"), parent_path);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_lifecycle_runs_script_under_path_with_spaces_and_special_chars() {
+        // %TEMP% 继承用户目录名，空格 + 括号会让 `cmd /C "<路径>"` 剥掉引号（#10067）。
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("Name With (Space) & 100% ^caret!");
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("tool_install.bat");
+        std::fs::write(&script, "@echo off\r\necho lifecycle-ran\r\nexit /b 0\r\n").unwrap();
+
+        let output = windows_lifecycle_command(&script, &effective_path_string())
+            .current_dir(std::env::var_os("SystemRoot").unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            decode_command_output(&output.stdout).trim(),
+            "lifecycle-ran"
+        );
     }
 
     #[cfg(target_os = "windows")]

@@ -11,6 +11,7 @@
 //! - `transform`: 格式转换
 
 mod adapter;
+pub mod agy;
 mod auth;
 mod claude;
 mod claude_reasoning;
@@ -40,6 +41,7 @@ pub mod streaming_responses;
 pub mod transform;
 pub mod transform_codex_anthropic;
 pub mod transform_codex_chat;
+pub mod transform_codex_chat_gemini_schema;
 pub mod transform_codex_chat_moonshot_schema;
 pub mod transform_codex_responses_kimi_history;
 pub mod transform_codex_responses_namespace;
@@ -128,17 +130,18 @@ pub fn get_adapter(app_type: &AppType) -> Option<Box<dyn ProviderAdapter>> {
         AppType::Claude | AppType::ClaudeDesktop => Box::new(ClaudeAdapter::new()),
         AppType::Codex => Box::new(CodexAdapter::new()),
         AppType::Gemini => Box::new(GeminiAdapter::new()),
+        AppType::Agy => Box::new(agy::AgyAdapter::new()),
         AppType::GrokBuild => Box::new(CodexAdapter::new()),
         AppType::OpenCode | AppType::OpenClaw | AppType::Hermes => Box::new(CodexAdapter::new()),
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh
-        | AppType::Agy
         | AppType::Omp
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy => return None,
+        AppType::ZCode => return None,
     })
 }
 

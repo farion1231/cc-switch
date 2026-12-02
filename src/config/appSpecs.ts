@@ -217,9 +217,9 @@ export const APP_SPECS = {
     officialSubscription: false,
   },
   agy: {
-    localProxy: false,
-    routeMode: false,
-    stack: false,
+    localProxy: true,
+    routeMode: true,
+    stack: true,
     additive: false,
     skills: true,
     mcp: true,
@@ -227,7 +227,7 @@ export const APP_SPECS = {
     plugins: true,
     managedAccount: true,
     piFamily: false,
-    editorView: false,
+    editorView: true,
     officialSubscription: true,
   },
   omp: {
@@ -286,6 +286,20 @@ export const APP_SPECS = {
     editorView: false,
     officialSubscription: false,
   },
+  zcode: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: true,
+    mcp: true,
+    prompts: true,
+    plugins: false,
+    managedAccount: false,
+    piFamily: false,
+    editorView: false,
+    officialSubscription: false,
+  },
 } as const satisfies Record<AppId, AppCaps>;
 
 /** `APP_SPECS` 里 `cap` 为 true 的应用 ID */
@@ -304,7 +318,7 @@ export const APP_IDS_WITH = Object.fromEntries(
   ]),
 ) as { [Cap in keyof AppCaps]: AppIdWith<Cap>[] };
 
-/** 有路由模式的应用，本地路由的在前、Claude Desktop 在最后（后端 `route_mode_apps` 同序） */
+/** 有路由模式的应用，本地路由的在前，Claude Desktop 在最后（后端 `route_mode_apps` 同序） */
 export const ROUTE_MODE_APP_IDS: AppIdWith<"routeMode">[] = [
   ...APP_IDS_WITH.localProxy,
   ...APP_IDS_WITH.routeMode.filter((app) => !APP_SPECS[app].localProxy),
