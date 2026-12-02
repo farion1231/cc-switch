@@ -1696,6 +1696,15 @@ function App() {
     }
 
     if (!activeSupportsOfficialLogin) {
+      const appScopedProviders = appHas(activeApp, "managedAccount")
+        ? Object.fromEntries(
+            Object.entries(providers).filter(
+              ([, provider]) =>
+                isOfficialAccount(activeApp, provider) ||
+                isAggregationProvidedProvider(provider),
+            ),
+          )
+        : aggregationProviders;
       return (
         <div
           ref={providerScrollContainerRef}
@@ -1705,11 +1714,11 @@ function App() {
           <div className="space-y-4">
             <ProviderList
               {...listCallbacks}
-              providers={aggregationProviders}
+              providers={appScopedProviders}
               currentProviderId={currentProviderId}
               appId={activeApp}
               isLoading={isLoading}
-              aggregationOnly
+              aggregationOnly={!appHas(activeApp, "managedAccount")}
               onOpenAggregation={() => openPage("aggregation")}
               onSwitch={(provider) =>
                 void (appHas(activeApp, "piFamily")
@@ -1742,6 +1751,8 @@ function App() {
       );
     }
 
+    const hasAggregationProviders =
+      Object.keys(aggregationProviders).length > 0;
     return (
       <div
         ref={providerScrollContainerRef}
@@ -1756,6 +1767,24 @@ function App() {
             onOpenAuthCenter={() => openAuthCenter(activeAuthCenterTarget)}
             onOpenAggregation={() => openPage("aggregation")}
           />
+          {hasAggregationProviders && (
+            <ProviderList
+              {...listCallbacks}
+              providers={aggregationProviders}
+              currentProviderId={currentProviderId}
+              appId={activeApp}
+              isLoading={isLoading}
+              aggregationOnly
+              onOpenAggregation={() => openPage("aggregation")}
+              onSwitch={(provider) => void switchProvider(provider)}
+              onRemoveFromConfig={
+                appHas(activeApp, "additive")
+                  ? (provider) =>
+                      setConfirmAction({ provider, action: "remove" })
+                  : undefined
+              }
+            />
+          )}
         </div>
       </div>
     );

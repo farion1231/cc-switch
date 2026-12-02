@@ -189,21 +189,11 @@ export function OfficialAccountsPanel({
     }) => authApi.authSetDefaultAccount(provider, accountId),
     onSuccess: async (_data, { provider }) => {
       if (provider === "agy_oauth") {
-        const running = await authApi.agyAccountIsRunning().catch(() => false);
-        if (running) {
-          toast.warning(
-            t("authCenter.agy.switchedWhileRunning", {
-              defaultValue:
-                "已切换。检测到 agy 正在运行：已打开的 agy 仍用原账号，还可能把原账号写回去，请退出后重新打开。",
-            }),
-          );
-        } else {
-          toast.success(
-            t("authCenter.agy.switched", {
-              defaultValue: "已切换，新开的 agy 会使用这个账号。",
-            }),
-          );
-        }
+        toast.success(
+          t("authCenter.agy.switched", {
+            defaultValue: "已切换，若 Antigravity 正在运行，重启后生效。",
+          }),
+        );
         await queryClient.invalidateQueries({
           queryKey: subscriptionKeys.quota("agy"),
         });
@@ -243,7 +233,9 @@ export function OfficialAccountsPanel({
       );
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: [target === "kimi" ? "kimi-oauth-status" : "mcode-oauth-status"],
+          queryKey: [
+            target === "kimi" ? "kimi-oauth-status" : "mcode-oauth-status",
+          ],
         }),
         queryClient.invalidateQueries({ queryKey: ["providers", target] }),
       ]);
@@ -268,14 +260,26 @@ export function OfficialAccountsPanel({
         let quota: ReactNode = undefined;
         if (!reauth) {
           if (appId === "agy") {
-            quota = <AgyAccountQuota accountId={account.id} login={account.login} />;
+            quota = (
+              <AgyAccountQuota
+                accountId={account.id}
+                login={account.login}
+                isCurrent={defaultId === account.id}
+              />
+            );
           } else if (appId === "copilot") {
             quota = (
-              <CopilotAccountQuota accountId={account.id} login={account.login} />
+              <CopilotAccountQuota
+                accountId={account.id}
+                login={account.login}
+              />
             );
           } else if (appId === "workbuddy") {
             quota = (
-              <WorkBuddyAccountQuota accountId={account.id} login={account.login} />
+              <WorkBuddyAccountQuota
+                accountId={account.id}
+                login={account.login}
+              />
             );
           }
         }
@@ -312,7 +316,9 @@ export function OfficialAccountsPanel({
             isCurrent: status.currentAccountId === account.id,
             needsReauth: false,
             canSwitch: true,
-            quota: <KimiAccountQuota accountId={account.id} login={displayName} />,
+            quota: (
+              <KimiAccountQuota accountId={account.id} login={displayName} />
+            ),
           };
         });
     }
@@ -332,7 +338,9 @@ export function OfficialAccountsPanel({
           isCurrent: status.currentAccountId === account.id,
           needsReauth: false,
           canSwitch: true,
-          quota: <McodeAccountQuota accountId={account.id} login={account.name} />,
+          quota: (
+            <McodeAccountQuota accountId={account.id} login={account.name} />
+          ),
         }));
     }
 
@@ -415,7 +423,10 @@ export function OfficialAccountsPanel({
     }
     if (appId === "kimi" || appId === "mcode") {
       setSwitchingAccountId(account.id);
-      switchNativeOAuthMutation.mutate({ target: appId, accountId: account.id });
+      switchNativeOAuthMutation.mutate({
+        target: appId,
+        accountId: account.id,
+      });
       return;
     }
     if (managedProvider) {

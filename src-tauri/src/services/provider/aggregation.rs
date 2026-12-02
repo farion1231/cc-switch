@@ -210,6 +210,7 @@ pub fn is_official_provider(app: &AppType, provider: &Provider) -> bool {
         AppType::Codex => crate::proxy::providers::is_codex_official_provider(provider),
         AppType::Copilot => crate::services::provider::copilot_direct::is_official(provider),
         AppType::WorkBuddy => crate::workbuddy_config::is_official_provider(provider),
+        AppType::Codebuddy => crate::codebuddy_config::is_official_provider(provider),
         AppType::Kimi => crate::kimi_config::is_official_provider(&provider.settings_config),
         _ => false,
     }
@@ -437,8 +438,13 @@ pub fn inspect_app_provider(
                 .and_then(Value::as_str)
                 .map(normalize_api_format)
                 .unwrap_or_else(|| "openai_chat".to_string()),
-            AppType::WorkBuddy => settings
+            AppType::WorkBuddy | AppType::Codebuddy => settings
                 .get("protocol")
+                .and_then(Value::as_str)
+                .map(normalize_api_format)
+                .unwrap_or_else(|| "openai_chat".to_string()),
+            AppType::ZCode => settings
+                .get("kind")
                 .and_then(Value::as_str)
                 .map(normalize_api_format)
                 .unwrap_or_else(|| "openai_chat".to_string()),
@@ -577,7 +583,13 @@ fn extract_models_for_app(app: &AppType, provider: &Provider) -> Vec<String> {
                 push(m);
             }
         }
-        AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::Copilot | AppType::WorkBuddy => {
+        AppType::OpenClaw
+        | AppType::Pi
+        | AppType::Omp
+        | AppType::Copilot
+        | AppType::WorkBuddy
+        | AppType::Codebuddy
+        | AppType::ZCode => {
             if let Some(arr) = settings.get("models").and_then(Value::as_array) {
                 for entry in arr {
                     if let Some(id) = entry
@@ -1154,7 +1166,7 @@ pub fn build_compatible_provider(
                 None,
             ))
         }
-        AppType::Agy => None,
+        AppType::Agy | AppType::Codebuddy | AppType::ZCode => None,
     }
 }
 
@@ -1667,7 +1679,8 @@ pub async fn set_provider_target_apps(
                     .save_universal_provider(&universal)
                     .map_err(|e| e.to_string())?;
                 let mut res = sync_universal_to_compatible_apps(state, &universal).await?;
-                let cleanup = remove_legacy_app_provider_and_children(state, &src_app, provider_id).await;
+                let cleanup =
+                    remove_legacy_app_provider_and_children(state, &src_app, provider_id).await;
                 res.warnings.extend(cleanup.warnings);
                 res
             }
@@ -1754,7 +1767,9 @@ pub async fn delete_aggregation_provider(
                 warnings,
             }
         }
-        Some(src_app) => remove_legacy_app_provider_and_children(state, &src_app, provider_id).await,
+        Some(src_app) => {
+            remove_legacy_app_provider_and_children(state, &src_app, provider_id).await
+        }
     };
 
     if crate::settings::get_settings().enable_stack_mode {
@@ -1805,10 +1820,7 @@ fn universal_from_legacy_app_provider(
             }),
     };
     let u_meta = provider.meta.as_ref().and_then(|m| {
-        if m.is_full_url.is_none()
-            && m.api_key_field.is_none()
-            && m.custom_user_agent.is_none()
-        {
+        if m.is_full_url.is_none() && m.api_key_field.is_none() && m.custom_user_agent.is_none() {
             None
         } else {
             Some(ProviderMeta {
@@ -2306,10 +2318,7 @@ pub async fn set_aggregation_app_mode(
 }
 
 /// 取消某个应用在聚合中的接入：解除通用供应商分配并清理该应用下对应的外部供应商条目与配置。
-async fn detach_app_from_external_providers(
-    state: &AppState,
-    app: &AppType,
-) -> Result<(), String> {
+async fn detach_app_from_external_providers(state: &AppState, app: &AppType) -> Result<(), String> {
     let universal_map = state
         .db
         .get_all_universal_providers()
@@ -2395,13 +2404,9 @@ async fn set_aggregation_app_mode_inner(
             .db
             .get_all_providers(&app)
             .map_err(|e| e.to_string())?;
-        let effective_route = select_aggregation_route_id(
-            &app,
-            route_provider_id.as_deref(),
-            None,
-            providers.iter(),
-        )
-        .ok_or_else(|| "请先在聚合页为该应用分配至少一个外部供应商".to_string())?;
+        let effective_route =
+            select_aggregation_route_id(&app, route_provider_id.as_deref(), None, providers.iter())
+                .ok_or_else(|| "请先在聚合页为该应用分配至少一个外部供应商".to_string())?;
 
         if app.spec().stack {
             let mut ids: Vec<&String> = providers
@@ -2416,13 +2421,8 @@ async fn set_aggregation_app_mode_inner(
         }
 
         let use_stack = app.spec().stack;
-        crate::mode::controller::enter_with_route(
-            state,
-            &app,
-            use_stack,
-            Some(&effective_route),
-        )
-        .await?;
+        crate::mode::controller::enter_with_route(state, &app, use_stack, Some(&effective_route))
+            .await?;
     } else {
         if app.spec().route_mode {
             crate::mode::controller::exit(state, &app).await?;
@@ -2896,6 +2896,8 @@ mod tests {
             copilot: false,
             workbuddy: false,
             agy: false,
+            codebuddy: false,
+            zcode: false,
         };
 
         // Overview must exclude official login accounts from app_providers
@@ -3027,6 +3029,8 @@ mod tests {
             copilot: false,
             workbuddy: false,
             agy: false,
+            codebuddy: false,
+            zcode: false,
         });
         crate::settings::update_settings(settings).expect("update visible apps");
 
@@ -3148,10 +3152,16 @@ mod tests {
             v.opencode = true;
         }
         crate::settings::update_settings(settings).unwrap();
-        let mut u_with_oc = state.db.get_universal_provider("u-manual").unwrap().unwrap();
+        let mut u_with_oc = state
+            .db
+            .get_universal_provider("u-manual")
+            .unwrap()
+            .unwrap();
         u_with_oc.apps.opencode = true;
         state.db.save_universal_provider(&u_with_oc).unwrap();
-        set_global_aggregation_mode_inner(&state, true).await.unwrap();
+        set_global_aggregation_mode_inner(&state, true)
+            .await
+            .unwrap();
         assert_eq!(
             get_aggregation_overview(&state)
                 .await
@@ -3205,5 +3215,88 @@ mod tests {
         assert!(!state.proxy_service.is_running().await);
         crate::mode::controller::startup(&state).await;
         assert!(!state.proxy_service.is_running().await);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn sync_universal_to_compatible_apps_persists_codex_and_pi_together() {
+        let _home = AggTestHome::new();
+        let db = std::sync::Arc::new(crate::database::Database::memory().expect("in-memory db"));
+        let state = AppState::new(db);
+
+        let mut settings = crate::settings::get_settings();
+        settings.visible_apps = Some(crate::settings::VisibleApps {
+            claude: false,
+            codex: true,
+            gemini: false,
+            claude_desktop: false,
+            grokbuild: false,
+            opencode: false,
+            openclaw: false,
+            hermes: false,
+            pi: true,
+            omp: false,
+            mcode: false,
+            kimi: false,
+            dsh: false,
+            copilot: false,
+            workbuddy: false,
+            agy: false,
+            codebuddy: false,
+            zcode: false,
+        });
+
+        for agg_enabled in [false, true] {
+            let mut next_settings = settings.clone();
+            next_settings.enable_stack_mode = agg_enabled;
+            crate::settings::update_settings(next_settings).expect("update settings");
+
+            let mut universal = UniversalProvider::new(
+                format!("u-codex-pi-{agg_enabled}"),
+                "Relay".to_string(),
+                "custom_gateway".to_string(),
+                "https://api.example.com".to_string(),
+                "sk-test-123".to_string(),
+            );
+            universal.api_format = Some("openai_responses".to_string());
+            universal.extra_models = vec!["gpt-5".to_string()];
+            universal.apps.codex = true;
+            universal.apps.pi = true;
+            state
+                .db
+                .save_universal_provider(&universal)
+                .expect("save universal");
+
+            let result = sync_universal_to_compatible_apps(&state, &universal)
+                .await
+                .expect("sync codex and pi");
+            assert!(
+                result.synced_apps.contains(&"codex".to_string()),
+                "codex should sync (agg_enabled={agg_enabled}): {result:?}"
+            );
+            assert!(
+                result.synced_apps.contains(&"pi".to_string()),
+                "pi should sync (agg_enabled={agg_enabled}): {result:?}"
+            );
+
+            let codex_child_id = synced_child_id_for_universal(&AppType::Codex, &universal.id);
+            let pi_child_id = synced_child_id_for_universal(&AppType::Pi, &universal.id);
+            assert!(
+                state
+                    .db
+                    .get_provider_by_id(&codex_child_id, &AppType::Codex)
+                    .expect("query codex")
+                    .is_some(),
+                "universal codex child must exist in DB"
+            );
+            assert!(
+                state
+                    .db
+                    .get_provider_by_id(&pi_child_id, &AppType::Pi)
+                    .expect("query pi")
+                    .is_some(),
+                "universal pi child must exist in DB"
+            );
+        }
     }
 }

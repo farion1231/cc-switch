@@ -164,7 +164,9 @@ const boundOfficial = (
 describe("SwitchModePanel — Direct official login only", () => {
   it("hides Direct/Route/Stack mode tabs and titlebar mode status inside app pages", async () => {
     mockMode("direct", null, "official-1");
-    mockAuthAccounts("codex_oauth", [{ id: "acc-1", login: "alice@openai.com" }]);
+    mockAuthAccounts("codex_oauth", [
+      { id: "acc-1", login: "alice@openai.com" },
+    ]);
     renderPanel("codex", {
       "official-1": boundOfficial("official-1", "codex_oauth", "acc-1"),
       external: provider("external", false),
@@ -203,9 +205,7 @@ describe("SwitchModePanel — Direct official login only", () => {
       onOpenAuthCenter,
     );
 
-    expect(
-      await screen.findByText("尚未登录官方账号"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("尚未登录官方账号")).toBeInTheDocument();
     expect(screen.queryByTestId("card-codex-official")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "前往授权中心" }));
@@ -495,7 +495,9 @@ describe("SwitchModePanel — mode layer", () => {
         screen.queryByLabelText(/mode\.status\.(direct|route|stack)Lead/),
       ).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("button", { name: /mode\.names\.(direct|route|stack)/ }),
+        screen.queryByRole("button", {
+          name: /mode\.names\.(direct|route|stack)/,
+        }),
       ).not.toBeInTheDocument();
     },
   );
@@ -559,7 +561,9 @@ describe("SwitchModePanel — pause the Codex official login", () => {
   it("shows no notice in direct mode, where the pause has no effect", async () => {
     setSettings({ codexProxyWithoutOfficialLogin: true });
     mockMode("direct", "official");
-    mockAuthAccounts("codex_oauth", [{ id: "acc-1", login: "alice@openai.com" }]);
+    mockAuthAccounts("codex_oauth", [
+      { id: "acc-1", login: "alice@openai.com" },
+    ]);
     renderPanel("codex", {
       official: boundOfficial("official", "codex_oauth", "acc-1"),
     });
@@ -570,7 +574,9 @@ describe("SwitchModePanel — pause the Codex official login", () => {
 
   it("does not expose per-app route settings button inside SwitchModePanel", async () => {
     mockMode("route", "route");
-    mockAuthAccounts("codex_oauth", [{ id: "acc-1", login: "alice@openai.com" }]);
+    mockAuthAccounts("codex_oauth", [
+      { id: "acc-1", login: "alice@openai.com" },
+    ]);
     renderPanel("codex", {
       official: boundOfficial("official", "codex_oauth", "acc-1"),
       route: provider("route"),
@@ -579,5 +585,55 @@ describe("SwitchModePanel — pause the Codex official login", () => {
     expect(
       screen.queryByRole("button", { name: "mode.routeSettings" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("SwitchModePanel — aggregation-synced external providers", () => {
+  it("renders aggregation-assigned providers alongside official accounts in Codex while keeping legacy un-promoted providers hidden", async () => {
+    const user = userEvent.setup();
+    const onSwitch = vi.fn();
+    mockMode("direct", null, "official-1");
+    mockAuthAccounts("codex_oauth", [
+      { id: "acc-1", login: "alice@openai.com" },
+    ]);
+    const universalCodex = provider("universal-codex-u1", false);
+    const aggCodex = provider("agg-codex-pi-p1", false);
+    const legacyExternal = provider("legacy-external", false);
+
+    renderPanel(
+      "codex",
+      {
+        "official-1": boundOfficial("official-1", "codex_oauth", "acc-1"),
+        "universal-codex-u1": universalCodex,
+        "agg-codex-pi-p1": aggCodex,
+        "legacy-external": legacyExternal,
+      },
+      onSwitch,
+    );
+
+    expect(await screen.findByTestId("card-official-1")).toBeInTheDocument();
+    expect(screen.getByTestId("card-universal-codex-u1")).toBeInTheDocument();
+    expect(screen.getByTestId("card-agg-codex-pi-p1")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("card-legacy-external"),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("switch-universal-codex-u1"));
+    expect(onSwitch).toHaveBeenCalledWith(universalCodex, undefined);
+  });
+
+  it("renders aggregation-assigned Codex providers even when no official account is logged in", async () => {
+    mockMode("direct", null, null);
+    mockAuthAccounts("codex_oauth", []);
+    renderPanel("codex", {
+      "codex-official": provider("codex-official", true),
+      "universal-codex-u1": provider("universal-codex-u1", false),
+    });
+
+    expect(
+      await screen.findByTestId("card-universal-codex-u1"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("card-codex-official")).not.toBeInTheDocument();
+    expect(screen.queryByText("尚未登录官方账号")).not.toBeInTheDocument();
   });
 });

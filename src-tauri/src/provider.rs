@@ -902,7 +902,7 @@ impl UniversalProviderApps {
             AppType::Dsh => self.dsh,
             AppType::Copilot => self.copilot,
             AppType::WorkBuddy => self.workbuddy,
-            AppType::Agy => false,
+            AppType::Agy | AppType::Codebuddy | AppType::ZCode => false,
         }
     }
 
@@ -924,7 +924,7 @@ impl UniversalProviderApps {
             AppType::Dsh => self.dsh = enabled,
             AppType::Copilot => self.copilot = enabled,
             AppType::WorkBuddy => self.workbuddy = enabled,
-            AppType::Agy => {}
+            AppType::Agy | AppType::Codebuddy | AppType::ZCode => {}
         }
     }
 }

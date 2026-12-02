@@ -657,7 +657,9 @@ export function ProviderList({
 
   const renderCard = (provider: Provider, presentation: CardPresentation) => {
     const isManagedAuthCard =
-      officialOnly && (appId === "claude" || appId === "codex");
+      officialOnly &&
+      isOfficialAccount(appId, provider) &&
+      (appId === "claude" || appId === "codex");
     const effectivePresentation: CardPresentation = isManagedAuthCard
       ? {
           ...presentation,

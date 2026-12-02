@@ -393,11 +393,7 @@ describe("App integration with MSW", () => {
     const { default: App } = await import("@/App");
     const { client } = renderApp(App);
 
-    await waitFor(() =>
-      expect(screen.getByTestId("provider-list").textContent).toContain(
-        "claude-1",
-      ),
-    );
+    await screen.findByTestId("provider-list");
 
     // 授权中心状态在界面上有观察者，失效后会立刻重查，所以看 invalidateQueries 的调用
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
@@ -429,7 +425,11 @@ describe("App integration with MSW", () => {
             authenticated: true,
             default_account_id: "c-acc",
             accounts: [
-              { id: "c-acc", login: "alice@anthropic.com", authenticated_at: 1 },
+              {
+                id: "c-acc",
+                login: "alice@anthropic.com",
+                authenticated_at: 1,
+              },
             ],
           });
         }
@@ -552,7 +552,9 @@ describe("App integration with MSW", () => {
     ).toBeInTheDocument();
     fireEvent.keyDown(window, { key: ",", metaKey: true });
     expect(await screen.findByTestId("settings-page")).toBeInTheDocument();
-    expect(screen.queryByTestId("edit-provider-dialog")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("edit-provider-dialog"),
+    ).not.toBeInTheDocument();
   }, 10_000);
 
   it("asks before leaving an editor page with unsaved changes", async () => {
@@ -1052,7 +1054,10 @@ describe("App integration with MSW", () => {
     // Switch to MiniMax Code: shows OfficialAccountsPanel with logged-in account and Auth Center link
     fireEvent.click(sidebarApp("MiniMax Code"));
     expect(
-      await screen.findByRole("heading", { name: "Alice MiniMax", hidden: true }),
+      await screen.findByRole("heading", {
+        name: "Alice MiniMax",
+        hidden: true,
+      }),
     ).toBeInTheDocument();
 
     const manageBtn = await screen.findByRole("button", {

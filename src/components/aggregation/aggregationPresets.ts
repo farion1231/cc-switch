@@ -21,7 +21,7 @@ import { universalProviderPresets } from "@/config/universalProviderPresets";
 import {
   extractCodexBaseUrl,
   extractCodexModelName,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
 import type {
   ProviderCategory,
   ProviderMeta,

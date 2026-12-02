@@ -9,6 +9,7 @@ import {
   type WorkBuddyOfficialState,
 } from "@/components/providers/workbuddyOfficial";
 import {
+  isAggregationProvidedProvider,
   isOfficialAccount,
   providerNeedsRouting,
   supportsFailover,
@@ -292,10 +293,16 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
       tone: "direct",
       title: t("provider.directProviderHint"),
     }),
+    aggregation: (): CardChip => ({
+      key: "aggregation",
+      label: t("provider.stackBadge"),
+      tone: "stack",
+    }),
   };
   const base = (p: Provider) => {
     const chips: CardChip[] = [];
     if (official(p)) chips.push(chip.official());
+    if (isAggregationProvidedProvider(p)) chips.push(chip.aggregation());
     if (providerNeedsRouting(app, p)) chips.push(chip.needsRoute(p));
     return chips;
   };

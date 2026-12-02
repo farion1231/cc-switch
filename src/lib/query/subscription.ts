@@ -480,16 +480,18 @@ export function useMcodeAccountQuota(
     autoQuery = false,
     autoQueryIntervalMinutes = 5,
   } = options;
+  const policy = useQuotaPolicy();
+  const autoAllowed = policy.autoAllowed;
   const query = useQuery({
     queryKey: ["mcode_oauth", "quota", accountId],
     queryFn: () => mcodeOAuthApi.quota(accountId),
-    enabled,
-    ...autoRefetch(autoQuery, autoQueryIntervalMinutes),
+    enabled: autoAllowed && enabled,
+    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime: REFETCH_INTERVAL,
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, accountId);
+  return useQuotaKeepLastGood(query, accountId, policy);
 }
 
 /**

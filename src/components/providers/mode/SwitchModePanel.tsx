@@ -27,6 +27,7 @@ import { useModeActions } from "@/hooks/useModeActions";
 import { getRoutingReason } from "@/utils/routingReason";
 import {
   CODEX_OFFICIAL_PROVIDER_ID,
+  isAggregationProvidedProvider,
   isOfficialAccount,
 } from "@/utils/providerCapabilities";
 import { resolveManagedAccountId } from "@/lib/authBinding";
@@ -212,6 +213,21 @@ export function SwitchModePanel({
     return out;
   }, [providers, app, managedAuthProvider, authStatus]);
 
+  const aggregationProviders = useMemo(() => {
+    const out: Record<string, Provider> = {};
+    for (const [id, provider] of Object.entries(providers)) {
+      if (isAggregationProvidedProvider(provider)) {
+        out[id] = provider;
+      }
+    }
+    return out;
+  }, [providers]);
+
+  const displayedProviders = useMemo(
+    () => ({ ...officialProviders, ...aggregationProviders }),
+    [officialProviders, aggregationProviders],
+  );
+
   const allProvidersMap = useMemo(
     () => ({ ...providers, ...officialProviders }),
     [providers, officialProviders],
@@ -221,13 +237,23 @@ export function SwitchModePanel({
     if (directId && officialProviders[directId]) return directId;
     const firstOfficial = Object.keys(officialProviders)[0];
     if (firstOfficial) return firstOfficial;
+    if (directId && displayedProviders[directId]) return directId;
     if (directId && providers[directId]) return directId;
     return (
       Object.values(providers).find((provider) =>
         isOfficialAccount(app, provider),
-      )?.id ?? directId
+      )?.id ??
+      Object.keys(aggregationProviders)[0] ??
+      directId
     );
-  }, [directId, officialProviders, providers, app]);
+  }, [
+    directId,
+    officialProviders,
+    displayedProviders,
+    aggregationProviders,
+    providers,
+    app,
+  ]);
 
   const { data: proxyStatus } = useProxyStatusQuery();
   const serviceRunning = proxyStatus?.running ?? false;
@@ -639,10 +665,12 @@ export function SwitchModePanel({
                 }
               : undefined
           }
-          providers={officialProviders}
+          providers={displayedProviders}
           currentProviderId={currentProviderId}
           appId={app}
-          isLoading={isLoading || (Boolean(managedAuthProvider) && isAuthPending)}
+          isLoading={
+            isLoading || (Boolean(managedAuthProvider) && isAuthPending)
+          }
           onSwitch={(provider) => void handleSwitchProvider(provider)}
           switchMode={switchMode}
           officialOnly

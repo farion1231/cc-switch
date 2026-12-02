@@ -81,23 +81,17 @@ pub async fn add_provider(
         let state = app_handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
-        if app_type_for_task == AppType::Agy && add_to_live {
+        if app_type == AppType::Agy && add_to_live {
             return agy_direct::save_from_editor(
                 state.inner(),
-                &handle_for_task.state::<AgyAccountState>().0,
+                &app_handle.state::<AgyAccountState>().0,
                 provider,
                 editorSave,
             )
             .map_err(|e| e.to_string());
         }
-        ProviderService::add_from_editor(
-            state.inner(),
-            app_type,
-            provider,
-            add_to_live,
-            editorSave,
-        )
-        .map_err(|e| e.to_string())
+        ProviderService::add_from_editor(state.inner(), app_type, provider, add_to_live, editorSave)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("供应商添加任务执行失败: {e}"))?
