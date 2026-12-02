@@ -78,6 +78,7 @@ jobs:
               - "src-tauri/src/error.rs"
               - "src-tauri/src/hermes_config.rs"
               - "src-tauri/src/sync_utils.rs"
+              - "src-tauri/crates/cc-switch-core/**"
               - "src-tauri/src/session_manager/**"
               - "src-tauri/src/lib.rs"
               - "src-tauri/Cargo.toml"
