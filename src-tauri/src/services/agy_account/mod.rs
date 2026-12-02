@@ -1254,7 +1254,7 @@ fn sorted_accounts(store: &StoreFile) -> Vec<AgyAccount> {
     accounts
 }
 
-fn refresh_token_of(credential: &Value) -> Option<&str> {
+pub(super) fn refresh_token_of(credential: &Value) -> Option<&str> {
     credential
         .pointer("/token/refresh_token")
         .and_then(Value::as_str)
