@@ -1127,6 +1127,56 @@ fn foreign_shims_are_rejected() {
     ));
 }
 
+/// Linux VS Code links `/usr/bin/copilot` to its `copilot-shim` placeholder, which exits
+/// 127 with "GitHub Copilot CLI was not found"; it must read as not installed (#10228).
+#[cfg(unix)]
+#[test]
+fn symlinked_vscode_copilot_shim_is_not_an_install() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let shim = dir.path().join("share/code/bin/copilot-shim/copilot");
+    std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+    std::fs::write(
+        &shim,
+        "#!/bin/sh\necho 'GitHub Copilot CLI was not found.'\nexit 127\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(&shim, bin.join("copilot")).unwrap();
+
+    assert!(tool_executable_candidates("copilot", &bin).is_empty());
+    assert!(tool_executable_candidates("copilot", shim.parent().unwrap()).is_empty());
+    assert!(matches!(
+        scan_cli_version_in("copilot", std::slice::from_ref(&bin)),
+        ShellProbe::NotFound(_)
+    ));
+
+    // A real CLI elsewhere is still found, and other tools are not affected.
+    let real_bin = dir.path().join("npm/bin");
+    std::fs::create_dir_all(&real_bin).unwrap();
+    std::fs::write(real_bin.join("copilot"), "#!/bin/sh\necho 1.0.0\n").unwrap();
+    std::fs::set_permissions(
+        real_bin.join("copilot"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    assert_eq!(
+        tool_executable_candidates("copilot", &real_bin),
+        vec![real_bin.join("copilot")]
+    );
+    assert!(matches!(
+        scan_cli_version_in("copilot", &[bin.clone(), real_bin]),
+        ShellProbe::Found(version) if version == "1.0.0"
+    ));
+    assert_eq!(
+        tool_executable_candidates("codex", &bin),
+        vec![bin.join("codex")]
+    );
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn cli_path_env_skips_windows_apps_alias_dir() {
