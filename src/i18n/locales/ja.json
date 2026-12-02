@@ -5365,7 +5365,8 @@
       "openDesktop": "Antigravity を開く",
       "quotaNotCurrent": "このアカウントに切り替えると残量を確認できます",
       "quotaRefreshNotCurrent": "agy で確認できるのは、現在ログイン中のアカウントの残量だけです。ここには切り替える前に最後に確認した値が表示されています。このアカウントに切り替えてから更新してください。",
-      "quotaRefreshDisabledHint": "このアカウントに切り替えると最新の残量を確認できます"
+      "quotaRefreshDisabledHint": "このアカウントに切り替えると最新の残量を確認できます",
+      "quotaNotFound": "agy が見つからないか、ログイン状態が変化しました。再試行してください。"
     },
     "codebuddy": {
       "mainland": "国内版",

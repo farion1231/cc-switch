@@ -5365,7 +5365,8 @@
       "openDesktop": "Antigravity öffnen",
       "quotaNotCurrent": "Wechsle zu diesem Konto, um sein Kontingent abzufragen",
       "quotaRefreshNotCurrent": "agy kann nur das Kontingent des angemeldeten Kontos abfragen. Angezeigt wird der zuletzt vor dem Wechsel abgefragte Stand. Wechsle zu diesem Konto und aktualisiere dann.",
-      "quotaRefreshDisabledHint": "Wechsle zu diesem Konto, um das aktuelle Kontingent abzufragen"
+      "quotaRefreshDisabledHint": "Wechsle zu diesem Konto, um das aktuelle Kontingent abzufragen",
+      "quotaNotFound": "agy wurde nicht gefunden oder der Anmeldestatus hat sich geändert. Bitte erneut versuchen."
     },
     "codebuddy": {
       "mainland": "China",

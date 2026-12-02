@@ -27,6 +27,7 @@ pub async fn get_subscription_quota(
                 &agy.0,
                 None,
                 crate::commands::agy_account::QUOTA_REUSE_INTERACTIVE,
+                false,
             )
             .await
         }

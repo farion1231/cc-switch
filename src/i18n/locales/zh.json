@@ -5365,7 +5365,8 @@
       "openDesktop": "打开 Antigravity",
       "quotaNotCurrent": "切到这个号后才能查额度",
       "quotaRefreshNotCurrent": "agy 只能查当前登着的号的额度，这里显示的是切走前最后一次查到的。切到这个号后再刷新。",
-      "quotaRefreshDisabledHint": "切到这个号后才能查最新额度"
+      "quotaRefreshDisabledHint": "切到这个号后才能查最新额度",
+      "quotaNotFound": "未检测到 agy 或登录状态已变化，请重试。"
     },
     "codebuddy": {
       "mainland": "国内版",

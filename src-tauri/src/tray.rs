@@ -3943,6 +3943,7 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
                             &accounts.0,
                             Some(&account_id),
                             AGY_TRAY_QUOTA_REUSE,
+                            false,
                         )
                         .await
                         {
