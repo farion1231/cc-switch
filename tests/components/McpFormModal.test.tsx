@@ -1,4 +1,10 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpServer } from "@/types";
@@ -412,5 +418,256 @@ describe("McpFormModal (drawer)", () => {
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
     expect(onSave).not.toHaveBeenCalled();
     expect(addButton()).toBeEnabled();
+  });
+
+  it("renders without React key warnings on template HoverTips", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      renderForm();
+      const keyWarnings = errorSpy.mock.calls.filter((args) =>
+        args.some(
+          (arg) => typeof arg === "string" && arg.includes('unique "key" prop'),
+        ),
+      );
+      expect(keyWarnings).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("gives each Write-to checkbox an exact app name with no duplicate app buttons", () => {
+    renderForm({ visibleAppIds: ["claude", "codex"] });
+    const writeToGroup = screen.getByRole("group", {
+      name: "mcpPage.drawer.writeTo",
+    });
+
+    const claudeCheckbox = within(writeToGroup).getByRole("checkbox", {
+      name: "Claude Code",
+    });
+    const codexCheckbox = within(writeToGroup).getByRole("checkbox", {
+      name: "Codex",
+    });
+    expect(claudeCheckbox).toBeInTheDocument();
+    expect(codexCheckbox).toBeInTheDocument();
+    expect(
+      within(writeToGroup).queryByRole("checkbox", { name: /ClaudeClaude/ }),
+    ).not.toBeInTheDocument();
+
+    // Only quick-select action buttons (selectAll, selectNone) should be buttons here—never per-app buttons
+    expect(
+      within(writeToGroup).queryByRole("button", { name: /Claude Code/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(writeToGroup).queryByRole("button", { name: /Codex/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("ticks only installed visible apps by default (including empty installedAppIds)", () => {
+    const { unmount } = render(
+      <McpFormModal
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+        visibleAppIds={["claude", "codex", "gemini"]}
+        installedAppIds={["claude", "gemini"]}
+      />,
+    );
+    expect(screen.getByRole("checkbox", { name: "Claude Code" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Codex" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Gemini CLI" })).toBeChecked();
+    expect(screen.getByText("2/3")).toBeInTheDocument();
+    unmount();
+
+    render(
+      <McpFormModal
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+        visibleAppIds={["claude", "codex"]}
+        installedAppIds={[]}
+      />,
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Claude Code" }),
+    ).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Codex" })).not.toBeChecked();
+    expect(screen.getByText("0/2")).toBeInTheDocument();
+  });
+
+  it("supports quick-select buttons and preserves hidden apps in edit mode", async () => {
+    renderForm({
+      editingId: "srv",
+      visibleAppIds: ["claude", "codex", "gemini"],
+      installedAppIds: ["claude", "gemini"],
+      initialData: {
+        id: "srv",
+        name: "srv",
+        server: { type: "stdio", command: "uvx" },
+        apps: {
+          claude: true,
+          codex: false,
+          gemini: false,
+          hermes: true,
+        } as McpServer["apps"],
+      },
+    });
+
+    const selectAll = screen.getByRole("button", {
+      name: "mcpPage.drawer.selectAll",
+    });
+    const selectNone = screen.getByRole("button", {
+      name: "mcpPage.drawer.selectNone",
+    });
+
+    expect(
+      screen.queryByRole("button", {
+        name: "mcpPage.drawer.selectInstalled",
+      }),
+    ).not.toBeInTheDocument();
+    expect(selectAll).toBeEnabled();
+    expect(selectNone).toBeEnabled();
+
+    await userEvent.click(selectAll);
+    expect(selectAll).toBeDisabled();
+    expect(selectNone).toBeEnabled();
+    expect(screen.getByText("3/3")).toBeInTheDocument();
+
+    await userEvent.click(selectNone);
+    expect(selectNone).toBeDisabled();
+    expect(selectAll).toBeEnabled();
+    expect(screen.getByText("0/3")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(mocks.upsert).toHaveBeenCalledTimes(1));
+    expect(mocks.upsert.mock.calls[0][0].apps).toMatchObject({
+      claude: false,
+      codex: false,
+      gemini: false,
+      hermes: true,
+    });
+  });
+
+  it("syncs installed apps once loading finishes unless the user already edited", async () => {
+    const { rerender, unmount } = render(
+      <McpFormModal
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+        visibleAppIds={["claude", "codex", "gemini"]}
+        installedAppIds={undefined}
+        installedAppsLoading={true}
+      />,
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Claude Code" }),
+    ).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Codex" })).not.toBeChecked();
+
+    rerender(
+      <McpFormModal
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+        visibleAppIds={["claude", "codex", "gemini"]}
+        installedAppIds={["codex"]}
+        installedAppsLoading={false}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("checkbox", { name: "Codex" })).toBeChecked(),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Claude Code" }),
+    ).not.toBeChecked();
+    unmount();
+
+    // User edits while loading -> should NOT be overwritten when loading completes
+    const { rerender: rerenderEdited } = render(
+      <McpFormModal
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+        visibleAppIds={["claude", "codex"]}
+        installedAppIds={undefined}
+        installedAppsLoading={true}
+      />,
+    );
+    const claudeBox = screen.getByRole("checkbox", {
+      name: "Claude Code",
+    });
+    await userEvent.click(claudeBox);
+    expect(claudeBox).toBeChecked();
+
+    rerenderEdited(
+      <McpFormModal
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+        visibleAppIds={["claude", "codex"]}
+        installedAppIds={["codex"]}
+        installedAppsLoading={false}
+      />,
+    );
+    expect(claudeBox).toBeChecked();
+  });
+
+  it("ignores installed apps that are hidden on the Apps page when adding", async () => {
+    renderForm({
+      visibleAppIds: ["claude", "gemini"],
+      installedAppIds: ["claude", "codex", "hermes"],
+    });
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Codex" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "Hermes" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Claude Code" })).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Gemini CLI" }),
+    ).not.toBeChecked();
+    expect(screen.getByText("1/2")).toBeInTheDocument();
+
+    fireEvent.change(el("mcp-name"), { target: { value: "only-visible" } });
+    fireEvent.change(el("mcp-cmd"), { target: { value: "uvx" } });
+    await userEvent.click(addButton());
+
+    await waitFor(() => expect(mocks.upsert).toHaveBeenCalledTimes(1));
+    expect(mocks.upsert.mock.calls[0][0].apps).toMatchObject({
+      claude: true,
+      gemini: false,
+      codex: false,
+      hermes: false,
+    });
+  });
+
+  it("initializes checked apps when visibleAppIds resolves from [] to loaded apps", async () => {
+    const { rerender } = render(
+      <McpFormModal
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+        visibleAppIds={[]}
+        installedAppIds={["claude", "codex"]}
+        installedAppsLoading={false}
+      />,
+    );
+    expect(screen.getByText("0/0")).toBeInTheDocument();
+
+    rerender(
+      <McpFormModal
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+        visibleAppIds={["claude", "gemini"]}
+        installedAppIds={["claude", "codex"]}
+        installedAppsLoading={false}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: "Claude Code" }),
+      ).toBeChecked(),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Gemini CLI" }),
+    ).not.toBeChecked();
+    expect(
+      screen.queryByRole("checkbox", { name: "Codex" }),
+    ).not.toBeInTheDocument();
   });
 });

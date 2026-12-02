@@ -4986,6 +4986,8 @@
       "writeTo": "Write to",
       "writeToHelpTitle": "How it's written to apps",
       "writeToHelp": "The same config is written as-is to every ticked app; if one app needs different arguments, create a separate entry for it. MiniMax Code only replaces the connection fields; other fields in mcp.json are kept.",
+      "selectAll": "Select all",
+      "selectNone": "Select none",
       "sseAsHttpTitle": "{{apps}} doesn't support SSE and will connect over HTTP",
       "sseAsHttpBody": "{{apps}} only supports stdio and HTTP (Streamable HTTP), so this URL will be used as an HTTP server; it won't connect if the server only speaks SSE. If the server also offers Streamable HTTP, switch to HTTP.",
       "sseRejectedTitle": "SSE isn't supported by {{apps}}",

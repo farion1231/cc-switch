@@ -531,6 +531,23 @@ export function useToolUpdatesAvailable(): boolean {
   );
 }
 
+/** 触发一次本地工具安装分布定位（复用模块级缓存与在途请求）。 */
+export function ensureToolInstallReports(): Promise<void> {
+  return loadInstallReports();
+}
+
+/** 订阅模块级安装分布与版本探测缓存快照。 */
+export function useToolInstallSnapshot() {
+  const { installReports, toolVersionsCache } = useSyncExternalStore(
+    subscribeToolManagement,
+    getToolManagementState,
+  );
+  return {
+    installReports,
+    toolVersions: toolVersionsCache?.data ?? EMPTY_TOOL_VERSIONS,
+  };
+}
+
 export function useToolManagement() {
   const { t } = useTranslation();
   const {

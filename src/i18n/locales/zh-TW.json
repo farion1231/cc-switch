@@ -4986,6 +4986,8 @@
       "writeTo": "寫入到",
       "writeToHelpTitle": "怎麼寫進各應用",
       "writeToHelp": "同一份設定原樣寫進勾選的每個應用；某個應用要不同參數時，另建一條只勾它。MiniMax Code 只替換連線欄位，mcp.json 裡的其他欄位保留。",
+      "selectAll": "全選",
+      "selectNone": "全不選",
       "sseAsHttpTitle": "{{apps}} 不支援 SSE，會按 HTTP 連線",
       "sseAsHttpBody": "{{apps}} 只支援 stdio 和 HTTP（Streamable HTTP），會把這個位址當作 HTTP 連線；伺服器只支援 SSE 時會連不上。伺服器也提供 Streamable HTTP 的話，建議改選 HTTP。",
       "sseRejectedTitle": "{{apps}} 不支援 SSE",

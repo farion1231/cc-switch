@@ -4986,6 +4986,8 @@
       "writeTo": "저장 대상",
       "writeToHelpTitle": "각 앱에 저장되는 방식",
       "writeToHelp": "같은 설정을 선택한 모든 앱에 그대로 저장합니다. 특정 앱에 다른 매개변수가 필요하면 별도 항목을 만들고 해당 앱만 선택하세요. MiniMax Code에서는 연결 필드만 교체하며 mcp.json의 나머지 필드는 유지합니다.",
+      "selectAll": "모두 선택",
+      "selectNone": "모두 선택 해제",
       "sseAsHttpTitle": "{{apps}}에서 SSE를 지원하지 않아 HTTP로 연결합니다",
       "sseAsHttpBody": "{{apps}}에서는 stdio와 HTTP(Streamable HTTP)만 지원하므로 이 주소에 HTTP 방식으로 연결합니다. 서버가 SSE만 지원하면 연결할 수 없습니다. 서버가 Streamable HTTP도 지원한다면 HTTP를 선택하는 것이 좋습니다.",
       "sseRejectedTitle": "{{apps}}에서 SSE를 지원하지 않습니다",

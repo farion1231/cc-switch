@@ -59,6 +59,7 @@ import {
 } from "./AppMatrix";
 import { DisclosureButton, V7ConfirmDialog, V7Dialog } from "./formBits";
 import { summaryOf } from "./mcpDraft";
+import { useInstalledMcpApps } from "./useInstalledMcpApps";
 import { useVisibleAppIds } from "./useVisibleAppIds";
 import { APP_IDS_WITH, type AppIdWith, appHas } from "@/config/appSpecs";
 
@@ -158,6 +159,8 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
 }) => {
   const { t } = useTranslation();
   const appIds = useVisibleAppIds(APP_IDS_WITH.mcp);
+  const { installedAppIds, isLoading: installedAppsLoading } =
+    useInstalledMcpApps(appIds);
   const [drawer, setDrawer] = useState<
     { mode: "add" } | { mode: "edit"; id: string } | null
   >(null);
@@ -1141,6 +1144,8 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
           }
           existingServers={serversMap ?? {}}
           visibleAppIds={appIds}
+          installedAppIds={installedAppIds}
+          installedAppsLoading={installedAppsLoading}
           onSave={() => setDrawer(null)}
           onClose={() => setDrawer(null)}
         />

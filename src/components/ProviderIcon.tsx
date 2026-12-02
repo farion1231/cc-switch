@@ -56,10 +56,15 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
       const raw = getIcon(icon);
       // tile 图标自带底色，里面的深色是底，不能换成文字色
       const themed = isTileIcon(icon) ? raw : adaptSvgToTheme(raw);
-      return { svg: themed, adapted: themed !== raw };
+      const adapted = themed !== raw;
+      // 装饰性图标（name=""，如 AppGlyph）去掉内嵌 <title>，避免与外层标签文本拼在一起被读屏/无障碍树读取
+      const svg = name
+        ? themed
+        : themed.replace(/<title\b[^>]*>[\s\S]*?<\/title>/gi, "");
+      return { svg, adapted };
     }
     return { svg: "", adapted: false };
-  }, [icon]);
+  }, [icon, name]);
 
   // 获取图标 URL：内置的大图（URL_ICONS 列表中的 SVG / 光栅图片），或用户上传的 PNG。
   // 自定义图标只认我们自己编码的 PNG data URI，从不把外链地址当图标加载
@@ -113,7 +118,7 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
           "inline-flex items-center justify-center flex-shrink-0",
           className,
         )}
-        title={name}
+        title={name || undefined}
         style={{ ...sizeStyle, color: effectiveColor }}
         dangerouslySetInnerHTML={{ __html: iconSvg }}
       />
@@ -127,7 +132,7 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
         src={iconUrl}
         onError={() => setBrokenUrl(iconUrl)}
         alt={name}
-        title={name}
+        title={name || undefined}
         className={cn(
           "inline-flex items-center justify-center flex-shrink-0 object-contain",
           className,
@@ -150,7 +155,7 @@ export const ProviderIcon: React.FC<ProviderIconProps> = ({
           className,
           fallbackClassName,
         )}
-        title={name}
+        title={name || undefined}
         style={sizeStyle}
       >
         <span

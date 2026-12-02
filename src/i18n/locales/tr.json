@@ -4915,6 +4915,8 @@
       "writeTo": "Şuraya yaz:",
       "writeToHelpTitle": "Uygulamalara nasıl yazılır?",
       "writeToHelp": "Aynı yapılandırma, işaretlenen her uygulamaya olduğu gibi yazılır; Bir uygulamanın farklı argümanlara ihtiyacı varsa onun için ayrı bir giriş oluşturun. MiniMax Code yalnızca bağlantı alanlarının yerini alır; mcp.json'daki diğer alanlar korunur.",
+      "selectAll": "Tümünü seç",
+      "selectNone": "Hiçbirini seçme",
       "sseAsHttpTitle": "{{apps}} doesn't support SSE and will connect over HTTP",
       "sseAsHttpBody": "{{apps}} only supports stdio and HTTP (Streamable HTTP), so this URL will be used as an HTTP server; it won't connect if the server only speaks SSE. If the server also offers Streamable HTTP, switch to HTTP.",
       "sseRejectedTitle": "SSE isn't supported by {{apps}}",

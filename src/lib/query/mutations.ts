@@ -528,14 +528,23 @@ export const useSaveSettingsMutation = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: ["settings", "save"],
     mutationFn: async (settings: Settings) => {
       await settingsApi.save(settings);
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+    onSuccess: async (_data, savedSettings) => {
+      await queryClient.cancelQueries({ queryKey: ["settings"] });
+      queryClient.setQueryData<Settings>(["settings"], (prev) =>
+        prev ? { ...prev, ...savedSettings } : savedSettings,
+      );
       await queryClient.invalidateQueries({
         queryKey: ["opencode", "runtime-models"],
       });
+    },
+    onSettled: async () => {
+      if (queryClient.isMutating({ mutationKey: ["settings", "save"] }) <= 1) {
+        await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      }
     },
   });
 };
