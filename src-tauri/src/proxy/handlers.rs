@@ -356,7 +356,6 @@ async fn handle_count_tokens_for_app(
     let body_bytes = read_request_body_limited(body, MAX_REQUEST_BODY_BYTES).await?;
     let body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::InvalidRequest(format!("Invalid JSON body: {e}")))?;
-    drop(body_bytes);
 
     let requested_raw = body
         .get("model")
@@ -421,6 +420,7 @@ async fn handle_count_tokens_for_app(
             &model,
             &requested_raw,
             &body,
+            body_bytes.clone(),
             &headers,
             extensions.clone(),
         )
@@ -514,6 +514,7 @@ async fn forward_count_tokens(
     model: &str,
     original_model: &str,
     body: &Value,
+    body_bytes: Bytes,
     headers: &axum::http::HeaderMap,
     extensions: axum::http::Extensions,
 ) -> Result<Option<Value>, ProxyError> {
@@ -559,7 +560,7 @@ async fn forward_count_tokens(
             app_type,
             axum::http::Method::POST,
             endpoint,
-            &body,
+            super::forwarder::ForwardBody::from_parsed(body, body_bytes),
             headers.clone(),
             extensions,
             ctx.get_providers(),
