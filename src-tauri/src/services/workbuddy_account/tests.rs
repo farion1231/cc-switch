@@ -184,11 +184,15 @@ fn observation_names_are_scoped_to_workbuddy_desktop() {
     assert!(is_observation_name(
         "workbuddy-desktop.info.5d63bdd69323e571.observation.json"
     ));
-    assert!(!is_observation_name(
+    // 新版「WorkBuddy AI」写 `workbuddy-desktop-ai.info`，观察文件同样要认。
+    assert!(is_observation_name(
         "workbuddy-desktop-ai.info.4e3ccffb96908f46.observation.json"
     ));
     assert!(!is_observation_name(
         "workbuddy-desktop.info.observation.json"
+    ));
+    assert!(!is_observation_name(
+        "workbuddy-desktop-ai.info.observation.json"
     ));
     assert!(!is_observation_name(
         "workbuddy-desktop.info.../x.observation.json"
@@ -196,9 +200,37 @@ fn observation_names_are_scoped_to_workbuddy_desktop() {
 }
 
 #[test]
+fn paths_follow_the_workbuddy_ai_credential_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = dir.path().join("auth");
+    std::fs::create_dir_all(&auth).unwrap();
+    std::fs::write(auth.join("workbuddy-desktop-ai.info"), b"{}").unwrap();
+    let paths = WorkBuddyPaths {
+        auth_dir: auth.clone(),
+        keyblob: dir.path().join("keyblob"),
+        profile_snapshot: dir.path().join("account-snapshot.json"),
+        wbipc_discovery: dir.path().join("endpoint.json"),
+    };
+
+    // 只装了新版时，凭据、退出标记和锁目录都跟着 `-ai` 文件名走。
+    assert_eq!(paths.info(), auth.join("workbuddy-desktop-ai.info"));
+    assert_eq!(
+        paths.logout_marker(),
+        auth.join("workbuddy-desktop-ai.info.logged-out")
+    );
+    assert_eq!(
+        paths.lock_dir(),
+        auth.join(".workbuddy-desktop-ai.info.workbuddy.lock")
+    );
+}
+
+#[test]
 fn detects_workbuddy_processes_but_not_look_alikes() {
     assert!(is_workbuddy_process(
         "/Applications/WorkBuddy.app/Contents/MacOS/Electron"
+    ));
+    assert!(is_workbuddy_process(
+        "/Applications/WorkBuddy AI.app/Contents/MacOS/Electron"
     ));
     assert!(is_workbuddy_process(
         "/Applications/WorkBuddy.app/Contents/Frameworks/WorkBuddy Helper.app/Contents/MacOS/WorkBuddy Helper"

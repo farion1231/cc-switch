@@ -101,18 +101,41 @@ fn open_workbuddy() -> Result<(), String> {
                 .status()
                 .is_ok_and(|status| status.success())
         };
-        if opened(&["-b", "com.tencent.workbuddy.mac"]) || opened(&["-a", "WorkBuddy"]) {
-            return Ok(());
+        // 新版「WorkBuddy AI」和旧版 WorkBuddy 的 bundle id / 应用名都试一遍。
+        for bundle in ["com.workbuddy.workbuddy-ai", "com.tencent.workbuddy.mac"] {
+            if opened(&["-b", bundle]) {
+                return Ok(());
+            }
+        }
+        for app in ["WorkBuddy AI", "WorkBuddy"] {
+            if opened(&["-a", app]) {
+                return Ok(());
+            }
         }
     }
-    // 推断的安装位置（未实测）：%LOCALAPPDATA%\Programs\WorkBuddy\WorkBuddy.exe
+    // Windows 安装位置：安装包默认装在 %LOCALAPPDATA%\Programs\WorkBuddy，
+    // 也见过直接装在 %ProgramFiles%\WorkBuddy（本机实测）。
     #[cfg(windows)]
     {
+        let mut candidates = Vec::new();
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            let exe = std::path::PathBuf::from(local)
-                .join("Programs")
-                .join("WorkBuddy")
-                .join("WorkBuddy.exe");
+            candidates.push(
+                std::path::PathBuf::from(local)
+                    .join("Programs")
+                    .join("WorkBuddy")
+                    .join("WorkBuddy.exe"),
+            );
+        }
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(root) = std::env::var_os(var) {
+                candidates.push(
+                    std::path::PathBuf::from(root)
+                        .join("WorkBuddy")
+                        .join("WorkBuddy.exe"),
+                );
+            }
+        }
+        for exe in candidates {
             if exe.exists() && std::process::Command::new(&exe).spawn().is_ok() {
                 return Ok(());
             }

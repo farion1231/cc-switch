@@ -40,8 +40,18 @@ pub(crate) fn is_official_provider(provider: &crate::provider::Provider) -> bool
 }
 
 pub(crate) fn data_dir() -> PathBuf {
-    explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref())
-        .unwrap_or_else(|| get_home_dir().join(".workbuddy"))
+    if let Some(path) = explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref()) {
+        return path;
+    }
+    let home = get_home_dir();
+    let legacy = home.join(".workbuddy");
+    let renamed = home.join(".workbuddy-ai");
+    // 新版「WorkBuddy AI」把数据目录改成了 `~/.workbuddy-ai`（旧版仍是 `~/.workbuddy`）。
+    // 两个都在时优先已有数据的旧目录，只有旧目录不存在才落到新目录。
+    if !legacy.exists() && renamed.exists() {
+        return renamed;
+    }
+    legacy
 }
 
 fn explicit_data_dir(value: Option<&str>) -> Option<PathBuf> {

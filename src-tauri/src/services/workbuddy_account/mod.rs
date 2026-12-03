@@ -47,12 +47,11 @@ use crate::error::AppError;
 
 const STORE_FILENAME: &str = "workbuddy_accounts.json";
 const STASH_FILENAME: &str = "workbuddy-login-stash.json";
-const INFO_FILENAME: &str = "workbuddy-desktop.info";
-const LOGOUT_MARKER_FILENAME: &str = "workbuddy-desktop.info.logged-out";
-/// WorkBuddy 写凭据时拿的锁（proper-lockfile 建的目录，`log-acl-guard.js` 的
-/// `resolveCredentialFileLockPath`：`.${basename}.workbuddy.lock`）。
-const LOCK_DIRNAME: &str = ".workbuddy-desktop.info.workbuddy.lock";
-const OBSERVATION_PREFIX: &str = "workbuddy-desktop.info.";
+/// 凭据文件名候选：新版「WorkBuddy AI」写 `workbuddy-desktop-ai.info`，旧版写
+/// `workbuddy-desktop.info`。两版可以装在同一台机器上，按 `auth` 目录里实际存在的那个走；
+/// 都存在时优先旧版，保持原来的行为。
+const INFO_FILENAMES: [&str; 2] = ["workbuddy-desktop.info", "workbuddy-desktop-ai.info"];
+/// `.info` 旁边的观察文件后缀（`<info 文件名>.<16 位 hex>.observation.json`）。
 const OBSERVATION_SUFFIX: &str = ".observation.json";
 /// 锁目录这么久内被碰过就当 WorkBuddy 还在写（proper-lockfile 默认 10 秒内续一次）。
 const LOCK_FRESH: Duration = Duration::from_secs(30);
@@ -89,15 +88,37 @@ impl WorkBuddyPaths {
     }
 
     fn info(&self) -> PathBuf {
-        self.auth_dir.join(INFO_FILENAME)
+        for name in INFO_FILENAMES {
+            let candidate = self.auth_dir.join(name);
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+        // 两版都没写过时按旧版名走，方便提示和后续写入。
+        self.auth_dir.join(INFO_FILENAMES[0])
+    }
+
+    /// 实际用到的 `.info` 文件名（观察文件、退出标记、锁目录都跟着它命名）。
+    fn info_filename(&self) -> std::ffi::OsString {
+        self.info()
+            .file_name()
+            .map(std::ffi::OsStr::to_os_string)
+            .unwrap_or_else(|| std::ffi::OsString::from(INFO_FILENAMES[0]))
     }
 
     fn logout_marker(&self) -> PathBuf {
-        self.auth_dir.join(LOGOUT_MARKER_FILENAME)
+        let mut name = self.info_filename();
+        name.push(".logged-out");
+        self.auth_dir.join(name)
     }
 
+    /// WorkBuddy 写凭据时拿的锁（proper-lockfile 建的目录，`log-acl-guard.js` 的
+    /// `resolveCredentialFileLockPath`：`.${basename}.workbuddy.lock`）。
     fn lock_dir(&self) -> PathBuf {
-        self.auth_dir.join(LOCK_DIRNAME)
+        let mut name = std::ffi::OsString::from(".");
+        name.push(self.info_filename());
+        name.push(".workbuddy.lock");
+        self.auth_dir.join(name)
     }
 }
 
@@ -1104,11 +1125,13 @@ fn is_path_segment(value: &str) -> bool {
 }
 
 fn is_observation_name(name: &str) -> bool {
-    name.len() > OBSERVATION_PREFIX.len() + OBSERVATION_SUFFIX.len()
-        && name.starts_with(OBSERVATION_PREFIX)
-        && name.ends_with(OBSERVATION_SUFFIX)
-        && !name.contains(['/', '\\'])
-        && !name.contains("..")
+    const PREFIXES: [&str; 2] = ["workbuddy-desktop.info.", "workbuddy-desktop-ai.info."];
+    if name.contains(['/', '\\']) || name.contains("..") || !name.ends_with(OBSERVATION_SUFFIX) {
+        return false;
+    }
+    PREFIXES.iter().any(|prefix| {
+        name.len() > prefix.len() + OBSERVATION_SUFFIX.len() && name.starts_with(*prefix)
+    })
 }
 
 fn decode(content: &str) -> Result<Vec<u8>, AppError> {
@@ -1121,20 +1144,23 @@ fn account_not_found(account_id: &str) -> AppError {
     AppError::Message(format!("找不到这个 WorkBuddy 账号: {account_id}"))
 }
 
-/// macOS 上 WorkBuddy 的 bundle id。
+/// macOS 上 WorkBuddy 的 bundle id：新版「WorkBuddy AI」是 `com.workbuddy.workbuddy-ai`，
+/// 旧版是 `com.tencent.workbuddy.mac`。两版并存，都得认。
 #[cfg(target_os = "macos")]
-const MAC_BUNDLE_ID: &str = "com.tencent.workbuddy.mac";
+const MAC_BUNDLE_IDS: [&str; 2] = ["com.workbuddy.workbuddy-ai", "com.tencent.workbuddy.mac"];
 
 /// WorkBuddy 有没有在运行。macOS 查 bundle id 和 `WorkBuddy.app` 里的进程（主进程叫
 /// `Electron`，只看进程名认不出来）；其他平台按进程名尽力而为。
 pub fn workbuddy_running() -> bool {
     #[cfg(target_os = "macos")]
     {
-        let by_bundle = std::process::Command::new("lsappinfo")
-            .args(["find", &format!("bundleid={MAC_BUNDLE_ID}")])
-            .stdin(std::process::Stdio::null())
-            .output()
-            .is_ok_and(|output| !String::from_utf8_lossy(&output.stdout).trim().is_empty());
+        let by_bundle = MAC_BUNDLE_IDS.iter().any(|bundle| {
+            std::process::Command::new("lsappinfo")
+                .args(["find", &format!("bundleid={bundle}")])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .is_ok_and(|output| !String::from_utf8_lossy(&output.stdout).trim().is_empty())
+        });
         by_bundle || ps_lines().iter().any(|line| is_workbuddy_process(line))
     }
     #[cfg(windows)]
@@ -1177,15 +1203,16 @@ fn ps_lines() -> Vec<String> {
         .collect()
 }
 
-/// `ps` 的一行是不是 WorkBuddy 的进程：路径里有一段正好叫 `WorkBuddy.app`（别把
-/// `CC Switch Dev WorkBuddy.app` 这类名字算进去），或进程名就是 workbuddy。
+/// `ps` 的一行是不是 WorkBuddy 的进程：路径里有一段正好叫 `WorkBuddy.app` /
+/// `WorkBuddy AI.app`（别把 `CC Switch Dev WorkBuddy.app` 这类名字算进去），或进程名就是
+/// workbuddy。
 #[cfg_attr(not(unix), allow(dead_code))]
 fn is_workbuddy_process(line: &str) -> bool {
     let path = Path::new(line.trim());
-    if path
-        .components()
-        .any(|part| part.as_os_str() == "WorkBuddy.app")
-    {
+    if path.components().any(|part| {
+        let name = part.as_os_str();
+        name == "WorkBuddy.app" || name == "WorkBuddy AI.app"
+    }) {
         return true;
     }
     path.file_name()
