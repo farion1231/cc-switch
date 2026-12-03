@@ -484,7 +484,10 @@ describe("CodebuddyProviderForm", () => {
       await waitFor(() =>
         expect(alice).toHaveAttribute("aria-checked", "true"),
       );
-      expect(screen.getByLabelText("provider.name")).toHaveValue("alice");
+      // 名字在选中之后的下一次渲染才跟着换，CI 机器慢时要等
+      await waitFor(() =>
+        expect(screen.getByLabelText("provider.name")).toHaveValue("alice"),
+      );
       expect(screen.getByText("CodeBuddy 在用")).toBeInTheDocument();
 
       // 换成 bob，名字跟着换
