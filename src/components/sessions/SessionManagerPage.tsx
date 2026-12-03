@@ -247,13 +247,16 @@ export function SessionManagerPage({
   // DeepSeek Harness（Web 与 Desktop 共用会话目录，合并成一项）在 Desktop 显示时也算
   const availableApps = useMemo(() => {
     const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
+    const hasCodeArtsSessions = sessions.some(
+      (s) => s.providerId === "codearts",
+    );
     return SESSION_APP_IDS.filter(
       (app) =>
-        visible[app] ||
+        (app === "codearts" ? hasCodeArtsSessions : visible[app]) ||
         (app === "claude" && visible["claude-desktop"]) ||
         app === appFilter,
     );
-  }, [settings?.visibleApps, appFilter]);
+  }, [settings?.visibleApps, appFilter, sessions]);
 
   const scopedSessions = useMemo(
     () =>

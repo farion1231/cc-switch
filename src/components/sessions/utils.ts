@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import { createElement } from "react";
-import type { AppId } from "@/lib/api";
+import type { AppGlyphId } from "@/components/shell/AppGlyph";
 import { isWindows } from "@/lib/platform";
 import type { SessionMeta, SessionTextRange } from "@/types";
 
 export const UNKNOWN_PROJECT_DIR_KEY = "__unknown_project_dir__";
 
-/** 会话来源：18 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
+/** 会话来源：19 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
 export const SESSION_APP_IDS = [
   "claude",
   "codex",
@@ -20,13 +20,14 @@ export const SESSION_APP_IDS = [
   "mcode",
   "kimi",
   "codebuddy",
+  "codearts",
   "dsh",
   "agy",
   "copilot",
   "workbuddy",
   "zcode",
   "qoder",
-] as const satisfies readonly AppId[];
+] as const satisfies readonly AppGlyphId[];
 
 export type SessionAppId = (typeof SESSION_APP_IDS)[number];
 
@@ -47,6 +48,11 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   mcode: ["~/.minimax"],
   kimi: ["~/.kimi-code/sessions"],
   codebuddy: ["~/.codebuddy/projects"],
+  codearts: [
+    "~/.codeartsdoer/cli-data/opencode.db",
+    "~/.codeartsdoer/codearts-data/opencode.db",
+    "~/.codeartsdoer/vscode-data/opencode.db",
+  ],
   dsh: ["~/.dsh/sessions/<project>/<session>/session.v*.jsonl[.zstd]"],
   workbuddy: ["~/.workbuddy/projects"],
   zcode: ["~/.zcode/cli/db/db.sqlite"],
@@ -69,6 +75,7 @@ const NATIVE_DELETE_HINT_KEYS: Record<string, string> = {
   copilot: "sessionManager.copilotDeleteHint",
   workbuddy: "workbuddy.deleteSessionHint",
   codebuddy: "sessionManager.codebuddyDeleteHint",
+  codearts: "sessionManager.codeartsDeleteHint",
   zcode: "sessionManager.zcodeDeleteHint",
   qoder: "qoder.deleteSessionHint",
 };

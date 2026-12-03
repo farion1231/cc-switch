@@ -178,13 +178,16 @@ fn scan_sessions_sqlite() -> Vec<SessionMeta> {
 }
 
 fn scan_sessions_sqlite_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
-    let db_path = get_opencode_db_path();
-    if status.metadata(&db_path).is_none() {
+    scan_sqlite_sessions_at(&get_opencode_db_path(), status)
+}
+
+pub(super) fn scan_sqlite_sessions_at(db_path: &Path, status: &mut ScanStatus) -> Vec<SessionMeta> {
+    if status.metadata(db_path).is_none() {
         return Vec::new();
     }
 
     let conn = match Connection::open_with_flags(
-        &db_path,
+        db_path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     ) {
         Ok(c) => c,
