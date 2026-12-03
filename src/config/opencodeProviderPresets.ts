@@ -71,13 +71,6 @@ export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
       variants: MINIMAX_M31_VARIANTS,
     },
     {
-      id: "MiniMax-M3",
-      name: "MiniMax M3",
-      contextLimit: 1000000,
-      outputLimit: 131072,
-      modalities: { input: ["text", "image"], output: ["text"] },
-    },
-    {
       id: "glm-5.1",
       name: "GLM 5.1",
       contextLimit: 204800,
@@ -641,12 +634,6 @@ const miniMaxModels = (): OpenCodeProviderConfig["models"] => ({
     limit: { context: 1000000, output: 131072 },
     modalities: { input: ["text", "image"], output: ["text"] },
     variants: MINIMAX_M31_VARIANTS,
-  },
-  "MiniMax-M3": {
-    name: "MiniMax M3",
-    reasoning: true,
-    limit: { context: 1000000, output: 131072 },
-    modalities: { input: ["text", "image"], output: ["text"] },
   },
 });
 

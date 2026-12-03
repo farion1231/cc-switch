@@ -248,7 +248,6 @@ const miniMaxModels = (): HermesModel[] => [
     name: "MiniMax M3.1 Flash",
     supports_vision: true,
   },
-  { id: "MiniMax-M3", name: "MiniMax M3" },
 ];
 
 export const hermesProviderPresets: HermesProviderPreset[] = [
@@ -2396,8 +2395,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: miniMaxModels(),
-      // M3.1 can't disable thinking; Hermes' title request sends reasoning_effort:none
-      title_generation_model: "MiniMax-M3",
+      // Title generation uses the small model
+      title_generation_model: "MiniMax-M3.1-Flash",
     },
     category: "cn_official",
     theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },
@@ -2420,8 +2419,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: miniMaxModels(),
-      // M3.1 can't disable thinking; Hermes' title request sends reasoning_effort:none
-      title_generation_model: "MiniMax-M3",
+      // Title generation uses the small model
+      title_generation_model: "MiniMax-M3.1-Flash",
     },
     category: "cn_official",
     theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },

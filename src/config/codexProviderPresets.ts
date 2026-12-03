@@ -206,16 +206,6 @@ const miniMaxModels = (): CodexCatalogModel[] =>
       baseInstructions:
         "You are Codex, a coding agent based on MiniMax-M3.1-Flash. You and the user share the same workspace and collaborate to achieve the user's goals.",
     },
-    {
-      model: "MiniMax-M3",
-      displayName: "MiniMax-M3",
-      contextWindow: 1000000,
-      reasoningLevels: ["none", "high"],
-      supportsParallelToolCalls: true,
-      inputModalities: ["text", "image"],
-      baseInstructions:
-        "You are Codex, a coding agent based on MiniMax-M3. You and the user share the same workspace and collaborate to achieve the user's goals.",
-    },
   ]);
 
 export const codexProviderPresets: CodexProviderPreset[] = [
@@ -3244,9 +3234,8 @@ requires_openai_auth = true`,
     apiFormat: "openai_responses",
     // 官方 Codex catalog（platform.minimax.cn/docs/token-plan/codex）：
     // shell_command 编辑、并行工具、文本+图像，不声明 freeform apply_patch。
-    // 档位照抄官方 catalog：none/high（M3 的 effort 是思考开关，minimal/low/medium
-    // 端点接受但与 high 行为完全等价，不给假差异档）。与模板默认一致故 Codex 侧
-    // 零行为变化，显式声明只为表单可见（"未设置"误导性更大，Jason 2026-08-15 拍板）
+    // 官方现只提供 M4（默认）和 M3.1-Flash。两者思考不可关，effort 为 low..max
+    //（none 会被拒绝）。显式声明只为表单可见。
     modelCatalog: miniMaxModels(),
     category: "cn_official",
     theme: {
@@ -3274,9 +3263,8 @@ requires_openai_auth = true`,
     apiFormat: "openai_responses",
     // 官方 Codex catalog（platform.minimax.io/docs/token-plan/codex）：
     // shell_command 编辑、并行工具、文本+图像，不声明 freeform apply_patch。
-    // 档位照抄官方 catalog：none/high（M3 的 effort 是思考开关，minimal/low/medium
-    // 端点接受但与 high 行为完全等价，不给假差异档）。与模板默认一致故 Codex 侧
-    // 零行为变化，显式声明只为表单可见（"未设置"误导性更大，Jason 2026-08-15 拍板）
+    // 官方现只提供 M4（默认）和 M3.1-Flash。两者思考不可关，effort 为 low..max
+    //（none 会被拒绝）。显式声明只为表单可见。
     modelCatalog: miniMaxModels(),
     category: "cn_official",
     theme: {

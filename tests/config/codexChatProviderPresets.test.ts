@@ -270,7 +270,6 @@ describe("Codex Chat provider presets", () => {
         {
           baseUrl: "https://api.minimax.cn/v1",
           contextWindows: {
-            "MiniMax-M3": 1000000,
             "MiniMax-M3.1-Flash": 1000000,
             "MiniMax-M4": 1000000,
           },
@@ -280,7 +279,6 @@ describe("Codex Chat provider presets", () => {
         "MiniMax en",
         {
           contextWindows: {
-            "MiniMax-M3": 1000000,
             "MiniMax-M3.1-Flash": 1000000,
             "MiniMax-M4": 1000000,
           },

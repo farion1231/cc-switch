@@ -610,15 +610,6 @@ const miniMaxModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
       supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
     },
   },
-  {
-    id: "MiniMax-M3",
-    name: "MiniMax M3",
-    reasoning: true,
-    input: ["text", "image"],
-    contextWindow: 1000000,
-    maxTokens: 131072,
-    cost: { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0 },
-  },
 ];
 
 const streamLakeModels = (): NonNullable<OpenClawProviderConfig["models"]> => [

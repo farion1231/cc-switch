@@ -177,7 +177,6 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
       models: {
         "MiniMax-M4": { name: "MiniMax M4" },
         "MiniMax-M3.1-Flash": { name: "MiniMax M3.1 Flash" },
-        "MiniMax-M3": { name: "MiniMax M3" },
       },
     },
     category: "cn_official",

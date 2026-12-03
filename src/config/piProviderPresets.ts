@@ -287,10 +287,6 @@ const miniMaxModels = (): PiPresetModel[] => [
     maxTokens: 131072,
     thinkingProfile: "minimaxM31",
   }),
-  piModel("minimax/minimax-m3", {
-    id: "MiniMax-M3",
-    maxTokens: 131072,
-  }),
 ];
 
 // Named after the lineup, not a provider: presets that sell the same models
