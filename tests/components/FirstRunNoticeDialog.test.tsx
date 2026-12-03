@@ -498,6 +498,52 @@ describe("OnboardingTour", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps Tab trapped and Escape working after clicking the backdrop or dialog card", () => {
+    const onClose = vi.fn();
+    render(
+      <>
+        <button type="button">OutsideAction</button>
+        <OnboardingTour open onClose={onClose} />
+      </>,
+    );
+
+    const outside = screen.getByRole("button", { name: "OutsideAction" });
+    const dialog = screen.getByRole("dialog");
+    const backdrop = screen.getByTestId("tour-backdrop");
+    const primary = screen.getByRole("button", { name: "tutorial.next" });
+
+    expect(primary).toHaveFocus();
+
+    const mouseDown = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    backdrop.dispatchEvent(mouseDown);
+    expect(mouseDown.defaultPrevented).toBe(true);
+    fireEvent.click(backdrop);
+    expect(primary).toHaveFocus();
+
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    expect(outside).not.toHaveFocus();
+
+    // 即使点击卡片非按钮区域使焦点落到卡片容器或 body，Tab 仍会回到卡片按钮内，Esc 仍能关闭
+    dialog.focus();
+    expect(dialog).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(Array.from(dialog.querySelectorAll("button"))).toContain(
+      document.activeElement,
+    );
+
+    fireEvent.keyDown(document.body, { key: "Tab", shiftKey: true });
+    expect(Array.from(dialog.querySelectorAll("button"))).toContain(
+      document.activeElement,
+    );
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("snaps centered card coordinates to whole pixels on odd viewports", () => {
     const prevWidth = window.innerWidth;
     const prevHeight = window.innerHeight;

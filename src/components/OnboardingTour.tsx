@@ -72,8 +72,6 @@ interface TourStep {
    * 空的或一组都找不到时不圈，卡片居中。
    */
   targets: TourTarget[];
-  /** 一组都找不到时的正文（不给就用 bodyKeys） */
-  missingBodyKeys?: string[];
   /** 一组都找不到时的提示条（比如当前应用没有模式切换） */
   missingCalloutKey?: string;
 }
@@ -593,8 +591,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
 
   const step = TOUR_STEPS[index];
   const matchedTarget = target.match >= 0 ? step.targets[target.match] : null;
-  const bodyKeys =
-    matchedTarget?.bodyKeys ?? step.missingBodyKeys ?? step.bodyKeys;
+  const bodyKeys = matchedTarget?.bodyKeys ?? step.bodyKeys;
   const calloutKey = matchedTarget
     ? matchedTarget.calloutKey === undefined
       ? step.calloutKey
@@ -745,6 +742,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
       <div
         className="absolute inset-0"
         aria-hidden="true"
+        data-testid="tour-backdrop"
         onMouseDown={(event) => event.preventDefault()}
       />
 
@@ -788,7 +786,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
           key={i}
           aria-hidden="true"
           data-testid="tour-spotlight"
-          className="pointer-events-none fixed rounded-[10px] ring-2 ring-action shadow-[0_0_0_4px_rgba(249,115,22,0.16)] transition-all duration-300 ease-out motion-reduce:transition-none"
+          className="pointer-events-none fixed rounded-[10px] ring-2 ring-action shadow-[0_0_0_4px_rgba(249,115,22,0.16)]"
           style={{
             top: spot.top,
             left: spot.left,
@@ -803,7 +801,8 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="fixed flex max-h-[calc(100vh-24px)] w-[360px] max-w-[calc(100vw-24px)] flex-col rounded-dialog border border-border bg-surface text-fg-1 shadow-v7-lg transition-[top,left] duration-300 ease-out motion-reduce:transition-none"
+        tabIndex={-1}
+        className="fixed flex max-h-[calc(100vh-24px)] w-[360px] max-w-[calc(100vw-24px)] flex-col rounded-dialog border border-border bg-surface text-fg-1 shadow-v7-lg transition-[top,left] duration-300 ease-out focus:outline-none motion-reduce:transition-none"
         style={{ top: cardPos.top, left: cardPos.left }}
       >
         {caret && (
@@ -858,7 +857,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
           ))}
 
           {step.modeItems && (
-            <div className="divide-y divide-border overflow-hidden rounded-panel border border-border bg-subtle/40">
+            <div className="divide-y divide-border overflow-hidden rounded-panel border border-border bg-muted/40">
               {step.modeItems.map((item) => (
                 <div
                   key={item.mode}
@@ -885,7 +884,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
           )}
 
           {calloutKey && (
-            <div className="rounded-panel border border-border bg-subtle/70 px-3 py-2 text-caption leading-relaxed text-fg-2">
+            <div className="rounded-panel border border-border bg-muted/70 px-3 py-2 text-caption leading-relaxed text-fg-2">
               {t(calloutKey)}
             </div>
           )}
