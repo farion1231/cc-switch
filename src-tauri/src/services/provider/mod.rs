@@ -253,7 +253,7 @@ mod tests {
         UsageScript,
     };
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-    use crate::provider::{ClaudeDesktopMode, ClaudeDesktopModelRoute};
+    use crate::provider::{ClaudeDesktopApiKey, ClaudeDesktopMode, ClaudeDesktopModelRoute};
     use crate::store::AppState;
     use crate::sync_utils::MutexExt;
     use crate::test_support::{EnvVars, TempUserHome};
@@ -2486,6 +2486,74 @@ requires_openai_auth = true
             .stop()
             .await
             .expect("stop proxy service");
+    }
+
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    #[test]
+    #[serial]
+    fn update_claude_desktop_direct_provider_applies_selected_api_key() {
+        let home = TempHome::new();
+        crate::settings::reload_settings().expect("reload settings");
+        let db = Arc::new(Database::memory().expect("init db"));
+        let state = AppState::new(db.clone());
+        let app = AppType::ClaudeDesktop;
+        let mut provider = Provider::with_id(
+            "desktop-gateway".into(),
+            "Desktop gateway".into(),
+            json!({
+                "env": {
+                    "ANTHROPIC_AUTH_TOKEN": "primary-test-token",
+                    "ANTHROPIC_BASE_URL": "https://gateway.example"
+                }
+            }),
+            None,
+        );
+        provider.meta = Some(ProviderMeta {
+            claude_desktop_mode: Some(ClaudeDesktopMode::Direct),
+            claude_desktop_api_keys: Some(vec![
+                ClaudeDesktopApiKey {
+                    id: "primary".into(),
+                    name: "Primary".into(),
+                    key: "primary-test-token".into(),
+                },
+                ClaudeDesktopApiKey {
+                    id: "backup".into(),
+                    name: "Backup".into(),
+                    key: "backup-test-token".into(),
+                },
+            ]),
+            claude_desktop_active_api_key_id: Some("primary".into()),
+            ..ProviderMeta::default()
+        });
+        let provider_id = provider.id.clone();
+        db.save_provider(&app, &provider).expect("save provider");
+        ProviderService::switch(&state, app.clone(), &provider_id)
+            .expect("activate direct provider");
+
+        let profile_path = claude_desktop_profile_path(home.home.path());
+        let profile: Value = read_json_file(&profile_path).expect("read initial profile");
+        assert_eq!(profile["inferenceGatewayApiKey"], "primary-test-token");
+
+        provider.settings_config["env"]["ANTHROPIC_AUTH_TOKEN"] = json!("backup-test-token");
+        provider
+            .meta
+            .as_mut()
+            .unwrap()
+            .claude_desktop_active_api_key_id = Some("backup".into());
+        ProviderService::update_from_editor(&state, app, Some(&provider_id), provider, None)
+            .expect("save selected API key");
+
+        let updated_profile = fs::read_to_string(&profile_path).expect("read updated profile");
+        assert!(!updated_profile.contains("primary-test-token"));
+        let updated_profile: Value = serde_json::from_str(&updated_profile).expect("parse profile");
+        assert_eq!(
+            updated_profile["inferenceGatewayApiKey"],
+            "backup-test-token"
+        );
+        assert_eq!(
+            updated_profile["inferenceGatewayBaseUrl"],
+            profile["inferenceGatewayBaseUrl"]
+        );
     }
 
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]

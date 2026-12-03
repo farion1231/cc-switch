@@ -389,6 +389,14 @@
     "accountLoading": "계정 로드 중…"
   },
   "claudeDesktop": {
+    "apiKeys": {
+      "active": "사용 중인 API 키",
+      "unnamed": "키 {{index}}",
+      "remove": "선택한 API 키 삭제",
+      "label": "키 이름",
+      "add": "API 키 추가",
+      "incomplete": "{{name}}의 API 키를 입력하세요"
+    },
     "modelConfigTitle": "모델 설정",
     "modelModeLabel": "연결 모드",
     "modelModeDirect": "직접 연결",

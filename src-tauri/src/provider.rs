@@ -566,6 +566,24 @@ impl LocalProxyRequestOverrides {
     }
 }
 
+/// Named API key saved for a Claude Desktop provider.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ClaudeDesktopApiKey {
+    pub id: String,
+    pub name: String,
+    pub key: String,
+}
+
+impl std::fmt::Debug for ClaudeDesktopApiKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ClaudeDesktopApiKey")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
 /// 供应商元数据
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProviderMeta {
@@ -588,6 +606,17 @@ pub struct ProviderMeta {
         skip_serializing_if = "HashMap::is_empty"
     )]
     pub claude_desktop_model_routes: HashMap<String, ClaudeDesktopModelRoute>,
+    /// Saved credentials. The selected key is also stored in the existing env field.
+    #[serde(
+        rename = "claudeDesktopApiKeys",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub claude_desktop_api_keys: Option<Vec<ClaudeDesktopApiKey>>,
+    #[serde(
+        rename = "claudeDesktopActiveApiKeyId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub claude_desktop_active_api_key_id: Option<String>,
     /// 用量查询脚本配置
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage_script: Option<UsageScript>,
@@ -1307,6 +1336,39 @@ mod tests {
     };
     use serde_json::json;
     use std::collections::HashMap;
+
+    #[test]
+    fn provider_meta_claude_desktop_api_keys_are_optional() {
+        let legacy = json!({ "claudeDesktopMode": "direct" });
+        let meta: ProviderMeta =
+            serde_json::from_value(legacy.clone()).expect("deserialize legacy provider metadata");
+
+        assert!(meta.claude_desktop_api_keys.is_none());
+        assert!(meta.claude_desktop_active_api_key_id.is_none());
+        assert_eq!(serde_json::to_value(meta).unwrap(), legacy);
+    }
+
+    #[test]
+    fn provider_meta_claude_desktop_api_keys_roundtrip_without_debug_values() {
+        let stored = json!({
+            "claudeDesktopMode": "direct",
+            "claudeDesktopApiKeys": [
+                { "id": "primary", "name": "Primary", "key": "fake-primary-secret" },
+                { "id": "spare", "name": "Spare", "key": "fake-spare-secret" }
+            ],
+            "claudeDesktopActiveApiKeyId": "spare"
+        });
+        let meta: ProviderMeta = serde_json::from_value(stored.clone()).unwrap();
+
+        assert_eq!(
+            meta.claude_desktop_active_api_key_id.as_deref(),
+            Some("spare")
+        );
+        let debug_output = format!("{meta:?}");
+        assert!(!debug_output.contains("fake-primary-secret"));
+        assert!(!debug_output.contains("fake-spare-secret"));
+        assert_eq!(serde_json::to_value(meta).unwrap(), stored);
+    }
 
     #[test]
     fn proxy_injected_oauth_excludes_codex_oauth() {

@@ -389,6 +389,14 @@
     "accountLoading": "Loading account…"
   },
   "claudeDesktop": {
+    "apiKeys": {
+      "active": "Active API key",
+      "unnamed": "Key {{index}}",
+      "remove": "Remove selected API key",
+      "label": "Key label",
+      "add": "Add API key",
+      "incomplete": "Fill in the API key for {{name}}"
+    },
     "modelConfigTitle": "Model Configuration",
     "modelModeLabel": "Connection Mode",
     "modelModeDirect": "Direct",

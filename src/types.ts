@@ -131,6 +131,12 @@ export interface ClaudeDesktopModelRoute {
   supports1m?: boolean;
 }
 
+export interface ClaudeDesktopApiKey {
+  id: string;
+  name: string;
+  key: string;
+}
+
 export type CodexChatThinkingParam =
   | "none"
   | "thinking"
@@ -189,6 +195,9 @@ export interface ProviderMeta {
   claudeDesktopMode?: "direct" | "proxy";
   // Claude Desktop 本地路由模式：Claude-safe route -> upstream model
   claudeDesktopModelRoutes?: Record<string, ClaudeDesktopModelRoute>;
+  // Saved credentials for this provider; the selected credential is written to env.
+  claudeDesktopApiKeys?: ClaudeDesktopApiKey[];
+  claudeDesktopActiveApiKeyId?: string;
   // 用量查询脚本配置
   usage_script?: UsageScript;
   // 请求地址管理：测速后自动选择最佳端点
