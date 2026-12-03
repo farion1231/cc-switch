@@ -492,7 +492,7 @@
     "deleteProviderMessage": "Möchten Sie den Anbieter „{{name}}“ wirklich löschen? Dieser Vorgang kann nicht rückgängig gemacht werden.",
     "removeProvider": "Anbieter entfernen",
     "removeProviderMessage": "Möchten Sie den Anbieter „{{name}}“ wirklich aus der Konfiguration entfernen?\n\nNach dem Entfernen ist dieser Anbieter nicht mehr aktiv, die Konfigurationsdaten bleiben aber in CC Switch erhalten. Sie können ihn jederzeit erneut hinzufügen.",
-    "piDefaultProviderWarning": "Der globale Standard von Pi verweist derzeit auf diesen Anbieter. Wenn Sie fortfahren, versucht Pi, ein anderes verfügbares Modell zu verwenden; wählen Sie mit /model eines aus oder melden Sie sich mit /login bei einem anderen Anbieter an.",
+    "piDefaultProviderWarning": "Der globale Standard von {{app}} verweist derzeit auf diesen Anbieter. Wenn Sie fortfahren, versucht {{app}}, ein anderes verfügbares Modell zu verwenden; wählen Sie mit /model eines aus oder melden Sie sich mit /login bei einem anderen Anbieter an.",
     "proxy": {
       "title": "Lokales Routing aktivieren",
       "message": "Lokales Routing ist eine erweiterte Funktion. Bitte stellen Sie sicher, dass Sie die Funktionsweise verstehen, bevor Sie es aktivieren.\n\nWir empfehlen, die zugehörige Dokumentation oder Ihren Anbieter für die korrekte Konfiguration zu Rate zu ziehen.",
@@ -5828,8 +5828,7 @@
     "errors": {
       "fileTooLarge": "Die Step-Code-Konfiguration überschreitet das Limit von 1 MiB.",
       "externalChange": "Die Step-Code-Konfiguration wurde außerhalb von CC Switch geändert. Aktualisieren Sie und versuchen Sie es erneut.",
-      "rollbackConflict": "Das Speichern in der Datenbank ist fehlgeschlagen, und die Step-Code-Konfiguration wurde extern geändert. Stellen Sie sie von Hand wieder her.",
-      "invalidMcp": "Ungültiges Step-Code-MCP-TOML. Prüfen Sie [mcp.servers] in ~/.stepcode/config.toml.",
+      "invalidMcp": "Ungültiges Step-Code-MCP-TOML. Prüfen Sie [mcp_servers] in ~/.stepcode/config.toml.",
       "invalidJson": "Ungültige Step-Code-Datei models.json. Die Wurzel und providers müssen JSON-Objekte sein.",
       "invalidProvider": "Ungültiger Step-Code-Anbieter. Prüfen Sie Pflichtfelder, API-Format und Feldtypen.",
       "duplicateProvider": "Dieser Step-Code-Anbieterschlüssel existiert bereits.",

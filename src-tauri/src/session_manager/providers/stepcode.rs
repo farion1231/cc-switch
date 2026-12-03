@@ -28,17 +28,16 @@ fn resolve_session_root() -> SessionRootResolution {
         }
     }
 
-    match crate::stepcode_config::read_stepcode_native_defaults() {
-        Ok(defaults) => {
-            if let Some(value) = defaults.session_dir.filter(|value| !value.is_empty()) {
-                return pi::classify_configured_session_dir(
-                    STEPCODE.label,
-                    &value,
-                    &home,
-                    "config.toml",
-                );
-            }
+    match crate::stepcode_config::read_stepcode_session_dir() {
+        Ok(Some(value)) if !value.is_empty() => {
+            return pi::classify_configured_session_dir(
+                STEPCODE.label,
+                &value,
+                &home,
+                "config.toml",
+            );
         }
+        Ok(_) => {}
         Err(error) => {
             return SessionRootResolution::Unavailable {
                 reason: error.to_string(),
@@ -121,37 +120,66 @@ fn resume_command(source: &str) -> Result<String, String> {
         variables.push(("STEP_CODING_AGENT_SESSION_DIR", session_dir));
     }
 
-    Ok(format_resume_command(source, &variables))
+    let binary = crate::commands::resolve_verified_step_binary();
+    Ok(format_resume_command_with_binary(
+        binary.as_deref(),
+        source,
+        &variables,
+    ))
 }
 
+#[cfg(test)]
 fn format_resume_command(source: &str, variables: &[(&str, String)]) -> String {
+    format_resume_command_with_binary(None, source, variables)
+}
+
+fn format_resume_command_with_binary(
+    binary: Option<&Path>,
+    source: &str,
+    variables: &[(&str, String)],
+) -> String {
     #[cfg(windows)]
     {
+        let invocation = match binary {
+            Some(path) => {
+                let raw = path.to_string_lossy();
+                let cleaned = match raw.strip_prefix(r"\\?\UNC\") {
+                    Some(unc) => format!(r"\\{unc}"),
+                    None => raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string(),
+                };
+                format!("& '{}'", cleaned.replace('\'', "''"))
+            }
+            None => "step".to_string(),
+        };
         let escaped_source = source.replace('\'', "''");
         if variables.is_empty() {
-            format!("step --session '{escaped_source}'")
+            format!("{invocation} --session '{escaped_source}'")
         } else {
             let assignments = variables
                 .iter()
                 .map(|(name, value)| format!("$env:{name}='{}'", value.replace('\'', "''")))
                 .collect::<Vec<_>>()
                 .join("; ");
-            format!("{assignments}; step --session '{escaped_source}'")
+            format!("{assignments}; {invocation} --session '{escaped_source}'")
         }
     }
     #[cfg(not(windows))]
     {
         use crate::session_manager::terminal::shell_escape;
+        let invocation = match binary {
+            Some(path) => shell_escape(&path.to_string_lossy()),
+            None => "step".to_string(),
+        };
         let escaped_source = shell_escape(source);
         if variables.is_empty() {
-            format!("step --session {escaped_source}")
+            format!("{invocation} --session {escaped_source}")
         } else {
             let assignments = variables
                 .iter()
                 .map(|(name, value)| format!("{name}={}", shell_escape(value)))
                 .collect::<Vec<_>>()
                 .join(" ");
-            format!("{assignments} step --session {escaped_source}")
+            format!("{assignments} {invocation} --session {escaped_source}")
         }
     }
 }
@@ -329,12 +357,84 @@ mod tests {
         assert!(session_roots().is_empty());
     }
 
+    #[test]
+    #[serial]
+    fn wrong_typed_default_provider_does_not_hide_sessions() {
+        let _agent = TestAgentDir::new();
+        let _env = SavedEnv::set(&[
+            ("STEP_CODING_AGENT_DIR", None),
+            ("STEPCODE_CONFIG_DIR", None),
+            ("STEP_CODING_AGENT_SESSION_DIR", None),
+        ]);
+
+        let config_path = crate::stepcode_config::get_stepcode_config_path().unwrap();
+        let custom_dir = tempfile::tempdir().unwrap();
+        let custom_dir_escaped = custom_dir.path().to_string_lossy().replace('\\', "\\\\");
+        fs::write(
+            &config_path,
+            format!("defaultProvider = 123\nsessionDir = \"{custom_dir_escaped}\"\n"),
+        )
+        .unwrap();
+        write_records(&custom_dir.path().join("s1.jsonl"), &[header("s1-id")]);
+
+        assert_eq!(session_roots(), vec![custom_dir.path().to_path_buf()]);
+        let sessions = scan_sessions();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].session_id, "s1-id");
+
+        // Wrong-typed defaultProvider without sessionDir still discovers default sessions dir.
+        fs::write(
+            &config_path,
+            "defaultProvider = 123\ndefaultModel = false\n",
+        )
+        .unwrap();
+        let default_root = crate::stepcode_config::get_stepcode_agent_dir()
+            .unwrap()
+            .join("sessions");
+        write_records(
+            &default_root.join("project-a").join("s2.jsonl"),
+            &[header("s2-id")],
+        );
+        assert_eq!(session_roots(), vec![default_root]);
+        let default_sessions = scan_sessions();
+        assert_eq!(default_sessions.len(), 1);
+        assert_eq!(default_sessions[0].session_id, "s2-id");
+    }
+
     #[cfg(unix)]
     #[test]
     #[serial]
     fn resume_command_preserves_env_and_escapes_special_characters() {
+        use std::os::unix::fs::PermissionsExt;
+
         let _agent = TestAgentDir::new();
         let custom_sessions = tempfile::tempdir().unwrap();
+        let bins = tempfile::tempdir().unwrap();
+
+        // Mixed PATH: Smallstep CLI first on PATH, real Step Code in STEP_INSTALL_DIR.
+        let foreign_bin = bins.path().join("foreign-bin");
+        let custom_bin = bins.path().join("custom step bin");
+        fs::create_dir_all(&foreign_bin).unwrap();
+        fs::create_dir_all(&custom_bin).unwrap();
+
+        let smallstep = foreign_bin.join("step");
+        fs::write(
+            &smallstep,
+            "#!/bin/sh\necho 'Smallstep CLI/0.27.4 (darwin/arm64)'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&smallstep, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let verified_step = custom_bin.join("step");
+        fs::write(
+            &verified_step,
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '0.4.2'; exit 0; fi\nprintf '%s\\n' \"$STEP_CODING_AGENT_DIR\" \"$STEP_CODING_AGENT_SESSION_DIR\" \"$@\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&verified_step, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let inherited_path = std::env::var("PATH").unwrap_or_default();
+        let mixed_path = format!("{}:{inherited_path}", foreign_bin.display());
         let _env = SavedEnv::set(&[
             ("STEP_CODING_AGENT_DIR", None),
             ("STEPCODE_CONFIG_DIR", None),
@@ -342,17 +442,25 @@ mod tests {
                 "STEP_CODING_AGENT_SESSION_DIR",
                 Some(custom_sessions.path().to_str().unwrap()),
             ),
+            ("STEP_INSTALL_DIR", Some(custom_bin.to_str().unwrap())),
+            ("PATH", Some(&mixed_path)),
         ]);
 
         let agent_dir = crate::stepcode_config::get_stepcode_agent_dir().unwrap();
         let source = custom_sessions.path().join("quote'$(false) name.jsonl");
         let command = resume_command(source.to_str().unwrap()).unwrap();
-        let shell = format!(
-            "step() {{ printf '%s\\n' \"$STEP_CODING_AGENT_DIR\" \"$STEP_CODING_AGENT_SESSION_DIR\" \"$@\"; }}; {command}"
+        assert!(
+            command.contains(verified_step.to_string_lossy().as_ref()),
+            "expected resume_command to target verified Step Code binary: {command}"
         );
+        assert!(
+            !command.contains(smallstep.to_string_lossy().as_ref()),
+            "resume_command must not target Smallstep CLI: {command}"
+        );
+
         let result = std::process::Command::new("sh")
             .arg("-c")
-            .arg(shell)
+            .arg(&command)
             .output()
             .unwrap();
         assert!(result.status.success());
@@ -369,10 +477,18 @@ mod tests {
             ]
         );
 
-        // Plain command with no env overrides omits prefixes.
+        // Plain command with no env overrides omits prefixes; explicit binary path is shell-escaped.
         assert_eq!(
             format_resume_command("/tmp/a'b.jsonl", &[]),
             "step --session '/tmp/a'\\''b.jsonl'"
+        );
+        assert_eq!(
+            format_resume_command_with_binary(
+                Some(Path::new("/opt/my step/bin/step")),
+                "/tmp/a'b.jsonl",
+                &[]
+            ),
+            "'/opt/my step/bin/step' --session '/tmp/a'\\''b.jsonl'"
         );
     }
 
@@ -397,6 +513,14 @@ mod tests {
         assert_eq!(
             format_resume_command(r"C:\tmp\s.jsonl", &[]),
             r"step --session 'C:\tmp\s.jsonl'"
+        );
+        assert_eq!(
+            format_resume_command_with_binary(
+                Some(Path::new(r"\\?\C:\Users\o'brien\step bin\step.exe")),
+                r"C:\tmp\s.jsonl",
+                &[]
+            ),
+            "& 'C:\\Users\\o''brien\\step bin\\step.exe' --session 'C:\\tmp\\s.jsonl'"
         );
     }
 }

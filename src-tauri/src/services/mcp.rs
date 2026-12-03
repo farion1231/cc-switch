@@ -689,7 +689,7 @@ impl McpService {
             AppType::OpenCode => mcp::import_from_opencode,
             AppType::Hermes => mcp::import_from_hermes,
             AppType::ZCode => mcp::import_from_zcode,
-            AppType::StepCode => mcp::import_from_stepcode,
+            AppType::StepCode => return mcp::stepcode::import(state),
             AppType::Mcode => return mcp::mcode::import(state),
             AppType::Kimi => return mcp::kimi::import(state),
             AppType::Dsh => return mcp::dsh::import(state),

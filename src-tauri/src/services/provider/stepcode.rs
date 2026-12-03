@@ -8,9 +8,9 @@ use crate::{
 };
 use indexmap::IndexMap;
 use serde_json::Value;
+use std::collections::HashSet;
 
 fn prepare(provider: &mut Provider) -> Result<(), AppError> {
-    stepcode_config::validate_provider(&provider.id, &provider.settings_config)?;
     provider.in_failover_queue = false;
     provider.meta = provider.meta.take().map(|meta| ProviderMeta {
         usage_script: meta.usage_script,
@@ -18,6 +18,7 @@ fn prepare(provider: &mut Provider) -> Result<(), AppError> {
         partner_promotion_key: meta.partner_promotion_key,
         ..Default::default()
     });
+    ProviderService::validate_provider_settings(&AppType::StepCode, provider)?;
     ProviderService::normalize_usage_script_credential_overrides(&AppType::StepCode, provider);
     Ok(())
 }
@@ -41,10 +42,23 @@ pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppEr
 
 fn sync_native(state: &AppState) -> Result<usize, AppError> {
     let native = stepcode_config::get_providers()?;
-    let saved = state.db.get_all_providers(&AppType::StepCode)?;
+    let rows = state.db.get_provider_rows(&AppType::StepCode)?;
+    for entry in &rows.unreadable {
+        log::warn!(
+            "Skipping unreadable Step Code provider row '{}' during native sync: {}",
+            entry.id,
+            entry.error
+        );
+    }
+    let (saved, unreadable_ids) = rows.into_readable_and_unreadable_ids();
+    let unreadable: HashSet<&str> = unreadable_ids.iter().map(String::as_str).collect();
     let mut changed = 0;
     for (id, config) in native {
-        if id.eq_ignore_ascii_case("step") {
+        if id.eq_ignore_ascii_case("step") || unreadable.contains(id.as_str()) {
+            continue;
+        }
+        if let Err(error) = stepcode_config::validate_provider(&id, &config) {
+            log::warn!("Skipping invalid native Step Code provider '{id}': {error}");
             continue;
         }
         let mut provider = saved.get(&id).cloned().unwrap_or_else(|| {
@@ -116,15 +130,16 @@ pub(super) fn update(
     if original_id.is_some_and(|id| id != provider.id) {
         return Err(AppError::Config("stepcode.errors.renameProvider".into()));
     }
-    state
+    let existing = state
         .db
         .get_provider_by_id(&provider.id, &AppType::StepCode)?
         .ok_or_else(|| AppError::Config("stepcode.errors.providerMissing".into()))?;
     prepare(&mut provider)?;
+    align_native_display_name(&mut provider);
     stepcode_config::change_and_commit(
         &provider.id,
         Some(&provider.settings_config),
-        Change::ReplaceIfPresent,
+        Change::ReplaceIfPresent(Some(&existing.settings_config)),
         |_| {
             state.db.save_provider(&AppType::StepCode, &provider)?;
             Ok(true)
@@ -161,6 +176,7 @@ pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppErro
         .get_provider_by_id(id, &AppType::StepCode)?
         .ok_or_else(|| AppError::Config("stepcode.errors.providerMissing".into()))?;
     if let Some(native) = stepcode_config::get_providers()?.get(id) {
+        stepcode_config::validate_provider(id, native)?;
         provider.settings_config = native.clone();
         state.db.save_provider(&AppType::StepCode, &provider)?;
         return Ok(SwitchResult::default());
@@ -288,7 +304,7 @@ mod tests {
         stepcode_config::change_and_commit(
             &baseline.id,
             Some(&external),
-            Change::ReplaceIfPresent,
+            Change::ReplaceIfPresent(None),
             |_| Ok(()),
         )
         .unwrap();
@@ -344,5 +360,203 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert!(delete(&state, "cc-switch-test").is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn sync_native_skips_invalid_entries_and_unreadable_db_rows() {
+        let _agent = TestAgentDir::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+
+        // Seed one DB row and corrupt its stored JSON so get_provider_rows marks it unreadable
+        let mut corrupted = provider();
+        corrupted.id = "corrupted".into();
+        state
+            .db
+            .save_provider(&AppType::StepCode, &corrupted)
+            .unwrap();
+        state
+            .db
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE providers SET settings_config = '{not-json' WHERE app_type = 'stepcode' AND id = 'corrupted'",
+                [],
+            )
+            .unwrap();
+
+        let path = stepcode_config::get_stepcode_models_path().unwrap();
+        fs::write(
+            &path,
+            r#"{
+                "providers": {
+                    "good": {
+                        "name": "Good",
+                        "baseUrl": "https://good.example/v1",
+                        "api": "google-generative-ai",
+                        "models": [{"id": "gemini-2.5-pro", "contextWindow": 1000000}]
+                    },
+                    "broken": {
+                        "baseUrl": "https://broken.example/v1",
+                        "models": [{"id": "bad", "contextWindow": 0.5}]
+                    },
+                    "corrupted": {
+                        "baseUrl": "https://corrupted.example/v1",
+                        "models": [{"id": "m"}]
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let listed = list(&state).unwrap();
+        assert!(listed.contains_key("good"));
+        assert!(!listed.contains_key("broken"));
+        assert!(!listed.contains_key("corrupted"));
+
+        // Unreadable DB row was left untouched rather than overwritten
+        let rows = state.db.get_provider_rows(&AppType::StepCode).unwrap();
+        assert_eq!(rows.unreadable.len(), 1);
+        assert_eq!(rows.unreadable[0].id, "corrupted");
+
+        // Enabling a DB provider whose live entry is invalid must fail instead of copying it
+        let mut bad_saved = provider();
+        bad_saved.id = "broken".into();
+        state
+            .db
+            .save_provider(&AppType::StepCode, &bad_saved)
+            .unwrap();
+        assert!(enable(&state, "broken").is_err());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn update_rejects_stale_overwrite_after_external_api_key_rotation() {
+        let _agent = TestAgentDir::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let baseline = provider();
+        add(&state, baseline.clone(), true).unwrap();
+
+        // Simulate external credential rotation directly in models.json
+        let mut rotated = baseline.settings_config.clone();
+        rotated["apiKey"] = json!("sk-rotated-outside");
+        stepcode_config::change_and_commit(
+            &baseline.id,
+            Some(&rotated),
+            Change::ReplaceIfPresent(None),
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        // Stale edit carrying old apiKey must fail with externalChange instead of clobbering
+        let mut stale = baseline.clone();
+        stale.settings_config["models"][0]["id"] = json!("model-b");
+        let err = update(&state, Some(&baseline.id), stale).unwrap_err();
+        assert!(
+            matches!(err, AppError::Conflict(ref k) if k == "stepcode.errors.externalChange"),
+            "expected externalChange conflict, got: {err:?}"
+        );
+        assert_eq!(
+            stepcode_config::get_providers().unwrap()[&baseline.id]["apiKey"],
+            json!("sk-rotated-outside")
+        );
+
+        // Refreshing via list() syncs the rotated credential; subsequent update succeeds
+        let refreshed = list(&state).unwrap();
+        let mut fresh = refreshed[&baseline.id].clone();
+        fresh.settings_config["models"][0]["id"] = json!("model-b");
+        update(&state, Some(&baseline.id), fresh).unwrap();
+        let live = stepcode_config::get_providers().unwrap();
+        assert_eq!(live[&baseline.id]["apiKey"], json!("sk-rotated-outside"));
+        assert_eq!(live[&baseline.id]["models"][0]["id"], json!("model-b"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn display_name_edit_persists_across_subsequent_list() {
+        let _agent = TestAgentDir::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let mut initial = provider();
+        initial.name = "Initial Name".into();
+        initial.settings_config["name"] = json!("Initial Name");
+        add(&state, initial.clone(), true).unwrap();
+
+        let mut renamed = initial;
+        renamed.name = "Renamed Provider".into();
+        // Caller updates provider.name while settings_config still holds old native name
+        update(&state, Some(&renamed.id), renamed.clone()).unwrap();
+
+        assert_eq!(
+            stepcode_config::get_providers().unwrap()[&renamed.id]["name"],
+            json!("Renamed Provider")
+        );
+        let listed = list(&state).unwrap();
+        assert_eq!(listed[&renamed.id].name, "Renamed Provider");
+        assert_eq!(
+            listed[&renamed.id].settings_config["name"],
+            json!("Renamed Provider")
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn add_and_update_validate_icon_and_usage_script_interval() {
+        let _agent = TestAgentDir::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+
+        let mut bad_icon = provider();
+        bad_icon.icon = Some("data:image/png;base64,not-a-valid-png".into());
+        assert!(ProviderService::add(&state, AppType::StepCode, bad_icon, false).is_err());
+
+        let mut bad_script = provider();
+        bad_script.meta = Some(ProviderMeta {
+            usage_script: Some(
+                serde_json::from_value(json!({
+                    "enabled": true,
+                    "language": "javascript",
+                    "code": "return {}",
+                    "autoQueryInterval": 1441
+                }))
+                .unwrap(),
+            ),
+            ..Default::default()
+        });
+        assert!(ProviderService::add(&state, AppType::StepCode, bad_script, false).is_err());
+
+        // Add valid provider, then verify update also rejects invalid icon & usage script interval
+        let valid = provider();
+        ProviderService::add(&state, AppType::StepCode, valid.clone(), false).unwrap();
+
+        let mut bad_icon_update = valid.clone();
+        bad_icon_update.icon = Some("data:image/png;base64,not-a-valid-png".into());
+        assert!(ProviderService::update(
+            &state,
+            AppType::StepCode,
+            Some(&valid.id),
+            bad_icon_update
+        )
+        .is_err());
+
+        let mut bad_script_update = valid.clone();
+        bad_script_update.meta = Some(ProviderMeta {
+            usage_script: Some(
+                serde_json::from_value(json!({
+                    "enabled": true,
+                    "language": "javascript",
+                    "code": "return {}",
+                    "autoQueryInterval": 1441
+                }))
+                .unwrap(),
+            ),
+            ..Default::default()
+        });
+        assert!(ProviderService::update(
+            &state,
+            AppType::StepCode,
+            Some(&valid.id),
+            bad_script_update
+        )
+        .is_err());
     }
 }

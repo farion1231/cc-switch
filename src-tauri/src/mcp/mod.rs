@@ -50,4 +50,4 @@ pub(crate) mod zcode;
 
 pub mod qoder;
 
-pub use stepcode::{import_from_stepcode, remove_server_from_stepcode};
+pub use stepcode::remove_server_from_stepcode;

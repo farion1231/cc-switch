@@ -21,6 +21,7 @@ pub(crate) const STEPCODE: Flavor = Flavor {
     model_usage_carrier: false,
     title_slot: false,
     subagent_tool_results: false,
+    step_auto_clm_usage: true,
     session_files: || pi::session_files_for(&stepcode::STEPCODE),
 };
 
@@ -116,6 +117,97 @@ mod tests {
             provider.provider_id == STEPCODE.provider_placeholder
                 && provider.provider_name == "Step Code (Session)"
         }));
+        Ok(())
+    }
+
+    #[test]
+    fn imports_matching_step_auto_clm_usage_and_skips_mismatched_origin() -> Result<(), AppError> {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("stepcode-auto-clm.jsonl");
+        write_lines(
+            &path,
+            &[
+                r#"{"type":"session","version":3,"id":"step-sess-child","timestamp":"2026-10-29T13:16:32.926Z","cwd":"/work"}"#,
+                // Matching sessionId auto-compaction usage must be imported with exact tokens & cost.
+                r#"{"type":"custom","customType":"step-auto-clm-usage","id":"clm-1","parentId":null,"timestamp":"2026-10-29T13:17:05.000Z","data":{"version":1,"attemptId":"att-1","sessionId":"step-sess-child","sourceLeafId":"u1","provider":"step","model":"step-3.5-flash","request":1,"stopReason":"stop","missingUsage":false,"late":false,"usage":{"input":1200,"output":250,"cacheRead":4096,"cacheWrite":128,"totalTokens":5674,"cost":{"input":0.0012,"output":0.00075,"cacheRead":0.0002,"cacheWrite":0.0001,"total":0.00225}}}}"#,
+                // Second request in the same attempt (no entry id, relies on attemptId + request) also imports cleanly.
+                r#"{"type":"custom","customType":"step-auto-clm-usage","timestamp":"2026-10-29T13:17:06.000Z","data":{"version":1,"attemptId":"att-1","sessionId":"step-sess-child","provider":"step","model":"step-3.5-flash","request":2,"stopReason":"stop","usage":{"input":1200,"output":250,"cacheRead":4096,"cacheWrite":128,"totalTokens":5674,"cost":{"input":0.0012,"output":0.00075,"cacheRead":0.0002,"cacheWrite":0.0001,"total":0.00225}}}}"#,
+                // Failed auto-compaction request without usage is still recorded with status 500 + error.
+                r#"{"type":"custom","customType":"step-auto-clm-usage","id":"clm-err","parentId":"clm-1","timestamp":"2026-10-29T13:17:07.000Z","data":{"version":1,"attemptId":"att-2","sessionId":"step-sess-child","provider":"step","model":"step-3.5-flash","request":1,"stopReason":"error","missingUsage":true,"late":false,"error":"context window exceeded"}}"#,
+                // Mismatched sessionId (inherited from a forked parent session) must be skipped.
+                r#"{"type":"custom","customType":"step-auto-clm-usage","id":"clm-parent","parentId":"clm-err","timestamp":"2026-10-29T13:17:08.000Z","data":{"version":1,"attemptId":"att-0","sessionId":"step-sess-parent","provider":"step","model":"step-3.5-flash","request":1,"stopReason":"stop","usage":{"input":9999,"output":888,"cacheRead":0,"cacheWrite":0,"totalTokens":10887,"cost":{"total":0.5}}}}"#,
+                // Missing sessionId must also be skipped.
+                r#"{"type":"custom","customType":"step-auto-clm-usage","id":"clm-missing-sid","parentId":"clm-parent","timestamp":"2026-10-29T13:17:09.000Z","data":{"version":1,"attemptId":"att-3","provider":"step","model":"step-3.5-flash","request":1,"stopReason":"stop","usage":{"input":500,"output":100,"cacheRead":0,"cacheWrite":0,"cost":{"total":0.05}}}}"#,
+                // Zero-usage non-error entry must be skipped.
+                r#"{"type":"custom","customType":"step-auto-clm-usage","id":"clm-zero","parentId":"clm-missing-sid","timestamp":"2026-10-29T13:17:10.000Z","data":{"version":1,"attemptId":"att-4","sessionId":"step-sess-child","provider":"step","model":"step-3.5-flash","request":1,"stopReason":"stop","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"cost":{"total":0}}}}"#,
+                // Step Code activity and capability custom entries must still be ignored.
+                r#"{"type":"custom","customType":"step.activity","id":"act-2","parentId":"clm-zero","timestamp":"2026-10-29T13:17:11.000Z","data":{"sessionId":"step-sess-child","kind":"skill","usage":{"input":777,"output":333,"cost":{"total":0.99}}}}"#,
+                r#"{"type":"custom","customType":"step.activity_capabilities","id":"cap-1","parentId":"act-2","timestamp":"2026-10-29T13:17:12.000Z","data":{"sessionId":"step-sess-child","usage":{"input":555,"output":111,"cost":{"total":0.55}}}}"#,
+            ],
+        );
+
+        let db = Database::memory()?;
+        let first = sync_pi_files(&db, &STEPCODE, std::slice::from_ref(&path));
+        assert!(first.errors.is_empty(), "{:?}", first.errors);
+        assert_eq!(first.imported, 3);
+
+        // Copying the file and re-syncing must deduplicate cleanly without double counting.
+        let copy = temp.path().join("stepcode-auto-clm-copy.jsonl");
+        std::fs::copy(&path, &copy).expect("copy session");
+        let second = sync_pi_files(&db, &STEPCODE, std::slice::from_ref(&copy));
+        assert!(second.errors.is_empty(), "{:?}", second.errors);
+        assert_eq!(second.imported, 0);
+        assert_eq!(second.skipped, 3);
+
+        let conn = lock_conn!(db.conn);
+        type UsageRow = (
+            String,
+            String,
+            i64,
+            i64,
+            i64,
+            i64,
+            String,
+            i64,
+            Option<String>,
+        );
+        let rows: Vec<UsageRow> = conn
+            .prepare(
+                "SELECT provider_id, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_cost_usd, status_code, error_message
+                 FROM proxy_request_logs WHERE data_source = 'stepcode_session'
+                 ORDER BY created_at, request_id",
+            )?
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                ))
+            })?
+            .collect::<Result<_, _>>()?;
+        assert_eq!(rows.len(), 3);
+        for row in &rows[..2] {
+            assert_eq!(row.0, "step");
+            assert_eq!(row.1, "step-3.5-flash");
+            assert_eq!((row.2, row.3, row.4, row.5), (1200, 250, 4096, 128));
+            assert_eq!(
+                Decimal::from_str(&row.6).expect("auto clm cost"),
+                Decimal::from_str("0.00225").expect("expected cost")
+            );
+            assert_eq!(row.7, 200);
+            assert_eq!(row.8, None);
+        }
+        assert_eq!(rows[2].0, "step");
+        assert_eq!(rows[2].1, "step-3.5-flash");
+        assert_eq!((rows[2].2, rows[2].3, rows[2].4, rows[2].5), (0, 0, 0, 0));
+        assert_eq!(rows[2].7, 500);
+        assert_eq!(rows[2].8.as_deref(), Some("context window exceeded"));
         Ok(())
     }
 }

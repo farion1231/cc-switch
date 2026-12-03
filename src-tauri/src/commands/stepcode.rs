@@ -14,7 +14,10 @@ fn current_state(state: &AppState) -> Result<PiCurrentState, AppError> {
     let default_provider_id = match crate::stepcode_config::read_stepcode_native_defaults() {
         Ok(defaults) => defaults.default_provider,
         Err(error) => {
-            log::warn!("Failed to read Step Code default provider: {error}");
+            // `read_stepcode_native_defaults` returns sanitized errors without TOML source
+            // snippets; collapse any internal newlines so log output stays single-line.
+            let sanitized = error.to_string().replace(['\r', '\n'], " ");
+            log::warn!("Failed to read Step Code default provider: {sanitized}");
             None
         }
     };
@@ -81,5 +84,14 @@ mod tests {
         let builtin = current_state(&state).unwrap();
         assert!(builtin.enabled_provider_ids.is_empty());
         assert_eq!(builtin.default_provider_id.as_deref(), Some("step"));
+
+        // Malformed config.toml degrades gracefully without failing state reads
+        write(
+            r#"{"providers":{"managed":{"baseUrl":"https://api.example.com/v1"}}}"#,
+            "apiKey = \"sk-secret\" = broken\n",
+        );
+        let degraded = current_state(&state).unwrap();
+        assert_eq!(degraded.enabled_provider_ids, vec!["managed"]);
+        assert_eq!(degraded.default_provider_id, None);
     }
 }

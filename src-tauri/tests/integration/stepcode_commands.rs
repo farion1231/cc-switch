@@ -130,6 +130,59 @@ fn stepcode_mcp_sync_preserves_toml_and_rejects_sse() {
 }
 
 #[test]
+fn stepcode_mcp_import_conflict_preserves_native_server_on_resync() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let state = create_test_state().unwrap();
+    let config_path = ensure_test_home().join(".stepcode/config.toml");
+    fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+
+    // Another app already registered a server named "shared" in the DB.
+    state
+        .db
+        .save_mcp_server(&McpServer {
+            id: "shared".into(),
+            name: "Shared Claude".into(),
+            server: json!({
+                "type": "stdio",
+                "command": "npx",
+                "args": ["-y", "claude-shared"]
+            }),
+            apps: McpApps {
+                claude: true,
+                ..Default::default()
+            },
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        })
+        .unwrap();
+
+    // Step Code's native config.toml defines a different server under the same id.
+    let native_toml = concat!(
+        "[mcp_servers.shared]\n",
+        "command = \"uvx\"\n",
+        "args = [\"stepcode-shared\"]\n",
+        "enabled = true\n",
+    );
+    fs::write(&config_path, native_toml).unwrap();
+
+    // Import reports the conflict and leaves Step Code disabled on the DB record.
+    let err = McpService::import_from_app(&state, &AppType::StepCode).unwrap_err();
+    assert!(err.to_string().contains("'shared'"), "{err}");
+    let stored = McpService::get_all_servers(&state).unwrap();
+    assert!(!stored["shared"].apps.stepcode);
+
+    // Resyncing Step Code must keep Step Code's native server untouched.
+    McpService::sync_enabled_for_app(&state, &AppType::StepCode).unwrap();
+    let after = fs::read_to_string(&config_path).unwrap();
+    assert!(after.contains("command = \"uvx\""), "{after}");
+    assert!(after.contains("stepcode-shared"), "{after}");
+    assert!(!after.contains("claude-shared"), "{after}");
+}
+
+#[test]
 fn stepcode_prompt_writes_to_agent_agents_md() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();

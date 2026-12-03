@@ -492,7 +492,7 @@
     "deleteProviderMessage": "Are you sure you want to delete provider \"{{name}}\"? This action cannot be undone.",
     "removeProvider": "Remove Provider",
     "removeProviderMessage": "Are you sure you want to remove provider \"{{name}}\" from the configuration?\n\nAfter removal, this provider will no longer be active, but the configuration data will be retained in CC Switch. You can re-add it at any time.",
-    "piDefaultProviderWarning": "Pi's global default currently points to this provider. If you continue, Pi will try another available model; use /model to choose one or /login to sign in to another provider.",
+    "piDefaultProviderWarning": "{{app}}'s global default currently points to this provider. If you continue, {{app}} will try another available model; use /model to choose one or /login to sign in to another provider.",
     "proxy": {
       "title": "Enable Local Routing",
       "message": "Local routing is an advanced feature. Please make sure you understand how it works before enabling.\n\nWe recommend consulting the relevant documentation or your provider for proper configuration.",
@@ -5828,8 +5828,7 @@
     "errors": {
       "fileTooLarge": "Step Code configuration exceeds the 1 MiB limit.",
       "externalChange": "Step Code configuration changed outside CC Switch. Refresh and try again.",
-      "rollbackConflict": "The database save failed and Step Code configuration changed externally. Restore it by hand.",
-      "invalidMcp": "Invalid Step Code MCP TOML. Check [mcp.servers] in ~/.stepcode/config.toml.",
+      "invalidMcp": "Invalid Step Code MCP TOML. Check [mcp_servers] in ~/.stepcode/config.toml.",
       "invalidJson": "Invalid Step Code models.json. The root and providers must be JSON objects.",
       "invalidProvider": "Invalid Step Code provider. Check required fields, API format and field types.",
       "duplicateProvider": "This Step Code provider key already exists.",

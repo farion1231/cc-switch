@@ -424,7 +424,10 @@ function App() {
   const { data, isLoading, refetch } = useProvidersQuery(activeApp, {
     isProxyRunning: currentAppUsesProxy && isProxyRunning,
   });
-  const { data: piCurrentState } = usePiCurrentState(activeApp === "pi");
+  const { data: piCurrentState } = usePiCurrentState(
+    appHas(activeApp, "piFamily"),
+    appHas(activeApp, "piFamily") ? activeApp : "pi",
+  );
   const providers = useMemo(() => data?.providers ?? {}, [data]);
   const currentProviderId = data?.currentProviderId ?? "";
   const isOpenClawView = activeApp === "openclaw" && isAppPage(currentView);
@@ -1413,11 +1416,13 @@ function App() {
             name: confirmAction.provider.name,
           });
     const isPiGlobalDefault =
-      activeApp === "pi" &&
+      appHas(activeApp, "piFamily") &&
       piCurrentState?.defaultProviderId === confirmAction.provider.id;
 
     return isPiGlobalDefault
-      ? `${message}\n\n${t("confirm.piDefaultProviderWarning")}`
+      ? `${message}\n\n${t("confirm.piDefaultProviderWarning", {
+          app: APP_DISPLAY_NAME[activeApp],
+        })}`
       : message;
   }, [activeApp, confirmAction, piCurrentState?.defaultProviderId, t]);
 

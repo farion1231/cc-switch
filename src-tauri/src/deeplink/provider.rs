@@ -386,16 +386,6 @@ pub(super) fn check_link_values(
     if !app_type.spec().additive {
         return Ok(());
     }
-    if matches!(app_type, AppType::StepCode)
-        && request
-            .name
-            .as_deref()
-            .is_some_and(|name| name.trim().eq_ignore_ascii_case("step"))
-    {
-        return Err(AppError::InvalidInput(
-            "stepcode.errors.reservedStepKey".into(),
-        ));
-    }
     let is_pi = matches!(app_type, AppType::Pi | AppType::StepCode);
     let fields = [
         ("name", request.name.as_deref()),

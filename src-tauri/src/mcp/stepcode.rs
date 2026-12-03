@@ -7,25 +7,123 @@
 //! - 明确拒绝不支持的 legacy `sse` 传输；
 //! - 使用 `toml_edit` 无损就地编辑，保留原有注释、格式与非 MCP 配置项。
 
-use indexmap::IndexMap;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
-use crate::app_config::{McpApps, McpServer, MultiAppConfig};
+use crate::app_config::{McpApps, McpServer};
 use crate::config::atomic_write_private;
 use crate::error::AppError;
 use crate::stepcode_config::{get_stepcode_config_path, get_stepcode_config_root, MAX_FILE_BYTES};
+use crate::store::AppState;
 
 use super::validation::{spec_transport_type, validate_server_spec};
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-/// 共享规范里其他客户端的字段，Step Code 的 `[mcp_servers.*]` 不使用。
-const NON_STEPCODE_SERVER_FIELDS: &[&str] = &["timeout", "autoApprove"];
+/// 共享规范里其他客户端的字段，或由 Step Code 原生控制的字段（如 `enabled`，不覆盖）。
+const NON_STEPCODE_SERVER_FIELDS: &[&str] = &["timeout", "autoApprove", "enabled"];
+
+/// CC Switch 托管的传输相关键：更新或切换传输类型时仅清理这些键，保留其余原生键。
+const MANAGED_TRANSPORT_KEYS: &[&str] = &[
+    "type",
+    "command",
+    "args",
+    "cwd",
+    "env",
+    "url",
+    "http_headers",
+    "headers",
+];
+
+/// 与上游 Step Code `proper-lockfile` (`lockSync(path, { realpath: false })`) 对齐。
+const LOCK_STALE_AFTER: Duration = Duration::from_secs(10);
+const LOCK_RETRY_ATTEMPTS: usize = 3;
+const LOCK_RETRY_DELAY: Duration = Duration::from_millis(25);
+
+/// 跨进程原子目录锁（`<config_path>.lock`），与 Step Code 的 `proper-lockfile` 协同。
+struct ConfigLock(PathBuf);
+
+impl Drop for ConfigLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+fn lock_path_for(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".lock");
+    PathBuf::from(os)
+}
+
+fn acquire_config_lock(path: &Path) -> Result<ConfigLock, AppError> {
+    let lock_path = lock_path_for(path);
+    for attempt in 0..LOCK_RETRY_ATTEMPTS {
+        match fs::create_dir(&lock_path) {
+            Ok(()) => return Ok(ConfigLock(lock_path)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let stale = fs::metadata(&lock_path)
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+                    .and_then(|mtime| mtime.elapsed().ok())
+                    .is_some_and(|age| age > LOCK_STALE_AFTER);
+                if stale {
+                    match fs::remove_dir(&lock_path) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(AppError::io(&lock_path, e)),
+                    }
+                    match fs::create_dir(&lock_path) {
+                        Ok(()) => return Ok(ConfigLock(lock_path)),
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(e) => return Err(AppError::io(&lock_path, e)),
+                    }
+                }
+                if attempt + 1 < LOCK_RETRY_ATTEMPTS {
+                    std::thread::sleep(LOCK_RETRY_DELAY);
+                }
+            }
+            Err(error) => return Err(AppError::io(&lock_path, error)),
+        }
+    }
+    Err(AppError::Conflict(
+        "Step Code configuration is busy; retry after Step Code finishes saving".into(),
+    ))
+}
+
+fn format_toml_location(
+    source: &str,
+    span: Option<std::ops::Range<usize>>,
+) -> Option<(usize, usize)> {
+    let mut offset = span?.start.min(source.len());
+    while offset > 0 && !source.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let before = &source[..offset];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rfind('\n').map_or(before.chars().count(), |nl| {
+        before[nl + 1..].chars().count()
+    }) + 1;
+    Some((line, column))
+}
+
+/// 剥离 TOML 解析错误中的源码片段，避免把 `Authorization` 或 OAuth 密钥泄漏到错误日志/弹窗。
+fn sanitize_toml_error(err: &toml_edit::TomlError, source: &str) -> String {
+    match format_toml_location(source, err.span()) {
+        Some((line, col)) => format!("line {line}, column {col}: {}", err.message()),
+        None => err.message().to_string(),
+    }
+}
+
+fn sanitize_toml_de_error(err: &toml::de::Error, source: &str) -> String {
+    match format_toml_location(source, err.span()) {
+        Some((line, col)) => format!("line {line}, column {col}: {}", err.message()),
+        None => err.message().to_string(),
+    }
+}
 
 fn read_limited_utf8(path: &Path) -> Result<Option<String>, AppError> {
     let file = match fs::File::open(path) {
@@ -307,9 +405,9 @@ pub(super) fn json_server_to_stepcode_toml_table(
             t["url"] = toml_edit::value(url);
 
             let headers = spec
-                .get("headers")
+                .get("http_headers")
                 .and_then(|v| v.as_object())
-                .or_else(|| spec.get("http_headers").and_then(|v| v.as_object()));
+                .or_else(|| spec.get("headers").and_then(|v| v.as_object()));
             if let Some(headers) = headers {
                 let mut h_tbl = Table::new();
                 for (k, v) in headers {
@@ -341,14 +439,42 @@ pub(super) fn json_server_to_stepcode_toml_table(
     Ok(t)
 }
 
+/// 将新生成的表按字段合并到已有 `[mcp_servers.<id>]` 表中：
+/// - 清理旧的传输相关键（`command`/`args`/`cwd`/`env`、`url`/`http_headers`/`headers`、`type`）；
+/// - 写入新传输键；
+/// - 保留所有既有 Step Code 原生键（尤其是 `enabled = false`、`disabled_tools`、`enabled_tools`、
+///   `oauth`、`startup_timeout_sec`、`tool_timeout_sec`、`bearer_token_env_var`、`env_http_headers`
+///   以及任意未知原生键），仅在目标表缺少该非传输键时补写来自 DB 规范的值。
+fn merge_mcp_server_table(existing: &mut toml_edit::Table, incoming: toml_edit::Table) {
+    existing.set_implicit(false);
+    for key in MANAGED_TRANSPORT_KEYS {
+        existing.remove(key);
+    }
+    for (key, item) in incoming {
+        let key_str = key.as_str();
+        if key_str == "enabled" {
+            continue;
+        }
+        if MANAGED_TRANSPORT_KEYS.contains(&key_str) || !existing.contains_key(key_str) {
+            existing.insert(key_str, item);
+        }
+    }
+}
+
 fn upsert_mcp_server_table(
     doc: &mut toml_edit::DocumentMut,
     id: &str,
     table: toml_edit::Table,
 ) -> Result<(), AppError> {
-    if doc
+    if let Some(inline) = doc
+        .get("mcp_servers")
+        .and_then(toml_edit::Item::as_inline_table)
+        .cloned()
+    {
+        doc["mcp_servers"] = toml_edit::Item::Table(inline.into_table());
+    } else if doc
         .get_mut("mcp_servers")
-        .and_then(toml_edit::Item::as_table_like_mut)
+        .and_then(toml_edit::Item::as_table_mut)
         .is_none()
     {
         if doc.get("mcp_servers").is_some_and(|item| !item.is_none()) {
@@ -358,10 +484,24 @@ fn upsert_mcp_server_table(
     }
     let servers = doc
         .get_mut("mcp_servers")
-        .and_then(toml_edit::Item::as_table_like_mut)
+        .and_then(toml_edit::Item::as_table_mut)
         .ok_or_else(|| {
             AppError::McpValidation("Step Code config.toml 的 mcp_servers 不是表".to_string())
         })?;
+    if let Some(toml_edit::Item::Table(existing)) = servers.get_mut(id) {
+        merge_mcp_server_table(existing, table);
+        return Ok(());
+    }
+    if let Some(inline) = servers
+        .get(id)
+        .and_then(toml_edit::Item::as_inline_table)
+        .cloned()
+    {
+        let mut existing = inline.into_table();
+        merge_mcp_server_table(&mut existing, table);
+        servers.insert(id, toml_edit::Item::Table(existing));
+        return Ok(());
+    }
     servers.insert(id, toml_edit::Item::Table(table));
     Ok(())
 }
@@ -387,6 +527,14 @@ fn sync_file_locked(config_path: &Path, id: &str, spec: Option<&Value>) -> Resul
         None => None,
     };
 
+    // 移除操作在文件尚未存在时直接跳过，避免无意义地创建目录或锁目录。
+    if toml_table.is_none() && !config_path.exists() {
+        return Ok(());
+    }
+
+    ensure_private_parent(config_path)?;
+    let _file_lock = acquire_config_lock(config_path)?;
+
     let existing = read_limited_utf8(config_path)?;
 
     if toml_table.is_none() && existing.is_none() {
@@ -395,7 +543,10 @@ fn sync_file_locked(config_path: &Path, id: &str, spec: Option<&Value>) -> Resul
 
     let mut doc = match existing {
         Some(content) => content.parse::<toml_edit::DocumentMut>().map_err(|e| {
-            AppError::McpValidation(format!("解析 Step Code config.toml 失败: {e}"))
+            AppError::McpValidation(format!(
+                "解析 Step Code config.toml 失败: {}",
+                sanitize_toml_error(&e, &content)
+            ))
         })?,
         None => toml_edit::DocumentMut::new(),
     };
@@ -416,16 +567,7 @@ fn sync_file_locked(config_path: &Path, id: &str, spec: Option<&Value>) -> Resul
         return Err(AppError::Config("stepcode.errors.fileTooLarge".into()));
     }
 
-    ensure_private_parent(config_path)?;
     atomic_write_private(config_path, new_text.as_bytes())
-}
-
-/// 显式同步单个 MCP 服务器到 Step Code `config.toml`（必要时创建目录与文件）。
-#[allow(dead_code)]
-pub fn sync_single_server_to_stepcode(id: &str, server_spec: &Value) -> Result<(), AppError> {
-    let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
-    let config_path = get_stepcode_config_path()?;
-    sync_file_locked(&config_path, id, Some(server_spec))
 }
 
 /// 从 Step Code `config.toml` 中移除单个 MCP 服务器（文件不存在时直接跳过）。
@@ -464,27 +606,89 @@ pub(crate) fn sync_if_initialized(id: &str, spec: Option<&Value>) -> Result<(), 
     sync_file_locked(&config_path, id, spec)
 }
 
-/// 批量同步所有已启用 Step Code 的 MCP 服务器。
-///
-/// 若 `<configRoot>` 目录不存在（用户未安装/未初始化 Step Code），跳过写入，
-/// 避免凭空创建 `~/.stepcode/config.toml`。
-#[allow(dead_code)]
-pub fn sync_enabled_to_stepcode(servers: &IndexMap<String, McpServer>) -> Result<(), AppError> {
-    let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
-    if !get_stepcode_config_root()?.exists() {
-        return Ok(());
-    }
-    let config_path = get_stepcode_config_path()?;
-    for server in servers.values() {
-        if server.apps.stepcode {
-            sync_file_locked(&config_path, &server.id, Some(&server.server))?;
+/// 规范化传输定义，用于导入时判断数据库中已有条目与 Step Code 原生条目是否一致。
+fn normalized_transport_spec(spec: &Value) -> Value {
+    let Some(obj) = spec.as_object() else {
+        return spec.clone();
+    };
+    let raw_typ = spec_transport_type(spec);
+    let typ = match raw_typ {
+        "streamable-http" | "streamable_http" => "http",
+        other => other,
+    };
+
+    let mut out = serde_json::Map::new();
+    out.insert("type".into(), json!(typ));
+
+    match typ {
+        "stdio" => {
+            if let Some(cmd) = obj.get("command").and_then(Value::as_str) {
+                out.insert("command".into(), json!(cmd));
+            }
+            if let Some(args) = obj.get("args").and_then(Value::as_array) {
+                let arr: Vec<Value> = args
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| json!(s))
+                    .collect();
+                if !arr.is_empty() {
+                    out.insert("args".into(), Value::Array(arr));
+                }
+            }
+            if let Some(cwd) = obj.get("cwd").and_then(Value::as_str) {
+                if !cwd.trim().is_empty() {
+                    out.insert("cwd".into(), json!(cwd));
+                }
+            }
+            if let Some(env) = obj.get("env").and_then(Value::as_object) {
+                let mut env_map = serde_json::Map::new();
+                for (k, v) in env {
+                    if let Some(s) = v.as_str() {
+                        env_map.insert(k.clone(), json!(s));
+                    }
+                }
+                if !env_map.is_empty() {
+                    out.insert("env".into(), Value::Object(env_map));
+                }
+            }
+        }
+        "http" => {
+            if let Some(url) = obj.get("url").and_then(Value::as_str) {
+                out.insert("url".into(), json!(url));
+            }
+            let headers = obj
+                .get("http_headers")
+                .and_then(Value::as_object)
+                .or_else(|| obj.get("headers").and_then(Value::as_object));
+            if let Some(headers) = headers {
+                let mut h_map = serde_json::Map::new();
+                for (k, v) in headers {
+                    if let Some(s) = v.as_str() {
+                        h_map.insert(k.clone(), json!(s));
+                    }
+                }
+                if !h_map.is_empty() {
+                    out.insert("headers".into(), Value::Object(h_map));
+                }
+            }
+        }
+        _ => {
+            if let Some(url) = obj.get("url").and_then(Value::as_str) {
+                out.insert("url".into(), json!(url));
+            }
         }
     }
-    Ok(())
+
+    Value::Object(out)
 }
 
-/// 从 Step Code `<configRoot>/config.toml` 的 `[mcp_servers.*]` 导入 MCP 到统一结构。
-pub fn import_from_stepcode(config: &mut MultiAppConfig) -> Result<usize, AppError> {
+/// 从 Step Code `<configRoot>/config.toml` 的 `[mcp_servers.*]` 导入 MCP 到数据库。
+///
+/// 显式禁用的条目（`enabled = false`）与不支持的传输类型会被跳过；
+/// 若数据库中已存在同名服务器且规范化传输定义不同，跳过并报错以保留 Step Code 原生配置，
+/// 避免后续重同步用其他应用的定义覆盖它。
+pub(crate) fn import(state: &AppState) -> Result<usize, AppError> {
+    let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
     let config_path = get_stepcode_config_path()?;
     let Some(text) = read_limited_utf8(&config_path)? else {
         return Ok(0);
@@ -493,17 +697,29 @@ pub fn import_from_stepcode(config: &mut MultiAppConfig) -> Result<usize, AppErr
         return Ok(0);
     }
 
-    let root: toml::Table = toml::from_str(&text)
-        .map_err(|e| AppError::McpValidation(format!("解析 Step Code config.toml 失败: {e}")))?;
+    let root: toml::Table = toml::from_str(&text).map_err(|e| {
+        AppError::McpValidation(format!(
+            "解析 Step Code config.toml 失败: {}",
+            sanitize_toml_de_error(&e, &text)
+        ))
+    })?;
 
     let Some(servers_tbl) = root.get("mcp_servers").and_then(|v| v.as_table()) else {
         return Ok(0);
     };
 
-    let servers = config.mcp.servers.get_or_insert_with(HashMap::new);
-    let mut changed = 0usize;
+    let (mut existing, unreadable) = state
+        .db
+        .get_mcp_server_rows()?
+        .into_readable_and_unreadable_ids();
+    let mut count = 0usize;
+    let mut skipped = Vec::new();
 
     for (id, entry_val) in servers_tbl {
+        if unreadable.contains(id) {
+            skipped.push(format!("'{id}': stored server is unreadable"));
+            continue;
+        }
         let Some(entry_tbl) = entry_val.as_table() else {
             continue;
         };
@@ -528,9 +744,9 @@ pub fn import_from_stepcode(config: &mut MultiAppConfig) -> Result<usize, AppErr
         spec.insert("type".into(), json!(typ));
 
         let core_fields: &[&str] = match typ {
-            "stdio" => &["type", "command", "args", "env", "cwd"],
-            "http" => &["type", "url", "headers", "http_headers"],
-            _ => &["type"],
+            "stdio" => &["type", "enabled", "command", "args", "env", "cwd"],
+            "http" => &["type", "enabled", "url", "headers", "http_headers"],
+            _ => &["type", "enabled"],
         };
 
         match typ {
@@ -603,33 +819,40 @@ pub fn import_from_stepcode(config: &mut MultiAppConfig) -> Result<usize, AppErr
             continue;
         }
 
-        if let Some(existing) = servers.get_mut(id) {
-            if !existing.apps.stepcode {
-                existing.apps.stepcode = true;
-                changed += 1;
+        let server = if let Some(mut server) = existing.shift_remove(id) {
+            if normalized_transport_spec(&server.server) != normalized_transport_spec(&spec_v) {
+                skipped.push(format!("'{id}': conflicts with an existing server"));
+                continue;
             }
+            server.apps.stepcode = true;
+            server
         } else {
-            servers.insert(
-                id.clone(),
-                McpServer {
-                    id: id.clone(),
-                    name: id.clone(),
-                    server: spec_v,
-                    apps: McpApps {
-                        stepcode: true,
-                        ..Default::default()
-                    },
-                    description: None,
-                    homepage: None,
-                    docs: None,
-                    tags: Vec::new(),
+            count += 1;
+            McpServer {
+                id: id.clone(),
+                name: id.clone(),
+                server: spec_v,
+                apps: McpApps {
+                    stepcode: true,
+                    ..Default::default()
                 },
-            );
-            changed += 1;
-        }
+                description: None,
+                homepage: None,
+                docs: None,
+                tags: Vec::new(),
+            }
+        };
+        state.db.save_mcp_server(&server)?;
     }
 
-    Ok(changed)
+    if skipped.is_empty() {
+        Ok(count)
+    } else {
+        Err(AppError::InvalidInput(format!(
+            "Imported {count} Step Code MCP servers; skipped {}. Native configurations were preserved.",
+            skipped.join("; ")
+        )))
+    }
 }
 
 #[cfg(test)]
@@ -639,7 +862,6 @@ mod tests {
     use crate::database::Database;
     use crate::services::McpService;
     use crate::stepcode_config::test_support::TestAgentDir;
-    use crate::store::AppState;
     use serial_test::serial;
     use std::sync::Arc;
 
@@ -679,8 +901,8 @@ mode = "auto" # keep inline comment
             "oauth": { "enabled": true, "client_id": "cid-1", "scopes": ["read", "write"] }
         });
 
-        sync_single_server_to_stepcode("fs", &stdio_spec).unwrap();
-        sync_single_server_to_stepcode("remote", &http_spec).unwrap();
+        sync_and_commit("fs", Some(&stdio_spec), || Ok(())).unwrap();
+        sync_and_commit("remote", Some(&http_spec), || Ok(())).unwrap();
 
         let written = fs::read_to_string(&path).unwrap();
         assert!(written.contains("# Step Code user config"));
@@ -699,10 +921,10 @@ mode = "auto" # keep inline comment
         }
 
         // Import back and verify round-trip
-        let mut multi = MultiAppConfig::default();
-        let count = import_from_stepcode(&mut multi).unwrap();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let count = McpService::import_from_app(&state, &AppType::StepCode).unwrap();
         assert_eq!(count, 2);
-        let servers = multi.mcp.servers.unwrap();
+        let servers = McpService::get_all_servers(&state).unwrap();
 
         let fs_srv = &servers["fs"];
         assert!(fs_srv.apps.stepcode);
@@ -753,7 +975,7 @@ mode = "auto" # keep inline comment
             "url": "https://legacy.example.com/sse"
         });
 
-        let err = sync_single_server_to_stepcode("legacy", &sse_spec).unwrap_err();
+        let err = sync_and_commit("legacy", Some(&sse_spec), || Ok(())).unwrap_err();
         assert!(
             matches!(err, AppError::McpValidation(ref msg) if msg.contains("sse")),
             "expected McpValidation error mentioning sse, got: {err:?}"
@@ -772,32 +994,24 @@ mode = "auto" # keep inline comment
         let _agent = TestAgentDir::at(&missing_root.join("agent"));
         let config_path = get_stepcode_config_path().unwrap();
 
-        let mut servers = IndexMap::new();
-        servers.insert(
-            "echo".to_string(),
-            McpServer {
-                id: "echo".into(),
-                name: "Echo".into(),
-                server: json!({ "type": "stdio", "command": "npx", "args": ["-y", "echo"] }),
-                apps: McpApps {
-                    stepcode: true,
-                    ..Default::default()
-                },
-                description: None,
-                homepage: None,
-                docs: None,
-                tags: vec![],
+        let server = McpServer {
+            id: "echo".into(),
+            name: "Echo".into(),
+            server: json!({ "type": "stdio", "command": "npx", "args": ["-y", "echo"] }),
+            apps: McpApps {
+                stepcode: true,
+                ..Default::default()
             },
-        );
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        };
 
-        // Bulk sync must skip when root directory does not exist.
-        sync_enabled_to_stepcode(&servers).unwrap();
-        assert!(!missing_root.exists());
-        assert!(!config_path.exists());
-
-        // Same for McpService::sync_enabled_for_app (project_servers_to_app -> sync_if_initialized)
+        // McpService::sync_enabled_for_app (project_servers_to_app -> sync_if_initialized)
+        // must skip when root directory does not exist.
         let db = Arc::new(Database::memory().unwrap());
-        db.save_mcp_server(&servers["echo"]).unwrap();
+        db.save_mcp_server(&server).unwrap();
         let state = AppState::new(db.clone());
         McpService::sync_enabled_for_app(&state, &AppType::StepCode).unwrap();
         assert!(!missing_root.exists());
@@ -870,10 +1084,13 @@ mode = "auto" # keep inline comment
     fn import_skips_missing_file_disabled_entries_and_unsupported_sse() {
         let _agent = TestAgentDir::new();
         let config_path = get_stepcode_config_path().unwrap();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
 
         // Missing file -> 0
-        let mut cfg = MultiAppConfig::default();
-        assert_eq!(import_from_stepcode(&mut cfg).unwrap(), 0);
+        assert_eq!(
+            McpService::import_from_app(&state, &AppType::StepCode).unwrap(),
+            0
+        );
 
         fs::write(
             &config_path,
@@ -897,9 +1114,9 @@ url = "https://old.example.com/sse"
         )
         .unwrap();
 
-        let count = import_from_stepcode(&mut cfg).unwrap();
+        let count = McpService::import_from_app(&state, &AppType::StepCode).unwrap();
         assert_eq!(count, 2);
-        let servers = cfg.mcp.servers.unwrap();
+        let servers = McpService::get_all_servers(&state).unwrap();
         assert!(servers.contains_key("active_stdio"));
         assert!(servers.contains_key("active_http"));
         assert!(!servers.contains_key("disabled_srv"));
@@ -908,6 +1125,347 @@ url = "https://old.example.com/sse"
         assert_eq!(
             servers["active_http"].server["headers"]["Authorization"],
             "Bearer tok"
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn merge_preserves_native_fields_and_enabled_false_across_sync_and_transport_switch() {
+        let _agent = TestAgentDir::new();
+        let config_path = get_stepcode_config_path().unwrap();
+        fs::write(
+            &config_path,
+            r#"# keep header
+[mcp_servers.docs]
+command = "old-cmd"
+args = ["--old"]
+cwd = "/old"
+enabled = false
+disabled_tools = ["shell"]
+enabled_tools = ["read_file"]
+startup_timeout_sec = 45
+tool_timeout_sec = 120
+bearer_token_env_var = "NATIVE_TOKEN"
+custom_native_flag = "preserve-me"
+
+[mcp_servers.docs.env]
+OLD_ENV = "1"
+
+[mcp_servers.docs.oauth]
+enabled = true
+client_id = "cid-native"
+
+[mcp_servers.docs.env_http_headers]
+X-Tenant = "TENANT_ENV"
+"#,
+        )
+        .unwrap();
+
+        // 1) sync_if_initialized with a minimal stdio spec must preserve all native keys & enabled = false.
+        let updated_stdio = json!({
+            "type": "stdio",
+            "command": "npx",
+            "args": ["-y", "docs-server"]
+        });
+        sync_if_initialized("docs", Some(&updated_stdio)).unwrap();
+
+        let parsed: toml::Table =
+            toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        let docs = parsed["mcp_servers"]["docs"].as_table().unwrap();
+        assert_eq!(docs["command"].as_str(), Some("npx"));
+        assert_eq!(docs["args"].as_array().unwrap().len(), 2);
+        assert!(!docs.contains_key("cwd"));
+        assert!(!docs.contains_key("env"));
+        assert_eq!(docs["enabled"].as_bool(), Some(false));
+        assert_eq!(
+            docs["disabled_tools"].as_array().unwrap()[0].as_str(),
+            Some("shell")
+        );
+        assert_eq!(
+            docs["enabled_tools"].as_array().unwrap()[0].as_str(),
+            Some("read_file")
+        );
+        assert_eq!(docs["startup_timeout_sec"].as_integer(), Some(45));
+        assert_eq!(docs["tool_timeout_sec"].as_integer(), Some(120));
+        assert_eq!(docs["bearer_token_env_var"].as_str(), Some("NATIVE_TOKEN"));
+        assert_eq!(docs["custom_native_flag"].as_str(), Some("preserve-me"));
+        assert_eq!(docs["oauth"]["client_id"].as_str(), Some("cid-native"));
+        assert_eq!(
+            docs["env_http_headers"]["X-Tenant"].as_str(),
+            Some("TENANT_ENV")
+        );
+
+        // 2) McpService::sync_enabled_for_app(StepCode) also preserves enabled = false and native keys.
+        let db = Arc::new(Database::memory().unwrap());
+        db.save_mcp_server(&McpServer {
+            id: "docs".into(),
+            name: "Docs".into(),
+            server: updated_stdio,
+            apps: McpApps {
+                stepcode: true,
+                ..Default::default()
+            },
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        })
+        .unwrap();
+        let state = AppState::new(db);
+        McpService::sync_enabled_for_app(&state, &AppType::StepCode).unwrap();
+        let parsed: toml::Table =
+            toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        let docs = parsed["mcp_servers"]["docs"].as_table().unwrap();
+        assert_eq!(docs["enabled"].as_bool(), Some(false));
+        assert_eq!(docs["custom_native_flag"].as_str(), Some("preserve-me"));
+        assert_eq!(docs["oauth"]["client_id"].as_str(), Some("cid-native"));
+
+        // 3) Switching transport stdio -> http via sync_and_commit clears only stdio keys
+        //    while preserving enabled = false and all non-transport native keys.
+        let http_spec = json!({
+            "type": "http",
+            "url": "https://docs.example.com/mcp",
+            "headers": { "X-Api-Key": "k1" }
+        });
+        sync_and_commit("docs", Some(&http_spec), || Ok(())).unwrap();
+        let parsed: toml::Table =
+            toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        let docs = parsed["mcp_servers"]["docs"].as_table().unwrap();
+        assert_eq!(docs["url"].as_str(), Some("https://docs.example.com/mcp"));
+        assert_eq!(docs["http_headers"]["X-Api-Key"].as_str(), Some("k1"));
+        assert!(!docs.contains_key("command"));
+        assert!(!docs.contains_key("args"));
+        assert!(!docs.contains_key("cwd"));
+        assert!(!docs.contains_key("env"));
+        assert_eq!(docs["enabled"].as_bool(), Some(false));
+        assert_eq!(
+            docs["disabled_tools"].as_array().unwrap()[0].as_str(),
+            Some("shell")
+        );
+        assert_eq!(docs["oauth"]["client_id"].as_str(), Some("cid-native"));
+        assert_eq!(docs["custom_native_flag"].as_str(), Some("preserve-me"));
+
+        // 4) Switching back http -> stdio clears url/http_headers while still keeping native keys.
+        let back_to_stdio = json!({
+            "type": "stdio",
+            "command": "uvx",
+            "args": ["docs-mcp"]
+        });
+        sync_and_commit("docs", Some(&back_to_stdio), || Ok(())).unwrap();
+        let parsed: toml::Table =
+            toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        let docs = parsed["mcp_servers"]["docs"].as_table().unwrap();
+        assert_eq!(docs["command"].as_str(), Some("uvx"));
+        assert!(!docs.contains_key("url"));
+        assert!(!docs.contains_key("http_headers"));
+        assert_eq!(docs["enabled"].as_bool(), Some(false));
+        assert_eq!(docs["oauth"]["client_id"].as_str(), Some("cid-native"));
+        assert_eq!(docs["custom_native_flag"].as_str(), Some("preserve-me"));
+    }
+
+    #[test]
+    #[serial]
+    fn http_headers_takes_precedence_over_headers_on_write() {
+        let _agent = TestAgentDir::new();
+        let config_path = get_stepcode_config_path().unwrap();
+        let spec = json!({
+            "type": "http",
+            "url": "https://mcp.example.com/v1",
+            "headers": { "X-Api-Key": "from-headers" },
+            "http_headers": { "X-Api-Key": "from-http-headers", "X-Extra": "ok" }
+        });
+
+        sync_and_commit("remote", Some(&spec), || Ok(())).unwrap();
+
+        let parsed: toml::Table =
+            toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        let remote = parsed["mcp_servers"]["remote"].as_table().unwrap();
+        assert!(!remote.contains_key("headers"));
+        assert_eq!(
+            remote["http_headers"]["X-Api-Key"].as_str(),
+            Some("from-http-headers")
+        );
+        assert_eq!(remote["http_headers"]["X-Extra"].as_str(), Some("ok"));
+    }
+
+    #[test]
+    #[serial]
+    fn import_detects_conflict_and_resync_preserves_native_stepcode_server() {
+        let _agent = TestAgentDir::new();
+        let config_path = get_stepcode_config_path().unwrap();
+        let db = Arc::new(Database::memory().unwrap());
+
+        // Existing DB entries from Claude: one conflicts with Step Code, one matches.
+        db.save_mcp_server(&McpServer {
+            id: "shared".into(),
+            name: "Shared Claude".into(),
+            server: json!({
+                "type": "stdio",
+                "command": "npx",
+                "args": ["-y", "claude-shared-server"]
+            }),
+            apps: McpApps {
+                claude: true,
+                ..Default::default()
+            },
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        })
+        .unwrap();
+        db.save_mcp_server(&McpServer {
+            id: "matching".into(),
+            name: "Matching".into(),
+            server: json!({
+                "command": "npx",
+                "args": ["-y", "same-server"]
+            }),
+            apps: McpApps {
+                claude: true,
+                ..Default::default()
+            },
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        })
+        .unwrap();
+
+        fs::write(
+            &config_path,
+            r#"
+[mcp_servers.shared]
+command = "uvx"
+args = ["stepcode-native-shared"]
+custom_native = "untouched"
+
+[mcp_servers.matching]
+command = "npx"
+args = ["-y", "same-server"]
+
+[mcp_servers.only_step]
+command = "node"
+args = ["only-step.js"]
+"#,
+        )
+        .unwrap();
+
+        let state = AppState::new(db);
+        let err = McpService::import_from_app(&state, &AppType::StepCode).unwrap_err();
+        assert!(
+            matches!(err, AppError::InvalidInput(ref msg) if msg.contains("'shared'") && msg.contains("conflicts")),
+            "expected conflict error naming 'shared', got: {err:?}"
+        );
+
+        let servers = McpService::get_all_servers(&state).unwrap();
+        assert!(
+            !servers["shared"].apps.stepcode,
+            "conflicting server must not be enabled for Step Code"
+        );
+        assert_eq!(servers["shared"].server["command"], "npx");
+        assert!(
+            servers["matching"].apps.stepcode,
+            "identical server should enable Step Code"
+        );
+        assert!(servers["only_step"].apps.stepcode);
+
+        // Resyncing Step Code must leave its native [mcp_servers.shared] untouched.
+        McpService::sync_enabled_for_app(&state, &AppType::StepCode).unwrap();
+        let parsed: toml::Table =
+            toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        let native_shared = parsed["mcp_servers"]["shared"].as_table().unwrap();
+        assert_eq!(native_shared["command"].as_str(), Some("uvx"));
+        assert_eq!(
+            native_shared["args"].as_array().unwrap()[0].as_str(),
+            Some("stepcode-native-shared")
+        );
+        assert_eq!(native_shared["custom_native"].as_str(), Some("untouched"));
+    }
+
+    #[test]
+    #[serial]
+    fn active_lock_returns_conflict_without_modifying_config() {
+        let _agent = TestAgentDir::new();
+        let config_path = get_stepcode_config_path().unwrap();
+        let lock_path = lock_path_for(&config_path);
+        let original = "defaultProvider = \"deepseek\"\n";
+        fs::write(&config_path, original).unwrap();
+        fs::create_dir(&lock_path).unwrap();
+
+        let spec = json!({ "type": "stdio", "command": "npx", "args": ["-y", "echo"] });
+        let err = sync_and_commit("echo", Some(&spec), || Ok(())).unwrap_err();
+        assert!(
+            matches!(err, AppError::Conflict(_)),
+            "expected AppError::Conflict when active lock exists, got: {err:?}"
+        );
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), original);
+        assert!(lock_path.exists(), "active lock must not be removed");
+
+        fs::remove_dir(&lock_path).unwrap();
+    }
+
+    #[test]
+    #[serial]
+    #[cfg(unix)]
+    fn stale_lock_is_reclaimed_and_cleaned_up() {
+        let _agent = TestAgentDir::new();
+        let config_path = get_stepcode_config_path().unwrap();
+        let lock_path = lock_path_for(&config_path);
+        fs::write(&config_path, "defaultProvider = \"deepseek\"\n").unwrap();
+        fs::create_dir(&lock_path).unwrap();
+        fs::File::open(&lock_path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(11))
+            .unwrap();
+
+        let spec = json!({ "type": "stdio", "command": "npx", "args": ["-y", "recovered"] });
+        sync_and_commit("recovered", Some(&spec), || Ok(())).unwrap();
+
+        assert!(
+            !lock_path.exists(),
+            "reclaimed lock directory must be cleaned up on drop"
+        );
+        let written = fs::read_to_string(&config_path).unwrap();
+        assert!(written.contains("[mcp_servers.recovered]"));
+    }
+
+    #[test]
+    #[serial]
+    fn malformed_toml_error_does_not_leak_secrets() {
+        let _agent = TestAgentDir::new();
+        let config_path = get_stepcode_config_path().unwrap();
+        let secret = "sk-top-secret-mcp-leak-test";
+        fs::write(
+            &config_path,
+            format!(
+                "[mcp_servers.secret]\nurl = \"https://mcp.example.com\"\n[mcp_servers.secret.http_headers]\nAuthorization = \"Bearer {secret}\n"
+            ),
+        )
+        .unwrap();
+
+        let spec = json!({ "type": "stdio", "command": "node" });
+        let write_err = sync_and_commit("other", Some(&spec), || Ok(())).unwrap_err();
+        let write_msg = write_err.to_string();
+        assert!(
+            !write_msg.contains(secret),
+            "write parse error leaked secret: {write_msg}"
+        );
+        assert!(
+            write_msg.contains("line "),
+            "write parse error should include line location: {write_msg}"
+        );
+
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let import_err = McpService::import_from_app(&state, &AppType::StepCode).unwrap_err();
+        let import_msg = import_err.to_string();
+        assert!(
+            !import_msg.contains(secret),
+            "import parse error leaked secret: {import_msg}"
+        );
+        assert!(
+            import_msg.contains("line "),
+            "import parse error should include line location: {import_msg}"
         );
     }
 }

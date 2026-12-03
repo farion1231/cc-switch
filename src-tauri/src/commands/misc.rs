@@ -1109,6 +1109,11 @@ pub async fn list_tool_installations(
         .collect()
 }
 
+/// 解析并校验本机已安装的 Step Code 可执行文件（排除同名的 Smallstep CLI）。
+pub(crate) fn resolve_verified_step_binary() -> Option<PathBuf> {
+    tool_discovery::locate_verified_step_binary()
+}
+
 /// 这个工具的配置目录是不是指向 WSL（只有 Windows 上会是）。
 pub(crate) fn tool_runs_in_wsl(tool: &str) -> bool {
     #[cfg(target_os = "windows")]
@@ -1124,10 +1129,10 @@ pub(crate) fn tool_runs_in_wsl(tool: &str) -> bool {
 
 #[cfg(target_os = "windows")]
 pub(super) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
-    let app = match known_tool(tool)?.id {
-        "step" => crate::app_config::AppType::StepCode,
-        id => id.parse::<crate::app_config::AppType>().ok()?,
-    };
+    let app = known_tool(tool)?
+        .id
+        .parse::<crate::app_config::AppType>()
+        .ok()?;
     let override_dir = crate::settings::get_override_dir(&app)?;
 
     wsl_distro_from_path(&override_dir)

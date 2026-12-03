@@ -1867,16 +1867,23 @@ fn pi_family_links_generate_slug_ids_and_write_native_configs() {
 }
 
 #[test]
-fn stepcode_provider_deeplink_rejects_reserved_step_key() {
-    for reserved in ["step", "STEP", "Step"] {
-        let url =
-            provider_link("stepcode", None).replace("name=Example", &format!("name={reserved}"));
-        let err =
-            parse_deeplink_url(&url).expect_err("reserved 'step' provider key must be rejected");
-        assert!(
-            err.to_string().contains("reservedStepKey"),
-            "{reserved}: {err}"
-        );
+#[serial_test::serial]
+fn stepcode_provider_deeplink_allows_step_display_name_with_slug_uuid_id() {
+    let _home = TempUserHome::new();
+    let _stepcode_agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    for display_name in ["step", "STEP", "Step"] {
+        let url = provider_link("stepcode", None)
+            .replace("name=Example", &format!("name={display_name}"));
+        let request = parse_deeplink_url(&url)
+            .unwrap_or_else(|err| panic!("display name '{display_name}' should parse: {err}"));
+        let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
+        let id = super::import_provider_from_deeplink(&state, request)
+            .unwrap_or_else(|err| panic!("display name '{display_name}' should import: {err}"));
+        assert!(id.starts_with("step-"), "{display_name}: {id}");
+        assert_ne!(id, "step", "{display_name}: {id}");
+        assert!(crate::stepcode_config::get_providers()
+            .unwrap()
+            .contains_key(&id));
     }
 }
 

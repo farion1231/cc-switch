@@ -11,10 +11,18 @@ describe("stepcodeProviderPresets", () => {
       "openai-responses",
       "anthropic-messages",
     ]);
-    expect(stepcodeProviderPresets.length).toBeGreaterThan(0);
+    expect(stepcodeProviderPresets.length).toBeGreaterThanOrEqual(50);
 
     for (const preset of stepcodeProviderPresets) {
       expect(STEPCODE_API_FORMATS).toContain(preset.settingsConfig.api);
+    }
+
+    for (const format of STEPCODE_API_FORMATS) {
+      expect(
+        stepcodeProviderPresets.some(
+          (preset) => preset.settingsConfig.api === format,
+        ),
+      ).toBe(true);
     }
 
     expect(
@@ -58,6 +66,22 @@ describe("stepcodeProviderPresets", () => {
     expect(stepfunPresets.length).toBeGreaterThanOrEqual(2);
     for (const preset of stepfunPresets) {
       expect(preset.providerKey.toLowerCase()).not.toBe("step");
+    }
+
+    for (const [name, providerKey] of [
+      ["StepFun", "cc-switch-step-fun"],
+      ["StepFun en", "cc-switch-step-fun-en"],
+      ["StepFun Step Plan", "cc-switch-step-fun-step-plan"],
+      ["OpenAI API", "cc-switch-openai-api"],
+      ["Kimi", "cc-switch-kimi"],
+      ["Kimi For Coding", "cc-switch-kimi-for-coding"],
+    ] as const) {
+      expect(
+        stepcodeProviderPresets.some(
+          (preset) =>
+            preset.name === name && preset.providerKey === providerKey,
+        ),
+      ).toBe(true);
     }
   });
 });

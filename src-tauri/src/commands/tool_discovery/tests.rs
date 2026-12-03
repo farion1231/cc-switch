@@ -797,8 +797,21 @@ mod anchored_upgrade {
 
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn step_discovery_rejects_smallstep_cli() {
         use std::os::unix::fs::PermissionsExt;
+
+        struct SavedStepInstallDir(Option<std::ffi::OsString>);
+        impl Drop for SavedStepInstallDir {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(prev) => std::env::set_var("STEP_INSTALL_DIR", prev),
+                    None => std::env::remove_var("STEP_INSTALL_DIR"),
+                }
+            }
+        }
+        let _saved = SavedStepInstallDir(std::env::var_os("STEP_INSTALL_DIR"));
+        std::env::remove_var("STEP_INSTALL_DIR");
 
         let dir = tempfile::tempdir().expect("temp dir should be created");
 
@@ -840,9 +853,109 @@ mod anchored_upgrade {
         std::fs::set_permissions(&real_step, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         assert!(matches!(
-            scan_cli_version_in("step", &[foreign_bin, stepcode_bin]),
+            scan_cli_version_in("step", &[foreign_bin.clone(), stepcode_bin.clone()]),
             ShellProbe::Found(version) if version == "0.4.2"
         ));
+
+        // 3. Path-only overview, enumeration, verified binary lookup, default locator,
+        //    and update planning all reject Smallstep-only PATH.
+        let foreign_real = std::fs::canonicalize(&foreign_step).unwrap();
+        assert!(list_tool_install_locations_in(
+            "step",
+            std::slice::from_ref(&foreign_bin),
+            Some(foreign_real.clone()),
+        )
+        .is_empty());
+        let foreign_only_installs = enumerate_tool_installations_in(
+            "step",
+            std::slice::from_ref(&foreign_bin),
+            Some(foreign_real.clone()),
+        );
+        assert!(foreign_only_installs.is_empty());
+        assert_eq!(
+            resolve_verified_step_binary_in(std::slice::from_ref(&foreign_bin)),
+            None
+        );
+        assert!(locate_default_tool_in(
+            "step",
+            Some(ResolvedPathDefault {
+                launcher: foreign_step.clone(),
+                real: foreign_real.clone(),
+            }),
+            std::slice::from_ref(&foreign_bin),
+            None,
+        )
+        .is_err());
+        assert_eq!(
+            resolve_update_command("step", &foreign_only_installs),
+            UpdateCommand::Unmanaged
+        );
+
+        // 4. Mixed PATH (Smallstep on PATH + real Step Code in ~/.stepcode/bin):
+        //    overview, enumeration, verified resolution, and update all target real Step Code.
+        let mixed_paths = [foreign_bin.clone(), stepcode_bin.clone()];
+        let overview =
+            list_tool_install_locations_in("step", &mixed_paths, Some(foreign_real.clone()));
+        assert_eq!(overview.len(), 1);
+        assert_eq!(overview[0].path, real_step.display().to_string());
+
+        let mixed_installs =
+            enumerate_tool_installations_in("step", &mixed_paths, Some(foreign_real.clone()));
+        assert_eq!(mixed_installs.len(), 1);
+        assert_eq!(mixed_installs[0].path, real_step.display().to_string());
+        assert_eq!(mixed_installs[0].version.as_deref(), Some("0.4.2"));
+        assert!(mixed_installs[0].runnable);
+
+        assert_eq!(
+            resolve_verified_step_binary_in(&mixed_paths),
+            Some(real_step.clone())
+        );
+        assert_eq!(
+            locate_default_tool_in(
+                "step",
+                Some(ResolvedPathDefault {
+                    launcher: foreign_step.clone(),
+                    real: foreign_real.clone(),
+                }),
+                &mixed_paths,
+                None,
+            )
+            .unwrap(),
+            real_step
+        );
+        assert_eq!(
+            resolve_update_command("step", &mixed_installs),
+            UpdateCommand::Anchored(format!(
+                "{} update",
+                quote_path_if_spaced(&real_step.display().to_string())
+            ))
+        );
+
+        // 5. Mixed PATH with real Step Code in a custom directory carries STEP_INSTALL_DIR.
+        let custom_bin = dir.path().join("custom-step/bin");
+        std::fs::create_dir_all(&custom_bin).unwrap();
+        let custom_step = custom_bin.join("step");
+        std::fs::write(&custom_step, "#!/bin/sh\necho '0.4.3'\n").unwrap();
+        std::fs::set_permissions(&custom_step, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let custom_paths = [foreign_bin, custom_bin.clone()];
+        let custom_installs =
+            enumerate_tool_installations_in("step", &custom_paths, Some(foreign_real));
+        assert_eq!(custom_installs.len(), 1);
+        assert_eq!(custom_installs[0].path, custom_step.display().to_string());
+        assert_eq!(
+            resolve_verified_step_binary_in(&custom_paths),
+            Some(custom_step.clone())
+        );
+        let custom_dir_real = std::fs::canonicalize(&custom_bin).unwrap();
+        assert_eq!(
+            resolve_update_command("step", &custom_installs),
+            UpdateCommand::Anchored(format!(
+                "STEP_INSTALL_DIR={} {} update",
+                shell_single_quote(&custom_dir_real.display().to_string()),
+                quote_path_if_spaced(&custom_step.display().to_string()),
+            ))
+        );
     }
 
     #[cfg(target_os = "macos")]

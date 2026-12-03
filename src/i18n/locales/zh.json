@@ -492,7 +492,7 @@
     "deleteProviderMessage": "确定要删除供应商 \"{{name}}\" 吗？此操作无法撤销。",
     "removeProvider": "移除供应商",
     "removeProviderMessage": "确定要从配置中移除供应商 \"{{name}}\" 吗？\n\n移除后该供应商将不再生效，但配置数据会保留在 CC Switch 中，您可以随时重新添加。",
-    "piDefaultProviderWarning": "Pi 的全局默认项当前指向此供应商。继续后，Pi 会尝试其他可用模型；你可以在 Pi 中使用 /model 重新选择，或使用 /login 登录其他供应商。",
+    "piDefaultProviderWarning": "{{app}} 的全局默认项当前指向此供应商。继续后，{{app}} 会尝试其他可用模型；你可以在其中使用 /model 重新选择，或使用 /login 登录其他供应商。",
     "proxy": {
       "title": "启用本地路由服务",
       "message": "本地路由是一项高级功能，启用前请确保您已了解其工作原理。\n\n建议先查阅相关文档或咨询您的供应商，以获取正确的配置方式。",
@@ -5828,8 +5828,7 @@
     "errors": {
       "fileTooLarge": "Step Code 配置超过 1 MiB 大小限制。",
       "externalChange": "Step Code 配置已被其他程序修改，请刷新后重试。",
-      "rollbackConflict": "数据库保存失败，且 Step Code 配置已被其他程序修改，请手动恢复。",
-      "invalidMcp": "Step Code MCP TOML 格式无效，请检查 ~/.stepcode/config.toml 中的 [mcp.servers]。",
+      "invalidMcp": "Step Code MCP TOML 格式无效，请检查 ~/.stepcode/config.toml 中的 [mcp_servers]。",
       "invalidJson": "Step Code models.json 无效，根节点和 providers 必须为 JSON 对象。",
       "invalidProvider": "Step Code 供应商配置无效，请检查必填字段、API 格式和字段类型。",
       "duplicateProvider": "此 Step Code 供应商标识已存在。",

@@ -83,6 +83,30 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
     Ok(base_dir.join(filename))
 }
 
+/// Step Code prioritizes a sibling `AGENTS.override.md` over `AGENTS.md` in `<agentDir>`.
+/// Log a warning when writing `AGENTS.md` if `AGENTS.override.md` is present.
+pub(crate) fn warn_if_prompt_shadowed(app: &AppType, target_path: &Path) {
+    if *app != AppType::StepCode {
+        return;
+    }
+    if let Some(override_path) = stepcode_override_prompt_path(target_path) {
+        if override_path.exists() {
+            log::warn!(
+                "Step Code prioritizes {} over {}; changes written to {} may be shadowed",
+                override_path.display(),
+                target_path.display(),
+                target_path.display()
+            );
+        }
+    }
+}
+
+fn stepcode_override_prompt_path(target_path: &Path) -> Option<PathBuf> {
+    target_path
+        .parent()
+        .map(|parent| parent.join("AGENTS.override.md"))
+}
+
 /// 把用户主目录前缀换成 `~`，给界面显示用（复制路径仍用完整路径）。
 pub fn display_path(path: &Path) -> String {
     display_path_with_home(path, &crate::config::get_home_dir())
@@ -168,6 +192,14 @@ mod tests {
         assert_eq!(
             path.file_name().and_then(|name| name.to_str()),
             Some("AGENTS.md")
+        );
+        assert_eq!(
+            stepcode_override_prompt_path(&path),
+            Some(
+                crate::stepcode_config::get_stepcode_agent_dir()
+                    .unwrap()
+                    .join("AGENTS.override.md")
+            )
         );
     }
 

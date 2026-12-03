@@ -708,7 +708,10 @@ fn try_get_version(tool: &str) -> ShellProbe {
                 // exit 127 = shell 找不到命令（可放心 fallback 到搜索路径）；其它非零码
                 // = 命令存在但 --version 自身报错退出，须如实上报、不 fallback 掩盖。
                 let err = if stderr.is_empty() { stdout } else { stderr };
-                if out.status.code() == Some(127) || err.is_empty() {
+                if out.status.code() == Some(127)
+                    || err.is_empty()
+                    || is_foreign_tool_version_output(tool, &err)
+                {
                     ShellProbe::NotFound(NOT_INSTALLED.to_string())
                 } else {
                     ShellProbe::FoundButFailed(last_lines(err.trim(), 4))
@@ -795,7 +798,8 @@ fn try_get_version_wsl(
                 // 文本兜底判别"没装"；其余非零退出视作"装了但 --version 报错"。
                 let not_found = err.is_empty()
                     || out.status.code() == Some(127)
-                    || is_shell_command_missing(&err, tool);
+                    || is_shell_command_missing(&err, tool)
+                    || is_foreign_tool_version_output(tool, &err);
                 if not_found {
                     ShellProbe::NotFound(format!("[WSL:{distro}] {NOT_INSTALLED}"))
                 } else {

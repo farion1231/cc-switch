@@ -492,7 +492,7 @@
     "deleteProviderMessage": "プロバイダー「{{name}}」を削除してもよろしいですか？この操作は元に戻せません。",
     "removeProvider": "プロバイダーを解除",
     "removeProviderMessage": "プロバイダー「{{name}}」を設定から解除してもよろしいですか？\n\n解除後、このプロバイダーは無効になりますが、設定データは CC Switch に保持されます。いつでも再追加できます。",
-    "piDefaultProviderWarning": "Pi のグローバルデフォルトは現在このプロバイダーを参照しています。続行すると、Pi は別の利用可能なモデルを試します。/model で再選択するか、/login で別のプロバイダーにログインできます。",
+    "piDefaultProviderWarning": "{{app}} のグローバルデフォルトは現在このプロバイダーを参照しています。続行すると、{{app}} は別の利用可能なモデルを試します。/model で再選択するか、/login で別のプロバイダーにログインできます。",
     "proxy": {
       "title": "ローカルルーティングの有効化",
       "message": "ローカルルーティングは上級機能です。有効にする前に、その仕組みを理解していることをご確認ください。\n\n適切な設定方法については、関連ドキュメントまたはプロバイダーにご相談ください。",
@@ -5828,8 +5828,7 @@
     "errors": {
       "fileTooLarge": "Step Code の設定が 1 MiB の上限を超えています。",
       "externalChange": "Step Code の設定が外部で変更されました。更新して再試行してください。",
-      "rollbackConflict": "データベース保存に失敗し、Step Code の設定も外部で変更されました。手動で復元してください。",
-      "invalidMcp": "Step Code の MCP TOML が無効です。~/.stepcode/config.toml の [mcp.servers] を確認してください。",
+      "invalidMcp": "Step Code の MCP TOML が無効です。~/.stepcode/config.toml の [mcp_servers] を確認してください。",
       "invalidJson": "Step Code の models.json が無効です。ルートと providers は JSON オブジェクトである必要があります。",
       "invalidProvider": "Step Code のプロバイダ設定が無効です。必須項目、API 形式、値の型を確認してください。",
       "duplicateProvider": "この Step Code プロバイダキーは既に存在します。",

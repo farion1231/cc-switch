@@ -16,13 +16,13 @@ Step Code 是独立应用，应用 ID 为 `stepcode`，面向阶跃星辰终端�
 | --- | --- |
 | 供应商和模型 | `~/.stepcode/models.json` 的 `providers` 对象（JSON 格式） |
 | 支持的接口格式 | `openai-completions`、`openai-responses`、`anthropic-messages` |
-| MCP | `~/.stepcode/config.toml` 的 `[mcp.servers]`，通过统一 MCP 页面管理与导入 |
+| MCP | `~/.stepcode/config.toml` 的 `[mcp_servers]`，通过统一 MCP 页面管理与导入 |
 | Skills | `~/.stepcode/agent/skills/`，通过统一 Skills 页面管理与导入 |
 | 全局提示词 | `~/.stepcode/agent/AGENTS.md`，通过统一提示词页面管理 |
 | 会话 | `~/.stepcode/agent/sessions/`，支持会话浏览、搜索、阅读与删除 |
 | 用量统计 | 从 Step Code 本地会话日志导入请求数、输入／输出 Token、缓存 Token 与定价表估算费用（汇总为 `Step Code (Session)`）；同时支持在卡片上配置余额／Coding Plan 用量查询 |
 
-环境变量 `STEPCODE_CONFIG_DIR` 与 `STEP_CODING_AGENT_DIR` 可分别覆盖配置根目录与代理目录（CC Switch 进程需继承该环境变量）。Step Code 沿用原生多供应商共存模式，暂不接入本地路由、聚合模式、托盘切换及设置页自定义目录覆盖。
+环境变量 `STEPCODE_CONFIG_DIR` 与 `STEP_CODING_AGENT_DIR` 可分别覆盖配置根目录与代理目录（CC Switch 进程需继承该环境变量）。Step Code 沿用原生多供应商共存模式，已接入系统托盘累加式子菜单（仅支持追加启用供应商，不提供单选切换），暂不接入本地路由、聚合模式及设置页自定义目录覆盖。
 
 ## 数据保留与校验规则
 
