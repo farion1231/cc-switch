@@ -2607,26 +2607,25 @@ impl RequestForwarder {
             short_value_hash(Some(&filtered_body))
         );
 
-        // Claude→Responses gateways sometimes reject optional sampling fields; keep a
-        // copy of the final body/headers so a structured 400/422 can be retried once
-        // on the same route without that field.
-        let optional_param_retry = (adapter.name() == "Claude"
-            && matches!(
-                resolved_claude_api_format.as_deref(),
-                Some("openai_responses")
-            )
-            && (filtered_body.get("temperature").is_some()
-                || filtered_body.get("top_p").is_some()))
-        .then(|| (filtered_body.clone(), ordered_headers.clone()));
-
-        // 序列化后释放工作副本；只有带着上游签发状态的流式请求，判流内拒绝时还要用请求体。
-        let opaque_state_request = (matches!(app_type, AppType::Codex | AppType::GrokBuild)
+        // 序列化后释放工作副本；仅在两条互斥的恢复路径上保留 `filtered_body`：
+        // - Claude→Responses 带可选采样参数时，400/422 拒参可同路由去参重试一次；
+        // - Codex/GrokBuild 带上游签发状态的流式请求，判流内拒绝时还要用请求体。
+        let (optional_param_retry, opaque_state_request) = if adapter.name() == "Claude"
+            && resolved_claude_api_format.as_deref() == Some("openai_responses")
+            && (filtered_body.get("temperature").is_some() || filtered_body.get("top_p").is_some())
+        {
+            (Some((filtered_body, ordered_headers.clone())), None)
+        } else if matches!(app_type, AppType::Codex | AppType::GrokBuild)
             && !codex_responses_to_chat
             && !codex_responses_to_anthropic
             && request_is_streaming
             && self.rectifier_config.enabled
-            && carries_opaque_state(&filtered_body))
-        .then_some(filtered_body);
+            && carries_opaque_state(&filtered_body)
+        {
+            (None, Some(filtered_body))
+        } else {
+            (None, None)
+        };
 
         let preserve_exact_header_case = should_preserve_exact_header_case(
             adapter.name(),
@@ -2655,35 +2654,28 @@ impl RequestForwarder {
             super::codex_quota_protection::observe_response(token, headers, response.headers());
         }
 
-        // Some Responses gateways reject optional sampling fields. When the first
-        // response names one of the whitelisted fields, retry the same route once
-        // without it, then run the normal response handling on the final response.
+        // Some Responses gateways reject optional sampling fields; strip the
+        // named field and retry the same route once before normal response handling.
         if let Some((mut retry_body, retry_headers)) = optional_param_retry {
-            let status = response.status();
-            if matches!(status.as_u16(), 400 | 422) {
-                let (status_code, body_text) = decoded_upstream_error(response).await?;
-                let retry_param = super::responses_optional_params::optional_param_from_error(
-                    status_code,
-                    body_text.as_deref(),
-                );
-                let removed = retry_param.is_some_and(|param| {
-                    let removed = retry_body
-                        .as_object_mut()
-                        .is_some_and(|object| object.remove(param.field_name()).is_some());
-                    if removed {
-                        log::warn!(
-                            "[{tag}] upstream rejected optional parameter {}; retrying once without it",
-                            param.field_name()
-                        );
+            if matches!(response.status().as_u16(), 400 | 422) {
+                let err = upstream_error(response, auto_deadline).await?;
+                let field = match &err {
+                    ProxyError::UpstreamError { status, body } => {
+                        rejected_optional_sampling_param(*status, body.as_deref())
                     }
-                    removed
-                });
-                if !removed {
-                    return Err(ProxyError::UpstreamError {
-                        status: status_code,
-                        body: body_text,
-                    });
+                    _ => None,
                 }
+                .filter(|field| {
+                    retry_body
+                        .as_object_mut()
+                        .is_some_and(|object| object.remove(*field).is_some())
+                });
+                let Some(field) = field else {
+                    return Err(err);
+                };
+                log::warn!(
+                    "[{tag}] upstream rejected optional parameter {field}; retrying once without it"
+                );
                 let retry_bytes = serde_json::to_vec(&retry_body).map_err(|error| {
                     ProxyError::Internal(format!(
                         "Failed to serialize optional-parameter retry body: {error}"
@@ -2705,39 +2697,10 @@ impl RequestForwarder {
             }
         }
 
-        let response = self
-            .handle_final_upstream_response(
-                response,
-                auto_route.as_ref(),
-                retry_auto,
-                request_is_streaming,
-                codex_responses_to_anthropic,
-                resolved_claude_api_format.as_deref(),
-                opaque_state_request.as_ref(),
-                auto_deadline,
-            )
-            .await?;
-        Ok((response, resolved_claude_api_format, outbound_model))
-    }
-
-    /// Apply the existing Copilot Auto bookkeeping and success/error handling to
-    /// the response that will actually be returned to the caller. Both the first
-    /// attempt and an optional-parameter retry go through this path.
-    #[allow(clippy::too_many_arguments)]
-    async fn handle_final_upstream_response(
-        &self,
-        response: ProxyResponse,
-        auto_route: Option<&CopilotAutoRoute>,
-        retry_auto: &mut bool,
-        request_is_streaming: bool,
-        codex_responses_to_anthropic: bool,
-        resolved_claude_api_format: Option<&str>,
-        opaque_state_request: Option<&Value>,
-        auto_deadline: Option<tokio::time::Instant>,
-    ) -> Result<ProxyResponse, ProxyError> {
+        // 检查响应状态
         let status = response.status();
 
-        if let Some(route) = auto_route {
+        if let Some(route) = &auto_route {
             if status == http::StatusCode::UNAUTHORIZED {
                 if let Some(auth) = self.copilot_auth() {
                     auth.read()
@@ -2760,26 +2723,26 @@ impl RequestForwarder {
                     response,
                     request_is_streaming,
                     codex_responses_to_anthropic,
-                    resolved_claude_api_format,
-                    opaque_state_request,
+                    resolved_claude_api_format.as_deref(),
+                    opaque_state_request.as_ref(),
                     auto_deadline,
                 )
                 .await?;
-            if let Some(route) = auto_route.filter(|route| route.compaction) {
-                let sessions = self.copilot_auto_sessions.clone();
-                let key = route.key.clone();
-                let session_token = route.session_token.clone();
-                response = response.with_success_terminal_hook(Box::new(move || {
-                    Box::pin(async move {
-                        sessions
-                            .invalidate_if_token_matches(&key, &session_token)
-                            .await;
-                    })
-                }));
+            if let Some(route) = auto_route {
+                if route.compaction {
+                    let sessions = self.copilot_auto_sessions.clone();
+                    response = response.with_success_terminal_hook(Box::new(move || {
+                        Box::pin(async move {
+                            sessions
+                                .invalidate_if_token_matches(&route.key, &route.session_token)
+                                .await;
+                        })
+                    }));
+                }
             }
-            Ok(response)
+            Ok((response, resolved_claude_api_format, outbound_model))
         } else {
-            Err(upstream_error(response).await?)
+            Err(upstream_error(response, auto_deadline).await?)
         }
     }
 
