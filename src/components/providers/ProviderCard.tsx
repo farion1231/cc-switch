@@ -575,7 +575,6 @@ export function ProviderCard({
 
           {isCodebuddyOfficial ? (
             <CodebuddyOfficialAccountLine
-              provider={provider}
               accountId={codebuddyAccountId}
               manualNote={manualNote}
             />
