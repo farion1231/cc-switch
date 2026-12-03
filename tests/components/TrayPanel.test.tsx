@@ -8,7 +8,11 @@ import {
 import type { ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TrayPanel, formatResetIn } from "@/tray-panel/TrayPanel";
+import {
+  TrayPanel,
+  formatResetCompact,
+  formatResetIn,
+} from "@/tray-panel/TrayPanel";
 import {
   CHANGED_EVENT,
   SHOW_EVENT,
@@ -63,6 +67,7 @@ const state: TrayPanelState = {
       mode: "Direct",
       modeKind: "direct",
       header: null,
+      checkedText: null,
       attention: null,
       quota: null,
       addId: null,
@@ -757,6 +762,49 @@ describe("TrayPanel window layout", () => {
     await screen.findByRole("button", { name: "Claude Code default" });
   });
 
+  it("labels the checked row of an additive app as added, not in use", async () => {
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          app: "opencode",
+          name: "OpenCode",
+          current: null,
+          mode: "1 added",
+          checkedText: "Added",
+          rows: [
+            {
+              kind: "provider",
+              id: "prov:opencode:a",
+              text: "Alpha",
+              enabled: true,
+              checked: true,
+              provider: {
+                name: "Alpha",
+                hint: null,
+                icon: null,
+                iconColor: null,
+                quota: null,
+              },
+            },
+          ],
+        },
+      ],
+    });
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+    const row = await screen.findByRole("button", {
+      name: "OpenCode 1 added",
+    });
+
+    fireEvent.click(row);
+    await paint();
+
+    expect(screen.getByText("Added")).toBeVisible();
+    expect(screen.queryByText("In use")).not.toBeInTheDocument();
+  });
+
   it("opens Windows top/left taskbars toward the opposite edges", async () => {
     const { container } = await openPanel(windows);
     await act(async () => {
@@ -985,5 +1033,179 @@ describe("formatResetIn", () => {
     expect(formatResetIn(at(20_000), now, texts)).toBe("Resets in 1m");
     expect(formatResetIn(at(-MIN), now, texts)).toBeNull();
     expect(formatResetIn("not a date", now, texts)).toBeNull();
+  });
+
+  it("formats compact reset countdowns without spaces", () => {
+    expect(formatResetCompact(at((47 * 60 + 30) * MIN), now)).toBe("1d23h");
+    expect(formatResetCompact(at(2 * 1440 * MIN), now)).toBe("2d");
+    expect(formatResetCompact(at((4 * 60 + 5) * MIN), now)).toBe("4h5m");
+    expect(formatResetCompact(at(3 * 60 * MIN), now)).toBe("3h");
+    expect(formatResetCompact(at(12 * MIN), now)).toBe("12m");
+    expect(formatResetCompact(at(20_000), now)).toBe("1m");
+    expect(formatResetCompact(at(-MIN), now)).toBeNull();
+    expect(formatResetCompact("not a date", now)).toBeNull();
+  });
+});
+
+describe("TrayPanel compact quota presentation", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.removeItem("cc-switch-tray-tab");
+  });
+
+  it("renders compact short labels, percentages, inline balance, inline reset credits, and aligns bars across reset/no-reset blocks", async () => {
+    vi.mocked(trayPanelApi.layout).mockResolvedValue(undefined);
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          quota: {
+            lines: [
+              {
+                text: "余额 4.20 CNY",
+                left: null,
+                warn: false,
+                resetsAt: null,
+                emphasis: "4.20 CNY",
+              },
+            ],
+            note: null,
+            resetCredits: null,
+          },
+        },
+        {
+          ...state.apps[0],
+          app: "codex",
+          name: "Codex",
+          current: "OpenAI Official",
+          quota: {
+            lines: [
+              {
+                text: "5 小时剩余 100%",
+                shortLabel: "5h",
+                left: 100,
+                warn: false,
+                resetsAt: null,
+                emphasis: null,
+              },
+              {
+                text: "每周剩余 82%",
+                shortLabel: "7d",
+                left: 82,
+                warn: false,
+                resetsAt: new Date(Date.now() + 31 * 3600_000).toISOString(),
+                emphasis: null,
+              },
+            ],
+            note: null,
+            resetCredits: 2,
+          },
+        },
+        {
+          ...state.apps[0],
+          app: "gemini",
+          name: "Gemini CLI",
+          current: "Google",
+          quota: {
+            lines: [
+              {
+                text: "Pro 剩余 90%",
+                shortLabel: "Pro",
+                left: 90,
+                warn: false,
+                resetsAt: null,
+                emphasis: null,
+              },
+              {
+                text: "Flash 剩余 75%",
+                shortLabel: "Flash",
+                left: 75,
+                warn: false,
+                resetsAt: null,
+                emphasis: null,
+              },
+            ],
+            note: null,
+            resetCredits: null,
+          },
+        },
+      ],
+    });
+
+    const { container } = renderPanel();
+
+    // 单行余额纵向居中内联展示，完整文案保留在 title
+    const balance = await screen.findByText("4.20 CNY");
+    expect(balance).toHaveAttribute("title", "余额 4.20 CNY");
+    expect(balance).toHaveClass("text-green-600");
+
+    // 紧凑四列短标签 + 百分比 + ↻×2 内联徽章
+    expect(screen.getByText("5h")).toHaveAttribute("title", "5 小时剩余 100%");
+    expect(screen.getByText("100%")).toBeVisible();
+    expect(screen.getByText("7d")).toBeVisible();
+    expect(screen.getByText("82%")).toBeVisible();
+    expect(screen.getByText("↻×2")).toHaveAttribute("title", "2 resets");
+    expect(screen.getByText(/^↻1d/)).toBeVisible();
+
+    // 无重置时间的块（Gemini CLI）与带重置时间的块共用四列网格，进度条对齐
+    const grids = container.querySelectorAll("[data-quota-grid]");
+    expect(grids).toHaveLength(2);
+    grids.forEach((grid) => {
+      expect(grid).toHaveAttribute("data-quota-grid", "4col");
+    });
+  });
+
+  it("shows every Antigravity window, widens the label column for long short labels, and draws used-mode bars as used", async () => {
+    const line = (shortLabel: string, left: number) => ({
+      text: `${shortLabel} ${100 - left}%`,
+      shortLabel,
+      left,
+      warn: false,
+      resetsAt: new Date(Date.now() + 5 * 3600_000).toISOString(),
+      emphasis: null,
+    });
+    vi.mocked(trayPanelApi.layout).mockResolvedValue(undefined);
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          app: "agy",
+          name: "Antigravity",
+          current: "Google Official",
+          quota: {
+            lines: [
+              line("Gemini 5h", 91),
+              line("Gemini 7d", 98),
+              line("Claude 5h", 100),
+              line("Claude 7d", 0),
+              line("Argon 7d", 60),
+            ],
+            note: null,
+            resetCredits: null,
+            showsUsed: true,
+          },
+        },
+      ],
+    });
+
+    const { container } = renderPanel();
+
+    // 五档都在，周限不再被截掉
+    expect(await screen.findByText("Claude 7d")).toBeVisible();
+    expect(screen.getByText("Argon 7d")).toBeVisible();
+
+    // 列宽按最长的短名（9 个字符）放宽，至少 50px
+    const grid = container.querySelector("[data-quota-grid]") as HTMLElement;
+    expect(grid.style.gridTemplateColumns).toContain("max(50px, 10ch)");
+
+    // 「已用」显示：数字是已用，进度条也画已用的部分
+    expect(screen.getByText("9%")).toBeVisible();
+    const bars = grid.querySelectorAll<HTMLElement>(".rounded-full > span");
+    expect(bars[0].style.width).toBe("9%");
+    expect(bars[3].style.width).toBe("100%");
   });
 });

@@ -1318,6 +1318,159 @@ requires_openai_auth = true
     );
 }
 
+/// #10195: a login made with `codex login --with-api-key` is imported as the
+/// non-official `default` row. Its key is the user's own login, not a key a
+/// third-party route ever wrote, so the first switch to a relay must stash it
+/// (or keep it with preservation on) and switching back to the official card
+/// must restore it.
+fn seed_api_key_login_and_switch_to_relay(preserve: bool) -> cc_switch_lib::AppState {
+    let live_auth = json!({ "OPENAI_API_KEY": "sk-user-own-login" });
+    write_codex_live_atomic(&live_auth, Some("model = \"gpt-5.4\"\n")).expect("seed API-key login");
+    if preserve {
+        enable_codex_official_auth_preservation();
+    }
+
+    let state = create_test_state().expect("create test state");
+    assert!(import_default_config_test_hook(&state, AppType::Codex).expect("import live"));
+    let imported = state
+        .db
+        .get_provider_by_id("default", &AppType::Codex)
+        .expect("read default row")
+        .expect("default row imported");
+    assert_eq!(imported.category.as_deref(), Some("custom"));
+
+    let relay = Provider::with_id(
+        "relay".to_string(),
+        "Relay".to_string(),
+        json!({
+            "auth": {"OPENAI_API_KEY": "sk-relay"},
+            "config": "model_provider = \"relay\"\nmodel = \"gpt-5.4\"\n\n[model_providers.relay]\nname = \"Relay\"\nbase_url = \"https://relay.example/v1\"\nwire_api = \"responses\"\n"
+        }),
+        None,
+    );
+    state
+        .db
+        .save_provider(&AppType::Codex, &relay)
+        .expect("save relay");
+    let mut official = Provider::with_id(
+        "official-provider".to_string(),
+        "OpenAI Official".to_string(),
+        json!({ "auth": {}, "config": "" }),
+        None,
+    );
+    official.category = Some("official".to_string());
+    state
+        .db
+        .save_provider(&AppType::Codex, &official)
+        .expect("save official");
+
+    ProviderService::switch(&state, AppType::Codex, "relay").expect("switch to relay");
+    state
+}
+
+fn live_codex_api_key() -> Option<String> {
+    let path = cc_switch_lib::get_codex_auth_path();
+    if !path.exists() {
+        return None;
+    }
+    let auth: serde_json::Value = read_json_file(&path).expect("read auth.json");
+    auth.get("OPENAI_API_KEY")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+}
+
+#[test]
+fn provider_service_codex_api_key_login_is_stashed_and_restored() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let state = seed_api_key_login_and_switch_to_relay(false);
+    assert_eq!(
+        live_codex_api_key(),
+        None,
+        "preservation off: no auth.json next to the third-party route"
+    );
+
+    ProviderService::switch(&state, AppType::Codex, "official-provider")
+        .expect("switch to official");
+    assert_eq!(
+        live_codex_api_key().as_deref(),
+        Some("sk-user-own-login"),
+        "the stashed API-key login comes back on the official card"
+    );
+}
+
+#[test]
+fn provider_service_switch_codex_official_clears_legacy_reroute_residue() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    // A row that reroutes the built-in provider through a top-level
+    // `openai_base_url` is a third-party route too: older versions wrote its
+    // key into auth.json, so that key is residue, not the user's login.
+    let legacy_config = "model = \"gpt-5.4\"\nopenai_base_url = \"https://relay.example/v1\"\n";
+    write_codex_live_atomic(
+        &json!({ "OPENAI_API_KEY": "legacy-key" }),
+        Some(legacy_config),
+    )
+    .expect("seed legacy live config");
+
+    let mut initial_config = MultiAppConfig::default();
+    {
+        let manager = initial_config
+            .get_manager_mut(&AppType::Codex)
+            .expect("codex manager");
+        manager.current = "legacy".to_string();
+        manager.providers.insert(
+            "legacy".to_string(),
+            Provider::with_id(
+                "legacy".to_string(),
+                "Legacy relay".to_string(),
+                json!({
+                    "auth": {"OPENAI_API_KEY": "legacy-key"},
+                    "config": legacy_config
+                }),
+                None,
+            ),
+        );
+        let mut official = Provider::with_id(
+            "official-provider".to_string(),
+            "OpenAI Official".to_string(),
+            json!({ "auth": {}, "config": "" }),
+            None,
+        );
+        official.category = Some("official".to_string());
+        manager
+            .providers
+            .insert("official-provider".to_string(), official);
+    }
+    let state = create_test_state_with_config(&initial_config).expect("create test state");
+
+    ProviderService::switch(&state, AppType::Codex, "official-provider")
+        .expect("switch to official");
+    assert_eq!(
+        live_codex_api_key(),
+        None,
+        "the legacy relay key must not be kept as the official login"
+    );
+}
+
+#[test]
+fn provider_service_codex_api_key_login_survives_relay_switch_with_preservation() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let _state = seed_api_key_login_and_switch_to_relay(true);
+    assert_eq!(
+        live_codex_api_key().as_deref(),
+        Some("sk-user-own-login"),
+        "preservation on: the user's own login stays in place"
+    );
+}
+
 #[test]
 fn provider_service_reswitch_current_official_keeps_live_auth() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -1528,6 +1681,7 @@ fn switch_codex_ignores_a_broken_claude_json() {
                 copilot: false,
                 codebuddy: false,
                 zcode: false,
+                qoder: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1599,6 +1753,7 @@ fn sync_all_enabled_reports_broken_app_but_projects_the_rest() {
                 copilot: false,
                 codebuddy: false,
                 zcode: false,
+                qoder: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,

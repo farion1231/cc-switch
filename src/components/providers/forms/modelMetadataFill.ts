@@ -390,6 +390,7 @@ interface AgyFillableModel {
   maxTokens?: string;
   maxOutputTokens?: string;
   effortVariants?: string[];
+  supportsImages?: boolean;
 }
 
 /**
@@ -420,5 +421,7 @@ export function fillAgyModel<T extends AgyFillableModel>(
       Math.min(metadata.maxOutputTokens, Math.floor(context / 2)),
     );
   }
+  // 图片输入只往「支持」补；openai 协议下后端不投影，照存不影响
+  if (metadata.inputModalities?.includes("image")) next.supportsImages = true;
   return next;
 }

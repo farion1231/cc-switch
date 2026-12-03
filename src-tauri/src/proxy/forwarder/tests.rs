@@ -3651,6 +3651,51 @@ mod codex_stack {
     }
 
     #[tokio::test]
+    async fn stacked_requests_honor_provider_web_search_disable() {
+        let upstream = upstream().await;
+        let function = json!({ "type": "function", "name": "shell", "parameters": {} });
+        let tool_search = json!({ "type": "tool_search", "execution": "client" });
+        let tools = json!([
+            function.clone(),
+            tool_search.clone(),
+            { "type": "web_search" }
+        ]);
+
+        for (stack, setting, strip) in [
+            (true, Some("disabled"), true),
+            (true, Some("live"), false),
+            (true, Some("cached"), false),
+            (true, None, false),
+            (false, Some("disabled"), false),
+        ] {
+            let mut target = provider(&upstream, "openai_responses");
+            if let Some(setting) = setting {
+                let config = target.settings_config["config"].as_str().unwrap();
+                target.settings_config["config"] =
+                    json!(format!("web_search = \"{setting}\"\n{config}"));
+            }
+
+            // This model and the localhost gateway are not on the rejection lists.
+            let mut request = body("gemini-4-hydrogen", tools.clone());
+            request["tool_choice"] = json!({ "type": "web_search" });
+            let seen = send(&forwarder(stack), &upstream, target, "/responses", request).await;
+
+            let case = format!("stack={stack}, setting={setting:?}");
+            if strip {
+                assert_eq!(
+                    seen.body["tools"],
+                    json!([function.clone(), tool_search.clone()]),
+                    "{case}"
+                );
+                assert!(seen.body.get("tool_choice").is_none(), "{case}");
+            } else {
+                assert_eq!(seen.body["tools"], tools, "{case}");
+                assert_eq!(seen.body["tool_choice"]["type"], "web_search", "{case}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn stacked_requests_drop_hosted_web_search_only_where_it_is_rejected() {
         let upstream = upstream().await;
         let function = json!({ "type": "function", "name": "shell", "parameters": {} });

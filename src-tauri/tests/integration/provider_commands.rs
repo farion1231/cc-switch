@@ -800,6 +800,7 @@ command = "say"
                 copilot: false,
                 codebuddy: false,
                 zcode: false,
+                qoder: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,

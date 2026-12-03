@@ -66,7 +66,7 @@ pub(crate) use live::{
 };
 
 use live::remove_provider_from_live;
-use usage::validate_usage_script;
+pub(crate) use usage::validate_usage_script;
 
 /// Codex official providers are safe to select during takeover: Codex keeps
 /// ownership of the active ChatGPT login and the proxy only forwards the
@@ -2879,6 +2879,50 @@ requires_openai_auth = true
         });
     }
 
+    #[test]
+    #[serial]
+    fn switching_omo_keeps_the_previous_current_when_writing_its_config_fails() {
+        with_test_home(|state, home| {
+            for (id, category) in [("omo-a", "omo"), ("omo-b", "omo"), ("slim-a", "omo-slim")] {
+                ProviderService::add(
+                    state,
+                    AppType::OpenCode,
+                    opencode_omo_provider(id, category),
+                    false,
+                )
+                .unwrap();
+            }
+            let is_current = |id: &str, category: &str| {
+                state
+                    .db
+                    .is_omo_provider_current(&AppType::OpenCode, id, category)
+                    .unwrap()
+            };
+
+            ProviderService::switch(state, AppType::OpenCode, "omo-a").unwrap();
+            // 坏掉的 opencode.json 让写 OMO 配置时同步 plugin 失败。
+            let opencode_config = home.join(".config").join("opencode").join("opencode.json");
+            let valid = fs::read_to_string(&opencode_config).unwrap();
+            fs::write(&opencode_config, "{broken").unwrap();
+
+            ProviderService::switch(state, AppType::OpenCode, "omo-b")
+                .expect_err("switch should fail when the OMO config cannot be written");
+            assert!(is_current("omo-a", "omo"));
+            assert!(!is_current("omo-b", "omo"));
+
+            // 从 Slim 切到 OMO 失败：Slim 仍是当前，OMO 一类没有当前项。
+            fs::write(&opencode_config, &valid).unwrap();
+            ProviderService::switch(state, AppType::OpenCode, "slim-a").unwrap();
+            fs::write(&opencode_config, "{broken").unwrap();
+
+            ProviderService::switch(state, AppType::OpenCode, "omo-b")
+                .expect_err("switch should fail when the OMO config cannot be written");
+            assert!(is_current("slim-a", "omo-slim"));
+            assert!(!is_current("omo-a", "omo"));
+            assert!(!is_current("omo-b", "omo"));
+        });
+    }
+
     /// Claude Desktop 直连模式写不进要经本地路由的卡（模型映射 / 托管账号）：切换被拒绝，
     /// 当前供应商不变。
     #[test]
@@ -4987,6 +5031,78 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn deleting_current_omo_provider_keeps_the_row_when_config_removal_fails() {
+        with_test_home(|state, home| {
+            let provider = opencode_omo_provider("omo-current", "omo");
+            state
+                .db
+                .save_provider(&AppType::OpenCode, &provider)
+                .unwrap_or_else(|err| panic!("seed current omo provider: {err}"));
+            state
+                .db
+                .set_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .unwrap_or_else(|err| panic!("set current omo provider: {err}"));
+
+            // 坏掉的 opencode.json 让删除 OMO 配置时同步 plugin 失败。
+            let opencode_dir = home.join(".config").join("opencode");
+            fs::create_dir_all(&opencode_dir).expect("create opencode dir");
+            fs::write(opencode_dir.join("opencode.json"), "{broken").expect("break opencode.json");
+
+            ProviderService::delete(state, AppType::OpenCode, &provider.id)
+                .expect_err("delete should fail when the OMO config cannot be removed");
+
+            assert!(
+                state
+                    .db
+                    .get_provider_by_id(&provider.id, &AppType::OpenCode)
+                    .expect("query omo provider")
+                    .is_some(),
+                "row must survive a failed config removal"
+            );
+            assert!(state
+                .db
+                .is_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .expect("query omo current flag"));
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn removing_or_disabling_current_omo_keeps_it_current_when_config_removal_fails() {
+        with_test_home(|state, home| {
+            let provider = opencode_omo_provider("omo-current", "omo");
+            state
+                .db
+                .save_provider(&AppType::OpenCode, &provider)
+                .unwrap_or_else(|err| panic!("seed current omo provider: {err}"));
+            state
+                .db
+                .set_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .unwrap_or_else(|err| panic!("set current omo provider: {err}"));
+
+            // 坏掉的 opencode.json 让删除 OMO 配置时同步 plugin 失败。
+            let opencode_dir = home.join(".config").join("opencode");
+            fs::create_dir_all(&opencode_dir).expect("create opencode dir");
+            fs::write(opencode_dir.join("opencode.json"), "{broken").expect("break opencode.json");
+
+            ProviderService::remove_from_live_config(state, AppType::OpenCode, &provider.id)
+                .expect_err("remove should fail when the OMO config cannot be removed");
+            assert!(state
+                .db
+                .is_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .expect("query omo current flag"));
+
+            crate::services::OmoService::disable_current(state, &crate::services::omo::STANDARD)
+                .expect_err("disable should fail when the OMO config cannot be removed");
+            assert!(state
+                .db
+                .is_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .expect("query omo current flag"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn update_current_omo_variant_does_not_persist_database_when_file_write_fails() {
         with_test_home(|state, home| {
             let provider = opencode_omo_provider("omo-current", "omo");
@@ -5912,6 +6028,10 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<IndexMap<String, Provider>, AppError> {
+        // Qoder 的供应商表只存用量脚本这类附加信息，卡片列表由 Qoder 页从 settings.json 读。
+        if app_type == AppType::Qoder {
+            return Ok(IndexMap::new());
+        }
         let _native_guard = lock_native_provider_operations(state, &app_type);
         if app_type == AppType::Dsh {
             // A profile can appear while CC Switch is running. Keep the provider list usable
@@ -7221,9 +7341,22 @@ impl ProviderService {
                         state
                             .db
                             .is_omo_provider_current(&app_type, id, variant.category)?;
-                    state.db.delete_provider(&app_type, id)?;
+                    // 先删 live（失败时 delete_config_file 自己回滚），再删记录；删记录失败时
+                    // 行还在、仍是当前，按它把配置写回去，两边保持一致。
                     if was_current {
                         crate::services::OmoService::delete_config_file(variant)?;
+                    }
+                    if let Err(err) = state.db.delete_provider(&app_type, id) {
+                        if was_current {
+                            if let Err(restore_err) =
+                                crate::services::OmoService::write_config_to_file(state, variant)
+                            {
+                                log::warn!(
+                                    "删除 OMO 供应商记录失败后写回配置也失败: {restore_err}"
+                                );
+                            }
+                        }
+                        return Err(err);
                     }
                     return Ok(());
                 }
@@ -7422,14 +7555,26 @@ impl ProviderService {
             None
         };
         if let Some(variant) = omo_variant {
-            state
+            if state
                 .db
-                .clear_omo_provider_current(&app_type, id, variant.category)?;
-            let still_has_current = state
+                .is_omo_provider_current(&app_type, id, variant.category)?
+            {
+                // 先删 live（失败时 delete_config_file 自己回滚），再清指针；清指针失败时
+                // 它仍是当前，按它把配置写回去，两边保持一致。
+                crate::services::OmoService::delete_config_file(variant)?;
+                if let Err(err) =
+                    state
+                        .db
+                        .clear_omo_provider_current(&app_type, id, variant.category)
+                {
+                    crate::services::OmoService::restore_config_after_db_failure(state, variant);
+                    return Err(err);
+                }
+            } else if state
                 .db
                 .get_current_omo_provider(&AppType::OpenCode, variant.category)?
-                .is_some();
-            if still_has_current {
+                .is_some()
+            {
                 crate::services::OmoService::write_config_to_file(state, variant)?;
             } else {
                 crate::services::OmoService::delete_config_file(variant)?;
@@ -7691,10 +7836,38 @@ impl ProviderService {
                 _ => None,
             };
             if let Some((enable, disable)) = omo_pair {
+                // 落指针会同时清掉另一个变体的当前项；配置写失败（write_profile_config
+                // 自己回滚文件）时把两类指针还原成切换前的样子，库和 live 保持一致。
+                let previous_enable = state
+                    .db
+                    .get_current_omo_provider_id(&app_type, enable.category)?;
+                let previous_disable = state
+                    .db
+                    .get_current_omo_provider_id(&app_type, disable.category)?;
                 state
                     .db
                     .set_omo_provider_current(&app_type, id, enable.category)?;
-                crate::services::OmoService::write_config_to_file(state, enable)?;
+                if let Err(err) = crate::services::OmoService::write_config_to_file(state, enable) {
+                    let restored = match (&previous_enable, &previous_disable) {
+                        (Some(prev), _) => {
+                            state
+                                .db
+                                .set_omo_provider_current(&app_type, prev, enable.category)
+                        }
+                        (None, Some(prev)) => {
+                            state
+                                .db
+                                .set_omo_provider_current(&app_type, prev, disable.category)
+                        }
+                        (None, None) => state
+                            .db
+                            .clear_omo_category_current(&app_type, enable.category),
+                    };
+                    if let Err(restore_err) = restored {
+                        log::warn!("切到 {id} 写配置失败后还原 OMO 当前项也失败: {restore_err}");
+                    }
+                    return Err(err);
+                }
                 let mut result = SwitchResult::default();
                 if let Err(err) = crate::services::OmoService::delete_config_file(disable) {
                     log::warn!("切到 {id} 后删除另一个 OMO 变体的配置失败: {err}");
@@ -8008,7 +8181,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder => Ok(String::new()),
         }
     }
 
@@ -8035,7 +8208,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder => Ok(String::new()),
         }
     }
 
@@ -8845,6 +9018,12 @@ impl ProviderService {
                         "ZCode configuration must be a JSON object".into(),
                     ));
                 }
+            }
+            // Qoder 的模型由 Qoder 页的专用命令写进它自己的 settings.json，不经供应商表。
+            AppType::Qoder => {
+                return Err(AppError::InvalidInput(
+                    "Manage Qoder models on the Qoder page".into(),
+                ));
             }
         }
 

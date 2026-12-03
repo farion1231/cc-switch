@@ -124,5 +124,12 @@
     "localProxy": false,
     "routeMode": false,
     "stack": false
+  },
+  {
+    "id": "qoder",
+    "additive": false,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false
   }
 ]

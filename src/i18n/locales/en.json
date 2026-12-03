@@ -53,9 +53,66 @@
   },
   "firstRunNotice": {
     "title": "Welcome to CC Switch",
-    "bodyDefault": "CC Switch lets you switch between multiple Claude Code / Codex / Gemini CLI providers with a single click. If you already had these tools configured, CC Switch has saved your existing setup as a provider named “default” so none of your previous configuration is lost.",
-    "bodyOfficial": "An “Official” preset is also included in the list — click it any time you want to switch back to the official default. CC Switch automatically backs up your current config to “default” before switching, so you can move back and forth freely. That's how CC Switch works 😊",
-    "confirm": "Got it"
+    "bodyDefault": "CC Switch lets you switch providers for Claude Code, Codex, Gemini CLI, and other AI coding tools in one click, while managing shared MCP servers, Skills, plugins, and sessions.",
+    "bodyBackup": "If you already had these tools configured, CC Switch has automatically saved your existing setup as a provider named “default” so none of your configuration is lost.",
+    "bodyOfficial": "An “Official” preset is also included so you can jump back to official defaults any time. Before switching, CC Switch backs up your current config to “default”, so feel free to switch back and forth."
+  },
+  "tutorial": {
+    "open": "Tutorial",
+    "progress": "Step {{current}} of {{total}}",
+    "stepCounter": "{{current}} / {{total}}",
+    "skip": "Skip",
+    "back": "Back",
+    "next": "Next",
+    "done": "Get started",
+    "apps": {
+      "title": "Pick an app",
+      "body": "This sidebar list shows the apps CC Switch manages (Claude Code, Codex, Gemini CLI, and more). Select one to view its providers on the right. Use “Apps” at the bottom to install tools or choose which apps appear here."
+    },
+    "providers": {
+      "title": "Switch & manage providers",
+      "body": "Each card is a provider. Click the action icon on the right of a card (such as Switch ▶ or Enable) to write it into that app's config file, or switch quickly from the tray menu.",
+      "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then activate it from the card's action icon."
+    },
+    "add": {
+      "title": "Add a provider",
+      "body": "Click here to add a provider. Presets are ready for common services—pick one and paste your API key, or enter a custom endpoint and models."
+    },
+    "modes": {
+      "title": "Connection modes",
+      "body": "Supported apps let you switch how requests are routed from the top bar:",
+      "directTitle": "Direct",
+      "directDesc": "Default mode. The app connects directly to the active provider without a local proxy.",
+      "routeTitle": "Routing",
+      "routeDesc": "Requests go through CC Switch's local proxy for hot-switching, failover queues, and usage tracking.",
+      "stackTitle": "Aggregation",
+      "stackDesc": "Switch directly to Aggregation in the top tabs for Claude Code, Codex, Antigravity, and Claude Desktop to expose models from multiple providers together.",
+      "unavailable": "The current app doesn't use connection modes. Select Claude Code, Codex, Gemini CLI, Grok Build, Antigravity, or Claude Desktop to see the mode tabs at the top."
+    },
+    "shared": {
+      "title": "MCP, Skills, Plugins, Prompts & Sessions",
+      "body": "The MCP, Skills, and Prompts pages manage shared configurations in one place and sync each item to chosen apps. Use Plugins to install and toggle official CLI plugins per app, and Sessions to browse and resume past conversations."
+    },
+    "more": {
+      "title": "Settings & preferences",
+      "body": "Configure general preferences, app config directories, local proxy routing and failover, network settings, and data backups in Settings.",
+      "replay": "Want to see this again? Reopen the tutorial anytime from Settings → About."
+    },
+    "appsPage": {
+      "title": "Manage apps & sidebar",
+      "body": "Detect, install, and update supported CLI tools here. Use the switches on the right to control sidebar visibility, and drag installed rows to reorder them.",
+      "callout": "Use the top-right actions to check for tool updates, diagnose install conflicts, or copy manual install and uninstall commands."
+    },
+    "usage": {
+      "title": "Usage & request logs",
+      "body": "Filter requests, tokens, cache hit rate, and estimated cost by date range, app, provider, or model, with trend charts, heatmaps, and detailed request logs below.",
+      "callout": "Use the top-right controls to sync session logs immediately, or open the gear drawer to adjust sync intervals, table columns, and model pricing."
+    },
+    "auth": {
+      "title": "Accounts & subscriptions",
+      "body": "Manage sign-ins and subscription quotas for Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek, and more in one place.",
+      "callout": "Turn off auto-open browser to copy login links for separate browser profiles, or use Refresh all in the header to update every account's quota."
+    }
   },
   "apiKeyInput": {
     "placeholder": "Enter API Key",
@@ -73,8 +130,8 @@
     "fullSettingsHint": "Full Claude Code settings.json content",
     "hideAttribution": "Hide AI Attribution",
     "hideAttributionHelp": "Commits and PRs created by Claude Code no longer carry the Co-Authored-By trailer or the session link. Global: applies to every provider.",
-    "enableToolSearch": "Enable Tool Search",
-    "enableToolSearchHelp": "Loads MCP tool definitions on demand to save context. Off by default on third-party endpoints; enable it only if the upstream supports tool_reference. Switches with the provider.",
+    "enableToolSearch": "Explicitly enable Tool Search",
+    "enableToolSearchHelp": "Checking this sets ENABLE_TOOL_SEARCH=\"true\" for this provider so Claude Code can load MCP tools on demand. Unchecking removes the setting and restores the Claude Code default. To turn tool search off, set ENABLE_TOOL_SEARCH to \"false\" in the JSON editor’s env object.",
     "disableAutoUpgrade": "Disable Auto-Upgrade",
     "disableAutoUpgradeHelp": "Keeps Claude Code on its current version instead of updating automatically; run claude update yourself when needed. Global.",
     "disableArtifact": "Disable Artifact Tool",
@@ -249,6 +306,9 @@
         "limitsHelp": "agy only knows the context window of Gemini, GPT and Claude models. Other models (such as DeepSeek, Kimi or Qwen) need a context window, or every agy turn fails; with a context window alone they get 4096 output tokens. Set the context window together with the output limit, at least twice as large. Picking a model from the list fills these from models.dev.",
         "effortVariants": "Reasoning Levels",
         "effortVariantsHelp": "The levels you pick become thinking options you can switch between in agy's model menu. They only take effect in Routing or Aggregation mode, not yet when connecting directly. Picking a model from the list fills them in.",
+        "imageInput": "Supports image input",
+        "imageInputHelp": "agy only lets models whose ID contains gemini, claude or gpt read images; other models fail with \"not supported by the current model\". Turn this on if the upstream model can see images. It is turned on from models.dev when you pick a model from the list.",
+        "imageInputGenaiOnly": "With the OpenAI-compatible protocol agy does not send images upstream, so this switch only works with the Gemini native protocol.",
         "limitInvalid": "The context window and output limit must be positive integers",
         "outputNeedsContext": "Set the context window too; agy fails with an output limit alone",
         "contextTooSmall": "The context window must be at least twice the output limit, or every agy turn fails",
@@ -499,7 +559,7 @@
     "tabAdvanced": "Advanced",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Use GitHub Copilot, ChatGPT and xAI subscriptions as providers. The routing service injects their credentials, so these providers run in Routing mode (except Codex's official-login binding). Antigravity accounts switch agy's official sign-in.",
+      "description": "Use GitHub Copilot, ChatGPT and xAI subscriptions as providers. The routing service injects their credentials, so these providers run in Routing mode (except Codex's official-login binding). Antigravity accounts switch agy's official sign-in. Qoder accounts switch the Qoder CLI official sign-in for the edition selected on the Apps page.",
       "beta": "Beta"
     },
     "advanced": {
@@ -2439,7 +2499,8 @@
       "chatgpt": "Sign in with a ChatGPT account",
       "github": "Sign in with a GitHub account",
       "xai": "Sign in with an xAI account",
-      "google": "Sign in with a Google account"
+      "google": "Sign in with a Google account",
+      "qoder": "Sign in with a Qoder account"
     },
     "versionCount": "{{domain}} · {{n}} versions",
     "matchedVersion": "Matches {{name}}",
@@ -2766,7 +2827,14 @@
       "showMore": "Show more",
       "showLess": "Show less",
       "less": "Less",
-      "more": "More"
+      "more": "More",
+      "rangeHint": "Shift+click to select a range",
+      "dayCount": "{{count}} days",
+      "applyRange": "Apply to filter",
+      "closeDetail": "Close details",
+      "archivedTitle": "Daily rollup only",
+      "archivedBody": "Raw requests older than {{days}} days are rolled up into daily totals, so hourly trends are unavailable. Shift+click another day to inspect multi-day trends.",
+      "cellAriaSingle": "{{date}}: {{tokens}} tokens, {{requests}} requests, {{cost}}"
     },
     "trend": {
       "title": "Usage trend · {{range}}",
@@ -4899,7 +4967,8 @@
       "claudeNote": " (top-level mcpServers)",
       "codebuddyNote": " (the first existing of .mcp.json, mcp.json, ~/.codebuddy.json)",
       "dshNote": " (written to every initialized profile: web, desktop, headless, acp. The home-level ~/.dsh/cordis.patch.yml is neither read nor written; manage the MCP servers in it there)",
-      "ok": "Got it"
+      "ok": "Got it",
+      "qoderNote": " (top-level mcpServers in settings.json; China edition: ~/.qoder-cn/settings.json)"
     },
     "templateLabels": {
       "sequential-thinking": "Sequential thinking"
@@ -5286,7 +5355,7 @@
       "copilotHelp": "Used by GitHub Copilot presets in Claude Code, Claude Desktop and Codex, and by Copilot CLI's official-login binding. Providers without a chosen account use the Default one.",
       "chatgptHelp": "Used by ChatGPT presets in Claude Code and Claude Desktop, and by Codex's official-login binding. Providers without a chosen account use the Default one.",
       "xaiHelp": "Used by xAI presets in Claude Code, Claude Desktop and Codex, and by Grok Build's official-login binding. Providers without a chosen account use the Default one.",
-      "agyHelp": "The shared official sign-in for Antigravity Desktop and CLI (agy). Only one account can be signed in at a time. Switch writes the selected account and clears stale desktop scope state so reopening Antigravity uses it. Add account opens a terminal running agy; sign in there and the account is added here automatically; if agy isn't installed but the Desktop app is, it opens the Desktop for you to sign in there. Quota is queried via agy's own /usage only when manually refreshed, so only the currently signed-in account can be checked; other accounts show the last cached quota.",
+      "agyHelp": "The shared official sign-in for Antigravity Desktop and CLI (agy). Only one account can be signed in at a time. Switch writes the selected account and clears stale desktop scope state so reopening Antigravity uses it. Add account fetches a sign-in link via agy for you to authorize in your browser (older agy versions fall back to a terminal; if agy isn't installed but the Desktop app is, it opens the Desktop for you to sign in there). Quota is queried via agy's own /usage only when manually refreshed, so only the currently signed-in account can be checked; other accounts show the last cached quota.",
       "codebuddyHelp": "The official sign-in for CodeBuddy (both the China and international sites). To switch accounts, choose \"Switch CodeBuddy to this account\" in the account's … menu, or add the \"CodeBuddy Official Sign-in\" card linked to it in the provider list. \"Add account\" opens a terminal running codebuddy and adds the account here once you finish; if CodeBuddy is already signed in, it's signed out for now and can be restored if you give up. CodeBuddy refreshes its own tokens.",
       "workbuddyHelp": "The official sign-in of the WorkBuddy desktop app. CC Switch can't sign in to WorkBuddy for you; it can only save the account WorkBuddy is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch WorkBuddy to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
@@ -5352,12 +5421,19 @@
       "removeNote": "agy stays signed in: if agy is using this account, it keeps working after removal.",
       "switched": "Switched. If Antigravity is running, restart it for the change to take effect.",
       "pendingNote": "agy is open in a terminal (your current sign-in is saved). Follow its prompts to sign in with the account to add; it's added here automatically once done. Cancelling restores your previous sign-in.",
+      "acpBrowserNote": "Google sign-in opened in your browser. Once authorized, paste the code or callback URL below.",
+      "acpLinkNote": "Sign-in link copied. Open it in the browser you want to use, authorize Google, and paste the code or callback URL below.",
+      "pasteHint": "Paste the code shown on the Google sign-in page, or the full callback URL from your browser's address bar.",
+      "pasteLabel": "Authorization code or callback URL",
+      "pasteSubmit": "Submit",
+      "pasteSubmitted": "Submitted, completing sign-in…",
       "pendingNoteDesktop": "No agy CLI detected — switched to desktop sign-in: sign in with the account to add in the Antigravity desktop app (your current sign-in is unaffected). It will be picked up here automatically. Signing in with the same account does not count as a new one; sign out in the desktop app first.",
       "reopenTerminal": "Reopen terminal",
       "openDesktop": "Open Antigravity",
       "quotaNotCurrent": "Switch to this account to check its quota",
       "quotaRefreshNotCurrent": "agy can only check the quota of the account it's signed in with. This shows the last quota checked before you switched away. Switch to this account, then refresh.",
-      "quotaRefreshDisabledHint": "Switch to this account to check its latest quota"
+      "quotaRefreshDisabledHint": "Switch to this account to check its latest quota",
+      "quotaNotFound": "agy was not found or the sign-in state changed. Try again."
     },
     "codebuddy": {
       "mainland": "China",
@@ -5677,5 +5753,73 @@
       "switched": "Switched to \"{{name}}\". If Antigravity is running, restart it for the change to take effect.",
       "switchFailed": "Couldn't switch the Antigravity account"
     }
+  },
+  "qoder": {
+    "accountCount": "Saved accounts: {{count}}",
+    "accountManagedByQoder": "Manage or remove this account in the Authorization Center.",
+    "addAccount": "Add account",
+    "addModel": "Add model",
+    "apiKeyHint": "Leave empty for local services without authentication. Environment references such as ${ENV_NAME} are supported.",
+    "authType": "Authentication",
+    "autoModel": "Automatic (Qoder built-in)",
+    "baseUrl": "API endpoint",
+    "chinaEdition": "China",
+    "collectAccount": "Add to CC Switch",
+    "contextWindow": "Context window",
+    "currentAccount": "Signed in",
+    "deleteAccount": "Remove account {{name}}",
+    "deleteAccountConfirm": "Remove “{{name}}” from CC Switch? Only the sign-in saved by CC Switch is deleted; Qoder is not signed out. Other accounts and provider configurations are kept.",
+    "deleteAccountTitle": "Remove Qoder account",
+    "deleteCurrentAccountConfirm": "Remove the current account “{{name}}” from CC Switch? Only the sign-in saved by CC Switch is deleted; Qoder stays signed in with this account. Other accounts and provider configurations are kept.",
+    "deleteProviderDescription": "Delete “{{name}}” and its models. If it is currently selected, the default model will return to automatic selection.",
+    "deleteProviderTitle": "Delete provider",
+    "deleteSessionHint": "Delete sessions in Qoder CLI to keep session state and history consistent.",
+    "duplicateProvider": "This provider ID already exists",
+    "edition": "Qoder edition",
+    "editionHint": "Managing the {{edition}} edition. Switch editions on the Apps page.",
+    "editProviderTitle": "Edit provider",
+    "globalEdition": "Global",
+    "imported": "Loaded the current Qoder custom providers",
+    "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
+    "loggedInAs": "Signed in as {{name}}",
+    "loginBrowserFailed": "Could not open the browser. Use the button below to try again.",
+    "loginDescription": "Save several Qoder official accounts in CC Switch, each with its own sign-in, then select one to switch the Qoder CLI sign-in.",
+    "loginInstallRequired": "Install this edition of Qoder CLI on the Apps page, then refresh the account status.",
+    "loginNotConfirmed": "Qoder sign-in could not be confirmed. Please retry.",
+    "loginOpenBrowser": "Open sign-in page",
+    "loginWaiting": "Waiting for browser authorization…",
+    "loginWithBrowser": "Sign in to Qoder",
+    "manageAccounts": "Manage accounts",
+    "maxOutputTokens": "Maximum output tokens",
+    "modelId": "Model ID",
+    "modelName": "Display name",
+    "modelNumber": "Model {{number}}",
+    "models": "Models",
+    "nothingToImport": "No custom providers are configured. Use Add provider to create one.",
+    "officialAccount": "Qoder Account",
+    "officialAccountCn": "Qoder CN Account",
+    "protocol": "API protocol",
+    "providerDefaultModel": "Provider default model",
+    "providerId": "Provider ID",
+    "providerName": "Provider name",
+    "refreshAccounts": "Refresh Qoder accounts",
+    "removeModel": "Remove model {{number}}",
+    "saved": "Qoder model configuration saved",
+    "selectModelAction": "Select default model",
+    "selectModelPlaceholder": "Select a model",
+    "signedIn": "Signed in",
+    "signedOut": "Signed out",
+    "signInAgain": "Sign in again",
+    "statusFailed": "Cannot read sign-in status",
+    "thinking": "Thinking mode",
+    "thinkingAdaptive": "Adaptive",
+    "thinkingEnabled": "Budgeted",
+    "thinkingOff": "Off",
+    "tools": "Tool calls",
+    "uncollectedLogin": "Qoder is signed in as {{name}}, which is not saved in CC Switch",
+    "uncollectedLoginHint": "CC Switch doesn't save Qoder sign-ins on its own. Add this one to switch between accounts here.",
+    "useAccount": "Use this account",
+    "useAfterSave": "Use this provider’s default model after saving",
+    "vision": "Image input"
   }
 }

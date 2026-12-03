@@ -51,7 +51,9 @@ pub(crate) fn provider_exists_in_live_config(
         | AppType::Codex
         | AppType::Gemini
         | AppType::GrokBuild
-        | AppType::Agy => Ok(false),
+        | AppType::Agy
+        // Qoder 的模型在它自己的 settings.json 里，由 Qoder 页的专用命令管理。
+        | AppType::Qoder => Ok(false),
     }
 }
 
@@ -81,6 +83,7 @@ pub(crate) fn remove_provider_from_live(
         | AppType::Dsh
         | AppType::Agy
         | AppType::Omp
+        | AppType::Qoder
         | AppType::Copilot => Err(AppError::Message(format!(
             "App {} does not support remove from live config",
             app_type.as_str()
@@ -361,6 +364,7 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
+        | AppType::Qoder
         | AppType::ClaudeDesktop => false,
     }
 }
@@ -445,7 +449,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => Ok(settings.clone()),
+        | AppType::ZCode
+        | AppType::Qoder => Ok(settings.clone()),
     }
 }
 
@@ -610,6 +615,11 @@ pub(crate) fn codex_managed_oauth_live_auth(
 /// Write live configuration snapshot for a provider
 pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Result<(), AppError> {
     match app_type {
+        AppType::Qoder => {
+            return Err(AppError::InvalidInput(
+                "Manage Qoder models on the Qoder page".into(),
+            ));
+        }
         AppType::Claude => {
             return Err(AppError::localized(
                 "claude.live.requires_engine",
@@ -1039,6 +1049,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
                 | AppType::Omp
                 | AppType::Codebuddy
                 | AppType::Copilot
+                | AppType::Qoder
         ) {
             continue;
         }
@@ -1196,6 +1207,7 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
         }
         AppType::Mcode => Ok(json!(crate::mcode_config::get_providers()?)),
         AppType::ZCode => Ok(json!(crate::zcode_config::get_providers()?)),
+        AppType::Qoder => Ok(json!({})),
         AppType::Kimi => Ok(json!(crate::kimi_config::get_providers()?)),
         AppType::Dsh => Ok(json!(crate::dsh_config::get_providers()?)),
         AppType::WorkBuddy => Ok(json!(crate::workbuddy_config::get_providers()?)),
@@ -1353,8 +1365,9 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => {
-            unreachable!("additive mode apps are handled by early return")
+        | AppType::ZCode
+        | AppType::Qoder => {
+            unreachable!("additive mode apps and Qoder are handled by early return")
         }
     };
 
@@ -1435,6 +1448,10 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
 /// 这个应用是否从 live 导入 `default` 供应商：切换式应用都导入；累加式应用里只有 Copilot
 /// （它的官方登录卡是启动式，从 settings.json 的模型导入，自带模型卡才是累加式）。
 pub(crate) fn imports_default_config(app_type: &AppType) -> bool {
+    // Qoder 的模型不进供应商表（表里只放用量脚本这类附加信息），没有「default」可导入。
+    if matches!(app_type, AppType::Qoder) {
+        return false;
+    }
     !app_type.spec().additive || matches!(app_type, AppType::Copilot)
 }
 

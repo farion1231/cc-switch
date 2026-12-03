@@ -642,13 +642,14 @@ describe("PluginsPage", () => {
     );
   });
 
-  it("explains when the CLI is not installed", async () => {
+  it("explains when the CLI is not installed and skips catalog fetch", async () => {
     m.listInstalled.mockRejectedValue("PLUGIN_CLI_NOT_INSTALLED");
     renderPage();
     expect(
       await screen.findByText("pluginsPage.cliMissingTitle"),
     ).toBeInTheDocument();
     expect(screen.queryByText("common.retry")).not.toBeInTheDocument();
+    expect(m.listCatalog).not.toHaveBeenCalled();
   });
 
   it("shows loading again while retrying a failed read", async () => {
@@ -675,31 +676,27 @@ describe("PluginsPage", () => {
     expect(await screen.findByText("frontend-design")).toBeInTheDocument();
   });
 
-  it("prefetches the other app and switches to it", async () => {
+  it("only queries the active app on mount and caches when switching apps", async () => {
     renderPage({ apps: ["claude", "codex"] });
     await screen.findByText("frontend-design");
-    await waitFor(() => expect(m.listInstalled).toHaveBeenCalledWith("codex"));
-    const codexCalls = () =>
-      m.listInstalled.mock.calls.filter(([app]) => app === "codex").length;
-    const before = codexCalls();
+    expect(m.listInstalled).toHaveBeenCalledTimes(1);
+    expect(m.listInstalled).toHaveBeenCalledWith("claude");
+    expect(m.listInstalled).not.toHaveBeenCalledWith("codex");
+
     await userEvent.click(screen.getByRole("button", { name: /Codex/ }));
     expect(await screen.findByText("frontend-design")).toBeInTheDocument();
-    // 预取的结果还新鲜：切过去不再起一次 CLI
-    expect(codexCalls()).toBe(before);
-  });
+    expect(m.listInstalled).toHaveBeenCalledWith("codex");
+    const codexCalls = m.listInstalled.mock.calls.filter(
+      ([app]) => app === "codex",
+    ).length;
+    expect(codexCalls).toBe(1);
 
-  it("prefetches each other app only once per run", async () => {
-    const first = renderPage({ apps: ["claude", "codex"] });
-    await screen.findByText("frontend-design");
-    await waitFor(() => expect(m.listInstalled).toHaveBeenCalledWith("codex"));
-    first.unmount();
-    const codexCalls = () =>
-      m.listInstalled.mock.calls.filter(([app]) => app === "codex").length;
-    const before = codexCalls();
-    renderPage({ apps: ["claude", "codex"] });
-    await screen.findByText("frontend-design");
-    await waitFor(() => expect(claudeListCalls()).toBe(2));
-    expect(codexCalls()).toBe(before);
+    // 切回 Claude 再切回 Codex：两家都在 staleTime 内，不再重复起 CLI
+    await userEvent.click(screen.getByRole("button", { name: /Claude Code/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Codex/ }));
+    expect(
+      m.listInstalled.mock.calls.filter(([app]) => app === "codex").length,
+    ).toBe(1);
   });
 
   it("hides the app switch when only one app is visible", async () => {

@@ -16,7 +16,6 @@ import {
   createToolState,
   deferred,
   isReady,
-  mountApps,
   registerScrollIntoViewStub,
   renderApps,
   report,
@@ -265,22 +264,32 @@ describe("AppsPage concurrent CLI upgrades", () => {
   it("ignores a late probe from the old page after the remounted page upgrades a tool", async () => {
     const stale = deferred<ToolVersions>();
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
-    let firstClaudeProbe = true;
+    let holdNextClaude = false;
     let oldResult: ToolVersions = [];
     mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
-      if (tools.includes("claude") && firstClaudeProbe) {
-        firstClaudeProbe = false;
+      if (holdNextClaude && tools.includes("claude")) {
+        holdNextClaude = false;
         oldResult = await getVersions(tools);
         return stale.promise;
       }
       return getVersions(tools);
     });
-    const { AppsPage } = await import("@/components/apps/AppsPage");
     const { TOOL_NAMES } = await import("@/components/apps/useToolManagement");
-    const view = mountApps(AppsPage);
-    await waitFor(() =>
-      expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length),
+    const view = await renderApps();
+    expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length);
+
+    holdNextClaude = true;
+    fireEvent.click(
+      within(view.container).getByRole("button", {
+        name: "appsPage.checkUpdates",
+      }),
     );
+    await waitFor(() =>
+      expect(mocks.getToolVersions).toHaveBeenCalledTimes(
+        TOOL_NAMES.length * 2,
+      ),
+    );
+
     view.unmount();
     const remounted = await renderApps();
     fireEvent.click(updateButton("Claude Code"));

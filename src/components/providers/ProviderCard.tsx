@@ -88,7 +88,7 @@ interface ProviderCardProps {
   isCurrent: boolean;
   onEdit: (provider: Provider) => void;
   onDelete: (provider: Provider) => void;
-  onConfigureUsage: (provider: Provider) => void;
+  onConfigureUsage?: (provider: Provider) => void;
   onOpenWebsite: (url: string) => void;
   onDuplicate?: (provider: Provider) => void;
   onTest?: (provider: Provider) => void;
@@ -506,6 +506,7 @@ export function ProviderCard({
   );
   return (
     <div
+      data-tour="provider-card"
       className={cn(
         "group relative rounded-panel border transition-[border-color,box-shadow,background-color] duration-150",
         presentation.tone
@@ -778,7 +779,9 @@ export function ProviderCard({
               (isCodexOauth && !isBoundCodexOfficial) ||
               (isXaiOauth && !grokBoundAccountId)
                 ? undefined
-                : () => onConfigureUsage(provider)
+                : onConfigureUsage
+                  ? () => onConfigureUsage(provider)
+                  : undefined
             }
             onOpenTerminal={
               onOpenTerminal && terminalAvailable(provider, appId, isCurrent)

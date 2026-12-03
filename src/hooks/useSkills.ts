@@ -356,33 +356,44 @@ export function useToggleSkillApp() {
       app: AppId;
       enabled: boolean;
     }) => skillsApi.toggleApp(id, app, enabled),
-    // 乐观更新：点了格子立刻翻过来，不等写完再刷新；失败时回滚
+    // 乐观更新：点了格子立刻翻过来，不等写完再刷新；失败时只回滚这一格。
+    // 不能整份还原发起前的列表：几次开关可能同时在途（如发现页并发安装到多个应用），
+    // 整份还原会把别人已成功的格子也翻回去。
     onMutate: async ({ id, app, enabled }) => {
       await queryClient.cancelQueries({ queryKey: ["skills", "installed"] });
-      const previous = queryClient.getQueryData<InstalledSkill[]>([
-        "skills",
-        "installed",
-      ]);
-      if (previous) {
-        queryClient.setQueryData<InstalledSkill[]>(
-          ["skills", "installed"],
-          previous.map((skill) =>
-            skill.id === id
-              ? { ...skill, apps: { ...skill.apps, [app]: enabled } }
-              : skill,
-          ),
-        );
-      }
+      const skill = queryClient
+        .getQueryData<InstalledSkill[]>(["skills", "installed"])
+        ?.find((item) => item.id === id);
+      const previous = skill
+        ? Boolean((skill.apps as Partial<Record<AppId, boolean>>)[app])
+        : undefined;
+      setInstalledSkillApp(queryClient, id, app, enabled);
       return { previous };
     },
-    onError: (_error, _vars, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(["skills", "installed"], context.previous);
+    onError: (_error, { id, app }, context) => {
+      if (context?.previous !== undefined) {
+        setInstalledSkillApp(queryClient, id, app, context.previous);
       }
     },
-    onSuccess: () =>
+    // 失败也重新拉一次：后端已按自己的状态回滚，以它为准
+    onSettled: () =>
       queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
   });
+}
+
+function setInstalledSkillApp(
+  queryClient: QueryClient,
+  id: string,
+  app: AppId,
+  enabled: boolean,
+) {
+  queryClient.setQueryData<InstalledSkill[]>(["skills", "installed"], (list) =>
+    list?.map((skill) =>
+      skill.id === id
+        ? { ...skill, apps: { ...skill.apps, [app]: enabled } }
+        : skill,
+    ),
+  );
 }
 
 /** Toggle multiple Skills serially because each operation writes app files. */

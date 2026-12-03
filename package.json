@@ -1,6 +1,6 @@
 {
   "name": "cc-switch",
-  "version": "4.0.46",
+  "version": "4.0.47",
   "description": "All-in-One Assistant for Claude Code, Codex & Gemini CLI",
   "type": "module",
   "scripts": {
