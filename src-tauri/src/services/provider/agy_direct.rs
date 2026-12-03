@@ -118,23 +118,11 @@ pub(crate) fn save_from_editor(
             ))
             .map_err(AppError::Message)
         })();
-        ProviderService::keep_row_if_written(
-            state,
-            &app,
-            &provider.id,
-            previous.as_ref(),
-            written,
-        )?
+        ProviderService::keep_row_if_written(state, &app, &provider.id, previous.as_ref(), written)?
     } else if !is_current && current.is_some() {
         state.db.save_provider(&app, &provider)?;
         let written = write_edits(&state.db, &edits);
-        ProviderService::keep_row_if_written(
-            state,
-            &app,
-            &provider.id,
-            previous.as_ref(),
-            written,
-        )?
+        ProviderService::keep_row_if_written(state, &app, &provider.id, previous.as_ref(), written)?
     } else {
         state.db.save_provider(&app, &provider)?;
         let written = (|| {
@@ -148,13 +136,7 @@ pub(crate) fn save_from_editor(
             }
             Ok(())
         })();
-        ProviderService::keep_row_if_written(
-            state,
-            &app,
-            &provider.id,
-            previous.as_ref(),
-            written,
-        )?
+        ProviderService::keep_row_if_written(state, &app, &provider.id, previous.as_ref(), written)?
     };
     if let Some(account_id) =
         super::official_account_cards::bound_official_account_id(&app, &provider)
