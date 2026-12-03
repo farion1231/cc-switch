@@ -26,7 +26,7 @@ import {
   formatOutputTokensPerSecond,
   getLocaleFromLanguage,
   getResolvedLang,
-  hasExactTimingSource,
+  isSpeedBurstExcluded,
   parseFiniteNumber,
 } from "./format";
 import { appDisplayName } from "./RequestLogTable";
@@ -95,6 +95,7 @@ function DetailSection({ title, rows }: { title: string; rows: DetailRow[] }) {
               className={cn(
                 "m-0 min-w-0 flex-1 truncate text-end tabular-nums",
                 row.mono ? "font-mono text-caption" : "text-body",
+                row.key === "requestId" && "selectable",
                 row.strong && "font-semibold",
                 row.muted ? "text-fg-3" : "text-fg-1",
               )}
@@ -123,7 +124,6 @@ function useDetailSections(request: RequestLog) {
   const unpriced = isUnpricedUsage(request);
   const multiplier = parseFiniteNumber(request.costMultiplier);
   const isProxy = !request.dataSource || request.dataSource === "proxy";
-  const hasExactTiming = hasExactTimingSource(request);
   const tps = formatOutputTokensPerSecond(request);
   const estimatedTps = formatEstimatedTokensPerSecond(request);
   const latency = parseFiniteNumber(request.latencyMs);
@@ -259,8 +259,8 @@ function useDetailSections(request: RequestLog) {
   });
 
   let performance: DetailRow[];
-  if (!hasExactTiming) {
-    // 其余会话日志的耗时和首字是导入时按日志时间戳估的（耗时 0 = 没估出来）
+  if (!isProxy) {
+    // 会话日志的耗时和首字是导入时按日志时间戳估的（耗时 0 = 没估出来）
     if (latency == null || latency <= 0) {
       performance = [
         {
@@ -303,15 +303,6 @@ function useDetailSections(request: RequestLog) {
         });
       }
     }
-  } else if (!isProxy && (latency == null || latency <= 0)) {
-    performance = [
-      {
-        key: "speed",
-        label: t("usage.speed"),
-        value: t("usage.detail.noTimingSession"),
-        muted: true,
-      },
-    ];
   } else {
     const speedRow: DetailRow =
       tps != null
@@ -334,12 +325,19 @@ function useDetailSections(request: RequestLog) {
                 value: t("usage.detail.speedTooFew"),
                 muted: true,
               }
-            : {
-                key: "speed",
-                label: t("usage.speed"),
-                value: "—",
-                muted: true,
-              };
+            : isSpeedBurstExcluded(request)
+              ? {
+                  key: "speed",
+                  label: t("usage.speed"),
+                  value: t("usage.detail.speedBurst"),
+                  muted: true,
+                }
+              : {
+                  key: "speed",
+                  label: t("usage.speed"),
+                  value: "—",
+                  muted: true,
+                };
     performance = [speedRow];
     if (firstToken != null) {
       performance.push({
@@ -385,7 +383,7 @@ function RequestDetailBody({ request }: { request: RequestLog }) {
           <h3 className="m-0 text-strong font-semibold text-danger-text">
             {t("usage.errorMessage")}
           </h3>
-          <p className="m-0 whitespace-pre-wrap break-words rounded-panel bg-danger-soft px-3.5 py-2.5 font-mono text-caption text-fg-1">
+          <p className="selectable m-0 whitespace-pre-wrap break-words rounded-panel bg-danger-soft px-3.5 py-2.5 font-mono text-caption text-fg-1">
             {request.errorMessage}
           </p>
         </section>

@@ -108,7 +108,10 @@ export function SettingsPage({
     autoSaveSettings,
     requiresRestart,
     acknowledgeRestart,
-  } = useSettings();
+  } = useSettings({
+    loadDirectories: section === "appConfig" || section === "data",
+    loadMetadata: section === "about",
+  });
   const { data: savedSettings } = useSettingsQuery();
 
   const {
@@ -483,6 +486,7 @@ export function SettingsPage({
                 <BackupListSection
                   backupIntervalHours={settings.backupIntervalHours}
                   backupRetainCount={settings.backupRetainCount}
+                  backupMaxTotalMb={settings.backupMaxTotalMb}
                   onSettingsChange={(updates) => handleAutoSave(updates)}
                 />
               </div>

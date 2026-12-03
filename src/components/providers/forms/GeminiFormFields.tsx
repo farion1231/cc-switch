@@ -81,7 +81,8 @@ export function GeminiFormFields({
   const [isFetchingModels, setIsFetchingModels] = useState(false);
 
   const handleFetchModels = useCallback(() => {
-    // agy 两种模式都只认它自己清单里的显示名，接口的模型 ID 对不上，所以一律问本机 agy。
+    // agy 官方卡的模型是它自己清单里的显示名，接口的模型 ID 对不上，所以问本机 agy。
+    // 第三方卡不走这里：网关只认模型 ID，在 AgyGatewayFields 里直接问接口。
     const agy = appId === "agy";
     const modelBaseUrl = baseUrl.trim();
     if (!agy && (!modelBaseUrl || !apiKey)) {

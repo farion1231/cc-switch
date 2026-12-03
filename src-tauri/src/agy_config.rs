@@ -1,28 +1,30 @@
 //! Antigravity CLI (`agy`) 的 live 配置。
 //!
-//! `agy` 只从进程环境读取 `GEMINI_API_KEY` 和 `GOOGLE_GEMINI_BASE_URL`，`settings.json`
-//! 只负责 `modelProvider` 和 `model`（只认显示名）。CC Switch 管不到用户自己敲的 `agy`，
-//! 所以卡片没有「启用」，只有「打开终端」，每张卡只作用于它打开的那个终端：
+//! 供应商切换写 `~/.gemini/config/config.json` 顶层的 Enterprise Gateway（`gateway`、
+//! `models`、`caCertPath`），CLI 和桌面版都读它；投影在 `live/project/agy.rs`，写入在
+//! `services/provider/agy_direct.rs`。这里管路径、live 导入和卡片的「打开终端」：
 //!
-//! - **官方登录卡**：`agy --model=<显示名>`（没设模型就是 `agy`），模型只对这次会话生效。
-//!   登录凭据由 agy 自己保管（不在 `~/.gemini` 里）。
-//! - **第三方 Key 卡**：`agy --gemini_dir=<私有目录>`，私有目录在
-//!   `~/.cc-switch/agy/<供应商>/`，它的 `antigravity-cli/settings.json` 写
-//!   `modelProvider: gemini` 和模型，`config` 软链回 `~/.gemini/config`（MCP、Skills、
-//!   提示词照常共享）；Key 和地址只经子进程环境传入。
+//! - **官方登录卡**：在用户自己的 `~/.gemini` 下执行 `agy --model=<显示名>`（没设模型就是
+//!   `agy`），模型只对这次会话生效。登录凭据由 agy 自己保管（不在 `~/.gemini` 里）。
+//! - **第三方 Key 卡**：`agy --gemini_dir=<私有目录>`，私有目录在 `~/.cc-switch/agy/<供应商>/`。
+//!   它的 `config/` 是真目录，共享的 `~/.gemini/config` 里除 `config.json` 外每一项都链回去
+//!   （MCP、Skills、插件照常共享），`config/config.json` 是共享那份加上这张卡的网关，所以
+//!   这个终端固定用这张卡。`AGY_LLM_GATEWAY_*` 等环境变量会逐字段压过文件，启动时一律清掉。
 //!
-//! 真实的 `~/.gemini/antigravity-cli/settings.json` 一律不写，直接敲 `agy` 永远是官方登录，
-//! 模型由 agy 自己的 `/model` 管。唯一的例外是撤掉 #8268 测试版留下的 `modelProvider`：
-//! 测试版还装过包装脚本、改过 shell 启动文件，启动时由 [`remove_legacy_launcher`] 只删带
-//! 标记的内容。
+//! 真实的 `~/.gemini/antigravity-cli/settings.json` 一律不写，模型由 agy 自己的 `/model` 管。
+//! 唯一的例外是撤掉 #8268 测试版留下的 `modelProvider`：测试版还装过包装脚本、改过 shell
+//! 启动文件，启动时由 [`remove_legacy_launcher`] 只删带标记的内容。
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::config::{atomic_write_private, get_app_config_dir, get_home_dir, write_text_file};
+use crate::config::{
+    atomic_write_private, get_app_config_dir, get_home_dir, write_text_file, ConfigStatus,
+};
 use crate::error::AppError;
 use crate::live::patch::json::JsonPatch;
 use crate::live::patch::{KeyPath, LivePatch};
@@ -32,13 +34,517 @@ pub fn agy_dir() -> PathBuf {
     get_home_dir().join(".gemini").join("antigravity-cli")
 }
 
-/// `~/.gemini/config`：CLI、桌面版和 IDE 共用的 MCP / Skills / 提示词目录。
+/// `~/.gemini/antigravity`：Antigravity 桌面应用的数据目录（会话、状态、内置插件）。
+pub fn desktop_dir() -> PathBuf {
+    get_home_dir().join(".gemini").join("antigravity")
+}
+
+/// `~/.gemini/config`：CLI、桌面版和 IDE 共用的 MCP / Skills / 提示词 / 插件配置目录。
 pub fn customizations_dir() -> PathBuf {
     get_home_dir().join(".gemini").join("config")
 }
 
+/// `~/.gemini/config/config.json`：CLI 和桌面版都从这里读 Enterprise Gateway 的
+/// `gateway` / `models`（切换式写入的唯一文件，见 `live::project::agy`）。
+pub fn gateway_config_path() -> PathBuf {
+    customizations_dir().join("config.json")
+}
+
 pub fn settings_path() -> PathBuf {
     agy_dir().join("settings.json")
+}
+
+/// Antigravity 配置目录状态：已初始化 CLI 时保持指向 `~/.gemini/antigravity-cli`；
+/// 仅安装桌面版或已写入共享配置时指向 `~/.gemini/config`（或 `~/.gemini/antigravity`），
+/// 避免仅装桌面版的用户被误判未配置或打开空的 `antigravity-cli` 目录。
+pub fn config_status() -> ConfigStatus {
+    resolve_config_status_in(&agy_dir(), &desktop_dir(), &customizations_dir())
+}
+
+/// 「打开配置文件夹」与 `get_config_dir("agy")` 使用的有效目录。
+pub fn effective_config_dir() -> PathBuf {
+    resolve_config_dir_in(&agy_dir(), &desktop_dir(), &customizations_dir())
+}
+
+fn has_shared_customizations(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    ["config.json", "mcp_config.json", "AGENTS.md"]
+        .iter()
+        .any(|file| dir.join(file).is_file())
+        || ["skills", "plugins"]
+            .iter()
+            .any(|sub| dir.join(sub).is_dir())
+}
+
+fn resolve_config_dir_in(cli_dir: &Path, desktop_dir: &Path, customizations_dir: &Path) -> PathBuf {
+    if cli_dir.join("settings.json").is_file() {
+        return cli_dir.to_path_buf();
+    }
+    if desktop_dir.is_dir() {
+        return if customizations_dir.is_dir() {
+            customizations_dir.to_path_buf()
+        } else {
+            desktop_dir.to_path_buf()
+        };
+    }
+    if has_shared_customizations(customizations_dir) {
+        return customizations_dir.to_path_buf();
+    }
+    if cli_dir.is_dir() {
+        return cli_dir.to_path_buf();
+    }
+    customizations_dir.to_path_buf()
+}
+
+fn resolve_config_status_in(
+    cli_dir: &Path,
+    desktop_dir: &Path,
+    customizations_dir: &Path,
+) -> ConfigStatus {
+    let dir = resolve_config_dir_in(cli_dir, desktop_dir, customizations_dir);
+    let exists = cli_dir.join("settings.json").is_file()
+        || desktop_dir.is_dir()
+        || has_shared_customizations(customizations_dir);
+    ConfigStatus {
+        exists,
+        path: dir.to_string_lossy().into_owned(),
+    }
+}
+
+/// Antigravity 桌面应用的本机安装状态（仅本机检测，不联网）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyDesktopStatus {
+    pub supported: bool,
+    pub installed: bool,
+    pub version: Option<String>,
+    pub install_path: Option<String>,
+    pub data_dir_exists: bool,
+}
+
+pub fn desktop_status() -> AgyDesktopStatus {
+    let data_dir_exists = desktop_dir().is_dir();
+    if !cfg!(any(target_os = "macos", windows, target_os = "linux")) {
+        return AgyDesktopStatus {
+            supported: false,
+            installed: false,
+            version: None,
+            install_path: None,
+            data_dir_exists,
+        };
+    }
+    let detected = detect_current_platform_desktop();
+    let (installed, install_path, version) = match detected {
+        Some((path, version)) => (true, Some(path.to_string_lossy().into_owned()), version),
+        None => (false, None, None),
+    };
+    AgyDesktopStatus {
+        supported: true,
+        installed,
+        version,
+        install_path,
+        data_dir_exists,
+    }
+}
+
+/// Antigravity 桌面端能直接启动的入口：检测到的路径是可执行文件（Windows/Linux）或
+/// `.app` bundle（macOS）时返回它；只检测到用户数据目录（桌面端装在非标准位置）时返回
+/// `None`，启动交给用户手动。桌面端登录与 CLI 共用钥匙串，用它给「添加账号」当登录入口。
+pub fn desktop_launch_target() -> Option<PathBuf> {
+    let (path, _) = detect_current_platform_desktop()?;
+    is_launchable_desktop_path(&path).then_some(path)
+}
+
+/// 检测到的路径能不能直接启动：macOS 的 `.app` bundle（目录）、Windows/Linux 的可执行文件。
+fn is_launchable_desktop_path(path: &Path) -> bool {
+    if cfg!(target_os = "macos") {
+        return path.is_dir()
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+    }
+    path.is_file()
+}
+
+fn sanitize_desktop_version(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let version = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    if version.is_empty()
+        || version.len() > 64
+        || version.chars().any(char::is_control)
+        || !version.starts_with(|c: char| c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(version.to_string())
+}
+
+/// Windows 卸载注册表里的 DisplayName 是否属于 Antigravity 桌面应用（排除 Antigravity IDE / CLI）。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn is_agy_desktop_display_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.eq_ignore_ascii_case("antigravity") {
+        return true;
+    }
+    let Some(rest) = trimmed
+        .get(..12)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("antigravity "))
+        .map(|_| trimmed[12..].trim())
+    else {
+        return false;
+    };
+    if rest.is_empty() {
+        return false;
+    }
+    if rest.eq_ignore_ascii_case("desktop") {
+        return true;
+    }
+    let version_part = rest
+        .strip_prefix('v')
+        .or_else(|| rest.strip_prefix('V'))
+        .unwrap_or(rest);
+    version_part.starts_with(|c: char| c.is_ascii_digit())
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn strip_wrapping_quotes(raw: &str) -> &str {
+    raw.trim().trim_matches('"').trim()
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn parse_display_icon_exe(raw: &str) -> Option<PathBuf> {
+    let trimmed = strip_wrapping_quotes(raw);
+    let path_str = match trimmed.rsplit_once(',') {
+        Some((head, idx))
+            if !idx.is_empty()
+                && idx
+                    .trim()
+                    .trim_start_matches('-')
+                    .chars()
+                    .all(|c| c.is_ascii_digit()) =>
+        {
+            strip_wrapping_quotes(head)
+        }
+        _ => trimmed,
+    };
+    if path_str.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(path_str);
+    let is_agy_exe = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("antigravity.exe"));
+    is_agy_exe.then_some(path)
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn parse_uninstall_dir(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let exe_str = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split_once('"')?.0
+    } else {
+        trimmed.split_whitespace().next()?
+    };
+    Path::new(exe_str).parent().map(Path::to_path_buf)
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn windows_exe_candidates_from_registry(
+    display_icon: Option<&str>,
+    install_location: Option<&str>,
+    uninstall_string: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(path) = display_icon.and_then(parse_display_icon_exe) {
+        candidates.push(path);
+    }
+    if let Some(dir) = install_location
+        .map(strip_wrapping_quotes)
+        .filter(|s| !s.is_empty())
+    {
+        candidates.push(PathBuf::from(dir).join("Antigravity.exe"));
+    }
+    if let Some(dir) = uninstall_string.and_then(parse_uninstall_dir) {
+        candidates.push(dir.join("Antigravity.exe"));
+    }
+    candidates
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[derive(Debug, Clone)]
+struct WindowsUninstallEntry {
+    display_name: String,
+    display_version: Option<String>,
+    display_icon: Option<String>,
+    install_location: Option<String>,
+    uninstall_string: Option<String>,
+}
+
+/// VS Code 系 Antigravity IDE 安装目录包含 `resources/app/product.json`，
+/// 用于与 Antigravity 2.0 桌面应用（Electron `app.asar`）区分，避免误识别。
+#[cfg_attr(not(any(windows, target_os = "linux", test)), allow(dead_code))]
+fn is_vscode_ide_dir(dir: &Path) -> bool {
+    dir.join("resources")
+        .join("app")
+        .join("product.json")
+        .is_file()
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn is_valid_windows_desktop_exe(exe: &Path) -> bool {
+    exe.is_file() && exe.parent().is_some_and(|dir| !is_vscode_ide_dir(dir))
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn version_from_display_name(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    let rest = trimmed
+        .get(..12)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("antigravity "))
+        .map(|_| trimmed[12..].trim())?;
+    sanitize_desktop_version(rest)
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn detect_windows_desktop(
+    registry_entries: &[WindowsUninstallEntry],
+    standard_exes: &[PathBuf],
+) -> Option<(PathBuf, Option<String>)> {
+    let mut fallback_version: Option<String> = None;
+    for entry in registry_entries {
+        if !is_agy_desktop_display_name(&entry.display_name) {
+            continue;
+        }
+        let version = entry
+            .display_version
+            .as_deref()
+            .and_then(sanitize_desktop_version)
+            .or_else(|| version_from_display_name(&entry.display_name));
+        let candidates = windows_exe_candidates_from_registry(
+            entry.display_icon.as_deref(),
+            entry.install_location.as_deref(),
+            entry.uninstall_string.as_deref(),
+        );
+        for candidate in &candidates {
+            if is_valid_windows_desktop_exe(candidate) {
+                return Some((candidate.clone(), version));
+            }
+        }
+        // 只在注册表项未记录明确路径时，才把版本号留给默认路径兜底；
+        // 明确指向旧路径但文件已不存在的残留项不能污染新安装的版本号。
+        if candidates.is_empty() && fallback_version.is_none() {
+            fallback_version = version;
+        }
+    }
+    for exe in standard_exes {
+        if is_valid_windows_desktop_exe(exe) {
+            return Some((exe.clone(), fallback_version));
+        }
+    }
+    None
+}
+
+/// 从 macOS `Info.plist` XML 提取 `CFBundleShortVersionString`。二进制 plist 返回 `None`。
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn parse_info_plist_version(content: &str) -> Option<String> {
+    if content.starts_with("bplist") {
+        return None;
+    }
+    let key_tag = "<key>CFBundleShortVersionString</key>";
+    let after_key = content.split_once(key_tag)?.1;
+    let after_open = after_key.split_once("<string>")?.1;
+    let value = after_open.split_once("</string>")?.0;
+    sanitize_desktop_version(value)
+}
+
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn detect_macos_desktop(bundles: &[PathBuf]) -> Option<(PathBuf, Option<String>)> {
+    for bundle in bundles {
+        let plist_path = bundle.join("Contents").join("Info.plist");
+        let is_ide_bundle = bundle
+            .join("Contents")
+            .join("Resources")
+            .join("app")
+            .join("product.json")
+            .is_file();
+        if bundle.is_dir() && plist_path.is_file() && !is_ide_bundle {
+            let version = fs::read_to_string(&plist_path)
+                .ok()
+                .and_then(|xml| parse_info_plist_version(&xml));
+            return Some((bundle.clone(), version));
+        }
+    }
+    None
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn is_electron_desktop_dir(dir: &Path) -> bool {
+    if is_vscode_ide_dir(dir) {
+        return false;
+    }
+    let resources = dir.join("resources");
+    resources.join("app.asar").is_file() || resources.join("app-update.yml").is_file()
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn read_package_json_version(exe: &Path) -> Option<String> {
+    let pkg = exe
+        .parent()?
+        .join("resources")
+        .join("app")
+        .join("package.json");
+    let raw = fs::read_to_string(&pkg).ok()?;
+    let json: Value = serde_json::from_str(&raw).ok()?;
+    json.get("version")
+        .and_then(Value::as_str)
+        .and_then(sanitize_desktop_version)
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn detect_linux_desktop(
+    bin_candidates: &[PathBuf],
+    user_data_dirs: &[PathBuf],
+) -> Option<(PathBuf, Option<String>)> {
+    for bin in bin_candidates {
+        if !bin.is_file() {
+            continue;
+        }
+        let resolved = fs::canonicalize(bin).unwrap_or_else(|_| bin.clone());
+        let Some(install_dir) = resolved.parent() else {
+            continue;
+        };
+        if !is_electron_desktop_dir(install_dir) {
+            continue;
+        }
+        let version = read_package_json_version(&resolved);
+        return Some((bin.clone(), version));
+    }
+    for dir in user_data_dirs {
+        // 仅认 Antigravity 2.0 桌面版独有的 app_storage.json，并排除 VS Code IDE（User/settings.json）。
+        let is_vscode_user_data = dir.join("User").join("settings.json").is_file();
+        if dir.join("app_storage.json").is_file() && !is_vscode_user_data {
+            return Some((dir.clone(), None));
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn read_windows_uninstall_entries() -> Vec<WindowsUninstallEntry> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    let roots = [
+        (
+            HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+    ];
+    let mut entries = Vec::new();
+    for (hive, subkey) in roots {
+        let Ok(parent) = RegKey::predef(hive).open_subkey(subkey) else {
+            continue;
+        };
+        for name in parent.enum_keys().flatten() {
+            let Ok(item) = parent.open_subkey(&name) else {
+                continue;
+            };
+            let Ok(display_name) = item.get_value::<String, _>("DisplayName") else {
+                continue;
+            };
+            if !is_agy_desktop_display_name(&display_name) {
+                continue;
+            }
+            entries.push(WindowsUninstallEntry {
+                display_name,
+                display_version: item.get_value::<String, _>("DisplayVersion").ok(),
+                display_icon: item.get_value::<String, _>("DisplayIcon").ok(),
+                install_location: item.get_value::<String, _>("InstallLocation").ok(),
+                uninstall_string: item.get_value::<String, _>("UninstallString").ok(),
+            });
+        }
+    }
+    entries
+}
+
+fn detect_current_platform_desktop() -> Option<(PathBuf, Option<String>)> {
+    #[cfg(windows)]
+    {
+        let entries = read_windows_uninstall_entries();
+        let mut standard_exes = Vec::new();
+        if let Some(local_app_data) = dirs::data_local_dir() {
+            standard_exes.push(
+                local_app_data
+                    .join("Programs")
+                    .join("antigravity")
+                    .join("Antigravity.exe"),
+            );
+        }
+        if let Some(program_files) = std::env::var_os("ProgramFiles").filter(|v| !v.is_empty()) {
+            standard_exes.push(
+                PathBuf::from(program_files)
+                    .join("antigravity")
+                    .join("Antigravity.exe"),
+            );
+        }
+        detect_windows_desktop(&entries, &standard_exes)
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let bundles = [
+            PathBuf::from("/Applications/Antigravity.app"),
+            get_home_dir().join("Applications").join("Antigravity.app"),
+        ];
+        detect_macos_desktop(&bundles)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let home = get_home_dir();
+        let bins = [
+            PathBuf::from("/opt/Antigravity/antigravity"),
+            PathBuf::from("/usr/bin/antigravity"),
+            PathBuf::from("/usr/local/bin/antigravity"),
+            home.join(".local/bin/antigravity"),
+            home.join(".local/share/antigravity/antigravity"),
+        ];
+        let mut user_data_dirs = Vec::new();
+        let in_flatpak = Path::new("/.flatpak-info").exists();
+        if !in_flatpak {
+            if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+                user_data_dirs.push(PathBuf::from(xdg).join("Antigravity"));
+            }
+        }
+        let default_cfg = home.join(".config").join("Antigravity");
+        if !user_data_dirs.contains(&default_cfg) {
+            user_data_dirs.push(default_cfg);
+        }
+        detect_linux_desktop(&bins, &user_data_dirs)
+    }
+
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    {
+        None
+    }
 }
 
 /// Key 模式各供应商私有 `--gemini_dir` 的上级目录。
@@ -77,8 +583,13 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-/// 从 live 读回编辑器用的 `{ env, config }`。Key 不在任何文件里，所以 `env` 恒为空。
+/// 从 live 读回供应商行的形状。`config.json` 里开着网关（带 Key）时读成第三方卡
+/// （`env` 放 Key 和地址，其余网关选项放 `gateway`，见 `live::project::agy`）；否则是
+/// agy 自己的登录，只读 `settings.json` 里的模型。
 pub fn read_live_settings() -> Result<Value, AppError> {
+    if let Some(settings) = read_gateway_settings()? {
+        return Ok(settings);
+    }
     let settings_file = settings_path();
     if !settings_file.exists() {
         return Err(AppError::localized(
@@ -97,6 +608,132 @@ pub fn read_live_settings() -> Result<Value, AppError> {
             "model": { "name": model.unwrap_or(Value::Null) }
         }
     }))
+}
+
+/// `config.json` 里开着的网关读回成行；没有文件、没开网关或没有 Key 时为 `None`。
+/// 投影时自动补的 `x-goog-api-key`（值就是 Key）不读回，下次投影会再补上。
+fn read_gateway_settings() -> Result<Option<Value>, AppError> {
+    let path = gateway_config_path();
+    let raw = match fs::read(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(AppError::io(&path, error)),
+    };
+    let doc: Value = serde_json::from_slice(&raw)
+        .map_err(|e| AppError::Config(format!("Invalid agy config.json: {e}")))?;
+    let Some(gateway) = doc.get("gateway").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    let text = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    let Some(key) = text(gateway.get("apiKey")) else {
+        return Ok(None);
+    };
+    if gateway.get("enabled").and_then(Value::as_bool) != Some(true) {
+        return Ok(None);
+    }
+    let mut env = serde_json::Map::new();
+    env.insert("GEMINI_API_KEY".into(), json!(key));
+    if let Some(url) = text(gateway.get("url")) {
+        env.insert("GOOGLE_GEMINI_BASE_URL".into(), json!(url));
+    }
+    let mut options = serde_json::Map::new();
+    let protocol = text(gateway.get("wireProtocol"));
+    // 投影只在 genai 协议下自动补 x-goog-api-key，所以也只在 genai 下不读回它。
+    let auto_goog_header = protocol
+        .as_deref()
+        .is_none_or(|protocol| protocol == crate::live::project::agy::WIRE_GENAI);
+    if let Some(protocol) = protocol {
+        options.insert("wireProtocol".into(), json!(protocol));
+    }
+    let headers: serde_json::Map<String, Value> = gateway
+        .get("customHeaders")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(name, value)| {
+            !(auto_goog_header
+                && name.eq_ignore_ascii_case("x-goog-api-key")
+                && value.as_str() == Some(&key))
+        })
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    if !headers.is_empty() {
+        options.insert("customHeaders".into(), Value::Object(headers));
+    }
+    let models = doc.get("models");
+    let ids: Vec<Value> = models
+        .and_then(|models| models.get("list"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| text(entry.get("modelId")).map(Value::String))
+        .collect();
+    // 条目上 agy 认的模型选项原样读回行的 `modelOptions`（投影的逆向，见 live::project::agy）。
+    let mut model_options = serde_json::Map::new();
+    for entry in models
+        .and_then(|models| models.get("list"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = text(entry.get("modelId")) else {
+            continue;
+        };
+        let mut own = serde_json::Map::new();
+        if let Some(name) = text(entry.get("displayName")) {
+            own.insert("displayName".into(), json!(name));
+        }
+        for key in ["maxTokens", "maxOutputTokens"] {
+            if let Some(value) = entry.get(key).and_then(Value::as_u64).filter(|v| *v > 0) {
+                own.insert(key.into(), json!(value));
+            }
+        }
+        for key in ["supportsThinking", "supportsImages"] {
+            if entry.get(key).and_then(Value::as_bool) == Some(true) {
+                own.insert(key.into(), json!(true));
+            }
+        }
+        if !own.is_empty() {
+            model_options.insert(id, Value::Object(own));
+        }
+    }
+    if !ids.is_empty() {
+        options.insert("models".into(), Value::Array(ids));
+        if !model_options.is_empty() {
+            options.insert("modelOptions".into(), Value::Object(model_options));
+        }
+        if let Some(default) = text(models.and_then(|models| models.get("defaultModelId"))) {
+            options.insert("defaultModel".into(), json!(default));
+        }
+    }
+    if let Some(ca) = text(doc.get("caCertPath")) {
+        options.insert("caCertPath".into(), json!(ca));
+    }
+    let mut settings = json!({ "env": env, "config": {} });
+    if !options.is_empty() {
+        settings["gateway"] = Value::Object(options);
+    }
+    Ok(Some(settings))
+}
+
+/// `config.json` 现在开着网关（启用的是第三方卡）：这时直接跑 `agy` 走的是网关，不是官方登录。
+pub(crate) fn live_gateway_enabled() -> bool {
+    fs::read(gateway_config_path())
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|doc| doc.pointer("/gateway/enabled").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+/// 行里有 Key：第三方网关卡（从 live 导入时据此定分类）。
+pub(crate) fn has_gateway_key(settings: &Value) -> bool {
+    AgyProjection::of(settings).is_key_mode()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,18 +782,13 @@ pub(crate) fn has_managed_content(settings: &Value) -> bool {
     projection.api_key.is_some() || projection.base_url.is_some() || projection.model.is_some()
 }
 
-/// 私有目录里 `settings.json` 的补丁：Key 模式加上卡上的模型。
-fn key_profile_patch(projection: &AgyProjection) -> JsonPatch {
-    let mut patch = JsonPatch::default();
-    patch
-        .set
-        .push((KeyPath::new(&["modelProvider"]), json!("gemini")));
-    let model = KeyPath::new(&["model"]);
-    match &projection.model {
-        Some(name) => patch.set.push((model, json!(name))),
-        None => patch.remove.push(model),
+/// 私有目录里 `settings.json` 的补丁：撤掉旧版写的 `modelProvider: gemini` 和显示名模型。
+/// 网关模式下模型来自网关（`config.json` 的 `models` 或网关自己的模型列表）。
+fn key_profile_patch() -> JsonPatch {
+    JsonPatch {
+        remove: vec![KeyPath::new(&["modelProvider"]), KeyPath::new(&["model"])],
+        ..JsonPatch::default()
     }
-    patch
 }
 
 /// 撤掉 #8268 测试版写进真实 `settings.json` 的 `modelProvider`，模型和其余键不动。
@@ -198,7 +830,21 @@ pub(crate) struct AgyLaunch {
     pub env: Vec<(&'static str, Option<String>)>,
 }
 
-/// 准备在终端里启动某张卡：Key 卡会建好（或更新）它的私有目录。
+/// 打开 Key 卡的终端时要清掉的变量：用户 rc 里 export 的会按字段盖过私有目录里的网关
+/// （实测请求头还会逐个合并进来），旧版的 Key 变量在网关模式下也没用了。
+const LAUNCH_CLEARED_ENV: &[&str] = &[
+    "GEMINI_API_KEY",
+    "GOOGLE_GEMINI_BASE_URL",
+    "AGY_LLM_GATEWAY_URL",
+    "AGY_LLM_GATEWAY_API_KEY",
+    "AGY_LLM_GATEWAY_WIRE_PROTOCOL",
+    "AGY_LLM_GATEWAY_MODELS",
+    "AGY_LLM_GATEWAY_HEADERS",
+    "AGY_LLM_GATEWAY_CA_CERT",
+];
+
+/// 准备在终端里启动某张卡：Key 卡会建好（或更新）它的私有目录，网关写在私有目录自己的
+/// `config/config.json` 里，不管现在启用的是哪张卡都只用这张卡的网关。
 pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyLaunch, AppError> {
     let projection = AgyProjection::of(settings);
     if !projection.is_key_mode() {
@@ -209,57 +855,143 @@ pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyL
         });
     }
     let dir = key_profile_dir(provider_id);
-    prepare_key_profile(&dir, &projection)?;
+    let gateway = crate::live::project::agy::AgyProjection::of(settings, false);
+    prepare_key_profile(&dir, &gateway)?;
     Ok(AgyLaunch {
         gemini_dir: Some(dir),
         model: None,
-        env: vec![
-            ("GEMINI_API_KEY", projection.api_key.clone()),
-            ("GOOGLE_GEMINI_BASE_URL", projection.base_url.clone()),
-        ],
+        env: LAUNCH_CLEARED_ENV
+            .iter()
+            .map(|name| (*name, None))
+            .collect(),
     })
 }
 
-fn prepare_key_profile(dir: &Path, projection: &AgyProjection) -> Result<(), AppError> {
+fn prepare_key_profile(
+    dir: &Path,
+    gateway: &crate::live::project::agy::AgyProjection,
+) -> Result<(), AppError> {
     let settings = dir.join("antigravity-cli").join("settings.json");
-    let pre = if settings.exists() {
-        Some(fs::read(&settings).map_err(|e| AppError::io(&settings, e))?)
-    } else {
-        None
-    };
-    let bytes = key_profile_patch(projection)
-        .apply(&settings, pre.as_deref())
-        .map_err(AppError::from)?;
-    if pre.as_deref() != Some(bytes.as_slice()) {
-        if let Some(parent) = settings.parent() {
-            fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
-        }
-        atomic_write_private(&settings, &bytes)?;
-    }
-    link_shared_config(&dir.join("config"), &customizations_dir())
+    write_patched(&settings, &key_profile_patch())?;
+    prepare_private_config(&dir.join("config"), &customizations_dir(), gateway)
 }
 
-/// `<私有目录>/config` 指向共享的 `~/.gemini/config`。已经是别的真实目录时不动它：
-/// 那是 agy 自己建的，里面可能有用户的东西。
-fn link_shared_config(link: &Path, target: &Path) -> Result<(), AppError> {
-    fs::create_dir_all(target).map_err(|e| AppError::io(target, e))?;
-    match fs::symlink_metadata(link) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            if fs::read_link(link).ok().as_deref() == Some(target) {
-                return Ok(());
-            }
-            remove_link(link)?;
+/// 读 `path`、打补丁，内容变了才写（0600）。
+fn write_patched(path: &Path, patch: &JsonPatch) -> Result<(), AppError> {
+    let pre = match fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(AppError::io(path, error)),
+    };
+    let bytes = patch.apply(path, pre.as_deref()).map_err(AppError::from)?;
+    if pre.as_deref() != Some(bytes.as_slice()) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
         }
-        Ok(_) => {
-            log::warn!(
-                "agy key profile config is a real directory, leaving it as is: {}",
-                link.display()
-            );
-            return Ok(());
-        }
-        Err(_) => {}
+        atomic_write_private(path, &bytes)?;
     }
-    create_dir_link(target, link)
+    Ok(())
+}
+
+/// 私有目录的 `config`：共享 `~/.gemini/config` 里的每一项都链回去（MCP、Skills、插件、
+/// 提示词照常共享），只有 `config.json` 是私有的一份：共享那份的内容，网关块换成这张卡的。
+/// 旧版这里是整个目录的链接，第一次启动时换成真实目录。agy 自己在私有目录里建的东西不动。
+fn prepare_private_config(
+    private: &Path,
+    shared: &Path,
+    gateway: &crate::live::project::agy::AgyProjection,
+) -> Result<(), AppError> {
+    fs::create_dir_all(shared).map_err(|e| AppError::io(shared, e))?;
+    if fs::symlink_metadata(private).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        remove_link(private)?;
+    }
+    fs::create_dir_all(private).map_err(|e| AppError::io(private, e))?;
+
+    let mut names = std::collections::HashSet::new();
+    for entry in fs::read_dir(shared).map_err(|e| AppError::io(shared, e))? {
+        let entry = entry.map_err(|e| AppError::io(shared, e))?;
+        let name = entry.file_name();
+        if name == "config.json" {
+            continue;
+        }
+        let target = entry.path();
+        let link = private.join(&name);
+        names.insert(name);
+        match fs::symlink_metadata(&link) {
+            Ok(meta) if meta.file_type().is_symlink() || is_junction(&link) => {
+                if fs::read_link(&link).ok().as_deref() == Some(target.as_path()) {
+                    continue;
+                }
+                remove_link(&link)?;
+            }
+            Ok(_) => {
+                log::warn!(
+                    "agy key profile has its own {}, leaving it as is",
+                    link.display()
+                );
+                continue;
+            }
+            Err(_) => {}
+        }
+        if target.is_dir() {
+            create_dir_link(&target, &link)?;
+        } else {
+            create_file_link(&target, &link)?;
+        }
+    }
+    // 共享目录里已经没有的项，删掉指向它的旧链接。
+    for entry in fs::read_dir(private)
+        .map_err(|e| AppError::io(private, e))?
+        .flatten()
+    {
+        let link = entry.path();
+        let is_link = fs::symlink_metadata(&link)
+            .is_ok_and(|meta| meta.file_type().is_symlink() || is_junction(&link));
+        if is_link && !names.contains(&entry.file_name()) {
+            remove_link(&link)?;
+        }
+    }
+
+    let shared_config = shared.join("config.json");
+    let base = match fs::read(&shared_config) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(AppError::io(&shared_config, error)),
+    };
+    let own = private.join("config.json");
+    let patch = crate::live::project::agy::direct_patch(None, gateway);
+    let bytes = patch.apply(&own, base.as_deref()).map_err(AppError::from)?;
+    if fs::read(&own).ok().as_deref() != Some(bytes.as_slice()) {
+        atomic_write_private(&own, &bytes)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn is_junction(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+}
+
+#[cfg(not(windows))]
+fn is_junction(_path: &Path) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn create_file_link(target: &Path, link: &Path) -> Result<(), AppError> {
+    std::os::unix::fs::symlink(target, link).map_err(|e| AppError::io(link, e))
+}
+
+/// Windows 建文件符号链接要开发者模式，失败时退回硬链接（同一个盘，普通用户也能建）。
+#[cfg(windows)]
+fn create_file_link(target: &Path, link: &Path) -> Result<(), AppError> {
+    if std::os::windows::fs::symlink_file(target, link).is_ok() {
+        return Ok(());
+    }
+    fs::hard_link(target, link).map_err(|e| AppError::io(link, e))
 }
 
 #[cfg(unix)]
@@ -330,16 +1062,64 @@ fn shell_word(value: &str) -> String {
 }
 
 /// 在后台跑 agy（查额度、列模型）。Windows 正式版是 GUI 子系统，控制台程序作子进程时
-/// 不带 `CREATE_NO_WINDOW` 会另弹一个黑色控制台窗口。
+/// 不带 `CREATE_NO_WINDOW` 会另弹一个黑色控制台窗口；同时禁用自动更新，避免后台跑出更新子进程。
+///
+/// 设置里的全局代理只作用于进程内的 reqwest 客户端；agy（Go）只认 `HTTPS_PROXY` 这类环境变量、
+/// 不读系统代理，不传的话从桌面启动时 `/usage` 会直连 Google 超时（#10071）。
 pub(crate) fn background_command(bin: &Path) -> tokio::process::Command {
-    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut command = tokio::process::Command::new(bin);
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+    if let Some(url) = crate::proxy::http_client::get_current_proxy_url() {
+        let vars = crate::services::claude_account::login::global_proxy_env(&url, true, |key| {
+            std::env::var_os(key).is_some()
+        });
+        for (key, value) in vars {
+            command.env(key, value);
+        }
+    }
     command
+}
+
+/// Windows 上判断目标是否为原生 `.exe`（而不是 `.cmd` / `.bat` 包装脚本）。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_windows_native_exe(bin: &Path) -> bool {
+    bin.extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+}
+
+/// 隔离 Windows 后台 `.exe` 子进程的环境，防止 `agy` 经 `PATH` 或当前目录解析并拉起外部控制台程序。
+/// `.cmd` / `.bat` 包装脚本可能依赖 `PATH` 查找底层二进制，仅禁止当前目录回退并保留原 `PATH`。
+pub(crate) fn isolate_windows_background_exe(command: &mut tokio::process::Command, bin: &Path) {
+    #[cfg(windows)]
+    {
+        command.env("NoDefaultCurrentDirectoryInExePath", "1");
+        if is_windows_native_exe(bin) {
+            command.env("PATH", "");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (command, bin);
+    }
+}
+
+/// 将后台命令的工作目录固定到中性目录，避免继承主进程工作目录时触发额外的仓库探测子进程。
+pub(crate) fn apply_neutral_current_dir(command: &mut tokio::process::Command) {
+    let temp_dir = std::env::temp_dir();
+    if temp_dir.is_dir() {
+        command.current_dir(temp_dir);
+        return;
+    }
+    let home_dir = get_home_dir();
+    if home_dir.is_dir() {
+        command.current_dir(home_dir);
+    }
 }
 
 /// 定位真实的 `agy`：先 PATH，再常见安装目录，最后问一次登录 shell。
@@ -347,17 +1127,10 @@ pub(crate) fn background_command(bin: &Path) -> tokio::process::Command {
 /// 旧版测试装的包装脚本永远不会被返回。
 pub(crate) fn real_agy_bin() -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
-    // install.ps1 installs to %LOCALAPPDATA%\agy\bin, which a GUI process's PATH may lack.
     let system_dirs: Vec<PathBuf> = if cfg!(windows) {
-        dirs::data_local_dir()
-            .map(|dir| dir.join("agy").join("bin"))
-            .into_iter()
-            .collect()
+        windows_agy_dirs(dirs::data_local_dir(), &get_home_dir())
     } else {
-        vec![
-            PathBuf::from("/opt/homebrew/bin"),
-            PathBuf::from("/usr/local/bin"),
-        ]
+        unix_agy_dirs(&get_home_dir())
     };
     resolve_real_agy(
         &path_var,
@@ -365,6 +1138,28 @@ pub(crate) fn real_agy_bin() -> Option<PathBuf> {
         &system_dirs,
         !cfg!(test) && cfg!(unix),
     )
+}
+
+/// Windows 上不在 PATH 里的安装位置（GUI 进程的 PATH 常缺用户级条目）：
+/// install.ps1 装到 `%LOCALAPPDATA%\agy\bin`；只装了桌面版时 `agy.exe` 在
+/// `%USERPROFILE%\.gemini\bin`，安装器不把它加进 PATH（#10105）。
+fn windows_agy_dirs(local_data: Option<PathBuf>, home: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = local_data
+        .map(|dir| dir.join("agy").join("bin"))
+        .into_iter()
+        .collect();
+    dirs.push(home.join(".gemini").join("bin"));
+    dirs
+}
+
+/// macOS / Linux 上不在 PATH 里的安装位置：Homebrew 的 bin；只装了桌面版时 `agy`
+/// 在 `~/.gemini/bin`，桌面版不把它加进 PATH（#10162，与 Windows 的 #10105 同源）。
+fn unix_agy_dirs(home: &Path) -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        home.join(".gemini").join("bin"),
+    ]
 }
 
 fn resolve_real_agy(
@@ -379,7 +1174,9 @@ fn resolve_real_agy(
     dirs.push(home.join(".local").join("bin"));
     dirs.extend(system_dirs.iter().cloned());
     let names: &[&str] = if cfg!(windows) {
-        &["agy.exe", "agy.cmd", "agy"]
+        // 只认真正的二进制：`agy.cmd`/`agy` 是启动器脚本（npm 式 shim），CLI 卸载后残留的
+        // 脚本会把客户端文件重新下载回来，既不能当成 agy 还装着，更不能由 CC Switch 拉起。
+        &["agy.exe"]
     } else {
         &["agy"]
     };
@@ -415,11 +1212,27 @@ fn is_real_binary(path: &Path) -> bool {
 }
 
 /// 在登录 shell 里 `command -v agy`，限时 2 秒，避免用户的 rc 文件卡住界面。
+/// 只在 `.zshrc` / `.bashrc` 里加了 PATH 时，非交互登录 shell 看不到，仅对 zsh / bash 再试一次交互登录 shell。
 fn login_shell_agy() -> Option<PathBuf> {
-    use std::process::Stdio;
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty())?;
+    login_shell_agy_in(&shell)
+}
+
+fn login_shell_agy_in(shell: &str) -> Option<PathBuf> {
+    if let Some(found) = probe_shell_agy(shell, &["-l", "-c", "command -v agy"]) {
+        return Some(found);
+    }
+    let base = Path::new(shell).file_name().and_then(|n| n.to_str());
+    if matches!(base, Some("zsh" | "bash")) {
+        return probe_shell_agy(shell, &["-l", "-i", "-c", "command -v agy"]);
+    }
+    None
+}
+
+fn probe_shell_agy(shell: &str, args: &[&str]) -> Option<PathBuf> {
+    use std::process::Stdio;
     let mut child = Command::new(shell)
-        .args(["-l", "-c", "command -v agy"])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -440,8 +1253,14 @@ fn login_shell_agy() -> Option<PathBuf> {
     }
     let output = child.wait_with_output().ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
-    let path = PathBuf::from(text.lines().rev().find(|l| !l.trim().is_empty())?.trim());
-    path.is_absolute().then_some(path)
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .find_map(|line| {
+            let path = PathBuf::from(line);
+            path.is_absolute().then_some(path)
+        })
 }
 
 /// 撤掉 #8268 测试版装的启动器：`bin/agy` 包装脚本、带 Key 的 `env` 文件和各 shell
@@ -544,8 +1363,46 @@ mod legacy {
 mod tests {
     use super::*;
 
-    fn projection(settings: Value) -> AgyProjection {
-        AgyProjection::of(&settings)
+    #[test]
+    fn windows_dirs_include_desktop_installer_bin_after_install_script_dir() {
+        let home = Path::new("/home/me");
+        assert_eq!(
+            windows_agy_dirs(Some(PathBuf::from("/local")), home),
+            vec![
+                PathBuf::from("/local/agy/bin"),
+                PathBuf::from("/home/me/.gemini/bin")
+            ]
+        );
+        assert_eq!(
+            windows_agy_dirs(None, home),
+            vec![PathBuf::from("/home/me/.gemini/bin")]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_resolver_ignores_launcher_script_residue() {
+        // 卸载 agy.exe 后残留的 `agy.cmd`/`agy` 启动器脚本不算 agy：跑它会尝试恢复客户端文件
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let shim_dir = tmp.path().join("shim");
+        fs::create_dir_all(&shim_dir).unwrap();
+        fs::write(shim_dir.join("agy.cmd"), "@echo off\r\nbootstrap\r\n").unwrap();
+        fs::write(shim_dir.join("agy"), "node entry").unwrap();
+        let path = std::env::join_paths([&shim_dir]).unwrap();
+        assert_eq!(resolve_real_agy(&path, &home, &[], false), None);
+    }
+
+    #[test]
+    fn unix_dirs_include_desktop_bin_after_system_dirs() {
+        assert_eq!(
+            unix_agy_dirs(Path::new("/home/me")),
+            vec![
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/local/bin"),
+                PathBuf::from("/home/me/.gemini/bin")
+            ]
+        );
     }
 
     fn patched(patch: &JsonPatch, before: &str) -> Value {
@@ -556,16 +1413,12 @@ mod tests {
     }
 
     #[test]
-    fn key_profile_patch_sets_key_mode_and_the_card_model() {
-        let p = projection(json!({
-            "env":{"GEMINI_API_KEY":"fixture","GOOGLE_GEMINI_BASE_URL":"https://example.test"},
-            "config":{"model":{"name":"Gemini 3.1 Pro (High)"}}
-        }));
-        let doc = patched(&key_profile_patch(&p), r#"{"theme":"dark"}"#);
-        assert_eq!(doc["modelProvider"], "gemini");
-        assert_eq!(doc["model"], "Gemini 3.1 Pro (High)");
-        assert_eq!(doc["theme"], "dark");
-        assert!(!serde_json::to_string(&doc).unwrap().contains("fixture"));
+    fn key_profile_patch_drops_the_legacy_key_mode_and_display_model() {
+        let doc = patched(
+            &key_profile_patch(),
+            r#"{"theme":"dark","modelProvider":"gemini","model":"Gemini 3.1 Pro (High)"}"#,
+        );
+        assert_eq!(doc, json!({"theme": "dark"}));
     }
 
     #[test]
@@ -588,6 +1441,245 @@ mod tests {
             format!("ab-{:016x}", fnv1a(b"a/b"))
         );
         assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
+    }
+
+    #[test]
+    fn config_dir_and_status_fall_back_to_desktop_and_shared_customizations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cli = tmp.path().join("antigravity-cli");
+        let desktop = tmp.path().join("antigravity");
+        let shared = tmp.path().join("config");
+
+        // Nothing exists yet.
+        let empty = resolve_config_status_in(&cli, &desktop, &shared);
+        assert!(!empty.exists);
+        assert_eq!(PathBuf::from(&empty.path), shared);
+        assert_eq!(resolve_config_dir_in(&cli, &desktop, &shared), shared);
+
+        // Desktop-only install without ~/.gemini/config yet.
+        fs::create_dir_all(&desktop).unwrap();
+        let desktop_only = resolve_config_status_in(&cli, &desktop, &shared);
+        assert!(desktop_only.exists);
+        assert_eq!(PathBuf::from(&desktop_only.path), desktop);
+        assert_eq!(resolve_config_dir_in(&cli, &desktop, &shared), desktop);
+
+        // Desktop + shared ~/.gemini/config (normal desktop install).
+        fs::create_dir_all(&shared).unwrap();
+        let desktop_with_shared = resolve_config_status_in(&cli, &desktop, &shared);
+        assert!(desktop_with_shared.exists);
+        assert_eq!(PathBuf::from(&desktop_with_shared.path), shared);
+        assert_eq!(resolve_config_dir_in(&cli, &desktop, &shared), shared);
+
+        // Once CLI settings.json exists, CLI takes precedence.
+        fs::create_dir_all(&cli).unwrap();
+        fs::write(cli.join("settings.json"), "{}").unwrap();
+        let cli_present = resolve_config_status_in(&cli, &desktop, &shared);
+        assert!(cli_present.exists);
+        assert_eq!(PathBuf::from(&cli_present.path), cli);
+        assert_eq!(resolve_config_dir_in(&cli, &desktop, &shared), cli);
+    }
+
+    #[test]
+    fn config_status_recognizes_shared_customizations_without_cli_or_desktop_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cli = tmp.path().join("antigravity-cli");
+        let desktop = tmp.path().join("antigravity");
+        let shared = tmp.path().join("config");
+
+        // Empty shared directory alone does not count as configured.
+        fs::create_dir_all(&shared).unwrap();
+        assert!(!resolve_config_status_in(&cli, &desktop, &shared).exists);
+
+        // A managed file inside ~/.gemini/config counts as configured.
+        fs::write(shared.join("mcp_config.json"), "{}").unwrap();
+        let status = resolve_config_status_in(&cli, &desktop, &shared);
+        assert!(status.exists);
+        assert_eq!(PathBuf::from(&status.path), shared);
+    }
+
+    #[test]
+    fn windows_desktop_detection_matches_registry_and_ignores_ide_or_stale_entries() {
+        assert!(is_agy_desktop_display_name("Antigravity"));
+        assert!(is_agy_desktop_display_name("Antigravity 2.34.0"));
+        assert!(is_agy_desktop_display_name("Antigravity v2.34.0"));
+        assert!(is_agy_desktop_display_name("Antigravity Desktop"));
+        assert!(!is_agy_desktop_display_name("Antigravity IDE"));
+        assert!(!is_agy_desktop_display_name("Antigravity IDE 1.0.0"));
+        assert!(!is_agy_desktop_display_name("Antigravity CLI"));
+        assert!(!is_agy_desktop_display_name("Other App"));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let custom_dir = tmp.path().join("custom");
+        fs::create_dir_all(&custom_dir).unwrap();
+        let custom_exe = custom_dir.join("Antigravity.exe");
+        fs::write(&custom_exe, b"mz").unwrap();
+        let ide_dir = tmp.path().join("ide");
+        fs::create_dir_all(ide_dir.join("resources/app")).unwrap();
+        let ide_exe = ide_dir.join("Antigravity.exe");
+        fs::write(&ide_exe, b"mz").unwrap();
+        fs::write(ide_dir.join("resources/app/product.json"), "{}").unwrap();
+        let stale_exe = tmp.path().join("gone").join("Antigravity.exe");
+
+        let entries = vec![
+            WindowsUninstallEntry {
+                display_name: "Antigravity IDE 1.0.0".into(),
+                display_version: Some("1.0.0".into()),
+                display_icon: Some(format!("{},0", custom_exe.display())),
+                install_location: None,
+                uninstall_string: None,
+            },
+            WindowsUninstallEntry {
+                display_name: "Antigravity".into(),
+                display_version: Some("1.9.0".into()),
+                display_icon: Some(format!("{},0", ide_exe.display())),
+                install_location: None,
+                uninstall_string: None,
+            },
+            WindowsUninstallEntry {
+                display_name: "Antigravity 2.33.0".into(),
+                display_version: Some("2.33.0".into()),
+                display_icon: Some(format!("{},0", stale_exe.display())),
+                install_location: None,
+                uninstall_string: None,
+            },
+            WindowsUninstallEntry {
+                display_name: "Antigravity 2.34.0".into(),
+                display_version: None,
+                display_icon: Some(format!("\"{}\",0", custom_exe.display())),
+                install_location: None,
+                uninstall_string: None,
+            },
+        ];
+
+        assert_eq!(
+            detect_windows_desktop(&entries, &[]),
+            Some((custom_exe.clone(), Some("2.34.0".into())))
+        );
+
+        // VS Code IDE installation (with resources/app/product.json) must not match Desktop.
+        assert_eq!(detect_windows_desktop(&entries[1..2], &[ide_exe]), None);
+
+        // Stale registry entry alone (no standard exe) must not report installed,
+        // and must not pollute standard_exe fallback with a stale version.
+        assert_eq!(detect_windows_desktop(&entries[2..3], &[]), None);
+        assert_eq!(
+            detect_windows_desktop(&entries[2..3], std::slice::from_ref(&custom_exe)),
+            Some((custom_exe.clone(), None))
+        );
+
+        // Standard exe fallback works without registry entry, and inherits version only from
+        // pathless registry entries.
+        let pathless_entry = WindowsUninstallEntry {
+            display_name: "Antigravity 2.34.0".into(),
+            display_version: Some("2.34.0".into()),
+            display_icon: None,
+            install_location: None,
+            uninstall_string: None,
+        };
+        assert_eq!(
+            detect_windows_desktop(&[], std::slice::from_ref(&custom_exe)),
+            Some((custom_exe.clone(), None))
+        );
+        assert_eq!(
+            detect_windows_desktop(&[pathless_entry], std::slice::from_ref(&custom_exe)),
+            Some((custom_exe, Some("2.34.0".into())))
+        );
+    }
+
+    #[test]
+    fn macos_desktop_detection_reads_info_plist_and_ignores_missing_or_ide_bundles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("Missing.app");
+        let empty_bundle = tmp.path().join("Empty.app");
+        fs::create_dir_all(&empty_bundle).unwrap();
+        let ide_bundle = tmp.path().join("Antigravity-IDE.app");
+        fs::create_dir_all(ide_bundle.join("Contents/Resources/app")).unwrap();
+        fs::write(
+            ide_bundle.join("Contents/Info.plist"),
+            "<plist><dict><key>CFBundleShortVersionString</key><string>1.0.0</string></dict></plist>",
+        )
+        .unwrap();
+        fs::write(ide_bundle.join("Contents/Resources/app/product.json"), "{}").unwrap();
+        let bundle = tmp.path().join("Antigravity.app");
+        fs::create_dir_all(bundle.join("Contents")).unwrap();
+        fs::write(
+            bundle.join("Contents/Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Antigravity</string>
+  <key>CFBundleShortVersionString</key>
+  <string>2.34.0</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            detect_macos_desktop(&[missing, empty_bundle, ide_bundle, bundle.clone()]),
+            Some((bundle, Some("2.34.0".into())))
+        );
+        assert_eq!(parse_info_plist_version("bplist00..."), None);
+    }
+
+    #[test]
+    fn linux_desktop_detection_prefers_electron_binary_and_ignores_ide_or_cli() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cli_dir = tmp.path().join("usr-bin");
+        let cli_bin = cli_dir.join("antigravity");
+        fs::create_dir_all(&cli_dir).unwrap();
+        fs::write(&cli_bin, "#!/bin/sh\n").unwrap();
+
+        let ide_dir = tmp.path().join("ide-antigravity");
+        let ide_bin = ide_dir.join("antigravity");
+        fs::create_dir_all(ide_dir.join("resources/app")).unwrap();
+        fs::write(&ide_bin, "#!/bin/sh\n").unwrap();
+        fs::write(ide_dir.join("resources/app.asar"), b"asar").unwrap();
+        fs::write(ide_dir.join("resources/app/product.json"), "{}").unwrap();
+
+        let app_dir = tmp.path().join("opt-antigravity");
+        let bin = app_dir.join("antigravity");
+        fs::create_dir_all(app_dir.join("resources/app")).unwrap();
+        fs::write(&bin, "#!/bin/sh\n").unwrap();
+        fs::write(app_dir.join("resources/app.asar"), b"asar").unwrap();
+        fs::write(
+            app_dir.join("resources/app/package.json"),
+            r#"{"name":"antigravity","version":"2.34.0"}"#,
+        )
+        .unwrap();
+
+        let ide_user_data = tmp.path().join("config-ide");
+        fs::create_dir_all(ide_user_data.join("User")).unwrap();
+        fs::write(ide_user_data.join("Preferences"), "{}").unwrap();
+        fs::write(ide_user_data.join("app_storage.json"), "{}").unwrap();
+        fs::write(ide_user_data.join("User/settings.json"), "{}").unwrap();
+
+        let user_data = tmp.path().join("config-antigravity");
+        fs::create_dir_all(&user_data).unwrap();
+        fs::write(user_data.join("Preferences"), "{}").unwrap();
+
+        // Bare CLI binary, VS Code IDE binary, IDE user-data, and Preferences-only dir do not count.
+        assert_eq!(
+            detect_linux_desktop(
+                &[cli_bin.clone(), ide_bin.clone()],
+                &[ide_user_data.clone(), user_data.clone()],
+            ),
+            None
+        );
+
+        // Electron desktop binary wins and reads package.json version when present.
+        assert_eq!(
+            detect_linux_desktop(
+                &[cli_bin, ide_bin, bin.clone()],
+                &[ide_user_data.clone(), user_data.clone()],
+            ),
+            Some((bin, Some("2.34.0".into())))
+        );
+
+        // AppImage fallback via Antigravity Desktop's app_storage.json marker.
+        fs::write(user_data.join("app_storage.json"), "{}").unwrap();
+        assert_eq!(
+            detect_linux_desktop(&[], &[ide_user_data, user_data.clone()]),
+            Some((user_data, None))
+        );
     }
 }
 
@@ -659,7 +1751,7 @@ mod integration_tests {
 
     #[test]
     #[serial]
-    fn cards_never_write_the_real_settings_credentials_or_shell_files() {
+    fn cards_switch_only_the_gateway_block() {
         use crate::services::ProviderService;
         let home = HomeGuard::new();
         fs::create_dir_all(agy_dir()).unwrap();
@@ -668,6 +1760,13 @@ mod integration_tests {
         // Sibling Gemini files are never targets either.
         let sibling = home.path().join(".gemini/settings.json");
         fs::write(&sibling, "{\"keep\":true}").unwrap();
+        // The desktop app and the plugin system share config.json.
+        fs::create_dir_all(customizations_dir()).unwrap();
+        fs::write(
+            gateway_config_path(),
+            r#"{"plugins":{"a":1},"userSettings":{"enableAdc":true}}"#,
+        )
+        .unwrap();
         let db = Arc::new(Database::memory().unwrap());
         let state = AppState::new(db.clone());
         let login = provider(
@@ -676,28 +1775,53 @@ mod integration_tests {
             true,
         );
         let relay = relay("relay");
-        for row in [&login, &relay] {
-            assert!(ProviderService::add(&state, AppType::Agy, row.clone(), true).unwrap());
-            let error = ProviderService::switch(&state, AppType::Agy, &row.id).unwrap_err();
-            assert!(error.to_string().contains("Open terminal"), "{error}");
-        }
+        // The first card becomes current; later cards are only saved.
+        assert!(ProviderService::add(&state, AppType::Agy, login.clone(), true).unwrap());
+        assert!(ProviderService::add(&state, AppType::Agy, relay.clone(), true).unwrap());
         assert_eq!(
             provider_for(&db, &AppType::Agy, Purpose::Direct).unwrap(),
-            None
+            Some("login".into())
         );
+        assert!(read_json(&gateway_config_path()).get("gateway").is_none());
 
-        // A pointer left by an older version is neither re-applied by a full
-        // sync nor a reason to refuse deleting the card.
-        db.set_current_provider(&AppType::Agy, "login").unwrap();
-        if let Err(error) = ProviderService::sync_current_to_live(&state) {
-            assert!(!error.to_string().contains("provider/agy"), "{error}");
-        }
-        ProviderService::delete(&state, AppType::Agy, "login").unwrap();
+        ProviderService::switch(&state, AppType::Agy, "relay").unwrap();
+        let live = read_json(&gateway_config_path());
+        assert_eq!(live["plugins"], json!({"a": 1}));
+        assert_eq!(live["userSettings"], json!({"enableAdc": true}));
+        assert_eq!(live["gateway"]["url"], "https://example.test");
+        assert_eq!(live["gateway"]["apiKey"], "fixture");
+        assert_eq!(
+            provider_for(&db, &AppType::Agy, Purpose::Direct).unwrap(),
+            Some("relay".into())
+        );
+        assert!(live_gateway_enabled());
+        // The current card can't be deleted.
+        assert!(ProviderService::delete(&state, AppType::Agy, "relay").is_err());
 
-        prepare_launch(&relay.id, &relay.settings_config).unwrap();
+        ProviderService::switch(&state, AppType::Agy, "login").unwrap();
+        assert_eq!(
+            read_json(&gateway_config_path()),
+            json!({"plugins":{"a":1},"userSettings":{"enableAdc":true}})
+        );
+        assert!(!live_gateway_enabled());
+        ProviderService::delete(&state, AppType::Agy, "relay").unwrap();
+
+        // Neither agy's own settings nor the Gemini CLI files are touched, and the key
+        // only ever lived in config.json (0600) and the database.
         assert_eq!(fs::read_to_string(settings_path()).unwrap(), original);
         assert_eq!(fs::read_to_string(&sibling).unwrap(), "{\"keep\":true}");
+        assert_eq!(
+            fs::metadata(gateway_config_path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
         for file in walk(home.path()) {
+            if file.starts_with(crate::config::get_home_dir().join(".cc-switch")) {
+                continue;
+            }
             let text = fs::read(&file).unwrap_or_default();
             assert!(
                 !String::from_utf8_lossy(&text).contains("fixture"),
@@ -714,62 +1838,88 @@ mod integration_tests {
 
     #[test]
     #[serial]
-    fn key_launch_prepares_a_private_profile_linked_to_shared_config() {
+    fn key_launch_prepares_a_private_profile_with_its_own_gateway() {
         let _home = HomeGuard::new();
         let shared = customizations_dir();
-        fs::create_dir_all(&shared).unwrap();
+        fs::create_dir_all(shared.join("skills")).unwrap();
         fs::write(shared.join("mcp_config.json"), "{}").unwrap();
+        // The live file points at another card; the terminal must not inherit it.
+        fs::write(
+            shared.join("config.json"),
+            r#"{"plugins":{"a":1},"gateway":{"enabled":true,"url":"https://other.test","apiKey":"other","customHeaders":{"x-goog-api-key":"other"}},"models":{"list":[{"modelId":"o"}]}}"#,
+        )
+        .unwrap();
         let row = relay("relay");
+        let dir = key_profile_dir("relay");
+        // An older version linked the whole config directory.
+        fs::create_dir_all(&dir).unwrap();
+        create_dir_link(&shared, &dir.join("config")).unwrap();
+        fs::create_dir_all(dir.join("antigravity-cli")).unwrap();
+        fs::write(
+            dir.join("antigravity-cli/settings.json"),
+            r#"{"modelProvider":"gemini","model":"Gemini 3.1 Pro (High)","trustedWorkspaces":["/w"]}"#,
+        )
+        .unwrap();
 
         let launch = prepare_launch(&row.id, &row.settings_config).unwrap();
-        let dir = key_profile_dir("relay");
         assert_eq!(launch.gemini_dir.as_deref(), Some(dir.as_path()));
+        // Keys never travel in the environment; exported gateway variables are cleared.
+        assert!(launch.env.iter().all(|(_, value)| value.is_none()));
+        assert!(launch
+            .env
+            .iter()
+            .any(|(name, _)| *name == "AGY_LLM_GATEWAY_HEADERS"));
+
+        let settings = read_json(&dir.join("antigravity-cli/settings.json"));
+        assert_eq!(settings, json!({"trustedWorkspaces": ["/w"]}));
+        let config = dir.join("config");
+        assert!(!fs::symlink_metadata(&config)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert_eq!(
-            launch.env,
-            vec![
-                ("GEMINI_API_KEY", Some("fixture".to_string())),
-                (
-                    "GOOGLE_GEMINI_BASE_URL",
-                    Some("https://example.test".to_string())
-                ),
-            ]
+            fs::read_link(config.join("mcp_config.json")).unwrap(),
+            shared.join("mcp_config.json")
         );
-        let private = dir.join("antigravity-cli/settings.json");
-        let doc = read_json(&private);
-        assert_eq!(doc["modelProvider"], "gemini");
-        assert_eq!(doc["model"], "Gemini 3.1 Pro (High)");
         assert_eq!(
-            fs::metadata(&private).unwrap().permissions().mode() & 0o777,
+            fs::read_link(config.join("skills")).unwrap(),
+            shared.join("skills")
+        );
+        let own = read_json(&config.join("config.json"));
+        assert_eq!(own["plugins"], json!({"a": 1}));
+        assert_eq!(own["gateway"]["url"], "https://example.test");
+        assert_eq!(own["gateway"]["apiKey"], "fixture");
+        assert_eq!(
+            own["gateway"]["customHeaders"],
+            json!({"x-goog-api-key": "fixture"})
+        );
+        assert!(own.get("models").is_none());
+        assert_eq!(
+            fs::metadata(config.join("config.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
             0o600
         );
-        assert!(!String::from_utf8_lossy(&fs::read(&private).unwrap()).contains("fixture"));
-        assert_eq!(fs::read_link(dir.join("config")).unwrap(), shared);
-        assert!(dir.join("config/mcp_config.json").is_file());
+        // The shared file still belongs to the other card.
+        assert_eq!(
+            read_json(&shared.join("config.json"))["gateway"]["apiKey"],
+            "other"
+        );
+
         // The global prompt lives in the shared customization root, so the
-        // private profile loads it too.
+        // private profile loads it too (linked on the next launch).
         let prompt = crate::prompt_files::prompt_file_path(&AppType::Agy).unwrap();
         assert_eq!(prompt, shared.join("AGENTS.md"));
         fs::write(&prompt, "rules").unwrap();
+        fs::remove_file(shared.join("mcp_config.json")).unwrap();
+        prepare_launch(&row.id, &row.settings_config).unwrap();
         assert_eq!(
-            fs::read_to_string(dir.join("config/AGENTS.md")).unwrap(),
+            fs::read_to_string(config.join("AGENTS.md")).unwrap(),
             "rules"
         );
-
-        // agy's own keys in the private settings survive later launches; a key
-        // without an endpoint must clear any endpoint the user's shell exported.
-        let mut doc = read_json(&private);
-        doc["trustedWorkspaces"] = json!(["/w"]);
-        fs::write(&private, serde_json::to_vec(&doc).unwrap()).unwrap();
-        let google = provider(
-            "relay",
-            json!({"env":{"GEMINI_API_KEY":"fixture"},"config":{}}),
-            false,
-        );
-        let launch = prepare_launch(&google.id, &google.settings_config).unwrap();
-        assert_eq!(launch.env[1], ("GOOGLE_GEMINI_BASE_URL", None));
-        let doc = read_json(&private);
-        assert_eq!(doc["trustedWorkspaces"][0], "/w");
-        assert!(doc.get("model").is_none());
+        assert!(fs::symlink_metadata(config.join("mcp_config.json")).is_err());
     }
 
     #[test]
@@ -831,6 +1981,51 @@ mod integration_tests {
 
     #[test]
     #[serial]
+    fn live_gateway_is_imported_as_the_current_key_card() {
+        let _home = HomeGuard::new();
+        fs::create_dir_all(customizations_dir()).unwrap();
+        fs::write(
+            gateway_config_path(),
+            r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"fixture","wireProtocol":"openai","customHeaders":{"x-goog-api-key":"fixture","X-Team":"dev"}},"models":{"defaultModelId":"b","list":[{"modelId":"a"},{"modelId":"b","displayName":"Bee","maxTokens":200000,"maxOutputTokens":32000,"supportsThinking":true}]},"caCertPath":"/ca.pem"}"#,
+        )
+        .unwrap();
+        let db = Arc::new(Database::memory().unwrap());
+        let state = AppState::new(db.clone());
+        assert!(
+            crate::services::ProviderService::import_default_config(&state, AppType::Agy).unwrap()
+        );
+        let row = db
+            .get_provider_by_id("default", &AppType::Agy)
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.category.as_deref(), Some("custom"));
+        assert_eq!(
+            row.settings_config,
+            json!({
+                "env": {"GEMINI_API_KEY": "fixture", "GOOGLE_GEMINI_BASE_URL": "https://relay.test"},
+                "config": {},
+                "gateway": {
+                    "wireProtocol": "openai",
+                    "customHeaders": {"x-goog-api-key": "fixture", "X-Team": "dev"},
+                    "models": ["a", "b"],
+                    "defaultModel": "b",
+                    "modelOptions": {"b": {"displayName": "Bee", "maxTokens": 200000,
+                                           "maxOutputTokens": 32000, "supportsThinking": true}},
+                    "caCertPath": "/ca.pem",
+                },
+            })
+        );
+        // Re-projecting the imported card leaves the file as it was.
+        let before = fs::read(gateway_config_path()).unwrap();
+        crate::services::ProviderService::sync_current_to_live(&state).unwrap();
+        assert_eq!(
+            read_json(&gateway_config_path()),
+            serde_json::from_slice::<Value>(&before).unwrap()
+        );
+    }
+
+    #[test]
+    #[serial]
     fn existing_empty_agy_settings_are_not_imported() {
         let _home = HomeGuard::new();
         fs::create_dir_all(agy_dir()).unwrap();
@@ -854,6 +2049,20 @@ mod integration_tests {
             fs::read_to_string(settings_path()).unwrap(),
             r#"{"theme":"dark"}"#
         );
+    }
+
+    #[test]
+    #[serial]
+    fn missing_agy_settings_import_nothing_without_an_error() {
+        // Only the desktop app installed: agy CLI never wrote settings.json.
+        let _home = HomeGuard::new();
+        assert!(!settings_path().exists());
+        let db = Arc::new(Database::memory().unwrap());
+        let state = AppState::new(db.clone());
+        assert!(
+            !crate::services::ProviderService::import_default_config(&state, AppType::Agy).unwrap()
+        );
+        assert!(db.get_all_providers(&AppType::Agy).unwrap().is_empty());
     }
 
     #[test]
@@ -1007,6 +2216,26 @@ mod integration_tests {
     }
 
     #[test]
+    fn resolver_finds_desktop_only_agy_in_gemini_bin() {
+        // 只装了桌面版：agy 在 ~/.gemini/bin，GUI 的 PATH 里没有（#10162）。
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let gui_path = std::ffi::OsString::from("/usr/bin:/bin:/usr/sbin:/sbin");
+        let dirs = vec![home.join(".gemini").join("bin")];
+        let desktop = fake_agy(&dirs[0]);
+        assert_eq!(
+            resolve_real_agy(&gui_path, &home, &dirs, false),
+            Some(desktop)
+        );
+        // 另装了 CLI 时官方位置 ~/.local/bin 优先。
+        let local = fake_agy(&home.join(".local/bin"));
+        assert_eq!(
+            resolve_real_agy(&gui_path, &home, &dirs, false),
+            Some(local)
+        );
+    }
+
+    #[test]
     fn resolver_skips_legacy_wrappers_and_non_executables() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
@@ -1025,5 +2254,66 @@ mod integration_tests {
         let real = fake_agy(&real_dir);
         let path = std::env::join_paths([&wrapper_dir, &plain, &real_dir]).unwrap();
         assert_eq!(resolve_real_agy(&path, &home, &[], false), Some(real));
+    }
+
+    #[test]
+    fn login_shell_falls_back_to_interactive_for_zsh_and_bash_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zsh = tmp.path().join("zsh");
+        let sh = tmp.path().join("sh");
+        let agy = fake_agy(&tmp.path().join("custom"));
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = \"-l\" ] && [ \"$2\" = \"-i\" ]; then\n  echo 'welcome'\n  printf '%s\\n' '{}'\n  exit 0\nfi\nexit 1\n",
+            agy.display()
+        );
+        for bin in [&zsh, &sh] {
+            fs::write(bin, &script).unwrap();
+            fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(login_shell_agy_in(&zsh.to_string_lossy()), Some(agy));
+        assert_eq!(login_shell_agy_in(&sh.to_string_lossy()), None);
+    }
+
+    #[test]
+    #[serial]
+    fn background_command_disables_auto_update_and_injects_global_proxy() {
+        use std::collections::HashMap;
+        use std::ffi::OsString;
+
+        struct ProxyGuard(Option<String>);
+        impl Drop for ProxyGuard {
+            fn drop(&mut self) {
+                let _ = crate::proxy::http_client::apply_proxy(self.0.as_deref());
+            }
+        }
+
+        let _guard = ProxyGuard(crate::proxy::http_client::get_current_proxy_url());
+        let env_map = |cmd: &tokio::process::Command| -> HashMap<OsString, Option<OsString>> {
+            cmd.as_std()
+                .get_envs()
+                .map(|(k, v)| (k.to_os_string(), v.map(|s| s.to_os_string())))
+                .collect()
+        };
+
+        crate::proxy::http_client::apply_proxy(None).unwrap();
+        let direct = env_map(&background_command(Path::new("agy")));
+        assert_eq!(
+            direct.get(std::ffi::OsStr::new("AGY_CLI_DISABLE_AUTO_UPDATE")),
+            Some(&Some(OsString::from("true")))
+        );
+        assert!(!direct.contains_key(std::ffi::OsStr::new("HTTPS_PROXY")));
+
+        crate::proxy::http_client::apply_proxy(Some("http://127.0.0.1:7890")).unwrap();
+        let proxied = env_map(&background_command(Path::new("agy")));
+        assert_eq!(
+            proxied.get(std::ffi::OsStr::new("AGY_CLI_DISABLE_AUTO_UPDATE")),
+            Some(&Some(OsString::from("true")))
+        );
+        for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+            assert_eq!(
+                proxied.get(std::ffi::OsStr::new(key)),
+                Some(&Some(OsString::from("http://127.0.0.1:7890")))
+            );
+        }
     }
 }

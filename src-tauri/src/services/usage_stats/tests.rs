@@ -492,6 +492,153 @@ fn test_matching_proxy_log_matches_codex_request_model_alias() -> Result<(), App
 }
 
 #[test]
+fn test_matching_proxy_log_matches_claude_request_model_after_response_rewrite(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    insert_usage_log(
+        &conn,
+        "claude-proxy-rewritten",
+        "claude",
+        "provider-cpa",
+        "grok-4.5-build-free",
+        "proxy",
+        1_000,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.02",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["claude-fable-5", "claude-proxy-rewritten"],
+    )?;
+
+    let key = DedupKey {
+        app_type: "claude",
+        data_source: "session_log",
+        model: "claude-fable-5",
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_read_tokens: 10,
+        cache_creation_tokens: 5,
+        created_at: 1_005,
+    };
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+    assert!(should_skip_session_insert(
+        &conn,
+        "session:msg_rewritten",
+        &key
+    )?);
+
+    // 无效 request_model（空或 unknown）不能放宽匹配
+    for invalid_request_model in [
+        None,
+        Some(""),
+        Some("  "),
+        Some("unknown"),
+        Some(" UNKNOWN "),
+    ] {
+        conn.execute(
+            "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+            params![invalid_request_model, "claude-proxy-rewritten"],
+        )?;
+        assert!(!has_matching_proxy_usage_log(&conn, &key)?);
+    }
+
+    // 恢复后验证读路径去重过滤（effective_usage_log_filter）也同样命中
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["claude-fable-5", "claude-proxy-rewritten"],
+    )?;
+    insert_usage_log(
+        &conn,
+        "session:msg_rewritten",
+        "claude",
+        "session_log",
+        "claude-fable-5",
+        "session_log",
+        1_005,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.05",
+    )?;
+    let filter = effective_usage_log_filter("l");
+    let visible_count: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM proxy_request_logs l WHERE {filter}"),
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(visible_count, 1);
+
+    // 若代理行自身已携带 session:{message_id} 主键，则不同 message_id 的独立直连请求不应被别名启发式误去重
+    conn.execute("DELETE FROM proxy_request_logs", [])?;
+    insert_usage_log(
+        &conn,
+        "session:msg_proxied",
+        "claude",
+        "provider-cpa",
+        "grok-4.5-build-free",
+        "proxy",
+        2_000,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.02",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["claude-fable-5", "session:msg_proxied"],
+    )?;
+    let distinct_native = DedupKey {
+        created_at: 2_005,
+        ..key
+    };
+    assert!(!has_matching_proxy_usage_log(&conn, &distinct_native)?);
+    assert!(should_skip_session_insert(
+        &conn,
+        "session:msg_proxied",
+        &distinct_native
+    )?);
+    assert!(!should_skip_session_insert(
+        &conn,
+        "session:msg_native",
+        &distinct_native
+    )?);
+
+    insert_usage_log(
+        &conn,
+        "session:msg_native",
+        "claude",
+        "session_log",
+        "claude-fable-5",
+        "session_log",
+        2_005,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.05",
+    )?;
+    let distinct_visible: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM proxy_request_logs l WHERE {filter}"),
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(distinct_visible, 2);
+
+    Ok(())
+}
+
+#[test]
 fn test_matching_proxy_log_matches_codex_prefix_model() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);
@@ -2323,6 +2470,21 @@ fn test_effective_usage_dedup_prefers_proxy_for_session_sources() -> Result<(), 
     assert!(provider_stats
         .iter()
         .any(|stat| stat.provider_id == "_codex_session" && stat.request_count == 1));
+    // 各供应商命中率的分子分母加起来等于指标卡：60 / 682
+    assert_eq!(
+        provider_stats
+            .iter()
+            .map(|stat| stat.cache_read_tokens)
+            .sum::<u64>(),
+        60
+    );
+    assert_eq!(
+        provider_stats
+            .iter()
+            .map(|stat| stat.cacheable_input_tokens)
+            .sum::<u64>(),
+        682
+    );
     assert!(!provider_stats
         .iter()
         .any(|stat| stat.provider_id == "_gemini_session"));
@@ -2337,6 +2499,21 @@ fn test_effective_usage_dedup_prefers_proxy_for_session_sources() -> Result<(), 
             .map(|stat| stat.request_count)
             .sum::<u64>(),
         4
+    );
+    // 各模型命中率的分子分母加起来等于指标卡：60 / 682
+    assert_eq!(
+        model_stats
+            .iter()
+            .map(|stat| stat.cache_read_tokens)
+            .sum::<u64>(),
+        60
+    );
+    assert_eq!(
+        model_stats
+            .iter()
+            .map(|stat| stat.cacheable_input_tokens)
+            .sum::<u64>(),
+        682
     );
 
     let logs = db.get_request_logs(&LogFilters::default(), 0, 10)?;
@@ -2739,8 +2916,8 @@ fn test_stats_first_token_median_only_counts_successful_proxy_streams() -> Resul
     let p1 = providers.iter().find(|s| s.provider_id == "p1").unwrap();
     // 会话日志两条：50 和 3000
     assert_eq!(p1.est_first_token_median_ms, Some(1_525));
-    // 会话日志推出来的首字不算精确速度：进速度的只有路由的 a、b、c、err 四条
-    assert_eq!(p1.speed_output_tokens, 2_000);
+    // 会话日志推出来的首字与失败请求（err, status 500）都不算精确速度：只计 a、b、c 三条
+    assert_eq!(p1.speed_output_tokens, 1_500);
 
     let models = db.get_model_stats(None, None, None, None, None)?;
     let median_of = |m: &str| {
@@ -2923,6 +3100,149 @@ fn test_get_provider_stats_speed_sums_only_eligible_requests() -> Result<(), App
 }
 
 #[test]
+fn test_speed_sums_skip_failed_requests_and_bursts() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        let insert = |id: &str,
+                      provider: &str,
+                      model: &str,
+                      output: i64,
+                      latency: i64,
+                      first: Option<i64>,
+                      status: i64,
+                      source: &str| {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, total_cost_usd,
+                        latency_ms, first_token_ms, status_code, created_at, data_source
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    id, provider, "claude", model, 10, output, "0", latency, first, status, 1000,
+                    source
+                ],
+            )
+        };
+        // Included: 3 normal ~100 tok/s proxy streams + 1 slow 120s stream (2 tok/s)
+        insert("norm-1", "p1", "m1", 200, 2_500, Some(500), 200, "proxy")?;
+        insert("norm-2", "p1", "m1", 200, 2_500, Some(500), 200, "proxy")?;
+        insert("norm-3", "p1", "m1", 200, 2_500, Some(500), 200, "proxy")?;
+        insert(
+            "stalled",
+            "p1",
+            "m1",
+            240,
+            121_000,
+            Some(1_000),
+            200,
+            "proxy",
+        )?;
+        // Excluded: failed status_code = 500
+        insert("err-500", "p1", "m1", 500, 6_000, Some(1_000), 500, "proxy")?;
+        // Excluded: exceeds SPEED_MAX_TPS (10_000 tok/s): 2000 tokens in 150ms = 13_333 tok/s
+        insert(
+            "super-burst",
+            "p1",
+            "m1",
+            2_000,
+            350,
+            Some(200),
+            200,
+            "proxy",
+        )?;
+        // Included: genuine fast short reply (e.g. Haiku tool call: ttft = 2500ms, gen = 600ms, 200 tok = 333 tok/s)
+        insert(
+            "fast-short-ok",
+            "p1",
+            "m1",
+            200,
+            3_100,
+            Some(2_500),
+            200,
+            "proxy",
+        )?;
+
+        // Session logs for p2 / m2:
+        // Included: 2 normal (80, 120 tok/s) + 1 slow (2 tok/s)
+        insert(
+            "s-1",
+            "_session",
+            "m2",
+            800,
+            10_000,
+            None,
+            200,
+            "session_log",
+        )?;
+        insert(
+            "s-2",
+            "_session",
+            "m2",
+            1_200,
+            10_000,
+            None,
+            200,
+            "session_log",
+        )?;
+        insert(
+            "s-stall",
+            "_session",
+            "m2",
+            240,
+            120_000,
+            None,
+            200,
+            "session_log",
+        )?;
+        // Excluded session rows: non-2xx (499 aborted) & >10_000 tok/s burst
+        insert(
+            "s-err",
+            "_session",
+            "m2",
+            1_000,
+            10_000,
+            None,
+            499,
+            "session_log",
+        )?;
+        insert(
+            "s-burst",
+            "_session",
+            "m2",
+            20_000,
+            1_500,
+            None,
+            200,
+            "session_log",
+        )?;
+    }
+
+    let providers = db.get_provider_stats(None, None, None, None, None)?;
+    let p1 = providers.iter().find(|s| s.provider_id == "p1").unwrap();
+    assert_eq!(p1.speed_output_tokens, 1_040);
+    assert_eq!(p1.speed_generation_ms, 126_600);
+
+    let p2 = providers
+        .iter()
+        .find(|s| s.provider_id == "_session")
+        .unwrap();
+    assert_eq!(p2.est_speed_output_tokens, 2_240);
+    assert_eq!(p2.est_speed_duration_ms, 140_000);
+
+    let models = db.get_model_stats(None, None, None, None, None)?;
+    let m1 = models.iter().find(|s| s.model == "m1").unwrap();
+    assert_eq!(m1.speed_output_tokens, 1_040);
+    assert_eq!(m1.speed_generation_ms, 126_600);
+    let m2 = models.iter().find(|s| s.model == "m2").unwrap();
+    assert_eq!(m2.est_speed_output_tokens, 2_240);
+    assert_eq!(m2.est_speed_duration_ms, 140_000);
+
+    Ok(())
+}
+
+#[test]
 fn test_get_provider_stats_estimated_speed_sums_session_rows() -> Result<(), AppError> {
     let db = Database::memory()?;
 
@@ -2962,7 +3282,7 @@ fn test_get_provider_stats_estimated_speed_sums_session_rows() -> Result<(), App
 }
 
 #[test]
-fn test_agy_session_uses_exact_speed_and_first_token_stats() -> Result<(), AppError> {
+fn test_agy_session_includes_first_token_in_speed_duration() -> Result<(), AppError> {
     let db = Database::memory()?;
 
     {
@@ -2986,46 +3306,26 @@ fn test_agy_session_uses_exact_speed_and_first_token_stats() -> Result<(), AppEr
                 ],
             )
         };
-        // Antigravity 原生计时：扣除首字，使用精确流式生成窗口（>=100 tok 且生成窗>=100ms）
+        // Antigravity 原生 output_tokens 包含隐藏思考 token，而 first_token_ms 包含整段思考时间；
+        // 速度必须按完整 latency_ms（含首字时间）计算，否则思考后仅极短流式窗口会让速度严重虚高。
         insert(
-            "agy-long",
+            "agy-thinking",
             "_agy_session",
             "agy",
             "gemini-4-neon",
-            2_900,
-            69_000,
-            Some(43_000),
+            12_000,
+            100_000,
+            Some(99_850),
             "agy_session",
         )?;
         insert(
-            "agy-mid",
+            "agy-short",
             "_agy_session",
             "agy",
             "gemini-4-neon",
             150,
             38_000,
             Some(36_500),
-            "agy_session",
-        )?;
-        // 不计入精确速度，也不得回落到估算速度：输出 < 100 / 生成窗 < 100ms / 无计时
-        insert(
-            "agy-short",
-            "_agy_session",
-            "agy",
-            "gemini-4-neon",
-            90,
-            6_000,
-            Some(6_000),
-            "agy_session",
-        )?;
-        insert(
-            "agy-burst",
-            "_agy_session",
-            "agy",
-            "gemini-4-neon",
-            300,
-            5_050,
-            Some(5_000),
             "agy_session",
         )?;
         insert(
@@ -3038,7 +3338,6 @@ fn test_agy_session_uses_exact_speed_and_first_token_stats() -> Result<(), AppEr
             None,
             "agy_session",
         )?;
-        // 其余会话日志仍走含首字等待的估算口径
         insert(
             "codex-est",
             "_codex_session",
@@ -3056,35 +3355,25 @@ fn test_agy_session_uses_exact_speed_and_first_token_stats() -> Result<(), AppEr
         .iter()
         .find(|s| s.provider_id == "_agy_session")
         .expect("_agy_session");
-    assert_eq!(agy_provider.speed_output_tokens, 3_050);
-    assert_eq!(agy_provider.speed_generation_ms, 27_500);
-    // 有首字的 4 条：[5_000, 6_000, 36_500, 43_000] -> 中位数 (6_000 + 36_500) / 2
-    assert_eq!(agy_provider.first_token_median_ms, Some(21_250));
-    assert_eq!(agy_provider.est_speed_output_tokens, 0);
-    assert_eq!(agy_provider.est_speed_duration_ms, 0);
-    assert_eq!(agy_provider.est_first_token_median_ms, None);
-
-    let codex_provider = providers
-        .iter()
-        .find(|s| s.provider_id == "_codex_session")
-        .expect("_codex_session");
-    assert_eq!(codex_provider.speed_output_tokens, 0);
-    assert_eq!(codex_provider.first_token_median_ms, None);
-    assert_eq!(codex_provider.est_speed_output_tokens, 500);
-    assert_eq!(codex_provider.est_speed_duration_ms, 10_000);
-    assert_eq!(codex_provider.est_first_token_median_ms, Some(3_300));
+    assert_eq!(agy_provider.speed_output_tokens, 0);
+    assert_eq!(agy_provider.speed_generation_ms, 0);
+    assert_eq!(agy_provider.first_token_median_ms, None);
+    // 只有 agy-thinking (>=200 output tokens 且 >=1000ms) 计入估算速度，分母为完整 latency_ms (100_000ms -> 120 tok/s，而非 80_000 tok/s)
+    assert_eq!(agy_provider.est_speed_output_tokens, 12_000);
+    assert_eq!(agy_provider.est_speed_duration_ms, 100_000);
+    assert_eq!(agy_provider.est_first_token_median_ms, Some(68_175));
 
     let models = db.get_model_stats(None, None, None, None, None)?;
     let neon = models
         .iter()
         .find(|s| s.model == "gemini-4-neon")
         .expect("gemini-4-neon");
-    assert_eq!(neon.speed_output_tokens, 3_050);
-    assert_eq!(neon.speed_generation_ms, 27_500);
-    assert_eq!(neon.first_token_median_ms, Some(21_250));
-    assert_eq!(neon.est_speed_output_tokens, 0);
-    assert_eq!(neon.est_speed_duration_ms, 0);
-    assert_eq!(neon.est_first_token_median_ms, None);
+    assert_eq!(neon.speed_output_tokens, 0);
+    assert_eq!(neon.speed_generation_ms, 0);
+    assert_eq!(neon.first_token_median_ms, None);
+    assert_eq!(neon.est_speed_output_tokens, 12_000);
+    assert_eq!(neon.est_speed_duration_ms, 100_000);
+    assert_eq!(neon.est_first_token_median_ms, Some(68_175));
 
     Ok(())
 }
@@ -3198,7 +3487,59 @@ fn test_get_provider_stats_excludes_partial_rollup_boundary_days() -> Result<(),
     assert_eq!(stats[0].provider_id, "p-rollup");
     assert_eq!(stats[0].request_count, 8);
     assert_eq!(stats[0].total_tokens, 1200);
+    // 日汇总也计入命中率分母：新增输入 800，无缓存
+    assert_eq!(stats[0].cacheable_input_tokens, 800);
+    assert_eq!(stats[0].cache_read_tokens, 0);
 
+    Ok(())
+}
+
+#[test]
+fn hourly_trends_keep_last_hour_usage_when_a_request_lands_at_the_inclusive_end(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let start = local_ts(2026, 6, 15, 10, 0, 0);
+    let end = start + 7200;
+    {
+        let conn = lock_conn!(db.conn);
+        for (offset, tokens, cost) in [
+            (0, 10, "0.10"),
+            (3600, 20, "0.20"),
+            (7199, 30, "0.30"),
+            (7200, 40, "0.40"),
+            (7201, 80, "0.80"),
+        ] {
+            insert_usage_log(
+                &conn,
+                &format!("boundary-{offset}"),
+                "claude",
+                "p1",
+                "example",
+                "proxy",
+                start + offset,
+                tokens,
+                tokens,
+                0,
+                0,
+                200,
+                cost,
+            )?;
+        }
+    }
+    let summary = db.get_usage_summary(Some(start), Some(end), Some("claude"), None, None)?;
+    let trend = db.get_daily_trends(Some(start), Some(end), Some("claude"), None, None)?;
+    assert_eq!(summary.total_requests, 4);
+    assert_eq!(
+        trend
+            .iter()
+            .map(|point| point.request_count)
+            .collect::<Vec<_>>(),
+        [1, 3]
+    );
+    assert_eq!(trend[1].total_input_tokens, 90);
+    assert_eq!(trend[1].total_output_tokens, 90);
+    assert_eq!(trend[1].total_cost, "0.900000");
+    assert_eq!(summary.total_cost, "1.000000");
     Ok(())
 }
 
@@ -3479,6 +3820,9 @@ fn test_get_model_stats_excludes_partial_rollup_boundary_days() -> Result<(), Ap
     assert_eq!(stats[0].model, "claude-3-haiku");
     assert_eq!(stats[0].request_count, 9);
     assert_eq!(stats[0].total_tokens, 1350);
+    // 日汇总也计入命中率分母：新增输入 900，无缓存
+    assert_eq!(stats[0].cacheable_input_tokens, 900);
+    assert_eq!(stats[0].cache_read_tokens, 0);
 
     Ok(())
 }

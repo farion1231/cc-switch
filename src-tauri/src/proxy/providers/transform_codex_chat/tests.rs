@@ -1141,6 +1141,76 @@ fn responses_request_to_chat_preserves_valid_and_unconstrained_schemas() {
 }
 
 #[test]
+fn responses_request_to_chat_strips_encrypted_schema_marker() {
+    let input = json!({
+        "model": "gemini-3.8-flash",
+        "tools": [{
+            "type": "function",
+            "name": "send_message",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string"},
+                    "message": {"type": "string", "encrypted": true},
+                    "items": {
+                        "type": "array",
+                        "items": {"type": "string", "encrypted": true}
+                    }
+                },
+                "required": ["target", "message"]
+            }
+        }, {
+            "type": "namespace",
+            "name": "agents",
+            "tools": [{
+                "type": "function",
+                "name": "followup_task",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"message": {"type": "string", "encrypted": true}}
+                }
+            }]
+        }],
+        "input": "hi"
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    let serialized = result["tools"].to_string();
+    assert!(!serialized.contains("encrypted"), "{serialized}");
+    assert_eq!(
+        result["tools"][0]["function"]["parameters"]["properties"]["message"],
+        json!({"type": "string"})
+    );
+    assert_eq!(
+        result["tools"][0]["function"]["parameters"]["required"],
+        json!(["target", "message"])
+    );
+}
+
+#[test]
+fn responses_request_to_chat_keeps_parameters_and_data_named_encrypted() {
+    let parameters = json!({
+        "type": "object",
+        "properties": {
+            "encrypted": {
+                "type": "boolean",
+                "default": {"encrypted": false},
+                "examples": [{"encrypted": true}]
+            }
+        },
+        "required": ["encrypted"]
+    });
+    let input = json!({
+        "model": "gpt-5.4",
+        "tools": [{"type": "function", "name": "store", "parameters": parameters.clone()}],
+        "input": "hi"
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    assert_eq!(result["tools"][0]["function"]["parameters"], parameters);
+}
+
+#[test]
 fn responses_request_to_chat_defaults_top_level_one_of_tool_parameters_to_object() {
     let input = json!({
         "model": "gpt-5.4",
@@ -1808,6 +1878,56 @@ fn chat_response_to_responses_extracts_reasoning_details() {
         "Need to inspect the code."
     );
     assert_eq!(result["output"][1]["content"][0]["text"], "Done");
+}
+
+#[test]
+fn chat_completion_reasoning_item_id_avoids_official_lookup_shape() {
+    // #9054：`rs_resp_<32 位十六进制>` 会被官方 store:false 下按 id 回查 404，带序号就不会。
+    let input = json!({
+        "id": "dba7d7f2a5431337cbcef8bcb6e27b76",
+        "model": "glm-5",
+        "choices": [{
+            "message": {"role": "assistant", "reasoning_content": "Think.", "content": "Done"},
+            "finish_reason": "stop"
+        }]
+    });
+
+    let result =
+        chat_completion_to_response_with_context(input, &CodexToolContext::default()).unwrap();
+
+    assert_eq!(result["output"][0]["type"], "reasoning");
+    assert_eq!(
+        result["output"][0]["id"],
+        "rs_resp_dba7d7f2a5431337cbcef8bcb6e27b76_0"
+    );
+}
+
+#[test]
+fn chat_completion_to_response_reads_mistral_thinking_chunks() {
+    // #9902：Mistral 开思考后 content 是 thinking / text 分段数组
+    let input = json!({
+        "id": "chatcmpl_mistral",
+        "created": 123,
+        "model": "mistral-large-4",
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": [{"type": "text", "text": "We "}, {"type": "text", "text": "add"}]},
+                    {"type": "text", "text": "391"}
+                ]
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let result =
+        chat_completion_to_response_with_context(input, &CodexToolContext::default()).unwrap();
+
+    assert_eq!(result["output"][0]["type"], "reasoning");
+    assert_eq!(result["output"][0]["summary"][0]["text"], "We add");
+    assert_eq!(result["output"][1]["content"][0]["text"], "391");
+    assert_eq!(result["output"].as_array().unwrap().len(), 2);
 }
 
 #[test]
@@ -5332,4 +5452,40 @@ fn duplicate_exact_tool_identity_is_idempotent_without_panic() {
     );
     assert_eq!(tools[1]["function"]["name"], "shell");
     assert_eq!(tools[1]["function"]["description"], "First shell.");
+}
+#[test]
+fn chat_response_reasoning_only_completed_turn_is_an_error() {
+    let chat = json!({
+        "id": "chatcmpl_reason_only",
+        "object": "chat.completion",
+        "created": 123,
+        "model": "gemini-4-argon",
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "reasoning_content": "only thinking",
+                "content": ""
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let err =
+        chat_completion_to_response_with_context(chat, &CodexToolContext::default()).unwrap_err();
+    assert!(matches!(err, ProxyError::TransformError(_)));
+    assert!(err
+        .to_string()
+        .contains("reasoning without any assistant message"));
+}
+
+#[test]
+fn filtered_reasoning_preserves_content_filter_in_json() {
+    let chat = json!({"choices": [{
+        "message": {"role":"assistant", "reasoning_content":"thinking"},
+        "finish_reason":"content_filter"
+    }]});
+    let response =
+        chat_completion_to_response_with_context(chat, &CodexToolContext::default()).unwrap();
+    assert_eq!(response["status"], "incomplete");
+    assert_eq!(response["incomplete_details"]["reason"], "content_filter");
 }

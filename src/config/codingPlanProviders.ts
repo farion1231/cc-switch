@@ -26,7 +26,8 @@ export interface CodingPlanProviderEntry {
     | "volcengine"
     | "opencode_go"
     | "command_code"
-    | "ollama_cloud";
+    | "ollama_cloud"
+    | "mimo";
   /** UsageScriptModal 下拉显示用 */
   label: string;
   /** base_url 匹配规则；null 表示不参与自动检测，只能由用户手动选择 */
@@ -34,10 +35,13 @@ export interface CodingPlanProviderEntry {
 }
 
 export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
+  // Kimi For Coding 分国内站（kimi.com / api.kimi.com）与海外站（kimi.ai /
+  // api.kimi.ai，「Kimi For Coding Global」预设），两套账号体系不互通，
+  // 额度端点各自在所属区域的 {host}/coding/v1 下，两个 host 都要认。
   {
     id: "kimi",
     label: "Kimi For Coding",
-    pattern: urlHostPattern(String.raw`api\.kimi\.com`, "/coding"),
+    pattern: urlHostPattern(String.raw`api\.kimi\.(?:com|ai)`, "/coding"),
   },
   {
     id: "zhipu",
@@ -101,6 +105,13 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     label: "Ollama Cloud",
     pattern: urlHostPattern(String.raw`ollama\.com`),
   },
+  {
+    // 小米 MiMo Token Plan（GET /v1/platform/token_plan，tp- 专属 Key）。
+    // 按量付费的 api.xiaomimimo.com 走余额查询，不在此命中。
+    id: "mimo",
+    label: "Xiaomi MiMo Token Plan",
+    pattern: urlHostPattern(String.raw`token-plan-cn\.xiaomimimo\.com`),
+  },
 ] as const;
 
 /** 根据 Base URL 自动检测 Coding Plan 供应商；未命中返回 null */
@@ -160,6 +171,8 @@ export function extractBaseUrlForUsageDetection(
       break;
     case "opencode":
     case "mcode":
+    case "dsh":
+    case "zcode":
       raw = settingsConfig.options?.baseURL;
       break;
     case "pi":

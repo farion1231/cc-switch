@@ -4,7 +4,7 @@ use crate::provider::ProviderMeta;
 use serde_json::Map;
 use std::path::Path;
 
-/// 启动、退出、重写路由按这个顺序处理各应用，Claude Desktop 在最后。
+/// 启动、退出、重写路由按这个顺序处理各应用：本地路由的在前，Claude Desktop 在最后。
 #[test]
 fn route_mode_apps_keep_desktop_last() {
     assert_eq!(
@@ -14,6 +14,7 @@ fn route_mode_apps_keep_desktop_last() {
             AppType::Codex,
             AppType::Gemini,
             AppType::GrokBuild,
+            AppType::Agy,
             AppType::ClaudeDesktop,
         ]
     );
@@ -622,4 +623,41 @@ fn normal_claude_takeover_keeps_api_key_rows_off_the_local_hop() {
         .expect("env should exist");
     assert_env_str(env, "ANTHROPIC_AUTH_TOKEN", Some(PROXY_TOKEN_PLACEHOLDER));
     assert_env_str(env, "ANTHROPIC_API_KEY", None);
+}
+
+/// 按用户协议官方订阅不能加入路由；没 Key、自定义 CA 的卡只能直连。
+#[test]
+fn agy_contract_rejects_cards_that_can_only_connect_directly() {
+    let mut official =
+        Provider::with_id("google".into(), "Google".into(), json!({"env": {}}), None);
+    official.category = Some("official".into());
+    let keyless = Provider::with_id(
+        "keyless".into(),
+        "Keyless".into(),
+        json!({"env": {"GOOGLE_GEMINI_BASE_URL": "https://relay.test"}}),
+        None,
+    );
+    let custom_ca = Provider::with_id(
+        "ca".into(),
+        "CA".into(),
+        json!({"env": {"GEMINI_API_KEY": "k"}, "gateway": {"caCertPath": "/etc/ca.pem"}}),
+        None,
+    );
+    let relay = Provider::with_id(
+        "relay".into(),
+        "Relay".into(),
+        json!({"env": {"GEMINI_API_KEY": "k", "GOOGLE_GEMINI_BASE_URL": "https://relay.test"}}),
+        None,
+    );
+    for card in [&official, &keyless, &custom_ca] {
+        assert!(
+            agy_contract(card, "http://127.0.0.1:1", &[]).is_err(),
+            "{}",
+            card.id
+        );
+        assert!(!agy_direct::can_route(card), "{}", card.id);
+    }
+    let contract = agy_contract(&relay, "http://127.0.0.1:1", &[]).unwrap();
+    assert_eq!(contract.top["gateway"]["apiKey"], PROXY_TOKEN_PLACEHOLDER);
+    assert!(agy_direct::can_route(&relay));
 }
