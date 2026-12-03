@@ -366,3 +366,32 @@ pub(super) fn is_streaming_request(
         .map(|accept| accept.contains("text/event-stream"))
         .unwrap_or(false)
 }
+
+/// 判断端点是否为 Anthropic count_tokens 探测接口。该接口必须透传，
+/// 不参与消息格式转换与任何请求体改写。
+pub(super) fn is_count_tokens_endpoint(endpoint: &str) -> bool {
+    let (path, _) = split_endpoint_and_query(endpoint);
+    matches!(
+        path,
+        "/v1/messages/count_tokens"
+            | "/claude/v1/messages/count_tokens"
+            | "/claude-desktop/v1/messages/count_tokens"
+    ) || path.ends_with("/messages/count_tokens")
+}
+
+/// 把 full-url 形态的 `.../v1/messages` 改写为 `.../v1/messages/count_tokens`。
+///
+/// 保留原 URL 上的 query / fragment，并合并额外透传 query。
+pub(super) fn rewrite_full_messages_url_to_count_tokens(
+    base_url: &str,
+    extra_query: Option<&str>,
+) -> String {
+    let trimmed = base_url.trim();
+    let (path_part, suffix) = match trimmed.find(['?', '#']) {
+        Some(idx) => (&trimmed[..idx], &trimmed[idx..]),
+        None => (trimmed, ""),
+    };
+    let path = path_part.trim_end_matches('/');
+    let rewritten = format!("{path}/count_tokens{suffix}");
+    append_query_to_full_url(&rewritten, extra_query)
+}
