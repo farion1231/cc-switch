@@ -1401,3 +1401,49 @@ fn opencode_desktop_sidecar_needs_the_gui_layout() {
         "system"
     );
 }
+
+#[test]
+fn npm_prefix_for_paths_handles_case_insensitive_windows_shim_and_non_canonical_real() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // Non-canonical `real` path (via `.` segment) still matches canonicalized `package_dir`.
+    let posix_prefix = dir.path().join("posix");
+    let posix_pkg = posix_prefix.join("lib/node_modules/@openai/codex");
+    std::fs::create_dir_all(posix_prefix.join("bin")).unwrap();
+    std::fs::create_dir_all(&posix_pkg).unwrap();
+    std::fs::write(
+        posix_pkg.join("package.json"),
+        r#"{"name":"@openai/codex"}"#,
+    )
+    .unwrap();
+    let posix_bin = posix_prefix.join("bin/codex");
+    let posix_js = posix_pkg.join("codex.js");
+    std::fs::write(&posix_bin, "#!/bin/sh\n").unwrap();
+    std::fs::write(&posix_js, "// js").unwrap();
+    let non_canonical_real = posix_pkg.join(".").join("codex.js");
+    assert_eq!(
+        tool_uninstall::npm_prefix_for_paths(
+            "codex",
+            &posix_bin.to_string_lossy(),
+            &non_canonical_real,
+            false,
+        ),
+        Some(("@openai/codex", posix_prefix))
+    );
+
+    // Case-insensitive scoped package path in Windows `.cmd` shim.
+    let win_prefix = dir.path().join("win");
+    let win_pkg = win_prefix.join("node_modules/@openai/codex");
+    std::fs::create_dir_all(&win_pkg).unwrap();
+    std::fs::write(win_pkg.join("package.json"), r#"{"name":"@openai/codex"}"#).unwrap();
+    let win_cmd = win_prefix.join("codex.cmd");
+    std::fs::write(
+        &win_cmd,
+        "@\"%~dp0\\NODE_MODULES\\@OpenAI\\Codex\\bin\\codex.js\" %*\r\n",
+    )
+    .unwrap();
+    assert_eq!(
+        tool_uninstall::npm_prefix_for_paths("codex", &win_cmd.to_string_lossy(), &win_cmd, true,),
+        Some(("@openai/codex", win_prefix))
+    );
+}

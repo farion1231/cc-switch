@@ -286,13 +286,14 @@ fn manager_next_to(entry: &str, manager: &str) -> Option<String> {
 /// Read package metadata instead of assuming every script or native binary is npm-owned.
 /// The explicit prefix also supports user npm prefixes without a sibling npm executable.
 /// Returns the owning package with its prefix: OpenCode 1.x and 2.x are different packages.
-fn npm_prefix(tool: &str, inst: &ToolInstallation) -> Option<(&'static str, PathBuf)> {
+pub(super) fn npm_prefix(tool: &str, inst: &ToolInstallation) -> Option<(&'static str, PathBuf)> {
     npm_prefix_for_layout(tool, inst, cfg!(target_os = "windows"))
 }
 
-fn npm_prefix_for_layout(
+pub(super) fn npm_prefix_for_paths(
     tool: &str,
-    inst: &ToolInstallation,
+    bin_path: &str,
+    real: &Path,
     windows: bool,
 ) -> Option<(&'static str, PathBuf)> {
     let primary = tool_spec(tool).npm_package?;
@@ -300,15 +301,29 @@ fn npm_prefix_for_layout(
     [Some(primary), v2]
         .into_iter()
         .flatten()
-        .find_map(|package| Some((package, npm_prefix_for_package(package, inst, windows)?)))
+        .find_map(|package| {
+            Some((
+                package,
+                npm_prefix_for_package(package, bin_path, real, windows)?,
+            ))
+        })
+}
+
+fn npm_prefix_for_layout(
+    tool: &str,
+    inst: &ToolInstallation,
+    windows: bool,
+) -> Option<(&'static str, PathBuf)> {
+    npm_prefix_for_paths(tool, &inst.path, &inst.real, windows)
 }
 
 fn npm_prefix_for_package(
     package: &str,
-    inst: &ToolInstallation,
+    bin_path: &str,
+    real: &Path,
     windows: bool,
 ) -> Option<PathBuf> {
-    let launcher = Path::new(&inst.path);
+    let launcher = Path::new(bin_path);
     let bin = launcher.parent()?;
     // A local node_modules/.bin entry is never a global npm launcher. Pi's
     // managed releases use precisely that layout, even though they contain npm metadata.
@@ -334,7 +349,8 @@ fn npm_prefix_for_package(
     if value.get("name").and_then(|name| name.as_str()) != Some(package) {
         return None;
     }
-    let owns_target = inst.real.starts_with(&package_dir);
+    let canonical_real = std::fs::canonicalize(real).unwrap_or_else(|_| real.to_path_buf());
+    let owns_target = canonical_real.starts_with(&package_dir);
     // Windows npm shims are files, not symlinks. Their package reference is
     // required as well as the manifest and the global launcher layout.
     let owns_shim = windows
@@ -342,7 +358,8 @@ fn npm_prefix_for_package(
         && std::fs::read_to_string(launcher).is_ok_and(|script| {
             script
                 .replace('\\', "/")
-                .contains(&format!("node_modules/{package}/"))
+                .to_ascii_lowercase()
+                .contains(&format!("node_modules/{}/", package.to_ascii_lowercase()))
         });
     (owns_target || owns_shim).then(|| prefix.to_path_buf())
 }

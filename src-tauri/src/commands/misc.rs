@@ -368,6 +368,19 @@ pub(super) fn npm_package_for_version(tool: &str, version: Option<&str>) -> Opti
     })
 }
 
+/// Look up a tool's `NpmPackage` (and install args) by a verified package name.
+pub(super) fn npm_package_by_name(tool: &str, name: &str) -> Option<NpmPackage> {
+    if tool == "opencode" && name == OPENCODE_V2_NPM.name {
+        return Some(OPENCODE_V2_NPM);
+    }
+    let spec = tool_spec(tool);
+    let pkg_name = spec.npm_package.filter(|pkg| *pkg == name)?;
+    Some(NpmPackage {
+        name: pkg_name,
+        install_args: spec.npm_install_args,
+    })
+}
+
 /// 看安装位置挑 npm 包：锚定升级、卸载用。POSIX 只看真身路径（纯函数）；Windows 的
 /// npm / pnpm 入口是 `.cmd` shim、不是软链，真身就是它自己，要读 shim 内容才知道指向哪个包。
 /// Volta 的入口是它自己的 shim 程序，两边都看不出，按 1.x 处理。

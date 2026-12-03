@@ -587,7 +587,12 @@ fn build_tool_action_line(
         // (npm/pnpm)或 .exe(volta),静态命令头部是 `npm`(也是 .cmd)、`py` 等——
         // 全部加 `call ` 前缀,风格统一且语义正确。含空格的头部已被 `win_quote_path_for_batch`
         // 加上双引号,call 对带引号的路径解析正常。
-        Ok(format!("call {command}"))
+        // 若命令已是 `(setlocal & ...)` 作用域块，不能加 `call ` 前缀（`call (` 语法无效）。
+        if command.starts_with('(') {
+            Ok(command)
+        } else {
+            Ok(format!("call {command}"))
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -815,18 +820,23 @@ fn kimi_native_install_root(bin_path: &str, real_target: &str) -> Option<String>
 }
 
 /// 旧版 Kimi Code（见 `KIMI_UPGRADE_YES_MIN_VERSION`）的升级命令：跳过会假成功的
-/// `kimi upgrade --yes`。包管理器认得的安装（npm / Volta / bun / Homebrew）走锚定的包管理器；
+/// `kimi upgrade --yes`。包管理器认得的安装（npm / Volta / bun / pnpm / Homebrew）走锚定的包管理器；
 /// 先查它，因为 Volta 的 `bin/kimi[.exe]` shim 不解析到 `node_modules`，会被误认成原生
 /// 布局、让 installer 覆盖 shim。其余原生安装重跑官方 installer。都认不出时返回 None，
 /// 交回普通锚定。
-fn kimi_legacy_update_command(bin_path: &str, real_target: &str) -> Option<String> {
+fn kimi_legacy_update_command(inst: &ToolInstallation) -> Option<String> {
+    let real_target = inst.real.to_string_lossy();
     #[cfg(not(target_os = "windows"))]
-    let package_command =
-        package_manager_anchored_command_from_paths("kimi", bin_path, real_target);
+    let package_command = package_manager_anchored_command_for_install_with_resolver(
+        "kimi",
+        inst,
+        resolve_manager_on_path,
+    );
     #[cfg(target_os = "windows")]
-    let package_command = package_manager_anchored_command_from_paths("kimi", bin_path);
+    let package_command =
+        package_manager_anchored_command_from_paths("kimi", &inst.path, &real_target);
     package_command.or_else(|| {
-        kimi_native_install_root(bin_path, real_target)
+        kimi_native_install_root(&inst.path, &real_target)
             .map(|root| kimi_installer_update_command(&root))
     })
 }
@@ -1131,6 +1141,23 @@ fn prefers_official_update(tool: &str, shell: LifecycleCommandShell) -> bool {
     }
 }
 
+fn resolve_manager_on_path(manager: &str) -> Option<String> {
+    let entry = resolve_path_default_entry(
+        manager,
+        CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+    )
+    .ok()
+    .flatten()?;
+    if !entry.launcher.is_file() {
+        return None;
+    }
+    #[cfg(target_os = "windows")]
+    let path = windows_shell_compatible_path(&entry.launcher);
+    #[cfg(not(target_os = "windows"))]
+    let path = entry.launcher;
+    Some(path.to_string_lossy().into_owned())
+}
+
 /// Codex 平台分发包损坏的自愈命令。Codex 的 npm 包是「主包 `@openai/codex`（纯 JS
 /// launcher）+ 平台二进制 optional 依赖 `@openai/codex-<triple>`」的分发模式（同 esbuild/swc）。
 /// 当平台二进制缺失时 codex 跑不起来——`enumerate_tool_installations` 跑 `--version` 会拿到
@@ -1159,23 +1186,56 @@ fn prefers_official_update(tool: &str, shell: LifecycleCommandShell) -> bool {
 /// 对各类损坏都是合理且不会更糟的修复。
 #[cfg(not(target_os = "windows"))]
 fn codex_repair_command(bin_path: &str, real: &str) -> Option<String> {
+    codex_repair_command_with_resolver(bin_path, real, resolve_manager_on_path)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn codex_repair_command_with_resolver<F>(
+    bin_path: &str,
+    real: &str,
+    resolve_manager: F,
+) -> Option<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
     // brew formula / cask（real 在 Cellar 或 Caskroom）→ 不归 npm 管，交回 anchored 走 brew upgrade。
     // 官方独立安装同理：`CODEX_INSTALL_DIR` 可以指到 Homebrew / nvm 的 bin 目录，入口来源
     // 会被判成 homebrew / nvm，但真身在 standalone 发布包里，交回 anchored 重跑 installer。
     if is_brew_managed_path(real) || codex_standalone_install(bin_path, real).is_some() {
         return None;
     }
-    // 只认会落到 sibling npm 的 node 管理器来源；volta/bun/system/未知交回 anchored。
-    if !matches!(
+    let pkg = "@openai/codex";
+    // 自带 sibling npm 的 node 管理器来源保持既有锚定形态。
+    if matches!(
         infer_install_source(Path::new(bin_path)),
         "nvm" | "fnm" | "mise" | "homebrew"
     ) {
+        let uninstall = anchored_npm_command(bin_path, &format!("uninstall -g {pkg}"))?;
+        let install = anchored_npm_command(bin_path, &format!("i -g {pkg}@latest"))?;
+        return Some(format!("{uninstall} || true; {install}"));
+    }
+    // 其他已验证归属的全局 npm prefix（如 ~/.npm-global、/usr/local）：用 `--prefix` 修复。
+    let (pkg_name, prefix) =
+        tool_uninstall::npm_prefix_for_paths("codex", bin_path, Path::new(real), false)?;
+    if pkg_name != pkg {
         return None;
     }
-    let pkg = "@openai/codex";
-    let uninstall = anchored_npm_command(bin_path, &format!("uninstall -g {pkg}"))?;
-    let install = anchored_npm_command(bin_path, &format!("i -g {pkg}@latest"))?;
-    Some(format!("{uninstall} || true; {install}"))
+    let npm = sibling_bin(bin_path, "npm")
+        .filter(|p| Path::new(p).is_file())
+        .or_else(|| resolve_manager("npm"))?;
+    let dir = parent_dir(&npm);
+    if dir.is_empty() {
+        return None;
+    }
+    let prefix_quoted = quote_path_if_spaced(&prefix.to_string_lossy());
+    let npm_cmd = format!(
+        "PATH={}:\"$PATH\" {}",
+        shell_single_quote(&dir),
+        quote_path_if_spaced(&npm)
+    );
+    Some(format!(
+        "{npm_cmd} uninstall -g --prefix {prefix_quoted} {pkg} || true; {npm_cmd} i -g --prefix {prefix_quoted} {pkg}@latest"
+    ))
 }
 
 /// Windows 暂不做平台分发自愈：Windows 上 codex 的破坏模式不同（EPERM 文件锁 / 版本 bump
@@ -1235,6 +1295,64 @@ fn package_manager_anchored_command_from_paths(
     anchored_npm_command(bin_path, &format!("i -g {pkg}@latest{install_args}"))
 }
 
+#[cfg(not(target_os = "windows"))]
+fn package_manager_anchored_command_for_install_with_resolver<F>(
+    tool: &str,
+    inst: &ToolInstallation,
+    resolve_manager: F,
+) -> Option<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let real = inst.real.to_string_lossy();
+    if let Some(cmd) = package_manager_anchored_command_from_paths(tool, &inst.path, &real) {
+        return Some(cmd);
+    }
+    if is_brew_managed_path(&real) {
+        return None;
+    }
+    let source = infer_install_source(Path::new(&inst.path));
+    if tool == "omp" && source != "bun" {
+        return None;
+    }
+    if source == "pnpm" {
+        if is_native_executable(Path::new(&inst.path)) {
+            return None;
+        }
+        let NpmPackage { name: pkg, .. } = npm_package_for_install(tool, &inst.path, &real)?;
+        let pnpm = sibling_bin(&inst.path, "pnpm")
+            .filter(|p| Path::new(p).is_file())
+            .or_else(|| resolve_manager("pnpm"))?;
+        let dir = parent_dir(&pnpm);
+        if dir.is_empty() {
+            return None;
+        }
+        return Some(format!(
+            "PATH={}:\"$PATH\" {} add -g {pkg}@latest",
+            shell_single_quote(&dir),
+            quote_path_if_spaced(&pnpm)
+        ));
+    }
+    let (pkg_name, prefix) = tool_uninstall::npm_prefix(tool, inst)?;
+    let NpmPackage {
+        name: pkg,
+        install_args,
+    } = npm_package_by_name(tool, pkg_name)?;
+    let npm = sibling_bin(&inst.path, "npm")
+        .filter(|p| Path::new(p).is_file())
+        .or_else(|| resolve_manager("npm"))?;
+    let dir = parent_dir(&npm);
+    if dir.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "PATH={}:\"$PATH\" {} i -g --prefix {} {pkg}@latest{install_args}",
+        shell_single_quote(&dir),
+        quote_path_if_spaced(&npm),
+        quote_path_if_spaced(&prefix.to_string_lossy())
+    ))
+}
+
 /// 给定工具、原始 bin 路径（命令行命中的入口）、canonicalize 后的真身路径，
 /// 推断"写回同一处"的锚定升级命令。**POSIX 版是纯函数（不碰 FS）**——真实 canonicalize
 /// 由调用方做（`installs_anchored_command` 复用 enumerate 时算出的 `inst.real`),
@@ -1274,6 +1392,21 @@ pub(super) fn anchored_command_from_paths(
     bin_path: &str,
     real_target: &str,
 ) -> Option<String> {
+    anchored_command_with_package_resolver(tool, bin_path, real_target, || {
+        package_manager_anchored_command_from_paths(tool, bin_path, real_target)
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn anchored_command_with_package_resolver<F>(
+    tool: &str,
+    bin_path: &str,
+    real_target: &str,
+    resolve_package_command: F,
+) -> Option<String>
+where
+    F: FnOnce() -> Option<String>,
+{
     let real_lower = real_target.to_ascii_lowercase();
 
     // Antigravity 原生二进制自升级（Homebrew cask 也标了 auto_updates，`brew upgrade` 默认跳过它）。
@@ -1318,7 +1451,7 @@ pub(super) fn anchored_command_from_paths(
     if tool == "omp" && real_lower.starts_with("/nix/store/") {
         return None;
     }
-    let package_command = package_manager_anchored_command_from_paths(tool, bin_path, real_target);
+    let package_command = resolve_package_command();
     if is_brew_managed_path(real_target) {
         return package_command;
     }
@@ -1353,56 +1486,112 @@ pub(super) fn anchored_command_from_paths(
 }
 
 #[cfg(target_os = "windows")]
-fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Option<String> {
+fn package_manager_anchored_command_from_paths(
+    tool: &str,
+    bin_path: &str,
+    real_target: &str,
+) -> Option<String> {
+    package_manager_anchored_command_with_resolver(
+        tool,
+        bin_path,
+        real_target,
+        resolve_manager_on_path,
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn package_manager_anchored_command_with_resolver<F>(
+    tool: &str,
+    bin_path: &str,
+    real_target: &str,
+    resolve_manager: F,
+) -> Option<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let source = infer_install_source(Path::new(bin_path));
     // omp 的 npm 包只能由 bun 运行，这里的 npm / Volta / pnpm 都装不出能跑的 omp。
-    if tool == "omp" {
+    if tool == "omp" && source != "bun" {
         return None;
     }
-    let NpmPackage {
-        name: pkg,
-        install_args,
-    } = npm_package_for_install(tool, bin_path, bin_path)?;
 
-    match infer_install_source(Path::new(bin_path)) {
+    match source {
         "volta" => {
+            let pkg = npm_package_for_install(tool, bin_path, real_target)?;
             let volta = sibling_bin_with_ext(bin_path, "volta", &["exe", "cmd"])?;
             Some(format!(
-                "{} install {pkg}",
-                win_quote_path_for_batch(&volta)
+                "{} install {}",
+                win_quote_path_for_batch(&volta),
+                pkg.name
+            ))
+        }
+        "bun" => {
+            let pkg = npm_package_for_install(tool, bin_path, real_target)?;
+            let bun = sibling_bin_with_ext(bin_path, "bun", &["exe", "cmd"])
+                .or_else(|| resolve_manager("bun"))?;
+            Some(format!(
+                "{} add -g {}@latest",
+                win_quote_path_for_batch(&bun),
+                pkg.name
             ))
         }
         "pnpm" => {
-            let pnpm = sibling_bin_with_ext(bin_path, "pnpm", &["cmd", "exe"])?;
+            if is_native_executable(Path::new(bin_path)) {
+                return None;
+            }
+            let pkg = npm_package_for_install(tool, bin_path, real_target)?;
+            let pnpm = sibling_bin_with_ext(bin_path, "pnpm", &["cmd", "exe"])
+                .or_else(|| resolve_manager("pnpm"))?;
             Some(format!(
-                "{} add -g {pkg}@latest",
-                win_quote_path_for_batch(&pnpm)
+                "{} add -g {}@latest",
+                win_quote_path_for_batch(&pnpm),
+                pkg.name
             ))
         }
-        // 兜底 = npm 类:Scoop / Chocolatey / winget / nvm-windows / MS Store nodejs /
-        // system / 任何识别不到专属来源的 → sibling npm.cmd。
+        // 兜底 = npm 类:校验目录确实属于该工具的 npm 包后再锚定到 sibling 或 PATH 上的
+        // npm.cmd + 显式 `--prefix`,覆盖 `%APPDATA%\npm`、自定义 prefix,并拦截 Scoop/
+        // Chocolatey 等与 npm 同目录的原生可执行文件。
         _ => {
-            let npm = sibling_bin_with_ext(bin_path, "npm", &["cmd", "exe"])?;
+            let (pkg_name, prefix) =
+                tool_uninstall::npm_prefix_for_paths(tool, bin_path, Path::new(real_target), true)?;
+            let NpmPackage {
+                name: pkg,
+                install_args,
+            } = npm_package_by_name(tool, pkg_name)?;
+            let npm = sibling_bin_with_ext(bin_path, "npm", &["cmd", "exe"])
+                .or_else(|| resolve_manager("npm"))?;
+            let prefix = windows_shell_compatible_path(&prefix);
             Some(format!(
-                "{} i -g {pkg}@latest{install_args}",
+                "{} i -g --prefix {} {pkg}@latest{install_args}",
                 win_quote_path_for_batch(&npm),
+                win_quote_path_for_batch(&prefix.to_string_lossy()),
             ))
         }
     }
 }
 
+#[cfg(target_os = "windows")]
+fn wrap_windows_npm_scripts_env(pkg: &str, update_cmd: &str) -> String {
+    // 作用域只覆盖这一条自升级命令：`&& endlocal` 在成功时恢复原环境，`|| (endlocal &
+    // verify other 2>nul)` 在失败时既恢复原环境又把非零状态传给外层 `||` fallback 和
+    // `if errorlevel 1`。不用 `enabledelayedexpansion`（会吞路径里的 `!`）。
+    format!(
+        r#"(setlocal & set "npm_config_allow_scripts={pkg}" & set "npm_config_ignore_scripts=false" & set "npm_config_include=optional" & (call {update_cmd} && endlocal || (endlocal & verify other 2>nul)))"#
+    )
+}
+
 /// Windows 版锚定命令生成。对平台确认可静默运行的工具优先使用官方 CLI 自升级；
-/// 对 npm/Volta/pnpm 这类可确认写回位置的安装，再接一个包管理器 fallback。不存在 brew/bun/claude-native
-/// (Windows 没 Homebrew、Bun for Windows 仍 preview；Grok native 使用 PowerShell installer)。
-/// Scoop/Chocolatey/winget/nvm-windows/MS Store node 都归 npm 类——它们都只是"如何装
-/// node"的不同入口,全局包真正的 idiom 仍是 sibling `npm.cmd`。
+/// 对 npm/Volta/pnpm/Bun 这类可确认写回位置的安装，再接一个包管理器 fallback。不存在 brew/claude-native
+/// (Windows 没 Homebrew；Grok native 使用 PowerShell installer)。
+/// Scoop/Chocolatey/winget/nvm-windows/MS Store node 下的 npm 全局包会校验
+/// `node_modules/<pkg>/package.json` + shim 归属后再锚定到 sibling 或 PATH 上的 `npm.cmd --prefix`。
 ///
 /// **与 POSIX 版的语义差异**:POSIX 版是纯函数(不碰 fs),Windows 版通过
-/// `sibling_bin_with_ext` 读 fs 来探明扩展名(`.cmd` vs `.exe`)——Node installer
-/// 装 `.cmd`、Volta 装 `.exe`,纯字符串拼接无法消歧。这一平台差异**被刻意保留**:
-/// 测试用 tempdir 隔离 fs,生产侧 TOCTOU 是 by design(见 `sibling_bin_with_ext` doc)。
+/// `sibling_bin_with_ext` 与 `npm_prefix_for_paths` 读 fs 来探明扩展名(`.cmd` vs `.exe`)
+/// 与包归属——Node installer 装 `.cmd`、Volta 装 `.exe`,纯字符串拼接无法消歧。这一平台差异
+/// **被刻意保留**:测试用 tempdir 隔离 fs,生产侧 TOCTOU 是 by design(见 `sibling_bin_with_ext` doc)。
 ///
-/// `real_target` 维持与 POSIX 版的签名对称，并辅助识别 Grok native。若未来加 Scoop
-/// persist 锚定(scoop 装的工具真身在 `<scoop_root>/persist/<app>/...`),也从这里取真身。
+/// `real_target` 维持与 POSIX 版的签名对称，并辅助识别 Grok native 与 npm 真身归属。
 ///
 /// **关键不变量同 POSIX 版:返回的命令必须用绝对路径,不依赖 PATH**。Windows GUI
 /// 进程 PATH 由 Service Control Manager / explorer.exe 给,通常不含用户 `%LOCALAPPDATA%`
@@ -1413,17 +1602,30 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
 ///    MiniMax Code 脚本安装 → 带 `MCODE_INSTALL_DIR` 重跑官方 PowerShell installer。
 ///    Codex 独立安装 → 带 `CODEX_INSTALL_DIR` / `CODEX_HOME` 重跑官方 PowerShell installer。
 /// ② 支持官方自升级且 Windows 可安全静默执行的工具 → `<bin_path> update/upgrade || call <包管理器 fallback>`。
-/// ③ 其余 npm 工具 → sibling `npm.cmd`/`.exe` i -g <pkg>@latest。
+/// ③ 其余 npm 工具 → sibling / PATH `npm.cmd`/`.exe` i -g --prefix <prefix> <pkg>@latest。
 ///
-/// 包管理器 fallback 的 sibling 探测都通过 `sibling_bin_with_ext`(碰 fs):该处无候选
-/// 扩展名存在时,支持官方自升级的工具仍返回 `<bin_path> update/upgrade`,其余工具
-/// 才返 None 让上游兜回静态命令、`anchored=false`。
+/// 包管理器 fallback 在无可用 sibling / PATH 管理器且无法校验归属时返 None,
+/// 支持官方自升级的工具仍返回 `<bin_path> update/upgrade`,其余工具才返 None
+/// 让上游兜回静态命令、`anchored=false` 或 `Unmanaged`。
 #[cfg(target_os = "windows")]
 pub(super) fn anchored_command_from_paths(
     tool: &str,
     bin_path: &str,
     real_target: &str,
 ) -> Option<String> {
+    anchored_command_from_paths_with_resolver(tool, bin_path, real_target, resolve_manager_on_path)
+}
+
+#[cfg(target_os = "windows")]
+fn anchored_command_from_paths_with_resolver<F>(
+    tool: &str,
+    bin_path: &str,
+    real_target: &str,
+    resolve_manager: F,
+) -> Option<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
     // Antigravity 原生二进制自升级（Homebrew cask 也标了 auto_updates，`brew upgrade` 默认跳过它）。
     if tool == "hermes" || tool == "agy" {
         return anchored_official_update_command(tool, bin_path);
@@ -1450,9 +1652,29 @@ pub(super) fn anchored_command_from_paths(
             return Some(codex_installer_update_command(&install));
         }
     }
-    let package_command = package_manager_anchored_command_from_paths(tool, bin_path);
+    let package_command = package_manager_anchored_command_with_resolver(
+        tool,
+        bin_path,
+        real_target,
+        resolve_manager,
+    );
     if prefers_official_update(tool, LifecycleCommandShell::WindowsBatch) {
-        let update = anchored_official_update_command(tool, bin_path)?;
+        let mut update = anchored_official_update_command(tool, bin_path)?;
+        if tool == "claude" {
+            let pkg = "@anthropic-ai/claude-code";
+            let real_lower = real_target.replace('\\', "/").to_ascii_lowercase();
+            let is_npm_claude = real_lower.contains(&format!("/node_modules/{pkg}/"))
+                || tool_uninstall::npm_prefix_for_paths(
+                    tool,
+                    bin_path,
+                    Path::new(real_target),
+                    true,
+                )
+                .is_some();
+            if is_npm_claude {
+                update = wrap_windows_npm_scripts_env(pkg, &update);
+            }
+        }
         return Some(match package_command {
             Some(fallback) => {
                 chain_update_commands(update, fallback, LifecycleCommandShell::WindowsBatch)
@@ -1511,11 +1733,24 @@ pub(super) fn installs_anchored_command(
     }
     // 版本号来自 `--version` 探测，所以放在这里而不是纯路径的 `anchored_command_from_paths`。
     if tool == "kimi" && kimi_upgrade_ignores_yes(inst.version.as_deref()) {
-        if let Some(cmd) = kimi_legacy_update_command(&inst.path, &real) {
+        if let Some(cmd) = kimi_legacy_update_command(inst) {
             return Some(cmd);
         }
     }
-    anchored_command_from_paths(tool, &inst.path, &real)
+    #[cfg(not(target_os = "windows"))]
+    {
+        anchored_command_with_package_resolver(tool, &inst.path, &real, || {
+            package_manager_anchored_command_for_install_with_resolver(
+                tool,
+                inst,
+                resolve_manager_on_path,
+            )
+        })
+    }
+    #[cfg(target_os = "windows")]
+    {
+        anchored_command_from_paths(tool, &inst.path, &real)
+    }
 }
 
 /// 静态命令（= 平台可安全静默执行的官方 CLI 自升级 || `npm i -g <pkg>@latest` /
@@ -2159,6 +2394,37 @@ mod tests {
             assert!(sibling_bin_with_ext("codex.cmd", "npm", &["cmd"]).is_none());
         }
 
+        fn setup_npm_global_fixture(
+            root: &Path,
+            prefix_rel: &str,
+            entry: &str,
+            pkg: &str,
+            siblings: &[&str],
+        ) -> (std::path::PathBuf, String) {
+            let prefix = if prefix_rel.is_empty() {
+                root.to_path_buf()
+            } else {
+                root.join(prefix_rel)
+            };
+            let pkg_dir = prefix.join("node_modules").join(pkg);
+            std::fs::create_dir_all(&pkg_dir).unwrap();
+            std::fs::write(
+                pkg_dir.join("package.json"),
+                format!(r#"{{"name":"{pkg}"}}"#),
+            )
+            .unwrap();
+            let entry_path = prefix.join(entry);
+            std::fs::write(
+                &entry_path,
+                format!("@\"%~dp0\\node_modules\\{pkg}\\cli.js\" %*\r\n"),
+            )
+            .unwrap();
+            for s in siblings {
+                std::fs::write(prefix.join(s), "").unwrap();
+            }
+            (prefix, entry_path.to_string_lossy().to_string())
+        }
+
         #[test]
         fn windows_anchored_upgrade_channels() {
             let (_dir, sub, bin_path) = setup_sibling("Volta", "codex.cmd", &["volta.exe"]);
@@ -2185,13 +2451,22 @@ mod tests {
                 Some(format!("{pnpm} add -g @opencode/cli@latest").as_str())
             );
 
-            let (_dir, sub, bin_path) = setup_sibling("v22.19.0", "mcode.cmd", &["npm.cmd"]);
+            let dir = tempfile::tempdir().unwrap();
+            let (sub, bin_path) = setup_npm_global_fixture(
+                dir.path(),
+                "v22.19.0",
+                "mcode.cmd",
+                "@minimax-ai/code",
+                &["npm.cmd"],
+            );
             let npm = win_quote_path_for_batch(&format!("{}\\npm.cmd", sub.to_string_lossy()));
+            let prefix = win_quote_path_for_batch(&sub.to_string_lossy());
             assert_eq!(
-                anchored_command_from_paths("mcode", &bin_path, &bin_path).as_deref(),
+                anchored_command_from_paths_with_resolver("mcode", &bin_path, &bin_path, |_| None)
+                    .as_deref(),
                 Some(
                     format!(
-                        "{npm} i -g @minimax-ai/code@latest{}",
+                        "{npm} i -g --prefix {prefix} @minimax-ai/code@latest{}",
                         tool_spec("mcode").npm_install_args
                     )
                     .as_str()
@@ -2200,8 +2475,10 @@ mod tests {
 
             // Standalone CLI without sibling manager falls back to self-update only.
             let (_dir, _sub, bin_path) = setup_sibling("", "claude.cmd", &[]);
+            let claude_cmd =
+                anchored_command_from_paths_with_resolver("claude", &bin_path, &bin_path, |_| None);
             assert_eq!(
-                anchored_command_from_paths("claude", &bin_path, &bin_path).as_deref(),
+                claude_cmd.as_deref(),
                 Some(format!("{} update", win_quote_path_for_batch(&bin_path)).as_str())
             );
 
@@ -2217,6 +2494,272 @@ mod tests {
                 )
             );
             assert!(!grok.contains("|| call") && !grok.contains("npm"), "{grok}");
+        }
+
+        #[test]
+        fn windows_anchors_separated_npm_prefix_bun_and_pnpm_and_guards_native_binaries() {
+            let dir = tempfile::tempdir().unwrap();
+
+            // 1. Item B: `%APPDATA%\npm`-style prefix without sibling `npm.cmd` resolves `npm.cmd`
+            //    from separate Node directory and passes explicit `--prefix`.
+            let (appdata_npm, codex_cmd) = setup_npm_global_fixture(
+                dir.path(),
+                r"AppData\Roaming\npm",
+                "codex.cmd",
+                "@openai/codex",
+                &[],
+            );
+            let nodejs_dir = dir.path().join("Program Files").join("nodejs");
+            std::fs::create_dir_all(&nodejs_dir).unwrap();
+            let path_npm = nodejs_dir.join("npm.cmd");
+            std::fs::write(&path_npm, "").unwrap();
+            let path_npm_str = path_npm.to_string_lossy().into_owned();
+            assert_eq!(
+                anchored_command_from_paths_with_resolver("codex", &codex_cmd, &codex_cmd, |mgr| {
+                    (mgr == "npm").then(|| path_npm_str.clone())
+                },)
+                .as_deref(),
+                Some(
+                    format!(
+                        "{} i -g --prefix {} @openai/codex@latest",
+                        win_quote_path_for_batch(&path_npm_str),
+                        win_quote_path_for_batch(&appdata_npm.to_string_lossy())
+                    )
+                    .as_str()
+                )
+            );
+
+            // 2. Item C: Windows Bun global install (both codex and omp), while omp outside bun stays None.
+            let (_bun_dir, bun_sub, bun_codex) =
+                setup_sibling(".bun/bin", "codex.exe", &["bun.exe"]);
+            let bun_exe =
+                win_quote_path_for_batch(&format!("{}\\bun.exe", bun_sub.to_string_lossy()));
+            assert_eq!(
+                anchored_command_from_paths_with_resolver("codex", &bun_codex, &bun_codex, |_| {
+                    None
+                })
+                .as_deref(),
+                Some(format!("{bun_exe} add -g @openai/codex@latest").as_str())
+            );
+            let (_bun_dir2, bun_sub2, bun_omp) = setup_sibling(".bun/bin", "omp.exe", &["bun.exe"]);
+            let bun_exe2 =
+                win_quote_path_for_batch(&format!("{}\\bun.exe", bun_sub2.to_string_lossy()));
+            assert_eq!(
+                anchored_command_from_paths_with_resolver("omp", &bun_omp, &bun_omp, |_| None)
+                    .as_deref(),
+                Some(
+                    format!(
+                        "{} update || call {bun_exe2} add -g @oh-my-pi/pi-coding-agent@latest",
+                        win_quote_path_for_batch(&bun_omp)
+                    )
+                    .as_str()
+                )
+            );
+            let (_npm_dir, _npm_sub, npm_omp) = setup_sibling("nvm/v22", "omp.cmd", &["npm.cmd"]);
+            assert_eq!(
+                package_manager_anchored_command_with_resolver("omp", &npm_omp, &npm_omp, |_| None),
+                None
+            );
+
+            // 3. Item C: Windows pnpm without sibling `pnpm.cmd` resolves `pnpm.cmd` via resolver,
+            //    and native `.exe` in pnpm dir is rejected.
+            let (_pnpm_dir, pnpm_sub, pnpm_codex) = setup_sibling("pnpm", "codex.cmd", &[]);
+            let corepack_pnpm = nodejs_dir.join("pnpm.cmd");
+            std::fs::write(&corepack_pnpm, "").unwrap();
+            let corepack_pnpm_str = corepack_pnpm.to_string_lossy().into_owned();
+            assert_eq!(
+                anchored_command_from_paths_with_resolver(
+                    "codex",
+                    &pnpm_codex,
+                    &pnpm_codex,
+                    |mgr| (mgr == "pnpm").then(|| corepack_pnpm_str.clone()),
+                )
+                .as_deref(),
+                Some(
+                    format!(
+                        "{} add -g @openai/codex@latest",
+                        win_quote_path_for_batch(&corepack_pnpm_str)
+                    )
+                    .as_str()
+                )
+            );
+            let native_in_pnpm = pnpm_sub.join("codex.exe");
+            std::fs::write(&native_in_pnpm, b"MZ\x90\x00").unwrap();
+            let native_in_pnpm_str = native_in_pnpm.to_string_lossy().into_owned();
+            assert_eq!(
+                anchored_command_from_paths_with_resolver(
+                    "codex",
+                    &native_in_pnpm_str,
+                    &native_in_pnpm_str,
+                    |mgr| (mgr == "pnpm").then(|| corepack_pnpm_str.clone()),
+                ),
+                None
+            );
+
+            // 4. Item D: Scoop/Chocolatey native PE binary next to `npm.cmd` must NOT be anchored to npm.
+            let scoop = dir.path().join("scoop/shims");
+            std::fs::create_dir_all(&scoop).unwrap();
+            std::fs::write(scoop.join("npm.cmd"), "").unwrap();
+            let scoop_codex = scoop.join("codex.exe");
+            std::fs::write(&scoop_codex, b"MZ\x90\x00").unwrap();
+            let scoop_codex_inst = ToolInstallation {
+                path: scoop_codex.to_string_lossy().into_owned(),
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: "scoop".into(),
+                is_path_default: true,
+                real: scoop_codex.clone(),
+            };
+            assert_eq!(
+                anchored_command_from_paths_with_resolver(
+                    "codex",
+                    &scoop_codex_inst.path,
+                    &scoop_codex_inst.path,
+                    |mgr| (mgr == "npm").then(|| path_npm_str.clone()),
+                ),
+                None
+            );
+            assert_eq!(
+                resolve_update_command("codex", &[scoop_codex_inst]),
+                UpdateCommand::Unmanaged
+            );
+
+            // Native `claude.exe` next to `npm.cmd` gets only `<claude.exe> update` (no npm fallback, no env wrapper).
+            let scoop_claude = scoop.join("claude.exe");
+            std::fs::write(&scoop_claude, b"MZ\x90\x00").unwrap();
+            let scoop_claude_str = scoop_claude.to_string_lossy().into_owned();
+            assert_eq!(
+                anchored_command_from_paths_with_resolver(
+                    "claude",
+                    &scoop_claude_str,
+                    &scoop_claude_str,
+                    |mgr| (mgr == "npm").then(|| path_npm_str.clone()),
+                )
+                .as_deref(),
+                Some(format!("{} update", win_quote_path_for_batch(&scoop_claude_str)).as_str())
+            );
+        }
+
+        #[test]
+        fn windows_claude_updater_child_inherits_scoped_settings_without_parent_leakage() {
+            let temp = tempfile::tempdir().expect("temp dir should be created");
+            let prefix_name = "Program Files (x86)&tools%foo%";
+            let (prefix, claude_str) = setup_npm_global_fixture(
+                temp.path(),
+                prefix_name,
+                "claude.cmd",
+                "@anthropic-ai/claude-code",
+                &[],
+            );
+            let claude = prefix.join("claude.cmd");
+            let npm = prefix.join("npm.cmd");
+            let log_file = temp.path().join("calls.log");
+
+            std::fs::write(
+                &claude,
+                format!(
+                    "@echo off\r\nrem node_modules/@anthropic-ai/claude-code/cli.js\r\n>>\"{}\" echo primary^|%npm_config_allow_scripts%^|%npm_config_ignore_scripts%^|%npm_config_include%^|%*\r\nexit /b %TEST_CLAUDE_EXIT%\r\n",
+                    log_file.display()
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                &npm,
+                format!(
+                    "@echo off\r\n>>\"{}\" echo fallback^|%npm_config_allow_scripts%^|%npm_config_ignore_scripts%^|%npm_config_include%^|%*\r\nexit /b %TEST_FALLBACK_EXIT%\r\n",
+                    log_file.display()
+                ),
+            )
+            .unwrap();
+
+            // Both with and without fallback (by removing/restoring npm.cmd).
+            let with_fallback = anchored_command_from_paths_with_resolver(
+                "claude",
+                &claude_str,
+                &claude_str,
+                |_| None,
+            )
+            .unwrap();
+            assert!(with_fallback.starts_with("(setlocal & "));
+            assert!(with_fallback.contains(" || call "));
+
+            let run_case = |anchored: &str, primary_exit: &str, fallback_exit: &str| {
+                let _ = std::fs::remove_file(&log_file);
+                let after_file = temp.path().join("after.log");
+                let _ = std::fs::remove_file(&after_file);
+                let action_line = if anchored.starts_with('(') {
+                    anchored.to_string()
+                } else {
+                    format!("call {anchored}")
+                };
+                let script = format!(
+                    "@chcp 65001>nul\r\n@echo off\r\n{action_line}\r\nif errorlevel 1 (\r\n  >\"{}\" echo fail^|%npm_config_allow_scripts%^|%npm_config_ignore_scripts%^|%npm_config_include%\r\n  exit /b %errorlevel%\r\n)\r\n>\"{}\" echo ok^|%npm_config_allow_scripts%^|%npm_config_ignore_scripts%^|%npm_config_include%\r\n",
+                    after_file.display(),
+                    after_file.display(),
+                );
+                let bat = temp.path().join("run.bat");
+                std::fs::write(&bat, script).unwrap();
+                let output = windows_lifecycle_command(&bat, &effective_path_string())
+                    .current_dir(std::env::var_os("SystemRoot").unwrap())
+                    .env("npm_config_allow_scripts", "previous-package")
+                    .env("npm_config_ignore_scripts", "true")
+                    .env("npm_config_include", "prod")
+                    .env("TEST_CLAUDE_EXIT", primary_exit)
+                    .env("TEST_FALLBACK_EXIT", fallback_exit)
+                    .output()
+                    .expect("Windows Claude update chain should start");
+                let calls = std::fs::read_to_string(&log_file).unwrap_or_default();
+                let after = std::fs::read_to_string(&after_file).unwrap_or_default();
+                (
+                    output.status.code(),
+                    calls.replace("\r\n", "\n"),
+                    after.replace("\r\n", "\n"),
+                )
+            };
+
+            let expected_primary = "primary|@anthropic-ai/claude-code|false|optional|update\n";
+            let expected_fallback = format!(
+                "fallback|previous-package|true|prod|i -g --prefix {} @anthropic-ai/claude-code@latest --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code\n",
+                win_double_quote(&prefix.to_string_lossy())
+            );
+
+            // 1. Primary succeeds -> fallback skipped, parent env restored.
+            let (code, calls, after) = run_case(&with_fallback, "0", "0");
+            assert_eq!(code, Some(0));
+            assert_eq!(calls, expected_primary);
+            assert_eq!(after, "ok|previous-package|true|prod\n");
+
+            // 2. Primary fails, fallback succeeds -> fallback runs with original parent env, exits 0.
+            let (code, calls, after) = run_case(&with_fallback, "1", "0");
+            assert_eq!(code, Some(0));
+            assert_eq!(calls, format!("{expected_primary}{expected_fallback}"));
+            assert_eq!(after, "ok|previous-package|true|prod\n");
+
+            // 3. Primary fails, fallback fails with 42 -> exit code 42 propagates, parent env restored.
+            let (code, calls, after) = run_case(&with_fallback, "1", "42");
+            assert_eq!(code, Some(42));
+            assert_eq!(calls, format!("{expected_primary}{expected_fallback}"));
+            assert_eq!(after, "fail|previous-package|true|prod\n");
+
+            // 4. Primary with NO fallback fails with 42 -> non-zero exit propagates, parent env restored.
+            std::fs::remove_file(&npm).unwrap();
+            let without_fallback = anchored_command_from_paths_with_resolver(
+                "claude",
+                &claude_str,
+                &claude_str,
+                |_| None,
+            )
+            .unwrap();
+            assert!(!without_fallback.contains("|| call "));
+            let (code, calls, after) = run_case(&without_fallback, "42", "0");
+            assert!(
+                code.is_some_and(|c| c != 0),
+                "expected non-zero exit, got {code:?}"
+            );
+            assert_eq!(calls, expected_primary);
+            assert_eq!(after, "fail|previous-package|true|prod\n");
         }
 
         #[test]
@@ -2254,15 +2797,25 @@ mod tests {
 
         #[test]
         fn windows_full_batch_line_for_percent_path_uses_quadruple_escape() {
-            let (_dir, sub, bin_path) = setup_sibling("path%foo%", "codex.cmd", &["npm.cmd"]);
-            let anchored = anchored_command_from_paths("codex", &bin_path, &bin_path).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let (sub, bin_path) = setup_npm_global_fixture(
+                dir.path(),
+                "path%foo%",
+                "codex.cmd",
+                "@openai/codex",
+                &["npm.cmd"],
+            );
+            let anchored =
+                anchored_command_from_paths_with_resolver("codex", &bin_path, &bin_path, |_| None)
+                    .unwrap();
             let batch_line = format!("call {anchored}");
             let npm_full = format!("{}\\npm.cmd", sub.to_string_lossy());
             assert_eq!(
                 batch_line,
                 format!(
-                    "call {} i -g @openai/codex@latest",
-                    win_quote_path_for_batch(&npm_full)
+                    "call {} i -g --prefix {} @openai/codex@latest",
+                    win_quote_path_for_batch(&npm_full),
+                    win_quote_path_for_batch(&sub.to_string_lossy())
                 )
             );
             assert!(batch_line.contains("%%%%foo%%%%"), "{batch_line}");
@@ -2275,6 +2828,139 @@ mod tests {
                 .expect("valid WSL command line");
             assert!(line.starts_with("wsl.exe -d Ubuntu -- sh -c "), "{line}");
             assert!(!line.contains("| bash") && line.contains(" -o $tmp && bash $tmp"));
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    mod posix {
+        use super::super::*;
+
+        #[test]
+        fn posix_install_anchoring_supports_pnpm_and_system_npm_prefix() {
+            let dir = tempfile::tempdir().unwrap();
+
+            // 1. POSIX pnpm with sibling `pnpm` and with PATH-resolved `pnpm`.
+            let pnpm_bin = dir.path().join(".local/share/pnpm");
+            std::fs::create_dir_all(&pnpm_bin).unwrap();
+            let pnpm_codex = pnpm_bin.join("codex");
+            std::fs::write(&pnpm_codex, "#!/bin/sh\n").unwrap();
+            let pnpm_inst = ToolInstallation {
+                path: pnpm_codex.to_string_lossy().into_owned(),
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: "pnpm".into(),
+                is_path_default: true,
+                real: pnpm_codex.clone(),
+            };
+            let brew_bin = dir.path().join("opt/homebrew/bin");
+            std::fs::create_dir_all(&brew_bin).unwrap();
+            let brew_pnpm = brew_bin.join("pnpm");
+            std::fs::write(&brew_pnpm, "#!/bin/sh\n").unwrap();
+            assert_eq!(
+                package_manager_anchored_command_for_install_with_resolver(
+                    "codex",
+                    &pnpm_inst,
+                    |mgr| (mgr == "pnpm").then(|| brew_pnpm.to_string_lossy().into_owned()),
+                )
+                .as_deref(),
+                Some(
+                    format!(
+                        "PATH={}:\"$PATH\" {} add -g @openai/codex@latest",
+                        shell_single_quote(&brew_bin.to_string_lossy()),
+                        quote_path_if_spaced(&brew_pnpm.to_string_lossy())
+                    )
+                    .as_str()
+                )
+            );
+            let sibling_pnpm = pnpm_bin.join("pnpm");
+            std::fs::write(&sibling_pnpm, "#!/bin/sh\n").unwrap();
+            assert_eq!(
+                package_manager_anchored_command_for_install_with_resolver(
+                    "codex",
+                    &pnpm_inst,
+                    |_| None,
+                )
+                .as_deref(),
+                Some(
+                    format!(
+                        "PATH={}:\"$PATH\" {} add -g @openai/codex@latest",
+                        shell_single_quote(&pnpm_bin.to_string_lossy()),
+                        quote_path_if_spaced(&sibling_pnpm.to_string_lossy())
+                    )
+                    .as_str()
+                )
+            );
+
+            // 2. POSIX system npm prefix (`~/.npm-global/bin/codex`) with PATH-resolved `npm` -> `--prefix`.
+            let prefix = dir.path().join(".npm-global");
+            let npm_pkg = prefix.join("lib/node_modules/@openai/codex");
+            std::fs::create_dir_all(prefix.join("bin")).unwrap();
+            std::fs::create_dir_all(&npm_pkg).unwrap();
+            std::fs::write(npm_pkg.join("package.json"), r#"{"name":"@openai/codex"}"#).unwrap();
+            let real_js = npm_pkg.join("bin/codex.js");
+            std::fs::create_dir_all(real_js.parent().unwrap()).unwrap();
+            std::fs::write(&real_js, "// js").unwrap();
+            let sys_codex = prefix.join("bin/codex");
+            std::fs::write(&sys_codex, "#!/bin/sh\n").unwrap();
+            let sys_inst = ToolInstallation {
+                path: sys_codex.to_string_lossy().into_owned(),
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: "system".into(),
+                is_path_default: true,
+                real: real_js,
+            };
+            let sys_npm_dir = dir.path().join("usr/local/bin");
+            std::fs::create_dir_all(&sys_npm_dir).unwrap();
+            let sys_npm = sys_npm_dir.join("npm");
+            std::fs::write(&sys_npm, "#!/bin/sh\n").unwrap();
+            assert_eq!(
+                package_manager_anchored_command_for_install_with_resolver(
+                    "codex",
+                    &sys_inst,
+                    |mgr| (mgr == "npm").then(|| sys_npm.to_string_lossy().into_owned()),
+                )
+                .as_deref(),
+                Some(
+                    format!(
+                        "PATH={}:\"$PATH\" {} i -g --prefix {} @openai/codex@latest",
+                        shell_single_quote(&sys_npm_dir.to_string_lossy()),
+                        quote_path_if_spaced(&sys_npm.to_string_lossy()),
+                        quote_path_if_spaced(&prefix.to_string_lossy())
+                    )
+                    .as_str()
+                )
+            );
+
+            // 3. Unmanaged native binary in `/usr/local/bin` -> None / Unmanaged.
+            let native = sys_npm_dir.join("codex");
+            std::fs::write(&native, b"\x7fELF\x02\x01\x01").unwrap();
+            let native_inst = ToolInstallation {
+                path: native.to_string_lossy().into_owned(),
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                source: "system".into(),
+                is_path_default: true,
+                real: native,
+            };
+            assert_eq!(
+                package_manager_anchored_command_for_install_with_resolver(
+                    "codex",
+                    &native_inst,
+                    |mgr| (mgr == "npm").then(|| sys_npm.to_string_lossy().into_owned()),
+                ),
+                None
+            );
+            assert_eq!(
+                resolve_update_command("codex", &[native_inst]),
+                UpdateCommand::Unmanaged
+            );
         }
     }
 }
