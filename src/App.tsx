@@ -26,6 +26,7 @@ import { KNOWN_APP_TYPES, type AppTypeFilter } from "@/types/usage";
 import type { EnvConflict } from "@/types/env";
 import type { SubscriptionQuota } from "@/types/subscription";
 import {
+  invalidateAgyLoginCaches,
   invalidateClaudeOfficialLoginCaches,
   invalidateGrokCliLoginCaches,
 } from "@/lib/query/subscription";
@@ -557,6 +558,12 @@ function App() {
             if (event.appType === "claude") {
               // 托盘切卡、应用项目同样可能把默认登录收成新账号
               await invalidateClaudeOfficialLoginCaches(queryClient);
+            }
+            if (event.appType === "agy") {
+              // 托盘切卡同样可能切换 Antigravity 网关或绑定账号；只等快速的登录状态，额度后台异步刷新
+              await invalidateAgyLoginCaches(queryClient, {
+                awaitQuota: false,
+              });
             }
             if (event.appType === "grokbuild") {
               // 托盘切卡同样可能把 Grok CLI 原登录收成新账号、换成绑定的号

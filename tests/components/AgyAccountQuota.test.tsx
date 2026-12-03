@@ -18,9 +18,13 @@ import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuot
 import {
   agyAuthStatusQuery,
   invalidateAgyLoginCaches,
+  syncAgyLoginOnWindowFocus,
   useAgyAccountQuota,
 } from "@/lib/query/subscription";
-import type { SubscriptionQuota } from "@/types/subscription";
+import type {
+  AgyAccountQuota as AgyAccountQuotaResult,
+  SubscriptionQuota,
+} from "@/types/subscription";
 import zh from "@/i18n/locales/zh.json";
 
 const mocks = vi.hoisted(() => ({
@@ -802,5 +806,245 @@ describe("AgyAccountQuota", () => {
     expect(mocks.authGetStatus).toHaveBeenCalledTimes(2);
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
     expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("b", false);
+  });
+
+  it("deduplicates concurrent window-focus sync across multiple AgyAccountQuotaFooter cards", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        accounts: [],
+      })
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "b",
+        accounts: [],
+      });
+
+    let resolveQuotaB!: (quota: AgyAccountQuotaResult) => void;
+    mocks.getAgyAccountQuota.mockImplementation((id: string) => {
+      if (id === "a") {
+        return Promise.resolve(
+          makeQuota({
+            tiers: [
+              { name: "agy_gemini_five_hour", utilization: 10, resetsAt: null },
+            ],
+          }),
+        );
+      }
+      return new Promise<AgyAccountQuotaResult>((resolve) => {
+        resolveQuotaB = resolve;
+      });
+    });
+
+    const client = newClient();
+    // 目标账号 b 预先有非 not_found 快照，确保无去重时第二次 invalidateQueries 会触发 cancelRefetch 重发请求
+    client.setQueryData(
+      ["agy_oauth", "quota", "b"],
+      makeQuota({
+        tiers: [
+          { name: "agy_gemini_five_hour", utilization: 50, resetsAt: null },
+        ],
+      }),
+    );
+
+    render(
+      <>
+        <AgyAccountQuotaFooter accountId="a" isCurrent />
+        <AgyAccountQuotaFooter accountId="b" isCurrent={false} />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+
+    expect(await screen.findByText("剩余 90%")).toBeInTheDocument();
+    expect(screen.getByText("剩余 50%")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.authGetStatus).toHaveBeenCalledTimes(1));
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+
+    mocks.authGetStatus.mockClear();
+    mocks.getAgyAccountQuota.mockClear();
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1),
+    );
+    expect(mocks.authGetStatus).toHaveBeenCalledTimes(1);
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", false);
+
+    // 等待一轮微任务后再校验，确保没有被 cancelRefetch 取消重发第二次查询
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveQuotaB(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 20, resetsAt: null },
+          ],
+        }),
+      );
+    });
+
+    expect(await screen.findByText("剩余 80%")).toBeInTheDocument();
+    expect(mocks.authGetStatus).toHaveBeenCalledTimes(1);
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the focus-sync lock once auth_status completes so a later focus during a slow quota fetch is not swallowed", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        accounts: [],
+      })
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "b",
+        accounts: [],
+      })
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "c",
+        accounts: [],
+      });
+
+    let resolveQuotaB!: (quota: AgyAccountQuotaResult) => void;
+    mocks.getAgyAccountQuota.mockImplementation((id: string) => {
+      if (id === "b") {
+        return new Promise<AgyAccountQuotaResult>((resolve) => {
+          resolveQuotaB = resolve;
+        });
+      }
+      return Promise.resolve(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 10, resetsAt: null },
+          ],
+        }),
+      );
+    });
+
+    const client = newClient();
+    client.setQueryData(
+      ["agy_oauth", "quota", "b"],
+      makeQuota({
+        tiers: [
+          { name: "agy_gemini_five_hour", utilization: 50, resetsAt: null },
+        ],
+      }),
+    );
+    client.setQueryData(
+      ["agy_oauth", "quota", "c"],
+      makeQuota({
+        tiers: [
+          { name: "agy_gemini_five_hour", utilization: 60, resetsAt: null },
+        ],
+      }),
+    );
+
+    function Observers() {
+      useQuery(agyAuthStatusQuery);
+      const b = useAgyAccountQuota("b");
+      const c = useAgyAccountQuota("c");
+      return (
+        <span>
+          {b.data?.tiers[0]?.utilization ?? "none"}/
+          {c.data?.tiers[0]?.utilization ?? "none"}
+        </span>
+      );
+    }
+
+    render(<Observers />, { wrapper: wrapperFor(client) });
+    expect(await screen.findByText("50/60")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.authGetStatus).toHaveBeenCalledTimes(1));
+    mocks.authGetStatus.mockClear();
+
+    let focusOneA!: Promise<void>;
+    let focusOneB!: Promise<void>;
+    act(() => {
+      focusOneA = syncAgyLoginOnWindowFocus(client);
+      focusOneB = syncAgyLoginOnWindowFocus(client);
+    });
+
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", false),
+    );
+    expect(mocks.authGetStatus).toHaveBeenCalledTimes(1);
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+
+    // 首次聚焦的 b 额度查询仍在挂起期间，再次聚焦（外部已切到 c）不能被吞掉
+    await act(async () => {
+      await syncAgyLoginOnWindowFocus(client);
+    });
+
+    expect(mocks.authGetStatus).toHaveBeenCalledTimes(2);
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
+    expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("c", false);
+    expect(await screen.findByText("50/10")).toBeInTheDocument();
+
+    await act(async () => {
+      resolveQuotaB(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 25, resetsAt: null },
+          ],
+        }),
+      );
+      await Promise.all([focusOneA, focusOneB]);
+    });
+    expect(await screen.findByText("25/10")).toBeInTheDocument();
+  });
+
+  it("hides current account quota column instead of showing not_found retry when Enterprise Gateway is in use without a snapshot", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountQuota.mockResolvedValue({
+      ...NOT_FOUND_QUOTA,
+      gatewayInUse: true,
+    });
+
+    const { container } = render(
+      <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />,
+      { wrapper: wrapperFor(newClient()) },
+    );
+
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", false),
+    );
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(
+      screen.queryByText(zh.authCenter.agy.quotaNotFound),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "刷新 a@example.com 的额度" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("still shows stored snapshot when Enterprise Gateway is in use", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountQuota.mockResolvedValue({
+      ...makeQuota(),
+      gatewayInUse: true,
+    });
+
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
+    expect(
+      screen.queryByText(zh.authCenter.agy.quotaNotFound),
+    ).not.toBeInTheDocument();
   });
 });

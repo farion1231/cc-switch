@@ -476,6 +476,10 @@ export const useSwitchProviderMutation = (appId: AppId) => {
       if (appHas(appId, "piFamily")) {
         await invalidatePiProviderCaches(queryClient, appId);
       }
+      if (appId === "agy") {
+        // 切卡可能切换 Antigravity 网关或绑定账号；只等快速的登录状态，额度后台异步刷新，不阻塞切卡
+        await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
+      }
       if (appId === "grokbuild") {
         // 切到绑号的 Grok 官方卡时，后端可能把原 CLI 登录收成了新账号；
         // 切换失败前也可能已经收过，所以成功失败都重读授权中心和 CLI 额度
