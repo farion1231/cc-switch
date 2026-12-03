@@ -1057,12 +1057,19 @@ pub(crate) async fn query_codex_quota(
     tool_label: &str,
     expired_message: &str,
 ) -> Result<SubscriptionQuota, String> {
+    let started_at = crate::proxy::codex_quota_protection::now_unix();
     let (quota, reset_credits) = tokio::join!(
         query_codex_usage(access_token, account_id, tool_label, expired_message),
         query_codex_reset_credits(access_token, account_id),
     );
     let mut quota = quota?;
     if quota.success {
+        crate::proxy::codex_quota_protection::observe_quota(
+            access_token,
+            account_id,
+            &quota,
+            started_at,
+        );
         quota.reset_credits = reset_credits;
     }
     Ok(quota)
