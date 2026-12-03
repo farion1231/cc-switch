@@ -15,4 +15,8 @@ export type AppId =
   | "qoder-cn"
   | "mcode"
   | "agy"
-  | "omp";
+  | "omp"
+  | "copilot"
+  | "workbuddy"
+  | "codebuddy"
+  | "zcode";

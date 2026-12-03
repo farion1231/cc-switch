@@ -4,7 +4,7 @@ import {
   extractCodexBaseUrl,
   extractCodexModelName,
   extractCodexWireApi,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
 
 const expectedChatPresets = new Map<
   string,
@@ -113,6 +113,17 @@ const expectedChatPresets = new Map<
         "kimi-k3.1-pro": 1048576,
         "deepseek-v4.1-flash": 1048576,
         "mimo-v2.6-pro": 1048576,
+      },
+    },
+  ],
+  [
+    "Gemini",
+    {
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/v1/",
+      contextWindows: {
+        "gemini-4-carbon": 1048576,
+        "gemini-4-hydrogen": 1048576,
+        "gemini-4-neon": 1048576,
       },
     },
   ],

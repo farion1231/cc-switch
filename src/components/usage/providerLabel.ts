@@ -15,12 +15,14 @@ const SESSION_PROVIDER_APPS: Record<string, AppId> = {
   "Grok Build (Session)": "grokbuild",
   "MiniMax Code (Session)": "mcode",
   "Kimi Code (Session)": "kimi",
-  "Qoder CLI (Session)": "qoder",
-  "Qoder CLI CN (Session)": "qoder-cn",
+  "WorkBuddy (Session)": "workbuddy",
+  "CodeBuddy (Session)": "codebuddy",
   "Pi (Session)": "pi",
   "Oh My Pi (Session)": "omp",
   "Antigravity (Session)": "agy",
+  "Copilot CLI (Session)": "copilot",
   "DeepSeek Harness (Session)": "dsh",
+  "ZCode (Session)": "zcode",
 };
 
 /**

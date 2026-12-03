@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HoverTip } from "@/components/ui/hover-tip";
 import { Notice } from "@/components/ui/notice";
 import {
   Sheet,
@@ -10,11 +12,9 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useRequestDetail } from "@/lib/query/usage";
-import {
-  getFreshInputTokens,
-  isUnpricedUsage,
-  type RequestLog,
-} from "@/types/usage";
+import { copyText } from "@/lib/clipboard";
+import { toast } from "@/lib/toast";
+import { isUnpricedUsage, type RequestLog } from "@/types/usage";
 import { cn } from "@/lib/utils";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -26,6 +26,7 @@ import {
   formatOutputTokensPerSecond,
   getLocaleFromLanguage,
   getResolvedLang,
+  isSpeedBurstExcluded,
   parseFiniteNumber,
 } from "./format";
 import { appDisplayName } from "./RequestLogTable";
@@ -45,6 +46,34 @@ interface DetailRow {
   strong?: boolean;
   muted?: boolean;
   title?: string;
+  /** 行尾给一个复制按钮：显示被截断时也复制完整原文 */
+  copy?: { text: string; label: string; copied: string };
+}
+
+function CopyRowButton({ copy }: { copy: NonNullable<DetailRow["copy"]> }) {
+  const { t } = useTranslation();
+  const handleCopy = async () => {
+    try {
+      await copyText(copy.text);
+      toast.success(copy.copied);
+    } catch (error) {
+      toast.error(t("prompts.copyFailed"), { description: String(error) });
+    }
+  };
+  return (
+    <HoverTip content={copy.label}>
+      <Button
+        type="button"
+        variant="quiet"
+        size="icon-compact"
+        className="h-6 w-6 shrink-0"
+        aria-label={copy.label}
+        onClick={() => void handleCopy()}
+      >
+        <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+      </Button>
+    </HoverTip>
+  );
 }
 
 function DetailSection({ title, rows }: { title: string; rows: DetailRow[] }) {
@@ -66,6 +95,7 @@ function DetailSection({ title, rows }: { title: string; rows: DetailRow[] }) {
               className={cn(
                 "m-0 min-w-0 flex-1 truncate text-end tabular-nums",
                 row.mono ? "font-mono text-caption" : "text-body",
+                row.key === "requestId" && "selectable",
                 row.strong && "font-semibold",
                 row.muted ? "text-fg-3" : "text-fg-1",
               )}
@@ -76,6 +106,7 @@ function DetailSection({ title, rows }: { title: string; rows: DetailRow[] }) {
             >
               {row.value}
             </dd>
+            {row.copy && <CopyRowButton copy={row.copy} />}
           </div>
         ))}
       </dl>
@@ -88,7 +119,7 @@ function useDetailSections(request: RequestLog) {
   const { money, moneyTitle } = useMoneyFormat();
   const usd = (value: string) => money(value, 4);
   const locale = getLocaleFromLanguage(getResolvedLang(i18n));
-  const freshInput = getFreshInputTokens(request);
+  const freshInput = request.freshInputTokens;
   const isCacheInclusive = request.inputTokens !== freshInput;
   const unpriced = isUnpricedUsage(request);
   const multiplier = parseFiniteNumber(request.costMultiplier);
@@ -154,6 +185,11 @@ function useDetailSections(request: RequestLog) {
     label: t("usage.requestId"),
     value: request.requestId,
     mono: true,
+    copy: {
+      text: request.requestId,
+      label: t("usage.detail.copyRequestId"),
+      copied: t("usage.detail.requestIdCopied"),
+    },
   });
 
   const tokens: DetailRow[] = [
@@ -289,12 +325,19 @@ function useDetailSections(request: RequestLog) {
                 value: t("usage.detail.speedTooFew"),
                 muted: true,
               }
-            : {
-                key: "speed",
-                label: t("usage.speed"),
-                value: "—",
-                muted: true,
-              };
+            : isSpeedBurstExcluded(request)
+              ? {
+                  key: "speed",
+                  label: t("usage.speed"),
+                  value: t("usage.detail.speedBurst"),
+                  muted: true,
+                }
+              : {
+                  key: "speed",
+                  label: t("usage.speed"),
+                  value: "—",
+                  muted: true,
+                };
     performance = [speedRow];
     if (firstToken != null) {
       performance.push({
@@ -340,7 +383,7 @@ function RequestDetailBody({ request }: { request: RequestLog }) {
           <h3 className="m-0 text-strong font-semibold text-danger-text">
             {t("usage.errorMessage")}
           </h3>
-          <p className="m-0 whitespace-pre-wrap break-words rounded-panel bg-danger-soft px-3.5 py-2.5 font-mono text-caption text-fg-1">
+          <p className="selectable m-0 whitespace-pre-wrap break-words rounded-panel bg-danger-soft px-3.5 py-2.5 font-mono text-caption text-fg-1">
             {request.errorMessage}
           </p>
         </section>

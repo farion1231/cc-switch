@@ -28,16 +28,33 @@ const COMMANDS: Record<UninstallMethod, UninstallCommand[]> = {
     { tool: "codex", command: "npm uninstall -g @openai/codex" },
     { tool: "gemini", command: "npm uninstall -g @google/gemini-cli" },
     { tool: "grok", command: "npm uninstall -g @xai-official/grok" },
-    { tool: "opencode", command: "npm uninstall -g opencode-ai" },
+    {
+      tool: "opencode",
+      command: "npm uninstall -g opencode-ai",
+      variant: "1.x",
+    },
+    {
+      tool: "opencode",
+      command: "npm uninstall -g @opencode/cli",
+      variant: "2.x",
+    },
     { tool: "openclaw", command: "npm uninstall -g openclaw" },
     { tool: "pi", command: "npm uninstall -g @earendil-works/pi-coding-agent" },
     { tool: "mcode", command: "npm uninstall -g @minimax-ai/code" },
     { tool: "kimi", command: "npm uninstall -g @moonshot-ai/kimi-code" },
-    { tool: "qoder", command: "npm uninstall -g @qoder-ai/qodercli" },
-    { tool: "qodercn", command: "npm uninstall -g @qodercn-ai/qoderclicn" },
+    { tool: "copilot", command: "npm uninstall -g @github/copilot" },
+    {
+      tool: "codebuddy",
+      command: "npm uninstall -g @tencent-ai/codebuddy-code",
+    },
   ],
   pnpm: [
-    { tool: "opencode", command: "pnpm remove -g opencode-ai" },
+    { tool: "opencode", command: "pnpm remove -g opencode-ai", variant: "1.x" },
+    {
+      tool: "opencode",
+      command: "pnpm remove -g @opencode/cli",
+      variant: "2.x",
+    },
     { tool: "openclaw", command: "pnpm remove -g openclaw" },
   ],
   bun: [
@@ -45,6 +62,13 @@ const COMMANDS: Record<UninstallMethod, UninstallCommand[]> = {
       tool: "opencode",
       command: "bun remove -g opencode-ai",
       environments: ["macos", "linux"],
+      variant: "1.x",
+    },
+    {
+      tool: "opencode",
+      command: "bun remove -g @opencode/cli",
+      environments: ["macos", "linux"],
+      variant: "2.x",
     },
     { tool: "openclaw", command: "bun remove -g openclaw" },
     { tool: "omp", command: "bun remove -g @oh-my-pi/pi-coding-agent" },
@@ -66,6 +90,12 @@ const COMMANDS: Record<UninstallMethod, UninstallCommand[]> = {
       command: "brew uninstall --formula opencode",
       environments: ["macos", "linux"],
       variant: "homebrew/core",
+    },
+    {
+      tool: "opencode",
+      command: "brew uninstall --formula anomalyco/tap/opencode-v2",
+      environments: ["macos", "linux"],
+      variant: "2.x",
     },
   ],
   "brew-cask": [
@@ -91,6 +121,11 @@ const COMMANDS: Record<UninstallMethod, UninstallCommand[]> = {
       command: "brew uninstall --cask antigravity-cli",
       environments: ["macos"],
     },
+    {
+      tool: "copilot",
+      command: "brew uninstall --cask copilot-cli",
+      environments: ["macos"],
+    },
   ],
   hermes: [{ tool: "hermes", command: "hermes uninstall --yes" }],
 };
@@ -98,11 +133,8 @@ const COMMANDS: Record<UninstallMethod, UninstallCommand[]> = {
 export function uninstallCommandsFor(
   method: UninstallMethod,
   environmentForTool: (tool: ToolName) => UninstallEnvironment | undefined,
-  qoderTool: "qoder" | "qodercn" = "qoder",
 ) {
   return COMMANDS[method].filter(({ tool, environments }) => {
-    if ((tool === "qoder" || tool === "qodercn") && tool !== qoderTool)
-      return false;
     const environment = environmentForTool(tool);
     return (
       !environments ||
