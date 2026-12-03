@@ -849,10 +849,11 @@ pub fn sync_codex_managed_oauth_live_auth_after_refresh(
     Ok(true)
 }
 
-const CODEX_UNMANAGED_MCP_SERVERS: [&str; 1] = ["node_repl"];
+const CODEX_UNMANAGED_MCP_SERVERS: &[&str] = &["node_repl", "computer-use"];
 
-/// Codex 自己生成和更新的 MCP 条目。它们的可执行文件位于版本化运行时目录，
-/// Codex 升级后会换路径，因此不能由 CC Switch 的数据库快照接管。
+/// Codex 自己生成和更新的 MCP 条目（如 `node_repl`、`computer-use`）。
+/// 它们指向 Codex 自带或版本化的运行时路径，Codex 升级或启停功能后会自行更新，
+/// 因此不能由 CC Switch 的数据库快照接管。
 pub(crate) fn is_codex_unmanaged_mcp_server(id: &str) -> bool {
     CODEX_UNMANAGED_MCP_SERVERS.contains(&id)
 }
@@ -968,7 +969,7 @@ pub fn write_codex_live_atomic(
     };
 
     // 准备写入内容。整文件写入口也必须保留 Codex 自管 MCP，避免旧快照或
-    // 空配置把 node_repl 的当前运行时路径覆盖掉。
+    // 空配置把 node_repl、computer-use 等自管运行时配置覆盖掉。
     let cfg_text = match config_text_opt {
         Some(s) => s.to_string(),
         None => String::new(),

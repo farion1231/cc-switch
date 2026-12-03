@@ -388,7 +388,7 @@ pub fn sync_single_server_to_codex(id: &str, server_spec: &Value) -> Result<(), 
     upsert_mcp_server_table(&mut doc, id, toml_table)?;
 
     // 写回文件。普通 MCP 同步会清理旧格式 [mcp.servers]，因此这里再次按
-    // live 状态恢复 Codex 自管条目，避免兼容格式中的 node_repl 被连带删除。
+    // live 状态恢复 Codex 自管条目，避免兼容格式中的自管条目被连带删除。
     let new_text =
         crate::codex_config::preserve_codex_unmanaged_mcp_servers(&live_text, &doc.to_string())?;
     crate::config::write_text_file(&config_path, &new_text)?;
@@ -1034,7 +1034,7 @@ mod tests {
 
     #[test]
     #[serial]
-    fn import_skips_codex_managed_node_repl_but_keeps_user_servers() {
+    fn import_skips_codex_managed_mcp_servers_but_keeps_user_servers() {
         let home = TestHome::new();
         let codex_dir = home.path().join(".codex");
         std::fs::create_dir_all(&codex_dir).expect("create codex dir");
@@ -1043,6 +1043,13 @@ mod tests {
             r#"
 [mcp_servers.node_repl]
 command = "C:/old-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+type = "stdio"
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
 
 [mcp_servers.exa]
 url = "https://mcp.example.com/mcp"
@@ -1057,11 +1064,12 @@ url = "https://mcp.example.com/mcp"
         let servers = config.mcp.servers.expect("servers");
         assert!(servers.contains_key("exa"));
         assert!(!servers.contains_key("node_repl"));
+        assert!(!servers.contains_key("computer-use"));
     }
 
     #[test]
     #[serial]
-    fn sync_and_remove_leave_codex_managed_node_repl_untouched() {
+    fn sync_and_remove_leave_codex_managed_mcp_servers_untouched() {
         let home = TestHome::new();
         let codex_dir = home.path().join(".codex");
         std::fs::create_dir_all(&codex_dir).expect("create codex dir");
@@ -1069,6 +1077,13 @@ url = "https://mcp.example.com/mcp"
         let live = r#"
 [mcp_servers.node_repl]
 command = "C:/current-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+type = "stdio"
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
 
 [mcp_servers.keep]
 command = "keep"
@@ -1086,23 +1101,37 @@ command = "keep"
         assert_eq!(std::fs::read_to_string(&config_path).unwrap(), live);
 
         sync_single_server_to_codex(
+            "computer-use",
+            &json!({ "type": "stdio", "command": "./stale/SkyComputerUseClient" }),
+        )
+        .expect("sync computer-use no-op");
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), live);
+
+        remove_server_from_codex("computer-use").expect("remove computer-use no-op");
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), live);
+
+        sync_single_server_to_codex(
             "exa",
             &json!({ "type": "http", "url": "https://mcp.example.com/mcp" }),
         )
         .expect("sync ordinary server");
         let updated = std::fs::read_to_string(&config_path).unwrap();
         assert!(updated.contains("current-runtime/node_repl.exe"));
+        assert!(updated.contains("SkyComputerUseClient"));
+        assert!(updated.contains("enabled = false"));
         assert!(updated.contains("mcp.example.com/mcp"));
 
         remove_server_from_codex("exa").expect("remove ordinary server");
         let updated = std::fs::read_to_string(&config_path).unwrap();
         assert!(updated.contains("current-runtime/node_repl.exe"));
+        assert!(updated.contains("SkyComputerUseClient"));
+        assert!(updated.contains("enabled = false"));
         assert!(!updated.contains("mcp.example.com/mcp"));
     }
 
     #[test]
     #[serial]
-    fn ordinary_sync_and_remove_preserve_legacy_codex_managed_node_repl() {
+    fn ordinary_sync_and_remove_preserve_legacy_codex_managed_mcp_servers() {
         let home = TestHome::new();
         let codex_dir = home.path().join(".codex");
         std::fs::create_dir_all(&codex_dir).expect("create codex dir");
@@ -1112,6 +1141,12 @@ command = "keep"
             r#"
 [mcp.servers.node_repl]
 command = "C:/current-runtime/node_repl.exe"
+
+[mcp.servers.computer-use]
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
 
 [mcp.servers.keep]
 command = "keep"
@@ -1130,6 +1165,14 @@ command = "keep"
             doc["mcp"]["servers"]["node_repl"]["command"].as_str(),
             Some("C:/current-runtime/node_repl.exe")
         );
+        assert_eq!(
+            doc["mcp"]["servers"]["computer-use"]["command"].as_str(),
+            Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+        );
+        assert_eq!(
+            doc["mcp"]["servers"]["computer-use"]["enabled"].as_bool(),
+            Some(false)
+        );
 
         remove_server_from_codex("exa").expect("remove ordinary server");
         let updated = std::fs::read_to_string(&config_path).unwrap();
@@ -1137,6 +1180,14 @@ command = "keep"
         assert_eq!(
             doc["mcp"]["servers"]["node_repl"]["command"].as_str(),
             Some("C:/current-runtime/node_repl.exe")
+        );
+        assert_eq!(
+            doc["mcp"]["servers"]["computer-use"]["command"].as_str(),
+            Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+        );
+        assert_eq!(
+            doc["mcp"]["servers"]["computer-use"]["enabled"].as_bool(),
+            Some(false)
         );
     }
 }

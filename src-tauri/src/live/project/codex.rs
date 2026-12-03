@@ -1190,6 +1190,13 @@ model = "gpt-5"
 [mcp_servers.node_repl]
 command = "C:/current-runtime/node_repl.exe"
 
+[mcp_servers.computer-use]
+type = "stdio"
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
+
 [mcp_servers.keep]
 command = "keep"
 "#;
@@ -1205,6 +1212,20 @@ command = "keep"
                 .and_then(|entry| entry.get("command"))
                 .and_then(Item::as_str),
             Some("C:/current-runtime/node_repl.exe")
+        );
+        assert_eq!(
+            servers
+                .get("computer-use")
+                .and_then(|entry| entry.get("command"))
+                .and_then(Item::as_str),
+            Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+        );
+        assert_eq!(
+            servers
+                .get("computer-use")
+                .and_then(|entry| entry.get("enabled"))
+                .and_then(Item::as_bool),
+            Some(false)
         );
         assert_eq!(
             servers
