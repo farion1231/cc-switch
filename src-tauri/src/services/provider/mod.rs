@@ -6073,14 +6073,6 @@ impl ProviderService {
                     return Ok(state.db.get_provider_rows(&app_type)?.readable);
                 }
             };
-            let mut saved = match state.db.get_all_providers(&app_type) {
-                Ok(saved) => saved,
-                // 有读不出来的行时不合并：按「库里没有」补存原生条目会盖掉那一行。
-                Err(error) => {
-                    log::warn!("Not merging native {app_type:?} providers: {error}");
-                    return Ok(state.db.get_provider_rows(&app_type)?.readable);
-                }
-            };
             if !native.is_empty() {
                 if let Err(err) = crate::services::config_backup::ensure_import_backup(
                     &app_type,

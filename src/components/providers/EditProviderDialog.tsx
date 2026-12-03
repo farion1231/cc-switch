@@ -210,6 +210,7 @@ export function EditProviderDialog({
       if (!open || !activeProvider) {
         loadedSessionTokenRef.current = null;
         commitLiveState(false, null, null);
+        return;
       }
 
       // 关键修复：同一编辑会话只加载一次，避免编辑期间轮询或重渲染覆盖表单与三方基准

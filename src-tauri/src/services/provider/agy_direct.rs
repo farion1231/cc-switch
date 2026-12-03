@@ -107,30 +107,47 @@ pub(crate) fn save_from_editor(
             if binding_changed && is_current {
                 tauri::async_runtime::block_on(switch_to_bound_account(accounts, &provider))?;
             }
-            write_edits(&state.db, &edits)?;
+            let wrote_edits = write_edits(&state.db, &edits)?;
             futures::executor::block_on(crate::mode::controller::resync_saved_row_locked(
                 state, &app, &provider,
             ))
-            .map_err(AppError::Message)
+            .map_err(AppError::Message)?;
+            Ok(wrote_edits)
         })();
-        return ProviderService::keep_row_if_written(
+        let outcome = ProviderService::keep_row_if_written(
             state,
             &app,
             &provider.id,
             previous.as_ref(),
             written,
-        );
+        )?;
+        if outcome.saved && outcome.wrote_live {
+            if let Err(err) =
+                crate::services::config_backup::backup_on_save(&app, Some("save_provider"))
+            {
+                log::warn!("Failed to create config backup on save for agy: {err}");
+            }
+        }
+        return Ok(outcome.saved);
     }
     if !is_current && current.is_some() {
         state.db.save_provider(&app, &provider)?;
         let written = write_edits(&state.db, &edits);
-        return ProviderService::keep_row_if_written(
+        let outcome = ProviderService::keep_row_if_written(
             state,
             &app,
             &provider.id,
             previous.as_ref(),
             written,
-        );
+        )?;
+        if outcome.saved && outcome.wrote_live {
+            if let Err(err) =
+                crate::services::config_backup::backup_on_save(&app, Some("save_provider"))
+            {
+                log::warn!("Failed to create config backup on save for agy: {err}");
+            }
+        }
+        return Ok(outcome.saved);
     }
 
     state.db.save_provider(&app, &provider)?;
@@ -138,14 +155,28 @@ pub(crate) fn save_from_editor(
         if binding_changed {
             tauri::async_runtime::block_on(switch_to_bound_account(accounts, &provider))?;
         }
-        if is_current {
-            write_with_edits(&state.db, previous.as_ref(), &provider, None, &edits)?;
+        let report = if is_current {
+            write_with_edits(&state.db, previous.as_ref(), &provider, None, &edits)?
         } else {
-            write_with_edits(&state.db, None, &provider, Some(&provider.id), &edits)?;
-        }
-        Ok(())
+            write_with_edits(&state.db, None, &provider, Some(&provider.id), &edits)?
+        };
+        Ok(!report.changed.is_empty())
     })();
-    ProviderService::keep_row_if_written(state, &app, &provider.id, previous.as_ref(), written)
+    let outcome = ProviderService::keep_row_if_written(
+        state,
+        &app,
+        &provider.id,
+        previous.as_ref(),
+        written,
+    )?;
+    if outcome.saved && outcome.wrote_live {
+        if let Err(err) =
+            crate::services::config_backup::backup_on_save(&app, Some("save_provider"))
+        {
+            log::warn!("Failed to create config backup on save for agy: {err}");
+        }
+    }
+    Ok(outcome.saved)
 }
 
 /// 切到 `id`（供应商列表的「启用」）。官方卡绑了授权中心账号时，先换 agy 的登录（`accounts`
@@ -281,16 +312,16 @@ pub(crate) fn write_with_edits(
 }
 
 /// 编辑器保存了非当前的卡：只把全局设置写进 `config.json`，关键字段不动。
-pub(crate) fn write_edits(db: &Database, edits: &AgyEdits) -> Result<(), AppError> {
+pub(crate) fn write_edits(db: &Database, edits: &AgyEdits) -> Result<bool, AppError> {
     if edits.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let patch = ConfigWrite {
         edits: Some(edits),
         key_fields: None,
     };
-    run(db, op::APPLY, Some(&patch), PendingTarget::pointer(None))?;
-    Ok(())
+    let report = run(db, op::APPLY, Some(&patch), PendingTarget::pointer(None))?;
+    Ok(!report.changed.is_empty())
 }
 
 fn write(

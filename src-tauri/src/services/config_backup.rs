@@ -276,11 +276,14 @@ pub(crate) fn resolve_app_config_targets(app: &AppType) -> Result<Vec<ConfigTarg
             .into_iter()
             .map(|(key, path, private)| ConfigTarget::new(key, path, private))
             .collect()),
-        AppType::Agy => Ok(vec![ConfigTarget::new(
-            "settings.json",
-            crate::agy_config::settings_path(),
-            true,
-        )]),
+        AppType::Agy => Ok(vec![
+            ConfigTarget::new(
+                "config.json",
+                crate::agy_config::gateway_config_path(),
+                true,
+            ),
+            ConfigTarget::new("settings.json", crate::agy_config::settings_path(), true),
+        ]),
         AppType::Omp => {
             let dir = crate::omp_config::get_omp_agent_dir()?;
             Ok([
@@ -308,6 +311,32 @@ pub(crate) fn resolve_app_config_targets(app: &AppType) -> Result<Vec<ConfigTarg
         AppType::WorkBuddy => Ok(vec![ConfigTarget::new(
             "models.json",
             crate::workbuddy_config::config_path(),
+            true,
+        )]),
+        AppType::Codebuddy => Ok(vec![
+            ConfigTarget::new("models.json", crate::codebuddy_config::config_path(), true),
+            ConfigTarget::new(
+                "settings.json",
+                crate::codebuddy_config::settings_path(),
+                false,
+            ),
+        ]),
+        AppType::ZCode => Ok(vec![
+            ConfigTarget::new(
+                "v2/provider_config.json",
+                crate::zcode_config::get_zcode_provider_config_path(),
+                true,
+            ),
+            ConfigTarget::new(
+                "cli/config.json",
+                crate::zcode_config::get_zcode_cli_config_path(),
+                true,
+            ),
+        ]),
+        AppType::Qoder => Ok(vec![ConfigTarget::new(
+            "settings.json",
+            crate::qoder_config::data_dir(crate::qoder_config::current_edition())
+                .join("settings.json"),
             true,
         )]),
     }
@@ -1267,6 +1296,9 @@ pub(crate) fn restore_backup_in(
             AppType::WorkBuddy => {
                 crate::services::provider::sync_workbuddy_providers_from_live(state).map(|_| ())
             }
+            AppType::ZCode => {
+                crate::services::provider::import_zcode_providers_from_live(state).map(|_| ())
+            }
             _ => Ok(()),
         };
         if let Err(err) = sync_res {
@@ -1906,16 +1938,179 @@ mod tests {
             "adding or editing a non-current Codex provider without touching disk must not consume backup quota"
         );
 
-        // 2. Agy: adding/updating card never writes live config -> must not create backups.
-        let agy_dir = home.path().join(".antigravity");
-        fs::create_dir_all(&agy_dir).unwrap();
-        fs::write(agy_dir.join("settings.json"), "{}\n").unwrap();
-        let agy_card =
-            Provider::with_id("agy-1".into(), "Agy 1".into(), json!({ "env": {} }), None);
-        ProviderService::add_from_editor(&state, AppType::Agy, agy_card.clone(), true, None)
+        // 2. Agy: adding/updating a non-current card must not create backups,
+        // while saving an official card never writes a non-existent config file.
+        let agy_cfg = crate::agy_config::gateway_config_path();
+        fs::create_dir_all(agy_cfg.parent().unwrap()).unwrap();
+        fs::write(&agy_cfg, "{}\n").unwrap();
+        let agy_official = Provider::with_id(
+            "agy-official".into(),
+            "Agy Official".into(),
+            json!({}),
+            Some("official".into()),
+        );
+        ProviderService::add_from_editor(&state, AppType::Agy, agy_official, true, None).unwrap();
+        let agy_before_non_current = list_backups(Some(&AppType::Agy)).unwrap().len();
+        let agy_non_current = Provider::with_id(
+            "agy-2".into(),
+            "Agy 2".into(),
+            json!({
+                "gateway": {
+                    "baseUrl": "https://agy.example.com/v1",
+                    "apiKey": "sk-agy-2"
+                }
+            }),
+            None,
+        );
+        ProviderService::add_from_editor(
+            &state,
+            AppType::Agy,
+            agy_non_current.clone(),
+            false,
+            None,
+        )
+        .unwrap();
+        ProviderService::update_from_editor(&state, AppType::Agy, None, agy_non_current, None)
             .unwrap();
-        ProviderService::update_from_editor(&state, AppType::Agy, None, agy_card, None).unwrap();
-        assert!(list_backups(Some(&AppType::Agy)).unwrap().is_empty());
+        assert_eq!(
+            list_backups(Some(&AppType::Agy)).unwrap().len(),
+            agy_before_non_current
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn codebuddy_zcode_and_qoder_config_backups_and_rollback() {
+        use crate::database::Database;
+        use crate::services::ProviderService;
+        use serde_json::json;
+        use std::sync::Arc;
+
+        let home = TempUserHome::new();
+        let db = Arc::new(Database::memory().unwrap());
+        let state = AppState::new(db);
+
+        // 1. CodeBuddy: pre-existing models.json -> set_provider creates Import + Edit -> rollback restores original
+        let cb_dir = home.path().join(".codebuddy");
+        fs::create_dir_all(&cb_dir).unwrap();
+        let cb_models = cb_dir.join("models.json");
+        let original_cb = "{\"models\":[{\"id\":\"user-m\",\"name\":\"User\",\"url\":\"https://u.example/v1\",\"apiKey\":\"k\"}]}\n";
+        fs::write(&cb_models, original_cb).unwrap();
+        let cb_cfg = json!({
+            "name": "DeepSeek V3",
+            "vendor": "DeepSeek",
+            "url": "https://api.deepseek.com/v1/chat/completions",
+            "apiKey": "sk-cb-1",
+            "maxInputTokens": 128000,
+            "maxOutputTokens": 8192
+        });
+        crate::codebuddy_config::set_provider("cb-ds", cb_cfg.clone()).unwrap();
+        let mut cb_cfg_v2 = cb_cfg;
+        cb_cfg_v2["apiKey"] = json!("sk-cb-2");
+        crate::codebuddy_config::set_provider("cb-ds", cb_cfg_v2).unwrap();
+        let cb_backups = list_backups(Some(&AppType::Codebuddy)).unwrap();
+        assert!(cb_backups
+            .iter()
+            .any(|b| b.reason == ConfigBackupReason::Import));
+        assert!(cb_backups
+            .iter()
+            .any(|b| b.reason == ConfigBackupReason::Edit));
+        let cb_import_id = cb_backups
+            .iter()
+            .find(|b| b.reason == ConfigBackupReason::Import)
+            .unwrap()
+            .id
+            .clone();
+        restore_backup(Some(&state), &AppType::Codebuddy, &cb_import_id).unwrap();
+        assert_eq!(fs::read_to_string(&cb_models).unwrap(), original_cb);
+
+        // 2. ZCode: provider_config.json + cli/config.json -> import + edit + mcp -> rollback syncs DB
+        let zcode_provider_path = crate::zcode_config::get_zcode_provider_config_path();
+        let zcode_cli_path = crate::zcode_config::get_zcode_cli_config_path();
+        fs::create_dir_all(zcode_provider_path.parent().unwrap()).unwrap();
+        fs::create_dir_all(zcode_cli_path.parent().unwrap()).unwrap();
+        let orig_zcode_provider = serde_json::to_string_pretty(&json!({
+            "config": {
+                "providerConfigRules": {
+                    "providerRules": [{
+                        "providerId": "z-1",
+                        "providerName": "Z1",
+                        "enabled": true,
+                        "config": {
+                            "group": "standard-personal",
+                            "access": { "type": "api-key", "apiKey": "sk-z-orig" },
+                            "api": { "protocol": "anthropic", "baseUrl": "https://z1.example.com" },
+                            "personalModelIds": [],
+                            "modelOrder": []
+                        }
+                    }]
+                }
+            }
+        }))
+        .unwrap();
+        fs::write(&zcode_provider_path, &orig_zcode_provider).unwrap();
+        fs::write(&zcode_cli_path, "{\"mcp\":{\"servers\":{}}}\n").unwrap();
+        assert!(crate::services::provider::import_zcode_providers_from_live(&state).unwrap() > 0);
+        crate::zcode_config::set_provider(
+            "z-1",
+            json!({
+                "name": "Z1",
+                "options": { "baseURL": "https://z1.example.com", "apiKey": "sk-z-edited" },
+                "kind": "anthropic",
+                "models": {}
+            }),
+        )
+        .unwrap();
+        crate::zcode_config::set_mcp_server(
+            "demo",
+            json!({ "type": "stdio", "command": "npx", "args": ["-y", "demo"] }),
+        )
+        .unwrap();
+        let zcode_backups = list_backups(Some(&AppType::ZCode)).unwrap();
+        let zcode_import_id = zcode_backups
+            .iter()
+            .find(|b| b.reason == ConfigBackupReason::Import)
+            .unwrap()
+            .id
+            .clone();
+        restore_backup(Some(&state), &AppType::ZCode, &zcode_import_id).unwrap();
+        let zcode_providers = ProviderService::list(&state, AppType::ZCode).unwrap();
+        assert_eq!(
+            zcode_providers["z-1"].settings_config["options"]["apiKey"],
+            "sk-z-orig"
+        );
+        assert!(crate::zcode_config::get_mcp_servers().unwrap().is_empty());
+
+        // 3. Qoder: settings.json JSONC comments preserved across backup & rollback
+        let qoder_dir = crate::qoder_config::data_dir(crate::qoder_config::current_edition());
+        fs::create_dir_all(&qoder_dir).unwrap();
+        let qoder_settings = qoder_dir.join("settings.json");
+        let original_qoder = "{ // keep comment\n  \"model\": { \"name\": \"auto\" }\n}\n";
+        fs::write(&qoder_settings, original_qoder).unwrap();
+        crate::qoder_models::save_provider(
+            crate::qoder_config::current_edition(),
+            "q-1",
+            json!({
+                "type": "openai-compatible",
+                "protocol": "openai",
+                "authType": "bearer",
+                "baseUrl": "https://q1.example.com/v1",
+                "apiKey": "sk-q1",
+                "models": [{ "model": "qwen-max" }]
+            }),
+            None,
+            true,
+        )
+        .unwrap();
+        let qoder_backups = list_backups(Some(&AppType::Qoder)).unwrap();
+        let qoder_import_id = qoder_backups
+            .iter()
+            .find(|b| b.reason == ConfigBackupReason::Import)
+            .unwrap()
+            .id
+            .clone();
+        restore_backup(Some(&state), &AppType::Qoder, &qoder_import_id).unwrap();
+        assert_eq!(fs::read_to_string(&qoder_settings).unwrap(), original_qoder);
     }
 
     #[test]

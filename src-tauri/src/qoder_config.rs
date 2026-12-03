@@ -105,6 +105,20 @@ pub(crate) fn write_settings(
     next: &mut Value,
 ) -> Result<(), AppError> {
     if document.apply(next)? {
+        if path.exists() && path == data_dir(current_edition()).join("settings.json") {
+            if let Err(err) = crate::services::config_backup::ensure_import_backup(
+                &crate::app_config::AppType::Qoder,
+                Some("first-write"),
+            ) {
+                log::warn!("Failed to create initial Qoder config backup: {err}");
+            }
+            if let Err(err) = crate::services::config_backup::backup_before_edit(
+                &crate::app_config::AppType::Qoder,
+                Some("save_qoder_settings"),
+            ) {
+                log::warn!("Failed to back up Qoder settings.json before write: {err}");
+            }
+        }
         atomic_write_private(path, document.validated_source()?.as_bytes())?;
     }
     Ok(())

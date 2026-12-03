@@ -1630,6 +1630,13 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
         return Ok(0);
     }
 
+    if let Err(err) = crate::services::config_backup::ensure_import_backup(
+        &AppType::ZCode,
+        Some("import_zcode_live"),
+    ) {
+        log::warn!("Failed to create initial ZCode config backup: {err}");
+    }
+
     let mut imported = 0;
     let mut updated = 0;
     let existing_ids = state.db.get_provider_ids(&AppType::ZCode)?;
