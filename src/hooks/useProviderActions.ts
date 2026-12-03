@@ -455,11 +455,33 @@ export function useProviderActions(
     [queryClient, t],
   );
 
-  // Set provider as default model (OpenClaw / OpenCode)
+  // Set provider as default model (OpenClaw / OpenCode / Step Code)
   const setAsDefaultModel = useCallback(
     async (provider: Provider, modelId?: string) => {
       if (activeApp === "opencode") {
         await setOpenCodeDefaultModel(provider, modelId);
+        return;
+      }
+      if (activeApp === "stepcode") {
+        try {
+          await piApi.setStepcodeDefaultModel(provider.id, modelId ?? null);
+          await queryClient.invalidateQueries({
+            queryKey: ["stepcode", "currentState"],
+          });
+          toast.success(
+            t("notifications.openclawDefaultModelSet", {
+              defaultValue: "已设为默认模型",
+            }),
+            { closeButton: true },
+          );
+        } catch (error) {
+          toast.error(
+            extractErrorMessage(error) ||
+              t("notifications.openclawDefaultModelSetFailed", {
+                defaultValue: "设置默认模型失败",
+              }),
+          );
+        }
         return;
       }
       const config = provider.settingsConfig as OpenClawProviderConfig;

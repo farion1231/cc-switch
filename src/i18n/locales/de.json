@@ -2497,7 +2497,8 @@
       "github": "Mit einem GitHub-Konto anmelden",
       "xai": "Mit einem xAI-Konto anmelden",
       "google": "Mit einem Google-Konto anmelden",
-      "qoder": "Mit einem Qoder-Konto anmelden"
+      "qoder": "Mit einem Qoder-Konto anmelden",
+      "stepcode": "Mit einem StepFun Step Plan-Konto anmelden"
     },
     "versionCount": "{{domain}} · {{n}} Versionen",
     "matchedVersion": "Entspricht {{name}}",
@@ -5358,7 +5359,8 @@
       "workbuddyHelp": "Die offizielle Anmeldung der WorkBuddy-Desktop-App. CC Switch kann sich nicht für Sie bei WorkBuddy anmelden; es kann nur das Konto speichern, mit dem WorkBuddy angemeldet ist (ein Snapshot seiner Anmeldedateien). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „WorkBuddy auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „WorkBuddy Official Sign-in“ hinzu (es wird jeweils nur eine offizielle Karte hinzugefügt). Snapshots funktionieren nur auf diesem Computer und werden nicht synchronisiert.",
       "claudeHelpTerminal": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Der Claude-Konfigurationsordner ist in den Optionen überschrieben, daher ändert der Kartenwechsel die Anmeldung von Claude Code nicht. Wählen Sie ein Konto auf einer offiziellen Karte und verwenden Sie „Terminal öffnen“ auf der Karte.",
       "claudeHelpWsl": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wird noch nicht unterstützt, solange der Claude-Konfigurationsordner in WSL liegt.",
-      "claudeHelp": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wählen Sie ein Konto auf einer offiziellen Claude-Karte: Nach dem Wechsel zur Karte ändert sich die Anmeldung von Claude Code sofort auf dieses Konto. Um mehrere Konten gleichzeitig zu nutzen, verwenden Sie „Terminal öffnen“ auf der Karte. Anmelde-Token bleiben auf diesem Computer und werden nie hochgeladen, erneuert oder abgemeldet. Beim ersten Wechsel wird das Konto gespeichert, mit dem Claude Code gerade angemeldet ist; der Wechsel beendet Remote Control und baut den Prompt-Cache neu auf."
+      "claudeHelp": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wählen Sie ein Konto auf einer offiziellen Claude-Karte: Nach dem Wechsel zur Karte ändert sich die Anmeldung von Claude Code sofort auf dieses Konto. Um mehrere Konten gleichzeitig zu nutzen, verwenden Sie „Terminal öffnen“ auf der Karte. Anmelde-Token bleiben auf diesem Computer und werden nie hochgeladen, erneuert oder abgemeldet. Beim ersten Wechsel wird das Konto gespeichert, mit dem Claude Code gerade angemeldet ist; der Wechsel beendet Remote Control und baut den Prompt-Cache neu auf.",
+      "stepcodeHelp": "Offizielle Step Plan-Anmeldungen für Step Code (China- und Global-Standort). Um Konten zu wechseln, wählen Sie im …-Menü „Step Code zu diesem Konto wechseln“ oder aktivieren Sie eine „Step Plan (Offizielles Konto)“-Karte in der Anbieterliste. „Konto hinzufügen“ öffnet den Browser für die OAuth-Anmeldung und fügt das Konto danach automatisch hinzu."
     },
     "addAccount": "Konto hinzufügen",
     "accountMenu": "Weitere Aktionen für {{login}}",
@@ -5516,6 +5518,22 @@
     "autoQuota": {
       "title": "Kontingent automatisch abfragen",
       "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab. DeepSeek-Kontoguthaben werden zusammen mit dem Anmeldestatus angezeigt und sind von diesem Schalter nicht betroffen."
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan-Region",
+      "regionCn": "Step Plan (China)",
+      "regionOversea": "Step Plan (Global)",
+      "expiredNote": "Anmeldung abgelaufen, erneut anmelden",
+      "imported": "{{login}} hinzugefügt.",
+      "uncollected": "Step Code ist als {{login}} angemeldet, was noch nicht in dieser Liste ist.",
+      "importCurrent": "Aktuelles Konto hinzufügen",
+      "invalid": "Die aktuelle Step Code-Anmeldedatei konnte nicht gelesen werden. Melden Sie sich erneut an, um sie zu ersetzen.",
+      "statusLoadFailed": "Step Code-Konten konnten nicht gelesen werden. Bitte erneut versuchen.",
+      "empty": "Noch keine Step Code-Konten. Klicken Sie auf Konto hinzufügen oder übernehmen Sie das aktuell angemeldete Konto.",
+      "login": "Bei neuem Konto anmelden",
+      "current": "Von Step Code verwendet",
+      "removeNote": "Entfernt nur die Kopie in CC Switch. Step Code bleibt angemeldet.",
+      "localOnly": "Kontokopien werden nur auf diesem Computer gespeichert und nicht synchronisiert. Fügen Sie Konten auf einem anderen Computer erneut hinzu."
     }
   },
   "kimi": {
@@ -5835,6 +5853,23 @@
       "reservedStepKey": "„step“ ist für den integrierten Anbieter von Step Code reserviert. Verwenden Sie einen anderen Anbieterschlüssel.",
       "renameProvider": "Step-Code-Anbieterschlüssel können nicht umbenannt werden.",
       "providerMissing": "Dieser Step-Code-Anbieter ist nicht mehr gespeichert."
+    },
+    "official": {
+      "presetName": "Step Plan (Offizielles Konto)",
+      "account": "Konto",
+      "accountHint": "Wählen Sie das Step Code-Konto für diese Karte. Durch Aktivieren wird Step Code mit diesem Konto angemeldet und der integrierte Step Plan-Anbieter als Standard festgelegt.",
+      "accountDeleted": "Konto entfernt. Wählen Sie ein anderes aus.",
+      "accountDeletedChip": "Konto entfernt",
+      "unbound": "Noch kein Konto ausgewählt. Bearbeiten Sie die Karte, um eines auszuwählen.",
+      "statusLoading": "Konten werden geladen…",
+      "expired": "Die Anmeldung dieses Kontos ist abgelaufen. Melden Sie sich im Autorisierungszentrum erneut an, bevor Sie es aktivieren.",
+      "importCurrent": "Aktuelle Anmeldung hinzufügen ({{login}})",
+      "manageAccounts": "Konten verwalten…",
+      "switching": "Wird gewechselt…",
+      "switched": "Step Code ist jetzt bei {{name}} angemeldet.",
+      "switchFailed": "Wechsel fehlgeschlagen: {{error}}",
+      "removeHint": "Step Code verwendet immer nur ein aktives Step Plan-Konto. Wechseln Sie zu einer anderen Karte, um es zu ändern.",
+      "noSubscription": "Kein Step Plan-Kontingent verfügbar"
     }
   }
 }

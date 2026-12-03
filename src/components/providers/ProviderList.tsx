@@ -55,6 +55,8 @@ import { isTextEditableTarget } from "@/utils/domUtils";
 import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { usePiCurrentState } from "@/lib/query/pi";
 import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
+import { useStepcodeOfficialCards } from "@/lib/query/stepcode";
+import { resolveManagedAccountId } from "@/lib/authBinding";
 import { isOfficialAccount } from "@/utils/providerCapabilities";
 import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
 import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
@@ -201,6 +203,16 @@ export function ProviderList({
     );
   const { state: codebuddyAccounts, switchAccount: switchCodebuddyAccount } =
     useCodebuddyOfficialCards(hasCodebuddyOfficial);
+  // Step Code 官方 Step Plan 卡：绑定的账号是否是当前激活账号
+  const hasStepcodeOfficial =
+    appId === "stepcode" &&
+    Object.values(providers).some(
+      (provider) =>
+        provider.category === "official" ||
+        provider.meta?.authBinding?.authProvider === "stepcode_oauth",
+    );
+  const { state: stepcodeAccounts, switchAccount: switchStepcodeAccount } =
+    useStepcodeOfficialCards(hasStepcodeOfficial);
   // 累加式应用要等 live 里有哪些供应商读回来（成功或失败）才知道卡片该进哪个分区；
   // 在那之前按加载中画骨架，不然卡片先全落进「可添加」，读回来再整体搬到「已添加」。
   // 一张卡都没有时不用等，直接出空状态
@@ -442,6 +454,20 @@ export function ProviderList({
           ? opencodeDefaultModel
           : null) ?? "";
     const slash = defaultPrimary.indexOf("/");
+    const defaultModel =
+      appId === "stepcode"
+        ? piCurrentState?.defaultProviderId
+          ? {
+              providerId: piCurrentState.defaultProviderId,
+              model: piCurrentState.defaultModel ?? "",
+            }
+          : null
+        : slash > 0
+          ? {
+              providerId: defaultPrimary.slice(0, slash),
+              model: defaultPrimary.slice(slash + 1),
+            }
+          : null;
     return buildAdditiveSections({
       app: appId,
       t,
@@ -449,13 +475,7 @@ export function ProviderList({
       isInConfig,
       currentOmoId,
       currentOmoSlimId,
-      defaultModel:
-        slash > 0
-          ? {
-              providerId: defaultPrimary.slice(0, slash),
-              model: defaultPrimary.slice(slash + 1),
-            }
-          : null,
+      defaultModel,
       defaultModelOptions: (provider) => {
         if (appId === "opencode") {
           return getOpencodeDeclaredModels(
@@ -481,6 +501,7 @@ export function ProviderList({
       kimiCurrentId: currentProviderId,
       workbuddyOfficial,
       codebuddyAccounts,
+      stepcodeAccounts,
       copilotDefaultId: appId === "copilot" ? currentProviderId : null,
       extraAdded: showDshAccountCard ? 1 : 0,
       actions: {
@@ -497,7 +518,9 @@ export function ProviderList({
         switchAccount: (provider) =>
           appId === "codebuddy"
             ? switchCodebuddyAccount(provider)
-            : void switchWorkBuddyAccount(provider),
+            : appId === "stepcode"
+              ? switchStepcodeAccount(provider)
+              : void switchWorkBuddyAccount(provider),
         openTerminal: (provider) => onOpenTerminal?.(provider),
       },
     });
@@ -511,6 +534,8 @@ export function ProviderList({
     onOpenTerminal,
     openclawDefaultModel?.primary,
     opencodeDefaultModel,
+    piCurrentState?.defaultProviderId,
+    piCurrentState?.defaultModel,
     isInConfig,
     currentOmoId,
     currentOmoSlimId,
@@ -521,6 +546,8 @@ export function ProviderList({
     currentProviderId,
     codebuddyAccounts,
     switchCodebuddyAccount,
+    stepcodeAccounts,
+    switchStepcodeAccount,
     showDshAccountCard,
     onRemoveFromConfig,
     onDelete,
@@ -630,6 +657,15 @@ export function ProviderList({
   // 「当前」只用来决定官方订阅 / OAuth 额度自动刷新：Pi 没有当前项，OMO / Hermes 各看自己的当前项；
   // Copilot CLI 没有「启用」，只有官方卡有额度，额度一律照常显示
   const isCurrentFor = (provider: Provider) => {
+    if (appId === "stepcode" && isOfficialAccount(appId, provider)) {
+      const boundId = resolveManagedAccountId(provider.meta, "stepcode_oauth");
+      return Boolean(
+        boundId &&
+          stepcodeAccounts.status === "ready" &&
+          stepcodeAccounts.currentAccountId === boundId &&
+          piCurrentState?.defaultProviderId === "step",
+      );
+    }
     if (appHas(appId, "piFamily")) return false;
     if (appId === "copilot") return true;
     if (provider.category === "omo") return provider.id === currentOmoId;

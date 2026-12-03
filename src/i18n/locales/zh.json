@@ -2497,7 +2497,8 @@
       "github": "用 GitHub 账号登录",
       "xai": "用 xAI 账号登录",
       "google": "用 Google 账号登录",
-      "qoder": "用 Qoder 账号登录"
+      "qoder": "用 Qoder 账号登录",
+      "stepcode": "使用阶跃星辰 Step Plan 账号登录"
     },
     "versionCount": "{{domain}} · {{n}} 个版本",
     "matchedVersion": "匹配：{{name}}",
@@ -5358,7 +5359,8 @@
       "workbuddyHelp": "WorkBuddy 桌面端的官方登录。CC Switch 不能替 WorkBuddy 登录，只能收录它当前登着的账号（整组登录文件的快照）。要切换账号，在账号的「…」里选「切换 WorkBuddy 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy 官方登录」卡（同一时间只有一张在「已添加」）。快照只在这台电脑上有效，不会随云同步。",
       "claudeHelpTerminal": "Claude Code 的官方订阅账号（Pro / Max / Team）。设置里覆盖了 Claude 配置目录，切卡不会切换 Claude Code 的登录；在官方卡上选一个账号，再从卡片「打开终端」使用。",
       "claudeHelpWsl": "Claude Code 的官方订阅账号（Pro / Max / Team）。Claude 配置目录在 WSL 里时暂不支持，后续会跟进。",
-      "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。"
+      "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。",
+      "stepcodeHelp": "Step Code 的官方 Step Plan 登录（国内站与海外站都在这里）。要切换账号，在账号的「…」里选「切换 Step Code 到这个账号」，或在供应商列表里启用绑定了它的「Step Plan（官方账号）」卡。「添加账号」会在浏览器里完成 OAuth 登录并自动收录。"
     },
     "addAccount": "添加账号",
     "accountMenu": "{{login}} 的更多操作",
@@ -5516,6 +5518,22 @@
     "autoQuota": {
       "title": "自动查询额度",
       "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心、卡片定时刷新和悬停托盘都不会自动去查。DeepSeek 账号的余额和登录状态一起显示，不受这个开关影响。"
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan 区域",
+      "regionCn": "Step Plan 国内",
+      "regionOversea": "Step Plan 海外",
+      "expiredNote": "登录已过期，需要重新登录",
+      "imported": "已收录 {{login}}。",
+      "uncollected": "Step Code 当前登着 {{login}}，还没收录到这里。",
+      "importCurrent": "收录当前账号",
+      "invalid": "Step Code 当前的登录文件无效，无法读取。重新登录即可覆盖。",
+      "statusLoadFailed": "无法读取 Step Code 账号，请重试。",
+      "empty": "还没有 Step Code 账号。点「添加账号」登录，或收录 Step Code 当前登录的号。",
+      "login": "登录新账号",
+      "current": "Step Code 在用",
+      "removeNote": "只删除 CC Switch 里的副本，不会让 Step Code 退出登录。",
+      "localOnly": "账号副本只保存在这台电脑上，不会随云同步，换电脑后需要重新收录。"
     }
   },
   "kimi": {
@@ -5835,6 +5853,23 @@
       "reservedStepKey": "「step」为 Step Code 内置供应商保留标识，请换一个供应商标识。",
       "renameProvider": "Step Code 供应商标识不能重命名。",
       "providerMissing": "此 Step Code 供应商已不在保存的列表中。"
+    },
+    "official": {
+      "presetName": "Step Plan（官方账号）",
+      "account": "登录账号",
+      "accountHint": "选择这张卡要用的 Step Code 账号。启用这张卡会把 Step Code 切换到这个账号，并将内置 Step Plan 设为默认供应商。",
+      "accountDeleted": "账号已删除，请重新选择",
+      "accountDeletedChip": "账号已删除",
+      "unbound": "还没有选择账号，请编辑卡片选择一个",
+      "statusLoading": "正在读取账号…",
+      "expired": "这个账号的登录已过期，请在授权中心重新登录后再启用",
+      "importCurrent": "收录当前登录（{{login}}）",
+      "manageAccounts": "管理账号…",
+      "switching": "正在切换…",
+      "switched": "Step Code 已切换到 {{name}}。",
+      "switchFailed": "切换失败：{{error}}",
+      "removeHint": "Step Code 同时只能登录一个 Step Plan 账号，切换到其他卡片即可更换",
+      "noSubscription": "暂无 Step Plan 额度"
     }
   }
 }

@@ -15,6 +15,10 @@ import {
   markWorkBuddyQuotaForceRefresh,
 } from "@/components/providers/workbuddyQuota";
 import {
+  STEPCODE_QUOTA_KEY,
+  markStepcodeQuotaForceRefresh,
+} from "@/hooks/useStepcodeAccountQuota";
+import {
   agyAuthStatusQuery,
   markAgyQuotaForceRefresh,
   markCodebuddyQuotaForceRefresh,
@@ -64,6 +68,7 @@ function isAccountQuotaQuery({ queryKey }: Query): boolean {
   const [service, kind] = queryKey;
   if (service === DSH_ACCOUNT_STATUS_KEY[0]) return true;
   if (service === WORKBUDDY_QUOTA_KEY[0]) return true;
+  if (service === STEPCODE_QUOTA_KEY[0]) return true;
   return (
     typeof service === "string" &&
     QUOTA_SERVICES.has(service) &&
@@ -90,6 +95,7 @@ export function RefreshAllQuotaButton() {
         markAgyQuotaForceRefresh();
         markCodebuddyQuotaForceRefresh();
         markWorkBuddyQuotaForceRefresh();
+        markStepcodeQuotaForceRefresh();
         void Promise.all(
           queryClient
             .getQueryCache()

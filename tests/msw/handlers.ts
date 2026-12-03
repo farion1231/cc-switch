@@ -399,7 +399,11 @@ export const handlers = [
     success({
       enabledProviderIds: [],
       defaultProviderId: null,
+      defaultModel: null,
     }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/set_stepcode_default_model`, () =>
+    success(true),
   ),
 
   // Proxy status (for SettingsPage / ProxyPanel hooks)
@@ -685,6 +689,43 @@ export const handlers = [
       account_id: null,
       label: null,
       domain: null,
+    }),
+  ),
+  // Step Code 官方账号（Step Plan）
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_live`, () =>
+    success({
+      status: "missing",
+      accountId: null,
+      login: null,
+      profile: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_import_current`, () =>
+    success({
+      id: "stepcode-mock-account",
+      provider: "stepcode_oauth",
+      login: "step-user",
+      avatar_url: null,
+      authenticated_at: Date.now(),
+      is_default: true,
+      github_domain: "step_plan",
+      requires_reauth: false,
+      account_kind: "step_plan",
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_switch_provider`, () =>
+    success(true),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_quota`, () =>
+    success({
+      tool: "stepcode",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: Date.now(),
     }),
   ),
 ];

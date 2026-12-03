@@ -2426,7 +2426,8 @@
       "github": "GitHub hesabıyla oturum açın",
       "xai": "Bir xAI hesabıyla oturum açın",
       "google": "Google hesabıyla oturum açın",
-      "qoder": "Qoder hesabıyla oturum açın"
+      "qoder": "Qoder hesabıyla oturum açın",
+      "stepcode": "StepFun Step Plan hesabıyla oturum aç"
     },
     "versionCount": "{{domain}} · {{n}} versiyonları",
     "matchedVersion": "{{name}} ile eşleşir",
@@ -5287,7 +5288,8 @@
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
       "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache.",
-      "workbuddyHelp": "WorkBuddy masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize WorkBuddy'de oturum açamaz; yalnızca WorkBuddy'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “WorkBuddy için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez."
+      "workbuddyHelp": "WorkBuddy masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize WorkBuddy'de oturum açamaz; yalnızca WorkBuddy'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “WorkBuddy için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez.",
+      "stepcodeHelp": "Step Code için resmi Step Plan oturum açmaları (Çin ve Global siteleri). Hesap değiştirmek için hesabın … menüsünden \"Step Code'u bu hesaba geçir\"i seçin veya sağlayıcı listesinde bir \"Step Plan (Resmi Hesap)\" kartını etkinleştirin. \"Hesap ekle\", OAuth girişi için tarayıcıyı açar ve tamamladığınızda hesabı buraya ekler."
     },
     "addAccount": "Hesap ekle",
     "accountMenu": "{{login}} için daha fazla eylem",
@@ -5445,6 +5447,22 @@
     "autoQuota": {
       "title": "Kotayı otomatik sorgula",
       "description": "Kapalıyken resmi hesap kotaları yalnızca yenile düğmesine tıkladığınızda sorgulanır: Yetkilendirme Merkezi’ni açmak, kartların zamanlanmış yenilemeleri ve tepsi simgesinin üzerine gelmek kotaları sorgulamaz. DeepSeek hesap bakiyeleri oturum durumuyla birlikte gösterildiğinden bu anahtardan etkilenmez."
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan bölgesi",
+      "regionCn": "Step Plan (Çin)",
+      "regionOversea": "Step Plan (Global)",
+      "expiredNote": "Oturum süresi doldu, yeniden oturum açın",
+      "imported": "{{login}} eklendi.",
+      "uncollected": "Step Code, {{login}} olarak oturum açmış ancak bu listede henüz yok.",
+      "importCurrent": "Mevcut hesabı ekle",
+      "invalid": "Step Code'un mevcut oturum dosyası okunamadı. Değiştirmek için yeniden oturum açın.",
+      "statusLoadFailed": "Step Code hesapları okunamadı. Tekrar deneyin.",
+      "empty": "Henüz Step Code hesabı yok. Oturum açmak için Hesap ekle'ye tıklayın veya Step Code'un oturum açtığı hesabı ekleyin.",
+      "login": "Yeni hesapla oturum aç",
+      "current": "Step Code tarafından kullanılıyor",
+      "removeNote": "Yalnızca CC Switch kopyasını kaldırır. Step Code oturumu açık kalır.",
+      "localOnly": "Hesap kopyaları yalnızca bu bilgisayarda tutulur ve senkronize edilmez. Başka bir bilgisayarda hesapları tekrar ekleyin."
     }
   },
   "kimi": {
@@ -5835,6 +5853,23 @@
       "reservedStepKey": "\"step\" Step Code'un yerleşik sağlayıcısı için ayrılmıştır. Başka bir sağlayıcı anahtarı kullanın.",
       "renameProvider": "Step Code sağlayıcı anahtarları yeniden adlandırılamaz.",
       "providerMissing": "Bu Step Code sağlayıcısı artık kayıtlı değil."
+    },
+    "official": {
+      "presetName": "Step Plan (Resmi Hesap)",
+      "account": "Hesap",
+      "accountHint": "Bu kartın kullanacağı Step Code hesabını seçin. Bu kartı etkinleştirmek Step Code'u bu hesaba geçirir ve yerleşik Step Plan sağlayıcısını varsayılan yapar.",
+      "accountDeleted": "Hesap kaldırıldı. Başka bir hesap seçin.",
+      "accountDeletedChip": "Hesap kaldırıldı",
+      "unbound": "Henüz hesap seçilmedi. Seçmek için kartı düzenleyin.",
+      "statusLoading": "Hesaplar yükleniyor…",
+      "expired": "Bu hesabın oturumu sona erdi. Etkinleştirmeden önce Yetkilendirme Merkezi'nde yeniden oturum açın.",
+      "importCurrent": "Mevcut oturumu ekle ({{login}})",
+      "manageAccounts": "Hesapları yönet…",
+      "switching": "Değiştiriliyor…",
+      "switched": "Step Code artık {{name}} hesabıyla oturum açtı.",
+      "switchFailed": "Geçiş yapılamadı: {{error}}",
+      "removeHint": "Step Code aynı anda yalnızca bir aktif Step Plan hesabı kullanır. Değiştirmek için başka bir karta geçin.",
+      "noSubscription": "Kullanılabilir Step Plan kotası yok"
     }
   }
 }

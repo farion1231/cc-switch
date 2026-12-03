@@ -1,29 +1,32 @@
 use super::run_db_task;
 use crate::error::AppError;
 use crate::services::pi_state::PiCurrentState;
+use crate::services::ProviderService;
 use crate::store::AppState;
 use tauri::State;
 
-/// Explicit providers in `models.json`, plus `defaultProvider` from `config.toml` (which may
-/// name the built-in `step` provider with no explicit node). Same shape as Pi/OMP state.
+/// Explicit providers in `models.json`, plus `defaultProvider` / `defaultModel` from `config.toml`
+/// (which may name the built-in `step` provider with no explicit node). Same shape as Pi/OMP state.
 fn current_state(state: &AppState) -> Result<PiCurrentState, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("stepcode"));
     let enabled_provider_ids = crate::stepcode_config::get_providers()?
         .into_keys()
         .collect();
-    let default_provider_id = match crate::stepcode_config::read_stepcode_native_defaults() {
-        Ok(defaults) => defaults.default_provider,
-        Err(error) => {
-            // `read_stepcode_native_defaults` returns sanitized errors without TOML source
-            // snippets; collapse any internal newlines so log output stays single-line.
-            let sanitized = error.to_string().replace(['\r', '\n'], " ");
-            log::warn!("Failed to read Step Code default provider: {sanitized}");
-            None
-        }
-    };
+    let (default_provider_id, default_model) =
+        match crate::stepcode_config::read_stepcode_native_defaults() {
+            Ok(defaults) => (defaults.default_provider, defaults.default_model),
+            Err(error) => {
+                // `read_stepcode_native_defaults` returns sanitized errors without TOML source
+                // snippets; collapse any internal newlines so log output stays single-line.
+                let sanitized = error.to_string().replace(['\r', '\n'], " ");
+                log::warn!("Failed to read Step Code default provider: {sanitized}");
+                (None, None)
+            }
+        };
     Ok(PiCurrentState {
         enabled_provider_ids,
         default_provider_id,
+        default_model,
     })
 }
 
@@ -33,6 +36,20 @@ pub(crate) async fn get_stepcode_current_state(
 ) -> Result<PiCurrentState, String> {
     run_db_task(&state, |state| {
         current_state(state).map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn set_stepcode_default_model(
+    state: State<'_, AppState>,
+    provider_id: String,
+    model_id: Option<String>,
+) -> Result<bool, String> {
+    run_db_task(&state, move |state| {
+        ProviderService::set_stepcode_default_model(state, &provider_id, model_id.as_deref())
+            .map(|()| true)
+            .map_err(|error| error.to_string())
     })
     .await
 }
@@ -65,6 +82,7 @@ mod tests {
         let current = current_state(&state).unwrap();
         assert_eq!(current.enabled_provider_ids, vec!["managed", "native"]);
         assert_eq!(current.default_provider_id.as_deref(), Some("managed"));
+        assert_eq!(current.default_model.as_deref(), Some("model-a"));
 
         write(
             r#"{"providers":{}}"#,
@@ -73,6 +91,7 @@ mod tests {
         let builtin = current_state(&state).unwrap();
         assert!(builtin.enabled_provider_ids.is_empty());
         assert_eq!(builtin.default_provider_id.as_deref(), Some("step"));
+        assert_eq!(builtin.default_model.as_deref(), Some("step-3.5-flash"));
 
         // Malformed config.toml degrades gracefully without failing state reads
         write(
@@ -82,5 +101,6 @@ mod tests {
         let degraded = current_state(&state).unwrap();
         assert_eq!(degraded.enabled_provider_ids, vec!["managed"]);
         assert_eq!(degraded.default_provider_id, None);
+        assert_eq!(degraded.default_model, None);
     }
 }

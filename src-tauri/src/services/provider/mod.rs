@@ -7286,6 +7286,14 @@ impl ProviderService {
         pi::update_usage_script(state, app_type, id, script)
     }
 
+    pub fn set_stepcode_default_model(
+        state: &AppState,
+        provider_id: &str,
+        model_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        stepcode::set_default_model(state, provider_id, model_id)
+    }
+
     /// Delete a provider
     ///
     /// 直连指针或代理路由指着的供应商不能删（见 `mode::current::is_referenced`）。
@@ -9035,6 +9043,8 @@ impl ProviderService {
             AppType::Omp => {
                 crate::omp_config::validate_provider(&provider.id, &provider.settings_config)?;
             }
+            // Step Code 官方登录卡只绑定托管账号，不写进 models.json
+            AppType::StepCode if crate::stepcode_config::is_official_provider(provider) => {}
             AppType::StepCode => {
                 crate::stepcode_config::validate_provider(&provider.id, &provider.settings_config)?;
             }

@@ -71,8 +71,13 @@ import {
 } from "@/config/ompProviderPresets";
 import {
   STEPCODE_API_FORMATS,
+  STEPCODE_OFFICIAL_AUTH_PROVIDER,
+  STEPCODE_OFFICIAL_ID_PREFIX,
   stepcodeProviderPresets,
 } from "@/config/stepcodeProviderPresets";
+import { resolveManagedAccountId } from "@/lib/authBinding";
+import { generateUUID } from "@/utils/uuid";
+import { StepcodeOfficialAccountField } from "./StepcodeOfficialAccountField";
 import {
   piProviderPresets,
   type PiApiFormat,
@@ -518,6 +523,7 @@ export function PiProviderForm({
   submitLabel,
   onSubmit,
   onCancel,
+  onManageAuthAccounts,
   onSubmittingChange,
   onSubmitReadyChange,
   initialData,
@@ -586,6 +592,19 @@ export function PiProviderForm({
   const [category, setCategory] = useState<ProviderCategory>(
     initialData?.category ?? "custom",
   );
+  const isStepcodeOfficial =
+    isStepCode &&
+    (category === "official" ||
+      initialData?.meta?.authBinding?.authProvider ===
+        STEPCODE_OFFICIAL_AUTH_PROVIDER);
+  const [officialAccountId, setOfficialAccountId] = useState<string | null>(
+    () =>
+      resolveManagedAccountId(
+        initialData?.meta,
+        STEPCODE_OFFICIAL_AUTH_PROVIDER,
+      ),
+  );
+  const autoOfficialNameRef = useRef<string | null>(null);
   const [providerKey, setProviderKey] = useState(providerId ?? "");
   // Pi / omp / Step Code 的供应商各管各的，查重只看当前应用。
   const { data: existingProviders } = useProvidersQuery(appId);
@@ -696,8 +715,21 @@ export function PiProviderForm({
   const settingsConfigText = form.watch("settingsConfig");
   const isSettingsConfigValid = parseJsonObject(settingsConfigText) !== null;
   const displayName = form.watch("name");
+  const chooseOfficialAccount = useCallback(
+    (accountId: string, login: string) => {
+      setOfficialAccountId(accountId);
+      const current = form.getValues("name").trim();
+      if (!current || current === autoOfficialNameRef.current) {
+        autoOfficialNameRef.current = login;
+        form.setValue("name", login, { shouldDirty: true });
+      }
+    },
+    [form],
+  );
   const hasConfigurationSelection = isEdit || selectedPresetId !== null;
-  const isSubmitReady = hasConfigurationSelection;
+  const isSubmitReady = isStepcodeOfficial
+    ? Boolean(displayName.trim() && officialAccountId)
+    : hasConfigurationSelection;
 
   const replaceModelsState = useCallback((nextModels: PiModelDraft[]) => {
     modelsRef.current = nextModels;
@@ -979,6 +1011,8 @@ export function PiProviderForm({
   const selectPreset = (id: string) => {
     setFormError(null);
     setSelectedPresetId(id);
+    setOfficialAccountId(null);
+    autoOfficialNameRef.current = null;
     invalidateFetchedModels();
     if (id === "custom") {
       setSelectedPreset(null);
@@ -1007,6 +1041,36 @@ export function PiProviderForm({
     const entry = presetEntries.find((candidate) => candidate.id === id);
     if (!entry) return;
     const preset = entry.preset;
+    if (isStepCode && preset.category === "official") {
+      setSelectedPreset(preset);
+      setCategory("official");
+      setProviderKey("");
+      setNativeNameFollowsDisplay(false);
+      setNativeNameOverride(undefined);
+      displayNameBaselineRef.current = "";
+      lastValidSettingsConfigRef.current = {};
+      form.reset({
+        name: "",
+        websiteUrl: preset.websiteUrl,
+        notes: "",
+        settingsConfig: "{}",
+        icon: preset.icon ?? "stepfun",
+        iconColor: preset.iconColor ?? "",
+      });
+      setBaseUrl("");
+      setApi("openai-completions");
+      setIncludeApi(false);
+      includeModelsRef.current = false;
+      setApiKey("");
+      setProviderHeaders({});
+      setProviderCompat({});
+      includeCompatRef.current = false;
+      setProviderPassthrough({});
+      replaceModelsState([]);
+      setExpandedModelKeys(new Set());
+      setExpandedThinkingMapKeys(new Set());
+      return;
+    }
     const presetConfig = asObject(preset.settingsConfig);
     const nextModels = preset.settingsConfig.models.map((model) =>
       modelDraft(model),
@@ -1378,6 +1442,40 @@ export function PiProviderForm({
       if (!isEdit && selectedPresetId === null) {
         throw new PiFormValidationError(t("pi.form.selectPresetRequired"));
       }
+      if (isStepcodeOfficial) {
+        const trimmedName = identity.name.trim();
+        if (!trimmedName) {
+          throw new PiFormValidationError(
+            t("pi.form.nameRequired"),
+            'input[name="name"]',
+          );
+        }
+        if (!officialAccountId) {
+          throw new PiFormValidationError(t("stepcode.official.unbound"));
+        }
+        await onSubmit({
+          name: trimmedName,
+          websiteUrl: identity.websiteUrl?.trim() ?? "",
+          notes: identity.notes?.trim() ?? "",
+          settingsConfig: "{}",
+          icon: identity.icon || "stepfun",
+          iconColor: identity.iconColor || "",
+          providerKey: isEdit
+            ? providerId
+            : `${STEPCODE_OFFICIAL_ID_PREFIX}${generateUUID()}`,
+          presetId: selectedPresetId ?? undefined,
+          presetCategory: "official",
+          meta: {
+            ...initialData?.meta,
+            authBinding: {
+              source: "managed_account",
+              authProvider: STEPCODE_OFFICIAL_AUTH_PROVIDER,
+              accountId: officialAccountId,
+            },
+          },
+        });
+        return;
+      }
       if (!parseJsonObject(identity.settingsConfig)) {
         throw new PiFormValidationError(
           t("jsonEditor.mustBeObject"),
@@ -1666,20 +1764,38 @@ export function PiProviderForm({
           </div>
         )}
 
-        {hasConfigurationSelection && !isSettingsConfigValid && (
-          <p
-            role="status"
-            className="rounded-lg border border-transparent bg-warning-soft px-4 py-3 text-sm text-warning-text"
-          >
-            {t("pi.form.fixJsonFirst")}
-          </p>
+        {hasConfigurationSelection &&
+          !isStepcodeOfficial &&
+          !isSettingsConfigValid && (
+            <p
+              role="status"
+              className="rounded-lg border border-transparent bg-warning-soft px-4 py-3 text-sm text-warning-text"
+            >
+              {t("pi.form.fixJsonFirst")}
+            </p>
+          )}
+
+        {hasConfigurationSelection && isStepcodeOfficial && (
+          <fieldset className="min-w-0 space-y-6 border-0 p-0">
+            <BasicFormFields form={form} />
+            <StepcodeOfficialAccountField
+              accountId={officialAccountId}
+              onAccountChange={chooseOfficialAccount}
+              onManageAccounts={
+                onManageAuthAccounts
+                  ? () => onManageAuthAccounts("stepcode_oauth")
+                  : undefined
+              }
+              preselectCurrent={!isEdit}
+            />
+          </fieldset>
         )}
 
         {/* The JSON editor below stays outside this fieldset so an unparseable
             draft remains repairable. Disabling everything else is what keeps
             the structured controls and the draft from disagreeing: no field
             can commit while updateSettingsConfig would reject the write. */}
-        {hasConfigurationSelection && (
+        {hasConfigurationSelection && !isStepcodeOfficial && (
           <fieldset
             disabled={!isSettingsConfigValid || Boolean(ompError)}
             className="min-w-0 space-y-6 border-0 p-0 disabled:opacity-50"
@@ -2330,7 +2446,7 @@ export function PiProviderForm({
           </fieldset>
         )}
 
-        {hasConfigurationSelection && isOmp && (
+        {hasConfigurationSelection && !isStepcodeOfficial && isOmp && (
           <NativeConfigEditor
             appId="omp"
             file="models.yml"
@@ -2340,7 +2456,7 @@ export function PiProviderForm({
             error={ompErrorMessage}
           />
         )}
-        {hasConfigurationSelection && !isOmp && (
+        {hasConfigurationSelection && !isStepcodeOfficial && !isOmp && (
           <FormField
             control={form.control}
             name="settingsConfig"

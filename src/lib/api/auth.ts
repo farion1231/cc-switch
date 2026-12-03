@@ -8,7 +8,8 @@ export type ManagedAuthProvider =
   | "agy_oauth"
   | "workbuddy_account"
   | "codebuddy_oauth"
-  | "claude_official";
+  | "claude_official"
+  | "stepcode_oauth";
 
 export type CodexLoginMethod = "browser" | "device_code";
 /**

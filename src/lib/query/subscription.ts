@@ -268,6 +268,12 @@ export async function invalidateManagedAuthQuotaCaches(
     } else if (accountId) {
       quotaKeys.push(["codebuddy_oauth", "quota", accountId]);
     }
+  } else if (authProvider === "stepcode_oauth") {
+    if (allAccounts) {
+      quotaKeys.push(["stepcodeAccountQuota"]);
+    } else if (accountId) {
+      quotaKeys.push(["stepcodeAccountQuota", accountId]);
+    }
   }
 
   void Promise.all(

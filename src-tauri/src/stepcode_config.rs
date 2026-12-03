@@ -1,8 +1,9 @@
 //! Adapter for Step Code's native configuration files.
 //!
 //! Step Code owns its active profile, login, and defaults in `<configRoot>/config.toml`.
-//! CC Switch manages custom provider entries in `<configRoot>/models.json` and reads
-//! `config.toml` for read-only default provider/model/session hints.
+//! CC Switch manages custom provider entries in `<configRoot>/models.json`, reads native
+//! defaults/session hints from `config.toml`, and updates `defaultProvider`/`defaultModel`
+//! using the same `<config_path>.lock` protocol as Step Code's `proper-lockfile`.
 
 use crate::config::{atomic_write_private, get_home_dir};
 use crate::error::AppError;
@@ -10,14 +11,18 @@ use crate::jsonc_document::JsoncDocument;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::fs;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+use std::{fs, thread};
 
 pub(crate) const MAX_FILE_BYTES: u64 = 1024 * 1024;
+pub(crate) const OFFICIAL_AUTH_PROVIDER: &str = "stepcode_oauth";
+const LOCK_STALE_AFTER: Duration = Duration::from_secs(10);
 static MODELS_LOCK: Mutex<()> = Mutex::new(());
+static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 #[cfg(test)]
 static TEST_AGENT_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -82,6 +87,32 @@ fn expand_tilde(home: &Path, raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
+fn resolve_override_path(raw: &str, home: &Path, cwd: Option<&Path>) -> Result<PathBuf, AppError> {
+    let expanded = expand_tilde(home, raw);
+    let abs = if expanded.is_absolute() {
+        expanded
+    } else {
+        let base = match cwd {
+            Some(dir) => dir.to_path_buf(),
+            None => std::env::current_dir()
+                .map_err(|e| AppError::Config(format!("Cannot resolve Step Code path: {e}")))?,
+        };
+        base.join(expanded)
+    };
+    Ok(normalize_lexical(&abs))
+}
+
+fn env_override_path(var: &str) -> Result<Option<PathBuf>, AppError> {
+    let Ok(raw) = std::env::var(var) else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    resolve_override_path(trimmed, &get_home_dir(), None).map(Some)
+}
+
 fn resolve_paths(
     home: &Path,
     config_dir_env: Option<&str>,
@@ -89,18 +120,7 @@ fn resolve_paths(
     cwd: Option<&Path>,
 ) -> Result<StepCodePaths, AppError> {
     if let Some(raw_agent) = agent_dir_env.map(str::trim).filter(|s| !s.is_empty()) {
-        let expanded = expand_tilde(home, raw_agent);
-        let abs = if expanded.is_absolute() {
-            expanded
-        } else {
-            let base = match cwd {
-                Some(dir) => dir.to_path_buf(),
-                None => std::env::current_dir().map_err(|e| {
-                    AppError::Config(format!("Cannot resolve Step Code agent directory: {e}"))
-                })?,
-            };
-            base.join(expanded)
-        };
+        let abs = resolve_override_path(raw_agent, home, cwd)?;
         return Ok(StepCodePaths::from_agent_dir(&abs));
     }
     let dir_name = config_dir_env
@@ -141,12 +161,76 @@ pub fn get_stepcode_config_path() -> Result<PathBuf, AppError> {
     Ok(get_stepcode_config_root()?.join("config.toml"))
 }
 
+pub(crate) fn get_stepcode_auth_path() -> Result<PathBuf, AppError> {
+    if let Some(path) = env_override_path("STEPCODE_AUTH_PATH")? {
+        return Ok(path);
+    }
+    Ok(get_stepcode_config_root()?.join("auth.json"))
+}
+
+pub(crate) fn get_stepcode_login_state_path() -> Result<PathBuf, AppError> {
+    if let Some(path) = env_override_path("STEPCODE_LOGIN_STATE_PATH")? {
+        return Ok(path);
+    }
+    if let Some(auth_path) = env_override_path("STEPCODE_AUTH_PATH")? {
+        if let Some(parent) = auth_path.parent() {
+            return Ok(parent.join("step-login.json"));
+        }
+    }
+    Ok(get_stepcode_config_root()?.join("step-login.json"))
+}
+
 pub fn get_stepcode_skills_dir() -> Result<PathBuf, AppError> {
     Ok(get_stepcode_agent_dir()?.join("skills"))
 }
 
 pub fn get_stepcode_prompts_file() -> Result<PathBuf, AppError> {
     Ok(get_stepcode_agent_dir()?.join("AGENTS.md"))
+}
+
+/// Returns true if `<auth.json>` contains a non-empty `"step"` credential (`access` or `key`).
+pub(crate) fn has_native_step_login() -> bool {
+    let Ok(path) = get_stepcode_auth_path() else {
+        return false;
+    };
+    let Ok(Some(bytes)) = read_bytes(&path) else {
+        return false;
+    };
+    let Ok(raw) = std::str::from_utf8(&bytes) else {
+        return false;
+    };
+    let Ok(doc) = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')) else {
+        return false;
+    };
+    let Some(step) = doc.get("step").and_then(Value::as_object) else {
+        return false;
+    };
+    ["access", "key"].iter().any(|field| {
+        step.get(*field)
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    })
+}
+
+/// A Step Code official sign-in card binds a managed `stepcode_oauth` account; it never lives in
+/// `models.json`.
+pub(crate) fn is_official_provider(provider: &crate::provider::Provider) -> bool {
+    provider.category.as_deref() == Some("official")
+        || provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.auth_binding.as_ref())
+            .is_some_and(|binding| binding.auth_provider.as_deref() == Some(OFFICIAL_AUTH_PROVIDER))
+}
+
+/// The managed account an official Step Code card is bound to, if any.
+pub(crate) fn official_account_id(provider: &crate::provider::Provider) -> Option<String> {
+    provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.managed_account_id_for(OFFICIAL_AUTH_PROVIDER))
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
 }
 
 // --- Byte-level I/O ---
@@ -288,6 +372,183 @@ fn optional_toml_string(
             path.display()
         ))),
     }
+}
+
+/// Cross-process atomic directory lock (`<config_path>.lock`), aligned with Step Code's
+/// `proper-lockfile` (`lockSync(path, { realpath: false })`) and `mcp/stepcode.rs`.
+struct ConfigLock(PathBuf);
+
+impl Drop for ConfigLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+fn lock_path_for(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".lock");
+    PathBuf::from(os)
+}
+
+fn acquire_config_lock(path: &Path) -> Result<ConfigLock, AppError> {
+    let lock = lock_path_for(path);
+    let (mut attempts, mut reclaimed) = (0usize, false);
+    loop {
+        match fs::create_dir(&lock) {
+            Ok(()) => return Ok(ConfigLock(lock)),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                let stale = !reclaimed
+                    && fs::metadata(&lock)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > LOCK_STALE_AFTER);
+                if stale {
+                    reclaimed = true;
+                    match fs::remove_dir(&lock) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == ErrorKind::NotFound => {}
+                        Err(e) => return Err(AppError::io(&lock, e)),
+                    }
+                    continue;
+                }
+                attempts += 1;
+                if attempts >= 3 {
+                    let msg =
+                        "Step Code configuration is busy; retry after Step Code finishes saving";
+                    return Err(AppError::Conflict(msg.into()));
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => return Err(AppError::io(&lock, e)),
+        }
+    }
+}
+
+fn remove_key_preserving_comments(doc: &mut toml_edit::DocumentMut, key: &str) {
+    let Some((removed_key, _)) = doc.as_table_mut().remove_entry(key) else {
+        return;
+    };
+    let Some(prefix) = removed_key
+        .leaf_decor()
+        .prefix()
+        .and_then(|raw| raw.as_str())
+    else {
+        return;
+    };
+    if !prefix.contains('#') {
+        return;
+    }
+    let existing = doc
+        .as_table()
+        .decor()
+        .prefix()
+        .and_then(|raw| raw.as_str())
+        .unwrap_or_default()
+        .to_string();
+    doc.as_table_mut()
+        .decor_mut()
+        .set_prefix(format!("{existing}{prefix}"));
+}
+
+fn mutate_config_toml<T>(
+    create_if_missing: bool,
+    mutate: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(bool, T), AppError>,
+) -> Result<T, AppError> {
+    let _guard = crate::sync_utils::lock_file_operation(&CONFIG_LOCK);
+    let path = get_stepcode_config_path()?;
+    if !create_if_missing && !path.exists() {
+        let mut empty = toml_edit::DocumentMut::new();
+        let (_, result) = mutate(&mut empty)?;
+        return Ok(result);
+    }
+    ensure_private_parent(&path)?;
+    let _file_lock = acquire_config_lock(&path)?;
+    let existing = match read_bytes(&path)? {
+        Some(bytes) => Some(String::from_utf8(bytes).map_err(|_| {
+            AppError::Config(format!(
+                "Step Code config.toml must be UTF-8: {}",
+                path.display()
+            ))
+        })?),
+        None => None,
+    };
+    if !create_if_missing && existing.is_none() {
+        let mut empty = toml_edit::DocumentMut::new();
+        let (_, result) = mutate(&mut empty)?;
+        return Ok(result);
+    }
+    let mut doc = match existing {
+        Some(ref text) => text.parse::<toml_edit::DocumentMut>().map_err(|err| {
+            AppError::Config(format!(
+                "Step Code config.toml is not valid TOML ({}): {}",
+                path.display(),
+                sanitize_toml_error(err.message(), err.span(), text)
+            ))
+        })?,
+        None => toml_edit::DocumentMut::new(),
+    };
+    let (changed, result) = mutate(&mut doc)?;
+    if changed {
+        let new_text = doc.to_string();
+        if new_text.len() as u64 > MAX_FILE_BYTES {
+            return Err(AppError::Config("stepcode.errors.fileTooLarge".into()));
+        }
+        atomic_write_private(&path, new_text.as_bytes())?;
+    }
+    Ok(result)
+}
+
+/// Update `defaultProvider` (and `defaultModel`, removing it when `None`) in `<configRoot>/config.toml`,
+/// preserving comments, `[mcp_servers]`, and unrelated settings.
+pub(crate) fn set_stepcode_default_model(
+    provider_id: &str,
+    model_id: Option<&str>,
+) -> Result<(), AppError> {
+    let provider_id = provider_id.trim();
+    if provider_id.is_empty() || provider_id.chars().any(char::is_control) {
+        return Err(AppError::InvalidInput(
+            "Step Code default provider ID cannot be empty".into(),
+        ));
+    }
+    let model_id = model_id.map(str::trim).filter(|m| !m.is_empty());
+    if model_id.is_some_and(|m| m.chars().any(char::is_control)) {
+        return Err(AppError::InvalidInput(
+            "Step Code default model ID contains invalid characters".into(),
+        ));
+    }
+    mutate_config_toml(true, |doc| {
+        doc["defaultProvider"] = toml_edit::value(provider_id);
+        match model_id {
+            Some(model) => {
+                doc["defaultModel"] = toml_edit::value(model);
+            }
+            None => remove_key_preserving_comments(doc, "defaultModel"),
+        }
+        Ok((true, ()))
+    })
+}
+
+/// Clear `defaultProvider` and `defaultModel` from `config.toml` only when `defaultProvider`
+/// matches `provider_id`. Never creates `config.toml` or touches unrelated defaults.
+pub(crate) fn clear_stepcode_default_if_matches(provider_id: &str) -> Result<bool, AppError> {
+    let target = provider_id.trim();
+    if target.is_empty() {
+        return Ok(false);
+    }
+    mutate_config_toml(false, |doc| {
+        let matches = doc
+            .get("defaultProvider")
+            .and_then(|item| item.as_str())
+            .map(str::trim)
+            == Some(target);
+        if !matches {
+            return Ok((false, false));
+        }
+        remove_key_preserving_comments(doc, "defaultProvider");
+        remove_key_preserving_comments(doc, "defaultModel");
+        Ok((true, true))
+    })
 }
 
 // --- Providers (models.json) ---
@@ -903,5 +1164,116 @@ mod tests {
             sanitize_toml_error("bad syntax", None, "ignored"),
             "bad syntax"
         );
+    }
+
+    #[test]
+    #[serial]
+    fn set_and_clear_default_model_preserves_comments_and_mcp_servers() {
+        let _agent = test_support::TestAgentDir::new();
+        let cfg = get_stepcode_config_path().unwrap();
+        let initial = "#:schema https://stepcode.example/schema.json\n# Keep comment\nsessionDir = \"/tmp/s\"\n\n[mcp_servers.fs]\ncommand = \"npx\"\n";
+        fs::write(&cfg, initial).unwrap();
+
+        assert!(set_stepcode_default_model("   ", Some("m")).is_err());
+
+        set_stepcode_default_model("deepseek", Some("deepseek-chat")).unwrap();
+        let text = fs::read_to_string(&cfg).unwrap();
+        assert!(text.contains("#:schema https://stepcode.example/schema.json"));
+        assert!(text.contains("# Keep comment"));
+        assert!(text.contains("sessionDir = \"/tmp/s\""));
+        assert!(text.contains("[mcp_servers.fs]"));
+        let d = read_stepcode_native_defaults().unwrap();
+        assert_eq!(d.default_provider.as_deref(), Some("deepseek"));
+        assert_eq!(d.default_model.as_deref(), Some("deepseek-chat"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&cfg).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        // Switching to built-in "step" with None removes stale custom defaultModel
+        set_stepcode_default_model("step", None).unwrap();
+        let text = fs::read_to_string(&cfg).unwrap();
+        assert!(text.contains("#:schema https://stepcode.example/schema.json"));
+        assert!(text.contains("[mcp_servers.fs]"));
+        assert!(!text.contains("defaultModel"));
+        let d = read_stepcode_native_defaults().unwrap();
+        assert_eq!(d.default_provider.as_deref(), Some("step"));
+        assert_eq!(d.default_model, None);
+
+        // Clearing mismatched provider is a no-op; clearing matching provider removes both keys
+        assert!(!clear_stepcode_default_if_matches("deepseek").unwrap());
+        set_stepcode_default_model("deepseek", Some("deepseek-r1")).unwrap();
+        assert!(clear_stepcode_default_if_matches("deepseek").unwrap());
+        let after = fs::read_to_string(&cfg).unwrap();
+        assert!(after.contains("#:schema https://stepcode.example/schema.json"));
+        assert!(after.contains("[mcp_servers.fs]"));
+        let d = read_stepcode_native_defaults().unwrap();
+        assert_eq!(d.default_provider, None);
+        assert_eq!(d.default_model, None);
+    }
+
+    #[test]
+    #[serial]
+    fn has_native_step_login_and_auth_paths_and_official_card_helpers() {
+        let _clean = crate::test_support::EnvVars::new()
+            .remove("STEPCODE_AUTH_PATH")
+            .remove("STEPCODE_LOGIN_STATE_PATH");
+        let _agent = test_support::TestAgentDir::new();
+        let root = get_stepcode_config_root().unwrap();
+        assert_eq!(get_stepcode_auth_path().unwrap(), root.join("auth.json"));
+        assert_eq!(
+            get_stepcode_login_state_path().unwrap(),
+            root.join("step-login.json")
+        );
+        assert!(!has_native_step_login());
+
+        let auth = get_stepcode_auth_path().unwrap();
+        fs::write(&auth, "not json").unwrap();
+        assert!(!has_native_step_login());
+        fs::write(&auth, r#"{"step":{"access":"  ","key":""}}"#).unwrap();
+        assert!(!has_native_step_login());
+        fs::write(&auth, r#"{"step":{"type":"oauth","access":"tok-1"}}"#).unwrap();
+        assert!(has_native_step_login());
+        fs::write(&auth, r#"{"step":{"type":"api_key","key":"sk-1"}}"#).unwrap();
+        assert!(has_native_step_login());
+
+        // Env overrides for auth and login state paths
+        let custom_dir = tempfile::tempdir().unwrap();
+        let custom_auth = custom_dir.path().join("custom-auth.json");
+        let custom_login = custom_dir.path().join("other/login.json");
+        {
+            let _env = crate::test_support::EnvVars::new().set("STEPCODE_AUTH_PATH", &custom_auth);
+            assert_eq!(get_stepcode_auth_path().unwrap(), custom_auth);
+            assert_eq!(
+                get_stepcode_login_state_path().unwrap(),
+                custom_dir.path().join("step-login.json")
+            );
+            let _login_env =
+                crate::test_support::EnvVars::new().set("STEPCODE_LOGIN_STATE_PATH", &custom_login);
+            assert_eq!(get_stepcode_login_state_path().unwrap(), custom_login);
+        }
+
+        // Official card helpers
+        use crate::provider::Provider;
+        let mut card = Provider::with_id("off-1".into(), "Step".into(), json!({}), None);
+        assert!(!is_official_provider(&card));
+        assert_eq!(official_account_id(&card), None);
+        card.category = Some("official".into());
+        assert!(is_official_provider(&card));
+        card.category = Some("custom".into());
+        card.meta = Some(
+            serde_json::from_value(json!({"authBinding": {
+                "source": "managed_account",
+                "authProvider": "stepcode_oauth",
+                "accountId": " acc-1 "
+            }}))
+            .unwrap(),
+        );
+        assert!(is_official_provider(&card));
+        assert_eq!(official_account_id(&card).as_deref(), Some("acc-1"));
     }
 }

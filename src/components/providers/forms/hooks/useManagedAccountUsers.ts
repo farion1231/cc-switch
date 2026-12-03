@@ -20,6 +20,7 @@ const AUTH_PROVIDER_APPS: Record<
   agy_oauth: ["agy"],
   workbuddy_account: ["workbuddy"],
   codebuddy_oauth: ["codebuddy"],
+  stepcode_oauth: ["stepcode"],
 };
 
 /**

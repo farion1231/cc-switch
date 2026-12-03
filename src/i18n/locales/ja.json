@@ -2497,7 +2497,8 @@
       "github": "GitHub アカウントでログイン",
       "xai": "xAI アカウントでログイン",
       "google": "Google アカウントでログイン",
-      "qoder": "Qoder アカウントでログイン"
+      "qoder": "Qoder アカウントでログイン",
+      "stepcode": "StepFun Step Plan アカウントでサインイン"
     },
     "versionCount": "{{domain}} · {{n}} バージョン",
     "matchedVersion": "一致：{{name}}",
@@ -5358,7 +5359,8 @@
       "workbuddyHelp": "WorkBuddy デスクトップ版の公式ログインです。CC Switch は WorkBuddy に代わってログインできず、WorkBuddy が現在ログインしているアカウント（ログインファイル一式のスナップショット）を取り込むだけです。アカウントを切り替えるには、アカウントの「…」から「WorkBuddy をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「WorkBuddy 公式ログイン」カードを追加してください（追加済みにできる公式カードは同時に 1 枚だけです）。スナップショットはこのコンピューターでのみ有効で、クラウド同期されません。",
       "claudeHelpTerminal": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。設定で Claude の設定フォルダーが上書きされているため、カードを切り替えても Claude Code のログインは変わりません。公式カードでアカウントを選び、カードの「ターミナルを開く」から使ってください。",
       "claudeHelpWsl": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の設定フォルダーが WSL にある場合はまだ対応していません。",
-      "claudeHelp": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の公式カードでアカウントを選ぶと、そのカードに切り替えると Claude Code のログインがすぐにこのアカウントに変わります。複数のアカウントを同時に使うには、カードの「ターミナルを開く」を使ってください。ログイントークンはこのコンピューターから出ず、アップロード・更新・ログアウトは行いません。最初の切り替えで、Claude Code に今ログインしているアカウントを自動で保存します。切り替えると Remote Control は切断され、プロンプトキャッシュは作り直されます。"
+      "claudeHelp": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の公式カードでアカウントを選ぶと、そのカードに切り替えると Claude Code のログインがすぐにこのアカウントに変わります。複数のアカウントを同時に使うには、カードの「ターミナルを開く」を使ってください。ログイントークンはこのコンピューターから出ず、アップロード・更新・ログアウトは行いません。最初の切り替えで、Claude Code に今ログインしているアカウントを自動で保存します。切り替えると Remote Control は切断され、プロンプトキャッシュは作り直されます。",
+      "stepcodeHelp": "Step Code の公式 Step Plan サインイン（中国版・グローバル版の両方）。アカウントを切り替えるには、アカウントの「…」メニューから「Step Code をこのアカウントに切り替え」を選ぶか、プロバイダー一覧で「Step Plan（公式アカウント）」カードを有効にします。「アカウントを追加」はブラウザで OAuth ログインを開き、完了後に自動で追加します。"
     },
     "addAccount": "アカウントを追加",
     "accountMenu": "{{login}} のその他の操作",
@@ -5516,6 +5518,22 @@
     "autoQuota": {
       "title": "残量を自動で取得",
       "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたとき、カードの定期更新、トレイへのホバーでは取得しません。DeepSeek アカウントの残高はログイン状態と一緒に表示されるため、このスイッチの影響を受けません。"
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan リージョン",
+      "regionCn": "Step Plan（中国）",
+      "regionOversea": "Step Plan（グローバル）",
+      "expiredNote": "サインインの有効期限が切れました。再度サインインしてください",
+      "imported": "{{login}} を追加しました。",
+      "uncollected": "Step Code は {{login}} でサインインしていますが、まだこの一覧に追加されていません。",
+      "importCurrent": "現在のアカウントを追加",
+      "invalid": "Step Code の現在のサインインファイルを読み取れませんでした。再サインインすると上書きされます。",
+      "statusLoadFailed": "Step Code アカウントを読み取れませんでした。再試行してください。",
+      "empty": "Step Code アカウントがまだありません。「アカウントを追加」からサインインするか、現在のサインインを追加してください。",
+      "login": "新しいアカウントにサインイン",
+      "current": "Step Code で使用中",
+      "removeNote": "CC Switch 内のコピーのみ削除します。Step Code はサインインしたままです。",
+      "localOnly": "アカウントのコピーはこのコンピューターにのみ保存され、同期されません。別のコンピューターでは再度追加してください。"
     }
   },
   "kimi": {
@@ -5835,6 +5853,23 @@
       "reservedStepKey": "「step」は Step Code の組み込みプロバイダ用に予約されています。別のプロバイダキーを使用してください。",
       "renameProvider": "Step Code プロバイダキーは変更できません。",
       "providerMissing": "この Step Code プロバイダは保存済みリストにありません。"
+    },
+    "official": {
+      "presetName": "Step Plan（公式アカウント）",
+      "account": "アカウント",
+      "accountHint": "このカードで使用する Step Code アカウントを選択します。このカードを有効にすると Step Code がこのアカウントに切り替わり、組み込みの Step Plan がデフォルトになります。",
+      "accountDeleted": "アカウントが削除されました。別のアカウントを選択してください。",
+      "accountDeletedChip": "アカウント削除済み",
+      "unbound": "アカウントが未選択です。カードを編集して選択してください。",
+      "statusLoading": "アカウントを読み込み中…",
+      "expired": "このアカウントのサインイン期限が切れています。認証センターで再サインインしてから有効にしてください。",
+      "importCurrent": "現在のサインインを追加（{{login}}）",
+      "manageAccounts": "アカウントを管理…",
+      "switching": "切り替え中…",
+      "switched": "Step Code を {{name}} に切り替えました。",
+      "switchFailed": "切り替えに失敗しました: {{error}}",
+      "removeHint": "Step Code で同時に有効にできる Step Plan アカウントは 1 つだけです。別のカードに切り替えて変更してください。",
+      "noSubscription": "利用可能な Step Plan クォータがありません"
     }
   }
 }

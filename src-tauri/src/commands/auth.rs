@@ -6,6 +6,7 @@ use crate::commands::claude_account::ClaudeAccountState;
 use crate::commands::codebuddy_account::CodebuddyAccountState;
 use crate::commands::codex_oauth::CodexOAuthState;
 use crate::commands::copilot::CopilotAuthState;
+use crate::commands::stepcode_account::StepCodeAccountState;
 use crate::commands::workbuddy_account::{run_workbuddy, WorkBuddyAccountState};
 use crate::commands::xai_oauth::XaiOAuthState;
 use crate::error::AppError;
@@ -17,6 +18,7 @@ use crate::proxy::providers::xai_oauth_auth::{XaiOAuthAccount, XaiOAuthError};
 use crate::services::agy_account::AgyAccount;
 use crate::services::claude_account::ClaudeAccount;
 use crate::services::codebuddy_account::CodebuddyAccount;
+use crate::services::stepcode_account::StepCodeAccount;
 use crate::services::workbuddy_account::WorkBuddyAccount;
 use crate::store::AppState;
 
@@ -27,6 +29,7 @@ const AUTH_PROVIDER_AGY_OAUTH: &str = "agy_oauth";
 const AUTH_PROVIDER_WORKBUDDY_ACCOUNT: &str = "workbuddy_account";
 const AUTH_PROVIDER_CODEBUDDY_OAUTH: &str = "codebuddy_oauth";
 const AUTH_PROVIDER_CLAUDE_OFFICIAL: &str = "claude_official";
+const AUTH_PROVIDER_STEPCODE_OAUTH: &str = "stepcode_oauth";
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ManagedAuthAccount {
@@ -94,6 +97,7 @@ fn ensure_auth_provider(auth_provider: &str) -> Result<&'static str, String> {
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Ok(AUTH_PROVIDER_WORKBUDDY_ACCOUNT),
         AUTH_PROVIDER_CODEBUDDY_OAUTH => Ok(AUTH_PROVIDER_CODEBUDDY_OAUTH),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => Ok(AUTH_PROVIDER_CLAUDE_OFFICIAL),
+        AUTH_PROVIDER_STEPCODE_OAUTH => Ok(AUTH_PROVIDER_STEPCODE_OAUTH),
         _ => Err(format!("Unsupported auth provider: {auth_provider}")),
     }
 }
@@ -228,6 +232,28 @@ fn map_claude_account(account: ClaudeAccount) -> ManagedAuthAccount {
     }
 }
 
+/// Step Code 官方 Step Plan 账号：`github_domain` 和 `account_kind` 均放 profile（区分 CN / Oversea）。
+pub(crate) fn map_stepcode_account(
+    account: StepCodeAccount,
+    current_account_id: Option<&str>,
+) -> ManagedAuthAccount {
+    ManagedAuthAccount {
+        is_default: current_account_id == Some(account.id.as_str()),
+        id: account.id,
+        provider: AUTH_PROVIDER_STEPCODE_OAUTH.to_string(),
+        login: account.login,
+        avatar_url: None,
+        authenticated_at: account.authenticated_at,
+        github_domain: account.profile.clone(),
+        reauth_required: false,
+        requires_reauth: false,
+        account_kind: Some(account.profile),
+        login_expires_at: None,
+        plan: None,
+        rate_limit_tier: None,
+    }
+}
+
 fn workbuddy_login_unsupported() -> String {
     "WorkBuddy accounts are added from the desktop app's current sign-in".to_string()
 }
@@ -261,11 +287,13 @@ pub async fn auth_start_login(
     agy_state: State<'_, AgyAccountState>,
     codebuddy_state: State<'_, CodebuddyAccountState>,
     claude_state: State<'_, ClaudeAccountState>,
+    stepcode_state: State<'_, StepCodeAccountState>,
 ) -> Result<ManagedAuthDeviceCodeResponse, String> {
     let auth_provider = ensure_auth_provider(&auth_provider)?;
     let browser_login = match login_method.as_deref().unwrap_or("device_code") {
         "device_code" => false,
         "browser" if auth_provider == AUTH_PROVIDER_CODEX_OAUTH => true,
+        "browser" if auth_provider == AUTH_PROVIDER_STEPCODE_OAUTH => false,
         // Claude 官方账号：只给链接、不打开浏览器（授权中心关了自动打开，用户自己选浏览器）
         "copy_link" if auth_provider == AUTH_PROVIDER_CLAUDE_OFFICIAL => false,
         _ => return Err("Unsupported login method for this auth provider".into()),
@@ -433,6 +461,23 @@ pub async fn auth_start_login(
                 login_surface: None,
             })
         }
+        AUTH_PROVIDER_STEPCODE_OAUTH => {
+            let start = stepcode_state
+                .0
+                .start_login(github_domain.as_deref())
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(ManagedAuthDeviceCodeResponse {
+                provider: auth_provider.to_string(),
+                device_code: start.flow_id,
+                user_code: String::new(),
+                verification_uri: start.verification_uri,
+                expires_in: start.expires_in,
+                interval: start.interval,
+                browser_opened: false,
+                login_surface: None,
+            })
+        }
         _ => unreachable!(),
     }
 }
@@ -451,6 +496,7 @@ pub async fn auth_poll_for_account(
     agy_state: State<'_, AgyAccountState>,
     codebuddy_state: State<'_, CodebuddyAccountState>,
     claude_state: State<'_, ClaudeAccountState>,
+    stepcode_state: State<'_, StepCodeAccountState>,
 ) -> Result<Option<ManagedAuthAccount>, String> {
     let auth_provider = ensure_auth_provider(&auth_provider)?;
     let result = match auth_provider {
@@ -545,6 +591,18 @@ pub async fn auth_poll_for_account(
             }
             Ok(account.map(map_claude_account))
         }
+        AUTH_PROVIDER_STEPCODE_OAUTH => {
+            let Some(account) = stepcode_state
+                .0
+                .poll_login(&device_code)
+                .await
+                .map_err(|e| e.to_string())?
+            else {
+                return Ok(None);
+            };
+            let current = stepcode_state.0.active_account_id().await;
+            Ok(Some(map_stepcode_account(account, current.as_deref())))
+        }
         _ => unreachable!(),
     };
     if matches!(&result, Ok(Some(_))) {
@@ -561,6 +619,7 @@ pub async fn auth_cancel_login(
     agy_state: State<'_, AgyAccountState>,
     codebuddy_state: State<'_, CodebuddyAccountState>,
     claude_state: State<'_, ClaudeAccountState>,
+    stepcode_state: State<'_, StepCodeAccountState>,
 ) -> Result<bool, String> {
     let auth_provider = ensure_auth_provider(&auth_provider)?;
     match auth_provider {
@@ -573,6 +632,7 @@ pub async fn auth_cancel_login(
             .await
             .map_err(|e| e.to_string()),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => Ok(claude_state.0.cancel_login(&device_code).await),
+        AUTH_PROVIDER_STEPCODE_OAUTH => Ok(stepcode_state.0.cancel_login(&device_code).await),
         _ => Err("Login cancellation is only supported for Codex OAuth".to_string()),
     }
 }
@@ -588,6 +648,7 @@ pub async fn auth_get_status(
     workbuddy_state: State<'_, WorkBuddyAccountState>,
     codebuddy_state: State<'_, CodebuddyAccountState>,
     claude_state: State<'_, ClaudeAccountState>,
+    stepcode_state: State<'_, StepCodeAccountState>,
 ) -> Result<ManagedAuthStatus, String> {
     let auth_provider = ensure_auth_provider(&auth_provider)?;
     match auth_provider {
@@ -712,6 +773,22 @@ pub async fn auth_get_status(
                 accounts: accounts.into_iter().map(map_claude_account).collect(),
             })
         }
+        AUTH_PROVIDER_STEPCODE_OAUTH => {
+            let status = stepcode_state.0.status().await.map_err(|e| e.to_string())?;
+            let current = status.current_account_id;
+            Ok(ManagedAuthStatus {
+                provider: auth_provider.to_string(),
+                authenticated: !status.accounts.is_empty(),
+                default_account_id: current.clone(),
+                migration_error: None,
+                uncollected_login: None,
+                accounts: status
+                    .accounts
+                    .into_iter()
+                    .map(|account| map_stepcode_account(account, current.as_deref()))
+                    .collect(),
+            })
+        }
         _ => unreachable!(),
     }
 }
@@ -729,6 +806,7 @@ pub async fn auth_remove_account(
     workbuddy_state: State<'_, WorkBuddyAccountState>,
     codebuddy_state: State<'_, CodebuddyAccountState>,
     claude_state: State<'_, ClaudeAccountState>,
+    stepcode_state: State<'_, StepCodeAccountState>,
 ) -> Result<(), String> {
     let auth_provider = ensure_auth_provider(&auth_provider)?;
     let result = match auth_provider {
@@ -779,6 +857,12 @@ pub async fn auth_remove_account(
             )
             .await
         }
+        // 只删 CC Switch 里的副本，不替 Step Code 登出
+        AUTH_PROVIDER_STEPCODE_OAUTH => stepcode_state
+            .0
+            .remove_account(&account_id)
+            .await
+            .map_err(|e| e.to_string()),
         _ => unreachable!(),
     };
     // 删除账号可能已成功、后续解绑失败，仍检查落盘后的账号标签。
@@ -824,6 +908,7 @@ pub async fn auth_set_default_account(
     workbuddy_state: State<'_, WorkBuddyAccountState>,
     codebuddy_state: State<'_, CodebuddyAccountState>,
     _claude_state: State<'_, ClaudeAccountState>,
+    stepcode_state: State<'_, StepCodeAccountState>,
 ) -> Result<(), String> {
     let auth_provider = ensure_auth_provider(&auth_provider)?;
     let result = match auth_provider {
@@ -871,6 +956,12 @@ pub async fn auth_set_default_account(
             let _ = account_id;
             Err("Claude accounts are used through the official provider card bound to them".into())
         }
+        // 切 Step Code 的全局登录（写 auth.json["step"] + step-login.json）
+        AUTH_PROVIDER_STEPCODE_OAUTH => stepcode_state
+            .0
+            .switch_to(&account_id)
+            .await
+            .map_err(|e| e.to_string()),
         _ => unreachable!(),
     };
     crate::tray::schedule_tray_status_check(&app);
@@ -909,6 +1000,8 @@ pub async fn auth_logout(
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err("WorkBuddy 账号请逐个删除".to_string()),
         // CodeBuddy 账号只能逐个删除，没有「删除全部」
         AUTH_PROVIDER_CODEBUDDY_OAUTH => Err("CodeBuddy 账号请逐个删除".to_string()),
+        // Step Code 账号只能逐个删除，没有「删除全部」
+        AUTH_PROVIDER_STEPCODE_OAUTH => Err("Step Code 账号请逐个删除".to_string()),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
             claude_state.0.remove_all().await?;
             crate::services::provider::claude_official::refresh_live_after_account_change(

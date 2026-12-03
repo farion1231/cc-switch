@@ -2497,7 +2497,8 @@
       "github": "用 GitHub 帳號登入",
       "xai": "用 xAI 帳號登入",
       "google": "用 Google 帳號登入",
-      "qoder": "用 Qoder 帳號登入"
+      "qoder": "用 Qoder 帳號登入",
+      "stepcode": "使用階躍星辰 Step Plan 帳號登入"
     },
     "versionCount": "{{domain}} · {{n}} 個版本",
     "matchedVersion": "符合：{{name}}",
@@ -5358,7 +5359,8 @@
       "workbuddyHelp": "WorkBuddy 桌面端的官方登入。CC Switch 不能替 WorkBuddy 登入，只能收錄它目前登入的帳號（整組登入檔案的快照）。要切換帳號，請在帳號的「…」裡選「將 WorkBuddy 切換到這個帳號」，或在供應商列表裡加入綁定它的「WorkBuddy 官方登入」卡（同一時間只有一張在「已加入」）。快照只在這台電腦上有效，不會隨雲端同步。",
       "claudeHelpTerminal": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。設定裡覆寫了 Claude 設定目錄，切卡不會切換 Claude Code 的登入；在官方卡上選一個帳號，再從卡片「開啟終端機」使用。",
       "claudeHelpWsl": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。Claude 設定目錄在 WSL 裡時暫不支援，後續會跟進。",
-      "claudeHelp": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。在 Claude 官方卡上選一個帳號，切到這張卡後，Claude Code 的登入會即時換成這個帳號；想同時用幾個帳號，從卡片「開啟終端機」。登入權杖只留在本機，不上傳、不重新整理、不登出。第一次切換會自動收進 Claude Code 目前登入的帳號；切換帳號後 Remote Control 會中斷，提示快取要重建。"
+      "claudeHelp": "Claude Code 的官方訂閱帳號（Pro / Max / Team）。在 Claude 官方卡上選一個帳號，切到這張卡後，Claude Code 的登入會即時換成這個帳號；想同時用幾個帳號，從卡片「開啟終端機」。登入權杖只留在本機，不上傳、不重新整理、不登出。第一次切換會自動收進 Claude Code 目前登入的帳號；切換帳號後 Remote Control 會中斷，提示快取要重建。",
+      "stepcodeHelp": "Step Code 的官方 Step Plan 登入（中國站與海外站都在這裡）。要切換帳號，在帳號的「…」中選擇「切換 Step Code 到這個帳號」，或在供應商列表中啟用綁定了它的「Step Plan（官方帳號）」卡片。「新增帳號」會在瀏覽器中完成 OAuth 登入並自動收錄。"
     },
     "addAccount": "新增帳號",
     "accountMenu": "{{login}} 的更多操作",
@@ -5516,6 +5518,22 @@
     "autoQuota": {
       "title": "自動查詢額度",
       "description": "關掉後，官方帳號的額度只在你點重新整理時查詢，開啟授權中心、卡片定時重新整理和懸停系統匣都不會自動去查。DeepSeek 帳號的餘額和登入狀態一起顯示，不受這個開關影響。"
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan 區域",
+      "regionCn": "Step Plan 中國站",
+      "regionOversea": "Step Plan 海外站",
+      "expiredNote": "登入已過期，需要重新登入",
+      "imported": "已收錄 {{login}}。",
+      "uncollected": "Step Code 目前登入的是 {{login}}，尚未收錄到這裡。",
+      "importCurrent": "收錄目前帳號",
+      "invalid": "Step Code 目前的登入檔案無效，無法讀取。重新登入即可覆蓋。",
+      "statusLoadFailed": "無法讀取 Step Code 帳號，請重試。",
+      "empty": "還沒有 Step Code 帳號。點「新增帳號」登入，或收錄 Step Code 目前登入的帳號。",
+      "login": "登入新帳號",
+      "current": "Step Code 使用中",
+      "removeNote": "只刪除 CC Switch 裡的副本，不會讓 Step Code 登出。",
+      "localOnly": "帳號副本只儲存在這台電腦上，不會隨雲端同步，換電腦後需要重新收錄。"
     }
   },
   "kimi": {
@@ -5835,6 +5853,23 @@
       "reservedStepKey": "「step」為 Step Code 內建供應商保留識別碼，請改用其他供應商識別碼。",
       "renameProvider": "Step Code 供應商識別碼不能重新命名。",
       "providerMissing": "此 Step Code 供應商已不在儲存的清單中。"
+    },
+    "official": {
+      "presetName": "Step Plan（官方帳號）",
+      "account": "登入帳號",
+      "accountHint": "選擇這張卡要用的 Step Code 帳號。啟用這張卡會把 Step Code 切換到這個帳號，並將內建 Step Plan 設為預設供應商。",
+      "accountDeleted": "帳號已刪除，請重新選擇",
+      "accountDeletedChip": "帳號已刪除",
+      "unbound": "還沒有選擇帳號，請編輯卡片選擇一個",
+      "statusLoading": "正在讀取帳號…",
+      "expired": "這個帳號的登入已過期，請在授權中心重新登入後再啟用",
+      "importCurrent": "收錄目前登入（{{login}}）",
+      "manageAccounts": "管理帳號…",
+      "switching": "正在切換…",
+      "switched": "Step Code 已切換到 {{name}}。",
+      "switchFailed": "切換失敗：{{error}}",
+      "removeHint": "Step Code 同時只能登入一個 Step Plan 帳號，切換到其他卡片即可更換",
+      "noSubscription": "暫無 Step Plan 額度"
     }
   }
 }
