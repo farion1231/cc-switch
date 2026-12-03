@@ -1357,6 +1357,33 @@ fn apply_codex_reasoning_level_override(
     true
 }
 
+/// Explicit, non-empty user instructions override the template / official entry
+/// identity. Codex reads `model_messages.instructions_template` first when
+/// present, so keep both instruction fields in sync.
+fn apply_catalog_base_instructions_override(
+    entry: &mut serde_json::Map<String, Value>,
+    spec: &CodexCatalogModelSpec,
+) {
+    let Some(base_instructions) = spec
+        .base_instructions
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    entry.insert("base_instructions".to_string(), json!(base_instructions));
+    if let Some(messages) = entry
+        .get_mut("model_messages")
+        .and_then(Value::as_object_mut)
+    {
+        messages.insert(
+            "instructions_template".to_string(),
+            json!(base_instructions),
+        );
+    }
+}
+
 fn codex_catalog_model_entry(
     template: &Value,
     spec: &CodexCatalogModelSpec,
@@ -1405,6 +1432,8 @@ fn codex_catalog_model_entry(
         )),
     );
 
+    apply_catalog_base_instructions_override(entry_obj, spec);
+
     if !matches!(
         profile,
         CodexCatalogToolProfile::ProxyChat | CodexCatalogToolProfile::Copilot
@@ -1417,8 +1446,9 @@ fn codex_catalog_model_entry(
         //
         // NOTE: `base_instructions` is NOT stripped — Codex's catalog parser
         // treats it as a REQUIRED field and refuses to load the file without
-        // it ("missing field `base_instructions`"). The template carries a
-        // neutral identity default; per-vendor official text overrides below.
+        // it ("missing field `base_instructions`"). Explicit per-row overrides
+        // were applied above; the template keeps its neutral identity default
+        // otherwise.
         for key in [
             "apply_patch_tool_type",
             "web_search_tool_type",
@@ -1428,15 +1458,6 @@ fn codex_catalog_model_entry(
             entry_obj.remove(key);
         }
         entry_obj.insert("shell_type".to_string(), json!("shell_command"));
-
-        if let Some(base_instructions) = spec
-            .base_instructions
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            entry_obj.insert("base_instructions".to_string(), json!(base_instructions));
-        }
         if let Some(parallel) = spec.supports_parallel_tool_calls {
             entry_obj.insert("supports_parallel_tool_calls".to_string(), json!(parallel));
         }
@@ -3072,6 +3093,14 @@ fn codex_catalog_from_specs_for_row(
                     )
                 }
             };
+            // ProxyChat aliases such as `gpt-5.5-relay` match the official gpt-5.5
+            // entry by prefix, so the template branch alone is not enough. Apply the
+            // explicit override after both branches converge.
+            if profile == CodexCatalogToolProfile::ProxyChat {
+                if let Some(obj) = entry.as_object_mut() {
+                    apply_catalog_base_instructions_override(obj, spec);
+                }
+            }
             // A changed window needs a matching compaction threshold in single-provider
             // catalogs too. Otherwise an official/template threshold can stay at 244800
             // even after the user requests 1M. Keep untouched official defaults intact.
