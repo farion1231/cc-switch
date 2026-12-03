@@ -1780,8 +1780,7 @@ fn stack_inference_specs(
 ) -> Vec<InferenceModelSpec> {
     let mut specs = Vec::new();
     for member_id in &stack.members {
-        let Ok(Some(provider)) = db.get_provider_by_id(member_id, &AppType::ClaudeDesktop)
-        else {
+        let Ok(Some(provider)) = db.get_provider_by_id(member_id, &AppType::ClaudeDesktop) else {
             continue;
         };
         let Some(key) = stack.key_of(member_id) else {
