@@ -9,10 +9,11 @@ use super::{
     codex_compaction,
     inline_think::InlineThinkSplitter,
     transform_codex_chat::{
-        chat_error_to_response_error, chat_reasoning_item_id, chat_usage_to_responses_usage,
-        custom_tool_input_from_chat_arguments, response_id_from_chat_id, response_message_item_id,
-        response_status_from_finish_reason, response_tool_call_item_from_chat_name,
-        response_tool_call_item_id_from_chat_name, CodexToolContext,
+        chat_error_to_response_error, chat_reasoning_item_id, chat_response_status,
+        chat_usage_to_responses_usage, custom_tool_input_from_chat_arguments,
+        is_actionable_response_item, response_id_from_chat_id, response_message_item_id,
+        response_tool_call_item_from_chat_name, response_tool_call_item_id_from_chat_name,
+        CodexToolContext,
     },
 };
 use crate::proxy::json_canonical::canonicalize_tool_arguments_str;
@@ -460,12 +461,9 @@ impl ChatToResponsesState {
     /// Whether finalized output contains at least one user-visible assistant
     /// message or usable tool call (as opposed to reasoning-only output).
     fn has_actionable_output(&self) -> bool {
-        self.output_items.iter().any(|(_, item)| {
-            matches!(
-                item.get("type").and_then(Value::as_str),
-                Some("message" | "function_call" | "custom_tool_call" | "tool_search_call")
-            )
-        })
+        self.output_items
+            .iter()
+            .any(|(_, item)| is_actionable_response_item(item))
     }
 
     /// 本回合最终产出里是否至少有一个可被 Codex 识别的工具调用 item。
@@ -493,7 +491,7 @@ impl ChatToResponsesState {
             return self.finish_compaction(events);
         }
 
-        let status = response_status_from_finish_reason(self.finish_reason.as_deref());
+        let (status, incomplete_reason) = chat_response_status(self.finish_reason.as_deref());
 
         // 丢弃过工具调用、且最终一个工具调用都没剩下时，Codex 会收到一个
         // "status=completed 但 output 里没有任何工具调用" 的回合，agent loop 必然
@@ -517,7 +515,7 @@ impl ChatToResponsesState {
 
         let has_actionable_output = self.has_actionable_output();
         let output = self.completed_output_items();
-        if status == "completed" && !output.is_empty() && !has_actionable_output {
+        if status == "completed" && self.reasoning.added && !has_actionable_output {
             events.push(
                 self.failed_event(
                     "Upstream returned reasoning without any assistant message or tool call"
@@ -529,9 +527,9 @@ impl ChatToResponsesState {
         }
 
         let mut response = self.base_response(status, output);
-        if status == "incomplete" {
-            response["incomplete_details"] = json!({ "reason": "max_output_tokens" });
-            if !has_actionable_output {
+        if let Some(reason) = incomplete_reason {
+            response["incomplete_details"] = json!({ "reason": reason });
+            if reason == "content_filter" || !has_actionable_output {
                 events.push(sse::response_incomplete(&response));
                 self.completed = true;
                 return events;
@@ -1478,6 +1476,43 @@ mod tests {
             "max_output_tokens"
         );
         assert_eq!(last["response"]["usage"]["output_tokens"], 65536);
+    }
+
+    #[tokio::test]
+    async fn truncated_and_filtered_turns_preserve_reason_and_text() {
+        for (finish_reason, text, terminal_type, reason) in [
+            ("length", "\n", "response.incomplete", "max_output_tokens"),
+            (
+                "length",
+                " partial ",
+                "response.completed",
+                "max_output_tokens",
+            ),
+            (
+                "content_filter",
+                "",
+                "response.incomplete",
+                "content_filter",
+            ),
+            (
+                "content_filter",
+                " partial ",
+                "response.incomplete",
+                "content_filter",
+            ),
+        ] {
+            let chunk = json!({"choices":[{"delta":{"reasoning_content":"thinking","content":text},
+                "finish_reason":finish_reason}]});
+            let frame = format!("data: {chunk}\n\n");
+            let output = collect(vec![&frame, "data: [DONE]\n\n"]).await;
+            let events = parse_sse_events(&output);
+            let last = events.last().unwrap();
+            assert_eq!(last["type"], terminal_type);
+            assert_eq!(last["response"]["incomplete_details"]["reason"], reason);
+            if !text.is_empty() {
+                assert_eq!(last["response"]["output"][1]["content"][0]["text"], text);
+            }
+        }
     }
 
     #[tokio::test]

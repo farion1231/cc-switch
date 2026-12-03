@@ -17,8 +17,9 @@ use super::transform_codex_anthropic::{
     decode_anthropic_thinking_block, ANTHROPIC_THINKING_ENCRYPTED_PREFIX,
 };
 use super::transform_codex_chat::{
-    response_message_item_id_indexed, response_tool_call_item_from_chat_name,
-    response_tool_call_item_id_from_chat_name, CodexToolContext,
+    is_actionable_response_item, response_message_item_id_indexed,
+    response_tool_call_item_from_chat_name, response_tool_call_item_id_from_chat_name,
+    CodexToolContext,
 };
 use super::transform_responses::sanitize_anthropic_tool_use_input_json;
 use crate::proxy::json_canonical::canonicalize_tool_arguments_str;
@@ -448,7 +449,7 @@ impl AnthropicToResponsesState {
     fn has_substantive_output(&self) -> bool {
         self.output_items
             .iter()
-            .any(|(_, item)| item.get("type").and_then(Value::as_str) != Some("reasoning"))
+            .any(|(_, item)| is_actionable_response_item(item))
             || self.blocks.values().any(|b| {
                 b.kind != BlockKind::Thinking
                     && (!b.accum.trim().is_empty()
@@ -484,9 +485,7 @@ impl AnthropicToResponsesState {
         let mut output = self.output_items.clone();
         output.sort_by_key(|(output_index, _)| *output_index);
         let output: Vec<Value> = output.into_iter().map(|(_, item)| item).collect();
-        let has_actionable_output = output
-            .iter()
-            .any(|item| item.get("type").and_then(Value::as_str) != Some("reasoning"));
+        let has_actionable_output = output.iter().any(is_actionable_response_item);
 
         let mut response = self.base_response(status, output);
         if let Some(reason) = incomplete_reason {
@@ -1146,6 +1145,20 @@ mod tests {
         let block = decode_anthropic_thinking_block(encoded).unwrap();
         assert_eq!(block["signature"], "sig_abc");
         assert_eq!(block["thinking"], "hmm");
+    }
+
+    #[test]
+    fn empty_text_block_after_thinking_still_reports_max_tokens() {
+        let output = render_message_events(&json!({
+            "id": "msg_capped", "type": "message", "stop_reason": "max_tokens",
+            "content": [
+                {"type": "thinking", "thinking": "thinking", "signature": "sig"},
+                {"type": "text", "text": ""}
+            ]
+        }));
+        assert!(output.contains("event: response.incomplete"));
+        assert!(output.contains("max_output_tokens"));
+        assert!(!output.contains("event: response.completed"));
     }
 
     #[tokio::test]

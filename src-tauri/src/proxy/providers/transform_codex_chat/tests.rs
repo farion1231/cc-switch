@@ -5477,3 +5477,15 @@ fn chat_response_reasoning_only_completed_turn_is_an_error() {
         .to_string()
         .contains("reasoning without any assistant message"));
 }
+
+#[test]
+fn filtered_reasoning_preserves_content_filter_in_json() {
+    let chat = json!({"choices": [{
+        "message": {"role":"assistant", "reasoning_content":"thinking"},
+        "finish_reason":"content_filter"
+    }]});
+    let response =
+        chat_completion_to_response_with_context(chat, &CodexToolContext::default()).unwrap();
+    assert_eq!(response["status"], "incomplete");
+    assert_eq!(response["incomplete_details"]["reason"], "content_filter");
+}
