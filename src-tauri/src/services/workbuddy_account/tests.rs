@@ -2006,16 +2006,20 @@ fn credential_isolation_resolves_directory_and_file_symlinks() {
     // 恢复独立 keyblob，再测共享 auth 目录下 `.info` / `.logged-out` 符号链接串版（#9649 / #9786 workaround）
     std::fs::remove_file(&fx.ai_paths.keyblob).unwrap();
     std::fs::write(&fx.ai_paths.keyblob, b"keyblob-ai-user-1").unwrap();
-    assert!(fx.paths.ensure_isolated().is_ok());
+    let isolated_paths = WorkBuddyPaths {
+        cn: fx.paths.clone(),
+        ai: fx.ai_paths.clone(),
+    };
+    assert!(isolated_paths.ensure_isolated().is_ok());
 
     std::fs::remove_file(fx.paths.info()).unwrap();
     std::os::unix::fs::symlink(fx.ai_paths.info(), fx.paths.info()).unwrap();
-    assert!(fx.paths.ensure_isolated().is_err());
+    assert!(isolated_paths.ensure_isolated().is_err());
 
     std::fs::remove_file(fx.paths.info()).unwrap();
     std::fs::write(fx.paths.info(), b"restored").unwrap();
     std::os::unix::fs::symlink(fx.ai_paths.logout_marker(), fx.paths.logout_marker()).unwrap();
-    assert!(fx.paths.ensure_isolated().is_err());
+    assert!(isolated_paths.ensure_isolated().is_err());
 }
 
 #[test]

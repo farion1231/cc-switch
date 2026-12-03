@@ -39,13 +39,6 @@ export function boundWorkBuddyAccountId(provider: Provider): string | null {
   );
 }
 
-/** 从授权中心账号的 `github_domain` 解析版本（`workbuddy-ai` 为国际版，其余国内版）。 */
-export function workbuddyAccountEdition(account: {
-  github_domain?: string | null;
-}): WorkBuddyEdition {
-  return account.github_domain === "workbuddy-ai" ? "global" : "cn";
-}
-
 /** 从 WorkBuddy 账号 ID 解析所属版本（`ai:` 前缀为国际版，其余国内版）。 */
 export function workbuddyAccountIdEdition(accountId: string): WorkBuddyEdition {
   return accountId.startsWith("ai:") ? "global" : "cn";
