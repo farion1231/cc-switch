@@ -6,12 +6,9 @@ use crate::app_config::AppType;
 use crate::database::{lock_conn, Database, RecoverPoisoned};
 use crate::error::AppError;
 use crate::provider::Provider;
-use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::{collections::HashMap, path::Path};
-
-use super::providers::{FAILOVER_PROVIDER_SELECT, PROVIDER_ENDPOINTS_SELECT};
+use std::{collections::HashMap, path::Path, time::Duration};
 
 // Use a separate WAL reader so routing never needs the writer mutex to check for commits.
 pub(in crate::database) struct FailoverReader {
@@ -21,7 +18,6 @@ pub(in crate::database) struct FailoverReader {
 
 struct FailoverSnapshot {
     data_version: i64,
-    digest: [u8; 32],
     providers: Vec<Provider>,
     current: Option<Provider>,
     pointers: Option<RoutePointers>,
@@ -47,6 +43,7 @@ impl RoutePointers {
 impl FailoverReader {
     pub(in crate::database) fn open(path: &Path) -> Result<Self, AppError> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
         Ok(Self {
             conn,
             queues: HashMap::new(),
@@ -63,12 +60,11 @@ impl FailoverReader {
             .prepare_cached("PRAGMA main.data_version")?
             .query_row([], |row| row.get(0))?;
         let key = app_type.as_str();
-        let previous = self.queues.get_mut(key);
-        if let Some(entry) = previous
-            .as_ref()
-            .filter(|entry| entry.data_version == data_version && entry.pointers == pointers)
-        {
-            return Ok((entry.current.clone(), entry.providers.clone()));
+        if let Some(entry) = self.queues.get(key).filter(|entry| {
+            entry.data_version == data_version && (pointers.is_none() || entry.pointers == pointers)
+        }) {
+            let current = pointers.is_some().then(|| entry.current.clone()).flatten();
+            return Ok((current, entry.providers.clone()));
         }
 
         // Read current policy and retry targets from the same SQLite snapshot.
@@ -77,35 +73,12 @@ impl FailoverReader {
             Some(pointers) => pointers.read(&tx, app_type)?,
             None => None,
         };
-        let mut digest = Sha256::new();
-        digest_rows(
-            &tx,
-            FAILOVER_PROVIDER_SELECT.as_str(),
-            [app_type],
-            &mut digest,
-        )?;
-        digest_rows(
-            &tx,
-            PROVIDER_ENDPOINTS_SELECT,
-            params![app_type, true],
-            &mut digest,
-        )?;
-        let digest = digest.finalize().into();
-        if let Some(entry) = previous.filter(|entry| entry.digest == digest) {
-            tx.commit()?;
-            entry.data_version = data_version;
-            entry.current = current.clone();
-            entry.pointers = pointers;
-            return Ok((current, entry.providers.clone()));
-        }
-
         let providers = load_failover_providers(&tx, app_type)?;
         tx.commit()?;
         self.queues.insert(
             key.to_owned(),
             FailoverSnapshot {
                 data_version,
-                digest,
                 providers: providers.clone(),
                 current: current.clone(),
                 pointers,
@@ -120,44 +93,6 @@ impl RecoverPoisoned for FailoverReader {
         self.queues.clear();
         self.conn.recover_poisoned()
     }
-}
-
-fn digest_rows(
-    conn: &Connection,
-    query: &str,
-    params: impl rusqlite::Params,
-    digest: &mut Sha256,
-) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare_cached(query)?;
-    let columns = stmt.column_count();
-    let mut rows = stmt.query(params)?;
-    while let Some(row) = rows.next()? {
-        digest.update([1]);
-        for index in 0..columns {
-            match row.get_ref(index)? {
-                ValueRef::Null => digest.update([0]),
-                ValueRef::Integer(value) => {
-                    digest.update([1]);
-                    digest.update(value.to_le_bytes());
-                }
-                ValueRef::Real(value) => {
-                    digest.update([2]);
-                    digest.update(value.to_le_bytes());
-                }
-                value @ (ValueRef::Text(bytes) | ValueRef::Blob(bytes)) => {
-                    digest.update([if matches!(value, ValueRef::Text(_)) {
-                        3
-                    } else {
-                        4
-                    }]);
-                    digest.update((bytes.len() as u64).to_le_bytes());
-                    digest.update(bytes);
-                }
-            }
-        }
-    }
-    digest.update([0]);
-    Ok(())
 }
 
 fn load_failover_providers(
@@ -370,18 +305,6 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(send().await, "a");
-        let cached_providers = || {
-            let reader = db
-                .read_cache
-                .failover_reader
-                .as_ref()
-                .unwrap()
-                .lock()
-                .unwrap();
-            let entry = &reader.queues["codex"];
-            (entry.data_version, entry.providers.as_ptr() as usize)
-        };
-        let (initial_version, initial_providers) = cached_providers();
         writer
             .execute_batch(
                 "
@@ -395,9 +318,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(send().await, "a");
-        let (updated_version, updated_providers) = cached_providers();
-        assert_ne!(updated_version, initial_version);
-        assert_eq!(updated_providers, initial_providers);
         writer
             .execute_batch(
                 "BEGIN;
