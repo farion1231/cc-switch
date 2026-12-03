@@ -27,6 +27,7 @@ import {
 } from "@/lib/query/subscription";
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { appHas } from "@/config/appSpecs";
+import { qoderEdition } from "@/config/qoder";
 
 export const useAddProviderMutation = (appId: AppId) => {
   const queryClient = useQueryClient();
@@ -549,16 +550,29 @@ export const useDeleteSessionMutation = () => {
 
 export const useSaveSettingsMutation = () => {
   const queryClient = useQueryClient();
+  const { i18n } = useTranslation();
 
   return useMutation({
     mutationFn: async (settings: Settings) => {
+      // 保存前的版本要在保存前从缓存里取：没选版本时改界面语言也会换版本
+      const previous = queryClient.getQueryData<Settings>(["settings"]);
       await settingsApi.save(settings);
+      return (
+        qoderEdition(previous, i18n.language) !==
+        qoderEdition(settings, i18n.language)
+      );
     },
-    onSuccess: async () => {
+    onSuccess: async (qoderEditionChanged) => {
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       await queryClient.invalidateQueries({
         queryKey: ["opencode", "runtime-models"],
       });
+      // 供应商列表的键不带版本：换了版本不重读，就还显示上一个版本的「已添加 / 默认」
+      if (qoderEditionChanged) {
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", "qoder"],
+        });
+      }
     },
   });
 };

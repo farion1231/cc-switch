@@ -137,9 +137,10 @@ pub async fn save_settings(
     // 原生托盘菜单 / 托盘面板当场切换，不用重启。
     if tray_style_changed {
         crate::tray::apply_tray_style(&app);
-    } else if visible_apps_changed {
+    } else if visible_apps_changed || qoder_edition_changed {
         // 托盘只列应用页里开着的应用：不管从哪条路径保存（侧栏「从侧栏隐藏」不会再调
-        // update_tray_menu），开关一变就重建托盘。
+        // update_tray_menu），开关一变就重建托盘。Qoder 的「已添加」按当前版本的文件现算，
+        // 换了版本也要重建。
         crate::tray::refresh_tray_menu(&app);
     }
 
