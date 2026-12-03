@@ -375,6 +375,7 @@ function MainDirectory({
             appsUpdateAvailable ? t("nav.appsHasUpdate") : t("nav.appsTitle")
           }
           dot={appsUpdateAvailable}
+          tourAnchor="nav-apps"
           onClick={() => onSelectPage("apps")}
         />
         <NavItem

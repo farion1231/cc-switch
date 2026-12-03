@@ -154,6 +154,7 @@ function QoderEditionPanel({
       <Button
         variant="solid"
         size="regular"
+        data-tour="add-provider"
         disabled={!query.data || busy}
         onClick={() => setEditing({})}
       >

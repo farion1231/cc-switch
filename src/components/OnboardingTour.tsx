@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
  */
 export type TourAnchor =
   | "apps"
+  | "nav-apps"
   | "provider-card"
   | "provider-empty"
   | "add-provider"
@@ -113,7 +114,7 @@ export const TOUR_STEPS: TourStep[] = [
     icon: PanelLeft,
     titleKey: "tutorial.apps.title",
     bodyKeys: ["tutorial.apps.body"],
-    targets: [{ groups: [["apps"]] }],
+    targets: [{ groups: [["apps"], ["nav-apps"]] }],
   },
   {
     id: "providers",
@@ -573,6 +574,7 @@ interface OnboardingTourProps {
 export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
   const { t } = useTranslation();
   const titleId = useId();
+  const descId = useId();
   const maskId = useId();
   const [index, setIndex] = useState(0);
   const [target, setTarget] = useState<MeasuredTarget>(NO_TARGET);
@@ -684,7 +686,11 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
         onClose: closeTour,
       } = keyStateRef.current;
 
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+      // 教程开启期间拦截会修改底层页面或布局的全局快捷键（如 Cmd/Ctrl+F、Cmd/Ctrl+,、Cmd/Ctrl+\）
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        ["f", ",", "\\"].includes(event.key.toLowerCase())
+      ) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -800,6 +806,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={descId}
         tabIndex={-1}
         className="fixed flex max-h-[calc(100vh-24px)] w-[360px] max-w-[calc(100vw-24px)] flex-col rounded-dialog border border-border bg-surface text-fg-1 shadow-v7-lg transition-[top,left] duration-300 ease-out focus:outline-none motion-reduce:transition-none"
         style={{ top: cardPos.top, left: cardPos.left }}
@@ -832,18 +839,23 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
               defaultValue: `${index + 1} / ${TOUR_STEPS.length}`,
             })}
           </span>
-          <Button
-            type="button"
-            variant="quiet"
-            size="compact"
-            onClick={onClose}
-            className="-me-2 shrink-0 px-2 text-caption text-fg-3 hover:text-fg-1"
-          >
-            {t("tutorial.skip")}
-          </Button>
+          {!isLast && (
+            <Button
+              type="button"
+              variant="quiet"
+              size="compact"
+              onClick={onClose}
+              className="-me-2 shrink-0 px-2 text-caption text-fg-3 hover:text-fg-1"
+            >
+              {t("tutorial.skip")}
+            </Button>
+          )}
         </div>
 
-        <div className="min-h-0 flex-auto space-y-2.5 overflow-y-auto px-5 pb-4 pt-1">
+        <div
+          id={descId}
+          className="min-h-0 flex-auto space-y-2.5 overflow-y-auto px-5 pb-4 pt-1"
+        >
           {bodyKeys.map((key) => (
             <p
               key={key}

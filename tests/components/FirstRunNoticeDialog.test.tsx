@@ -63,9 +63,12 @@ describe("FirstRunNoticeDialog", () => {
       expect(screen.getByText(step.titleKey)).toBeInTheDocument();
     }
 
-    // 最后一步没有「下一步」，按钮换成「开始使用」
+    // 最后一步没有「下一步」和「跳过」，按钮换成「开始使用」
     expect(
       screen.queryByRole("button", { name: "tutorial.next" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "tutorial.skip" }),
     ).not.toBeInTheDocument();
     expect(mocks.save).not.toHaveBeenCalled();
 
@@ -478,7 +481,7 @@ describe("OnboardingTour", () => {
     expect(dialog).not.toContainElement(closeWin);
   });
 
-  it("handles navigation keys globally and blocks Ctrl+F while open", () => {
+  it("handles navigation keys globally and blocks Ctrl+F, Ctrl+, and Ctrl+\\ while open", () => {
     const onClose = vi.fn();
     render(<OnboardingTour open onClose={onClose} />);
 
@@ -488,17 +491,51 @@ describe("OnboardingTour", () => {
     fireEvent.keyDown(document.body, { key: "ArrowLeft" });
     expect(screen.getByText(TOUR_STEPS[0].titleKey)).toBeInTheDocument();
 
-    const ctrlF = new KeyboardEvent("keydown", {
-      key: "f",
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    window.dispatchEvent(ctrlF);
-    expect(ctrlF.defaultPrevented).toBe(true);
+    for (const key of ["f", ",", "\\"]) {
+      const blocked = new KeyboardEvent("keydown", {
+        key,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(blocked);
+      expect(blocked.defaultPrevented).toBe(true);
+    }
 
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("highlights both the app list and the bottom Apps button on the apps step", () => {
+    addAnchor("apps", {
+      top: 50,
+      left: 8,
+      right: 192,
+      bottom: 250,
+      width: 184,
+      height: 200,
+    });
+    addAnchor("nav-apps", {
+      top: 520,
+      left: 8,
+      right: 100,
+      bottom: 548,
+      width: 92,
+      height: 28,
+    });
+
+    render(<OnboardingTour open onClose={vi.fn()} />);
+    next();
+    const list = spotlights();
+    expect(list).toHaveLength(2);
+    expect(list[0].style.top).toBe("44px");
+    expect(list[1].style.top).toBe("514px");
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("aria-describedby");
+    expect(
+      document.getElementById(dialog.getAttribute("aria-describedby")!),
+    ).toHaveTextContent("tutorial.apps.body");
   });
 
   it("keeps Tab trapped and Escape working after clicking the backdrop or dialog card", () => {

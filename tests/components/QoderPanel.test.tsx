@@ -1296,4 +1296,13 @@ describe("Qoder model management", () => {
       expect.anything(),
     );
   });
+
+  it("marks the header add-provider button for the onboarding tour", async () => {
+    state.qoder.providers.native = structuredClone(provider);
+    mount("qoder");
+    const addButton = await screen.findByRole("button", {
+      name: "provider.addProvider",
+    });
+    expect(addButton).toHaveAttribute("data-tour", "add-provider");
+  });
 });
