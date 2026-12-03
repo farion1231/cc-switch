@@ -11,7 +11,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { invoke } from "@tauri-apps/api/core";
-import { QoderPanel } from "@/components/providers/QoderPanel";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ExternalLink,
@@ -263,10 +262,6 @@ function App() {
   const [providerSearchOpen, setProviderSearchOpen] = useState(false);
   const [connectionStatusSlot, setConnectionStatusSlot] =
     useState<HTMLDivElement | null>(null);
-  // Qoder 的模型卡在它自己的 settings.json 里，由 QoderPanel 管；页头按钮渲染到这里
-  const [qoderActionSlot, setQoderActionSlot] = useState<HTMLDivElement | null>(
-    null,
-  );
   const isQoder = activeApp === "qoder";
   useEffect(() => {
     setProviderSearchOpen(false);
@@ -412,7 +407,6 @@ function App() {
   const currentModeView =
     providerModeView?.app === activeApp ? providerModeView.view : undefined;
   const openAddProvider = (modeView: AppMode | undefined) => {
-    if (activeApp === "qoder") return;
     setFormModeView(modeView);
     setIsAddOpen(true);
   };
@@ -479,7 +473,7 @@ function App() {
   // Copilot CLI 的自带模型卡同理：「添加」只写进 providers.json，默认模型在 copilot 里用 /model 选
   const handleAddNativeProvider = async (
     provider: Provider,
-    app: "kimi" | "copilot",
+    app: "kimi" | "copilot" | "qoder",
   ) => {
     try {
       await providersApi.addToLiveConfig(provider.id, app);
@@ -1580,7 +1574,6 @@ function App() {
             </Button>
           )}
           {currentView === "providers" &&
-            !isQoder &&
             (settingsData?.showProviderSearch ?? true) && (
               <HoverTip
                 content={t("provider.searchButtonTip", {
@@ -1599,7 +1592,7 @@ function App() {
                 </Button>
               </HoverTip>
             )}
-          {currentView === "providers" && !isQoder && (
+          {currentView === "providers" && (
             <Button
               variant="solid"
               size="regular"
@@ -1609,9 +1602,6 @@ function App() {
               <Plus className="h-4 w-4" />
               {t("provider.addProvider")}
             </Button>
-          )}
-          {currentView === "providers" && isQoder && (
-            <div ref={setQoderActionSlot} className="flex items-center gap-2" />
           )}
           {currentView === "hermesMemory" && (
             <Suspense fallback={null}>
@@ -1685,7 +1675,6 @@ function App() {
   };
 
   const renderProviderList = () => {
-    if (isQoder) return <QoderPanel actionSlot={qoderActionSlot} />;
     if (modeAppId) {
       const startupFailure = startupFailures.find(
         (failure) => failure.appType === modeAppId,
@@ -1733,7 +1722,9 @@ function App() {
             onSwitch={(provider) =>
               void (appHas(activeApp, "piFamily")
                 ? handleEnablePiProvider(provider, activeApp)
-                : activeApp === "kimi" || activeApp === "copilot"
+                : activeApp === "kimi" ||
+                    activeApp === "copilot" ||
+                    activeApp === "qoder"
                   ? handleAddNativeProvider(provider, activeApp)
                   : switchProvider(provider))
             }
@@ -1749,7 +1740,9 @@ function App() {
               activeApp === "opencode" ? handleDisableOmoSlim : undefined
             }
             onSetAsDefault={
-              activeApp === "openclaw" || activeApp === "opencode"
+              activeApp === "openclaw" ||
+              activeApp === "opencode" ||
+              activeApp === "qoder"
                 ? (provider, modelId) =>
                     void setAsDefaultModel(provider, modelId)
                 : activeApp === "hermes" || activeApp === "kimi"

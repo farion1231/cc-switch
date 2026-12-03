@@ -116,6 +116,7 @@ pub fn import_provider_from_deeplink(
             | AppType::Dsh
             | AppType::Omp
             | AppType::ZCode
+            | AppType::Qoder
     ) {
         // Display names may be Unicode, but these apps' native keys must pass their slug rules
         // (DeepSeek Harness only takes lowercase hyphenated ids, MCode ASCII letters and digits,
@@ -286,6 +287,9 @@ impl ApiFormat {
             (AppType::OpenClaw | AppType::Pi | AppType::Omp, GeminiNative) => {
                 Some("google-generative-ai")
             }
+            (AppType::Qoder, Anthropic) => Some("anthropic"),
+            (AppType::Qoder, OpenAiChat) => Some("openai"),
+            (AppType::Qoder, OpenAiResponses) => Some("openai-responses"),
             (AppType::Kimi, Anthropic) => Some("anthropic"),
             (AppType::Kimi, OpenAiChat) => Some("openai"),
             (AppType::Kimi, OpenAiResponses) => Some("openai_responses"),
@@ -443,11 +447,7 @@ pub(crate) fn build_provider_from_request(
         AppType::OpenClaw => build_additive_app_settings(request, api_format),
         AppType::Hermes => build_hermes_settings(request, api_format),
         AppType::Pi => build_pi_settings(request, api_format)?,
-        AppType::Qoder => {
-            return Err(AppError::InvalidInput(
-                "Manage Qoder custom models on the Qoder model settings page".into(),
-            ));
-        }
+        AppType::Qoder => build_qoder_settings(request, api_format)?,
         AppType::Mcode | AppType::Dsh => {
             build_custom_provider_settings(app_type, request, api_format)?
         }
@@ -1282,6 +1282,24 @@ fn build_kimi_settings(
                 "capabilities": ["tool_use"],
             }
         },
+    }))
+}
+
+/// Qoder 的 `settings.json.providers` 节点：一家供应商、链接里的一个模型；Key 原样写入
+/// （也可以是 `${ENV}` 引用）。不支持的协议（Gemini 原生）在解析链接时就被拒。
+fn build_qoder_settings(
+    request: &DeepLinkImportRequest,
+    api_format: Option<ApiFormat>,
+) -> Result<serde_json::Value, AppError> {
+    let model = required_link_model(&AppType::Qoder, request)?;
+    let protocol = native_protocol(&AppType::Qoder, api_format);
+    Ok(json!({
+        "displayName": request.name.clone().unwrap_or_default(),
+        "protocol": protocol,
+        "baseUrl": get_primary_endpoint(request),
+        "apiKey": request.api_key.clone().unwrap_or_default(),
+        "model": model,
+        "models": [{"model": model}],
     }))
 }
 

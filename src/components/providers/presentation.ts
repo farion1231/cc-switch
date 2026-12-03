@@ -782,6 +782,10 @@ export interface AdditiveInput {
   workbuddyOfficial?: WorkBuddyOfficialState;
   /** CodeBuddy：官方登录卡绑定账号的状态（授权中心收录的账号 + CodeBuddy 现在登着的号） */
   codebuddyAccounts?: CodebuddyAccountsState;
+  /** Qoder：settings.json 的 `model.name` 所属的卡（`auto` 时是当前登录账号的官方卡）。 */
+  qoderCurrentId?: string | null;
+  /** Qoder 官方账号卡：收录的账号、Qoder 现在登着的号 */
+  qoderAccounts?: QoderAccountsState;
   /** Copilot CLI：settings.json 的 `model`（`<卡片 id>/<模型>`）所属的自带模型卡。 */
   copilotDefaultId?: string | null;
   /** 「已添加」里列表外另画的卡（DSH 的 DeepSeek 账号卡），计入标题数字 */
@@ -797,6 +801,17 @@ export interface AdditiveInput {
     /** Copilot CLI 官方卡的主按钮 */
     openTerminal?: (provider: Provider) => void;
   };
+}
+
+export interface QoderAccountsState {
+  status: "loading" | "error" | "ready";
+  /** Qoder 现在登着的号 */
+  currentAccountId: string | null;
+  accountIds: string[];
+  /** Qoder 里登着、还没收录的号：切号会覆盖它，先收录 */
+  uncollectedLogin: string | null;
+  /** 正在添加（切号）的卡 */
+  switchingId?: string | null;
 }
 
 export interface CodebuddyAccountsState {
@@ -908,6 +923,182 @@ function codebuddyOfficialItem(
   };
 }
 
+/** Qoder 每家可选的模型（settings.json 里这家的 `models`），给「设为默认」的子菜单。 */
+function qoderModelOptions(p: Provider): { id: string; name?: string }[] {
+  const models = (p.settingsConfig as { models?: unknown })?.models;
+  if (!Array.isArray(models)) return [];
+  return models.flatMap((model) => {
+    const id = (model as { model?: unknown })?.model;
+    const name = (model as { displayName?: unknown })?.displayName;
+    return typeof id === "string" && id.trim()
+      ? [{ id, name: typeof name === "string" ? name : undefined }]
+      : [];
+  });
+}
+
+function setDefaultMenuItem(
+  t: TFunction,
+  p: Provider,
+  models: { id: string; name?: string }[],
+  setDefault: (provider: Provider, modelId?: string) => void,
+): CardMenuItem {
+  return {
+    key: "setDefault",
+    label: t("providerCard.action.setDefault"),
+    onSelect: () => setDefault(p, models[0]?.id),
+    submenu:
+      models.length > 1
+        ? {
+            title: t("openclaw.selectDefaultModel"),
+            options: models.map((model) => ({
+              key: model.id,
+              label: model.name?.trim() || model.id,
+              detail:
+                model.name?.trim() && model.name.trim() !== model.id
+                  ? model.id
+                  : undefined,
+              onSelect: () => setDefault(p, model.id),
+            })),
+          }
+        : undefined,
+  };
+}
+
+/**
+ * Qoder 的卡：模型卡和 Kimi 一样「添加」写进当前版本的 settings.json、「移除」拿掉条目留着卡；
+ * 官方账号卡和 CodeBuddy 一样每个收录的号一张，Qoder 登着的那个号在「已添加」，「添加」别的号就是切号。
+ * 「设为默认」改 `model.name`（官方卡是 `auto`），收在「更多」菜单里；默认那家不能移除、不能删。
+ */
+function qoderItem(
+  input: AdditiveInput,
+  p: Provider,
+): { added: boolean; item: ProviderSection["items"][number] } {
+  const { t, actions } = input;
+  const isDefault = p.id === input.qoderCurrentId;
+  const status = isDefault
+    ? { label: t("providerCard.status.default"), dot: "direct" as const }
+    : undefined;
+  const tone = isDefault ? ("direct" as const) : undefined;
+  if (p.category === "official") {
+    const chips: CardChip[] = [
+      {
+        key: "official",
+        label: t("providerCard.chip.official"),
+        tone: "outline",
+      },
+    ];
+    const state = input.qoderAccounts;
+    const accountId = resolveManagedAccountId(p.meta, "qoder_oauth");
+    const ready = state?.status === "ready";
+    const known = Boolean(accountId && state?.accountIds.includes(accountId));
+    const deleteDisabledReason = t("qoder.accountManagedByQoder");
+    if (ready && known && state.currentAccountId === accountId) {
+      return {
+        added: true,
+        item: {
+          provider: p,
+          presentation: {
+            tone,
+            status,
+            chips,
+            buttons: [
+              {
+                key: "remove",
+                label: t("providerCard.action.remove"),
+                onClick: () => {},
+                disabledReason: t("qoder.official.removeHint"),
+              },
+            ],
+            menuItems: isDefault
+              ? undefined
+              : [
+                  {
+                    key: "setDefault",
+                    label: t("providerCard.action.setDefault"),
+                    onSelect: () => actions.setDefault(p),
+                  },
+                ],
+            deleteDisabledReason,
+          },
+        },
+      };
+    }
+    const disabledReason =
+      !state || state.status === "loading"
+        ? t("qoder.official.statusLoading")
+        : state.status === "error"
+          ? t("qoder.statusFailed")
+          : !known
+            ? t("qoder.official.accountMissing")
+            : state.uncollectedLogin
+              ? t("qoder.official.collectFirst", {
+                  name: state.uncollectedLogin,
+                })
+              : state.switchingId
+                ? t("qoder.official.adding")
+                : undefined;
+    return {
+      added: false,
+      item: {
+        provider: p,
+        presentation: {
+          chips,
+          buttons: [
+            {
+              key: "add",
+              label: t("providerCard.action.add"),
+              onClick: () => actions.switchAccount?.(p),
+              disabledReason,
+            },
+          ],
+          deleteDisabledReason,
+        },
+      },
+    };
+  }
+  const live = input.isInConfig(p);
+  const buttons: CardButton[] = [];
+  const menuItems: CardMenuItem[] = [];
+  if (!live) {
+    buttons.push({
+      key: "add",
+      label: t("providerCard.action.add"),
+      onClick: () => actions.add(p),
+    });
+  } else {
+    if (!isDefault) {
+      const models = qoderModelOptions(p);
+      if (models.length > 0)
+        menuItems.push(setDefaultMenuItem(t, p, models, actions.setDefault));
+    }
+    buttons.push({
+      key: "remove",
+      label: t("providerCard.action.remove"),
+      disabledReason: isDefault
+        ? t("providerCard.reason.defaultCannotRemove")
+        : undefined,
+      onClick: () => actions.remove(p),
+    });
+  }
+  return {
+    added: live,
+    item: {
+      provider: p,
+      presentation: {
+        tone: live ? tone : undefined,
+        status: live ? status : undefined,
+        chips: [],
+        buttons,
+        menuItems: menuItems.length ? menuItems : undefined,
+        deleteDisabledReason:
+          live && isDefault
+            ? t("providerCard.reason.inUseCannotDelete")
+            : undefined,
+      },
+    },
+  };
+}
+
 /**
  * WorkBuddy 官方登录卡：和模型卡一样分进「已添加 / 可添加」，但同一时间只有一张在「已添加」——
  * 绑定的账号就是 WorkBuddy 现在登着的号。「添加」= 把 WorkBuddy 的登录切到这张卡的账号（要先退出
@@ -1000,6 +1191,11 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
         input.codebuddyAccounts,
         actions.switchAccount,
       );
+      (isAdded ? added : available).push(item);
+      continue;
+    }
+    if (app === "qoder") {
+      const { added: isAdded, item } = qoderItem(input, p);
       (isAdded ? added : available).push(item);
       continue;
     }
@@ -1236,26 +1432,7 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
         // 「设为默认」放「更多」菜单，不占卡片上的主操作位；多个模型时展开子菜单选。
         // OpenCode 内置供应商可以不列模型（运行时才有），给不出选项就不显示
         if (app === "openclaw" || models.length > 0) {
-          menuItems.push({
-            key: "setDefault",
-            label: t("providerCard.action.setDefault"),
-            onSelect: () => actions.setDefault(p, models[0]?.id),
-            submenu:
-              models.length > 1
-                ? {
-                    title: t("openclaw.selectDefaultModel"),
-                    options: models.map((model) => ({
-                      key: model.id,
-                      label: model.name?.trim() || model.id,
-                      detail:
-                        model.name?.trim() && model.name.trim() !== model.id
-                          ? model.id
-                          : undefined,
-                      onSelect: () => actions.setDefault(p, model.id),
-                    })),
-                  }
-                : undefined,
-          });
+          menuItems.push(setDefaultMenuItem(t, p, models, actions.setDefault));
         }
       }
     }

@@ -283,10 +283,10 @@ export const useUpdateProviderMutation = (appId: AppId) => {
         await invalidatePiProviderCaches(queryClient, appId);
       } else if (appId === "agy") {
         await invalidateAgyLoginCaches(queryClient);
-      } else if (appId === "kimi") {
-        // 默认模型可能在 Kimi Code 里改过：失败时也重读，页面上的「默认」才跟得上
+      } else if (appId === "kimi" || appId === "qoder") {
+        // 默认模型可能在 Kimi Code / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
         await queryClient.invalidateQueries({
-          queryKey: ["providers", "kimi"],
+          queryKey: ["providers", appId],
         });
       } else if (appId === "grokbuild") {
         // 保存当前绑号的 Grok 官方卡会把原 CLI 登录收进授权中心再写入绑定的号；
@@ -380,10 +380,10 @@ export const useDeleteProviderMutation = (appId: AppId) => {
     onSettled: async () => {
       if (appHas(appId, "piFamily")) {
         await invalidatePiProviderCaches(queryClient, appId);
-      } else if (appId === "kimi") {
-        // 默认模型可能在 Kimi Code 里改过：失败时也重读，页面上的「默认」才跟得上
+      } else if (appId === "kimi" || appId === "qoder") {
+        // 默认模型可能在 Kimi Code / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
         await queryClient.invalidateQueries({
-          queryKey: ["providers", "kimi"],
+          queryKey: ["providers", appId],
         });
       }
     },

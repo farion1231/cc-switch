@@ -39,19 +39,25 @@ pub fn current_edition() -> QoderEdition {
     edition_for(&crate::settings::get_settings())
 }
 
-/// 设置里没选版本时，中文界面默认国内版，其余默认国际版。
+/// 设置里没选版本时，中文界面默认国内版，其余默认国际版。没设过界面语言（首次安装）时
+/// 按系统区域判断，和前端 `getInitialLanguage`、托盘一致；否则中文系统的界面显示国内版，
+/// 后端却读写国际版的目录。
 pub fn edition_for(settings: &crate::settings::AppSettings) -> QoderEdition {
     settings.qoder_edition.unwrap_or_else(|| {
-        if settings
+        let language = settings
             .language
-            .as_deref()
-            .is_some_and(|language| language.to_ascii_lowercase().starts_with("zh"))
-        {
-            QoderEdition::Cn
-        } else {
-            QoderEdition::Global
-        }
+            .clone()
+            .unwrap_or_else(|| crate::tray::detect_system_tray_language().to_string());
+        default_edition_for_language(&language)
     })
+}
+
+fn default_edition_for_language(language: &str) -> QoderEdition {
+    if language.to_ascii_lowercase().starts_with("zh") {
+        QoderEdition::Cn
+    } else {
+        QoderEdition::Global
+    }
 }
 
 pub(crate) fn settings_write_lock(edition: QoderEdition) -> &'static Mutex<()> {
@@ -191,6 +197,22 @@ fn enable_skill_file_and_commit<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qoder_edition_defaults_follow_the_interface_language() {
+        let mut settings = crate::settings::AppSettings {
+            language: Some("zh-TW".into()),
+            ..Default::default()
+        };
+        assert_eq!(edition_for(&settings), QoderEdition::Cn);
+        settings.language = Some("en".into());
+        assert_eq!(edition_for(&settings), QoderEdition::Global);
+        settings.qoder_edition = Some(QoderEdition::Cn);
+        assert_eq!(edition_for(&settings), QoderEdition::Cn);
+        // 没设过界面语言时按系统区域（和前端、托盘一致）
+        assert_eq!(default_edition_for_language("zh"), QoderEdition::Cn);
+        assert_eq!(default_edition_for_language("ja"), QoderEdition::Global);
+    }
 
     #[test]
     fn qoder_settings_writes_leave_user_privacy_choices_alone() {
