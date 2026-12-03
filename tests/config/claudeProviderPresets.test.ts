@@ -260,3 +260,38 @@ describe("Genesis Claude Code preset", () => {
     }
   });
 });
+
+describe("SplitSignal Claude Code preset", () => {
+  const preset = providerPresets.find((p) => p.name === "SplitSignal");
+
+  it("registers and renders the SplitSignal icon", () => {
+    expect(preset?.icon).toBe("splitsignal");
+    expect(hasIcon("splitsignal")).toBe(true);
+  });
+
+  it("uses native Anthropic routing with tier model aliases", () => {
+    expect(preset).toBeDefined();
+    expect(preset!.category).toBe("aggregator");
+    expect(preset!.apiFormat).toBeUndefined();
+    expect(preset!.modelsUrl).toBe("https://consumer.splitsignal.ai/v1/models");
+    expect(preset!.settingsConfig).toMatchObject({
+      env: {
+        ANTHROPIC_BASE_URL: "https://consumer.splitsignal.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "splitsignal-auto",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "splitsignal-light",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "splitsignal-medium",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "splitsignal-heavy",
+      },
+    });
+
+    const provider: Provider = {
+      id: "splitsignal",
+      name: preset!.name,
+      category: preset!.category,
+      settingsConfig: preset!.settingsConfig as Record<string, any>,
+      meta: { apiFormat: preset!.apiFormat },
+    };
+    expect(providerNeedsRouting("claude", provider)).toBe(false);
+  });
+});
