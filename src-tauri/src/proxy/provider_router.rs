@@ -73,13 +73,6 @@ impl ProviderRouter {
     /// - 故障转移开启时：仅使用故障转移队列，按队列顺序依次尝试（P1 → P2 → ...）
     pub async fn select_providers(&self, app_type: &AppType) -> Result<Vec<Provider>, AppError> {
         // 代理模式下路由到代理路由那家，和直连指针无关。
-        let app = app_type.clone();
-        let current_provider = self
-            .db
-            .run_blocking(move |db| crate::mode::current::provider_in_use(db, &app))
-            .await
-            .ok()
-            .flatten();
         let auto_failover_enabled = match self.db.get_proxy_config_for_app(app_type).await {
             Ok(config) => config.auto_failover_enabled,
             Err(e) => {
@@ -87,17 +80,23 @@ impl ProviderRouter {
                 false
             }
         };
-        self.select_providers_with_current(app_type, current_provider, auto_failover_enabled)
+        let app = app_type.clone();
+        let (current, queue) = self
+            .db
+            .run_blocking(move |db| {
+                crate::mode::current::routing_providers(db, &app, auto_failover_enabled)
+            })
+            .await?;
+        self.select_providers_from_snapshot(app_type, current, queue, auto_failover_enabled)
             .await
     }
 
-    /// 同 [`Self::select_providers`]，正在用的那家由调用方给出：处理请求时上下文已经读过
-    /// 一次（要读 `live-state.json` 和这一行），不用每个请求再读一遍，两处用的也一定是
-    /// 同一家。故障转移开关也沿用本次请求已读取的配置。
-    pub async fn select_providers_with_current(
+    /// The current provider and retry queue come from one routing snapshot.
+    pub(crate) async fn select_providers_from_snapshot(
         &self,
         app_type: &AppType,
         current_provider: Option<Provider>,
+        queue: Vec<Provider>,
         auto_failover_enabled: bool,
     ) -> Result<Vec<Provider>, AppError> {
         let mut result = Vec::new();
@@ -117,12 +116,7 @@ impl ProviderRouter {
         } else if auto_failover_enabled {
             // 故障转移开启：仅按队列顺序依次尝试（P1 → P2 → ...）
             // 使用 DAO 返回的排序结果，确保和前端展示一致
-            let app = app_type.clone();
-            let providers = self
-                .db
-                .run_blocking(move |db| db.get_failover_providers(&app))
-                .await?;
-            for provider in providers {
+            for provider in queue {
                 if !provider_supports_failover(app_type, &provider)
                     || current_provider
                         .as_ref()
@@ -432,6 +426,7 @@ mod tests {
             db.save_provider(&AppType::Claude, &provider).unwrap();
             db.add_to_failover_queue(&AppType::Claude, id).unwrap();
         }
+        db.set_current_provider(&AppType::Claude, "a").unwrap();
         db.conn
             .lock()
             .unwrap()
@@ -510,6 +505,90 @@ mod tests {
             .unwrap();
         assert_eq!(providers.len(), 1);
         assert_eq!(providers[0].id, official.id);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn committed_codex_account_change_is_visible_to_failover_selection() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let home = temp_home();
+        let db = Arc::new(Database::init().unwrap());
+        let app = AppType::Codex;
+        let mut current = Provider::with_id(
+            "account".into(),
+            "OpenAI".into(),
+            json!({"auth": {"OPENAI_API_KEY": "fixture-key"}, "config": ""}),
+            None,
+        );
+        current.category = Some("official".into());
+        current.in_failover_queue = true;
+        current.sort_index = Some(0);
+        let mut fallback = Provider::with_id("fallback".into(), "Fallback".into(), json!({}), None);
+        fallback.in_failover_queue = true;
+        fallback.sort_index = Some(1);
+        db.save_provider(&app, &current).unwrap();
+        db.save_provider(&app, &fallback).unwrap();
+        db.set_current_provider(&app, &current.id).unwrap();
+        let mut config = db.get_proxy_config_for_app(&app).await.unwrap();
+        config.auto_failover_enabled = true;
+        db.update_proxy_config_for_app(config).await.unwrap();
+        let state = crate::proxy::server::ProxyState::for_test(db);
+        let router = &state.provider_router;
+        let request_context = || async {
+            crate::proxy::handler_context::RequestContext::new(
+                &state,
+                &json!({"model": "fixture"}),
+                &axum::http::HeaderMap::new(),
+                AppType::Codex,
+                "Codex",
+                "codex",
+                None,
+            )
+            .await
+            .unwrap()
+        };
+        let ids = |providers: &[Provider]| {
+            providers
+                .iter()
+                .map(|provider| provider.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(&router.select_providers(&app).await.unwrap()),
+            ["account", "fallback"]
+        );
+        assert_eq!(
+            ids(request_context().await.get_providers()),
+            ["account", "fallback"]
+        );
+
+        let writer =
+            rusqlite::Connection::open(home.path().join(".cc-switch/cc-switch.db")).unwrap();
+        writer.execute(
+            "UPDATE providers SET settings_config = json_remove(settings_config, '$.auth.OPENAI_API_KEY')
+             WHERE app_type = 'codex' AND id = 'account'",
+            [],
+        ).unwrap();
+        let context = request_context().await;
+        assert_eq!(context.current_provider_id, "account");
+        assert_eq!(ids(context.get_providers()), ["account"]);
+        assert_eq!(
+            ids(&router.select_providers(&app).await.unwrap()),
+            ["account"]
+        );
+
+        // An explicit account still routes to itself when it is outside the retry queue.
+        writer.execute(
+            "UPDATE providers SET in_failover_queue = 0 WHERE app_type = 'codex' AND id = 'account'",
+            [],
+        ).unwrap();
+        assert_eq!(ids(request_context().await.get_providers()), ["account"]);
+        assert_eq!(
+            ids(&router.select_providers(&app).await.unwrap()),
+            ["account"]
+        );
     }
 
     #[tokio::test]
