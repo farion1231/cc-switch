@@ -753,6 +753,7 @@
       "delete": "刪除",
       "deleting": "刪除中...",
       "managedAbove": "在上方清單中管理",
+      "managedInProviderEditor": "在各應用的供應商編輯頁中管理",
       "legacy": "舊版遺留",
       "loadFailed": "讀取備份佔用失敗",
       "revealFailed": "開啟資料夾失敗",

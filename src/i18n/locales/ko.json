@@ -753,6 +753,7 @@
       "delete": "삭제",
       "deleting": "삭제 중...",
       "managedAbove": "위 목록에서 관리됨",
+      "managedInProviderEditor": "각 앱의 공급자 편집기에서 관리",
       "legacy": "이전 버전",
       "loadFailed": "백업 디스크 사용량을 읽지 못했습니다",
       "revealFailed": "폴더를 열지 못했습니다.",

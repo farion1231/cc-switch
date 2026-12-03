@@ -46,7 +46,7 @@ pub(super) fn add(
     state: &AppState,
     mut provider: Provider,
     add_to_live: bool,
-) -> Result<bool, AppError> {
+) -> Result<super::SaveOutcome, AppError> {
     let app_type = AppType::Pi;
     let _guard =
         futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
@@ -92,7 +92,10 @@ pub(super) fn add(
         }
         return Err(error);
     }
-    Ok(true)
+    Ok(super::SaveOutcome {
+        saved: true,
+        wrote_live: native_inserted,
+    })
 }
 
 // Pi、Omp 的用量脚本只更新数据库，避免用旧快照覆盖外部修改过的原生配置。
@@ -128,7 +131,7 @@ pub(super) fn update(
     state: &AppState,
     original_id: Option<&str>,
     mut provider: Provider,
-) -> Result<bool, AppError> {
+) -> Result<super::SaveOutcome, AppError> {
     let app_type = AppType::Pi;
     let _guard =
         futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
@@ -163,7 +166,13 @@ pub(super) fn update(
         }
         return Err(error);
     }
-    Ok(true)
+    let wrote_live = previous_native
+        .as_ref()
+        .is_some_and(|prev| *prev != provider.settings_config);
+    Ok(super::SaveOutcome {
+        saved: true,
+        wrote_live,
+    })
 }
 
 pub(super) fn delete(state: &AppState, id: &str) -> Result<(), AppError> {

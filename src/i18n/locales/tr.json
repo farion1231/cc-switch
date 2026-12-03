@@ -753,6 +753,7 @@
       "delete": "Sil",
       "deleting": "Siliniyor...",
       "managedAbove": "Yukarıdaki listede yönetiliyor",
+      "managedInProviderEditor": "Her uygulamanın sağlayıcı düzenleyicisinde yönetilir",
       "legacy": "Eski",
       "loadFailed": "Yedekleme kullanımı okunamadı",
       "revealFailed": "Klasör açılamadı",

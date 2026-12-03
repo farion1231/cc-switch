@@ -753,6 +753,7 @@
       "delete": "Delete",
       "deleting": "Deleting...",
       "managedAbove": "Managed in the list above",
+      "managedInProviderEditor": "Managed in each app's provider editor",
       "legacy": "Legacy",
       "loadFailed": "Failed to read backup usage",
       "revealFailed": "Failed to open folder",

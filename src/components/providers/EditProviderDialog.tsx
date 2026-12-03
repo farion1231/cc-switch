@@ -342,22 +342,22 @@ export function EditProviderDialog({
       onOpenChange(false);
       return;
     }
-    if (provider && typeof providersApi?.getAll === "function") {
+    if (activeProvider && typeof providersApi?.getAll === "function") {
       try {
         const all = await providersApi.getAll(appId);
-        if (all && all[provider.id]) {
-          setReloadedProvider(all[provider.id]);
+        if (all && all[activeProvider.id]) {
+          setReloadedProvider(all[activeProvider.id]);
         }
       } catch {
         // 忽略读取错误，依然刷新 live 投影
       }
     }
     setReloadRevision((rev) => rev + 1);
-  }, [appId, provider, onOpenChange]);
+  }, [appId, activeProvider, onOpenChange]);
 
   const handleSubmit = useCallback(
     async (values: ProviderFormValues) => {
-      if (!provider) return;
+      if (!activeProvider) return;
 
       // 注意：values.settingsConfig 已经是最终的配置字符串
       // ProviderForm 已经为不同的 app 类型（Claude/Codex/Gemini）正确组装了配置
@@ -369,10 +369,10 @@ export function EditProviderDialog({
         (appId === "opencode" || appId === "openclaw" || appId === "pi") &&
         values.providerKey?.trim()
           ? values.providerKey.trim()
-          : provider.id;
+          : activeProvider.id;
 
       const updatedProvider: Provider = {
-        ...provider,
+        ...activeProvider,
         id: nextProviderId,
         name: values.name.trim(),
         notes: values.notes?.trim() || undefined,
@@ -388,7 +388,7 @@ export function EditProviderDialog({
       const submit = async (onConflict: EditorConflictPolicy) => {
         await onSubmit({
           provider: updatedProvider,
-          originalId: provider.id,
+          originalId: activeProvider.id,
           ...(editorView
             ? { editorSave: { base: editorView.settings, onConflict } }
             : {}),
@@ -401,7 +401,7 @@ export function EditProviderDialog({
       appId,
       onSubmit,
       closeDialog,
-      provider,
+      activeProvider,
       editorView,
       submitWithConflictRetry,
       formSessionToken,

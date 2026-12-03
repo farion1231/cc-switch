@@ -62,7 +62,8 @@ pub use claude_editor::{EditorSave, EditorView};
 // Internal re-exports (pub(crate))
 pub(crate) use live::{
     imports_default_config, initialize_dsh_profiles, provider_exists_in_live_config,
-    sync_additive_app_to_live, write_live_for_state, LiveSyncOutcome,
+    sync_additive_app_to_live, sync_workbuddy_providers_from_live, write_live_for_state,
+    LiveSyncOutcome,
 };
 
 use live::remove_provider_from_live;
@@ -172,6 +173,11 @@ impl EditorSaveKind {
             Self::Update => direct.as_deref() == Some(id),
         })
     }
+}
+
+pub(super) struct SaveOutcome {
+    pub saved: bool,
+    pub wrote_live: bool,
 }
 
 /// Provider business logic service
@@ -6237,7 +6243,7 @@ impl ProviderService {
         provider: &Provider,
         write_live: bool,
         create: bool,
-    ) -> Result<bool, AppError> {
+    ) -> Result<SaveOutcome, AppError> {
         if matches!(app_type, AppType::Dsh) {
             return if write_live {
                 crate::dsh_config::save_and_commit(
@@ -6246,12 +6252,18 @@ impl ProviderService {
                     create,
                     || {
                         state.db.save_provider(app_type, provider)?;
-                        Ok(true)
+                        Ok(SaveOutcome {
+                            saved: true,
+                            wrote_live: true,
+                        })
                     },
                 )
             } else {
                 state.db.save_provider(app_type, provider)?;
-                Ok(true)
+                Ok(SaveOutcome {
+                    saved: true,
+                    wrote_live: false,
+                })
             };
         }
         if app_type == &AppType::Copilot {
@@ -6263,12 +6275,18 @@ impl ProviderService {
                     create,
                     || {
                         state.db.save_provider(&AppType::Copilot, provider)?;
-                        Ok(true)
+                        Ok(SaveOutcome {
+                            saved: true,
+                            wrote_live: true,
+                        })
                     },
                 )
             } else {
                 state.db.save_provider(&AppType::Copilot, provider)?;
-                Ok(true)
+                Ok(SaveOutcome {
+                    saved: true,
+                    wrote_live: false,
+                })
             };
         }
         if app_type == &AppType::Kimi {
@@ -6279,12 +6297,18 @@ impl ProviderService {
                     create,
                     || {
                         state.db.save_provider(&AppType::Kimi, provider)?;
-                        Ok(true)
+                        Ok(SaveOutcome {
+                            saved: true,
+                            wrote_live: true,
+                        })
                     },
                 )
             } else {
                 state.db.save_provider(&AppType::Kimi, provider)?;
-                Ok(true)
+                Ok(SaveOutcome {
+                    saved: true,
+                    wrote_live: false,
+                })
             };
         }
         let write_live = write_live && !Self::is_codebuddy_official(app_type, provider);
@@ -6310,7 +6334,10 @@ impl ProviderService {
                 return Err(error);
             }
         }
-        Ok(true)
+        Ok(SaveOutcome {
+            saved: true,
+            wrote_live: write_live,
+        })
     }
 
     /// 新增供应商之前的规范化和校验，`add` 和 `add_without_switching` 共用。
@@ -6352,6 +6379,15 @@ impl ProviderService {
         provider: Provider,
         add_to_live: bool,
     ) -> Result<bool, AppError> {
+        Self::add_inner(state, app_type, provider, add_to_live).map(|outcome| outcome.saved)
+    }
+
+    fn add_inner(
+        state: &AppState,
+        app_type: AppType,
+        provider: Provider,
+        add_to_live: bool,
+    ) -> Result<SaveOutcome, AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
         if app_type == AppType::Kimi
             && crate::kimi_config::is_official_provider(&provider.settings_config)
@@ -6422,7 +6458,10 @@ impl ProviderService {
         {
             Self::set_provider_live_config_managed(&mut provider, false);
             state.db.save_provider(&app_type, &provider)?;
-            return Ok(true);
+            return Ok(SaveOutcome {
+                saved: true,
+                wrote_live: false,
+            });
         }
 
         // WorkBuddy: models.json may refuse the entries (model ID owned by someone else);
@@ -6435,7 +6474,10 @@ impl ProviderService {
                 }
                 return Err(error);
             }
-            return Ok(true);
+            return Ok(SaveOutcome {
+                saved: true,
+                wrote_live: true,
+            });
         }
 
         // 累加式写 live 失败（如配置文件解析不了）时要撤回这一行，先记下原来的
@@ -6456,17 +6498,23 @@ impl ProviderService {
             {
                 // Do not auto-enable newly added OMO / OMO Slim providers.
                 // Users must explicitly switch/apply an OMO provider to activate it.
-                return Ok(true);
+                return Ok(SaveOutcome {
+                    saved: true,
+                    wrote_live: false,
+                });
             }
             if !add_to_live {
-                return Ok(true);
+                return Ok(SaveOutcome {
+                    saved: true,
+                    wrote_live: false,
+                });
             }
             return Self::keep_row_if_written(
                 state,
                 &app_type,
                 &provider.id,
                 existing_row.as_ref(),
-                write_live_for_state(state, &app_type, &provider),
+                write_live_for_state(state, &app_type, &provider).map(|()| true),
             );
         }
 
@@ -6480,29 +6528,44 @@ impl ProviderService {
             // 第一个供应商同样只写关键字段，不覆盖用户已有的配置文件。
             match app_type {
                 AppType::Claude => {
-                    claude_direct::switch_to(state.db.as_ref(), None, &provider)?;
-                    return Ok(true);
+                    let report = claude_direct::switch_to(state.db.as_ref(), None, &provider)?;
+                    return Ok(SaveOutcome {
+                        saved: true,
+                        wrote_live: !report.changed.is_empty(),
+                    });
                 }
                 AppType::Gemini => {
-                    gemini_direct::switch_to(state.db.as_ref(), &provider)?;
-                    return Ok(true);
+                    let report = gemini_direct::switch_to(state.db.as_ref(), &provider)?;
+                    return Ok(SaveOutcome {
+                        saved: true,
+                        wrote_live: !report.changed.is_empty(),
+                    });
                 }
                 AppType::Agy => {
                     // 路由模式下 config.json 归路由那家：只存行（行已在上面存过）。
-                    if !crate::mode::current::is_proxy(&app_type) {
-                        agy_direct::switch_to(state.db.as_ref(), None, &provider)?;
-                    }
-                    return Ok(true);
+                    let wrote_live = if !crate::mode::current::is_proxy(&app_type) {
+                        let report = agy_direct::switch_to(state.db.as_ref(), None, &provider)?;
+                        !report.changed.is_empty()
+                    } else {
+                        false
+                    };
+                    return Ok(SaveOutcome {
+                        saved: true,
+                        wrote_live,
+                    });
                 }
                 AppType::GrokBuild => {
-                    grok_direct::switch_to(state, None, &provider)?;
-                    return Ok(true);
+                    let report = grok_direct::switch_to(state, None, &provider)?;
+                    return Ok(SaveOutcome {
+                        saved: true,
+                        wrote_live: !report.changed.is_empty(),
+                    });
                 }
                 AppType::ClaudeDesktop => {
                     // 要经路由的卡直连写不进去，路由模式下配置文件归路由那家：只存行。
-                    if !crate::mode::current::is_proxy(&app_type)
-                        && !crate::claude_desktop_config::needs_routing(&provider)
-                    {
+                    let wrote_live = !crate::mode::current::is_proxy(&app_type)
+                        && !crate::claude_desktop_config::needs_routing(&provider);
+                    if wrote_live {
                         crate::claude_desktop_config::write_direct(
                             state.db.as_ref(),
                             crate::mode::state::op::SWITCH,
@@ -6510,7 +6573,10 @@ impl ProviderService {
                             crate::mode::state::PendingTarget::pointer(Some(provider.id.clone())),
                         )?;
                     }
-                    return Ok(true);
+                    return Ok(SaveOutcome {
+                        saved: true,
+                        wrote_live,
+                    });
                 }
                 _ => {}
             }
@@ -6518,15 +6584,22 @@ impl ProviderService {
             // use the transactional path above because token resolution can fail.
             state.db.set_current_provider(&app_type, &provider.id)?;
             write_live_for_state(state, &app_type, &provider)?;
+            return Ok(SaveOutcome {
+                saved: true,
+                wrote_live: true,
+            });
         }
 
-        Ok(true)
+        Ok(SaveOutcome {
+            saved: true,
+            wrote_live: false,
+        })
     }
 
     /// 新增 Codex 供应商。还没有当前供应商时，它就是第一个：行、live 和指针一起提交，
     /// live 只写关键字段，不覆盖用户已有的 config.toml。写 live 失败时撤回刚存的行，
     /// 免得留下一个看得见却用不了的供应商。
-    fn add_codex(state: &AppState, provider: Provider) -> Result<bool, AppError> {
+    fn add_codex(state: &AppState, provider: Provider) -> Result<SaveOutcome, AppError> {
         let app_type = AppType::Codex;
         // 和切换互斥：等着的切换不能看到只存了一半的托管账号绑定。
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
@@ -6537,7 +6610,10 @@ impl ProviderService {
         )?;
         if current.is_some() {
             state.db.save_provider(&app_type, &provider)?;
-            return Ok(true);
+            return Ok(SaveOutcome {
+                saved: true,
+                wrote_live: false,
+            });
         }
 
         // 行有问题（会把官方登录发给第三方等）在存行之前就拒绝。
@@ -6552,24 +6628,29 @@ impl ProviderService {
             Some(&provider),
             crate::mode::state::PendingTarget::pointer(Some(provider.id.clone())),
         );
-        if let Err(error) = written {
-            // 文件已经发布、只是落定状态失败时，pending 会在下次操作或启动时补完指针，
-            // 行要留着；还没发布就失败，撤回刚存的行。
-            if crate::mode::operation::has_pending(AppType::Codex.as_str()) {
-                return Err(error);
+        match written {
+            Ok(report) => Ok(SaveOutcome {
+                saved: true,
+                wrote_live: !report.changed.is_empty(),
+            }),
+            Err(error) => {
+                // 文件已经发布、只是落定状态失败时，pending 会在下次操作或启动时补完指针，
+                // 行要留着；还没发布就失败，撤回刚存的行。
+                if crate::mode::operation::has_pending(AppType::Codex.as_str()) {
+                    return Err(error);
+                }
+                let rollback = match &previous {
+                    Some(previous) => state.db.save_provider(&app_type, previous),
+                    None => state.db.delete_provider(&app_type, &provider.id),
+                };
+                if let Err(rollback) = rollback {
+                    return Err(AppError::Message(format!(
+                        "新增首个 Codex 供应商失败: {error}; 恢复供应商数据同时失败: {rollback}"
+                    )));
+                }
+                Err(error)
             }
-            let rollback = match &previous {
-                Some(previous) => state.db.save_provider(&app_type, previous),
-                None => state.db.delete_provider(&app_type, &provider.id),
-            };
-            if let Err(rollback) = rollback {
-                return Err(AppError::Message(format!(
-                    "新增首个 Codex 供应商失败: {error}; 恢复供应商数据同时失败: {rollback}"
-                )));
-            }
-            return Err(error);
         }
-        Ok(true)
     }
 
     /// 供应商编辑器底部配置的显示内容（Claude Code、Codex、Gemini CLI、Grok Build）：切到
@@ -6661,7 +6742,7 @@ impl ProviderService {
         editor: Option<EditorSave>,
     ) -> Result<bool, AppError> {
         let app_for_backup = app_type.clone();
-        let saved = match (app_type, editor) {
+        let outcome = match (app_type, editor) {
             (AppType::Claude, Some(editor)) => {
                 Self::add_claude_from_editor(state, provider, editor)?
             }
@@ -6677,9 +6758,9 @@ impl ProviderService {
                     EditorSaveKind::Add,
                 )?
             }
-            (app_type, _) => Self::add(state, app_type, provider, add_to_live)?,
+            (app_type, _) => Self::add_inner(state, app_type, provider, add_to_live)?,
         };
-        if saved {
+        if outcome.saved && outcome.wrote_live {
             if let Err(err) = crate::services::config_backup::backup_on_save(
                 &app_for_backup,
                 Some("save_provider"),
@@ -6690,7 +6771,7 @@ impl ProviderService {
                 );
             }
         }
-        Ok(saved)
+        Ok(outcome.saved)
     }
 
     /// 从编辑器保存供应商。Claude Code、Codex、Gemini CLI、Grok Build 按关键字段拆开保存
@@ -6703,7 +6784,7 @@ impl ProviderService {
         editor: Option<EditorSave>,
     ) -> Result<bool, AppError> {
         let app_for_backup = app_type.clone();
-        let saved = match (app_type, editor) {
+        let outcome = match (app_type, editor) {
             (AppType::Claude, Some(editor))
                 if original_id.is_none_or(|original| original == provider.id) =>
             {
@@ -6725,9 +6806,9 @@ impl ProviderService {
                     EditorSaveKind::Update,
                 )?
             }
-            (app_type, _) => Self::update(state, app_type, original_id, provider)?,
+            (app_type, _) => Self::update_inner(state, app_type, original_id, provider)?,
         };
-        if saved {
+        if outcome.saved && outcome.wrote_live {
             if let Err(err) = crate::services::config_backup::backup_on_save(
                 &app_for_backup,
                 Some("save_provider"),
@@ -6738,7 +6819,7 @@ impl ProviderService {
                 );
             }
         }
-        Ok(saved)
+        Ok(outcome.saved)
     }
 
     /// 从编辑器新增或保存 Codex 供应商：关键字段、独有字段存回行，其余改动作为全局设置
@@ -6749,7 +6830,7 @@ impl ProviderService {
         provider: Provider,
         editor: EditorSave,
         kind: EditorSaveKind,
-    ) -> Result<bool, AppError> {
+    ) -> Result<SaveOutcome, AppError> {
         let app_type = AppType::Codex;
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
         let existing = state.db.get_provider_by_id(&provider.id, &app_type)?;
@@ -6796,7 +6877,9 @@ impl ProviderService {
                 &plan.edits,
                 codex_editor::KeyFields::None,
             )
-            .and_then(|()| Self::resync_proxy_for_saved_row(state, &app_type, &provider))
+            .and_then(|wrote_live| {
+                Self::resync_proxy_for_saved_row(state, &app_type, &provider).map(|()| wrote_live)
+            })
         };
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)
     }
@@ -6811,7 +6894,7 @@ impl ProviderService {
         provider: Provider,
         editor: EditorSave,
         kind: EditorSaveKind,
-    ) -> Result<bool, AppError> {
+    ) -> Result<SaveOutcome, AppError> {
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
         let existing = state.db.get_provider_by_id(&provider.id, &app_type)?;
         let stored = existing.as_ref().map(|row| &row.settings_config);
@@ -6866,7 +6949,9 @@ impl ProviderService {
                 set_pointer,
             ),
         }
-        .and_then(|()| Self::resync_proxy_for_saved_row(state, &app_type, &provider));
+        .and_then(|wrote_live| {
+            Self::resync_proxy_for_saved_row(state, &app_type, &provider).map(|()| wrote_live)
+        });
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)
     }
 
@@ -6878,25 +6963,31 @@ impl ProviderService {
         app_type: &AppType,
         provider_id: &str,
         existing: Option<&Provider>,
-        written: Result<(), AppError>,
-    ) -> Result<bool, AppError> {
-        let Err(error) = written else {
-            return Ok(true);
+        written: Result<bool, AppError>,
+    ) -> Result<SaveOutcome, AppError> {
+        let wrote_live = match written {
+            Ok(wrote_live) => wrote_live,
+            Err(error) => {
+                if crate::mode::operation::has_pending(app_type.as_str()) {
+                    return Err(error);
+                }
+                let rollback = match existing {
+                    Some(existing) => state.db.save_provider(app_type, existing),
+                    None => state.db.delete_provider(app_type, provider_id),
+                };
+                if let Err(rollback) = rollback {
+                    log::warn!(
+                        "恢复 {} 供应商 '{provider_id}' 失败: {rollback}",
+                        app_type.as_str()
+                    );
+                }
+                return Err(error);
+            }
         };
-        if crate::mode::operation::has_pending(app_type.as_str()) {
-            return Err(error);
-        }
-        let rollback = match existing {
-            Some(existing) => state.db.save_provider(app_type, existing),
-            None => state.db.delete_provider(app_type, provider_id),
-        };
-        if let Err(rollback) = rollback {
-            log::warn!(
-                "恢复 {} 供应商 '{provider_id}' 失败: {rollback}",
-                app_type.as_str()
-            );
-        }
-        Err(error)
+        Ok(SaveOutcome {
+            saved: true,
+            wrote_live,
+        })
     }
 
     /// 代理模式下存好了这一行：它是代理路由或在 Stack 名单里时按新行重写代理契约，契约没变
@@ -6917,7 +7008,7 @@ impl ProviderService {
         state: &AppState,
         provider: Provider,
         editor: EditorSave,
-    ) -> Result<bool, AppError> {
+    ) -> Result<SaveOutcome, AppError> {
         let app_type = AppType::Claude;
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
         let mut provider = provider;
@@ -6953,7 +7044,7 @@ impl ProviderService {
         state: &AppState,
         provider: Provider,
         editor: EditorSave,
-    ) -> Result<bool, AppError> {
+    ) -> Result<SaveOutcome, AppError> {
         let app_type = AppType::Claude;
         let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
         let existing = state.db.get_provider_by_id(&provider.id, &app_type)?;
@@ -6983,7 +7074,10 @@ impl ProviderService {
         state.db.save_provider(&app_type, &provider)?;
         let written =
             claude_editor::write_live(state.db.as_ref(), &plan, editor.on_conflict, key_fields)
-                .and_then(|()| Self::resync_proxy_for_saved_row(state, &app_type, &provider));
+                .and_then(|wrote_live| {
+                    Self::resync_proxy_for_saved_row(state, &app_type, &provider)
+                        .map(|()| wrote_live)
+                });
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)
     }
 
@@ -6994,6 +7088,15 @@ impl ProviderService {
         original_id: Option<&str>,
         provider: Provider,
     ) -> Result<bool, AppError> {
+        Self::update_inner(state, app_type, original_id, provider).map(|outcome| outcome.saved)
+    }
+
+    fn update_inner(
+        state: &AppState,
+        app_type: AppType,
+        original_id: Option<&str>,
+        provider: Provider,
+    ) -> Result<SaveOutcome, AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
         let mut provider = provider;
         if app_type == AppType::Kimi {
@@ -7111,7 +7214,10 @@ impl ProviderService {
                 crate::settings::set_current_provider(&app_type, Some(provider.id.as_str()))?;
             }
 
-            return Ok(true);
+            return Ok(SaveOutcome {
+                saved: true,
+                wrote_live: false,
+            });
         }
 
         // Additive mode apps (OpenCode, OpenClaw): only sync to live when the provider
@@ -7148,14 +7254,20 @@ impl ProviderService {
                     }
                     return Err(err);
                 }
-                return Ok(true);
+                return Ok(SaveOutcome {
+                    saved: true,
+                    wrote_live: is_current,
+                });
             }
             if app_type == AppType::WorkBuddy
                 && crate::workbuddy_config::is_official_provider(&provider)
             {
                 Self::set_provider_live_config_managed(&mut provider, false);
                 state.db.save_provider(&app_type, &provider)?;
-                return Ok(true);
+                return Ok(SaveOutcome {
+                    saved: true,
+                    wrote_live: false,
+                });
             }
             let live_config_managed = !Self::is_codebuddy_official(&app_type, &provider)
                 && Self::check_live_config_exists(
@@ -7195,7 +7307,10 @@ impl ProviderService {
             if app_type == AppType::WorkBuddy && live_config_managed {
                 write_live_for_state(state, &app_type, &provider)?;
                 state.db.save_provider(&app_type, &provider)?;
-                return Ok(true);
+                return Ok(SaveOutcome {
+                    saved: true,
+                    wrote_live: true,
+                });
             }
 
             // Save to database after live-config presence is resolved so parse errors
@@ -7203,10 +7318,16 @@ impl ProviderService {
             state.db.save_provider(&app_type, &provider)?;
 
             if !live_config_managed {
-                return Ok(true);
+                return Ok(SaveOutcome {
+                    saved: true,
+                    wrote_live: false,
+                });
             }
             write_live_for_state(state, &app_type, &provider)?;
-            return Ok(true);
+            return Ok(SaveOutcome {
+                saved: true,
+                wrote_live: true,
+            });
         }
 
         // For other apps: 是否是直连指针那家。代理模式下是不是代理路由或 Stack 名单里的一家，
@@ -7241,6 +7362,7 @@ impl ProviderService {
         // Save to database
         state.db.save_provider(&app_type, &provider)?;
 
+        let mut wrote_live = false;
         if is_direct_current || mode.is_proxy() {
             let outcome = live::sync_live_for_provider_respecting_mode(
                 state,
@@ -7249,6 +7371,7 @@ impl ProviderService {
                 existing_provider.as_ref(),
             )?;
             if outcome == LiveSyncOutcome::WroteLive {
+                wrote_live = true;
                 // MCP is stored in the database and projected after a successful
                 // live write. Keep the failure best-effort so the provider save
                 // itself is not reported as failed when MCP projection can retry.
@@ -7260,7 +7383,10 @@ impl ProviderService {
             }
         }
 
-        Ok(true)
+        Ok(SaveOutcome {
+            saved: true,
+            wrote_live,
+        })
     }
 
     /// 保存 Codex 供应商。调用方持有这个应用的切换锁。
@@ -7275,12 +7401,15 @@ impl ProviderService {
         provider: &Provider,
         existing: Option<&Provider>,
         is_direct_current: bool,
-    ) -> Result<bool, AppError> {
+    ) -> Result<SaveOutcome, AppError> {
         let app_type = AppType::Codex;
         let mode = crate::mode::current::mode_state(&app_type);
         if !mode.is_proxy() && !is_direct_current {
             state.db.save_provider(&app_type, provider)?;
-            return Ok(true);
+            return Ok(SaveOutcome {
+                saved: true,
+                wrote_live: false,
+            });
         }
         if !mode.is_proxy() {
             codex_direct::preflight(state.db.as_ref(), provider)?;
@@ -7288,7 +7417,7 @@ impl ProviderService {
 
         state.db.save_provider(&app_type, provider)?;
         let written = if mode.is_proxy() {
-            Self::resync_proxy_for_saved_row(state, &app_type, provider)
+            Self::resync_proxy_for_saved_row(state, &app_type, provider).map(|()| false)
         } else {
             codex_direct::write_direct(
                 state.db.as_ref(),
@@ -7298,22 +7427,27 @@ impl ProviderService {
                 Some(provider),
                 crate::mode::state::PendingTarget::default(),
             )
-            .map(|_| ())
+            .map(|report| !report.changed.is_empty())
         };
-        if let Err(error) = written {
-            if crate::mode::operation::has_pending(AppType::Codex.as_str()) {
-                return Err(error);
-            }
-            if let Some(existing) = existing {
-                if let Err(rollback) = state.db.save_provider(&app_type, existing) {
-                    return Err(AppError::Message(format!(
-                        "更新 Codex 供应商失败: {error}; 恢复供应商数据同时失败: {rollback}"
-                    )));
+        match written {
+            Ok(wrote_live) => Ok(SaveOutcome {
+                saved: true,
+                wrote_live,
+            }),
+            Err(error) => {
+                if crate::mode::operation::has_pending(AppType::Codex.as_str()) {
+                    return Err(error);
                 }
+                if let Some(existing) = existing {
+                    if let Err(rollback) = state.db.save_provider(&app_type, existing) {
+                        return Err(AppError::Message(format!(
+                            "更新 Codex 供应商失败: {error}; 恢复供应商数据同时失败: {rollback}"
+                        )));
+                    }
+                }
+                Err(error)
             }
-            return Err(error);
         }
-        Ok(true)
     }
 
     pub(crate) fn update_pi_usage_script(

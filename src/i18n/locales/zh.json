@@ -753,6 +753,7 @@
       "delete": "删除",
       "deleting": "删除中...",
       "managedAbove": "在上方列表中管理",
+      "managedInProviderEditor": "在各应用的供应商编辑页中管理",
       "legacy": "旧版遗留",
       "loadFailed": "读取备份占用失败",
       "revealFailed": "打开文件夹失败",

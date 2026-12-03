@@ -1,8 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EditProviderDialog } from "@/components/providers/EditProviderDialog";
+import { ProviderConfigHistoryPanel } from "@/components/providers/ProviderConfigHistoryPanel";
 import { ProviderEmptyState } from "@/components/providers/ProviderEmptyState";
+import { BackupStorageSection } from "@/components/settings/BackupStorageSection";
 import type { Provider } from "@/types";
 import { server } from "../msw/server";
 
@@ -19,19 +22,23 @@ const toastMocks = vi.hoisted(() => ({
   error: vi.fn(),
 }));
 
-vi.mock("@/lib/api", () => ({
-  providersApi: {
-    getAll: apiMocks.getAll,
-    getCurrent: apiMocks.getCurrent,
-    getEditorView: apiMocks.getEditorView,
-  },
-  vscodeApi: {
-    getLiveProviderSettings: apiMocks.getLiveProviderSettings,
-  },
-  openclawApi: {
-    getLiveProvider: apiMocks.getOpenClawLiveProvider,
-  },
-}));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    providersApi: {
+      getAll: apiMocks.getAll,
+      getCurrent: apiMocks.getCurrent,
+      getEditorView: apiMocks.getEditorView,
+    },
+    vscodeApi: {
+      getLiveProviderSettings: apiMocks.getLiveProviderSettings,
+    },
+    openclawApi: {
+      getLiveProvider: apiMocks.getOpenClawLiveProvider,
+    },
+  };
+});
 
 vi.mock("@/lib/toast", () => ({
   toast: {
@@ -69,17 +76,35 @@ vi.mock("@/components/common/FullScreenPanel", () => ({
 vi.mock("@/components/providers/forms/ProviderForm", () => ({
   ProviderForm: ({
     initialData,
+    onSubmit,
   }: {
     initialData: {
       name?: string;
       settingsConfig?: Record<string, unknown>;
+      presetCategory?: string;
     };
+    onSubmit?: (values: {
+      name: string;
+      settingsConfig: string;
+    }) => Promise<void> | void;
   }) => (
     <div data-testid="provider-form-preview">
       <span data-testid="form-provider-name">{initialData.name}</span>
       <span data-testid="form-provider-config">
         {JSON.stringify(initialData.settingsConfig ?? {})}
       </span>
+      <button
+        type="button"
+        data-testid="mock-form-submit"
+        onClick={() =>
+          void onSubmit?.({
+            name: initialData.name ?? "Updated",
+            settingsConfig: JSON.stringify(initialData.settingsConfig ?? {}),
+          })
+        }
+      >
+        Mock Submit
+      </button>
     </div>
   ),
 }));
@@ -297,5 +322,273 @@ describe("EditProviderDialog right-side config history and rollback", () => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
     expect(toastMocks.success).toHaveBeenCalled();
+  });
+
+  it("ignores stale slow preview responses when switching to a cached preview", async () => {
+    const entrySlow = {
+      id: "20261117_060001_0_edit",
+      app: "codex",
+      reason: "edit",
+      createdAt: "2026-11-17T06:00:01Z",
+      pinned: false,
+      label: "slow",
+      totalSizeBytes: 256,
+      files: [
+        {
+          key: "config.toml",
+          originalPath: "/home/mock/.codex/config.toml",
+          existed: true,
+          sizeBytes: 256,
+        },
+      ],
+    };
+    const entryFast = {
+      id: "20261117_060000_0_import",
+      app: "codex",
+      reason: "import",
+      createdAt: "2026-11-17T06:00:00Z",
+      pinned: true,
+      label: "fast",
+      totalSizeBytes: 128,
+      files: [
+        {
+          key: "config.toml",
+          originalPath: "/home/mock/.codex/config.toml",
+          existed: true,
+          sizeBytes: 128,
+        },
+      ],
+    };
+
+    let resolveSlow!: () => void;
+    const slowGate = new Promise<void>((resolve) => {
+      resolveSlow = resolve;
+    });
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/list_app_config_backups`, () =>
+        HttpResponse.json([entrySlow, entryFast]),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/preview_app_config_backup`,
+        async ({ request }) => {
+          const body = (await request.json()) as { backupId: string };
+          if (body.backupId === entrySlow.id) {
+            await slowGate;
+            return HttpResponse.json({
+              entry: entrySlow,
+              files: [
+                {
+                  key: "config.toml",
+                  originalPath: "/home/mock/.codex/config.toml",
+                  existed: true,
+                  sizeBytes: 256,
+                  content: 'model = "stale-slow"',
+                  truncated: false,
+                  binary: false,
+                },
+              ],
+            });
+          }
+          return HttpResponse.json({
+            entry: entryFast,
+            files: [
+              {
+                key: "config.toml",
+                originalPath: "/home/mock/.codex/config.toml",
+                existed: true,
+                sizeBytes: 128,
+                content: 'model = "fresh-fast"',
+                truncated: false,
+                binary: false,
+              },
+            ],
+          });
+        },
+      ),
+    );
+
+    render(<ProviderConfigHistoryPanel appId="codex" onClose={vi.fn()} />);
+
+    const previewButtons = await screen.findAllByRole("button", {
+      name: "provider.configHistory.preview",
+    });
+    expect(previewButtons).toHaveLength(2);
+
+    // Populate cache with the fast entry first, then return to list.
+    fireEvent.click(previewButtons[1]);
+    await waitFor(() => {
+      expect(screen.getByText(/fresh-fast/)).toBeInTheDocument();
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "provider.configHistory.backToList" }),
+    );
+
+    const listPreviewButtons = await screen.findAllByRole("button", {
+      name: "provider.configHistory.preview",
+    });
+    // Start slow preview, then immediately click the cached fast entry.
+    fireEvent.click(listPreviewButtons[0]);
+    fireEvent.click(listPreviewButtons[1]);
+
+    await waitFor(() => {
+      expect(screen.getByText(/fresh-fast/)).toBeInTheDocument();
+    });
+
+    // Resolving the stale slow request later must not overwrite the active preview.
+    resolveSlow();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText(/fresh-fast/)).toBeInTheDocument();
+    expect(screen.queryByText(/stale-slow/)).not.toBeInTheDocument();
+  });
+
+  it("submits the reloaded activeProvider after rollback on non-routeMode apps", async () => {
+    const initialProvider: Provider = {
+      id: "oc-1",
+      name: "OpenCode Before",
+      category: "custom",
+      sortIndex: 1,
+      settingsConfig: { npm: "@ai-sdk/openai", models: { "gpt-4o": {} } },
+      createdAt: 1700000000000,
+    };
+    const rolledBackProvider: Provider = {
+      id: "oc-1",
+      name: "OpenCode Restored",
+      category: "third_party",
+      sortIndex: 7,
+      settingsConfig: { npm: "@ai-sdk/anthropic", models: { claude: {} } },
+      createdAt: 1700000000000,
+    };
+
+    const onSubmit = vi.fn();
+    let restored = false;
+    apiMocks.getAll.mockImplementation(async () => ({
+      "oc-1": restored ? rolledBackProvider : initialProvider,
+    }));
+
+    const snapshotEntry = {
+      id: "20261117_060000_0_import",
+      app: "opencode",
+      reason: "import",
+      createdAt: "2026-11-17T06:00:00Z",
+      pinned: true,
+      label: "import_opencode_live",
+      totalSizeBytes: 128,
+      files: [
+        {
+          key: "opencode.json",
+          originalPath: "/home/mock/.config/opencode/opencode.json",
+          existed: true,
+          sizeBytes: 128,
+        },
+      ],
+    };
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/list_app_config_backups`, () =>
+        HttpResponse.json([snapshotEntry]),
+      ),
+      http.post(`${TAURI_ENDPOINT}/restore_app_config_backup`, () => {
+        restored = true;
+        return HttpResponse.json({
+          app: "opencode",
+          restoredBackupId: snapshotEntry.id,
+          safetyBackupId: null,
+          restoredFiles: ["opencode.json"],
+        });
+      }),
+    );
+
+    render(
+      <EditProviderDialog
+        open
+        onOpenChange={vi.fn()}
+        onSubmit={onSubmit}
+        provider={initialProvider}
+        appId="opencode"
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "provider.configHistory.button" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "provider.configHistory.restore",
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "provider.configHistory.confirmRestoreAction",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("form-provider-name").textContent).toBe(
+        "OpenCode Restored",
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("mock-form-submit"));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          originalId: "oc-1",
+          provider: expect.objectContaining({
+            name: "OpenCode Restored",
+            category: "third_party",
+            sortIndex: 7,
+          }),
+        }),
+      );
+    });
+  });
+
+  it("shows managedAbove only for database backups and managedInProviderEditor for appConfigs", async () => {
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/list_backup_locations`, () =>
+        HttpResponse.json([
+          {
+            id: "database",
+            path: "/home/mock/.cc-switch/backups",
+            sizeBytes: 1024,
+            itemCount: 2,
+            lastModified: null,
+            deletable: false,
+          },
+          {
+            id: "appConfigs",
+            path: "/home/mock/.cc-switch/backups/app-configs",
+            sizeBytes: 2048,
+            itemCount: 4,
+            lastModified: null,
+            deletable: false,
+          },
+        ]),
+      ),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BackupStorageSection />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /settings\.backupStorage\.title/ }),
+    );
+
+    expect(
+      await screen.findByText(/settings\.backupStorage\.managedAbove/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/settings\.backupStorage\.managedInProviderEditor/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/settings\.backupStorage\.managedAbove/),
+    ).toHaveLength(1);
   });
 });

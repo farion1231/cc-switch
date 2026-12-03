@@ -753,6 +753,7 @@
       "delete": "Löschen",
       "deleting": "Wird gelöscht …",
       "managedAbove": "In der Liste oben verwaltet",
+      "managedInProviderEditor": "Im Anbieter-Editor der jeweiligen App verwaltet",
       "legacy": "Alt",
       "loadFailed": "Sicherungsbelegung konnte nicht gelesen werden",
       "revealFailed": "Ordner konnte nicht geöffnet werden",

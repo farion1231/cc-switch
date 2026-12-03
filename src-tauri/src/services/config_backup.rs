@@ -579,6 +579,10 @@ fn load_app_manifests(
     manifests
 }
 
+fn is_proxy_attached(store: &DeviceStore, app: &AppType) -> Result<bool, AppError> {
+    Ok(app.spec().route_mode && mode_state::mode_state(store, app.as_str())?.attached)
+}
+
 fn write_snapshot(
     store: &DeviceStore,
     app: &AppType,
@@ -616,9 +620,7 @@ fn write_snapshot(
         reason,
         created_at: Utc::now().to_rfc3339(),
         pinned,
-        proxy_attached: Some(
-            app.spec().route_mode && mode_state::mode_state(store, app.as_str())?.attached,
-        ),
+        proxy_attached: Some(is_proxy_attached(store, app)?),
         label: label.map(str::to_string),
         content_digest: captured.content_digest,
         files: captured.records,
@@ -650,7 +652,10 @@ fn prune_unpinned_backups(
 ) {
     let retain = effective_backup_retain_count();
     let manifests = load_app_manifests(store, app, true);
-    let unpinned: Vec<ConfigBackupManifest> = manifests.into_iter().filter(|m| !m.pinned).collect();
+    let unpinned: Vec<ConfigBackupManifest> = manifests
+        .into_iter()
+        .filter(|m| !m.pinned && m.proxy_attached != Some(true))
+        .collect();
     if unpinned.len() <= retain {
         return;
     }
@@ -702,10 +707,13 @@ pub(crate) fn ensure_import_backup_in(
     label: Option<&str>,
 ) -> Result<Option<ConfigBackupEntry>, AppError> {
     let _guard = backup_ops_lock().lock_recover();
+    if is_proxy_attached(store, app)? {
+        return Ok(None);
+    }
     let existing = load_app_manifests(store, app, true);
     if existing
         .iter()
-        .any(|m| m.reason == ConfigBackupReason::Import)
+        .any(|m| m.reason == ConfigBackupReason::Import && m.proxy_attached != Some(true))
     {
         return Ok(None);
     }
@@ -755,6 +763,9 @@ pub(crate) fn backup_before_edit_in(
     label: Option<&str>,
 ) -> Result<Option<ConfigBackupEntry>, AppError> {
     let _guard = backup_ops_lock().lock_recover();
+    if is_proxy_attached(store, app)? {
+        return Ok(None);
+    }
     let targets = resolve_app_config_targets(app)?;
     if targets.is_empty() {
         return Ok(None);
@@ -767,7 +778,7 @@ pub(crate) fn backup_before_edit_in(
     let existing = load_app_manifests(store, app, true);
     if !existing
         .iter()
-        .any(|m| m.reason == ConfigBackupReason::Import)
+        .any(|m| m.reason == ConfigBackupReason::Import && m.proxy_attached != Some(true))
     {
         return write_snapshot(
             store,
@@ -781,7 +792,7 @@ pub(crate) fn backup_before_edit_in(
     }
     if existing
         .iter()
-        .any(|m| m.content_digest == captured.content_digest)
+        .any(|m| m.proxy_attached != Some(true) && m.content_digest == captured.content_digest)
     {
         return Ok(None);
     }
@@ -816,6 +827,9 @@ pub(crate) fn backup_on_save_in(
     label: Option<&str>,
 ) -> Result<Option<ConfigBackupEntry>, AppError> {
     let _guard = backup_ops_lock().lock_recover();
+    if is_proxy_attached(store, app)? {
+        return Ok(None);
+    }
     let targets = resolve_app_config_targets(app)?;
     if targets.is_empty() {
         return Ok(None);
@@ -854,13 +868,19 @@ pub(crate) fn list_backups_in(
     let mut entries = Vec::new();
     match app {
         Some(target_app) => {
-            for manifest in load_app_manifests(store, target_app, true) {
+            for manifest in load_app_manifests(store, target_app, true)
+                .into_iter()
+                .filter(|m| m.proxy_attached != Some(true))
+            {
                 entries.push(manifest_to_entry(&manifest));
             }
         }
         None => {
             for app_type in AppType::all() {
-                for manifest in load_app_manifests(store, &app_type, false) {
+                for manifest in load_app_manifests(store, &app_type, false)
+                    .into_iter()
+                    .filter(|m| m.proxy_attached != Some(true))
+                {
                     entries.push(manifest_to_entry(&manifest));
                 }
             }
@@ -1244,6 +1264,9 @@ pub(crate) fn restore_backup_in(
             AppType::Hermes => {
                 crate::services::provider::import_hermes_providers_from_live(state).map(|_| ())
             }
+            AppType::WorkBuddy => {
+                crate::services::provider::sync_workbuddy_providers_from_live(state).map(|_| ())
+            }
             _ => Ok(()),
         };
         if let Err(err) = sync_res {
@@ -1333,6 +1356,26 @@ mod tests {
     use crate::test_support::{EnvVars, TempUserHome};
     use serial_test::serial;
 
+    struct RetainCountGuard(Option<u32>);
+
+    impl RetainCountGuard {
+        fn set(retain: u32) -> Self {
+            let mut settings = crate::settings::get_settings();
+            let prev = settings.backup_retain_count;
+            settings.backup_retain_count = Some(retain);
+            crate::settings::update_settings(settings).unwrap();
+            Self(prev)
+        }
+    }
+
+    impl Drop for RetainCountGuard {
+        fn drop(&mut self) {
+            let mut settings = crate::settings::get_settings();
+            settings.backup_retain_count = self.0;
+            let _ = crate::settings::update_settings(settings);
+        }
+    }
+
     #[test]
     #[serial]
     fn import_backup_is_pinned_and_idempotent() {
@@ -1364,11 +1407,7 @@ mod tests {
     #[serial]
     fn edit_backup_deduplicates_prunes_non_pinned_and_preserves_import() {
         let home = TempUserHome::new();
-        let _retain_guard = EnvVars::new();
-        // Configure retain count = 2 via settings.
-        let mut settings = crate::settings::get_settings();
-        settings.backup_retain_count = Some(2);
-        crate::settings::update_settings(settings).unwrap();
+        let _retain_guard = RetainCountGuard::set(2);
 
         let grok_dir = home.path().join(".grok");
         fs::create_dir_all(&grok_dir).unwrap();
@@ -1621,14 +1660,262 @@ mod tests {
         })
         .unwrap();
         fs::write(&dir, "model = 'proxy'").unwrap();
-        let proxy = backup_before_edit(&app, None).unwrap().unwrap();
+        assert!(ensure_import_backup(&app, None).unwrap().is_none());
+        assert!(backup_before_edit(&app, None).unwrap().is_none());
+        assert!(backup_on_save(&app, None).unwrap().is_none());
+
+        // Simulate a legacy proxy-attached snapshot on disk; it must still be rejected on restore
+        // and excluded from user-visible history.
+        let targets = resolve_app_config_targets(&app).unwrap();
+        let captured = capture_targets(&targets).unwrap();
+        let legacy_proxy = write_snapshot(
+            &store,
+            &app,
+            ConfigBackupReason::Edit,
+            Some("legacy-proxy"),
+            captured,
+            None,
+        )
+        .unwrap();
+        assert!(list_backups(Some(&app))
+            .unwrap()
+            .into_iter()
+            .all(|entry| entry.id != legacy_proxy.id));
+
         assert!(restore_backup(None, &app, &direct.id).is_err());
         assert_eq!(fs::read(&dir).unwrap(), b"model = 'proxy'");
         mode_state::update(&store, |live| {
             live.apps.remove("codex");
         })
         .unwrap();
-        assert!(restore_backup(None, &app, &proxy.id).is_err());
+        assert!(restore_backup(None, &app, &legacy_proxy.id).is_err());
+    }
+
+    #[test]
+    #[serial]
+    fn proxy_attached_snapshots_do_not_hijack_import_or_evict_direct_history() {
+        let _home = TempUserHome::new();
+        let _retain_guard = RetainCountGuard::set(1);
+
+        let store = DeviceStore::for_device();
+        let app = AppType::Codex;
+        let dir = crate::codex_config::get_codex_config_path();
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+
+        // Simulate an app already in proxy-attached mode that upgrades with a legacy proxy Import snapshot.
+        mode_state::update(&store, |live| {
+            let entry = live.apps.entry("codex".into()).or_default();
+            entry.mode = Some(mode_state::Mode::Proxy);
+            entry.attached = true;
+        })
+        .unwrap();
+        fs::write(&dir, "model = 'proxy-placeholder'").unwrap();
+        let targets = resolve_app_config_targets(&app).unwrap();
+        let legacy_proxy_import = write_snapshot(
+            &store,
+            &app,
+            ConfigBackupReason::Import,
+            Some("legacy-proxy-import"),
+            capture_targets(&targets).unwrap(),
+            None,
+        )
+        .unwrap();
+        // While proxy-attached, backup_before_edit / ensure_import_backup / backup_on_save skip capture.
+        assert!(ensure_import_backup(&app, None).unwrap().is_none());
+        assert!(backup_before_edit(&app, None).unwrap().is_none());
+        assert!(backup_on_save(&app, None).unwrap().is_none());
+
+        // Returning to direct mode with real config must still capture a real Import baseline.
+        mode_state::update(&store, |live| {
+            live.apps.remove("codex");
+        })
+        .unwrap();
+        fs::write(&dir, "model = 'real-direct-v0'").unwrap();
+        let real_import = backup_before_edit(&app, Some("real-import"))
+            .unwrap()
+            .expect("real Import backup must not be hijacked by proxy snapshot");
+        assert_eq!(real_import.reason, ConfigBackupReason::Import);
+        assert!(real_import.pinned);
+
+        // One direct Edit snapshot must be retained even if a legacy unpinned proxy snapshot exists.
+        fs::write(&dir, "model = 'real-direct-v1'").unwrap();
+        let real_edit = backup_before_edit(&app, Some("real-edit"))
+            .unwrap()
+            .unwrap();
+        mode_state::update(&store, |live| {
+            let entry = live.apps.entry("codex".into()).or_default();
+            entry.mode = Some(mode_state::Mode::Proxy);
+            entry.attached = true;
+        })
+        .unwrap();
+        fs::write(&dir, "model = 'proxy-placeholder-2'").unwrap();
+        let legacy_proxy_edit = write_snapshot(
+            &store,
+            &app,
+            ConfigBackupReason::Edit,
+            Some("legacy-proxy-edit"),
+            capture_targets(&targets).unwrap(),
+            None,
+        )
+        .unwrap();
+        let app_dir = app_backup_dir(&store, &app);
+        prune_unpinned_backups(&store, &app, &app_dir, None);
+
+        let visible: Vec<_> = list_backups(Some(&app))
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(visible.len(), 2);
+        assert!(visible.contains(&real_import.id));
+        assert!(visible.contains(&real_edit.id));
+        assert!(!visible.contains(&legacy_proxy_import.id));
+        assert!(!visible.contains(&legacy_proxy_edit.id));
+    }
+
+    #[test]
+    #[serial]
+    fn workbuddy_restore_syncs_db_providers_and_skips_non_disk_saves() {
+        use crate::database::Database;
+        use crate::provider::Provider;
+        use crate::services::ProviderService;
+        use serde_json::json;
+        use std::sync::Arc;
+
+        let home = TempUserHome::new();
+        let db = Arc::new(Database::memory().unwrap());
+        let state = AppState::new(db);
+
+        let wb_dir = home.path().join(".workbuddy");
+        fs::create_dir_all(&wb_dir).unwrap();
+        let wb_path = wb_dir.join("models.json");
+        fs::write(&wb_path, "{\"models\":[]}\n").unwrap();
+
+        let p1 = Provider::with_id(
+            "wb-custom".into(),
+            "WB Custom".into(),
+            json!({
+                "vendor": "DeepSeek",
+                "url": "https://api.deepseek.com/v1/chat/completions",
+                "apiKey": "sk-v1",
+                "models": [{ "id": "deepseek-chat", "name": "DeepSeek Chat" }]
+            }),
+            None,
+        );
+        ProviderService::add_from_editor(&state, AppType::WorkBuddy, p1, true, None).unwrap();
+        let before_edit = list_backups(Some(&AppType::WorkBuddy)).unwrap();
+        let v1_backup_id = before_edit[0].id.clone();
+
+        let p1_v2 = Provider::with_id(
+            "wb-custom".into(),
+            "WB Custom".into(),
+            json!({
+                "vendor": "DeepSeek",
+                "url": "https://api.deepseek.com/v1/chat/completions",
+                "apiKey": "sk-v2",
+                "models": [{ "id": "deepseek-chat", "name": "DeepSeek Chat" }]
+            }),
+            None,
+        );
+        ProviderService::update_from_editor(&state, AppType::WorkBuddy, None, p1_v2, None).unwrap();
+
+        // DB-only save (add_to_live=false) must NOT create a backup snapshot.
+        let count_before_db_only = list_backups(Some(&AppType::WorkBuddy)).unwrap().len();
+        let db_only = Provider::with_id(
+            "wb-db-only".into(),
+            "WB DB Only".into(),
+            json!({
+                "vendor": "Other",
+                "url": "https://other.example/v1/chat/completions",
+                "apiKey": "sk-db",
+                "models": [{ "id": "m-db", "name": "M DB" }]
+            }),
+            None,
+        );
+        ProviderService::add_from_editor(&state, AppType::WorkBuddy, db_only.clone(), false, None)
+            .unwrap();
+        ProviderService::update_from_editor(&state, AppType::WorkBuddy, None, db_only, None)
+            .unwrap();
+        assert_eq!(
+            list_backups(Some(&AppType::WorkBuddy)).unwrap().len(),
+            count_before_db_only
+        );
+
+        // Restoring v1 backup must sync WorkBuddy's SQLite row back to sk-v1.
+        restore_backup(Some(&state), &AppType::WorkBuddy, &v1_backup_id).unwrap();
+        let synced = ProviderService::list(&state, AppType::WorkBuddy).unwrap();
+        assert_eq!(synced["wb-custom"].settings_config["apiKey"], "sk-v1");
+    }
+
+    #[test]
+    #[serial]
+    fn non_live_saves_and_codex_mcp_sync_backup_behavior() {
+        use crate::database::Database;
+        use crate::provider::Provider;
+        use crate::services::ProviderService;
+        use serde_json::json;
+        use std::sync::Arc;
+
+        let home = TempUserHome::new();
+        let db = Arc::new(Database::memory().unwrap());
+        let state = AppState::new(db);
+
+        // 1. Codex: existing config.toml -> MCP sync/remove creates pre-edit backup; saving non-current provider does not.
+        let codex_dir = home.path().join(".codex");
+        fs::create_dir_all(&codex_dir).unwrap();
+        let codex_cfg = codex_dir.join("config.toml");
+        fs::write(&codex_cfg, "model = \"gpt-5\"\n").unwrap();
+
+        crate::mcp::sync_single_server_to_codex(
+            "demo-mcp",
+            &json!({ "command": "npx", "args": ["-y", "demo"] }),
+        )
+        .unwrap();
+        let codex_after_mcp = list_backups(Some(&AppType::Codex)).unwrap();
+        assert_eq!(codex_after_mcp.len(), 1);
+        assert_eq!(codex_after_mcp[0].reason, ConfigBackupReason::Import);
+
+        crate::mcp::remove_server_from_codex("demo-mcp").unwrap();
+        let codex_after_remove = list_backups(Some(&AppType::Codex)).unwrap();
+        assert_eq!(codex_after_remove.len(), 2);
+        assert!(codex_after_remove
+            .iter()
+            .any(|b| b.reason == ConfigBackupReason::Edit));
+
+        // Add current provider p1, then add & edit non-current p2 without touching live.
+        let p1 = Provider::with_id(
+            "c1".into(),
+            "C1".into(),
+            json!({ "auth": { "OPENAI_API_KEY": "sk-1" }, "config": "model = \"gpt-5\"\n" }),
+            None,
+        );
+        ProviderService::add_from_editor(&state, AppType::Codex, p1, true, None).unwrap();
+        let count_after_p1 = list_backups(Some(&AppType::Codex)).unwrap().len();
+
+        let p2 = Provider::with_id(
+            "c2".into(),
+            "C2".into(),
+            json!({ "auth": { "OPENAI_API_KEY": "sk-2" }, "config": "model = \"gpt-5.4\"\n" }),
+            None,
+        );
+        ProviderService::add_from_editor(&state, AppType::Codex, p2.clone(), false, None).unwrap();
+        ProviderService::update_from_editor(&state, AppType::Codex, None, p2, None).unwrap();
+        assert_eq!(
+            list_backups(Some(&AppType::Codex)).unwrap().len(),
+            count_after_p1,
+            "adding or editing a non-current Codex provider without touching disk must not consume backup quota"
+        );
+
+        // 2. Agy: adding/updating card never writes live config -> must not create backups.
+        let agy_dir = home.path().join(".antigravity");
+        fs::create_dir_all(&agy_dir).unwrap();
+        fs::write(agy_dir.join("settings.json"), "{}\n").unwrap();
+        let agy_card =
+            Provider::with_id("agy-1".into(), "Agy 1".into(), json!({ "env": {} }), None);
+        ProviderService::add_from_editor(&state, AppType::Agy, agy_card.clone(), true, None)
+            .unwrap();
+        ProviderService::update_from_editor(&state, AppType::Agy, None, agy_card, None).unwrap();
+        assert!(list_backups(Some(&AppType::Agy)).unwrap().is_empty());
     }
 
     #[test]

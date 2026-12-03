@@ -58,6 +58,7 @@ export function ProviderConfigHistoryPanel({
   const [backups, setBackups] = useState<ConfigBackupEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const request = useRef(0);
+  const previewRequestRef = useRef(0);
   const refresh = useCallback(async () => {
     const version = ++request.current;
     setIsLoading(true);
@@ -92,12 +93,15 @@ export function ProviderConfigHistoryPanel({
     setBackups([]);
     void refresh();
     previewCacheRef.current.clear();
+    ++previewRequestRef.current;
+    setPreviewLoadingId(null);
     setPreviewData(null);
     setExpandedFiles({});
     setConfirmRestoreId(null);
     setConfirmDeleteId(null);
     return () => {
       ++request.current;
+      ++previewRequestRef.current;
     };
   }, [refresh]);
 
@@ -134,11 +138,13 @@ export function ProviderConfigHistoryPanel({
   };
 
   const handlePreview = async (backup: ConfigBackupEntry) => {
+    const version = ++previewRequestRef.current;
     setConfirmRestoreId(null);
     setConfirmDeleteId(null);
 
     const cached = previewCacheRef.current.get(backup.id);
     if (cached) {
+      setPreviewLoadingId(null);
       applyPreviewData(cached);
       return;
     }
@@ -146,18 +152,24 @@ export function ProviderConfigHistoryPanel({
     setPreviewLoadingId(backup.id);
     try {
       const data = await backupsApi.previewAppConfigBackup(appId, backup.id);
+      if (version !== previewRequestRef.current) return;
       previewCacheRef.current.set(backup.id, data);
       applyPreviewData(data);
     } catch (error) {
+      if (version !== previewRequestRef.current) return;
       toast.error(
         extractErrorMessage(error) || t("provider.configHistory.previewFailed"),
       );
     } finally {
-      setPreviewLoadingId(null);
+      if (version === previewRequestRef.current) {
+        setPreviewLoadingId(null);
+      }
     }
   };
 
   const handleRestore = async (backup: ConfigBackupEntry) => {
+    ++previewRequestRef.current;
+    setPreviewLoadingId(null);
     setIsRestoring(true);
     try {
       await backupsApi.restoreAppConfigBackup(appId, backup.id);
@@ -179,6 +191,10 @@ export function ProviderConfigHistoryPanel({
   };
 
   const handleDelete = async (backup: ConfigBackupEntry) => {
+    if (previewLoadingId === backup.id) {
+      ++previewRequestRef.current;
+      setPreviewLoadingId(null);
+    }
     setIsDeleting(true);
     try {
       await backupsApi.deleteAppConfigBackup(appId, backup.id);
@@ -238,6 +254,8 @@ export function ProviderConfigHistoryPanel({
                 size="sm"
                 className="h-7 px-2 text-xs"
                 onClick={() => {
+                  ++previewRequestRef.current;
+                  setPreviewLoadingId(null);
                   setPreviewData(null);
                   setConfirmRestoreId(null);
                 }}

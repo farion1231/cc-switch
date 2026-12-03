@@ -753,6 +753,7 @@
       "delete": "削除",
       "deleting": "削除中...",
       "managedAbove": "上のリストで管理",
+      "managedInProviderEditor": "各アプリのプロバイダー編集画面で管理",
       "legacy": "旧バージョン",
       "loadFailed": "バックアップ使用量の読み込みに失敗しました",
       "revealFailed": "フォルダを開けませんでした",

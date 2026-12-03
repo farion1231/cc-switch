@@ -1914,6 +1914,73 @@ pub fn import_hermes_providers_from_live(state: &AppState) -> Result<usize, AppE
     Ok(imported + updated)
 }
 
+/// Sync WorkBuddy providers in SQLite from the current `~/.workbuddy/models.json` after a config restore.
+pub(crate) fn sync_workbuddy_providers_from_live(state: &AppState) -> Result<usize, AppError> {
+    let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("workbuddy"));
+    let native = crate::workbuddy_config::get_providers()?;
+    let saved = state.db.get_all_providers(&AppType::WorkBuddy)?;
+    let mut updated = 0;
+
+    for (id, mut provider) in saved {
+        if crate::workbuddy_config::is_official_provider(&provider) {
+            continue;
+        }
+        let was_managed = provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.live_config_managed);
+        match native.get(&id) {
+            Some(config) => {
+                if provider.settings_config != *config || was_managed != Some(true) {
+                    provider.settings_config = config.clone();
+                    provider
+                        .meta
+                        .get_or_insert_with(Default::default)
+                        .live_config_managed = Some(true);
+                    state.db.save_provider(&AppType::WorkBuddy, &provider)?;
+                    updated += 1;
+                }
+            }
+            None => {
+                if was_managed == Some(true) {
+                    provider
+                        .meta
+                        .get_or_insert_with(Default::default)
+                        .live_config_managed = Some(false);
+                    state.db.save_provider(&AppType::WorkBuddy, &provider)?;
+                    updated += 1;
+                }
+            }
+        }
+    }
+
+    for (id, config) in native {
+        if state
+            .db
+            .get_provider_by_id(&id, &AppType::WorkBuddy)?
+            .is_some()
+        {
+            continue;
+        }
+        let display_name = config
+            .get("vendor")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&id)
+            .to_string();
+        let mut provider = Provider::with_id(id, display_name, config, None);
+        provider.meta = Some(crate::provider::ProviderMeta {
+            live_config_managed: Some(true),
+            ..Default::default()
+        });
+        state.db.save_provider(&AppType::WorkBuddy, &provider)?;
+        updated += 1;
+    }
+
+    Ok(updated)
+}
+
 /// Remove a Hermes provider from live config
 ///
 /// This removes a specific provider from ~/.hermes/config.yaml
