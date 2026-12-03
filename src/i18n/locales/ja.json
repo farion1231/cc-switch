@@ -332,6 +332,14 @@
     "accountLoading": "アカウントを読み込み中…"
   },
   "claudeDesktop": {
+    "apiKeys": {
+      "active": "使用中の API キー",
+      "unnamed": "キー {{index}}",
+      "remove": "選択した API キーを削除",
+      "label": "キーの名前",
+      "add": "API キーを追加",
+      "incomplete": "{{name}} の API キーを入力してください"
+    },
     "modelConfigTitle": "モデル設定",
     "modelModeLabel": "接続方式",
     "modelModeDirect": "直接接続",

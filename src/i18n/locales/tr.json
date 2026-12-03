@@ -332,6 +332,14 @@
     "accountLoading": "Hesap yükleniyor…"
   },
   "claudeDesktop": {
+    "apiKeys": {
+      "active": "Etkin API anahtarı",
+      "unnamed": "Anahtar {{index}}",
+      "remove": "Seçilen API anahtarını kaldır",
+      "label": "Anahtar etiketi",
+      "add": "API anahtarı ekle",
+      "incomplete": "{{name}} için API anahtarını girin"
+    },
     "modelConfigTitle": "Model Yapılandırması",
     "modelModeLabel": "Bağlantı Modu",
     "modelModeDirect": "Doğrudan",

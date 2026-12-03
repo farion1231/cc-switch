@@ -16,6 +16,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
+import { fieldClass } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -37,6 +38,7 @@ import { useApiKeyLink } from "./hooks/useApiKeyLink";
 import { providerSchema, type ProviderFormData } from "@/lib/schemas/provider";
 import type {
   ClaudeApiFormat,
+  ClaudeDesktopApiKey,
   ClaudeDesktopModelRoute,
   ProviderCategory,
   ProviderMeta,
@@ -136,6 +138,30 @@ function envString(
   if (!env || typeof env !== "object") return "";
   const value = (env as Record<string, unknown>)[key];
   return typeof value === "string" ? value : "";
+}
+
+function createApiKey(key = ""): ClaudeDesktopApiKey {
+  return { id: crypto.randomUUID(), name: "", key };
+}
+
+function initialApiKeySelection(
+  initialData: ClaudeDesktopProviderFormProps["initialData"],
+) {
+  const legacyKey =
+    envString(initialData?.settingsConfig, "ANTHROPIC_AUTH_TOKEN") ||
+    envString(initialData?.settingsConfig, "ANTHROPIC_API_KEY");
+  const keys = initialData?.meta?.claudeDesktopApiKeys ?? [];
+  const selected = keys.find(
+    (entry) => entry.id === initialData?.meta?.claudeDesktopActiveApiKeyId,
+  );
+  const active =
+    selected && (!legacyKey || selected.key === legacyKey)
+      ? selected
+      : keys.find((entry) => entry.key === legacyKey);
+  if (active) return { keys, activeId: active.id };
+
+  const entry = createApiKey(legacyKey);
+  return { keys: [...keys, entry], activeId: entry.id };
 }
 
 function clonePlainRecord(value: unknown): Record<string, unknown> {
@@ -281,10 +307,44 @@ export function ClaudeDesktopProviderForm({
   const [baseUrl, setBaseUrl] = useState(
     envString(initialData?.settingsConfig, "ANTHROPIC_BASE_URL"),
   );
-  const [apiKey, setApiKey] = useState(
-    envString(initialData?.settingsConfig, "ANTHROPIC_AUTH_TOKEN") ||
-      envString(initialData?.settingsConfig, "ANTHROPIC_API_KEY"),
+  const [keySelection, setKeySelection] = useState(() =>
+    initialApiKeySelection(initialData),
   );
+  const activeKey = keySelection.keys.find(
+    (entry) => entry.id === keySelection.activeId,
+  )!;
+  const apiKey = activeKey.key;
+  const hasMultipleKeys = keySelection.keys.length > 1;
+  const showKeyList = hasMultipleKeys || Boolean(activeKey.name);
+
+  const apiKeyLabel = (entry: ClaudeDesktopApiKey, index: number) =>
+    entry.name.trim() ||
+    t("claudeDesktop.apiKeys.unnamed", { index: index + 1 });
+
+  const editActiveKey = (field: "name" | "key", value: string) => {
+    setKeySelection(({ keys, activeId }) => ({
+      activeId,
+      keys: keys.map((entry) =>
+        entry.id === activeId ? { ...entry, [field]: value } : entry,
+      ),
+    }));
+  };
+
+  const addApiKey = () => {
+    const entry = createApiKey();
+    setKeySelection(({ keys }) => ({
+      keys: [...keys, entry],
+      activeId: entry.id,
+    }));
+  };
+
+  const removeActiveKey = () => {
+    setKeySelection(({ keys, activeId }) => {
+      if (keys.length <= 1) return { keys, activeId };
+      const remaining = keys.filter((entry) => entry.id !== activeId);
+      return { keys: remaining, activeId: remaining[0].id };
+    });
+  };
   const [apiKeyField, setApiKeyField] = useState<ApiKeyField>(() =>
     envString(initialData?.settingsConfig, "ANTHROPIC_API_KEY")
       ? "ANTHROPIC_API_KEY"
@@ -458,7 +518,7 @@ export function ClaudeDesktopProviderForm({
     form.setValue("iconColor", preset.iconColor ?? "");
 
     setBaseUrl(preset.baseUrl);
-    setApiKey("");
+    setKeySelection(initialApiKeySelection(undefined));
     setApiKeyField(preset.apiKeyField ?? "ANTHROPIC_AUTH_TOKEN");
     setApiFormat(preset.apiFormat ?? "anthropic");
     setReasoningEffort("auto");
@@ -509,7 +569,7 @@ export function ClaudeDesktopProviderForm({
       setActivePreset(null);
       form.reset(defaultValues);
       setBaseUrl("");
-      setApiKey("");
+      setKeySelection(initialApiKeySelection(undefined));
       setApiKeyField("ANTHROPIC_AUTH_TOKEN");
       setApiFormat("anthropic");
       setReasoningEffort("auto");
@@ -763,6 +823,8 @@ export function ClaudeDesktopProviderForm({
       const meta: ProviderMeta = { ...(initialData?.meta ?? {}) };
       delete meta.claudeDesktopMode;
       delete meta.claudeDesktopModelRoutes;
+      delete meta.claudeDesktopApiKeys;
+      delete meta.claudeDesktopActiveApiKeyId;
       delete meta.apiFormat;
       delete meta.claudeReasoningEffort;
       delete meta.endpointAutoSelect;
@@ -864,12 +926,26 @@ export function ClaudeDesktopProviderForm({
       );
       return;
     }
-    if (!usesManagedOAuth && !apiKey.trim()) {
+    const missingKeyIndex = keySelection.keys.findIndex(
+      (entry) => !entry.key.trim(),
+    );
+    if (!usesManagedOAuth && missingKeyIndex !== -1) {
       toast.error(
-        t("providerForm.fetchModelsNeedApiKey", {
-          defaultValue: "请先填写 API Key",
-        }),
+        showKeyList
+          ? t("claudeDesktop.apiKeys.incomplete", {
+              name: apiKeyLabel(
+                keySelection.keys[missingKeyIndex],
+                missingKeyIndex,
+              ),
+            })
+          : t("providerForm.fetchModelsNeedApiKey", {
+              defaultValue: "请先填写 API Key",
+            }),
       );
+      setKeySelection((current) => ({
+        ...current,
+        activeId: current.keys[missingKeyIndex].id,
+      }));
       return;
     }
 
@@ -973,6 +1049,17 @@ export function ClaudeDesktopProviderForm({
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
+    if (!usesManagedOAuth && (hasMultipleKeys || activeKey.name.trim())) {
+      meta.claudeDesktopApiKeys = keySelection.keys.map((entry) => ({
+        ...entry,
+        name: entry.name.trim(),
+        key: entry.key.trim(),
+      }));
+      meta.claudeDesktopActiveApiKeyId = activeKey.id;
+    } else {
+      delete meta.claudeDesktopApiKeys;
+      delete meta.claudeDesktopActiveApiKeyId;
+    }
     if (
       effectiveMode === "proxy" &&
       (meta.apiFormat === "openai_chat" ||
@@ -1119,16 +1206,79 @@ export function ClaudeDesktopProviderForm({
                 )}
               </div>
             ) : (
-              <ApiKeySection
-                value={apiKey}
-                onChange={setApiKey}
-                category={apiKeyLinkCategory}
-                required
-                shouldShowLink={shouldShowApiKeyLink}
-                websiteUrl={apiKeyLinkWebsiteUrl}
-                isPartner={apiKeyLinkIsPartner}
-                partnerPromotionKey={apiKeyLinkPromotionKey}
-              />
+              <div className="space-y-3">
+                {showKeyList && (
+                  <>
+                    <div className="space-y-2">
+                      <Label htmlFor="desktop-active-api-key">
+                        {t("claudeDesktop.apiKeys.active")}
+                      </Label>
+                      <div className="flex items-center gap-2">
+                        <select
+                          id="desktop-active-api-key"
+                          value={activeKey.id}
+                          onChange={(event) => {
+                            const activeId = event.target.value;
+                            setKeySelection((current) => ({
+                              ...current,
+                              activeId,
+                            }));
+                          }}
+                          className={`${fieldClass} h-control min-w-0 flex-1`}
+                        >
+                          {keySelection.keys.map((entry, index) => (
+                            <option key={entry.id} value={entry.id}>
+                              {apiKeyLabel(entry, index)}
+                            </option>
+                          ))}
+                        </select>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          disabled={!hasMultipleKeys}
+                          aria-label={t("claudeDesktop.apiKeys.remove")}
+                          title={t("claudeDesktop.apiKeys.remove")}
+                          onClick={removeActiveKey}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="desktop-api-key-label">
+                        {t("claudeDesktop.apiKeys.label")}
+                      </Label>
+                      <ImeSafeInput
+                        id="desktop-api-key-label"
+                        value={activeKey.name}
+                        onValueChange={(value) => editActiveKey("name", value)}
+                      />
+                    </div>
+                  </>
+                )}
+                <ApiKeySection
+                  key={activeKey.id}
+                  id="desktop-provider-api-key"
+                  value={apiKey}
+                  onChange={(value) => editActiveKey("key", value)}
+                  category={apiKeyLinkCategory}
+                  required
+                  shouldShowLink={shouldShowApiKeyLink}
+                  websiteUrl={apiKeyLinkWebsiteUrl}
+                  isPartner={apiKeyLinkIsPartner}
+                  partnerPromotionKey={apiKeyLinkPromotionKey}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={addApiKey}
+                >
+                  <Plus className="h-4 w-4" />
+                  {t("claudeDesktop.apiKeys.add")}
+                </Button>
+              </div>
             )}
 
             <EndpointField

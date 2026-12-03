@@ -332,6 +332,14 @@
     "accountLoading": "Konto wird geladen …"
   },
   "claudeDesktop": {
+    "apiKeys": {
+      "active": "Aktiver API-Schlüssel",
+      "unnamed": "Schlüssel {{index}}",
+      "remove": "Ausgewählten API-Schlüssel entfernen",
+      "label": "Schlüsselbezeichnung",
+      "add": "API-Schlüssel hinzufügen",
+      "incomplete": "Gib den API-Schlüssel für {{name}} ein"
+    },
     "modelConfigTitle": "Modellkonfiguration",
     "modelModeLabel": "Verbindungsmodus",
     "modelModeDirect": "Direkt",
