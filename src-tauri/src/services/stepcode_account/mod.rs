@@ -2,19 +2,28 @@
 
 pub mod quota;
 
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
-use base64::Engine as _;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use reqwest::Method;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use tokio::sync::Mutex;
 
-use crate::error::AppError;
-use crate::services::subscription::SubscriptionQuota;
-use crate::services::sync_protocol::sha256_hex;
+use crate::{
+    config::{atomic_write_private, load_json_or_set_aside},
+    error::AppError,
+    services::{subscription::SubscriptionQuota, sync_protocol::sha256_hex},
+    stepcode_config::{
+        get_stepcode_auth_path, get_stepcode_login_state_path, set_stepcode_default_model,
+    },
+};
 
 pub const PROFILE_CN: &str = "step_plan";
 pub const PROFILE_OVERSEA: &str = "step_plan_oversea";
@@ -22,10 +31,6 @@ pub const PROFILE_OVERSEA: &str = "step_plan_oversea";
 const AUTH_BASE_CN: &str = "https://platform.stepfun.com";
 const AUTH_BASE_OVERSEA: &str = "https://platform.stepfun.ai";
 const CLI_LOGIN_PREFIX: &str = "/api/stdhttp/v1/cli-login";
-const CLI_LOGIN_AUTHORIZE_PATH: &str = "/cli-login-remote";
-const STEP_STATIC_REFRESH_TOKEN: &str = "step-static-credential";
-const STEP_STATIC_EXPIRES: i64 = 9_007_199_254_740_991;
-const DEFAULT_ACCESS_TTL_SECS: i64 = 30 * 60;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_LOGIN_BODY: usize = 64 * 1024;
 const STORE_FILENAME: &str = "stepcode_accounts.json";
@@ -86,7 +91,6 @@ pub struct StepCodeAccountStatus {
 
 #[derive(Clone)]
 struct PendingFlow {
-    flow_id: String,
     poll_token: String,
     profile: &'static str,
     auth_base_url: &'static str,
@@ -96,13 +100,7 @@ struct PendingFlow {
 enum LiveAuth {
     Missing,
     Invalid,
-    Valid {
-        id: String,
-        profile: String,
-        uid: Option<String>,
-        login: String,
-        auth_entry: Value,
-    },
+    Valid(Box<StepCodeAccount>),
 }
 
 pub struct StepCodeAccountManager {
@@ -114,8 +112,7 @@ pub struct StepCodeAccountManager {
 
 impl StepCodeAccountManager {
     pub fn new(data_dir: PathBuf) -> Self {
-        let path = data_dir.join(STORE_FILENAME);
-        let store = crate::config::load_json_or_set_aside(&path, "StepCodeAccount");
+        let store = load_json_or_set_aside(&data_dir.join(STORE_FILENAME), "StepCodeAccount");
         Self {
             data_dir,
             store: Mutex::new(store),
@@ -124,74 +121,55 @@ impl StepCodeAccountManager {
         }
     }
 
-    // ---------- Cloud-polled OAuth ----------
-
     pub async fn start_login(&self, profile: Option<&str>) -> Result<StepCodeLoginStart, AppError> {
         let profile = resolve_login_profile(profile)?;
-        let auth_base_url = auth_base_url_for(profile);
-        let poll_token = generate_poll_token()?;
+        let base = if profile == PROFILE_OVERSEA {
+            AUTH_BASE_OVERSEA
+        } else {
+            AUTH_BASE_CN
+        };
+        let mut token_bytes = [0u8; 32];
+        SystemRandom::new()
+            .fill(&mut token_bytes)
+            .map_err(|_| err("Failed to generate random poll token"))?;
+        let poll_token: String = token_bytes.iter().map(|b| format!("{b:02x}")).collect();
 
-        let url = format!("{auth_base_url}{CLI_LOGIN_PREFIX}/init");
-        let body = serde_json::json!({
-            "profile": profile,
-            "origin": auth_base_url,
-            "client": {
-                "name": "stepcode",
-                "version": "0.1.9",
-                "platform": format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
-            }
+        let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        let body = json!({
+            "profile": profile, "origin": base,
+            "client": { "name": "stepcode", "version": "0.1.9", "platform": platform }
         });
+        let url = format!("{base}{CLI_LOGIN_PREFIX}/init");
+        let payload = send_login_request(&url, Method::POST, &poll_token, Some(&body)).await?;
+        let bad = |f| err(format!("Step CLI login init did not return a valid {f}"));
 
-        let payload =
-            send_login_request(&url, reqwest::Method::POST, &poll_token, Some(&body)).await?;
-
-        let flow_id = read_trimmed_str(&payload, "flow_id")
-            .filter(|id| is_valid_flow_id(id))
-            .ok_or_else(|| {
-                AppError::Message("Step CLI login init did not return a valid flow_id".into())
-            })?;
-        let poll_interval = payload
+        let flow_id = trimmed(payload.get("flow_id"))
+            .filter(|id| valid_id(id, 128, b"._-"))
+            .ok_or_else(|| bad("flow_id"))?;
+        let interval = payload
             .get("poll_interval_sec")
             .and_then(Value::as_f64)
             .filter(|v| v.is_finite() && *v >= 1.0)
             .map(|v| (v.round() as u64).clamp(1, 60))
-            .ok_or_else(|| {
-                AppError::Message(
-                    "Step CLI login init did not return a valid poll_interval_sec".into(),
-                )
-            })?;
-        let expires_at = payload
-            .get("expires_at")
-            .and_then(Value::as_f64)
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .map(|v| v.floor() as i64)
-            .ok_or_else(|| {
-                AppError::Message("Step CLI login init did not return a valid expires_at".into())
-            })?;
+            .ok_or_else(|| bad("poll_interval_sec"))?;
+        let expires_at =
+            pos_i64_floor(payload.get("expires_at")).ok_or_else(|| bad("expires_at"))?;
 
         let now = now_secs();
-        let expires_in = expires_at.saturating_sub(now).max(1) as u64;
-
         let mut pending = self.pending.lock().await;
-        pending.retain(|_, flow| flow.expires_at > now);
-        pending.insert(
-            flow_id.clone(),
-            PendingFlow {
-                flow_id: flow_id.clone(),
-                poll_token,
-                profile,
-                auth_base_url,
-                expires_at,
-            },
-        );
-
+        pending.retain(|_, f| f.expires_at > now);
+        let flow = PendingFlow {
+            poll_token,
+            profile,
+            auth_base_url: base,
+            expires_at,
+        };
+        pending.insert(flow_id.clone(), flow);
         Ok(StepCodeLoginStart {
-            verification_uri: format!(
-                "{auth_base_url}{CLI_LOGIN_AUTHORIZE_PATH}?flow_id={flow_id}"
-            ),
+            verification_uri: format!("{base}/cli-login-remote?flow_id={flow_id}"),
             flow_id,
-            interval: poll_interval,
-            expires_in,
+            interval,
+            expires_in: expires_at.saturating_sub(now).max(1) as u64,
         })
     }
 
@@ -216,93 +194,42 @@ impl StepCodeAccountManager {
             flow
         };
 
-        if !is_valid_flow_id(&flow.flow_id) {
-            return Err(AppError::Message("Invalid Step CLI login flow_id".into()));
-        }
-
-        let url = format!(
-            "{}{CLI_LOGIN_PREFIX}/poll/{}",
-            flow.auth_base_url, flow.flow_id
-        );
-        let payload =
-            send_login_request(&url, reqwest::Method::GET, &flow.poll_token, None).await?;
-
-        let state = read_trimmed_str(&payload, "state").unwrap_or_default();
-        match state.as_str() {
-            "pending" => Ok(None),
-            "failed" => {
+        let url = format!("{}{CLI_LOGIN_PREFIX}/poll/{flow_id}", flow.auth_base_url);
+        let payload = send_login_request(&url, Method::GET, &flow.poll_token, None).await?;
+        match trimmed(payload.get("state")).as_deref() {
+            Some("pending") => Ok(None),
+            Some("failed") => {
                 self.pending.lock().await.remove(flow_id);
-                let reason = read_trimmed_str(&payload, "reason");
-                if reason.as_deref() == Some("denied") {
-                    Err(AppError::localized(
+                let (k, zh, en) = if trimmed(payload.get("reason")).as_deref() == Some("denied") {
+                    (
                         "stepcode.account.login_denied",
                         "登录请求已被拒绝",
                         "Sign-in was denied.",
-                    ))
+                    )
                 } else {
-                    Err(AppError::localized(
+                    (
                         "stepcode.account.login_failed",
                         "Step Plan 登录失败，请重试",
                         "Step Plan sign-in failed. Please try again.",
-                    ))
-                }
-            }
-            "ready" => {
-                self.pending.lock().await.remove(flow_id);
-                let credential = payload
-                    .get("credential")
-                    .and_then(Value::as_object)
-                    .ok_or_else(|| {
-                        AppError::Message("Step CLI login ready response missing credential".into())
-                    })?;
-                let api_key =
-                    read_trimmed_str_from_map(credential, "api_key").ok_or_else(|| {
-                        AppError::Message("Step CLI login ready response missing api_key".into())
-                    })?;
-                let uid = read_trimmed_str(&payload, "uid").filter(|u| is_valid_uid(u));
-
-                let now = now_secs();
-                let mut auth_entry = serde_json::json!({
-                    "type": "oauth",
-                    "access": api_key,
-                    "refresh": STEP_STATIC_REFRESH_TOKEN,
-                    "expires": STEP_STATIC_EXPIRES,
-                    "profile": flow.profile,
-                    "obtainedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                });
-                if let Some(ref uid_val) = uid {
-                    auth_entry["uid"] = Value::String(uid_val.clone());
-                }
-
-                let login_state = credential
-                    .get("login")
-                    .and_then(|raw| build_login_state(raw, flow.profile, now));
-
-                let id = build_account_id(uid.as_deref(), flow.profile, &api_key);
-                let login = display_label(uid.as_deref(), flow.profile);
-                let account = StepCodeAccount {
-                    id: id.clone(),
-                    profile: flow.profile.to_string(),
-                    uid,
-                    login,
-                    auth_entry: auth_entry.clone(),
-                    login_state: login_state.clone(),
-                    authenticated_at: now,
+                    )
                 };
-
-                {
-                    let mut store = self.store.lock().await;
-                    absorb_live_if_collected(&mut store);
-                    store.accounts.insert(id.clone(), account.clone());
-                    self.persist(&store)?;
-                    write_native_step_auth(&auth_entry, login_state.as_ref())?;
-                    crate::stepcode_config::set_stepcode_default_model("step", None)?;
-                }
-                self.quota_cache.lock().await.remove(&id);
+                Err(AppError::localized(k, zh, en))
+            }
+            Some("ready") => {
+                self.pending.lock().await.remove(flow_id);
+                let account = build_ready_account(&payload, flow.profile)?;
+                let mut store = self.store.lock().await;
+                absorb_live(&mut store, &read_live_auth());
+                store.accounts.insert(account.id.clone(), account.clone());
+                self.persist(&mut store)?;
+                activate_native_step_auth(&account.auth_entry, account.login_state.as_ref())?;
+                drop(store);
+                self.quota_cache.lock().await.remove(&account.id);
                 Ok(Some(account))
             }
-            other => Err(AppError::Message(format!(
-                "Step CLI login poll returned unknown state: {other}"
+            other => Err(err(format!(
+                "Step CLI login poll returned unknown state: {}",
+                other.unwrap_or_default()
             ))),
         }
     }
@@ -311,14 +238,9 @@ impl StepCodeAccountManager {
         self.pending.lock().await.remove(flow_id).is_some()
     }
 
-    // ---------- Account store & live sync ----------
-
     pub async fn status(&self) -> Result<StepCodeAccountStatus, AppError> {
         let mut store = self.store.lock().await;
-        let (current_account_id, changed) = absorb_live_if_collected(&mut store);
-        if changed {
-            self.persist(&store)?;
-        }
+        let current_account_id = self.sync_live(&mut store, &read_live_auth())?;
         Ok(StepCodeAccountStatus {
             accounts: sorted_accounts(&store),
             current_account_id,
@@ -333,7 +255,7 @@ impl StepCodeAccountManager {
     pub async fn active_account_id(&self) -> Option<String> {
         let store = self.store.lock().await;
         match read_live_auth() {
-            LiveAuth::Valid { id, .. } if store.accounts.contains_key(&id) => Some(id),
+            LiveAuth::Valid(a) if store.accounts.contains_key(&a.id) => Some(a.id),
             _ => None,
         }
     }
@@ -341,51 +263,30 @@ impl StepCodeAccountManager {
     pub async fn live_summary(&self) -> Result<StepCodeLiveSummary, AppError> {
         let mut store = self.store.lock().await;
         let live = read_live_auth();
-        let (_, changed) = absorb_live(&mut store, &live);
-        if changed {
-            self.persist(&store)?;
-        }
-        Ok(match live {
-            LiveAuth::Missing => StepCodeLiveSummary {
-                status: StepCodeLiveStatus::Missing,
-                account_id: None,
-                login: None,
-                profile: None,
-            },
-            LiveAuth::Invalid => StepCodeLiveSummary {
-                status: StepCodeLiveStatus::Invalid,
-                account_id: None,
-                login: None,
-                profile: None,
-            },
-            LiveAuth::Valid {
-                id, profile, login, ..
-            } => {
-                let status = if store.accounts.contains_key(&id) {
+        self.sync_live(&mut store, &live)?;
+        let (status, acct) = match live {
+            LiveAuth::Missing => (StepCodeLiveStatus::Missing, None),
+            LiveAuth::Invalid => (StepCodeLiveStatus::Invalid, None),
+            LiveAuth::Valid(a) => {
+                let s = if store.accounts.contains_key(&a.id) {
                     StepCodeLiveStatus::Collected
                 } else {
                     StepCodeLiveStatus::Uncollected
                 };
-                StepCodeLiveSummary {
-                    status,
-                    account_id: Some(id),
-                    login: Some(login),
-                    profile: Some(profile),
-                }
+                (s, Some(*a))
             }
+        };
+        Ok(StepCodeLiveSummary {
+            status,
+            account_id: acct.as_ref().map(|a| a.id.clone()),
+            login: acct.as_ref().map(|a| a.login.clone()),
+            profile: acct.map(|a| a.profile),
         })
     }
 
     pub async fn import_current(&self) -> Result<StepCodeAccount, AppError> {
-        let mut store = self.store.lock().await;
-        let (id, profile, uid, login, auth_entry) = match read_live_auth() {
-            LiveAuth::Valid {
-                id,
-                profile,
-                uid,
-                login,
-                auth_entry,
-            } => (id, profile, uid, login, auth_entry),
+        let mut account = match read_live_auth() {
+            LiveAuth::Valid(a) => *a,
             LiveAuth::Missing => {
                 return Err(AppError::localized(
                     "stepcode.account.not_logged_in",
@@ -401,26 +302,16 @@ impl StepCodeAccountManager {
                 ));
             }
         };
-
-        let login_state = read_live_login_state(&profile);
-        let authenticated_at = store
+        let mut store = self.store.lock().await;
+        account.login_state = read_live_login_state(&account.profile);
+        account.authenticated_at = store
             .accounts
-            .get(&id)
-            .map(|a| a.authenticated_at)
-            .unwrap_or_else(now_secs);
-        let account = StepCodeAccount {
-            id: id.clone(),
-            profile,
-            uid,
-            login,
-            auth_entry,
-            login_state,
-            authenticated_at,
-        };
-        store.accounts.insert(id.clone(), account.clone());
-        self.persist(&store)?;
+            .get(&account.id)
+            .map_or_else(now_secs, |a| a.authenticated_at);
+        store.accounts.insert(account.id.clone(), account.clone());
+        self.persist(&mut store)?;
         drop(store);
-        self.quota_cache.lock().await.remove(&id);
+        self.quota_cache.lock().await.remove(&account.id);
         Ok(account)
     }
 
@@ -429,18 +320,9 @@ impl StepCodeAccountManager {
         if !store.accounts.contains_key(account_id) {
             return Err(account_not_found(account_id));
         }
-        let (_, changed) = absorb_live_if_collected(&mut store);
-        if changed {
-            self.persist(&store)?;
-        }
-        let target = store
-            .accounts
-            .get(account_id)
-            .cloned()
-            .ok_or_else(|| account_not_found(account_id))?;
-
-        write_native_step_auth(&target.auth_entry, target.login_state.as_ref())?;
-        crate::stepcode_config::set_stepcode_default_model("step", None)?;
+        self.sync_live(&mut store, &read_live_auth())?;
+        let target = &store.accounts[account_id];
+        activate_native_step_auth(&target.auth_entry, target.login_state.as_ref())?;
         log::info!("[StepCodeAccount] Switched Step Code login to {account_id}");
         Ok(())
     }
@@ -450,7 +332,7 @@ impl StepCodeAccountManager {
         if store.accounts.remove(account_id).is_none() {
             return Err(account_not_found(account_id));
         }
-        self.persist(&store)?;
+        self.persist(&mut store)?;
         drop(store);
         self.quota_cache.lock().await.remove(account_id);
         Ok(())
@@ -462,396 +344,332 @@ impl StepCodeAccountManager {
         force: bool,
     ) -> Result<SubscriptionQuota, AppError> {
         if !force {
-            if let Some((at, cached)) = self.quota_cache.lock().await.get(account_id) {
-                if at.elapsed() < quota::QUOTA_CACHE_TTL {
-                    return Ok(cached.clone());
-                }
+            let cache = self.quota_cache.lock().await;
+            let hit = cache
+                .get(account_id)
+                .filter(|(at, _)| at.elapsed() < quota::QUOTA_CACHE_TTL);
+            if let Some((_, q)) = hit {
+                return Ok(q.clone());
             }
         }
-
         let (profile, api_key) = {
             let mut store = self.store.lock().await;
-            let (_, changed) = absorb_live_if_collected(&mut store);
-            if changed {
-                self.persist(&store)?;
-            }
-            let account = store
+            self.sync_live(&mut store, &read_live_auth())?;
+            let acct = store
                 .accounts
                 .get(account_id)
                 .ok_or_else(|| account_not_found(account_id))?;
-            let api_key = account
-                .auth_entry
-                .get("access")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .ok_or_else(|| {
-                    AppError::localized(
-                        "stepcode.account.missing_token",
-                        "账号缺少有效的访问凭据",
-                        "Account is missing a valid access credential.",
-                    )
-                })?;
-            (account.profile.clone(), api_key)
+            let key = trimmed(acct.auth_entry.get("access")).ok_or_else(|| {
+                AppError::localized(
+                    "stepcode.account.missing_token",
+                    "账号缺少有效的访问凭据",
+                    "Account is missing a valid access credential.",
+                )
+            })?;
+            (acct.profile.clone(), key)
         };
-
         let result = quota::fetch_step_plan_quota(&profile, &api_key).await?;
         if result.success {
-            self.quota_cache
-                .lock()
-                .await
-                .insert(account_id.to_string(), (Instant::now(), result.clone()));
+            let mut cache = self.quota_cache.lock().await;
+            cache.insert(account_id.to_string(), (Instant::now(), result.clone()));
         }
         Ok(result)
     }
 
-    fn persist(&self, store: &StoreFile) -> Result<(), AppError> {
-        let snapshot = StoreFile {
-            version: 1,
-            accounts: store.accounts.clone(),
-        };
-        let content = serde_json::to_vec_pretty(&snapshot)
+    fn sync_live(
+        &self,
+        store: &mut StoreFile,
+        live: &LiveAuth,
+    ) -> Result<Option<String>, AppError> {
+        let (current, changed) = absorb_live(store, live);
+        if changed {
+            self.persist(store)?;
+        }
+        Ok(current)
+    }
+
+    fn persist(&self, store: &mut StoreFile) -> Result<(), AppError> {
+        store.version = 1;
+        let bytes = serde_json::to_vec_pretty(&*store)
             .map_err(|source| AppError::JsonSerialize { source })?;
-        crate::config::atomic_write_private(&self.data_dir.join(STORE_FILENAME), &content)
+        atomic_write_private(&self.data_dir.join(STORE_FILENAME), &bytes)
     }
 }
 
-// ---------- Helpers ----------
+fn err(msg: impl Into<String>) -> AppError {
+    AppError::Message(msg.into())
+}
 
 fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
 fn sorted_accounts(store: &StoreFile) -> Vec<StepCodeAccount> {
-    let mut list: Vec<StepCodeAccount> = store.accounts.values().cloned().collect();
-    list.sort_by(|a, b| {
-        a.authenticated_at
-            .cmp(&b.authenticated_at)
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    let mut list: Vec<_> = store.accounts.values().cloned().collect();
+    list.sort_by(|a, b| (a.authenticated_at, &a.id).cmp(&(b.authenticated_at, &b.id)));
     list
 }
 
-fn account_not_found(account_id: &str) -> AppError {
+fn account_not_found(id: &str) -> AppError {
     AppError::localized(
         "stepcode.account.not_found",
-        format!("未找到 Step Plan 账号: {account_id}"),
-        format!("Step Plan account not found: {account_id}"),
+        format!("未找到 Step Plan 账号: {id}"),
+        format!("Step Plan account not found: {id}"),
     )
 }
 
 fn resolve_login_profile(raw: Option<&str>) -> Result<&'static str, AppError> {
-    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(PROFILE_CN);
     };
-    let lower = trimmed.to_ascii_lowercase();
-    if matches!(
-        lower.as_str(),
-        "step_plan" | "step" | "cn" | "platform.stepfun.com" | "api.stepfun.com"
-    ) || lower.contains("stepfun.com")
-    {
+    let l = s.to_ascii_lowercase();
+    if matches!(l.as_str(), "step_plan" | "step" | "cn") || l.contains("stepfun.com") {
         Ok(PROFILE_CN)
-    } else if matches!(
-        lower.as_str(),
-        "step_plan_oversea" | "oversea" | "global" | "platform.stepfun.ai" | "api.stepfun.ai"
-    ) || lower.contains("stepfun.ai")
+    } else if matches!(l.as_str(), "step_plan_oversea" | "oversea" | "global")
+        || l.contains("stepfun.ai")
     {
         Ok(PROFILE_OVERSEA)
     } else {
         Err(AppError::InvalidInput(format!(
-            "Unsupported Step Plan profile: {trimmed}"
+            "Unsupported Step Plan profile: {s}"
         )))
     }
 }
 
-fn auth_base_url_for(profile: &str) -> &'static str {
-    if profile == PROFILE_OVERSEA {
-        AUTH_BASE_OVERSEA
+fn account_identity(uid: Option<&str>, profile: &str, access: &str) -> (String, String) {
+    if let Some(u) = uid.map(str::trim).filter(|s| !s.is_empty()) {
+        return (format!("{u}@{profile}"), u.to_string());
+    }
+    let id = format!("{profile}:{}", &sha256_hex(access.as_bytes())[..16]);
+    let label = if profile == PROFILE_OVERSEA {
+        "Step Plan Oversea"
     } else {
-        AUTH_BASE_CN
-    }
+        "Step Plan (CN)"
+    };
+    (id, label.to_string())
 }
 
-fn display_label(uid: Option<&str>, profile: &str) -> String {
-    if let Some(uid) = uid.map(str::trim).filter(|s| !s.is_empty()) {
-        return uid.to_string();
-    }
-    if profile == PROFILE_OVERSEA {
-        "Step Plan Oversea".to_string()
-    } else {
-        "Step Plan (CN)".to_string()
-    }
+fn valid_id(s: &str, max: usize, extra: &[u8]) -> bool {
+    !s.is_empty()
+        && s.len() <= max
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
 }
 
-fn build_account_id(uid: Option<&str>, profile: &str, access: &str) -> String {
-    if let Some(uid) = uid.map(str::trim).filter(|s| !s.is_empty()) {
-        format!("{uid}@{profile}")
-    } else {
-        let digest = sha256_hex(access.as_bytes());
-        format!("{profile}:{}", &digest[..16])
-    }
+pub(super) fn trimmed(v: Option<&Value>) -> Option<String> {
+    let s = v?.as_str()?.trim();
+    (!s.is_empty()).then(|| s.to_string())
 }
 
-fn generate_poll_token() -> Result<String, AppError> {
-    let mut bytes = [0u8; 32];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| AppError::Message("Failed to generate random poll token".into()))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-fn is_valid_flow_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
-fn is_valid_uid(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'@' | b':' | b'-'))
-}
-
-fn read_trimmed_str(value: &Value, key: &str) -> Option<String> {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
-fn read_trimmed_str_from_map(map: &Map<String, Value>, key: &str) -> Option<String> {
-    map.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
-fn read_jwt_exp(token: &str) -> Option<i64> {
-    let payload_b64 = token.split('.').nth(1)?;
-    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload_b64)
-        .ok()?;
-    let payload: Value = serde_json::from_slice(&decoded).ok()?;
-    payload
-        .get("exp")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .map(|v| v.floor() as i64)
+fn pos_i64_floor(v: Option<&Value>) -> Option<i64> {
+    let n = v?.as_f64()?;
+    (n.is_finite() && n > 0.0).then_some(n.floor() as i64)
 }
 
 fn build_login_state(raw: &Value, profile: &str, now_sec: i64) -> Option<Value> {
-    let map = raw.as_object()?;
-    let access_token = read_trimmed_str_from_map(map, "access_token")?;
-    let refresh_token = read_trimmed_str_from_map(map, "refresh_token")?;
-    let device_id = read_trimmed_str_from_map(map, "device_id")?;
-    let app_id = read_trimmed_str_from_map(map, "app_id")?;
-    let ttl = map
-        .get("expires_in")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .map(|v| v.floor() as i64)
-        .unwrap_or(DEFAULT_ACCESS_TTL_SECS);
-    let mut state = serde_json::json!({
-        "version": 1,
-        "profile": profile,
-        "appId": app_id,
-        "deviceId": device_id,
-        "accessToken": access_token,
-        "refreshToken": refresh_token,
-        "accessExpiresAt": now_sec + ttl,
+    let m = raw.as_object()?;
+    let g = |k| trimmed(m.get(k));
+    let (access, refresh, dev, app) = (
+        g("access_token")?,
+        g("refresh_token")?,
+        g("device_id")?,
+        g("app_id")?,
+    );
+    let ttl = pos_i64_floor(m.get("expires_in")).unwrap_or(30 * 60);
+    let mut state = json!({
+        "version": 1, "profile": profile, "appId": app, "deviceId": dev,
+        "accessToken": access, "refreshToken": refresh, "accessExpiresAt": now_sec + ttl,
     });
-    if let Some(refresh_exp) = read_jwt_exp(&refresh_token) {
-        state["refreshExpiresAt"] = Value::from(refresh_exp);
+    let jwt_exp = refresh
+        .split('.')
+        .nth(1)
+        .and_then(|b| URL_SAFE_NO_PAD.decode(b).ok())
+        .and_then(|d| serde_json::from_slice::<Value>(&d).ok())
+        .and_then(|v| pos_i64_floor(v.get("exp")));
+    if let Some(exp) = jwt_exp {
+        state["refreshExpiresAt"] = Value::from(exp);
     }
     Some(state)
 }
 
+fn build_ready_account(payload: &Value, profile: &str) -> Result<StepCodeAccount, AppError> {
+    let cred = payload
+        .get("credential")
+        .and_then(Value::as_object)
+        .ok_or_else(|| err("Step CLI login ready response missing credential"))?;
+    let api_key = trimmed(cred.get("api_key"))
+        .ok_or_else(|| err("Step CLI login ready response missing api_key"))?;
+    let uid = trimmed(payload.get("uid")).filter(|u| valid_id(u, 64, b"_.@:-"));
+    let now = now_secs();
+    let obtained = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mut auth_entry = json!({
+        "type": "oauth", "access": api_key, "refresh": "step-static-credential",
+        "expires": 9_007_199_254_740_991_i64, "profile": profile, "obtainedAt": obtained,
+    });
+    if let Some(ref u) = uid {
+        auth_entry["uid"] = Value::String(u.clone());
+    }
+    let (id, login) = account_identity(uid.as_deref(), profile, &api_key);
+    let login_state = cred
+        .get("login")
+        .and_then(|r| build_login_state(r, profile, now));
+    Ok(StepCodeAccount {
+        id,
+        profile: profile.to_string(),
+        uid,
+        login,
+        auth_entry,
+        login_state,
+        authenticated_at: now,
+    })
+}
+
 async fn send_login_request(
     url: &str,
-    method: reqwest::Method,
+    method: Method,
     poll_token: &str,
     body: Option<&Value>,
 ) -> Result<Value, AppError> {
-    let client = crate::proxy::http_client::no_redirect_for_url(url).map_err(AppError::Message)?;
-    let mut req = client
+    let mut req = crate::proxy::http_client::no_redirect_for_url(url)
+        .map_err(AppError::Message)?
         .request(method, url)
         .header("Authorization", format!("Bearer {poll_token}"))
         .header("Accept", "application/json")
         .timeout(REQUEST_TIMEOUT);
-    if let Some(body) = body {
-        req = req.json(body);
+    if let Some(b) = body {
+        req = req.json(b);
     }
     let resp = req
         .send()
         .await
-        .map_err(|e| AppError::Message(format!("Step CLI login request failed: {e}")))?;
-
+        .map_err(|e| err(format!("Step CLI login request failed: {e}")))?;
     let status = resp.status();
     let raw = resp
         .bytes()
         .await
-        .map_err(|e| AppError::Message(format!("Failed to read Step CLI login response: {e}")))?;
+        .map_err(|e| err(format!("Failed to read Step CLI login response: {e}")))?;
     if raw.len() > MAX_LOGIN_BODY {
-        return Err(AppError::Message(
-            "Step CLI login response exceeded maximum size".into(),
-        ));
+        return Err(err("Step CLI login response exceeded maximum size"));
     }
-    let parsed: Option<Value> = if raw.iter().all(u8::is_ascii_whitespace) {
-        None
-    } else {
-        serde_json::from_slice(&raw).ok()
-    };
-
+    let parsed: Option<Value> = serde_json::from_slice(&raw).ok();
     let detail = parsed
         .as_ref()
-        .and_then(|v| read_trimmed_str(v, "desc"))
-        .map(|desc| {
-            let clean: String = desc.chars().filter(|c| !c.is_control()).take(240).collect();
+        .and_then(|v| trimmed(v.get("desc")))
+        .map_or_else(String::new, |d| {
+            let clean: String = d.chars().filter(|c| !c.is_control()).take(240).collect();
             format!(": {clean}")
-        })
-        .unwrap_or_default();
-
+        });
     if !status.is_success() {
-        return Err(AppError::Message(format!(
+        return Err(err(format!(
             "Step CLI login request failed (HTTP {status}){detail}"
         )));
     }
-    let payload = parsed
-        .ok_or_else(|| AppError::Message("Step CLI login response was not valid JSON".into()))?;
+    let payload = parsed.ok_or_else(|| err("Step CLI login response was not valid JSON"))?;
     if !payload.is_object() {
-        return Err(AppError::Message(
-            "Step CLI login response was not a JSON object".into(),
-        ));
+        return Err(err("Step CLI login response was not a JSON object"));
     }
-    if let Some(code) = payload.get("status") {
-        if code.as_i64() != Some(0) {
-            return Err(AppError::Message(format!(
-                "Step CLI login was rejected{detail}"
-            )));
-        }
+    if payload.get("status").is_some_and(|c| c.as_i64() != Some(0)) {
+        return Err(err(format!("Step CLI login was rejected{detail}")));
     }
     Ok(payload)
 }
 
-fn read_live_auth() -> LiveAuth {
-    let Ok(path) = crate::stepcode_config::get_stepcode_auth_path() else {
-        return LiveAuth::Missing;
-    };
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return LiveAuth::Missing,
-        Err(_) => return LiveAuth::Invalid,
-    };
-    if raw.trim().is_empty() {
-        return LiveAuth::Missing;
-    }
-    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&raw) else {
-        return LiveAuth::Invalid;
-    };
-    let Some(entry) = root.get("step") else {
-        return LiveAuth::Missing;
-    };
-    if entry.is_null() {
-        return LiveAuth::Missing;
-    }
-    let Some(obj) = entry.as_object() else {
-        return LiveAuth::Invalid;
-    };
-    if obj.get("type").and_then(Value::as_str) != Some("oauth") {
-        return LiveAuth::Invalid;
-    }
-    let Some(access) = read_trimmed_str_from_map(obj, "access") else {
-        return LiveAuth::Invalid;
-    };
+fn parse_live_entry(entry: &Value) -> Option<StepCodeAccount> {
+    let obj = entry.as_object()?;
+    (obj.get("type").and_then(Value::as_str) == Some("oauth")).then_some(())?;
+    let access = trimmed(obj.get("access"))?;
     let profile = match obj.get("profile").and_then(Value::as_str).map(str::trim) {
-        None | Some("") | Some("step") | Some(PROFILE_CN) => PROFILE_CN.to_string(),
-        Some(PROFILE_OVERSEA) => PROFILE_OVERSEA.to_string(),
-        Some(_) => return LiveAuth::Invalid,
+        None | Some("") | Some("step") | Some(PROFILE_CN) => PROFILE_CN,
+        Some(PROFILE_OVERSEA) => PROFILE_OVERSEA,
+        Some(_) => return None,
     };
-    let uid = read_trimmed_str_from_map(obj, "uid").filter(|u| is_valid_uid(u));
-    let id = build_account_id(uid.as_deref(), &profile, &access);
-    let login = display_label(uid.as_deref(), &profile);
-    LiveAuth::Valid {
+    let uid = trimmed(obj.get("uid")).filter(|u| valid_id(u, 64, b"_.@:-"));
+    let (id, login) = account_identity(uid.as_deref(), profile, &access);
+    Some(StepCodeAccount {
         id,
-        profile,
+        profile: profile.to_string(),
         uid,
         login,
         auth_entry: entry.clone(),
-    }
+        login_state: None,
+        authenticated_at: 0,
+    })
+}
+
+fn read_live_auth() -> LiveAuth {
+    let Ok(path) = get_stepcode_auth_path() else {
+        return LiveAuth::Missing;
+    };
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(t) if !t.trim().is_empty() => t,
+        Ok(_) => return LiveAuth::Missing,
+        Err(e) if e.kind() == ErrorKind::NotFound => return LiveAuth::Missing,
+        Err(_) => return LiveAuth::Invalid,
+    };
+    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&raw) else {
+        return LiveAuth::Invalid;
+    };
+    let Some(entry) = root.get("step").filter(|v| !v.is_null()) else {
+        return LiveAuth::Missing;
+    };
+    parse_live_entry(entry).map_or(LiveAuth::Invalid, |a| LiveAuth::Valid(Box::new(a)))
 }
 
 fn read_live_login_state(expected_profile: &str) -> Option<Value> {
-    let path = crate::stepcode_config::get_stepcode_login_state_path().ok()?;
-    let raw = std::fs::read_to_string(&path).ok()?;
+    let raw = std::fs::read_to_string(get_stepcode_login_state_path().ok()?).ok()?;
     let value: Value = serde_json::from_str(&raw).ok()?;
-    let obj = value.as_object()?;
-    if let Some(p) = obj.get("profile").and_then(Value::as_str) {
-        if p != expected_profile {
-            return None;
-        }
-    }
-    Some(value)
-}
-
-fn absorb_live_if_collected(store: &mut StoreFile) -> (Option<String>, bool) {
-    let live = read_live_auth();
-    absorb_live(store, &live)
+    let mismatch = value
+        .as_object()?
+        .get("profile")
+        .and_then(Value::as_str)
+        .is_some_and(|p| p != expected_profile);
+    (!mismatch).then_some(value)
 }
 
 fn absorb_live(store: &mut StoreFile, live: &LiveAuth) -> (Option<String>, bool) {
-    let LiveAuth::Valid {
-        id,
-        profile,
-        auth_entry,
-        ..
-    } = live
-    else {
+    let LiveAuth::Valid(a) = live else {
         return (None, false);
     };
-    let Some(existing) = store.accounts.get_mut(id) else {
+    let Some(cur) = store.accounts.get_mut(&a.id) else {
         return (None, false);
     };
-    let mut changed = false;
-    if existing.auth_entry != *auth_entry {
-        existing.auth_entry = auth_entry.clone();
+    let mut changed = cur.auth_entry != a.auth_entry;
+    if changed {
+        cur.auth_entry = a.auth_entry.clone();
+    }
+    if let Some(ls) =
+        read_live_login_state(&a.profile).filter(|ls| cur.login_state.as_ref() != Some(ls))
+    {
+        cur.login_state = Some(ls);
         changed = true;
     }
-    if let Some(ls) = read_live_login_state(profile) {
-        if existing.login_state.as_ref() != Some(&ls) {
-            existing.login_state = Some(ls);
-            changed = true;
+    (Some(a.id.clone()), changed)
+}
+
+fn write_private_json_line(path: &Path, value: &impl Serialize) -> Result<(), AppError> {
+    let mut bytes =
+        serde_json::to_vec_pretty(value).map_err(|source| AppError::JsonSerialize { source })?;
+    bytes.push(b'\n');
+    if let Some(parent) = path.parent() {
+        let created = !parent.exists();
+        std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        #[cfg(not(unix))]
+        let _ = created;
+        #[cfg(unix)]
+        if created {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| AppError::io(parent, e))?;
         }
     }
-    (Some(id.clone()), changed)
+    atomic_write_private(path, &bytes)
 }
 
-fn ensure_private_parent(path: &Path) -> Result<(), AppError> {
-    let Some(parent) = path.parent() else {
-        return Ok(());
-    };
-    let created = !parent.exists();
-    std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
-    #[cfg(not(unix))]
-    let _ = created;
-    #[cfg(unix)]
-    if created {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| AppError::io(parent, e))?;
-    }
-    Ok(())
-}
-
-fn write_native_step_auth(auth_entry: &Value, login_state: Option<&Value>) -> Result<(), AppError> {
-    let auth_path = crate::stepcode_config::get_stepcode_auth_path()?;
+fn activate_native_step_auth(
+    auth_entry: &Value,
+    login_state: Option<&Value>,
+) -> Result<(), AppError> {
+    let auth_path = get_stepcode_auth_path()?;
     let mut root: Map<String, Value> = match std::fs::read_to_string(&auth_path) {
         Ok(raw) if !raw.trim().is_empty() => match serde_json::from_str::<Value>(&raw) {
             Ok(Value::Object(map)) => map,
@@ -864,30 +682,21 @@ fn write_native_step_auth(auth_entry: &Value, login_state: Option<&Value>) -> Re
             }
         },
         Ok(_) => Map::new(),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Map::new(),
-        Err(err) => return Err(AppError::io(&auth_path, err)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Map::new(),
+        Err(e) => return Err(AppError::io(&auth_path, e)),
     };
     root.insert("step".to_string(), auth_entry.clone());
+    write_private_json_line(&auth_path, &Value::Object(root))?;
 
-    let mut auth_bytes = serde_json::to_vec_pretty(&Value::Object(root))
-        .map_err(|source| AppError::JsonSerialize { source })?;
-    auth_bytes.push(b'\n');
-    ensure_private_parent(&auth_path)?;
-    crate::config::atomic_write_private(&auth_path, &auth_bytes)?;
-
-    let login_state_path = crate::stepcode_config::get_stepcode_login_state_path()?;
+    let login_state_path = get_stepcode_login_state_path()?;
     if let Some(state) = login_state {
-        let mut bytes = serde_json::to_vec_pretty(state)
-            .map_err(|source| AppError::JsonSerialize { source })?;
-        bytes.push(b'\n');
-        ensure_private_parent(&login_state_path)?;
-        crate::config::atomic_write_private(&login_state_path, &bytes)?;
+        write_private_json_line(&login_state_path, state)?;
     } else {
         match std::fs::remove_file(&login_state_path) {
             Ok(()) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(AppError::io(&login_state_path, err)),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(AppError::io(&login_state_path, e)),
         }
     }
-    Ok(())
+    set_stepcode_default_model("step", None)
 }

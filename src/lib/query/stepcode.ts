@@ -1,7 +1,13 @@
 import { useCallback, useMemo } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { authApi } from "@/lib/api";
+import type { ManagedAuthAccount } from "@/lib/api/auth";
 import {
   stepcodeAccountApi,
   type StepcodeRegion,
@@ -12,151 +18,138 @@ import type { Provider } from "@/types";
 import type { StepcodeAccountsState } from "@/components/providers/presentation";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
-export const STEPCODE_STATUS_KEY = managedAuthStatusQueryKey("stepcode_oauth");
-export const STEPCODE_LIVE_KEY = ["stepcodeAccountLive"] as const;
-const STEPCODE_CURRENT_STATE_KEY = ["stepcode", "currentState"] as const;
+const STATUS_KEY = managedAuthStatusQueryKey("stepcode_oauth");
+const LIVE_KEY = ["stepcodeAccountLive"] as const;
+const STATE_KEY = ["stepcode", "currentState"] as const;
 
-export function stepcodeRegion(
-  value: string | null | undefined,
-): StepcodeRegion | null {
-  const normalized = (value ?? "").trim().toLowerCase();
-  if (!normalized) return null;
-  if (
-    normalized === "step_plan_oversea" ||
-    normalized.includes("stepfun.ai") ||
-    normalized.includes("oversea")
-  ) {
+const errText = (e: unknown) => extractErrorMessage(e) || String(e);
+const invalidateKeys = (
+  qc: QueryClient,
+  keys: readonly (readonly string[])[],
+) => Promise.all(keys.map((queryKey) => qc.invalidateQueries({ queryKey })));
+
+export function stepcodeRegion(v?: string | null): StepcodeRegion | null {
+  const s = v?.trim().toLowerCase() ?? "";
+  if (s.includes("oversea") || s.includes("stepfun.ai"))
     return "step_plan_oversea";
-  }
-  if (normalized === "step_plan" || normalized.includes("stepfun.com")) {
-    return "step_plan";
-  }
-  return null;
+  return s === "step_plan" || s.includes("stepfun.com") ? "step_plan" : null;
 }
 
 export function useStepcodeRegionLabel() {
   const { t } = useTranslation();
   return useCallback(
-    (value: string | null | undefined) => {
-      const region = stepcodeRegion(value);
-      if (region === "step_plan") return t("authCenter.stepcode.regionCn");
-      if (region === "step_plan_oversea")
-        return t("authCenter.stepcode.regionOversea");
-      return value || null;
+    (v?: string | null) => {
+      const r = stepcodeRegion(v);
+      return r === "step_plan"
+        ? t("authCenter.stepcode.regionCn")
+        : r === "step_plan_oversea"
+          ? t("authCenter.stepcode.regionOversea")
+          : v || null;
     },
     [t],
   );
 }
 
-/**
- * Auth Center action to switch Step Code's active login to a managed account.
- */
-export function useStepcodeAccountSwitch() {
+export function useStepcodeLiveSession(
+  isPolling: boolean,
+  refetchStatus: () => Promise<unknown>,
+  onImported?: (account: ManagedAuthAccount) => void,
+) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const { mutate, isPending } = useMutation({
-    mutationFn: ({ accountId }: { accountId: string; login: string }) =>
-      authApi.authSetDefaultAccount("stepcode_oauth", accountId),
-    onSuccess: (_result, { login }) => {
-      toast.success(
-        t("stepcode.official.switched", {
-          name: login,
-        }),
-        { closeButton: true },
-      );
-    },
-    onError: (error) => {
-      toast.error(
-        t("stepcode.official.switchFailed", {
-          error: extractErrorMessage(error) || String(error),
-        }),
-        { closeButton: true },
-      );
-    },
-    onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: STEPCODE_STATUS_KEY }),
-        queryClient.invalidateQueries({ queryKey: STEPCODE_LIVE_KEY }),
-        queryClient.invalidateQueries({ queryKey: STEPCODE_CURRENT_STATE_KEY }),
-      ]);
-    },
-  });
-  const switchToAccount = useCallback(
-    (accountId: string, login: string) => mutate({ accountId, login }),
-    [mutate],
+  const qc = useQueryClient();
+  const regionLabel = useStepcodeRegionLabel();
+  const invalidate = useCallback(
+    (liveOnly = false) =>
+      invalidateKeys(qc, liveOnly ? [LIVE_KEY] : [LIVE_KEY, STATE_KEY]),
+    [qc],
   );
-  return { switchToAccount, switching: isPending };
+  const { data: live } = useQuery({
+    queryKey: LIVE_KEY,
+    queryFn: stepcodeAccountApi.live,
+    refetchInterval: isPolling ? false : 15_000,
+  });
+  const importCurrent = useMutation({
+    mutationFn: stepcodeAccountApi.importCurrent,
+    onSuccess: async (account) => {
+      toast.success(
+        t("authCenter.stepcode.imported", { login: account.login }),
+      );
+      onImported?.(account);
+      await refetchStatus();
+      await invalidate();
+    },
+    onError: (e) => toast.error(errText(e)),
+  });
+  const liveLogin =
+    [live?.login, regionLabel(live?.profile)].filter(Boolean).join(" · ") ||
+    t("common.unknown");
+  return { live, liveLogin, importCurrent, regionLabel, invalidate };
 }
 
-/**
- * Provider list hook for Step Code Official Step Plan cards.
- */
-export function useStepcodeOfficialCards(enabled: boolean): {
-  state: StepcodeAccountsState;
-  switchAccount: (provider: Provider) => void;
-} {
+function useStepcodeSwitch<T>(
+  mutationFn: (arg: T) => Promise<unknown>,
+  getName: (arg: T) => string,
+) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const status = useQuery({
-    queryKey: STEPCODE_STATUS_KEY,
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: (_res, arg) =>
+      toast.success(t("stepcode.official.switched", { name: getName(arg) }), {
+        closeButton: true,
+      }),
+    onError: (err) =>
+      toast.error(
+        t("stepcode.official.switchFailed", { error: errText(err) }),
+        {
+          closeButton: true,
+        },
+      ),
+    onSettled: () => invalidateKeys(qc, [STATUS_KEY, LIVE_KEY, STATE_KEY]),
+  });
+}
+
+export function useStepcodeAccountSwitch() {
+  const { mutate, isPending } = useStepcodeSwitch(
+    (v: { accountId: string; login: string }) =>
+      authApi.authSetDefaultAccount("stepcode_oauth", v.accountId),
+    (v) => v.login,
+  );
+  return {
+    switchToAccount: useCallback(
+      (accountId: string, login: string) => mutate({ accountId, login }),
+      [mutate],
+    ),
+    switching: isPending,
+  };
+}
+
+export function useStepcodeOfficialCards(enabled: boolean) {
+  const { data, isSuccess, isError } = useQuery({
+    queryKey: STATUS_KEY,
     queryFn: () => authApi.authGetStatus("stepcode_oauth"),
     enabled,
     staleTime: 30_000,
     refetchInterval: enabled ? 15_000 : false,
   });
-
-  const mutation = useMutation({
-    mutationFn: (provider: Provider) =>
-      stepcodeAccountApi.switchProvider(provider.id),
-    onSuccess: (_ok, provider) => {
-      toast.success(
-        t("stepcode.official.switched", {
-          name: provider.name,
-        }),
-        { closeButton: true },
-      );
-    },
-    onError: (error) => {
-      toast.error(
-        t("stepcode.official.switchFailed", {
-          error: extractErrorMessage(error) || String(error),
-        }),
-        { closeButton: true },
-      );
-    },
-    onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: STEPCODE_CURRENT_STATE_KEY }),
-        queryClient.invalidateQueries({ queryKey: STEPCODE_STATUS_KEY }),
-        queryClient.invalidateQueries({ queryKey: STEPCODE_LIVE_KEY }),
-      ]);
-    },
-  });
-
-  const data = status.data;
+  const { mutate, isPending, variables } = useStepcodeSwitch(
+    (p: Provider) => stepcodeAccountApi.switchProvider(p.id),
+    (p) => p.name,
+  );
   const state = useMemo<StepcodeAccountsState>(
     () => ({
-      status: status.isSuccess ? "ready" : status.isError ? "error" : "loading",
+      status: isSuccess ? "ready" : isError ? "error" : "loading",
       currentAccountId: data?.default_account_id ?? null,
-      accounts: (data?.accounts ?? []).map((account) => ({
-        id: account.id,
-        requiresReauth: account.requires_reauth,
+      accounts: (data?.accounts ?? []).map(({ id, requires_reauth }) => ({
+        id,
+        requiresReauth: requires_reauth,
       })),
-      switchingId: mutation.isPending ? mutation.variables?.id : null,
+      switchingId: isPending ? variables?.id : null,
     }),
-    [
-      status.isSuccess,
-      status.isError,
-      data,
-      mutation.isPending,
-      mutation.variables,
-    ],
+    [isSuccess, isError, data, isPending, variables],
   );
-
-  const { mutate } = mutation;
-  const switchAccount = useCallback(
-    (provider: Provider) => mutate(provider),
-    [mutate],
-  );
-  return { state, switchAccount };
+  return {
+    state,
+    switchAccount: useCallback((p: Provider) => mutate(p), [mutate]),
+  };
 }
