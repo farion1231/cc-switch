@@ -177,6 +177,7 @@ export function extractBaseUrlForUsageDetection(
       break;
     case "pi":
     case "omp":
+    case "stepcode":
     case "openclaw":
       raw = settingsConfig.baseUrl;
       break;

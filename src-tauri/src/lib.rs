@@ -61,6 +61,7 @@ pub mod qoder_models;
 mod services;
 mod session_manager;
 mod settings;
+pub mod stepcode_config;
 mod store;
 mod sync_utils;
 #[cfg(test)]
@@ -1057,6 +1058,13 @@ pub fn run() {
                 Ok(_) => log::debug!("○ No Oh My Pi provider changes from native config"),
                 Err(e) => log::warn!("✗ Failed to import Oh My Pi providers: {e}"),
             }
+            match crate::services::provider::import_stepcode_providers_from_live(&app_state) {
+                Ok(count) if count > 0 => {
+                    log::info!("✓ Synced {count} Step Code provider(s) from native config");
+                }
+                Ok(_) => log::debug!("○ No Step Code provider changes from native config"),
+                Err(e) => log::warn!("✗ Failed to import Step Code providers: {e}"),
+            }
             match crate::services::provider::import_zcode_providers_from_live(&app_state) {
                 Ok(count) if count > 0 => {
                     log::info!("✓ Synced {count} ZCode provider(s) from live config");
@@ -1156,6 +1164,7 @@ pub fn run() {
                     crate::app_config::AppType::Mcode,
                     crate::app_config::AppType::WorkBuddy,
                     crate::app_config::AppType::Codebuddy,
+                    crate::app_config::AppType::StepCode,
                 ] {
                     match crate::services::prompt::PromptService::import_from_file_on_first_launch(
                         &app_state,
@@ -1708,6 +1717,8 @@ pub fn run() {
             commands::get_pi_session_discovery,
             // Oh My Pi native provider and session views
             commands::get_omp_current_state,
+            // Step Code native provider state
+            commands::get_stepcode_current_state,
             // Profile management (项目配置方案)
             commands::list_profiles,
             commands::create_profile,

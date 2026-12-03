@@ -165,6 +165,11 @@ fn qoder_install_windows_command(tool: &str) -> String {
 const AGY_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://antigravity.google/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 
+/// Step Code 官方 installer：把预编译二进制与运行时资源放进 `~/.stepcode/bin`
+/// （`STEP_INSTALL_DIR` 可覆盖）。没有 npm 包；更新走 `step update`。
+const STEP_INSTALL_UNIX: &str =
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://static-openapi.stepfun.com/stepcode/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+
 #[cfg(target_os = "windows")]
 const HERMES_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1 | iex";
@@ -175,6 +180,9 @@ const MCODE_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://filecdn.minimax.chat/public/install.ps1 | iex";
 #[cfg(target_os = "windows")]
 const AGY_INSTALL_WINDOWS_SCRIPT: &str = "irm https://antigravity.google/cli/install.ps1 | iex";
+#[cfg(target_os = "windows")]
+const STEP_INSTALL_WINDOWS_SCRIPT: &str =
+    "irm https://static-openapi.stepfun.com/stepcode/install.ps1 | iex";
 #[cfg(target_os = "windows")]
 const CODEX_INSTALL_WINDOWS_SCRIPT: &str = "irm https://chatgpt.com/codex/install.ps1 | iex";
 
@@ -210,6 +218,14 @@ fn agy_install_windows_command() -> String {
     format!(
         "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
         powershell_encoded_command(AGY_INSTALL_WINDOWS_SCRIPT)
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn step_install_windows_command() -> String {
+    format!(
+        "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(STEP_INSTALL_WINDOWS_SCRIPT)
     )
 }
 
@@ -474,6 +490,22 @@ fn tool_action_shell_command_for_shell(
             #[cfg(not(target_os = "windows"))]
             (ToolLifecycleAction::Install, LifecycleCommandShell::WindowsBatch) => return None,
             (ToolLifecycleAction::Update, _) => "agy update".to_string(),
+        });
+    }
+
+    // Step Code 没有 npm 包，官方分发仅提供原生二进制与 `step update` 自升级。
+    if tool == "step" {
+        return Some(match (action, shell) {
+            (ToolLifecycleAction::Install, LifecycleCommandShell::Posix) => {
+                STEP_INSTALL_UNIX.to_string()
+            }
+            #[cfg(target_os = "windows")]
+            (ToolLifecycleAction::Install, LifecycleCommandShell::WindowsBatch) => {
+                step_install_windows_command()
+            }
+            #[cfg(not(target_os = "windows"))]
+            (ToolLifecycleAction::Install, LifecycleCommandShell::WindowsBatch) => return None,
+            (ToolLifecycleAction::Update, _) => "step update".to_string(),
         });
     }
 
@@ -1268,6 +1300,57 @@ fn package_manager_anchored_command_from_paths(
 ///    Codex 的 self-update 只在部分 release 可用,所以保留 npm/brew/bun/volta fallback。
 /// ⑤ 不支持官方自升级的 npm 全局包(例如 Gemini CLI，以及非 native 的 Grok Build) → 锚定到
 ///    "那处 bin 目录的 npm"。
+fn step_custom_install_dir(bin_path: &str, real_target: &str) -> Option<String> {
+    let real = match real_target.strip_prefix(r"\\?\UNC\") {
+        Some(unc) => format!(r"\\{unc}"),
+        None => real_target
+            .strip_prefix(r"\\?\")
+            .unwrap_or(real_target)
+            .to_string(),
+    };
+    let dir = parent_dir(&real);
+    let dir = if dir.is_empty() {
+        parent_dir(bin_path)
+    } else {
+        dir
+    };
+    if dir.is_empty() {
+        return None;
+    }
+    let normalized = dir.replace('\\', "/").to_ascii_lowercase();
+    let is_default = normalized.ends_with("/.stepcode/bin") || normalized == ".stepcode/bin";
+    (!is_default).then_some(dir)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn step_anchored_update_command(bin_path: &str, real_target: &str) -> Option<String> {
+    let update = anchored_official_update_command("step", bin_path)?;
+    match step_custom_install_dir(bin_path, real_target) {
+        Some(custom_dir) => Some(format!(
+            "STEP_INSTALL_DIR={} {update}",
+            shell_single_quote(&custom_dir)
+        )),
+        None => Some(update),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn step_anchored_update_command(bin_path: &str, real_target: &str) -> Option<String> {
+    let update = anchored_official_update_command("step", bin_path)?;
+    let Some(custom_dir) = step_custom_install_dir(bin_path, real_target) else {
+        return Some(update);
+    };
+    let script = format!(
+        "$env:STEP_INSTALL_DIR = '{}'; & '{}' update; exit $LASTEXITCODE",
+        custom_dir.replace('\'', "''"),
+        bin_path.replace('\'', "''")
+    );
+    Some(format!(
+        "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(&script)
+    ))
+}
+
 #[cfg(not(target_os = "windows"))]
 pub(super) fn anchored_command_from_paths(
     tool: &str,
@@ -1279,6 +1362,9 @@ pub(super) fn anchored_command_from_paths(
     // Antigravity 原生二进制自升级（Homebrew cask 也标了 auto_updates，`brew upgrade` 默认跳过它）。
     if tool == "hermes" || tool == "agy" {
         return anchored_official_update_command(tool, bin_path);
+    }
+    if tool == "step" {
+        return step_anchored_update_command(bin_path, real_target);
     }
     // Qoder 原生安装（不在 node_modules 里）用 CLI 自己的 update；npm 安装照常锚定到那处 npm
     if matches!(tool, "qoder" | "qodercn")
@@ -1427,6 +1513,9 @@ pub(super) fn anchored_command_from_paths(
     // Antigravity 原生二进制自升级（Homebrew cask 也标了 auto_updates，`brew upgrade` 默认跳过它）。
     if tool == "hermes" || tool == "agy" {
         return anchored_official_update_command(tool, bin_path);
+    }
+    if tool == "step" {
+        return step_anchored_update_command(bin_path, real_target);
     }
     // Qoder 原生安装（不在 node_modules 里）用 CLI 自己的 update；npm 安装照常锚定到那处 npm
     if matches!(tool, "qoder" | "qodercn")
@@ -1653,6 +1742,7 @@ fn posix_install_command_for(tool: &str) -> String {
         "omp" => OMP_INSTALL_UNIX.to_string(),
         "agy" => AGY_INSTALL_UNIX.to_string(),
         "qoder" | "qodercn" => qoder_install_unix(tool),
+        "step" => STEP_INSTALL_UNIX.to_string(),
         _ => static_fallback_command_for(tool, ToolLifecycleAction::Install),
     }
 }
@@ -1834,7 +1924,7 @@ mod tests {
             #[cfg(target_os = "windows")]
             let shell = LifecycleCommandShell::WindowsBatch;
 
-            if !prefers_official_update(id, shell) && !matches!(id, "hermes" | "agy") {
+            if !prefers_official_update(id, shell) && !matches!(id, "hermes" | "agy" | "step") {
                 assert!(
                     !update.starts_with(&format!("{id} update"))
                         && !update.starts_with(&format!("{id} upgrade")),
@@ -2030,6 +2120,86 @@ mod tests {
             .as_deref(),
             Some(format!("codebuddy update || call {npm}").as_str())
         );
+    }
+
+    #[test]
+    fn step_lifecycle_commands_use_official_installer_and_preserve_custom_install_dir() {
+        let requested = vec!["unsupported".to_string(), "step".to_string()];
+        assert_eq!(normalize_requested_tools(&requested), vec!["step"]);
+
+        let spec = tool_spec("step");
+        assert_eq!(spec.display_name, "Step Code");
+        assert_eq!(spec.npm_package, None);
+        assert_eq!(spec.npm_install_command(), None);
+        assert_eq!(spec.official_update_args, Some("update"));
+
+        let posix_install = posix_install_command_for("step");
+        assert_eq!(posix_install, STEP_INSTALL_UNIX);
+        assert!(posix_install.contains("https://static-openapi.stepfun.com/stepcode/install.sh"));
+        assert!(!posix_install.contains("npm"));
+
+        for shell in [
+            LifecycleCommandShell::Posix,
+            LifecycleCommandShell::WindowsBatch,
+        ] {
+            let update =
+                tool_action_shell_command_for_shell("step", ToolLifecycleAction::Update, shell);
+            assert_eq!(update.as_deref(), Some("step update"));
+        }
+
+        // Default install dirs do not inject STEP_INSTALL_DIR; custom dirs preserve it.
+        assert_eq!(
+            step_custom_install_dir(
+                "/Users/me/.stepcode/bin/step",
+                "/Users/me/.stepcode/bin/step"
+            ),
+            None
+        );
+        assert_eq!(
+            step_custom_install_dir("/Users/me/.local/bin/step", "/Users/me/.stepcode/bin/step"),
+            None
+        );
+        assert_eq!(
+            step_custom_install_dir(
+                r"C:\Users\me\.stepcode\bin\step.exe",
+                r"\\?\C:\Users\me\.stepcode\bin\step.exe"
+            ),
+            None
+        );
+        assert_eq!(
+            step_custom_install_dir("/opt/stepcode/bin/step", "/opt/stepcode/bin/step").as_deref(),
+            Some("/opt/stepcode/bin")
+        );
+        assert_eq!(
+            step_custom_install_dir(
+                r"D:\tools\stepcode\step.exe",
+                r"\\?\D:\tools\stepcode\step.exe"
+            )
+            .as_deref(),
+            Some(r"D:\tools\stepcode")
+        );
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert_eq!(
+                anchored_command_from_paths(
+                    "step",
+                    "/Users/me/.stepcode/bin/step",
+                    "/Users/me/.stepcode/bin/step"
+                )
+                .as_deref(),
+                Some("/Users/me/.stepcode/bin/step update")
+            );
+            assert_eq!(
+                anchored_command_from_paths(
+                    "step",
+                    "/opt/stepcode/bin/step",
+                    "/opt/stepcode/bin/step"
+                )
+                .as_deref(),
+                Some("STEP_INSTALL_DIR='/opt/stepcode/bin' /opt/stepcode/bin/step update")
+            );
+        }
     }
 
     #[test]
@@ -2250,6 +2420,24 @@ mod tests {
                 Some(expected_codex.as_str())
             );
             assert!(!codex.contains("npm"), "{codex}");
+
+            let step_default = r"C:\Users\me\.stepcode\bin\step.exe";
+            assert_eq!(
+                anchored_command_from_paths("step", step_default, step_default).as_deref(),
+                Some(r"C:\Users\me\.stepcode\bin\step.exe update")
+            );
+            let step_custom = r"C:\Users\o'brien\step tools\step.exe";
+            let step_custom_real = r"\\?\C:\Users\o'brien\step tools\step.exe";
+            let step_cmd =
+                anchored_command_from_paths("step", step_custom, step_custom_real).unwrap();
+            let expected_step = powershell_encoded_command(
+                "$env:STEP_INSTALL_DIR = 'C:\\Users\\o''brien\\step tools'; & 'C:\\Users\\o''brien\\step tools\\step.exe' update; exit $LASTEXITCODE",
+            );
+            assert_eq!(
+                step_cmd.split_once("-EncodedCommand ").map(|(_, e)| e),
+                Some(expected_step.as_str())
+            );
+            assert!(!step_cmd.contains("npm"), "{step_cmd}");
         }
 
         #[test]

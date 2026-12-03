@@ -475,6 +475,12 @@ fn known_native_install(tool: &str, inst: &ToolInstallation) -> bool {
         }
         // Official install.sh (`~/.local/bin`) / install.ps1 (`%LOCALAPPDATA%\omp`) targets.
         "omp" => normalized.ends_with("/.local/bin/omp") || normalized.ends_with("/omp/omp.exe"),
+        // Official install.sh / install.ps1 targets (`~/.stepcode/bin/step[.exe]`).
+        // Remove only the binary so `~/.stepcode/` configs, credentials, and sessions stay intact.
+        "step" => {
+            normalized.ends_with("/.stepcode/bin/step")
+                || normalized.ends_with("/.stepcode/bin/step.exe")
+        }
         _ => false,
     }
 }
@@ -1286,6 +1292,8 @@ mod tests {
             ("opencode", ".opencode/bin/opencode"),
             ("agy", ".local/bin/agy"),
             ("agy", "AppData/Local/agy/bin/agy.exe"),
+            ("step", ".stepcode/bin/step"),
+            ("step", ".stepcode/bin/step.exe"),
         ] {
             let path = temp.path().join(binary);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1846,5 +1854,72 @@ mod tests {
                 assert!(!removed.exists());
             }
         }
+    }
+
+    #[test]
+    fn step_native_uninstall_removes_only_binary_and_preserves_user_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join(".stepcode");
+        let bin = root.join("bin");
+        let agent = root.join("agent");
+        let sessions = agent.join("sessions");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&sessions).unwrap();
+
+        let binary_name = if cfg!(target_os = "windows") {
+            "step.exe"
+        } else {
+            "step"
+        };
+        let binary = bin.join(binary_name);
+        let magic: &[u8] = if cfg!(target_os = "windows") {
+            b"MZ\x90\x00"
+        } else {
+            b"\x7fELF"
+        };
+        std::fs::write(&binary, magic).unwrap();
+
+        let models = agent.join("models.json");
+        let auth = agent.join("auth.json");
+        let settings = agent.join("settings.json");
+        let session = sessions.join("s1.jsonl");
+        std::fs::write(&models, "{}").unwrap();
+        std::fs::write(&auth, r#"{"token":"secret"}"#).unwrap();
+        std::fs::write(&settings, "{}").unwrap();
+        std::fs::write(&session, "{}\n").unwrap();
+
+        let inst = installation(&binary);
+        assert!(known_native_install("step", &inst));
+        let (plan, removals) = plan_and_removals("step", &inst).unwrap();
+        assert!(plan.native);
+        assert_eq!(
+            removals,
+            vec![PathBuf::from(&inst.path), inst.real.clone()]
+                .into_iter()
+                .fold(Vec::new(), |mut acc, p| {
+                    if !acc.contains(&p) {
+                        acc.push(p);
+                    }
+                    acc
+                })
+        );
+
+        remove_native_files(&inst, &removals).unwrap();
+        assert!(!binary.exists());
+        for kept in [&models, &auth, &settings, &session] {
+            assert!(kept.exists(), "must preserve {}", kept.display());
+        }
+
+        // Unrelated `step` binary outside `~/.stepcode/bin` (e.g. Smallstep CLI) and shell wrappers are rejected.
+        let foreign = temp.path().join("usr/local/bin").join(binary_name);
+        std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+        std::fs::write(&foreign, magic).unwrap();
+        assert!(!known_native_install("step", &installation(&foreign)));
+        assert!(plan_for_install("step", &installation(&foreign)).is_err());
+
+        let wrapper = bin.join(binary_name);
+        std::fs::write(&wrapper, "#!/bin/sh\necho wrapper\n").unwrap();
+        assert!(!known_native_install("step", &installation(&wrapper)));
+        assert!(plan_for_install("step", &installation(&wrapper)).is_err());
     }
 }

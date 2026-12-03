@@ -1317,7 +1317,8 @@
     "workbuddy": "WorkBuddy",
     "copilot": "Copilot CLI",
     "agy": "Antigravity",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -4569,7 +4570,8 @@
       "mcode": "Устанавливается официальным скриптом, при неудаче — через npm",
       "agy": "Устанавливается официальным скриптом",
       "omp": "Устанавливается официальным скриптом",
-      "copilot": "Устанавливается через npm"
+      "copilot": "Устанавливается через npm",
+      "step": "Устанавливается официальным скриптом"
     }
   },
   "appPage": {
@@ -5806,5 +5808,32 @@
     "useAccount": "Использовать этот аккаунт",
     "useAfterSave": "После сохранения использовать модель этого провайдера по умолчанию",
     "vision": "Ввод изображений"
+  },
+  "stepcode": {
+    "empty": {
+      "title": "Пока нет провайдеров с API-ключом",
+      "description": "Нажмите + в правом верхнем углу, чтобы добавить пресет или своего провайдера."
+    },
+    "provider": {
+      "enabled": "Включён в Step Code",
+      "enableFailed": "Не удалось включить этого провайдера в Step Code",
+      "removed": "Удалён из Step Code"
+    },
+    "current": {
+      "readFailed": "Не удалось прочитать конфигурацию провайдеров Step Code",
+      "stateUnavailableHint": "Изменение провайдеров отключено, пока CC Switch не сможет прочитать конфигурацию провайдеров Step Code."
+    },
+    "errors": {
+      "fileTooLarge": "Конфигурация Step Code превышает лимит 1 МиБ.",
+      "externalChange": "Конфигурация Step Code изменена вне CC Switch. Обновите и повторите попытку.",
+      "rollbackConflict": "Не удалось сохранить данные в базу, а конфигурация Step Code при этом изменена извне. Восстановите её вручную.",
+      "invalidMcp": "Некорректный MCP TOML Step Code. Проверьте [mcp.servers] в ~/.stepcode/config.toml.",
+      "invalidJson": "Некорректный models.json Step Code. Корень и providers должны быть объектами JSON.",
+      "invalidProvider": "Некорректный провайдер Step Code. Проверьте обязательные поля, формат API и типы полей.",
+      "duplicateProvider": "Провайдер Step Code с таким идентификатором уже существует.",
+      "reservedStepKey": "Идентификатор «step» зарезервирован для встроенного провайдера Step Code. Используйте другой идентификатор.",
+      "renameProvider": "Идентификаторы провайдеров Step Code нельзя переименовывать.",
+      "providerMissing": "Этот провайдер Step Code больше не сохранён."
+    }
   }
 }

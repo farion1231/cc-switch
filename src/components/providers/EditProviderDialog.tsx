@@ -250,6 +250,7 @@ export function EditProviderDialog({
         appId === "kimi" ||
         appId === "dsh" ||
         appId === "omp" ||
+        appId === "stepcode" ||
         appId === "copilot" ||
         appId === "workbuddy" ||
         appId === "codebuddy" ||
@@ -422,7 +423,7 @@ export function EditProviderDialog({
       }
       backLabel={t("provider.backToList")}
       onClose={handlePanelClose}
-      contentClassName={appId === "pi" ? "pb-0 pt-4" : "pt-4"}
+      contentClassName={appHas(appId, "piFamily") ? "pb-0 pt-4" : "pt-4"}
       footer={
         <>
           <Button

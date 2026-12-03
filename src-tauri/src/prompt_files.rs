@@ -26,6 +26,9 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
             "This app does not support Prompts",
         ));
     }
+    if matches!(app, AppType::StepCode) {
+        return crate::stepcode_config::get_stepcode_prompts_file();
+    }
 
     let base_dir: PathBuf = match app {
         AppType::Claude => get_base_dir_with_fallback(get_claude_settings_path(), ".claude"),
@@ -55,7 +58,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         // Qoder CLI 读数据目录下的 AGENTS.md，国际版 / 国内版各一个，按设置里选的版本。
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
-        AppType::ClaudeDesktop => unreachable!("handled above"),
+        AppType::ClaudeDesktop | AppType::StepCode => unreachable!("handled above"),
     };
 
     let filename = match app {
@@ -74,7 +77,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::Copilot => "copilot-instructions.md",
         AppType::WorkBuddy => "MEMORY.md",
         AppType::ZCode | AppType::Qoder => "AGENTS.md",
-        AppType::ClaudeDesktop => unreachable!("handled above"),
+        AppType::ClaudeDesktop | AppType::StepCode => unreachable!("handled above"),
     };
 
     Ok(base_dir.join(filename))
@@ -146,6 +149,22 @@ mod tests {
     fn pi_prompt_file_uses_agents_md() {
         let path = prompt_file_path(&AppType::Pi).expect("Pi prompt path");
 
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("AGENTS.md")
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn stepcode_prompt_file_uses_stepcode_prompts_file() {
+        let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+        let path = prompt_file_path(&AppType::StepCode).expect("Step Code prompt path");
+
+        assert_eq!(
+            path,
+            crate::stepcode_config::get_stepcode_prompts_file().unwrap()
+        );
         assert_eq!(
             path.file_name().and_then(|name| name.to_str()),
             Some("AGENTS.md")

@@ -44,7 +44,10 @@ pub(crate) mod copilot;
 pub(crate) mod kimi;
 pub(crate) mod mcode;
 pub(crate) mod pi;
+pub(crate) mod stepcode;
 pub(crate) mod workbuddy;
 pub(crate) mod zcode;
 
 pub mod qoder;
+
+pub use stepcode::{import_from_stepcode, remove_server_from_stepcode};

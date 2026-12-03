@@ -1265,8 +1265,7 @@ function App() {
       activeApp === "openclaw" ||
       activeApp === "hermes" ||
       activeApp === "zcode" ||
-      activeApp === "pi" ||
-      activeApp === "omp"
+      appHas(activeApp, "piFamily")
     ) {
       let liveProviderIds: string[] = [];
       try {
@@ -1294,10 +1293,7 @@ function App() {
                   : (
                       await queryClient.ensureQueryData({
                         queryKey: [activeApp, "currentState"],
-                        queryFn: () =>
-                          piApi.getCurrentState(
-                            activeApp === "omp" ? "omp" : "pi",
-                          ),
+                        queryFn: () => piApi.getCurrentState(activeApp),
                       })
                     ).enabledProviderIds;
       } catch (error) {

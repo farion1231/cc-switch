@@ -473,6 +473,7 @@ impl SkillService {
             AppType::Copilot,
             AppType::WorkBuddy,
             AppType::Codebuddy,
+            AppType::StepCode,
         ] {
             if skill.apps.is_enabled_for(&app) {
                 let destination =
@@ -496,7 +497,8 @@ impl SkillService {
             || skill.apps.dsh
             || skill.apps.copilot
             || skill.apps.workbuddy
-            || skill.apps.codebuddy)
+            || skill.apps.codebuddy
+            || skill.apps.stepcode)
         {
             Self::replace_dir_staged(&source, &dest)?;
         }
@@ -509,6 +511,7 @@ impl SkillService {
             || skill.apps.copilot
             || skill.apps.workbuddy
             || skill.apps.codebuddy
+            || skill.apps.stepcode
         {
             &source
         } else {
@@ -556,6 +559,7 @@ impl SkillService {
             || skill.apps.copilot
             || skill.apps.workbuddy
             || skill.apps.codebuddy
+            || skill.apps.stepcode
         {
             Self::update_managed_skill_files(
                 &source,
@@ -570,6 +574,7 @@ impl SkillService {
                     AppType::Copilot,
                     AppType::WorkBuddy,
                     AppType::Codebuddy,
+                    AppType::StepCode,
                 ]
                 .iter()
                 .filter(|app| skill.apps.is_enabled_for(app))
@@ -610,6 +615,7 @@ impl SkillService {
                     | AppType::Copilot
                     | AppType::WorkBuddy
                     | AppType::Codebuddy
+                    | AppType::StepCode
             ) {
                 continue;
             }

@@ -1317,7 +1317,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -4571,7 +4572,8 @@
       "mcode": "公式インストールスクリプトで入れ、失敗したら npm を使います",
       "agy": "公式インストールスクリプトでインストール",
       "copilot": "npm でインストール",
-      "omp": "公式インストールスクリプトでインストール"
+      "omp": "公式インストールスクリプトでインストール",
+      "step": "公式インストールスクリプトでインストール"
     }
   },
   "appPage": {
@@ -5808,5 +5810,32 @@
     "useAccount": "このアカウントを使用",
     "useAfterSave": "Use this provider’s default model after saving",
     "vision": "画像入力"
+  },
+  "stepcode": {
+    "empty": {
+      "title": "API キープロバイダーはまだありません",
+      "description": "右上の + から、プリセットまたはカスタムプロバイダーを追加できます。"
+    },
+    "provider": {
+      "enabled": "Step Code で有効にしました",
+      "enableFailed": "Step Code でこのプロバイダーを有効にできませんでした",
+      "removed": "Step Code から削除しました"
+    },
+    "current": {
+      "readFailed": "Step Code のプロバイダー設定を読み込めません",
+      "stateUnavailableHint": "CC Switch が Step Code のプロバイダー設定を読み込むまで、プロバイダーの変更は無効です。"
+    },
+    "errors": {
+      "fileTooLarge": "Step Code の設定が 1 MiB の上限を超えています。",
+      "externalChange": "Step Code の設定が外部で変更されました。更新して再試行してください。",
+      "rollbackConflict": "データベース保存に失敗し、Step Code の設定も外部で変更されました。手動で復元してください。",
+      "invalidMcp": "Step Code の MCP TOML が無効です。~/.stepcode/config.toml の [mcp.servers] を確認してください。",
+      "invalidJson": "Step Code の models.json が無効です。ルートと providers は JSON オブジェクトである必要があります。",
+      "invalidProvider": "Step Code のプロバイダ設定が無効です。必須項目、API 形式、値の型を確認してください。",
+      "duplicateProvider": "この Step Code プロバイダキーは既に存在します。",
+      "reservedStepKey": "「step」は Step Code の組み込みプロバイダ用に予約されています。別のプロバイダキーを使用してください。",
+      "renameProvider": "Step Code プロバイダキーは変更できません。",
+      "providerMissing": "この Step Code プロバイダは保存済みリストにありません。"
+    }
   }
 }

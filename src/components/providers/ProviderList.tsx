@@ -184,7 +184,7 @@ export function ProviderList({
     error: piCurrentStateError,
   } = usePiCurrentState(
     appHas(appId, "piFamily"),
-    appId === "omp" ? "omp" : "pi",
+    appHas(appId, "piFamily") ? appId : "pi",
   );
   const isPiStateReady = !appHas(appId, "piFamily") || isPiCurrentStateSuccess;
   // WorkBuddy 官方登录卡：有这种卡时才去读账号和运行状态
@@ -231,6 +231,7 @@ export function ProviderList({
           return zcodeLiveIds?.includes(provider.id) ?? false;
         case "pi":
         case "omp":
+        case "stepcode":
           return isPiStateReady
             ? (piCurrentState?.enabledProviderIds.includes(provider.id) ??
                 false)

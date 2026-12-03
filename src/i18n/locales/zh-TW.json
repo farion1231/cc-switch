@@ -1317,7 +1317,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -4571,7 +4572,8 @@
       "mcode": "安裝時執行官方安裝腳本，失敗時改用 npm",
       "agy": "安裝時執行官方安裝腳本",
       "copilot": "透過 npm 安裝",
-      "omp": "安裝時執行官方安裝腳本"
+      "omp": "安裝時執行官方安裝腳本",
+      "step": "安裝時執行官方安裝腳本"
     }
   },
   "appPage": {
@@ -5808,5 +5810,32 @@
     "useAccount": "使用此帳號",
     "useAfterSave": "保存后将此供应商的默认模型设为当前模型",
     "vision": "圖片輸入"
+  },
+  "stepcode": {
+    "empty": {
+      "title": "尚未新增 API Key 供應商",
+      "description": "點擊右上角的 +，從預設或自訂設定新增供應商。"
+    },
+    "provider": {
+      "enabled": "已在 Step Code 中啟用",
+      "enableFailed": "無法在 Step Code 中啟用此供應商",
+      "removed": "已從 Step Code 移除"
+    },
+    "current": {
+      "readFailed": "無法讀取 Step Code 供應商設定",
+      "stateUnavailableHint": "CC Switch 讀取到 Step Code 供應商設定前，供應商變更會暫時停用。"
+    },
+    "errors": {
+      "fileTooLarge": "Step Code 設定超過 1 MiB 大小限制。",
+      "externalChange": "Step Code 設定已被其他程式修改，請重新整理後重試。",
+      "rollbackConflict": "資料庫儲存失敗，且 Step Code 設定已被其他程式修改，請手動還原。",
+      "invalidMcp": "Step Code MCP TOML 格式無效，請檢查 ~/.stepcode/config.toml 中的 [mcp.servers]。",
+      "invalidJson": "Step Code models.json 無效，根節點和 providers 必須為 JSON 物件。",
+      "invalidProvider": "Step Code 供應商設定無效，請檢查必填欄位、API 格式和欄位類型。",
+      "duplicateProvider": "此 Step Code 供應商識別碼已存在。",
+      "reservedStepKey": "「step」為 Step Code 內建供應商保留識別碼，請改用其他供應商識別碼。",
+      "renameProvider": "Step Code 供應商識別碼不能重新命名。",
+      "providerMissing": "此 Step Code 供應商已不在儲存的清單中。"
+    }
   }
 }

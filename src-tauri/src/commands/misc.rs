@@ -265,7 +265,7 @@ impl ToolSpec {
 static UNKNOWN_TOOL: ToolSpec = ToolSpec::not_on_npm("", "Unknown");
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 17] = [
+static TOOLS: [ToolSpec; 18] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -305,6 +305,7 @@ static TOOLS: [ToolSpec; 17] = [
     // `qoderEdition` 只管其中一个。新装走官方原生 installer；旧的 npm 安装照常锚定升级。
     ToolSpec::npm("qoder", "Qoder CLI", "@qoder-ai/qodercli").official_update("update"),
     ToolSpec::npm("qodercn", "Qoder CLI CN", "@qodercn-ai/qoderclicn").official_update("update"),
+    ToolSpec::not_on_npm("step", "Step Code").official_update("update"),
 ];
 
 /// 工具 ID 对应的可执行文件名。Qoder 的 `qoder` / `qodercn` 是和 IDE 共用的分发器，
@@ -1123,10 +1124,10 @@ pub(crate) fn tool_runs_in_wsl(tool: &str) -> bool {
 
 #[cfg(target_os = "windows")]
 pub(super) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
-    let app = known_tool(tool)?
-        .id
-        .parse::<crate::app_config::AppType>()
-        .ok()?;
+    let app = match known_tool(tool)?.id {
+        "step" => crate::app_config::AppType::StepCode,
+        id => id.parse::<crate::app_config::AppType>().ok()?,
+    };
     let override_dir = crate::settings::get_override_dir(&app)?;
 
     wsl_distro_from_path(&override_dir)

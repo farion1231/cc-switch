@@ -389,6 +389,18 @@ export const handlers = [
       defaultProviderId: null,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_omp_current_state`, () =>
+    success({
+      enabledProviderIds: [],
+      defaultProviderId: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_stepcode_current_state`, () =>
+    success({
+      enabledProviderIds: [],
+      defaultProviderId: null,
+    }),
+  ),
 
   // Proxy status (for SettingsPage / ProxyPanel hooks)
   http.post(`${TAURI_ENDPOINT}/get_proxy_status`, () =>

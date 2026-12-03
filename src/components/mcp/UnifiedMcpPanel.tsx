@@ -120,6 +120,7 @@ const IMPORT_SOURCE_FILES: Record<
     file: "~/.qoder/settings.json",
     noteKey: "mcpPage.import.qoderNote",
   },
+  stepcode: { file: "~/.stepcode/config.toml" },
 };
 
 /** 先写配置文件、成功后才入库的应用：写失败时开关没变，重试要逐行重写 */
@@ -135,6 +136,7 @@ const WRITE_THEN_SAVE_APPS: ReadonlySet<AppIdWith<"mcp">> = new Set([
   "copilot",
   "zcode",
   "qoder",
+  "stepcode",
 ]);
 
 /** 写入失败：记下想要的状态，「重试」按这个值再写一次 */

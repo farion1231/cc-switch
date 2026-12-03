@@ -1317,7 +1317,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -4571,7 +4572,8 @@
       "mcode": "공식 스크립트로 설치하며, 실패하면 npm을 사용합니다",
       "agy": "공식 스크립트로 설치",
       "copilot": "npm으로 설치",
-      "omp": "공식 스크립트로 설치"
+      "omp": "공식 스크립트로 설치",
+      "step": "공식 스크립트로 설치"
     }
   },
   "appPage": {
@@ -5808,5 +5810,32 @@
     "useAccount": "이 계정 사용",
     "useAfterSave": "저장 후 이 공급자의 기본 모델 사용",
     "vision": "이미지 입력"
+  },
+  "stepcode": {
+    "empty": {
+      "title": "아직 API 키 공급자가 없습니다.",
+      "description": "프리셋 또는 사용자 지정 공급자를 추가하려면 오른쪽 상단에 있는 + 버튼을 사용하세요."
+    },
+    "provider": {
+      "enabled": "Step Code에서 활성화됨",
+      "enableFailed": "Step Code에서 이 공급자를 활성화할 수 없습니다.",
+      "removed": "Step Code에서 제거됨"
+    },
+    "current": {
+      "readFailed": "Step Code의 공급자 설정을 읽을 수 없습니다.",
+      "stateUnavailableHint": "CC Switch가 Step Code의 공급자 설정을 읽을 수 있을 때까지 공급자 변경은 비활성화됩니다."
+    },
+    "errors": {
+      "fileTooLarge": "Step Code 설정이 크기 제한인 1 MiB를 초과합니다.",
+      "externalChange": "다른 프로그램에서 Step Code 설정을 변경했습니다. 새로 고침한 후 다시 시도하세요.",
+      "rollbackConflict": "데이터베이스 저장에 실패했으며, 다른 프로그램에서 Step Code 설정을 변경했습니다. 설정을 수동으로 복구하세요.",
+      "invalidMcp": "Step Code MCP TOML 형식이 올바르지 않습니다. ~/.stepcode/config.toml의 [mcp.servers]를 확인하세요.",
+      "invalidJson": "Step Code models.json 형식이 올바르지 않습니다. 루트와 providers는 JSON 객체여야 합니다.",
+      "invalidProvider": "Step Code 공급자 설정이 올바르지 않습니다. 필수 필드, API 형식 및 필드 유형을 확인하세요.",
+      "duplicateProvider": "이 Step Code 공급자 키가 이미 존재합니다.",
+      "reservedStepKey": "\"step\"은 Step Code 기본 제공 공급자용 예약 키입니다. 다른 공급자 키를 사용하세요.",
+      "renameProvider": "Step Code 공급자 키는 변경할 수 없습니다.",
+      "providerMissing": "이 Step Code 공급자는 더 이상 저장된 목록에 없습니다."
+    }
   }
 }

@@ -209,6 +209,21 @@ fn mcode_extra_search_paths(
     paths.into_iter().collect()
 }
 
+/// Step Code 官方 installer 默认把二进制放到 `~/.stepcode/bin`（`STEP_INSTALL_DIR` 可覆盖）。
+/// Unix 与 Windows 两侧二进制均直接放在该目录下；installer 只修改 shell rc / 用户 PATH，
+/// GUI 进程继承的旧 PATH 看不到，故显式排在通用目录与 PATH 前面。
+fn step_extra_search_paths(
+    home: &Path,
+    step_install_dir: Option<std::ffi::OsString>,
+) -> Vec<std::path::PathBuf> {
+    let mut paths = IndexSet::new();
+    push_env_single_dir(&mut paths, step_install_dir);
+    if !home.as_os_str().is_empty() {
+        push_unique_path(&mut paths, home.join(".stepcode").join("bin"));
+    }
+    paths.into_iter().collect()
+}
+
 /// PATHEXT 里 `.CMD` 是否排在 `.EXE` 之前。未设置或两者都不在时按 Windows 默认
 /// （`.EXE` 在前）处理。
 #[cfg(any(target_os = "windows", test))]
@@ -271,7 +286,9 @@ pub(super) fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::pat
     #[cfg(not(target_os = "windows"))]
     {
         let candidate = dir.join(tool);
-        if is_vscode_copilot_shim_launcher(tool, &candidate) {
+        if is_vscode_copilot_shim_launcher(tool, &candidate)
+            || is_foreign_smallstep_formula(tool, &candidate)
+        {
             return Vec::new();
         }
         vec![candidate]
@@ -505,6 +522,12 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
     }
     if tool == "mcode" {
         let extra_paths = mcode_extra_search_paths(&home, std::env::var_os("MCODE_INSTALL_DIR"));
+        for path in extra_paths {
+            push_unique_path(&mut search_paths, path);
+        }
+    }
+    if tool == "step" {
+        let extra_paths = step_extra_search_paths(&home, std::env::var_os("STEP_INSTALL_DIR"));
         for path in extra_paths {
             push_unique_path(&mut search_paths, path);
         }
@@ -790,6 +813,22 @@ fn is_vscode_copilot_shim_launcher(tool: &str, path: &Path) -> bool {
             || std::fs::canonicalize(path).is_ok_and(|real| is_vscode_copilot_shim(tool, &real)))
 }
 
+/// Homebrew's `step` formula is Smallstep CLI (`smallstep/cli`), not Step Code.
+#[cfg(not(target_os = "windows"))]
+fn is_foreign_smallstep_formula(tool: &str, path: &Path) -> bool {
+    tool == "step"
+        && [Some(path.to_path_buf()), std::fs::canonicalize(path).ok()]
+            .into_iter()
+            .flatten()
+            .any(|candidate| {
+                candidate
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_ascii_lowercase()
+                    .contains("/cellar/step/")
+            })
+}
+
 /// OpenCode Desktop has shipped both root-level and Electron `resources/` CLI sidecars.
 /// Some Electron releases omitted the sidecar; `resources/app.asar` still identifies the
 /// Desktop bundle, so skip its GUI instead of probing `opencode.exe` with `--version`.
@@ -943,6 +982,8 @@ pub(super) fn probe_path_default_version(tool: &str) -> ShellProbe {
                 let raw = if stdout.is_empty() { &stderr } else { &stdout };
                 if raw.is_empty() {
                     ShellProbe::FoundButFailed(silent_version_probe_detail(out.status))
+                } else if is_foreign_tool_version_output(tool, raw) {
+                    ShellProbe::NotFound(NOT_INSTALLED.to_string())
                 } else {
                     ShellProbe::Found(extract_version(raw))
                 }
@@ -1020,6 +1061,9 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf
             if out.status.success() {
                 let raw = if stdout.is_empty() { &stderr } else { &stdout };
                 if !raw.is_empty() {
+                    if is_foreign_tool_version_output(tool, raw) {
+                        continue;
+                    }
                     return ShellProbe::Found(extract_version(raw));
                 }
                 silent_diagnostic.get_or_insert_with(|| silent_version_probe_detail(out.status));
@@ -1341,7 +1385,10 @@ pub(super) fn resolve_path_default_entry(
     let Some(real) = std::fs::canonicalize(&launcher).ok() else {
         return Ok(None);
     };
-    if is_vscode_copilot_shim(tool, &launcher) || is_vscode_copilot_shim(tool, &real) {
+    if is_vscode_copilot_shim(tool, &launcher)
+        || is_vscode_copilot_shim(tool, &real)
+        || is_foreign_smallstep_formula(tool, &real)
+    {
         return Ok(None);
     }
     Ok(Some(ResolvedPathDefault { launcher, real }))
@@ -1604,7 +1651,7 @@ pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> 
 
     located
         .into_iter()
-        .map(|install| {
+        .filter_map(|install| {
             // 探测时把入口所在目录前置到 PATH（mise shim 换成真身后就是真身的 bin 目录：
             // `#!/usr/bin/env node` 入口若仍走 shims 目录里的 node，会在 GUI 的工作目录下
             // 重新选版本，可能找不到或选错 Node）。
@@ -1621,6 +1668,9 @@ pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> 
                     let stdout = decode_command_output(&out.stdout).trim().to_string();
                     let stderr = decode_command_output(&out.stderr).trim().to_string();
                     let raw = if stdout.is_empty() { stderr } else { stdout };
+                    if is_foreign_tool_version_output(tool, &raw) {
+                        return None;
+                    }
                     (Some(extract_version(&raw)), true, None, false)
                 }
                 Ok(out) => {
@@ -1638,7 +1688,7 @@ pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> 
                 Err(e) => (None, false, Some(e), false),
             };
 
-            ToolInstallation {
+            Some(ToolInstallation {
                 path: install.path.display().to_string(),
                 version,
                 runnable,
@@ -1649,7 +1699,7 @@ pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> 
                 // 复用定位时已 canonicalize 的真身，避免下游 installs_anchored_command
                 // 再 canonicalize 一遍同一文件。
                 real: install.real,
-            }
+            })
         })
         .collect()
 }

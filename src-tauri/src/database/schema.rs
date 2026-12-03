@@ -109,7 +109,8 @@ impl Database {
             enabled_pi BOOLEAN NOT NULL DEFAULT 0,
             enabled_omp BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
-            enabled_qoder BOOLEAN NOT NULL DEFAULT 0
+            enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
+            enabled_stepcode BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -147,6 +148,7 @@ impl Database {
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
+            enabled_stepcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
@@ -788,6 +790,11 @@ impl Database {
                         }
                         Self::set_user_version(conn, 31)?;
                     }
+                    31 => {
+                        log::info!("迁移数据库从 v31 到 v32（MCP/Skills 添加 Step Code 支持）");
+                        Self::migrate_v31_to_v32(conn)?;
+                        Self::set_user_version(conn, 32)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -811,6 +818,21 @@ impl Database {
                 Err(e)
             }
         }
+    }
+
+    /// v31 -> v32 迁移：Step Code 的 MCP 与 Skills 开关。
+    fn migrate_v31_to_v32(conn: &Connection) -> Result<(), AppError> {
+        for table in ["mcp_servers", "skills"] {
+            if Self::table_exists(conn, table)? {
+                Self::add_column_if_missing(
+                    conn,
+                    table,
+                    "enabled_stepcode",
+                    "BOOLEAN NOT NULL DEFAULT 0",
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// v27 -> v28 迁移：CodeBuddy 的 MCP 与 Skills 开关。
@@ -4634,6 +4656,39 @@ mod tests {
         Database::apply_schema_migrations_on_conn(&fresh)?;
         for table in ["mcp_servers", "skills"] {
             assert!(Database::has_column(&fresh, table, "enabled_qoder")?);
+        }
+        Ok(())
+    }
+
+    /// v31 库（还没有 Step Code）升级后两张表都有 `enabled_stepcode`，已有行默认 0；全新库同样有这一列。
+    #[test]
+    fn stepcode_migration_adds_enabled_stepcode_to_v31_and_fresh_databases() -> Result<(), AppError>
+    {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        for table in ["mcp_servers", "skills"] {
+            conn.execute_batch(&format!(
+                "ALTER TABLE {table} DROP COLUMN enabled_stepcode;"
+            ))?;
+        }
+        conn.execute_batch("INSERT INTO mcp_servers (id, name, server_config, enabled_qoder) VALUES ('m', 'm', '{\"command\":\"echo\"}', 1); INSERT INTO skills (id, name, directory, enabled_qoder) VALUES ('s', 's', 's', 1);")?;
+        Database::set_user_version(&conn, 31)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        for (table, id) in [("mcp_servers", "m"), ("skills", "s")] {
+            let flags = conn.query_row(
+                &format!("SELECT enabled_qoder, enabled_stepcode FROM {table} WHERE id = '{id}'"),
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )?;
+            assert_eq!(flags, (1, 0), "{table}");
+        }
+
+        let fresh = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&fresh)?;
+        Database::apply_schema_migrations_on_conn(&fresh)?;
+        for table in ["mcp_servers", "skills"] {
+            assert!(Database::has_column(&fresh, table, "enabled_stepcode")?);
         }
         Ok(())
     }

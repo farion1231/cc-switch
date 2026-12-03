@@ -1317,7 +1317,8 @@
     "agy": "Antigravity",
     "omp": "Oh My Pi",
     "copilot": "Copilot CLI",
-    "workbuddy": "WorkBuddy"
+    "workbuddy": "WorkBuddy",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -4497,7 +4498,8 @@
       "mcode": "Resmi komut dosyasıyla yüklenir, npm'ye geri döner",
       "agy": "Resmî kurulum betiğiyle yüklenir",
       "omp": "Resmi komut dosyasıyla yüklenir",
-      "copilot": "npm ile kurulur"
+      "copilot": "npm ile kurulur",
+      "step": "Resmi komut dosyasıyla yüklenir"
     },
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.workbuddy/models.json) üzerinden bağlanır.",
     "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır.",
@@ -5808,5 +5810,32 @@
     "useAccount": "Bu hesabı kullan",
     "useAfterSave": "Use this provider’s default model after saving",
     "vision": "Görsel girdisi"
+  },
+  "stepcode": {
+    "empty": {
+      "title": "Henüz API anahtarı sağlayıcısı yok",
+      "description": "Ön ayar veya özel sağlayıcı eklemek için sağ üstteki + düğmesini kullanın."
+    },
+    "provider": {
+      "enabled": "Step Code içinde etkinleştirildi",
+      "enableFailed": "Sağlayıcı Step Code içinde etkinleştirilemedi",
+      "removed": "Step Code içinden kaldırıldı"
+    },
+    "current": {
+      "readFailed": "Step Code sağlayıcı yapılandırması okunamadı",
+      "stateUnavailableHint": "Step Code yapılandırması okunana kadar sağlayıcı değişiklikleri devre dışıdır."
+    },
+    "errors": {
+      "fileTooLarge": "Step Code yapılandırması 1 MiB sınırını aşıyor.",
+      "externalChange": "Step Code yapılandırması dışarıdan değiştirildi. Yenileyip tekrar deneyin.",
+      "rollbackConflict": "Veritabanı kaydı başarısız oldu ve Step Code yapılandırması dışarıdan değiştirildi. Elle geri yükleyin.",
+      "invalidMcp": "Step Code MCP TOML geçersiz. ~/.stepcode/config.toml içindeki [mcp.servers] bölümünü kontrol edin.",
+      "invalidJson": "Geçersiz Step Code models.json. Kök ve providers birer JSON nesnesi olmalıdır.",
+      "invalidProvider": "Geçersiz Step Code sağlayıcısı. Gerekli alanları, API biçimini ve alan türlerini kontrol edin.",
+      "duplicateProvider": "Bu Step Code sağlayıcı anahtarı zaten var.",
+      "reservedStepKey": "\"step\" Step Code'un yerleşik sağlayıcısı için ayrılmıştır. Başka bir sağlayıcı anahtarı kullanın.",
+      "renameProvider": "Step Code sağlayıcı anahtarları yeniden adlandırılamaz.",
+      "providerMissing": "Bu Step Code sağlayıcısı artık kayıtlı değil."
+    }
   }
 }

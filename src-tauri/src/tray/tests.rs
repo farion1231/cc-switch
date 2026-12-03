@@ -150,6 +150,7 @@ fn tray_lists_every_app_in_sidebar_order() {
             "WorkBuddy",
             "CodeBuddy",
             "ZCode",
+            "Step Code",
         ]
     );
     // 新应用接进来时别再漏掉托盘。Qoder 是唯一的例外：它没有可在托盘切换的卡片。
@@ -3106,6 +3107,7 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
             AppType::WorkBuddy,
             AppType::Codebuddy,
             AppType::ZCode,
+            AppType::StepCode,
             AppType::Codex,
             AppType::Gemini,
             AppType::GrokBuild,

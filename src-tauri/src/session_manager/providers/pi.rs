@@ -168,6 +168,7 @@ fn resolve_session_root() -> SessionRootResolution {
     if let Some(raw) = std::env::var_os("PI_CODING_AGENT_SESSION_DIR") {
         if !raw.is_empty() {
             return classify_configured_session_dir(
+                PI.label,
                 raw.to_string_lossy().as_ref(),
                 &home,
                 "environment",
@@ -178,7 +179,7 @@ fn resolve_session_root() -> SessionRootResolution {
     match crate::pi_config::read_pi_native_defaults() {
         Ok(defaults) => {
             if let Some(value) = defaults.session_dir.filter(|value| !value.is_empty()) {
-                return classify_configured_session_dir(&value, &home, "settings");
+                return classify_configured_session_dir(PI.label, &value, &home, "settings");
             }
         }
         Err(error) => {
@@ -199,7 +200,8 @@ fn resolve_session_root() -> SessionRootResolution {
     }
 }
 
-fn classify_configured_session_dir(
+pub(crate) fn classify_configured_session_dir(
+    label: &str,
     value: &str,
     home: &Path,
     source: &'static str,
@@ -208,7 +210,7 @@ fn classify_configured_session_dir(
         Some(root) => match fs::metadata(&root) {
             Ok(metadata) if !metadata.is_dir() => SessionRootResolution::Unavailable {
                 reason: format!(
-                    "Configured Pi session directory from {source} is not a directory: {}",
+                    "Configured {label} session directory from {source} is not a directory: {}",
                     root.display()
                 ),
             },
@@ -219,14 +221,14 @@ fn classify_configured_session_dir(
                 },
                 Err(error) => SessionRootResolution::Unavailable {
                     reason: format!(
-                        "Configured Pi session directory from {source} is not readable ({}): {error}",
+                        "Configured {label} session directory from {source} is not readable ({}): {error}",
                         root.display()
                     ),
                 },
             },
             Err(error) => SessionRootResolution::Unavailable {
                 reason: format!(
-                    "Configured Pi session directory from {source} is unavailable ({}): {error}",
+                    "Configured {label} session directory from {source} is unavailable ({}): {error}",
                     root.display()
                 ),
             },
@@ -1080,7 +1082,12 @@ mod tests {
             None
         );
         assert_eq!(
-            classify_configured_session_dir(".pi/sessions", Path::new("/home/pi"), "settings"),
+            classify_configured_session_dir(
+                PI.label,
+                ".pi/sessions",
+                Path::new("/home/pi"),
+                "settings"
+            ),
             SessionRootResolution::RequiresProjectContext {
                 configured_path: ".pi/sessions".to_string(),
             }
@@ -1093,6 +1100,7 @@ mod tests {
         let missing = temp.path().join("missing");
         assert!(matches!(
             classify_configured_session_dir(
+                PI.label,
                 missing.to_string_lossy().as_ref(),
                 temp.path(),
                 "settings"
@@ -1104,6 +1112,7 @@ mod tests {
         fs::write(&file, b"").expect("session file");
         assert!(matches!(
             classify_configured_session_dir(
+                PI.label,
                 file.to_string_lossy().as_ref(),
                 temp.path(),
                 "settings"
@@ -1115,6 +1124,7 @@ mod tests {
         fs::create_dir(&directory).expect("session directory");
         assert!(matches!(
             classify_configured_session_dir(
+                PI.label,
                 directory.to_string_lossy().as_ref(),
                 temp.path(),
                 "settings"

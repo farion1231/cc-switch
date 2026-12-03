@@ -27,6 +27,7 @@ mod omp;
 #[cfg(test)]
 mod opencode_tests;
 mod pi;
+mod stepcode;
 mod usage;
 
 use indexmap::IndexMap;
@@ -54,6 +55,10 @@ pub fn import_pi_providers_from_live(state: &AppState) -> Result<usize, AppError
 
 pub fn import_omp_providers_from_live(state: &AppState) -> Result<usize, AppError> {
     omp::import_from_live(state)
+}
+
+pub fn import_stepcode_providers_from_live(state: &AppState) -> Result<usize, AppError> {
+    stepcode::import_from_live(state)
 }
 
 pub(crate) use claude_editor::{switch_drops as claude_switch_drops, SwitchDrops};
@@ -6046,6 +6051,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::list(state);
         }
+        if app_type == AppType::StepCode {
+            return stepcode::list(state);
+        }
         if app_type == AppType::Copilot {
             return Self::list_copilot(state);
         }
@@ -6341,6 +6349,9 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::add(state, provider, add_to_live);
+        }
+        if app_type == AppType::StepCode {
+            return stepcode::add(state, provider, add_to_live);
         }
 
         let mut provider = provider;
@@ -6970,6 +6981,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::update(state, original_id, provider);
         }
+        if app_type == AppType::StepCode {
+            return stepcode::update(state, original_id, provider);
+        }
 
         let original_id = original_id.unwrap_or(provider.id.as_str()).to_string();
         let provider_id_changed = original_id != provider.id;
@@ -7323,6 +7337,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::delete(state, id);
         }
+        if app_type == AppType::StepCode {
+            return stepcode::delete(state, id);
+        }
 
         // Additive mode apps - no current provider concept
         if app_type.spec().additive {
@@ -7530,6 +7547,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::remove(state, id);
         }
+        if app_type == AppType::StepCode {
+            return stepcode::remove(state, id);
+        }
 
         if app_type == AppType::WorkBuddy {
             if let Some(mut provider) = state.db.get_provider_by_id(id, &app_type)? {
@@ -7678,6 +7698,9 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::enable(state, id);
+        }
+        if app_type == AppType::StepCode {
+            return stepcode::enable(state, id);
         }
 
         // Check if provider exists. 别的行读不出来不拦这次切换（它们在下面只用来找上一家；
@@ -8181,7 +8204,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::StepCode => Ok(String::new()),
         }
     }
 
@@ -8208,7 +8231,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::StepCode => Ok(String::new()),
         }
     }
 
@@ -9011,6 +9034,9 @@ impl ProviderService {
             }
             AppType::Omp => {
                 crate::omp_config::validate_provider(&provider.id, &provider.settings_config)?;
+            }
+            AppType::StepCode => {
+                crate::stepcode_config::validate_provider(&provider.id, &provider.settings_config)?;
             }
             AppType::ZCode => {
                 if !provider.settings_config.is_object() {

@@ -234,6 +234,24 @@ mod anchored_upgrade {
                 Some("/opt/homebrew/bin/agy update"),
             ),
             (
+                "step",
+                "/Users/me/.stepcode/bin/step",
+                "/Users/me/.stepcode/bin/step",
+                Some("/Users/me/.stepcode/bin/step update"),
+            ),
+            (
+                "step",
+                "/opt/stepcode/bin/step",
+                "/opt/stepcode/bin/step",
+                Some("STEP_INSTALL_DIR='/opt/stepcode/bin' /opt/stepcode/bin/step update"),
+            ),
+            (
+                "step",
+                "/opt/my step/bin/step",
+                "/opt/my step/bin/step",
+                Some("STEP_INSTALL_DIR='/opt/my step/bin' '/opt/my step/bin/step' update"),
+            ),
+            (
                 "opencode",
                 "/Users/me/.opencode/bin/opencode",
                 "/Users/me/.opencode/bin/opencode",
@@ -750,6 +768,81 @@ mod anchored_upgrade {
         let home = crate::config::get_home_dir();
         let paths = build_tool_search_paths("agy");
         assert!(paths.contains(&home.join(".gemini").join("bin")));
+    }
+
+    #[test]
+    fn step_search_paths_prioritize_install_dir_and_default_bin() {
+        let home = Path::new("/Users/tester");
+        let custom = PathBuf::from("/opt/custom-step/bin");
+        assert_eq!(
+            step_extra_search_paths(home, Some(custom.clone().into_os_string())),
+            vec![custom, home.join(".stepcode").join("bin")]
+        );
+        assert_eq!(
+            step_extra_search_paths(home, Some(std::ffi::OsString::new())),
+            vec![home.join(".stepcode").join("bin")]
+        );
+
+        let real_home = crate::config::get_home_dir();
+        let paths = build_tool_search_paths("step");
+        let step_bin = real_home.join(".stepcode").join("bin");
+        let local_bin = real_home.join(".local/bin");
+        let step_idx = paths.iter().position(|p| p == &step_bin);
+        let local_idx = paths.iter().position(|p| p == &local_bin);
+        assert!(
+            step_idx.is_some() && local_idx.is_some_and(|local| step_idx.unwrap() < local),
+            "expected ~/.stepcode/bin ahead of ~/.local/bin in {paths:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn step_discovery_rejects_smallstep_cli() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir should be created");
+
+        // 1. Homebrew Smallstep formula symlink is filtered before probing.
+        let cellar_step = dir.path().join("Cellar/step/0.27.4/bin/step");
+        std::fs::create_dir_all(cellar_step.parent().unwrap()).unwrap();
+        std::fs::write(
+            &cellar_step,
+            "#!/bin/sh\necho 'Smallstep CLI/0.27.4 (darwin/arm64)'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&cellar_step, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let brew_bin = dir.path().join("homebrew/bin");
+        std::fs::create_dir_all(&brew_bin).unwrap();
+        std::os::unix::fs::symlink(&cellar_step, brew_bin.join("step")).unwrap();
+        assert!(tool_executable_candidates("step", &brew_bin).is_empty());
+
+        // 2. Non-Homebrew Smallstep binary on PATH is rejected by version output,
+        //    allowing scan to skip it and find real Step Code later in search paths.
+        let foreign_bin = dir.path().join("usr-local/bin");
+        std::fs::create_dir_all(&foreign_bin).unwrap();
+        let foreign_step = foreign_bin.join("step");
+        std::fs::write(
+            &foreign_step,
+            "#!/bin/sh\necho 'Smallstep CLI/0.27.4 (linux/amd64)'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&foreign_step, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(matches!(
+            scan_cli_version_in("step", std::slice::from_ref(&foreign_bin)),
+            ShellProbe::NotFound(_)
+        ));
+
+        let stepcode_bin = dir.path().join(".stepcode/bin");
+        std::fs::create_dir_all(&stepcode_bin).unwrap();
+        let real_step = stepcode_bin.join("step");
+        std::fs::write(&real_step, "#!/bin/sh\necho '0.4.2'\n").unwrap();
+        std::fs::set_permissions(&real_step, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(matches!(
+            scan_cli_version_in("step", &[foreign_bin, stepcode_bin]),
+            ShellProbe::Found(version) if version == "0.4.2"
+        ));
     }
 
     #[cfg(target_os = "macos")]

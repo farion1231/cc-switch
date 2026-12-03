@@ -303,6 +303,7 @@ async fn prefetch_latest(client: &reqwest::Client, tool: &str) -> PrefetchedLate
             fetch_github_latest_version(client, "NousResearch/hermes-agent").await,
         ),
         ("agy", _) => PrefetchedLatest::Resolved(fetch_agy_latest_version(client).await),
+        ("step", _) => PrefetchedLatest::Resolved(fetch_step_latest_version(client).await),
         ("opencode", Some(package)) => {
             let (v1, v2) = tokio::join!(
                 fetch_npm_dist_tags(client, package),
@@ -470,6 +471,32 @@ async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
         .and_then(release_display_version)
 }
 
+/// Step Code 官方发布清单（与 `install.sh` / `install.ps1` / `step update` 共用）的 `version` 字段。
+const STEP_LATEST_MANIFEST_URL: &str = "https://static-openapi.stepfun.com/stepcode/latest.json";
+
+fn step_release_version_from_json(json: &serde_json::Value) -> Option<String> {
+    let raw = json.get("version")?.as_str()?.trim();
+    let normalized = raw.strip_prefix("refs/tags/").unwrap_or(raw);
+    let normalized = normalized
+        .strip_prefix("step-v")
+        .or_else(|| normalized.strip_prefix('v'))
+        .unwrap_or(normalized);
+    release_display_version(normalized)
+}
+
+async fn fetch_step_latest_version(client: &reqwest::Client) -> Option<String> {
+    let resp = client
+        .get(STEP_LATEST_MANIFEST_URL)
+        .timeout(LATEST_PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let json = resp.json::<serde_json::Value>().await.ok()?;
+    step_release_version_from_json(&json)
+}
+
 async fn fetch_github_latest_version(client: &reqwest::Client, repo: &str) -> Option<String> {
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let resp = client
@@ -591,6 +618,13 @@ pub(super) fn extract_version(raw: &str) -> String {
         .unwrap_or_else(|| raw.to_string())
 }
 
+/// `step` 在部分开发机 PATH 上会与 Smallstep CLI (`smallstep/cli`) 撞名：
+/// Smallstep 的 `--version` 输出 `Smallstep CLI/<ver> (...)`，而 Step Code 输出纯 semver。
+/// 拒绝 Smallstep 的输出，避免版本探测、安装枚举与卸载误认。
+pub(super) fn is_foreign_tool_version_output(tool: &str, raw: &str) -> bool {
+    tool == "step" && raw.to_ascii_lowercase().contains("smallstep")
+}
+
 /// 工具未安装时的统一错误文案；WSL 路径会再拼上 `[WSL:{distro}] ` 前缀。
 pub(super) const NOT_INSTALLED: &str = "not installed or not executable";
 
@@ -634,7 +668,7 @@ pub(super) enum ShellProbe {
 #[cfg(not(target_os = "windows"))]
 fn try_get_version(tool: &str) -> ShellProbe {
     use std::process::{Command, Stdio};
-    let tool = super::tool_executable(tool);
+    let exe = super::tool_executable(tool);
 
     let output = {
         let shell = std::env::var("SHELL")
@@ -644,7 +678,7 @@ fn try_get_version(tool: &str) -> ShellProbe {
         let flag = default_flag_for_shell(&shell);
         let mut cmd = Command::new(shell);
         cmd.arg(flag)
-            .arg(format!("{tool} --version"))
+            .arg(format!("{exe} --version"))
             // 与 `resolve_path_default` 相同：交互式 shell（-lic）不能读到继承来的
             // stdin，也不能因持有控制终端被 SIGTTIN 停住（从终端启动时整个应用卡死）。
             .stdin(Stdio::null())
@@ -665,7 +699,7 @@ fn try_get_version(tool: &str) -> ShellProbe {
             let stderr = decode_command_output(&out.stderr).trim().to_string();
             if out.status.success() {
                 let raw = if stdout.is_empty() { &stderr } else { &stdout };
-                if raw.is_empty() {
+                if raw.is_empty() || is_foreign_tool_version_output(tool, raw) {
                     ShellProbe::NotFound(NOT_INSTALLED.to_string())
                 } else {
                     ShellProbe::Found(extract_version(raw))
@@ -746,7 +780,7 @@ fn try_get_version_wsl(
                 } else {
                     &payload_out
                 };
-                if raw.is_empty() {
+                if raw.is_empty() || is_foreign_tool_version_output(tool, raw) {
                     ShellProbe::NotFound(format!("[WSL:{distro}] {NOT_INSTALLED}"))
                 } else {
                     ShellProbe::Found(extract_version(raw))
@@ -865,6 +899,43 @@ mod tests {
             Some(Ordering::Less)
         );
         assert_eq!(compare_semver("false", "1.0.0"), None);
+    }
+
+    #[test]
+    fn step_version_parsing_and_smallstep_disambiguation() {
+        assert_eq!(extract_version("0.1.0"), "0.1.0");
+        assert_eq!(extract_version("step-v0.4.2"), "0.4.2");
+        assert!(is_foreign_tool_version_output(
+            "step",
+            "Smallstep CLI/0.27.4 (darwin/arm64)\nRelease Date: 2024-09-12T17:58:23Z"
+        ));
+        assert!(!is_foreign_tool_version_output("step", "0.4.2"));
+        assert!(!is_foreign_tool_version_output("step", "step-v0.4.2"));
+        assert!(!is_foreign_tool_version_output(
+            "claude",
+            "Smallstep CLI/0.27.4"
+        ));
+
+        for (payload, expected) in [
+            (serde_json::json!({ "version": "0.4.2" }), Some("0.4.2")),
+            (serde_json::json!({ "version": "v0.4.2" }), Some("0.4.2")),
+            (
+                serde_json::json!({ "version": "step-v0.4.2" }),
+                Some("0.4.2"),
+            ),
+            (
+                serde_json::json!({ "version": "refs/tags/step-v0.4.2" }),
+                Some("0.4.2"),
+            ),
+            (serde_json::json!({ "version": "2026.1.1" }), None),
+            (serde_json::json!({}), None),
+        ] {
+            assert_eq!(
+                step_release_version_from_json(&payload).as_deref(),
+                expected,
+                "{payload}"
+            );
+        }
     }
 
     #[test]

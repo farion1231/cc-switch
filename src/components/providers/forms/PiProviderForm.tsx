@@ -70,6 +70,10 @@ import {
   type OmpProviderPreset,
 } from "@/config/ompProviderPresets";
 import {
+  STEPCODE_API_FORMATS,
+  stepcodeProviderPresets,
+} from "@/config/stepcodeProviderPresets";
+import {
   piProviderPresets,
   type PiApiFormat,
   type PiProviderPreset,
@@ -521,10 +525,15 @@ export function PiProviderForm({
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const isOmp = appId === "omp";
+  const isStepCode = appId === "stepcode";
   const rootControlledKeys = isOmp
     ? OMP_ROOT_CONTROLLED_KEYS
     : ROOT_CONTROLLED_KEYS;
-  const presets = isOmp ? ompProviderPresets : piProviderPresets;
+  const presets = isOmp
+    ? ompProviderPresets
+    : isStepCode
+      ? stepcodeProviderPresets
+      : piProviderPresets;
   const modelPreview = (model: PiModelDraft) => {
     const value = piModelPreview(model);
     if (isOmp) delete value.thinkingLevelMap;
@@ -578,15 +587,18 @@ export function PiProviderForm({
     initialData?.category ?? "custom",
   );
   const [providerKey, setProviderKey] = useState(providerId ?? "");
-  // Pi 和 omp 的供应商各管各的，查重只看当前应用。
-  const { data: existingProviders } = useProvidersQuery(isOmp ? "omp" : "pi");
+  // Pi / omp / Step Code 的供应商各管各的，查重只看当前应用。
+  const { data: existingProviders } = useProvidersQuery(appId);
+  const trimmedProviderKey = providerKey.trim();
   // 预设自带标识；同一家加第二次时会撞上已有的卡，在字段下直接提示。
   const isDuplicateProviderKey =
     !isEdit &&
     Object.prototype.hasOwnProperty.call(
       existingProviders?.providers ?? {},
-      providerKey.trim(),
+      trimmedProviderKey,
     );
+  const isReservedStepKey =
+    !isEdit && isStepCode && trimmedProviderKey.toLowerCase() === "step";
   const [baseUrl, setBaseUrl] = useState(optionalText(initialConfig.baseUrl));
   const [api, setApi] = useState(
     () => optionalText(initialConfig.api) || "openai-completions",
@@ -1390,6 +1402,12 @@ export function PiProviderForm({
           "#pi-provider-key",
         );
       }
+      if (isReservedStepKey) {
+        throw new PiFormValidationError(
+          t("stepcode.errors.reservedStepKey"),
+          "#pi-provider-key",
+        );
+      }
       if (isDuplicateProviderKey) {
         throw new PiFormValidationError(
           t("pi.form.providerKeyDuplicate"),
@@ -1610,7 +1628,11 @@ export function PiProviderForm({
   );
   const apiFormats = isOmp
     ? PI_API_FORMATS.filter((format) => OMP_API_FORMATS.includes(format.value))
-    : PI_API_FORMATS;
+    : isStepCode
+      ? PI_API_FORMATS.filter((format) =>
+          STEPCODE_API_FORMATS.includes(format.value),
+        )
+      : PI_API_FORMATS;
   const isKnownApiFormat = apiFormats.some((format) => format.value === api);
 
   return (
@@ -1680,22 +1702,24 @@ export function PiProviderForm({
                   />
                   <p
                     className={
-                      isDuplicateProviderKey
+                      isReservedStepKey || isDuplicateProviderKey
                         ? "text-xs text-destructive"
                         : "text-xs text-fg-2"
                     }
                   >
-                    {isDuplicateProviderKey
-                      ? t("pi.form.providerKeyDuplicate")
-                      : isEdit
-                        ? t("opencode.providerKeyLockedHint", {
-                            defaultValue:
-                              "该供应商已添加到应用配置中，供应商标识不可修改",
-                          })
-                        : t("opencode.providerKeyHint", {
-                            defaultValue:
-                              "配置文件中的唯一标识符，只能使用小写字母、数字和连字符",
-                          })}
+                    {isReservedStepKey
+                      ? t("stepcode.errors.reservedStepKey")
+                      : isDuplicateProviderKey
+                        ? t("pi.form.providerKeyDuplicate")
+                        : isEdit
+                          ? t("opencode.providerKeyLockedHint", {
+                              defaultValue:
+                                "该供应商已添加到应用配置中，供应商标识不可修改",
+                            })
+                          : t("opencode.providerKeyHint", {
+                              defaultValue:
+                                "配置文件中的唯一标识符，只能使用小写字母、数字和连字符",
+                            })}
                   </p>
                 </div>
               }

@@ -30,6 +30,7 @@ export function ProviderEmptyState({
     appId === "dsh" ||
     appId === "kimi" ||
     appId === "omp" ||
+    appId === "stepcode" ||
     appId === "workbuddy" ||
     appId === "codebuddy"
       ? appId

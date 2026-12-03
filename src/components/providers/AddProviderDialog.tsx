@@ -70,6 +70,7 @@ export function AddProviderDialog({
     appId !== "hermes" &&
     appId !== "pi" &&
     appId !== "omp" &&
+    appId !== "stepcode" &&
     appId !== "mcode" &&
     appId !== "dsh" &&
     appId !== "kimi" &&

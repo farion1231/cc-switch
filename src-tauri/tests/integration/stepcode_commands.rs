@@ -1,0 +1,151 @@
+use cc_switch_lib::{
+    AppType, McpApps, McpServer, McpService, Prompt, PromptService, Provider, ProviderService,
+};
+use serde_json::json;
+use std::fs;
+
+use crate::support::{create_test_state, ensure_test_home, reset_test_fs, test_mutex};
+
+fn sample_stepcode_provider(id: &str) -> Provider {
+    Provider::with_id(
+        id.into(),
+        "StepFun Custom".into(),
+        json!({
+            "baseUrl": "https://api.stepfun.com/v1",
+            "apiKey": "sk-step-test",
+            "api": "openai-completions",
+            "models": [{ "id": "step-5-preview", "name": "Step 5 Preview" }]
+        }),
+        None,
+    )
+}
+
+#[test]
+fn stepcode_provider_lifecycle_and_reserved_step_key() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let state = create_test_state().unwrap();
+    let models_path = ensure_test_home().join(".stepcode/models.json");
+
+    // Reserved "step" key is rejected case-insensitively and never creates models.json.
+    for reserved in ["step", "STEP"] {
+        assert!(ProviderService::add(
+            &state,
+            AppType::StepCode,
+            sample_stepcode_provider(reserved),
+            true
+        )
+        .is_err());
+    }
+    assert!(!models_path.exists());
+
+    // Add live provider writes ~/.stepcode/models.json.
+    ProviderService::add(
+        &state,
+        AppType::StepCode,
+        sample_stepcode_provider("stepfun"),
+        true,
+    )
+    .unwrap();
+    assert!(models_path.exists());
+    let live: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&models_path).unwrap()).unwrap();
+    assert_eq!(
+        live["providers"]["stepfun"]["baseUrl"],
+        "https://api.stepfun.com/v1"
+    );
+
+    // Removing from live keeps DB record; deleting removes both.
+    ProviderService::remove_from_live_config(&state, AppType::StepCode, "stepfun").unwrap();
+    let live_after_remove: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&models_path).unwrap()).unwrap();
+    assert!(live_after_remove["providers"].get("stepfun").is_none());
+    assert!(state
+        .db
+        .get_provider_by_id("stepfun", &AppType::StepCode)
+        .unwrap()
+        .is_some());
+
+    ProviderService::delete(&state, AppType::StepCode, "stepfun").unwrap();
+    assert!(state
+        .db
+        .get_provider_by_id("stepfun", &AppType::StepCode)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn stepcode_mcp_sync_preserves_toml_and_rejects_sse() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let state = create_test_state().unwrap();
+    let config_path = ensure_test_home().join(".stepcode/config.toml");
+    fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    fs::write(
+        &config_path,
+        "# user comment\ndefaultProvider = \"stepfun\"\ndefaultModel = \"step-5-preview\"\n",
+    )
+    .unwrap();
+
+    let apps = McpApps {
+        stepcode: true,
+        ..Default::default()
+    };
+
+    let stdio_server = McpServer {
+        id: "fs".into(),
+        name: "Filesystem".into(),
+        server: json!({
+            "type": "stdio",
+            "command": "npx",
+            "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+        }),
+        apps: apps.clone(),
+        description: None,
+        homepage: None,
+        docs: None,
+        tags: vec![],
+    };
+    McpService::upsert_server(&state, stdio_server).unwrap();
+
+    let toml_text = fs::read_to_string(&config_path).unwrap();
+    assert!(toml_text.contains("# user comment"));
+    assert!(toml_text.contains("defaultProvider = \"stepfun\""));
+    assert!(toml_text.contains("[mcp_servers.fs]"));
+
+    let sse_server = McpServer {
+        id: "legacy-sse".into(),
+        name: "Legacy SSE".into(),
+        server: json!({
+            "type": "sse",
+            "url": "https://example.com/sse"
+        }),
+        apps,
+        description: None,
+        homepage: None,
+        docs: None,
+        tags: vec![],
+    };
+    assert!(McpService::upsert_server(&state, sse_server).is_err());
+}
+
+#[test]
+fn stepcode_prompt_writes_to_agent_agents_md() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let state = create_test_state().unwrap();
+    let prompt_path = ensure_test_home().join(".stepcode/agent/AGENTS.md");
+    let prompt: Prompt = serde_json::from_value(json!({
+        "id": "p1",
+        "name": "Default",
+        "content": "Step Code instructions",
+        "enabled": true
+    }))
+    .unwrap();
+
+    PromptService::upsert_prompt(&state, AppType::StepCode, "p1", prompt).unwrap();
+    assert_eq!(
+        fs::read_to_string(&prompt_path).unwrap(),
+        "Step Code instructions"
+    );
+}
