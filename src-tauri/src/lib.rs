@@ -36,6 +36,8 @@ mod kimi_session;
 mod lightweight;
 #[cfg(target_os = "linux")]
 mod linux_fix;
+#[cfg(target_os = "linux")]
+mod linux_window_geometry;
 pub mod live;
 #[cfg(target_os = "macos")]
 mod macos_tray_window;
@@ -485,6 +487,7 @@ pub fn run() {
                 .on_webview_ready(|webview| linux_fix::configure_webview(&webview))
                 .build(),
         );
+        builder = builder.plugin(linux_window_geometry::init());
     }
 
     #[cfg(target_os = "windows")]
@@ -535,6 +538,12 @@ pub fn run() {
         });
     }
 
+    let window_state = tauri_plugin_window_state::Builder::default()
+        .with_state_flags(window_state_flags())
+        .with_denylist(&[tray_panel::PANEL_LABEL]);
+    #[cfg(target_os = "linux")]
+    let window_state = window_state.skip_initial_state("main");
+
     let builder = builder
         // 注册 deep-link 插件（处理 macOS AppleEvent 和其他平台的深链接）
         .plugin(tauri_plugin_deep_link::init())
@@ -576,12 +585,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::new().build())
-        .plugin(
-            tauri_plugin_window_state::Builder::default()
-                .with_state_flags(window_state_flags())
-                .with_denylist(&[tray_panel::PANEL_LABEL])
-                .build(),
-        )
+        .plugin(window_state.build())
         .setup(|app| {
             let _ = rustls::crypto::ring::default_provider().install_default();
 
@@ -722,6 +726,7 @@ pub fn run() {
                         {
                             let _ = window.set_skip_taskbar(false);
                         }
+                        #[cfg(not(target_os = "linux"))]
                         window_fit::fit_to_work_area(&window);
                         let _ = window.show();
                         let _ = window.set_focus();
@@ -1539,6 +1544,7 @@ pub fn run() {
                 }
                 // window-state 插件恢复的位置可能压在任务栏 / Dock 下面，首次显示前收回工作区。
                 // 放在装饰设置之后，按最终的窗口外框计算。
+                #[cfg(not(target_os = "linux"))]
                 window_fit::fit_to_work_area(&window);
                 // 上次退出时在轻量模式：照旧只留托盘。由深链接冷启动的要给用户看导入对话框，正常启动。
                 if settings.lightweight_mode && !startup_deeplink {
@@ -1569,8 +1575,7 @@ pub fn run() {
                     log::info!("正常启动模式：主窗口已显示");
 
                     // Linux: 解决首次启动 UI 无响应问题（Tauri #10746 + wry #637）。
-                    // 启动时 webview 未获取焦点 + surface 尺寸协商失败，导致点击无效。
-                    // 这里做 set_focus + 伪 resize，等价于无视觉版本的"最大化-还原"。
+                    // 激活焦点并重新分配 WebView 的 GTK 布局。
                     #[cfg(target_os = "linux")]
                     {
                         linux_fix::nudge_main_window(window.clone(), "startup");
@@ -2439,12 +2444,17 @@ fn classify_exit_request(code: Option<i32>) -> ExitRequestAction {
 // ============================================================
 
 fn window_state_flags() -> StateFlags {
-    StateFlags::POSITION | StateFlags::SIZE | StateFlags::MAXIMIZED
+    let flags = StateFlags::POSITION | StateFlags::MAXIMIZED;
+    #[cfg(not(target_os = "linux"))]
+    let flags = flags | StateFlags::SIZE;
+    flags
 }
 
 /// 当前应用的退出路径会拦截 `ExitRequested` 并最终直接 `std::process::exit(0)`，
 /// 这里需要在真正结束进程前手动落盘，避免 window-state 插件的默认退出钩子被绕过。
 pub fn save_window_state_before_exit(app_handle: &tauri::AppHandle) {
+    #[cfg(target_os = "linux")]
+    linux_window_geometry::save(app_handle);
     if let Err(err) = app_handle.save_window_state(window_state_flags()) {
         log::error!("退出前保存窗口状态失败: {err}");
     } else {
