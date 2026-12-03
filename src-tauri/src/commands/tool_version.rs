@@ -471,30 +471,27 @@ async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
         .and_then(release_display_version)
 }
 
-/// Step Code 官方发布清单（与 `install.sh` / `install.ps1` / `step update` 共用）的 `version` 字段。
-const STEP_LATEST_MANIFEST_URL: &str = "https://static-openapi.stepfun.com/stepcode/latest.json";
-
+/// Step Code 官方发布清单（与 installer / `step update` 共用）的 `version` 字段。
 fn step_release_version_from_json(json: &serde_json::Value) -> Option<String> {
     let raw = json.get("version")?.as_str()?.trim();
-    let normalized = raw.strip_prefix("refs/tags/").unwrap_or(raw);
-    let normalized = normalized
-        .strip_prefix("step-v")
-        .or_else(|| normalized.strip_prefix('v'))
-        .unwrap_or(normalized);
-    release_display_version(normalized)
+    let v = raw.strip_prefix("refs/tags/").unwrap_or(raw);
+    release_display_version(
+        v.strip_prefix("step-v")
+            .or_else(|| v.strip_prefix('v'))
+            .unwrap_or(v),
+    )
 }
 
 async fn fetch_step_latest_version(client: &reqwest::Client) -> Option<String> {
     let resp = client
-        .get(STEP_LATEST_MANIFEST_URL)
+        .get("https://static-openapi.stepfun.com/stepcode/latest.json")
         .timeout(LATEST_PROBE_TIMEOUT)
         .send()
         .await
         .ok()?
         .error_for_status()
         .ok()?;
-    let json = resp.json::<serde_json::Value>().await.ok()?;
-    step_release_version_from_json(&json)
+    step_release_version_from_json(&resp.json::<serde_json::Value>().await.ok()?)
 }
 
 async fn fetch_github_latest_version(client: &reqwest::Client, repo: &str) -> Option<String> {
@@ -907,8 +904,10 @@ mod tests {
 
     #[test]
     fn step_version_parsing_and_smallstep_disambiguation() {
-        assert_eq!(extract_version("0.1.0"), "0.1.0");
-        assert_eq!(extract_version("step-v0.4.2"), "0.4.2");
+        assert_eq!(
+            (extract_version("0.1.0"), extract_version("step-v0.4.2")),
+            ("0.1.0".into(), "0.4.2".into())
+        );
         assert!(is_foreign_tool_version_output(
             "step",
             "Smallstep CLI/0.27.4 (darwin/arm64)\nRelease Date: 2024-09-12T17:58:23Z"
@@ -919,27 +918,17 @@ mod tests {
             "claude",
             "Smallstep CLI/0.27.4"
         ));
-
-        for (payload, expected) in [
-            (serde_json::json!({ "version": "0.4.2" }), Some("0.4.2")),
-            (serde_json::json!({ "version": "v0.4.2" }), Some("0.4.2")),
-            (
-                serde_json::json!({ "version": "step-v0.4.2" }),
-                Some("0.4.2"),
-            ),
-            (
-                serde_json::json!({ "version": "refs/tags/step-v0.4.2" }),
-                Some("0.4.2"),
-            ),
-            (serde_json::json!({ "version": "2026.1.1" }), None),
-            (serde_json::json!({}), None),
+        for (v, exp) in [
+            ("0.4.2", Some("0.4.2")),
+            ("v0.4.2", Some("0.4.2")),
+            ("step-v0.4.2", Some("0.4.2")),
+            ("refs/tags/step-v0.4.2", Some("0.4.2")),
+            ("2026.1.1", None),
         ] {
-            assert_eq!(
-                step_release_version_from_json(&payload).as_deref(),
-                expected,
-                "{payload}"
-            );
+            let p = serde_json::json!({ "version": v });
+            assert_eq!(step_release_version_from_json(&p).as_deref(), exp, "{v}");
         }
+        assert_eq!(step_release_version_from_json(&serde_json::json!({})), None);
     }
 
     #[test]

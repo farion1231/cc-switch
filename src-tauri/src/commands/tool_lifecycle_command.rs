@@ -165,8 +165,6 @@ fn qoder_install_windows_command(tool: &str) -> String {
 const AGY_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://antigravity.google/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 
-/// Step Code 官方 installer：把预编译二进制与运行时资源放进 `~/.stepcode/bin`
-/// （`STEP_INSTALL_DIR` 可覆盖）。没有 npm 包；更新走 `step update`。
 const STEP_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://static-openapi.stepfun.com/stepcode/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 
@@ -180,9 +178,6 @@ const MCODE_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://filecdn.minimax.chat/public/install.ps1 | iex";
 #[cfg(target_os = "windows")]
 const AGY_INSTALL_WINDOWS_SCRIPT: &str = "irm https://antigravity.google/cli/install.ps1 | iex";
-#[cfg(target_os = "windows")]
-const STEP_INSTALL_WINDOWS_SCRIPT: &str =
-    "irm https://static-openapi.stepfun.com/stepcode/install.ps1 | iex";
 #[cfg(target_os = "windows")]
 const CODEX_INSTALL_WINDOWS_SCRIPT: &str = "irm https://chatgpt.com/codex/install.ps1 | iex";
 
@@ -218,14 +213,6 @@ fn agy_install_windows_command() -> String {
     format!(
         "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
         powershell_encoded_command(AGY_INSTALL_WINDOWS_SCRIPT)
-    )
-}
-
-#[cfg(target_os = "windows")]
-fn step_install_windows_command() -> String {
-    format!(
-        "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
-        powershell_encoded_command(STEP_INSTALL_WINDOWS_SCRIPT)
     )
 }
 
@@ -493,21 +480,20 @@ fn tool_action_shell_command_for_shell(
         });
     }
 
-    // Step Code 没有 npm 包，且 `step` 在部分机器上会与 Smallstep CLI 撞名；
-    // 更新必须锚定到已校验的 Step Code 二进制（并透传自定义 `STEP_INSTALL_DIR`），
-    // 绝不回退到裸 `step update`。
+    // Step Code 无 npm 包且可能与 Smallstep CLI 撞名；更新须锚定到已校验二进制，绝不回退裸 `step update`。
     if tool == "step" {
         return match (action, shell) {
             (ToolLifecycleAction::Install, LifecycleCommandShell::Posix) => {
                 Some(STEP_INSTALL_UNIX.to_string())
             }
             #[cfg(target_os = "windows")]
-            (ToolLifecycleAction::Install, LifecycleCommandShell::WindowsBatch) => {
-                Some(step_install_windows_command())
-            }
-            #[cfg(not(target_os = "windows"))]
-            (ToolLifecycleAction::Install, LifecycleCommandShell::WindowsBatch) => None,
-            (ToolLifecycleAction::Update, _) => None,
+            (ToolLifecycleAction::Install, LifecycleCommandShell::WindowsBatch) => Some(format!(
+                "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
+                powershell_encoded_command(
+                    "irm https://static-openapi.stepfun.com/stepcode/install.ps1 | iex"
+                )
+            )),
+            _ => None,
         };
     }
 
@@ -1321,33 +1307,10 @@ fn step_binary_install_dir(bin_path: &str, real_target: &str) -> Option<String> 
 
 fn step_custom_install_dir(bin_path: &str, real_target: &str) -> Option<String> {
     let dir = step_binary_install_dir(bin_path, real_target)?;
-    let normalized = dir.replace('\\', "/").to_ascii_lowercase();
-    let is_default = normalized.ends_with("/.stepcode/bin") || normalized == ".stepcode/bin";
-    (!is_default).then_some(dir)
+    let norm = dir.replace('\\', "/").to_ascii_lowercase();
+    (!(norm.ends_with("/.stepcode/bin") || norm == ".stepcode/bin")).then_some(dir)
 }
 
-#[cfg(not(target_os = "windows"))]
-fn step_anchored_update_command_with_dir(
-    bin_path: &str,
-    install_dir: Option<&str>,
-) -> Option<String> {
-    let update = anchored_official_update_command("step", bin_path)?;
-    match install_dir.filter(|dir| !dir.is_empty()) {
-        Some(custom_dir) => Some(format!(
-            "STEP_INSTALL_DIR={} {update}",
-            shell_single_quote(custom_dir)
-        )),
-        None => Some(update),
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn step_anchored_update_command(bin_path: &str, real_target: &str) -> Option<String> {
-    let custom_dir = step_custom_install_dir(bin_path, real_target);
-    step_anchored_update_command_with_dir(bin_path, custom_dir.as_deref())
-}
-
-#[cfg(target_os = "windows")]
 fn step_anchored_update_command_with_dir(
     bin_path: &str,
     install_dir: Option<&str>,
@@ -1356,21 +1319,23 @@ fn step_anchored_update_command_with_dir(
     let Some(custom_dir) = install_dir.filter(|dir| !dir.is_empty()) else {
         return Some(update);
     };
-    let script = format!(
-        "$env:STEP_INSTALL_DIR = '{}'; & '{}' update; exit $LASTEXITCODE",
-        custom_dir.replace('\'', "''"),
-        bin_path.replace('\'', "''")
-    );
+    #[cfg(target_os = "windows")]
+    {
+        let script = format!(
+            "$env:STEP_INSTALL_DIR = '{}'; & '{}' update; exit $LASTEXITCODE",
+            custom_dir.replace('\'', "''"),
+            bin_path.replace('\'', "''")
+        );
+        Some(format!(
+            "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
+            powershell_encoded_command(&script)
+        ))
+    }
+    #[cfg(not(target_os = "windows"))]
     Some(format!(
-        "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
-        powershell_encoded_command(&script)
+        "STEP_INSTALL_DIR={} {update}",
+        shell_single_quote(custom_dir)
     ))
-}
-
-#[cfg(target_os = "windows")]
-fn step_anchored_update_command(bin_path: &str, real_target: &str) -> Option<String> {
-    let custom_dir = step_custom_install_dir(bin_path, real_target);
-    step_anchored_update_command_with_dir(bin_path, custom_dir.as_deref())
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -1386,7 +1351,10 @@ pub(super) fn anchored_command_from_paths(
         return anchored_official_update_command(tool, bin_path);
     }
     if tool == "step" {
-        return step_anchored_update_command(bin_path, real_target);
+        return step_anchored_update_command_with_dir(
+            bin_path,
+            step_custom_install_dir(bin_path, real_target).as_deref(),
+        );
     }
     // Qoder 原生安装（不在 node_modules 里）用 CLI 自己的 update；npm 安装照常锚定到那处 npm
     if matches!(tool, "qoder" | "qodercn")
@@ -1537,7 +1505,10 @@ pub(super) fn anchored_command_from_paths(
         return anchored_official_update_command(tool, bin_path);
     }
     if tool == "step" {
-        return step_anchored_update_command(bin_path, real_target);
+        return step_anchored_update_command_with_dir(
+            bin_path,
+            step_custom_install_dir(bin_path, real_target).as_deref(),
+        );
     }
     // Qoder 原生安装（不在 node_modules 里）用 CLI 自己的 update；npm 安装照常锚定到那处 npm
     if matches!(tool, "qoder" | "qodercn")
@@ -1581,88 +1552,32 @@ pub(super) fn anchored_command_from_paths(
 ///
 /// 全平台共用——`anchored_command_from_paths` 自身是 cfg 二选一(POSIX 五分支 /
 /// Windows 三分支),这里只负责取默认那处 + 转发。
-fn is_foreign_step_installation(inst: &ToolInstallation) -> bool {
-    #[cfg(not(target_os = "windows"))]
-    if is_foreign_smallstep_formula("step", &inst.real) {
-        return true;
-    }
-    if inst
-        .version
-        .as_deref()
-        .is_some_and(|v| is_foreign_tool_version_output("step", v))
-        || inst
-            .error
-            .as_deref()
-            .is_some_and(|e| is_foreign_tool_version_output("step", e))
-    {
-        return true;
-    }
-    classify_step_binary(&inst.real) == StepBinaryCheck::Foreign
-}
-
-fn step_install_matches_dir(inst: &ToolInstallation, target_dir: &Path) -> bool {
-    let target_real =
-        std::fs::canonicalize(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
-    [inst.real.as_path(), Path::new(&inst.path)]
-        .into_iter()
-        .filter_map(Path::parent)
-        .any(|parent| {
-            let parent_real =
-                std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
-            parent_real == target_real
-        })
-}
-
-fn select_verified_step_install<'a>(
-    installs: &'a [ToolInstallation],
-    env_step_install_dir: Option<&std::ffi::OsStr>,
-) -> Option<&'a ToolInstallation> {
+fn step_anchored_command_for_installs(
+    installs: &[ToolInstallation],
+    env_dir: Option<&std::ffi::OsStr>,
+) -> Option<String> {
     let eligible: Vec<&ToolInstallation> = installs
         .iter()
         .filter(|inst| !is_foreign_step_installation(inst))
         .collect();
-    if let Some(dir) = env_step_install_dir
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-    {
-        if let Some(matched) = eligible
-            .iter()
-            .copied()
-            .find(|inst| step_install_matches_dir(inst, &dir))
-        {
-            return Some(matched);
-        }
-    }
-    eligible
-        .iter()
-        .copied()
-        .find(|inst| inst.is_path_default)
-        .or_else(|| (eligible.len() == 1).then(|| eligible[0]))
-}
-
-fn step_anchored_command_for_installs(
-    installs: &[ToolInstallation],
-    env_step_install_dir: Option<&std::ffi::OsStr>,
-) -> Option<String> {
-    let inst = select_verified_step_install(installs, env_step_install_dir)?;
+    let env_path = env_dir.filter(|v| !v.is_empty()).map(PathBuf::from);
+    let inst = env_path
+        .as_deref()
+        .and_then(|dir| {
+            let target = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            eligible.iter().copied().find(|i| {
+                [i.real.as_path(), Path::new(&i.path)]
+                    .into_iter()
+                    .filter_map(Path::parent)
+                    .any(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()) == target)
+            })
+        })
+        .or_else(|| eligible.iter().copied().find(|i| i.is_path_default))
+        .or_else(|| (eligible.len() == 1).then(|| eligible[0]))?;
     let real = inst.real.to_string_lossy();
-    let env_dir_set = env_step_install_dir.is_some_and(|value| !value.is_empty());
-    let install_dir = step_custom_install_dir(&inst.path, &real).or_else(|| {
-        env_dir_set
-            .then(|| step_binary_install_dir(&inst.path, &real))
-            .flatten()
-    });
+    let install_dir = step_custom_install_dir(&inst.path, &real)
+        .or_else(|| env_path.and_then(|_| step_binary_install_dir(&inst.path, &real)));
     step_anchored_update_command_with_dir(&inst.path, install_dir.as_deref())
-}
-
-fn resolve_step_update_command_with_env(
-    installs: &[ToolInstallation],
-    env_step_install_dir: Option<&std::ffi::OsStr>,
-) -> UpdateCommand {
-    match step_anchored_command_for_installs(installs, env_step_install_dir) {
-        Some(command) => UpdateCommand::Anchored(command),
-        None => UpdateCommand::Unmanaged,
-    }
 }
 
 pub(super) fn installs_anchored_command(
@@ -1747,13 +1662,10 @@ pub(super) enum UpdateCommand {
 }
 
 pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
-    // Step Code must never fall back to bare `step update` (which could target Smallstep CLI
-    // or drop a custom `STEP_INSTALL_DIR`). Refuse unless a verified Step Code binary is anchored.
+    // Step Code must never fall back to bare `step update` (which could hit Smallstep CLI or drop `STEP_INSTALL_DIR`).
     if tool == "step" {
-        return resolve_step_update_command_with_env(
-            installs,
-            std::env::var_os("STEP_INSTALL_DIR").as_deref(),
-        );
+        return installs_anchored_command(tool, installs)
+            .map_or(UpdateCommand::Unmanaged, UpdateCommand::Anchored);
     }
     // OpenCode Desktop 自己更新它带的命令行；npm 升级只会另装一份。
     if tool == "opencode" && default_install(installs).is_some_and(|inst| inst.source == "desktop")
@@ -2261,146 +2173,84 @@ mod tests {
 
     #[test]
     fn step_lifecycle_commands_use_official_installer_and_preserve_custom_install_dir() {
-        let requested = vec!["unsupported".to_string(), "step".to_string()];
-        assert_eq!(normalize_requested_tools(&requested), vec!["step"]);
+        assert_eq!(
+            normalize_requested_tools(&["unsupported".into(), "step".into()]),
+            vec!["step"]
+        );
+        let s = tool_spec("step");
+        assert_eq!(s.display_name, "Step Code");
+        assert_eq!((s.npm_package, s.npm_install_command()), (None, None));
+        assert_eq!(s.official_update_args, Some("update"));
 
-        let spec = tool_spec("step");
-        assert_eq!(spec.display_name, "Step Code");
-        assert_eq!(spec.npm_package, None);
-        assert_eq!(spec.npm_install_command(), None);
-        assert_eq!(spec.official_update_args, Some("update"));
+        let posix = posix_install_command_for("step");
+        assert_eq!(posix, STEP_INSTALL_UNIX);
+        assert!(posix.contains("static-openapi.stepfun.com/stepcode/install.sh"));
+        assert!(!posix.contains("npm"));
 
-        let posix_install = posix_install_command_for("step");
-        assert_eq!(posix_install, STEP_INSTALL_UNIX);
-        assert!(posix_install.contains("https://static-openapi.stepfun.com/stepcode/install.sh"));
-        assert!(!posix_install.contains("npm"));
-
-        // Step Code must never fall back to bare unverified `step update`.
-        for shell in [
+        // Never fall back to bare unverified `step update`.
+        for sh in [
             LifecycleCommandShell::Posix,
             LifecycleCommandShell::WindowsBatch,
         ] {
-            let update =
-                tool_action_shell_command_for_shell("step", ToolLifecycleAction::Update, shell);
-            assert_eq!(update, None);
+            let cmd = tool_action_shell_command_for_shell("step", ToolLifecycleAction::Update, sh);
+            assert_eq!(cmd, None);
         }
         assert_eq!(
-            resolve_step_update_command_with_env(&[], None),
+            resolve_update_command("step", &[]),
             UpdateCommand::Unmanaged
         );
 
-        // Foreign Smallstep installation is refused even if passed directly.
-        let make_step_inst = |path: &str, version: &str, is_path_default: bool| ToolInstallation {
-            path: path.to_string(),
-            version: Some(version.to_string()),
+        let inst = |p: &str, v: &str, d: bool| ToolInstallation {
+            path: p.into(),
+            version: Some(v.into()),
             runnable: true,
             error: None,
             exited_with_error: false,
-            source: "system".to_string(),
-            is_path_default,
-            real: PathBuf::from(path),
+            source: "system".into(),
+            is_path_default: d,
+            real: p.into(),
         };
-        assert_eq!(
-            resolve_step_update_command_with_env(
-                &[make_step_inst(
-                    "/usr/local/bin/step",
-                    "Smallstep CLI/0.27.4",
-                    true
-                )],
-                None,
-            ),
-            UpdateCommand::Unmanaged
-        );
+        let resolve = |xs: &[ToolInstallation], env: Option<&str>| {
+            step_anchored_command_for_installs(xs, env.map(std::ffi::OsStr::new))
+        };
+        let (def, opt) = ("/Users/me/.stepcode/bin/step", "/opt/stepcode/bin/step");
+        let small = || inst("/usr/local/bin/step", "Smallstep CLI/0.27.4", true);
+        assert_eq!(resolve(&[small()], None), None);
 
-        // Default install dirs do not inject STEP_INSTALL_DIR; custom dirs preserve it.
-        assert_eq!(
-            step_custom_install_dir(
-                "/Users/me/.stepcode/bin/step",
-                "/Users/me/.stepcode/bin/step"
+        let win_def = r"C:\Users\me\.stepcode\bin\step.exe";
+        let win_opt = r"D:\tools\stepcode\step.exe";
+        let cases = [
+            (def, def, None),
+            ("/Users/me/.local/bin/step", def, None),
+            (win_def, r"\\?\C:\Users\me\.stepcode\bin\step.exe", None),
+            (opt, opt, Some("/opt/stepcode/bin")),
+            (
+                win_opt,
+                r"\\?\D:\tools\stepcode\step.exe",
+                Some(r"D:\tools\stepcode"),
             ),
-            None
-        );
-        assert_eq!(
-            step_custom_install_dir("/Users/me/.local/bin/step", "/Users/me/.stepcode/bin/step"),
-            None
-        );
-        assert_eq!(
-            step_custom_install_dir(
-                r"C:\Users\me\.stepcode\bin\step.exe",
-                r"\\?\C:\Users\me\.stepcode\bin\step.exe"
-            ),
-            None
-        );
-        assert_eq!(
-            step_custom_install_dir("/opt/stepcode/bin/step", "/opt/stepcode/bin/step").as_deref(),
-            Some("/opt/stepcode/bin")
-        );
-        assert_eq!(
-            step_custom_install_dir(
-                r"D:\tools\stepcode\step.exe",
-                r"\\?\D:\tools\stepcode\step.exe"
-            )
-            .as_deref(),
-            Some(r"D:\tools\stepcode")
-        );
+        ];
+        for (bin, real, exp) in cases {
+            assert_eq!(step_custom_install_dir(bin, real).as_deref(), exp);
+        }
 
         #[cfg(not(target_os = "windows"))]
         {
-            assert_eq!(
-                anchored_command_from_paths(
-                    "step",
-                    "/Users/me/.stepcode/bin/step",
-                    "/Users/me/.stepcode/bin/step"
-                )
-                .as_deref(),
-                Some("/Users/me/.stepcode/bin/step update")
+            let def_cmd = Some("/Users/me/.stepcode/bin/step update");
+            let opt_cmd =
+                Some("STEP_INSTALL_DIR='/opt/stepcode/bin' /opt/stepcode/bin/step update");
+            let pin_def = Some(
+                "STEP_INSTALL_DIR='/Users/me/.stepcode/bin' /Users/me/.stepcode/bin/step update",
             );
+            let d = || inst(def, "0.4.2", false);
+            let o = || inst(opt, "0.4.2", false);
+            // Mixed PATH skips Smallstep; STEP_INSTALL_DIR prefers matching binary and always injects dir.
+            assert_eq!(resolve(&[small(), d()], None).as_deref(), def_cmd);
             assert_eq!(
-                anchored_command_from_paths(
-                    "step",
-                    "/opt/stepcode/bin/step",
-                    "/opt/stepcode/bin/step"
-                )
-                .as_deref(),
-                Some("STEP_INSTALL_DIR='/opt/stepcode/bin' /opt/stepcode/bin/step update")
+                resolve(&[d(), o()], Some("/opt/stepcode/bin")).as_deref(),
+                opt_cmd
             );
-
-            // Mixed PATH: Smallstep is skipped and real Step Code binary is targeted.
-            assert_eq!(
-                resolve_step_update_command_with_env(
-                    &[
-                        make_step_inst("/usr/local/bin/step", "Smallstep CLI/0.27.4", true),
-                        make_step_inst("/Users/me/.stepcode/bin/step", "0.4.2", false),
-                    ],
-                    None,
-                ),
-                UpdateCommand::Anchored("/Users/me/.stepcode/bin/step update".to_string())
-            );
-
-            // When STEP_INSTALL_DIR is set, prefer the matching binary and ALWAYS carry STEP_INSTALL_DIR.
-            assert_eq!(
-                resolve_step_update_command_with_env(
-                    &[
-                        make_step_inst("/Users/me/.stepcode/bin/step", "0.4.2", false),
-                        make_step_inst("/opt/stepcode/bin/step", "0.4.2", false),
-                    ],
-                    Some(std::ffi::OsStr::new("/opt/stepcode/bin")),
-                ),
-                UpdateCommand::Anchored(
-                    "STEP_INSTALL_DIR='/opt/stepcode/bin' /opt/stepcode/bin/step update"
-                        .to_string()
-                )
-            );
-            assert_eq!(
-                resolve_step_update_command_with_env(
-                    &[make_step_inst("/Users/me/.stepcode/bin/step", "0.4.2", false)],
-                    Some(std::ffi::OsStr::new("/opt/other/bin")),
-                ),
-                UpdateCommand::Anchored(
-                    "STEP_INSTALL_DIR='/Users/me/.stepcode/bin' /Users/me/.stepcode/bin/step update"
-                        .to_string()
-                )
-            );
+            assert_eq!(resolve(&[d()], Some("/opt/other/bin")).as_deref(), pin_def);
         }
     }
 
@@ -2623,21 +2473,20 @@ mod tests {
             );
             assert!(!codex.contains("npm"), "{codex}");
 
-            let step_default = r"C:\Users\me\.stepcode\bin\step.exe";
+            let step_def = r"C:\Users\me\.stepcode\bin\step.exe";
             assert_eq!(
-                anchored_command_from_paths("step", step_default, step_default).as_deref(),
+                anchored_command_from_paths("step", step_def, step_def).as_deref(),
                 Some(r"C:\Users\me\.stepcode\bin\step.exe update")
             );
             let step_custom = r"C:\Users\o'brien\step tools\step.exe";
-            let step_custom_real = r"\\?\C:\Users\o'brien\step tools\step.exe";
-            let step_cmd =
-                anchored_command_from_paths("step", step_custom, step_custom_real).unwrap();
-            let expected_step = powershell_encoded_command(
+            let step_real = r"\\?\C:\Users\o'brien\step tools\step.exe";
+            let step_cmd = anchored_command_from_paths("step", step_custom, step_real).unwrap();
+            let exp_step = powershell_encoded_command(
                 "$env:STEP_INSTALL_DIR = 'C:\\Users\\o''brien\\step tools'; & 'C:\\Users\\o''brien\\step tools\\step.exe' update; exit $LASTEXITCODE",
             );
             assert_eq!(
                 step_cmd.split_once("-EncodedCommand ").map(|(_, e)| e),
-                Some(expected_step.as_str())
+                Some(exp_step.as_str())
             );
             assert!(!step_cmd.contains("npm"), "{step_cmd}");
         }

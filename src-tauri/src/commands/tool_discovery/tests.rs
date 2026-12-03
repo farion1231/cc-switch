@@ -774,25 +774,22 @@ mod anchored_upgrade {
     fn step_search_paths_prioritize_install_dir_and_default_bin() {
         let home = Path::new("/Users/tester");
         let custom = PathBuf::from("/opt/custom-step/bin");
+        let default = home.join(".stepcode").join("bin");
         assert_eq!(
-            step_extra_search_paths(home, Some(custom.clone().into_os_string())),
-            vec![custom, home.join(".stepcode").join("bin")]
+            step_extra_search_paths(home, Some(custom.clone().into())),
+            vec![custom, default.clone()]
         );
         assert_eq!(
-            step_extra_search_paths(home, Some(std::ffi::OsString::new())),
-            vec![home.join(".stepcode").join("bin")]
+            step_extra_search_paths(home, Some("".into())),
+            vec![default]
         );
-
-        let real_home = crate::config::get_home_dir();
+        let real = crate::config::get_home_dir();
         let paths = build_tool_search_paths("step");
-        let step_bin = real_home.join(".stepcode").join("bin");
-        let local_bin = real_home.join(".local/bin");
-        let step_idx = paths.iter().position(|p| p == &step_bin);
-        let local_idx = paths.iter().position(|p| p == &local_bin);
-        assert!(
-            step_idx.is_some() && local_idx.is_some_and(|local| step_idx.unwrap() < local),
-            "expected ~/.stepcode/bin ahead of ~/.local/bin in {paths:?}"
-        );
+        let s = paths
+            .iter()
+            .position(|p| p == &real.join(".stepcode").join("bin"));
+        let l = paths.iter().position(|p| p == &real.join(".local/bin"));
+        assert!(s.is_some() && l.is_some_and(|l| s.unwrap() < l));
     }
 
     #[cfg(unix)]
@@ -800,161 +797,108 @@ mod anchored_upgrade {
     #[serial_test::serial]
     fn step_discovery_rejects_smallstep_cli() {
         use std::os::unix::fs::PermissionsExt;
-
-        struct SavedStepInstallDir(Option<std::ffi::OsString>);
-        impl Drop for SavedStepInstallDir {
+        struct SavedEnv(Option<std::ffi::OsString>);
+        impl Drop for SavedEnv {
             fn drop(&mut self) {
                 match &self.0 {
-                    Some(prev) => std::env::set_var("STEP_INSTALL_DIR", prev),
+                    Some(v) => std::env::set_var("STEP_INSTALL_DIR", v),
                     None => std::env::remove_var("STEP_INSTALL_DIR"),
                 }
             }
         }
-        let _saved = SavedStepInstallDir(std::env::var_os("STEP_INSTALL_DIR"));
+        let _saved = SavedEnv(std::env::var_os("STEP_INSTALL_DIR"));
         std::env::remove_var("STEP_INSTALL_DIR");
 
-        let dir = tempfile::tempdir().expect("temp dir should be created");
+        let mk = |path: &Path, out: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, format!("#!/bin/sh\necho '{out}'\n")).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
 
+        let dir = tempfile::tempdir().unwrap();
         // 1. Homebrew Smallstep formula symlink is filtered before probing.
-        let cellar_step = dir.path().join("Cellar/step/0.27.4/bin/step");
-        std::fs::create_dir_all(cellar_step.parent().unwrap()).unwrap();
-        std::fs::write(
-            &cellar_step,
-            "#!/bin/sh\necho 'Smallstep CLI/0.27.4 (darwin/arm64)'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&cellar_step, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let brew_bin = dir.path().join("homebrew/bin");
-        std::fs::create_dir_all(&brew_bin).unwrap();
-        std::os::unix::fs::symlink(&cellar_step, brew_bin.join("step")).unwrap();
-        assert!(tool_executable_candidates("step", &brew_bin).is_empty());
+        let cellar = dir.path().join("Cellar/step/0.27.4/bin/step");
+        mk(&cellar, "Smallstep CLI/0.27.4 (darwin/arm64)");
+        let brew = dir.path().join("homebrew/bin");
+        std::fs::create_dir_all(&brew).unwrap();
+        std::os::unix::fs::symlink(&cellar, brew.join("step")).unwrap();
+        assert!(tool_executable_candidates("step", &brew).is_empty());
 
-        // 2. Non-Homebrew Smallstep binary on PATH is rejected by version output,
-        //    allowing scan to skip it and find real Step Code later in search paths.
-        let foreign_bin = dir.path().join("usr-local/bin");
-        std::fs::create_dir_all(&foreign_bin).unwrap();
-        let foreign_step = foreign_bin.join("step");
-        std::fs::write(
-            &foreign_step,
-            "#!/bin/sh\necho 'Smallstep CLI/0.27.4 (linux/amd64)'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&foreign_step, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // 2. Non-Homebrew Smallstep binary rejected; real Step Code later on PATH is found.
+        let f_bin = dir.path().join("usr-local/bin");
+        let s_bin = dir.path().join(".stepcode/bin");
+        let (f_step, r_step) = (f_bin.join("step"), s_bin.join("step"));
+        mk(&f_step, "Smallstep CLI/0.27.4 (linux/amd64)");
+        mk(&r_step, "0.4.2");
 
-        assert!(matches!(
-            scan_cli_version_in("step", std::slice::from_ref(&foreign_bin)),
-            ShellProbe::NotFound(_)
-        ));
+        let f_only = [f_bin.clone()];
+        let mixed = [f_bin.clone(), s_bin];
+        let p_foreign = scan_cli_version_in("step", &f_only);
+        assert!(matches!(p_foreign, ShellProbe::NotFound(_)));
+        let p_mixed = scan_cli_version_in("step", &mixed);
+        assert!(matches!(p_mixed, ShellProbe::Found(v) if v == "0.4.2"));
 
-        let stepcode_bin = dir.path().join(".stepcode/bin");
-        std::fs::create_dir_all(&stepcode_bin).unwrap();
-        let real_step = stepcode_bin.join("step");
-        std::fs::write(&real_step, "#!/bin/sh\necho '0.4.2'\n").unwrap();
-        std::fs::set_permissions(&real_step, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        assert!(matches!(
-            scan_cli_version_in("step", &[foreign_bin.clone(), stepcode_bin.clone()]),
-            ShellProbe::Found(version) if version == "0.4.2"
-        ));
-
-        // 3. Path-only overview, enumeration, verified binary lookup, default locator,
-        //    and update planning all reject Smallstep-only PATH.
-        let foreign_real = std::fs::canonicalize(&foreign_step).unwrap();
-        assert!(list_tool_install_locations_in(
-            "step",
-            std::slice::from_ref(&foreign_bin),
-            Some(foreign_real.clone()),
-        )
-        .is_empty());
-        let foreign_only_installs = enumerate_tool_installations_in(
-            "step",
-            std::slice::from_ref(&foreign_bin),
-            Some(foreign_real.clone()),
-        );
-        assert!(foreign_only_installs.is_empty());
-        assert_eq!(
-            resolve_verified_step_binary_in(std::slice::from_ref(&foreign_bin)),
-            None
-        );
-        assert!(locate_default_tool_in(
-            "step",
+        // 3. Smallstep-only PATH rejected across overview, enumeration, verified lookup, locator, and update.
+        let f_real = std::fs::canonicalize(&f_step).unwrap();
+        let f_def = || {
             Some(ResolvedPathDefault {
-                launcher: foreign_step.clone(),
-                real: foreign_real.clone(),
-            }),
-            std::slice::from_ref(&foreign_bin),
-            None,
-        )
-        .is_err());
+                launcher: f_step.clone(),
+                real: f_real.clone(),
+            })
+        };
+        let list = |p: &[PathBuf]| list_tool_install_locations_in("step", p, Some(f_real.clone()));
+        let enums =
+            |p: &[PathBuf]| enumerate_tool_installations_in("step", p, Some(f_real.clone()));
+        assert!(list(&f_only).is_empty());
+        let f_inst = enums(&f_only);
+        assert!(f_inst.is_empty() && resolve_verified_step_binary_in(&f_only).is_none());
+        assert!(locate_default_tool_in("step", f_def(), &f_only, None).is_err());
         assert_eq!(
-            resolve_update_command("step", &foreign_only_installs),
+            resolve_update_command("step", &f_inst),
             UpdateCommand::Unmanaged
         );
 
-        // 4. Mixed PATH (Smallstep on PATH + real Step Code in ~/.stepcode/bin):
-        //    overview, enumeration, verified resolution, and update all target real Step Code.
-        let mixed_paths = [foreign_bin.clone(), stepcode_bin.clone()];
-        let overview =
-            list_tool_install_locations_in("step", &mixed_paths, Some(foreign_real.clone()));
-        assert_eq!(overview.len(), 1);
-        assert_eq!(overview[0].path, real_step.display().to_string());
-
-        let mixed_installs =
-            enumerate_tool_installations_in("step", &mixed_paths, Some(foreign_real.clone()));
-        assert_eq!(mixed_installs.len(), 1);
-        assert_eq!(mixed_installs[0].path, real_step.display().to_string());
-        assert_eq!(mixed_installs[0].version.as_deref(), Some("0.4.2"));
-        assert!(mixed_installs[0].runnable);
-
+        // 4. Mixed PATH (Smallstep + ~/.stepcode/bin) targets real Step Code everywhere.
+        let r_str = r_step.display().to_string();
+        let ov = list(&mixed);
+        assert!(ov.len() == 1 && ov[0].path == r_str);
+        let inst = enums(&mixed);
+        assert!(inst.len() == 1 && inst[0].path == r_str && inst[0].runnable);
+        assert_eq!(inst[0].version.as_deref(), Some("0.4.2"));
         assert_eq!(
-            resolve_verified_step_binary_in(&mixed_paths),
-            Some(real_step.clone())
+            resolve_verified_step_binary_in(&mixed),
+            Some(r_step.clone())
         );
         assert_eq!(
-            locate_default_tool_in(
-                "step",
-                Some(ResolvedPathDefault {
-                    launcher: foreign_step.clone(),
-                    real: foreign_real.clone(),
-                }),
-                &mixed_paths,
-                None,
-            )
-            .unwrap(),
-            real_step
+            locate_default_tool_in("step", f_def(), &mixed, None).unwrap(),
+            r_step
         );
+        let exp_def = format!("{} update", quote_path_if_spaced(&r_str));
         assert_eq!(
-            resolve_update_command("step", &mixed_installs),
-            UpdateCommand::Anchored(format!(
-                "{} update",
-                quote_path_if_spaced(&real_step.display().to_string())
-            ))
+            resolve_update_command("step", &inst),
+            UpdateCommand::Anchored(exp_def)
         );
 
-        // 5. Mixed PATH with real Step Code in a custom directory carries STEP_INSTALL_DIR.
-        let custom_bin = dir.path().join("custom-step/bin");
-        std::fs::create_dir_all(&custom_bin).unwrap();
-        let custom_step = custom_bin.join("step");
-        std::fs::write(&custom_step, "#!/bin/sh\necho '0.4.3'\n").unwrap();
-        std::fs::set_permissions(&custom_step, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let custom_paths = [foreign_bin, custom_bin.clone()];
-        let custom_installs =
-            enumerate_tool_installations_in("step", &custom_paths, Some(foreign_real));
-        assert_eq!(custom_installs.len(), 1);
-        assert_eq!(custom_installs[0].path, custom_step.display().to_string());
+        // 5. Mixed PATH with real Step Code in a custom dir preserves STEP_INSTALL_DIR on update.
+        let c_bin = dir.path().join("custom-step/bin");
+        let c_step = c_bin.join("step");
+        mk(&c_step, "0.4.3");
+        let c_paths = [f_bin, c_bin.clone()];
+        let c_inst = enums(&c_paths);
+        assert!(c_inst.len() == 1 && c_inst[0].path == c_step.display().to_string());
         assert_eq!(
-            resolve_verified_step_binary_in(&custom_paths),
-            Some(custom_step.clone())
+            resolve_verified_step_binary_in(&c_paths),
+            Some(c_step.clone())
         );
-        let custom_dir_real = std::fs::canonicalize(&custom_bin).unwrap();
+        let c_real = std::fs::canonicalize(&c_bin).unwrap();
+        let exp_custom = format!(
+            "STEP_INSTALL_DIR={} {} update",
+            shell_single_quote(&c_real.display().to_string()),
+            quote_path_if_spaced(&c_step.display().to_string()),
+        );
         assert_eq!(
-            resolve_update_command("step", &custom_installs),
-            UpdateCommand::Anchored(format!(
-                "STEP_INSTALL_DIR={} {} update",
-                shell_single_quote(&custom_dir_real.display().to_string()),
-                quote_path_if_spaced(&custom_step.display().to_string()),
-            ))
+            resolve_update_command("step", &c_inst),
+            UpdateCommand::Anchored(exp_custom)
         );
     }
 

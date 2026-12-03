@@ -1,8 +1,8 @@
 //! Adapter for Step Code's native configuration files.
 //!
 //! Step Code owns its active profile, login, and defaults in `<configRoot>/config.toml`.
-//! CC Switch only manages explicit custom provider entries in `<configRoot>/models.json`
-//! (and reads `config.toml` for read-only default provider/model/session hints).
+//! CC Switch manages custom provider entries in `<configRoot>/models.json` and reads
+//! `config.toml` for read-only default provider/model/session hints.
 
 use crate::config::{atomic_write_private, get_home_dir};
 use crate::error::AppError;
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fs;
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
@@ -31,9 +32,7 @@ pub struct StepCodeNativeDefaults {
     pub session_dir: Option<String>,
 }
 
-// ============================================================================
-// Path resolution
-// ============================================================================
+// --- Path resolution ---
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct StepCodePaths {
@@ -41,22 +40,33 @@ struct StepCodePaths {
     agent_dir: PathBuf,
 }
 
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
-            Component::RootDir => normalized.push(component.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !normalized.pop() {
-                    // Already at root or empty; ignore extra `..` at filesystem root.
-                }
-            }
-            Component::Normal(part) => normalized.push(part),
+impl StepCodePaths {
+    fn from_agent_dir(path: &Path) -> Self {
+        let agent_dir = normalize_lexical(path);
+        let config_root = agent_dir
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| agent_dir.clone());
+        Self {
+            config_root,
+            agent_dir,
         }
     }
-    normalized
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir | Component::Normal(_) => out.push(part.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+        }
+    }
+    out
 }
 
 fn expand_tilde(home: &Path, raw: &str) -> PathBuf {
@@ -66,8 +76,8 @@ fn expand_tilde(home: &Path, raw: &str) -> PathBuf {
     if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
         return rest
             .split(['/', '\\'])
-            .filter(|segment| !segment.is_empty())
-            .fold(home.to_path_buf(), |acc, segment| acc.join(segment));
+            .filter(|s| !s.is_empty())
+            .fold(home.to_path_buf(), |acc, seg| acc.join(seg));
     }
     PathBuf::from(raw)
 }
@@ -80,34 +90,24 @@ fn resolve_paths(
 ) -> Result<StepCodePaths, AppError> {
     if let Some(raw_agent) = agent_dir_env.map(str::trim).filter(|s| !s.is_empty()) {
         let expanded = expand_tilde(home, raw_agent);
-        let absolute = if expanded.is_absolute() {
+        let abs = if expanded.is_absolute() {
             expanded
         } else {
             let base = match cwd {
                 Some(dir) => dir.to_path_buf(),
-                None => std::env::current_dir().map_err(|error| {
-                    AppError::Config(format!("Cannot resolve Step Code agent directory: {error}"))
+                None => std::env::current_dir().map_err(|e| {
+                    AppError::Config(format!("Cannot resolve Step Code agent directory: {e}"))
                 })?,
             };
             base.join(expanded)
         };
-        let agent_dir = normalize_lexical(&absolute);
-        let config_root = agent_dir
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| agent_dir.clone());
-        return Ok(StepCodePaths {
-            config_root,
-            agent_dir,
-        });
+        return Ok(StepCodePaths::from_agent_dir(&abs));
     }
-
-    let config_dir_name = config_dir_env
+    let dir_name = config_dir_env
         .map(str::trim)
-        .filter(|name| !name.is_empty())
+        .filter(|s| !s.is_empty())
         .unwrap_or(".stepcode");
-    let config_root =
-        normalize_lexical(&home.join(config_dir_name.trim_start_matches(['/', '\\'])));
+    let config_root = normalize_lexical(&home.join(dir_name.trim_start_matches(['/', '\\'])));
     let agent_dir = config_root.join("agent");
     Ok(StepCodePaths {
         config_root,
@@ -117,69 +117,43 @@ fn resolve_paths(
 
 fn current_paths() -> Result<StepCodePaths, AppError> {
     #[cfg(test)]
-    if let Some(agent_dir) = TEST_AGENT_DIR
-        .lock()
-        .expect("lock Step Code test directory")
-        .clone()
-    {
-        let agent_dir = normalize_lexical(&agent_dir);
-        let config_root = agent_dir
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| agent_dir.clone());
-        return Ok(StepCodePaths {
-            config_root,
-            agent_dir,
-        });
+    if let Some(agent_dir) = TEST_AGENT_DIR.lock().expect("lock test dir").clone() {
+        return Ok(StepCodePaths::from_agent_dir(&agent_dir));
     }
-
-    let config_dir = std::env::var("STEPCODE_CONFIG_DIR").ok();
-    let agent_dir = std::env::var("STEP_CODING_AGENT_DIR").ok();
-    resolve_paths(
-        &get_home_dir(),
-        config_dir.as_deref(),
-        agent_dir.as_deref(),
-        None,
-    )
+    let cfg = std::env::var("STEPCODE_CONFIG_DIR").ok();
+    let agent = std::env::var("STEP_CODING_AGENT_DIR").ok();
+    resolve_paths(&get_home_dir(), cfg.as_deref(), agent.as_deref(), None)
 }
 
-/// Step Code config root directory (`~/.stepcode` by default, or `dirname(STEP_CODING_AGENT_DIR)`).
 pub fn get_stepcode_config_root() -> Result<PathBuf, AppError> {
     Ok(current_paths()?.config_root)
 }
 
-/// Step Code agent directory (`~/.stepcode/agent` by default, or `STEP_CODING_AGENT_DIR`).
 pub fn get_stepcode_agent_dir() -> Result<PathBuf, AppError> {
     Ok(current_paths()?.agent_dir)
 }
 
-/// Step Code `models.json` path (`<configRoot>/models.json`).
 pub fn get_stepcode_models_path() -> Result<PathBuf, AppError> {
     Ok(get_stepcode_config_root()?.join("models.json"))
 }
 
-/// Step Code `config.toml` path (`<configRoot>/config.toml`).
 pub fn get_stepcode_config_path() -> Result<PathBuf, AppError> {
     Ok(get_stepcode_config_root()?.join("config.toml"))
 }
 
-/// Step Code skills directory (`<agentDir>/skills`).
 pub fn get_stepcode_skills_dir() -> Result<PathBuf, AppError> {
     Ok(get_stepcode_agent_dir()?.join("skills"))
 }
 
-/// Step Code global prompt file (`<agentDir>/AGENTS.md`).
 pub fn get_stepcode_prompts_file() -> Result<PathBuf, AppError> {
     Ok(get_stepcode_agent_dir()?.join("AGENTS.md"))
 }
 
-// ============================================================================
-// Byte-level I/O
-// ============================================================================
+// --- Byte-level I/O ---
 
 fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
     let file = match fs::File::open(path) {
-        Ok(file) => file,
+        Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(AppError::io(path, e)),
     };
@@ -196,63 +170,63 @@ fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
 fn ensure_private_parent(path: &Path) -> Result<(), AppError> {
     let parent = path.parent().ok_or_else(|| {
         AppError::Config(format!(
-            "Step Code models path has no parent directory: {}",
+            "Step Code models path has no parent: {}",
             path.display()
         ))
     })?;
     let created = !parent.exists();
-    fs::create_dir_all(parent).map_err(|source| AppError::io(parent, source))?;
-
+    fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
     #[cfg(not(unix))]
     let _ = created;
-
     #[cfg(unix)]
     if created {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
-            .map_err(|source| AppError::io(parent, source))?;
+            .map_err(|e| AppError::io(parent, e))?;
     }
-
     Ok(())
 }
 
-// ============================================================================
-// Native config.toml (read-only defaults)
-// ============================================================================
+// --- Native config.toml (read-only defaults) ---
+
+struct ConfigToml {
+    path: PathBuf,
+    table: toml::Table,
+}
 
 fn byte_offset_to_line_column(text: &str, offset: usize) -> (usize, usize) {
-    let mut boundary = offset.min(text.len());
-    while boundary > 0 && !text.is_char_boundary(boundary) {
-        boundary -= 1;
+    let mut i = offset.min(text.len());
+    while i > 0 && !text.is_char_boundary(i) {
+        i -= 1;
     }
-    let prefix = &text[..boundary];
+    let prefix = &text[..i];
     let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
-    let column = prefix
+    let col = prefix
         .rsplit_once('\n')
-        .map_or(prefix, |(_, tail)| tail)
+        .map_or(prefix, |(_, t)| t)
         .chars()
         .count()
         + 1;
-    (line, column)
+    (line, col)
 }
 
-/// Format a TOML parse error without echoing any source lines from `config.toml`,
-/// which could contain sensitive values or credentials.
-fn format_sanitized_toml_error(path: &Path, text: &str, error: &toml::de::Error) -> AppError {
-    let location = error.span().map(|span| {
-        let (line, column) = byte_offset_to_line_column(text, span.start);
-        format!(" at line {line}, column {column}")
-    });
-    AppError::Config(format!(
-        "Step Code config.toml is not valid TOML ({}{}): {}",
-        path.display(),
-        location.as_deref().unwrap_or(""),
-        error.message()
-    ))
+/// Format a TOML parse error with line/column only — never echo raw source lines
+/// that could contain credentials or secrets.
+pub(crate) fn sanitize_toml_error(
+    message: &str,
+    span: Option<Range<usize>>,
+    source: &str,
+) -> String {
+    match span {
+        Some(range) => {
+            let (line, col) = byte_offset_to_line_column(source, range.start);
+            format!("line {line}, column {col}: {message}")
+        }
+        None => message.to_string(),
+    }
 }
 
-fn read_stepcode_config_table(
-) -> Result<Option<(PathBuf, toml::map::Map<String, toml::Value>)>, AppError> {
+fn read_stepcode_config_table() -> Result<Option<ConfigToml>, AppError> {
     let path = get_stepcode_config_path()?;
     let Some(bytes) = read_bytes(&path)? else {
         return Ok(None);
@@ -263,10 +237,15 @@ fn read_stepcode_config_table(
             path.display()
         ))
     })?;
-    let parsed: toml::Value =
-        toml::from_str(&text).map_err(|error| format_sanitized_toml_error(&path, &text, &error))?;
+    let parsed: toml::Value = toml::from_str(&text).map_err(|err| {
+        AppError::Config(format!(
+            "Step Code config.toml is not valid TOML ({}): {}",
+            path.display(),
+            sanitize_toml_error(err.message(), err.span(), &text)
+        ))
+    })?;
     match parsed {
-        toml::Value::Table(table) => Ok(Some((path, table))),
+        toml::Value::Table(table) => Ok(Some(ConfigToml { path, table })),
         _ => Err(AppError::Config(format!(
             "Step Code config.toml root must be a table: {}",
             path.display()
@@ -274,37 +253,34 @@ fn read_stepcode_config_table(
     }
 }
 
-/// Read read-only defaults (`defaultProvider`, `defaultModel`, `sessionDir`) from `config.toml`.
 pub fn read_stepcode_native_defaults() -> Result<StepCodeNativeDefaults, AppError> {
-    let Some((path, table)) = read_stepcode_config_table()? else {
+    let Some(cfg) = read_stepcode_config_table()? else {
         return Ok(StepCodeNativeDefaults::default());
     };
-
     Ok(StepCodeNativeDefaults {
-        default_provider: optional_toml_string(&table, "defaultProvider", &path)?,
-        default_model: optional_toml_string(&table, "defaultModel", &path)?,
-        session_dir: optional_toml_string(&table, "sessionDir", &path)?,
+        default_provider: optional_toml_string(&cfg.table, "defaultProvider", &cfg.path)?,
+        default_model: optional_toml_string(&cfg.table, "defaultModel", &cfg.path)?,
+        session_dir: optional_toml_string(&cfg.table, "sessionDir", &cfg.path)?,
     })
 }
 
-/// Read only `sessionDir` from `config.toml`, ignoring unrelated fields so a
-/// wrong-typed `defaultProvider` or `defaultModel` never hides sessions or usage.
+/// Read only `sessionDir` so a wrong-typed `defaultProvider`/`defaultModel` never hides sessions.
 pub(crate) fn read_stepcode_session_dir() -> Result<Option<String>, AppError> {
-    let Some((path, table)) = read_stepcode_config_table()? else {
+    let Some(cfg) = read_stepcode_config_table()? else {
         return Ok(None);
     };
-    optional_toml_string(&table, "sessionDir", &path)
+    optional_toml_string(&cfg.table, "sessionDir", &cfg.path)
 }
 
 fn optional_toml_string(
-    table: &toml::map::Map<String, toml::Value>,
+    table: &toml::Table,
     key: &str,
     path: &Path,
 ) -> Result<Option<String>, AppError> {
     match table.get(key) {
         None => Ok(None),
-        Some(toml::Value::String(value)) => {
-            let trimmed = value.trim();
+        Some(toml::Value::String(v)) => {
+            let trimmed = v.trim();
             Ok((!trimmed.is_empty()).then(|| trimmed.to_string()))
         }
         Some(_) => Err(AppError::Config(format!(
@@ -314,94 +290,82 @@ fn optional_toml_string(
     }
 }
 
-// ============================================================================
-// Providers (models.json)
-// ============================================================================
+// --- Providers (models.json) ---
 
 enum ParsedModelsDocument {
     New(Value),
     Existing(JsoncDocument),
 }
 
+fn invalid_json() -> AppError {
+    AppError::Config("stepcode.errors.invalidJson".into())
+}
+
+fn invalid_provider() -> AppError {
+    AppError::Config("stepcode.errors.invalidProvider".into())
+}
+
+fn decode_models_source(bytes: Option<&[u8]>) -> Result<Option<&str>, AppError> {
+    let Some(bytes) = bytes else { return Ok(None) };
+    let raw = std::str::from_utf8(bytes).map_err(|_| invalid_json())?;
+    let source = raw.trim_start_matches('\u{feff}');
+    Ok((!source.trim().is_empty()).then_some(source))
+}
+
 fn parse_models_document(bytes: Option<&[u8]>) -> Result<Value, AppError> {
-    let Some(bytes) = bytes else {
+    let Some(src) = decode_models_source(bytes)? else {
         return Ok(Value::Object(Map::new()));
     };
-    let raw = std::str::from_utf8(bytes)
-        .map_err(|_| AppError::Config("stepcode.errors.invalidJson".into()))?;
-    let source = raw.trim_start_matches('\u{feff}');
-    if source.trim().is_empty() {
-        return Ok(Value::Object(Map::new()));
+    let doc: Value = json5::from_str(src).map_err(|_| invalid_json())?;
+    if doc.is_object() {
+        Ok(doc)
+    } else {
+        Err(invalid_json())
     }
-    let document: Value = json5::from_str(source)
-        .map_err(|_| AppError::Config("stepcode.errors.invalidJson".into()))?;
-    if !document.is_object() {
-        return Err(AppError::Config("stepcode.errors.invalidJson".into()));
-    }
-    Ok(document)
 }
 
 fn parse_models_for_edit(bytes: Option<&[u8]>) -> Result<ParsedModelsDocument, AppError> {
-    let Some(bytes) = bytes else {
+    let Some(src) = decode_models_source(bytes)? else {
         return Ok(ParsedModelsDocument::New(Value::Object(Map::new())));
     };
-    let raw = std::str::from_utf8(bytes)
-        .map_err(|_| AppError::Config("stepcode.errors.invalidJson".into()))?;
-    let source = raw.trim_start_matches('\u{feff}');
-    if source.trim().is_empty() {
-        return Ok(ParsedModelsDocument::New(Value::Object(Map::new())));
-    }
-    let doc = JsoncDocument::parse(source)
-        .map_err(|_| AppError::Config("stepcode.errors.invalidJson".into()))?;
-    Ok(ParsedModelsDocument::Existing(doc))
+    Ok(ParsedModelsDocument::Existing(
+        JsoncDocument::parse(src).map_err(|_| invalid_json())?,
+    ))
 }
 
 fn providers(document: &Value) -> Result<&Map<String, Value>, AppError> {
-    let root = document
-        .as_object()
-        .ok_or_else(|| AppError::Config("stepcode.errors.invalidJson".into()))?;
+    static EMPTY: LazyLock<Map<String, Value>> = LazyLock::new(Map::new);
+    let root = document.as_object().ok_or_else(invalid_json)?;
     match root.get("providers") {
-        None | Some(Value::Null) => Ok(empty_json_object()),
+        None | Some(Value::Null) => Ok(&EMPTY),
         Some(Value::Object(map)) => Ok(map),
-        Some(_) => Err(AppError::Config("stepcode.errors.invalidJson".into())),
+        Some(_) => Err(invalid_json()),
     }
 }
 
 fn providers_mut(document: &mut Value) -> Result<&mut Map<String, Value>, AppError> {
-    let root = document
-        .as_object_mut()
-        .ok_or_else(|| AppError::Config("stepcode.errors.invalidJson".into()))?;
+    let root = document.as_object_mut().ok_or_else(invalid_json)?;
     let entry = root
         .entry("providers".to_string())
         .or_insert_with(|| Value::Object(Map::new()));
     if entry.is_null() {
         *entry = Value::Object(Map::new());
     }
-    entry
-        .as_object_mut()
-        .ok_or_else(|| AppError::Config("stepcode.errors.invalidJson".into()))
-}
-
-fn empty_json_object() -> &'static Map<String, Value> {
-    static EMPTY: LazyLock<Map<String, Value>> = LazyLock::new(Map::new);
-    &EMPTY
+    entry.as_object_mut().ok_or_else(invalid_json)
 }
 
 pub(crate) fn get_providers() -> Result<IndexMap<String, Value>, AppError> {
     let _guard = crate::sync_utils::lock_file_operation(&MODELS_LOCK);
-    let path = get_stepcode_models_path()?;
-    let bytes = read_bytes(&path)?;
-    let document = parse_models_document(bytes.as_deref())?;
-    let map = providers(&document)?;
-    Ok(map.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+    let bytes = read_bytes(&get_stepcode_models_path()?)?;
+    let doc = parse_models_document(bytes.as_deref())?;
+    Ok(providers(&doc)?
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect())
 }
 
 pub(crate) fn provider_exists(id: &str) -> Result<bool, AppError> {
     Ok(get_providers()?.contains_key(id))
-}
-
-fn invalid_provider() -> AppError {
-    AppError::Config("stepcode.errors.invalidProvider".into())
 }
 
 fn check_type(node: &Value, keys: &[&str], check: impl Fn(&Value) -> bool) -> Result<(), AppError> {
@@ -413,87 +377,74 @@ fn check_type(node: &Value, keys: &[&str], check: impl Fn(&Value) -> bool) -> Re
     Ok(())
 }
 
+fn is_valid_token(s: &str) -> bool {
+    !s.is_empty() && !s.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+fn is_nonempty_str(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| !s.is_empty())
+}
+
 fn string_map(v: &Value) -> bool {
     v.as_object()
         .is_some_and(|m| m.values().all(Value::is_string))
 }
 
-fn is_nonempty_trimmed_token(v: &Value) -> bool {
-    v.as_str().is_some_and(|s| {
-        !s.is_empty() && s.trim() == s && !s.chars().any(|c| c.is_control() || c.is_whitespace())
-    })
-}
-
-fn is_positive_int(v: &Value) -> bool {
-    v.as_u64().is_some_and(|n| n >= 1)
-}
-
-fn is_finite_number(v: &Value) -> bool {
-    v.as_f64().is_some_and(f64::is_finite)
-}
-
-fn is_input_list(v: &Value) -> bool {
-    v.as_array().is_some_and(|a| {
-        a.iter()
-            .all(|item| matches!(item.as_str(), Some("text" | "image")))
-    })
-}
-
-fn is_thinking_level_map(v: &Value) -> bool {
-    v.as_object()
-        .is_some_and(|m| m.values().all(|val| val.is_string() || val.is_null()))
-}
-
 fn check_cost(cost: &Value, require_all: bool) -> Result<(), AppError> {
+    let is_finite = |v: &Value| v.as_f64().is_some_and(f64::is_finite);
     if !cost.is_object() {
         return Err(invalid_provider());
     }
     for key in ["input", "output", "cacheRead", "cacheWrite"] {
-        let valid = if require_all {
-            cost.get(key).is_some_and(is_finite_number)
-        } else {
-            cost.get(key).is_none_or(is_finite_number)
+        let ok = match cost.get(key) {
+            Some(v) => is_finite(v),
+            None => !require_all,
         };
-        if !valid {
+        if !ok {
             return Err(invalid_provider());
         }
     }
     Ok(())
 }
 
-fn check_common(node: &Value) -> Result<(), AppError> {
+fn validate_model_fields(node: &Value, require_id: bool) -> Result<(), AppError> {
     if !node.is_object() {
         return Err(invalid_provider());
     }
-    check_type(node, &["baseUrl", "apiKey"], |v| {
-        v.as_str().is_some_and(|s| !s.is_empty())
-    })?;
-    check_type(node, &["api"], is_nonempty_trimmed_token)?;
-    check_type(node, &["headers"], string_map)?;
-    Ok(())
-}
-
-fn check_model_fields(node: &Value, require_full_cost: bool) -> Result<(), AppError> {
+    if require_id {
+        if !node.get("id").is_some_and(is_nonempty_str) {
+            return Err(invalid_provider());
+        }
+        check_type(node, &["baseUrl", "apiKey"], is_nonempty_str)?;
+        check_type(node, &["api"], |v| v.as_str().is_some_and(is_valid_token))?;
+    }
     check_type(node, &["name"], Value::is_string)?;
     check_type(node, &["reasoning"], Value::is_boolean)?;
-    check_type(node, &["input"], is_input_list)?;
-    check_type(node, &["contextWindow", "maxTokens"], is_positive_int)?;
+    check_type(node, &["input"], |v| {
+        v.as_array().is_some_and(|a| {
+            a.iter()
+                .all(|x| matches!(x.as_str(), Some("text" | "image")))
+        })
+    })?;
+    check_type(node, &["contextWindow", "maxTokens"], |v| {
+        v.as_u64().is_some_and(|n| n >= 1)
+    })?;
     check_type(node, &["headers"], string_map)?;
     check_type(node, &["compat", "samplingParams"], Value::is_object)?;
-    check_type(node, &["thinkingLevelMap"], is_thinking_level_map)?;
+    check_type(node, &["thinkingLevelMap"], |v| {
+        v.as_object()
+            .is_some_and(|m| m.values().all(|x| x.is_string() || x.is_null()))
+    })?;
     if let Some(cost) = node.get("cost") {
-        check_cost(cost, require_full_cost)?;
+        check_cost(cost, require_id)?;
     }
     Ok(())
 }
 
-/// Validate a Step Code `models.json` provider key and configuration node.
-///
-/// Rejects the reserved `"step"` key (case-insensitive): Step Code's
-/// `normalizeStepModel()` forces provider `"step"` to `openai-completions` and the
-/// active Step profile URL, so custom providers cannot safely reuse it.
+/// Validate a Step Code `models.json` provider key and node.
+/// Rejects reserved `"step"` (case-insensitive), which Step Code forces to the active profile.
 pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError> {
-    if id.is_empty() || id.trim() != id || id.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if !is_valid_token(id) {
         return Err(invalid_provider());
     }
     if id.eq_ignore_ascii_case("step") {
@@ -501,46 +452,39 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
             "stepcode.errors.reservedStepKey".into(),
         ));
     }
-    check_common(config)?;
+    if !config.is_object() {
+        return Err(invalid_provider());
+    }
+    check_type(config, &["baseUrl", "apiKey"], is_nonempty_str)?;
+    check_type(config, &["api"], |v| v.as_str().is_some_and(is_valid_token))?;
+    check_type(config, &["headers"], string_map)?;
     check_type(config, &["name"], Value::is_string)?;
     check_type(config, &["authHeader"], Value::is_boolean)?;
     check_type(config, &["compat"], Value::is_object)?;
 
-    if let Some(models_val) = config.get("models") {
-        let models = models_val.as_array().ok_or_else(invalid_provider)?;
-        let provider_has_base_url = config.get("baseUrl").is_some();
-        for model in models {
-            check_common(model)?;
-            if model
-                .get("id")
-                .and_then(Value::as_str)
-                .is_none_or(|model_id| model_id.is_empty())
-            {
+    if let Some(models) = config.get("models") {
+        let has_base_url = config.get("baseUrl").is_some();
+        for model in models.as_array().ok_or_else(invalid_provider)? {
+            validate_model_fields(model, true)?;
+            if !has_base_url && model.get("baseUrl").is_none() {
                 return Err(invalid_provider());
             }
-            if !provider_has_base_url && model.get("baseUrl").is_none() {
-                return Err(invalid_provider());
-            }
-            check_model_fields(model, true)?;
         }
     }
-
-    if let Some(overrides_val) = config.get("modelOverrides") {
-        let overrides = overrides_val.as_object().ok_or_else(invalid_provider)?;
-        for (model_id, override_node) in overrides {
-            if model_id.trim().is_empty() || !override_node.is_object() {
+    if let Some(overrides) = config.get("modelOverrides") {
+        for (model_id, node) in overrides.as_object().ok_or_else(invalid_provider)? {
+            if model_id.trim().is_empty() {
                 return Err(invalid_provider());
             }
-            check_model_fields(override_node, false)?;
+            validate_model_fields(node, false)?;
         }
     }
-
     Ok(())
 }
 
 pub(crate) fn provider_base_url(config: &Value) -> Result<String, AppError> {
-    fn nonempty(value: Option<&Value>) -> Option<&str> {
-        value.and_then(Value::as_str).filter(|s| !s.is_empty())
+    fn nonempty(v: Option<&Value>) -> Option<&str> {
+        v.and_then(Value::as_str).filter(|s| !s.is_empty())
     }
     let provider = config.as_object().ok_or_else(invalid_provider)?;
     nonempty(provider.get("baseUrl"))
@@ -548,11 +492,7 @@ pub(crate) fn provider_base_url(config: &Value) -> Result<String, AppError> {
             provider
                 .get("models")
                 .and_then(Value::as_array)
-                .and_then(|models| {
-                    models
-                        .iter()
-                        .find_map(|model| nonempty(model.get("baseUrl")))
-                })
+                .and_then(|ms| ms.iter().find_map(|m| nonempty(m.get("baseUrl"))))
         })
         .map(str::to_string)
         .ok_or_else(|| AppError::InvalidInput("Step Code provider has no request URL".to_string()))
@@ -561,15 +501,13 @@ pub(crate) fn provider_base_url(config: &Value) -> Result<String, AppError> {
 #[derive(Clone, Copy)]
 pub(crate) enum Change<'a> {
     Insert,
-    /// Replace an existing live entry only if present. When `Some(baseline)` is
-    /// provided, refuse with `stepcode.errors.externalChange` if the live entry
-    /// diverged from `baseline` outside CC Switch.
+    /// Replace live entry only if present; when `Some(baseline)` is given, reject external drift.
     ReplaceIfPresent(Option<&'a Value>),
     Remove,
 }
 
-/// Apply one provider mutation to `models.json` and commit the database in the same
-/// critical section, rolling back the file if the commit fails or panics.
+/// Apply one provider mutation to `models.json` and commit the DB in the same critical section,
+/// rolling back the file if the commit fails or panics.
 pub(crate) fn change_and_commit<T>(
     id: &str,
     config: Option<&Value>,
@@ -581,7 +519,7 @@ pub(crate) fn change_and_commit<T>(
     let before = read_bytes(&path)?;
     let parsed = parse_models_for_edit(before.as_deref())?;
     let mut desired = match &parsed {
-        ParsedModelsDocument::New(value) => value.clone(),
+        ParsedModelsDocument::New(v) => v.clone(),
         ParsedModelsDocument::Existing(doc) => doc.value().clone(),
     };
     let old = providers(&desired)?.get(id).cloned();
@@ -591,12 +529,12 @@ pub(crate) fn change_and_commit<T>(
             return Err(AppError::Config("stepcode.errors.duplicateProvider".into()));
         }
         Change::ReplaceIfPresent(_) | Change::Remove if old.is_none() => return commit(None),
-        Change::ReplaceIfPresent(Some(expected)) => {
-            if let Some(live) = old.as_ref() {
-                if live != expected && config != Some(live) {
-                    return Err(AppError::Conflict("stepcode.errors.externalChange".into()));
-                }
-            }
+        Change::ReplaceIfPresent(Some(expected))
+            if old
+                .as_ref()
+                .is_some_and(|live| live != expected && config != Some(live)) =>
+        {
+            return Err(AppError::Conflict("stepcode.errors.externalChange".into()));
         }
         _ => {}
     }
@@ -616,10 +554,9 @@ pub(crate) fn change_and_commit<T>(
             bytes
         }
         ParsedModelsDocument::Existing(mut doc) => {
-            doc.apply(&desired)
-                .map_err(|_| AppError::Config("stepcode.errors.invalidJson".into()))?;
+            doc.apply(&desired).map_err(|_| invalid_json())?;
             doc.validated_source()
-                .map_err(|_| AppError::Config("stepcode.errors.invalidJson".into()))?
+                .map_err(|_| invalid_json())?
                 .into_bytes()
         }
     };
@@ -660,10 +597,10 @@ pub mod test_support {
 
     impl TestAgentDir {
         pub fn new() -> Self {
-            let dir = tempfile::tempdir().expect("create Step Code test directory");
-            let agent_dir = dir.path().join("agent");
-            std::fs::create_dir_all(&agent_dir).expect("create Step Code agent directory");
-            Self::set(agent_dir, Some(dir))
+            let dir = tempfile::tempdir().expect("create Step Code test dir");
+            let agent = dir.path().join("agent");
+            std::fs::create_dir_all(&agent).expect("create Step Code agent dir");
+            Self::set(agent, Some(dir))
         }
 
         pub fn at(agent_dir: &Path) -> Self {
@@ -671,22 +608,20 @@ pub mod test_support {
         }
 
         fn set(agent_dir: PathBuf, dir: Option<tempfile::TempDir>) -> Self {
-            let previous = super::TEST_AGENT_DIR
+            let prev = super::TEST_AGENT_DIR
                 .lock()
-                .expect("lock Step Code test directory")
+                .expect("lock test dir")
                 .replace(agent_dir);
             Self {
                 _dir: dir,
-                previous,
+                previous: prev,
             }
         }
     }
 
     impl Drop for TestAgentDir {
         fn drop(&mut self) {
-            *super::TEST_AGENT_DIR
-                .lock()
-                .expect("lock Step Code test directory") = self.previous.take();
+            *super::TEST_AGENT_DIR.lock().expect("lock test dir") = self.previous.take();
         }
     }
 }
@@ -697,105 +632,65 @@ mod tests {
     use serde_json::json;
     use serial_test::serial;
 
-    fn sample_provider() -> Value {
+    fn sample() -> Value {
         json!({
-            "baseUrl": "https://api.example.com/v1",
-            "apiKey": "sk-test",
-            "api": "openai-completions",
-            "models": [{"id": "model-a"}]
+            "baseUrl": "https://api.example.com/v1", "apiKey": "sk-test",
+            "api": "openai-completions", "models": [{"id": "model-a"}]
         })
+    }
+
+    fn commit(id: &str, cfg: Option<&Value>, ch: Change<'_>) -> Result<Option<Value>, AppError> {
+        change_and_commit(id, cfg, ch, Ok)
+    }
+
+    fn fail_commit(id: &str, cfg: Option<&Value>, ch: Change<'_>) -> Result<(), AppError> {
+        change_and_commit(id, cfg, ch, |_| Err(AppError::Database("fail".into())))
+    }
+
+    fn live() -> IndexMap<String, Value> {
+        get_providers().unwrap()
     }
 
     #[test]
     fn path_resolution_handles_defaults_config_dir_and_agent_dir() {
-        let home = tempfile::tempdir().expect("home");
-        let cwd = tempfile::tempdir().expect("cwd");
-
-        // Default: <home>/.stepcode and <home>/.stepcode/agent
-        let default_paths = resolve_paths(home.path(), None, None, Some(cwd.path())).unwrap();
-        assert_eq!(default_paths.config_root, home.path().join(".stepcode"));
-        assert_eq!(
-            default_paths.agent_dir,
-            home.path().join(".stepcode").join("agent")
+        let (home, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (h, c) = (home.path(), cwd.path());
+        let custom_agent = h.join("override-root/my-agent");
+        let check = |cfg, agent, root: PathBuf, ag: PathBuf| {
+            let got = resolve_paths(h, cfg, agent, Some(c)).unwrap();
+            assert_eq!((got.config_root, got.agent_dir), (root, ag));
+        };
+        check(None, None, h.join(".stepcode"), h.join(".stepcode/agent"));
+        check(Some(".c"), None, h.join(".c"), h.join(".c/agent"));
+        check(Some("/.s"), None, h.join(".s"), h.join(".s/agent"));
+        check(
+            Some(".x"),
+            custom_agent.to_str(),
+            h.join("override-root"),
+            custom_agent.clone(),
         );
-
-        // STEPCODE_CONFIG_DIR overrides directory name under $HOME
-        let custom_dir =
-            resolve_paths(home.path(), Some(".custom-step"), None, Some(cwd.path())).unwrap();
-        assert_eq!(custom_dir.config_root, home.path().join(".custom-step"));
-        assert_eq!(
-            custom_dir.agent_dir,
-            home.path().join(".custom-step").join("agent")
+        check(None, Some("sub/../rel"), c.to_path_buf(), c.join("rel"));
+        check(
+            None,
+            Some("~/alt/agent"),
+            h.join("alt"),
+            h.join("alt/agent"),
         );
-
-        // Leading slash in STEPCODE_CONFIG_DIR still joins under $HOME
-        let slash_dir =
-            resolve_paths(home.path(), Some("/.slash-step"), None, Some(cwd.path())).unwrap();
-        assert_eq!(slash_dir.config_root, home.path().join(".slash-step"));
-
-        // STEP_CODING_AGENT_DIR overrides agentDir and derives configRoot via dirname(resolve(...))
-        let explicit_agent = home.path().join("override-root").join("my-agent");
-        let from_agent = resolve_paths(
-            home.path(),
-            Some(".ignored"),
-            Some(explicit_agent.to_str().unwrap()),
-            Some(cwd.path()),
-        )
-        .unwrap();
-        assert_eq!(from_agent.agent_dir, explicit_agent);
-        assert_eq!(from_agent.config_root, home.path().join("override-root"));
-
-        // Relative STEP_CODING_AGENT_DIR resolves against cwd
-        let relative = resolve_paths(
-            home.path(),
-            None,
-            Some("sub/../rel-agent"),
-            Some(cwd.path()),
-        )
-        .unwrap();
-        assert_eq!(relative.agent_dir, cwd.path().join("rel-agent"));
-        assert_eq!(relative.config_root, cwd.path().to_path_buf());
-
-        // Tilde expansion in STEP_CODING_AGENT_DIR
-        let tilde = resolve_paths(
-            home.path(),
-            None,
-            Some("~/step-alt/agent"),
-            Some(cwd.path()),
-        )
-        .unwrap();
-        assert_eq!(tilde.agent_dir, home.path().join("step-alt").join("agent"));
-        assert_eq!(tilde.config_root, home.path().join("step-alt"));
-
-        // Filesystem root fallback: configRoot falls back to dir itself
         #[cfg(unix)]
-        {
-            let root = resolve_paths(home.path(), None, Some("/"), Some(cwd.path())).unwrap();
-            assert_eq!(root.agent_dir, PathBuf::from("/"));
-            assert_eq!(root.config_root, PathBuf::from("/"));
-        }
+        check(None, Some("/"), PathBuf::from("/"), PathBuf::from("/"));
     }
 
     #[test]
     fn validates_provider_and_rejects_reserved_step_key() {
-        // Case-insensitive rejection of reserved "step" key
         for reserved in ["step", "STEP", "Step", "sTeP"] {
-            let err = validate_provider(reserved, &sample_provider()).unwrap_err();
+            let err = validate_provider(reserved, &sample()).unwrap_err();
             assert!(
-                matches!(err, AppError::InvalidInput(ref msg) if msg == "stepcode.errors.reservedStepKey"),
-                "expected reservedStepKey for '{reserved}', got: {err:?}"
+                matches!(err, AppError::InvalidInput(ref m) if m == "stepcode.errors.reservedStepKey")
             );
         }
-
-        // Invalid keys
-        for bad_key in ["", "   ", " padded", "has space", "line\nbreak"] {
-            assert!(
-                validate_provider(bad_key, &sample_provider()).is_err(),
-                "expected invalid key: {bad_key:?}"
-            );
+        for key in ["", "   ", " pad", "has space", "line\nbreak"] {
+            assert!(validate_provider(key, &sample()).is_err());
         }
-
-        // Valid API values (including google-generative-ai and future upstream dialects)
         for api in [
             "openai-completions",
             "openai-responses",
@@ -803,24 +698,18 @@ mod tests {
             "google-generative-ai",
             "bedrock-converse-stream",
         ] {
-            let mut p = sample_provider();
+            let mut p = sample();
             p["api"] = json!(api);
-            validate_provider("custom-provider", &p).expect(api);
+            validate_provider("custom", &p).expect(api);
         }
-
-        // Invalid API values (empty, whitespace, non-string) on provider or model
-        for bad_api_val in [json!(""), json!("   "), json!("has space"), json!(123)] {
-            let mut bad_api = sample_provider();
-            bad_api["api"] = bad_api_val.clone();
-            assert!(validate_provider("custom-provider", &bad_api).is_err());
-
-            let mut bad_model_api = sample_provider();
-            bad_model_api["models"][0]["api"] = bad_api_val;
-            assert!(validate_provider("custom-provider", &bad_model_api).is_err());
+        for bad in [json!(""), json!("   "), json!("has space"), json!(123)] {
+            let (mut p, mut m) = (sample(), sample());
+            p["api"] = bad.clone();
+            m["models"][0]["api"] = bad;
+            assert!(validate_provider("custom", &p).is_err());
+            assert!(validate_provider("custom", &m).is_err());
         }
-
-        // Empty model id, invalid cost, invalid input, non-positive/fractional limits
-        for (key, value) in [
+        for (k, v) in [
             ("id", json!("")),
             ("input", json!(["audio"])),
             ("contextWindow", json!(0)),
@@ -833,59 +722,29 @@ mod tests {
             ("samplingParams", json!([])),
             ("thinkingLevelMap", json!({"high": 123})),
         ] {
-            let mut invalid = sample_provider();
-            invalid["models"][0][key] = value;
-            assert!(
-                validate_provider("custom-provider", &invalid).is_err(),
-                "{key}"
-            );
+            let mut p = sample();
+            p["models"][0][k] = v;
+            assert!(validate_provider("custom", &p).is_err(), "{k}");
         }
+        let no_url = json!({"api": "openai-completions", "models": [{"id": "a"}]});
+        let model_url = json!({"api": "openai-completions", "models": [{"id": "a", "baseUrl": "https://m.example/v1"}]});
+        assert!(validate_provider("p", &no_url).is_err());
+        validate_provider("p", &model_url).unwrap();
 
-        // Non-empty models requires baseUrl on provider or on each model
-        let no_base_url = json!({
-            "api": "openai-completions",
-            "models": [{"id": "model-a"}]
-        });
-        assert!(validate_provider("custom-provider", &no_base_url).is_err());
-
-        let model_base_url = json!({
-            "api": "openai-completions",
-            "models": [{"id": "model-a", "baseUrl": "https://model.example.com/v1"}]
-        });
-        validate_provider("custom-provider", &model_base_url).expect("model-level baseUrl");
-
-        // Override-only nodes without apiKey and unknown native fields remain valid
-        for override_node in [
-            json!({
-                "baseUrl": "https://relay.example.com/v1",
-                "futureField": {"keep": true}
-            }),
-            json!({
-                "headers": {"X-Custom": "1"}
-            }),
-            json!({
-                "modelOverrides": {
-                    "deepseek-chat": {
-                        "name": "DeepSeek Chat",
-                        "reasoning": true,
-                        "input": ["text", "image"],
-                        "cost": {"input": 0.5},
-                        "contextWindow": 128000,
-                        "maxTokens": 8192,
-                        "headers": {"X-Model": "1"},
-                        "compat": {"supportsStore": false},
-                        "samplingParams": {"temperature": 0.7},
-                        "thinkingLevelMap": {"high": "high", "low": null},
-                        "futureOverrideField": {"keep": true}
-                    }
-                }
-            }),
+        for node in [
+            json!({"baseUrl": "https://relay.example/v1", "futureField": {"keep": true}}),
+            json!({"headers": {"X-Custom": "1"}}),
+            json!({"modelOverrides": {"deepseek-chat": {
+                "name": "DeepSeek", "reasoning": true, "input": ["text", "image"],
+                "cost": {"input": 0.5}, "contextWindow": 128000, "maxTokens": 8192,
+                "headers": {"X": "1"}, "compat": {"supportsStore": false},
+                "samplingParams": {"temperature": 0.7},
+                "thinkingLevelMap": {"high": "high", "low": null}, "future": true
+            }}}),
         ] {
-            validate_provider("deepseek", &override_node).expect("override node");
+            validate_provider("deepseek", &node).unwrap();
         }
-
-        // Invalid modelOverrides shapes and field types
-        for bad_overrides in [
+        for bad in [
             json!([]),
             json!("bad"),
             json!({"": {"contextWindow": 1024}}),
@@ -897,9 +756,8 @@ mod tests {
             json!({"m": {"headers": {"X": 1}}}),
             json!({"m": {"thinkingLevelMap": {"high": 1}}}),
         ] {
-            let mut invalid = json!({"baseUrl": "https://relay.example.com/v1"});
-            invalid["modelOverrides"] = bad_overrides;
-            assert!(validate_provider("deepseek", &invalid).is_err());
+            let cfg = json!({"baseUrl": "https://r.example", "modelOverrides": bad});
+            assert!(validate_provider("ds", &cfg).is_err());
         }
     }
 
@@ -907,29 +765,10 @@ mod tests {
     #[serial]
     fn reads_models_json_with_comments_and_trailing_commas() {
         let _agent = test_support::TestAgentDir::new();
-        let path = get_stepcode_models_path().unwrap();
-        fs::write(
-            &path,
-            r#"{
-                // Step Code custom providers
-                "providers": {
-                    "deepseek": {
-                        "baseUrl": "https://api.deepseek.com/v1",
-                        "apiKey": "sk-ds", // inline comment
-                        "api": "openai-completions",
-                        "models": [
-                            { "id": "deepseek-chat", },
-                        ],
-                    },
-                },
-            }"#,
-        )
-        .unwrap();
-
-        let providers = get_providers().expect("read JSONC models.json");
-        assert_eq!(providers.len(), 1);
+        let raw = "{\n // comment\n \"providers\": {\"ds\": {\"baseUrl\": \"https://api.deepseek.com/v1\", \"apiKey\": \"sk-ds\", // inline\n \"api\": \"openai-completions\", \"models\": [{\"id\": \"ds-chat\",},],},},}";
+        fs::write(get_stepcode_models_path().unwrap(), raw).unwrap();
         assert_eq!(
-            providers["deepseek"]["baseUrl"],
+            live()["ds"]["baseUrl"],
             json!("https://api.deepseek.com/v1")
         );
     }
@@ -939,92 +778,53 @@ mod tests {
     fn add_replace_remove_and_rollback_on_commit_failure() {
         let _agent = test_support::TestAgentDir::new();
         let path = get_stepcode_models_path().unwrap();
+        let base = sample();
 
-        // Add
-        change_and_commit("relay", Some(&sample_provider()), Change::Insert, |old| {
-            assert!(old.is_none());
-            Ok(())
-        })
-        .expect("insert provider");
+        assert!(commit("relay", Some(&base), Change::Insert)
+            .unwrap()
+            .is_none());
         assert!(provider_exists("relay").unwrap());
-
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600);
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
-
-        // Duplicate insert fails
-        let dup = change_and_commit(
-            "relay",
-            Some(&sample_provider()),
-            Change::Insert,
-            |_| Ok(()),
-        );
+        let dup = commit("relay", Some(&base), Change::Insert);
         assert!(
             matches!(dup, Err(AppError::Config(ref k)) if k == "stepcode.errors.duplicateProvider")
         );
 
-        // Replace
-        let mut updated = sample_provider();
+        let mut updated = base.clone();
         updated["apiKey"] = json!("sk-updated");
-        change_and_commit(
+        let old = commit(
             "relay",
             Some(&updated),
-            Change::ReplaceIfPresent(Some(&sample_provider())),
-            |old| {
-                assert_eq!(old.unwrap()["apiKey"], json!("sk-test"));
-                Ok(())
-            },
+            Change::ReplaceIfPresent(Some(&base)),
         )
-        .expect("replace provider");
-        assert_eq!(
-            get_providers().unwrap()["relay"]["apiKey"],
-            json!("sk-updated")
-        );
+        .unwrap();
+        assert_eq!(old.unwrap()["apiKey"], json!("sk-test"));
+        assert_eq!(live()["relay"]["apiKey"], json!("sk-updated"));
 
-        // Stale baseline rejects overwrite with externalChange
-        let mut stale_attempt = sample_provider();
-        stale_attempt["models"][0]["id"] = json!("model-stale");
-        let conflict = change_and_commit(
-            "relay",
-            Some(&stale_attempt),
-            Change::ReplaceIfPresent(Some(&sample_provider())),
-            |_| Ok(()),
-        );
+        let mut stale = base.clone();
+        stale["models"][0]["id"] = json!("model-stale");
+        let conflict = commit("relay", Some(&stale), Change::ReplaceIfPresent(Some(&base)));
         assert!(
             matches!(conflict, Err(AppError::Conflict(ref k)) if k == "stepcode.errors.externalChange")
         );
-        assert_eq!(
-            get_providers().unwrap()["relay"]["apiKey"],
-            json!("sk-updated")
-        );
 
-        // Rollback on commit failure preserves previous bytes
-        let before_failed_remove = fs::read(&path).unwrap();
-        let err: Result<(), AppError> = change_and_commit("relay", None, Change::Remove, |_| {
-            Err(AppError::Database("simulated db failure".into()))
-        });
-        assert!(err.is_err());
-        assert_eq!(fs::read(&path).unwrap(), before_failed_remove);
-        assert!(provider_exists("relay").unwrap());
+        let snap = fs::read(&path).unwrap();
+        assert!(fail_commit("relay", None, Change::Remove).is_err());
+        assert_eq!(fs::read(&path).unwrap(), snap);
 
-        // Remove succeeds
-        change_and_commit("relay", None, Change::Remove, |old| {
-            assert_eq!(old.unwrap()["apiKey"], json!("sk-updated"));
-            Ok(())
-        })
-        .expect("remove provider");
+        let removed = commit("relay", None, Change::Remove).unwrap();
+        assert_eq!(removed.unwrap()["apiKey"], json!("sk-updated"));
         assert!(!provider_exists("relay").unwrap());
 
-        // Rollback on failed first insert removes newly created file
         fs::remove_file(&path).unwrap();
-        let err: Result<(), AppError> =
-            change_and_commit("fresh", Some(&sample_provider()), Change::Insert, |_| {
-                Err(AppError::Database("db failed".into()))
-            });
-        assert!(err.is_err());
+        assert!(fail_commit("fresh", Some(&base), Change::Insert).is_err());
         assert!(!path.exists());
     }
 
@@ -1033,112 +833,75 @@ mod tests {
     fn preserves_comments_and_sibling_formatting_on_insert_replace_remove() {
         let _agent = test_support::TestAgentDir::new();
         let path = get_stepcode_models_path().unwrap();
-        let sibling_line = r#"    "sibling": { "baseUrl": "https://sibling.example/v1", "api": "openai-completions" }"#;
-        let original = format!(
-            "{{\n  // Top-level Step Code models comment\n  \"providers\": {{\n    // Keep sibling formatting verbatim\n{sibling_line}\n  }}\n}}\n"
-        );
-        fs::write(&path, &original).unwrap();
+        let sib = r#"    "sibling": { "baseUrl": "https://sibling.example/v1", "api": "openai-completions" }"#;
+        let check = || {
+            let t = fs::read_to_string(&path).unwrap();
+            assert!(t.contains("// Top comment") && t.contains("// Sibling") && t.contains(sib));
+        };
+        let doc =
+            format!("{{\n  // Top comment\n  \"providers\": {{\n    // Sibling\n{sib}\n  }}\n}}\n");
+        fs::write(&path, doc).unwrap();
 
-        // Insert
-        change_and_commit(
-            "relay",
-            Some(&sample_provider()),
-            Change::Insert,
-            |_| Ok(()),
-        )
-        .expect("insert relay");
-        let after_insert = fs::read_to_string(&path).unwrap();
-        assert!(after_insert.contains("// Top-level Step Code models comment"));
-        assert!(after_insert.contains("// Keep sibling formatting verbatim"));
-        assert!(after_insert.contains(sibling_line));
-        assert!(get_providers().unwrap().contains_key("relay"));
+        let base = sample();
+        commit("relay", Some(&base), Change::Insert).unwrap();
+        check();
+        assert!(live().contains_key("relay"));
 
-        // Replace
-        let mut updated = sample_provider();
-        updated["apiKey"] = json!("sk-replaced");
-        change_and_commit(
-            "relay",
-            Some(&updated),
-            Change::ReplaceIfPresent(Some(&sample_provider())),
-            |_| Ok(()),
-        )
-        .expect("replace relay");
-        let after_replace = fs::read_to_string(&path).unwrap();
-        assert!(after_replace.contains("// Top-level Step Code models comment"));
-        assert!(after_replace.contains("// Keep sibling formatting verbatim"));
-        assert!(after_replace.contains(sibling_line));
-        assert_eq!(
-            get_providers().unwrap()["relay"]["apiKey"],
-            json!("sk-replaced")
-        );
+        let mut upd = base.clone();
+        upd["apiKey"] = json!("sk-replaced");
+        commit("relay", Some(&upd), Change::ReplaceIfPresent(Some(&base))).unwrap();
+        check();
+        assert_eq!(live()["relay"]["apiKey"], json!("sk-replaced"));
 
-        // Remove
-        change_and_commit("relay", None, Change::Remove, |_| Ok(())).expect("remove relay");
-        let after_remove = fs::read_to_string(&path).unwrap();
-        assert!(after_remove.contains("// Top-level Step Code models comment"));
-        assert!(after_remove.contains("// Keep sibling formatting verbatim"));
-        assert!(after_remove.contains(sibling_line));
-        assert!(!get_providers().unwrap().contains_key("relay"));
-        assert!(get_providers().unwrap().contains_key("sibling"));
+        commit("relay", None, Change::Remove).unwrap();
+        check();
+        assert!(!live().contains_key("relay") && live().contains_key("sibling"));
     }
 
     #[test]
     #[serial]
     fn reads_config_toml_native_defaults() {
         let _agent = test_support::TestAgentDir::new();
-
-        // Missing file returns empty defaults
         assert_eq!(
             read_stepcode_native_defaults().unwrap(),
             StepCodeNativeDefaults::default()
         );
         assert_eq!(read_stepcode_session_dir().unwrap(), None);
 
-        let config_path = get_stepcode_config_path().unwrap();
-        fs::write(
-            &config_path,
-            r#"
-defaultProvider = "deepseek"
-defaultModel = "deepseek-reasoner"
-sessionDir = "/tmp/step-sessions"
-"#,
-        )
-        .unwrap();
-
-        let defaults = read_stepcode_native_defaults().unwrap();
-        assert_eq!(defaults.default_provider.as_deref(), Some("deepseek"));
-        assert_eq!(defaults.default_model.as_deref(), Some("deepseek-reasoner"));
-        assert_eq!(defaults.session_dir.as_deref(), Some("/tmp/step-sessions"));
+        let cfg = get_stepcode_config_path().unwrap();
+        let good = "defaultProvider = \"ds\"\ndefaultModel = \"ds-r\"\nsessionDir = \"/tmp/s\"\n";
+        fs::write(&cfg, good).unwrap();
+        let d = read_stepcode_native_defaults().unwrap();
+        assert_eq!(d.default_provider.as_deref(), Some("ds"));
+        assert_eq!(d.default_model.as_deref(), Some("ds-r"));
+        assert_eq!(d.session_dir.as_deref(), Some("/tmp/s"));
         assert_eq!(
             read_stepcode_session_dir().unwrap().as_deref(),
-            Some("/tmp/step-sessions")
+            Some("/tmp/s")
         );
 
-        // Invalid type for defaultProvider returns error for full defaults,
-        // but read_stepcode_session_dir stays isolated and still returns sessionDir.
-        fs::write(
-            &config_path,
-            "defaultProvider = 123\ndefaultModel = false\nsessionDir = \"/tmp/step-sessions\"\n",
-        )
-        .unwrap();
+        // Wrong-typed defaultProvider fails full defaults, but sessionDir stays isolated
+        let bad_type = "defaultProvider = 123\ndefaultModel = false\nsessionDir = \"/tmp/s\"\n";
+        fs::write(&cfg, bad_type).unwrap();
         assert!(read_stepcode_native_defaults().is_err());
         assert_eq!(
             read_stepcode_session_dir().unwrap().as_deref(),
-            Some("/tmp/step-sessions")
+            Some("/tmp/s")
         );
 
-        // Malformed TOML must never leak secrets from offending source lines in errors
+        // Malformed TOML must never leak secrets from offending source lines
         let secret = "sk-stepcode-super-secret-do-not-leak-987654";
-        fs::write(
-            &config_path,
-            format!("defaultProvider = \"ok\"\napiKey = \"{secret}\" = broken\n"),
-        )
-        .unwrap();
-        let defaults_err = read_stepcode_native_defaults().unwrap_err().to_string();
-        assert!(!defaults_err.contains(secret));
-        assert!(defaults_err.contains("line 2"));
-        let session_err = read_stepcode_session_dir().unwrap_err().to_string();
-        assert!(!session_err.contains(secret));
-        assert!(session_err.contains("line 2"));
+        let broken = format!("defaultProvider = \"ok\"\napiKey = \"{secret}\" = broken\n");
+        fs::write(&cfg, broken).unwrap();
+        for err in [
+            read_stepcode_native_defaults().unwrap_err().to_string(),
+            read_stepcode_session_dir().unwrap_err().to_string(),
+        ] {
+            assert!(!err.contains(secret) && err.contains("line 2"));
+        }
+        assert_eq!(
+            sanitize_toml_error("bad syntax", None, "ignored"),
+            "bad syntax"
+        );
     }
 }

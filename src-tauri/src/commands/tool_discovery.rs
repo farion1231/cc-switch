@@ -209,9 +209,7 @@ fn mcode_extra_search_paths(
     paths.into_iter().collect()
 }
 
-/// Step Code 官方 installer 默认把二进制放到 `~/.stepcode/bin`（`STEP_INSTALL_DIR` 可覆盖）。
-/// Unix 与 Windows 两侧二进制均直接放在该目录下；installer 只修改 shell rc / 用户 PATH，
-/// GUI 进程继承的旧 PATH 看不到，故显式排在通用目录与 PATH 前面。
+/// Step Code 官方 installer 默认目录 `~/.stepcode/bin`（`STEP_INSTALL_DIR` 可覆盖）。
 fn step_extra_search_paths(
     home: &Path,
     step_install_dir: Option<std::ffi::OsString>,
@@ -498,8 +496,7 @@ pub(super) enum StepBinaryCheck {
     Unverified,
 }
 
-/// 对候选 `step` 二进制做 Smallstep 校验：先做零子进程的 Homebrew Cellar 路径过滤，
-/// 再跑 `--version` 区分 Step Code 与 Smallstep CLI。
+/// 对候选 `step` 二进制做 Smallstep 校验：先做 Homebrew Cellar 路径过滤，再跑 `--version` 区分。
 pub(super) fn classify_step_binary(path: &Path) -> StepBinaryCheck {
     #[cfg(not(target_os = "windows"))]
     if is_foreign_smallstep_formula("step", path) {
@@ -512,31 +509,43 @@ pub(super) fn classify_step_binary(path: &Path) -> StepBinaryCheck {
     #[cfg(target_os = "windows")]
     let new_path = format!("{};{}", dir.display(), effective_path_string());
     #[cfg(not(target_os = "windows"))]
-    let new_path = {
-        let base = install_probe_base_path(
+    let new_path = prepend_search_dir_to_path(
+        dir,
+        &install_probe_base_path(
             cached_login_shell_env().and_then(|env| env.path.as_deref()),
             &effective_path_os().unwrap_or_default(),
-        );
-        prepend_search_dir_to_path(dir, &base)
+        ),
+    );
+    let Ok(out) = run_probe_version_command(path, &new_path) else {
+        return StepBinaryCheck::Unverified;
     };
-    match run_probe_version_command(path, &new_path) {
-        Ok(out) => {
-            let stdout = decode_command_output(&out.stdout).trim().to_string();
-            let stderr = decode_command_output(&out.stderr).trim().to_string();
-            let raw = if stdout.is_empty() { &stderr } else { &stdout };
-            if is_foreign_tool_version_output("step", raw) {
-                StepBinaryCheck::Foreign
-            } else if out.status.success() && !raw.is_empty() {
-                StepBinaryCheck::Verified
-            } else {
-                StepBinaryCheck::Unverified
-            }
-        }
-        Err(_) => StepBinaryCheck::Unverified,
+    let (stdout, stderr) = (
+        decode_command_output(&out.stdout),
+        decode_command_output(&out.stderr),
+    );
+    let raw = if stdout.trim().is_empty() {
+        stderr.trim()
+    } else {
+        stdout.trim()
+    };
+    if is_foreign_tool_version_output("step", raw) {
+        StepBinaryCheck::Foreign
+    } else if out.status.success() && !raw.is_empty() {
+        StepBinaryCheck::Verified
+    } else {
+        StepBinaryCheck::Unverified
     }
 }
 
-pub(super) fn resolve_verified_step_binary_in(
+pub(super) fn is_foreign_step_installation(inst: &ToolInstallation) -> bool {
+    [inst.version.as_deref(), inst.error.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|s| is_foreign_tool_version_output("step", s))
+        || classify_step_binary(&inst.real) == StepBinaryCheck::Foreign
+}
+
+fn resolve_verified_step_binary_in(
     search_paths: &[std::path::PathBuf],
 ) -> Option<std::path::PathBuf> {
     let mut seen = std::collections::HashSet::new();
@@ -546,10 +555,7 @@ pub(super) fn resolve_verified_step_binary_in(
                 continue;
             }
             let real = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
-            if !seen.insert(real) {
-                continue;
-            }
-            if classify_step_binary(&candidate) == StepBinaryCheck::Verified {
+            if seen.insert(real) && classify_step_binary(&candidate) == StepBinaryCheck::Verified {
                 return Some(candidate);
             }
         }
@@ -601,8 +607,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         }
     }
     if tool == "step" {
-        let extra_paths = step_extra_search_paths(&home, std::env::var_os("STEP_INSTALL_DIR"));
-        for path in extra_paths {
+        for path in step_extra_search_paths(&home, std::env::var_os("STEP_INSTALL_DIR")) {
             push_unique_path(&mut search_paths, path);
         }
     }
@@ -889,18 +894,14 @@ fn is_vscode_copilot_shim_launcher(tool: &str, path: &Path) -> bool {
 
 /// Homebrew's `step` formula is Smallstep CLI (`smallstep/cli`), not Step Code.
 #[cfg(not(target_os = "windows"))]
-pub(super) fn is_foreign_smallstep_formula(tool: &str, path: &Path) -> bool {
-    tool == "step"
-        && [Some(path.to_path_buf()), std::fs::canonicalize(path).ok()]
-            .into_iter()
-            .flatten()
-            .any(|candidate| {
-                candidate
-                    .to_string_lossy()
-                    .replace('\\', "/")
-                    .to_ascii_lowercase()
-                    .contains("/cellar/step/")
-            })
+fn is_foreign_smallstep_formula(tool: &str, path: &Path) -> bool {
+    let is_cellar = |p: &Path| {
+        p.to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+            .contains("/cellar/step/")
+    };
+    tool == "step" && (is_cellar(path) || std::fs::canonicalize(path).is_ok_and(|r| is_cellar(&r)))
 }
 
 /// OpenCode Desktop has shipped both root-level and Electron `resources/` CLI sidecars.
@@ -1466,7 +1467,6 @@ pub(super) fn resolve_path_default_entry(
     };
     if is_vscode_copilot_shim(tool, &launcher)
         || is_vscode_copilot_shim(tool, &real)
-        || is_foreign_smallstep_formula(tool, &real)
         || (tool == "step" && classify_step_binary(&launcher) == StepBinaryCheck::Foreign)
     {
         return Ok(None);
@@ -1645,17 +1645,7 @@ pub(super) struct LocatedInstall {
     pub(super) is_path_default: bool,
 }
 
-/// 定位工具的所有安装（不短路、不跑 `--version`）：搜索目录与 `scan_cli_version` 共用
-/// `build_tool_search_paths`，按真身去重，并做和诊断 / 升级预检一样的校正——Windows 上
-/// Hermes 被 PATHEXT 遮住的旧入口不算（#8839）、mise shim 换成真身（#9515）、命令行默认
-/// 那处（登录 shell `command -v` / Windows `where`）标出来并排最前。
-///
-/// 第二个返回值是解析到的命令行默认入口真身（可能不在搜索目录里，例如只在登录 shell
-/// PATH 里的 asdf、pnpm 全局安装）。
-pub(super) fn locate_tool_installations(
-    tool: &str,
-) -> (Vec<LocatedInstall>, Option<std::path::PathBuf>) {
-    let search_paths = build_tool_search_paths(tool);
+fn tool_location_inputs(tool: &str) -> (Vec<std::path::PathBuf>, Option<std::path::PathBuf>) {
     // 必须带超时：deadline 传 None 时 wait_child_output 无限等，登录 shell 一挂
     // 整个预检就永久卡死（且前端此阶段无任何反馈）。定位失败仅丢失 is_path_default
     // 标记，非致命。
@@ -1665,9 +1655,12 @@ pub(super) fn locate_tool_installations(
     )
     .ok()
     .flatten();
-    locate_tool_installations_in(tool, &search_paths, path_default)
+    (build_tool_search_paths(tool), path_default)
 }
 
+/// 定位工具的所有安装（不短路、不跑 `--version`）：按真身去重，并做和诊断 / 升级预检一样
+/// 的校正——Windows 上 Hermes 被 PATHEXT 遮住的旧入口不算（#8839）、mise shim 换成真身
+/// （#9515）、命令行默认那处标出来并排最前。
 fn locate_tool_installations_in(
     tool: &str,
     search_paths: &[std::path::PathBuf],
@@ -1729,27 +1722,18 @@ fn locate_tool_installations_in(
 }
 
 /// 枚举工具在系统中的所有安装（不短路），并对每个去重后的真实可执行文件都跑一次
-/// `--version`，从而能发现"升级写入 A 处、PATH 实际用 B 处"。定位见
-/// [`locate_tool_installations`]。
+/// `--version`，从而能发现"升级写入 A 处、PATH 实际用 B 处"。
 pub(super) fn enumerate_tool_installations(tool: &str) -> Vec<ToolInstallation> {
-    let (located, _) = locate_tool_installations(tool);
-    enumerate_tool_installations_from_located(tool, located)
+    let (search_paths, path_default) = tool_location_inputs(tool);
+    enumerate_tool_installations_in(tool, &search_paths, path_default)
 }
 
-#[cfg(test)]
-pub(super) fn enumerate_tool_installations_in(
+fn enumerate_tool_installations_in(
     tool: &str,
     search_paths: &[std::path::PathBuf],
     path_default: Option<std::path::PathBuf>,
 ) -> Vec<ToolInstallation> {
     let (located, _) = locate_tool_installations_in(tool, search_paths, path_default);
-    enumerate_tool_installations_from_located(tool, located)
-}
-
-fn enumerate_tool_installations_from_located(
-    tool: &str,
-    located: Vec<LocatedInstall>,
-) -> Vec<ToolInstallation> {
     if located.is_empty() {
         return Vec::new();
     }
@@ -1832,28 +1816,18 @@ pub(super) struct ToolInstallLocation {
 /// 不在搜索目录里时（只在登录 shell PATH 里的 asdf、pnpm 全局、自定义 npm prefix 等）
 /// 也列出来，免得装了的工具先被归进「未安装」。
 pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation> {
-    let (located, path_default) = locate_tool_installations(tool);
-    list_tool_install_locations_from(tool, located, path_default)
+    let (search_paths, path_default) = tool_location_inputs(tool);
+    list_tool_install_locations_in(tool, &search_paths, path_default)
 }
 
-#[cfg(test)]
-pub(super) fn list_tool_install_locations_in(
+fn list_tool_install_locations_in(
     tool: &str,
     search_paths: &[std::path::PathBuf],
     path_default: Option<std::path::PathBuf>,
 ) -> Vec<ToolInstallLocation> {
-    let (located, path_default) = locate_tool_installations_in(tool, search_paths, path_default);
-    list_tool_install_locations_from(tool, located, path_default)
-}
-
-fn list_tool_install_locations_from(
-    tool: &str,
-    mut located: Vec<LocatedInstall>,
-    mut path_default: Option<std::path::PathBuf>,
-) -> Vec<ToolInstallLocation> {
+    let (mut located, path_default) =
+        locate_tool_installations_in(tool, search_paths, path_default);
     if tool == "step" {
-        path_default =
-            path_default.filter(|path| classify_step_binary(path) != StepBinaryCheck::Foreign);
         located.retain(|install| classify_step_binary(&install.path) != StepBinaryCheck::Foreign);
     }
     let mut locations: Vec<ToolInstallLocation> = Vec::with_capacity(located.len() + 1);

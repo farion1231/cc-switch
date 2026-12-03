@@ -483,73 +483,43 @@ fn known_native_install(tool: &str, inst: &ToolInstallation) -> bool {
     }
 }
 
-fn is_step_binary_filename(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            name.eq_ignore_ascii_case("step") || name.eq_ignore_ascii_case("step.exe")
-        })
-}
-
 fn known_step_native_install(
     inst: &ToolInstallation,
     step_install_dir: Option<&std::ffi::OsStr>,
 ) -> bool {
-    if !is_step_binary_filename(&inst.real) {
+    let is_step_name = inst
+        .real
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("step") || n.eq_ignore_ascii_case("step.exe"));
+    if !is_step_name || is_foreign_step_installation(inst) {
         return false;
     }
-    #[cfg(not(target_os = "windows"))]
-    if is_foreign_smallstep_formula("step", &inst.real) {
-        return false;
-    }
-    if inst
-        .version
-        .as_deref()
-        .is_some_and(|v| is_foreign_tool_version_output("step", v))
-        || inst
-            .error
-            .as_deref()
-            .is_some_and(|e| is_foreign_tool_version_output("step", e))
-    {
-        return false;
-    }
-    if classify_step_binary(&inst.real) == StepBinaryCheck::Foreign {
-        return false;
-    }
-
-    let normalized = inst
+    let norm = inst
         .real
         .to_string_lossy()
         .replace('\\', "/")
         .to_ascii_lowercase();
-    let in_default_dir = normalized.ends_with("/.stepcode/bin/step")
-        || normalized.ends_with("/.stepcode/bin/step.exe");
-    if in_default_dir {
+    if norm.ends_with("/.stepcode/bin/step") || norm.ends_with("/.stepcode/bin/step.exe") {
         return true;
     }
-
-    let Some(raw_install_dir) = step_install_dir.filter(|value| !value.is_empty()) else {
+    let Some(raw_dir) = step_install_dir.filter(|v| !v.is_empty()) else {
         return false;
     };
-    let install_dir = PathBuf::from(raw_install_dir);
-    let install_dir_real = std::fs::canonicalize(&install_dir).unwrap_or(install_dir);
+    let dir_real = std::fs::canonicalize(raw_dir).unwrap_or_else(|_| PathBuf::from(raw_dir));
     let Some(parent) = inst.real.parent() else {
         return false;
     };
-    let parent_real = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
-    if parent_real != install_dir_real {
+    if std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()) != dir_real {
         return false;
     }
-
-    // Custom `STEP_INSTALL_DIR` may point at a shared bin directory (e.g. `/usr/local/bin`)
-    // that holds Smallstep CLI or another unrelated `step` binary. Require positive
-    // verification that this installation is Step Code.
-    let verified_from_inst = inst.runnable
+    // Custom `STEP_INSTALL_DIR` may be a shared bin dir; require positive Step Code verification.
+    let verified = inst.runnable
         && inst
             .version
             .as_deref()
             .is_some_and(|v| !v.trim().is_empty() && !is_foreign_tool_version_output("step", v));
-    verified_from_inst || classify_step_binary(&inst.real) == StepBinaryCheck::Verified
+    verified || classify_step_binary(&inst.real) == StepBinaryCheck::Verified
 }
 
 const GROK_PLATFORMS: [&str; 6] = [
@@ -1924,168 +1894,98 @@ mod tests {
     }
 
     #[test]
-    fn step_native_uninstall_removes_only_binary_and_preserves_user_data() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join(".stepcode");
-        let bin = root.join("bin");
-        let agent = root.join("agent");
-        let sessions = agent.join("sessions");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::create_dir_all(&sessions).unwrap();
-
-        let binary_name = if cfg!(target_os = "windows") {
-            "step.exe"
-        } else {
-            "step"
-        };
-        let binary = bin.join(binary_name);
-        let magic: &[u8] = if cfg!(target_os = "windows") {
-            b"MZ\x90\x00"
-        } else {
-            b"\x7fELF"
-        };
-        std::fs::write(&binary, magic).unwrap();
-
-        let models = agent.join("models.json");
-        let auth = agent.join("auth.json");
-        let settings = agent.join("settings.json");
-        let session = sessions.join("s1.jsonl");
-        std::fs::write(&models, "{}").unwrap();
-        std::fs::write(&auth, r#"{"token":"secret"}"#).unwrap();
-        std::fs::write(&settings, "{}").unwrap();
-        std::fs::write(&session, "{}\n").unwrap();
-
-        let inst = installation(&binary);
-        assert!(known_native_install("step", &inst));
-        let (plan, removals) = plan_and_removals("step", &inst).unwrap();
-        assert!(plan.native);
-        assert_eq!(
-            removals,
-            vec![PathBuf::from(&inst.path), inst.real.clone()]
-                .into_iter()
-                .fold(Vec::new(), |mut acc, p| {
-                    if !acc.contains(&p) {
-                        acc.push(p);
-                    }
-                    acc
-                })
-        );
-
-        remove_native_files(&inst, &removals).unwrap();
-        assert!(!binary.exists());
-        for kept in [&models, &auth, &settings, &session] {
-            assert!(kept.exists(), "must preserve {}", kept.display());
-        }
-
-        // Unrelated `step` binary outside `~/.stepcode/bin` (e.g. Smallstep CLI) and shell wrappers are rejected.
-        let foreign = temp.path().join("usr/local/bin").join(binary_name);
-        std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
-        std::fs::write(&foreign, magic).unwrap();
-        assert!(!known_native_install("step", &installation(&foreign)));
-        assert!(plan_for_install("step", &installation(&foreign)).is_err());
-
-        let wrapper = bin.join(binary_name);
-        std::fs::write(&wrapper, "#!/bin/sh\necho wrapper\n").unwrap();
-        assert!(!known_native_install("step", &installation(&wrapper)));
-        assert!(plan_for_install("step", &installation(&wrapper)).is_err());
-    }
-
-    #[test]
     #[serial_test::serial]
-    fn step_custom_install_dir_uninstall_verifies_binary_and_removes_only_binary() {
-        let temp = tempfile::tempdir().unwrap();
-        let custom_dir = temp.path().join("custom-step-bin");
-        let stepcode_data = temp.path().join(".stepcode/agent");
-        std::fs::create_dir_all(&custom_dir).unwrap();
-        std::fs::create_dir_all(&stepcode_data).unwrap();
-
-        let binary_name = if cfg!(target_os = "windows") {
-            "step.exe"
-        } else {
-            "step"
-        };
-        let magic: &[u8] = if cfg!(target_os = "windows") {
-            b"MZ\x90\x00"
-        } else {
-            b"\x7fELF"
-        };
-        let custom_binary = custom_dir.join(binary_name);
-        let sibling_tool = custom_dir.join("other-tool");
-        let data_file = stepcode_data.join("models.json");
-        std::fs::write(&custom_binary, magic).unwrap();
-        std::fs::write(&sibling_tool, b"keep-me").unwrap();
-        std::fs::write(&data_file, "{}").unwrap();
-
-        // Unverified binary in custom STEP_INSTALL_DIR is rejected.
-        let unverified = installation(&custom_binary);
-        assert!(!known_step_native_install(
-            &unverified,
-            Some(custom_dir.as_os_str())
-        ));
-
-        // Foreign Smallstep CLI in custom STEP_INSTALL_DIR is rejected.
-        let smallstep = ToolInstallation {
-            runnable: true,
-            version: Some("Smallstep CLI/0.27.4".to_string()),
-            ..installation(&custom_binary)
-        };
-        assert!(!known_step_native_install(
-            &smallstep,
-            Some(custom_dir.as_os_str())
-        ));
-
-        // Verified Step Code native binary in custom STEP_INSTALL_DIR is accepted,
-        // and uninstall removes ONLY the binary without touching sibling files or `~/.stepcode/`.
-        let verified = ToolInstallation {
-            runnable: true,
-            version: Some("0.4.2".to_string()),
-            ..installation(&custom_binary)
-        };
-        assert!(known_step_native_install(
-            &verified,
-            Some(custom_dir.as_os_str())
-        ));
-        // Without matching STEP_INSTALL_DIR it is rejected.
-        assert!(!known_step_native_install(&verified, None));
-
-        struct SavedStepInstallDir(Option<std::ffi::OsString>);
-        impl Drop for SavedStepInstallDir {
+    fn step_native_uninstall_default_and_custom_dir_removes_only_binary() {
+        struct SavedEnv(Option<std::ffi::OsString>);
+        impl Drop for SavedEnv {
             fn drop(&mut self) {
-                match &self.0 {
-                    Some(prev) => std::env::set_var("STEP_INSTALL_DIR", prev),
-                    None => std::env::remove_var("STEP_INSTALL_DIR"),
+                if let Some(v) = &self.0 {
+                    std::env::set_var("STEP_INSTALL_DIR", v);
+                } else {
+                    std::env::remove_var("STEP_INSTALL_DIR");
                 }
             }
         }
-        let _saved = SavedStepInstallDir(std::env::var_os("STEP_INSTALL_DIR"));
-        std::env::set_var("STEP_INSTALL_DIR", &custom_dir);
+        let _saved = SavedEnv(std::env::var_os("STEP_INSTALL_DIR"));
+        std::env::remove_var("STEP_INSTALL_DIR");
 
-        assert!(known_native_install("step", &verified));
-        let (plan, removals) = plan_and_removals("step", &verified).unwrap();
-        assert!(plan.native);
-        let expected_removals = vec![PathBuf::from(&verified.path), verified.real.clone()]
-            .into_iter()
-            .fold(Vec::new(), |mut acc, p| {
-                if !acc.contains(&p) {
-                    acc.push(p);
-                }
-                acc
-            });
-        assert_eq!(removals, expected_removals);
-        remove_native_files(&verified, &removals).unwrap();
-        assert!(!custom_binary.exists());
-        assert!(sibling_tool.exists());
-        assert!(data_file.exists());
-
-        // Shell wrapper in custom STEP_INSTALL_DIR is still rejected by `known_native_install`.
-        let wrapper = custom_dir.join(binary_name);
-        std::fs::write(&wrapper, "#!/bin/sh\necho 0.4.2\n").unwrap();
-        let wrapper_inst = ToolInstallation {
-            runnable: true,
-            version: Some("0.4.2".to_string()),
-            ..installation(&wrapper)
+        let (name, magic): (&str, &[u8]) = if cfg!(target_os = "windows") {
+            ("step.exe", b"MZ\x90\x00")
+        } else {
+            ("step", b"\x7fELF")
         };
-        assert!(!known_native_install("step", &wrapper_inst));
-        assert!(plan_for_install("step", &wrapper_inst).is_err());
+        let reject = |i: &ToolInstallation| {
+            assert!(!known_native_install("step", i) && plan_for_install("step", i).is_err());
+        };
+        let uninstall_only = |bin: &Path, i: &ToolInstallation| {
+            assert!(known_native_install("step", i));
+            let (plan, rem) = plan_and_removals("step", i).unwrap();
+            let p = PathBuf::from(&i.path);
+            let exp = if p == i.real {
+                vec![p]
+            } else {
+                vec![p, i.real.clone()]
+            };
+            assert!(plan.native && rem == exp);
+            remove_native_files(i, &rem).unwrap();
+            assert!(!bin.exists());
+        };
+        let with_ver = |p: &Path, v: &str| ToolInstallation {
+            runnable: true,
+            version: Some(v.into()),
+            ..installation(p)
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join(".stepcode/bin");
+        let agent = tmp.path().join(".stepcode/agent");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(agent.join("sessions")).unwrap();
+
+        // 1. Default `~/.stepcode/bin/step[.exe]` removes only binary and preserves user data.
+        let binary = bin.join(name);
+        std::fs::write(&binary, magic).unwrap();
+        let kept = [
+            "models.json",
+            "auth.json",
+            "settings.json",
+            "sessions/s1.jsonl",
+        ];
+        let kept = kept.map(|f| agent.join(f));
+        kept.iter().for_each(|p| std::fs::write(p, "{}\n").unwrap());
+        uninstall_only(&binary, &installation(&binary));
+        assert!(kept.iter().all(|p| p.exists()));
+
+        // Foreign `step` outside `~/.stepcode/bin` and shell wrapper inside are rejected.
+        let foreign = tmp.path().join("usr/local/bin").join(name);
+        std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+        std::fs::write(&foreign, magic).unwrap();
+        reject(&installation(&foreign));
+        std::fs::write(&binary, "#!/bin/sh\necho wrapper\n").unwrap();
+        reject(&installation(&binary));
+
+        // 2. Custom `STEP_INSTALL_DIR`: requires positive verification and removes only the binary.
+        let cdir = tmp.path().join("custom-step-bin");
+        std::fs::create_dir_all(&cdir).unwrap();
+        let (cbin, sibling) = (cdir.join(name), cdir.join("other-tool"));
+        std::fs::write(&cbin, magic).unwrap();
+        std::fs::write(&sibling, b"keep-me").unwrap();
+
+        let dir_os = Some(cdir.as_os_str());
+        let verified = with_ver(&cbin, "0.4.2");
+        assert!(!known_step_native_install(&installation(&cbin), dir_os));
+        assert!(!known_step_native_install(
+            &with_ver(&cbin, "Smallstep CLI/0.27.4"),
+            dir_os
+        ));
+        assert!(known_step_native_install(&verified, dir_os));
+        assert!(!known_step_native_install(&verified, None));
+
+        std::env::set_var("STEP_INSTALL_DIR", &cdir);
+        uninstall_only(&cbin, &verified);
+        assert!(sibling.exists() && kept[0].exists());
+
+        std::fs::write(&cbin, "#!/bin/sh\necho 0.4.2\n").unwrap();
+        reject(&with_ver(&cbin, "0.4.2"));
     }
 }

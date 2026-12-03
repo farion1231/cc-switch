@@ -433,6 +433,21 @@ fn save_prompts_in_transaction(
         .map_err(|e| AppError::Database(e.to_string()))
 }
 
+fn write_and_commit_prompt(
+    app: &AppType,
+    target_path: &Path,
+    content: &str,
+    commit: impl FnOnce() -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    validate_prompt_content(app, content)?;
+    warn_if_prompt_shadowed(app, target_path);
+    crate::mcode_config::write_and_commit(
+        target_path,
+        || write_text_file(target_path, content),
+        commit,
+    )
+}
+
 fn upsert_atomic_prompt(
     state: &AppState,
     app: &AppType,
@@ -452,10 +467,10 @@ fn upsert_atomic_prompt(
     if !prompt.enabled && !clear_live {
         return state.db.save_prompt(app, &prompt);
     }
-    warn_if_prompt_shadowed(app, target_path);
-    crate::mcode_config::write_and_commit(
+    write_and_commit_prompt(
+        app,
         target_path,
-        || write_text_file(target_path, if clear_live { "" } else { &prompt.content }),
+        if clear_live { "" } else { &prompt.content },
         || state.db.save_prompt(app, &prompt),
     )
 }
@@ -508,29 +523,9 @@ fn enable_atomic_prompt(
     for (key, prompt) in &mut prompts {
         prompt.enabled = key == id;
     }
-    let content = &prompts[id].content;
-    validate_prompt_content(app, content)?;
-    warn_if_prompt_shadowed(app, target_path);
-    crate::mcode_config::write_and_commit(
-        target_path,
-        || write_text_file(target_path, content),
-        || save_prompts_in_transaction(&state.db, app, &prompts),
-    )
-}
-
-#[cfg(test)]
-fn upsert_mcode_prompt(
-    state: &AppState,
-    id: &str,
-    prompt: Prompt,
-    target_path: &Path,
-) -> Result<(), AppError> {
-    upsert_atomic_prompt(state, &AppType::Mcode, id, prompt, target_path)
-}
-
-#[cfg(test)]
-fn enable_mcode_prompt(state: &AppState, id: &str, target_path: &Path) -> Result<(), AppError> {
-    enable_atomic_prompt(state, &AppType::Mcode, id, target_path)
+    write_and_commit_prompt(app, target_path, &prompts[id].content, || {
+        save_prompts_in_transaction(&state.db, app, &prompts)
+    })
 }
 
 fn pi_active_prompt_id(
@@ -673,10 +668,15 @@ fn delete_pi_prompt(state: &AppState, id: &str) -> Result<(), AppError> {
 
 #[cfg(test)]
 mod tests {
-    use super::project_prompt_set_to_path;
+    use super::{
+        enable_atomic_prompt, project_prompt_set_to_path, upsert_atomic_prompt, PromptService,
+    };
     use crate::app_config::AppType;
+    use crate::database::Database;
     use crate::prompt::Prompt;
+    use crate::store::AppState;
     use indexmap::IndexMap;
+    use std::sync::Arc;
     use tempfile::tempdir;
 
     fn prompt(id: &str, content: &str, enabled: bool) -> Prompt {
@@ -691,12 +691,17 @@ mod tests {
         }
     }
 
+    fn set_query_only(state: &AppState, on: bool) {
+        let sql = if on {
+            "PRAGMA query_only = ON"
+        } else {
+            "PRAGMA query_only = OFF"
+        };
+        state.db.conn.lock().unwrap().execute_batch(sql).unwrap();
+    }
+
     #[test]
     fn mcode_prompt_database_failure_restores_edits_disables_and_new_files() {
-        use super::upsert_mcode_prompt;
-        use crate::{database::Database, store::AppState};
-        use std::sync::Arc;
-
         let temp = tempdir().unwrap();
         let path = temp.path().join("AGENTS.md");
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
@@ -705,53 +710,58 @@ mod tests {
             .save_prompt(&AppType::Mcode, &prompt("active", "original", true))
             .unwrap();
         std::fs::write(&path, "native original").unwrap();
-        state
-            .db
-            .conn
-            .lock()
-            .unwrap()
-            .execute_batch("PRAGMA query_only = ON")
-            .unwrap();
+        set_query_only(&state, true);
         for changed in [
             prompt("active", "edited", true),
             prompt("active", "original", false),
         ] {
-            assert!(upsert_mcode_prompt(&state, "active", changed, &path).is_err());
+            assert!(
+                upsert_atomic_prompt(&state, &AppType::Mcode, "active", changed, &path).is_err()
+            );
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "native original");
             let saved = state.db.get_prompts(&AppType::Mcode).unwrap();
             assert!(saved["active"].enabled);
             assert_eq!(saved["active"].content, "original");
         }
         std::fs::remove_file(&path).unwrap();
-        assert!(
-            upsert_mcode_prompt(&state, "new", prompt("new", "new content", true), &path).is_err()
-        );
+        assert!(upsert_atomic_prompt(
+            &state,
+            &AppType::Mcode,
+            "new",
+            prompt("new", "new content", true),
+            &path
+        )
+        .is_err());
         assert!(!path.exists());
         assert!(!state
             .db
             .get_prompts(&AppType::Mcode)
             .unwrap()
             .contains_key("new"));
-        state
-            .db
-            .conn
-            .lock()
-            .unwrap()
-            .execute_batch("PRAGMA query_only = OFF")
-            .unwrap();
-        upsert_mcode_prompt(&state, "active", prompt("active", "edited", true), &path).unwrap();
+        set_query_only(&state, false);
+        upsert_atomic_prompt(
+            &state,
+            &AppType::Mcode,
+            "active",
+            prompt("active", "edited", true),
+            &path,
+        )
+        .unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited");
-        upsert_mcode_prompt(&state, "active", prompt("active", "edited", false), &path).unwrap();
+        upsert_atomic_prompt(
+            &state,
+            &AppType::Mcode,
+            "active",
+            prompt("active", "edited", false),
+            &path,
+        )
+        .unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
         assert!(!state.db.get_prompts(&AppType::Mcode).unwrap()["active"].enabled);
     }
 
     #[test]
     fn mcode_prompt_activation_rolls_back_partial_database_writes_and_retries() {
-        use super::enable_mcode_prompt;
-        use crate::{database::Database, store::AppState};
-        use std::sync::Arc;
-
         let temp = tempdir().unwrap();
         let path = temp.path().join("AGENTS.md");
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
@@ -775,7 +785,7 @@ mod tests {
              BEGIN SELECT RAISE(ABORT, 'test write failure'); END;",
             )
             .unwrap();
-        assert!(enable_mcode_prompt(&state, "z-target", &path).is_err());
+        assert!(enable_atomic_prompt(&state, &AppType::Mcode, "z-target", &path).is_err());
         let saved = state.db.get_prompts(&AppType::Mcode).unwrap();
         assert_eq!(saved["a-current"].content, "stored");
         assert!(saved["a-current"].enabled);
@@ -788,7 +798,7 @@ mod tests {
             .unwrap()
             .execute_batch("DROP TRIGGER reject_target;")
             .unwrap();
-        enable_mcode_prompt(&state, "z-target", &path).unwrap();
+        enable_atomic_prompt(&state, &AppType::Mcode, "z-target", &path).unwrap();
         let saved = state.db.get_prompts(&AppType::Mcode).unwrap();
         assert_eq!(saved["a-current"].content, "native edit");
         assert!(!saved["a-current"].enabled);
@@ -798,10 +808,6 @@ mod tests {
 
     #[test]
     fn mcode_prompt_activation_preserves_unmanaged_file_when_database_is_read_only() {
-        use super::enable_mcode_prompt;
-        use crate::{database::Database, store::AppState};
-        use std::sync::Arc;
-
         let temp = tempdir().unwrap();
         let path = temp.path().join("AGENTS.md");
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
@@ -810,25 +816,13 @@ mod tests {
             .save_prompt(&AppType::Mcode, &prompt("target", "managed", false))
             .unwrap();
         std::fs::write(&path, "unmanaged").unwrap();
-        state
-            .db
-            .conn
-            .lock()
-            .unwrap()
-            .execute_batch("PRAGMA query_only = ON")
-            .unwrap();
-        assert!(enable_mcode_prompt(&state, "target", &path).is_err());
+        set_query_only(&state, true);
+        assert!(enable_atomic_prompt(&state, &AppType::Mcode, "target", &path).is_err());
         assert_eq!(state.db.get_prompts(&AppType::Mcode).unwrap().len(), 1);
         assert!(!state.db.get_prompts(&AppType::Mcode).unwrap()["target"].enabled);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "unmanaged");
-        state
-            .db
-            .conn
-            .lock()
-            .unwrap()
-            .execute_batch("PRAGMA query_only = OFF")
-            .unwrap();
-        enable_mcode_prompt(&state, "target", &path).unwrap();
+        set_query_only(&state, false);
+        enable_atomic_prompt(&state, &AppType::Mcode, "target", &path).unwrap();
         let saved = state.db.get_prompts(&AppType::Mcode).unwrap();
         assert_eq!(saved.len(), 2);
         assert!(saved
@@ -892,16 +886,13 @@ mod tests {
     #[test]
     #[serial_test::serial]
     fn stepcode_prompt_atomic_write_and_commit_rolls_back_on_db_failure() {
-        use super::PromptService;
-        use crate::{
-            database::Database, stepcode_config::test_support::TestAgentDir, store::AppState,
-        };
-        use std::sync::Arc;
-
-        let _agent = TestAgentDir::new();
+        let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
         let path = crate::prompt_files::prompt_file_path(&AppType::StepCode).unwrap();
-        let override_path = path.parent().unwrap().join("AGENTS.override.md");
-        std::fs::write(&override_path, "override").unwrap();
+        std::fs::write(
+            path.parent().unwrap().join("AGENTS.override.md"),
+            "override",
+        )
+        .unwrap();
 
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         state
@@ -914,14 +905,7 @@ mod tests {
             .unwrap();
         std::fs::write(&path, "native original").unwrap();
 
-        // Read-only DB: upsert and enable must both fail and restore AGENTS.md
-        state
-            .db
-            .conn
-            .lock()
-            .unwrap()
-            .execute_batch("PRAGMA query_only = ON")
-            .unwrap();
+        set_query_only(&state, true);
         assert!(PromptService::upsert_prompt(
             &state,
             AppType::StepCode,
@@ -934,14 +918,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "native original");
         assert!(!state.db.get_prompts(&AppType::StepCode).unwrap()["target"].enabled);
 
-        // Writable DB: enable commits atomically and writes AGENTS.md
-        state
-            .db
-            .conn
-            .lock()
-            .unwrap()
-            .execute_batch("PRAGMA query_only = OFF")
-            .unwrap();
+        set_query_only(&state, false);
         PromptService::enable_prompt(&state, AppType::StepCode, "target").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "switched");
         let saved = state.db.get_prompts(&AppType::StepCode).unwrap();

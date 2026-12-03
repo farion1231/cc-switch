@@ -59,18 +59,7 @@ mod tests {
         let _agent = TestAgentDir::new();
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         write(
-            r#"{
-                "providers": {
-                    "managed": {
-                        "baseUrl": "https://api.example.com/v1",
-                        "api": "openai-completions",
-                        "models": [{"id": "model-a"}]
-                    },
-                    "native": {
-                        "baseUrl": "https://native.example"
-                    }
-                }
-            }"#,
+            r#"{"providers":{"managed":{"baseUrl":"https://api.example.com/v1","api":"openai-completions","models":[{"id":"model-a"}]},"native":{"baseUrl":"https://native.example"}}}"#,
             "defaultProvider = \"managed\"\ndefaultModel = \"model-a\"\n",
         );
         let current = current_state(&state).unwrap();
