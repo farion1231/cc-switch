@@ -225,6 +225,34 @@ fn paths_follow_the_workbuddy_ai_credential_file() {
 }
 
 #[test]
+fn paths_prefer_the_newer_credential_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = dir.path().join("auth");
+    std::fs::create_dir_all(&auth).unwrap();
+    let paths = WorkBuddyPaths {
+        auth_dir: auth.clone(),
+        keyblob: dir.path().join("keyblob"),
+        profile_snapshot: dir.path().join("account-snapshot.json"),
+        wbipc_discovery: dir.path().join("endpoint.json"),
+    };
+
+    // 旧版先写、新版后写：在用的是新版。
+    std::fs::write(auth.join("workbuddy-desktop.info"), b"{}").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    std::fs::write(auth.join("workbuddy-desktop-ai.info"), b"{}").unwrap();
+    assert_eq!(paths.info(), auth.join("workbuddy-desktop-ai.info"));
+    assert_eq!(
+        paths.logout_marker(),
+        auth.join("workbuddy-desktop-ai.info.logged-out")
+    );
+
+    // 反过来由旧版后写：切回旧版。
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    std::fs::write(auth.join("workbuddy-desktop.info"), b"{}").unwrap();
+    assert_eq!(paths.info(), auth.join("workbuddy-desktop.info"));
+}
+
+#[test]
 fn detects_workbuddy_processes_but_not_look_alikes() {
     assert!(is_workbuddy_process(
         "/Applications/WorkBuddy.app/Contents/MacOS/Electron"

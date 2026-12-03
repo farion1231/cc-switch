@@ -46,10 +46,11 @@ pub(crate) fn data_dir() -> PathBuf {
     )
 }
 
-/// 选数据目录：显式覆盖最优先；否则看 home 下哪个目录存在。
+/// 选数据目录：显式覆盖最优先，其次看哪个目录里真有 WorkBuddy 写过的东西。
 ///
 /// 新版「WorkBuddy AI」把数据目录改成了 `~/.workbuddy-ai`（旧版仍是 `~/.workbuddy`）。
-/// 两个都在时优先旧目录（已有数据的用户不受影响），只有旧目录不存在才落到新目录。
+/// 升级后旧目录可能还在（空壳或残留），所以不能只看「存在」：有 keyblob / storage /
+/// models.json 的才算在用；两个都像在用或都不像时，退回旧目录，老用户不受影响。
 /// 纯函数，方便在任意平台上测这段分支。
 fn resolve_data_dir(explicit: Option<PathBuf>, home: &Path) -> PathBuf {
     if let Some(path) = explicit {
@@ -57,10 +58,19 @@ fn resolve_data_dir(explicit: Option<PathBuf>, home: &Path) -> PathBuf {
     }
     let legacy = home.join(".workbuddy");
     let renamed = home.join(".workbuddy-ai");
-    if !legacy.exists() && renamed.exists() {
-        return renamed;
+    match (looks_used(&legacy), looks_used(&renamed)) {
+        (true, _) => legacy,
+        (false, true) => renamed,
+        (false, false) if !legacy.exists() && renamed.exists() => renamed,
+        (false, false) => legacy,
     }
-    legacy
+}
+
+/// 目录里有没有 WorkBuddy 实际写过的痕迹。
+fn looks_used(dir: &Path) -> bool {
+    ["keyblob", "storage", "models.json"]
+        .iter()
+        .any(|name| dir.join(name).exists())
 }
 
 fn explicit_data_dir(value: Option<&str>) -> Option<PathBuf> {
@@ -425,6 +435,11 @@ mod tests {
         // 两版都在：仍用旧目录，老用户的数据不会被指到新目录。
         fs::create_dir_all(&legacy).unwrap();
         assert_eq!(resolve_data_dir(None, home.path()), legacy);
+
+        // 旧目录只是残留空壳、真正在用的是新目录（里面有 keyblob）：按新目录走。
+        fs::create_dir_all(renamed.join("keyblob")).unwrap();
+        assert_eq!(resolve_data_dir(None, home.path()), renamed);
+        fs::remove_dir_all(renamed.join("keyblob")).unwrap();
 
         // 显式覆盖优先于一切。
         let explicit = home.path().join("explicit");

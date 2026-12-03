@@ -87,15 +87,23 @@ impl WorkBuddyPaths {
         }
     }
 
+    /// 凭据文件：两版都可能写过，取真正存在的那个；都在时取最近改动过的（谁在用谁的）。
     fn info(&self) -> PathBuf {
-        for name in INFO_FILENAMES {
-            let candidate = self.auth_dir.join(name);
-            if candidate.exists() {
-                return candidate;
-            }
+        let newest = INFO_FILENAMES
+            .iter()
+            .filter_map(|name| {
+                let path = self.auth_dir.join(name);
+                let modified = std::fs::metadata(&path)
+                    .and_then(|meta| meta.modified())
+                    .ok()?;
+                Some((modified, path))
+            })
+            .max_by_key(|(modified, _)| *modified);
+        match newest {
+            Some((_, path)) => path,
+            // 两版都没写过时按旧版名走，方便提示和后续写入。
+            None => self.auth_dir.join(INFO_FILENAMES[0]),
         }
-        // 两版都没写过时按旧版名走，方便提示和后续写入。
-        self.auth_dir.join(INFO_FILENAMES[0])
     }
 
     /// 实际用到的 `.info` 文件名（观察文件、退出标记、锁目录都跟着它命名）。
