@@ -16,7 +16,6 @@ import {
   Route,
   Server,
   Sparkles,
-  X,
   type LucideIcon,
 } from "lucide-react";
 import { ModalDragStrip } from "@/components/shell/AppPageHeader";
@@ -836,13 +835,11 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
           <Button
             type="button"
             variant="quiet"
-            size="icon-compact"
+            size="compact"
             onClick={onClose}
-            aria-label={t("common.close")}
-            title={t("common.close")}
-            className="-me-1.5 text-fg-3 hover:text-fg-1"
+            className="-me-2 shrink-0 px-2 text-caption text-fg-3 hover:text-fg-1"
           >
-            <X className="h-4 w-4" />
+            {t("tutorial.skip")}
           </Button>
         </div>
 
@@ -923,11 +920,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
             ))}
           </div>
           <div className="flex items-center gap-2">
-            {isFirst ? (
-              <Button variant="quiet" size="compact" onClick={onClose}>
-                {t("tutorial.skip")}
-              </Button>
-            ) : (
+            {!isFirst && (
               <Button variant="neutral" size="compact" onClick={goBack}>
                 {t("tutorial.back")}
               </Button>

@@ -50,10 +50,13 @@ describe("FirstRunNoticeDialog", () => {
     // 首次启动不切页面：设置是异步读到的，那时切会把用户刚点开的页面拽回去
     expect(onBeforeOpen).not.toHaveBeenCalled();
 
-    // 第一步只有「跳过」，没有「上一步」
+    // 第一步没有「上一步」，「跳过」统一放在小窗右上角
     expect(
       screen.queryByRole("button", { name: "tutorial.back" }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.getAllByRole("button", { name: "tutorial.skip" }),
+    ).toHaveLength(1);
 
     for (const step of TOUR_STEPS.slice(1)) {
       next();
@@ -325,11 +328,11 @@ describe("OnboardingTour", () => {
     expect(spotlights()).toHaveLength(0);
   });
 
-  it("allows closing via the header close button on any step", () => {
+  it("allows skipping via the header skip button on any step", () => {
     const onClose = vi.fn();
     render(<OnboardingTour open onClose={onClose} />);
     goTo("add");
-    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+    fireEvent.click(screen.getByRole("button", { name: "tutorial.skip" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
