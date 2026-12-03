@@ -40,14 +40,23 @@ pub(crate) fn is_official_provider(provider: &crate::provider::Provider) -> bool
 }
 
 pub(crate) fn data_dir() -> PathBuf {
-    if let Some(path) = explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref()) {
+    resolve_data_dir(
+        explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref()),
+        &get_home_dir(),
+    )
+}
+
+/// 选数据目录：显式覆盖最优先；否则看 home 下哪个目录存在。
+///
+/// 新版「WorkBuddy AI」把数据目录改成了 `~/.workbuddy-ai`（旧版仍是 `~/.workbuddy`）。
+/// 两个都在时优先旧目录（已有数据的用户不受影响），只有旧目录不存在才落到新目录。
+/// 纯函数，方便在任意平台上测这段分支。
+fn resolve_data_dir(explicit: Option<PathBuf>, home: &Path) -> PathBuf {
+    if let Some(path) = explicit {
         return path;
     }
-    let home = get_home_dir();
     let legacy = home.join(".workbuddy");
     let renamed = home.join(".workbuddy-ai");
-    // 新版「WorkBuddy AI」把数据目录改成了 `~/.workbuddy-ai`（旧版仍是 `~/.workbuddy`）。
-    // 两个都在时优先已有数据的旧目录，只有旧目录不存在才落到新目录。
     if !legacy.exists() && renamed.exists() {
         return renamed;
     }
@@ -398,6 +407,31 @@ mod tests {
         assert_eq!(explicit_data_dir(Some(" /wb ")), Some("/wb".into()));
         assert_eq!(explicit_data_dir(Some(" \t")), None);
         assert_eq!(explicit_data_dir(None), None);
+    }
+
+    #[test]
+    fn data_dir_falls_back_to_the_workbuddy_ai_directory() {
+        let home = tempfile::tempdir().unwrap();
+        let legacy = home.path().join(".workbuddy");
+        let renamed = home.path().join(".workbuddy-ai");
+
+        // 两个都没有：按旧目录（默认值，方便后续写入）走。
+        assert_eq!(resolve_data_dir(None, home.path()), legacy);
+
+        // 只装了新版：落到 `~/.workbuddy-ai`。
+        fs::create_dir_all(&renamed).unwrap();
+        assert_eq!(resolve_data_dir(None, home.path()), renamed);
+
+        // 两版都在：仍用旧目录，老用户的数据不会被指到新目录。
+        fs::create_dir_all(&legacy).unwrap();
+        assert_eq!(resolve_data_dir(None, home.path()), legacy);
+
+        // 显式覆盖优先于一切。
+        let explicit = home.path().join("explicit");
+        assert_eq!(
+            resolve_data_dir(Some(explicit.clone()), home.path()),
+            explicit
+        );
     }
 
     #[test]
