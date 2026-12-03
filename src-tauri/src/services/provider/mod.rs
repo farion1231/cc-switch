@@ -66,7 +66,7 @@ pub(crate) use live::{
 };
 
 use live::remove_provider_from_live;
-use usage::validate_usage_script;
+pub(crate) use usage::validate_usage_script;
 
 /// Codex official providers are safe to select during takeover: Codex keeps
 /// ownership of the active ChatGPT login and the proxy only forwards the
@@ -6028,6 +6028,10 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<IndexMap<String, Provider>, AppError> {
+        // Qoder 的供应商表只存用量脚本这类附加信息，卡片列表由 Qoder 页从 settings.json 读。
+        if app_type == AppType::Qoder {
+            return Ok(IndexMap::new());
+        }
         let _native_guard = lock_native_provider_operations(state, &app_type);
         if app_type == AppType::Dsh {
             // A profile can appear while CC Switch is running. Keep the provider list usable
@@ -8177,7 +8181,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder => Ok(String::new()),
         }
     }
 
@@ -8204,7 +8208,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder => Ok(String::new()),
         }
     }
 
@@ -9014,6 +9018,12 @@ impl ProviderService {
                         "ZCode configuration must be a JSON object".into(),
                     ));
                 }
+            }
+            // Qoder 的模型由 Qoder 页的专用命令写进它自己的 settings.json，不经供应商表。
+            AppType::Qoder => {
+                return Err(AppError::InvalidInput(
+                    "Manage Qoder models on the Qoder page".into(),
+                ));
             }
         }
 

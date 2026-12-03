@@ -295,7 +295,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     const codebuddy = names.findIndex((name) => name.includes("CodeBuddy"));
     expect(names[codebuddy - 1]).toContain("WorkBuddy");
     expect(names[codebuddy + 1]).toContain("ZCode");
-    expect(codebuddy + 1).toBe(names.length - 1);
+    expect(names[codebuddy + 2]).toContain("Qoder");
+    expect(codebuddy + 2).toBe(names.length - 1);
     expect(card("CodeBuddy").getByText("1.0.0")).toBeInTheDocument();
 
     fireEvent.click(updateButton("CodeBuddy"));
@@ -700,6 +701,7 @@ describe("AppsPage visibility column", () => {
           "copilot",
           "workbuddy",
           "zcode",
+          "qoder",
         ].map((app) => [app, false]),
       ),
     };
@@ -824,5 +826,42 @@ describe("AppsPage visibility column", () => {
         callsBefore,
       ),
     );
+  });
+});
+
+describe("AppsPage Qoder edition", () => {
+  it("shows the CLI of the edition chosen in settings and saves a switch", async () => {
+    mocks.settings = { qoderEdition: "global" } as typeof mocks.settings;
+    try {
+      const view = await renderApps();
+      const names = Array.from(
+        view.container.querySelectorAll("[data-tool-row]"),
+        (row) => row.textContent ?? "",
+      );
+      expect(names.some((name) => name.includes("Qoder CLI CN"))).toBe(false);
+      const row = card("Qoder CLI");
+      const edition = row.getByRole("group", { name: "qoder.edition" });
+      expect(
+        within(edition).getByRole("button", { name: "qoder.globalEdition" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(
+        within(edition).getByRole("button", { name: "qoder.chinaEdition" }),
+      );
+      await waitFor(() =>
+        expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+          qoderEdition: "cn",
+        }),
+      );
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        qoderEdition: "cn",
+      });
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("defaults to the China edition for a Chinese interface", async () => {
+    await renderApps();
+    expect(card("Qoder CLI CN").getByRole("group")).toBeInTheDocument();
   });
 });

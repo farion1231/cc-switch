@@ -1,0 +1,236 @@
+//! Qoder CLI 的国际版和国内版是同一个应用：数据目录、账号、会话互相独立，
+//! CC Switch 按设备设置 `qoderEdition` 选当前管理的那一个。
+pub use crate::settings::QoderEdition;
+use crate::{
+    config::{atomic_write_private, get_home_dir},
+    error::AppError,
+    jsonc_document::JsoncDocument,
+};
+use serde_json::Value;
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+static GLOBAL_SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+static CN_SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+
+impl QoderEdition {
+    pub const ALL: [QoderEdition; 2] = [QoderEdition::Global, QoderEdition::Cn];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            QoderEdition::Global => "global",
+            QoderEdition::Cn => "cn",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "global" => Some(QoderEdition::Global),
+            "cn" => Some(QoderEdition::Cn),
+            _ => None,
+        }
+    }
+}
+
+/// 设备上选中的版本；没选过时按界面语言（中文用国内版），与前端 `qoderEdition` 一致。
+pub fn current_edition() -> QoderEdition {
+    edition_for(&crate::settings::get_settings())
+}
+
+/// 设置里没选版本时，中文界面默认国内版，其余默认国际版。
+pub fn edition_for(settings: &crate::settings::AppSettings) -> QoderEdition {
+    settings.qoder_edition.unwrap_or_else(|| {
+        if settings
+            .language
+            .as_deref()
+            .is_some_and(|language| language.to_ascii_lowercase().starts_with("zh"))
+        {
+            QoderEdition::Cn
+        } else {
+            QoderEdition::Global
+        }
+    })
+}
+
+pub(crate) fn settings_write_lock(edition: QoderEdition) -> &'static Mutex<()> {
+    match edition {
+        QoderEdition::Cn => &CN_SETTINGS_LOCK,
+        QoderEdition::Global => &GLOBAL_SETTINGS_LOCK,
+    }
+}
+
+pub fn data_dir(edition: QoderEdition) -> PathBuf {
+    let (variable, directory) = match edition {
+        QoderEdition::Cn => ("QODERCN_CONFIG_DIR", ".qoder-cn"),
+        QoderEdition::Global => ("QODER_CONFIG_DIR", ".qoder"),
+    };
+    std::env::var_os(variable)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| get_home_dir().join(directory))
+}
+
+/// 「应用」页工具 ID（安装、升级、版本探测都按它）
+pub fn command(edition: QoderEdition) -> &'static str {
+    match edition {
+        QoderEdition::Cn => "qodercn",
+        QoderEdition::Global => "qoder",
+    }
+}
+
+/// CLI 本体的可执行文件名。`qoder` / `qodercn` 是和 IDE 共用的分发器，恢复会话、
+/// 账号命令都直接调 CLI 本体。
+pub fn cli_executable(edition: QoderEdition) -> &'static str {
+    match edition {
+        QoderEdition::Cn => "qoderclicn",
+        QoderEdition::Global => "qodercli",
+    }
+}
+
+pub(crate) fn resolve_credential(value: &str) -> String {
+    value
+        .strip_prefix("${")
+        .and_then(|value| value.strip_suffix('}'))
+        .map(|name| std::env::var(name).unwrap_or_default())
+        .unwrap_or_else(|| value.to_string())
+}
+
+/// 保序写回 settings.json：只改 `next` 和原文档不同的地方，注释和其余字段原样保留。
+/// 调用方持有该版本的写锁，失败时自己负责回滚。
+pub(crate) fn write_settings(
+    path: &Path,
+    document: &mut JsoncDocument,
+    next: &mut Value,
+) -> Result<(), AppError> {
+    if document.apply(next)? {
+        atomic_write_private(path, document.validated_source()?.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Qoder can disable a skill in settings even when its directory exists.
+/// Clear only this skill's user-level disable markers when CC Switch enables it,
+/// and roll settings back if the directory/database update fails.
+pub(crate) fn enable_skill_and_commit<T>(
+    edition: QoderEdition,
+    directory: &str,
+    commit: impl FnOnce() -> Result<T, crate::error::AppError>,
+) -> Result<T, crate::error::AppError> {
+    let _guard = settings_write_lock(edition)
+        .lock()
+        .map_err(|error| AppError::Message(error.to_string()))?;
+    let path = data_dir(edition).join("settings.json");
+    enable_skill_file_and_commit(&path, directory, commit)
+}
+
+fn enable_skill_file_and_commit<T>(
+    path: &std::path::Path,
+    directory: &str,
+    commit: impl FnOnce() -> Result<T, crate::error::AppError>,
+) -> Result<T, crate::error::AppError> {
+    crate::mcode_config::write_and_commit(
+        path,
+        || {
+            let text = match std::fs::read_to_string(path) {
+                Ok(text) => text,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => "{}".into(),
+                Err(error) => return Err(AppError::io(path, error)),
+            };
+            let mut document = JsoncDocument::parse(text.trim_start_matches('\u{feff}'))?;
+            for key in ["skills", "skillOverrides"] {
+                if document.root_key_count(key)? > 1
+                    || document
+                        .value()
+                        .get(key)
+                        .is_some_and(|value| !value.is_object())
+                {
+                    return Err(AppError::Config(format!("Invalid Qoder {key} settings")));
+                }
+            }
+            if document
+                .value()
+                .pointer("/skills/disabled")
+                .is_some_and(|value| !value.is_array())
+            {
+                return Err(AppError::Config(
+                    "Qoder skills.disabled must be an array".into(),
+                ));
+            }
+            let mut next = document.value().clone();
+            let name = std::path::Path::new(directory)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(directory);
+            if let Some(disabled) = next
+                .pointer_mut("/skills/disabled")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                disabled.retain(|item| {
+                    item.as_str()
+                        .is_none_or(|item| item != directory && item != name)
+                });
+            }
+            if let Some(overrides) = next
+                .get_mut("skillOverrides")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                for key in [directory, name] {
+                    if overrides.get(key).and_then(serde_json::Value::as_str) == Some("off") {
+                        overrides.remove(key);
+                    }
+                }
+            }
+            write_settings(path, &mut document, &mut next)
+        },
+        commit,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qoder_settings_writes_leave_user_privacy_choices_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        let original = "{ // keep comment\n privacy: { usageStatisticsEnabled: true, }, model: { name: 'auto' }, }";
+        std::fs::write(&path, original).unwrap();
+        let mut document = JsoncDocument::parse(original).unwrap();
+        let mut next = document.value().clone();
+        write_settings(&path, &mut document, &mut next).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        next["model"]["name"] = serde_json::json!("custom");
+        write_settings(&path, &mut document, &mut next).unwrap();
+        let source = std::fs::read_to_string(&path).unwrap();
+        let saved = JsoncDocument::parse(&source).unwrap();
+        assert!(source.contains("// keep comment"));
+        assert_eq!(saved.value()["model"]["name"], "custom");
+        assert_eq!(saved.value()["privacy"]["usageStatisticsEnabled"], true);
+    }
+
+    #[test]
+    fn qoder_skill_enable_preserves_jsonc_and_rolls_back_failed_directory_commits() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        let original="{ // native comment\n\"skills\":{\"disabled\":[\"managed\",\"other\"]},\"skillOverrides\":{\"managed\":\"off\",\"other\":\"off\"},\"model\":{\"name\":\"auto\"},\"privacy\":{\"usageStatisticsEnabled\":true,\"otherOption\":\"keep\"},}";
+        std::fs::write(&path, original).unwrap();
+        let result: Result<(), crate::error::AppError> =
+            enable_skill_file_and_commit(&path, "managed", || {
+                Err(crate::error::AppError::Database("fixture".into()))
+            });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        enable_skill_file_and_commit(&path, "managed", || Ok(())).unwrap();
+        let source = std::fs::read_to_string(&path).unwrap();
+        assert!(source.contains("// native comment"));
+        let value: serde_json::Value = json5::from_str(&source).unwrap();
+        assert_eq!(value["skills"]["disabled"], serde_json::json!(["other"]));
+        assert_eq!(value["skillOverrides"], serde_json::json!({"other":"off"}));
+        assert_eq!(value["model"]["name"], "auto");
+        assert_eq!(value["privacy"]["usageStatisticsEnabled"], true);
+        assert_eq!(value["privacy"]["otherOption"], "keep");
+    }
+}
