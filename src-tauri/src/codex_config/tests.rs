@@ -863,6 +863,41 @@ fn proxy_chat_profile_applies_explicit_base_instructions_override() {
 }
 
 #[test]
+fn proxy_chat_official_prefix_alias_applies_explicit_base_instructions_override() {
+    // #5969 follow-up: third-party relay aliases such as `gpt-5.5-relay` match the
+    // official gpt-5.5 entry by prefix, so the template branch alone is not enough.
+    let settings = json!({
+        "modelCatalog": {
+            "models": [
+                {
+                    "model": "gpt-5.5-relay",
+                    "baseInstructions": "You are Codex, a coding agent based on a third-party model."
+                }
+            ]
+        }
+    });
+
+    let catalog =
+        codex_model_catalog_from_settings(&settings, "", CodexCatalogToolProfile::ProxyChat)
+            .expect("catalog generation should not error")
+            .expect("non-empty modelCatalog must yield a catalog");
+
+    let entry = &catalog["models"][0];
+    assert_eq!(
+        entry.get("base_instructions").and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on a third-party model.")
+    );
+    assert_eq!(
+        entry
+            .get("model_messages")
+            .and_then(|messages| messages.get("instructions_template"))
+            .and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on a third-party model."),
+        "official prefix aliases must also honor the explicit instructions override"
+    );
+}
+
+#[test]
 fn native_responses_catalog_honors_per_model_reasoning_levels() {
     // The native template only declares none/high. A per-model
     // reasoningLevels override must replace supported_reasoning_levels and

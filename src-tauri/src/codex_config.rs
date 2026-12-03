@@ -1349,6 +1349,33 @@ fn apply_codex_reasoning_level_override(
     true
 }
 
+/// Explicit, non-empty user instructions override the template / official entry
+/// identity. Codex reads `model_messages.instructions_template` first when
+/// present, so keep both instruction fields in sync.
+fn apply_catalog_base_instructions_override(
+    entry: &mut serde_json::Map<String, Value>,
+    spec: &CodexCatalogModelSpec,
+) {
+    let Some(base_instructions) = spec
+        .base_instructions
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    entry.insert("base_instructions".to_string(), json!(base_instructions));
+    if let Some(messages) = entry
+        .get_mut("model_messages")
+        .and_then(Value::as_object_mut)
+    {
+        messages.insert(
+            "instructions_template".to_string(),
+            json!(base_instructions),
+        );
+    }
+}
+
 fn codex_catalog_model_entry(
     template: &Value,
     spec: &CodexCatalogModelSpec,
@@ -1397,28 +1424,7 @@ fn codex_catalog_model_entry(
         )),
     );
 
-    // Explicit, non-empty user instructions override the template identity for
-    // every catalog profile. ProxyChat keeps the full tool set below, but it
-    // must not keep the template's GPT-5 identity when the user selected a
-    // third-party model. Codex reads `model_messages.instructions_template`
-    // first when present, so keep both instruction fields in sync.
-    if let Some(base_instructions) = spec
-        .base_instructions
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        entry_obj.insert("base_instructions".to_string(), json!(base_instructions));
-        if let Some(messages) = entry_obj
-            .get_mut("model_messages")
-            .and_then(Value::as_object_mut)
-        {
-            messages.insert(
-                "instructions_template".to_string(),
-                json!(base_instructions),
-            );
-        }
-    }
+    apply_catalog_base_instructions_override(entry_obj, spec);
 
     if !matches!(
         profile,
@@ -2785,6 +2791,14 @@ fn codex_catalog_from_specs_for_row(
                     default_context_window,
                 ),
             };
+            // ProxyChat aliases such as `gpt-5.5-relay` match the official gpt-5.5
+            // entry by prefix, so the template branch alone is not enough. Apply the
+            // explicit override after both branches converge.
+            if profile == CodexCatalogToolProfile::ProxyChat {
+                if let Some(obj) = entry.as_object_mut() {
+                    apply_catalog_base_instructions_override(obj, spec);
+                }
+            }
             // A changed window needs a matching compaction threshold in single-provider
             // catalogs too. Otherwise an official/template threshold can stay at 244800
             // even after the user requests 1M. Keep untouched official defaults intact.
