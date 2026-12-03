@@ -27,4 +27,12 @@ describe("Hermes MiniMax presets", () => {
       expect(flash?.supports_vision).toBe(true);
     },
   );
+
+  it.each(["MiniMax", "MiniMax en"])(
+    "%s pins title generation to MiniMax-M4",
+    (name) => {
+      const preset = hermesProviderPresets.find((p) => p.name === name);
+      expect(preset!.settingsConfig.title_generation_model).toBe("MiniMax-M4");
+    },
+  );
 });

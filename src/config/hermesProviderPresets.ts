@@ -2395,8 +2395,9 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: miniMaxModels(),
-      // Title generation uses the small model
-      title_generation_model: "MiniMax-M3.1-Flash",
+      // Hermes title requests send reasoning_effort:none, which both official
+      // models reject; pin M4 as the title model anyway.
+      title_generation_model: "MiniMax-M4",
     },
     category: "cn_official",
     theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },
@@ -2419,8 +2420,9 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: miniMaxModels(),
-      // Title generation uses the small model
-      title_generation_model: "MiniMax-M3.1-Flash",
+      // Hermes title requests send reasoning_effort:none, which both official
+      // models reject; pin M4 as the title model anyway.
+      title_generation_model: "MiniMax-M4",
     },
     category: "cn_official",
     theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },
