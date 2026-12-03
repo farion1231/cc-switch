@@ -104,14 +104,6 @@ impl WorkBuddyEditionPaths {
     fn is_observation_name(&self, name: &str) -> bool {
         self.edition.is_observation_name(name)
     }
-
-    fn has_local_footprint(&self) -> bool {
-        self.info().is_file()
-            || self.logout_marker().is_file()
-            || self.keyblob.is_file()
-            || self.wbipc_discovery.is_file()
-            || self.profile_snapshot.is_file()
-    }
 }
 
 /// 国内版与国际版的凭据路径集合。测试用临时目录覆盖，绝不碰真实文件。
@@ -506,10 +498,25 @@ impl WorkBuddyAccountManager {
     }
 
     pub fn live_state_for(&self, edition: WorkBuddyEdition) -> WorkBuddyLiveState {
+        let running = (self.running)(edition);
+        let installed = running || (self.installed)(edition);
+        // 卸载后本地常会残留旧的 `.info` / `keyblob` / 画像文件；客户端未安装且未运行时，
+        // 不能再把这些残留凭据当成“当前已登录”提示在授权中心。
+        if !installed {
+            return WorkBuddyLiveState {
+                edition,
+                installed: false,
+                running: false,
+                signed_in: false,
+                recognized: false,
+                imported: false,
+                uncollected_login: None,
+                reauth: None,
+            };
+        }
+
         let mut store = self.lock();
         let mut dirty = false;
-        let running = (self.running)(edition);
-        let paths = self.paths.for_edition(edition);
         let (signed_in, recognized, imported, uncollected_login) = match self.read_live_for(edition)
         {
             Ok(LiveLogin::Known { bundle, identity }) => {
@@ -541,8 +548,6 @@ impl WorkBuddyAccountManager {
                 log::warn!("[WorkBuddyAccount] 保存重新登录的账号失败: {error}");
             }
         }
-        let installed =
-            running || signed_in || paths.has_local_footprint() || (self.installed)(edition);
 
         let reauth = {
             let mut outcome = self.reauth_outcome.lock_recover();

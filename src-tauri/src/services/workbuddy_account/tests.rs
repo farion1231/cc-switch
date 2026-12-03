@@ -43,9 +43,13 @@ impl Fixture {
     }
 
     fn manager(&self) -> WorkBuddyAccountManager {
+        self.manager_with_installed(Arc::new(|_| true))
+    }
+
+    fn manager_with_installed(&self, installed: InstalledCheck) -> WorkBuddyAccountManager {
         let cn_running = Arc::clone(&self.running);
         let ai_running = Arc::clone(&self.ai_running);
-        WorkBuddyAccountManager::with_paths(
+        WorkBuddyAccountManager::with_checks(
             self.data_dir.clone(),
             WorkBuddyPaths {
                 cn: self.paths.clone(),
@@ -55,6 +59,7 @@ impl Fixture {
                 WorkBuddyEdition::Cn => cn_running.load(Ordering::SeqCst),
                 WorkBuddyEdition::Global => ai_running.load(Ordering::SeqCst),
             }),
+            installed,
         )
     }
 
@@ -1892,15 +1897,8 @@ fn legacy_store_without_edition_field_defaults_to_cn() {
 fn live_state_is_scoped_per_edition_and_reports_installed_separately() {
     let fx = Fixture::new();
     std::fs::create_dir_all(fx.paths.keyblob.parent().unwrap().join("logs")).unwrap();
-    let manager = WorkBuddyAccountManager::with_checks(
-        fx.data_dir.clone(),
-        WorkBuddyPaths {
-            cn: fx.paths.clone(),
-            ai: fx.ai_paths.clone(),
-        },
-        Arc::new(|_| false),
-        Arc::new(|edition| edition == WorkBuddyEdition::Global),
-    );
+    let manager =
+        fx.manager_with_installed(Arc::new(|edition| edition == WorkBuddyEdition::Global));
     let cn_state = manager.live_state_for(WorkBuddyEdition::Cn);
     assert_eq!(cn_state.edition, WorkBuddyEdition::Cn);
     assert!(!cn_state.installed);
@@ -1910,10 +1908,58 @@ fn live_state_is_scoped_per_edition_and_reports_installed_separately() {
     assert!(ai_state.installed);
 
     assert!(
-        !fx.manager()
+        !fx.manager_with_installed(Arc::new(|_| false))
             .live_state_for(WorkBuddyEdition::Global)
             .installed
     );
+}
+
+#[test]
+fn uninstalled_edition_ignores_leftover_credentials_after_account_removal() {
+    let fx = Fixture::new();
+    let installed_flag = Arc::new(AtomicBool::new(true));
+    let manager = {
+        let installed = Arc::clone(&installed_flag);
+        fx.manager_with_installed(Arc::new(move |edition| {
+            edition == WorkBuddyEdition::Cn && installed.load(Ordering::SeqCst)
+        }))
+    };
+
+    // 先前登录并收录，随后在 CC Switch 中移除账号
+    fx.sign_in("u-1", 0);
+    fx.write_profile("u-1", "Alice", "pro");
+    manager
+        .import_current_edition(WorkBuddyEdition::Cn)
+        .unwrap();
+    manager.remove("u-1").unwrap();
+
+    // 卸载前客户端仍在，仍会提示当前登录未收录
+    let while_installed = manager.live_state_for(WorkBuddyEdition::Cn);
+    assert!(while_installed.installed);
+    assert!(while_installed.signed_in);
+    assert_eq!(while_installed.uncollected_login.as_deref(), Some("Alice"));
+
+    // 卸载客户端（磁盘仍残留 .info / keyblob / 画像）：不得再显示登录状态提示
+    installed_flag.store(false, Ordering::SeqCst);
+    let after_uninstall = manager.live_state_for(WorkBuddyEdition::Cn);
+    assert!(!after_uninstall.installed);
+    assert!(!after_uninstall.running);
+    assert!(!after_uninstall.signed_in);
+    assert!(!after_uninstall.recognized);
+    assert!(!after_uninstall.imported);
+    assert_eq!(after_uninstall.uncollected_login, None);
+
+    // 即使残留的是无法识别的 .info 或登出标记，也同样不提示已登录
+    std::fs::write(fx.paths.info(), br#"{"account":{}}"#).unwrap();
+    let with_unrecognized = manager.live_state_for(WorkBuddyEdition::Cn);
+    assert!(!with_unrecognized.installed);
+    assert!(!with_unrecognized.signed_in);
+    assert!(!with_unrecognized.recognized);
+
+    std::fs::write(fx.paths.logout_marker(), b"2026-12-03T00:00:00Z").unwrap();
+    let with_logout_marker = manager.live_state_for(WorkBuddyEdition::Cn);
+    assert!(!with_logout_marker.installed);
+    assert!(!with_logout_marker.signed_in);
 }
 
 #[test]
