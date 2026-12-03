@@ -1027,6 +1027,7 @@ export interface OpenClawDefaultModel {
 // OpenClaw 模型目录条目（agents.defaults.models 中的值）
 export interface OpenClawModelCatalogEntry {
   alias?: string;
+  params?: { thinking?: string };
 }
 
 export interface OpenClawHealthWarning {
