@@ -205,7 +205,7 @@ impl Provider {
         }
 
         let (base_url, api_key) = match app_type {
-            AppType::Qoder | AppType::QoderCn => {
+            AppType::Qoder => {
                 let key = str_at(settings.get("apiKey"));
                 let key = crate::qoder_config::resolve_credential(&key);
                 (str_at(settings.get("baseUrl")), key)

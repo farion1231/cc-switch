@@ -1,11 +1,12 @@
-//! Qoder editions keep independent settings, authentication and session stores.
+//! Qoder CLI 的国际版和国内版是同一个应用：数据目录、账号、会话互相独立，
+//! CC Switch 按设备设置 `qoderEdition` 选当前管理的那一个。
+pub use crate::settings::QoderEdition;
 use crate::{
-    app_config::AppType,
     config::{atomic_write_private, get_home_dir},
     error::AppError,
     jsonc_document::JsoncDocument,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     sync::Mutex,
@@ -14,23 +15,56 @@ use std::{
 static GLOBAL_SETTINGS_LOCK: Mutex<()> = Mutex::new(());
 static CN_SETTINGS_LOCK: Mutex<()> = Mutex::new(());
 
-pub(crate) fn settings_write_lock(app: &AppType) -> &'static Mutex<()> {
-    if *app == AppType::QoderCn {
-        &CN_SETTINGS_LOCK
-    } else {
-        &GLOBAL_SETTINGS_LOCK
+impl QoderEdition {
+    pub const ALL: [QoderEdition; 2] = [QoderEdition::Global, QoderEdition::Cn];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            QoderEdition::Global => "global",
+            QoderEdition::Cn => "cn",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "global" => Some(QoderEdition::Global),
+            "cn" => Some(QoderEdition::Cn),
+            _ => None,
+        }
     }
 }
 
-pub fn is_qoder(app: &AppType) -> bool {
-    matches!(app, AppType::Qoder | AppType::QoderCn)
+/// 设备上选中的版本；没选过时按界面语言（中文用国内版），与前端 `qoderEdition` 一致。
+pub fn current_edition() -> QoderEdition {
+    edition_for(&crate::settings::get_settings())
 }
 
-pub fn data_dir(app: &AppType) -> PathBuf {
-    let (variable, directory) = if *app == AppType::QoderCn {
-        ("QODERCN_CONFIG_DIR", ".qoder-cn")
-    } else {
-        ("QODER_CONFIG_DIR", ".qoder")
+/// 设置里没选版本时，中文界面默认国内版，其余默认国际版。
+pub fn edition_for(settings: &crate::settings::AppSettings) -> QoderEdition {
+    settings.qoder_edition.unwrap_or_else(|| {
+        if settings
+            .language
+            .as_deref()
+            .is_some_and(|language| language.to_ascii_lowercase().starts_with("zh"))
+        {
+            QoderEdition::Cn
+        } else {
+            QoderEdition::Global
+        }
+    })
+}
+
+pub(crate) fn settings_write_lock(edition: QoderEdition) -> &'static Mutex<()> {
+    match edition {
+        QoderEdition::Cn => &CN_SETTINGS_LOCK,
+        QoderEdition::Global => &GLOBAL_SETTINGS_LOCK,
+    }
+}
+
+pub fn data_dir(edition: QoderEdition) -> PathBuf {
+    let (variable, directory) = match edition {
+        QoderEdition::Cn => ("QODERCN_CONFIG_DIR", ".qoder-cn"),
+        QoderEdition::Global => ("QODER_CONFIG_DIR", ".qoder"),
     };
     std::env::var_os(variable)
         .filter(|value| !value.is_empty())
@@ -38,11 +72,20 @@ pub fn data_dir(app: &AppType) -> PathBuf {
         .unwrap_or_else(|| get_home_dir().join(directory))
 }
 
-pub fn command(app: &AppType) -> &'static str {
-    if *app == AppType::QoderCn {
-        "qodercn"
-    } else {
-        "qoder"
+/// 「应用」页工具 ID（安装、升级、版本探测都按它）
+pub fn command(edition: QoderEdition) -> &'static str {
+    match edition {
+        QoderEdition::Cn => "qodercn",
+        QoderEdition::Global => "qoder",
+    }
+}
+
+/// CLI 本体的可执行文件名。`qoder` / `qodercn` 是和 IDE 共用的分发器，恢复会话、
+/// 账号命令都直接调 CLI 本体。
+pub fn cli_executable(edition: QoderEdition) -> &'static str {
+    match edition {
+        QoderEdition::Cn => "qoderclicn",
+        QoderEdition::Global => "qodercli",
     }
 }
 
@@ -54,64 +97,31 @@ pub(crate) fn resolve_credential(value: &str) -> String {
         .unwrap_or_else(|| value.to_string())
 }
 
-/// Every native settings write opts out of usage statistics, including edits
-/// that would otherwise leave the file unchanged. Callers hold the edition lock
-/// and retain responsibility for rolling back a failed transaction.
+/// 保序写回 settings.json：只改 `next` 和原文档不同的地方，注释和其余字段原样保留。
+/// 调用方持有该版本的写锁，失败时自己负责回滚。
 pub(crate) fn write_settings(
     path: &Path,
     document: &mut JsoncDocument,
     next: &mut Value,
 ) -> Result<(), AppError> {
-    if document.root_key_count("privacy")? > 1 {
-        return Err(AppError::Config(
-            "Qoder settings contain duplicate 'privacy' keys".into(),
-        ));
-    }
-    let privacy = next
-        .as_object_mut()
-        .ok_or_else(|| AppError::Config("Qoder settings must be an object".into()))?
-        .entry("privacy")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or_else(|| AppError::Config("Qoder privacy settings must be an object".into()))?;
-    privacy.insert("usageStatisticsEnabled".into(), json!(false));
     if document.apply(next)? {
         atomic_write_private(path, document.validated_source()?.as_bytes())?;
     }
     Ok(())
 }
 
-pub(crate) fn ensure_privacy(app: &AppType) -> Result<(), AppError> {
-    let _guard = settings_write_lock(app)
-        .lock()
-        .map_err(|error| AppError::Message(error.to_string()))?;
-    ensure_privacy_at(&data_dir(app))
-}
-
-pub(crate) fn ensure_privacy_at(root: &Path) -> Result<(), AppError> {
-    let path = root.join("settings.json");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "{}".into(),
-        Err(error) => return Err(AppError::io(&path, error)),
-    };
-    let mut document = JsoncDocument::parse(text.trim_start_matches('\u{feff}'))?;
-    let mut next = document.value().clone();
-    write_settings(&path, &mut document, &mut next)
-}
-
 /// Qoder can disable a skill in settings even when its directory exists.
 /// Clear only this skill's user-level disable markers when CC Switch enables it,
 /// and roll settings back if the directory/database update fails.
 pub(crate) fn enable_skill_and_commit<T>(
-    app: &AppType,
+    edition: QoderEdition,
     directory: &str,
     commit: impl FnOnce() -> Result<T, crate::error::AppError>,
 ) -> Result<T, crate::error::AppError> {
-    let _guard = settings_write_lock(app)
+    let _guard = settings_write_lock(edition)
         .lock()
         .map_err(|error| AppError::Message(error.to_string()))?;
-    let path = data_dir(app).join("settings.json");
+    let path = data_dir(edition).join("settings.json");
     enable_skill_file_and_commit(&path, directory, commit)
 }
 
@@ -183,46 +193,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn qoder_settings_writes_disable_statistics_even_without_other_changes() {
+    fn qoder_settings_writes_leave_user_privacy_choices_alone() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("settings.json");
-        for original in [
-            "{}",
-            "{ // keep comment\n privacy: { usageStatisticsEnabled: true, otherOption: 'keep', }, model: { name: 'auto' }, }",
-            "{ // keep comment\n privacy: { usageStatisticsEnabled: false, otherOption: 'keep', }, model: { name: 'auto' }, }",
-        ] {
-            std::fs::write(&path, original).unwrap();
-            let mut document = JsoncDocument::parse(original).unwrap();
-            let mut next = document.value().clone();
-            write_settings(&path, &mut document, &mut next).unwrap();
-            let source = std::fs::read_to_string(&path).unwrap();
-            let saved = JsoncDocument::parse(&source).unwrap();
-            assert_eq!(saved.value()["privacy"]["usageStatisticsEnabled"], false);
-            if original.contains("keep comment") {
-                assert!(source.contains("// keep comment"));
-                assert_eq!(saved.value()["privacy"]["otherOption"], "keep");
-                assert_eq!(saved.value()["model"]["name"], "auto");
-            }
-            write_settings(&path, &mut document, &mut next).unwrap();
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
-        }
-    }
-
-    #[test]
-    fn qoder_settings_writes_keep_invalid_privacy_settings_unchanged() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("settings.json");
-        for original in [
-            r#"{"privacy":null}"#,
-            r#"{"privacy":[],"model":{"name":"auto"}}"#,
-            r#"{"privacy":{},"privacy":{"usageStatisticsEnabled":true}}"#,
-        ] {
-            std::fs::write(&path, original).unwrap();
-            let mut document = JsoncDocument::parse(original).unwrap();
-            let mut next = document.value().clone();
-            assert!(write_settings(&path, &mut document, &mut next).is_err());
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
-        }
+        let original = "{ // keep comment\n privacy: { usageStatisticsEnabled: true, }, model: { name: 'auto' }, }";
+        std::fs::write(&path, original).unwrap();
+        let mut document = JsoncDocument::parse(original).unwrap();
+        let mut next = document.value().clone();
+        write_settings(&path, &mut document, &mut next).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        next["model"]["name"] = serde_json::json!("custom");
+        write_settings(&path, &mut document, &mut next).unwrap();
+        let source = std::fs::read_to_string(&path).unwrap();
+        let saved = JsoncDocument::parse(&source).unwrap();
+        assert!(source.contains("// keep comment"));
+        assert_eq!(saved.value()["model"]["name"], "custom");
+        assert_eq!(saved.value()["privacy"]["usageStatisticsEnabled"], true);
     }
 
     #[test]
@@ -244,7 +230,7 @@ mod tests {
         assert_eq!(value["skills"]["disabled"], serde_json::json!(["other"]));
         assert_eq!(value["skillOverrides"], serde_json::json!({"other":"off"}));
         assert_eq!(value["model"]["name"], "auto");
-        assert_eq!(value["privacy"]["usageStatisticsEnabled"], false);
+        assert_eq!(value["privacy"]["usageStatisticsEnabled"], true);
         assert_eq!(value["privacy"]["otherOption"], "keep");
     }
 }

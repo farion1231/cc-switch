@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     app_config::AppType,
-    qoder_config,
+    qoder_config::{self, QoderEdition},
     session_manager::{SessionMessage, SessionMeta},
 };
 use std::{
@@ -17,29 +17,33 @@ use std::{
 static GLOBAL_CACHE: LazyLock<FileParseCache> = LazyLock::new(FileParseCache::new);
 static CN_CACHE: LazyLock<FileParseCache> = LazyLock::new(FileParseCache::new);
 
-pub fn session_roots(app: &AppType) -> Vec<PathBuf> {
-    vec![qoder_config::data_dir(app).join("projects")]
+/// 两个版本的会话都列出来，各自带着对应版本的恢复命令。
+pub fn session_roots() -> Vec<PathBuf> {
+    QoderEdition::ALL
+        .into_iter()
+        .map(|edition| qoder_config::data_dir(edition).join("projects"))
+        .collect()
 }
 
-pub fn scan_edition_sessions(app: &AppType) -> Vec<SessionMeta> {
-    scan_edition_sessions_with_status(app, &mut ScanStatus::default())
+pub fn scan_sessions() -> Vec<SessionMeta> {
+    scan_sessions_with_status(&mut ScanStatus::default())
 }
 
-/// Scans one edition so the index can track each provider id's completeness separately.
-pub(crate) fn scan_edition_sessions_with_status(
-    app: &AppType,
-    status: &mut ScanStatus,
-) -> Vec<SessionMeta> {
-    let cache: &FileParseCache = if *app == AppType::QoderCn {
-        &CN_CACHE
-    } else {
-        &GLOBAL_CACHE
-    };
-    scan_root(app, &session_roots(app)[0], cache, status)
+pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
+    let mut sessions = Vec::new();
+    for edition in QoderEdition::ALL {
+        let cache: &FileParseCache = match edition {
+            QoderEdition::Cn => &CN_CACHE,
+            QoderEdition::Global => &GLOBAL_CACHE,
+        };
+        let root = qoder_config::data_dir(edition).join("projects");
+        sessions.extend(scan_root(edition, &root, cache, status));
+    }
+    sessions
 }
 
 fn scan_root(
-    app: &AppType,
+    edition: QoderEdition,
     root: &Path,
     cache: &FileParseCache,
     status: &mut ScanStatus,
@@ -63,20 +67,20 @@ fn scan_root(
     }
     let mut sessions = cache.scan_with_status(files, claude::scan_session_file, status);
     for session in &mut sessions {
-        session.provider_id = app.as_str().into();
-        session.resume_command = Some(resume_command(app, &session.session_id));
+        session.provider_id = AppType::Qoder.as_str().into();
+        session.resume_command = Some(resume_command(edition, &session.session_id));
     }
     sessions
 }
 
-fn resume_command(app: &AppType, id: &str) -> String {
-    let (variable, default_directory) = if *app == AppType::QoderCn {
+fn resume_command(edition: QoderEdition, id: &str) -> String {
+    let (variable, default_directory) = if edition == QoderEdition::Cn {
         ("QODERCN_CONFIG_DIR", ".qoder-cn")
     } else {
         ("QODER_CONFIG_DIR", ".qoder")
     };
-    let directory = qoder_config::data_dir(app);
-    let command = qoder_config::command(app);
+    let directory = qoder_config::data_dir(edition);
+    let command = qoder_config::cli_executable(edition);
     let quote = |text: &str| {
         if cfg!(windows) {
             format!("'{}'", text.replace('\'', "''"))
@@ -100,11 +104,11 @@ fn resume_command(app: &AppType, id: &str) -> String {
     }
 }
 
-pub fn load_messages(app: &AppType, path: &Path) -> Result<Vec<SessionMessage>, String> {
+pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     let (_, path) = crate::session_manager::content::resolve_under_roots(
-        app.as_str(),
+        AppType::Qoder.as_str(),
         path,
-        &session_roots(app),
+        &session_roots(),
     )?;
     claude::load_messages(&path)
 }
@@ -130,21 +134,21 @@ mod tests {
             .join("\n");
         std::fs::write(project.join("session.jsonl"), &text).unwrap();
         std::fs::write(project.join("session/subagents/agent-test.jsonl"), &text).unwrap();
-        for app in [AppType::Qoder, AppType::QoderCn] {
+        for edition in QoderEdition::ALL {
             let sessions = scan_root(
-                &app,
+                edition,
                 dir.path(),
                 &FileParseCache::new(),
                 &mut ScanStatus::default(),
             );
             assert_eq!(sessions.len(), 1);
-            assert_eq!(sessions[0].provider_id, app.as_str());
+            assert_eq!(sessions[0].provider_id, "qoder");
             assert_eq!(sessions[0].project_dir.as_deref(), Some("/work/repo"));
             assert!(sessions[0]
                 .resume_command
                 .as_ref()
                 .unwrap()
-                .contains(qoder_config::command(&app)));
+                .contains(qoder_config::cli_executable(edition)));
             let messages = claude::load_messages(&project.join("session.jsonl")).unwrap();
             assert_eq!(messages.len(), 2);
             assert_eq!(messages[1].content, "Done");

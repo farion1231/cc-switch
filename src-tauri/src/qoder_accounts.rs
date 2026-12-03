@@ -1,6 +1,9 @@
 //! Local account catalog containing Qoder's opaque, already encrypted credentials.
 //! Native CLI owns encryption and refresh; snapshots never leave the backend.
-use crate::{config::atomic_write_private, qoder_config, AppType};
+use crate::{
+    config::atomic_write_private,
+    qoder_config::{self, QoderEdition},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -46,8 +49,8 @@ pub(crate) struct AccountStore {
     scopes: BTreeMap<String, Vec<SavedAccount>>,
 }
 
-pub(crate) fn absolute_root(app: &AppType) -> Result<PathBuf, String> {
-    let root = qoder_config::data_dir(app);
+pub(crate) fn absolute_root(edition: QoderEdition) -> Result<PathBuf, String> {
+    let root = qoder_config::data_dir(edition);
     if root.is_absolute() {
         Ok(root)
     } else {
@@ -57,8 +60,16 @@ pub(crate) fn absolute_root(app: &AppType) -> Result<PathBuf, String> {
     }
 }
 
-fn environment(app: &AppType) -> String {
-    let variable = if *app == AppType::QoderCn {
+/// 账号范围里的版本标识（沿用两个版本各自的旧应用 ID，已有账号的范围不变）
+fn edition_scope_id(edition: QoderEdition) -> &'static str {
+    match edition {
+        QoderEdition::Global => "qoder",
+        QoderEdition::Cn => "qoder-cn",
+    }
+}
+
+fn environment(edition: QoderEdition) -> String {
+    let variable = if edition == QoderEdition::Cn {
         "QODERCN_ENV"
     } else {
         "QODER_ENV"
@@ -70,8 +81,8 @@ fn environment(app: &AppType) -> String {
         .unwrap_or_else(|| "prod".into())
 }
 
-fn credential_path(root: &Path, app: &AppType) -> PathBuf {
-    let environment = environment(app);
+fn credential_path(root: &Path, edition: QoderEdition) -> PathBuf {
+    let environment = environment(edition);
     root.join(".auth").join(match environment.as_str() {
         "daily" => "user.daily",
         "test" => "user.test",
@@ -79,9 +90,14 @@ fn credential_path(root: &Path, app: &AppType) -> PathBuf {
     })
 }
 
-pub(crate) fn scope(app: &AppType, root: &Path) -> String {
+pub(crate) fn scope(edition: QoderEdition, root: &Path) -> String {
     let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let identity = format!("{}\0{}\0{}", app.as_str(), root.display(), environment(app));
+    let identity = format!(
+        "{}\0{}\0{}",
+        edition_scope_id(edition),
+        root.display(),
+        environment(edition)
+    );
     format!("{:x}", Sha256::digest(identity.as_bytes()))
 }
 
@@ -119,8 +135,8 @@ impl Drop for NativeLock {
     }
 }
 
-fn read_unlocked(root: &Path, app: &AppType) -> Result<Option<Credential>, String> {
-    let Some(encrypted_user) = optional_text(&credential_path(root, app))? else {
+fn read_unlocked(root: &Path, edition: QoderEdition) -> Result<Option<Credential>, String> {
+    let Some(encrypted_user) = optional_text(&credential_path(root, edition))? else {
         return Ok(None);
     };
     let machine_id = optional_text(&root.join(".auth/machine_id"))?
@@ -132,12 +148,12 @@ fn read_unlocked(root: &Path, app: &AppType) -> Result<Option<Credential>, Strin
     }))
 }
 
-pub(crate) fn capture(root: &Path, app: &AppType) -> Result<Option<Credential>, String> {
+pub(crate) fn capture(root: &Path, edition: QoderEdition) -> Result<Option<Credential>, String> {
     if !root.join(".auth").exists() {
         return Ok(None);
     }
     let _guard = NativeLock::acquire(root)?;
-    read_unlocked(root, app)
+    read_unlocked(root, edition)
 }
 
 fn ensure_machine_identity_unlocked(root: &Path, next: &Credential) -> Result<bool, String> {
@@ -167,15 +183,15 @@ pub(crate) fn preserve_machine_identity(root: &Path, next: &Credential) -> Resul
 /// stays stable so Qoder's other encrypted files and running sessions still work.
 pub(crate) fn replace(
     root: &Path,
-    app: &AppType,
+    edition: QoderEdition,
     expected: Option<&Credential>,
     next: Option<&Credential>,
 ) -> Result<(), String> {
     let _guard = NativeLock::acquire(root)?;
-    if read_unlocked(root, app)?.as_ref() != expected {
+    if read_unlocked(root, edition)?.as_ref() != expected {
         return Err("Qoder login changed outside CC Switch. Refresh and retry".into());
     }
-    let path = credential_path(root, app);
+    let path = credential_path(root, edition);
     if let Some(next) = next {
         let machine_path = root.join(".auth/machine_id");
         let created_machine = ensure_machine_identity_unlocked(root, next)?;
@@ -237,17 +253,17 @@ impl AccountStore {
     pub(crate) fn save_reauthentication(
         &self,
         root: &Path,
-        app: &AppType,
+        edition: QoderEdition,
         expected: &Credential,
         next: &Credential,
         was_current: bool,
     ) -> Result<(), String> {
-        self.save_reauthentication_to(root, app, expected, next, was_current, &store_path())
+        self.save_reauthentication_to(root, edition, expected, next, was_current, &store_path())
     }
     fn save_reauthentication_to(
         &self,
         root: &Path,
-        app: &AppType,
+        edition: QoderEdition,
         expected: &Credential,
         next: &Credential,
         was_current: bool,
@@ -255,22 +271,23 @@ impl AccountStore {
     ) -> Result<(), String> {
         // Renew the native login only when it still uses this exact account.
         // Leave the selected model and every other native setting untouched.
-        let current = capture(root, app)?;
+        let current = capture(root, edition)?;
         let active = current.as_ref() == Some(expected);
         if was_current && !active {
             return Err("Qoder login changed outside CC Switch. Refresh and retry".into());
         }
         if active {
-            replace(root, app, current.as_ref(), Some(next))?;
+            replace(root, edition, current.as_ref(), Some(next))?;
         }
         if let Err(error) = self.save_to(path) {
             if active {
-                replace(root, app, Some(next), current.as_ref())?;
+                replace(root, edition, Some(next), current.as_ref())?;
             }
             return Err(error);
         }
         Ok(())
     }
+    /// 收录（或更新）一个账号：用户点了「收录」、或自己发起的登录 / 切换才调用。
     pub(crate) fn import(
         &mut self,
         scope: &str,
@@ -278,7 +295,33 @@ impl AccountStore {
         profile: AccountProfile,
         before: Option<&Credential>,
     ) -> String {
-        let accounts = self.scopes.entry(scope.into()).or_default();
+        if let Some(id) = self.refresh_known(scope, &credential, &profile, before) {
+            return id;
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        self.scopes
+            .entry(scope.into())
+            .or_default()
+            .push(SavedAccount {
+                id: id.clone(),
+                profile,
+                credential,
+            });
+        id
+    }
+
+    /// 只更新已收录的号（Qoder 续期后换了凭据也认得出来），认不出就返回 `None`。
+    /// 查看状态只走这条：没收录过的登录不会自己冒出来，等用户点「收录」。
+    pub(crate) fn refresh_known(
+        &mut self,
+        scope: &str,
+        credential: &Credential,
+        profile: &AccountProfile,
+        before: Option<&Credential>,
+    ) -> Option<String> {
+        let accounts = self.scopes.get_mut(scope)?;
+        let credential = credential.clone();
+        let profile = profile.clone();
         // Exact matches also handle importing a login already managed here.
         // A refresh during status lookup can be linked to the known credential
         // observed before the command, even when only a display name is known.
@@ -287,7 +330,7 @@ impl AccountStore {
             .find(|account| account.credential == credential);
         if let Some(account) = existing {
             account.profile = profile;
-            return account.id.clone();
+            return Some(account.id.clone());
         }
         if let Some(account) = accounts.iter_mut().find(|account| {
             before == Some(&account.credential)
@@ -297,7 +340,7 @@ impl AccountStore {
         }) {
             account.credential = credential;
             account.profile = profile;
-            return account.id.clone();
+            return Some(account.id.clone());
         }
         // The CLI may already have rotated credentials before status lookup.
         // Require a unique identity within this scope: email, or username plus
@@ -319,17 +362,11 @@ impl AccountStore {
                 if matches.next().is_none() {
                     account.credential = credential;
                     account.profile = profile;
-                    return account.id.clone();
+                    return Some(account.id.clone());
                 }
             }
         }
-        let id = uuid::Uuid::new_v4().to_string();
-        accounts.push(SavedAccount {
-            id: id.clone(),
-            profile,
-            credential,
-        });
-        id
+        None
     }
     pub(crate) fn accounts(&self, scope: &str, current: Option<&Credential>) -> Vec<QoderAccount> {
         self.scopes
@@ -421,23 +458,23 @@ mod tests {
 
     #[test]
     fn qoder_staged_accounts_share_machine_identity_before_any_account_is_selected() {
-        for app in [AppType::Qoder, AppType::QoderCn] {
+        for edition in QoderEdition::ALL {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path();
             let first = credential("first-account");
             preserve_machine_identity(root, &first).unwrap();
-            assert!(capture(root, &app).unwrap().is_none());
+            assert!(capture(root, edition).unwrap().is_none());
             let next_login = prepare_login(root).unwrap();
             assert_eq!(
                 fs::read_to_string(next_login.path().join(".auth/machine_id")).unwrap(),
                 first.machine_id,
             );
-            assert!(capture(next_login.path(), &app).unwrap().is_none());
+            assert!(capture(next_login.path(), edition).unwrap().is_none());
             let second = credential("second-account");
             preserve_machine_identity(root, &second).unwrap();
-            replace(root, &app, None, Some(&first)).unwrap();
-            replace(root, &app, Some(&first), Some(&second)).unwrap();
-            assert!(capture(root, &app).unwrap() == Some(second));
+            replace(root, edition, None, Some(&first)).unwrap();
+            replace(root, edition, Some(&first), Some(&second)).unwrap();
+            assert!(capture(root, edition).unwrap() == Some(second));
             let foreign = Credential {
                 machine_id: "another-machine".into(),
                 encrypted_user: "another-account".into(),
@@ -517,14 +554,14 @@ mod tests {
 
     #[test]
     fn qoder_reauthentication_preserves_model_and_other_native_login() {
-        for app in [AppType::Qoder, AppType::QoderCn] {
+        for edition in QoderEdition::ALL {
             for active in [true, false] {
                 let temp = tempfile::tempdir().unwrap();
                 let root = temp.path();
                 let settings = "{\"model\":{\"name\":\"custom/model\"},\"native\":true}";
                 fs::write(root.join("settings.json"), settings).unwrap();
                 let previous = credential(if active { "original" } else { "other" });
-                replace(root, &app, None, Some(&previous)).unwrap();
+                replace(root, edition, None, Some(&previous)).unwrap();
                 let mut store = AccountStore::default();
                 let id = store.import(
                     "scope",
@@ -545,7 +582,7 @@ mod tests {
                 store
                     .save_reauthentication_to(
                         root,
-                        &app,
+                        edition,
                         &credential("original"),
                         &credential("renewed"),
                         active,
@@ -559,7 +596,7 @@ mod tests {
                 } else {
                     previous
                 };
-                assert!(capture(root, &app).unwrap() == Some(expected_native));
+                assert!(capture(root, edition).unwrap() == Some(expected_native));
                 assert_eq!(
                     fs::read_to_string(root.join("settings.json")).unwrap(),
                     settings
@@ -570,24 +607,24 @@ mod tests {
 
     #[test]
     fn qoder_reauthentication_rolls_back_native_login_when_catalog_save_fails() {
-        for app in [AppType::Qoder, AppType::QoderCn] {
+        for edition in QoderEdition::ALL {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path();
-            replace(root, &app, None, Some(&credential("original"))).unwrap();
+            replace(root, edition, None, Some(&credential("original"))).unwrap();
             let blocker = root.join("blocker");
             fs::write(&blocker, "keep").unwrap();
             let store = AccountStore::default();
             assert!(store
                 .save_reauthentication_to(
                     root,
-                    &app,
+                    edition,
                     &credential("original"),
                     &credential("renewed"),
                     true,
                     &blocker.join("catalog.json")
                 )
                 .is_err());
-            assert!(capture(root, &app).unwrap() == Some(credential("original")));
+            assert!(capture(root, edition).unwrap() == Some(credential("original")));
             assert_eq!(fs::read_to_string(&blocker).unwrap(), "keep");
         }
     }
@@ -598,7 +635,7 @@ mod tests {
         let root = temp.path();
         replace(
             root,
-            &AppType::Qoder,
+            QoderEdition::Global,
             None,
             Some(&credential("refreshed-outside")),
         )
@@ -608,14 +645,16 @@ mod tests {
         assert!(store
             .save_reauthentication_to(
                 root,
-                &AppType::Qoder,
+                QoderEdition::Global,
                 &credential("original"),
                 &credential("new-login"),
                 true,
                 &path,
             )
             .is_err());
-        assert!(capture(root, &AppType::Qoder).unwrap() == Some(credential("refreshed-outside")));
+        assert!(
+            capture(root, QoderEdition::Global).unwrap() == Some(credential("refreshed-outside"))
+        );
         assert!(!path.exists());
     }
 
@@ -776,11 +815,11 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         fs::write(root.join("settings.json"), "keep settings").unwrap();
-        replace(root, &AppType::QoderCn, None, Some(&credential("a"))).unwrap();
-        assert!(replace(root, &AppType::QoderCn, None, Some(&credential("b"))).is_err());
+        replace(root, QoderEdition::Cn, None, Some(&credential("a"))).unwrap();
+        assert!(replace(root, QoderEdition::Cn, None, Some(&credential("b"))).is_err());
         replace(
             root,
-            &AppType::QoderCn,
+            QoderEdition::Cn,
             Some(&credential("a")),
             Some(&credential("b")),
         )
@@ -791,8 +830,8 @@ mod tests {
             fs::read_to_string(staged.path().join(".auth/machine_id")).unwrap(),
             "fixture-machine"
         );
-        replace(root, &AppType::QoderCn, Some(&credential("b")), None).unwrap();
-        assert!(capture(root, &AppType::QoderCn).unwrap().is_none());
+        replace(root, QoderEdition::Cn, Some(&credential("b")), None).unwrap();
+        assert!(capture(root, QoderEdition::Cn).unwrap().is_none());
         assert_eq!(
             fs::read_to_string(root.join("settings.json")).unwrap(),
             "keep settings"
@@ -804,31 +843,31 @@ mod tests {
     fn qoder_accounts_refuse_foreign_machine_or_concurrent_native_changes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        replace(root, &AppType::Qoder, None, Some(&credential("a"))).unwrap();
+        replace(root, QoderEdition::Global, None, Some(&credential("a"))).unwrap();
         let foreign = Credential {
             machine_id: "foreign-machine".into(),
             encrypted_user: "foreign".into(),
         };
         assert!(replace(
             root,
-            &AppType::Qoder,
+            QoderEdition::Global,
             Some(&credential("a")),
             Some(&foreign)
         )
         .is_err());
-        assert!(capture(root, &AppType::Qoder).unwrap().as_ref() == Some(&credential("a")));
+        assert!(capture(root, QoderEdition::Global).unwrap().as_ref() == Some(&credential("a")));
         replace(
             root,
-            &AppType::Qoder,
+            QoderEdition::Global,
             Some(&credential("a")),
             Some(&credential("b")),
         )
         .unwrap();
-        assert!(replace(root, &AppType::Qoder, Some(&credential("a")), None).is_err());
-        assert!(capture(root, &AppType::Qoder).unwrap().as_ref() == Some(&credential("b")));
+        assert!(replace(root, QoderEdition::Global, Some(&credential("a")), None).is_err());
+        assert!(capture(root, QoderEdition::Global).unwrap().as_ref() == Some(&credential("b")));
         let native_lock = root.join(".auth/.credential-transaction.lock");
         fs::create_dir(&native_lock).unwrap();
-        assert!(replace(root, &AppType::Qoder, Some(&credential("b")), None).is_err());
+        assert!(replace(root, QoderEdition::Global, Some(&credential("b")), None).is_err());
         assert!(native_lock.exists());
     }
 

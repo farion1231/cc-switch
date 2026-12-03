@@ -24,6 +24,16 @@ fn default_true() -> bool {
     true
 }
 
+/// Qoder CLI 的版本：国际版（`~/.qoder`、`qodercli`）或国内版（`~/.qoder-cn`、`qoderclicn`）。
+/// 两个版本的数据、账号和 MCP / Skills 目录互相独立，CC Switch 只管设备上选中的那一个。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum QoderEdition {
+    #[default]
+    Global,
+    Cn,
+}
+
 /// 主页面显示的应用配置。缺省值与前端 `DEFAULT_VISIBLE_APPS` 一致（全部显示），
 /// 否则应用页开关显示为开、托盘却不列这个应用
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +80,8 @@ pub struct VisibleApps {
     pub codebuddy: bool,
     #[serde(default = "default_true")]
     pub zcode: bool,
+    #[serde(default = "default_true")]
+    pub qoder: bool,
 }
 
 impl Default for VisibleApps {
@@ -93,6 +105,7 @@ impl Default for VisibleApps {
             workbuddy: true,
             codebuddy: true,
             zcode: true,
+            qoder: true,
         }
     }
 }
@@ -119,6 +132,7 @@ impl VisibleApps {
             AppType::WorkBuddy => self.workbuddy,
             AppType::Codebuddy => self.codebuddy,
             AppType::ZCode => self.zcode,
+            AppType::Qoder => self.qoder,
         }
     }
 }
@@ -633,6 +647,10 @@ pub struct AppSettings {
     pub common_config_confirmed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// Qoder CLI 用哪个版本。没选过时按界面语言：中文用国内版，其余用国际版
+    /// （前端 `qoderEdition` 同一规则）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qoder_edition: Option<QoderEdition>,
     /// 按档的额度百分比写「剩余」还是「已用」（`"left"` / `"used"`，缺省为剩余）。卡片、
     /// 授权中心和托盘一起变；余额、Credits、重置次数不受影响（#8024）
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -818,6 +836,7 @@ impl Default for AppSettings {
             whats_new_seen_version: None,
             common_config_confirmed: None,
             language: None,
+            qoder_edition: None,
             quota_display: None,
             official_quota_manual_only: false,
             visible_apps: None,
@@ -1357,6 +1376,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::Dsh => &settings.dsh_config_dir,
         AppType::ZCode => &settings.zcode_config_dir,
         AppType::ClaudeDesktop
+        | AppType::Qoder
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Agy
@@ -1443,7 +1463,8 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::Dsh
         | AppType::Omp
         | AppType::WorkBuddy
-        | AppType::Codebuddy => None,
+        | AppType::Codebuddy
+        | AppType::Qoder => None,
     }
 }
 
@@ -1471,7 +1492,8 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::Dsh
         | AppType::Omp
         | AppType::WorkBuddy
-        | AppType::Codebuddy => {}
+        | AppType::Codebuddy
+        | AppType::Qoder => {}
     })
 }
 

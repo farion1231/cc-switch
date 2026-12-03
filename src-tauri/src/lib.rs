@@ -1698,6 +1698,7 @@ pub fn run() {
             commands::cancel_qoder_login,
             commands::use_qoder_account,
             commands::delete_qoder_account,
+            commands::import_current_qoder_account,
             commands::update_pi_provider_usage_script,
             commands::get_pi_session_discovery,
             // Oh My Pi native provider and session views

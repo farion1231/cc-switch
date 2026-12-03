@@ -7,7 +7,7 @@ use crate::{
     error::AppError,
     jsonc_document::JsoncDocument,
     provider::{Provider, ProviderMeta},
-    qoder_config,
+    qoder_config::{self, QoderEdition},
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -94,21 +94,20 @@ fn snapshot(document: &Value) -> QoderModels {
     }
 }
 
-pub fn get(app: &AppType) -> Result<QoderModels, AppError> {
-    let _guard = qoder_config::settings_write_lock(app)
+pub fn get(edition: QoderEdition) -> Result<QoderModels, AppError> {
+    let _guard = qoder_config::settings_write_lock(edition)
         .lock()
         .map_err(|error| AppError::Message(error.to_string()))?;
     Ok(snapshot(
-        read(&qoder_config::data_dir(app).join("settings.json"))?.value(),
+        read(&qoder_config::data_dir(edition).join("settings.json"))?.value(),
     ))
 }
 
 pub(crate) fn with_metadata(
     db: &Database,
-    app: &AppType,
     mut models: QoderModels,
 ) -> Result<QoderModels, AppError> {
-    for (id, stored) in db.get_all_providers(app.as_str())? {
+    for (id, stored) in db.get_all_providers(&AppType::Qoder)? {
         if models.providers.contains_key(&id) {
             if let Some(meta) = stored.meta {
                 models.metadata.insert(id, meta);
@@ -120,8 +119,12 @@ pub(crate) fn with_metadata(
 
 /// Credentials always come from the native file. CC Switch stores only its
 /// usage-query metadata in the database, without duplicating Qoder settings.
-pub(crate) fn usage_provider(db: &Database, app: &AppType, id: &str) -> Result<Provider, AppError> {
-    let mut models = get(app)?;
+pub(crate) fn usage_provider(
+    db: &Database,
+    edition: QoderEdition,
+    id: &str,
+) -> Result<Provider, AppError> {
+    let mut models = get(edition)?;
     let config = models
         .providers
         .remove(id)
@@ -133,36 +136,39 @@ pub(crate) fn usage_provider(db: &Database, app: &AppType, id: &str) -> Result<P
         .to_string();
     let mut provider = Provider::with_id(id.into(), name, config, None);
     provider.meta = db
-        .get_provider_by_id(id, app.as_str())?
+        .get_provider_by_id(id, &AppType::Qoder)?
         .and_then(|stored| stored.meta);
     Ok(provider)
 }
 
 pub fn save_usage_script(
     db: &Database,
-    app: &AppType,
+    edition: QoderEdition,
     id: &str,
     script: crate::provider::UsageScript,
 ) -> Result<QoderModels, AppError> {
     crate::services::provider::validate_usage_script(&script)?;
-    let mut provider = usage_provider(db, app, id)?;
+    let mut provider = usage_provider(db, edition, id)?;
     provider
         .meta
         .get_or_insert_with(Default::default)
         .usage_script = Some(script);
     provider.settings_config = json!({});
-    db.save_provider(app.as_str(), &provider)?;
-    with_metadata(db, app, get(app)?)
+    db.save_provider(&AppType::Qoder, &provider)?;
+    with_metadata(db, get(edition)?)
 }
 
 fn update(
-    app: &AppType,
+    edition: QoderEdition,
     change: impl FnOnce(&mut Value) -> Result<(), AppError>,
 ) -> Result<QoderModels, AppError> {
-    let _guard = qoder_config::settings_write_lock(app)
+    let _guard = qoder_config::settings_write_lock(edition)
         .lock()
         .map_err(|error| AppError::Message(error.to_string()))?;
-    update_file(&qoder_config::data_dir(app).join("settings.json"), change)
+    update_file(
+        &qoder_config::data_dir(edition).join("settings.json"),
+        change,
+    )
 }
 
 fn update_file(
@@ -177,14 +183,14 @@ fn update_file(
 }
 
 pub fn save_provider(
-    app: &AppType,
+    edition: QoderEdition,
     id: &str,
     provider: Value,
     expected: Option<Value>,
     make_default: bool,
 ) -> Result<QoderModels, AppError> {
     validate_provider(id, &provider)?;
-    update(app, |document| {
+    update(edition, |document| {
         save_provider_in(document, id, provider, expected.as_ref(), make_default)
     })
 }
@@ -214,8 +220,12 @@ fn save_provider_in(
     Ok(())
 }
 
-pub fn delete_provider(app: &AppType, id: &str, expected: Value) -> Result<QoderModels, AppError> {
-    update(app, |document| {
+pub fn delete_provider(
+    edition: QoderEdition,
+    id: &str,
+    expected: Value,
+) -> Result<QoderModels, AppError> {
+    update(edition, |document| {
         check_expected(document, id, Some(&expected))?;
         if snapshot(document)
             .current_model
@@ -230,8 +240,8 @@ pub fn delete_provider(app: &AppType, id: &str, expected: Value) -> Result<Qoder
     })
 }
 
-pub fn set_model(app: &AppType, model: &str) -> Result<QoderModels, AppError> {
-    update(app, |document| set_model_in(document, model))
+pub fn set_model(edition: QoderEdition, model: &str) -> Result<QoderModels, AppError> {
+    update(edition, |document| set_model_in(document, model))
 }
 
 fn set_model_in(document: &mut Value, model: &str) -> Result<(), AppError> {
@@ -501,7 +511,7 @@ mod tests {
             before["providers"]["other"]
         );
         assert_eq!(saved.value()["model"]["reasoningEffort"], "high");
-        assert_eq!(saved.value()["privacy"]["usageStatisticsEnabled"], false);
+        assert_eq!(saved.value()["privacy"], before["privacy"]);
         assert_eq!(saved.value()["providers"]["example"], provider());
         assert!(saved.value()["providers"]["example"]["models"].is_array());
     }

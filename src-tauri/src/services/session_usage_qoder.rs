@@ -8,10 +8,11 @@ use crate::{
     database::{lock_conn, Database},
     error::AppError,
     proxy::usage::{calculator::CostCalculator, parser::TokenUsage},
+    qoder_config::QoderEdition,
     services::{
         session_usage::{
-            load_sync_cursors, metadata_modified_nanos, parse_timestamp_millis,
-            update_sync_state_on_conn, SessionSyncResult,
+            metadata_modified_nanos, parse_timestamp_millis, update_sync_state_on_conn,
+            SessionSyncResult,
         },
         sql_helpers::{INPUT_TOKEN_SEMANTICS_FRESH, INPUT_TOKEN_SEMANTICS_TOTAL},
         usage_stats::find_model_pricing,
@@ -26,27 +27,43 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn sync_qoder_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
+/// 两个版本的会话都导入（用户可能先后用过两个版本），统一记在应用 `qoder` 下；
+/// 请求 ID 和游标按版本分开，互不覆盖。
+pub fn sync_qoder_usage(
+    db: &Database,
+    cursors: &crate::services::session_usage::SyncCursors,
+) -> Result<SessionSyncResult, AppError> {
     let mut result = SessionSyncResult::default();
-    for app in [AppType::Qoder, AppType::QoderCn] {
-        let providers = match crate::qoder_models::get(&app) {
+    for edition in QoderEdition::ALL {
+        let root = crate::qoder_config::data_dir(edition).join("projects");
+        if !root.is_dir() {
+            continue;
+        }
+        let providers = match crate::qoder_models::get(edition) {
             Ok(models) => models.providers,
             Err(error) => {
-                result.errors.push(format!("{}: {error}", app.as_str()));
+                result
+                    .errors
+                    .push(format!("{}: {error}", edition_id(edition)));
                 continue;
             }
         };
-        match sync_root(
-            db,
-            &app,
-            &crate::qoder_config::data_dir(&app).join("projects"),
-            &providers,
-        ) {
+        match sync_root(db, cursors, edition, &root, &providers) {
             Ok(part) => result.merge(part),
-            Err(error) => result.errors.push(format!("{}: {error}", app.as_str())),
+            Err(error) => result
+                .errors
+                .push(format!("{}: {error}", edition_id(edition))),
         }
     }
     Ok(result)
+}
+
+/// 请求 ID、游标里区分版本用的前缀
+fn edition_id(edition: QoderEdition) -> &'static str {
+    match edition {
+        QoderEdition::Global => "qoder",
+        QoderEdition::Cn => "qoder-cn",
+    }
 }
 
 fn transcript_files(root: &Path, depth: usize, files: &mut Vec<PathBuf>) {
@@ -70,11 +87,11 @@ fn transcript_files(root: &Path, depth: usize, files: &mut Vec<PathBuf>) {
 
 fn sync_root(
     db: &Database,
-    app: &AppType,
+    cursors: &crate::services::session_usage::SyncCursors,
+    edition: QoderEdition,
     root: &Path,
     providers: &serde_json::Map<String, Value>,
 ) -> Result<SessionSyncResult, AppError> {
-    let cursors = load_sync_cursors(db)?;
     let mut result = SessionSyncResult::default();
     let mut files = Vec::new();
     transcript_files(root, 0, &mut files);
@@ -83,19 +100,19 @@ fn sync_root(
         let modified = metadata_modified_nanos(&metadata);
         // Normalize retained v1 cache-inclusive input and recover requests
         // skipped by v2 when an empty message/request ID masked a valid UUID.
-        let key = format!("{}:v3:{}", app.as_str(), path.display());
+        let key = format!("{}:v3:{}", edition_id(edition), path.display());
         if cursors.get(&key).is_some_and(|cursor| {
             cursor.last_modified == modified && cursor.last_line_offset == metadata.len() as i64
         }) {
             continue;
         }
-        match sync_file(db, app, &path, &key, modified, providers) {
+        match sync_file(db, edition, &path, &key, modified, providers) {
             Ok(part) => result.merge(part),
-            Err(error) => {
-                result
-                    .errors
-                    .push(format!("{} {}: {error}", app.as_str(), path.display()))
-            }
+            Err(error) => result.errors.push(format!(
+                "{} {}: {error}",
+                edition_id(edition),
+                path.display()
+            )),
         }
     }
     Ok(result)
@@ -113,7 +130,7 @@ struct UsageRecord {
 
 fn sync_file(
     db: &Database,
-    app: &AppType,
+    edition: QoderEdition,
     path: &Path,
     key: &str,
     modified: i64,
@@ -183,7 +200,7 @@ fn sync_file(
         {
             continue;
         }
-        let fallback = if *app == AppType::QoderCn {
+        let fallback = if edition == QoderEdition::Cn {
             "_qoder_cn_session"
         } else {
             "_qoder_session"
@@ -192,7 +209,7 @@ fn sync_file(
         let model = custom
             .and_then(|id| raw_model.strip_prefix(&format!("{id}/")))
             .unwrap_or(raw_model);
-        let request = format!("{}:{identity}", app.as_str());
+        let request = format!("{}:{identity}", edition_id(edition));
         let next = UsageRecord {
             // OpenAI/Responses counters retain cached tokens in input_tokens;
             // Anthropic's counter already excludes cache reads and writes.
@@ -234,7 +251,7 @@ fn sync_file(
     };
     let mut conn = lock_conn!(db.conn);
     let tx = conn.transaction()?;
-    let source = if *app == AppType::QoderCn {
+    let source = if edition == QoderEdition::Cn {
         "qoder_cn_session"
     } else {
         "qoder_session"
@@ -253,7 +270,7 @@ fn sync_file(
         let inserted = tx.execute("INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id) VALUES (?1, ?2, ?2, 1)", rusqlite::params![source, request])? > 0;
         if !inserted {
             // A receipt whose detail has been pruned must never recreate usage.
-            let stored = tx.query_row("SELECT input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, COALESCE(cost_multiplier,'1'), model, provider_id, input_token_semantics FROM proxy_request_logs WHERE request_id = ?1 AND app_type = ?2", rusqlite::params![request, app.as_str()], |row| Ok((row.get::<_,u32>(0)?, row.get::<_,u32>(1)?, row.get::<_,u32>(2)?, row.get::<_,u32>(3)?,row.get::<_,String>(4)?,row.get::<_,String>(5)?,row.get::<_,String>(6)?,row.get::<_,i64>(7)?)));
+            let stored = tx.query_row("SELECT input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, COALESCE(cost_multiplier,'1'), model, provider_id, input_token_semantics FROM proxy_request_logs WHERE request_id = ?1 AND app_type = ?2", rusqlite::params![request, AppType::Qoder.as_str()], |row| Ok((row.get::<_,u32>(0)?, row.get::<_,u32>(1)?, row.get::<_,u32>(2)?, row.get::<_,u32>(3)?,row.get::<_,String>(4)?,row.get::<_,String>(5)?,row.get::<_,String>(6)?,row.get::<_,i64>(7)?)));
             match stored {
                 Ok((input, output, read, write, stored_multiplier, model, provider, semantics)) => {
                     multiplier = stored_multiplier.parse().unwrap_or(Decimal::ONE);
@@ -290,7 +307,12 @@ fn sync_file(
         }
         let cost = if record.custom {
             find_model_pricing(&tx, &record.model).map(|pricing| {
-                CostCalculator::calculate_for_app(app.as_str(), &record.usage, &pricing, multiplier)
+                CostCalculator::calculate_for_app(
+                    AppType::Qoder.as_str(),
+                    &record.usage,
+                    &pricing,
+                    multiplier,
+                )
             })
         } else {
             None
@@ -312,7 +334,7 @@ fn sync_file(
             VALUES (?1,?2,?3,?4,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,0,200,?14,?15,1,'1',?16,?15,?17)
             ON CONFLICT(request_id) DO UPDATE SET model=excluded.model,request_model=excluded.request_model,provider_id=excluded.provider_id,input_token_semantics=excluded.input_token_semantics,input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens,cache_read_tokens=excluded.cache_read_tokens,cache_creation_tokens=excluded.cache_creation_tokens,
             input_cost_usd=excluded.input_cost_usd,output_cost_usd=excluded.output_cost_usd,cache_read_cost_usd=excluded.cache_read_cost_usd,cache_creation_cost_usd=excluded.cache_creation_cost_usd,total_cost_usd=excluded.total_cost_usd",
-            rusqlite::params![request,record.provider,app.as_str(),record.model,record.usage.input_tokens,record.usage.output_tokens,record.usage.cache_read_tokens,record.usage.cache_creation_tokens,
+            rusqlite::params![request,record.provider,AppType::Qoder.as_str(),record.model,record.usage.input_tokens,record.usage.output_tokens,record.usage.cache_read_tokens,record.usage.cache_creation_tokens,
                 amounts[0],amounts[1],amounts[2],amounts[3],amounts[4],record.session,source,record.created,INPUT_TOKEN_SEMANTICS_FRESH])?;
         result.imported += 1;
     }
@@ -336,6 +358,7 @@ fn merge_tokens(previous: &mut TokenUsage, next: &TokenUsage) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::session_usage::load_sync_cursors;
     use serde_json::json;
     use std::io::Write;
 
@@ -372,14 +395,27 @@ mod tests {
                 message("reply", Some("custom"), 10),
             ],
         );
-        for app in [AppType::Qoder, AppType::QoderCn] {
-            let first = sync_root(&db, &app, dir.path(), &providers).unwrap();
+        for edition in QoderEdition::ALL {
+            let first = sync_root(
+                &db,
+                &load_sync_cursors(&db).unwrap(),
+                edition,
+                dir.path(),
+                &providers,
+            )
+            .unwrap();
             assert_eq!(first.imported, 1);
             assert!(first.errors.is_empty());
             assert_eq!(
-                sync_root(&db, &app, dir.path(), &providers)
-                    .unwrap()
-                    .files_scanned,
+                sync_root(
+                    &db,
+                    &load_sync_cursors(&db).unwrap(),
+                    edition,
+                    dir.path(),
+                    &providers
+                )
+                .unwrap()
+                .files_scanned,
                 0
             );
         }
@@ -391,9 +427,15 @@ mod tests {
             .write_all(partial.as_bytes())
             .unwrap();
         assert_eq!(
-            sync_root(&db, &AppType::QoderCn, dir.path(), &providers)
-                .unwrap()
-                .imported,
+            sync_root(
+                &db,
+                &load_sync_cursors(&db).unwrap(),
+                QoderEdition::Cn,
+                dir.path(),
+                &providers
+            )
+            .unwrap()
+            .imported,
             0
         );
         fs::OpenOptions::new()
@@ -403,9 +445,15 @@ mod tests {
             .write_all(b"\n")
             .unwrap();
         assert_eq!(
-            sync_root(&db, &AppType::QoderCn, dir.path(), &providers)
-                .unwrap()
-                .imported,
+            sync_root(
+                &db,
+                &load_sync_cursors(&db).unwrap(),
+                QoderEdition::Cn,
+                dir.path(),
+                &providers
+            )
+            .unwrap()
+            .imported,
             1
         );
         let conn = db.conn.lock().unwrap();
@@ -424,9 +472,15 @@ mod tests {
             &[message("reply", Some("custom"), 20)],
         );
         assert_eq!(
-            sync_root(&db, &AppType::QoderCn, dir.path(), &providers)
-                .unwrap()
-                .imported,
+            sync_root(
+                &db,
+                &load_sync_cursors(&db).unwrap(),
+                QoderEdition::Cn,
+                dir.path(),
+                &providers
+            )
+            .unwrap()
+            .imported,
             0
         );
         let conn = db.conn.lock().unwrap();
@@ -436,31 +490,38 @@ mod tests {
 
     #[test]
     fn qoder_usage_distinguishes_cached_inputs_and_does_not_price_official_credits() {
-        let db = Database::memory().unwrap();
-        db.conn.lock().unwrap().execute("INSERT OR REPLACE INTO model_pricing (model_id,display_name,input_cost_per_million,output_cost_per_million,cache_read_cost_per_million,cache_creation_cost_per_million) VALUES ('fixture-model','Fixture','1','2','0.1','0.5')",[]).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("project/session.jsonl");
-        let providers =
-            json!({"openai":{"protocol":"openai-responses"},"anthropic":{"protocol":"anthropic"}})
-                .as_object()
-                .unwrap()
-                .clone();
-        write(
-            &path,
-            &[
-                message("o", Some("openai"), 5),
-                message("a", Some("anthropic"), 5),
-                message("official", None, 5),
-            ],
-        );
-        for app in [AppType::Qoder, AppType::QoderCn] {
-            assert_eq!(
-                sync_root(&db, &app, dir.path(), &providers)
+        // 两个版本记在同一个应用下，各用一个库分别验证，免得两版的行混在一起。
+        for edition in QoderEdition::ALL {
+            let db = Database::memory().unwrap();
+            db.conn.lock().unwrap().execute("INSERT OR REPLACE INTO model_pricing (model_id,display_name,input_cost_per_million,output_cost_per_million,cache_read_cost_per_million,cache_creation_cost_per_million) VALUES ('fixture-model','Fixture','1','2','0.1','0.5')",[]).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("project/session.jsonl");
+            let providers =
+                json!({"openai":{"protocol":"openai-responses"},"anthropic":{"protocol":"anthropic"}})
+                    .as_object()
                     .unwrap()
-                    .imported,
+                    .clone();
+            write(
+                &path,
+                &[
+                    message("o", Some("openai"), 5),
+                    message("a", Some("anthropic"), 5),
+                    message("official", None, 5),
+                ],
+            );
+            assert_eq!(
+                sync_root(
+                    &db,
+                    &load_sync_cursors(&db).unwrap(),
+                    edition,
+                    dir.path(),
+                    &providers
+                )
+                .unwrap()
+                .imported,
                 3
             );
-            let official = if app == AppType::QoderCn {
+            let official = if edition == QoderEdition::Cn {
                 "_qoder_cn_session"
             } else {
                 "_qoder_session"
@@ -475,7 +536,7 @@ mod tests {
                 let row: (String, String, i64, u32, u32) = conn
                     .query_row(
                         &format!("SELECT model,input_cost_usd,input_token_semantics,input_tokens,{total_sql} FROM proxy_request_logs WHERE app_type=?1 AND provider_id=?2"),
-                        rusqlite::params![app.as_str(), provider],
+                        rusqlite::params![AppType::Qoder.as_str(), provider],
                         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
                     )
                     .unwrap();
@@ -490,15 +551,13 @@ mod tests {
             }
             drop(conn);
             let session = db
-                .get_session_usage_summary(app.as_str(), "session")
+                .get_session_usage_summary(AppType::Qoder.as_str(), "session")
                 .unwrap();
             assert_eq!(session.total_input_tokens, 240);
             assert_eq!(session.real_total_tokens, 345);
-        }
-        assert_eq!(db.rollup_and_prune(30).unwrap(), 6);
-        for app in [AppType::Qoder, AppType::QoderCn] {
+            assert_eq!(db.rollup_and_prune(30).unwrap(), 3);
             let summary = db
-                .get_usage_summary(None, None, Some(app.as_str()), None, None)
+                .get_usage_summary(None, None, Some(AppType::Qoder.as_str()), None, None)
                 .unwrap();
             assert_eq!(summary.total_requests, 3);
             assert_eq!(summary.total_input_tokens, 240);
@@ -508,7 +567,7 @@ mod tests {
 
     #[test]
     fn qoder_usage_normalizes_retained_details_before_deduplication_and_max_comparisons() {
-        for app in [AppType::Qoder, AppType::QoderCn] {
+        for edition in QoderEdition::ALL {
             for semantics in [INPUT_TOKEN_SEMANTICS_TOTAL, INPUT_TOKEN_SEMANTICS_FRESH] {
                 let db = Database::memory().unwrap();
                 let dir = tempfile::tempdir().unwrap();
@@ -516,8 +575,8 @@ mod tests {
                 let providers = serde_json::Map::new();
                 let original = message("reply", None, 5);
                 write(&path, std::slice::from_ref(&original));
-                let old_key = format!("{}:v1:{}", app.as_str(), path.display());
-                sync_file(&db, &app, &path, &old_key, 0, &providers).unwrap();
+                let old_key = format!("{}:v1:{}", edition_id(edition), path.display());
+                sync_file(&db, edition, &path, &old_key, 0, &providers).unwrap();
                 let input = if semantics == INPUT_TOKEN_SEMANTICS_TOTAL {
                     100
                 } else {
@@ -542,7 +601,14 @@ mod tests {
 
                 // An unchanged v1 file is revisited once; TOTAL rows must be
                 // rewritten even when all their normalized counters match.
-                let result = sync_root(&db, &app, dir.path(), &providers).unwrap();
+                let result = sync_root(
+                    &db,
+                    &load_sync_cursors(&db).unwrap(),
+                    edition,
+                    dir.path(),
+                    &providers,
+                )
+                .unwrap();
                 assert_eq!(result.files_scanned, 1);
                 assert_eq!(
                     result.imported,
@@ -560,9 +626,15 @@ mod tests {
                     .unwrap();
                 assert_eq!(stored, (70, INPUT_TOKEN_SEMANTICS_FRESH));
                 assert_eq!(
-                    sync_root(&db, &app, dir.path(), &providers)
-                        .unwrap()
-                        .files_scanned,
+                    sync_root(
+                        &db,
+                        &load_sync_cursors(&db).unwrap(),
+                        edition,
+                        dir.path(),
+                        &providers
+                    )
+                    .unwrap()
+                    .files_scanned,
                     0
                 );
 
@@ -581,29 +653,29 @@ mod tests {
                         rusqlite::params![input, semantics],
                     )
                     .unwrap();
-                let key = format!("{}:v3:{}", app.as_str(), path.display());
+                let key = format!("{}:v3:{}", edition_id(edition), path.display());
                 write(&path, &[next]);
                 assert_eq!(
-                    sync_file(&db, &app, &path, &key, 0, &providers)
+                    sync_file(&db, edition, &path, &key, 0, &providers)
                         .unwrap()
                         .imported,
                     1
                 );
                 assert_eq!(
-                    sync_file(&db, &app, &path, &key, 0, &providers)
+                    sync_file(&db, edition, &path, &key, 0, &providers)
                         .unwrap()
                         .skipped,
                     1
                 );
                 write(&path, &[original]);
                 assert_eq!(
-                    sync_file(&db, &app, &path, &key, 0, &providers)
+                    sync_file(&db, edition, &path, &key, 0, &providers)
                         .unwrap()
                         .skipped,
                     1
                 );
                 let summary = db
-                    .get_session_usage_summary(app.as_str(), "session")
+                    .get_session_usage_summary(AppType::Qoder.as_str(), "session")
                     .unwrap();
                 assert_eq!(summary.total_requests, 1);
                 assert_eq!(summary.total_input_tokens, 80);
@@ -620,7 +692,14 @@ mod tests {
         let mut record = message("reply", None, 5);
         record["message"]["usage"]["input_tokens"] = json!(10);
         write(&path, &[record]);
-        sync_root(&db, &AppType::Qoder, dir.path(), &serde_json::Map::new()).unwrap();
+        sync_root(
+            &db,
+            &load_sync_cursors(&db).unwrap(),
+            QoderEdition::Global,
+            dir.path(),
+            &serde_json::Map::new(),
+        )
+        .unwrap();
         let summary = db.get_session_usage_summary("qoder", "session").unwrap();
         assert_eq!(summary.total_input_tokens, 0);
         assert_eq!(summary.real_total_tokens, 35);
@@ -628,7 +707,7 @@ mod tests {
 
     #[test]
     fn qoder_usage_counts_subagents_once_in_parent_session_and_rollups() {
-        for app in [AppType::Qoder, AppType::QoderCn] {
+        for edition in QoderEdition::ALL {
             let db = Database::memory().unwrap();
             db.conn.lock().unwrap().execute("INSERT OR REPLACE INTO model_pricing (model_id,display_name,input_cost_per_million,output_cost_per_million,cache_read_cost_per_million,cache_creation_cost_per_million) VALUES ('fixture-model','Fixture','1','2','0.1','0.5')",[]).unwrap();
             let dir = tempfile::tempdir().unwrap();
@@ -665,12 +744,19 @@ mod tests {
             cached["message"]["usage"]["cache_creation_input_tokens"] = json!(20);
             write(&agents.join("agent-cached.jsonl"), &[cached]);
 
-            let first = sync_root(&db, &app, dir.path(), &providers).unwrap();
+            let first = sync_root(
+                &db,
+                &load_sync_cursors(&db).unwrap(),
+                edition,
+                dir.path(),
+                &providers,
+            )
+            .unwrap();
             assert!(first.errors.is_empty(), "{:?}", first.errors);
             assert_eq!(first.files_scanned, 3);
             assert_eq!(first.imported, 3);
             let summary = db
-                .get_session_usage_summary(app.as_str(), "session")
+                .get_session_usage_summary(AppType::Qoder.as_str(), "session")
                 .unwrap();
             assert_eq!(summary.total_requests, 3);
             assert_eq!(summary.total_input_tokens, 140);
@@ -683,9 +769,15 @@ mod tests {
                 Decimal::new(244, 6)
             );
             assert_eq!(
-                sync_root(&db, &app, dir.path(), &providers)
-                    .unwrap()
-                    .files_scanned,
+                sync_root(
+                    &db,
+                    &load_sync_cursors(&db).unwrap(),
+                    edition,
+                    dir.path(),
+                    &providers
+                )
+                .unwrap()
+                .files_scanned,
                 0
             );
 
@@ -698,11 +790,18 @@ mod tests {
                 .unwrap()
                 .write_all(format!("{}\n", child(15)).as_bytes())
                 .unwrap();
-            let update = sync_root(&db, &app, dir.path(), &providers).unwrap();
+            let update = sync_root(
+                &db,
+                &load_sync_cursors(&db).unwrap(),
+                edition,
+                dir.path(),
+                &providers,
+            )
+            .unwrap();
             assert_eq!(update.files_scanned, 1);
             assert_eq!(update.imported, 1);
             let summary = db
-                .get_session_usage_summary(app.as_str(), "session")
+                .get_session_usage_summary(AppType::Qoder.as_str(), "session")
                 .unwrap();
             assert_eq!(summary.total_requests, 3);
             assert_eq!(summary.real_total_tokens, 740);
@@ -714,13 +813,19 @@ mod tests {
             assert_eq!(db.rollup_and_prune(30).unwrap(), 3);
             write(&agents.join("agent-fork.jsonl"), &[child(20)]);
             assert_eq!(
-                sync_root(&db, &app, dir.path(), &providers)
-                    .unwrap()
-                    .imported,
+                sync_root(
+                    &db,
+                    &load_sync_cursors(&db).unwrap(),
+                    edition,
+                    dir.path(),
+                    &providers
+                )
+                .unwrap()
+                .imported,
                 0
             );
             let summary = db
-                .get_usage_summary(None, None, Some(app.as_str()), None, None)
+                .get_usage_summary(None, None, Some(AppType::Qoder.as_str()), None, None)
                 .unwrap();
             assert_eq!(summary.total_requests, 3);
             assert_eq!(summary.real_total_tokens, 740);
@@ -733,7 +838,7 @@ mod tests {
 
     #[test]
     fn qoder_usage_backfills_subagent_replies_with_empty_ids() {
-        for app in [AppType::Qoder, AppType::QoderCn] {
+        for edition in QoderEdition::ALL {
             let db = Database::memory().unwrap();
             let dir = tempfile::tempdir().unwrap();
             let path = dir
@@ -756,25 +861,38 @@ mod tests {
             let metadata = fs::metadata(&path).unwrap();
             update_sync_state_on_conn(
                 &db.conn.lock().unwrap(),
-                &format!("{}:v2:{}", app.as_str(), path.display()),
+                &format!("{}:v2:{}", AppType::Qoder.as_str(), path.display()),
                 metadata_modified_nanos(&metadata),
                 metadata.len() as i64,
             )
             .unwrap();
 
-            let result = sync_root(&db, &app, dir.path(), &serde_json::Map::new()).unwrap();
+            let result = sync_root(
+                &db,
+                &load_sync_cursors(&db).unwrap(),
+                edition,
+                dir.path(),
+                &serde_json::Map::new(),
+            )
+            .unwrap();
             assert!(result.errors.is_empty(), "{:?}", result.errors);
             assert_eq!(result.files_scanned, 1);
             assert_eq!(result.imported, 2);
             let summary = db
-                .get_session_usage_summary(app.as_str(), "session")
+                .get_session_usage_summary(AppType::Qoder.as_str(), "session")
                 .unwrap();
             assert_eq!(summary.total_requests, 2);
             assert_eq!(summary.real_total_tokens, 215);
             assert_eq!(
-                sync_root(&db, &app, dir.path(), &serde_json::Map::new())
-                    .unwrap()
-                    .files_scanned,
+                sync_root(
+                    &db,
+                    &load_sync_cursors(&db).unwrap(),
+                    edition,
+                    dir.path(),
+                    &serde_json::Map::new()
+                )
+                .unwrap()
+                .files_scanned,
                 0
             );
         }

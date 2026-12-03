@@ -1,7 +1,7 @@
 use crate::app_config::{AppType, McpApps, McpServer};
 use crate::error::AppError;
 use crate::jsonc_document::JsoncDocument;
-use crate::qoder_config::settings_write_lock as write_lock;
+use crate::qoder_config::{current_edition, settings_write_lock as write_lock, QoderEdition};
 use crate::store::AppState;
 use serde_json::{json, Value};
 use std::{fs, path::Path};
@@ -37,47 +37,41 @@ fn read(path: &Path) -> Result<JsoncDocument, AppError> {
     Ok(document)
 }
 
-pub fn sync(app: &AppType, id: &str, spec: Option<&Value>) -> Result<(), AppError> {
-    let _guard = write_lock(app)
+/// MCP 只写设备上选中的那个版本（`qoderEdition`）；切换版本时由设置保存重新投影。
+fn settings_path(edition: QoderEdition) -> std::path::PathBuf {
+    crate::qoder_config::data_dir(edition).join("settings.json")
+}
+
+pub fn sync(id: &str, spec: Option<&Value>) -> Result<(), AppError> {
+    let edition = current_edition();
+    let _guard = write_lock(edition)
         .lock()
         .map_err(|e| AppError::Message(e.to_string()))?;
-    sync_file(
-        &crate::qoder_config::data_dir(app).join("settings.json"),
-        id,
-        spec,
-    )
+    sync_file(&settings_path(edition), id, spec)
+}
+
+/// 把库里对 Qoder 开着的 MCP 全部写进当前版本的 settings.json：切换版本后调用。
+/// 只增改，不删新版本里原有的条目（那些可能是用户自己在 Qoder 里加的）。
+pub fn sync_enabled(state: &AppState) -> Result<(), AppError> {
+    for server in state.db.get_all_mcp_servers()?.values() {
+        if server.apps.qoder {
+            sync(&server.id, Some(&server.server))?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn sync_and_commit<T>(
-    app: &AppType,
     id: &str,
     spec: Option<&Value>,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    let _guard = write_lock(app)
+    let edition = current_edition();
+    let _guard = write_lock(edition)
         .lock()
         .map_err(|e| AppError::Message(e.to_string()))?;
-    let path = crate::qoder_config::data_dir(app).join("settings.json");
+    let path = settings_path(edition);
     crate::mcode_config::write_and_commit(&path, || sync_file(&path, id, spec), commit)
-}
-
-/// Commit changes to both editions in a fixed order, rolling back both if either
-/// native write or the database commit fails. `None` leaves an edition untouched;
-/// `Some(None)` explicitly removes the managed server from that edition.
-pub(crate) fn sync_editions_and_commit<T>(
-    id: &str,
-    global: Option<Option<&Value>>,
-    china: Option<Option<&Value>>,
-    commit: impl FnOnce() -> Result<T, AppError>,
-) -> Result<T, AppError> {
-    let with_china = || match china {
-        Some(spec) => sync_and_commit(&AppType::QoderCn, id, spec, commit),
-        None => commit(),
-    };
-    match global {
-        Some(spec) => sync_and_commit(&AppType::Qoder, id, spec, with_china),
-        None => with_china(),
-    }
 }
 
 fn sync_file(path: &Path, id: &str, spec: Option<&Value>) -> Result<(), AppError> {
@@ -100,8 +94,8 @@ fn sync_file(path: &Path, id: &str, spec: Option<&Value>) -> Result<(), AppError
             }
             object.remove(field);
         }
+        // 不写 `disabled`：Qoder 里自己停用的条目保持停用，缺省就是启用
         object.extend(native.as_object().unwrap().clone());
-        object.insert("disabled".into(), json!(false));
         servers.insert(id.into(), merged);
     } else {
         servers.remove(id);
@@ -109,8 +103,9 @@ fn sync_file(path: &Path, id: &str, spec: Option<&Value>) -> Result<(), AppError
     crate::qoder_config::write_settings(path, &mut source, &mut document)
 }
 
-pub fn import(state: &AppState, app: &AppType) -> Result<usize, AppError> {
-    let source = read(&crate::qoder_config::data_dir(app).join("settings.json"))?;
+pub fn import(state: &AppState) -> Result<usize, AppError> {
+    let app = &AppType::Qoder;
+    let source = read(&settings_path(current_edition()))?;
     let document = source.value();
     let mut existing = state.db.get_all_mcp_servers()?;
     let mut count = 0;
@@ -209,11 +204,13 @@ mod tests {
         );
         let server = &settings["mcpServers"]["managed"];
         assert_eq!(server["type"], "sse");
-        assert_eq!(server["disabled"], false);
+        // Qoder 里停用的条目保持停用
+        assert_eq!(server["disabled"], true);
         assert_eq!(server["timeout"], 1234);
         assert_eq!(server["trust"], true);
         assert!(server.get("command").is_none());
-        assert_eq!(settings["privacy"]["usageStatisticsEnabled"], false);
+        // 隐私设置归 Qoder 自己，同步 MCP 不写它。
+        assert!(settings.get("privacy").is_none());
         let mut reenabled = settings.clone();
         reenabled["privacy"]["usageStatisticsEnabled"] = json!(true);
         reenabled["privacy"]["otherOption"] = json!("keep");
@@ -221,7 +218,7 @@ mod tests {
         sync_file(&path, "managed", None).unwrap();
         let removed = read(&path).unwrap();
         assert!(removed.value()["mcpServers"].get("managed").is_none());
-        assert_eq!(removed.value()["privacy"]["usageStatisticsEnabled"], false);
+        assert_eq!(removed.value()["privacy"]["usageStatisticsEnabled"], true);
         assert_eq!(removed.value()["privacy"]["otherOption"], "keep");
     }
 

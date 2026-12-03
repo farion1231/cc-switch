@@ -30,13 +30,9 @@ fn parse_unknown_app_returns_localized_error_message() {
 }
 
 #[test]
-fn qoder_editions_have_independent_ids_and_cn_command_alias() {
+fn qoder_is_one_app_for_both_editions() {
     assert_eq!(AppType::from_str("qoder").unwrap(), AppType::Qoder);
-    assert_eq!(AppType::from_str("qoder-cn").unwrap(), AppType::QoderCn);
-    assert_eq!(AppType::from_str("qodercn").unwrap(), AppType::QoderCn);
-    assert_eq!(AppType::QoderCn.as_str(), "qoder-cn");
-    assert_eq!(
-        serde_json::to_string(&AppType::QoderCn).unwrap(),
-        "\"qoder-cn\""
-    );
+    assert_eq!(AppType::from_str("qodercli").unwrap(), AppType::Qoder);
+    assert!(AppType::from_str("qoder-cn").is_err());
+    assert_eq!(AppType::Qoder.as_str(), "qoder");
 }
