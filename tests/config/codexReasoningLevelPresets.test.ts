@@ -103,11 +103,18 @@ describe("Codex preset pre-filled reasoning levels", () => {
       "MiniMax-M3.1-Flash",
       ["low", "medium", "high", "xhigh", "max"],
     ],
+    ["MiniMax", "MiniMax-M4", ["low", "medium", "high", "xhigh", "max"], "max"],
     ["MiniMax en", "MiniMax-M3", ["none", "high"]],
     [
       "MiniMax en",
       "MiniMax-M3.1-Flash",
       ["low", "medium", "high", "xhigh", "max"],
+    ],
+    [
+      "MiniMax en",
+      "MiniMax-M4",
+      ["low", "medium", "high", "xhigh", "max"],
+      "max",
     ],
     ["Xiaomi MiMo", "mimo-v2.6-pro", ["none", "low", "medium", "high"], "low"],
     [

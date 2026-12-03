@@ -1805,13 +1805,8 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "anthropic",
     modelRoutes: [
-      ...brandedRoutes(
-        "MiniMax-M3.1-Flash",
-        "MiniMax-M3.1-Flash",
-        "MiniMax-M3.1-Flash",
-        true,
-      ),
-      // extra route (fable slot) so M3 stays selectable; defaults stay on M3.1
+      ...brandedRoutes("MiniMax-M4", "MiniMax-M4", "MiniMax-M3.1-Flash", true),
+      // extra route (fable slot) so M3 stays selectable; defaults stay on M4
       {
         routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.fable,
         upstreamModel: "MiniMax-M3",
@@ -1837,13 +1832,8 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "anthropic",
     modelRoutes: [
-      ...brandedRoutes(
-        "MiniMax-M3.1-Flash",
-        "MiniMax-M3.1-Flash",
-        "MiniMax-M3.1-Flash",
-        true,
-      ),
-      // extra route (fable slot) so M3 stays selectable; defaults stay on M3.1
+      ...brandedRoutes("MiniMax-M4", "MiniMax-M4", "MiniMax-M3.1-Flash", true),
+      // extra route (fable slot) so M3 stays selectable; defaults stay on M4
       {
         routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.fable,
         upstreamModel: "MiniMax-M3",

@@ -171,10 +171,11 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
       enabled: true,
       source: "custom",
       options: {
-        baseURL: "https://api.minimaxi.com/anthropic",
+        baseURL: "https://api.minimax.cn/anthropic",
         apiKey: "",
       },
       models: {
+        "MiniMax-M4": { name: "MiniMax M4" },
         "MiniMax-M3.1-Flash": { name: "MiniMax M3.1 Flash" },
         "MiniMax-M3": { name: "MiniMax M3" },
       },

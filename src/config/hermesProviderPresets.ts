@@ -242,6 +242,7 @@ const qwenAiPlatformModels = (): HermesModel[] => [
 ];
 
 const miniMaxModels = (): HermesModel[] => [
+  { id: "MiniMax-M4", name: "MiniMax M4", supports_vision: true },
   {
     id: "MiniMax-M3.1-Flash",
     name: "MiniMax M3.1 Flash",
@@ -2403,7 +2404,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     icon: "minimax",
     iconColor: "#FF6B6B",
     suggestedDefaults: {
-      model: { default: "MiniMax-M3.1-Flash", provider: "cc-switch-minimax" },
+      model: { default: "MiniMax-M4", provider: "cc-switch-minimax" },
     },
   },
   {
@@ -2428,7 +2429,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     iconColor: "#FF6B6B",
     suggestedDefaults: {
       model: {
-        default: "MiniMax-M3.1-Flash",
+        default: "MiniMax-M4",
         provider: "cc-switch-minimax-en",
       },
     },

@@ -8,6 +8,7 @@ import type {
   ProviderCategory,
   OpenClawProviderConfig,
   OpenClawDefaultModel,
+  OpenClawModelCatalogEntry,
 } from "../types";
 import type { PresetTheme, TemplateValueConfig } from "./claudeProviderPresets";
 import type { PresetFamilyFields } from "./presetFamilies";
@@ -17,7 +18,7 @@ export interface OpenClawSuggestedDefaults {
   /** Default model config to apply (agents.defaults.model) */
   model?: OpenClawDefaultModel;
   /** Model catalog entries to add (agents.defaults.models) */
-  modelCatalog?: Record<string, { alias?: string }>;
+  modelCatalog?: Record<string, OpenClawModelCatalogEntry>;
 }
 
 export interface OpenClawProviderPreset extends PresetFamilyFields {
@@ -584,6 +585,18 @@ const stepFunModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
 ];
 
 const miniMaxModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
+  {
+    id: "MiniMax-M4",
+    name: "MiniMax M4",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 131072,
+    compat: {
+      supportsReasoningEffort: true,
+      supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+    },
+  },
   {
     id: "MiniMax-M3.1-Flash",
     name: "MiniMax M3.1 Flash",
@@ -4169,9 +4182,12 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "minimax/MiniMax-M3.1-Flash" },
+      model: { primary: "minimax/MiniMax-M4" },
       modelCatalog: {
-        "minimax/MiniMax-M3.1-Flash": { alias: "MiniMax" },
+        "minimax/MiniMax-M4": {
+          alias: "MiniMax",
+          params: { thinking: "max" },
+        },
       },
     },
   },
@@ -4202,9 +4218,12 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "minimax-en/MiniMax-M3.1-Flash" },
+      model: { primary: "minimax-en/MiniMax-M4" },
       modelCatalog: {
-        "minimax-en/MiniMax-M3.1-Flash": { alias: "MiniMax" },
+        "minimax-en/MiniMax-M4": {
+          alias: "MiniMax",
+          params: { thinking: "max" },
+        },
       },
     },
   },
