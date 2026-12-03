@@ -1,8 +1,9 @@
-import type { Settings, VisibleApps } from "@/types";
-import { DEFAULT_VISIBLE_APPS } from "./appConfig";
+import type { Settings } from "@/types";
 
+/** Qoder CLI 的版本：国际版（qoder.com）和国内版（qoder.com.cn）是同一个应用，设置里二选一。 */
 export type QoderEdition = "global" | "cn";
 
+/** 和后端 `qoder_config::edition_for` 一致：没选版本时中文界面默认国内版，其余默认国际版。 */
 export function qoderEdition(
   settings?: Pick<Settings, "qoderEdition" | "language"> | null,
   language = "en",
@@ -15,17 +16,7 @@ export function qoderEdition(
   );
 }
 
-export function isQoderApp(app: string): app is "qoder" | "qoder-cn" {
-  return app === "qoder" || app === "qoder-cn";
-}
-
-/** Editions have separate native data and enablement flags; only the selected one is shown. */
-export function resolveVisibleApps(
-  settings?: Pick<Settings, "visibleApps" | "qoderEdition" | "language"> | null,
-  language = "en",
-): VisibleApps {
-  const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
-  visible[qoderEdition(settings, language) === "cn" ? "qoder" : "qoder-cn"] =
-    false;
-  return visible;
+/** 版本对应的工具 ID（应用页的安装 / 更新 / 卸载）：国际版 qodercli，国内版 qoderclicn。 */
+export function qoderToolId(edition: QoderEdition): "qoder" | "qodercn" {
+  return edition === "cn" ? "qodercn" : "qoder";
 }

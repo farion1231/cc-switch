@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -12,7 +13,6 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QoderPanel } from "@/components/providers/QoderPanel";
 import { AuthCenterPanel } from "@/components/settings/AuthCenterPanel";
 import type {
-  QoderAppId,
   QoderModels,
   QoderProvider,
   QoderAuthStatus,
@@ -88,17 +88,22 @@ const provider: QoderProvider = {
     },
   ],
 };
+// The backend serves whichever edition settings select; "qoder" stands for the
+// international edition and "qoder-cn" for the China edition in these fixtures.
+type QoderAppId = "qoder" | "qoder-cn";
+let active: QoderAppId = "qoder-cn";
 let state: Record<QoderAppId, QoderModels>;
 let authState: Record<QoderAppId, QoderAuthStatus>;
 let loginProgress: Record<QoderAppId, QoderLoginProgress>;
 
 function mount(app: QoderAppId = "qoder-cn", authCenter = false) {
+  active = app;
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      {authCenter ? <AuthCenterPanel /> : <QoderPanel key={app} app={app} />}
+      {authCenter ? <AuthCenterPanel /> : <QoderPanel />}
     </QueryClientProvider>,
   );
 }
@@ -130,7 +135,8 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(
       async (command: string, args: Record<string, unknown> = {}) => {
-        const app = args.app as QoderAppId;
+        if (command.includes("qoder")) expect(args).not.toHaveProperty("app");
+        const app = active;
         if (command === "get_qoder_models") return structuredClone(state[app]);
         if (command === "get_qoder_auth_status")
           return structuredClone(authState[app]);
@@ -170,13 +176,35 @@ beforeEach(() => {
             });
           return structuredClone(authState[app]);
         }
+        if (command === "import_current_qoder_account") {
+          const name = authState[app].uncollectedLogin!;
+          const account = {
+            id: "collected",
+            username: name,
+            email: null,
+            plan: null,
+            isCurrent: true,
+          };
+          authState[app] = {
+            ...authState[app],
+            uncollectedLogin: null,
+            loggedIn: true,
+            username: name,
+            currentAccountId: account.id,
+            accounts: [...(authState[app].accounts ?? []), account],
+          };
+          return structuredClone(authState[app]);
+        }
         if (command === "start_qoder_login") return `${app}-login`;
         if (command === "poll_qoder_login")
           return structuredClone(loginProgress[app]);
         if (command === "cancel_qoder_login" || command === "open_external")
           return;
         if (command === "get_settings")
-          return { usageConfirmed: true, qoderEdition: "global" };
+          return {
+            usageConfirmed: true,
+            qoderEdition: app === "qoder-cn" ? "cn" : "global",
+          };
         if (command === "queryProviderUsage")
           return {
             success: true,
@@ -259,7 +287,6 @@ describe("Qoder model management", () => {
       );
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("start_qoder_login", {
-          app,
           accountId: null,
         }),
       );
@@ -287,7 +314,6 @@ describe("Qoder model management", () => {
       await waitFor(
         () =>
           expect(mocks.invoke).toHaveBeenCalledWith("use_qoder_account", {
-            app,
             accountId: "new-account",
           }),
         { timeout: 4000 },
@@ -351,36 +377,68 @@ describe("Qoder model management", () => {
       .getAllByRole("listitem")
       .find((row) => within(row).queryByText(name))!;
 
-  it("manages both editions from the sidebar Authorization Center using the saved edition", async () => {
-    savedAccounts("qoder");
-    authState["qoder-cn"].accounts = [
-      { id: "cn-only", username: "China account", isCurrent: false },
-    ];
+  it.each(["qoder", "qoder-cn"] as const)(
+    "shows only the %s edition selected in settings in the Authorization Center",
+    async (app) => {
+      const other = app === "qoder" ? "qoder-cn" : "qoder";
+      authState[app].accounts = [
+        { id: "mine", username: "Selected account", isCurrent: false },
+      ];
+      authState[other].accounts = [
+        { id: "theirs", username: "Other edition account", isCurrent: false },
+      ];
+      const user = userEvent.setup();
+      mount(app, true);
+      await screen.findByText("Selected account");
+      expect(
+        screen.queryByText("Other edition account"),
+      ).not.toBeInTheDocument();
+      // No in-page switcher: the edition is chosen on the Apps page.
+      expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+      expect(screen.getByText("qoder.editionHint")).toBeInTheDocument();
+      await user.click(
+        within(accountRow("Selected account")).getByRole("button", {
+          name: "qoder.useAccount",
+        }),
+      );
+      await waitFor(() =>
+        expect(mocks.invoke).toHaveBeenCalledWith("use_qoder_account", {
+          accountId: "mine",
+        }),
+      );
+      expect(authState[other].currentAccountId).toBeUndefined();
+    },
+  );
+
+  it("offers to collect a Qoder sign-in that CC Switch has not saved yet", async () => {
+    authState["qoder-cn"] = {
+      installed: true,
+      loggedIn: true,
+      username: "Native login",
+      uncollectedLogin: "Native login",
+      accounts: [],
+    };
     const user = userEvent.setup();
-    mount("qoder", true);
-    await screen.findByText("Existing account");
+    mount("qoder-cn", true);
     expect(
-      screen.getByRole("combobox", { name: "qoder.edition" }),
-    ).toHaveTextContent("qoder.globalEdition");
-    await user.click(screen.getByRole("combobox", { name: "qoder.edition" }));
+      await screen.findByText("qoder.uncollectedLogin"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("qoder.uncollectedLoginHint")).toBeInTheDocument();
+    expect(
+      mocks.invoke.mock.calls.some(
+        ([command]) => command === "import_current_qoder_account",
+      ),
+    ).toBe(false);
     await user.click(
-      screen.getByRole("option", { name: "qoder.chinaEdition" }),
-    );
-    await screen.findByText("China account");
-    expect(screen.queryByText("Existing account")).not.toBeInTheDocument();
-    await user.click(
-      within(accountRow("China account")).getByRole("button", {
-        name: "qoder.useAccount",
-      }),
+      screen.getByRole("button", { name: "qoder.collectAccount" }),
     );
     await waitFor(() =>
-      expect(mocks.invoke).toHaveBeenCalledWith("use_qoder_account", {
-        app: "qoder-cn",
-        accountId: "cn-only",
-      }),
+      expect(mocks.invoke).toHaveBeenCalledWith("import_current_qoder_account"),
     );
-    expect(authState.qoder.currentAccountId).toBe("existing");
-    expect(state.qoder.currentModel).toBe("native/model-one");
+    expect(await screen.findByText("Native login")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "qoder.collectAccount" }),
+    ).not.toBeInTheDocument();
   });
 
   it.each(["qoder", "qoder-cn"] as const)(
@@ -395,13 +453,9 @@ describe("Qoder model management", () => {
       );
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("start_qoder_login", {
-          app,
           accountId: "saved",
         }),
       );
-      expect(
-        screen.getByRole("combobox", { name: "qoder.edition" }),
-      ).toBeDisabled();
       authState[app].accounts![1].plan = "Pro";
       loginProgress[app] = { complete: true, accountId: "saved" };
       await waitFor(
@@ -519,7 +573,6 @@ describe("Qoder model management", () => {
       );
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("start_qoder_login", {
-          app,
           accountId: null,
         }),
       );
@@ -575,7 +628,6 @@ describe("Qoder model management", () => {
       );
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("delete_qoder_account", {
-          app,
           accountId: "saved",
         }),
       );
@@ -645,14 +697,12 @@ describe("Qoder model management", () => {
     );
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("poll_qoder_login", {
-        app: "qoder-cn",
         flowId: "qoder-cn-login",
       }),
     );
     await user.click(screen.getByRole("button", { name: "common.back" }));
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("cancel_qoder_login", {
-        app: "qoder-cn",
         flowId: "qoder-cn-login",
       }),
     );
@@ -679,7 +729,6 @@ describe("Qoder model management", () => {
     await act(async () => resolveStart("late-login"));
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("cancel_qoder_login", {
-        app: "qoder",
         flowId: "late-login",
       }),
     );
@@ -782,7 +831,6 @@ describe("Qoder model management", () => {
       );
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("set_qoder_model", {
-          app,
           model: hasDefault ? "native/vendor/model-two" : "native/model-one",
         }),
       );
@@ -881,7 +929,6 @@ describe("Qoder model management", () => {
       await user.click(screen.getByRole("button", { name: "Save usage" }));
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("save_qoder_usage_script", {
-          app,
           id: "native",
           script: expect.objectContaining({
             enabled: true,
@@ -891,7 +938,7 @@ describe("Qoder model management", () => {
       );
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("queryProviderUsage", {
-          app,
+          app: "qoder",
           providerId: "native",
         }),
       );
@@ -920,9 +967,7 @@ describe("Qoder model management", () => {
     expect(
       await screen.findByRole("heading", { name: "Native provider" }),
     ).toBeInTheDocument();
-    expect(mocks.invoke).toHaveBeenCalledWith("get_qoder_models", {
-      app: "qoder-cn",
-    });
+    expect(mocks.invoke).toHaveBeenCalledWith("get_qoder_models");
     expect(
       mocks.invoke.mock.calls.some(([command]) =>
         /terminal|lifecycle|shell/.test(command),
@@ -957,7 +1002,6 @@ describe("Qoder model management", () => {
       expect(mocks.invoke).toHaveBeenCalledWith(
         "save_qoder_provider",
         expect.objectContaining({
-          app: "qoder-cn",
           id: "my-api",
           expected: null,
           makeDefault: true,
@@ -1038,7 +1082,6 @@ describe("Qoder model management", () => {
       await user.click(screen.getByRole("button", { name: "common.save" }));
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("save_qoder_provider", {
-          app,
           id: preset.providerKey,
           provider: { ...preset.settingsConfig, apiKey: "example-key" },
           expected: null,
@@ -1153,7 +1196,6 @@ describe("Qoder model management", () => {
     await user.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("save_qoder_provider", {
-        app: "qoder",
         id: "native",
         provider: { ...provider, displayName: "Updated provider" },
         expected: provider,
@@ -1178,12 +1220,15 @@ describe("Qoder model management", () => {
     );
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("set_qoder_model", {
-        app: "qoder-cn",
         model: "native/model-one",
       }),
     );
+    // fireEvent leaves Radix's keyboard-closed submenu state behind in jsdom,
+    // so reopen the panel before using the card menu again.
+    cleanup();
+    mount();
     await user.click(
-      screen.getByRole("button", { name: "providerCard.action.more" }),
+      await screen.findByRole("button", { name: "providerCard.action.more" }),
     );
     await user.click(
       await screen.findByRole("menuitem", { name: "common.delete" }),
@@ -1195,7 +1240,6 @@ describe("Qoder model management", () => {
     );
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("delete_qoder_provider", {
-        app: "qoder-cn",
         id: "native",
         expected: provider,
       }),
@@ -1203,11 +1247,8 @@ describe("Qoder model management", () => {
     expect(
       await screen.findByRole("heading", { name: "provider.noProviders" }),
     ).toBeInTheDocument();
-    expect(
-      mocks.invoke.mock.calls
-        .filter(([command]) => command.includes("qoder"))
-        .every(([, args]) => args.app === "qoder-cn"),
-    ).toBe(true);
+    expect(state.qoder.providers).toEqual({});
+    expect(state.qoder.currentModel).toBe("auto");
   });
 
   it("keeps the editor open when a concurrent external update is reported", async () => {

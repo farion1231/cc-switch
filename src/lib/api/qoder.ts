@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ProviderMeta, UsageScript } from "@/types";
+import type { QoderEdition } from "@/config/qoder";
 
-export type QoderAppId = "qoder" | "qoder-cn";
 export interface QoderModel {
   model: string;
   displayName?: string;
@@ -44,6 +44,8 @@ export interface QoderAuthStatus {
   plan?: string | null;
   accounts?: QoderAccount[];
   currentAccountId?: string | null;
+  /** Qoder 当前登录的账号还没收录进账号列表时，它的显示名（用户点「收录」才收录） */
+  uncollectedLogin?: string | null;
 }
 
 export interface QoderAccount {
@@ -61,45 +63,49 @@ export interface QoderLoginProgress {
   accountId?: string | null;
 }
 
+/**
+ * Qoder 是一个应用，后端按设置里选的版本读写；查询键带上版本，切换版本后会重新读取。
+ */
 export const qoderKeys = {
-  models: (app: QoderAppId) => ["qoder-models", app] as const,
-  auth: (app: QoderAppId) => ["qoder-auth", app] as const,
-  login: (app: QoderAppId, flowId: string | null) =>
-    ["qoder-login", app, flowId] as const,
+  all: ["qoder"] as const,
+  models: (edition: QoderEdition) => ["qoder", "models", edition] as const,
+  auth: (edition: QoderEdition) => ["qoder", "auth", edition] as const,
+  login: (edition: QoderEdition, flowId: string | null) =>
+    ["qoder", "login", edition, flowId] as const,
 };
 export const qoderApi = {
-  getAuthStatus: (app: QoderAppId) =>
-    invoke<QoderAuthStatus>("get_qoder_auth_status", { app }),
-  startLogin: (app: QoderAppId, accountId?: string) =>
-    invoke<string>("start_qoder_login", { app, accountId: accountId ?? null }),
-  pollLogin: (app: QoderAppId, flowId: string) =>
-    invoke<QoderLoginProgress>("poll_qoder_login", { app, flowId }),
-  cancelLogin: (app: QoderAppId, flowId: string) =>
-    invoke<void>("cancel_qoder_login", { app, flowId }),
-  useAccount: (app: QoderAppId, accountId: string) =>
-    invoke<QoderAuthStatus>("use_qoder_account", { app, accountId }),
-  deleteAccount: (app: QoderAppId, accountId: string) =>
-    invoke<QoderAuthStatus>("delete_qoder_account", { app, accountId }),
-  saveUsageScript: (app: QoderAppId, id: string, script: UsageScript) =>
-    invoke<QoderModels>("save_qoder_usage_script", { app, id, script }),
-  getModels: (app: QoderAppId) =>
-    invoke<QoderModels>("get_qoder_models", { app }),
+  getAuthStatus: () => invoke<QoderAuthStatus>("get_qoder_auth_status"),
+  /** 收录 Qoder 当前登录的账号（只在用户点「收录」时调用） */
+  importCurrentAccount: () =>
+    invoke<QoderAuthStatus>("import_current_qoder_account"),
+  startLogin: (accountId?: string) =>
+    invoke<string>("start_qoder_login", { accountId: accountId ?? null }),
+  pollLogin: (flowId: string) =>
+    invoke<QoderLoginProgress>("poll_qoder_login", { flowId }),
+  cancelLogin: (flowId: string) =>
+    invoke<void>("cancel_qoder_login", { flowId }),
+  useAccount: (accountId: string) =>
+    invoke<QoderAuthStatus>("use_qoder_account", { accountId }),
+  /** 只从 CC Switch 的账号列表里删掉，不会在 Qoder 里登出 */
+  deleteAccount: (accountId: string) =>
+    invoke<QoderAuthStatus>("delete_qoder_account", { accountId }),
+  saveUsageScript: (id: string, script: UsageScript) =>
+    invoke<QoderModels>("save_qoder_usage_script", { id, script }),
+  getModels: () => invoke<QoderModels>("get_qoder_models"),
   saveProvider: (
-    app: QoderAppId,
     id: string,
     provider: QoderProvider,
     expected: QoderProvider | null,
     makeDefault: boolean,
   ) =>
     invoke<QoderModels>("save_qoder_provider", {
-      app,
       id,
       provider,
       expected,
       makeDefault,
     }),
-  deleteProvider: (app: QoderAppId, id: string, expected: QoderProvider) =>
-    invoke<QoderModels>("delete_qoder_provider", { app, id, expected }),
-  setModel: (app: QoderAppId, model: string) =>
-    invoke<QoderModels>("set_qoder_model", { app, model }),
+  deleteProvider: (id: string, expected: QoderProvider) =>
+    invoke<QoderModels>("delete_qoder_provider", { id, expected }),
+  setModel: (model: string) =>
+    invoke<QoderModels>("set_qoder_model", { model }),
 };

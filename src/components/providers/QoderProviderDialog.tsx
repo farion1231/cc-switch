@@ -14,7 +14,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { QoderAppId, QoderModel, QoderProvider } from "@/lib/api/qoder";
+import type { QoderModel, QoderProvider } from "@/lib/api/qoder";
+import type { QoderEdition } from "@/config/qoder";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import {
   qoderProviderPresets,
@@ -60,7 +61,7 @@ function formConfig(provider?: QoderProvider): QoderProvider {
 }
 
 export function QoderProviderDialog({
-  app,
+  edition,
   id: originalId,
   provider,
   providers,
@@ -68,7 +69,7 @@ export function QoderProviderDialog({
   onSave,
   onClose,
 }: {
-  app: QoderAppId;
+  edition: QoderEdition;
   id?: string;
   provider?: QoderProvider;
   providers: Record<string, QoderProvider>;
@@ -81,6 +82,7 @@ export function QoderProviderDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const app = "qoder" as const;
   const [step, setStep] = useState<"pick" | "form">(
     originalId ? "form" : "pick",
   );
@@ -90,10 +92,10 @@ export function QoderProviderDialog({
   const isAccountLogin = !originalId && presetId === QODER_ACCOUNT_PRESET_ID;
   const presetEntries = useMemo(
     () => [
-      { id: QODER_ACCOUNT_PRESET_ID, preset: qoderAccountPreset(app) },
+      { id: QODER_ACCOUNT_PRESET_ID, preset: qoderAccountPreset(edition) },
       ...PRESETS,
     ],
-    [app],
+    [edition],
   );
   const stepState = useMemo<PresetStepState>(
     () => ({
@@ -104,7 +106,7 @@ export function QoderProviderDialog({
       // Qoder always supplies its selector; no selector-count fallback is needed.
       registerSelector: () => () => {},
     }),
-    [app, step, pickerHost],
+    [step, pickerHost],
   );
   const [id, setId] = useState(originalId ?? "");
   const [config, setConfig] = useState<QoderProvider>(() =>
@@ -273,11 +275,7 @@ export function QoderProviderDialog({
                   <Button
                     type="button"
                     variant="neutral"
-                    onClick={() =>
-                      setAuthTarget(
-                        app === "qoder-cn" ? "qoder_cn_oauth" : "qoder_oauth",
-                      )
-                    }
+                    onClick={() => setAuthTarget("qoder_oauth")}
                   >
                     {t("qoder.manageAccounts")}
                   </Button>

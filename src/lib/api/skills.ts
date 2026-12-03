@@ -16,7 +16,6 @@ export type AppType =
   | "kimi"
   | "dsh"
   | "qoder"
-  | "qoder-cn"
   | "agy"
   | "omp"
   | "copilot"
@@ -37,7 +36,6 @@ export interface SkillApps {
   kimi?: boolean;
   dsh?: boolean;
   qoder?: boolean;
-  "qoder-cn"?: boolean;
   agy?: boolean;
   omp?: boolean;
   copilot?: boolean;

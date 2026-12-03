@@ -11,12 +11,11 @@ export type AppId =
   | "pi"
   | "kimi"
   | "dsh"
-  | "qoder"
-  | "qoder-cn"
   | "mcode"
   | "agy"
   | "omp"
   | "copilot"
   | "workbuddy"
   | "codebuddy"
-  | "zcode";
+  | "zcode"
+  | "qoder";

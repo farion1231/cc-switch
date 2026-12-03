@@ -15,7 +15,6 @@ import {
 import {
   qoderApi,
   qoderKeys,
-  type QoderAppId,
   type QoderModels,
   type QoderProvider,
 } from "@/lib/api/qoder";
@@ -31,23 +30,43 @@ import type { Provider } from "@/types";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { AuthSettingsPanel } from "./AuthSettingsPanel";
 import type { AuthCenterTarget } from "@/lib/api";
+import { useQoderEdition } from "@/hooks/useQoderEdition";
+import type { QoderEdition } from "@/config/qoder";
 
+/** Qoder 的模型卡：读写设置里选的那个版本的 settings.json。 */
 export function QoderPanel({
-  app,
   actionSlot,
 }: {
-  app: QoderAppId;
+  actionSlot?: HTMLElement | null;
+}) {
+  const edition = useQoderEdition();
+  // 等设置读到再查：后端按已存的版本作答，换版本时整块重新挂载。
+  return edition ? (
+    <QoderEditionPanel
+      key={edition}
+      edition={edition}
+      actionSlot={actionSlot}
+    />
+  ) : null;
+}
+
+function QoderEditionPanel({
+  edition,
+  actionSlot,
+}: {
+  edition: QoderEdition;
   actionSlot?: HTMLElement | null;
 }) {
   const { t } = useTranslation();
+  const app = "qoder" as const;
   const queryClient = useQueryClient();
   const query = useQuery({
-    queryKey: qoderKeys.models(app),
-    queryFn: () => qoderApi.getModels(app),
+    queryKey: qoderKeys.models(edition),
+    queryFn: () => qoderApi.getModels(),
   });
   const auth = useQuery({
-    queryKey: qoderKeys.auth(app),
-    queryFn: () => qoderApi.getAuthStatus(app),
+    queryKey: qoderKeys.auth(edition),
+    queryFn: () => qoderApi.getAuthStatus(),
     retry: false,
     staleTime: 30_000,
   });
@@ -63,7 +82,7 @@ export function QoderPanel({
   const mutation = useMutation({
     mutationFn: (operation: () => Promise<QoderModels>) => operation(),
     onSuccess: (models) => {
-      queryClient.setQueryData(qoderKeys.models(app), models);
+      queryClient.setQueryData(qoderKeys.models(edition), models);
       toast.success(t("qoder.saved"));
     },
   });
@@ -181,14 +200,17 @@ export function QoderPanel({
                   current.startsWith(`${id}/`),
                 );
                 const websiteUrl =
-                  app === "qoder-cn"
+                  edition === "cn"
                     ? "https://qoder.com.cn"
                     : "https://qoder.com";
                 return (
                   <ProviderCard
                     provider={{
                       id: "_qoder_official",
-                      name: APP_DISPLAY_NAME[app],
+                      name:
+                        edition === "cn"
+                          ? `${APP_DISPLAY_NAME[app]} CN`
+                          : APP_DISPLAY_NAME[app],
                       category: "official",
                       icon: "qoder",
                       settingsConfig: {},
@@ -224,9 +246,7 @@ export function QoderPanel({
                               key: "switch",
                               label: t("providerCard.action.switch"),
                               onClick: () =>
-                                void runAction(() =>
-                                  qoderApi.setModel(app, "auto"),
-                                ),
+                                void runAction(() => qoderApi.setModel("auto")),
                               disabledReason: busy
                                 ? t("common.loading")
                                 : undefined,
@@ -237,11 +257,7 @@ export function QoderPanel({
                         : undefined,
                       deleteDisabledReason: t("qoder.accountManagedByQoder"),
                     }}
-                    onEdit={() =>
-                      setAuthTarget(
-                        app === "qoder-cn" ? "qoder_cn_oauth" : "qoder_oauth",
-                      )
-                    }
+                    onEdit={() => setAuthTarget("qoder_oauth")}
                     onDelete={() => {}}
                     onOpenWebsite={(url) => void settingsApi.openExternal(url)}
                   />
@@ -263,9 +279,7 @@ export function QoderPanel({
                   label: t("providerCard.action.switch"),
                   onClick: () => {
                     if (defaultModel)
-                      void runAction(() =>
-                        qoderApi.setModel(app, defaultModel),
-                      );
+                      void runAction(() => qoderApi.setModel(defaultModel));
                   },
                   disabledReason: busy
                     ? t("common.loading")
@@ -287,7 +301,7 @@ export function QoderPanel({
                       label: model.name,
                       detail: model.key,
                       onSelect: () =>
-                        void runAction(() => qoderApi.setModel(app, model.key)),
+                        void runAction(() => qoderApi.setModel(model.key)),
                     })),
                   },
                 });
@@ -298,7 +312,7 @@ export function QoderPanel({
                   label: t("qoder.autoModel"),
                   disabledReason: busy ? t("common.loading") : undefined,
                   onSelect: () =>
-                    void runAction(() => qoderApi.setModel(app, "auto")),
+                    void runAction(() => qoderApi.setModel("auto")),
                 });
               }
               const presentation: CardPresentation = {
@@ -354,14 +368,14 @@ export function QoderPanel({
           onClose={() => setUsageProvider(null)}
           onSave={(script) =>
             void runAction(() =>
-              qoderApi.saveUsageScript(app, usageProvider.id, script),
+              qoderApi.saveUsageScript(usageProvider.id, script),
             )
           }
         />
       )}
       {editing && (
         <QoderProviderDialog
-          app={app}
+          edition={edition}
           id={editing.id}
           provider={editing.provider}
           providers={providers}
@@ -370,7 +384,6 @@ export function QoderPanel({
           onSave={async (id, provider, makeDefault) => {
             await run(() =>
               qoderApi.saveProvider(
-                app,
                 id,
                 provider,
                 editing.provider ?? null,
@@ -416,11 +429,7 @@ export function QoderPanel({
                 if (!deleting) return;
                 try {
                   await run(() =>
-                    qoderApi.deleteProvider(
-                      app,
-                      deleting.id,
-                      deleting.provider,
-                    ),
+                    qoderApi.deleteProvider(deleting.id, deleting.provider),
                   );
                   setDeleting(null);
                 } catch (error) {

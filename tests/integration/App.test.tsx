@@ -312,11 +312,10 @@ describe("App integration with MSW", () => {
   }, 10_000);
 
   it("opens Qoder's provider picker from the standard app header and continues to native configuration", async () => {
-    const requestedApps: string[] = [];
+    let modelRequests = 0;
     server.use(
-      http.post("http://tauri.local/get_qoder_models", async ({ request }) => {
-        const { app } = (await request.json()) as { app: string };
-        requestedApps.push(app);
+      http.post("http://tauri.local/get_qoder_models", () => {
+        modelRequests += 1;
         return HttpResponse.json({ providers: {}, currentModel: "auto" });
       }),
     );
@@ -325,8 +324,8 @@ describe("App integration with MSW", () => {
     await waitFor(() =>
       expect(screen.getByTestId("provider-list")).toBeInTheDocument(),
     );
-    fireEvent.click(sidebarApp("Qoder CLI CN"));
-    await waitFor(() => expect(requestedApps).toContain("qoder-cn"));
+    fireEvent.click(sidebarApp("Qoder CLI"));
+    await waitFor(() => expect(modelRequests).toBeGreaterThan(0));
     expect(
       await screen.findByRole("heading", {
         name: /^(还没有供应商|provider.noProviders|No providers yet)$/,
@@ -362,7 +361,6 @@ describe("App integration with MSW", () => {
     expect(
       screen.queryByText(/\/model|Add custom model/),
     ).not.toBeInTheDocument();
-    expect(requestedApps).toContain("qoder-cn");
   }, 15_000);
 
   it("refreshes the route pointer when the proxy fails over to another provider", async () => {

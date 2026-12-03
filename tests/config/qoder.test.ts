@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
-import { qoderEdition, resolveVisibleApps } from "@/config/qoder";
+import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { installCommandsFor } from "@/components/apps/useToolManagement";
 import { uninstallCommandsFor } from "@/components/apps/toolUninstallCommands";
 import * as platform from "@/lib/platform";
@@ -24,23 +23,11 @@ describe("Qoder edition selection", () => {
       "global",
     );
     expect(qoderEdition({ qoderEdition: "cn", language: "en" })).toBe("cn");
-    expect(resolveVisibleApps({ language: "zh" })).toMatchObject({
-      qoder: false,
-      "qoder-cn": true,
-    });
-    expect(resolveVisibleApps({ language: "en" })).toMatchObject({
-      qoder: true,
-      "qoder-cn": false,
-    });
   });
 
-  it("keeps the selected edition's visibility preference", () => {
-    const visible = resolveVisibleApps({
-      language: "zh",
-      visibleApps: { ...DEFAULT_VISIBLE_APPS, "qoder-cn": false },
-    });
-    expect(visible.qoder).toBe(false);
-    expect(visible["qoder-cn"]).toBe(false);
+  it("maps each edition to its CLI tool", () => {
+    expect(qoderToolId("global")).toBe("qoder");
+    expect(qoderToolId("cn")).toBe("qodercn");
   });
 
   it.each(["qoder", "qodercn"] as const)(

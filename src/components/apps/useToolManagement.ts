@@ -56,6 +56,9 @@ export const TOOL_NAMES = [
   "omp",
   "copilot",
   "codebuddy",
+  // Qoder CLI 的国际版 / 国内版：应用页只显示设置里选的那一个
+  "qoder",
+  "qodercn",
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 export type ToolLifecycleAction = "install" | "update" | "uninstall";
@@ -230,9 +233,29 @@ npm i -g @github/copilot@latest
 # CodeBuddy
 npm i -g @tencent-ai/codebuddy-code@latest`;
 
-export const ONE_CLICK_INSTALL_COMMANDS = isWindows()
-  ? WINDOWS_ONE_CLICK_INSTALL_COMMANDS
-  : POSIX_ONE_CLICK_INSTALL_COMMANDS;
+/** 一键安装命令：Qoder CLI 只装设置里选的那个版本（和后端 `qoder_install_url` 一致）。 */
+export function installCommandsFor(qoderTool: QoderTool): string {
+  const base = isWindows()
+    ? WINDOWS_ONE_CLICK_INSTALL_COMMANDS
+    : POSIX_ONE_CLICK_INSTALL_COMMANDS;
+  const url =
+    qoderTool === "qodercn"
+      ? "https://static.qoder.com.cn/qoder-cli-cn/install"
+      : "https://qoder.com/install";
+  const command = isWindows()
+    ? `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${powershellEncodedCommand(
+        `$ErrorActionPreference = 'Stop'; $env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; irm ${url}.ps1 | iex`,
+      )}`
+    : posixScriptInstallCommand(qoderTool === "qodercn" ? `${url}.sh` : url);
+  return `${base}\n# ${TOOL_DISPLAY_NAMES[qoderTool]}\n${command}`;
+}
+
+/** 国际版 qoder、国内版 qodercn */
+export type QoderTool = "qoder" | "qodercn";
+
+/** 没选中的那个 Qoder 版本 */
+const isOtherQoderEdition = (tool: ToolName, qoderTool: QoderTool) =>
+  (tool === "qoder" || tool === "qodercn") && tool !== qoderTool;
 
 export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   claude: "Claude Code",
@@ -250,6 +273,8 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   omp: "Oh My Pi",
   copilot: "GitHub Copilot CLI",
   codebuddy: "CodeBuddy",
+  qoder: "Qoder CLI",
+  qodercn: "Qoder CLI CN",
 };
 
 // 后端返回的 tool 是 string；这里收敛唯一的 ToolName 断言与兜底，供升级确认
@@ -274,6 +299,8 @@ export const TOOL_APP_IDS: Record<ToolName, AppId> = {
   omp: "omp",
   copilot: "copilot",
   codebuddy: "codebuddy",
+  qoder: "qoder",
+  qodercn: "qoder",
 };
 
 // 工具版本探测代价高：每个工具一次 `--version` 子进程 + 一次 npm/github/pypi 网络请求。
@@ -531,7 +558,11 @@ export function useToolUpdatesAvailable(): boolean {
   );
 }
 
-export function useToolManagement() {
+/**
+ * `qoderTool`：设置里选的 Qoder 版本对应的工具。另一个版本不在应用页显示，
+ * 批量升级和一键安装也不算它。
+ */
+export function useToolManagement(qoderTool: QoderTool = "qoder") {
   const { t } = useTranslation();
   const {
     toolVersionsCache,
@@ -580,6 +611,7 @@ export function useToolManagement() {
   const updatableToolNames = useMemo(
     () =>
       TOOL_NAMES.filter((toolName) => {
+        if (isOtherQoderEdition(toolName, qoderTool)) return false;
         const tool = toolVersionByName.get(toolName);
         return (
           !busyTools.has(toolName) &&
@@ -589,7 +621,7 @@ export function useToolManagement() {
           isUpdateAvailable(tool?.version, tool?.latest_version)
         );
       }),
-    [toolVersionByName, busyTools, loadingTools, installReports],
+    [toolVersionByName, busyTools, loadingTools, installReports, qoderTool],
   );
 
   const refreshToolVersions = useCallback(
@@ -741,7 +773,7 @@ export function useToolManagement() {
 
   const handleCopyInstallCommands = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(ONE_CLICK_INSTALL_COMMANDS);
+      await navigator.clipboard.writeText(installCommandsFor(qoderTool));
       toast.success(t("settings.installCommandsCopied"), { closeButton: true });
     } catch (error) {
       console.error(
@@ -750,7 +782,7 @@ export function useToolManagement() {
       );
       toast.error(t("settings.installCommandsCopyFailed"));
     }
-  }, [t]);
+  }, [t, qoderTool]);
 
   // 升级后自动补诊单个工具：静默后台执行。有冲突写入结果；无冲突则清掉该工具可能残留
   // 的过期冲突展示（外部卸载/修复后冲突可能已消失，不清会一直显示旧列表）。不弹 toast、

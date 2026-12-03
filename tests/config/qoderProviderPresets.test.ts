@@ -15,15 +15,15 @@ const find = (name: string) =>
   qoderProviderPresets.find((preset) => preset.name === name)!;
 
 describe("Qoder provider presets", () => {
-  it.each(["qoder", "qoder-cn"] as const)(
-    "offers the native %s account in the login category",
-    (app) => {
-      const preset = qoderAccountPreset(app);
+  it.each(["global", "cn"] as const)(
+    "offers the native %s edition account in the login category",
+    (edition) => {
+      const preset = qoderAccountPreset(edition);
       expect(preset.providerKey).toBe(QODER_ACCOUNT_PRESET_ID);
       expect(presetGroup(preset)).toBe("login");
-      expect(loginAccountKey(app, preset)).toBe("qoder");
+      expect(loginAccountKey("qoder", preset)).toBe("qoder");
       expect(new URL(preset.websiteUrl).hostname).toBe(
-        app === "qoder" ? "qoder.com" : "qoder.com.cn",
+        edition === "global" ? "qoder.com" : "qoder.com.cn",
       );
     },
   );

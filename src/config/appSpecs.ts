@@ -300,6 +300,22 @@ export const APP_SPECS = {
     editorView: false,
     officialSubscription: false,
   },
+  // Qoder CLI：国际版 / 国内版是同一个应用，设置里的 qoderEdition 决定读写哪个目录。
+  // 模型卡在它自己的 settings.json 里，不走供应商表，也不进托盘。
+  qoder: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: false,
+    skills: true,
+    mcp: true,
+    prompts: true,
+    plugins: false,
+    managedAccount: false,
+    piFamily: false,
+    editorView: false,
+    officialSubscription: false,
+  },
 } as const satisfies Record<AppId, AppCaps>;
 
 /** `APP_SPECS` 里 `cap` 为 true 的应用 ID */

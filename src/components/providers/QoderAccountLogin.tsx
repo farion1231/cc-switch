@@ -5,39 +5,26 @@ import { ExternalLink, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { settingsApi } from "@/lib/api";
-import {
-  qoderApi,
-  qoderKeys,
-  type QoderAppId,
-  type QoderAccount,
-} from "@/lib/api/qoder";
+import { qoderApi, qoderKeys, type QoderAccount } from "@/lib/api/qoder";
+import type { QoderEdition } from "@/config/qoder";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { cn } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 
-export function QoderAccountLogin({
-  app,
-  onAppChange,
-}: {
-  app: QoderAppId;
-  onAppChange: (app: QoderAppId) => void;
-}) {
+/**
+ * Qoder 的账号：设置里选的那个版本（国际版 / 国内版各一套账号）。看状态只刷新已收录的号；
+ * Qoder 里登录了还没收录的号，用户点「收录」才收录。删除只从 CC Switch 移除，不替 Qoder 登出。
+ */
+export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
   const { t } = useTranslation();
+  const app = "qoder" as const;
   const queryClient = useQueryClient();
   const auth = useQuery({
-    queryKey: qoderKeys.auth(app),
-    queryFn: () => qoderApi.getAuthStatus(app),
+    queryKey: qoderKeys.auth(edition),
+    queryFn: () => qoderApi.getAuthStatus(),
     retry: false,
     staleTime: 30_000,
   });
@@ -53,8 +40,8 @@ export function QoderAccountLogin({
   const openedFlow = useRef<string | null>(null);
   const completedFlow = useRef<string | null>(null);
   const progress = useQuery({
-    queryKey: qoderKeys.login(app, flowId),
-    queryFn: () => qoderApi.pollLogin(app, flowId!),
+    queryKey: qoderKeys.login(edition, flowId),
+    queryFn: () => qoderApi.pollLogin(flowId!),
     enabled: Boolean(flowId),
     refetchInterval: 1500,
     retry: false,
@@ -66,9 +53,9 @@ export function QoderAccountLogin({
       generation.current += 1;
       const id = activeFlow.current;
       activeFlow.current = null;
-      if (id) void qoderApi.cancelLogin(app, id).catch(() => {});
+      if (id) void qoderApi.cancelLogin(id).catch(() => {});
     },
-    [app],
+    [edition],
   );
 
   const openBrowser = async (url: string) => {
@@ -97,7 +84,7 @@ export function QoderAccountLogin({
       setFlowId(null);
       activeFlow.current = null;
       setWorking(false);
-      void qoderApi.cancelLogin(app, flowId).catch(() => {});
+      void qoderApi.cancelLogin(flowId).catch(() => {});
       return;
     }
     if (result?.complete && completedFlow.current !== flowId) {
@@ -106,13 +93,13 @@ export function QoderAccountLogin({
       setFlowId(null);
       void (async () => {
         try {
-          await qoderApi.cancelLogin(app, flowId);
+          await qoderApi.cancelLogin(flowId);
           activeFlow.current = null;
-          const status = await qoderApi.getAuthStatus(app);
+          const status = await qoderApi.getAuthStatus();
           if (current !== generation.current) return;
-          queryClient.setQueryData(qoderKeys.auth(app), status);
+          queryClient.setQueryData(qoderKeys.auth(edition), status);
           await queryClient.invalidateQueries({
-            queryKey: qoderKeys.models(app),
+            queryKey: qoderKeys.models(edition),
           });
           if (
             !status.accounts?.some((account) => account.id === result.accountId)
@@ -126,7 +113,7 @@ export function QoderAccountLogin({
         }
       })();
     }
-  }, [app, flowId, progress.data, progress.error, queryClient, t]);
+  }, [edition, flowId, progress.data, progress.error, queryClient, t]);
 
   const start = async (accountId?: string) => {
     if (working || removing) return;
@@ -135,9 +122,9 @@ export function QoderAccountLogin({
     setStarting(true);
     setError("");
     try {
-      const id = await qoderApi.startLogin(app, accountId);
+      const id = await qoderApi.startLogin(accountId);
       if (current !== generation.current) {
-        await qoderApi.cancelLogin(app, id);
+        await qoderApi.cancelLogin(id);
         return;
       }
       activeFlow.current = id;
@@ -158,12 +145,14 @@ export function QoderAccountLogin({
     setError("");
     try {
       if (accountId) {
-        const status = await qoderApi.useAccount(app, accountId);
-        queryClient.setQueryData(qoderKeys.auth(app), status);
+        const status = await qoderApi.useAccount(accountId);
+        queryClient.setQueryData(qoderKeys.auth(edition), status);
       } else {
-        await qoderApi.setModel(app, "auto");
+        await qoderApi.setModel("auto");
       }
-      await queryClient.invalidateQueries({ queryKey: qoderKeys.models(app) });
+      await queryClient.invalidateQueries({
+        queryKey: qoderKeys.models(edition),
+      });
     } catch (cause) {
       setError(extractErrorMessage(cause));
     } finally {
@@ -176,9 +165,11 @@ export function QoderAccountLogin({
     setRemoving(true);
     setDeleteError("");
     try {
-      const status = await qoderApi.deleteAccount(app, deleting.id);
-      queryClient.setQueryData(qoderKeys.auth(app), status);
-      await queryClient.invalidateQueries({ queryKey: qoderKeys.models(app) });
+      const status = await qoderApi.deleteAccount(deleting.id);
+      queryClient.setQueryData(qoderKeys.auth(edition), status);
+      await queryClient.invalidateQueries({
+        queryKey: qoderKeys.models(edition),
+      });
       setDeleting(null);
     } catch (cause) {
       setDeleteError(extractErrorMessage(cause));
@@ -186,7 +177,24 @@ export function QoderAccountLogin({
       setRemoving(false);
     }
   };
+  const collect = async () => {
+    if (working || removing) return;
+    setWorking(true);
+    setError("");
+    try {
+      const status = await qoderApi.importCurrentAccount();
+      queryClient.setQueryData(qoderKeys.auth(edition), status);
+      await queryClient.invalidateQueries({
+        queryKey: qoderKeys.models(edition),
+      });
+    } catch (cause) {
+      setError(extractErrorMessage(cause));
+    } finally {
+      setWorking(false);
+    }
+  };
   const accounts = auth.data?.accounts ?? [];
+  const uncollected = auth.data?.uncollectedLogin;
   const label = (account: QoderAccount) =>
     account.username || account.email || "Qoder";
   const addButton = (
@@ -207,7 +215,7 @@ export function QoderAccountLogin({
     setFlowId(null);
     setStarting(false);
     try {
-      if (id) await qoderApi.cancelLogin(app, id);
+      if (id) await qoderApi.cancelLogin(id);
     } catch (cause) {
       setError(extractErrorMessage(cause));
     } finally {
@@ -231,20 +239,13 @@ export function QoderAccountLogin({
       </div>
       <p className="text-body text-fg-2">{t("qoder.loginDescription")}</p>
       <div className="flex flex-wrap items-center gap-3">
-        <Label htmlFor="qoder-auth-edition">{t("qoder.edition")}</Label>
-        <Select
-          value={app}
-          disabled={working || removing}
-          onValueChange={(value) => onAppChange(value as QoderAppId)}
-        >
-          <SelectTrigger id="qoder-auth-edition" className="w-40">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="qoder">{t("qoder.globalEdition")}</SelectItem>
-            <SelectItem value="qoder-cn">{t("qoder.chinaEdition")}</SelectItem>
-          </SelectContent>
-        </Select>
+        <span className="text-caption text-fg-2">
+          {t("qoder.editionHint", {
+            edition: t(
+              edition === "cn" ? "qoder.chinaEdition" : "qoder.globalEdition",
+            ),
+          })}
+        </span>
         <span role="status" className="text-caption text-fg-2">
           {auth.isPending
             ? t("common.loading")
@@ -290,7 +291,25 @@ export function QoderAccountLogin({
       {auth.data && !auth.data.installed && (
         <Notice tone="warning" title={t("qoder.loginInstallRequired")} />
       )}
-      {auth.data?.loggedIn && accounts.length === 0 && (
+      {uncollected && (
+        <Notice
+          title={t("qoder.uncollectedLogin", { name: uncollected })}
+          actions={
+            <Button
+              type="button"
+              variant="neutral"
+              size="compact"
+              disabled={working || removing}
+              onClick={() => void collect()}
+            >
+              {t("qoder.collectAccount")}
+            </Button>
+          }
+        >
+          {t("qoder.uncollectedLoginHint")}
+        </Notice>
+      )}
+      {auth.data?.loggedIn && accounts.length === 0 && !uncollected && (
         <Notice
           title={t("qoder.loggedInAs", {
             name: auth.data.email || auth.data.username || "Qoder",
@@ -395,11 +414,11 @@ export function QoderAccountLogin({
           )}
         </Notice>
       )}
-      {((accounts.length === 0 && auth.data?.loggedIn) ||
+      {((accounts.length === 0 && auth.data?.loggedIn && !uncollected) ||
         starting ||
         flowId) && (
         <div className="flex gap-2">
-          {accounts.length === 0 && auth.data?.loggedIn && (
+          {accounts.length === 0 && auth.data?.loggedIn && !uncollected && (
             <Button
               type="button"
               variant="solid"

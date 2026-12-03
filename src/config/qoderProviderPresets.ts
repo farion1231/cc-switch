@@ -1,4 +1,5 @@
-import type { QoderAppId, QoderModel, QoderProvider } from "@/lib/api/qoder";
+import type { QoderModel, QoderProvider } from "@/lib/api/qoder";
+import type { QoderEdition } from "./qoder";
 import {
   piProviderPresets,
   type PiApiFormat,
@@ -13,14 +14,13 @@ export interface QoderProviderPreset
 
 export const QODER_ACCOUNT_PRESET_ID = "qoder-official-account";
 
-export function qoderAccountPreset(app: QoderAppId): QoderProviderPreset {
+export function qoderAccountPreset(edition: QoderEdition): QoderProviderPreset {
   return {
-    name: app === "qoder-cn" ? "Qoder CN" : "Qoder",
+    name: edition === "cn" ? "Qoder CN" : "Qoder",
     nameKey:
-      app === "qoder-cn" ? "qoder.officialAccountCn" : "qoder.officialAccount",
+      edition === "cn" ? "qoder.officialAccountCn" : "qoder.officialAccount",
     providerKey: QODER_ACCOUNT_PRESET_ID,
-    websiteUrl:
-      app === "qoder-cn" ? "https://qoder.com.cn" : "https://qoder.com",
+    websiteUrl: edition === "cn" ? "https://qoder.com.cn" : "https://qoder.com",
     icon: "qoder",
     category: "official",
     // This picker entry opens native account login, never an API-key form.

@@ -1,7 +1,6 @@
-import { resolveVisibleApps } from "@/config/qoder";
 import { useMemo } from "react";
-import { useTranslation } from "react-i18next";
 import type { AppId } from "@/lib/api/types";
+import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
 import { useSettingsQuery } from "@/lib/query";
 
 /**
@@ -10,9 +9,9 @@ import { useSettingsQuery } from "@/lib/query";
  */
 export function useVisibleAppIds<T extends AppId>(appIds: readonly T[]): T[] {
   const { data: settings } = useSettingsQuery();
-  const { i18n } = useTranslation();
+  const visibleApps = settings?.visibleApps;
   return useMemo(() => {
-    const visible = resolveVisibleApps(settings, i18n.language);
+    const visible = { ...DEFAULT_VISIBLE_APPS, ...visibleApps };
     return appIds.filter((app) => visible[app]);
-  }, [appIds, settings, i18n.language]);
+  }, [appIds, visibleApps]);
 }
