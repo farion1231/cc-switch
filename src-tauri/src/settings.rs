@@ -24,8 +24,9 @@ fn default_true() -> bool {
     true
 }
 
-/// 主页面显示的应用配置
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// 主页面显示的应用配置。缺省值与前端 `DEFAULT_VISIBLE_APPS` 一致（全部显示），
+/// 否则应用页开关显示为开、托盘却不列这个应用
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisibleApps {
     #[serde(default = "default_true")]
@@ -47,11 +48,11 @@ pub struct VisibleApps {
     pub opencode: bool,
     #[serde(default = "default_true")]
     pub openclaw: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub hermes: bool,
     #[serde(default = "default_true")]
     pub pi: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub omp: bool,
     #[serde(default = "default_true")]
     pub mcode: bool,
@@ -65,6 +66,10 @@ pub struct VisibleApps {
     pub copilot: bool,
     #[serde(default = "default_true")]
     pub workbuddy: bool,
+    #[serde(default = "default_true")]
+    pub codebuddy: bool,
+    #[serde(default = "default_true")]
+    pub zcode: bool,
 }
 
 impl Default for VisibleApps {
@@ -77,7 +82,7 @@ impl Default for VisibleApps {
             grokbuild: true,
             opencode: true,
             openclaw: true,
-            hermes: false, // 默认不显示，需用户手动启用
+            hermes: true,
             pi: true,
             mcode: true,
             kimi: true,
@@ -86,6 +91,8 @@ impl Default for VisibleApps {
             omp: true,
             copilot: true,
             workbuddy: true,
+            codebuddy: true,
+            zcode: true,
         }
     }
 }
@@ -110,6 +117,8 @@ impl VisibleApps {
             AppType::Omp => self.omp,
             AppType::Copilot => self.copilot,
             AppType::WorkBuddy => self.workbuddy,
+            AppType::Codebuddy => self.codebuddy,
+            AppType::ZCode => self.zcode,
         }
     }
 }
@@ -157,6 +166,9 @@ pub struct WebDavSyncSettings {
     pub remote_root: String,
     #[serde(default = "default_profile")]
     pub profile: String,
+    /// 云数据加密密钥（留空则不加密）
+    #[serde(default)]
+    pub encryption_key: String,
     #[serde(default)]
     pub status: WebDavSyncStatus,
 }
@@ -171,6 +183,7 @@ impl Default for WebDavSyncSettings {
             password: String::new(),
             remote_root: default_remote_root(),
             profile: default_profile(),
+            encryption_key: String::new(),
             status: WebDavSyncStatus::default(),
         }
     }
@@ -241,6 +254,9 @@ pub struct S3SyncSettings {
     /// inferred) survives reopening the page (#6663).
     #[serde(default)]
     pub preset: String,
+    /// 云数据加密密钥（留空则不加密）
+    #[serde(default)]
+    pub encryption_key: String,
     #[serde(default)]
     pub status: WebDavSyncStatus,
 }
@@ -258,6 +274,7 @@ impl Default for S3SyncSettings {
             remote_root: default_remote_root(),
             profile: default_profile(),
             preset: String::new(),
+            encryption_key: String::new(),
             status: WebDavSyncStatus::default(),
         }
     }
@@ -492,6 +509,9 @@ pub struct AppSettings {
     /// 是否启用 Claude 插件联动
     #[serde(default)]
     pub enable_claude_plugin_integration: bool,
+    /// Device-local destinations for the Copilot CLI to VS Code model projection.
+    #[serde(default)]
+    pub copilot_vscode: crate::copilot_vscode::SyncSettings,
     /// 是否跳过 Claude Code 初次安装确认
     #[serde(default)]
     pub skip_claude_onboarding: bool,
@@ -509,7 +529,7 @@ pub struct AppSettings {
     #[serde(default)]
     pub enable_local_proxy: bool,
     /// 是否在主页面显示 Stack 模式开关（默认关闭）。和 `enable_local_proxy` 二选一，只影响
-    /// Claude Code、Codex：它们的开关换成 Stack 模式开关，其余应用仍显示路由开关。
+    /// 有聚合模式的应用（能力表 `stack`）：它们的开关换成 Stack 模式开关，其余应用仍显示路由开关。
     #[serde(default)]
     pub enable_stack_mode: bool,
     /// User has confirmed the local proxy first-run notice
@@ -622,6 +642,10 @@ pub struct AppSettings {
     /// 授权中心和托盘一起变；余额、Credits、重置次数不受影响（#8024）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_display: Option<String>,
+    /// 官方账号额度只在手动刷新时查询（授权中心开关，#8990）：开着时界面不自动查，托盘
+    /// 悬停也不刷新官方账号额度；第三方余额脚本不受影响
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub official_quota_manual_only: bool,
 
     // ===== 主页面显示的应用 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -652,6 +676,9 @@ pub struct AppSettings {
     /// DeepSeek Harness 主目录（相当于 `DSH_HOME`，优先于环境变量）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh_config_dir: Option<String>,
+    /// ZCode 配置根目录（相当于 `~/.zcode`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zcode_config_dir: Option<String>,
 
     // ===== 当前供应商 ID（设备级）=====
     /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
@@ -684,6 +711,9 @@ pub struct AppSettings {
     /// 当前 GitHub Copilot CLI 供应商 ID（卡片只用于打开终端，保持结构一致）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_copilot: Option<String>,
+    /// 当前 ZCode 供应商 ID（本地存储，保持结构一致）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_provider_zcode: Option<String>,
 
     // ===== 本地路由（设备级）=====
     /// 写给客户端的代理主机（IP 或主机名），空/未设时按监听地址推（`0.0.0.0` → `127.0.0.1`）。
@@ -719,6 +749,9 @@ pub struct AppSettings {
     /// Maximum number of backup files to retain (default 10)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_retain_count: Option<u32>,
+    /// Total size limit for the backups directory in MB (default unset, 0 = unlimited)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_max_total_mb: Option<u32>,
 
     // ===== 终端设置 =====
     /// 首选终端应用（可选，默认使用系统默认终端）
@@ -756,6 +789,7 @@ impl Default for AppSettings {
             minimize_to_tray_on_close: true,
             use_app_window_controls: false,
             enable_claude_plugin_integration: false,
+            copilot_vscode: Default::default(),
             skip_claude_onboarding: false,
             launch_on_startup: false,
             silent_startup: false,
@@ -791,6 +825,7 @@ impl Default for AppSettings {
             common_config_confirmed: None,
             language: None,
             quota_display: None,
+            official_quota_manual_only: false,
             visible_apps: None,
             app_order: None,
             claude_config_dir: None,
@@ -803,6 +838,7 @@ impl Default for AppSettings {
             pi_config_dir: None,
             omp_config_dir: None,
             dsh_config_dir: None,
+            zcode_config_dir: None,
             current_provider_claude: None,
             current_provider_claude_desktop: None,
             current_provider_codex: None,
@@ -813,6 +849,7 @@ impl Default for AppSettings {
             current_provider_hermes: None,
             current_provider_agy: None,
             current_provider_copilot: None,
+            current_provider_zcode: None,
             proxy_client_host: None,
             skill_sync_method: SyncMethod::default(),
             skill_storage_location: SkillStorageLocation::default(),
@@ -821,6 +858,7 @@ impl Default for AppSettings {
             webdav_backup: None,
             backup_interval_hours: None,
             backup_retain_count: None,
+            backup_max_total_mb: None,
             preferred_terminal: None,
             local_migrations: None,
         }
@@ -854,6 +892,7 @@ impl AppSettings {
             &mut self.pi_config_dir,
             &mut self.omp_config_dir,
             &mut self.dsh_config_dir,
+            &mut self.zcode_config_dir,
         ] {
             *dir = dir
                 .as_deref()
@@ -1117,17 +1156,10 @@ pub(crate) fn resolve_override_path(raw: &str) -> PathBuf {
     };
 
     if raw == "~" {
-        if let Some(home) = dirs::home_dir() {
-            return home;
-        }
-    } else if let Some(stripped) = raw.strip_prefix("~/") {
-        if let Some(home) = dirs::home_dir() {
-            return join_home(home, stripped);
-        }
-    } else if let Some(stripped) = raw.strip_prefix("~\\") {
-        if let Some(home) = dirs::home_dir() {
-            return join_home(home, stripped);
-        }
+        return crate::config::get_home_dir();
+    }
+    if let Some(stripped) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return join_home(crate::config::get_home_dir(), stripped);
     }
 
     PathBuf::from(raw)
@@ -1329,14 +1361,24 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::Pi => &settings.pi_config_dir,
         AppType::Omp => &settings.omp_config_dir,
         AppType::Dsh => &settings.dsh_config_dir,
+        AppType::ZCode => &settings.zcode_config_dir,
         AppType::ClaudeDesktop
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Agy
         | AppType::Copilot
+        | AppType::Codebuddy
         | AppType::WorkBuddy => return None,
     };
     dir.as_deref().map(resolve_override_path)
+}
+
+/// ZCode 配置根目录覆盖（相当于 `~/.zcode`）
+pub fn get_zcode_override_dir() -> Option<PathBuf> {
+    read_settings()
+        .zcode_config_dir
+        .as_deref()
+        .map(resolve_override_path)
 }
 
 pub fn preserve_codex_official_auth_on_switch() -> bool {
@@ -1400,12 +1442,14 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         AppType::Hermes => settings.current_provider_hermes.clone(),
         AppType::Agy => settings.current_provider_agy.clone(),
         AppType::Copilot => settings.current_provider_copilot.clone(),
+        AppType::ZCode => settings.current_provider_zcode.clone(),
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh
         | AppType::Omp
-        | AppType::WorkBuddy => None,
+        | AppType::WorkBuddy
+        | AppType::Codebuddy => None,
     }
 }
 
@@ -1426,12 +1470,14 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         AppType::Hermes => settings.current_provider_hermes = id_owned.clone(),
         AppType::Agy => settings.current_provider_agy = id_owned.clone(),
         AppType::Copilot => settings.current_provider_copilot = id_owned.clone(),
+        AppType::ZCode => settings.current_provider_zcode = id_owned.clone(),
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh
         | AppType::Omp
-        | AppType::WorkBuddy => {}
+        | AppType::WorkBuddy
+        | AppType::Codebuddy => {}
     })
 }
 
@@ -1503,6 +1549,17 @@ pub fn effective_backup_retain_count() -> usize {
         .backup_retain_count
         .map(|n| (n as usize).max(1))
         .unwrap_or(10)
+}
+
+/// Get the total size limit for the backups directory in bytes.
+///
+/// `None` (unlimited) unless the user picked a limit: an upgrade alone must
+/// never start deleting existing restore points.
+pub fn effective_backup_max_total_bytes() -> Option<u64> {
+    read_settings()
+        .backup_max_total_mb
+        .filter(|mb| *mb > 0)
+        .map(|mb| u64::from(mb) * 1024 * 1024)
 }
 
 // ===== 终端设置管理函数 =====
@@ -1834,6 +1891,15 @@ mod tests {
     }
 
     #[test]
+    fn visible_apps_defaults_show_every_app_like_the_frontend() {
+        // 前端 `DEFAULT_VISIBLE_APPS` 全部为 true；没保存过 / 旧设置缺字段时托盘要跟应用页开关一致
+        let missing: VisibleApps =
+            serde_json::from_value(serde_json::json!({})).expect("visible apps");
+        assert_eq!(missing, VisibleApps::default());
+        assert!(AppType::all().all(|app| missing.is_visible(&app)));
+    }
+
+    #[test]
     fn visible_apps_accepts_claude_desktop_aliases() {
         let visible: VisibleApps = serde_json::from_value(serde_json::json!({
             "claude": true,
@@ -1850,11 +1916,31 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn override_paths_expand_windows_style_tilde_separators() {
-        let home = dirs::home_dir().expect("home directory");
+        let home = crate::config::get_home_dir();
         assert_eq!(
             resolve_override_path(r"~\pi\agent"),
             home.join("pi").join("agent")
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn override_paths_honor_test_home_override() {
+        use crate::test_support::EnvVars;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = EnvVars::new().set("CC_SWITCH_TEST_HOME", temp.path());
+
+        assert_eq!(resolve_override_path("~"), temp.path());
+        assert_eq!(
+            resolve_override_path("~/pi/agent"),
+            temp.path().join("pi").join("agent")
+        );
+        assert_eq!(
+            resolve_override_path(r"~\pi\agent"),
+            temp.path().join("pi").join("agent")
         );
     }
 

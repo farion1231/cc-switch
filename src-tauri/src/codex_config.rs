@@ -145,6 +145,20 @@ pub(crate) fn codex_top_level_model(config_text: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// Whether the selected provider's Codex configuration sets
+/// top-level `web_search` to `"disabled"`.
+pub(crate) fn codex_provider_config_disables_web_search(provider_config_text: &str) -> bool {
+    provider_config_text
+        .parse::<toml::Value>()
+        .ok()
+        .is_some_and(|config| {
+            config
+                .get(CODEX_WEB_SEARCH_FIELD)
+                .and_then(toml::Value::as_str)
+                == Some(CODEX_WEB_SEARCH_DISABLED)
+        })
+}
+
 /// Whether a native `/responses` provider's gateway is known to reject the Codex
 /// `web_search` hosted tool — by `base_url` host OR by the active model's brand
 /// (so an aggregator fronting a reject vendor's model is caught too). Driven by
@@ -306,7 +320,7 @@ pub(crate) fn codex_managed_oauth_live_auth_marker_exists() -> bool {
 ///
 /// 仅接受 ChatGPT 登录形状（`auth_mode == "chatgpt"`、`OPENAI_API_KEY` 可清空）。
 /// 托管账号写入的完整 bundle 会额外带 `tokens.refresh_token` 与顶层 `last_refresh`，
-/// 这里一并容忍。Codex CLI 自刷新会轮换 access_token，因此短期 token 指纹不能
+/// 这里一并容忍；`tokens` 下其余由 Codex CLI 写入的键也不影响判定。Codex CLI 自刷新会轮换 access_token，因此短期 token 指纹不能
 /// 作为稳定的所有权谓词；cc-switch 的本地账号 ID 单独记录在 marker 中。
 fn extract_codex_managed_oauth_account_id(auth: &Value) -> Option<String> {
     let auth_obj = auth.as_object()?;
@@ -331,16 +345,10 @@ fn extract_codex_managed_oauth_account_id(auth: &Value) -> Option<String> {
         return None;
     }
 
+    // `tokens` 里多出的键不作数：Codex CLI 0.172 自刷新时会写入 `login_owner_id`、
+    // `oauth_provenance` 这类簿记字段。所有权由 marker 里的 workspace ID + id_token
+    // 用户身份判定，不靠这里的键集合。
     let tokens = auth.get("tokens").and_then(|value| value.as_object())?;
-
-    if tokens.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "access_token" | "account_id" | "id_token" | "refresh_token"
-        )
-    }) {
-        return None;
-    }
 
     let account_id = tokens
         .get("account_id")
@@ -1361,7 +1369,16 @@ fn codex_catalog_model_entry(
         return json!({});
     };
 
-    let display_name = spec.display_name.as_deref().unwrap_or(&spec.model);
+    let display_name = match spec.display_name.as_deref() {
+        Some(name) => name,
+        None => {
+            if codex_model_is_auto_virtual(&spec.model) {
+                crate::proxy::providers::copilot_auto::COPILOT_AUTO_VIRTUAL_DISPLAY_NAME
+            } else {
+                &spec.model
+            }
+        }
+    };
     let context_window = spec.context_window.unwrap_or(default_context_window);
     entry_obj.insert("slug".to_string(), json!(spec.model));
     // Explicitly configured models must be listed even when the cached template is hidden.
@@ -1487,6 +1504,8 @@ struct CodexCatalogModelSpec {
     /// template default is kept if it is still in the list, otherwise the last
     /// (highest) declared level wins.
     default_reasoning_level: Option<String>,
+    fast: Option<bool>,
+    lite: Option<bool>,
 }
 
 fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
@@ -1584,6 +1603,8 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             base_instructions,
             reasoning_levels,
             default_reasoning_level,
+            fast: model_config.get("fast").and_then(Value::as_bool),
+            lite: model_config.get("lite").and_then(Value::as_bool),
         });
     }
 
@@ -1820,6 +1841,18 @@ fn codex_cli_candidates() -> Vec<PathBuf> {
     push_desktop_codex_cli_candidates(&mut candidates, &mut seen, &home);
 
     candidates
+}
+
+/// 桌面版自带的 Codex CLI 里先用的那个（macOS 新 bundle 优先，Windows 取最新的版本目录），
+/// 没装桌面版时为 `None`。给找不到独立 CLI 时的运行时命令兜底（#9850）。
+pub(crate) fn codex_desktop_cli() -> Option<PathBuf> {
+    codex_desktop_cli_in(&get_home_dir())
+}
+
+fn codex_desktop_cli_in(home: &Path) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    push_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), home);
+    candidates.into_iter().next()
 }
 
 /// 桌面版自带的 CLI。排在最后：装了独立 CLI 的人照旧先用独立的那个。
@@ -2290,27 +2323,137 @@ fn codex_model_catalog_from_specs(
     json!({ "models": entries })
 }
 
+/// 目录/归属判断里的虚拟模型识别：剥掉 `[1M]` 本地标记再比较，行内模型带标记时
+/// 不另立目录条目，也不影响虚拟项的补发。
+fn codex_model_is_auto_virtual(model: &str) -> bool {
+    crate::proxy::model_mapper::strip_one_m_suffix_for_upstream(model)
+        == crate::proxy::providers::copilot_auto::COPILOT_AUTO_VIRTUAL_MODEL_ID
+}
+
+fn codex_auto_virtual_spec() -> CodexCatalogModelSpec {
+    CodexCatalogModelSpec {
+        model: crate::proxy::providers::copilot_auto::COPILOT_AUTO_VIRTUAL_MODEL_ID.to_string(),
+        display_name: Some(
+            crate::proxy::providers::copilot_auto::COPILOT_AUTO_VIRTUAL_DISPLAY_NAME.to_string(),
+        ),
+        ..CodexCatalogModelSpec::default()
+    }
+}
+
+/// User-configured model catalogue plus the top-level Copilot model. Auto is included only
+/// when explicitly present in the model catalogue or selected as the top-level model; the
+/// account-specific capability gate is applied by the form when it builds that catalogue.
 fn codex_model_catalog_from_settings(
     settings: &Value,
     config_text: &str,
     profile: CodexCatalogToolProfile,
 ) -> Result<Option<Value>, AppError> {
-    let specs = codex_catalog_model_specs(settings);
+    let mut specs = codex_catalog_model_specs(settings);
+    let top_model = codex_top_level_model(config_text);
+    if let Some(ref model) = top_model {
+        if codex_model_is_auto_virtual(model)
+            && !specs.iter().any(|s| codex_model_is_auto_virtual(&s.model))
+        {
+            specs.insert(0, codex_auto_virtual_spec());
+        }
+    }
+    if matches!(profile, CodexCatalogToolProfile::Copilot) {
+        if let Some(ref model) = top_model {
+            if !codex_model_is_auto_virtual(model) && !specs.iter().any(|s| s.model == *model) {
+                specs.push(CodexCatalogModelSpec {
+                    model: model.clone(),
+                    ..CodexCatalogModelSpec::default()
+                });
+            }
+        }
+    }
     if specs.is_empty() {
         return Ok(None);
     }
     let mut catalog = codex_catalog_from_specs_for_row(&specs, config_text, profile)?;
+    let keep_official_speed_tiers = codex_card_keeps_official_speed_tiers(settings);
+    catalog["cc_switch_official_speed_tiers"] = json!(keep_official_speed_tiers);
     if let Some(model) = codex_card_auto_review_model(settings) {
         apply_codex_auto_review_model(&mut catalog, model);
     }
-    if codex_card_keeps_official_speed_tiers(settings) {
+    if keep_official_speed_tiers {
         apply_codex_official_speed_tiers(&mut catalog, config_text, profile);
+    }
+    if let Some(entries) = catalog.get_mut("models").and_then(Value::as_array_mut) {
+        apply_codex_per_model_tiers(entries, &specs, profile);
     }
     Ok(Some(catalog))
 }
 
-/// 卡上的「保留官方 Fast 档」（`modelCatalog.officialSpeedTiers`）。和自动审批模型一样只在
-/// 直连、路由下生效，聚合下不看。
+/// 模型列表里逐行设的 Fast / Lite（`modelCatalog.models[].fast` / `.lite`），覆盖旧版卡上的
+/// 「保留官方 Fast 档」和 Lite 的默认值（显式目录行默认不用 Lite），聚合下也生效。只在原生 Responses 下写进
+/// 目录：Chat / Anthropic 转换不认识这些字段。不论哪种格式都留 `cc_switch_*` 标记，编辑当前卡时
+/// 从 live 目录反向解析才还原得出用户的选择。
+fn apply_codex_per_model_tiers(
+    entries: &mut [Value],
+    specs: &[CodexCatalogModelSpec],
+    profile: CodexCatalogToolProfile,
+) {
+    let native = profile == CodexCatalogToolProfile::NativeResponses;
+    let official = if native && specs.iter().any(|spec| spec.fast == Some(true)) {
+        codex_openai_official_models()
+    } else {
+        Vec::new()
+    };
+    for (entry, spec) in entries.iter_mut().zip(specs) {
+        let Some(obj) = entry.as_object_mut() else {
+            continue;
+        };
+        if let Some(fast) = spec.fast {
+            obj.insert("cc_switch_fast".into(), json!(fast));
+        }
+        if let Some(lite) = spec.lite {
+            obj.insert("cc_switch_lite".into(), json!(lite));
+        }
+        if !native {
+            continue;
+        }
+        if let Some(fast) = spec.fast {
+            let (service_tiers, speed_tiers) = if fast {
+                codex_fast_tiers_for(&spec.model, &official)
+            } else {
+                (json!([]), json!([]))
+            };
+            obj.insert("service_tiers".into(), service_tiers);
+            obj.insert("additional_speed_tiers".into(), speed_tiers);
+        }
+        if let Some(lite) = spec.lite {
+            obj.insert("use_responses_lite".into(), json!(lite));
+        }
+    }
+}
+
+/// 打开 Fast 的行用哪套速度档：命中官方条目且官方带速度档时照搬官方的（同卡上的「保留官方
+/// Fast 档」），否则用 Codex 认的最小声明——`priority` 档，Codex 选 Fast 时据此发
+/// `service_tier = "priority"`。
+fn codex_fast_tiers_for(model: &str, official: &[Value]) -> (Value, Value) {
+    let non_empty = |value: Option<&Value>| {
+        value
+            .filter(|tiers| tiers.as_array().is_some_and(|tiers| !tiers.is_empty()))
+            .cloned()
+    };
+    if let Some(found) = find_codex_official_model(model, official) {
+        if let Some(service_tiers) = non_empty(found.get("service_tiers")) {
+            let speed_tiers =
+                non_empty(found.get("additional_speed_tiers")).unwrap_or_else(|| json!(["fast"]));
+            return (service_tiers, speed_tiers);
+        }
+    }
+    (
+        json!([{ "id": "priority", "name": "Fast", "description": "Faster responses" }]),
+        json!(["fast"]),
+    )
+}
+
+/// 旧版卡上的「保留官方 Fast 档」（`modelCatalog.officialSpeedTiers`）。界面已改成逐行的
+/// Fast（[`apply_codex_per_model_tiers`]）：表单打开旧卡时把它换成 GPT 行的 `fast: true`，
+/// 保存后就不再写这个键。没重新保存过的卡（含旧版设备同步来的）仍按它生成目录，和以前一样
+/// 只在直连、路由下生效；反向解析也照旧还原它，交给表单去换。
 fn codex_card_keeps_official_speed_tiers(settings: &Value) -> bool {
     settings
         .get("modelCatalog")
@@ -2704,20 +2847,24 @@ pub(crate) fn codex_single_model_catalog(
     Ok(catalog)
 }
 
-/// 一家第三方供应商发布的模型：行里的模型目录；没有配置目录时只有行的 `model`。
 fn codex_published_specs(settings: &Value, config_text: &str) -> Vec<CodexCatalogModelSpec> {
-    let specs = codex_catalog_model_specs(settings);
-    if !specs.is_empty() {
-        return specs;
-    }
-    codex_top_level_model(config_text)
-        .map(|model| {
-            vec![CodexCatalogModelSpec {
+    let mut specs = codex_catalog_model_specs(settings);
+    if let Some(model) = codex_top_level_model(config_text) {
+        if codex_model_is_auto_virtual(&model) {
+            if !specs
+                .iter()
+                .any(|spec| codex_model_is_auto_virtual(&spec.model))
+            {
+                specs.insert(0, codex_auto_virtual_spec());
+            }
+        } else if specs.is_empty() {
+            specs.push(CodexCatalogModelSpec {
                 model,
                 ..CodexCatalogModelSpec::default()
-            }]
-        })
-        .unwrap_or_default()
+            });
+        }
+    }
+    specs
 }
 
 /// Stack 模型用：一家第三方供应商发布的模型名（按目录顺序）。`config_text` 是行里的
@@ -2735,6 +2882,7 @@ pub(crate) struct CodexCatalogRow<'a> {
     /// 这一家归一化后的配置（`CodexProjection::catalog_input_text`）：地址、模型名、窗口。
     pub config_text: &'a str,
     /// 这一家自己的工具 profile：各家的请求走各自的转换，目录要和转换对得上。
+    /// Auto appears here only when selected and published in the provider's configured catalogue.
     pub profile: CodexCatalogToolProfile,
 }
 
@@ -2797,6 +2945,12 @@ pub(crate) fn plan_codex_stack_catalog(
     stack: &[CodexStackCatalogMember<'_>],
     classic_subagents: bool,
 ) -> Result<Value, AppError> {
+    let route_speed_tiers = match &route {
+        CodexStackRoute::ThirdParty(row) => {
+            Some(codex_card_keeps_official_speed_tiers(row.settings))
+        }
+        CodexStackRoute::Official { .. } => None,
+    };
     let mut entries = match route {
         CodexStackRoute::ThirdParty(row) => {
             let mut rows = codex_stack_third_party_rows(&row)?;
@@ -2877,7 +3031,11 @@ pub(crate) fn plan_codex_stack_catalog(
             }
         }
     }
-    Ok(json!({ "models": entries }))
+    let mut catalog = json!({ "models": entries });
+    if let Some(keep) = route_speed_tiers {
+        catalog["cc_switch_official_speed_tiers"] = json!(keep);
+    }
+    Ok(catalog)
 }
 
 /// Codex 按目录行的 `multi_agent_version` 决定子 agent 用哪套工具（codex-rs
@@ -2910,6 +3068,7 @@ pub(crate) fn codex_stack_third_party_rows(
         sink_row_windows(entry, &windows, true);
     }
     apply_codex_responses_lite(&mut entries, &specs, row.profile, follows_codex_default);
+    apply_codex_per_model_tiers(&mut entries, &specs, row.profile);
     Ok(entries)
 }
 
@@ -3200,10 +3359,11 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                 {
                     restored["displayName"] = json!(name);
                 }
-                official_speed_tiers |= entry
-                    .get("additional_speed_tiers")
-                    .and_then(Value::as_array)
-                    .is_some_and(|tiers| !tiers.is_empty());
+                official_speed_tiers |= entry.get("cc_switch_fast").is_none()
+                    && entry
+                        .get("additional_speed_tiers")
+                        .and_then(Value::as_array)
+                        .is_some_and(|tiers| !tiers.is_empty());
                 // Compare effort IDs, not descriptions: wording changes in the official
                 // catalog must not become sticky user overrides on recovery.
                 let efforts = |row: &Value| {
@@ -3228,6 +3388,12 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                         restored["defaultReasoningLevel"] = json!(default);
                     }
                 }
+                if let Some(lite) = entry.get("cc_switch_lite").and_then(Value::as_bool) {
+                    restored["lite"] = json!(lite);
+                }
+                if let Some(fast) = entry.get("cc_switch_fast").and_then(Value::as_bool) {
+                    restored["fast"] = json!(fast);
+                }
                 entries.push(restored);
                 continue;
             }
@@ -3235,6 +3401,12 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
 
         let mut obj = serde_json::Map::new();
         obj.insert("model".to_string(), json!(model));
+        if let Some(lite) = entry.get("cc_switch_lite").and_then(Value::as_bool) {
+            obj.insert("lite".into(), json!(lite));
+        }
+        if let Some(fast) = entry.get("cc_switch_fast").and_then(Value::as_bool) {
+            obj.insert("fast".into(), json!(fast));
+        }
 
         if let Some(display_name) = entry
             .get("display_name")
@@ -3305,7 +3477,11 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
     if let Some(model) = auto_review {
         simplified["autoReviewModel"] = json!(model);
     }
-    if official_speed_tiers {
+    if catalog
+        .get("cc_switch_official_speed_tiers")
+        .and_then(Value::as_bool)
+        .unwrap_or(official_speed_tiers)
+    {
         simplified["officialSpeedTiers"] = json!(true);
     }
     Some(simplified)

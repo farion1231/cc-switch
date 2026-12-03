@@ -317,6 +317,10 @@ pub fn responses_request_to_anthropic(
     let adaptive_by_default = crate::proxy::thinking_optimizer::adaptive_thinking_is_default(model);
     let cannot_disable_thinking =
         crate::proxy::thinking_optimizer::thinking_cannot_be_disabled(model);
+    // Opus 5.5 / Sonnet 5.5 / Fable 5.2 reject `disabled` but accept a tool turn the
+    // model answered without thinking, so unsigned tool history keeps adaptive thinking.
+    let thinking_history_is_valid = thinking_history_is_valid
+        || crate::proxy::thinking_optimizer::accepts_unsigned_tool_history(model);
 
     // max_output_tokens → max_tokens (required)
     let max_tokens = body
@@ -351,7 +355,7 @@ pub fn responses_request_to_anthropic(
         if let Some(effort) = reasoning_effort.and_then(codex_effort_to_anthropic) {
             result["output_config"] = json!({ "effort": effort });
         } else if explicitly_disabled && cannot_disable_thinking {
-            // Fable/Mythos cannot turn thinking off. `low` is the closest safe
+            // These models cannot turn thinking off. `low` is the closest safe
             // representation of Codex's explicit `none` request.
             result["output_config"] = json!({ "effort": "low" });
         }
@@ -1723,6 +1727,76 @@ mod tests {
     }
 
     #[test]
+    fn test_request_additional_tools_carrier_lifted_not_a_message() {
+        // Regression lock for the Anthropic converter (#7454): before the
+        // carrier lift, the Anthropic conversion silently dropped every
+        // carried tool. The replay passed at merge time but nothing locked it.
+        let input = json!({
+            "model": "claude",
+            "max_output_tokens": 100,
+            "input": [
+                {
+                    "type": "additional_tools",
+                    "id": "at_a8d5b9f5",
+                    "role": "developer",
+                    "tools": [
+                        {
+                            "type": "namespace",
+                            "name": "functions",
+                            "description": "",
+                            "tools": [
+                                {
+                                    "type": "function",
+                                    "name": "exec_command",
+                                    "description": "Run a shell command.",
+                                    "strict": false,
+                                    "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}, "required": ["cmd"]}
+                                }
+                            ]
+                        },
+                        {
+                            "type": "function",
+                            "name": "wait",
+                            "description": "Waits on a yielded exec cell.",
+                            "strict": false,
+                            "parameters": {"type": "object", "properties": {"cell_id": {"type": "string"}}, "required": ["cell_id"]}
+                        }
+                    ]
+                },
+                {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "You are Codex, a coding agent."}]},
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}
+            ]
+        });
+
+        let result = responses_request_to_anthropic(input, 4096).unwrap();
+
+        // The carrier is not a message: only the user role is emitted with
+        // real content, and the developer instruction hoists to the system.
+        let messages = result["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 1, "carrier must not become a message");
+        assert_eq!(messages[0]["role"], "user");
+        assert!(
+            messages[0].get("content").is_some_and(|c| !c.is_null()),
+            "message lost its content: {messages:?}"
+        );
+        assert_eq!(result["system"], "You are Codex, a coding agent.");
+
+        // The carried tools must reach the Anthropic upstream.
+        let tools = result["tools"]
+            .as_array()
+            .expect("carrier tools must be lifted");
+        let names: Vec<&str> = tools
+            .iter()
+            .filter_map(|t| t.get("name").and_then(|n| n.as_str()))
+            .collect();
+        assert!(
+            names.contains(&"functions__exec_command"),
+            "namespace-flattened tool missing: {names:?}"
+        );
+        assert!(names.contains(&"wait"), "{names:?}");
+    }
+
+    #[test]
     fn test_request_no_instructions_no_system() {
         let input = json!({
             "model": "claude",
@@ -2279,6 +2353,62 @@ mod tests {
         let paired_assistant = &messages[messages.len() - 2];
         assert_eq!(paired_assistant["role"], "assistant");
         assert_eq!(paired_assistant["content"][0]["type"], "tool_use");
+    }
+
+    #[test]
+    fn test_unsigned_tool_history_keeps_adaptive_thinking_on_models_that_cannot_disable_it() {
+        // #9943: Opus 5.5 / Sonnet 5.5 400 on `thinking: disabled`, and Codex tool turns
+        // replayed without a signed thinking block used to fall back to exactly that.
+        // #10070: Fable 5.2 was rejected locally instead of reaching the upstream.
+        for model in [
+            "claude-opus-5-5",
+            "claude-opus-5-5[1m]",
+            "claude-sonnet-5-5",
+            "claude-fable-5-2",
+        ] {
+            let input = json!({
+                "model": model,
+                "max_output_tokens": 4096,
+                "temperature": 0.5,
+                "reasoning": { "effort": "high" },
+                "tools": [{ "type": "function", "name": "Read", "parameters": {"type": "object"} }],
+                "input": [
+                    { "role": "user", "content": "read the file" },
+                    { "type": "function_call", "call_id": "c1", "name": "Read", "arguments": "{}" },
+                    { "type": "function_call_output", "call_id": "c1", "output": "ok" }
+                ]
+            });
+
+            let result = responses_request_to_anthropic(input, 4096).unwrap();
+
+            assert_eq!(
+                result["thinking"],
+                json!({ "type": "adaptive" }),
+                "model={model}"
+            );
+            assert_eq!(result["output_config"]["effort"], "high", "model={model}");
+            assert!(result.get("temperature").is_none(), "model={model}");
+            let messages = result["messages"].as_array().unwrap();
+            assert_eq!(
+                messages[messages.len() - 2]["content"][0]["type"],
+                "tool_use"
+            );
+        }
+    }
+
+    #[test]
+    fn test_explicit_none_effort_keeps_adaptive_thinking_on_opus_5_5() {
+        let input = json!({
+            "model": "claude-opus-5-5",
+            "max_output_tokens": 4096,
+            "reasoning": { "effort": "none" },
+            "input": [{ "role": "user", "content": "hi" }]
+        });
+
+        let result = responses_request_to_anthropic(input, 4096).unwrap();
+
+        assert_eq!(result["thinking"]["type"], "adaptive");
+        assert_eq!(result["output_config"]["effort"], "low");
     }
 
     #[test]
@@ -3110,15 +3240,16 @@ data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usa
     }
 
     #[test]
-    fn test_anthropic_sse_aggregation_missing_message_start_errors() {
-        let sse = "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n";
-        assert!(anthropic_sse_to_message_value(sse).is_err());
-    }
+    fn test_anthropic_sse_aggregation_errors() {
+        for (case, stream) in [
+            ("test_anthropic_sse_aggregation_missing_message_start_errors", "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"),
+            ("test_anthropic_sse_aggregation_error_event_errors", "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"overloaded\"}}\n\n"),
+            ("test_anthropic_sse_aggregation_truncated_without_output_errors", "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"content\":[]}}\n\n"),
+        ] {
+            let sse = stream;
+            assert!(anthropic_sse_to_message_value(sse).is_err(), "{case}");
 
-    #[test]
-    fn test_anthropic_sse_aggregation_error_event_errors() {
-        let sse = "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"overloaded\"}}\n\n";
-        assert!(anthropic_sse_to_message_value(sse).is_err());
+        }
     }
 
     #[test]
@@ -3145,13 +3276,6 @@ data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":
             response["incomplete_details"]["reason"],
             "max_output_tokens"
         );
-    }
-
-    #[test]
-    fn test_anthropic_sse_aggregation_truncated_without_output_errors() {
-        let sse =
-            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"content\":[]}}\n\n";
-        assert!(anthropic_sse_to_message_value(sse).is_err());
     }
 
     #[test]

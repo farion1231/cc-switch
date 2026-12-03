@@ -40,6 +40,7 @@ import {
   detectCodingPlanProvider,
 } from "@/config/codingPlanProviders";
 import { appHas } from "@/config/appSpecs";
+import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 
 const API_FORMAT_LABELS: Record<
   NonNullable<DeepLinkImportRequest["apiFormat"]>,
@@ -72,8 +73,6 @@ async function loadLinkIcon(url: string): Promise<string | undefined> {
  * 一直是写进去的，初始值保持打开；切换式应用和提示词默认关闭。
  */
 function initialActivation(request: DeepLinkImportRequest): boolean {
-  // Antigravity 的卡没有「启用」，只导入（后端同样忽略 enabled）
-  if (request.resource === "provider" && request.app === "agy") return false;
   if (
     request.resource === "provider" &&
     request.app &&
@@ -150,10 +149,12 @@ export function DeepLinkImportDialog() {
         try {
           next = await deeplinkApi.mergeDeeplinkConfig(incoming);
         } catch (error) {
+          if (disposed) return false;
           console.error("Failed to merge config:", error);
           toast.error(tRef.current("deeplink.configMergeError"), {
             description: error instanceof Error ? error.message : String(error),
           });
+          return true;
         }
       }
       if (disposed) return false;
@@ -250,10 +251,11 @@ export function DeepLinkImportDialog() {
         await queryClient.invalidateQueries({
           queryKey: ["providers", request.app],
         });
+        // 累加式应用导入时可能直接写进了客户端文件：「已添加」分组要跟着重读
+        if (request.app && appHas(request.app, "additive")) {
+          await refreshAdditiveLiveState(queryClient, request.app);
+        }
         if (request.app === "opencode") {
-          await queryClient.invalidateQueries({
-            queryKey: ["opencodeLiveProviderIds"],
-          });
           await queryClient.invalidateQueries({
             queryKey: ["opencode", "runtime-models"],
           });
@@ -474,8 +476,8 @@ export function DeepLinkImportDialog() {
                     <div className="font-medium text-sm text-fg-2">
                       {t("deeplink.app")}
                     </div>
-                    <div className="col-span-2 text-sm font-medium capitalize">
-                      {request.app}
+                    <div className="col-span-2 text-sm font-medium">
+                      {request.app ? getAppLabel(request.app) : null}
                     </div>
                   </div>
 
@@ -870,18 +872,40 @@ export function DeepLinkImportDialog() {
 
                       {/* Usage Base URL (if different from provider) */}
                       {request.usageBaseUrl &&
-                        request.usageBaseUrl !== request.endpoint && (
-                          <div className="grid grid-cols-3 items-center gap-4">
-                            <div className="font-medium text-sm text-fg-2">
-                              {t("deeplink.usageBaseUrl", {
-                                defaultValue: "用量查询地址",
-                              })}
+                        request.usageBaseUrl.trim() !==
+                          request.endpoint?.trim() &&
+                        (() => {
+                          const trimmedUsageBaseUrl =
+                            request.usageBaseUrl.trim();
+                          const usageBaseUrlRisk =
+                            classifyEndpoint(trimmedUsageBaseUrl);
+                          return (
+                            <div className="grid grid-cols-3 items-start gap-4">
+                              <div className="font-medium text-sm text-fg-2 pt-0.5">
+                                {t("deeplink.usageBaseUrl", {
+                                  defaultValue: "用量查询地址",
+                                })}
+                              </div>
+                              <div
+                                className={`col-span-2 text-sm break-all ${
+                                  usageBaseUrlRisk
+                                    ? "text-warning-text font-semibold"
+                                    : ""
+                                }`}
+                              >
+                                {usageBaseUrlRisk && (
+                                  <span aria-hidden="true">⚠ </span>
+                                )}
+                                {trimmedUsageBaseUrl}
+                                {usageBaseUrlRisk && (
+                                  <div className="text-xs font-normal mt-0.5">
+                                    {t(riskI18nKey(usageBaseUrlRisk))}
+                                  </div>
+                                )}
+                              </div>
                             </div>
-                            <div className="col-span-2 text-sm break-all">
-                              {request.usageBaseUrl}
-                            </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                       {/* Usage Access Token (if present) */}
                       {request.usageAccessToken && (
@@ -933,41 +957,38 @@ export function DeepLinkImportDialog() {
                     </div>
                   )}
 
-                  {/* Antigravity 的卡没有「启用」，只导入，不给这个开关 */}
-                  {request.app !== "agy" && (
-                    <>
-                      {/*
+                  <>
+                    {/*
                         导入后是否立即生效由用户决定，链接里的 enabled 只是初始值。切换式应用打开后
                         会立即切到这家，客户端流量随之改走链接里的地址，所以打开时要给出提示。
                       */}
-                      <div className="flex items-center justify-between gap-4 pt-2 border-t border-border">
-                        <label
-                          htmlFor="deeplink-activate-after-import"
-                          className="text-sm font-medium"
-                        >
-                          {request.app && appHas(request.app, "additive")
-                            ? request.app === "pi"
-                              ? t("deeplink.enableInPiAfterImport")
-                              : t("deeplink.addToAppAfterImport", {
-                                  app: getAppLabel(request.app),
-                                })
-                            : t("deeplink.switchAfterImport")}
-                        </label>
-                        <Switch
-                          id="deeplink-activate-after-import"
-                          checked={activateAfterImport}
-                          onCheckedChange={setActivateAfterImport}
-                        />
-                      </div>
-                      {activateAfterImport &&
-                        !(request.app && appHas(request.app, "additive")) && (
-                          <div className="text-warning-text text-sm flex items-start gap-2">
-                            <span aria-hidden="true">⚠️</span>
-                            <span>{t("deeplink.providerEnabledWarning")}</span>
-                          </div>
-                        )}
-                    </>
-                  )}
+                    <div className="flex items-center justify-between gap-4 pt-2 border-t border-border">
+                      <label
+                        htmlFor="deeplink-activate-after-import"
+                        className="text-sm font-medium"
+                      >
+                        {request.app && appHas(request.app, "additive")
+                          ? request.app === "pi"
+                            ? t("deeplink.enableInPiAfterImport")
+                            : t("deeplink.addToAppAfterImport", {
+                                app: getAppLabel(request.app),
+                              })
+                          : t("deeplink.switchAfterImport")}
+                      </label>
+                      <Switch
+                        id="deeplink-activate-after-import"
+                        checked={activateAfterImport}
+                        onCheckedChange={setActivateAfterImport}
+                      />
+                    </div>
+                    {activateAfterImport &&
+                      !(request.app && appHas(request.app, "additive")) && (
+                        <div className="text-warning-text text-sm flex items-start gap-2">
+                          <span aria-hidden="true">⚠️</span>
+                          <span>{t("deeplink.providerEnabledWarning")}</span>
+                        </div>
+                      )}
+                  </>
 
                   {/* Warning */}
                   <div className="rounded-lg bg-warning-soft p-3 text-sm text-warning-text">

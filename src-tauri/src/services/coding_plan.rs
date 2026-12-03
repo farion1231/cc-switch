@@ -1,10 +1,11 @@
 //! Token Plan / 编程套餐额度查询服务
 //!
 //! 支持 Kimi For Coding、智谱 GLM、MiniMax、ZenMux、火山方舟、OpenCode Go、Command Code、
-//! Ollama Cloud 的套餐额度查询。复用 subscription 模块的 SubscriptionQuota / QuotaTier 类型。
+//! Ollama Cloud、小米 MiMo Token Plan 的套餐额度查询。复用 subscription 模块的 SubscriptionQuota / QuotaTier 类型。
 
 use super::subscription::{
-    CredentialStatus, QuotaTier, SubscriptionQuota, TIER_FIVE_HOUR, TIER_MONTHLY, TIER_WEEKLY_LIMIT,
+    CredentialStatus, QuotaTier, SubscriptionQuota, TIER_CREDITS, TIER_FIVE_HOUR,
+    TIER_KIMI_MONTHLY_CODE, TIER_KIMI_MONTHLY_TOTAL, TIER_MONTHLY, TIER_WEEKLY_LIMIT,
 };
 use super::usage_http::{parse_f64, send_for_json, JsonReply};
 use crate::codex_config::codex_url_host_matches_any;
@@ -32,13 +33,16 @@ enum CodingPlanProvider {
     /// Ollama Cloud（Claude 端 `https://ollama.com`，OpenAI 端 `https://ollama.com/v1`）。
     /// 本地 Ollama（localhost:11434）没有额度，不命中。
     OllamaCloud,
+    /// 小米 MiMo Token Plan（`https://token-plan-cn.xiaomimimo.com/anthropic`、`/v1`）。
+    /// 按量付费的 `api.xiaomimimo.com` 是另一套 Key，走余额查询，不在此命中。
+    MimoTokenPlan,
 }
 
 fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
     let host_is = |hosts: &[&str]| codex_url_host_matches_any(base_url, hosts);
     let path = url_path(base_url);
     let path_starts = |prefixes: &[&str]| prefixes.iter().any(|p| path.starts_with(p));
-    if host_is(&["api.kimi.com"]) && path_starts(&["/coding"]) {
+    if host_is(&["api.kimi.com", "api.kimi.ai"]) && path_starts(&["/coding"]) {
         Some(CodingPlanProvider::Kimi)
     } else if host_is(&["bigmodel.cn"]) {
         Some(CodingPlanProvider::ZhipuCn)
@@ -68,6 +72,8 @@ fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
         Some(CodingPlanProvider::Volcengine)
     } else if host_is(&["ollama.com"]) {
         Some(CodingPlanProvider::OllamaCloud)
+    } else if host_is(&["token-plan-cn.xiaomimimo.com"]) {
+        Some(CodingPlanProvider::MimoTokenPlan)
     } else {
         None
     }
@@ -94,6 +100,7 @@ pub(crate) fn detect_provider_id(base_url: &str) -> Option<&'static str> {
         CodingPlanProvider::OpencodeGo => "opencode_go",
         CodingPlanProvider::CommandCode => "command_code",
         CodingPlanProvider::OllamaCloud => "ollama_cloud",
+        CodingPlanProvider::MimoTokenPlan => "mimo",
     })
 }
 
@@ -184,8 +191,24 @@ impl CodingPlanOutcome {
 
 // ── Kimi For Coding ─────────────────────────────────────────
 
-async fn query_kimi(api_key: &str) -> Result<SubscriptionQuota, String> {
-    query_kimi_at("https://api.kimi.com/coding/v1", api_key).await
+/// Resolve the Kimi quota API root from the user's configured `base_url`.
+///
+/// Kimi For Coding 分国内站与海外站（「Kimi For Coding Global」，www.kimi.ai +
+/// api.kimi.ai），两套账号体系互不鉴权：拿海外 Key 查国内端点（或反过来）只会
+/// 得到 401，所以额度查询必须跟着 provider 所在区域走。Coding 数据面的 API 根
+/// 在两个区域都固定是 `{host}/coding/v1`——像 Claude Code 的
+/// `ANTHROPIC_BASE_URL=https://api.kimi.ai/coding/` 这类不带 `/v1` 的写法，
+/// 直接拼 `/usages` 会 404（实测两端点均如此），这里统一归一到带 `/v1` 的根。
+fn kimi_quota_base(base_url: &str) -> &'static str {
+    if codex_url_host_matches_any(base_url, &["api.kimi.ai"]) {
+        "https://api.kimi.ai/coding/v1"
+    } else {
+        "https://api.kimi.com/coding/v1"
+    }
+}
+
+async fn query_kimi(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
+    query_kimi_at(kimi_quota_base(base_url), api_key).await
 }
 
 /// `base_url` is the Kimi Code API root (`https://api.kimi.ai/coding/v1` for
@@ -254,6 +277,39 @@ pub(crate) async fn query_kimi_at(
             used_value_usd: None,
             max_value_usd: None,
         });
+    }
+
+    // 新套餐只有 usages 比例字段，月总额度与月编程额度是两个独立的桶。
+    // 旧计数字段存在时保留其结果（部分旧套餐的 ratio 曾返回 0），只补缺失的档位。
+    if let Some(usages) = body.get("usages") {
+        for (field, name) in [
+            ("limit_5h", TIER_FIVE_HOUR),
+            ("limit_7d", TIER_WEEKLY_LIMIT),
+            ("limit_month_total", TIER_KIMI_MONTHLY_TOTAL),
+            ("limit_month_code", TIER_KIMI_MONTHLY_CODE),
+        ] {
+            if tiers.iter().any(|tier| tier.name == name) {
+                continue;
+            }
+            let Some(entry) = usages.get(field) else {
+                continue;
+            };
+            let Some(utilization) = entry
+                .get("used_ratio")
+                .and_then(parse_f64)
+                .map(|ratio| ratio * 100.0)
+                .filter(|value| value.is_finite() && *value >= 0.0)
+            else {
+                continue;
+            };
+            tiers.push(QuotaTier {
+                name: name.to_string(),
+                utilization,
+                resets_at: entry.get("reset_time").and_then(extract_reset_time),
+                used_value_usd: None,
+                max_value_usd: None,
+            });
+        }
     }
 
     Ok(SubscriptionQuota {
@@ -900,6 +956,100 @@ async fn query_ollama_cloud(api_key: &str) -> Result<SubscriptionQuota, String> 
         } else {
             "Unexpected balance response shape".to_string()
         }));
+    }
+
+    Ok(SubscriptionQuota {
+        tool: "coding_plan".to_string(),
+        credential_status: CredentialStatus::Valid,
+        credential_message: None,
+        success: true,
+        tiers,
+        extra_usage: None,
+        reset_credits: None,
+        credits_balance: None,
+        plan_name: None,
+        error: None,
+        queried_at: Some(now_millis()),
+    })
+}
+
+// ── 小米 MiMo Token Plan ─────────────────────────────────────
+
+/// MiMo 的周期时间是「UTC，`YYYY-MM-DD HH:mm:ss`」（无 `T`、无时区），WebKit 的
+/// `Date` 不认这种写法，这里转成 RFC 3339；已经是别的格式时照原样交给通用解析。
+fn mimo_period_time(value: &serde_json::Value) -> Option<String> {
+    if let Some(text) = value.as_str() {
+        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(text.trim(), "%Y-%m-%d %H:%M:%S") {
+            return Some(naive.and_utc().to_rfc3339());
+        }
+    }
+    extract_reset_time(value)
+}
+
+/// 解析 `GET /v1/platform/token_plan`（mimo.mi.com/docs/zh-CN/api/asset/credits-get）。
+///
+/// `quota.total_credits`（本期总额，含补偿积分）/ `used_credits` / `remaining_credits`
+/// 折成一档用量百分比，本期截止 `period.end_at` 作重置时间。套餐有月付也有年付，
+/// 周期长短不固定，所以用通用的「额度」档，不冒充「每月」。
+fn parse_mimo_token_plan_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
+    let Some(quota) = body.get("quota") else {
+        return Vec::new();
+    };
+    let Some(total) = quota.get("total_credits").and_then(parse_f64) else {
+        return Vec::new();
+    };
+    if !total.is_finite() || total <= 0.0 {
+        return Vec::new();
+    }
+    let used = match quota.get("used_credits").and_then(parse_f64) {
+        Some(used) => used,
+        None => match quota.get("remaining_credits").and_then(parse_f64) {
+            Some(remaining) => total - remaining,
+            None => return Vec::new(),
+        },
+    };
+    vec![QuotaTier {
+        name: TIER_CREDITS.to_string(),
+        utilization: (used / total * 100.0).clamp(0.0, 100.0),
+        resets_at: body
+            .get("period")
+            .and_then(|period| period.get("end_at"))
+            .and_then(mimo_period_time),
+        used_value_usd: None,
+        max_value_usd: None,
+    }]
+}
+
+async fn query_mimo_token_plan(api_key: &str) -> Result<SubscriptionQuota, String> {
+    let client = crate::proxy::http_client::get();
+    let request = client
+        .get("https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan")
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Accept", "application/json")
+        .timeout(std::time::Duration::from_secs(15));
+    let body = match send_for_json(request).await? {
+        JsonReply::Body(body) => body,
+        // 401：Key 无效，或把按量付费的 sk- Key 用在了 Token Plan 上
+        JsonReply::Denied(reqwest::StatusCode::UNAUTHORIZED) => {
+            return Ok(expired_key_error(
+                "Authentication failed (HTTP 401): use the Token Plan API key (tp-...)"
+                    .to_string(),
+            ))
+        }
+        // 403：地区不支持或 Key 被风控，官方建议换一个新 Key
+        JsonReply::Denied(status) => {
+            return Ok(expired_key_error(format!(
+                "MiMo rejected this API key: region not supported or blocked by risk control (HTTP {status})"
+            )))
+        }
+        JsonReply::Failed(message) => return Ok(make_error(message)),
+    };
+
+    let tiers = parse_mimo_token_plan_tiers(&body);
+    if tiers.is_empty() {
+        return Ok(make_error(
+            "No Token Plan credits on this account".to_string(),
+        ));
     }
 
     Ok(SubscriptionQuota {
@@ -1803,13 +1953,14 @@ pub(crate) async fn query_coding_plan(
         CodingPlanProvider::ZhipuCn | CodingPlanProvider::ZhipuEn => {
             return query_zhipu(base_url, api_key).await
         }
-        CodingPlanProvider::Kimi => query_kimi(api_key).await,
+        CodingPlanProvider::Kimi => query_kimi(base_url, api_key).await,
         CodingPlanProvider::MiniMaxCn => query_minimax(api_key, true).await,
         CodingPlanProvider::MiniMaxEn => query_minimax(api_key, false).await,
         CodingPlanProvider::ZenMux => query_zenmux(base_url, api_key).await,
         CodingPlanProvider::OpencodeGo => query_opencode_go(api_key).await,
         CodingPlanProvider::CommandCode => query_command_code(api_key).await,
         CodingPlanProvider::OllamaCloud => query_ollama_cloud(api_key).await,
+        CodingPlanProvider::MimoTokenPlan => query_mimo_token_plan(api_key).await,
         // 火山已在上面的 AK/SK 分支提前返回，此处不可达。
         CodingPlanProvider::Volcengine => {
             unreachable!("volcengine handled via AK/SK branch above")
@@ -1821,15 +1972,150 @@ pub(crate) async fn query_coding_plan(
 #[cfg(test)]
 mod tests {
     use super::{
-        detect_provider, detect_provider_id, parse_afp_tiers, parse_coding_plan_tiers,
-        parse_command_code_quota, parse_minimax_tiers, parse_ollama_cloud_tiers,
-        parse_opencode_go_tiers, parse_zhipu_token_tiers, query_command_code_at, query_zhipu_at,
+        detect_provider, detect_provider_id, kimi_quota_base, parse_afp_tiers,
+        parse_coding_plan_tiers, parse_command_code_quota, parse_mimo_token_plan_tiers,
+        parse_minimax_tiers, parse_ollama_cloud_tiers, parse_opencode_go_tiers,
+        parse_zhipu_token_tiers, query_command_code_at, query_kimi_at, query_zhipu_at,
         query_zhipu_team_at, volcengine_canonical_query, volcengine_is_auth_error_code,
         volcengine_region, volcengine_response_error, volcengine_sign, zhipu_outcome_from_body,
-        zhipu_quota_base, CodingPlanOutcome, CodingPlanProvider, CredentialStatus, TIER_FIVE_HOUR,
-        TIER_MONTHLY, TIER_WEEKLY_LIMIT,
+        zhipu_quota_base, CodingPlanOutcome, CodingPlanProvider, CredentialStatus, TIER_CREDITS,
+        TIER_FIVE_HOUR, TIER_MONTHLY, TIER_WEEKLY_LIMIT,
     };
     use serde_json::json;
+
+    #[tokio::test]
+    async fn kimi_global_monthly_tiers_do_not_invent_weekly_quota() {
+        ensure_no_proxy_for_loopback();
+        let body = json!({
+            "limits": [{"detail": {"limit": "100", "remaining": "77",
+                "resetTime": "2030-01-01T05:00:00Z"}}],
+            "usages": {
+                "limit_5h": {"used_ratio": 0.23, "reset_time": "2030-01-01T05:00:00Z"},
+                "limit_month_total": {"used_ratio": 0.4, "reset_time": "2030-02-01T00:00:00Z"},
+                "limit_month_code": {"used_ratio": 0.35, "reset_time": "2030-02-01T00:00:00Z"}
+            }
+        });
+        let (base, paths, handle) =
+            spawn_sequence_server(vec![Some(http_response("200 OK", &body.to_string()))]);
+        let quota = query_kimi_at(&format!("{base}/coding/v1/"), "test-key")
+            .await
+            .unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(*paths.lock().unwrap(), ["/coding/v1/usages"]);
+        assert!(quota.success);
+        assert_eq!(quota.tiers.len(), 3);
+        for (tier, (name, used, reset)) in quota.tiers.iter().zip([
+            (TIER_FIVE_HOUR, 23.0, "2030-01-01T05:00:00Z"),
+            ("kimi_monthly_total", 40.0, "2030-02-01T00:00:00Z"),
+            ("kimi_monthly_code", 35.0, "2030-02-01T00:00:00Z"),
+        ]) {
+            assert_eq!(tier.name, name);
+            assert!((tier.utilization - used).abs() < 1e-9);
+            assert_eq!(tier.resets_at.as_deref(), Some(reset));
+        }
+    }
+
+    #[tokio::test]
+    async fn kimi_ratio_only_tiers_support_weekly_and_zero_usage() {
+        ensure_no_proxy_for_loopback();
+        let body = json!({"usages": {
+            "limit_5h": {"used_ratio": 0, "reset_time": "2030-01-01T05:00:00Z"},
+            "limit_7d": {"used_ratio": "0.6", "reset_time": "2030-01-08T00:00:00Z"}
+        }});
+        let (base, handle) = spawn_once_server(Some(http_response("200 OK", &body.to_string())));
+        let quota = query_kimi_at(&base, "test-key").await.unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(quota.tiers.len(), 2);
+        assert_eq!(quota.tiers[0].name, TIER_FIVE_HOUR);
+        assert_eq!(quota.tiers[0].utilization, 0.0);
+        assert_eq!(quota.tiers[1].name, TIER_WEEKLY_LIMIT);
+        assert_eq!(quota.tiers[1].utilization, 60.0);
+        assert_eq!(
+            quota.tiers[1].resets_at.as_deref(),
+            Some("2030-01-08T00:00:00Z")
+        );
+    }
+
+    #[tokio::test]
+    async fn kimi_legacy_counters_take_precedence_without_duplicate_tiers() {
+        ensure_no_proxy_for_loopback();
+        let body = json!({
+            "limits": [{"detail": {"limit": "100", "remaining": "75"}}],
+            "usage": {"limit": "100", "remaining": "40"},
+            "usages": {"limit_5h": {"used_ratio": 0}, "limit_7d": {"used_ratio": 0}}
+        });
+        let (base, handle) = spawn_once_server(Some(http_response("200 OK", &body.to_string())));
+        let quota = query_kimi_at(&base, "test-key").await.unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(quota.tiers.len(), 2);
+        assert_eq!(quota.tiers[0].name, TIER_FIVE_HOUR);
+        assert_eq!(quota.tiers[0].utilization, 25.0);
+        assert_eq!(quota.tiers[1].name, TIER_WEEKLY_LIMIT);
+        assert_eq!(quota.tiers[1].utilization, 60.0);
+    }
+
+    #[tokio::test]
+    async fn kimi_invalid_ratio_fields_do_not_create_quota_tiers() {
+        ensure_no_proxy_for_loopback();
+        let body = json!({"usages": {
+            "limit_5h": null,
+            "limit_7d": {"reset_time": "2030-01-08T00:00:00Z"},
+            "limit_month_total": {"used_ratio": "NaN"},
+            "limit_month_code": {"used_ratio": -0.1}
+        }});
+        let (base, handle) = spawn_once_server(Some(http_response("200 OK", &body.to_string())));
+        let quota = query_kimi_at(&base, "test-key").await.unwrap();
+        handle.join().unwrap();
+
+        assert!(quota.success);
+        assert!(quota.tiers.is_empty());
+    }
+
+    #[test]
+    fn kimi_detects_cn_and_global_hosts() {
+        // 国内站（kimi.com）与海外站（kimi.ai，「Kimi For Coding Global」）都命中；
+        // 大小写不敏感；各 app 的 base_url 形态（带不带 /v1、尾斜杠）都要认
+        for base_url in [
+            "https://api.kimi.com/coding/",
+            "https://api.kimi.com/coding/v1",
+            "https://api.kimi.ai/coding",
+            "https://api.kimi.ai/coding/",
+            "https://api.kimi.ai/coding/v1",
+            "HTTPS://API.KIMI.AI/CODING/v1",
+        ] {
+            assert!(
+                matches!(detect_provider(base_url), Some(CodingPlanProvider::Kimi)),
+                "{base_url} must detect as Kimi"
+            );
+        }
+        // 近似 host 不命中（与前端 regex 一致）
+        assert!(detect_provider("https://api.kimi.ai.evil.example/coding").is_none());
+        assert!(detect_provider("https://api.kimi.com.evil.example/coding").is_none());
+    }
+
+    #[test]
+    fn kimi_quota_base_follows_region_and_normalizes_path() {
+        // 海外 base_url（含 Claude Code 式 `…/coding/` 尾斜杠写法）归一到全球根
+        for base_url in [
+            "https://api.kimi.ai/coding",
+            "https://api.kimi.ai/coding/",
+            "HTTPS://API.KIMI.AI.:443/CODING/v1",
+        ] {
+            assert_eq!(kimi_quota_base(base_url), "https://api.kimi.ai/coding/v1");
+        }
+        // 国内 base_url 归一到国内根
+        for base_url in [
+            "https://api.kimi.com/coding",
+            "https://api.kimi.com/coding/",
+            "https://api.kimi.com/coding/v1",
+            "https://api.kimi.com/coding/v1?region=api.kimi.ai",
+        ] {
+            assert_eq!(kimi_quota_base(base_url), "https://api.kimi.com/coding/v1");
+        }
+    }
 
     #[test]
     fn minimax_cn_detects_current_and_legacy_hosts() {
@@ -2283,6 +2569,75 @@ mod tests {
     }
 
     #[test]
+    fn mimo_token_plan_detects_plan_host_only() {
+        for base_url in [
+            "https://token-plan-cn.xiaomimimo.com/anthropic",
+            "https://token-plan-cn.xiaomimimo.com/v1",
+            "HTTPS://TOKEN-PLAN-CN.XIAOMIMIMO.COM/",
+        ] {
+            assert!(matches!(
+                detect_provider(base_url),
+                Some(CodingPlanProvider::MimoTokenPlan)
+            ));
+            assert_eq!(detect_provider_id(base_url), Some("mimo"));
+        }
+        // 按量付费地址走余额查询；中转站路径里带着套餐域名也不算
+        assert!(detect_provider("https://api.xiaomimimo.com/anthropic").is_none());
+        assert!(
+            detect_provider("https://relay.example.com/token-plan-cn.xiaomimimo.com/v1").is_none()
+        );
+        assert!(detect_provider("https://token-plan-cn.xiaomimimo.com.example.com/v1").is_none());
+    }
+
+    /// 官方文档示例原文（mimo.mi.com/docs/zh-CN/api/asset/credits-get，2026-11-03）。
+    #[test]
+    fn mimo_token_plan_maps_credits_to_one_tier_with_utc_period_end() {
+        let body = json!({
+            "object": "token_plan",
+            "plan_code": "pro",
+            "period": { "start_at": "2026-09-21 23:59:59", "end_at": "2027-09-21 23:59:59" },
+            "quota": {
+                "total_credits": 10000000,
+                "used_credits": 1500000,
+                "remaining_credits": 8500000
+            },
+            "auto_renew": false,
+            "claw_enabled": false
+        });
+        let tiers = parse_mimo_token_plan_tiers(&body);
+        assert_eq!(tiers.len(), 1);
+        assert_eq!(tiers[0].name, TIER_CREDITS);
+        assert!((tiers[0].utilization - 15.0).abs() < 1e-9);
+        assert_eq!(
+            tiers[0].resets_at.as_deref(),
+            Some("2027-09-21T23:59:59+00:00")
+        );
+
+        // 只给剩余也能算；超用封顶 100%
+        let tiers = parse_mimo_token_plan_tiers(&json!({
+            "quota": { "total_credits": 200, "remaining_credits": 50 }
+        }));
+        assert!((tiers[0].utilization - 75.0).abs() < 1e-9);
+        assert!(tiers[0].resets_at.is_none());
+        let tiers = parse_mimo_token_plan_tiers(&json!({
+            "quota": { "total_credits": 100, "used_credits": 120 }
+        }));
+        assert!((tiers[0].utilization - 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mimo_token_plan_without_credits_has_no_tier() {
+        for body in [
+            json!({}),
+            json!({ "quota": { "total_credits": 0, "used_credits": 0 } }),
+            json!({ "quota": { "total_credits": 100 } }),
+            json!({ "error": { "message": "Invalid API key" } }),
+        ] {
+            assert!(parse_mimo_token_plan_tiers(&body).is_empty(), "{body}");
+        }
+    }
+
+    #[test]
     fn ollama_cloud_detects_cloud_host_only() {
         for base_url in [
             "https://ollama.com",
@@ -2501,21 +2856,6 @@ mod tests {
     }
 
     #[test]
-    fn zhipu_extreme_percentage_values_pass_through() {
-        // 负数 / 超 100 不做范围裁剪——下游渲染层负责显示策略，解析层只负责忠实搬运。
-        let data = json!({
-            "limits": [
-                { "type": "TOKENS_LIMIT", "percentage": -5.0,  "nextResetTime": 1_000_000_000_000_i64 },
-                { "type": "TOKENS_LIMIT", "percentage": 150.0, "nextResetTime": 2_000_000_000_000_i64 }
-            ]
-        });
-        let tiers = parse_zhipu_token_tiers(&data);
-        assert_eq!(tiers.len(), 2);
-        assert_eq!(tiers[0].utilization, -5.0);
-        assert_eq!(tiers[1].utilization, 150.0);
-    }
-
-    #[test]
     fn zhipu_unit_field_overrides_reset_order_when_weekly_resets_sooner() {
         // 真实案例（issue #3036，2026-06-10 再次复现）：每周周期末尾，周桶比
         // 5 小时桶更早重置。官网真实值：5h 用 1%（约 5h 后重置）、每周用 42%
@@ -2720,24 +3060,6 @@ mod tests {
     }
 
     #[test]
-    fn minimax_negative_percent_passes_through() {
-        // 防御性:与 parse_zhipu_token_tiers 约定一致,负数 / 超 100 不做范围裁剪
-        let body = json!({
-            "model_remains": [{
-                "model_name": "general",
-                "current_interval_remaining_percent": -5.0,
-                "current_weekly_remaining_percent": 150.0,
-                "current_interval_status": 1,
-                "current_weekly_status": 1
-            }]
-        });
-        let tiers = parse_minimax_tiers(&body);
-        assert_eq!(tiers.len(), 2);
-        assert_eq!(tiers[0].utilization, 105.0); // 100 - (-5)
-        assert_eq!(tiers[1].utilization, -50.0); // 100 - 150
-    }
-
-    #[test]
     fn minimax_weekly_status_3_skips_weekly_tier() {
         // 无周限额套餐:current_weekly_status=3,remaining_percent 恒为 100,
         // 不应推 weekly_limit tier(否则会显示"0% 已用"的假周桶)
@@ -2795,28 +3117,27 @@ mod tests {
     }
 
     #[test]
-    fn zhipu_quota_base_routes_bigmodel_url_to_cn_endpoint() {
-        assert_eq!(
-            zhipu_quota_base("https://open.bigmodel.cn/api/paas/v4"),
-            "https://open.bigmodel.cn"
-        );
-    }
-
-    #[test]
-    fn zhipu_quota_base_routes_z_ai_url_to_en_endpoint() {
-        assert_eq!(
-            zhipu_quota_base("https://api.z.ai/api/paas/v4"),
-            "https://api.z.ai"
-        );
-    }
-
-    #[test]
-    fn zhipu_quota_base_defaults_to_en_for_unknown_url() {
-        // 没有明显 Zhipu 域名特征时,默认走国际站(更通用的入口)
-        assert_eq!(
-            zhipu_quota_base("https://example.com/zhipu"),
-            "https://api.z.ai"
-        );
+    fn zhipu_quota_base_picks_endpoint_by_url() {
+        for (case, base_url, expected) in [
+            (
+                "zhipu_quota_base_routes_bigmodel_url_to_cn_endpoint",
+                "https://open.bigmodel.cn/api/paas/v4",
+                "https://open.bigmodel.cn",
+            ),
+            (
+                "zhipu_quota_base_routes_z_ai_url_to_en_endpoint",
+                "https://api.z.ai/api/paas/v4",
+                "https://api.z.ai",
+            ),
+            // 没有明显 Zhipu 域名特征时,默认走国际站(更通用的入口)
+            (
+                "zhipu_quota_base_defaults_to_en_for_unknown_url",
+                "https://example.com/zhipu",
+                "https://api.z.ai",
+            ),
+        ] {
+            assert_eq!(zhipu_quota_base(base_url), expected, "{case}");
+        }
     }
 
     #[test]

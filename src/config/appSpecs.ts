@@ -31,8 +31,8 @@ export interface AppCaps {
   /** 在「插件」页管理插件（由各应用官方 CLI 提供） */
   plugins: boolean;
   /**
-   * 能用授权中心里的托管账号。Antigravity 官方卡只算明确绑了号的（没绑的跟着 agy 自己的
-   * 登录）；WorkBuddy 官方登录卡一定绑了号。
+   * 能用授权中心里的托管账号。Antigravity、Grok 官方卡只算明确绑了号的（没绑的跟着
+   * 客户端自己的登录）；WorkBuddy、CodeBuddy 官方登录卡一定绑了号。
    */
   managedAccount: boolean;
   /** Pi 一族：Oh My Pi 是 Pi 的分支，供应商表单、启用状态和用量脚本命令与 Pi 共用 */
@@ -113,7 +113,7 @@ export const APP_SPECS = {
     mcp: true,
     prompts: true,
     plugins: true,
-    managedAccount: false,
+    managedAccount: true,
     piFamily: false,
     editorView: true,
     officialSubscription: true,
@@ -217,17 +217,17 @@ export const APP_SPECS = {
     officialSubscription: false,
   },
   agy: {
-    localProxy: false,
-    routeMode: false,
-    stack: false,
+    localProxy: true,
+    routeMode: true,
+    stack: true,
     additive: false,
     skills: true,
     mcp: true,
     prompts: true,
-    plugins: false,
+    plugins: true,
     managedAccount: true,
     piFamily: false,
-    editorView: false,
+    editorView: true,
     officialSubscription: true,
   },
   omp: {
@@ -272,6 +272,34 @@ export const APP_SPECS = {
     editorView: false,
     officialSubscription: false,
   },
+  codebuddy: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: true,
+    mcp: true,
+    prompts: true,
+    plugins: false,
+    managedAccount: true,
+    piFamily: false,
+    editorView: false,
+    officialSubscription: false,
+  },
+  zcode: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: true,
+    mcp: true,
+    prompts: true,
+    plugins: false,
+    managedAccount: false,
+    piFamily: false,
+    editorView: false,
+    officialSubscription: false,
+  },
 } as const satisfies Record<AppId, AppCaps>;
 
 /** `APP_SPECS` 里 `cap` 为 true 的应用 ID */
@@ -290,7 +318,7 @@ export const APP_IDS_WITH = Object.fromEntries(
   ]),
 ) as { [Cap in keyof AppCaps]: AppIdWith<Cap>[] };
 
-/** 有路由模式的应用，本地路由的在前、Claude Desktop 在最后（后端 `route_mode_apps` 同序） */
+/** 有路由模式的应用，本地路由的在前，Claude Desktop 在最后（后端 `route_mode_apps` 同序） */
 export const ROUTE_MODE_APP_IDS: AppIdWith<"routeMode">[] = [
   ...APP_IDS_WITH.localProxy,
   ...APP_IDS_WITH.routeMode.filter((app) => !APP_SPECS[app].localProxy),

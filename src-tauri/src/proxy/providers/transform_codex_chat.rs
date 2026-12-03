@@ -5,8 +5,8 @@
 //! OpenAI-compatible Chat Completions endpoint.
 
 use super::codex_chat_common::{
-    append_reasoning_content, copy_tool_call_extra_content, extract_reasoning_field_text,
-    extract_reasoning_summary_text, response_function_call_item,
+    append_reasoning_content, chat_thinking_part_text, copy_tool_call_extra_content,
+    extract_reasoning_field_text, extract_reasoning_summary_text, response_function_call_item,
     response_function_call_item_with_namespace,
 };
 use super::codex_compaction;
@@ -2048,6 +2048,14 @@ fn sanitize_parameter_schema(schema: &mut Value, is_root: bool) {
         return;
     };
 
+    // Codex multi-agent v2 stamps a Responses-only `"encrypted": true` marker on
+    // some parameters (spawn_agent / send_message `message`). It is not a JSON
+    // Schema keyword; Gemini behind a Chat gateway rejects the whole request
+    // with `Unknown name "encrypted"` (#9168). Only schema nodes reach here, so
+    // a parameter that is itself named `encrypted` (a key of `properties`) and
+    // literal data under `default` / `examples` / `enum` stay untouched.
+    obj.remove("encrypted");
+
     if is_root && obj.get("type").and_then(Value::as_str) != Some("object") {
         obj.insert("type".to_string(), json!("object"));
     }
@@ -2315,10 +2323,8 @@ pub(crate) fn chat_completion_to_response_with_context(
     // 🔴 与流式分支一致，只对本应 `completed` 的回合生效：`finish_reason=length`
     // 是截断，工具调用缺 name 是截断的后果而非上游发了畸形数据，报成
     // tool_call_dropped 会给出错误的归因。
-    if response_status_from_finish_reason(finish_reason) == "completed"
-        && tool_calls.dropped > 0
-        && tool_calls.items.is_empty()
-    {
+    let (status, incomplete_reason) = chat_response_status(finish_reason);
+    if incomplete_reason.is_none() && tool_calls.dropped > 0 && tool_calls.items.is_empty() {
         return Err(ProxyError::TransformError(format!(
             "Upstream returned {} tool call(s) without a function name, \
              leaving no usable tool call in this turn",
@@ -2327,21 +2333,41 @@ pub(crate) fn chat_completion_to_response_with_context(
     }
     output.extend(tool_calls.items);
 
+    if incomplete_reason.is_none()
+        && reasoning.is_some()
+        && !output.iter().any(is_actionable_response_item)
+    {
+        return Err(ProxyError::TransformError(
+            "Upstream returned reasoning without any assistant message or tool call".to_string(),
+        ));
+    }
+
     let mut response = json!({
         "id": response_id,
         "object": "response",
         "created_at": created_at,
-        "status": response_status_from_finish_reason(finish_reason),
+        "status": status,
         "model": model,
         "output": output,
         "usage": chat_usage_to_responses_usage(body.get("usage"))
     });
 
-    if finish_reason == Some("length") {
-        response["incomplete_details"] = json!({ "reason": "max_output_tokens" });
+    if let Some(reason) = incomplete_reason {
+        response["incomplete_details"] = json!({ "reason": reason });
     }
 
     Ok(response)
+}
+
+/// Chat 思考转成的推理条目 id：`rs_<回复 id>_<输出序号>`（与 Anthropic 转换同一格式）。
+///
+/// 序号不能省。这条没有密文，Codex 切回官方时原样回放；`store:false` 下官方只要看到
+/// `rs_` / `rs_resp_` 后面正好是 32 位十六进制（有的上游回复 id 就是 32 位十六进制），就当成
+/// 自己签发的去回查，查不到报 404，直连模式下线程就此续不上（#9054）。末尾带上 `_<序号>`
+/// 就不会被回查（11-26 实测）。id 不能干脆去掉：Codex 会另配一个，和进行中事件的 item_id
+/// 对不上，官方供应商下思考文字不再实时显示；Grok Build 缺 id 直接解析失败。
+pub(crate) fn chat_reasoning_item_id(response_id: &str, output_index: u32) -> String {
+    format!("rs_{response_id}_{output_index}")
 }
 
 fn chat_reasoning_to_response_output_item(
@@ -2354,7 +2380,7 @@ fn chat_reasoning_to_response_output_item(
     }
 
     Some(json!({
-        "id": format!("rs_{response_id}"),
+        "id": chat_reasoning_item_id(response_id, 0),
         "type": "reasoning",
         "summary": [{
             "type": "summary_text",
@@ -2366,6 +2392,18 @@ fn chat_reasoning_to_response_output_item(
 fn chat_reasoning_text(message: &Value) -> Option<String> {
     if let Some(reasoning) = extract_reasoning_field_text(message) {
         return Some(reasoning);
+    }
+
+    // Mistral 开思考后把思考放在分段 content 的 thinking 段里（#9902）
+    if let Some(parts) = message.get("content").and_then(|v| v.as_array()) {
+        let reasoning = parts
+            .iter()
+            .filter(|part| part.get("type").and_then(|v| v.as_str()) == Some("thinking"))
+            .filter_map(chat_thinking_part_text)
+            .collect::<String>();
+        if !reasoning.is_empty() {
+            return Some(reasoning);
+        }
     }
 
     if let Some(content) = message.get("content").and_then(|v| v.as_str()) {
@@ -2810,10 +2848,28 @@ pub(crate) fn response_message_item_id_indexed(
     format!("{}_{output_index}", response_message_item_id(response_id))
 }
 
-pub(crate) fn response_status_from_finish_reason(finish_reason: Option<&str>) -> &'static str {
+pub(crate) fn chat_response_status(
+    finish_reason: Option<&str>,
+) -> (&'static str, Option<&'static str>) {
     match finish_reason {
-        Some("length") => "incomplete",
-        _ => "completed",
+        Some("length") => ("incomplete", Some("max_output_tokens")),
+        Some("content_filter") => ("incomplete", Some("content_filter")),
+        _ => ("completed", None),
+    }
+}
+
+pub(crate) fn is_actionable_response_item(item: &Value) -> bool {
+    match item["type"].as_str() {
+        Some("message") => item["content"].as_array().is_some_and(|parts| {
+            parts.iter().any(|part| {
+                part.get("text")
+                    .or_else(|| part.get("refusal"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| !text.trim().is_empty())
+            })
+        }),
+        Some("function_call" | "custom_tool_call" | "tool_search_call") => true,
+        _ => false,
     }
 }
 

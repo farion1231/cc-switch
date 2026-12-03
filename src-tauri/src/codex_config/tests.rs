@@ -266,6 +266,18 @@ fn managed_chatgpt_login_matches_local_marker_and_workspace() {
         !codex_live_auth_matches_managed_request("local-account-a", "other-access").unwrap(),
         "another user's bearer in the same workspace must not match"
     );
+    // Codex CLI 0.172 自刷新会往 tokens 里加簿记字段，同一个账号仍须认出来 (#10157)。
+    let mut cli_refreshed = full_bundle.clone();
+    cli_refreshed["tokens"]["login_owner_id"] = json!("owner");
+    cli_refreshed["tokens"]["oauth_provenance"] = json!("codex-cli");
+    crate::config::write_json_file(&get_codex_auth_path(), &cli_refreshed)
+        .expect("write CLI-refreshed live auth");
+    assert!(
+        codex_live_auth_matches_managed_request("local-account-a", "access").unwrap(),
+        "extra Codex CLI bookkeeping keys in tokens must not break ownership"
+    );
+    crate::config::write_json_file(&get_codex_auth_path(), &full_bundle)
+        .expect("restore managed live auth");
     let managed_id_token = full_bundle
         .pointer("/tokens/id_token")
         .and_then(Value::as_str)
@@ -653,6 +665,8 @@ fn proxy_chat_catalog_entries_carry_reasoning_summaries_flag() {
         base_instructions: None,
         reasoning_levels: None,
         default_reasoning_level: None,
+        fast: None,
+        lite: None,
     }];
     let catalog = codex_model_catalog_from_specs(
         &specs,
@@ -1168,6 +1182,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             base_instructions: None,
             reasoning_levels: None,
             default_reasoning_level: None,
+            fast: None,
+            lite: None,
         },
         CodexCatalogModelSpec {
             model: "qwen/qwen3-coder-plus".to_string(),
@@ -1178,6 +1194,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             base_instructions: None,
             reasoning_levels: None,
             default_reasoning_level: None,
+            fast: None,
+            lite: None,
         },
         CodexCatalogModelSpec {
             model: "deepseek/deepseek-v4-flash-0731".to_string(),
@@ -1188,6 +1206,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             base_instructions: None,
             reasoning_levels: None,
             default_reasoning_level: None,
+            fast: None,
+            lite: None,
         },
         CodexCatalogModelSpec {
             model: "glm-5.2v".to_string(),
@@ -1198,6 +1218,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             base_instructions: None,
             reasoning_levels: None,
             default_reasoning_level: None,
+            fast: None,
+            lite: None,
         },
         CodexCatalogModelSpec {
             model: "deepseek-v4-flash".to_string(),
@@ -1208,6 +1230,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             base_instructions: None,
             reasoning_levels: None,
             default_reasoning_level: None,
+            fast: None,
+            lite: None,
         },
         CodexCatalogModelSpec {
             model: "custom-text-alias".to_string(),
@@ -1218,6 +1242,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             base_instructions: None,
             reasoning_levels: None,
             default_reasoning_level: None,
+            fast: None,
+            lite: None,
         },
     ];
 
@@ -1568,6 +1594,8 @@ fn proxy_catalog_profiles_keep_apply_patch_and_disable_original_image_detail() {
         base_instructions: None,
         reasoning_levels: None,
         default_reasoning_level: None,
+        fast: None,
+        lite: None,
     }];
     let mut proxy_template = template.clone();
     proxy_template["apply_patch_tool_type"] = json!("freeform");
@@ -1589,9 +1617,9 @@ fn proxy_catalog_profiles_keep_apply_patch_and_disable_original_image_detail() {
 }
 
 #[test]
-fn catalog_web_search_policy_keeps_copilot_and_anthropic_disabled_without_models() {
+fn catalog_web_search_policy_with_and_without_explicit_models() {
     let config = "model = \"MiniMax-M3\"\n";
-    for (settings, has_catalog) in [
+    for (settings, has_explicit_catalog) in [
         (json!({}), false),
         (
             json!({"modelCatalog": {"models": [{"model": "MiniMax-M3"}]}}),
@@ -1602,18 +1630,26 @@ fn catalog_web_search_policy_keeps_copilot_and_anthropic_disabled_without_models
             (CodexCatalogToolProfile::Copilot, true),
             (CodexCatalogToolProfile::Anthropic, true),
             (CodexCatalogToolProfile::ProxyChat, false),
-            (CodexCatalogToolProfile::NativeResponses, has_catalog),
+            (
+                CodexCatalogToolProfile::NativeResponses,
+                has_explicit_catalog,
+            ),
         ] {
             assert_eq!(
                 codex_disables_web_search(&settings, config, profile),
                 disabled,
-                "{profile:?}, catalog={has_catalog}"
+                "{profile:?}, explicit catalog={has_explicit_catalog}"
             );
-            if !has_catalog {
-                assert!(plan_codex_model_catalog(&settings, config, profile)
-                    .unwrap()
-                    .catalog
-                    .is_none());
+            let catalog = plan_codex_model_catalog(&settings, config, profile)
+                .unwrap()
+                .catalog;
+            if has_explicit_catalog || matches!(profile, CodexCatalogToolProfile::Copilot) {
+                let catalog = catalog.expect("catalog for the configured model");
+                let models = catalog["models"].as_array().unwrap();
+                assert_eq!(models.len(), 1, "{profile:?}");
+                assert_eq!(models[0]["slug"], "MiniMax-M3", "{profile:?}");
+            } else {
+                assert!(catalog.is_none(), "{profile:?}");
             }
         }
     }
@@ -1648,6 +1684,31 @@ fn copilot_catalog_preserves_context_and_explicit_parallel_capabilities() {
         for key in CODEX_CATALOG_PARSER_REQUIRED_FIELDS {
             assert!(entry.get(*key).is_some(), "{key} is required by Codex");
         }
+    }
+}
+
+#[test]
+fn provider_config_disables_web_search_only_for_top_level_disabled() {
+    for (config, expected) in [
+        ("web_search = \"disabled\"\n", true),
+        ("web_search = 'disabled' # provider preference\n", true),
+        ("", false),
+        ("web_search = \"live\"\n", false),
+        ("web_search = \"cached\"\n", false),
+        ("web_search = \"DISABLED\"\n", false),
+        ("web_search = false\n", false),
+        (
+            "[model_providers.custom]\nweb_search = \"disabled\"\n",
+            false,
+        ),
+        ("web_search = \"disabled\"\nbroken = [", false),
+        ("model = \"glm-5.2\"\n", false),
+    ] {
+        assert_eq!(
+            codex_provider_config_disables_web_search(config),
+            expected,
+            "{config:?}"
+        );
     }
 }
 
@@ -2027,6 +2088,174 @@ fn card_can_keep_official_speed_tiers_on_native_gpt_rows() {
 }
 
 #[test]
+fn absent_or_invalid_route_speed_tiers_are_explicitly_disabled() {
+    with_official_models(official_gpt_rows(), || {
+        for value in [None, Some(json!(null)), Some(json!("true")), Some(json!(1))] {
+            let mut route = json!({"modelCatalog": {"models": [{"model": "gpt-6-sol"}]}});
+            if let Some(value) = value {
+                route["modelCatalog"]["officialSpeedTiers"] = value;
+            }
+            let member = json!({"modelCatalog": {"officialSpeedTiers": true, "models": [{"model": "gpt-5.5", "fast": true}]}});
+            let direct = codex_model_catalog_from_settings(
+                &route,
+                "",
+                CodexCatalogToolProfile::NativeResponses,
+            )
+            .unwrap()
+            .unwrap();
+            let stack = plan_codex_stack_catalog(
+                CodexStackRoute::ThirdParty(CodexCatalogRow {
+                    settings: &route,
+                    config_text: "",
+                    profile: CodexCatalogToolProfile::NativeResponses,
+                }),
+                &[CodexStackCatalogMember {
+                    key: "relay",
+                    provider_name: "Relay",
+                    row: CodexCatalogRow {
+                        settings: &member,
+                        config_text: "",
+                        profile: CodexCatalogToolProfile::NativeResponses,
+                    },
+                }],
+                false,
+            )
+            .unwrap();
+            assert_eq!(
+                stack["models"][1]["additional_speed_tiers"],
+                json!(["fast"])
+            );
+            for mut catalog in [direct, stack] {
+                assert_eq!(catalog["cc_switch_official_speed_tiers"], false);
+                // Legacy row inference must not override the route's explicit default.
+                catalog["models"][0]["additional_speed_tiers"] = json!(["fast"]);
+                let restored =
+                    build_simplified_catalog_from_texts("", &catalog.to_string()).unwrap();
+                assert!(restored.get("officialSpeedTiers").is_none());
+                assert_eq!(restored["models"].as_array().unwrap().len(), 1);
+            }
+        }
+        let official = plan_codex_stack_catalog(
+            CodexStackRoute::Official {
+                native: official_gpt_rows(),
+                config_text: "",
+            },
+            &[],
+            false,
+        )
+        .unwrap();
+        assert!(official.get("cc_switch_official_speed_tiers").is_none());
+    });
+}
+
+#[test]
+fn provider_speed_tiers_recover_across_direct_and_stack_catalogs() {
+    with_official_models(official_gpt_rows(), || {
+        for (route_fast, member_fast) in [(true, false), (false, true)] {
+            let route = json!({"modelCatalog": {"officialSpeedTiers": route_fast, "models": [{"model": "gpt-6-sol", "fast": false}]}});
+            let member = json!({"modelCatalog": {"officialSpeedTiers": member_fast, "models": [{"model": "gpt-5.5", "fast": true}]}});
+            let stack = plan_codex_stack_catalog(
+                CodexStackRoute::ThirdParty(CodexCatalogRow {
+                    settings: &route,
+                    config_text: "",
+                    profile: CodexCatalogToolProfile::NativeResponses,
+                }),
+                &[CodexStackCatalogMember {
+                    key: "relay",
+                    provider_name: "Relay",
+                    row: CodexCatalogRow {
+                        settings: &member,
+                        config_text: "",
+                        profile: CodexCatalogToolProfile::NativeResponses,
+                    },
+                }],
+                false,
+            )
+            .unwrap();
+            let direct = codex_model_catalog_from_settings(
+                &route,
+                "",
+                CodexCatalogToolProfile::NativeResponses,
+            )
+            .unwrap()
+            .unwrap();
+            for catalog in [direct, stack] {
+                assert_eq!(catalog["cc_switch_official_speed_tiers"], route_fast);
+                let mut restored =
+                    build_simplified_catalog_from_texts("", &catalog.to_string()).unwrap();
+                assert_eq!(
+                    restored
+                        .get("officialSpeedTiers")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    route_fast
+                );
+                assert_eq!(restored["models"].as_array().unwrap().len(), 1);
+                assert_eq!(restored["models"][0]["fast"], false);
+                restored["models"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("fast");
+                let regenerated = codex_model_catalog_from_settings(
+                    &json!({"modelCatalog": restored}),
+                    "",
+                    CodexCatalogToolProfile::NativeResponses,
+                )
+                .unwrap()
+                .unwrap();
+                assert_eq!(
+                    regenerated["models"][0]["additional_speed_tiers"],
+                    if route_fast {
+                        json!(["fast"])
+                    } else {
+                        json!([])
+                    }
+                );
+            }
+        }
+        let old = codex_model_catalog_from_settings(
+            &json!({"modelCatalog": {"officialSpeedTiers":true,"models":[{"model":"gpt-6-sol"}]}}),
+            "",
+            CodexCatalogToolProfile::NativeResponses,
+        )
+        .unwrap()
+        .unwrap();
+        let mut legacy = old.clone();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("cc_switch_official_speed_tiers");
+        assert_eq!(
+            build_simplified_catalog_from_texts("", &legacy.to_string()).unwrap()
+                ["officialSpeedTiers"],
+            true
+        );
+        let mut explicit_off = old;
+        explicit_off["cc_switch_official_speed_tiers"] = json!(false);
+        assert!(
+            build_simplified_catalog_from_texts("", &explicit_off.to_string())
+                .unwrap()
+                .get("officialSpeedTiers")
+                .is_none()
+        );
+        let overridden = codex_model_catalog_from_settings(&json!({"modelCatalog": {"models":[{"model":"gpt-6-sol","fast":true},{"model":"gpt-5.5"}]}}), "", CodexCatalogToolProfile::NativeResponses).unwrap().unwrap();
+        let restored = build_simplified_catalog_from_texts("", &overridden.to_string()).unwrap();
+        assert!(restored.get("officialSpeedTiers").is_none());
+        let regenerated = codex_model_catalog_from_settings(
+            &json!({"modelCatalog": restored}),
+            "",
+            CodexCatalogToolProfile::NativeResponses,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            regenerated["models"][1]["additional_speed_tiers"],
+            json!([])
+        );
+    });
+}
+
+#[test]
 fn official_models_match_like_codex() {
     let rows = official_gpt_rows();
     let found = |model: &str| {
@@ -2231,7 +2460,8 @@ fn official_gpt_context_windows_survive_catalog_round_trip() {
             )
             .unwrap()
             .unwrap();
-            assert_eq!(regenerated, catalog);
+            assert_eq!(regenerated["models"], catalog["models"]);
+            assert_eq!(regenerated["cc_switch_official_speed_tiers"], false);
         }
     });
 }
@@ -2254,7 +2484,8 @@ fn official_gpt_global_context_windows_do_not_become_per_model_overrides() {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(regenerated, catalog);
+        assert_eq!(regenerated["models"], catalog["models"]);
+        assert_eq!(regenerated["cc_switch_official_speed_tiers"], false);
     });
 }
 
@@ -2296,6 +2527,193 @@ fn stacked_official_gpt_rows_keep_each_providers_context_window() {
             );
         }
     });
+}
+
+#[test]
+fn explicit_fast_and_lite_are_per_model_in_native_catalog() {
+    let models = catalog_for(
+        json!([
+            { "model": "first", "fast": true, "lite": true },
+            { "model": "second", "fast": false, "lite": false }
+        ]),
+        "",
+        CodexCatalogToolProfile::NativeResponses,
+    );
+    assert_eq!(models[0]["use_responses_lite"], true);
+    assert_eq!(models[0]["additional_speed_tiers"], json!(["fast"]));
+    assert_eq!(models[0]["service_tiers"][0]["id"], "priority");
+    assert_eq!(models[1]["use_responses_lite"], false);
+    assert_eq!(models[1]["additional_speed_tiers"], json!([]));
+}
+
+#[test]
+fn per_model_lite_round_trips_through_the_live_catalog() {
+    let models = catalog_for(
+        json!([
+            { "model": "enabled", "fast": true, "lite": true },
+            { "model": "disabled", "fast": false, "lite": false },
+            { "model": "unset" }
+        ]),
+        "",
+        CodexCatalogToolProfile::NativeResponses,
+    );
+    assert_eq!(models[0]["use_responses_lite"], true);
+    assert_eq!(models[1]["cc_switch_lite"], false);
+    assert!(models[2].get("cc_switch_lite").is_none());
+    let restored =
+        build_simplified_catalog_from_texts("", &json!({"models": models}).to_string()).unwrap();
+    assert_eq!(restored["models"][0]["lite"], true);
+    assert_eq!(restored["models"][1]["lite"], false);
+    assert_eq!(restored["models"][1]["fast"], false);
+    assert!(restored["models"][2].get("lite").is_none());
+}
+
+/// 打开 Fast 的官方 GPT 行照搬官方的速度档（同卡上的「保留官方 Fast 档」），其余行才用
+/// 最小的 `priority` 声明。
+#[test]
+fn per_model_fast_reuses_official_tiers_for_official_models() {
+    with_official_models(official_gpt_rows(), || {
+        let official = official_gpt_rows();
+        let models = catalog_for(
+            json!([
+                { "model": "gpt-6-sol", "fast": true },
+                { "model": "glm-5", "fast": true }
+            ]),
+            "",
+            CodexCatalogToolProfile::NativeResponses,
+        );
+        let sol = official
+            .iter()
+            .find(|row| row["slug"] == "gpt-6-sol")
+            .unwrap();
+        assert_eq!(models[0]["service_tiers"], sol["service_tiers"]);
+        assert_eq!(
+            models[0]["additional_speed_tiers"],
+            sol["additional_speed_tiers"]
+        );
+        assert_eq!(models[1]["service_tiers"][0]["id"], "priority");
+        assert_eq!(models[1]["additional_speed_tiers"], json!(["fast"]));
+    });
+}
+
+#[test]
+fn per_model_tiers_work_in_stack_and_not_converted_profiles() {
+    let settings = json!({ "modelCatalog": { "models": [{ "model": "example", "fast": true, "lite": true }] } });
+    let native = codex_stack_third_party_rows(&CodexCatalogRow {
+        settings: &settings,
+        config_text: "",
+        profile: CodexCatalogToolProfile::NativeResponses,
+    })
+    .unwrap();
+    assert_eq!(native[0]["use_responses_lite"], true);
+    assert_eq!(native[0]["additional_speed_tiers"], json!(["fast"]));
+    for profile in [
+        CodexCatalogToolProfile::ProxyChat,
+        CodexCatalogToolProfile::Anthropic,
+    ] {
+        let rows = codex_stack_third_party_rows(&CodexCatalogRow {
+            settings: &settings,
+            config_text: "",
+            profile,
+        })
+        .unwrap();
+        assert_ne!(rows[0]["use_responses_lite"], true);
+        assert_ne!(rows[0]["additional_speed_tiers"], json!(["fast"]));
+    }
+}
+
+#[test]
+fn direct_and_stacked_tier_defaults_and_overrides_follow_existing_contract() {
+    with_official_models(official_gpt_rows(), || {
+        let settings = json!({"modelCatalog": {"officialSpeedTiers": true, "models": [
+            {"model": "gpt-6-sol"},
+            {"model": "example/model", "fast": true, "lite": true},
+            {"model": "gpt-5.5", "fast": false, "lite": false}
+        ]}});
+        let direct = codex_model_catalog_from_settings(
+            &settings,
+            "",
+            CodexCatalogToolProfile::NativeResponses,
+        )
+        .unwrap()
+        .unwrap();
+        let stack = plan_codex_stack_catalog(
+            CodexStackRoute::ThirdParty(CodexCatalogRow {
+                settings: &settings,
+                config_text: "",
+                profile: CodexCatalogToolProfile::NativeResponses,
+            }),
+            &[],
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            direct["models"][0]["additional_speed_tiers"],
+            json!(["fast"])
+        );
+        assert_eq!(stack["models"][0]["additional_speed_tiers"], json!([]));
+        for catalog in [direct, stack] {
+            assert_eq!(catalog["models"][0]["use_responses_lite"], false);
+            assert_eq!(catalog["models"][1]["use_responses_lite"], true);
+            assert_eq!(
+                catalog["models"][1]["additional_speed_tiers"],
+                json!(["fast"])
+            );
+            assert_eq!(catalog["models"][2]["use_responses_lite"], false);
+            assert_eq!(catalog["models"][2]["additional_speed_tiers"], json!([]));
+        }
+    });
+}
+
+#[test]
+fn converted_profiles_preserve_tier_choices_without_enabling_them() {
+    with_official_models(official_gpt_rows(), || {
+        for profile in [
+            CodexCatalogToolProfile::ProxyChat,
+            CodexCatalogToolProfile::Anthropic,
+            CodexCatalogToolProfile::Copilot,
+        ] {
+            let settings = json!({"modelCatalog": {"models": [
+                {"model": "gpt-6-sol", "fast": true, "lite": true},
+                {"model": "custom", "fast": false, "lite": false},
+                {"model": "unset"}
+            ]}});
+            let catalog = codex_model_catalog_from_settings(&settings, "", profile)
+                .unwrap()
+                .unwrap();
+            for (index, value) in [(0, true), (1, false)] {
+                assert_eq!(catalog["models"][index]["cc_switch_fast"], value);
+                assert_eq!(catalog["models"][index]["cc_switch_lite"], value);
+                assert_ne!(catalog["models"][index]["use_responses_lite"], true);
+                assert_ne!(
+                    catalog["models"][index]["additional_speed_tiers"],
+                    json!(["fast"])
+                );
+            }
+            assert!(catalog["models"][2].get("cc_switch_fast").is_none());
+            assert!(catalog["models"][2].get("cc_switch_lite").is_none());
+            let restored = build_simplified_catalog_from_texts("", &catalog.to_string()).unwrap();
+            assert_eq!(restored["models"][0]["fast"], true);
+            assert_eq!(restored["models"][0]["lite"], true);
+            assert_eq!(restored["models"][1]["fast"], false);
+            assert_eq!(restored["models"][1]["lite"], false);
+            assert!(restored["models"][2].get("fast").is_none());
+            assert!(restored["models"][2].get("lite").is_none());
+        }
+    });
+}
+
+#[test]
+fn recovered_catalog_preserves_enabled_per_model_tiers() {
+    let models = catalog_for(
+        json!([{ "model": "custom", "fast": true, "lite": true }]),
+        "",
+        CodexCatalogToolProfile::NativeResponses,
+    );
+    let restored =
+        build_simplified_catalog_from_texts("", &json!({"models": models}).to_string()).unwrap();
+    assert_eq!(restored["models"][0]["fast"], true);
+    assert_eq!(restored["models"][0]["lite"], true);
 }
 
 #[test]
@@ -3295,6 +3713,23 @@ fn desktop_cli_versions_come_from_the_bundled_package_and_version_dirs() {
     assert_eq!(
         codex_cli_version_dir_names(&bin, "codex.exe"),
         vec!["0.169.0".to_string()]
+    );
+}
+
+#[test]
+fn desktop_cli_is_the_first_existing_bundled_candidate() {
+    let temp_home = tempfile::tempdir().expect("create temp home");
+    let applications = temp_home.path().join("Applications");
+    let legacy = desktop_cli(&applications, "Codex.app", CODEX_DESKTOP_CLI_IN_BUNDLE[1]);
+    create_cli_candidate(&legacy);
+
+    let mut candidates = Vec::new();
+    push_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), temp_home.path());
+    // 本机 /Applications 里真装着的桌面版会排在临时 home 前面，只比对取的是不是第一个。
+    assert!(candidates.contains(&legacy));
+    assert_eq!(
+        codex_desktop_cli_in(temp_home.path()),
+        candidates.first().cloned()
     );
 }
 

@@ -16,7 +16,10 @@ import type {
   OpenClawDefaultModel,
 } from "@/types";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
-import type { OpenClawSuggestedDefaults } from "@/config/openclawProviderPresets";
+import {
+  savedOpenClawModelIds,
+  type OpenClawSuggestedDefaults,
+} from "@/config/openclawProviderPresets";
 import type { ProviderEditorSave } from "@/lib/api/providers";
 import { injectCodingPlanUsageScript } from "@/config/codingPlanProviders";
 import {
@@ -161,6 +164,32 @@ export function useProviderActions(
         editorSave,
       });
 
+      // OpenClaw: 编辑时新加的模型也登记到 /model 列表。只写进配置的供应商才登记，
+      // 目录未设置时不新建，已有条目（别名、手加的字段）原样保留
+      if (activeApp === "openclaw") {
+        try {
+          const live = await openclawApi.getLiveProvider(provider.id);
+          const catalog = live && (await openclawApi.getModelCatalog());
+          const added = catalog
+            ? savedOpenClawModelIds(JSON.stringify(live))
+                .map((id) => `${provider.id}/${id}`)
+                .filter((ref) => !(ref in catalog))
+            : [];
+          if (catalog && added.length > 0) {
+            await openclawApi.setModelCatalog({
+              ...catalog,
+              ...Object.fromEntries(added.map((ref) => [ref, {}])),
+            });
+            await queryClient.invalidateQueries({ queryKey: openclawKeys.all });
+          }
+        } catch (error) {
+          console.warn(
+            "[OpenClaw] Failed to register edited models to allowlist:",
+            error,
+          );
+        }
+      }
+
       // 更新托盘菜单（失败不影响主操作）
       try {
         await providersApi.updateTrayMenu();
@@ -171,7 +200,7 @@ export function useProviderActions(
         );
       }
     },
-    [updateProviderMutation],
+    [updateProviderMutation, activeApp, queryClient],
   );
 
   // 切换供应商
@@ -287,11 +316,16 @@ export function useProviderActions(
             // 直连、路由换一家都改了 Desktop 的配置文件，它只在启动时读
             messageKey = "notifications.claudeDesktopRestartRequired";
             defaultMessage = "切换成功，重启 Claude Desktop 后生效";
+          } else if (activeApp === "agy") {
+            // CLI 每次启动都读 config.json；桌面版只在启动时读
+            messageKey = "notifications.agyRestartRequired";
+            defaultMessage =
+              "切换成功。新开的 agy 立即生效，Antigravity 桌面版重启后生效";
           } else if (
-            activeApp === "opencode" ||
-            activeApp === "openclaw" ||
-            activeApp === "mcode" ||
-            activeApp === "workbuddy"
+            // 共存式应用走到这里是「添加」；Hermes、Kimi 用同一个动作设默认，仍算「切换」
+            appHas(activeApp, "additive") &&
+            activeApp !== "hermes" &&
+            activeApp !== "kimi"
           ) {
             messageKey = "notifications.addToConfigSuccess";
             defaultMessage = "已添加到配置";
@@ -495,10 +529,5 @@ export function useProviderActions(
     deleteProvider,
     saveUsageScript,
     setAsDefaultModel,
-    isLoading:
-      addProviderMutation.isPending ||
-      updateProviderMutation.isPending ||
-      deleteProviderMutation.isPending ||
-      switchProviderMutation.isPending,
   };
 }

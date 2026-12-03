@@ -15,7 +15,7 @@ import {
   FormItem,
   FormMessage,
 } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
+import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -30,6 +30,7 @@ import { CopilotAuthSection } from "./CopilotAuthSection";
 import { XaiOAuthSection } from "./XaiOAuthSection";
 import { ApiKeySection } from "./shared/ApiKeySection";
 import { EndpointField } from "./shared/EndpointField";
+import { FullUrlToggle } from "./shared/FullUrlToggle";
 import { ModelDropdown } from "./shared/ModelDropdown";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { useApiKeyLink } from "./hooks/useApiKeyLink";
@@ -59,6 +60,7 @@ import {
   copilotGetModels,
   copilotGetModelsForAccount,
 } from "@/lib/api/copilot";
+import { copilotFetchedModels } from "@/lib/copilot-model-options";
 import {
   providersApi,
   type ClaudeDesktopDefaultRoute,
@@ -273,6 +275,9 @@ export function ClaudeDesktopProviderForm({
     useState<ClaudeReasoningEffortChoice>(() =>
       toClaudeReasoningEffortChoice(initialData?.meta?.claudeReasoningEffort),
     );
+  const [isFullUrl, setIsFullUrl] = useState(
+    initialData?.meta?.isFullUrl ?? false,
+  );
   const [baseUrl, setBaseUrl] = useState(
     envString(initialData?.settingsConfig, "ANTHROPIC_BASE_URL"),
   );
@@ -325,6 +330,7 @@ export function ClaudeDesktopProviderForm({
     initialMode === "proxy" &&
       Object.keys(initialData?.meta?.claudeDesktopModelRoutes ?? {}).length > 0,
   );
+
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const { data: defaultRoutes = [] } = useQuery({
@@ -401,6 +407,11 @@ export function ClaudeDesktopProviderForm({
     (activeProviderType !== "codex_oauth" &&
       activeProviderType !== "xai_oauth" &&
       baseUrl.includes("githubcopilot.com"));
+  // Copilot 卡的模型下拉统一把虚拟模型作为普通选项带上（上游目录不含它）；
+  // 某一档或全部档选它都按该请求的有效模型走 /auto，其余档照常走具体模型。
+  const dropdownModels: FetchedModel[] = usesAutomaticCopilotFormat
+    ? fetchedModels
+    : fetchedModels.filter((model) => !model.isCopilotAuto);
   const { isAuthenticated: isCopilotAuthenticated, accounts: copilotAccounts } =
     useCopilotAuth();
   const {
@@ -451,6 +462,8 @@ export function ClaudeDesktopProviderForm({
     setApiKeyField(preset.apiKeyField ?? "ANTHROPIC_AUTH_TOKEN");
     setApiFormat(preset.apiFormat ?? "anthropic");
     setReasoningEffort("auto");
+    // 预设不携带完整 URL 标记：切预设时复位，避免上一个供应商的开关状态残留。
+    setIsFullUrl(false);
 
     const presetMode =
       preset.requiresOAuth === true || isOAuthProviderType(preset.providerType)
@@ -500,6 +513,7 @@ export function ClaudeDesktopProviderForm({
       setApiKeyField("ANTHROPIC_AUTH_TOKEN");
       setApiFormat("anthropic");
       setReasoningEffort("auto");
+      setIsFullUrl(false);
       didSeedDefaultProxyRoutes.current = false;
       setMode("direct");
       setDirectRoutes([]);
@@ -554,6 +568,11 @@ export function ClaudeDesktopProviderForm({
   const handleModelMappingChange = (checked: boolean) => {
     if (usesManagedOAuth) return;
     setMode(checked ? "proxy" : "direct");
+    // 完整 URL 只在本地路由下生效；切回直连时清掉标记，避免保存时撞上后端
+    // validate_direct_provider 对 full URL 的拒绝（直连模式无法表达完整 URL）。
+    if (!checked) {
+      setIsFullUrl(false);
+    }
     if (checked) {
       // 切到 proxy：只恢复/初始化映射模式自己的固定四档，不复用直连模型列表。
       setProxyRoutes((current) => {
@@ -619,8 +638,11 @@ export function ClaudeDesktopProviderForm({
         selectedGitHubAccountId
           ? copilotGetModelsForAccount(selectedGitHubAccountId)
           : copilotGetModels()
-      ).then((models) =>
-        models.map((m) => ({ id: m.id, ownedBy: m.vendor || null })),
+      ).then((options) =>
+        copilotFetchedModels(
+          options,
+          t("copilot.autoModelName", { defaultValue: "GitHub Copilot Auto" }),
+        ),
       );
     } else if (activeProviderType === "codex_oauth") {
       if (!isCodexOauthAuthenticated) {
@@ -851,7 +873,7 @@ export function ClaudeDesktopProviderForm({
       return;
     }
 
-    const routeEntries = routes
+    let routeEntries = routes
       .map((route) => ({
         ...route,
         route: route.route.trim(),
@@ -864,6 +886,7 @@ export function ClaudeDesktopProviderForm({
       // 固定四档（Sonnet / Opus / Fable / Haiku），route_id 由 UI 生成、恒合法，
       // 因此只要求至少填一个实际请求模型；留空档继承第一个已填档（Sonnet 优先），
       // 对齐 Claude Code 的兜底，保证落库四档齐全、子 agent 不会找不到模型。
+      // 某档可单独填 copilot-fusion-auto 走 /auto，其余档照常填具体模型。
       const primary = routeEntries.find((route) => route.model);
       if (!primary) {
         toast.error(
@@ -945,6 +968,8 @@ export function ClaudeDesktopProviderForm({
           : effectiveMode === "proxy"
             ? savedApiFormat
             : "anthropic",
+      // 仅在开启时写入；托管 OAuth 与直连模式下不留标记（与 ProviderForm 同款惯例）。
+      isFullUrl: isFullUrl || undefined,
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
@@ -985,7 +1010,6 @@ export function ClaudeDesktopProviderForm({
       activeProviderType === "codex_oauth" ? codexFastMode : undefined;
 
     delete meta.endpointAutoSelect;
-    delete meta.isFullUrl;
 
     await onSubmit({
       ...values,
@@ -1124,6 +1148,16 @@ export function ClaudeDesktopProviderForm({
               }
               showManageButton={false}
             />
+
+            {/* 完整 URL 跟着地址框：只对路由模式下的自定义供应商开放
+                （托管账号地址由后端固定；直连模式无法表达完整 URL）。 */}
+            {!usesManagedOAuth && needsModelMapping && (
+              <FullUrlToggle
+                checked={isFullUrl}
+                onCheckedChange={setIsFullUrl}
+                geminiNative={apiFormat === "gemini_native"}
+              />
+            )}
 
             <div className="space-y-4 border-l border-border pl-3">
               <div className="flex items-stretch justify-between gap-4">
@@ -1345,27 +1379,27 @@ export function ClaudeDesktopProviderForm({
                           <div className="flex h-9 items-center rounded-md border border-input bg-subtle px-3 text-sm font-medium text-fg-2">
                             {roleLabel}
                           </div>
-                          <Input
+                          <ImeSafeInput
                             value={route.labelOverride}
-                            onChange={(event) =>
+                            onValueChange={(next) =>
                               updateRoute(index, {
-                                labelOverride: event.target.value,
+                                labelOverride: next,
                               })
                             }
                             placeholder={labelPlaceholder}
                           />
                           <div className="flex gap-1">
-                            <Input
+                            <ImeSafeInput
                               value={route.model}
-                              onChange={(event) =>
-                                updateRouteModel(index, event.target.value)
+                              onValueChange={(next) =>
+                                updateRouteModel(index, next)
                               }
                               placeholder={modelPlaceholder}
                               className="flex-1"
                             />
-                            {fetchedModels.length > 0 && (
+                            {dropdownModels.length > 0 && (
                               <ModelDropdown
-                                models={fetchedModels}
+                                models={dropdownModels}
                                 onSelect={(id) =>
                                   updateRouteModel(index, id, true)
                                 }
@@ -1432,19 +1466,19 @@ export function ClaudeDesktopProviderForm({
                           className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_116px_36px]"
                         >
                           <div className="flex gap-1">
-                            <Input
+                            <ImeSafeInput
                               value={route.route}
-                              onChange={(event) =>
+                              onValueChange={(next) =>
                                 updateRoute(index, {
-                                  route: event.target.value,
+                                  route: next,
                                 })
                               }
                               placeholder="claude-sonnet-4-6"
                               className="flex-1"
                             />
-                            {fetchedModels.length > 0 && (
+                            {dropdownModels.length > 0 && (
                               <ModelDropdown
-                                models={fetchedModels}
+                                models={dropdownModels}
                                 onSelect={(id) =>
                                   updateRoute(index, { route: id })
                                 }

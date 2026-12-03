@@ -372,6 +372,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["code0", "code0ai", "aggregator", "relay", "gateway", "gpt"],
     defaultColor: "#20C050",
   },
+  codebuddy: {
+    name: "codebuddy",
+    displayName: "CodeBuddy",
+    category: "ai-provider",
+    keywords: ["codebuddy", "tencent", "cbc"],
+    defaultColor: "currentColor",
+  },
   cohere: {
     name: "cohere",
     displayName: "Cohere",
@@ -440,6 +447,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
       "gateway",
     ],
     defaultColor: "#000000",
+  },
+  zcode: {
+    name: "zcode",
+    displayName: "ZCode",
+    category: "ai-provider",
+    keywords: ["zcode", "z.ai", "zhipu", "glm", "agent", "coding"],
+    defaultColor: "#7C3AED",
   },
   teamorouter: {
     name: "teamorouter",
@@ -960,6 +974,40 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     keywords: ["streamlake", "vanchin", "wanqing", "万擎", "快手", "kwai"],
   },
+  fastaitoken: {
+    name: "fastaitoken",
+    displayName: "FastAIToken",
+    category: "ai-provider",
+    keywords: ["fastaitoken", "fastai", "fast ai token", "aggregator"],
+  },
+  apione: {
+    name: "apione",
+    displayName: "APIONE",
+    category: "ai-provider",
+    keywords: ["apione", "api one", "aggregator"],
+  },
+  xingchenagi: {
+    name: "xingchenagi",
+    displayName: "XingChenAGI",
+    category: "ai-provider",
+    keywords: [
+      "xingchenagi",
+      "xingchen",
+      "星辰",
+      "teleai",
+      "天翼",
+      "中国电信",
+      "xing",
+      "telechat",
+    ],
+  },
+  stringai: {
+    name: "stringai",
+    displayName: "StringAI",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["stringai", "string ai", "string.ink", "弦界", "aggregator"],
+  },
   ppio: {
     name: "ppio",
     displayName: "PPIO",
@@ -1174,14 +1222,6 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     shape: "tile",
     keywords: ["buytoken", "buy token", "relay", "gateway"],
-    defaultColor: "currentColor",
-  },
-  vapi: {
-    name: "vapi",
-    displayName: "V-API",
-    category: "ai-provider",
-    shape: "tile",
-    keywords: ["vapi", "v-api", "gpt.ge", "relay", "aggregator"],
     defaultColor: "currentColor",
   },
   cline: {

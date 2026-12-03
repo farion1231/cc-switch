@@ -13,6 +13,7 @@ export interface ConfigTransferResult {
   message: string;
   filePath?: string;
   backupId?: string;
+  warning?: string;
 }
 
 export interface WebDavTestResult {
@@ -29,6 +30,14 @@ export interface CodexUnifyHistoryRestoreResult {
 
 export interface WebDavSyncResult {
   status: string;
+}
+
+export interface AgyDesktopStatus {
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  installPath: string | null;
+  dataDirExists: boolean;
 }
 
 export const settingsApi = {
@@ -109,6 +118,10 @@ export const settingsApi = {
     return await invoke("get_config_status", { app: appId });
   },
 
+  async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
+    return await invoke("get_agy_desktop_status");
+  },
+
   async openConfigFolder(appId: AppId): Promise<void> {
     await invoke("open_config_folder", { app: appId });
   },
@@ -180,8 +193,10 @@ export const settingsApi = {
     });
   },
 
-  async webdavSyncUpload(): Promise<WebDavSyncResult> {
-    return await invoke("webdav_sync_upload");
+  async webdavSyncUpload(
+    allowPlaintextOverwrite = false,
+  ): Promise<WebDavSyncResult> {
+    return await invoke("webdav_sync_upload", { allowPlaintextOverwrite });
   },
 
   async webdavSyncDownload(): Promise<WebDavSyncResult> {
@@ -220,8 +235,10 @@ export const settingsApi = {
     });
   },
 
-  async s3SyncUpload(): Promise<WebDavSyncResult> {
-    return await invoke("s3_sync_upload");
+  async s3SyncUpload(
+    allowPlaintextOverwrite = false,
+  ): Promise<WebDavSyncResult> {
+    return await invoke("s3_sync_upload", { allowPlaintextOverwrite });
   },
 
   async s3SyncDownload(): Promise<WebDavSyncResult> {
@@ -330,10 +347,11 @@ export const settingsApi = {
     return await invoke("probe_tool_installations", { tools });
   },
 
-  /** 「应用」页展示路径、来源和多处安装（和升级前的预检分开调用）。 */
+  /** 「应用」页展示路径、来源和多处安装的本地概览：不执行命令、不做诊断，
+   *  不联网（详细的执行 / 冲突判定走 probeToolInstallations）。 */
   async listToolInstallations(
     tools: string[],
-  ): Promise<ToolInstallationReport[]> {
+  ): Promise<ToolInstallationOverview[]> {
     return await invoke("list_tool_installations", { tools });
   },
 
@@ -387,6 +405,21 @@ export interface ToolInstallation {
   error: string | null;
   source: string;
   is_path_default: boolean;
+}
+
+/** 安装概览（list_tool_installations）里的一处安装：只有本机路径与来源，
+ *  不执行命令、不带 runnable / version 等探测结果。 */
+export interface ToolInstallationPath {
+  path: string;
+  source: string;
+  is_path_default: boolean;
+}
+
+/** 本机安装概览；执行探测和冲突判定仍由 probe_tool_installations 提供。 */
+export interface ToolInstallationOverview {
+  tool: string;
+  installs: ToolInstallationPath[];
+  is_wsl?: boolean;
 }
 
 /** 卸载对话框里的一处安装：能自动卸载就带 plan，否则给出原因。对应后端 ToolUninstallCandidate。 */

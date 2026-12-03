@@ -33,14 +33,8 @@ fn agy_missing_native_config_is_not_imported_or_created_by_full_sync() {
         std::fs::write(home.join(name), "# existing user shell configuration\n").unwrap();
     }
     let state = create_test_state().unwrap();
-    let error = import_default_config_test_hook(&state, AppType::Agy).unwrap_err();
-    assert!(matches!(
-        error,
-        AppError::Localized {
-            key: "agy.config.missing",
-            ..
-        }
-    ));
+    // Only the desktop app installed: there is nothing to import, and that is not an error.
+    assert!(!import_default_config_test_hook(&state, AppType::Agy).unwrap());
     assert!(state
         .db
         .get_all_providers(&AppType::Agy)
@@ -61,6 +55,259 @@ fn agy_missing_native_config_is_not_imported_or_created_by_full_sync() {
             "# existing user shell configuration\n"
         );
     }
+}
+
+fn agy_row(id: &str, settings: serde_json::Value) -> Provider {
+    Provider::with_id(id.to_string(), id.to_string(), settings, None)
+}
+
+/// 路由模式：进入写代理契约（不带真实地址、Key、请求头），同协议换路由不碰文件，换协议
+/// 改写，回到直连写回直连指针那家；`plugins` 等不归 CC Switch 的设置始终不动。
+#[test]
+fn agy_route_mode_writes_the_proxy_contract_and_restores_direct() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let home = ensure_test_home();
+    let config_path = home.join(".gemini/config/config.json");
+    std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    std::fs::write(&config_path, r#"{"plugins":{"keep":true}}"#).unwrap();
+
+    let state = create_test_state().unwrap();
+    for row in [
+        agy_row(
+            "relay-a",
+            json!({"env": {"GEMINI_API_KEY": "key-a", "GOOGLE_GEMINI_BASE_URL": "https://a.test/v1beta"},
+                "gateway": {"models": ["model-a"], "customHeaders": {"x-team": "1"}}}),
+        ),
+        agy_row(
+            "relay-b",
+            json!({"env": {"GEMINI_API_KEY": "key-b", "GOOGLE_GEMINI_BASE_URL": "https://b.test"}}),
+        ),
+        agy_row(
+            "deepseek",
+            json!({"env": {"GEMINI_API_KEY": "key-d", "GOOGLE_GEMINI_BASE_URL": "https://api.deepseek.com/v1"},
+                "gateway": {"wireProtocol": "openai", "models": ["deepseek-v4"]}}),
+        ),
+        agy_row(
+            "custom-ca",
+            json!({"env": {"GEMINI_API_KEY": "key-c", "GOOGLE_GEMINI_BASE_URL": "https://c.test"},
+                "gateway": {"caCertPath": "/etc/ca.pem"}}),
+        ),
+    ] {
+        state.db.save_provider(&AppType::Agy, &row).unwrap();
+    }
+    ProviderService::switch(&state, AppType::Agy, "relay-a").unwrap();
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let port = rt.block_on(async {
+        let mut proxy_config = state.db.get_global_proxy_config().await.unwrap();
+        proxy_config.listen_port = 0;
+        state
+            .db
+            .update_global_proxy_config(proxy_config)
+            .await
+            .unwrap();
+        cc_switch_lib::mode::controller::enter(&state, &AppType::Agy, false)
+            .await
+            .expect("enter Antigravity routing mode");
+        state.proxy_service.get_status().await.unwrap().port
+    });
+    let read = || -> serde_json::Value { read_json_file(&config_path).unwrap() };
+    let contract = read();
+    assert_eq!(
+        contract,
+        json!({
+            "plugins": {"keep": true},
+            "gateway": {
+                "enabled": true,
+                "url": format!("http://127.0.0.1:{port}/agy"),
+                "apiKey": "PROXY_MANAGED",
+                "wireProtocol": "genai",
+            },
+        }),
+        "genai contract leaves the model list to the proxy and carries no real key or header"
+    );
+    let contract_bytes = std::fs::read(&config_path).unwrap();
+
+    ProviderService::switch(&state, AppType::Agy, "relay-b").unwrap();
+    assert_eq!(
+        std::fs::read(&config_path).unwrap(),
+        contract_bytes,
+        "switching between genai providers only moves the route"
+    );
+
+    ProviderService::switch(&state, AppType::Agy, "deepseek").unwrap();
+    let openai = read();
+    assert_eq!(openai["gateway"]["wireProtocol"], "openai");
+    assert_eq!(openai["gateway"]["apiKey"], "PROXY_MANAGED");
+    assert_eq!(openai["models"]["list"][0]["modelId"], "deepseek-v4");
+
+    let rejected = ProviderService::switch(&state, AppType::Agy, "custom-ca")
+        .expect_err("a custom CA card cannot be routed");
+    assert!(rejected.to_string().contains("CA"), "{rejected}");
+
+    // 原生锁就是切换锁：路由模式下新增、编辑不能再拿一次（会锁死），也不能把直连投影写进
+    // 代理契约
+    let contract_bytes = std::fs::read(&config_path).unwrap();
+    ProviderService::add(
+        &state,
+        AppType::Agy,
+        agy_row(
+            "relay-new",
+            json!({"env": {"GEMINI_API_KEY": "key-n", "GOOGLE_GEMINI_BASE_URL": "https://n.test"}}),
+        ),
+        true,
+    )
+    .unwrap();
+    let mut renamed = state
+        .db
+        .get_provider_by_id("relay-a", &AppType::Agy)
+        .unwrap()
+        .unwrap();
+    renamed.name = "Relay A renamed".into();
+    ProviderService::update(&state, AppType::Agy, None, renamed).unwrap();
+    assert_eq!(std::fs::read(&config_path).unwrap(), contract_bytes);
+
+    rt.block_on(cc_switch_lib::mode::controller::exit(&state, &AppType::Agy))
+        .expect("leave Antigravity routing mode");
+    let restored = read();
+    assert_eq!(restored["plugins"], json!({"keep": true}));
+    assert_eq!(restored["gateway"]["url"], "https://a.test");
+    assert_eq!(restored["gateway"]["apiKey"], "key-a");
+    assert_eq!(restored["gateway"]["customHeaders"]["x-team"], "1");
+    assert_eq!(restored["models"]["list"][0]["modelId"], "model-a");
+}
+
+/// 聚合模式：只收和默认那家同协议、能路由的卡；genai 下增删成员不碰文件（模型表由代理现场
+/// 返回），openai 下成员的模型接在契约模型表后面；默认那家换成另一种协议时，旧协议的成员
+/// 留在名单里但不再发布。
+#[test]
+fn agy_stack_mode_publishes_members_that_speak_the_default_protocol() {
+    use cc_switch_lib::mode::{controller, stack};
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let home = ensure_test_home();
+    let config_path = home.join(".gemini/config/config.json");
+    std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    std::fs::write(&config_path, r#"{"plugins":{"keep":true}}"#).unwrap();
+
+    let state = create_test_state().unwrap();
+    let genai = |key: &str, models: serde_json::Value| {
+        json!({"env": {"GEMINI_API_KEY": key, "GOOGLE_GEMINI_BASE_URL": format!("https://{key}.test")},
+            "gateway": {"models": models}})
+    };
+    let openai = |key: &str, model: &str| {
+        json!({"env": {"GEMINI_API_KEY": key, "GOOGLE_GEMINI_BASE_URL": format!("https://{key}.test/v1")},
+            "gateway": {"wireProtocol": "openai", "models": [model],
+                "modelOptions": {model: {"displayName": model.to_uppercase(), "maxTokens": 64000}}}})
+    };
+    let mut relay_b = genai("key-b", json!(["model-b"]));
+    relay_b["gateway"]["modelOptions"] =
+        json!({"model-b": {"maxTokens": 128000, "effortVariants": ["high"]}});
+    for row in [
+        agy_row("relay-a", genai("key-a", json!(["model-a"]))),
+        agy_row("relay-b", relay_b),
+        agy_row(
+            "keyless",
+            json!({"env": {"GOOGLE_GEMINI_BASE_URL": "https://k.test"}}),
+        ),
+        agy_row("deepseek", openai("key-d", "deepseek-v4")),
+        agy_row("ds-two", openai("key-e", "ds-pro")),
+    ] {
+        state.db.save_provider(&AppType::Agy, &row).unwrap();
+    }
+    ProviderService::switch(&state, AppType::Agy, "relay-a").unwrap();
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let mut proxy_config = state.db.get_global_proxy_config().await.unwrap();
+        proxy_config.listen_port = 0;
+        state
+            .db
+            .update_global_proxy_config(proxy_config)
+            .await
+            .unwrap();
+        controller::enter(&state, &AppType::Agy, true)
+            .await
+            .expect("enter Antigravity stack mode");
+    });
+    let read = || -> serde_json::Value { read_json_file(&config_path).unwrap() };
+    let genai_contract = std::fs::read(&config_path).unwrap();
+    assert!(read().get("models").is_none(), "{}", read());
+
+    let set = |id: &str, enabled: bool| {
+        rt.block_on(controller::set_stack_member(
+            &state,
+            &AppType::Agy,
+            id,
+            enabled,
+        ))
+    };
+    set("relay-b", true).expect("a genai member joins");
+    assert_eq!(
+        std::fs::read(&config_path).unwrap(),
+        genai_contract,
+        "genai members are listed by the proxy, not written into config.json"
+    );
+    let published: Vec<String> = stack::agy_published_now(&state.db)
+        .unwrap()
+        .iter()
+        .map(|entry| entry["modelId"].as_str().unwrap().to_string())
+        .collect();
+    // 有推理强度变体的模型只发变体，不另发原模型
+    assert_eq!(published, ["ccs-relay-b--model-b@high"]);
+    for (id, needle) in [("deepseek", "protocol"), ("keyless", "API key")] {
+        let error = set(id, true).expect_err(id);
+        assert!(error.message.contains(needle), "{id}: {}", error.message);
+    }
+
+    // 默认那家换成 openai：契约带上它的模型表，genai 的成员留在名单里、不再发布
+    ProviderService::switch(&state, AppType::Agy, "deepseek").unwrap();
+    set("ds-two", true).expect("an openai member joins");
+    let contract = read();
+    assert_eq!(contract["gateway"]["wireProtocol"], "openai");
+    let ids: Vec<&str> = contract["models"]["list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["modelId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["deepseek-v4", "ccs-ds-two--ds-pro"]);
+    assert_eq!(
+        contract["models"]["list"][1]["displayName"],
+        "DS-PRO（ds-two）"
+    );
+    assert_eq!(contract["models"]["list"][1]["maxTokens"], 64000);
+    let views = controller::stack_views(&state, &AppType::Agy).unwrap();
+    let reasons: Vec<(String, Option<&str>)> = views
+        .members
+        .iter()
+        .map(|member| (member.provider_id.clone(), member.unpublished))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            ("relay-a".to_string(), Some("wireProtocol")),
+            ("relay-b".to_string(), Some("wireProtocol")),
+            ("deepseek".to_string(), None),
+            ("ds-two".to_string(), None),
+        ]
+    );
+
+    set("ds-two", false).expect("remove a member");
+    let ids: Vec<String> = read()["models"]["list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["modelId"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["deepseek-v4"]);
+
+    rt.block_on(controller::exit(&state, &AppType::Agy))
+        .expect("leave stack mode");
+    let restored = read();
+    assert_eq!(restored["plugins"], json!({"keep": true}));
+    assert_eq!(restored["gateway"]["url"], "https://key-a.test");
 }
 
 #[test]
@@ -551,6 +798,8 @@ command = "say"
                 mcode: false,
                 kimi: false,
                 copilot: false,
+                codebuddy: false,
+                zcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -816,12 +1065,9 @@ fn switch_provider_codex_missing_auth_returns_error_and_keeps_state() {
         .db
         .get_current_provider(&AppType::Codex)
         .expect("get current provider");
-    // 切换失败后，由于数据库操作是先设置再验证，current 可能已被设为 "invalid"
-    // 但由于 live 配置写入失败，状态应该回滚
-    // 注意：这个行为取决于 switch_provider 的具体实现
-    assert!(
-        current_id.is_none() || current_id.as_deref() == Some("invalid"),
-        "current provider should remain empty or be the attempted id on failure, got: {current_id:?}"
+    assert_eq!(
+        current_id, None,
+        "a failed switch must not point current at the provider it could not switch to"
     );
 }
 

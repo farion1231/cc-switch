@@ -12,8 +12,11 @@ import type {
   SkillRepoFailure,
   SkillUpdateInfo,
 } from "@/lib/api/skills";
+import { waitForOverlayTransition } from "../utils/overlayTransition";
 
 const m = vi.hoisted(() => ({
+  discoverableMounted: vi.fn(),
+  reposMounted: vi.fn(),
   scanUnmanaged: vi.fn(),
   toggle: vi.fn(),
   bulkToggle: vi.fn(),
@@ -115,10 +118,18 @@ vi.mock("@/hooks/useSkills", () => ({
   }),
   useResyncSkillsToApps: () => ({ mutateAsync: m.resync, isPending: false }),
   useIsResyncingSkills: () => false,
-  useDiscoverableSkills: () => ({ data: [], refetch: vi.fn() }),
+  useDiscoverableSkills: () => {
+    m.discoverableMounted();
+    return { data: [], refetch: vi.fn() };
+  },
+  useIsFetchingDiscoverableSkills: () => false,
   useRefreshDiscoverableSkills: () => vi.fn(),
+  useRefreshSkillRepos: () => vi.fn(),
   useDiscoverableSkillsFailures: () => ({ data: [] }),
-  useSkillRepos: () => ({ data: [], refetch: vi.fn() }),
+  useSkillRepos: () => {
+    m.reposMounted();
+    return { data: [], refetch: vi.fn() };
+  },
   useSkillRepoTokens: () => ({ data: { hosts: [], secureStorage: true } }),
   useSkillRepoTokenActions: () => ({
     setToken: vi.fn(),
@@ -169,12 +180,15 @@ const columns = () =>
   screen.getAllByRole("button", { name: /appMatrix.columnAria/ });
 
 async function openMenu(trigger: string, item: string) {
+  await waitForOverlayTransition();
   await userEvent.click(screen.getByRole("button", { name: trigger }));
   await userEvent.click(await screen.findByRole("menuitem", { name: item }));
 }
 
 describe("UnifiedSkillsPanel", () => {
   beforeEach(() => {
+    m.discoverableMounted.mockReset();
+    m.reposMounted.mockReset();
     m.installed = [];
     m.backups = [];
     m.updates = [];
@@ -216,6 +230,13 @@ describe("UnifiedSkillsPanel", () => {
     ]) {
       fn.mockReset();
     }
+  });
+
+  it("does not mount discoverable or repo queries while staying on Installed", () => {
+    m.installed = [makeSkill()];
+    renderPanel();
+    expect(m.discoverableMounted).not.toHaveBeenCalled();
+    expect(m.reposMounted).not.toHaveBeenCalled();
   });
 
   it("always shows the Pi column and toggles it like the other apps", async () => {
@@ -600,29 +621,36 @@ describe("UnifiedSkillsPanel", () => {
     // 可更新的数量只说一次（工具栏按钮）；行上的「可更新」就是这一行的更新按钮
     expect(screen.getAllByText("skills.updateAvailable")).toHaveLength(1);
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
-    // 已知有更新时「检查更新」直接变成「全部更新」，不用先筛选
+    // 已知有更新时工具栏出现「全部更新」，页头仍保留统一的「检查更新」
     expect(
       screen.getAllByRole("button", { name: "skillsPage.updateAllCount" }),
     ).toHaveLength(1);
     expect(
-      screen.queryByRole("button", { name: "skills.checkUpdates" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "skills.checkUpdates" }),
+    ).toBeInTheDocument();
 
-    await openMenu("skillsPage.filter.all", "skillsPage.filter.updates");
+    await openMenu("skillsPage.filter.button", "skillsPage.filter.updates");
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
-    // 筛选按钮在工具栏，选中行时也一直看得见
+    // 搜索框、筛选按钮与激活标签在多选时都保持可见，支持连续搜索勾选
     await userEvent.click(
       screen.getByRole("checkbox", { name: "skillsPage.selectAria" }),
     );
     expect(screen.getByText("skillsPage.bulk.selected")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "skillsPage.filter.updates" }),
+      screen.getByRole("button", { name: "skillsPage.filter.button" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("skillsPage.filter.updates")).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "skills.installedSearchAriaLabel" }),
     ).toBeInTheDocument();
     await userEvent.click(
       screen.getByRole("button", { name: "common.cancel" }),
     );
+    expect(screen.getByText("skillsPage.filter.updates")).toBeInTheDocument();
 
-    await openMenu("skillsPage.filter.updates", "skillsPage.filter.all");
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.clearFilters" }),
+    );
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
 
     await userEvent.click(
@@ -949,7 +977,8 @@ describe("UnifiedSkillsPanel", () => {
 
   it("imports with apps chosen from where each Skill was found", async () => {
     m.installed = [makeSkill()];
-    m.visibleApps = ["claude", "codex", "grokbuild", "pi"];
+    m.visibleApps = ["claude", "codex", "grokbuild", "zcode", "pi"];
+
     m.importSkills.mockResolvedValueOnce([makeSkill({ id: "shared" })]);
     renderPanel();
     await userEvent.click(
@@ -961,6 +990,10 @@ describe("UnifiedSkillsPanel", () => {
     // Pi 按目录判断，导入时不提供勾选
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).queryByText("Pi")).not.toBeInTheDocument();
+    // 手动加勾的应用也要带进去（ZCode 曾被漏写，勾了不生效）
+    await userEvent.click(
+      within(dialog).getByRole("checkbox", { name: "ZCode" }),
+    );
     await userEvent.click(
       within(dialog).getByRole("button", { name: "skillsPage.import.submit" }),
     );
@@ -979,10 +1012,12 @@ describe("UnifiedSkillsPanel", () => {
           pi: false,
           mcode: false,
           kimi: false,
+          codebuddy: false,
           dsh: false,
           workbuddy: false,
           agy: false,
           copilot: false,
+          zcode: true,
         },
       },
     ]);

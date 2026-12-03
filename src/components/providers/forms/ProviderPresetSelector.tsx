@@ -18,6 +18,7 @@ import type { McodeProviderPreset } from "@/config/mcodeProviderPresets";
 import type { KimiProviderPreset } from "@/config/kimiProviderPresets";
 import type { CopilotProviderPreset } from "@/config/copilotProviderPresets";
 import type { WorkBuddyProviderPreset } from "@/config/workbuddyProviderPresets";
+import type { CodebuddyProviderPreset } from "@/config/codebuddyProviderPresets";
 import type { PiProviderPreset } from "@/config/piProviderPresets";
 import type { OmpProviderPreset } from "@/config/ompProviderPresets";
 import type { ProviderCategory } from "@/types";
@@ -79,7 +80,8 @@ export type AnyPreset =
   | KimiProviderPreset
   | OmpProviderPreset
   | CopilotProviderPreset
-  | WorkBuddyProviderPreset;
+  | WorkBuddyProviderPreset
+  | CodebuddyProviderPreset;
 
 export type PresetEntry = {
   id: string;
@@ -103,7 +105,7 @@ export function filterPresetEntries(
   return entries.filter((entry) => presetMatches(entry, query, t));
 }
 
-/** 一律按名称排（中文名按拼音插进字母序），不再有官方 / 赞助商置顶 */
+/** 按名称排（中文名按拼音插进字母序），不再有官方 / 赞助商置顶；有排位约定的按 `PRESET_SORT_WEIGHTS` 排 */
 export function getVisiblePresetEntries(
   entries: PresetEntry[],
   { query, t }: { query: string; t: PresetTranslator },
