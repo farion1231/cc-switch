@@ -94,9 +94,24 @@
       "body": "The MCP, Skills, and Prompts pages manage shared configurations in one place and sync each item to chosen apps. Use Plugins to install and toggle official CLI plugins per app, and Sessions to browse and resume past conversations."
     },
     "more": {
-      "title": "Accounts, Usage & Settings",
-      "body": "Accounts manages sign-ins for subscriptions like GitHub Copilot and ChatGPT. Usage tracks requests, tokens, and cost. Settings covers general preferences, config folders, local routing, network, and backups.",
+      "title": "Settings & preferences",
+      "body": "Configure general preferences, app config directories, local proxy routing and failover, network settings, and data backups in Settings.",
       "replay": "Want to see this again? Reopen the tutorial anytime from Settings → About."
+    },
+    "appsPage": {
+      "title": "Manage apps & sidebar",
+      "body": "Detect, install, and update supported CLI tools here. Use the switches on the right to control sidebar visibility, and drag installed rows to reorder them.",
+      "callout": "Use the top-right actions to check for tool updates, diagnose install conflicts, or copy manual install and uninstall commands."
+    },
+    "usage": {
+      "title": "Usage & request logs",
+      "body": "Filter requests, tokens, cache hit rate, and estimated cost by date range, app, provider, or model, with trend charts, heatmaps, and detailed request logs below.",
+      "callout": "Use the top-right controls to sync session logs immediately, or open the gear drawer to adjust sync intervals, table columns, and model pricing."
+    },
+    "auth": {
+      "title": "Accounts & subscriptions",
+      "body": "Manage sign-ins and subscription quotas for Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek, and more in one place.",
+      "callout": "Turn off auto-open browser to copy login links for separate browser profiles, or use Refresh all in the header to update every account's quota."
     }
   },
   "apiKeyInput": {

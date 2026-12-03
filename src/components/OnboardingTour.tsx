@@ -11,10 +11,13 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowLeftRight,
   ChartColumn,
+  KeyRound,
+  LayoutGrid,
   PanelLeft,
   Plus,
   Route,
   Server,
+  Settings,
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
@@ -40,7 +43,15 @@ export type TourAnchor =
   | "nav-sessions"
   | "nav-auth"
   | "nav-usage"
-  | "nav-settings";
+  | "nav-settings"
+  | "apps-row"
+  | "apps-actions"
+  | "usage-filters"
+  | "usage-actions"
+  | "auth-toggles"
+  | "auth-refresh";
+
+export type TourPage = "providers" | "apps" | "usage" | "auth";
 
 interface TourTarget {
   /** 要圈出来的元素组：每个子数组圈成一个独立亮框（避免合并后误圈中间的其他按钮） */
@@ -60,6 +71,8 @@ interface ModeGuideItem {
 interface TourStep {
   id: string;
   icon: LucideIcon;
+  /** 需要切到对应全局页面再高亮的步骤；不填表示停在供应商主界面 */
+  page?: Exclude<TourPage, "providers">;
   titleKey: string;
   /** 正文段落的 i18n key，按顺序各占一段 */
   bodyKeys: string[];
@@ -170,13 +183,39 @@ export const TOUR_STEPS: TourStep[] = [
     ],
   },
   {
-    id: "more",
+    id: "appsPage",
+    icon: LayoutGrid,
+    page: "apps",
+    titleKey: "tutorial.appsPage.title",
+    bodyKeys: ["tutorial.appsPage.body"],
+    calloutKey: "tutorial.appsPage.callout",
+    targets: [{ groups: [["apps-row"], ["apps-actions"]] }],
+  },
+  {
+    id: "usage",
     icon: ChartColumn,
+    page: "usage",
+    titleKey: "tutorial.usage.title",
+    bodyKeys: ["tutorial.usage.body"],
+    calloutKey: "tutorial.usage.callout",
+    targets: [{ groups: [["usage-filters"], ["usage-actions"]] }],
+  },
+  {
+    id: "auth",
+    icon: KeyRound,
+    page: "auth",
+    titleKey: "tutorial.auth.title",
+    bodyKeys: ["tutorial.auth.body"],
+    calloutKey: "tutorial.auth.callout",
+    targets: [{ groups: [["auth-toggles"], ["auth-refresh"]] }],
+  },
+  {
+    id: "more",
+    icon: Settings,
     titleKey: "tutorial.more.title",
     bodyKeys: ["tutorial.more.body"],
     calloutKey: "tutorial.more.replay",
-    // 「授权中心 + 用量统计」与右下角「设置」分成两个亮框，避免误圈中间的「应用」按钮
-    targets: [{ groups: [["nav-auth", "nav-usage"], ["nav-settings"]] }],
+    targets: [{ groups: [["nav-settings"]] }],
   },
 ];
 
@@ -564,6 +603,8 @@ interface OnboardingTourProps {
   open: boolean;
   /** 跳过、关闭、完成、按 Esc 都走这里 */
   onClose: () => void;
+  /** 切到应用 / 用量 / 授权中心步骤时联动切换页面，离开或关闭时回到供应商页 */
+  onNavigatePage?: (page: TourPage) => void;
 }
 
 /**
@@ -571,7 +612,11 @@ interface OnboardingTourProps {
  * 要圈的元素不在当前界面上时（比如当前应用没有模式切换），这一步退回居中卡片。
  * 首次启动时由 FirstRunNoticeDialog 打开，设置 → 关于页可随时重新打开。
  */
-export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
+export function OnboardingTour({
+  open,
+  onClose,
+  onNavigatePage,
+}: OnboardingTourProps) {
   const { t } = useTranslation();
   const titleId = useId();
   const descId = useId();
@@ -582,6 +627,9 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
   const [cardSize, setCardSize] = useState({ width: 360, height: 220 });
   const cardRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
+  const visitedSubPageRef = useRef(false);
+  const onNavigatePageRef = useRef(onNavigatePage);
+  onNavigatePageRef.current = onNavigatePage;
 
   // 关掉时回到第一步、清掉亮框：重新打开时第一帧不会带着上次最后一步的圈
   useEffect(() => {
@@ -602,7 +650,31 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
   const isLast = index === TOUR_STEPS.length - 1;
   const Icon = step.icon;
 
-  // 换步骤时把要圈的元素滚进视野，焦点放到主按钮上
+  // 走到「应用 / 用量统计 / 授权中心」步骤时自动切换页面；离开或关掉教程时回到供应商页
+  useEffect(() => {
+    if (!open) {
+      if (visitedSubPageRef.current) {
+        visitedSubPageRef.current = false;
+        onNavigatePageRef.current?.("providers");
+      }
+      return;
+    }
+    if (step.page) {
+      visitedSubPageRef.current = true;
+      onNavigatePageRef.current?.(step.page);
+    } else if (visitedSubPageRef.current) {
+      visitedSubPageRef.current = false;
+      onNavigatePageRef.current?.("providers");
+    }
+  }, [open, step]);
+
+  // 换步骤时把焦点放到主按钮上
+  useEffect(() => {
+    if (!open) return;
+    primaryRef.current?.focus();
+  }, [open, step]);
+
+  // 换步骤或懒加载页面挂载出锚点后，把要圈的元素滚进视野
   useEffect(() => {
     if (!open) return;
     const first = step.targets
@@ -610,8 +682,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
       .map(findAnchor)
       .find(Boolean);
     first?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    primaryRef.current?.focus();
-  }, [open, step]);
+  }, [open, step, target.match]);
 
   // 切换步骤或匹配分支后，在绘制前同步量一次卡片尺寸，避免首帧位置跳变
   useLayoutEffect(() => {

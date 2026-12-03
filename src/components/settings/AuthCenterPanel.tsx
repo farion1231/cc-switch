@@ -266,8 +266,10 @@ export function AuthCenterPanel({
           {t("settings.authCenter.description")}
         </p>
       )}
-      <OpenBrowserToggle />
-      <AutoQuotaToggle />
+      <div data-tour="auth-toggles" className="flex flex-col gap-3">
+        <OpenBrowserToggle />
+        <AutoQuotaToggle />
+      </div>
       {cards.map((card, index) => {
         // 多张卡片时，最后一张贴近底部，说明卡向上弹；只有一张时贴近顶部，照常向下弹
         const helpSide: HelpSide =

@@ -1851,7 +1851,11 @@ function App() {
                   </Badge>
                 </>
               }
-              actions={<RefreshAllQuotaButton />}
+              actions={
+                <span data-tour="auth-refresh" className="inline-flex">
+                  <RefreshAllQuotaButton />
+                </span>
+              }
             />
             <div
               id="main-content"
@@ -2098,6 +2102,11 @@ function App() {
           // 教程要圈的元素都在供应商页上：从设置 → 关于重新打开时先回到这一页
           closeProviderPanels();
           setCurrentView("providers");
+        }}
+        onNavigatePage={(page) => {
+          closeProviderPanels();
+          if (page === "usage") setUsageAppFilter("all");
+          setCurrentView(page);
         }}
       />
       <NewLayoutDialog />

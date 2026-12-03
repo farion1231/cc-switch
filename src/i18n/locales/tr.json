@@ -94,9 +94,24 @@
       "body": "MCP, Beceriler ve İstemler sayfaları paylaşılan yapılandırmaları tek yerden yönetir ve her öğeyi seçtiğiniz uygulamalara eşitler. Eklentiler sayfasından uygulamaların resmî CLI eklentilerini yönetebilir, Oturumlar sayfasından geçmiş konuşmalara göz atıp devam edebilirsiniz."
     },
     "more": {
-      "title": "Hesaplar, Kullanım ve Ayarlar",
-      "body": "Hesaplar, GitHub Copilot ve ChatGPT gibi abonelik oturumlarını yönetir. Kullanım istekleri, token'ları ve maliyeti gösterir. Ayarlar tercihleri, yapılandırma klasörlerini, yerel yönlendirmeyi, ağı ve yedeklemeleri kapsar.",
+      "title": "Ayarlar ve tercihler",
+      "body": "Ayarlar bölümünde genel tercihleri, yapılandırma klasörlerini, yerel yönlendirmeyi, ağı ve veri yedeklemelerini düzenleyebilirsiniz.",
       "replay": "Tekrar görmek isterseniz eğitimi Ayarlar → Hakkında bölümünden istediğiniz zaman yeniden açabilirsiniz."
+    },
+    "appsPage": {
+      "title": "Uygulamalar ve kenar çubuğu",
+      "body": "Desteklenen CLI araçlarını buradan algılayıp kurun ve güncelleyin. Sağdaki anahtarlarla kenar çubuğu görünürlüğünü ayarlayabilir, kurulu satırları sürükleyerek sıralayabilirsiniz.",
+      "callout": "Sağ üstten araç güncellemelerini denetleyebilir, kurulum çakışmalarını tanılama ile kontrol edebilir veya manuel kurulum/kaldırma komutlarını kopyalayabilirsiniz."
+    },
+    "usage": {
+      "title": "Kullanım ve istek günlükleri",
+      "body": "Üstteki filtrelerden tarih aralığı, uygulama, sağlayıcı ve modele göre istekleri, token'ları, önbellek isabet oranını ve maliyeti inceleyin.",
+      "callout": "Sağ üstten oturum günlüklerini hemen eşitleyebilir veya dişli simgesiyle eşitleme sıklığını, sütunları ve model fiyatlarını düzenleyebilirsiniz."
+    },
+    "auth": {
+      "title": "Hesaplar ve abonelikler",
+      "body": "Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek ve diğer abonelik oturumları ile kotaları tek yerden yönetin.",
+      "callout": "Ayrı tarayıcı profilleri için bağlantıyı kopyalamak üzere otomatik tarayıcı açmayı kapatabilir veya sağ üstten tüm kotaları tek seferde yenileyebilirsiniz."
     }
   },
   "apiKeyInput": {

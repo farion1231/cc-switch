@@ -94,9 +94,24 @@
       "body": "Auf den Seiten MCP, Skills und Prompts verwalten Sie gemeinsame Konfigurationen zentral und synchronisieren jeden Eintrag mit ausgewählten Apps. Unter „Plugins“ verwalten Sie offizielle CLI-Plugins je App, und unter „Sitzungen“ durchsuchen und setzen Sie frühere Gespräche fort."
     },
     "more": {
-      "title": "Konten, Nutzung & Optionen",
-      "body": "Unter „Konten“ verwalten Sie Anmeldungen für Abonnements wie GitHub Copilot oder ChatGPT. „Nutzung“ zeigt Anfragen, Tokens und Kosten. In den „Optionen“ passen Sie allgemeine Einstellungen, Konfigurationsordner, lokales Routing, Netzwerk und Backups an.",
+      "title": "Optionen & Einstellungen",
+      "body": "In den „Optionen“ passen Sie allgemeine Einstellungen, Konfigurationsordner, lokales Routing, Netzwerk und Datensicherungen an.",
       "replay": "Möchten Sie die Einführung erneut ansehen? Sie können sie jederzeit unter Optionen → Über wieder öffnen."
+    },
+    "appsPage": {
+      "title": "Apps & Seitenleiste verwalten",
+      "body": "Erkennen, installieren und aktualisieren Sie CLI-Tools hier zentral. Mit den Schaltern rechts steuern Sie die Sichtbarkeit in der Seitenleiste; installierte Zeilen lassen sich per Ziehen neu anordnen.",
+      "callout": "Oben rechts prüfen Sie auf Tool-Updates, diagnostizieren Installationskonflikte oder kopieren manuelle Installations- und Deinstallationsbefehle."
+    },
+    "usage": {
+      "title": "Nutzung & Anfragenprotokoll",
+      "body": "Filtern Sie Anfragen, Tokens, Cache-Trefferquote und Kosten nach Zeitraum, App, Anbieter oder Modell und prüfen Sie Trends, Heatmap und Detailprotokolle.",
+      "callout": "Oben rechts synchronisieren Sie Sitzungsprotokolle sofort oder öffnen über das Zahnrad Sync-Intervall, Spalten und Modellpreise."
+    },
+    "auth": {
+      "title": "Konten & Abonnements",
+      "body": "Verwalten Sie Anmeldungen und Kontingente für Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek und weitere Dienste an einem Ort.",
+      "callout": "Deaktivieren Sie das automatische Öffnen des Browsers für getrennte Browser-Profile, oder aktualisieren Sie oben rechts alle Kontingente auf einmal."
     }
   },
   "apiKeyInput": {

@@ -45,10 +45,19 @@ describe("FirstRunNoticeDialog", () => {
 
   it("walks a fresh install through the tour and records it once finished", async () => {
     const onBeforeOpen = vi.fn();
-    render(withClient(<FirstRunNoticeDialog onBeforeOpen={onBeforeOpen} />));
+    const onNavigatePage = vi.fn();
+    render(
+      withClient(
+        <FirstRunNoticeDialog
+          onBeforeOpen={onBeforeOpen}
+          onNavigatePage={onNavigatePage}
+        />,
+      ),
+    );
     expect(screen.getByText("firstRunNotice.title")).toBeInTheDocument();
     // 首次启动不切页面：设置是异步读到的，那时切会把用户刚点开的页面拽回去
     expect(onBeforeOpen).not.toHaveBeenCalled();
+    expect(onNavigatePage).not.toHaveBeenCalled();
 
     // 第一步没有「上一步」，「跳过」统一放在小窗右上角
     expect(
@@ -62,6 +71,13 @@ describe("FirstRunNoticeDialog", () => {
       next();
       expect(screen.getByText(step.titleKey)).toBeInTheDocument();
     }
+
+    expect(onNavigatePage.mock.calls.map((c) => c[0])).toEqual([
+      "apps",
+      "usage",
+      "auth",
+      "providers",
+    ]);
 
     // 最后一步没有「下一步」和「跳过」，按钮换成「开始使用」
     expect(
@@ -347,23 +363,7 @@ describe("OnboardingTour", () => {
     expect(screen.getByText(TOUR_STEPS[3].titleKey)).toBeInTheDocument();
   });
 
-  it("renders separate spotlight boxes for distinct anchor groups on the last step", () => {
-    addAnchor("nav-auth", {
-      top: 400,
-      left: 8,
-      right: 192,
-      bottom: 428,
-      width: 184,
-      height: 28,
-    });
-    addAnchor("nav-usage", {
-      top: 428,
-      left: 8,
-      right: 192,
-      bottom: 456,
-      width: 184,
-      height: 28,
-    });
+  it("highlights Settings on the last step", () => {
     addAnchor("nav-settings", {
       top: 470,
       left: 102,
@@ -376,11 +376,95 @@ describe("OnboardingTour", () => {
     render(<OnboardingTour open onClose={vi.fn()} />);
     goTo("more");
     const list = spotlights();
-    expect(list).toHaveLength(2);
-    expect(list[0].style.top).toBe("394px");
-    expect(list[0].style.height).toBe("68px");
-    expect(list[1].style.left).toBe("96px");
-    expect(list[1].style.width).toBe("102px");
+    expect(list).toHaveLength(1);
+    expect(list[0].style.left).toBe("96px");
+    expect(list[0].style.width).toBe("102px");
+  });
+
+  it("navigates across apps, usage, and auth steps and returns to providers on back or close", () => {
+    const onNavigatePage = vi.fn();
+    const onClose = vi.fn();
+    addAnchor("apps-row", {
+      top: 100,
+      left: 224,
+      right: 960,
+      bottom: 160,
+      width: 736,
+      height: 60,
+    });
+    addAnchor("apps-actions", {
+      top: 10,
+      left: 780,
+      right: 980,
+      bottom: 42,
+      width: 200,
+      height: 32,
+    });
+    addAnchor("usage-filters", {
+      top: 56,
+      left: 224,
+      right: 960,
+      bottom: 96,
+      width: 736,
+      height: 40,
+    });
+    addAnchor("usage-actions", {
+      top: 10,
+      left: 800,
+      right: 980,
+      bottom: 42,
+      width: 180,
+      height: 32,
+    });
+    addAnchor("auth-toggles", {
+      top: 68,
+      left: 224,
+      right: 960,
+      bottom: 180,
+      width: 736,
+      height: 112,
+    });
+    addAnchor("auth-refresh", {
+      top: 10,
+      left: 860,
+      right: 980,
+      bottom: 42,
+      width: 120,
+      height: 32,
+    });
+
+    const { rerender } = render(
+      <OnboardingTour open onClose={onClose} onNavigatePage={onNavigatePage} />,
+    );
+    expect(onNavigatePage).not.toHaveBeenCalled();
+
+    goTo("appsPage");
+    expect(onNavigatePage).toHaveBeenLastCalledWith("apps");
+    expect(spotlights()).toHaveLength(2);
+
+    // 从「应用」退回「共享资源」时切回供应商页
+    fireEvent.click(screen.getByRole("button", { name: "tutorial.back" }));
+    expect(onNavigatePage).toHaveBeenLastCalledWith("providers");
+
+    next();
+    expect(onNavigatePage).toHaveBeenLastCalledWith("apps");
+    next();
+    expect(onNavigatePage).toHaveBeenLastCalledWith("usage");
+    expect(spotlights()).toHaveLength(2);
+
+    next();
+    expect(onNavigatePage).toHaveBeenLastCalledWith("auth");
+    expect(spotlights()).toHaveLength(2);
+
+    // 在授权中心步骤直接关闭时也切回供应商页
+    rerender(
+      <OnboardingTour
+        open={false}
+        onClose={onClose}
+        onNavigatePage={onNavigatePage}
+      />,
+    );
+    expect(onNavigatePage).toHaveBeenLastCalledWith("providers");
   });
 
   it("clips overflowing anchors to their scrollable ancestor bounds", () => {
