@@ -53,6 +53,8 @@ interface AddProviderDialogProps {
   ) => Promise<void> | void;
   /** 从供应商页哪一格打开的，见 ProviderForm 的同名参数 */
   modeView?: AppMode;
+  /** 点击官方登录预设时统一跳转到授权中心并定位到对应分组 */
+  onOpenAuthCenter?: (target: AuthCenterTarget) => void;
 }
 
 export function AddProviderDialog({
@@ -61,6 +63,7 @@ export function AddProviderDialog({
   appId,
   onSubmit,
   modeView,
+  onOpenAuthCenter,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
   // OpenCode and OpenClaw don't support universal providers
@@ -93,10 +96,8 @@ export function AddProviderDialog({
       selectorCount.current -= 1;
     };
   }, []);
-  const stepState = useMemo<PresetStepState>(
-    () => ({ appId, step, setStep, host: pickerHost, registerSelector }),
-    [appId, step, pickerHost, registerSelector],
-  );
+  const [authSettingsTarget, setAuthSettingsTarget] =
+    useState<AuthCenterTarget | null>(null);
   const [universalFormOpen, setUniversalFormOpen] = useState(false);
   const [selectedUniversalPreset, setSelectedUniversalPreset] =
     useState<UniversalProviderPreset | null>(null);
@@ -152,8 +153,6 @@ export function AddProviderDialog({
     },
     [formSessionToken],
   );
-  const [authSettingsTarget, setAuthSettingsTarget] =
-    useState<AuthCenterTarget | null>(null);
 
   useEffect(() => {
     setAuthSettingsTarget(null);
@@ -233,6 +232,29 @@ export function AddProviderDialog({
     onOpenChange(false);
   }, [onOpenChange, formSessionToken]);
 
+  const handleOpenAuthCenter = useCallback(
+    (target: AuthCenterTarget) => {
+      if (onOpenAuthCenter) {
+        closeDialog();
+        onOpenAuthCenter(target);
+      } else {
+        setAuthSettingsTarget(target);
+      }
+    },
+    [onOpenAuthCenter, closeDialog],
+  );
+
+  const stepState = useMemo<PresetStepState>(
+    () => ({
+      appId,
+      step,
+      setStep,
+      host: pickerHost,
+      registerSelector,
+      openAuthCenter: handleOpenAuthCenter,
+    }),
+    [appId, step, pickerHost, registerSelector, handleOpenAuthCenter],
+  );
   const handlePanelClose = useCallback(() => {
     if (authSettingsTarget) {
       setAuthSettingsTarget(null);
@@ -578,7 +600,7 @@ export function AddProviderDialog({
       onStackLayoutChange={handleStackLayoutChange}
       onSubmit={handleSubmit}
       onCancel={closeDialog}
-      onManageAuthAccounts={setAuthSettingsTarget}
+      onManageAuthAccounts={handleOpenAuthCenter}
       onSubmittingChange={handleSubmittingChange}
       onSubmitReadyChange={handleSubmitReadyChange}
       onAccountLoginChange={handleAccountLoginChange}

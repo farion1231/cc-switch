@@ -101,7 +101,7 @@ pub(crate) fn save_from_editor(
     // 网关在用时登录不生效，退出路由后就是它。
     // 上面的原生锁就是切换锁，这里只补完上一次没做完的写入。
     crate::mode::controller::settle_locked(state, &app)?;
-    if crate::mode::current::is_proxy(&app) {
+    let saved = if crate::mode::current::is_proxy(&app) {
         state.db.save_provider(&app, &provider)?;
         let written = (|| {
             if binding_changed && is_current {
@@ -113,39 +113,50 @@ pub(crate) fn save_from_editor(
             ))
             .map_err(AppError::Message)
         })();
-        return ProviderService::keep_row_if_written(
+        ProviderService::keep_row_if_written(
             state,
             &app,
             &provider.id,
             previous.as_ref(),
             written,
-        );
-    }
-    if !is_current && current.is_some() {
+        )?
+    } else if !is_current && current.is_some() {
         state.db.save_provider(&app, &provider)?;
         let written = write_edits(&state.db, &edits);
-        return ProviderService::keep_row_if_written(
+        ProviderService::keep_row_if_written(
             state,
             &app,
             &provider.id,
             previous.as_ref(),
             written,
-        );
+        )?
+    } else {
+        state.db.save_provider(&app, &provider)?;
+        let written = (|| {
+            if binding_changed {
+                tauri::async_runtime::block_on(switch_to_bound_account(accounts, &provider))?;
+            }
+            if is_current {
+                write_with_edits(&state.db, previous.as_ref(), &provider, None, &edits)?;
+            } else {
+                write_with_edits(&state.db, None, &provider, Some(&provider.id), &edits)?;
+            }
+            Ok(())
+        })();
+        ProviderService::keep_row_if_written(
+            state,
+            &app,
+            &provider.id,
+            previous.as_ref(),
+            written,
+        )?
+    };
+    if let Some(account_id) =
+        super::official_account_cards::bound_official_account_id(&app, &provider)
+    {
+        super::official_account_cards::clear_dismissed(&state.db, &app, &[account_id]);
     }
-
-    state.db.save_provider(&app, &provider)?;
-    let written = (|| {
-        if binding_changed {
-            tauri::async_runtime::block_on(switch_to_bound_account(accounts, &provider))?;
-        }
-        if is_current {
-            write_with_edits(&state.db, previous.as_ref(), &provider, None, &edits)?;
-        } else {
-            write_with_edits(&state.db, None, &provider, Some(&provider.id), &edits)?;
-        }
-        Ok(())
-    })();
-    ProviderService::keep_row_if_written(state, &app, &provider.id, previous.as_ref(), written)
+    Ok(saved)
 }
 
 /// 切到 `id`（供应商列表的「启用」）。官方卡绑了授权中心账号时，先换 agy 的登录（`accounts`
