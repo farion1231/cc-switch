@@ -4864,6 +4864,215 @@ mod bookkeeping {
         )
     }
 
+    fn responses_provider(upstream: &Upstream) -> Provider {
+        let mut provider = provider("p-responses", upstream);
+        provider.meta = Some(crate::provider::ProviderMeta {
+            api_format: Some("openai_responses".to_string()),
+            ..Default::default()
+        });
+        provider
+    }
+
+    #[tokio::test]
+    async fn retries_once_without_a_rejected_optional_sampling_param() {
+        // #6394: gateways that reject temperature/top_p must not break Auto Mode.
+        let upstream = upstream(vec![
+            (
+                400,
+                json!({
+                    "error": {
+                        "type": "invalid_request_error",
+                        "param": "temperature",
+                        "message": "Unsupported parameter: temperature"
+                    }
+                }),
+            ),
+            (
+                200,
+                json!({ "id": "resp_1", "object": "response", "output": [] }),
+            ),
+        ])
+        .await;
+        let provider = responses_provider(&upstream);
+        let forwarder = forwarder(1, "p-responses");
+
+        let result = send(
+            &forwarder,
+            vec![provider],
+            json!({
+                "model": "claude-sonnet-4-5",
+                "max_tokens": 16,
+                "temperature": 0.2,
+                "messages": [{ "role": "user", "content": "hi" }]
+            }),
+        )
+        .await
+        .map_err(|error| error.error.to_string());
+
+        assert!(result.is_ok(), "{:?}", result.err());
+        let requests = upstream.requests.lock().await;
+        assert_eq!(
+            requests.len(),
+            2,
+            "one retry without the rejected parameter"
+        );
+        assert_eq!(
+            requests[0].get("temperature").and_then(Value::as_f64),
+            Some(0.2)
+        );
+        assert!(requests[1].get("temperature").is_none(), "{}", requests[1]);
+    }
+
+    #[test]
+    fn rejected_optional_sampling_param_filters_errors() {
+        for (status, body, expected) in [
+            (
+                400,
+                Some(
+                    json!({"error": {"type": "invalid_request_error", "param": "temperature", "message": "Unsupported parameter: temperature"}})
+                        .to_string(),
+                ),
+                Some("temperature"),
+            ),
+            (
+                422,
+                Some(
+                    json!({"error": {"param": "top_p", "code": "unsupported_parameter"}})
+                        .to_string(),
+                ),
+                Some("top_p"),
+            ),
+            (
+                500,
+                Some(
+                    json!({"error": {"param": "temperature", "message": "Unsupported parameter: temperature"}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(
+                    json!({"error": {"param": "max_tokens", "message": "Unsupported parameter: max_tokens"}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(
+                    json!({"error": {"param": "temperature", "code": "invalid_value", "message": "temperature must be <= 1.0"}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(
+                    json!({"error": {"param": "temperature", "code": "unsupported_value", "message": "'temperature' does not support 0.2 with this model"}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(
+                    json!({"error": {"param": "temperature", "message": "Unsupported parameter value: temperature must be between 0 and 1"}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(
+                    json!({"error": {"param": "temperature", "message": "The temperature parameter is not supported with value 0.2; only 1 is allowed."}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(format!(
+                    r#"{{"error":{{"param":"temperature","message":"Unsupported parameter: temperature"}},"pad":"{}"}}"#,
+                    "x".repeat(65 * 1024)
+                )),
+                None,
+            ),
+            (400, Some("bad gateway".to_string()), None),
+            (400, None, None),
+        ] {
+            assert_eq!(
+                rejected_optional_sampling_param(status, body.as_deref()),
+                expected,
+                "status={status} body={body:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn upstream_error_respects_auto_deadline_on_stalled_body() {
+        let stalled = ProxyResponse::streamed(
+            StatusCode::UNAUTHORIZED,
+            HeaderMap::new(),
+            futures::stream::pending::<Result<Bytes, std::io::Error>>(),
+        );
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(10);
+        let err = upstream_error(stalled, Some(deadline))
+            .await
+            .expect_err("stalled error body must time out at deadline");
+        assert!(matches!(err, ProxyError::Timeout(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_when_the_optional_param_error_is_a_value_error() {
+        for (temperature, code, message) in [
+            (2.0, Some("invalid_value"), "temperature must be <= 1.0"),
+            (
+                0.2,
+                Some("unsupported_value"),
+                "'temperature' does not support 0.2 with this model",
+            ),
+            (
+                2.0,
+                None,
+                "Unsupported parameter value: temperature must be between 0 and 1",
+            ),
+        ] {
+            let mut error_obj = json!({
+                "type": "invalid_request_error",
+                "param": "temperature",
+                "message": message
+            });
+            if let Some(code) = code {
+                error_obj["code"] = json!(code);
+            }
+            let upstream = upstream(vec![(400, json!({ "error": error_obj }))]).await;
+            let provider = responses_provider(&upstream);
+            let forwarder = forwarder(1, "p-responses");
+
+            let error = send(
+                &forwarder,
+                vec![provider],
+                json!({
+                    "model": "claude-sonnet-4-5",
+                    "max_tokens": 16,
+                    "temperature": temperature,
+                    "messages": [{ "role": "user", "content": "hi" }]
+                }),
+            )
+            .await
+            .err()
+            .expect("value errors must be surfaced without retry");
+
+            assert!(
+                matches!(error.error, ProxyError::UpstreamError { status: 400, .. }),
+                "{code:?}: {:?}",
+                error.error
+            );
+            assert_eq!(upstream.requests.lock().await.len(), 1, "{code:?}");
+        }
+    }
+
     const SIGNATURE_ERROR: &str = "messages.1.content.0: Invalid `signature` in `thinking` block";
     const BUDGET_ERROR: &str =
         "thinking.budget_tokens: Input should be greater than or equal to 1024";
