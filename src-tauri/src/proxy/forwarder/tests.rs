@@ -4207,6 +4207,99 @@ mod codex_stack {
         assert_eq!(gate(AppType::GrokBuild, &third_party), None);
     }
 
+    fn copilot_auto_route(compaction: bool) -> CopilotAutoRoute {
+        CopilotAutoRoute {
+            key: crate::proxy::copilot_auto_session::AutoSessionKey {
+                app_namespace: "codex".to_string(),
+                provider_id: "copilot".to_string(),
+                account_id: "account".to_string(),
+                api_base: "https://api.githubcopilot.com".to_string(),
+                credential_generation: 1,
+                client_session_id: "session".to_string(),
+            },
+            model_id: "gpt-5.5".to_string(),
+            transport: CopilotTransport {
+                protocol: CopilotProtocol::Responses,
+                endpoint: "/responses".to_string(),
+            },
+            session_token: "session-token".to_string(),
+            access_token: "access-token".to_string(),
+            compaction,
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_response_401_marks_copilot_auto_retry() {
+        // The optional-parameter retry must go through the same Copilot Auto
+        // bookkeeping as the first attempt: a 401 on the retry still asks the
+        // outer loop to re-resolve the auto route.
+        let forwarder = test_forwarder(Duration::from_secs(5), Duration::from_secs(5));
+        let route = copilot_auto_route(false);
+        let response = ProxyResponse::buffered(
+            StatusCode::UNAUTHORIZED,
+            HeaderMap::new(),
+            Bytes::from_static(b"{}"),
+        );
+        let mut retry_auto = false;
+
+        let error = match forwarder
+            .handle_final_upstream_response(
+                response,
+                Some(&route),
+                &mut retry_auto,
+                false,
+                false,
+                Some("openai_responses"),
+                None,
+                None,
+            )
+            .await
+        {
+            Ok(_) => panic!("401 must be an error"),
+            Err(error) => error,
+        };
+
+        assert!(matches!(
+            error,
+            ProxyError::UpstreamError { status: 401, .. }
+        ));
+        assert!(retry_auto);
+    }
+
+    #[tokio::test]
+    async fn retry_response_success_keeps_copilot_auto_compaction_hook() {
+        // A successful retry on a compaction request must still invalidate the
+        // pre-compaction session once the stream terminates.
+        let forwarder = test_forwarder(Duration::from_secs(5), Duration::from_secs(5));
+        let route = copilot_auto_route(true);
+        let response = ProxyResponse::buffered(
+            StatusCode::OK,
+            HeaderMap::new(),
+            Bytes::from_static(br#"{"id":"resp_1","object":"response","output":[]}"#),
+        );
+        let mut retry_auto = false;
+
+        let response = forwarder
+            .handle_final_upstream_response(
+                response,
+                Some(&route),
+                &mut retry_auto,
+                false,
+                false,
+                Some("openai_responses"),
+                None,
+                None,
+            )
+            .await
+            .expect("success");
+        let (_, hook) = response.take_success_terminal_hook();
+
+        assert!(
+            hook.is_some(),
+            "compaction success must install the terminal hook"
+        );
+    }
+
     #[test]
     fn copilot_opaque_retry_uses_actual_transport_not_legacy_static_format() {
         let forwarder = forwarder(false);
@@ -4908,6 +5001,49 @@ mod bookkeeping {
         .await;
 
         assert!(result.is_err(), "value errors must not trigger the retry");
+        assert_eq!(upstream.requests.lock().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_when_temperature_value_is_unsupported() {
+        // `unsupported_value` is a value validation error, not an unsupported field:
+        // dropping the user's temperature would silently change the request.
+        let upstream = upstream(vec![(
+            400,
+            json!({
+                "error": {
+                    "type": "invalid_request_error",
+                    "param": "temperature",
+                    "code": "unsupported_value",
+                    "message": "'temperature' does not support 0.2 with this model"
+                }
+            }),
+        )])
+        .await;
+        let provider = responses_provider(&upstream);
+        let forwarder = forwarder(1, "p-responses");
+
+        let error = match send(
+            &forwarder,
+            vec![provider],
+            json!({
+                "model": "claude-sonnet-4-5",
+                "max_tokens": 16,
+                "temperature": 0.2,
+                "messages": [{ "role": "user", "content": "hi" }]
+            }),
+        )
+        .await
+        {
+            Ok(_) => panic!("value errors must be surfaced"),
+            Err(error) => error,
+        };
+
+        assert!(
+            matches!(error.error, ProxyError::UpstreamError { status: 400, .. }),
+            "{:?}",
+            error.error
+        );
         assert_eq!(upstream.requests.lock().await.len(), 1);
     }
 

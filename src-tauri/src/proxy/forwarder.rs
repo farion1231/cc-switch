@@ -2635,7 +2635,7 @@ impl RequestForwarder {
             is_copilot,
         );
 
-        let response = self
+        let mut response = self
             .send_upstream(
                 &url,
                 &target_for_log,
@@ -2655,10 +2655,89 @@ impl RequestForwarder {
             super::codex_quota_protection::observe_response(token, headers, response.headers());
         }
 
-        // 检查响应状态
+        // Some Responses gateways reject optional sampling fields. When the first
+        // response names one of the whitelisted fields, retry the same route once
+        // without it, then run the normal response handling on the final response.
+        if let Some((mut retry_body, retry_headers)) = optional_param_retry {
+            let status = response.status();
+            if matches!(status.as_u16(), 400 | 422) {
+                let (status_code, body_text) = decoded_upstream_error(response).await?;
+                let retry_param = super::responses_optional_params::optional_param_from_error(
+                    status_code,
+                    body_text.as_deref(),
+                );
+                let removed = retry_param.is_some_and(|param| {
+                    let removed = retry_body
+                        .as_object_mut()
+                        .is_some_and(|object| object.remove(param.field_name()).is_some());
+                    if removed {
+                        log::warn!(
+                            "[{tag}] upstream rejected optional parameter {}; retrying once without it",
+                            param.field_name()
+                        );
+                    }
+                    removed
+                });
+                if !removed {
+                    return Err(ProxyError::UpstreamError {
+                        status: status_code,
+                        body: body_text,
+                    });
+                }
+                let retry_bytes = serde_json::to_vec(&retry_body).map_err(|error| {
+                    ProxyError::Internal(format!(
+                        "Failed to serialize optional-parameter retry body: {error}"
+                    ))
+                })?;
+                response = self
+                    .send_upstream(
+                        &url,
+                        &target_for_log,
+                        method,
+                        retry_headers,
+                        extensions,
+                        retry_bytes,
+                        request_is_streaming,
+                        preserve_exact_header_case,
+                        auto_deadline,
+                    )
+                    .await?;
+            }
+        }
+
+        let response = self
+            .handle_final_upstream_response(
+                response,
+                auto_route.as_ref(),
+                retry_auto,
+                request_is_streaming,
+                codex_responses_to_anthropic,
+                resolved_claude_api_format.as_deref(),
+                opaque_state_request.as_ref(),
+                auto_deadline,
+            )
+            .await?;
+        Ok((response, resolved_claude_api_format, outbound_model))
+    }
+
+    /// Apply the existing Copilot Auto bookkeeping and success/error handling to
+    /// the response that will actually be returned to the caller. Both the first
+    /// attempt and an optional-parameter retry go through this path.
+    #[allow(clippy::too_many_arguments)]
+    async fn handle_final_upstream_response(
+        &self,
+        response: ProxyResponse,
+        auto_route: Option<&CopilotAutoRoute>,
+        retry_auto: &mut bool,
+        request_is_streaming: bool,
+        codex_responses_to_anthropic: bool,
+        resolved_claude_api_format: Option<&str>,
+        opaque_state_request: Option<&Value>,
+        auto_deadline: Option<tokio::time::Instant>,
+    ) -> Result<ProxyResponse, ProxyError> {
         let status = response.status();
 
-        if let Some(route) = &auto_route {
+        if let Some(route) = auto_route {
             if status == http::StatusCode::UNAUTHORIZED {
                 if let Some(auth) = self.copilot_auth() {
                     auth.read()
@@ -2681,81 +2760,25 @@ impl RequestForwarder {
                     response,
                     request_is_streaming,
                     codex_responses_to_anthropic,
-                    resolved_claude_api_format.as_deref(),
-                    opaque_state_request.as_ref(),
+                    resolved_claude_api_format,
+                    opaque_state_request,
                     auto_deadline,
                 )
                 .await?;
-            if let Some(route) = auto_route {
-                if route.compaction {
-                    let sessions = self.copilot_auto_sessions.clone();
-                    response = response.with_success_terminal_hook(Box::new(move || {
-                        Box::pin(async move {
-                            sessions
-                                .invalidate_if_token_matches(&route.key, &route.session_token)
-                                .await;
-                        })
-                    }));
-                }
+            if let Some(route) = auto_route.filter(|route| route.compaction) {
+                let sessions = self.copilot_auto_sessions.clone();
+                let key = route.key.clone();
+                let session_token = route.session_token.clone();
+                response = response.with_success_terminal_hook(Box::new(move || {
+                    Box::pin(async move {
+                        sessions
+                            .invalidate_if_token_matches(&key, &session_token)
+                            .await;
+                    })
+                }));
             }
-            Ok((response, resolved_claude_api_format, outbound_model))
+            Ok(response)
         } else {
-            if let Some((mut retry_body, retry_headers)) = optional_param_retry {
-                if matches!(status.as_u16(), 400 | 422) {
-                    let (status_code, body_text) = decoded_upstream_error(response).await?;
-                    let retry_param = super::responses_optional_params::optional_param_from_error(
-                        status_code,
-                        body_text.as_deref(),
-                    );
-                    if let Some(param) = retry_param {
-                        let removed = retry_body
-                            .as_object_mut()
-                            .is_some_and(|object| object.remove(param.field_name()).is_some());
-                        if removed {
-                            log::warn!(
-                                "[{tag}] upstream rejected optional parameter {}; retrying once without it",
-                                param.field_name()
-                            );
-                            let retry_bytes = serde_json::to_vec(&retry_body).map_err(|error| {
-                                ProxyError::Internal(format!(
-                                    "Failed to serialize optional-parameter retry body: {error}"
-                                ))
-                            })?;
-                            let retry_response = self
-                                .send_upstream(
-                                    &url,
-                                    &target_for_log,
-                                    method,
-                                    retry_headers,
-                                    extensions,
-                                    retry_bytes,
-                                    request_is_streaming,
-                                    preserve_exact_header_case,
-                                    auto_deadline,
-                                )
-                                .await?;
-                            if retry_response.status().is_success() {
-                                let response = self
-                                    .validate_success_response(
-                                        retry_response,
-                                        request_is_streaming,
-                                        codex_responses_to_anthropic,
-                                        resolved_claude_api_format.as_deref(),
-                                        opaque_state_request.as_ref(),
-                                        auto_deadline,
-                                    )
-                                    .await?;
-                                return Ok((response, resolved_claude_api_format, outbound_model));
-                            }
-                            return Err(upstream_error(retry_response).await?);
-                        }
-                    }
-                    return Err(ProxyError::UpstreamError {
-                        status: status_code,
-                        body: body_text,
-                    });
-                }
-            }
             Err(upstream_error(response).await?)
         }
     }

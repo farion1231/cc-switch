@@ -43,10 +43,10 @@ pub(crate) fn optional_param_from_error(
     let error = parsed.get("error")?;
     let param = error.get("param")?.as_str()?;
     let param = ResponsesOptionalParam::from_field_name(param)?;
-    is_unsupported_parameter_error(error, param.field_name()).then_some(param)
+    is_unsupported_parameter_error(error).then_some(param)
 }
 
-fn is_unsupported_parameter_error(error: &Value, param: &str) -> bool {
+fn is_unsupported_parameter_error(error: &Value) -> bool {
     let code = error
         .get("code")
         .and_then(Value::as_str)
@@ -54,7 +54,7 @@ fn is_unsupported_parameter_error(error: &Value, param: &str) -> bool {
         .to_ascii_lowercase();
     if matches!(
         code.as_str(),
-        "invalid_value" | "invalid_parameter_value" | "invalid_enum_value"
+        "invalid_value" | "invalid_parameter_value" | "invalid_enum_value" | "unsupported_value"
     ) {
         return false;
     }
@@ -79,13 +79,10 @@ fn is_unsupported_parameter_error(error: &Value, param: &str) -> bool {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let param = param.to_ascii_lowercase();
     message.contains("unsupported parameter")
         || message.contains("parameter is not supported")
         || message.contains("parameter not supported")
         || message.contains("unknown parameter")
-        || (message.contains("does not support") && message.contains(&param))
-        || (message.contains("not supported") && message.contains(&param))
 }
 
 #[cfg(test)]
@@ -136,16 +133,22 @@ mod tests {
     }
 
     #[test]
-    fn ignores_invalid_value_errors_for_the_same_field() {
-        let body = json!({
-            "error": {
+    fn ignores_value_errors_for_the_same_field() {
+        for error in [
+            json!({
                 "param": "temperature",
                 "code": "invalid_value",
                 "message": "temperature must be <= 1.0"
-            }
-        })
-        .to_string();
-        assert_eq!(optional_param_from_error(400, Some(&body)), None);
+            }),
+            json!({
+                "param": "temperature",
+                "code": "unsupported_value",
+                "message": "'temperature' does not support 0.2 with this model"
+            }),
+        ] {
+            let body = json!({ "error": error }).to_string();
+            assert_eq!(optional_param_from_error(400, Some(&body)), None);
+        }
     }
 
     #[test]
