@@ -1,7 +1,11 @@
 //! Read per-generation model names from Antigravity's native conversation database.
 use prost::Message;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    time::Duration,
+};
 
 // Only the fields needed for the step -> generation -> model association are decoded.
 #[derive(Clone, PartialEq, Message)]
@@ -103,9 +107,14 @@ fn timing_of(bytes: &[u8]) -> Option<Timing> {
     })
 }
 
-fn native_database_path(transcript: &Path) -> Result<Option<std::path::PathBuf>, String> {
+pub(super) fn native_database_path(
+    transcript: &Path,
+) -> Result<Option<std::path::PathBuf>, String> {
     // brain/<id>/.system_generated/logs/transcript_full.jsonl and conversations/<id>.db
     // share the same CLI/IDE/private-profile root.
+    if transcript.extension().is_some_and(|ext| ext == "db") {
+        return Ok(Some(transcript.to_path_buf()));
+    }
     let session = transcript
         .parent()
         .and_then(Path::parent)
@@ -136,6 +145,10 @@ pub(super) fn native_state_fingerprint(transcript: &Path) -> String {
     let Ok(Some(path)) = native_database_path(transcript) else {
         return "none".to_string();
     };
+    database_fingerprint(&path)
+}
+
+fn database_fingerprint(path: &Path) -> String {
     let file_sig = |target: &Path| -> (i64, u64) {
         std::fs::metadata(target)
             .map(|meta| {
@@ -146,7 +159,7 @@ pub(super) fn native_state_fingerprint(transcript: &Path) -> String {
             })
             .unwrap_or((0, 0))
     };
-    let (db_mtime, db_len) = file_sig(&path);
+    let (db_mtime, db_len) = file_sig(path);
     let mut wal_os = path.as_os_str().to_os_string();
     wal_os.push("-wal");
     let (wal_mtime, wal_len) = file_sig(Path::new(&wal_os));
@@ -198,45 +211,190 @@ fn read_generations(path: &Path, steps: &[u64]) -> rusqlite::Result<HashMap<u64,
         let Some(bytes) = data else {
             continue;
         };
-        let tiered = GenerationModelId::decode(bytes.as_slice())
-            .ok()
-            .and_then(|metadata| metadata.response)
-            .map(|response| response.model_id);
-        let base = GenerationMetadata::decode(bytes.as_slice())
-            .ok()
-            .and_then(|metadata| metadata.response)
-            .map(|response| response.model);
-        // Orchestrator's display field names the mode (or just "Gemini Flash"),
-        // while field 19 identifies the planner/worker that produced this step.
-        // Only these exact AGY aliases are mapped; unknown IDs keep their configured pricing.
-        // https://antigravity.google/docs/models#orchestrator
-        let orchestrator_model = match base.as_deref() {
-            Some("gemini-pro-orchestrator") => Some("gemini-4-carbon"),
-            Some("gemini-pro-orchestrator-argon" | "gemini-pro-orchestrator-g1-pro") => {
-                Some("gemini-4-argon")
-            }
-            Some("gemini-pro-orchestrator-neon") => Some("gemini-4-neon"),
-            Some("gemini-flash-worker-agy") => Some("gemini-4-hydrogen"),
-            _ => None,
-        };
-        let tiered = tiered.filter(|model| {
-            let id = super::model_id_of(model);
-            // Keep a concrete field-21 model/tier if a newer AGY build supplies one.
-            !(orchestrator_model.is_some()
-                && (super::is_orchestrator(&id)
-                    || matches!(id.as_str(), "gemini-flash" | "gemini-flash-worker-agy")))
-        });
-        let model = [tiered, orchestrator_model.map(str::to_string), base]
-            .into_iter()
-            .flatten()
-            .map(|model| model.trim().to_string())
-            .find(|model| !model.is_empty() && !model.eq_ignore_ascii_case("unknown"));
-        let timing = timing_of(&bytes);
+        let Generation { model, timing } = generation_of(&bytes);
         if model.is_some() || timing.is_some() {
             generations.insert(step, Generation { model, timing });
         }
     }
     Ok(generations)
+}
+
+fn generation_of(bytes: &[u8]) -> Generation {
+    let tiered = GenerationModelId::decode(bytes)
+        .ok()
+        .and_then(|metadata| metadata.response)
+        .map(|response| response.model_id);
+    let base = GenerationMetadata::decode(bytes)
+        .ok()
+        .and_then(|metadata| metadata.response)
+        .map(|response| response.model);
+    // Orchestrator's display field names the mode (or just "Gemini Flash"),
+    // while field 19 identifies the planner/worker that produced this step.
+    // Only these exact AGY aliases are mapped; unknown IDs keep their configured pricing.
+    // https://antigravity.google/docs/models#orchestrator
+    let orchestrator_model = match base.as_deref() {
+        Some("gemini-pro-orchestrator") => Some("gemini-4-carbon"),
+        Some("gemini-pro-orchestrator-argon" | "gemini-pro-orchestrator-g1-pro") => {
+            Some("gemini-4-argon")
+        }
+        Some("gemini-pro-orchestrator-neon") => Some("gemini-4-neon"),
+        Some("gemini-flash-worker-agy") => Some("gemini-4-hydrogen"),
+        _ => None,
+    };
+    let tiered = tiered.filter(|model| {
+        let id = super::model_id_of(model);
+        // Keep a concrete field-21 model/tier if a newer AGY build supplies one.
+        !(orchestrator_model.is_some()
+            && (super::is_orchestrator(&id)
+                || matches!(id.as_str(), "gemini-flash" | "gemini-flash-worker-agy")))
+    });
+    let model = [tiered, orchestrator_model.map(str::to_string), base]
+        .into_iter()
+        .flatten()
+        .map(|model| model.trim().to_string())
+        .find(|model| !model.is_empty() && !model.eq_ignore_ascii_case("unknown"));
+    let timing = timing_of(bytes);
+    Generation { model, timing }
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct UsageStepMetadata {
+    #[prost(message, optional, tag = "1")]
+    created: Option<DurationValue>,
+    #[prost(message, optional, tag = "9")]
+    usage: Option<StepUsage>,
+    #[prost(message, optional, tag = "20")]
+    generation: Option<UsageGenerationReference>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct UsageGenerationReference {
+    #[prost(uint64, tag = "3")]
+    index: u64,
+    #[prost(string, tag = "4")]
+    source_session: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct StepUsage {
+    #[prost(uint32, tag = "2")]
+    input: u32,
+    #[prost(uint32, tag = "3")]
+    billed_output: u32,
+    #[prost(uint32, tag = "4")]
+    cache_write: u32,
+    #[prost(uint32, tag = "5")]
+    cache_read: u32,
+    #[prost(uint32, tag = "9")]
+    thinking: u32,
+    #[prost(uint32, optional, tag = "10")]
+    response_output: Option<u32>,
+}
+
+pub(super) struct RecoveredStep {
+    pub index: u64,
+    pub timestamp_ms: i64,
+    pub tokens: [u64; 4],
+    pub generation: Generation,
+}
+
+/// Read only completed steps that were never exported. Preserve the step's own
+/// counters; generation-level counters can aggregate multiple planner steps.
+pub(super) fn missing_usage(
+    path: &Path,
+    session: &str,
+    exported: &HashSet<u64>,
+) -> Result<Vec<RecoveredStep>, String> {
+    let mut conn = crate::session_manager::providers::agy::open_db(path)
+        .ok_or("cannot open native conversation database")?;
+    read_missing_usage(&mut conn, session, exported).map_err(|error| error.to_string())
+}
+
+fn read_missing_usage(
+    conn: &mut Connection,
+    session: &str,
+    exported: &HashSet<u64>,
+) -> rusqlite::Result<Vec<RecoveredStep>> {
+    let tx = conn.transaction()?;
+    // A build without these tables/columns has nothing to recover; deferring would
+    // re-read the whole transcript on every sync.
+    let mut query =
+        match tx.prepare("SELECT idx, metadata FROM steps WHERE step_type=15 AND status=3") {
+            Err(error) if is_schema_gap(&error) => return Ok(Vec::new()),
+            query => query?,
+        };
+    let mut rows = query.query([])?;
+    let mut recovered = Vec::new();
+    while let Some(row) = rows.next()? {
+        let index: u64 = row.get(0)?;
+        if exported.contains(&index) {
+            continue;
+        }
+        let metadata: Option<Vec<u8>> = row.get(1)?;
+        let Some(metadata) = metadata
+            .as_deref()
+            .and_then(|bytes| UsageStepMetadata::decode(bytes).ok())
+        else {
+            continue;
+        };
+        let Some(timestamp_ms) = metadata
+            .created
+            .and_then(|created| created.millis())
+            .filter(|ms| *ms > 0)
+        else {
+            continue;
+        };
+        let Some(usage) = metadata.usage else {
+            continue;
+        };
+        let output = usage
+            .response_output
+            .map_or(u64::from(usage.billed_output), |visible| {
+                u64::from(visible) + u64::from(usage.thinking)
+            });
+        let tokens = [
+            u64::from(usage.input),
+            output,
+            u64::from(usage.cache_read),
+            u64::from(usage.cache_write),
+        ];
+        if tokens == [0; 4] {
+            continue;
+        }
+        // A fork can replay a step whose usage belongs to the original session.
+        let generation = if let Some(reference) = metadata.generation {
+            if let Ok(origin) = uuid::Uuid::parse_str(&reference.source_session) {
+                if uuid::Uuid::parse_str(session).ok() != Some(origin) {
+                    continue;
+                }
+            }
+            match tx.prepare_cached("SELECT data FROM gen_metadata WHERE idx=?1") {
+                Err(error) if is_schema_gap(&error) => Generation::default(),
+                statement => statement?
+                    .query_row([reference.index], |row| {
+                        let data: Vec<u8> = row.get(0)?;
+                        Ok(generation_of(&data))
+                    })
+                    .optional()?
+                    .unwrap_or_default(),
+            }
+        } else {
+            Generation::default()
+        };
+        recovered.push(RecoveredStep {
+            index,
+            timestamp_ms,
+            tokens,
+            generation,
+        });
+    }
+    Ok(recovered)
+}
+
+/// Prepare errors arrive as `SqliteFailure` or `SqlInputError` depending on the SQLite build.
+fn is_schema_gap(error: &rusqlite::Error) -> bool {
+    let message = error.to_string();
+    message.contains("no such table") || message.contains("no such column")
 }
 
 #[cfg(test)]
@@ -248,10 +406,43 @@ fn read_models(path: &Path, steps: &[u64]) -> rusqlite::Result<HashMap<u64, Stri
 }
 
 #[cfg(test)]
+pub(super) fn set_test_step_usage(
+    conn: &Connection,
+    index: i64,
+    generation: u64,
+    status: i64,
+    source_session: &str,
+) {
+    let metadata = UsageStepMetadata {
+        created: Some(DurationValue {
+            seconds: 1_700_000_000,
+            nanos: 0,
+        }),
+        usage: Some(StepUsage {
+            input: 60,
+            billed_output: 7,
+            cache_read: 20,
+            cache_write: 8,
+            thinking: 2,
+            response_output: Some(5),
+        }),
+        generation: Some(UsageGenerationReference {
+            index: generation,
+            source_session: source_session.to_owned(),
+        }),
+    };
+    conn.execute(
+        "UPDATE steps SET metadata=?1,status=?2 WHERE idx=?3",
+        rusqlite::params![metadata.encode_to_vec(), status, index],
+    )
+    .unwrap();
+}
+
+#[cfg(test)]
 pub(super) fn write_test_database(path: &Path, entries: &[(i64, u64, &str)]) -> Connection {
     let conn = Connection::open(path).unwrap();
     conn.execute_batch(
-        "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);
+        "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB, status INTEGER DEFAULT 3);
          CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);",
     )
     .unwrap();
@@ -265,7 +456,7 @@ pub(super) fn write_test_database(path: &Path, entries: &[(i64, u64, &str)]) -> 
             }),
         };
         conn.execute(
-            "INSERT INTO steps VALUES (?1,15,?2)",
+            "INSERT INTO steps (idx, step_type, metadata) VALUES (?1,15,?2)",
             rusqlite::params![step, metadata.encode_to_vec()],
         )
         .unwrap();
@@ -316,6 +507,26 @@ pub(super) fn test_timing(first_token_ms: i64, streaming_ms: i64) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_usage_treats_an_older_schema_as_nothing_to_recover() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);",
+        )
+        .unwrap();
+        drop(conn);
+        assert!(missing_usage(&path, "old", &HashSet::new())
+            .unwrap()
+            .is_empty());
+        // Unreadable databases still fail, so the sync defers instead of settling.
+        assert!(missing_usage(&dir.path().join("absent.db"), "absent", &HashSet::new()).is_err());
+    }
 
     #[test]
     fn orchestrator_native_aliases_use_generation_role_instead_of_generic_display() {
@@ -422,10 +633,10 @@ mod tests {
         let path = dir.path().join("session.db");
         let conn = write_test_database(&path, &[(1, 0, "gemini-4-argon")]);
         conn.execute_batch(
-            "INSERT INTO steps VALUES (2,15,X'');
-             INSERT INTO steps VALUES (3,15,X'80');
-             INSERT INTO steps VALUES (4,15,X'A201021809');
-             INSERT INTO steps VALUES (5,15,NULL);",
+            "INSERT INTO steps (idx, step_type, metadata) VALUES (2,15,X'');
+             INSERT INTO steps (idx, step_type, metadata) VALUES (3,15,X'80');
+             INSERT INTO steps (idx, step_type, metadata) VALUES (4,15,X'A201021809');
+             INSERT INTO steps (idx, step_type, metadata) VALUES (5,15,NULL);",
         )
         .unwrap();
         let models = read_models(&path, &[1, 2, 3, 4, 5]).unwrap();

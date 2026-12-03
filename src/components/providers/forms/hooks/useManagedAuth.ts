@@ -11,6 +11,7 @@ import {
   agyAuthStatusQuery,
   invalidateAgyLoginCaches,
   invalidateAgyQuotaCaches,
+  invalidateManagedAuthQuotaCaches,
   subscriptionKeys,
   syncAgyLoginOnWindowFocus,
 } from "@/lib/query/subscription";
@@ -363,6 +364,9 @@ export function useManagedAuth(
           queryKey: subscriptionKeys.quota("grokbuild"),
         });
       }
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider, {
+        allAccounts: true,
+      });
     },
   });
 
@@ -370,6 +374,14 @@ export function useManagedAuth(
     mutationFn: (accountId: string) =>
       authApi.authRemoveAccount(authProvider, accountId),
     onSuccess: async () => {
+      // 删号会结束进行中的登录：停掉轮询并通知后端取消，免得旧流程之后被当成完成
+      flowGenerationRef.current += 1;
+      const previousDeviceCode = activeDeviceCodeRef.current;
+      activeDeviceCodeRef.current = null;
+      stopPolling();
+      if (previousDeviceCode) {
+        void cancelBackendFlow(previousDeviceCode);
+      }
       setPollingState("idle");
       setDeviceCode(null);
       setError(null);
@@ -387,7 +399,7 @@ export function useManagedAuth(
       // Account removal can succeed before provider unbinding fails.
       if (authProvider === "codex_oauth") await refetchStatus();
     },
-    onSettled: async () => {
+    onSettled: async (_, __, accountId) => {
       if (authProvider === "codex_oauth") {
         await queryClient.invalidateQueries({
           queryKey: ["providers", "codex"],
@@ -400,6 +412,9 @@ export function useManagedAuth(
           queryKey: subscriptionKeys.quota("grokbuild"),
         });
       }
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider, {
+        accountId,
+      });
     },
   });
 
@@ -426,9 +441,7 @@ export function useManagedAuth(
       }
     },
     onSettled: async () => {
-      if (authProvider === "agy_oauth") {
-        await invalidateAgyLoginCaches(queryClient);
-      }
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider);
     },
   });
 

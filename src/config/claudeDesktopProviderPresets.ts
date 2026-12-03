@@ -1778,12 +1778,12 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     iconColor: "#29E154",
   },
   {
-    name: "TeleAI",
+    name: "XingChenAGI",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
     baseUrl: "https://api-maas.teleai.com.cn",
     mode: "proxy",
     apiFormat: "anthropic",

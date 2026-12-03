@@ -16,10 +16,12 @@ use crate::services::webdav::{
 use crate::settings::{update_webdav_sync_status, WebDavSyncSettings, WebDavSyncStatus};
 
 use super::sync_protocol::{
-    apply_snapshot, build_local_snapshot, effective_db_compat_version, localized,
+    apply_snapshot, build_local_snapshot, decrypt_artifact_from_download,
+    effective_db_compat_version, encrypt_artifact_for_upload, inspect_remote_encryption, localized,
     persist_sync_success_best_effort, sha256_hex, validate_artifact_size_limit,
-    validate_manifest_compat, verify_artifact, ArtifactMeta, RemoteLayout, SyncManifest,
-    DB_COMPAT_VERSION, MAX_MANIFEST_BYTES, MAX_SYNC_ARTIFACT_BYTES, PROTOCOL_VERSION,
+    validate_download_against_remote_encryption, validate_manifest_compat,
+    validate_upload_against_remote_encryption, verify_artifact, ArtifactMeta, RemoteLayout,
+    SyncManifest, DB_COMPAT_VERSION, MAX_MANIFEST_BYTES, MAX_SYNC_DOWNLOAD_BYTES, PROTOCOL_VERSION,
     REMOTE_DB_SQL, REMOTE_MANIFEST, REMOTE_SKILLS_ZIP,
 };
 
@@ -58,20 +60,39 @@ pub async fn check_connection(settings: &WebDavSyncSettings) -> Result<(), AppEr
 pub async fn upload(
     db: &crate::database::Database,
     settings: &mut WebDavSyncSettings,
+    allow_plaintext_overwrite: bool,
 ) -> Result<Value, AppError> {
     settings.validate()?;
     let auth = auth_for(settings);
+    let enc_key = settings.encryption_key.trim();
+
+    // Check existing remote manifest before writing anything so a device without
+    // the key (or with a mismatched key) never overwrites an encrypted snapshot.
+    let existing_remote = fetch_remote_snapshot(settings, &auth, RemoteLayout::Current).await?;
+    validate_upload_against_remote_encryption(
+        existing_remote.as_ref().map(|s| &s.manifest),
+        enc_key,
+        allow_plaintext_overwrite,
+    )?;
+
     let dir_segs = remote_dir_segments(settings, RemoteLayout::Current);
     ensure_remote_directories(&settings.base_url, &dir_segs, &auth).await?;
 
-    let snapshot = build_local_snapshot(db)?;
+    let snapshot = build_local_snapshot(db, enc_key)?;
+
+    // Optionally encrypt artifacts before upload (content type becomes opaque
+    // binary when encryption is active).
+    let (db_bytes, db_mime) =
+        encrypt_artifact_for_upload(snapshot.db_sql, "application/sql", enc_key)?;
+    let (skills_bytes, skills_mime) =
+        encrypt_artifact_for_upload(snapshot.skills_zip, "application/zip", enc_key)?;
 
     // Upload order: artifacts first, manifest last (best-effort consistency)
     let db_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_DB_SQL)?;
-    put_bytes(&db_url, &auth, snapshot.db_sql, "application/sql").await?;
+    put_bytes(&db_url, &auth, db_bytes, db_mime).await?;
 
     let skills_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_SKILLS_ZIP)?;
-    put_bytes(&skills_url, &auth, snapshot.skills_zip, "application/zip").await?;
+    put_bytes(&skills_url, &auth, skills_bytes, skills_mime).await?;
 
     let manifest_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_MANIFEST)?;
     put_bytes(
@@ -118,6 +139,10 @@ pub async fn download(
         })?;
 
     validate_manifest_compat(&snapshot.manifest, snapshot.layout)?;
+    validate_download_against_remote_encryption(
+        &snapshot.manifest,
+        settings.encryption_key.trim(),
+    )?;
 
     // Download and verify artifacts
     let db_sql = download_and_verify(
@@ -163,6 +188,8 @@ pub async fn fetch_remote_info(settings: &WebDavSyncSettings) -> Result<Option<V
     };
     let compatible = validate_manifest_compat(&snapshot.manifest, snapshot.layout).is_ok();
     let db_compat_version = effective_db_compat_version(&snapshot.manifest, snapshot.layout);
+    let encryption_status =
+        inspect_remote_encryption(Some(&snapshot.manifest), settings.encryption_key.trim());
 
     let payload = serde_json::json!({
         "deviceName": snapshot.manifest.device_name,
@@ -175,6 +202,8 @@ pub async fn fetch_remote_info(settings: &WebDavSyncSettings) -> Result<Option<V
         "artifacts": snapshot.manifest.artifacts.keys().collect::<Vec<_>>(),
         "layout": snapshot.layout.as_str(),
         "remotePath": remote_dir_display(settings, snapshot.layout),
+        "encrypted": snapshot.manifest.encryption.is_some(),
+        "encryptionStatus": encryption_status.as_str(),
     });
 
     Ok(Some(payload))
@@ -253,7 +282,7 @@ async fn download_and_verify(
     validate_artifact_size_limit(artifact_name, meta.size)?;
 
     let url = remote_file_url(settings, layout, artifact_name)?;
-    let (bytes, _) = get_bytes(&url, auth, MAX_SYNC_ARTIFACT_BYTES as usize)
+    let (bytes, _) = get_bytes(&url, auth, MAX_SYNC_DOWNLOAD_BYTES)
         .await?
         .ok_or_else(|| {
             localized(
@@ -262,6 +291,10 @@ async fn download_and_verify(
                 format!("Remote artifact file missing: {artifact_name}"),
             )
         })?;
+
+    // Decrypt if encrypted and key is configured
+    let bytes =
+        decrypt_artifact_from_download(bytes, settings.encryption_key.trim(), artifact_name)?;
 
     verify_artifact(&bytes, artifact_name, meta)?;
     Ok(bytes)

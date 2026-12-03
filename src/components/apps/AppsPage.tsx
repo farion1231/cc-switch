@@ -45,10 +45,13 @@ import {
 } from "lucide-react";
 import { settingsApi, type AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import type { ToolInstallationOverview } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { useSettings } from "@/hooks/useSettings";
+import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { isUpdateAvailable } from "@/lib/version";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -88,8 +91,8 @@ import { ToolUninstallConfirmDialog } from "./ToolUninstallConfirmDialog";
 import { ManualUninstallDialog } from "./ManualUninstallDialog";
 import {
   ENV_BADGE_CONFIG,
+  installCommandsFor,
   isDesktopManagedTool,
-  ONE_CLICK_INSTALL_COMMANDS,
   TOOL_APP_IDS,
   TOOL_NAMES,
   toolDisplayName,
@@ -128,7 +131,11 @@ const ROW_BY_APP = Object.fromEntries([
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
 
-type RowSection = { key: string; title: string; rows: Row[] };
+type RowSection = {
+  key: "all" | "installed" | "notInstalled";
+  title: string;
+  rows: Row[];
+};
 
 const rowKey = (row: Row): AppId =>
   row.kind === "desktop"
@@ -196,11 +203,53 @@ function formatCheckedAt(timestamp: number, locale: string): string {
  */
 export function AppsPage() {
   const { t, i18n } = useTranslation();
-  const tools = useToolManagement();
-  const { settings, updateSettings, autoSaveSettings } = useSettings();
+  const { settings, updateSettings, autoSaveSettings } = useSettings({
+    loadDirectories: false,
+    loadMetadata: false,
+  });
+  // Qoder CLI 的国际版 / 国内版是同一个应用，这里只显示设置里选的那个版本
+  const edition = qoderEdition(settings, i18n.language);
+  const qoderTool = qoderToolId(edition);
+  const tools = useToolManagement(qoderTool);
+  const [savingEdition, setSavingEdition] = useState(false);
+  const changeQoderEdition = async (next: QoderEdition) => {
+    if (!settings || savingEdition || next === edition) return;
+    const previous = settings.qoderEdition;
+    setSavingEdition(true);
+    updateSettings({ qoderEdition: next });
+    try {
+      await autoSaveSettings({ qoderEdition: next });
+    } catch {
+      updateSettings({ qoderEdition: previous });
+    } finally {
+      setSavingEdition(false);
+    }
+  };
+  const qoderEditionSubRow = (
+    <div className="ms-9 mt-2">
+      <SegmentedControl
+        size="sm"
+        aria-label={t("qoder.edition")}
+        className="w-[260px] max-w-full [&>button]:flex-1"
+        value={edition}
+        onValueChange={(next) => void changeQoderEdition(next)}
+        items={(["global", "cn"] as const).map((value) => ({
+          value,
+          label: t(
+            value === "cn" ? "qoder.chinaEdition" : "qoder.globalEdition",
+          ),
+          disabled:
+            !settings ||
+            savingEdition ||
+            tools.busyTools.has("qoder") ||
+            tools.busyTools.has("qodercn"),
+        }))}
+      />
+    </div>
+  );
   const tableRef = useRef<HTMLDivElement>(null);
   const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
-    queryKey: ["claude-desktop-status"],
+    queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
     queryFn: () => providersApi.getClaudeDesktopStatus(),
     staleTime: 30_000,
   });
@@ -264,7 +313,10 @@ export function AppsPage() {
   };
   // 两组共用一份顺序（拖动后写进设置，侧栏也按它排），每组只是按装没装过滤
   const appOrder = orderAppIds(settings?.appOrder);
-  const orderedRows = appOrder.map((app) => ROW_BY_APP[app]);
+  const orderedRows = appOrder.map(
+    (app): Row =>
+      app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app],
+  );
   const rowStates = orderedRows.map((row) => ({
     row,
     installed: rowInstalled(row),
@@ -463,7 +515,7 @@ export function AppsPage() {
     </div>
   );
 
-  const renderRow = (row: Row) =>
+  const renderRow = (row: Row, section: RowSection["key"]) =>
     row.kind === "zcode" ? (
       <AppRow
         key="zcode"
@@ -521,7 +573,7 @@ export function AppsPage() {
       />
     ) : (
       <ToolRow
-        key={row.tool}
+        key={rowKey(row)}
         tool={row.tool}
         tools={tools}
         onUninstall={() => setPendingUninstall(row.tool)}
@@ -533,7 +585,14 @@ export function AppsPage() {
           }))
         }
         visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
-        subRow={row.tool === "agy" ? agyDesktopSubRow : undefined}
+        subRow={
+          row.tool === qoderTool
+            ? qoderEditionSubRow
+            : row.tool === "agy" &&
+                (section !== "installed" || agyDesktopStatus?.installed)
+              ? agyDesktopSubRow
+              : undefined
+        }
       />
     );
 
@@ -548,7 +607,7 @@ export function AppsPage() {
           </HelpTip>
         }
         actions={
-          <>
+          <div data-tour="apps-actions" className="flex items-center gap-2">
             <span className="whitespace-nowrap text-caption text-fg-3">
               {lastChecked}
             </span>
@@ -640,7 +699,7 @@ export function AppsPage() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          </>
+          </div>
         }
       />
 
@@ -704,7 +763,7 @@ export function AppsPage() {
                     <div className="divide-y divide-border overflow-hidden rounded-panel border border-border bg-surface">
                       {section.rows.map((row) => (
                         <SortableAppRow key={rowKey(row)} id={rowKey(row)}>
-                          {renderRow(row)}
+                          {renderRow(row, section.key)}
                         </SortableAppRow>
                       ))}
                     </div>
@@ -712,7 +771,7 @@ export function AppsPage() {
                 </DndContext>
               ) : (
                 <div className="divide-y divide-border overflow-hidden rounded-panel border border-border bg-surface">
-                  {section.rows.map(renderRow)}
+                  {section.rows.map((row) => renderRow(row, section.key))}
                 </div>
               )}
             </section>
@@ -730,7 +789,7 @@ export function AppsPage() {
               {t("settings.oneClickInstallHint")}
             </p>
             <pre className="max-h-[50vh] overflow-auto rounded-control border border-border bg-subtle px-3 py-2.5 font-mono text-caption">
-              {ONE_CLICK_INSTALL_COMMANDS}
+              {installCommandsFor(qoderTool)}
             </pre>
           </div>
           <DialogFooter>
@@ -757,6 +816,7 @@ export function AppsPage() {
         open={showUninstallCommands}
         onOpenChange={setShowUninstallCommands}
         toolVersionByName={tools.toolVersionByName}
+        qoderTool={qoderTool}
       />
 
       {pendingUninstall && (
@@ -814,7 +874,11 @@ function AppRow({
   const { t } = useTranslation();
   const dragHandle = useContext(DragHandleContext);
   return (
-    <div data-tool-row={app} className="group relative px-4 py-3">
+    <div
+      data-tool-row={app}
+      data-tour="apps-row"
+      className="group relative px-4 py-3"
+    >
       {dragHandle && (
         // 放在行首的内边距里，不占列宽，表头和各列照旧对齐
         <button

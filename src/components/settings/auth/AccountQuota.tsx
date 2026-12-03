@@ -526,10 +526,25 @@ function CurrentAgyAccountQuota({
     refetch,
     manualIdle,
   } = useAgyAccountQuota(accountId, { enabled: true, autoQuery: false });
+  // 当前账号拿到 not_found 时不能把额度列隐藏，否则 ↻ 重试按钮会一起消失（重试期间保持 loading 避免闪烁）；
+  // 但 Enterprise Gateway 在用且无本地快照时，点重试也查不到，照旧隐藏整列。
+  const state: AccountQuotaState =
+    quota?.credentialStatus === "not_found"
+      ? quota.gatewayInUse
+        ? null
+        : loading
+          ? { kind: "loading" }
+          : {
+              kind: "failed",
+              reason: t("authCenter.agy.quotaNotFound", {
+                defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
+              }),
+            }
+      : subscriptionQuotaState(t, quota, loading, i18n.language, display);
   return (
     <AccountQuotaColumn
       login={login}
-      state={subscriptionQuotaState(t, quota, loading, i18n.language, display)}
+      state={state}
       queriedAt={quota?.queriedAt ?? null}
       loading={loading}
       onRefresh={() => void refetch()}

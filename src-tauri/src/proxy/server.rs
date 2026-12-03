@@ -433,6 +433,10 @@ impl ProxyServer {
             .route("/gemini/v1beta/*path", any(handlers::handle_gemini))
             // Gemini 的 GA 版本也叫 /v1，给原 SDK 留一条出口
             .route("/gemini/v1/*path", any(handlers::handle_gemini))
+            // Antigravity 路由模式：网关地址指向 `<代理>/agy`，genai 走 `/v1beta/...`，
+            // openai 走 `/v1/...`，供应商和 Gemini CLI 各管各的。
+            .route("/agy/v1beta/*path", any(handlers::handle_agy))
+            .route("/agy/v1/*path", any(handlers::handle_agy))
             // 提高默认请求体大小限制（避免 413 Payload Too Large）
             .layer(DefaultBodyLimit::max(handlers::MAX_REQUEST_BODY_BYTES))
             // 拒绝网页发来的请求（最外层，读请求体之前）：见 browser_guard

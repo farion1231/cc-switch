@@ -674,8 +674,40 @@ fn read_gateway_settings() -> Result<Option<Value>, AppError> {
         .flatten()
         .filter_map(|entry| text(entry.get("modelId")).map(Value::String))
         .collect();
+    // 条目上 agy 认的模型选项原样读回行的 `modelOptions`（投影的逆向，见 live::project::agy）。
+    let mut model_options = serde_json::Map::new();
+    for entry in models
+        .and_then(|models| models.get("list"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = text(entry.get("modelId")) else {
+            continue;
+        };
+        let mut own = serde_json::Map::new();
+        if let Some(name) = text(entry.get("displayName")) {
+            own.insert("displayName".into(), json!(name));
+        }
+        for key in ["maxTokens", "maxOutputTokens"] {
+            if let Some(value) = entry.get(key).and_then(Value::as_u64).filter(|v| *v > 0) {
+                own.insert(key.into(), json!(value));
+            }
+        }
+        for key in ["supportsThinking", "supportsImages"] {
+            if entry.get(key).and_then(Value::as_bool) == Some(true) {
+                own.insert(key.into(), json!(true));
+            }
+        }
+        if !own.is_empty() {
+            model_options.insert(id, Value::Object(own));
+        }
+    }
     if !ids.is_empty() {
         options.insert("models".into(), Value::Array(ids));
+        if !model_options.is_empty() {
+            options.insert("modelOptions".into(), Value::Object(model_options));
+        }
         if let Some(default) = text(models.and_then(|models| models.get("defaultModelId"))) {
             options.insert("defaultModel".into(), json!(default));
         }
@@ -1030,7 +1062,7 @@ fn shell_word(value: &str) -> String {
 }
 
 /// 在后台跑 agy（查额度、列模型）。Windows 正式版是 GUI 子系统，控制台程序作子进程时
-/// 不带 `CREATE_NO_WINDOW` 会另弹一个黑色控制台窗口。
+/// 不带 `CREATE_NO_WINDOW` 会另弹一个黑色控制台窗口；同时禁用自动更新，避免后台跑出更新子进程。
 ///
 /// 设置里的全局代理只作用于进程内的 reqwest 客户端；agy（Go）只认 `HTTPS_PROXY` 这类环境变量、
 /// 不读系统代理，不传的话从桌面启动时 `/usage` 会直连 Google 超时（#10071）。
@@ -1041,6 +1073,7 @@ pub(crate) fn background_command(bin: &Path) -> tokio::process::Command {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
     if let Some(url) = crate::proxy::http_client::get_current_proxy_url() {
         let vars = crate::services::claude_account::login::global_proxy_env(&url, true, |key| {
             std::env::var_os(key).is_some()
@@ -1052,6 +1085,43 @@ pub(crate) fn background_command(bin: &Path) -> tokio::process::Command {
     command
 }
 
+/// Windows 上判断目标是否为原生 `.exe`（而不是 `.cmd` / `.bat` 包装脚本）。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_windows_native_exe(bin: &Path) -> bool {
+    bin.extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+}
+
+/// 隔离 Windows 后台 `.exe` 子进程的环境，防止 `agy` 经 `PATH` 或当前目录解析并拉起外部控制台程序。
+/// `.cmd` / `.bat` 包装脚本可能依赖 `PATH` 查找底层二进制，仅禁止当前目录回退并保留原 `PATH`。
+pub(crate) fn isolate_windows_background_exe(command: &mut tokio::process::Command, bin: &Path) {
+    #[cfg(windows)]
+    {
+        command.env("NoDefaultCurrentDirectoryInExePath", "1");
+        if is_windows_native_exe(bin) {
+            command.env("PATH", "");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (command, bin);
+    }
+}
+
+/// 将后台命令的工作目录固定到中性目录，避免继承主进程工作目录时触发额外的仓库探测子进程。
+pub(crate) fn apply_neutral_current_dir(command: &mut tokio::process::Command) {
+    let temp_dir = std::env::temp_dir();
+    if temp_dir.is_dir() {
+        command.current_dir(temp_dir);
+        return;
+    }
+    let home_dir = get_home_dir();
+    if home_dir.is_dir() {
+        command.current_dir(home_dir);
+    }
+}
+
 /// 定位真实的 `agy`：先 PATH，再常见安装目录，最后问一次登录 shell。
 /// 从 Dock / Finder 启动时 PATH 只有系统目录，所以后两步不可省。
 /// 旧版测试装的包装脚本永远不会被返回。
@@ -1060,10 +1130,7 @@ pub(crate) fn real_agy_bin() -> Option<PathBuf> {
     let system_dirs: Vec<PathBuf> = if cfg!(windows) {
         windows_agy_dirs(dirs::data_local_dir(), &get_home_dir())
     } else {
-        vec![
-            PathBuf::from("/opt/homebrew/bin"),
-            PathBuf::from("/usr/local/bin"),
-        ]
+        unix_agy_dirs(&get_home_dir())
     };
     resolve_real_agy(
         &path_var,
@@ -1083,6 +1150,16 @@ fn windows_agy_dirs(local_data: Option<PathBuf>, home: &Path) -> Vec<PathBuf> {
         .collect();
     dirs.push(home.join(".gemini").join("bin"));
     dirs
+}
+
+/// macOS / Linux 上不在 PATH 里的安装位置：Homebrew 的 bin；只装了桌面版时 `agy`
+/// 在 `~/.gemini/bin`，桌面版不把它加进 PATH（#10162，与 Windows 的 #10105 同源）。
+fn unix_agy_dirs(home: &Path) -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        home.join(".gemini").join("bin"),
+    ]
 }
 
 fn resolve_real_agy(
@@ -1135,11 +1212,27 @@ fn is_real_binary(path: &Path) -> bool {
 }
 
 /// 在登录 shell 里 `command -v agy`，限时 2 秒，避免用户的 rc 文件卡住界面。
+/// 只在 `.zshrc` / `.bashrc` 里加了 PATH 时，非交互登录 shell 看不到，仅对 zsh / bash 再试一次交互登录 shell。
 fn login_shell_agy() -> Option<PathBuf> {
-    use std::process::Stdio;
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty())?;
+    login_shell_agy_in(&shell)
+}
+
+fn login_shell_agy_in(shell: &str) -> Option<PathBuf> {
+    if let Some(found) = probe_shell_agy(shell, &["-l", "-c", "command -v agy"]) {
+        return Some(found);
+    }
+    let base = Path::new(shell).file_name().and_then(|n| n.to_str());
+    if matches!(base, Some("zsh" | "bash")) {
+        return probe_shell_agy(shell, &["-l", "-i", "-c", "command -v agy"]);
+    }
+    None
+}
+
+fn probe_shell_agy(shell: &str, args: &[&str]) -> Option<PathBuf> {
+    use std::process::Stdio;
     let mut child = Command::new(shell)
-        .args(["-l", "-c", "command -v agy"])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1160,8 +1253,14 @@ fn login_shell_agy() -> Option<PathBuf> {
     }
     let output = child.wait_with_output().ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
-    let path = PathBuf::from(text.lines().rev().find(|l| !l.trim().is_empty())?.trim());
-    path.is_absolute().then_some(path)
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .find_map(|line| {
+            let path = PathBuf::from(line);
+            path.is_absolute().then_some(path)
+        })
 }
 
 /// 撤掉 #8268 测试版装的启动器：`bin/agy` 包装脚本、带 Key 的 `env` 文件和各 shell
@@ -1292,6 +1391,18 @@ mod tests {
         fs::write(shim_dir.join("agy"), "node entry").unwrap();
         let path = std::env::join_paths([&shim_dir]).unwrap();
         assert_eq!(resolve_real_agy(&path, &home, &[], false), None);
+    }
+
+    #[test]
+    fn unix_dirs_include_desktop_bin_after_system_dirs() {
+        assert_eq!(
+            unix_agy_dirs(Path::new("/home/me")),
+            vec![
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/local/bin"),
+                PathBuf::from("/home/me/.gemini/bin")
+            ]
+        );
     }
 
     fn patched(patch: &JsonPatch, before: &str) -> Value {
@@ -1875,7 +1986,7 @@ mod integration_tests {
         fs::create_dir_all(customizations_dir()).unwrap();
         fs::write(
             gateway_config_path(),
-            r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"fixture","wireProtocol":"openai","customHeaders":{"x-goog-api-key":"fixture","X-Team":"dev"}},"models":{"defaultModelId":"b","list":[{"modelId":"a"},{"modelId":"b"}]},"caCertPath":"/ca.pem"}"#,
+            r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"fixture","wireProtocol":"openai","customHeaders":{"x-goog-api-key":"fixture","X-Team":"dev"}},"models":{"defaultModelId":"b","list":[{"modelId":"a"},{"modelId":"b","displayName":"Bee","maxTokens":200000,"maxOutputTokens":32000,"supportsThinking":true}]},"caCertPath":"/ca.pem"}"#,
         )
         .unwrap();
         let db = Arc::new(Database::memory().unwrap());
@@ -1898,6 +2009,8 @@ mod integration_tests {
                     "customHeaders": {"x-goog-api-key": "fixture", "X-Team": "dev"},
                     "models": ["a", "b"],
                     "defaultModel": "b",
+                    "modelOptions": {"b": {"displayName": "Bee", "maxTokens": 200000,
+                                           "maxOutputTokens": 32000, "supportsThinking": true}},
                     "caCertPath": "/ca.pem",
                 },
             })
@@ -2103,6 +2216,26 @@ mod integration_tests {
     }
 
     #[test]
+    fn resolver_finds_desktop_only_agy_in_gemini_bin() {
+        // 只装了桌面版：agy 在 ~/.gemini/bin，GUI 的 PATH 里没有（#10162）。
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let gui_path = std::ffi::OsString::from("/usr/bin:/bin:/usr/sbin:/sbin");
+        let dirs = vec![home.join(".gemini").join("bin")];
+        let desktop = fake_agy(&dirs[0]);
+        assert_eq!(
+            resolve_real_agy(&gui_path, &home, &dirs, false),
+            Some(desktop)
+        );
+        // 另装了 CLI 时官方位置 ~/.local/bin 优先。
+        let local = fake_agy(&home.join(".local/bin"));
+        assert_eq!(
+            resolve_real_agy(&gui_path, &home, &dirs, false),
+            Some(local)
+        );
+    }
+
+    #[test]
     fn resolver_skips_legacy_wrappers_and_non_executables() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
@@ -2121,5 +2254,66 @@ mod integration_tests {
         let real = fake_agy(&real_dir);
         let path = std::env::join_paths([&wrapper_dir, &plain, &real_dir]).unwrap();
         assert_eq!(resolve_real_agy(&path, &home, &[], false), Some(real));
+    }
+
+    #[test]
+    fn login_shell_falls_back_to_interactive_for_zsh_and_bash_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zsh = tmp.path().join("zsh");
+        let sh = tmp.path().join("sh");
+        let agy = fake_agy(&tmp.path().join("custom"));
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = \"-l\" ] && [ \"$2\" = \"-i\" ]; then\n  echo 'welcome'\n  printf '%s\\n' '{}'\n  exit 0\nfi\nexit 1\n",
+            agy.display()
+        );
+        for bin in [&zsh, &sh] {
+            fs::write(bin, &script).unwrap();
+            fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(login_shell_agy_in(&zsh.to_string_lossy()), Some(agy));
+        assert_eq!(login_shell_agy_in(&sh.to_string_lossy()), None);
+    }
+
+    #[test]
+    #[serial]
+    fn background_command_disables_auto_update_and_injects_global_proxy() {
+        use std::collections::HashMap;
+        use std::ffi::OsString;
+
+        struct ProxyGuard(Option<String>);
+        impl Drop for ProxyGuard {
+            fn drop(&mut self) {
+                let _ = crate::proxy::http_client::apply_proxy(self.0.as_deref());
+            }
+        }
+
+        let _guard = ProxyGuard(crate::proxy::http_client::get_current_proxy_url());
+        let env_map = |cmd: &tokio::process::Command| -> HashMap<OsString, Option<OsString>> {
+            cmd.as_std()
+                .get_envs()
+                .map(|(k, v)| (k.to_os_string(), v.map(|s| s.to_os_string())))
+                .collect()
+        };
+
+        crate::proxy::http_client::apply_proxy(None).unwrap();
+        let direct = env_map(&background_command(Path::new("agy")));
+        assert_eq!(
+            direct.get(std::ffi::OsStr::new("AGY_CLI_DISABLE_AUTO_UPDATE")),
+            Some(&Some(OsString::from("true")))
+        );
+        assert!(!direct.contains_key(std::ffi::OsStr::new("HTTPS_PROXY")));
+
+        crate::proxy::http_client::apply_proxy(Some("http://127.0.0.1:7890")).unwrap();
+        let proxied = env_map(&background_command(Path::new("agy")));
+        assert_eq!(
+            proxied.get(std::ffi::OsStr::new("AGY_CLI_DISABLE_AUTO_UPDATE")),
+            Some(&Some(OsString::from("true")))
+        );
+        for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+            assert_eq!(
+                proxied.get(std::ffi::OsStr::new(key)),
+                Some(&Some(OsString::from("http://127.0.0.1:7890")))
+            );
+        }
     }
 }

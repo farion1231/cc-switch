@@ -649,7 +649,7 @@ export const piModelCatalog = {
       maxTokens: 16_384,
     },
   },
-  "teleai/xing4.1-preview": {
+  "xingchenagi/xing4.1-preview": {
     capabilities: {
       name: "Xing4.1-Preview",
       reasoning: true,
