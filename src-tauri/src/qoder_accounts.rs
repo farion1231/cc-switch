@@ -47,6 +47,11 @@ struct SavedAccount {
 #[derive(Default, Deserialize, Serialize)]
 pub(crate) struct AccountStore {
     scopes: BTreeMap<String, Vec<SavedAccount>>,
+    /// 每个范围里最近一次确认是 Qoder 当前登录的号（切号、收录、查看状态认出它时记下）。
+    /// Qoder 第一次用新凭据或续期时会重写登录文件，国内版资料常常只有用户名，
+    /// 凭据和「邮箱 / 用户名＋组织」都对不上时，靠它把同一个号认回来。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    active: BTreeMap<String, String>,
 }
 
 pub(crate) fn absolute_root(edition: QoderEdition) -> Result<PathBuf, String> {
@@ -342,14 +347,32 @@ impl AccountStore {
             account.profile = profile;
             return Some(account.id.clone());
         }
-        // The CLI may already have rotated credentials before status lookup.
-        // Require a unique identity within this scope: email, or username plus
-        // organization. A display name or organization alone cannot identify a user.
         let nonempty = |value: &Option<String>| {
             value
                 .as_deref()
                 .is_some_and(|value| !value.trim().is_empty())
         };
+        // Qoder renewed the login outside CC Switch (e.g. a CLI run). The account
+        // CC Switch last confirmed as Qoder's login still reports the same identity,
+        // so it is the same account with a new credential. A display name alone is
+        // not trusted for any other saved account.
+        if nonempty(&profile.username) || nonempty(&profile.email) {
+            if let Some(active) = self.active.get(scope) {
+                if let Some(account) = accounts.iter_mut().find(|account| {
+                    &account.id == active
+                        && account.profile.username == profile.username
+                        && account.profile.email == profile.email
+                        && account.profile.organization_id == profile.organization_id
+                }) {
+                    account.credential = credential;
+                    account.profile = profile;
+                    return Some(account.id.clone());
+                }
+            }
+        }
+        // The CLI may already have rotated credentials before status lookup.
+        // Require a unique identity within this scope: email, or username plus
+        // organization. A display name or organization alone cannot identify a user.
         if nonempty(&profile.email)
             || (nonempty(&profile.username) && nonempty(&profile.organization_id))
         {
@@ -442,7 +465,14 @@ impl AccountStore {
             .get_mut(scope)
             .unwrap()
             .retain(|account| account.id != id);
+        if self.active.get(scope).is_some_and(|active| active == id) {
+            self.active.remove(scope);
+        }
         Ok(())
+    }
+    /// 记下 Qoder 当前登录对应的已存账号（只在确认它就是当前登录时调用）
+    pub(crate) fn mark_active(&mut self, scope: &str, id: &str) {
+        self.active.insert(scope.into(), id.into());
     }
 }
 
@@ -485,6 +515,65 @@ mod tests {
                 first.machine_id
             );
         }
+    }
+
+    #[test]
+    fn qoder_renewed_login_with_only_a_username_maps_back_to_the_active_account() {
+        // Qoder CN profiles often carry a username only. When Qoder rewrites the
+        // credential outside CC Switch, the account CC Switch last confirmed as the
+        // login is refreshed instead of being reported (and collected) again.
+        let profile = AccountProfile {
+            username: Some("farion".into()),
+            ..Default::default()
+        };
+        let mut store = AccountStore::default();
+        let id = store.import("cn", credential("issued"), profile.clone(), None);
+        assert!(store
+            .refresh_known("cn", &credential("renewed"), &profile, None)
+            .is_none());
+
+        store.mark_active("cn", &id);
+        assert_eq!(
+            store.refresh_known("cn", &credential("renewed"), &profile, None),
+            Some(id.clone())
+        );
+        assert!(store.credential("cn", &id).unwrap() == credential("renewed"));
+        assert_eq!(
+            store.import("cn", credential("renewed-again"), profile.clone(), None),
+            id
+        );
+        assert_eq!(store.accounts("cn", None).len(), 1);
+
+        // A different identity, another scope, or an anonymous profile never matches.
+        let other = AccountProfile {
+            username: Some("someone else".into()),
+            ..Default::default()
+        };
+        for (scope, profile) in [
+            ("cn", other),
+            ("global", profile.clone()),
+            ("cn", AccountProfile::default()),
+        ] {
+            assert!(store
+                .refresh_known(scope, &credential("foreign"), &profile, None)
+                .is_none());
+        }
+        assert!(store.credential("cn", &id).unwrap() == credential("renewed-again"));
+
+        // The pointer survives a save/load round trip and is cleared with its account.
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("qoder_accounts.json");
+        store.save_to(&path).unwrap();
+        let mut loaded = AccountStore::load_from(&path).unwrap();
+        assert_eq!(
+            loaded.refresh_known("cn", &credential("third"), &profile, None),
+            Some(id.clone())
+        );
+        loaded.remove("cn", &id).unwrap();
+        loaded.import("cn", credential("fourth"), profile.clone(), None);
+        assert!(loaded
+            .refresh_known("cn", &credential("fifth"), &profile, None)
+            .is_none());
     }
 
     #[test]

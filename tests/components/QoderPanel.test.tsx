@@ -156,7 +156,7 @@ beforeEach(() => {
               isCurrent: item.id === account.id,
             })),
           };
-          state[app].currentModel = "auto";
+          // Switching the login never changes the selected model.
           return structuredClone(authState[app]);
         }
         if (command === "delete_qoder_account") {
@@ -424,6 +424,10 @@ describe("Qoder model management", () => {
       await screen.findByText("qoder.uncollectedLogin"),
     ).toBeInTheDocument();
     expect(screen.getByText("qoder.uncollectedLoginHint")).toBeInTheDocument();
+    for (const button of screen.queryAllByRole("button", {
+      name: "qoder.useAccount",
+    }))
+      expect(button).toBeDisabled();
     expect(
       mocks.invoke.mock.calls.some(
         ([command]) => command === "import_current_qoder_account",
@@ -472,7 +476,7 @@ describe("Qoder model management", () => {
     },
   );
 
-  it("refreshes the supplier's active status after switching accounts in the Authorization Center", async () => {
+  it("keeps the selected provider and shows the new login after switching accounts in the Authorization Center", async () => {
     savedAccounts("qoder");
     const user = await openAccountLogin("qoder");
     await user.click(
@@ -498,12 +502,9 @@ describe("Qoder model management", () => {
         .getByRole("heading", { name: "Native provider" })
         .closest(".group") as HTMLElement,
     );
-    expect(
-      native.queryByText("providerCard.status.inUse"),
-    ).not.toBeInTheDocument();
-    expect(
-      native.getByRole("button", { name: "providerCard.action.switch" }),
-    ).toBeVisible();
+    // A new login keeps the user's own provider selected.
+    expect(native.getByText("providerCard.status.inUse")).toBeVisible();
+    expect(state.qoder.currentModel).not.toBe("auto");
     expect(screen.getByText("Saved account · Free")).toBeInTheDocument();
   });
 

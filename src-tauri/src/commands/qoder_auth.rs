@@ -190,10 +190,10 @@ async fn account_status(app: QoderEdition) -> Result<QoderAuthStatus, String> {
     if status.logged_in && status.auth_source.as_deref() != Some("external") {
         if let Some(current) = current.as_ref() {
             // 只刷新已收录的号；没收录过的登录只提示，等用户点「收录」
-            if store
-                .refresh_known(&scope, current, &status.profile(), before.as_ref())
-                .is_some()
+            if let Some(id) =
+                store.refresh_known(&scope, current, &status.profile(), before.as_ref())
             {
+                store.mark_active(&scope, &id);
                 store.save()?;
             } else {
                 status.uncollected_login = Some(status.login_label());
@@ -262,9 +262,11 @@ pub async fn use_qoder_account(
                 .unwrap_or_else(|| "This Qoder login has expired. Add the account again".into()));
         }
     };
-    if let Some(current) = current.as_ref() {
-        store.import(&scope, current.clone(), status.profile(), Some(&selected));
-    }
+    let active = match current.as_ref() {
+        Some(current) => store.import(&scope, current.clone(), status.profile(), Some(&selected)),
+        None => account_id,
+    };
+    store.mark_active(&scope, &active);
     if let Err(error) = store.save() {
         if current.as_ref() == Some(&selected) {
             qoder_accounts::replace(&root, app, current.as_ref(), previous.as_ref())?;
@@ -275,10 +277,7 @@ pub async fn use_qoder_account(
         }
         return Err(error);
     }
-    if let Err(error) = crate::qoder_models::set_model(app, "auto") {
-        qoder_accounts::replace(&root, app, current.as_ref(), previous.as_ref())?;
-        return Err(error.to_string());
-    }
+    // 只换登录，不碰模型：自带模型同样要登录才能用，换号不该把用户选的模型顶回 auto
     account_status(app).await
 }
 
@@ -571,7 +570,8 @@ pub async fn import_current_qoder_account(
         .ok_or("Qoder did not save credentials for the current login")?;
     let scope = qoder_accounts::scope(app, &root);
     let mut store = AccountStore::load()?;
-    store.import(&scope, current, status.profile(), None);
+    let id = store.import(&scope, current, status.profile(), None);
+    store.mark_active(&scope, &id);
     store.save()?;
     account_status(app).await
 }

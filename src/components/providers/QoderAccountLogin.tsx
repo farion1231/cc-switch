@@ -365,7 +365,13 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
                 type="button"
                 variant="neutral"
                 size="compact"
-                disabled={working || removing || !auth.data?.installed}
+                // 切号会覆盖 Qoder 现在的登录：先收录那个号，免得它丢掉
+                disabled={
+                  working || removing || !auth.data?.installed || !!uncollected
+                }
+                title={
+                  uncollected ? t("qoder.uncollectedLoginHint") : undefined
+                }
                 onClick={() => void select(account.id)}
               >
                 {t("qoder.useAccount")}
