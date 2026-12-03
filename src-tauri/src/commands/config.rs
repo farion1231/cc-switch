@@ -129,12 +129,16 @@ pub async fn get_config_status(
                 path: dir.to_string_lossy().into_owned(),
             })
         }
-        AppType::WorkBuddy => Ok(ConfigStatus {
-            exists: crate::workbuddy_config::config_path().exists(),
-            path: crate::workbuddy_config::data_dir()
-                .to_string_lossy()
-                .into_owned(),
-        }),
+        AppType::WorkBuddy => {
+            let edition = crate::workbuddy_config::current_edition();
+            let directory = crate::workbuddy_config::data_dir();
+            Ok(ConfigStatus {
+                exists: directory.join("models.json").exists()
+                    || crate::workbuddy_config::dir_has_workbuddy_data(&directory)
+                    || crate::workbuddy_config::is_app_installed(edition),
+                path: directory.to_string_lossy().into_owned(),
+            })
+        }
         AppType::Codebuddy => Ok(ConfigStatus {
             exists: crate::codebuddy_config::config_path().exists()
                 || crate::codebuddy_config::settings_path().exists(),

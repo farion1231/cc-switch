@@ -5,7 +5,6 @@ import { ExternalLink } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { authApi } from "@/lib/api";
 import type { ManagedAuthAccount } from "@/lib/api";
-import type { WorkBuddyEdition } from "@/lib/api/auth";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
@@ -18,14 +17,15 @@ import {
 } from "@/components/ui/select";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { WORKBUDDY_ACCOUNT_AUTH_PROVIDER } from "@/config/workbuddyOfficialMeta";
+import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import {
   WORKBUDDY_LIVE_KEY,
   WORKBUDDY_STATUS_KEY,
-  isWorkBuddyEditionRunning,
-  workbuddyAccountEdition,
+  workbuddyAccountIdEdition,
   workbuddyAppName,
-  workbuddyInstalledEditions,
-  workbuddyUncollectedLogins,
+  workbuddyDataDirDisplay,
+  workbuddyLiveKey,
+  workbuddyStatusKey,
 } from "@/components/providers/workbuddyOfficial";
 import { openWorkBuddyApp } from "@/components/providers/useWorkBuddyOfficial";
 import { workbuddyPlanLabel } from "@/components/settings/auth/workbuddyPlan";
@@ -38,9 +38,9 @@ interface WorkBuddyOfficialSectionProps {
 }
 
 /**
- * 「WorkBuddy 官方登录」卡的账号区：从授权中心已收录的 WorkBuddy 账号里选一个绑定。WorkBuddy
- * 现在登着、但还没收录的号只提示，用户点「收录」才收进来。要加新号时，「登录另一个账号」让
- * WorkBuddy 下次打开停在登录页，登录后新号会自动收录进列表。
+ * 「WorkBuddy 官方登录」卡的账号区：从授权中心已收录的当前版本 WorkBuddy 账号里选一个绑定。
+ * 当前登着、但还没收录的号只提示，用户点「收录」才收进来。要加新号时，「登录另一个账号」让
+ * 对应客户端下次打开停在登录页，登录后新号会自动收录进列表。
  */
 export function WorkBuddyOfficialSection({
   value,
@@ -48,48 +48,56 @@ export function WorkBuddyOfficialSection({
 }: WorkBuddyOfficialSectionProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const edition = useWorkBuddyEdition();
+  const queryEnabled = Boolean(edition);
+  const appName = workbuddyAppName(edition ?? "cn");
+  const dataDir = workbuddyDataDirDisplay(edition ?? "cn");
   // 读状态不收录没见过的号；点过「登录另一个账号」后新登录的号会被收录，轮询让它出现在下拉里
   const { data: status, isSuccess } = useQuery({
-    queryKey: WORKBUDDY_STATUS_KEY,
+    queryKey: workbuddyStatusKey(edition),
     queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
+    enabled: queryEnabled,
     staleTime: 30_000,
-    refetchInterval: 5_000,
+    refetchInterval: queryEnabled ? 5_000 : false,
   });
   const { data: live } = useQuery({
-    queryKey: WORKBUDDY_LIVE_KEY,
+    queryKey: workbuddyLiveKey(edition),
     queryFn: authApi.workbuddyAccountLiveState,
-    refetchInterval: 5_000,
+    enabled: queryEnabled,
+    refetchInterval: queryEnabled ? 5_000 : false,
   });
-  const accounts = status?.accounts ?? [];
-  const currentId = status?.default_account_id ?? null;
+  const activeStatus = queryEnabled ? status : undefined;
+  const activeLive = queryEnabled ? live : undefined;
+  const accounts = activeStatus?.accounts ?? [];
+  const currentId = activeStatus?.default_account_id ?? null;
+  const boundEdition = value ? workbuddyAccountIdEdition(value) : null;
+  const otherEdition = Boolean(
+    boundEdition && edition && boundEdition !== edition,
+  );
   const missing =
-    value !== null && isSuccess && !accounts.some((a) => a.id === value);
+    !otherEdition &&
+    value !== null &&
+    queryEnabled &&
+    isSuccess &&
+    !accounts.some((a) => a.id === value);
   const selected = accounts.find((account) => account.id === value) ?? null;
-  const installedEditions = workbuddyInstalledEditions(live);
-  const targetEdition: WorkBuddyEdition = selected
-    ? workbuddyAccountEdition(selected)
-    : (live?.primaryEdition ?? "cn");
-  const targetAppName = workbuddyAppName(targetEdition);
-  const targetRunning = isWorkBuddyEditionRunning(live, targetEdition);
+  const targetRunning = activeLive?.running ?? false;
   const noClientDetected =
-    live !== undefined &&
+    activeLive !== undefined &&
+    activeLive.installed === false &&
     accounts.length === 0 &&
-    !live.signedIn &&
-    installedEditions.length === 0;
-  const hasMultipleEditions =
-    new Set(accounts.map((account) => workbuddyAccountEdition(account))).size >
-    1;
+    !activeLive.signedIn;
 
-  // 新卡还没选账号时默认选 WorkBuddy 现在登着的号（没有就选第一个能用的）
+  // 新卡还没选账号时默认选当前版本现在登着的号（没有就选第一个能用的）
   useEffect(() => {
-    if (value !== null || accounts.length === 0) return;
+    if (!edition || value !== null || accounts.length === 0) return;
     const usable = accounts.filter((account) => !account.requires_reauth);
     const pick =
       usable.find(
         (account) => account.is_default || account.id === currentId,
       ) ?? usable[0];
     if (pick) onChange(pick);
-  }, [value, accounts, currentId, onChange]);
+  }, [edition, value, accounts, currentId, onChange]);
 
   const refresh = () =>
     Promise.all([
@@ -98,14 +106,14 @@ export function WorkBuddyOfficialSection({
     ]);
 
   const prepare = useMutation({
-    mutationFn: (edition: WorkBuddyEdition) =>
+    mutationFn: () =>
       authApi.workbuddyAccountPrepareNewLogin(undefined, edition),
-    onSuccess: async (_captured, edition) => {
+    onSuccess: async () => {
       toast.success(
         t("workbuddy.official.preparedNewLoginEdition", {
           defaultValue:
             "已收录当前账号，{{app}} 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
-          app: workbuddyAppName(edition),
+          app: appName,
         }),
         {
           closeButton: true,
@@ -121,8 +129,7 @@ export function WorkBuddyOfficialSection({
   });
 
   const importCurrent = useMutation({
-    mutationFn: (edition: WorkBuddyEdition) =>
-      authApi.workbuddyAccountImportCurrent(edition),
+    mutationFn: () => authApi.workbuddyAccountImportCurrent(edition),
     onSuccess: async (result) => {
       await refresh();
       // 还没选账号时直接绑上刚收录的号
@@ -135,14 +142,13 @@ export function WorkBuddyOfficialSection({
       await refresh();
     },
   });
-  const uncollected = workbuddyUncollectedLogins(live);
+  const uncollectedLogin =
+    activeLive?.signedIn && activeLive.recognized && !activeLive.imported
+      ? (activeLive.uncollectedLogin ?? appName)
+      : null;
   const accountLabel = (account: ManagedAuthAccount) => {
-    const edition = workbuddyAccountEdition(account);
     const parts = [
       account.login,
-      ...(edition === "ai" || hasMultipleEditions
-        ? [workbuddyAppName(edition)]
-        : []),
       ...(account.account_kind
         ? [workbuddyPlanLabel(t, account.account_kind)]
         : []),
@@ -150,11 +156,16 @@ export function WorkBuddyOfficialSection({
     return parts.join(" · ");
   };
 
-  const openButtons: WorkBuddyEdition[] =
-    installedEditions.length > 1 ? installedEditions : [targetEdition];
-
   return (
     <div className="space-y-3">
+      {edition && (
+        <p className="text-caption text-fg-2">
+          {t("workbuddy.editionHint", {
+            defaultValue: "当前管理 {{app}}，可在「应用」页切换版本。",
+            app: appName,
+          })}
+        </p>
+      )}
       <div className="space-y-2">
         <Label htmlFor="workbuddy-official-account">
           {t("workbuddy.official.account")}
@@ -166,7 +177,7 @@ export function WorkBuddyOfficialSection({
             const account = accounts.find((item) => item.id === next);
             if (account) onChange(account);
           }}
-          disabled={accounts.length === 0 && !missing}
+          disabled={accounts.length === 0 && !missing && !otherEdition}
         >
           <SelectTrigger id="workbuddy-official-account">
             <SelectValue
@@ -179,7 +190,6 @@ export function WorkBuddyOfficialSection({
           </SelectTrigger>
           <SelectContent>
             {accounts.map((account) => {
-              const edition = workbuddyAccountEdition(account);
               const inUse = account.is_default || account.id === currentId;
               return (
                 <SelectItem
@@ -189,11 +199,18 @@ export function WorkBuddyOfficialSection({
                 >
                   {accountLabel(account)}
                   {inUse
-                    ? ` (${t("authCenter.inUseBy", { app: workbuddyAppName(edition) })})`
+                    ? ` (${t("authCenter.inUseBy", { app: appName })})`
                     : ""}
                 </SelectItem>
               );
             })}
+            {otherEdition && boundEdition && value && (
+              <SelectItem value={value} disabled>
+                {t("workbuddy.official.otherEditionHint", {
+                  app: workbuddyAppName(boundEdition),
+                })}
+              </SelectItem>
+            )}
             {missing && value && (
               <SelectItem value={value} disabled>
                 {t("workbuddy.official.accountDeleted")}
@@ -203,14 +220,18 @@ export function WorkBuddyOfficialSection({
         </Select>
         <p
           className={
-            missing
+            missing || otherEdition
               ? "text-caption text-warning-text"
               : "text-caption text-fg-2"
           }
         >
-          {missing
-            ? t("workbuddy.official.accountDeleted")
-            : t("workbuddy.official.accountHelp")}
+          {otherEdition && boundEdition
+            ? t("workbuddy.official.otherEditionHint", {
+                app: workbuddyAppName(boundEdition),
+              })
+            : missing
+              ? t("workbuddy.official.accountDeleted")
+              : t("workbuddy.official.accountHelp")}
         </p>
         {selected && (
           <div className="flex items-center gap-3 rounded-control border border-border px-3 py-2">
@@ -225,14 +246,13 @@ export function WorkBuddyOfficialSection({
         )}
       </div>
 
-      {uncollected.map(({ edition, login }) => (
+      {uncollectedLogin && (
         <Notice
-          key={edition}
           tone="neutral"
           title={t("authCenter.workbuddy.notImportedTitle", {
             defaultValue: "{{app}} 当前登着 {{login}}，还没收录到这里。",
-            app: workbuddyAppName(edition),
-            login,
+            app: appName,
+            login: uncollectedLogin,
           })}
           actions={
             <Button
@@ -240,20 +260,21 @@ export function WorkBuddyOfficialSection({
               variant="neutral"
               size="compact"
               disabled={importCurrent.isPending}
-              onClick={() => importCurrent.mutate(edition)}
+              onClick={() => importCurrent.mutate()}
             >
               {t("authCenter.workbuddy.importNow")}
             </Button>
           }
         />
-      ))}
+      )}
 
       <Notice
         tone={noClientDetected ? "warning" : "neutral"}
         title={
           noClientDetected
             ? t("workbuddy.official.notInstalledTitle", {
-                defaultValue: "未检测到 WorkBuddy 或 WorkBuddy AI 客户端",
+                defaultValue: "未检测到 {{app}} 客户端",
+                app: appName,
               })
             : isSuccess && accounts.length === 0
               ? t("workbuddy.official.emptyTitle")
@@ -265,46 +286,46 @@ export function WorkBuddyOfficialSection({
               type="button"
               variant="neutral"
               size="compact"
-              disabled={prepare.isPending || targetRunning}
-              onClick={() => prepare.mutate(targetEdition)}
+              disabled={!edition || prepare.isPending || targetRunning}
+              onClick={() => prepare.mutate()}
             >
               {t("authCenter.workbuddy.prepareNewLogin")}
             </Button>
-            {openButtons.map((edition) => (
-              <Button
-                key={edition}
-                type="button"
-                variant="quiet"
-                size="compact"
-                className="gap-1"
-                onClick={() => void openWorkBuddyApp(edition)}
-              >
-                <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
-                {t("authCenter.workbuddy.openEdition", {
-                  defaultValue: "打开 {{app}}",
-                  app: workbuddyAppName(edition),
-                })}
-              </Button>
-            ))}
+            <Button
+              type="button"
+              variant="quiet"
+              size="compact"
+              className="gap-1"
+              disabled={!edition}
+              onClick={() => void openWorkBuddyApp(edition)}
+            >
+              <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
+              {t("authCenter.workbuddy.openEdition", {
+                defaultValue: "打开 {{app}}",
+                app: appName,
+              })}
+            </Button>
           </>
         }
       >
         {noClientDetected
           ? t("workbuddy.official.notInstalledBody", {
               defaultValue:
-                "未在本机找到 WorkBuddy（~/.workbuddy）或 WorkBuddy AI（~/.workbuddy-ai）的安装或登录记录。安装并登录后回到这里点「添加账号」。",
+                "未在本机找到 {{app}}（{{dir}}）的安装或登录记录。安装并登录后回到这里点「添加账号」，或在「应用」页切换版本。",
+              app: appName,
+              dir: dataDir,
             })
           : targetRunning
             ? t("workbuddy.official.addAnotherRunningEdition", {
                 defaultValue:
                   "{{app}} 正在运行：先完全退出它（含菜单栏/托盘），再点「登录另一个账号」。",
-                app: targetAppName,
+                app: appName,
               })
             : isSuccess && accounts.length === 0
               ? t("workbuddy.official.emptyBodyEdition", {
                   defaultValue:
                     "点「登录另一个账号」，在 {{app}} 里登录后，账号会自动收录到这里。",
-                  app: targetAppName,
+                  app: appName,
                 })
               : t("workbuddy.official.addAnotherBody")}
       </Notice>

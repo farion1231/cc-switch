@@ -502,6 +502,8 @@ export interface Settings {
   language?: Language;
   // Qoder CLI 用哪个版本（设备级）：没设时中文界面默认国内版，其余默认国际版
   qoderEdition?: "global" | "cn";
+  // WorkBuddy 用哪个版本（设备级）：没设时中文界面默认国内版，其余默认国际版
+  workbuddyEdition?: "global" | "cn";
   // 按档的额度百分比写剩余还是已用（默认剩余；余额、Credits 不受影响）
   quotaDisplay?: "left" | "used";
   // 官方账号额度只在手动刷新时查询（授权中心开关，#8990；默认自动查询）

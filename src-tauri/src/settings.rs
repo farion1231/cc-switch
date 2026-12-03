@@ -34,6 +34,21 @@ pub enum QoderEdition {
     Cn,
 }
 
+/// WorkBuddy 桌面端的版本：国际版（WorkBuddy AI、`~/.workbuddy-ai`）或国内版（WorkBuddy、`~/.workbuddy`）。
+/// 两个版本的模型、账号、MCP / Skills / MEMORY.md 目录互相独立，CC Switch 只管设备上选中的那一个。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkBuddyEdition {
+    /// 国际版 WorkBuddy AI（`~/.workbuddy-ai`、`workbuddy-desktop-ai.info`）
+    #[serde(alias = "ai")]
+    Global,
+    /// 国内版 WorkBuddy（`~/.workbuddy`、`workbuddy-desktop.info`）
+    #[default]
+    Cn,
+}
+
 /// 主页面显示的应用配置。缺省值与前端 `DEFAULT_VISIBLE_APPS` 一致（全部显示），
 /// 否则应用页开关显示为开、托盘却不列这个应用
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -651,6 +666,10 @@ pub struct AppSettings {
     /// （前端 `qoderEdition` 同一规则）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qoder_edition: Option<QoderEdition>,
+    /// WorkBuddy 用哪个版本。没选过时按界面语言：中文用国内版，其余用国际版
+    /// （前端 `workbuddyEdition` 同一规则）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbuddy_edition: Option<WorkBuddyEdition>,
     /// 按档的额度百分比写「剩余」还是「已用」（`"left"` / `"used"`，缺省为剩余）。卡片、
     /// 授权中心和托盘一起变；余额、Credits、重置次数不受影响（#8024）
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -837,6 +856,7 @@ impl Default for AppSettings {
             common_config_confirmed: None,
             language: None,
             qoder_edition: None,
+            workbuddy_edition: None,
             quota_display: None,
             official_quota_manual_only: false,
             visible_apps: None,

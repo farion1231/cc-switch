@@ -46,20 +46,22 @@ pub async fn workbuddy_model_owners(
 pub async fn workbuddy_account_live_state(
     state: tauri::State<'_, WorkBuddyAccountState>,
 ) -> Result<WorkBuddyLiveState, String> {
-    run_workbuddy(&state.0, |manager| Ok(manager.live_state())).await
+    let edition = crate::workbuddy_config::current_edition();
+    run_workbuddy(&state.0, move |manager| Ok(manager.live_state_for(edition))).await
 }
 
-/// 收录 WorkBuddy / WorkBuddy AI 当前登录的账号（已收录的就更新副本）。
+/// 收录当前选中版本 WorkBuddy / WorkBuddy AI 当前登录的账号（已收录的就更新副本）。
 #[tauri::command(rename_all = "camelCase")]
 pub async fn workbuddy_account_import_current(
     edition: Option<WorkBuddyEdition>,
     state: tauri::State<'_, WorkBuddyAccountState>,
 ) -> Result<WorkBuddyImportResult, String> {
+    let edition = edition.unwrap_or_else(crate::workbuddy_config::current_edition);
     run_workbuddy(&state.0, move |manager| {
         let outcome = manager.import_current_edition(edition)?;
-        let current_ids = manager.status()?.current_account_ids;
+        let current = manager.status_for(edition)?.current_account_id;
         Ok(WorkBuddyImportResult {
-            account: map_workbuddy_account(outcome.account, &current_ids),
+            account: map_workbuddy_account(outcome.account, current.as_deref()),
             created: outcome.created,
         })
     })
@@ -75,55 +77,35 @@ pub async fn workbuddy_account_prepare_new_login(
     edition: Option<WorkBuddyEdition>,
     state: tauri::State<'_, WorkBuddyAccountState>,
 ) -> Result<Option<ManagedAuthAccount>, String> {
+    let fallback_edition = crate::workbuddy_config::current_edition();
     run_workbuddy(&state.0, move |manager| {
         let captured = match reauth_account_id.as_deref() {
             Some(account_id) => manager.prepare_reauth(account_id)?,
-            None => manager.prepare_new_login_edition(edition)?,
+            None => manager.prepare_new_login_edition(edition.unwrap_or(fallback_edition))?,
         };
-        Ok(captured.map(|account| map_workbuddy_account(account, &[])))
+        Ok(captured.map(|account| map_workbuddy_account(account, None)))
     })
     .await
 }
 
-/// 打开 WorkBuddy / WorkBuddy AI 桌面端（让用户在里面登录）。
-/// 指定 `edition` 时只尝试打开该版本；不指定时先尝试优先检测到的版本，失败后回退到另一版本。
+/// 打开当前选中版本的 WorkBuddy / WorkBuddy AI 桌面端（让用户在里面登录）。
 #[tauri::command(rename_all = "camelCase")]
-pub async fn workbuddy_account_open_app(
-    edition: Option<WorkBuddyEdition>,
-    state: tauri::State<'_, WorkBuddyAccountState>,
-) -> Result<(), String> {
-    let manager = Arc::clone(&state.0);
-    tokio::task::spawn_blocking(move || {
-        let preferred = edition.unwrap_or_else(|| manager.preferred_edition());
-        open_workbuddy(edition, preferred)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+pub async fn workbuddy_account_open_app(edition: Option<WorkBuddyEdition>) -> Result<(), String> {
+    let edition = edition.unwrap_or_else(crate::workbuddy_config::current_edition);
+    tokio::task::spawn_blocking(move || open_workbuddy_edition(edition))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
-fn open_workbuddy(
-    requested: Option<WorkBuddyEdition>,
-    preferred: WorkBuddyEdition,
-) -> Result<(), String> {
-    let order: Vec<WorkBuddyEdition> = match requested {
-        Some(ed) => vec![ed],
-        None => {
-            let other = match preferred {
-                WorkBuddyEdition::Cn => WorkBuddyEdition::Ai,
-                WorkBuddyEdition::Ai => WorkBuddyEdition::Cn,
-            };
-            vec![preferred, other]
-        }
-    };
-    for ed in &order {
-        if try_open_workbuddy_edition(*ed) {
-            return Ok(());
-        }
+fn open_workbuddy_edition(edition: WorkBuddyEdition) -> Result<(), String> {
+    if try_open_workbuddy_edition(edition) {
+        return Ok(());
     }
-    log::warn!("[WorkBuddyAccount] 没能自动打开桌面端（尝试版本: {order:?}）");
-    let app_name = requested
-        .map(WorkBuddyEdition::display_name)
-        .unwrap_or_else(|| preferred.display_name());
+    log::warn!(
+        "[WorkBuddyAccount] 没能自动打开桌面端（版本: {:?}）",
+        edition
+    );
+    let app_name = edition.display_name();
     Err(AppError::localized(
         "workbuddy.account.open_failed",
         format!("没能打开 {app_name}，请手动打开。"),

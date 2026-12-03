@@ -1371,13 +1371,15 @@
       "switched": "\"{{name}}\"(으)로 전환했습니다. 다음에 WorkBuddy를 열면 이 계정을 사용합니다.",
       "switchFailed": "WorkBuddy 계정을 전환할 수 없습니다",
       "emptyBodyEdition": "‘다른 계정으로 로그인’을 클릭한 뒤 {{app}}에서 로그인하면 계정이 여기에 자동으로 추가됩니다.",
-      "notInstalledTitle": "WorkBuddy 또는 WorkBuddy AI 클라이언트를 찾을 수 없습니다",
-      "notInstalledBody": "WorkBuddy(~/.workbuddy) 또는 WorkBuddy AI(~/.workbuddy-ai) 설치 또는 로그인 기록을 찾을 수 없습니다. 앱을 설치하고 로그인한 뒤 여기로 돌아와 계정을 추가하세요.",
+      "notInstalledTitle": "{{app}} 클라이언트가 감지되지 않았습니다",
+      "notInstalledBody": "{{app}}({{dir}})의 설치 또는 로그인 기록을 찾을 수 없습니다. 데스크톱 앱을 설치하고 로그인한 뒤 여기로 돌아와 ‘계정 추가’를 클릭하거나 앱 페이지에서 에디션을 전환하세요.",
       "addAnotherRunningEdition": "{{app}}이(가) 실행 중입니다. 메뉴 막대/트레이를 포함해 완전히 종료한 뒤 다른 계정으로 로그인을 클릭하세요.",
       "preparedNewLoginEdition": "현재 계정을 저장했습니다. {{app}}가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
       "quitFirstEdition": "계정을 전환하기 전에 {{app}}을(를) 종료하세요",
       "quitFirstEditionBody": "메뉴 막대/트레이를 포함해 {{app}}을(를) 완전히 종료한 뒤 전환하세요. 그렇지 않으면 현재 로그인이 다시 덮어씌워집니다.",
-      "switchedEdition": "\"{{name}}\"(으)로 전환했습니다. 다음에 {{app}}을(를) 열면 이 계정이 사용됩니다."
+      "switchedEdition": "\"{{name}}\"(으)로 전환했습니다. 다음에 {{app}}을(를) 열면 이 계정이 사용됩니다.",
+      "otherEditionChip": "{{app}}",
+      "otherEditionHint": "이 계정은 {{app}} 전용입니다. 먼저 앱 페이지에서 WorkBuddy 에디션을 전환하세요."
     },
     "quota": {
       "title": "할당량",
@@ -1402,7 +1404,11 @@
       "expiryTitle": "크레딧 만료일",
       "expiryShowAll": "크레딧별 만료일 보기",
       "inTime": "{{time}} 후"
-    }
+    },
+    "edition": "WorkBuddy 에디션",
+    "globalEdition": "글로벌판",
+    "chinaEdition": "중국판",
+    "editionHint": "{{app}}을(를) 관리 중입니다. 에디션은 앱 페이지에서 전환하세요."
   },
   "pi": {
     "empty": {
@@ -4549,7 +4555,7 @@
     "columnVisible": "표시",
     "visibleHelp": "끄면 앱이 사이드바, 트레이 메뉴, MCP / 스킬의 앱 열, 프롬프트 및 세션의 앱 선택기에 표시되지 않습니다. 화면에서만 숨겨지며, 공급자와 MCP 서버 등의 설정 및 앱 자체 설정 파일은 변경되지 않습니다.",
     "desktopHelp": "Claude Desktop은 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없습니다. CC Switch는 설정 파일을 통해 연결됩니다.",
-    "workbuddyHelp": "WorkBuddy는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며, 자체 업데이트 기능을 사용합니다. CC Switch는 설정 파일(~/.workbuddy/models.json)을 통해 WorkBuddy와 연동됩니다.",
+    "workbuddyHelp": "WorkBuddy는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며 자체적으로 업데이트됩니다. CC Switch는 선택한 에디션의 설정 파일(~/.workbuddy/models.json 또는 ~/.workbuddy-ai/models.json)을 통해 연결됩니다.",
     "agyDesktopHelp": "Antigravity 데스크톱 앱은 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.gemini/config 아래의 MCP, Skills, 프롬프트 설정을 Antigravity CLI와 공유하며 사이드바의 Antigravity 항목도 함께 사용합니다.",
     "zcodeHelp": "ZCode는 데스크톱 앱이라 여기서 설치하거나 업그레이드할 수 없으며 자체 업데이트합니다. CC Switch는 설정 파일(~/.zcode/v2/provider_config.json)로 연결합니다.",
     "desktopUnsupported": "이 시스템에서는 지원되지 않습니다",
@@ -4968,7 +4974,8 @@
       "codebuddyNote": " (.mcp.json, mcp.json, ~/.codebuddy.json 중 처음 존재하는 파일)",
       "ok": "확인",
       "dshNote": " (초기화된 모든 프로필에 기록: web, desktop, headless, acp. 홈 수준의 ~/.dsh/cordis.patch.yml은 읽거나 쓰지 않으므로, 그 안의 MCP는 해당 파일에서 관리하세요)",
-      "qoderNote": " (settings.json의 최상위 mcpServers, 중국판: ~/.qoder-cn/settings.json)"
+      "qoderNote": " (settings.json의 최상위 mcpServers, 중국판: ~/.qoder-cn/settings.json)",
+      "workbuddyNote": " (글로벌판: ~/.workbuddy-ai/mcp.json)"
     },
     "templateLabels": {
       "sequential-thinking": "순차적 사고"
@@ -5357,7 +5364,7 @@
       "xaiHelp": "Claude Code, Claude Desktop 및 Codex의 xAI 프리셋과 Grok Build의 공식 로그인 연결에 사용합니다. 계정을 선택하지 않은 공급자는 기본 계정을 사용합니다.",
       "agyHelp": "Antigravity 데스크톱과 CLI(agy)가 공유하는 공식 로그인입니다. 한 번에 하나의 계정만 로그인할 수 있습니다. '전환'을 선택하면 선택한 계정이 기록되고 데스크톱 앱 상태가 정리되며, Antigravity를 다시 열면 적용됩니다. '계정 추가'는 agy로 로그인 링크를 받아 브라우저에서 인증을 완료합니다(구버전 agy는 터미널을 엽니다. agy가 설치되어 있지 않아도 데스크톱 앱이 설치되어 있다면 데스크톱 앱이 열리니 거기서 로그인하세요). 사용량은 수동 새로고침 시에만 agy 자체 /usage로 조회하므로 현재 로그인된 계정만 확인할 수 있고, 다른 계정은 캐시된 마지막 값을 표시합니다.",
       "codebuddyHelp": "CodeBuddy의 공식 로그인입니다(중국 사이트와 국제 사이트 모두). 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘CodeBuddy에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 \"CodeBuddy 공식 로그인\" 카드의 추가를 클릭하세요. \"계정 추가\"는 터미널에서 codebuddy를 열고, 로그인을 마치면 계정을 여기에 추가합니다. CodeBuddy가 이미 로그인되어 있으면 잠시 로그아웃되며, 중단하면 원래 로그인을 복원할 수 있습니다. 토큰은 CodeBuddy가 직접 갱신합니다.",
-      "workbuddyHelp": "WorkBuddy 데스크톱 앱의 공식 로그인입니다. CC Switch는 사용자를 대신해 WorkBuddy에 로그인할 수 없으며, 현재 로그인된 계정의 로그인 파일 전체를 스냅샷으로 저장합니다. 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘WorkBuddy에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 ‘WorkBuddy 공식 로그인’ 카드의 ‘추가’를 클릭하세요. ‘추가됨’ 상태인 공식 카드는 동시에 하나만 유지됩니다. 스냅샷은 이 컴퓨터에서만 사용할 수 있으며 클라우드로 동기화되지 않습니다.",
+      "workbuddyHelp": "{{app}} 데스크톱 앱의 공식 로그인입니다. CC Switch는 사용자를 대신해 {{app}}에 로그인할 수 없으며, {{app}}에 현재 로그인된 계정의 로그인 파일 전체를 스냅샷으로 저장합니다. 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘{{app}}에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 ‘WorkBuddy 공식 로그인’ 카드의 ‘추가’를 클릭하세요. ‘추가됨’ 상태인 공식 카드는 동시에 하나만 유지됩니다. 스냅샷은 이 컴퓨터에서만 사용할 수 있으며 클라우드로 동기화되지 않습니다.",
       "claudeHelpTerminal": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. 설정에서 Claude 설정 디렉터리를 별도로 지정한 경우, 카드를 전환해도 Claude Code의 로그인 계정은 바뀌지 않습니다. Claude 공식 공급자 카드에서 계정을 선택한 다음, 해당 카드의 ‘터미널 열기’를 이용하세요.",
       "claudeHelpWsl": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 설정 디렉터리가 WSL에 있는 경우는 아직 지원하지 않습니다. 추후 지원할 예정입니다.",
       "claudeHelp": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 공식 공급자 카드에서 계정을 선택하고 해당 카드로 전환하면 Claude Code의 로그인 계정이 즉시 해당 계정으로 바뀝니다. 여러 계정을 동시에 사용하려면 각 카드의 ‘터미널 열기’를 이용하세요. 로그인 토큰은 이 컴퓨터에만 보관되며 업로드되거나 갱신되지 않고, 계정도 로그아웃되지 않습니다. 처음 전환할 때 Claude Code에 현재 로그인된 계정이 자동으로 추가됩니다. 계정을 전환하면 Remote Control 연결이 끊기며 프롬프트 캐시를 다시 생성해야 합니다."
@@ -5464,14 +5471,14 @@
     },
     "workbuddy": {
       "addedOn": "{{date}}에 추가됨",
-      "expiredNote": "로그인 정보가 만료되었습니다. ‘다시 로그인’을 클릭한 다음 WorkBuddy에서 이 계정으로 로그인하세요",
+      "expiredNote": "로그인 정보가 만료되었습니다. ‘다시 로그인’을 클릭한 다음 {{app}}에서 이 계정으로 로그인하세요",
       "reauthPrepared": "WorkBuddy가 실행되면 로그인 화면이 표시됩니다. {{login}} 계정으로 로그인하면 CC Switch가 해당 계정의 스냅샷을 최신 로그인 정보로 업데이트합니다.",
       "reauthRunningTitle": "WorkBuddy가 실행 중이므로 로그인 화면으로 전환할 수 없습니다",
       "reauthRunningBody": "메뉴 막대나 시스템 트레이에 남아 있는 WorkBuddy도 완전히 종료한 다음 ‘다시 로그인’을 클릭하세요. 또는 WorkBuddy에서 현재 계정을 로그아웃한 뒤 {{login}} 계정으로 다시 로그인하세요. CC Switch가 해당 계정의 스냅샷을 자동으로 업데이트합니다.",
       "reauthOtherAdded": "{{target}}이(가) 아닌 다른 계정으로 로그인했습니다. {{login}}이(가) 새 계정으로 추가되었습니다.",
       "reauthOtherUpdated": "{{target}}이(가) 아닌 다른 계정으로 로그인했습니다. {{login}}은(는) 이미 목록에 있어 사본을 업데이트했습니다.",
-      "statusLoadFailed": "WorkBuddy 계정을 불러올 수 없습니다. 다시 시도해 주세요.",
-      "empty": "아직 WorkBuddy 계정이 없습니다. WorkBuddy에서 로그인한 다음 로그인된 계정을 추가하세요.",
+      "statusLoadFailed": "{{app}} 계정을 불러올 수 없습니다. 다시 시도해 주세요.",
+      "empty": "아직 {{app}} 계정이 없습니다. {{app}}에서 로그인한 다음 로그인된 계정을 추가하세요.",
       "plan": {
         "free": "무료",
         "pro": "Pro",
@@ -5481,17 +5488,17 @@
         "_raw": "{{plan}}"
       },
       "importNow": "추가",
-      "removeNote": "CC Switch의 스냅샷만 삭제하며 WorkBuddy는 로그인 상태로 유지됩니다.",
+      "removeNote": "CC Switch의 스냅샷만 삭제하며 {{app}}는 로그인 상태로 유지됩니다.",
       "localOnly": "로그인 정보가 이 기기에 연결되어 있으므로 스냅샷은 이 컴퓨터에서만 사용할 수 있으며 클라우드로 동기화되지 않습니다. 다른 컴퓨터에서는 계정을 다시 추가해야 합니다.",
       "runningTitle": "WorkBuddy가 실행 중입니다",
       "runningBody": "계정을 전환하거나 다른 계정으로 로그인하기 전에 메뉴 막대나 시스템 트레이에 남아 있는 WorkBuddy도 완전히 종료하세요. 종료하지 않으면 WorkBuddy가 기존 로그인 정보를 다시 저장할 수 있습니다.",
-      "unrecognizedTitle": "WorkBuddy의 현재 계정을 인식할 수 없습니다",
+      "unrecognizedTitle": "{{app}}의 현재 계정을 인식할 수 없습니다",
       "unrecognizedBody": "로그인 파일 형식이 변경되었을 수 있어 현재 계정을 아직 추가할 수 없습니다. 공급자 목록에서 다른 계정으로 전환하기 전에 현재 로그인 파일을 원본 그대로 임시 보관합니다.",
       "notImportedTitle": "{{app}}가 현재 {{login}}(으)로 로그인되어 있으며, 아직 여기에 추가되지 않았습니다.",
       "alreadyTitle": "현재 계정은 이미 목록에 있습니다(스냅샷 업데이트됨)",
-      "alreadyBody": "다른 계정을 추가하려면 WorkBuddy를 완전히 종료한 다음 ‘다른 계정으로 로그인’을 클릭하세요. CC Switch는 이 컴퓨터에서 WorkBuddy의 로그인 화면을 표시하도록 준비하며, 서버에서는 현재 계정의 로그인 상태를 유지합니다. WorkBuddy에서 다른 계정으로 로그인한 다음 이곳으로 돌아와 ‘계정 추가’를 클릭하세요.",
-      "signedOutTitle": "WorkBuddy에 로그인되어 있지 않습니다",
-      "signedOutBody": "WorkBuddy에서 로그인한 다음 돌아와 ‘계정 추가’를 클릭하세요.",
+      "alreadyBody": "다른 계정을 추가하려면 {{app}}를 완전히 종료한 다음 ‘다른 계정으로 로그인’을 클릭하세요. CC Switch는 이 컴퓨터에서 {{app}}의 로그인 화면을 표시하도록 준비하며, 서버에서는 현재 계정의 로그인 상태를 유지합니다. {{app}}에서 다른 계정으로 로그인한 다음 이곳으로 돌아와 ‘계정 추가’를 클릭하세요.",
+      "signedOutTitle": "{{app}}에 로그인되어 있지 않습니다",
+      "signedOutBody": "{{app}}에서 로그인한 다음 돌아와 ‘계정 추가’를 클릭하세요.",
       "prepareNewLogin": "다른 계정으로 로그인",
       "preparedNewLogin": "현재 계정을 저장했습니다. WorkBuddy가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
       "openApp": "WorkBuddy 열기",
@@ -5500,10 +5507,11 @@
       "reauthRunningEditionBody": "{{app}}을(를) 완전히 종료(메뉴 막대/트레이 포함)한 뒤 다시 로그인을 클릭하거나, {{app}}에서 직접 로그아웃하고 {{login}}(으)로 다시 로그인하세요.",
       "runningEditionTitle": "{{app}}이(가) 실행 중입니다",
       "runningEditionBody": "계정을 전환하거나 다른 계정으로 로그인하기 전에 {{app}}을(를) 완전히 종료(메뉴 막대/트레이 포함)하세요.",
-      "notInstalledTitle": "WorkBuddy 또는 WorkBuddy AI 클라이언트를 찾을 수 없습니다",
-      "notInstalledBody": "WorkBuddy(~/.workbuddy) 또는 WorkBuddy AI(~/.workbuddy-ai) 설치 또는 로그인 기록을 찾을 수 없습니다. 앱을 설치하고 로그인한 뒤 여기로 돌아와 계정을 추가하세요.",
+      "notInstalledTitle": "{{app}} 클라이언트가 감지되지 않았습니다",
+      "notInstalledBody": "{{app}}({{dir}})의 설치 또는 로그인 기록을 찾을 수 없습니다. 데스크톱 앱을 설치하고 로그인한 뒤 여기로 돌아와 ‘계정 추가’를 클릭하거나 앱 페이지에서 에디션을 전환하세요.",
       "preparedNewLoginEdition": "현재 계정을 저장했습니다. {{app}}가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
-      "openEdition": "{{app}} 열기"
+      "openEdition": "{{app}} 열기",
+      "editionHint": "{{edition}} 계정을 관리하는 중입니다. 에디션은 앱 페이지에서 전환하세요."
     },
     "claude": {
       "pasteSubmitted": "제출되었습니다. 로그인을 완료하는 중…",

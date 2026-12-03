@@ -46,6 +46,17 @@ pub fn sync(id: &str, spec: Option<&Value>) -> Result<(), AppError> {
     sync_and_commit(id, spec, || Ok(()))
 }
 
+/// 把库里对 WorkBuddy 开着的 MCP 全部写进当前版本的 mcp.json：切换版本后调用。
+/// 只增改，不删新版本里原有的条目（那些可能是用户自己在 WorkBuddy 里加的）。
+pub fn sync_enabled(state: &AppState) -> Result<(), AppError> {
+    for server in state.db.get_all_mcp_servers()?.values() {
+        if server.apps.workbuddy {
+            sync(&server.id, Some(&server.server))?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn sync_and_commit<T>(
     id: &str,
     spec: Option<&Value>,

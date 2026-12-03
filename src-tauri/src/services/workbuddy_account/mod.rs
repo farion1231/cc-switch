@@ -131,9 +131,9 @@ impl WorkBuddyPaths {
                 crate::workbuddy_config::data_dir_for(WorkBuddyEdition::Cn),
             ),
             ai: WorkBuddyEditionPaths::in_dirs(
-                WorkBuddyEdition::Ai,
+                WorkBuddyEdition::Global,
                 auth_dir,
-                crate::workbuddy_config::data_dir_for(WorkBuddyEdition::Ai),
+                crate::workbuddy_config::data_dir_for(WorkBuddyEdition::Global),
             ),
         }
     }
@@ -141,12 +141,18 @@ impl WorkBuddyPaths {
     pub fn for_edition(&self, edition: WorkBuddyEdition) -> &WorkBuddyEditionPaths {
         match edition {
             WorkBuddyEdition::Cn => &self.cn,
-            WorkBuddyEdition::Ai => &self.ai,
+            WorkBuddyEdition::Global => &self.ai,
         }
     }
 
     fn ensure_isolated(&self) -> Result<(), AppError> {
+        let cn_info = self.cn.info();
+        let ai_info = self.ai.info();
+        let cn_logout = self.cn.logout_marker();
+        let ai_logout = self.ai.logout_marker();
         for (cn, ai) in [
+            (&cn_info, &ai_info),
+            (&cn_logout, &ai_logout),
             (&self.cn.keyblob, &self.ai.keyblob),
             (&self.cn.profile_snapshot, &self.ai.profile_snapshot),
             (&self.cn.wbipc_discovery, &self.ai.wbipc_discovery),
@@ -275,44 +281,27 @@ impl From<&AccountData> for WorkBuddyAccount {
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkBuddyAccountStatus {
     pub accounts: Vec<WorkBuddyAccount>,
-    /// 各版本当前登着的、已收录的号（国内版与国际版并存时可同时各登一个）
+    /// 兼容字段：当前选中版本正在登录的已收录账号 id 列表
     pub current_account_ids: Vec<String>,
-    /// 兼容字段：优先当前在用的第一个号
+    /// 当前选中版本正在登录的已收录账号 id
     pub current_account_id: Option<String>,
 }
 
-/// 单个版本（国内版 / 国际版）的运行与登录状态。
+/// 单个选中版本（国内版或国际版）的运行与登录状态（界面提示用）。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkBuddyEditionLiveState {
+pub struct WorkBuddyLiveState {
     pub edition: WorkBuddyEdition,
     /// 检测到安装包、数据目录、凭据文件或运行中进程
     pub installed: bool,
     pub running: bool,
+    /// 有 `.info` 且没有登出标记
     pub signed_in: bool,
+    /// 当前登录认得出是谁（uid 是明文）
     pub recognized: bool,
+    /// 当前登录已经收录过
     pub imported: bool,
-    /// 该版本当前未收录登录的显示名。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub uncollected_login: Option<String>,
-}
-
-/// WorkBuddy / WorkBuddy AI 这边当前的登录情况（界面提示用）。
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkBuddyLiveState {
-    pub running: bool,
-    /// 至少有一个版本有 `.info` 且没有登出标记
-    pub signed_in: bool,
-    /// 至少有一个当前登录认得出是谁（uid 是明文）
-    pub recognized: bool,
-    /// 所有认得出的当前登录都已收录过
-    pub imported: bool,
-    /// 各版本独立状态（按国内版、国际版顺序）
-    pub editions: Vec<WorkBuddyEditionLiveState>,
-    /// 默认操作目标版本（如仅安装或登录国际版时为 `ai`）
-    pub primary_edition: WorkBuddyEdition,
-    /// 兼容字段：第一个未收录登录的显示名（昵称 > uid），各版本提示使用 `editions`。
+    /// 当前登录还没收录时给出它的显示名（昵称 > uid），界面凭它提示用户点「收录」
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uncollected_login: Option<String>,
     /// 最近一次「重新登录」的结果（留一会儿，界面按 `id` 只提示一次）
@@ -326,6 +315,7 @@ pub struct WorkBuddyLiveState {
 pub struct WorkBuddyReauthOutcome {
     /// 这次结果的标识（完成时刻，毫秒）
     pub id: i64,
+    pub edition: WorkBuddyEdition,
     /// 发起重新登录的账号
     pub target_id: String,
     pub target_login: String,
@@ -373,7 +363,7 @@ struct Identity {
 fn account_id_for(edition: WorkBuddyEdition, raw_id: &str) -> String {
     match edition {
         WorkBuddyEdition::Cn => raw_id.to_string(),
-        WorkBuddyEdition::Ai => format!("ai:{raw_id}"),
+        WorkBuddyEdition::Global => format!("ai:{raw_id}"),
     }
 }
 
@@ -466,116 +456,93 @@ impl WorkBuddyAccountManager {
         self.store.lock_recover()
     }
 
-    /// 列出账号，只刷新各版本已收录的号（客户端可能刷新 token）；没收录过的登录由用户
+    /// 列出当前选中版本的账号，只刷新该版本已收录的号（客户端可能刷新 token）；没收录过的登录由用户
     /// 显式收录。用户主动发起的新登录和重新登录照常在这里了结。只写 CC Switch 自己的
     /// 账号表，绝不碰客户端的凭据文件。
     pub fn status(&self) -> Result<WorkBuddyAccountStatus, AppError> {
+        self.status_for(crate::workbuddy_config::current_edition())
+    }
+
+    pub fn status_for(
+        &self,
+        edition: WorkBuddyEdition,
+    ) -> Result<WorkBuddyAccountStatus, AppError> {
         let mut store = self.lock();
-        let mut current_account_ids = Vec::new();
+        let mut current_account_id = None;
         let mut dirty = false;
-        for edition in WorkBuddyEdition::ALL {
-            match self.read_live_for(edition) {
-                Ok(LiveLogin::Known { bundle, identity }) => {
-                    if let Some(pending) = self.take_settled_reauth(edition, &bundle, &identity) {
-                        let account = self.settle_reauth(&mut store, pending, bundle, identity);
-                        dirty = true;
-                        current_account_ids.push(account.id);
-                    } else {
-                        let (id, changed) =
-                            absorb_known(&mut store, bundle, identity, false, false);
-                        dirty |= changed;
-                        if let Some(id) = id {
-                            current_account_ids.push(id);
-                        }
-                    }
+        match self.read_live_for(edition) {
+            Ok(LiveLogin::Known { bundle, identity }) => {
+                if let Some(pending) = self.take_settled_reauth(edition, &bundle, &identity) {
+                    let account = self.settle_reauth(&mut store, pending, bundle, identity);
+                    dirty = true;
+                    current_account_id = Some(account.id);
+                } else {
+                    let (id, changed) = absorb_known(&mut store, bundle, identity, false, false);
+                    dirty |= changed;
+                    current_account_id = id;
                 }
-                Ok(_) => {}
-                Err(error) => {
-                    log::warn!(
-                        "[WorkBuddyAccount] 读取 {} 当前登录失败: {error}",
-                        edition.display_name()
-                    );
-                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                log::warn!(
+                    "[WorkBuddyAccount] 读取 {} 当前登录失败: {error}",
+                    edition.display_name()
+                );
             }
         }
         if dirty {
             self.persist(&store)?;
         }
-        let current_account_id = current_account_ids.first().cloned();
+        let current_account_ids = current_account_id.iter().cloned().collect();
         Ok(WorkBuddyAccountStatus {
-            accounts: sorted_accounts(&store),
+            accounts: sorted_accounts(&store, edition),
             current_account_ids,
             current_account_id,
         })
     }
 
     pub fn live_state(&self) -> WorkBuddyLiveState {
-        let mut store = self.lock();
-        let mut editions = Vec::with_capacity(WorkBuddyEdition::ALL.len());
-        let mut dirty = false;
+        self.live_state_for(crate::workbuddy_config::current_edition())
+    }
 
-        for edition in WorkBuddyEdition::ALL {
-            let running = (self.running)(edition);
-            let paths = self.paths.for_edition(edition);
-            let (signed_in, recognized, imported, uncollected_login) = match self
-                .read_live_for(edition)
-            {
-                Ok(LiveLogin::Known { bundle, identity }) => {
-                    // 等着重新登录时顺手收下新登录，好把结果告诉界面
-                    if let Some(pending) = self.take_settled_reauth(edition, &bundle, &identity) {
-                        self.settle_reauth(&mut store, pending, bundle, identity.clone());
-                        dirty = true;
-                    }
-                    let imported = store.accounts.contains_key(&identity.id);
-                    let label = identity.nickname.unwrap_or_else(|| {
-                        identity
-                            .id
-                            .strip_prefix("ai:")
-                            .unwrap_or(&identity.id)
-                            .to_string()
-                    });
-                    (
-                        true,
-                        true,
-                        imported,
-                        if imported { None } else { Some(label) },
-                    )
+    pub fn live_state_for(&self, edition: WorkBuddyEdition) -> WorkBuddyLiveState {
+        let mut store = self.lock();
+        let mut dirty = false;
+        let running = (self.running)(edition);
+        let paths = self.paths.for_edition(edition);
+        let (signed_in, recognized, imported, uncollected_login) = match self.read_live_for(edition)
+        {
+            Ok(LiveLogin::Known { bundle, identity }) => {
+                // 等着重新登录时顺手收下新登录，好把结果告诉界面
+                if let Some(pending) = self.take_settled_reauth(edition, &bundle, &identity) {
+                    self.settle_reauth(&mut store, pending, bundle, identity.clone());
+                    dirty = true;
                 }
-                Ok(LiveLogin::Unrecognized(_)) => (true, false, false, None),
-                Ok(LiveLogin::None) | Err(_) => (false, false, false, None),
-            };
-            let installed =
-                running || signed_in || paths.has_local_footprint() || (self.installed)(edition);
-            editions.push(WorkBuddyEditionLiveState {
-                edition,
-                installed,
-                running,
-                signed_in,
-                recognized,
-                imported,
-                uncollected_login,
-            });
-        }
+                let imported = store.accounts.contains_key(&identity.id);
+                let label = identity.nickname.unwrap_or_else(|| {
+                    identity
+                        .id
+                        .strip_prefix("ai:")
+                        .unwrap_or(&identity.id)
+                        .to_string()
+                });
+                (
+                    true,
+                    true,
+                    imported,
+                    if imported { None } else { Some(label) },
+                )
+            }
+            Ok(LiveLogin::Unrecognized(_)) => (true, false, false, None),
+            Ok(LiveLogin::None) | Err(_) => (false, false, false, None),
+        };
         if dirty {
             if let Err(error) = self.persist(&store) {
                 log::warn!("[WorkBuddyAccount] 保存重新登录的账号失败: {error}");
             }
         }
-
-        let running = editions.iter().any(|state| state.running);
-        let signed_in = editions.iter().any(|state| state.signed_in);
-        let recognized = editions
-            .iter()
-            .any(|state| state.signed_in && state.recognized);
-        let imported = recognized
-            && editions
-                .iter()
-                .filter(|state| state.signed_in && state.recognized)
-                .all(|state| state.imported);
-        let primary_edition = pick_primary_edition(&editions, &store);
-        let uncollected_login = editions
-            .iter()
-            .find_map(|state| state.uncollected_login.clone());
+        let installed =
+            running || signed_in || paths.has_local_footprint() || (self.installed)(edition);
 
         let reauth = {
             let mut outcome = self.reauth_outcome.lock_recover();
@@ -585,97 +552,66 @@ impl WorkBuddyAccountManager {
             {
                 *outcome = None;
             }
-            outcome.as_ref().map(|(_, outcome)| outcome.clone())
+            outcome
+                .as_ref()
+                .map(|(_, outcome)| outcome)
+                .filter(|outcome| outcome.edition == edition)
+                .cloned()
         };
         WorkBuddyLiveState {
+            edition,
+            installed,
             running,
             signed_in,
             recognized,
             imported,
-            editions,
-            primary_edition,
             uncollected_login,
             reauth,
         }
     }
 
-    /// 推断当前优先操作哪个版本（例如未指定版本时打开哪个应用）。
-    pub fn preferred_edition(&self) -> WorkBuddyEdition {
-        self.live_state().primary_edition
-    }
-
-    /// 收录当前登录的账号（已收录的就更新副本）。不指定版本时同时检查国内版和国际版。
+    /// 收录当前选中版本登录的账号（已收录的就更新副本）。
     pub fn import_current(&self) -> Result<ImportOutcome, AppError> {
-        self.import_current_edition(None)
+        self.import_current_edition(crate::workbuddy_config::current_edition())
     }
 
     pub fn import_current_edition(
         &self,
-        edition: Option<WorkBuddyEdition>,
+        edition: WorkBuddyEdition,
     ) -> Result<ImportOutcome, AppError> {
         let mut store = self.lock();
-        let targets: Vec<WorkBuddyEdition> = match edition {
-            Some(ed) => vec![ed],
-            None => WorkBuddyEdition::ALL.to_vec(),
-        };
-
-        let mut known = Vec::new();
-        let mut unrecognized: Option<(WorkBuddyEdition, Bundle)> = None;
-        for ed in &targets {
-            match self.read_live_for(*ed)? {
-                LiveLogin::Known { bundle, identity } => known.push((*ed, bundle, identity)),
-                LiveLogin::Unrecognized(bundle) => {
-                    if unrecognized.is_none() {
-                        unrecognized = Some((*ed, bundle));
-                    }
-                }
-                LiveLogin::None => {}
-            }
-        }
-
-        if !known.is_empty() {
-            let mut chosen: Option<ImportOutcome> = None;
-            for (ed, bundle, identity) in known {
+        let name = edition.display_name();
+        match self.read_live_for(edition)? {
+            LiveLogin::Known { bundle, identity } => {
                 let created = !store.accounts.contains_key(&identity.id);
                 let account =
-                    if let Some(pending) = self.take_settled_reauth(ed, &bundle, &identity) {
+                    if let Some(pending) = self.take_settled_reauth(edition, &bundle, &identity) {
                         self.settle_reauth(&mut store, pending, bundle, identity)
                     } else {
                         // 手动收录是明确意愿，解除之前的「删除」标记
                         store.dismissed.remove(&identity.id);
                         upsert(&mut store, bundle, identity)
                     };
-                let outcome = ImportOutcome { account, created };
-                if chosen.is_none() || (outcome.created && !chosen.as_ref().unwrap().created) {
-                    chosen = Some(outcome);
-                }
+                self.persist(&store)?;
+                Ok(ImportOutcome { account, created })
             }
-            self.persist(&store)?;
-            return Ok(chosen.expect("known is non-empty"));
-        }
-
-        if let Some((ed, bundle)) = unrecognized {
-            self.stash_unrecognized(ed, &bundle)?;
-            let name = ed.display_name();
-            return Err(AppError::localized(
-                "workbuddy.account.unrecognized",
-                format!(
-                    "认不出 {name} 当前登录的账号（格式可能变了），暂时无法收录；这组凭据已原样暂存。"
-                ),
-                format!(
-                    "Couldn't recognize the account {name} is signed in with (the format may have changed). It was stashed as-is but can't be added yet."
-                ),
-            ));
-        }
-
-        log::info!(
-            "[WorkBuddyAccount] 未检测到已登录账号（已检查 {} / {}）",
-            self.paths.cn.info().display(),
-            self.paths.ai.info().display()
-        );
-        match edition {
-            Some(ed) => {
-                let name = ed.display_name();
+            LiveLogin::Unrecognized(bundle) => {
+                self.stash_unrecognized(edition, &bundle)?;
+                Err(AppError::localized(
+                    "workbuddy.account.unrecognized",
+                    format!(
+                        "认不出 {name} 当前登录的账号（格式可能变了），暂时无法收录；这组凭据已原样暂存。"
+                    ),
+                    format!(
+                        "Couldn't recognize the account {name} is signed in with (the format may have changed). It was stashed as-is but can't be added yet."
+                    ),
+                ))
+            }
+            LiveLogin::None => {
+                log::info!(
+                    "[WorkBuddyAccount] 未检测到 {name} 已登录账号（已检查 {}）",
+                    self.paths.for_edition(edition).info().display(),
+                );
                 Err(AppError::localized(
                     "workbuddy.account.not_signed_in",
                     format!("{name} 当前没有登录。请先在 {name} 里登录，再回来收录。"),
@@ -684,12 +620,33 @@ impl WorkBuddyAccountManager {
                     ),
                 ))
             }
-            None => Err(AppError::localized(
-                "workbuddy.account.not_signed_in",
-                "WorkBuddy / WorkBuddy AI 当前没有登录。请先在客户端里登录，再回来收录。",
-                "WorkBuddy / WorkBuddy AI is not signed in. Sign in in the desktop app first, then add the account here.",
-            )),
         }
+    }
+
+    /// 切换指定版本下的账号（拒绝跨版本误切）。
+    pub fn switch_to_in_edition(
+        &self,
+        account_id: &str,
+        edition: WorkBuddyEdition,
+    ) -> Result<(), AppError> {
+        {
+            let store = self.lock();
+            let target = store
+                .accounts
+                .get(account_id)
+                .ok_or_else(|| account_not_found(account_id))?;
+            if target.edition != edition {
+                let target_name = target.edition.display_name();
+                return Err(AppError::localized(
+                    "workbuddy.account.wrong_edition",
+                    format!("这个账号属于 {target_name}。请在「应用」页切换版本后再切换账号。"),
+                    format!(
+                        "This account belongs to {target_name}. Switch the WorkBuddy edition on the Apps page first."
+                    ),
+                ));
+            }
+        }
+        self.switch_to(account_id)
     }
 
     /// 把对应版本的登录换成这个账号：确认该版本未运行 → 收回当前那组 → 原子还原目标组 →
@@ -783,14 +740,14 @@ impl WorkBuddyAccountManager {
     /// 让 WorkBuddy 下次打开时停在登录页，好登录另一个账号：先收录当前账号，再写登出标记。
     /// 只在本机写标记（和客户端自己登出时一样），不调用服务端登出，`.info` 原样留着。
     pub fn prepare_new_login(&self) -> Result<Option<WorkBuddyAccount>, AppError> {
-        self.prepare_new_login_edition(None)
+        self.prepare_new_login_edition(crate::workbuddy_config::current_edition())
     }
 
     pub fn prepare_new_login_edition(
         &self,
-        edition: Option<WorkBuddyEdition>,
+        edition: WorkBuddyEdition,
     ) -> Result<Option<WorkBuddyAccount>, AppError> {
-        self.prepare_login(None, edition)
+        self.prepare_login(None, Some(edition))
     }
 
     /// 「重新登录」这个账号：走登录另一个账号的流程（收录当前登录 → 写登出标记），并记住
@@ -815,10 +772,8 @@ impl WorkBuddyAccountManager {
                 .get(target)
                 .ok_or_else(|| account_not_found(target))?
                 .edition
-        } else if let Some(ed) = requested_edition {
-            ed
         } else {
-            self.resolve_default_edition_locked(&store)
+            requested_edition.unwrap_or_else(crate::workbuddy_config::current_edition)
         };
 
         let live = self.read_live_for(edition);
@@ -885,18 +840,27 @@ impl WorkBuddyAccountManager {
     // ---------- 额度 ----------
 
     /// 查额度前要知道的：上次缓存、它是不是对应版本当前登着的号、对应版本在不在运行。
-    /// 顺手把当前登录收录 / 更新进账号表（同 `status`）。
+    /// 顺手把当前登录收录 / 更新进账号表（同 `status_for`）。
     fn quota_context(&self, account_id: &str) -> Result<quota::QuotaContext, AppError> {
-        let status = self.status()?;
-        let (cached, edition) = {
+        let edition = {
             let store = self.lock();
-            let account = store
+            store
                 .accounts
                 .get(account_id)
-                .ok_or_else(|| account_not_found(account_id))?;
-            (account.quota.clone(), account.edition)
+                .ok_or_else(|| account_not_found(account_id))?
+                .edition
         };
-        let current = status.current_account_ids.iter().any(|id| id == account_id);
+        let status = self.status_for(edition)?;
+        let cached = {
+            let store = self.lock();
+            store
+                .accounts
+                .get(account_id)
+                .ok_or_else(|| account_not_found(account_id))?
+                .quota
+                .clone()
+        };
+        let current = status.current_account_id.as_deref() == Some(account_id);
         let paths = self.paths.for_edition(edition);
         // 企业号（`.info` 带 `enterpriseId`）的额度走企业接口（同 WorkBuddy `billing()`）
         let enterprise = current
@@ -941,33 +905,6 @@ impl WorkBuddyAccountManager {
     }
 
     // ---------- 内部 ----------
-
-    fn resolve_default_edition_locked(&self, store: &StoreFile) -> WorkBuddyEdition {
-        let mut editions = Vec::with_capacity(WorkBuddyEdition::ALL.len());
-        for edition in WorkBuddyEdition::ALL {
-            let running = (self.running)(edition);
-            let paths = self.paths.for_edition(edition);
-            let (signed_in, recognized, imported) = match self.read_live_for(edition) {
-                Ok(LiveLogin::Known { identity, .. }) => {
-                    (true, true, store.accounts.contains_key(&identity.id))
-                }
-                Ok(LiveLogin::Unrecognized(_)) => (true, false, false),
-                Ok(LiveLogin::None) | Err(_) => (false, false, false),
-            };
-            let installed =
-                running || signed_in || paths.has_local_footprint() || (self.installed)(edition);
-            editions.push(WorkBuddyEditionLiveState {
-                edition,
-                installed,
-                running,
-                signed_in,
-                recognized,
-                imported,
-                uncollected_login: None,
-            });
-        }
-        pick_primary_edition(&editions, store)
-    }
 
     fn clear_reauth_for(&self, edition: WorkBuddyEdition) {
         let mut pending = self.reauth.lock_recover();
@@ -1043,6 +980,7 @@ impl WorkBuddyAccountManager {
             Instant::now(),
             WorkBuddyReauthOutcome {
                 id: chrono::Utc::now().timestamp_millis(),
+                edition: pending.edition,
                 target_id: target,
                 target_login,
                 account_id: account.id.clone(),
@@ -1232,43 +1170,6 @@ impl WorkBuddyAccountManager {
     }
 }
 
-fn pick_primary_edition(
-    editions: &[WorkBuddyEditionLiveState],
-    store: &StoreFile,
-) -> WorkBuddyEdition {
-    let state_of = |ed: WorkBuddyEdition| editions.iter().find(|s| s.edition == ed);
-    let cn = state_of(WorkBuddyEdition::Cn);
-    let ai = state_of(WorkBuddyEdition::Ai);
-    let cn_active = cn.is_some_and(|s| s.signed_in || s.running);
-    let ai_active = ai.is_some_and(|s| s.signed_in || s.running);
-    if ai_active && !cn_active {
-        return WorkBuddyEdition::Ai;
-    }
-    if cn_active {
-        return WorkBuddyEdition::Cn;
-    }
-    let cn_installed = cn.is_some_and(|s| s.installed);
-    let ai_installed = ai.is_some_and(|s| s.installed);
-    if ai_installed && !cn_installed {
-        return WorkBuddyEdition::Ai;
-    }
-    if cn_installed {
-        return WorkBuddyEdition::Cn;
-    }
-    let has_cn_account = store
-        .accounts
-        .values()
-        .any(|account| account.edition == WorkBuddyEdition::Cn);
-    let has_ai_account = store
-        .accounts
-        .values()
-        .any(|account| account.edition == WorkBuddyEdition::Ai);
-    if has_ai_account && !has_cn_account {
-        return WorkBuddyEdition::Ai;
-    }
-    WorkBuddyEdition::Cn
-}
-
 /// 把识别出的当前登录并进账号表。返回它的 id 和账号表是否真的变了（变了才需要落盘）。
 /// `import_unknown` 为 false 时，没收录的号不自动收录（查看状态只刷新已收录的号，没见过的
 /// 等用户点「收录」，不会自己冒出来）。
@@ -1345,10 +1246,11 @@ fn upsert(store: &mut StoreFile, bundle: Bundle, identity: Identity) -> WorkBudd
     WorkBuddyAccount::from(&*entry)
 }
 
-fn sorted_accounts(store: &StoreFile) -> Vec<WorkBuddyAccount> {
+fn sorted_accounts(store: &StoreFile, edition: WorkBuddyEdition) -> Vec<WorkBuddyAccount> {
     let mut accounts: Vec<WorkBuddyAccount> = store
         .accounts
         .values()
+        .filter(|account| account.edition == edition)
         .map(WorkBuddyAccount::from)
         .collect();
     accounts.sort_by_key(|account| account.added_at);
@@ -1409,7 +1311,7 @@ fn identity(doc: &Value) -> Option<Identity> {
 /// `<数据目录>/user-<uid>-<enterpriseId，没有就是 personal>`，没登录或认不出账号时就是数据目录
 /// 本身（WorkBuddy `resolveUserDataDir` 的回落）。用户级说明 `MEMORY.md` 放在这里，换号即换文件。
 pub fn user_data_dir() -> PathBuf {
-    let edition = crate::workbuddy_config::active_edition();
+    let edition = crate::workbuddy_config::current_edition();
     let paths = WorkBuddyPaths::system();
     user_data_dir_in(
         paths.for_edition(edition),
@@ -1537,18 +1439,26 @@ fn ps_lines() -> Vec<String> {
 }
 
 /// `ps` 的一行是不是指定版本 WorkBuddy 的进程：路径里有一段正好叫对应 `.app`（别把
-/// `CC Switch Dev WorkBuddy.app` 这类名字算进去，也别把国内版和国际版混为一谈），
-/// 或进程名就是对应二进制名。
+/// `CC Switch Dev WorkBuddy.app` 这类名字算进去，也别把国内版和国际版混为一谈；一旦路径
+/// 属于某个 `.app` 包，就只看 `.app` 包名，不再按末尾可执行文件名误判另一版本），
+/// 或无 `.app` 包时进程名就是对应 Linux 二进制名。
 #[cfg_attr(not(any(unix, test)), allow(dead_code))]
 fn is_workbuddy_process_for(line: &str, edition: WorkBuddyEdition) -> bool {
     let path = Path::new(line.trim());
-    if path.components().any(|part| {
-        edition
-            .mac_app_bundle_names()
-            .iter()
-            .any(|bundle| part.as_os_str() == *bundle)
-    }) {
-        return true;
+    let has_app_bundle = path.components().any(|part| {
+        part.as_os_str()
+            .to_str()
+            .is_some_and(|name| name.to_ascii_lowercase().ends_with(".app"))
+    });
+    if has_app_bundle {
+        return path.components().any(|part| {
+            part.as_os_str().to_str().is_some_and(|name| {
+                edition
+                    .mac_app_bundle_names()
+                    .iter()
+                    .any(|bundle| name.eq_ignore_ascii_case(bundle))
+            })
+        });
     }
     path.file_name()
         .and_then(|name| name.to_str())

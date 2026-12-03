@@ -1114,8 +1114,9 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
     });
   const custom = provider("custom", { meta: { liveConfigManaged: true } });
   const base = (overrides: Record<string, unknown> = {}) => ({
+    edition: "cn" as const,
     accountIds: new Set(["u-1", "u-2"]) as ReadonlySet<string>,
-    currentAccountIds: new Set(["u-1"]) as ReadonlySet<string>,
+    currentAccountId: "u-1" as string | null,
     running: false,
     switching: false,
     ...overrides,
@@ -1155,7 +1156,7 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
   });
 
   it("keeps at most one official card in Added per active account", () => {
-    const { sections } = build(base({ currentAccountIds: new Set(["u-2"]) }), [
+    const { sections } = build(base({ currentAccountId: "u-2" }), [
       wbCard("a", "u-1"),
       wbCard("b", "u-2"),
       wbCard("c", "u-1"),
@@ -1164,27 +1165,26 @@ describe("buildAdditiveSections — WorkBuddy official sign-in", () => {
     expect(added.items.map((i) => i.provider.id)).toEqual(["custom", "b"]);
   });
 
-  it("supports simultaneous in-use official cards when WorkBuddy and WorkBuddy AI coexist", () => {
+  it("flags an official card bound to the other WorkBuddy edition", () => {
     const { sections } = build(
       base({
-        accountIds: new Set(["u-1", "ai:u-1", "ai:u-2"]),
-        currentAccountIds: new Set(["u-1", "ai:u-1"]),
-        isAccountRunning: (id: string) => id.startsWith("ai:"),
+        edition: "cn",
+        accountIds: new Set(["u-1"]),
+        currentAccountId: "u-1",
       }),
-      [
-        wbCard("cn", "u-1"),
-        wbCard("ai-active", "ai:u-1"),
-        wbCard("ai-other", "ai:u-2"),
-      ],
+      [wbCard("cn", "u-1"), wbCard("ai-card", "ai:u-1")],
     );
     expect(
       sections.map((s) => [s.key, s.items.map((i) => i.provider.id)]),
     ).toEqual([
-      ["added", ["custom", "cn", "ai-active"]],
-      ["available", ["ai-other"]],
+      ["added", ["custom", "cn"]],
+      ["available", ["ai-card"]],
     ]);
-    expect(button(sections, "ai-other", "add").disabledReason).toBe(
-      "workbuddy.official.quitFirst",
+    expect(item(sections, "ai-card").chips.map((c) => c.key)).toContain(
+      "otherEdition",
+    );
+    expect(button(sections, "ai-card", "add").disabledReason).toBe(
+      "workbuddy.official.otherEditionHint",
     );
   });
 

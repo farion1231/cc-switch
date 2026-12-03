@@ -1,4 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { WorkBuddyEdition } from "@/config/workbuddy";
+
+export type { WorkBuddyEdition };
 import type { CredentialStatus } from "@/types/subscription";
 
 export type ManagedAuthProvider =
@@ -165,31 +168,14 @@ export async function agyAccountImportCurrent(): Promise<ManagedAuthAccount> {
   return invoke<ManagedAuthAccount>("agy_account_import_current");
 }
 
-/** WorkBuddy 客户端版本：国内版（WorkBuddy）或国际版（WorkBuddy AI）。 */
-export type WorkBuddyEdition = "cn" | "ai";
-
-/** 单个版本（国内版 / 国际版）的本机检测与登录状态。 */
-export interface WorkBuddyEditionLiveState {
-  edition: WorkBuddyEdition;
-  installed: boolean;
-  running: boolean;
-  signedIn: boolean;
-  recognized: boolean;
-  imported: boolean;
-  /** 该版本当前未收录登录的显示名 */
-  uncollectedLogin?: string | null;
-}
-
-/** WorkBuddy / WorkBuddy AI 桌面端这边的登录情况：在不在运行、有没有登录、认不认得出、收录过没有。 */
+/** WorkBuddy / WorkBuddy AI 当前选中版本桌面端这边的登录情况：在不在运行、有没有登录、认不认得出、收录过没有。 */
 export interface WorkBuddyLiveState {
+  edition?: WorkBuddyEdition;
+  installed?: boolean;
   running: boolean;
   signedIn: boolean;
   recognized: boolean;
   imported: boolean;
-  /** 各版本独立状态（国内版、国际版） */
-  editions?: WorkBuddyEditionLiveState[];
-  /** 默认操作目标版本 */
-  primaryEdition?: WorkBuddyEdition;
   /** 当前登录还没收录时给出它的显示名；状态读取不自动收录，界面凭它提示用户点「收录」 */
   uncollectedLogin?: string | null;
   /** 最近一次「重新登录」的结果（后端会留一会儿，按 id 只提示一次） */
@@ -200,6 +186,7 @@ export interface WorkBuddyLiveState {
 export interface WorkBuddyReauthOutcome {
   /** 这次结果的标识（完成时刻，毫秒） */
   id: number;
+  edition?: WorkBuddyEdition;
   targetId: string;
   targetLogin: string;
   accountId: string;
