@@ -883,6 +883,23 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
   },
   // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
   {
+    name: "TokenDos",
+    websiteUrl: "https://www.tokendos.com",
+    apiKeyUrl: "https://www.tokendos.com/tokendos-guide/claude-code",
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://api.tokendos.com",
+        GEMINI_API_KEY: "",
+        GEMINI_MODEL: "gemini-3.8-flash",
+      },
+    },
+    baseURL: "https://api.tokendos.com",
+    model: "gemini-3.8-flash",
+    description: "TokenDos",
+    category: "aggregator",
+    endpointCandidates: ["https://api.tokendos.com"],
+  },
+  {
     name: "Tu-zi",
     nameKey: "providerForm.presets.tuzi",
     websiteUrl: "https://api.tu-zi.com",
