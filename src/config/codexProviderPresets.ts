@@ -1680,6 +1680,19 @@ requires_openai_auth = true`,
   },
   // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
   {
+    name: "TokenDos",
+    websiteUrl: "https://www.tokendos.com",
+    apiKeyUrl: "https://www.tokendos.com/tokendos-guide/codex",
+    category: "aggregator",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "tokendos",
+      "https://api.tokendos.com/v1",
+      "gpt-6.2-sol",
+    ),
+    endpointCandidates: ["https://api.tokendos.com/v1"],
+  },
+  {
     name: "Tu-zi",
     nameKey: "providerForm.presets.tuzi",
     websiteUrl: "https://api.tu-zi.com",
