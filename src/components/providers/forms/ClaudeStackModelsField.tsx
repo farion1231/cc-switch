@@ -49,14 +49,18 @@ export function createClaudeStackModelRow(
 
 /** 自定义窗口不小于它时按 1M 存：Claude Code 按模型只认 `[1m]` 一种窗口。 */
 const ONE_M_WINDOW = 1_000_000;
+/** 自定义窗口下限：拦截把 `256K` 误填成 `256` 等极小值导致所有非 1M 模型受限。 */
+const MIN_CUSTOM_WINDOW = 1000;
 
-/** 空白表示继承；只接受正整数或正确分组的千分位，null 表示无效输入。 */
+/** 空白表示继承；只接受不小于下限的正整数或正确分组的千分位，null 表示无效输入。 */
 function parseContextWindowInput(input: string): number | undefined | null {
   const text = input.trim();
   if (!text) return undefined;
   if (!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(text)) return null;
   const window = Number(text.replace(/,/g, ""));
-  return Number.isSafeInteger(window) && window > 0 ? window : null;
+  return Number.isSafeInteger(window) && window >= MIN_CUSTOM_WINDOW
+    ? window
+    : null;
 }
 
 export function hasInvalidClaudeStackWindow(row: ClaudeStackModelRow): boolean {
@@ -68,10 +72,12 @@ export function hasInvalidClaudeStackWindow(row: ClaudeStackModelRow): boolean {
   );
 }
 
-/** 行里有效的自定义窗口：正整数才算。 */
+/** 行里有效的自定义窗口：不小于下限的正整数才算。 */
 const customWindowOf = (row: ClaudeStackModel): number | undefined => {
   const window = row.contextWindow;
-  return typeof window === "number" && Number.isInteger(window) && window > 0
+  return typeof window === "number" &&
+    Number.isInteger(window) &&
+    window >= MIN_CUSTOM_WINDOW
     ? window
     : undefined;
 };
@@ -130,7 +136,11 @@ export function fillClaudeStackModelWindow(
   metadata: Pick<KnownModelMetadata, "contextWindow">,
 ): ClaudeStackModelRow | null {
   const window = metadata.contextWindow;
-  if (typeof window !== "number" || !Number.isInteger(window) || window <= 0) {
+  if (
+    typeof window !== "number" ||
+    !Number.isInteger(window) ||
+    window < MIN_CUSTOM_WINDOW
+  ) {
     return null;
   }
   if (row.oneM === true || hasClaudeOneMMarker(row.model)) return null;

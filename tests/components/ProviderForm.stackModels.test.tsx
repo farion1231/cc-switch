@@ -177,7 +177,7 @@ describe("ProviderForm Stack layout (Claude Code)", () => {
     expect(values.meta?.stackModels).toEqual([
       { model: "m-s", displayName: "Model S", oneM: true },
     ]);
-    expect(settings.env.ANTHROPIC_MODEL).toBe("m-s[1M]");
+    expect(settings.env.ANTHROPIC_MODEL).toBe("m-s[1m]");
     expect(settings.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("m-s[1M]");
   });
 
@@ -244,6 +244,7 @@ describe("ProviderForm Stack layout (Claude Code)", () => {
     "-128000",
     "262,14",
     "0",
+    "256",
     "9007199254740993",
   ])("无效窗口 %s 保留原文并阻止保存，修正后只保存整数", async (input) => {
     const onSubmit = vi.fn();

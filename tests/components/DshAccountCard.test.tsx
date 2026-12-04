@@ -28,6 +28,9 @@ function renderCard(status: DshAccountStatus) {
 describe("DshAccountCard", () => {
   it("shows the account as an official card with its balance and no add or remove action", () => {
     renderCard(signedIn);
+    expect(
+      document.querySelector('[data-tour="provider-card"]'),
+    ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Jason" })).toBeInTheDocument();
     expect(screen.getByText("providerCard.chip.official")).toBeInTheDocument();
     expect(screen.getByText("dsh.account.balance")).toBeInTheDocument();
