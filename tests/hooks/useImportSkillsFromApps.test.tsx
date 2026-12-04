@@ -14,6 +14,7 @@ import type { DiscoverableSkill, InstalledSkill } from "@/lib/api/skills";
 
 const apiMocks = vi.hoisted(() => ({
   discoverAvailable: vi.fn(),
+  getRepos: vi.fn().mockResolvedValue([]),
   importFromApps: vi.fn(),
   installFromZip: vi.fn(),
   installUnified: vi.fn(),

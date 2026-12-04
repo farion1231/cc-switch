@@ -323,8 +323,10 @@ export function WorkBuddyProviderForm({
     const generation = ++modelFetchGeneration.current;
     setFetchedModels([]);
     setIsFetchingModels(true);
+    // WorkBuddy 能用第三方生图模型（#10129），不滤图片 / 视频模型。
     fetchModelsForConfig(baseUrl, apiKey, undefined, undefined, undefined, {
       apiFormat: CHAT_COMPLETIONS,
+      includeNonChatModels: true,
     })
       .then((result) => {
         if (generation !== modelFetchGeneration.current) return;

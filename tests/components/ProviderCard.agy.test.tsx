@@ -83,26 +83,31 @@ const relay: Provider = {
   },
 };
 
-describe("ProviderCard Antigravity model", () => {
-  it("shows the configured model instead of the endpoint", () => {
-    renderCard(relay);
-    expect(screen.getByText("Gemini 3.1 Pro (High)")).toBeInTheDocument();
-    expect(
-      screen.queryByText("https://relay.example.com"),
-    ).not.toBeInTheDocument();
+describe("ProviderCard Antigravity subtitle", () => {
+  it("shows the endpoint on key cards like Claude Code / Codex, not the gateway models", () => {
+    renderCard({
+      ...relay,
+      settingsConfig: {
+        ...relay.settingsConfig,
+        gateway: {
+          models: ["gemini-3.6-pro", "gemini-3.8-flash"],
+          defaultModel: "gemini-3.8-flash",
+        },
+      },
+    });
+    expect(screen.getByText("https://relay.example.com")).toBeInTheDocument();
+    expect(screen.queryByText("gemini-3.8-flash +1")).not.toBeInTheDocument();
+    expect(screen.queryByText("Gemini 3.1 Pro (High)")).not.toBeInTheDocument();
   });
 
-  it("falls back to GEMINI_MODEL and leaves other apps alone", () => {
+  it("does not show the legacy display-name model", () => {
     renderCard({
       ...relay,
       settingsConfig: { env: { GEMINI_MODEL: "Gemini 3.8 Flash (Low)" } },
     });
-    expect(screen.getByText("Gemini 3.8 Flash (Low)")).toBeInTheDocument();
-  });
-
-  it("keeps showing the endpoint for Gemini CLI cards", () => {
-    renderCard(relay, "gemini");
-    expect(screen.queryByText("Gemini 3.1 Pro (High)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Gemini 3.8 Flash (Low)"),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -247,7 +252,7 @@ describe("ProviderCard cached Antigravity auth status isolation", () => {
     platform.mac = true;
     renderCard(relay, "agy", cachedAgyAuthStatus);
 
-    expect(screen.getByText("Gemini 3.1 Pro (High)")).toBeInTheDocument();
+    expect(screen.getByText("https://relay.example.com")).toBeInTheDocument();
     expect(screen.queryByText("alice@example.com")).not.toBeInTheDocument();
     expect(screen.queryByText("authCenter.inUseBy")).not.toBeInTheDocument();
   });
@@ -261,12 +266,12 @@ describe("ProviderCard cached Antigravity auth status isolation", () => {
     expect(screen.queryByText("authCenter.inUseBy")).not.toBeInTheDocument();
   });
 
-  it("shows active agy email and in-use badge on supported Antigravity official cards", () => {
+  it("shows the active agy email without an in-use badge (the current card says so)", () => {
     platform.mac = true;
     renderCard(agyOfficial, "agy", cachedAgyAuthStatus);
 
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
-    expect(screen.getByText("authCenter.inUseBy")).toBeInTheDocument();
+    expect(screen.queryByText("authCenter.inUseBy")).not.toBeInTheDocument();
   });
 
   it("shows bound account email without in-use badge when another agy account is active", () => {

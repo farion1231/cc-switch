@@ -1,13 +1,14 @@
 use tauri::State;
 
 use crate::app_config::AppType;
-use crate::commands::agy_account::AgyAccountState;
+use crate::commands::agy_account::{AgyAccountState, LoginSurface};
 use crate::commands::claude_account::ClaudeAccountState;
 use crate::commands::codebuddy_account::CodebuddyAccountState;
 use crate::commands::codex_oauth::CodexOAuthState;
 use crate::commands::copilot::CopilotAuthState;
 use crate::commands::workbuddy_account::{run_workbuddy, WorkBuddyAccountState};
 use crate::commands::xai_oauth::XaiOAuthState;
+use crate::error::AppError;
 use crate::proxy::providers::codex_oauth_auth::CodexOAuthError;
 use crate::proxy::providers::copilot_auth::{
     CopilotAuthError, GitHubAccount, GitHubDeviceCodeResponse,
@@ -16,6 +17,7 @@ use crate::proxy::providers::xai_oauth_auth::{XaiOAuthAccount, XaiOAuthError};
 use crate::services::agy_account::AgyAccount;
 use crate::services::claude_account::ClaudeAccount;
 use crate::services::codebuddy_account::CodebuddyAccount;
+use crate::services::provider::agy_direct;
 use crate::services::workbuddy_account::WorkBuddyAccount;
 use crate::store::AppState;
 
@@ -61,6 +63,10 @@ pub struct ManagedAuthStatus {
     pub default_account_id: Option<String>,
     pub migration_error: Option<String>,
     pub accounts: Vec<ManagedAuthAccount>,
+    /// agy-only：钥匙串里现在的登录还没收录进账号表，这里给出它的显示名，界面凭它
+    /// 提示用户点「收录当前账号」（状态读取不自动收录，见 agy_account 模块文档）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncollected_login: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -74,6 +80,10 @@ pub struct ManagedAuthDeviceCodeResponse {
     /// 登录页已经由 CLI 自己在浏览器里打开了（Claude 官方账号在 Windows 上），窗口不要再开
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub browser_opened: bool,
+    /// agy 专用：这次登录的入口——`acp`（应用内 `agy acp --login`）、`terminal`（终端里跑 agy）
+    /// 或 `desktop`（Antigravity 桌面端登录）。前端按它切换提示文案与操作按钮。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_surface: Option<String>,
 }
 
 fn ensure_auth_provider(auth_provider: &str) -> Result<&'static str, String> {
@@ -132,11 +142,14 @@ fn map_xai_account(
     }
 }
 
-fn map_agy_account(account: AgyAccount, current_account_id: Option<&str>) -> ManagedAuthAccount {
+pub(crate) fn map_agy_account(
+    account: AgyAccount,
+    current_account_id: Option<&str>,
+) -> ManagedAuthAccount {
     ManagedAuthAccount {
         is_default: current_account_id == Some(account.id.as_str()),
         login: account.label(),
-        avatar_url: account.picture,
+        avatar_url: None,
         authenticated_at: account.authenticated_at,
         github_domain: "google.com".to_string(),
         reauth_required: false,
@@ -232,6 +245,7 @@ fn map_device_code_response(
         expires_in: response.expires_in,
         interval: response.interval,
         browser_opened: false,
+        login_surface: None,
     }
 }
 
@@ -295,24 +309,81 @@ pub async fn auth_start_login(
                 .map_err(|e| e.to_string())?;
             Ok(map_device_code_response(auth_provider, response))
         }
-        // 在 agy 里登录：打开终端跑 `agy`，钥匙串里的登录换了就收录（不用 agy 的 OAuth 客户端）。
-        // 重新登录也是这样：同一个号登录后按账号覆盖旧副本，所以不需要 target_account_id。
-        // 既没有用户码也没有授权页，device_code 放这次登录的 id。
+        // 在 agy 里登录：找到支持 ACP 的新版 agy 时走 `agy acp --login`（返回 Google OAuth 链接，
+        // 授权后粘贴回调/代码完成）；旧版退回终端跑 `agy`，没装 agy 但装了桌面端时交给桌面端。
+        // 桌面端已有没收录过的登录时直接收录，不用重新登。
         AUTH_PROVIDER_AGY_OAUTH => {
-            let start = agy_state.0.start_login().await?;
-            if let Err(error) = crate::commands::agy_account::open_agy_login_terminal().await {
-                agy_state.0.cancel_login(&start.flow_id).await;
-                return Err(error);
+            match crate::commands::agy_account::resolve_login_surface().await {
+                LoginSurface::Terminal(bin) => {
+                    if crate::services::agy_account::acp_login::supports_acp_login(&bin).await {
+                        let start = agy_state.0.start_login_acp(&bin).await?;
+                        Ok(ManagedAuthDeviceCodeResponse {
+                            provider: auth_provider.to_string(),
+                            device_code: start.flow_id,
+                            user_code: String::new(),
+                            verification_uri: start.auth_url.unwrap_or_default(),
+                            expires_in: start.expires_in,
+                            interval: 1,
+                            browser_opened: false,
+                            login_surface: Some(
+                                crate::commands::agy_account::LOGIN_SURFACE_ACP.into(),
+                            ),
+                        })
+                    } else {
+                        let start = agy_state.0.start_login().await?;
+                        if let Err(error) = crate::commands::agy_account::open_terminal_with_bin(
+                            Some(bin),
+                            start.exit_status_file.clone(),
+                        )
+                        .await
+                        {
+                            agy_state.0.cancel_login(&start.flow_id).await;
+                            return Err(error);
+                        }
+                        Ok(ManagedAuthDeviceCodeResponse {
+                            provider: auth_provider.to_string(),
+                            device_code: start.flow_id,
+                            user_code: String::new(),
+                            verification_uri: String::new(),
+                            expires_in: start.expires_in,
+                            interval: 2,
+                            browser_opened: false,
+                            login_surface: Some(
+                                crate::commands::agy_account::LOGIN_SURFACE_TERMINAL.into(),
+                            ),
+                        })
+                    }
+                }
+                LoginSurface::Desktop(launchable) => {
+                    let start = agy_state.0.start_login_desktop().await?;
+                    // 钥匙串里已经是没收录过的登录：第一次轮询就直接收录，不用打开桌面端
+                    if !start.already_signed_in {
+                        // 打开失败不取消：用户手动打开桌面端也能完成这次登录
+                        if let Err(error) =
+                            crate::commands::agy_account::open_desktop_with_target(launchable)
+                                .await
+                        {
+                            log::warn!("[AgyAccount] 自动打开 Antigravity 桌面端失败: {error}");
+                        }
+                    }
+                    Ok(ManagedAuthDeviceCodeResponse {
+                        provider: auth_provider.to_string(),
+                        device_code: start.flow_id,
+                        user_code: String::new(),
+                        verification_uri: String::new(),
+                        expires_in: start.expires_in,
+                        interval: 2,
+                        browser_opened: false,
+                        login_surface: Some(crate::commands::agy_account::LOGIN_SURFACE_DESKTOP.into()),
+                    })
+                }
+                LoginSurface::Missing => Err(AppError::localized(
+                    "agy.account.login_surface_missing",
+                    "未找到 Antigravity CLI（agy），也没有检测到 Antigravity 桌面端。请先安装其中一个，再点「添加账号」。",
+                    "No Antigravity CLI (agy) was found and no Antigravity desktop install was detected. Install either one and try again.",
+                )
+                .to_string()),
             }
-            Ok(ManagedAuthDeviceCodeResponse {
-                provider: auth_provider.to_string(),
-                device_code: start.flow_id,
-                user_code: String::new(),
-                verification_uri: String::new(),
-                expires_in: start.expires_in,
-                interval: 2,
-                browser_opened: false,
-            })
         }
         // 同上：在新账号目录里跑 `claude auth login`，授权页地址是它要打开的那个
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
@@ -328,6 +399,7 @@ pub async fn auth_start_login(
                 expires_in: start.expires_in,
                 interval: 1,
                 browser_opened: start.browser_opened,
+                login_surface: None,
             })
         }
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err(workbuddy_login_unsupported()),
@@ -359,6 +431,7 @@ pub async fn auth_start_login(
                 expires_in: start.expires_in,
                 interval: 2,
                 browser_opened: false,
+                login_surface: None,
             })
         }
         _ => unreachable!(),
@@ -528,6 +601,7 @@ pub async fn auth_get_status(
                 authenticated: status.authenticated,
                 default_account_id: default_account_id.clone(),
                 migration_error: status.migration_error,
+                uncollected_login: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -546,6 +620,7 @@ pub async fn auth_get_status(
                 authenticated: status.authenticated,
                 default_account_id: default_account_id.clone(),
                 migration_error: None,
+                uncollected_login: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -569,6 +644,7 @@ pub async fn auth_get_status(
                     .into_iter()
                     .map(|account| map_xai_account(account, default_account_id.as_deref()))
                     .collect(),
+                uncollected_login: None,
             })
         }
         // 「默认账号」在这里是 agy 当前登录的那个号
@@ -580,6 +656,7 @@ pub async fn auth_get_status(
                 authenticated: !status.accounts.is_empty(),
                 default_account_id: current.clone(),
                 migration_error: None,
+                uncollected_login: status.uncollected_login,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -601,6 +678,7 @@ pub async fn auth_get_status(
                     .into_iter()
                     .map(|account| map_workbuddy_account(account, current.as_deref()))
                     .collect(),
+                uncollected_login: None,
             })
         }
         // 「默认账号」在这里是 CodeBuddy 当前登录的那个号
@@ -621,6 +699,7 @@ pub async fn auth_get_status(
                     .into_iter()
                     .map(|account| map_codebuddy_account(account, current.as_deref()))
                     .collect(),
+                uncollected_login: None,
             })
         }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
@@ -630,6 +709,7 @@ pub async fn auth_get_status(
                 authenticated: !accounts.is_empty(),
                 default_account_id: None,
                 migration_error: None,
+                uncollected_login: None,
                 accounts: accounts.into_iter().map(map_claude_account).collect(),
             })
         }
@@ -738,6 +818,7 @@ pub async fn auth_set_default_account(
     app: tauri::AppHandle,
     auth_provider: String,
     account_id: String,
+    app_state: State<'_, AppState>,
     copilot_state: State<'_, CopilotAuthState>,
     codex_state: State<'_, CodexOAuthState>,
     xai_state: State<'_, XaiOAuthState>,
@@ -769,12 +850,21 @@ pub async fn auth_set_default_account(
                 .await
                 .map_err(|e| e.to_string())
         }
-        // 切 agy 的全局登录（写钥匙串）
-        AUTH_PROVIDER_AGY_OAUTH => agy_state
-            .0
-            .switch_to(&account_id)
+        AUTH_PROVIDER_AGY_OAUTH => {
+            let state = app_state.inner().clone();
+            let accounts = agy_state.0.clone();
+            let handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let provider_changed = agy_direct::switch_account(&state, &accounts, &account_id)
+                    .map_err(|e| e.to_string())?;
+                if provider_changed {
+                    crate::tray::refresh_tray_menu(&handle);
+                }
+                Ok(())
+            })
             .await
-            .map_err(|e| e.to_string()),
+            .map_err(|e| e.to_string())?
+        }
         // 还原这个账号的那组凭据文件（要求 WorkBuddy 已退出）
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
             run_workbuddy(&workbuddy_state.0, move |manager| {

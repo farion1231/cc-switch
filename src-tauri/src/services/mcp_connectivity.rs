@@ -11,7 +11,7 @@ use std::{
 
 use crate::sync_utils::MutexExt;
 use futures::{future::AbortHandle, future::Abortable, stream, StreamExt};
-use process_wrap::tokio::{KillOnDrop, TokioChildWrapper, TokioCommandWrap};
+use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use rmcp::{
     model::{ClientInfo, Implementation},
     transport::{
@@ -156,6 +156,26 @@ async fn connect(
                 let inherited = std::env::var("PATH").unwrap_or_default();
                 apply_login_shell_path(&mut command, login_path.as_deref(), &inherited);
             }
+            // 设置里的全局代理也给检测拉起的服务（npx / uvx 首次运行要下载包）；配置里
+            // 自己写了代理的以配置为准，整组不加，免得大小写两套变量指向不同代理。
+            let configures_proxy = spec.env.keys().any(|key| {
+                ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+            });
+            if !configures_proxy {
+                if let Some(url) = crate::proxy::http_client::get_current_proxy_url() {
+                    let set_by_config = |key: &str| {
+                        std::env::var_os(key).is_some()
+                            || spec.env.keys().any(|name| name.eq_ignore_ascii_case(key))
+                    };
+                    command.envs(crate::services::claude_account::login::global_proxy_env(
+                        &url,
+                        false,
+                        set_by_config,
+                    ));
+                }
+            }
             command
                 .args(&spec.args)
                 .envs(&spec.env)
@@ -165,7 +185,7 @@ async fn connect(
             if let Some(cwd) = spec.cwd.as_deref().filter(|s| !s.is_empty()) {
                 command.current_dir(cwd);
             }
-            let mut command = TokioCommandWrap::from(command);
+            let mut command = CommandWrap::from(command);
             command.wrap(KillOnDrop);
             // Kill the entire process tree, including children of npx/uvx.
             #[cfg(unix)]
@@ -177,7 +197,7 @@ async fn connect(
                 command.wrap(flags).wrap(process_wrap::tokio::JobObject);
             }
             let mut process = ProbeProcess(Some(command.spawn()?));
-            let child = process.0.as_mut().unwrap().inner_mut();
+            let child = process.0.as_mut().unwrap();
             let stdout = child.stdout().take().ok_or("Missing MCP stdout")?;
             let stdin = child.stdin().take().ok_or("Missing MCP stdin")?;
             let result = handshake(AsyncRwTransport::new_client(stdout, stdin)).await;
@@ -193,12 +213,14 @@ async fn connect(
                     reqwest::header::HeaderValue::from_str(value)?,
                 );
             }
-            let client = reqwest::Client::builder()
-                .default_headers(headers)
-                .connect_timeout(CHECK_TIMEOUT)
-                .timeout(CHECK_TIMEOUT)
-                .redirect(reqwest::redirect::Policy::none())
-                .build()?;
+            let client = crate::proxy::http_client::build_for_url(
+                reqwest::Client::builder()
+                    .default_headers(headers)
+                    .connect_timeout(CHECK_TIMEOUT)
+                    .timeout(CHECK_TIMEOUT)
+                    .redirect(reqwest::redirect::Policy::none()),
+                url,
+            )?;
             if transport == "sse" {
                 let transport = SseClientTransport::start_with_client(
                     SameOriginSseClient {
@@ -245,14 +267,14 @@ fn apply_login_shell_path(command: &mut Command, login_path: Option<&str>, inher
 
 /// Always terminate the process group/job, even after a successful handshake.
 /// A launcher can exit cleanly while its server child is still running.
-struct ProbeProcess(Option<Box<dyn TokioChildWrapper>>);
+struct ProbeProcess(Option<Box<dyn ChildWrapper>>);
 
 impl Drop for ProbeProcess {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
             let _ = child.start_kill();
             tokio::spawn(async move {
-                let _ = Box::into_pin(child.wait()).await;
+                let _ = child.wait().await;
             });
         }
     }

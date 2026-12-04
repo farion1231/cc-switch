@@ -463,6 +463,8 @@ fn provider_name_coalesce(log_alias: &str, provider_alias: &str) -> String {
          WHEN '_codebuddy_session' THEN 'CodeBuddy (Session)' \
          WHEN '_dsh_session' THEN 'DeepSeek Harness (Session)' \
          WHEN '_dsh_account_session' THEN 'DeepSeek Harness (OAuth)' \
+         WHEN '_qoder_session' THEN 'Qoder CLI (Session)' \
+         WHEN '_qoder_cn_session' THEN 'Qoder CLI CN (Session)' \
          WHEN '_mcode_session' THEN 'MiniMax Code (Session)' \
          WHEN '_pi_session' THEN 'Pi (Session)' \
          WHEN '_zcode_session' THEN 'ZCode (Session)' \
@@ -740,10 +742,16 @@ fn strip_model_prefix_sql(expr: &str) -> String {
 /// 跨来源去重的模型匹配条件。
 ///
 /// 常规路径按上游回显模型匹配（支持剥离 `provider/` 等命名空间前缀，如 `antigravity/`）。
-/// 仅 Codex 会话允许再匹配代理记录的请求模型：
-/// Codex rollout 保留客户端别名，而代理 `model` 可能已被映射为实际上游模型。
+/// Codex 和 Claude 会话还允许匹配代理记录的请求模型（`request_model`）：
+/// - Codex rollout 保留客户端别名，而代理 `model` 可能已被映射为实际上游模型；
+/// - Claude 代理会把响应里的 `model` 回写为客户端请求模型（避免客户端丢弃带 signature 的
+///   thinking 块），会话 jsonl 随之记录客户端模型名，而代理日志的 `model` 仍记录上游真实模型。
+///   若 Claude 代理行本身已带 `session:{message_id}` 主键，则同一请求会直接命中主键去重，
+///   此时不再放宽别名启发式匹配，避免把不同 `message_id` 的独立请求误判为重复。
+///
 /// 空白或 `unknown` 请求模型不能放宽匹配，避免无有效别名时扩大启发式去重范围。
 fn session_proxy_model_match_sql(
+    proxy_request_id: &str,
     proxy_model: &str,
     proxy_request_model: &str,
     session_model: &str,
@@ -763,8 +771,14 @@ fn session_proxy_model_match_sql(
             OR LOWER(TRIM({proxy_model})) = 'unknown'
             OR LOWER(TRIM({session_model})) = 'unknown'
             OR (
-                {session_app_type} = 'codex'
-                AND {session_data_source} = 'codex_session'
+                (
+                    ({session_app_type} = 'codex' AND {session_data_source} = 'codex_session')
+                    OR (
+                        {session_app_type} = 'claude'
+                        AND {session_data_source} = 'session_log'
+                        AND {proxy_request_id} NOT LIKE 'session:%'
+                    )
+                )
                 AND NULLIF({p_req_model}, '') IS NOT NULL
                 AND LOWER({p_req_model}) <> 'unknown'
                 AND NULLIF({s_model}, '') IS NOT NULL
@@ -780,6 +794,7 @@ pub(crate) fn effective_usage_log_filter(log_alias: &str) -> String {
     let app_type_match =
         dedup_app_type_match_sql("proxy_dedup.app_type", &format!("{log_alias}.app_type"));
     let model_match = session_proxy_model_match_sql(
+        "proxy_dedup.request_id",
         "proxy_dedup.model",
         "proxy_dedup.request_model",
         &format!("{log_alias}.model"),
@@ -871,6 +886,7 @@ pub(crate) fn effective_usage_log_filter_for_range(
     let dp_source = data_source_expr("dedup_p");
     let ds_source = data_source_expr("dedup_s");
     let model_match = session_proxy_model_match_sql(
+        "dedup_p.request_id",
         "dedup_p.model",
         "dedup_p.request_model",
         "dedup_s.model",
@@ -1024,8 +1040,14 @@ pub(crate) fn proxy_request_id_exists(
 static MATCHING_PROXY_USAGE_LOG_SQL: LazyLock<String> = LazyLock::new(|| {
     let l_data_source = data_source_expr("l");
     let app_type_match = dedup_app_type_match_sql("l.app_type", "?1");
-    let model_match =
-        session_proxy_model_match_sql("l.model", "l.request_model", "?2", "?1", "?11");
+    let model_match = session_proxy_model_match_sql(
+        "l.request_id",
+        "l.model",
+        "l.request_model",
+        "?2",
+        "?1",
+        "?11",
+    );
     format!(
         "SELECT EXISTS (
             SELECT 1
@@ -1522,9 +1544,10 @@ impl Database {
             let effective_filter =
                 effective_usage_log_filter_for_range(&conn, "l", Some(start_ts), Some(end_ts))?;
             let fresh_input = fresh_input_sql("l");
+            // Fold an inclusive end on an hour boundary into the last bucket before summing.
             let sql = format!(
                 "SELECT
-                    CAST((l.created_at - ?1) / ?3 AS INTEGER) as bucket_idx,
+                    MIN(CAST((l.created_at - ?1) / ?3 AS INTEGER), ?4) as bucket_idx,
                     COUNT(*) as request_count,
                     COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
                     COALESCE(SUM({fresh_input} + l.output_tokens), 0) as total_tokens,
@@ -1562,19 +1585,14 @@ impl Database {
                 Box::new(start_ts),
                 Box::new(end_ts),
                 Box::new(bucket_seconds),
+                Box::new(bucket_count - 1),
             ];
             all_params.extend(extra_params);
             let param_refs: Vec<&dyn rusqlite::ToSql> =
                 all_params.iter().map(|p| p.as_ref()).collect();
             let rows = stmt.query_map(param_refs.as_slice(), row_mapper)?;
             for row in rows {
-                let (mut bucket_idx, stat) = row?;
-                if bucket_idx < 0 {
-                    continue;
-                }
-                if bucket_idx >= bucket_count {
-                    bucket_idx = bucket_count - 1;
-                }
+                let (bucket_idx, stat) = row?;
                 map.insert(bucket_idx, stat);
             }
 

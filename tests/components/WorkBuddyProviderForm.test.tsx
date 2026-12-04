@@ -522,7 +522,7 @@ describe("WorkBuddyProviderForm", () => {
         undefined,
         undefined,
         undefined,
-        { apiFormat: "openai-completions" },
+        { apiFormat: "openai-completions", includeNonChatModels: true },
       ),
     );
   });

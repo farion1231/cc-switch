@@ -32,6 +32,14 @@ export interface WebDavSyncResult {
   status: string;
 }
 
+export interface AgyDesktopStatus {
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  installPath: string | null;
+  dataDirExists: boolean;
+}
+
 export const settingsApi = {
   async get(): Promise<Settings> {
     return await invoke("get_settings");
@@ -110,6 +118,10 @@ export const settingsApi = {
     return await invoke("get_config_status", { app: appId });
   },
 
+  async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
+    return await invoke("get_agy_desktop_status");
+  },
+
   async openConfigFolder(appId: AppId): Promise<void> {
     await invoke("open_config_folder", { app: appId });
   },
@@ -181,8 +193,10 @@ export const settingsApi = {
     });
   },
 
-  async webdavSyncUpload(): Promise<WebDavSyncResult> {
-    return await invoke("webdav_sync_upload");
+  async webdavSyncUpload(
+    allowPlaintextOverwrite = false,
+  ): Promise<WebDavSyncResult> {
+    return await invoke("webdav_sync_upload", { allowPlaintextOverwrite });
   },
 
   async webdavSyncDownload(): Promise<WebDavSyncResult> {
@@ -221,8 +235,10 @@ export const settingsApi = {
     });
   },
 
-  async s3SyncUpload(): Promise<WebDavSyncResult> {
-    return await invoke("s3_sync_upload");
+  async s3SyncUpload(
+    allowPlaintextOverwrite = false,
+  ): Promise<WebDavSyncResult> {
+    return await invoke("s3_sync_upload", { allowPlaintextOverwrite });
   },
 
   async s3SyncDownload(): Promise<WebDavSyncResult> {

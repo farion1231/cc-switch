@@ -364,6 +364,12 @@ fn claude_responses_targets_xai(provider: &Provider) -> bool {
     .any(|url| crate::codex_config::codex_url_host_matches_any(url, &["api.x.ai"]))
 }
 
+fn is_gemini_model_in_body(body: &Value) -> bool {
+    body.get("model")
+        .and_then(Value::as_str)
+        .is_some_and(|model| model.to_ascii_lowercase().contains("gemini"))
+}
+
 pub fn transform_claude_request_for_api_format(
     body: serde_json::Value,
     provider: &Provider,
@@ -461,6 +467,9 @@ pub fn transform_claude_request_for_api_format(
                 }
                 result["include"] = json!(include);
             }
+            if is_gemini_model_in_body(&result) {
+                super::transform_responses::demote_mid_conversation_system_messages(&mut result);
+            }
             super::claude_reasoning::apply(&mut result, api_format, effort_plan);
             Ok(result)
         }
@@ -492,17 +501,13 @@ pub fn transform_claude_request_for_api_format(
                 if let Some(obj) = result.as_object_mut() {
                     obj.remove("stop");
                 }
-                // Copilot 的 chat 端点给 Gemini 模型转格式时，把所有 system 消息都提进
-                // 开头的指令；Claude Code 每轮追加的中途 system 消息于是改写请求开头，
-                // 前缀缓存只命中到 system 为止（#9613）。只对 Copilot 的 Gemini 模型
-                // 把中途 system 原位改成 user 发出。
-                let is_gemini = result
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .is_some_and(|model| model.to_ascii_lowercase().contains("gemini"));
-                if is_gemini {
-                    super::transform::demote_mid_conversation_system_messages(&mut result);
-                }
+            }
+            // OpenAI 兼容网关（Copilot、第三方中转站等）给 Gemini 模型转格式时，
+            // 会把所有 system 消息提进开头的 systemInstruction；Claude Code /
+            // Desktop 每轮追加的中途 system 消息于是改写请求开头，打穿前缀缓存
+            // （#9613 / #10090）。对所有 Gemini 模型把中途 system 原位改成 user。
+            if is_gemini_model_in_body(&result) {
+                super::transform::demote_mid_conversation_system_messages(&mut result);
             }
             super::claude_reasoning::apply(&mut result, api_format, effort_plan);
             Ok(result)

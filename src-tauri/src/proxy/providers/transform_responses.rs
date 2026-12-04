@@ -2882,5 +2882,70 @@ pub(crate) fn responses_to_anthropic_with_web_search_options(
     Ok(result)
 }
 
+/// Send mid-conversation `role: system` items in Responses `input` as `user`
+/// messages at their position.
+///
+/// OpenAI-compatible gateways translating Responses requests to Gemini hoist
+/// every `role: system` item into Gemini's leading `systemInstruction`, so
+/// per-turn reminders appended by Claude Code / Claude Desktop rewrite the
+/// start of the prompt and wipe the upstream prefix cache (#10090). Keep any
+/// leading run of `system` items as is, demote later ones to `user` in place
+/// (dropping empty ones), and defer any that sit between a `function_call` and
+/// its `function_call_output` items until right after the outputs so call and
+/// output turns stay adjacent. Same approach as `anthropic_to_gemini` (#9450)
+/// and `transform::demote_mid_conversation_system_messages` (#9613).
+pub(crate) fn demote_mid_conversation_system_messages(result: &mut Value) {
+    fn has_role(item: &Value, role: &str) -> bool {
+        item.get("role").and_then(Value::as_str) == Some(role)
+    }
+
+    fn is_function_call_output(item: &Value) -> bool {
+        item.get("type").and_then(Value::as_str) == Some("function_call_output")
+    }
+
+    fn is_empty_content(item: &Value) -> bool {
+        match item.get("content") {
+            None | Some(Value::Null) => true,
+            Some(Value::String(text)) => text.is_empty(),
+            Some(Value::Array(parts)) => {
+                parts.is_empty()
+                    || parts.iter().all(|part| {
+                        part.get("type").and_then(Value::as_str) == Some("input_text")
+                            && part.get("text").and_then(Value::as_str) == Some("")
+                    })
+            }
+            Some(_) => false,
+        }
+    }
+
+    let Some(input) = result.get_mut("input").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let leading = input
+        .iter()
+        .take_while(|item| has_role(item, "system"))
+        .count();
+    if !input[leading..].iter().any(|item| has_role(item, "system")) {
+        return;
+    }
+
+    let tail = input.split_off(leading);
+    let mut deferred = Vec::new();
+    for mut item in tail {
+        if has_role(&item, "system") {
+            if !is_empty_content(&item) {
+                item["role"] = json!("user");
+                deferred.push(item);
+            }
+            continue;
+        }
+        if !is_function_call_output(&item) {
+            input.append(&mut deferred);
+        }
+        input.push(item);
+    }
+    input.append(&mut deferred);
+}
+
 #[cfg(test)]
 mod tests;

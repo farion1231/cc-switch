@@ -265,7 +265,7 @@ impl ToolSpec {
 static UNKNOWN_TOOL: ToolSpec = ToolSpec::not_on_npm("", "Unknown");
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 15] = [
+static TOOLS: [ToolSpec; 17] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -301,7 +301,21 @@ static TOOLS: [ToolSpec; 15] = [
     // 依赖没有 install 脚本，npm 12 不需要 `--allow-scripts`。
     ToolSpec::npm("codebuddy", "CodeBuddy", "@tencent-ai/codebuddy-code")
         .official_update("update"),
+    // Qoder CLI 国际版 / 国内版是两个不同的 CLI（`qodercli` / `qoderclicn`），同一个应用按
+    // `qoderEdition` 只管其中一个。新装走官方原生 installer；旧的 npm 安装照常锚定升级。
+    ToolSpec::npm("qoder", "Qoder CLI", "@qoder-ai/qodercli").official_update("update"),
+    ToolSpec::npm("qodercn", "Qoder CLI CN", "@qodercn-ai/qoderclicn").official_update("update"),
 ];
+
+/// 工具 ID 对应的可执行文件名。Qoder 的 `qoder` / `qodercn` 是和 IDE 共用的分发器，
+/// 探测版本、定位、升级都看 CLI 本体，免得把只装了 IDE 当成装了 CLI。
+pub(super) fn tool_executable(tool: &str) -> &str {
+    match tool {
+        "qoder" => "qodercli",
+        "qodercn" => "qoderclicn",
+        _ => tool,
+    }
+}
 
 fn known_tool(id: &str) -> Option<&'static ToolSpec> {
     TOOLS.iter().find(|tool| tool.id == id)
@@ -644,6 +658,8 @@ fn run_tool_lifecycle_silently(
         }
         apply_login_shell_vars(&mut cmd, &login_env.vars);
     }
+    // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理。
+    crate::services::claude_account::login::apply_global_proxy_env(&mut cmd);
     let output = tool_lifecycle_progress::run_with_progress(cmd, progress)
         .map_err(|e| format!("启动安装进程失败: {e}"))?;
     finish_lifecycle_output(&output)
@@ -665,10 +681,10 @@ fn run_tool_lifecycle_silently(
     let bat_file = script_dir.path().join(format!("{label}.bat"));
     std::fs::write(&bat_file, command_line).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
-    let output = tool_lifecycle_progress::run_with_progress(
-        windows_lifecycle_command(&bat_file, &effective_path_string()),
-        progress,
-    );
+    let mut command = windows_lifecycle_command(&bat_file, &effective_path_string());
+    // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理（WSL 里的安装不经这里）。
+    crate::services::claude_account::login::apply_global_proxy_env(&mut command);
+    let output = tool_lifecycle_progress::run_with_progress(command, progress);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
 }
@@ -677,8 +693,16 @@ fn run_tool_lifecycle_silently(
 fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::process::Command {
     let mut command = std::process::Command::new("cmd");
     command
-        .arg("/C")
-        .arg(bat_file)
+        // 用户目录含空格加括号、`&`、`^` 等字符时（%TEMP% 随之带上），`cmd /C "<路径>"`
+        // 按 `cmd /?` 的引号规则会剥掉首尾引号，把路径在空格处切开，报
+        // "'C:\Users\<名字前半>' 不是内部或外部命令"（#10067）。`/S` 固定只剥最外层一对，
+        // 内层引号原样保留；路径经子进程环境变量展开，展开结果不会再被解析 `%`/`^`。
+        .args(["/D", "/V:OFF", "/S", "/C"])
+        .raw_arg("\"\"%CC_SWITCH_LIFECYCLE_SCRIPT%\"\"")
+        .env(
+            "CC_SWITCH_LIFECYCLE_SCRIPT",
+            windows_shell_compatible_path(bat_file),
+        )
         // MSI 自动重启可能丢失用户 PATH（#8171）。执行与探测共用补全后的 PATH，
         // 让裸 npm 兜底及工具内部启动的 node/npm 都能找到；仅设置子进程环境。
         .env("PATH", effective_path)
@@ -1473,6 +1497,27 @@ mod tests {
             "restored-user-path"
         );
         assert_eq!(std::env::var_os("PATH"), parent_path);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_lifecycle_runs_script_under_path_with_spaces_and_special_chars() {
+        // %TEMP% 继承用户目录名，空格 + 括号会让 `cmd /C "<路径>"` 剥掉引号（#10067）。
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("Name With (Space) & 100% ^caret!");
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("tool_install.bat");
+        std::fs::write(&script, "@echo off\r\necho lifecycle-ran\r\nexit /b 0\r\n").unwrap();
+
+        let output = windows_lifecycle_command(&script, &effective_path_string())
+            .current_dir(std::env::var_os("SystemRoot").unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            decode_command_output(&output.stdout).trim(),
+            "lifecycle-ran"
+        );
     }
 
     #[cfg(target_os = "windows")]

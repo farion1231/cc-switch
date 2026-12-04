@@ -64,6 +64,17 @@ fn is_non_chat_model(entry: &ModelEntry) -> bool {
         .is_some_and(|t| NON_CHAT_ENDPOINT_TYPES.contains(&t))
 }
 
+/// `data[]` 转成选择器条目；`include_non_chat_models` 为 false 时滤掉非对话模型。
+fn data_models(data: Vec<ModelEntry>, include_non_chat_models: bool) -> Vec<FetchedModel> {
+    data.into_iter()
+        .filter(|m| include_non_chat_models || !is_non_chat_model(m))
+        .map(|m| FetchedModel {
+            id: m.id,
+            owned_by: m.owned_by,
+        })
+        .collect()
+}
+
 /// `models[]` 条目对应的模型 id：`slug` 优先，回退 OpenAI 风格的 `id`；
 /// 非数组、非对象、非字符串或空串一律跳过，绝不报错。
 fn catalog_model_ids(models: Option<serde_json::Value>) -> Vec<String> {
@@ -112,6 +123,9 @@ const KNOWN_COMPAT_SUFFIXES: &[&str] = &[
 /// 获取供应商的可用模型列表
 ///
 /// 使用 OpenAI 兼容的 GET /v1/models 端点，按候选列表顺序尝试。
+/// `include_non_chat_models` 为 true 时不滤图片 / 视频 / 向量模型（WorkBuddy 能用
+/// 第三方生图模型，#10129）。
+#[allow(clippy::too_many_arguments)]
 pub async fn fetch_models(
     base_url: &str,
     api_key: &str,
@@ -120,6 +134,7 @@ pub async fn fetch_models(
     user_agent: Option<HeaderValue>,
     api_format: Option<&str>,
     request_headers: Option<&BTreeMap<String, String>>,
+    include_non_chat_models: bool,
 ) -> Result<Vec<FetchedModel>, String> {
     let candidates = if api_format == Some("google-generative-ai")
         && models_url_override.is_none()
@@ -169,13 +184,7 @@ pub async fn fetch_models(
                 .map_err(|e| format!("Failed to parse response: {e}"))?;
 
             let mut models: Vec<FetchedModel> = if let Some(data) = resp.data {
-                data.into_iter()
-                    .filter(|m| !is_non_chat_model(m))
-                    .map(|m| FetchedModel {
-                        id: m.id,
-                        owned_by: m.owned_by,
-                    })
-                    .collect()
+                data_models(data, include_non_chat_models)
             } else {
                 catalog_model_ids(resp.models)
                     .into_iter()
@@ -757,16 +766,15 @@ mod tests {
             {"id":"empty-types","supported_endpoint_types":[]},
             {"id":"odd-shape","supported_endpoint_types":"image-generation"}
         ]}"#;
-        let resp: ModelsResponse = serde_json::from_str(json).unwrap();
-        let kept: Vec<String> = resp
-            .data
-            .unwrap()
-            .into_iter()
-            .filter(|m| !is_non_chat_model(m))
-            .map(|m| m.id)
-            .collect();
+        let ids = |include: bool| -> Vec<String> {
+            let resp: ModelsResponse = serde_json::from_str(json).unwrap();
+            data_models(resp.data.unwrap(), include)
+                .into_iter()
+                .map(|m| m.id)
+                .collect()
+        };
         assert_eq!(
-            kept,
+            ids(false),
             vec![
                 "deepseek-flash",
                 "claude-sonnet",
@@ -775,6 +783,9 @@ mod tests {
                 "odd-shape"
             ]
         );
+        // #10129：WorkBuddy 要用第三方生图模型，选择保留时一个不滤。
+        assert_eq!(ids(true).len(), 8);
+        assert!(ids(true).contains(&"gemini-nano-banana-2.1".to_string()));
     }
 
     #[test]
