@@ -69,8 +69,8 @@ html.dark[data-glass="frosted"] .tp-card {
 }
 
 /* Windows / Linux：卡片自己提供完整底色，避免桌面内容透进菜单。
-   Linux WebKitGTK 使用软件渲染；不依赖 backdrop-filter 的合成层，避免轻量模式
-   重建面板后悬停或调整大小时出现透明缺块（#9216）。
+   Linux WebKitGTK 回退到软件渲染时，实色画布可避免轻量模式重建面板后
+   悬停或调整大小时出现透明缺块（#9216）。
    保留卡片上的控件、选中态和用量区块的层次；Windows 卡片之外的画布仍透明。 */
 html [data-platform="windows"] .tp-card,
 html [data-platform="linux"],
