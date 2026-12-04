@@ -441,11 +441,21 @@ fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let transparent = wayland_blur::supports_blur(app);
     #[cfg(not(target_os = "linux"))]
     let transparent = !cfg!(target_os = "linux");
+    // GTK/X11 can keep a mapped, non-resizable window at its old width even
+    // after gtk_window_resize. Detect the GTK backend so XWayland takes this
+    // path even when the desktop session itself is Wayland.
+    #[cfg(target_os = "linux")]
+    let resizable = gtk::gdk::Display::default().is_some_and(|display| {
+        use gtk::prelude::ObjectExt;
+        display.type_().name() == "GdkX11Display"
+    });
+    #[cfg(not(target_os = "linux"))]
+    let resizable = false;
     let window =
         WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("tray-panel.html".into()))
             .title("CC Switch")
             .inner_size(MAIN_WIDTH, 420.0)
-            .resizable(false)
+            .resizable(resizable)
             .maximizable(false)
             .minimizable(false)
             .decorations(false)
