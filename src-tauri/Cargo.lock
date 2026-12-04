@@ -782,6 +782,7 @@ dependencies = [
  "bytes",
  "chrono",
  "dirs 5.0.1",
+ "dunce",
  "flate2",
  "futures",
  "gtk",
