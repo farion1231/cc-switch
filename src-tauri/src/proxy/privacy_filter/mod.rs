@@ -163,7 +163,17 @@ impl Filter {
     /// 检测并脱敏文本，命中处替换为 `placeholders` 里对应的占位符
     #[cfg(test)]
     pub fn redact(&self, text: &str, placeholders: &Placeholders) -> RedactResult {
-        let (redacted, count) = self.redact_cow(text, placeholders);
+        self.redact_with_allowlist(text, placeholders, &[])
+    }
+
+    #[cfg(test)]
+    pub fn redact_with_allowlist(
+        &self,
+        text: &str,
+        placeholders: &Placeholders,
+        allowlist: &[String],
+    ) -> RedactResult {
+        let (redacted, count) = self.redact_cow(text, placeholders, allowlist);
         RedactResult {
             redacted: redacted.into_owned(),
             count,
@@ -175,8 +185,17 @@ impl Filter {
         &self,
         text: &'t str,
         placeholders: &Placeholders,
+        allowlist: &[String],
     ) -> (std::borrow::Cow<'t, str>, usize) {
-        let merged = self.detect(text);
+        let merged: Vec<_> = self
+            .detect(text)
+            .into_iter()
+            .filter(|span| {
+                !allowlist
+                    .iter()
+                    .any(|allowed| !allowed.is_empty() && allowed == &text[span.start..span.end])
+            })
+            .collect();
 
         // merged 已按起点升序且互不重叠，单遍重建。替换结果和原文一样的命中（例如第二遍过滤时
         // 「密码是 [密钥]」里的 [密钥] 又被上下文规则按密钥命中）不改写、不计数。只比较这一处
@@ -247,6 +266,7 @@ struct Redactor<'a> {
     placeholders: &'a Placeholders,
     /// 是否同时脱敏工具结果
     tool_results: bool,
+    allowlist: &'a [String],
 }
 
 /// 脱敏请求体里的文本内容，返回命中数。
@@ -260,10 +280,21 @@ pub fn redact_request_body(
     placeholders: &Placeholders,
     tool_results: bool,
 ) -> usize {
+    redact_request_body_with_allowlist(body, placeholders, tool_results, &[])
+}
+
+/// 脱敏请求体时跳过与 allowlist 完全匹配的检测值（大小写敏感）。
+pub fn redact_request_body_with_allowlist(
+    body: &mut Value,
+    placeholders: &Placeholders,
+    tool_results: bool,
+    allowlist: &[String],
+) -> usize {
     let r = Redactor {
         filter: global(),
         placeholders,
         tool_results,
+        allowlist,
     };
     redact_body(&r, body)
 }
@@ -332,7 +363,7 @@ fn redact_string(r: &Redactor, v: &mut Value) -> usize {
     let Value::String(s) = v else {
         return 0;
     };
-    let (redacted, count) = r.filter.redact_cow(s, r.placeholders);
+    let (redacted, count) = r.filter.redact_cow(s, r.placeholders, r.allowlist);
     if let std::borrow::Cow::Owned(redacted) = redacted {
         *s = redacted;
     }
@@ -433,7 +464,7 @@ fn redact_own_compaction_summary(r: &Redactor, item: &mut serde_json::Map<String
     let Some(summary) = decode_compaction_summary(encrypted) else {
         return 0;
     };
-    let (redacted, count) = r.filter.redact_cow(&summary, r.placeholders);
+    let (redacted, count) = r.filter.redact_cow(&summary, r.placeholders, r.allowlist);
     if count > 0 {
         *encrypted = encode_compaction_summary(&redacted);
     }

@@ -465,6 +465,7 @@ export interface OptimizerConfig {
 export interface PrivacyFilterConfig {
   enabled: boolean;
   filterToolResults: boolean;
+  allowlist: string[];
 }
 
 export interface LogConfig {

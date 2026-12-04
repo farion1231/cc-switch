@@ -249,6 +249,9 @@ pub struct PrivacyFilterConfig {
     /// 同时过滤工具结果（默认关闭）。模型拿不到原文，改文件可能失败或写回占位符
     #[serde(default)]
     pub filter_tool_results: bool,
+    /// Exact detected values that the user has chosen to send upstream unchanged.
+    #[serde(default)]
+    pub allowlist: Vec<String>,
 }
 
 /// Copilot 优化器配置

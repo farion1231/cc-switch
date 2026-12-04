@@ -441,10 +441,11 @@ impl RequestForwarder {
         }
         let language = crate::tray::tray_language();
         let placeholders = super::privacy_filter::Placeholders::for_language(&language);
-        let count = super::privacy_filter::redact_request_body(
+        let count = super::privacy_filter::redact_request_body_with_allowlist(
             body,
             placeholders,
             self.privacy_filter.filter_tool_results,
+            &self.privacy_filter.allowlist,
         );
         if count > 0 {
             log::info!(

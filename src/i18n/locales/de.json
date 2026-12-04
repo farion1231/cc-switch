@@ -561,7 +561,13 @@
         "description": "Wenn aktiviert, ersetzt der Proxy personenbezogene Daten (E-Mail, Telefonnummer, Ausweisnummer, Bankkarte, IP) und Geheimnisse (API-Schlüssel, Tokens, Passwörter, private Schlüssel) in Benutzereingaben und System-Prompts vor der Weiterleitung durch Platzhalter wie [EMAIL] und [SECRET]. Wenn deaktiviert, werden Anfragen unverändert weitergeleitet. Die Platzhalter folgen der Sprache der Oberfläche. Dies ist ein lokaler, regelbasierter Filter, und Ersetzungen lassen sich nicht rückgängig machen. Er gilt im Routing- und im Aggregationsmodus; im Direktmodus laufen Anfragen nicht über CC Switch und werden nicht gefiltert. Modellantworten, Thinking-Blöcke, Argumente von Tool-Aufrufen und Bilder bleiben unverändert; Tool-Ergebnisse bleiben standardmäßig unverändert und lassen sich mit dem Schalter unten einbeziehen. Loopback-Adressen wie 127.0.0.1 zählen nicht als IPs. Portiert von packyme/privacy-filter.",
         "enabled": "Datenschutzfilter aktivieren",
         "filterToolResults": "Auch Tool-Ergebnisse filtern",
-        "filterToolResultsDescription": "Tool-Ergebnisse wie Dateiinhalte und Befehlsausgaben werden ebenfalls ersetzt. Das Modell sieht dann nur Platzhalter: Edit / apply_patch können fehlschlagen, weil sie nicht mehr zum Originaltext passen, und ein vollständiges Neuschreiben einer Datei kann Platzhalter in Ihre echten Dateien schreiben. Aktivieren Sie dies nur, wenn Sie das in Kauf nehmen."
+        "filterToolResultsDescription": "Tool-Ergebnisse wie Dateiinhalte und Befehlsausgaben werden ebenfalls ersetzt. Das Modell sieht dann nur Platzhalter: Edit / apply_patch können fehlschlagen, weil sie nicht mehr zum Originaltext passen, und ein vollständiges Neuschreiben einer Datei kann Platzhalter in Ihre echten Dateien schreiben. Aktivieren Sie dies nur, wenn Sie das in Kauf nehmen.",
+        "allowlist": "Diese Werte immer zulassen",
+        "allowlistDescription": "Exakte, groß-/kleinschreibungssensitive Treffer werden unverändert an den Anbieter gesendet. Die Werte werden lokal gespeichert und können in Sicherungen enthalten sein.",
+        "allowlistPlaceholder": "Zuzulassenden Wert eingeben",
+        "addAllowlistValue": "Zugelassenen Wert hinzufügen",
+        "allowlistEntry": "Wert {{number}}",
+        "removeAllowlistValue": "Wert {{number}} entfernen"
       },
       "optimizer": {
         "title": "Bedrock-Anfrageoptimierer",

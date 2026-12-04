@@ -60,6 +60,26 @@ fn filter_end_to_end_and_placeholder_idempotency() {
 }
 
 #[test]
+fn exact_allowlist_skips_only_matching_detected_values() {
+    let allowlist = vec!["alice@example.com".to_string()];
+    let exact = global().redact_with_allowlist(
+        "Contact alice@example.com or bob@example.com",
+        ZH,
+        &allowlist,
+    );
+    assert_eq!(exact.redacted, "Contact alice@example.com or [邮箱]");
+    assert_eq!(exact.count, 1);
+
+    let case_sensitive =
+        global().redact_with_allowlist("Contact Alice@example.com", ZH, &allowlist);
+    assert_eq!(case_sensitive.redacted, "Contact [邮箱]");
+
+    let partial_allowlist = vec!["hunter2".to_string()];
+    let partial = global().redact_with_allowlist("Use password = hunter2x", ZH, &partial_allowlist);
+    assert_eq!(partial.redacted, "Use password = [密钥]");
+}
+
+#[test]
 fn request_body_redaction_across_protocols() {
     anthropic_body_defaults_to_user_text_and_system();
     anthropic_body_with_tool_results();

@@ -561,7 +561,13 @@
         "description": "When on, the proxy replaces personal data (email, phone number, national ID, bank card, IP) and secrets (API keys, tokens, passwords, private keys) in user input and system prompts with placeholders such as [EMAIL] and [SECRET] before forwarding. When off, requests are forwarded unchanged. Placeholders follow the interface language. This is a local, rule-based filter and replacements can't be undone. It applies in Routing and Aggregation modes; in Direct mode, requests don't pass through CC Switch and aren't filtered. Model replies, thinking blocks, tool-call arguments, and images are left unchanged; tool results are left unchanged by default and can be included with the switch below. Loopback addresses such as 127.0.0.1 don't count as IPs. Ported from packyme/privacy-filter.",
         "enabled": "Enable privacy filter",
         "filterToolResults": "Also filter tool results",
-        "filterToolResultsDescription": "Tool results such as file contents and command output are replaced too. The model then sees only placeholders: Edit / apply_patch can fail because they no longer match the original text, and a full-file rewrite can write placeholders into your real files. Turn this on only if you accept that."
+        "filterToolResultsDescription": "Tool results such as file contents and command output are replaced too. The model then sees only placeholders: Edit / apply_patch can fail because they no longer match the original text, and a full-file rewrite can write placeholders into your real files. Turn this on only if you accept that.",
+        "allowlist": "Always allow these values",
+        "allowlistDescription": "Exact, case-sensitive matches are sent to the provider unchanged. Values are stored in local settings and may be included in backups.",
+        "allowlistPlaceholder": "Enter a value to allow",
+        "addAllowlistValue": "Add allowlisted value",
+        "allowlistEntry": "Value {{number}}",
+        "removeAllowlistValue": "Remove value {{number}}"
       },
       "optimizer": {
         "title": "Bedrock Request Optimizer",

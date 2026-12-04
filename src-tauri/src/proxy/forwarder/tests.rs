@@ -549,6 +549,7 @@ fn copilot_orphan_tool_results_are_redacted_before_the_request_id() {
     let fwd = test_forwarder(Duration::ZERO, Duration::ZERO).privacy_filter(PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        allowlist: vec![],
     });
     let id = |password: &str| {
         let mut body = json!({
@@ -3235,6 +3236,7 @@ mod codex_stack {
         let config = |filter_tool_results| PrivacyFilterConfig {
             enabled: true,
             filter_tool_results,
+            allowlist: vec![],
         };
         for api_format in ["openai_responses", "openai_chat", "anthropic"] {
             // 总开关打开、子开关关闭：只剩工具结果里的原文
@@ -3320,6 +3322,7 @@ mod codex_stack {
                 &forwarder(false).privacy_filter(PrivacyFilterConfig {
                     enabled: true,
                     filter_tool_results: false,
+                    allowlist: vec![],
                 }),
                 &upstream,
                 provider,
@@ -5165,6 +5168,7 @@ mod bookkeeping {
         let fwd = forwarder(2, "p1").privacy_filter(PrivacyFilterConfig {
             enabled: true,
             filter_tool_results: false,
+            allowlist: vec![],
         });
         let body = json!({
             "model": "claude-sonnet-4-5",

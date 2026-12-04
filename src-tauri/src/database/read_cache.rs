@@ -256,6 +256,7 @@ mod tests {
         db.set_privacy_filter_config(&PrivacyFilterConfig {
             enabled: true,
             filter_tool_results: true,
+            allowlist: vec![],
         })
         .unwrap();
         assert!(db.get_privacy_filter_config().unwrap().enabled);
@@ -265,6 +266,7 @@ mod tests {
             db.set_privacy_filter_config(&PrivacyFilterConfig {
                 enabled: true,
                 filter_tool_results: true,
+                allowlist: vec![],
             })
             .unwrap();
             assert!(db.get_privacy_filter_config().unwrap().enabled);
