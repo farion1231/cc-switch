@@ -203,9 +203,11 @@ impl Database {
         Self::dump_sql(&snapshot, &[])
     }
 
-    /// Export SQL for sync (WebDAV), skipping local-only tables' data
+    /// Export SQL for sync (WebDAV/S3), skipping local-only tables' data and
+    /// device-local auto-generated official account cards.
     pub fn export_sql_string_for_sync(&self) -> Result<String, AppError> {
         let snapshot = self.snapshot_to_memory()?;
+        Self::strip_official_account_cards(&snapshot)?;
         Self::dump_sql(&snapshot, SYNC_SKIP_TABLES)
     }
 
@@ -365,6 +367,7 @@ impl Database {
                 Self::backup_database_file_from_conn(&backup_file_guard, &main_conn, &[])?;
             if !preserve_tables.is_empty() {
                 Self::restore_tables(&main_conn, &temp_conn, preserve_tables)?;
+                Self::restore_local_official_account_cards(&main_conn, &temp_conn)?;
             }
             self.replace_from_staging(&temp_conn, &mut main_conn, "替换主数据库")?;
             backup_path
@@ -491,6 +494,257 @@ impl Database {
 
         tx.commit()
             .map_err(|e| AppError::Database(format!("提交恢复事务失败: {e}")))?;
+        Ok(())
+    }
+
+    /// Remove auto-generated official account cards (`<app>-official-acct-<hex>`)
+    /// and their endpoint rows from `conn` (used on sync snapshots so device-local
+    /// Auth Center accounts never leak across devices).
+    fn strip_official_account_cards(conn: &Connection) -> Result<(), AppError> {
+        use std::collections::BTreeSet;
+
+        let provider_keys: Vec<(String, String)> = if Self::table_exists(conn, "providers")? {
+            let mut stmt = conn
+                .prepare("SELECT id, app_type FROM providers")
+                .map_err(|e| AppError::Database(format!("读取供应商列表失败: {e}")))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| AppError::Database(format!("查询供应商列表失败: {e}")))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| AppError::Database(e.to_string()))?
+                .into_iter()
+                .filter(|(id, _)| crate::database::is_official_account_card_id(id))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let mut endpoint_keys: BTreeSet<(String, String)> = provider_keys.iter().cloned().collect();
+        if Self::table_exists(conn, "provider_endpoints")? {
+            let mut stmt = conn
+                .prepare("SELECT DISTINCT provider_id, app_type FROM provider_endpoints")
+                .map_err(|e| AppError::Database(format!("读取供应商端点失败: {e}")))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| AppError::Database(format!("查询供应商端点失败: {e}")))?;
+            for pair in rows {
+                let (provider_id, app_type) =
+                    pair.map_err(|e| AppError::Database(e.to_string()))?;
+                if crate::database::is_official_account_card_id(&provider_id) {
+                    endpoint_keys.insert((provider_id, app_type));
+                }
+            }
+        }
+
+        if provider_keys.is_empty() && endpoint_keys.is_empty() {
+            return Ok(());
+        }
+
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| AppError::Database(format!("开启清理官方账号卡事务失败: {e}")))?;
+
+        if !endpoint_keys.is_empty() && Self::table_exists(&tx, "provider_endpoints")? {
+            let mut stmt = tx
+                .prepare("DELETE FROM provider_endpoints WHERE provider_id = ?1 AND app_type = ?2")
+                .map_err(|e| AppError::Database(format!("准备删除官方账号端点失败: {e}")))?;
+            for (provider_id, app_type) in &endpoint_keys {
+                stmt.execute(rusqlite::params![provider_id, app_type])
+                    .map_err(|e| AppError::Database(format!("删除官方账号端点失败: {e}")))?;
+            }
+        }
+
+        if !provider_keys.is_empty() {
+            let mut stmt = tx
+                .prepare("DELETE FROM providers WHERE id = ?1 AND app_type = ?2")
+                .map_err(|e| AppError::Database(format!("准备删除官方账号卡失败: {e}")))?;
+            for (id, app_type) in &provider_keys {
+                stmt.execute(rusqlite::params![id, app_type])
+                    .map_err(|e| AppError::Database(format!("删除官方账号卡失败: {e}")))?;
+            }
+        }
+
+        tx.commit()
+            .map_err(|e| AppError::Database(format!("提交清理官方账号卡事务失败: {e}")))?;
+        Ok(())
+    }
+
+    /// Strip any remote auto-generated official account cards from `target_conn`
+    /// (defense against older peers that still exported them) and preserve this
+    /// device's own auto-generated official account cards from `source_conn`.
+    fn restore_local_official_account_cards(
+        source_conn: &Connection,
+        target_conn: &Connection,
+    ) -> Result<(), AppError> {
+        use std::collections::HashSet;
+
+        if !Self::table_exists(source_conn, "providers")?
+            || !Self::table_exists(target_conn, "providers")?
+        {
+            return Ok(());
+        }
+
+        Self::strip_official_account_cards(target_conn)?;
+
+        let apps_with_remote_current: HashSet<String> =
+            if Self::has_column(target_conn, "providers", "is_current")? {
+                let mut stmt = target_conn
+                    .prepare("SELECT DISTINCT app_type FROM providers WHERE is_current = 1")
+                    .map_err(|e| AppError::Database(format!("查询远端当前供应商失败: {e}")))?;
+                let rows = stmt
+                    .query_map([], |row| row.get::<_, String>(0))
+                    .map_err(|e| AppError::Database(format!("读取远端当前供应商失败: {e}")))?;
+                rows.collect::<Result<HashSet<_>, _>>()
+                    .map_err(|e| AppError::Database(e.to_string()))?
+            } else {
+                HashSet::new()
+            };
+
+        let columns = Self::get_table_columns(source_conn, "providers")?;
+        let Some(id_idx) = columns.iter().position(|c| c == "id") else {
+            return Ok(());
+        };
+        let Some(app_type_idx) = columns.iter().position(|c| c == "app_type") else {
+            return Ok(());
+        };
+        let is_current_idx = columns.iter().position(|c| c == "is_current");
+
+        let quoted_columns = columns
+            .iter()
+            .map(|c| Self::quote_identifier(c))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let mut local_cards: Vec<(String, String, Vec<rusqlite::types::Value>)> = Vec::new();
+        {
+            let mut stmt = source_conn
+                .prepare(&format!("SELECT {quoted_columns} FROM \"providers\""))
+                .map_err(|e| AppError::Database(format!("读取本机供应商失败: {e}")))?;
+            let mut rows = stmt
+                .query([])
+                .map_err(|e| AppError::Database(format!("查询本机供应商失败: {e}")))?;
+            while let Some(row) = rows.next().map_err(|e| AppError::Database(e.to_string()))? {
+                let id: String = row
+                    .get(id_idx)
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                if !crate::database::is_official_account_card_id(&id) {
+                    continue;
+                }
+                let app_type: String = row
+                    .get(app_type_idx)
+                    .map_err(|e| AppError::Database(e.to_string()))?;
+                let mut values = Vec::with_capacity(columns.len());
+                for idx in 0..columns.len() {
+                    values.push(
+                        row.get::<_, rusqlite::types::Value>(idx)
+                            .map_err(|e| AppError::Database(e.to_string()))?,
+                    );
+                }
+                local_cards.push((id, app_type, values));
+            }
+        }
+
+        if local_cards.is_empty() {
+            return Ok(());
+        }
+
+        let tx = target_conn
+            .unchecked_transaction()
+            .map_err(|e| AppError::Database(format!("开启恢复官方账号卡事务失败: {e}")))?;
+
+        let placeholders = (1..=columns.len())
+            .map(|idx| format!("?{idx}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let insert_sql = format!(
+            "INSERT OR REPLACE INTO \"providers\" ({quoted_columns}) VALUES ({placeholders})"
+        );
+        let mut insert_stmt = tx
+            .prepare(&insert_sql)
+            .map_err(|e| AppError::Database(format!("准备恢复官方账号卡语句失败: {e}")))?;
+
+        let mut restored_keys: HashSet<(String, String)> =
+            HashSet::with_capacity(local_cards.len());
+        for (id, app_type, mut values) in local_cards {
+            if let Some(idx) = is_current_idx {
+                if apps_with_remote_current.contains(&app_type) {
+                    values[idx] = rusqlite::types::Value::Integer(0);
+                }
+            }
+            insert_stmt
+                .execute(rusqlite::params_from_iter(values.iter()))
+                .map_err(|e| AppError::Database(format!("恢复官方账号卡 {id} 失败: {e}")))?;
+            restored_keys.insert((id, app_type));
+        }
+        drop(insert_stmt);
+
+        if Self::table_exists(source_conn, "provider_endpoints")?
+            && Self::table_exists(&tx, "provider_endpoints")?
+        {
+            let ep_columns: Vec<String> =
+                Self::get_table_columns(source_conn, "provider_endpoints")?
+                    .into_iter()
+                    .filter(|c| c != "id")
+                    .collect();
+            if let (Some(pid_idx), Some(ep_app_idx)) = (
+                ep_columns.iter().position(|c| c == "provider_id"),
+                ep_columns.iter().position(|c| c == "app_type"),
+            ) {
+                let quoted_ep_columns = ep_columns
+                    .iter()
+                    .map(|c| Self::quote_identifier(c))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let ep_placeholders = (1..=ep_columns.len())
+                    .map(|idx| format!("?{idx}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let mut ep_insert_stmt = tx
+                    .prepare(&format!(
+                        "INSERT INTO \"provider_endpoints\" ({quoted_ep_columns}) VALUES ({ep_placeholders})"
+                    ))
+                    .map_err(|e| AppError::Database(format!("准备恢复官方账号端点失败: {e}")))?;
+                let mut ep_stmt = source_conn
+                    .prepare(&format!(
+                        "SELECT {quoted_ep_columns} FROM \"provider_endpoints\""
+                    ))
+                    .map_err(|e| AppError::Database(format!("读取官方账号端点失败: {e}")))?;
+                let mut ep_rows = ep_stmt
+                    .query([])
+                    .map_err(|e| AppError::Database(format!("查询官方账号端点失败: {e}")))?;
+                while let Some(row) = ep_rows
+                    .next()
+                    .map_err(|e| AppError::Database(e.to_string()))?
+                {
+                    let provider_id: String = row
+                        .get(pid_idx)
+                        .map_err(|e| AppError::Database(e.to_string()))?;
+                    let app_type: String = row
+                        .get(ep_app_idx)
+                        .map_err(|e| AppError::Database(e.to_string()))?;
+                    if !restored_keys.contains(&(provider_id, app_type)) {
+                        continue;
+                    }
+                    let mut values = Vec::with_capacity(ep_columns.len());
+                    for idx in 0..ep_columns.len() {
+                        values.push(
+                            row.get::<_, rusqlite::types::Value>(idx)
+                                .map_err(|e| AppError::Database(e.to_string()))?,
+                        );
+                    }
+                    ep_insert_stmt
+                        .execute(rusqlite::params_from_iter(values.iter()))
+                        .map_err(|e| AppError::Database(format!("恢复官方账号端点失败: {e}")))?;
+                }
+            }
+        }
+
+        tx.commit()
+            .map_err(|e| AppError::Database(format!("提交恢复官方账号卡事务失败: {e}")))?;
         Ok(())
     }
 
