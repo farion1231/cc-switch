@@ -144,6 +144,8 @@ impl PromptService {
     }
 
     pub fn delete_prompt(state: &AppState, app: AppType, id: &str) -> Result<(), AppError> {
+        let file_access = PromptFileAccess::acquire(&app)?;
+        file_access.require_write()?;
         if matches!(app, AppType::Pi) {
             return delete_pi_prompt(state, id);
         }
@@ -152,12 +154,10 @@ impl PromptService {
         } else {
             None
         };
-        let prompts = Self::get_prompts(state, app.clone())?;
+        let prompts = state.db.get_prompts(&app)?;
 
-        if let Some(prompt) = prompts.get(id) {
-            if prompt.enabled {
-                return Err(AppError::InvalidInput("无法删除已启用的提示词".to_string()));
-            }
+        if !file_access.detached && prompts.get(id).is_some_and(|prompt| prompt.enabled) {
+            return Err(AppError::InvalidInput("无法删除已启用的提示词".to_string()));
         }
 
         state.db.delete_prompt(&app, id)?;

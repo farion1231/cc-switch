@@ -244,6 +244,7 @@ const StandardPromptPanel: React.FC<PromptPanelProps> = ({
   };
 
   const handleDelete = (id: string) => {
+    if (fileReadOnly) return;
     if (reloadLockRef.current || writeLockRef.current || interactionBlocked) {
       return;
     }

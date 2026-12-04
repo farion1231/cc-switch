@@ -1,17 +1,25 @@
+use crate::support::test_mutex;
 use cc_switch_lib::{
     get_prompt_file_protection, set_prompt_file_protection, update_settings, AppSettings, AppState,
     AppType, Database, MultiAppConfig, ProfileScope, ProfileService, Prompt, PromptService,
     Provider,
 };
 use serde_json::json;
-use std::{ffi::OsString, fs, path::PathBuf, sync::Arc};
+use std::{
+    ffi::OsString,
+    fs,
+    path::PathBuf,
+    sync::{Arc, MutexGuard},
+};
 
 struct TestHome {
     _dir: tempfile::TempDir,
     previous: Option<OsString>,
+    _lock: MutexGuard<'static, ()>,
 }
 impl TestHome {
     fn new() -> Self {
+        let _lock = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let previous = std::env::var_os("CC_SWITCH_TEST_HOME");
         std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
@@ -29,11 +37,18 @@ impl TestHome {
         Self {
             _dir: dir,
             previous,
+            _lock,
         }
     }
 }
 impl Drop for TestHome {
     fn drop(&mut self) {
+        let dot_cc_switch = self._dir.path().join(".cc-switch");
+        let meta = fs::symlink_metadata(&dot_cc_switch);
+        if meta.is_ok_and(|m| m.file_type().is_symlink()) {
+            let _ = fs::remove_file(&dot_cc_switch);
+        }
+        let _ = update_settings(AppSettings::default());
         match &self.previous {
             Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
             None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
@@ -42,7 +57,6 @@ impl Drop for TestHome {
 }
 
 #[test]
-#[serial_test::serial]
 fn local_protection_preserves_rules_across_restores_and_prompt_operations() {
     let test_home = TestHome::new();
     let root = test_home._dir.path();
@@ -104,7 +118,12 @@ fn local_protection_preserves_rules_across_restores_and_prompt_operations() {
             assert_eq!(fs::read_to_string(&path).unwrap(), local);
         }
         assert!(PromptService::enable_prompt(&state, app.clone(), "remote").is_err());
+        assert!(PromptService::delete_prompt(&state, app.clone(), "remote").is_err());
         assert!(PromptService::import_from_file(&state, app.clone()).is_err());
+        assert!(
+            state.db.get_prompts(&app).unwrap()["remote"].enabled,
+            "protection must keep the stored enabled prompt from being deleted"
+        );
         let listed = PromptService::get_prompts(&state, app.clone()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(
@@ -174,6 +193,12 @@ fn local_protection_preserves_rules_across_restores_and_prompt_operations() {
         PromptService::sync_to_live(&state, AppType::Claude).is_err(),
         "unreadable policy must fail closed"
     );
+    assert!(
+        PromptService::delete_prompt(&state, AppType::Claude, "remote").is_err(),
+        "unreadable policy must also fail closed on delete_prompt"
+    );
+    let claude_prompts = state.db.get_prompts(&AppType::Claude).unwrap();
+    assert!(claude_prompts.contains_key("remote"));
     assert_eq!(fs::read(&claude).unwrap(), before);
     fs::remove_file(&policy).unwrap();
     println!("Claude/Codex: protected restores and edits preserved local rules; unprotected restores still work; device-policy persistence, independent app switches and malformed-policy safety passed.");
@@ -192,7 +217,6 @@ fn team_prompt() -> Prompt {
 }
 
 #[test]
-#[serial_test::serial]
 #[cfg(feature = "test-hooks")]
 fn policy_survives_data_directory_changes_and_fallback() {
     use cc_switch_lib::with_app_config_dir_override_for_test;
@@ -235,7 +259,6 @@ fn policy_survives_data_directory_changes_and_fallback() {
 }
 
 #[test]
-#[serial_test::serial]
 fn legacy_json_migration_does_not_adopt_protected_local_rules() {
     let home = TestHome::new();
     for (app, file) in [
@@ -266,7 +289,6 @@ fn legacy_json_migration_does_not_adopt_protected_local_rules() {
 }
 
 #[test]
-#[serial_test::serial]
 fn releasing_protection_does_not_backfill_until_explicit_adoption() {
     let home = TestHome::new();
     let state = AppState::new(Arc::new(Database::memory().unwrap()));
@@ -363,7 +385,6 @@ fn releasing_protection_does_not_backfill_until_explicit_adoption() {
 }
 
 #[test]
-#[serial_test::serial]
 #[cfg(unix)]
 fn dangling_policy_link_is_not_treated_as_an_unconfigured_device() {
     let home = TestHome::new();
@@ -379,7 +400,6 @@ fn dangling_policy_link_is_not_treated_as_an_unconfigured_device() {
 }
 
 #[test]
-#[serial_test::serial]
 #[cfg(unix)]
 fn failed_ownership_commit_is_reported_and_does_not_allow_backfill() {
     use std::os::unix::fs::PermissionsExt;
@@ -416,7 +436,6 @@ fn failed_ownership_commit_is_reported_and_does_not_allow_backfill() {
 }
 
 #[test]
-#[serial_test::serial]
 #[cfg(unix)]
 fn dangling_policy_directory_is_not_treated_as_an_unconfigured_device() {
     let home = TestHome::new();
@@ -439,7 +458,6 @@ fn dangling_policy_directory_is_not_treated_as_an_unconfigured_device() {
 }
 
 #[test]
-#[serial_test::serial]
 fn detached_adoption_requires_a_readable_existing_file() {
     let home = TestHome::new();
     let state = AppState::new(Arc::new(Database::memory().unwrap()));
@@ -474,7 +492,6 @@ fn detached_adoption_requires_a_readable_existing_file() {
 }
 
 #[test]
-#[serial_test::serial]
 fn detached_adoption_keeps_exact_separate_backups() {
     let home = TestHome::new();
     let state = AppState::new(Arc::new(Database::memory().unwrap()));
@@ -520,7 +537,6 @@ fn detached_adoption_keeps_exact_separate_backups() {
 }
 
 #[test]
-#[serial_test::serial]
 #[cfg(unix)] // This fixture relies on POSIX resolution of a missing prefix before `..`.
 fn unresolved_parent_components_cannot_turn_an_existing_file_into_a_new_file() {
     let home = TestHome::new();
@@ -572,4 +588,72 @@ fn unresolved_parent_components_cannot_turn_an_existing_file_into_a_new_file() {
         fs::read_to_string(home._dir.path().join("new-empty/CLAUDE.md")).unwrap(),
         "A: shared rules"
     );
+}
+
+#[test]
+fn protected_mode_blocks_delete_prompt_and_preserves_enabled_record() {
+    let home = TestHome::new();
+    let state = AppState::new(Arc::new(Database::memory().unwrap()));
+    for (app, relative) in [
+        (AppType::Claude, ".claude/CLAUDE.md"),
+        (AppType::Codex, ".codex/AGENTS.md"),
+    ] {
+        let path = home._dir.path().join(relative);
+        let local = "B: locally maintained instructions";
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, local).unwrap();
+
+        let active = team_prompt();
+        let inactive = Prompt {
+            id: "draft".into(),
+            name: "Draft template".into(),
+            content: "Draft rules".into(),
+            enabled: false,
+            ..active.clone()
+        };
+        state.db.save_prompt(&app, &active).unwrap();
+        state.db.save_prompt(&app, &inactive).unwrap();
+
+        set_prompt_file_protection(app.as_str().into(), true).unwrap();
+
+        // Listed prompts report enabled=false while detached, so delete_prompt
+        // must enforce write protection directly rather than relying on get_prompts.
+        let listed = PromptService::get_prompts(&state, app.clone()).unwrap();
+        assert!(!listed["team"].enabled);
+        assert!(!listed["draft"].enabled);
+
+        assert!(
+            PromptService::delete_prompt(&state, app.clone(), "team").is_err(),
+            "protected mode must reject deleting an active DB prompt"
+        );
+        assert!(
+            PromptService::delete_prompt(&state, app.clone(), "draft").is_err(),
+            "protected mode must reject deleting any prompt for the protected app"
+        );
+        let persisted = state.db.get_prompts(&app).unwrap();
+        assert!(persisted["team"].enabled);
+        assert!(persisted.contains_key("draft"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), local);
+
+        // Once protection is turned off, deleting an inactive template succeeds
+        // without touching the detached local file, while an explicitly
+        // re-enabled template remains undeletable.
+        set_prompt_file_protection(app.as_str().into(), false).unwrap();
+        assert!(
+            state.db.get_prompts(&app).unwrap()["team"].enabled,
+            "turning off protection preserves the previously enabled DB record"
+        );
+        PromptService::delete_prompt(&state, app.clone(), "draft").unwrap();
+        let after_delete = state.db.get_prompts(&app).unwrap();
+        assert!(!after_delete.contains_key("draft"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), local);
+
+        PromptService::enable_prompt(&state, app.clone(), "team").unwrap();
+        assert!(
+            PromptService::delete_prompt(&state, app.clone(), "team").is_err(),
+            "active managed prompt must still refuse deletion"
+        );
+        let after_enable = state.db.get_prompts(&app).unwrap();
+        assert!(after_enable.contains_key("team"));
+    }
 }

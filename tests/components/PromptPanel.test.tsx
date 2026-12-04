@@ -238,9 +238,13 @@ describe("PromptPanel", () => {
     expect(
       within(menu).getByRole("menuitem", { name: "prompts.copyContent" }),
     ).not.toHaveAttribute("data-disabled");
-    expect(
-      within(menu).getByRole("menuitem", { name: /common.delete/ }),
-    ).toHaveAttribute("data-disabled");
+    const deleteItem = within(menu).getByRole("menuitem", {
+      name: /common.delete/,
+    });
+    expect(deleteItem).toHaveAttribute("data-disabled");
+    fireEvent.click(deleteItem);
+    expect(mocks.deletePrompt).not.toHaveBeenCalled();
+    expect(promptsApi.deletePrompt).not.toHaveBeenCalled();
     expect(mocks.savePrompt).not.toHaveBeenCalled();
     expect(mocks.toggleEnabled).not.toHaveBeenCalled();
   });
