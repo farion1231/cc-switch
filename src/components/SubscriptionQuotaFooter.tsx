@@ -94,12 +94,50 @@ const INLINE_TIER_GROUPS: Record<string, string> = {
   kimi_monthly_code: "subscription.monthly",
 };
 
+/**
+ * Antigravity 卡片按组合并后，使用各语言的短档名（`subscription.short.agy*`，
+ * 如中文「Gemini 每周 85%」「Claude 5 小时 100%」，英文「Gemini Wk 85%」「Claude 5h 100%」），
+ * 省掉「剩余」二字，既跟其他 App 保持 locale 一致，又能一眼分清窗口且不拉宽额度列。
+ */
+const AGY_COMPACT_INLINE_TIERS = new Set([
+  "agy_gemini_five_hour",
+  "agy_gemini_weekly",
+  "agy_gemini_argon_weekly",
+  "agy_third_party_five_hour",
+  "agy_third_party_weekly",
+]);
+
+/**
+ * 卡片按组折叠时优先保留的档位：Antigravity 卡片固定展示 5 小时档（每周 / Argon 放在下拉明细里），
+ * 避免两行在「5 小时」和「每周」之间来回跳动；若某组缺失 5 小时档则回退到组内剩余最少的一档。
+ */
+const PREFERRED_INLINE_GROUP_TIERS: Record<string, string> = {
+  "subscription.agyGemini": "agy_gemini_five_hour",
+  "subscription.agyThirdParty": "agy_third_party_five_hour",
+};
+
 export function collapseInlineGroups(tiers: QuotaTier[]): QuotaTier[] {
   const kept = new Map<string, QuotaTier>();
   for (const tier of tiers) {
     const group = INLINE_TIER_GROUPS[tier.name] ?? tier.name;
+    const preferred = PREFERRED_INLINE_GROUP_TIERS[group];
     const current = kept.get(group);
-    if (!current || tier.utilization > current.utilization) {
+    if (!current) {
+      kept.set(group, tier);
+      continue;
+    }
+    if (preferred) {
+      if (tier.name === preferred) {
+        kept.set(group, tier);
+      } else if (
+        current.name !== preferred &&
+        tier.utilization > current.utilization
+      ) {
+        kept.set(group, tier);
+      }
+      continue;
+    }
+    if (tier.utilization > current.utilization) {
       kept.set(group, tier);
     }
   }
@@ -165,13 +203,19 @@ export function tierLines(
     .filter((tier) => tier.name in TIER_I18N_KEYS)
     .filter((tier) => !inline || !HIDDEN_INLINE_TIERS.has(tier.name));
   return (inline ? collapseInlineGroups(known) : known).map((tier) => {
+    const compact = inline && AGY_COMPACT_INLINE_TIERS.has(tier.name);
     const group = inline ? INLINE_TIER_GROUPS[tier.name] : undefined;
-    const label = group ? t(group) : tierLabel(t, tier.name);
+    const label = compact
+      ? tierShortLabel(t, tier.name)
+      : group
+        ? t(group)
+        : tierLabel(t, tier.name);
     return {
       label,
       line: tierLine(t, tier, label, {
-        short: group ? label : tierShortLabel(t, tier.name),
+        short: compact ? label : group ? label : tierShortLabel(t, tier.name),
         display,
+        compact,
       }),
     };
   });

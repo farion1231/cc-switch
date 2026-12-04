@@ -4476,12 +4476,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5時間",
     "agyGeminiWeekly": "Gemini 週間",
     "agyGeminiArgonWeekly": "Argon 週間",
-    "agyThirdPartyFiveHour": "Claude/GPT 5時間",
-    "agyThirdPartyWeekly": "Claude/GPT 週間",
+    "agyThirdPartyFiveHour": "Claude 5時間",
+    "agyThirdPartyWeekly": "Claude 週間",
     "weeklyLimit": "週間",
     "monthly": "月間",
     "kimiMonthlyTotal": "月間合計",
@@ -5517,7 +5517,7 @@
     },
     "autoQuota": {
       "title": "残量を自動で取得",
-      "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたとき、カードの定期更新、トレイへのホバーでは取得しません。DeepSeek アカウントの残高はログイン状態と一緒に表示されるため、このスイッチの影響を受けません。"
+      "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたとき、カードの定期更新、トレイへのホバーでは取得しません。"
     },
     "stepcode": {
       "regionLabel": "Step Plan リージョン",

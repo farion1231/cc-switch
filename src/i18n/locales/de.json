@@ -4476,12 +4476,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5 Stunden",
     "agyGeminiWeekly": "Gemini wöchentlich",
     "agyGeminiArgonWeekly": "Argon wöchentlich",
-    "agyThirdPartyFiveHour": "Claude/GPT 5 Stunden",
-    "agyThirdPartyWeekly": "Claude/GPT wöchentlich",
+    "agyThirdPartyFiveHour": "Claude 5 Stunden",
+    "agyThirdPartyWeekly": "Claude wöchentlich",
     "weeklyLimit": "Woche",
     "monthly": "Monat",
     "kimiMonthlyTotal": "Monat gesamt",
@@ -5517,7 +5517,7 @@
     },
     "autoQuota": {
       "title": "Kontingent automatisch abfragen",
-      "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab. DeepSeek-Kontoguthaben werden zusammen mit dem Anmeldestatus angezeigt und sind von diesem Schalter nicht betroffen."
+      "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab."
     },
     "stepcode": {
       "regionLabel": "Step Plan-Region",

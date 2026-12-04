@@ -4476,12 +4476,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5 小时",
     "agyGeminiWeekly": "Gemini 每周",
     "agyGeminiArgonWeekly": "Argon 每周",
-    "agyThirdPartyFiveHour": "Claude/GPT 5 小时",
-    "agyThirdPartyWeekly": "Claude/GPT 每周",
+    "agyThirdPartyFiveHour": "Claude 5 小时",
+    "agyThirdPartyWeekly": "Claude 每周",
     "weeklyLimit": "每周",
     "monthly": "每月",
     "kimiMonthlyTotal": "月总额度",
@@ -5517,7 +5517,7 @@
     },
     "autoQuota": {
       "title": "自动查询额度",
-      "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心、卡片定时刷新和悬停托盘都不会自动去查。DeepSeek 账号的余额和登录状态一起显示，不受这个开关影响。"
+      "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心、卡片定时刷新和悬停托盘都不会自动去查。"
     },
     "stepcode": {
       "regionLabel": "Step Plan 区域",

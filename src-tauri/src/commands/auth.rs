@@ -152,7 +152,7 @@ pub(crate) fn map_agy_account(
     ManagedAuthAccount {
         is_default: current_account_id == Some(account.id.as_str()),
         login: account.label(),
-        avatar_url: account.picture,
+        avatar_url: None,
         authenticated_at: account.authenticated_at,
         github_domain: "google.com".to_string(),
         reauth_required: false,

@@ -74,6 +74,7 @@ export function generateThirdPartyConfig(
     // requires_openai_auth = true 会被后端 keyless 安全闸拒绝切换
     // （provider.codex.config.official_auth_fallback）。
     requiresOpenAiAuth?: boolean;
+    reasoningEffort?: string;
   },
 ): string {
   const tomlString = (value: string) => JSON.stringify(value);
@@ -81,7 +82,7 @@ export function generateThirdPartyConfig(
 
   return `model_provider = "custom"
 model = ${tomlString(modelName)}
-model_reasoning_effort = "high"
+model_reasoning_effort = ${tomlString(options?.reasoningEffort ?? "high")}
 
 [model_providers.custom]
 name = ${tomlString(providerName)}
@@ -185,6 +186,17 @@ const streamLakeModels = (): CodexCatalogModel[] =>
 const miniMaxModels = (): CodexCatalogModel[] =>
   modelCatalog([
     {
+      model: "MiniMax-M4",
+      displayName: "MiniMax-M4",
+      contextWindow: 1000000,
+      reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+      defaultReasoningLevel: "max",
+      supportsParallelToolCalls: true,
+      inputModalities: ["text", "image"],
+      baseInstructions:
+        "You are Codex, a coding agent based on MiniMax-M4. You and the user share the same workspace and collaborate to achieve the user's goals.",
+    },
+    {
       model: "MiniMax-M3.1-Flash",
       displayName: "MiniMax-M3.1-Flash",
       contextWindow: 1000000,
@@ -193,16 +205,6 @@ const miniMaxModels = (): CodexCatalogModel[] =>
       inputModalities: ["text", "image"],
       baseInstructions:
         "You are Codex, a coding agent based on MiniMax-M3.1-Flash. You and the user share the same workspace and collaborate to achieve the user's goals.",
-    },
-    {
-      model: "MiniMax-M3",
-      displayName: "MiniMax-M3",
-      contextWindow: 1000000,
-      reasoningLevels: ["none", "high"],
-      supportsParallelToolCalls: true,
-      inputModalities: ["text", "image"],
-      baseInstructions:
-        "You are Codex, a coding agent based on MiniMax-M3. You and the user share the same workspace and collaborate to achieve the user's goals.",
     },
   ]);
 
@@ -3224,16 +3226,16 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "minimax",
       "https://api.minimax.cn/v1",
-      "MiniMax-M3.1-Flash",
+      "MiniMax-M4",
+      { reasoningEffort: "max" },
     ),
     endpointCandidates: ["https://api.minimax.cn/v1"],
     // MiniMax 官方 API 参考已列 /v1/responses 为正式端点（CN/intl 双区，POST /v1/responses），原生 Responses，无需路由接管转换
     apiFormat: "openai_responses",
     // 官方 Codex catalog（platform.minimax.cn/docs/token-plan/codex）：
     // shell_command 编辑、并行工具、文本+图像，不声明 freeform apply_patch。
-    // 档位照抄官方 catalog：none/high（M3 的 effort 是思考开关，minimal/low/medium
-    // 端点接受但与 high 行为完全等价，不给假差异档）。与模板默认一致故 Codex 侧
-    // 零行为变化，显式声明只为表单可见（"未设置"误导性更大，Jason 2026-08-15 拍板）
+    // 官方现只提供 M4（默认）和 M3.1-Flash。两者思考不可关，effort 为 low..max
+    //（none 会被拒绝）。显式声明只为表单可见。
     modelCatalog: miniMaxModels(),
     category: "cn_official",
     theme: {
@@ -3253,16 +3255,16 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "minimax_en",
       "https://api.minimax.io/v1",
-      "MiniMax-M3.1-Flash",
+      "MiniMax-M4",
+      { reasoningEffort: "max" },
     ),
     endpointCandidates: ["https://api.minimax.io/v1"],
     // MiniMax 官方 API 参考已列 /v1/responses 为正式端点（CN/intl 双区，POST /v1/responses），原生 Responses，无需路由接管转换
     apiFormat: "openai_responses",
     // 官方 Codex catalog（platform.minimax.io/docs/token-plan/codex）：
     // shell_command 编辑、并行工具、文本+图像，不声明 freeform apply_patch。
-    // 档位照抄官方 catalog：none/high（M3 的 effort 是思考开关，minimal/low/medium
-    // 端点接受但与 high 行为完全等价，不给假差异档）。与模板默认一致故 Codex 侧
-    // 零行为变化，显式声明只为表单可见（"未设置"误导性更大，Jason 2026-08-15 拍板）
+    // 官方现只提供 M4（默认）和 M3.1-Flash。两者思考不可关，effort 为 low..max
+    //（none 会被拒绝）。显式声明只为表单可见。
     modelCatalog: miniMaxModels(),
     category: "cn_official",
     theme: {

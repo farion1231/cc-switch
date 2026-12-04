@@ -18,6 +18,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -28,6 +30,7 @@ use crate::config::{
 use crate::error::AppError;
 use crate::live::patch::json::JsonPatch;
 use crate::live::patch::{KeyPath, LivePatch};
+use crate::sync_utils::MutexExt;
 
 /// `~/.gemini/antigravity-cli`
 pub fn agy_dir() -> PathBuf {
@@ -1126,18 +1129,35 @@ pub(crate) fn apply_neutral_current_dir(command: &mut tokio::process::Command) {
 /// 从 Dock / Finder 启动时 PATH 只有系统目录，所以后两步不可省。
 /// 旧版测试装的包装脚本永远不会被返回。
 pub(crate) fn real_agy_bin() -> Option<PathBuf> {
+    real_agy_bin_with_miss_bypass(false)
+}
+
+/// 定位真实的 `agy`：命中真实可执行文件时继续复用登录 shell 缓存；
+/// 若缓存里记录的是未命中（`None`），绕过 miss TTL 现场重探一次（供「添加账号」显式触发）。
+pub(crate) fn real_agy_bin_reprobe_miss() -> Option<PathBuf> {
+    real_agy_bin_with_miss_bypass(true)
+}
+
+fn real_agy_bin_with_miss_bypass(bypass_miss: bool) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     let system_dirs: Vec<PathBuf> = if cfg!(windows) {
         windows_agy_dirs(dirs::data_local_dir(), &get_home_dir())
     } else {
         unix_agy_dirs(&get_home_dir())
     };
-    resolve_real_agy(
+    resolve_real_agy_with_miss_bypass(
         &path_var,
         &get_home_dir(),
         &system_dirs,
         !cfg!(test) && cfg!(unix),
+        bypass_miss,
     )
+}
+
+/// 清空登录 shell 回退缓存后重新定位 `agy`（用户等待期间刚装好 CLI 时用，如「重新打开终端」）。
+pub(crate) fn real_agy_bin_fresh() -> Option<PathBuf> {
+    *LOGIN_SHELL_CACHE.lock_recover() = None;
+    real_agy_bin()
 }
 
 /// Windows 上不在 PATH 里的安装位置（GUI 进程的 PATH 常缺用户级条目）：
@@ -1162,11 +1182,22 @@ fn unix_agy_dirs(home: &Path) -> Vec<PathBuf> {
     ]
 }
 
+#[cfg(test)]
 fn resolve_real_agy(
     path_var: &std::ffi::OsStr,
     home: &Path,
     system_dirs: &[PathBuf],
     probe_login_shell: bool,
+) -> Option<PathBuf> {
+    resolve_real_agy_with_miss_bypass(path_var, home, system_dirs, probe_login_shell, false)
+}
+
+fn resolve_real_agy_with_miss_bypass(
+    path_var: &std::ffi::OsStr,
+    home: &Path,
+    system_dirs: &[PathBuf],
+    probe_login_shell: bool,
+    bypass_miss: bool,
 ) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::split_paths(path_var)
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -1189,7 +1220,7 @@ fn resolve_real_agy(
         }
     }
     if probe_login_shell {
-        return login_shell_agy().filter(|found| is_real_binary(found));
+        return login_shell_agy(bypass_miss);
     }
     None
 }
@@ -1211,11 +1242,66 @@ fn is_real_binary(path: &Path) -> bool {
     }
 }
 
+const LOGIN_SHELL_MISS_TTL: Duration = Duration::from_secs(60);
+
+pub(crate) struct LoginShellCacheEntry {
+    shell: String,
+    found: Option<PathBuf>,
+    probed_at: Instant,
+}
+
+static LOGIN_SHELL_CACHE: LazyLock<Mutex<Option<LoginShellCacheEntry>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+/// 缓存登录/交互 shell 的探测结果：命中真实可执行文件时长期复用（文件消失或失去可执行权限即失效），
+/// 未找到时按短 TTL（60s）缓存，避免没装 agy 或只在 rc 里配 PATH 的用户每次查额度/拉模型列表都起一次交互 shell。
+/// `bypass_miss = true` 时仅跳过已缓存的 `None` 现场重探一次，已缓存的真实路径仍直接复用。
+/// 持锁执行探测，并发冷启动时只跑一次 shell。
+pub(crate) fn cached_login_shell_agy_with<F>(
+    cache: &Mutex<Option<LoginShellCacheEntry>>,
+    shell: &str,
+    now: Instant,
+    bypass_miss: bool,
+    probe: F,
+) -> Option<PathBuf>
+where
+    F: FnOnce(&str) -> Option<PathBuf>,
+{
+    let mut guard = cache.lock_recover();
+    if let Some(entry) = guard.as_ref() {
+        if entry.shell == shell {
+            match entry.found.as_ref() {
+                Some(path) if is_real_binary(path) => return Some(path.clone()),
+                Some(_) => {}
+                None if !bypass_miss
+                    && now.saturating_duration_since(entry.probed_at) < LOGIN_SHELL_MISS_TTL =>
+                {
+                    return None;
+                }
+                None => {}
+            }
+        }
+    }
+    let found = probe(shell).filter(|path| is_real_binary(path));
+    *guard = Some(LoginShellCacheEntry {
+        shell: shell.to_string(),
+        found: found.clone(),
+        probed_at: now,
+    });
+    found
+}
+
 /// 在登录 shell 里 `command -v agy`，限时 2 秒，避免用户的 rc 文件卡住界面。
 /// 只在 `.zshrc` / `.bashrc` 里加了 PATH 时，非交互登录 shell 看不到，仅对 zsh / bash 再试一次交互登录 shell。
-fn login_shell_agy() -> Option<PathBuf> {
+fn login_shell_agy(bypass_miss: bool) -> Option<PathBuf> {
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty())?;
-    login_shell_agy_in(&shell)
+    cached_login_shell_agy_with(
+        &LOGIN_SHELL_CACHE,
+        &shell,
+        Instant::now(),
+        bypass_miss,
+        login_shell_agy_in,
+    )
 }
 
 fn login_shell_agy_in(shell: &str) -> Option<PathBuf> {
@@ -2315,5 +2401,262 @@ mod integration_tests {
                 Some(&Some(OsString::from("http://127.0.0.1:7890")))
             );
         }
+    }
+
+    #[test]
+    fn login_shell_cache_reuses_hits_and_expires_misses_and_deleted_binaries() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let agy = fake_agy(&tmp.path().join("bin"));
+        let agy2 = fake_agy(&tmp.path().join("bin2"));
+        let cache: Mutex<Option<LoginShellCacheEntry>> = Mutex::new(None);
+        let probes = AtomicUsize::new(0);
+        let t0 = Instant::now();
+
+        // 1. 首次命中被缓存，即使超过 MISS_TTL 且二进制仍存在也不会重跑探测
+        let hit1 = cached_login_shell_agy_with(&cache, "/bin/zsh", t0, false, |_| {
+            probes.fetch_add(1, Ordering::SeqCst);
+            Some(agy.clone())
+        });
+        assert_eq!(hit1, Some(agy.clone()));
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        let hit2 = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + LOGIN_SHELL_MISS_TTL + Duration::from_secs(300),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                None
+            },
+        );
+        assert_eq!(hit2, Some(agy.clone()));
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        // 2. 二进制失去可执行权限或被删除时立刻失效，重新探测新路径
+        fs::set_permissions(&agy, fs::Permissions::from_mode(0o644)).unwrap();
+        let after_chmod = cached_login_shell_agy_with(&cache, "/bin/zsh", t0, false, |_| {
+            probes.fetch_add(1, Ordering::SeqCst);
+            Some(agy2.clone())
+        });
+        assert_eq!(after_chmod, Some(agy2.clone()));
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+
+        fs::remove_file(&agy2).unwrap();
+        let miss1 = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(10),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                None
+            },
+        );
+        assert_eq!(miss1, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 3);
+
+        // 3. 未命中在 MISS_TTL 内直接复用，过期后重新探测
+        let miss2 = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(10) + LOGIN_SHELL_MISS_TTL - Duration::from_secs(1),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(fake_agy(&tmp.path().join("should-not-run-yet")))
+            },
+        );
+        assert_eq!(miss2, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 3);
+
+        let newly_installed = fake_agy(&tmp.path().join("bin3"));
+        let after_ttl = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(10) + LOGIN_SHELL_MISS_TTL,
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(newly_installed.clone())
+            },
+        );
+        assert_eq!(after_ttl, Some(newly_installed.clone()));
+        assert_eq!(probes.load(Ordering::SeqCst), 4);
+
+        // 4. 切换 SHELL 会重新探测；probe 返回旧版包装脚本时规范化为 None 并缓存 miss
+        let wrapper_dir = tmp.path().join("wrapper");
+        fs::create_dir_all(&wrapper_dir).unwrap();
+        let wrapper = wrapper_dir.join("agy");
+        fs::write(&wrapper, format!("#!/bin/sh\n# {}\n", legacy::WRAPPER_MARK)).unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let wrapper_miss = cached_login_shell_agy_with(
+            &cache,
+            "/bin/bash",
+            t0 + Duration::from_secs(100),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(wrapper.clone())
+            },
+        );
+        assert_eq!(wrapper_miss, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 5);
+
+        let cached_wrapper_miss = cached_login_shell_agy_with(
+            &cache,
+            "/bin/bash",
+            t0 + Duration::from_secs(105),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(newly_installed.clone())
+            },
+        );
+        assert_eq!(cached_wrapper_miss, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn login_shell_cache_runs_interactive_probe_script_only_once_for_hit_and_miss() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hit_zsh = tmp.path().join("hit-dir").join("zsh");
+        let miss_zsh = tmp.path().join("miss-dir").join("zsh");
+        fs::create_dir_all(hit_zsh.parent().unwrap()).unwrap();
+        fs::create_dir_all(miss_zsh.parent().unwrap()).unwrap();
+
+        let hit_count = tmp.path().join("hit.count");
+        let miss_count = tmp.path().join("miss.count");
+        let agy = fake_agy(&tmp.path().join("custom"));
+
+        fs::write(
+            &hit_zsh,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"-l\" ] && [ \"$2\" = \"-i\" ]; then\n  printf 'x' >> '{}'\n  printf '%s\\n' '{}'\n  exit 0\nfi\nexit 1\n",
+                hit_count.display(),
+                agy.display()
+            ),
+        )
+        .unwrap();
+        fs::write(
+            &miss_zsh,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"-l\" ] && [ \"$2\" = \"-i\" ]; then\n  printf 'x' >> '{}'\nfi\nexit 1\n",
+                miss_count.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&hit_zsh, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&miss_zsh, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cache: Mutex<Option<LoginShellCacheEntry>> = Mutex::new(None);
+        let t0 = Instant::now();
+        for _ in 0..3 {
+            assert_eq!(
+                cached_login_shell_agy_with(
+                    &cache,
+                    &hit_zsh.to_string_lossy(),
+                    t0,
+                    false,
+                    login_shell_agy_in,
+                ),
+                Some(agy.clone())
+            );
+        }
+        assert_eq!(fs::read_to_string(&hit_count).unwrap().len(), 1);
+
+        for i in 0..3 {
+            assert_eq!(
+                cached_login_shell_agy_with(
+                    &cache,
+                    &miss_zsh.to_string_lossy(),
+                    t0 + Duration::from_secs(i),
+                    false,
+                    login_shell_agy_in,
+                ),
+                None
+            );
+        }
+        assert_eq!(fs::read_to_string(&miss_count).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn login_shell_cache_miss_bypass_reprobes_only_misses_and_reuses_valid_hits() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let agy = fake_agy(&tmp.path().join("bin"));
+        let cache: Mutex<Option<LoginShellCacheEntry>> = Mutex::new(None);
+        let probes = AtomicUsize::new(0);
+        let t0 = Instant::now();
+
+        // 1. 冷启动时 bypass_miss = true 只探测一次（不会重复拉起两次 shell）
+        let cold_miss = cached_login_shell_agy_with(&cache, "/bin/zsh", t0, true, |_| {
+            probes.fetch_add(1, Ordering::SeqCst);
+            None
+        });
+        assert_eq!(cold_miss, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        // 2. 普通路径在 60s TTL 内复用 miss；bypass_miss = true 跳过 miss 缓存重新探测
+        let cached_miss = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(5),
+            false,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(agy.clone())
+            },
+        );
+        assert_eq!(cached_miss, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        let reprobed = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(10),
+            true,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Some(agy.clone())
+            },
+        );
+        assert_eq!(reprobed, Some(agy.clone()));
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+
+        // 3. 命中真实可执行文件后，即使 bypass_miss = true 也直接复用缓存、不重复探测
+        let hit_reused = cached_login_shell_agy_with(
+            &cache,
+            "/bin/zsh",
+            t0 + Duration::from_secs(15),
+            true,
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                None
+            },
+        );
+        assert_eq!(hit_reused, Some(agy));
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    #[serial]
+    fn real_agy_bin_fresh_clears_login_shell_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let agy = fake_agy(&tmp.path().join("fresh-bin"));
+        *LOGIN_SHELL_CACHE.lock_recover() = Some(LoginShellCacheEntry {
+            shell: "/bin/zsh".to_string(),
+            found: Some(agy),
+            probed_at: Instant::now(),
+        });
+        assert!(LOGIN_SHELL_CACHE.lock_recover().is_some());
+
+        let _home = HomeGuard::new();
+        let _ = real_agy_bin_fresh();
+        assert!(LOGIN_SHELL_CACHE.lock_recover().is_none());
     }
 }

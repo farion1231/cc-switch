@@ -55,19 +55,20 @@ export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
 > = {
   "@ai-sdk/openai-compatible": [
     {
-      id: "MiniMax-M3.1-Flash",
-      name: "MiniMax M3.1 Flash",
+      id: "MiniMax-M4",
+      name: "MiniMax M4",
       contextLimit: 1000000,
       outputLimit: 131072,
       modalities: { input: ["text", "image"], output: ["text"] },
       variants: MINIMAX_M31_VARIANTS,
     },
     {
-      id: "MiniMax-M3",
-      name: "MiniMax M3",
+      id: "MiniMax-M3.1-Flash",
+      name: "MiniMax M3.1 Flash",
       contextLimit: 1000000,
       outputLimit: 131072,
       modalities: { input: ["text", "image"], output: ["text"] },
+      variants: MINIMAX_M31_VARIANTS,
     },
     {
       id: "glm-5.1",
@@ -620,18 +621,19 @@ const streamLakeModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const miniMaxModels = (): OpenCodeProviderConfig["models"] => ({
+  "MiniMax-M4": {
+    name: "MiniMax M4",
+    reasoning: true,
+    limit: { context: 1000000, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+    variants: MINIMAX_M31_VARIANTS,
+  },
   "MiniMax-M3.1-Flash": {
     name: "MiniMax M3.1 Flash",
     reasoning: true,
     limit: { context: 1000000, output: 131072 },
     modalities: { input: ["text", "image"], output: ["text"] },
     variants: MINIMAX_M31_VARIANTS,
-  },
-  "MiniMax-M3": {
-    name: "MiniMax M3",
-    reasoning: true,
-    limit: { context: 1000000, output: 131072 },
-    modalities: { input: ["text", "image"], output: ["text"] },
   },
 });
 

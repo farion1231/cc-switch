@@ -46,12 +46,14 @@ const signedOut: DshAccountStatus = {
   signedIn: false,
   expired: false,
   issuer: null,
+  grantFingerprint: null,
   profile: null,
   wallets: [],
   bonusWallets: [],
   usageUrl: null,
   topUpUrl: null,
   error: null,
+  queried: false,
 };
 
 describe("DeepSeek account entry in the DeepSeek Harness add-provider dialog", () => {

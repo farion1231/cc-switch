@@ -1783,7 +1783,11 @@ fn test_responses_to_anthropic_with_function_call() {
             "arguments": "{\"location\": \"Tokyo\"}",
             "status": "completed"
         }],
-        "usage": {"input_tokens": 10, "output_tokens": 15}
+        "usage": {
+            "input_tokens": 10,
+            "input_tokens_details": {"cached_tokens": 4},
+            "output_tokens": 15
+        }
     });
 
     let result = responses_to_anthropic_with_web_search_options(input, None, None).unwrap();
@@ -1792,6 +1796,10 @@ fn test_responses_to_anthropic_with_function_call() {
     assert_eq!(result["content"][0]["name"], "get_weather");
     assert_eq!(result["content"][0]["input"]["location"], "Tokyo");
     assert_eq!(result["stop_reason"], "tool_use");
+    assert_eq!(
+        result["usage"],
+        json!({"input_tokens": 6, "output_tokens": 15, "cache_read_input_tokens": 4})
+    );
 }
 
 #[test]

@@ -15,6 +15,7 @@ import {
 } from "@/tray-panel/TrayPanel";
 import {
   CHANGED_EVENT,
+  GLASS_EVENT,
   SHOW_EVENT,
   trayPanelApi,
   type PanelPlacement,
@@ -170,6 +171,26 @@ describe("TrayPanel window layout", () => {
     window.localStorage.removeItem("cc-switch-tray-tab");
     delete document.documentElement.dataset.glass;
     delete document.documentElement.dataset.layout;
+  });
+
+  it("updates Wayland glass in place when compositor blur is withdrawn and restored", async () => {
+    const linux: PanelPlacement = { ...windows, platform: "linux" };
+    await openPanel(linux);
+    const glass = () => document.documentElement.dataset.glass;
+    expect(glass()).toBe("frosted");
+
+    const loads = vi.mocked(trayPanelApi.state).mock.calls.length;
+    for (const mode of ["wayland-blur", "frosted", "wayland-blur"] as const) {
+      await act(async () => {
+        emitTauriEvent(GLASS_EVENT, { seq: linux.seq, glass: mode });
+      });
+      expect(glass()).toBe(mode);
+    }
+    await act(async () => {
+      emitTauriEvent(GLASS_EVENT, { seq: linux.seq - 1, glass: "frosted" });
+    });
+    expect(glass()).toBe("wayland-blur");
+    expect(trayPanelApi.state).toHaveBeenCalledTimes(loads);
   });
 
   it("colors only the balance amount green, like the provider card", async () => {
