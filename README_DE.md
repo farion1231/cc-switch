@@ -585,6 +585,17 @@ Wenn Sie über ein Desktop-Symbol starten, fügen Sie es der `Exec=`-Zeile der `
 
 </details>
 
+<details>
+<summary><strong>Linux: WebView auf Software-Rendering umstellen</strong></summary>
+
+Unter WebKitGTK 2.44 oder neuer mit zugänglichen GPU-Rendergeräten aktiviert CC Switch die WebView-Beschleunigung und überträgt Frames über gemeinsamen Speicher. Bei leerem Fenster, Darstellungsfehlern oder Abstürzen beim Größenändern beenden Sie CC Switch und starten es mit `CC_SWITCH_DISABLE_GPU=1` neu.
+
+```bash
+CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
+```
+
+</details>
+
 Weitere Fragen und Antworten finden Sie in den [FAQ des Benutzerhandbuchs](docs/user-manual/en/5-faq/5.2-questions.md) (auf Englisch).
 
 ## Mitwirken

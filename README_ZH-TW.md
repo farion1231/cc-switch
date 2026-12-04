@@ -585,6 +585,17 @@ CC_SWITCH_GDK_BACKEND=wayland ./CC-Switch-*.AppImage
 
 </details>
 
+<details>
+<summary><strong>Linux：將 WebView 切換為軟體算繪</strong></summary>
+
+WebKitGTK 2.44 及以上版本在 GPU 算繪裝置可用時會啟用 WebView 加速，並透過共享記憶體傳輸畫面。若遇到白畫面、繪製異常或調整視窗大小時當機，請結束 CC Switch 後以 `CC_SWITCH_DISABLE_GPU=1` 重新啟動。
+
+```bash
+CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
+```
+
+</details>
+
 更多問題請參閱使用手冊中的[常見問題](docs/user-manual/en/5-faq/5.2-questions.md)。
 
 ## 參與貢獻

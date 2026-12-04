@@ -585,6 +585,17 @@ CC_SWITCH_GDK_BACKEND=wayland ./CC-Switch-*.AppImage
 
 </details>
 
+<details>
+<summary><strong>Linux: WebView를 소프트웨어 렌더링으로 전환</strong></summary>
+
+WebKitGTK 2.44 이상에서 GPU 렌더링 장치를 사용할 수 있으면 CC Switch는 WebView 가속을 켜고 공유 메모리로 화면을 전송합니다. 창이 하얗게 비거나, 화면이 깨지거나, 창 크기를 조절할 때 충돌하면 CC Switch를 종료한 뒤 `CC_SWITCH_DISABLE_GPU=1`로 다시 실행하세요.
+
+```bash
+CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
+```
+
+</details>
+
 더 궁금한 점은 사용자 매뉴얼의 [자주 묻는 질문](docs/user-manual/en/5-faq/5.2-questions.md)을 참고하세요.
 
 ## 기여하기
