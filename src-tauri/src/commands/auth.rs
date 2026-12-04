@@ -17,6 +17,7 @@ use crate::proxy::providers::xai_oauth_auth::{XaiOAuthAccount, XaiOAuthError};
 use crate::services::agy_account::AgyAccount;
 use crate::services::claude_account::ClaudeAccount;
 use crate::services::codebuddy_account::CodebuddyAccount;
+use crate::services::provider::agy_direct;
 use crate::services::workbuddy_account::WorkBuddyAccount;
 use crate::store::AppState;
 
@@ -817,6 +818,7 @@ pub async fn auth_set_default_account(
     app: tauri::AppHandle,
     auth_provider: String,
     account_id: String,
+    app_state: State<'_, AppState>,
     copilot_state: State<'_, CopilotAuthState>,
     codex_state: State<'_, CodexOAuthState>,
     xai_state: State<'_, XaiOAuthState>,
@@ -848,12 +850,21 @@ pub async fn auth_set_default_account(
                 .await
                 .map_err(|e| e.to_string())
         }
-        // 切 agy 的全局登录（写钥匙串）
-        AUTH_PROVIDER_AGY_OAUTH => agy_state
-            .0
-            .switch_to(&account_id)
+        AUTH_PROVIDER_AGY_OAUTH => {
+            let state = app_state.inner().clone();
+            let accounts = agy_state.0.clone();
+            let handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let provider_changed = agy_direct::switch_account(&state, &accounts, &account_id)
+                    .map_err(|e| e.to_string())?;
+                if provider_changed {
+                    crate::tray::refresh_tray_menu(&handle);
+                }
+                Ok(())
+            })
             .await
-            .map_err(|e| e.to_string()),
+            .map_err(|e| e.to_string())?
+        }
         // 还原这个账号的那组凭据文件（要求 WorkBuddy 已退出）
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
             run_workbuddy(&workbuddy_state.0, move |manager| {
