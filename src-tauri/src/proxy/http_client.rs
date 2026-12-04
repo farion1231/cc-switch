@@ -27,7 +27,9 @@ static PROXY_STATE: RwLock<ProxyHttpState> = RwLock::new(ProxyHttpState {
 });
 
 /// 不走任何代理的客户端：上游是本机地址（Ollama、LM Studio 等）时使用
-static DIRECT_CLIENT: OnceLock<Client> = OnceLock::new();
+static DIRECT_CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+
+static PROVIDER_CLIENTS: RwLock<Vec<(String, Client)>> = RwLock::new(Vec::new());
 
 /// 不走代理且不跟随重定向的本机直连客户端
 static DIRECT_NO_REDIRECT_CLIENT: OnceLock<Client> = OnceLock::new();
@@ -257,15 +259,46 @@ pub(crate) fn upstream_for_url(url: &str) -> (Option<String>, Client) {
         .unwrap_or_else(|| (None, fallback_client()))
 }
 
-fn direct_client() -> Client {
+pub(crate) fn upstream_for_provider(
+    url: &str,
+    outbound_proxy: Option<&crate::provider::OutboundProxy>,
+) -> Result<(Option<String>, Client), String> {
+    use crate::provider::OutboundProxy;
+
+    if is_loopback_url(url) {
+        return Ok((None, try_direct_client()?));
+    }
+
+    match outbound_proxy {
+        None => Ok(upstream_for_url(url)),
+        Some(OutboundProxy::Direct) => Ok((None, try_direct_client()?)),
+        Some(OutboundProxy::Custom { url }) => {
+            let url = url.trim();
+            let mut clients = PROVIDER_CLIENTS.write().map_err(|e| e.to_string())?;
+            if let Some((_, client)) = clients.iter().find(|(cached, _)| cached == url) {
+                return Ok((Some(url.to_owned()), client.clone()));
+            }
+            let client = build_client(Some(url))?;
+            if clients.len() >= 16 {
+                clients.remove(0);
+            }
+            clients.push((url.to_owned(), client.clone()));
+            Ok((Some(url.to_owned()), client))
+        }
+    }
+}
+
+fn try_direct_client() -> Result<Client, String> {
     DIRECT_CLIENT
-        .get_or_init(|| {
-            base_builder().no_proxy().build().unwrap_or_else(|e| {
-                log::warn!("[GlobalProxy] Failed to build direct client: {e}");
-                Client::new()
-            })
-        })
+        .get_or_init(|| base_builder().no_proxy().build().map_err(|e| e.to_string()))
         .clone()
+}
+
+fn direct_client() -> Client {
+    try_direct_client().unwrap_or_else(|e| {
+        log::warn!("[GlobalProxy] Failed to build direct client: {e}");
+        Client::new()
+    })
 }
 
 /// 地址的主机是不是本机：`localhost`、`*.localhost`、`127.0.0.0/8`、`::1`
@@ -730,6 +763,38 @@ mod tests {
             .await
             .expect("direct client should reach the local server");
         assert_eq!(resp.status().as_u16(), 200);
+    }
+
+    #[tokio::test]
+    async fn provider_proxy_routes_are_independent_for_the_same_upstream() {
+        use crate::provider::OutboundProxy;
+
+        let upstream = "http://provider-proxy-test.invalid/v1/responses";
+        let custom = OutboundProxy::Custom {
+            url: spawn_ok_server(),
+        };
+        let (proxy, client) = upstream_for_provider(upstream, Some(&custom)).unwrap();
+        assert!(proxy.is_some());
+        let response = client
+            .get(upstream)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect("custom route should reach the mock proxy");
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+
+        let (proxy, client) =
+            upstream_for_provider(upstream, Some(&OutboundProxy::Direct)).unwrap();
+        assert!(proxy.is_none());
+        assert!(client
+            .get(upstream)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .is_err());
+
+        let (proxy, _) = upstream_for_provider(upstream, None).unwrap();
+        assert_eq!(proxy, upstream_for_url(upstream).0);
     }
 
     #[test]
