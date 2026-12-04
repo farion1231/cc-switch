@@ -28,7 +28,7 @@ static PROXY_STATE: RwLock<ProxyHttpState> = RwLock::new(ProxyHttpState {
     system_proxy: None,
 });
 
-const TRACK_SYSTEM_PROXY: bool = cfg!(target_os = "macos");
+const TRACK_SYSTEM_PROXY: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 const SYSTEM_PROXY_RECHECK_INTERVAL: Duration = Duration::from_secs(5);
 static SYSTEM_PROXY_CHECK_IN_PROGRESS: Mutex<()> = Mutex::new(());
 
@@ -324,7 +324,7 @@ fn refresh_system_proxy_if_changed() {
 
 /// 读取"跟随系统代理"的结构化解析结果（环境变量优先，系统配置填空）
 fn read_system_proxy_snapshot() -> SystemProxySnapshot {
-    // mut 仅在下方 macOS cfg 块中使用，其他平台不触发 unused_mut
+    // mut 仅在下方 macOS/Windows cfg 块中使用，其他平台不触发 unused_mut
     #[allow(unused_mut)]
     let mut snapshot = env_system_proxy_snapshot();
 
@@ -338,6 +338,20 @@ fn read_system_proxy_snapshot() -> SystemProxySnapshot {
         }
         if snapshot.http.is_none() {
             snapshot.http = system_http;
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let (registry_proxy, registry_no_proxy) = windows_system_proxy_state();
+        if snapshot.http.is_none() {
+            snapshot.http = registry_proxy.clone();
+        }
+        if snapshot.https.is_none() {
+            snapshot.https = registry_proxy;
+        }
+        if snapshot.no_proxy.is_none() {
+            snapshot.no_proxy = registry_no_proxy;
         }
     }
 
@@ -511,6 +525,69 @@ fn host_is_loopback(host: &str) -> bool {
         .parse::<IpAddr>()
         .map(|ip| ip.is_loopback())
         .unwrap_or(false)
+}
+
+/// Windows 的 ProxyServer 同时填充 HTTP 和 HTTPS；ProxyOverride 与
+/// NO_PROXY 共用匹配槽。与 hyper-util 一样，仅从启用的 Internet Settings
+/// 读取这两个值，不解析 PAC 或按协议分段的 ProxyServer。
+#[cfg(target_os = "windows")]
+fn windows_system_proxy_state() -> (Option<String>, Option<String>) {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let Ok(settings) = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+    else {
+        return (None, None);
+    };
+    read_windows_proxy_values(&settings)
+}
+
+#[cfg(target_os = "windows")]
+fn read_windows_proxy_values(settings: &winreg::RegKey) -> (Option<String>, Option<String>) {
+    use std::ffi::OsString;
+    use winreg::enums::{REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ};
+    use winreg::types::FromRegValue;
+
+    let enabled = settings
+        .get_raw_value("ProxyEnable")
+        .ok()
+        .and_then(|value| match value.vtype {
+            REG_DWORD => u32::from_reg_value(&value).ok(),
+            REG_QWORD => u64::from_reg_value(&value).ok()?.try_into().ok(),
+            _ => None,
+        })
+        .unwrap_or(0);
+    if enabled == 0 {
+        return (None, None);
+    }
+
+    let read_string = |name| {
+        let value = settings.get_raw_value(name).ok()?;
+        if !matches!(value.vtype, REG_SZ | REG_EXPAND_SZ) {
+            return None;
+        }
+        OsString::from_reg_value(&value).ok()?.into_string().ok()
+    };
+    let proxy_server = read_string("ProxyServer").filter(|value| !value.is_empty());
+    let no_proxy = read_string("ProxyOverride").and_then(|rules| canonical_windows_bypass(&rules));
+    (proxy_server, no_proxy)
+}
+
+/// 按 hyper-util 的 Windows 规则移除所有 `*.`，再按 NO_PROXY 的分隔符
+/// 和大小写规则生成签名。排序去重只影响快照比较，不改变实际匹配。
+#[cfg(any(target_os = "windows", test))]
+fn canonical_windows_bypass(value: &str) -> Option<String> {
+    let mut entries: Vec<_> = value
+        .replace("*.", "")
+        .split([';', ','])
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    entries.sort_unstable();
+    entries.dedup();
+    (!entries.is_empty()).then(|| entries.join(","))
 }
 
 /// 获取当前代理 URL
@@ -1179,14 +1256,14 @@ mod tests {
         assert_eq!(response.status().as_u16(), 200);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn make_system_proxy_check_due() {
         let mut state = PROXY_STATE.write().unwrap();
         state.system_proxy.as_mut().unwrap().last_checked =
             Instant::now() - SYSTEM_PROXY_RECHECK_INTERVAL;
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     #[serial_test::serial]
     fn test_proxy_accessors_refresh_and_invalidate_shared_clients() {
@@ -1231,7 +1308,7 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     #[serial_test::serial]
     fn test_secondary_clients_are_not_cached_under_a_different_snapshot() {
@@ -1261,7 +1338,7 @@ mod tests {
         assert!(state.https_only.is_some());
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[tokio::test]
     #[serial_test::serial]
     async fn test_throttled_refresh_routes_through_new_system_proxy() {
@@ -1372,5 +1449,103 @@ mod tests {
                 .as_u16(),
             200
         );
+    }
+
+    #[test]
+    fn test_windows_bypass_snapshot_matches_hyper_util_rules() {
+        use hyper_util::client::proxy::matcher::Matcher;
+
+        let rules = " *.*.corp.example ; foo.*.example ; <local> ; 127.* ; 10.0.0.0/8 ";
+        let snapshot = canonical_windows_bypass(rules).unwrap();
+        assert_eq!(
+            canonical_windows_bypass(
+                "10.0.0.0/8,127.*; <local>;FOO.EXAMPLE;corp.example;CORP.example"
+            )
+            .as_deref(),
+            Some(snapshot.as_str())
+        );
+        assert_eq!(canonical_windows_bypass(" ; , ; "), None);
+
+        let hyper_util_rules = rules
+            .split(';')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(",")
+            .replace("*.", "");
+        let original = Matcher::builder()
+            .all("http://127.0.0.1:7890")
+            .no(hyper_util_rules)
+            .build();
+        let canonical = Matcher::builder()
+            .all("http://127.0.0.1:7890")
+            .no(snapshot)
+            .build();
+        for (host, bypassed) in [
+            ("corp.example", true),
+            ("sub.corp.example", true),
+            ("foo.example", true),
+            ("local", false),
+            ("127.0.0.1", false),
+            ("10.0.0.1", true),
+            ("public.example", false),
+        ] {
+            let uri = format!("http://{host}/").parse().unwrap();
+            assert_eq!(original.intercept(&uri).is_none(), bypassed, "{host}");
+            assert_eq!(canonical.intercept(&uri).is_none(), bypassed, "{host}");
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn test_windows_system_proxy_reads_registry_changes() {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+
+        struct RegistryFixture(String);
+
+        impl Drop for RegistryFixture {
+            fn drop(&mut self) {
+                let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.0);
+            }
+        }
+
+        let fixture = RegistryFixture(format!(
+            r"Software\cc-switch-proxy-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let (settings, _) = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(&fixture.0)
+            .unwrap();
+        settings
+            .set_value("ProxyServer", &"127.0.0.1:7890")
+            .unwrap();
+        settings
+            .set_value("ProxyOverride", &"*.corp.example")
+            .unwrap();
+        assert_eq!(read_windows_proxy_values(&settings), (None, None));
+
+        settings.set_value("ProxyEnable", &2_u32).unwrap();
+        assert_eq!(
+            read_windows_proxy_values(&settings),
+            (Some("127.0.0.1:7890".into()), Some("corp.example".into()))
+        );
+
+        settings.set_value("ProxyEnable", &1_u64).unwrap();
+        settings
+            .set_value("ProxyServer", &"127.0.0.1:7891")
+            .unwrap();
+        settings
+            .set_value("ProxyOverride", &"intranet.example")
+            .unwrap();
+        assert_eq!(
+            read_windows_proxy_values(&settings),
+            (
+                Some("127.0.0.1:7891".into()),
+                Some("intranet.example".into())
+            )
+        );
+
+        settings.set_value("ProxyEnable", &0_u32).unwrap();
+        assert_eq!(read_windows_proxy_values(&settings), (None, None));
     }
 }
