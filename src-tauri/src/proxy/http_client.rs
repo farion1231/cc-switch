@@ -145,7 +145,7 @@ fn get_proxy_port() -> u16 {
 ///
 /// # Arguments
 /// * `proxy_url` - 代理 URL，如 `http://127.0.0.1:7890` 或 `socks5://127.0.0.1:1080`
-///   传入 None 或空字符串表示直连
+///   传入 None 或空字符串表示跟随系统代理
 pub fn init(proxy_url: Option<&str>) -> Result<(), String> {
     apply_proxy(proxy_url)
 }
@@ -156,7 +156,7 @@ pub fn init(proxy_url: Option<&str>) -> Result<(), String> {
 /// 用于在持久化之前验证配置的有效性。
 ///
 /// # Arguments
-/// * `proxy_url` - 代理 URL，None 或空字符串表示直连
+/// * `proxy_url` - 代理 URL，None 或空字符串表示跟随系统代理
 ///
 /// # Returns
 /// 验证成功返回 Ok(())，失败返回错误信息
@@ -173,7 +173,7 @@ pub fn validate_proxy(proxy_url: Option<&str>) -> Result<(), String> {
 /// 应在 validate_proxy 成功后调用。
 ///
 /// # Arguments
-/// * `proxy_url` - 代理 URL，None 或空字符串表示直连
+/// * `proxy_url` - 代理 URL，None 或空字符串表示跟随系统代理
 pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
     let effective_url = proxy_url.filter(|s| !s.trim().is_empty());
     // 先取快照再构建。若构建期间配置变了，下次检查仍能识别新的配置。
@@ -200,7 +200,7 @@ pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
         "[GlobalProxy] Applied: {}",
         effective_url
             .map(mask_url)
-            .unwrap_or_else(|| "direct connection".to_string())
+            .unwrap_or_else(|| "system proxy".to_string())
     );
 
     Ok(())
@@ -515,7 +515,7 @@ fn host_is_loopback(host: &str) -> bool {
 
 /// 获取当前代理 URL
 ///
-/// 返回当前配置的代理 URL，None 表示直连。
+/// 返回当前配置的代理 URL，None 表示跟随系统代理。
 pub fn get_current_proxy_url() -> Option<String> {
     PROXY_STATE
         .read()
@@ -558,7 +558,7 @@ fn build_https_only_client(proxy_url: Option<&str>) -> Result<Client, String> {
 fn get_or_init_secondary(slot: SecondarySlot) -> Result<Client, String> {
     refresh_system_proxy_if_changed();
     loop {
-        let (generation, proxy_url) = {
+        let (generation, proxy_url, expected_system_proxy) = {
             let state = PROXY_STATE
                 .read()
                 .map_err(|_| "Failed to read HTTP client state: lock poisoned".to_string())?;
@@ -569,13 +569,29 @@ fn get_or_init_secondary(slot: SecondarySlot) -> Result<Client, String> {
             if let Some(client) = cached {
                 return Ok(client.clone());
             }
-            (state.generation, state.proxy_url.clone())
+            (
+                state.generation,
+                state.proxy_url.clone(),
+                state
+                    .system_proxy
+                    .as_ref()
+                    .map(|tracked| tracked.snapshot.clone()),
+            )
         };
 
+        let matches_shared_snapshot = || {
+            expected_system_proxy
+                .as_ref()
+                .is_none_or(|expected| *expected == read_system_proxy_snapshot())
+        };
+        let matches_before_build = matches_shared_snapshot();
         let client = match slot {
             SecondarySlot::NoRedirect => build_no_redirect_client(proxy_url.as_deref())?,
             SecondarySlot::HttpsOnly => build_https_only_client(proxy_url.as_deref())?,
         };
+        // Keep a freshly built client out of the shared cache if it may use
+        // settings from another snapshot, even if they later change back.
+        let cacheable = matches_before_build && matches_shared_snapshot();
 
         let mut state = PROXY_STATE
             .write()
@@ -583,6 +599,9 @@ fn get_or_init_secondary(slot: SecondarySlot) -> Result<Client, String> {
         if state.generation != generation {
             // 构建期间代理配置已变更：丢弃旧实例并按新配置重试，避免暴露过期客户端或覆写新代际
             continue;
+        }
+        if !cacheable {
+            return Ok(client);
         }
         let target = match slot {
             SecondarySlot::NoRedirect => &mut state.no_redirect,
@@ -1210,6 +1229,36 @@ mod tests {
             drop(upstream_for_url(url));
             assert_eq!(generation(), before.wrapping_add(1));
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[serial_test::serial]
+    fn test_secondary_clients_are_not_cached_under_a_different_snapshot() {
+        let env = test_support::SystemProxyEnv::enter();
+        let original_proxy = "http://127.0.0.1:7890";
+        env.set(Some(original_proxy));
+        apply_proxy(None).unwrap();
+        let before = generation();
+
+        env.set(Some("http://127.0.0.1:7891"));
+        drop(no_redirect().unwrap());
+        drop(https_only().unwrap());
+        {
+            let state = PROXY_STATE.read().unwrap();
+            assert_eq!(state.generation, before);
+            assert!(state.no_redirect.is_none());
+            assert!(state.https_only.is_none());
+        }
+
+        env.set(Some(original_proxy));
+        make_system_proxy_check_due();
+        drop(no_redirect().unwrap());
+        drop(https_only().unwrap());
+        let state = PROXY_STATE.read().unwrap();
+        assert_eq!(state.generation, before);
+        assert!(state.no_redirect.is_some());
+        assert!(state.https_only.is_some());
     }
 
     #[cfg(target_os = "macos")]
