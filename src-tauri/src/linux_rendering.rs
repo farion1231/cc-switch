@@ -5,7 +5,7 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::path::Path;
 
-use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+use webkit2gtk::{HardwareAccelerationPolicy, Settings, SettingsExt, WebViewExt};
 
 const DISABLE_DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
 const DISABLE_COMPOSITING: &str = "WEBKIT_DISABLE_COMPOSITING_MODE";
@@ -84,7 +84,15 @@ pub(crate) fn configure_environment() -> Rendering {
 
 impl Rendering {
     pub(crate) fn supports_transparent_windows(self) -> bool {
-        self == Self::Accelerated && env::var_os(FORCE_SHM).is_some_and(|value| value != "0")
+        if self != Self::Accelerated || env::var_os(FORCE_SHM).is_none_or(|value| value == "0") {
+            return false;
+        }
+        // WebKit checks the shared backing-store transport and GTK GL support
+        // before accepting Always. Probe before building a transparent window,
+        // including in lightweight mode when there is no main WebView.
+        let settings = Settings::new();
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
+        settings.hardware_acceleration_policy() == HardwareAccelerationPolicy::Always
     }
 
     pub(crate) fn configure_webview(self, view: &tauri::Webview) {

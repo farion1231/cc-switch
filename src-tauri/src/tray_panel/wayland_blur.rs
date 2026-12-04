@@ -3,11 +3,11 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
-use gtk::glib::{translate::ToGlibPtr, ObjectExt};
+use gtk::glib::{translate::ToGlibPtr, ObjectExt, WeakRef};
 use gtk::prelude::*;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use super::{style, CardRect};
+use super::{set_wayland_glass, style, CardRect};
 use crate::linux_rendering::Rendering;
 
 const GLOBAL_KEY: &str = "cc-switch-wayland-blur-global";
@@ -142,6 +142,7 @@ static MANAGER_LISTENER: ManagerListener = ManagerListener { capabilities };
 struct BlurGlobal {
     manager: Cell<Option<(u32, NonNull<Proxy>)>>,
     can_blur: Cell<bool>,
+    panel: WeakRef<gtk::ApplicationWindow>,
 }
 
 impl BlurGlobal {
@@ -149,6 +150,19 @@ impl BlurGlobal {
         self.manager
             .get()
             .and_then(|(_, manager)| self.can_blur.get().then_some(manager))
+    }
+
+    fn set_capability(&self, can_blur: bool) {
+        if self.can_blur.replace(can_blur) == can_blur {
+            return;
+        }
+        // Reapply the cached bounds on recovery even if the layout is unchanged.
+        if let Some(widget) = self.panel.upgrade().filter(|widget| widget.is_mapped()) {
+            // SAFETY: The live widget owns the state installed by attach().
+            if let Some(panel) = unsafe { widget.data::<Rc<PanelBlur>>(PANEL_KEY) } {
+                unsafe { panel.as_ref() }.sync(&widget);
+            }
+        }
     }
 
     fn discover(display: &gtk::gdk::Display) -> Option<Box<Self>> {
@@ -195,7 +209,7 @@ impl BlurGlobal {
         Some(global)
     }
 
-    fn for_display(display: &gtk::gdk::Display) -> Option<NonNull<Proxy>> {
+    fn for_display(display: &gtk::gdk::Display) -> Option<NonNull<Self>> {
         if display.is_closed() || display.type_().name() != "GdkWaylandDisplay" {
             return None;
         }
@@ -205,10 +219,8 @@ impl BlurGlobal {
             if display.data::<Box<BlurGlobal>>(GLOBAL_KEY).is_none() {
                 display.set_data(GLOBAL_KEY, Self::discover(display)?);
             }
-            display
-                .data::<Box<BlurGlobal>>(GLOBAL_KEY)?
-                .as_ref()
-                .manager()
+            let global = display.data::<Box<BlurGlobal>>(GLOBAL_KEY)?.as_ref();
+            Some(NonNull::from(global.as_ref()))
         }
     }
 }
@@ -251,16 +263,14 @@ unsafe extern "C" fn registry_global(
 unsafe extern "C" fn registry_remove(data: *mut c_void, _: *mut Proxy, name: u32) {
     let global = &*data.cast::<BlurGlobal>();
     if let Some((_, manager)) = global.manager.get().filter(|&(id, _)| id == name) {
-        global.can_blur.set(false);
         global.manager.set(None);
         destroy(manager);
+        global.set_capability(false);
     }
 }
 
 unsafe extern "C" fn capabilities(data: *mut c_void, _: *mut Proxy, flags: u32) {
-    (&*data.cast::<BlurGlobal>())
-        .can_blur
-        .set(flags & BLUR_CAPABILITY != 0);
+    (&*data.cast::<BlurGlobal>()).set_capability(flags & BLUR_CAPABILITY != 0);
 }
 
 unsafe fn destroy(proxy: NonNull<Proxy>) {
@@ -337,30 +347,37 @@ impl Bounds {
     }
 }
 
-#[derive(Default)]
 struct PanelBlur {
+    app: AppHandle,
     effect: Cell<Option<NonNull<Proxy>>>,
     bounds: Cell<Option<Bounds>>,
 }
 
 impl PanelBlur {
-    fn apply(&self, widget: &gtk::ApplicationWindow) {
-        if !widget.is_mapped() {
-            return;
+    fn sync(&self, widget: &gtk::ApplicationWindow) {
+        if widget.is_mapped() {
+            set_wayland_glass(&self.app, self.apply(widget));
         }
+    }
+
+    fn apply(&self, widget: &gtk::ApplicationWindow) -> bool {
         let Some(window) = widget.window() else {
-            return;
+            return false;
         };
         let display = gtk::prelude::WidgetExt::display(widget);
-        let Some(manager) = BlurGlobal::for_display(&display) else {
-            return;
+        // SAFETY: The display owns the listener state while we use it.
+        let Some(manager) = BlurGlobal::for_display(&display)
+            .and_then(|global| unsafe { global.as_ref() }.manager())
+        else {
+            return false;
         };
+        let bounds = self.bounds.get();
         // SAFETY: GTK owns the currently mapped wl_surface. Requests are sent on
         // its thread and the effect is released synchronously when GTK unmaps it.
         unsafe {
             let surface = gdk_wayland_window_get_wl_surface(window.to_glib_none().0);
             if surface.is_null() {
-                return;
+                return false;
             }
             let effect = self.effect.get().or_else(|| {
                 let effect = NonNull::new(wl_proxy_marshal_flags(
@@ -375,9 +392,9 @@ impl PanelBlur {
                 self.effect.set(effect);
                 effect
             });
-            let Some(effect) = effect else { return };
+            let Some(effect) = effect else { return false };
             let mut region = None;
-            if let Some(bounds) = self.bounds.get() {
+            if let Some(bounds) = bounds {
                 let compositor = gdk_wayland_display_get_wl_compositor(display.to_glib_none().0);
                 let version = wl_proxy_get_version(compositor);
                 region = NonNull::new(wl_proxy_marshal_flags(
@@ -388,7 +405,7 @@ impl PanelBlur {
                     0,
                     ptr::null_mut::<Proxy>(),
                 ));
-                let Some(region) = region else { return };
+                let Some(region) = region else { return false };
                 bounds.rounded(|x, y, width, height| {
                     wl_proxy_marshal_flags(
                         region.as_ptr(),
@@ -417,6 +434,7 @@ impl PanelBlur {
         }
         // The region is double-buffered; GTK commits the surface on redraw.
         widget.queue_draw();
+        bounds.is_some()
     }
 
     fn unmap(&self, widget: &gtk::ApplicationWindow) {
@@ -433,13 +451,16 @@ impl PanelBlur {
 }
 
 pub(super) fn supports_blur(app: &AppHandle) -> bool {
-    app.try_state::<Rendering>()
-        .is_some_and(|rendering| rendering.supports_transparent_windows())
-        && gtk::is_initialized_main_thread()
+    gtk::is_initialized_main_thread()
         && gtk::gdk::Display::default().is_some_and(|display| {
             display.default_screen().rgba_visual().is_some()
-                && BlurGlobal::for_display(&display).is_some()
+                && BlurGlobal::for_display(&display)
+                    // SAFETY: The display owns the listener state while we use it.
+                    .is_some_and(|global| unsafe { global.as_ref() }.manager().is_some())
         })
+        && app
+            .try_state::<Rendering>()
+            .is_some_and(|rendering| rendering.supports_transparent_windows())
 }
 
 pub(super) fn attach(window: &WebviewWindow) {
@@ -449,24 +470,26 @@ pub(super) fn attach(window: &WebviewWindow) {
     let Ok(widget) = window.gtk_window() else {
         return;
     };
-    let panel = Rc::new(PanelBlur::default());
-    // SAFETY: This private key is only used for the blur state on this widget.
-    unsafe { widget.set_data(PANEL_KEY, panel.clone()) };
+    let display = gtk::prelude::WidgetExt::display(&widget);
+    let Some(global) = BlurGlobal::for_display(&display) else {
+        return;
+    };
+    let panel = Rc::new(PanelBlur {
+        app: window.app_handle().clone(),
+        effect: Cell::default(),
+        bounds: Cell::default(),
+    });
+    // SAFETY: The display owns the listener state. This private key is only
+    // used for the blur state on this widget.
+    unsafe {
+        global.as_ref().panel.set(Some(&widget));
+        widget.set_data(PANEL_KEY, panel.clone());
+    }
     let on_map = panel.clone();
-    widget.connect_map(move |widget| on_map.apply(widget));
+    widget.connect_map(move |widget| on_map.sync(widget));
     let on_unmap = panel.clone();
     widget.connect_unmap(move |widget| on_unmap.unmap(widget));
     widget.connect_destroy(move |widget| panel.unmap(widget));
-}
-
-pub(super) fn enabled(window: &WebviewWindow) -> bool {
-    gtk::is_initialized_main_thread()
-        && window.gtk_window().is_ok_and(|widget| {
-            // SAFETY: The private key, if present, contains a live panel state.
-            let attached = unsafe { widget.data::<Rc<PanelBlur>>(PANEL_KEY).is_some() };
-            attached
-                && BlurGlobal::for_display(&gtk::prelude::WidgetExt::display(&widget)).is_some()
-        })
 }
 
 pub(super) fn apply(window: &WebviewWindow, cards: &[CardRect]) {
@@ -481,7 +504,7 @@ pub(super) fn apply(window: &WebviewWindow, cards: &[CardRect]) {
         let panel = unsafe { panel.as_ref() };
         let bounds = Bounds::from_cards(cards);
         if panel.bounds.replace(bounds) != bounds {
-            panel.apply(&widget);
+            panel.sync(&widget);
         }
     }
 }

@@ -37,6 +37,8 @@ pub fn uses_native_menu() -> bool {
 
 /// 弹出前发给面板：带上这次的方位，前端据此排版后回报尺寸（`tray_panel_layout`）。
 const SHOW_EVENT: &str = "tray-panel-show";
+#[cfg(target_os = "linux")]
+const GLASS_EVENT: &str = "tray-panel-glass";
 /// 收起时发给面板：让隐藏态下的用量页暂停定时轮询。
 const HIDE_EVENT: &str = "tray-panel-hide";
 /// 托盘状态变了（切换、额度、问题区），面板重新取数据。
@@ -542,15 +544,6 @@ fn show_at(app: &AppHandle, window: &WebviewWindow, icon: (f64, f64, f64, f64)) 
         scale,
         PanelTexts::current(),
     );
-    #[cfg(target_os = "linux")]
-    let placement = PanelPlacement {
-        glass: if wayland_blur::enabled(window) {
-            "wayland-blur"
-        } else {
-            style::GLASS
-        },
-        ..placement
-    };
     *ANCHOR.lock_recover() = Some(Anchor {
         x,
         y,
@@ -582,6 +575,36 @@ fn show_at(app: &AppHandle, window: &WebviewWindow, icon: (f64, f64, f64, f64)) 
         crate::tray::refresh_all_usage_in_tray(&app).await;
         crate::tray::refresh_panel_provider_usage(&app).await;
     });
+}
+
+#[cfg(target_os = "linux")]
+fn set_wayland_glass(app: &AppHandle, enabled: bool) {
+    #[derive(Clone, Serialize)]
+    struct GlassUpdate {
+        seq: u64,
+        glass: &'static str,
+    }
+
+    let glass = if enabled {
+        "wayland-blur"
+    } else {
+        style::GLASS
+    };
+    let update = {
+        let mut anchor = ANCHOR.lock_recover();
+        let Some(anchor) = anchor.as_mut() else {
+            return;
+        };
+        if anchor.placement.glass == glass {
+            return;
+        }
+        anchor.placement.glass = glass;
+        GlassUpdate {
+            seq: anchor.placement.seq,
+            glass,
+        }
+    };
+    let _ = app.emit_to(PANEL_LABEL, GLASS_EVENT, update);
 }
 
 /// 点托盘图标：开着就关，关着就在图标旁弹出。`rect` 是点击事件带的图标矩形。
