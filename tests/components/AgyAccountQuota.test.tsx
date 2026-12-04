@@ -1446,4 +1446,251 @@ describe("AgyAccountQuota", () => {
     expect(screen.queryByText("stale failure")).not.toBeInTheDocument();
     expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
   });
+
+  it("does not toast stale not_found or error when a manual refresh is cancelled mid-flight", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
+
+    let resolveCancelledNotFound!: (quota: AgyAccountQuotaResult) => void;
+    let resolveCancelledError!: (quota: AgyAccountQuotaResult) => void;
+    let resolveCancelledNonRevert!: (quota: AgyAccountQuotaResult) => void;
+    mocks.getAgyAccountQuota
+      .mockResolvedValueOnce(NOT_FOUND_QUOTA)
+      .mockImplementationOnce(
+        () =>
+          new Promise<AgyAccountQuotaResult>((resolve) => {
+            resolveCancelledNotFound = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new Error("previous timeout"))
+      .mockImplementationOnce(
+        () =>
+          new Promise<AgyAccountQuotaResult>((resolve) => {
+            resolveCancelledError = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<AgyAccountQuotaResult>((resolve) => {
+            resolveCancelledNonRevert = resolve;
+          }),
+      );
+
+    const client = newClient();
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(client),
+    });
+
+    expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
+    const refreshButton = screen.getByRole("button", {
+      name: "刷新 a@example.com 的额度",
+    });
+
+    // 1. 先产生一次 cached not_found，再点刷新并在途取消（revert: true）
+    fireEvent.click(refreshButton);
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledTimes(1));
+    mocks.toastError.mockClear();
+
+    fireEvent.click(refreshButton);
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2),
+    );
+    await act(async () => {
+      await client.cancelQueries({ queryKey: ["agy_oauth", "quota", "a"] });
+      resolveCancelledNotFound(makeQuota());
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(refreshButton).toHaveAttribute("aria-busy", "false"),
+    );
+    expect(mocks.toastError).not.toHaveBeenCalled();
+
+    // 2. 先产生一次 reject error，再点刷新并在途取消（revert: true）
+    fireEvent.click(refreshButton);
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(zh.quota.failed, {
+        description: "previous timeout",
+      }),
+    );
+    mocks.toastError.mockClear();
+
+    fireEvent.click(refreshButton);
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(4),
+    );
+    await act(async () => {
+      await client.cancelQueries({ queryKey: ["agy_oauth", "quota", "a"] });
+      resolveCancelledError(makeQuota());
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(refreshButton).toHaveAttribute("aria-busy", "false"),
+    );
+    expect(mocks.toastError).not.toHaveBeenCalled();
+
+    // 3. 非回滚取消（revert: false）也不应弹 CancelledError toast
+    fireEvent.click(refreshButton);
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(5),
+    );
+    await act(async () => {
+      await client.cancelQueries(
+        { queryKey: ["agy_oauth", "quota", "a"] },
+        { revert: false },
+      );
+      resolveCancelledNonRevert(makeQuota());
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(refreshButton).toHaveAttribute("aria-busy", "false"),
+    );
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it("prefers a newer disk last_quota snapshot over an older cached live quota in Auth Center", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    const olderCached = makeQuota({
+      tiers: [
+        { name: "agy_gemini_five_hour", utilization: 30, resetsAt: null },
+      ],
+      queriedAt: Date.now() - 30 * 60 * 1000,
+    });
+    const newerDiskSnapshot = makeQuota({
+      tiers: [
+        { name: "agy_gemini_five_hour", utilization: 60, resetsAt: null },
+      ],
+      queriedAt: Date.now() - 2 * 60 * 1000,
+    });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(newerDiskSnapshot);
+
+    const client = newClient();
+    // 模拟之前在本页缓存过旧 live 额度，而托盘或未绑号卡片之后在磁盘更新了更新的 last_quota
+    client.setQueryData(["agy_oauth", "quota", "a"], olderCached);
+
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(client),
+    });
+
+    expect(await screen.findByText("剩余 40%")).toBeInTheDocument();
+    expect(screen.getByText("2 分钟前")).toBeInTheDocument();
+    expect(screen.queryByText("剩余 70%")).not.toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+  });
+
+  it("does not let an older or empty-tiers live response overwrite a newer last_quota snapshot in cache", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    const newerSnapshot = makeQuota({
+      tiers: [
+        { name: "agy_gemini_five_hour", utilization: 40, resetsAt: null },
+      ],
+      queriedAt: Date.now() - 2 * 60 * 1000,
+    });
+    const olderLive = makeQuota({
+      tiers: [
+        { name: "agy_gemini_five_hour", utilization: 10, resetsAt: null },
+      ],
+      queriedAt: Date.now() - 20 * 60 * 1000,
+    });
+    const emptyTiersLive = makeQuota({
+      tiers: [],
+      queriedAt: Date.now(),
+    });
+    mocks.getAgyAccountQuota
+      .mockResolvedValueOnce(olderLive)
+      .mockResolvedValueOnce(emptyTiersLive);
+
+    let latestRefetch!: () => Promise<unknown>;
+    function Observer() {
+      const q = useAgyAccountQuota("a");
+      latestRefetch = q.refetch;
+      return <span>{q.data?.success ? "ok" : "pending"}</span>;
+    }
+
+    const client = newClient();
+    client.setQueryData(["agy_oauth", "last_quota", "a"], newerSnapshot);
+    render(<Observer />, { wrapper: wrapperFor(client) });
+
+    expect(await screen.findByText("ok")).toBeInTheDocument();
+    expect(client.getQueryData(["agy_oauth", "last_quota", "a"])).toEqual(
+      newerSnapshot,
+    );
+
+    await act(async () => {
+      await latestRefetch();
+    });
+    expect(client.getQueryData(["agy_oauth", "last_quota", "a"])).toEqual(
+      newerSnapshot,
+    );
+  });
+
+  it("toasts on manual refresh failure within keep-last-good window even without last_quota, and avoids toast when inline error is shown", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+    mocks.getAgyAccountQuota
+      .mockRejectedValueOnce(new Error("Antigravity quota query timed out"))
+      .mockResolvedValueOnce({
+        ...makeQuota(),
+        success: false,
+        tiers: [],
+        error: "API error (HTTP 500)",
+        queriedAt: null,
+      })
+      .mockResolvedValueOnce({
+        ...makeQuota(),
+        success: false,
+        tiers: [],
+        error: "agy exited unexpectedly",
+        queriedAt: null,
+      });
+
+    const client = newClient();
+    // 直接预置 live 缓存但磁盘 last_quota 为空，模拟 keep-last-good 仍在窗口内保留旧条的场景
+    client.setQueryData(
+      ["agy_oauth", "quota", "a"],
+      makeQuota({
+        tiers: [
+          { name: "agy_gemini_five_hour", utilization: 25, resetsAt: null },
+        ],
+      }),
+    );
+
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(client),
+    });
+
+    expect(await screen.findByText("剩余 75%")).toBeInTheDocument();
+    const refreshButton = screen.getByRole("button", {
+      name: "刷新 a@example.com 的额度",
+    });
+
+    // 1. 窗口内 reject：UI 保留旧条（无行内报错），必须弹 toast 提示失败
+    fireEvent.click(refreshButton);
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(zh.quota.failed, {
+        description: "Antigravity quota query timed out",
+      }),
+    );
+    expect(screen.getByText("剩余 75%")).toBeInTheDocument();
+    expect(screen.queryByText(zh.quota.failed)).not.toBeInTheDocument();
+
+    // 2. 窗口内瞬时 5xx：UI 仍保留旧条，必须弹 toast
+    mocks.toastError.mockClear();
+    fireEvent.click(refreshButton);
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(zh.quota.failed, {
+        description: "API error (HTTP 500)",
+      }),
+    );
+    expect(screen.getByText("剩余 75%")).toBeInTheDocument();
+    expect(screen.queryByText(zh.quota.failed)).not.toBeInTheDocument();
+
+    // 3. 确定性失败且无 last_quota：UI 直接显示行内报错，不重复弹 toast
+    mocks.toastError.mockClear();
+    fireEvent.click(refreshButton);
+    expect(
+      await screen.findByText("agy exited unexpectedly"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(zh.quota.failed)).toBeInTheDocument();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
 });
