@@ -4,6 +4,7 @@
   "bundle": {
     "linux": {
       "deb": {
+        "depends": ["libssl3t64 | libssl3"],
         "desktopTemplate": "desktop/cc-switch.desktop.hbs"
       },
       "rpm": {
