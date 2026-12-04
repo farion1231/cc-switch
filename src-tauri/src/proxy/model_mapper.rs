@@ -217,6 +217,136 @@ pub fn strip_one_m_suffix_for_upstream_from_body(mut body: Value) -> Value {
     body
 }
 
+/// Claude `/v1/messages` 是否应把响应中的 `model` 字段回写为客户端可见的请求模型。
+pub fn should_force_response_model_for_app(app_type: &crate::app_config::AppType) -> bool {
+    matches!(
+        app_type,
+        crate::app_config::AppType::Claude | crate::app_config::AppType::ClaudeDesktop
+    )
+}
+
+/// 返回本次请求应当回写到 Claude 响应中的客户端模型名；不适用或缺失/无效时返回 `None`。
+pub fn force_response_model_for_request<'a>(
+    app_type: &crate::app_config::AppType,
+    request_model: &'a str,
+) -> Option<&'a str> {
+    if !should_force_response_model_for_app(app_type) {
+        return None;
+    }
+    let trimmed = request_model.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("unknown") {
+        return None;
+    }
+    Some(trimmed)
+}
+
+/// 把 Anthropic 形态响应 JSON 中的 `model` 字段改写为 `client_model`。
+///
+/// 改写的路径（存在时）：
+/// - 顶层 `model`
+/// - `message.model`（SSE `message_start` 或嵌套 message 对象）
+///
+/// 任一字段被修改时返回 `true`。
+pub fn rewrite_anthropic_response_model(json: &mut Value, client_model: &str) -> bool {
+    let client_model = client_model.trim();
+    if client_model.is_empty() || client_model.eq_ignore_ascii_case("unknown") {
+        return false;
+    }
+
+    let mut changed = false;
+
+    if let Some(model) = json.get("model").and_then(Value::as_str) {
+        if model != client_model {
+            json["model"] = Value::String(client_model.to_string());
+            changed = true;
+        }
+    }
+
+    if let Some(message) = json.get_mut("message") {
+        if let Some(model) = message.get("model").and_then(Value::as_str) {
+            if model != client_model {
+                message["model"] = Value::String(client_model.to_string());
+                changed = true;
+            }
+        }
+    }
+
+    changed
+}
+
+/// 改写单个 SSE 事件块（不含尾部空行）内的 `model` 字段。
+///
+/// 按 SSE 规范合并同一事件块内的全部 `data:` 行后再解析 JSON，从而同时兼容单行与
+/// 多行拆分的 `data:` 负载；非 JSON 的 data 行与控制字段原样保留。
+pub fn rewrite_anthropic_sse_event_block(event_text: &str, client_model: &str) -> String {
+    let client_model = client_model.trim();
+    if client_model.is_empty()
+        || client_model.eq_ignore_ascii_case("unknown")
+        || !event_text.contains("\"model\"")
+    {
+        return event_text.to_string();
+    }
+
+    let lines = super::sse::split_sse_lines(event_text);
+    let mut data_payloads: Vec<&str> = Vec::new();
+    let mut first_data_prefix: Option<&str> = None;
+
+    for &line in &lines {
+        if let Some(rest) = line.strip_prefix("data:") {
+            let (prefix, payload) = if let Some(after_space) = rest.strip_prefix(' ') {
+                ("data: ", after_space)
+            } else {
+                ("data:", rest)
+            };
+            if first_data_prefix.is_none() {
+                first_data_prefix = Some(prefix);
+            }
+            data_payloads.push(payload);
+        }
+    }
+
+    let Some(first_prefix) = first_data_prefix else {
+        return event_text.to_string();
+    };
+
+    let joined_owned;
+    let joined: &str = if data_payloads.len() == 1 {
+        data_payloads[0]
+    } else {
+        joined_owned = data_payloads.join("\n");
+        &joined_owned
+    };
+
+    let trimmed = joined.trim();
+    if trimmed.is_empty() || trimmed == "[DONE]" || !trimmed.starts_with('{') {
+        return event_text.to_string();
+    }
+
+    let Ok(mut json) = serde_json::from_str::<Value>(trimmed) else {
+        return event_text.to_string();
+    };
+    if !rewrite_anthropic_response_model(&mut json, client_model) {
+        return event_text.to_string();
+    }
+    let Ok(rewritten) = serde_json::to_string(&json) else {
+        return event_text.to_string();
+    };
+
+    let mut out_lines = Vec::with_capacity(lines.len());
+    let mut emitted_data = false;
+    for line in lines {
+        if line.starts_with("data:") {
+            if !emitted_data {
+                out_lines.push(format!("{first_prefix}{rewritten}"));
+                emitted_data = true;
+            }
+        } else {
+            out_lines.push(line.to_string());
+        }
+    }
+    out_lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,6 +540,113 @@ mod tests {
         assert_eq!(
             strip_one_m_suffix_for_upstream_from_body(mapped)["model"],
             "deepseek-v4-pro"
+        );
+    }
+
+    #[test]
+    fn rewrite_response_model_updates_top_level_and_message() {
+        let mut json = json!({
+            "id": "msg_1",
+            "model": "grok-4.5-build-free",
+            "content": [
+                {
+                    "type": "thinking",
+                    "thinking": "step by step",
+                    "signature": "sig_abc123"
+                },
+                {
+                    "type": "text",
+                    "text": "hello"
+                }
+            ],
+            "message": {
+                "id": "msg_1",
+                "model": "grok-4.5-build-free",
+                "role": "assistant",
+                "content": []
+            }
+        });
+        assert!(rewrite_anthropic_response_model(
+            &mut json,
+            "claude-fable-5"
+        ));
+        assert_eq!(json["model"], "claude-fable-5");
+        assert_eq!(json["message"]["model"], "claude-fable-5");
+        assert_eq!(json["content"][0]["signature"], "sig_abc123");
+    }
+
+    #[test]
+    fn rewrite_response_model_noop_when_already_client_model_or_invalid() {
+        let mut json = json!({"model": "claude-fable-5"});
+        assert!(!rewrite_anthropic_response_model(
+            &mut json,
+            "claude-fable-5"
+        ));
+        assert!(!rewrite_anthropic_response_model(&mut json, ""));
+        assert!(!rewrite_anthropic_response_model(&mut json, "   "));
+        assert!(!rewrite_anthropic_response_model(&mut json, "unknown"));
+        assert!(!rewrite_anthropic_response_model(&mut json, "UNKNOWN"));
+        assert_eq!(json["model"], "claude-fable-5");
+    }
+
+    #[test]
+    fn rewrite_sse_event_rewrites_message_start_and_preserves_other_events() {
+        let event = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"grok-4.5-build-free\",\"content\":[]}}";
+        let out = rewrite_anthropic_sse_event_block(event, "claude-fable-5");
+        assert!(out.contains("\"model\":\"claude-fable-5\""));
+        assert!(!out.contains("grok-4.5-build-free"));
+        assert!(out.starts_with("event: message_start\ndata: "));
+
+        // 非 JSON 与不含 model 字段的 thinking delta 原样保留
+        let ping = "event: ping\ndata: {not-json}";
+        assert_eq!(
+            rewrite_anthropic_sse_event_block(ping, "claude-fable-5"),
+            ping
+        );
+
+        let thinking = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig_xyz\"}}";
+        assert_eq!(
+            rewrite_anthropic_sse_event_block(thinking, "claude-fable-5"),
+            thinking
+        );
+
+        // 多行拆分的 data: 负载与裸 CR 行尾都能正确合并改写
+        let multiline = "event: message_start\ndata: {\"type\":\"message_start\",\ndata: \"message\":{\"id\":\"m2\",\"model\":\"grok-4.5-build-free\"}}";
+        let multiline_out = rewrite_anthropic_sse_event_block(multiline, "claude-fable-5");
+        assert!(multiline_out.contains("\"model\":\"claude-fable-5\""));
+        assert!(!multiline_out.contains("grok-4.5-build-free"));
+        assert_eq!(multiline_out.lines().count(), 2);
+
+        let bare_cr = "event: message_start\rdata: {\"type\":\"message_start\",\"message\":{\"id\":\"m3\",\"model\":\"grok-4.5-build-free\"}}";
+        let bare_cr_out = rewrite_anthropic_sse_event_block(bare_cr, "claude-fable-5");
+        assert!(bare_cr_out.contains("\"model\":\"claude-fable-5\""));
+        assert!(!bare_cr_out.contains("grok-4.5-build-free"));
+    }
+
+    #[test]
+    fn force_response_model_applies_only_to_claude_apps_with_valid_model() {
+        assert_eq!(
+            force_response_model_for_request(&crate::app_config::AppType::Claude, "claude-fable-5"),
+            Some("claude-fable-5")
+        );
+        assert_eq!(
+            force_response_model_for_request(
+                &crate::app_config::AppType::ClaudeDesktop,
+                " claude-fable-5 "
+            ),
+            Some("claude-fable-5")
+        );
+        assert_eq!(
+            force_response_model_for_request(&crate::app_config::AppType::Claude, "unknown"),
+            None
+        );
+        assert_eq!(
+            force_response_model_for_request(&crate::app_config::AppType::Claude, "  "),
+            None
+        );
+        assert_eq!(
+            force_response_model_for_request(&crate::app_config::AppType::Codex, "claude-fable-5"),
+            None
         );
     }
 }

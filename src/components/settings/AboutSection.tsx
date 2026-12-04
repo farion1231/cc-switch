@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Github,
   Globe,
+  GraduationCap,
   Info,
   Loader2,
   RefreshCw,
@@ -22,6 +23,7 @@ import { useUpdate } from "@/contexts/UpdateContext";
 import { Badge } from "@/components/ui/badge";
 import { WhatsNewDialog } from "@/components/WhatsNewDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { startOnboardingTour } from "@/lib/onboardingTour";
 import { WHATS_NEW_ENTRIES, entriesUpTo } from "@/lib/whatsNew";
 import ccswitchLogo from "@/assets/icons/logo.svg";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -420,6 +422,15 @@ export function AboutSection({
             {t("whatsNew.recentTitle")}
           </Button>
         )}
+        <Button
+          type="button"
+          variant="neutral"
+          size="compact"
+          onClick={startOnboardingTour}
+        >
+          <GraduationCap className="h-3.5 w-3.5" />
+          {t("tutorial.open")}
+        </Button>
         <Button
           type="button"
           variant="neutral"

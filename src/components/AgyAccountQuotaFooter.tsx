@@ -1,8 +1,12 @@
-import React from "react";
-import { useQuery } from "@tanstack/react-query";
+import React, { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useAgyAccountQuota } from "@/lib/query/subscription";
-import { authGetStatus, type ManagedAuthStatus } from "@/lib/api/auth";
+import {
+  agyAuthStatusQuery,
+  syncAgyLoginOnWindowFocus,
+  useAgyAccountQuota,
+} from "@/lib/query/subscription";
+import { subscribeWindowFocus } from "@/lib/windowActivity";
 import { toast } from "@/lib/toast";
 import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
@@ -28,12 +32,14 @@ const AgyAccountQuotaFooter: React.FC<AgyAccountQuotaFooterProps> = ({
 }) => {
   const { t } = useTranslation();
   const display = useQuotaDisplay();
+  const queryClient = useQueryClient();
   // 和授权中心共用同一份账号状态缓存：default_account_id 就是 agy 现在登着的号
-  const { data: authStatus } = useQuery<ManagedAuthStatus>({
-    queryKey: ["managed-auth-status", "agy_oauth"],
-    queryFn: () => authGetStatus("agy_oauth"),
-    staleTime: 30000,
-  });
+  const { data: authStatus } = useQuery(agyAuthStatusQuery);
+  useEffect(
+    () =>
+      subscribeWindowFocus(() => void syncAgyLoginOnWindowFocus(queryClient)),
+    [queryClient],
+  );
   const notCurrent =
     authStatus != null && authStatus.default_account_id !== accountId;
   const {

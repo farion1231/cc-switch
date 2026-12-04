@@ -66,6 +66,23 @@ fn merge_settings_for_save(
     incoming
 }
 
+/// 尽力而为：某一项写不进去只记日志，下次开关或编辑时还会再写。
+fn reproject_qoder_edition(state: &crate::store::AppState) {
+    if let Err(err) = crate::mcp::qoder::sync_enabled(state) {
+        log::warn!("切换 Qoder 版本后写入 MCP 失败: {err}");
+    }
+    if let Err(err) =
+        crate::services::SkillService::sync_to_app(&state.db, &crate::app_config::AppType::Qoder)
+    {
+        log::warn!("切换 Qoder 版本后写入 Skills 失败: {err:#}");
+    }
+    if let Err(err) =
+        crate::services::PromptService::sync_to_live(state, crate::app_config::AppType::Qoder)
+    {
+        log::warn!("切换 Qoder 版本后写入提示词失败: {err}");
+    }
+}
+
 #[tauri::command]
 pub async fn get_settings() -> Result<crate::settings::AppSettings, String> {
     Ok(crate::settings::get_settings_for_frontend())
@@ -91,11 +108,15 @@ pub async fn save_settings(
             != existing.codex_stack_subagent_reasoning_effort
         || merged.codex_stack_auto_review_model != existing.codex_stack_auto_review_model;
     let tray_style_changed = merged.native_tray_menu != existing.native_tray_menu;
+    let visible_apps_changed = merged.visible_apps.clone().unwrap_or_default()
+        != existing.visible_apps.clone().unwrap_or_default();
     let auto_update_disabled = existing.auto_update_enabled && !merged.auto_update_enabled;
     let without_login_changed =
         merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;
     let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
         != existing.preserve_codex_official_auth_on_switch;
+    let qoder_edition_changed =
+        crate::qoder_config::edition_for(&merged) != crate::qoder_config::edition_for(&existing);
     let next_copilot_vscode = merged.copilot_vscode.clone();
     let previous_copilot_vscode = existing.copilot_vscode.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -108,9 +129,18 @@ pub async fn save_settings(
     .await
     .map_err(|error| format!("Settings save task failed: {error}"))??;
 
+    // Qoder 只写选中的那个版本：换了版本就把 MCP、Skills、提示词重新写进新版本的目录。
+    if qoder_edition_changed {
+        reproject_qoder_edition(state.inner());
+    }
+
     // 原生托盘菜单 / 托盘面板当场切换，不用重启。
     if tray_style_changed {
         crate::tray::apply_tray_style(&app);
+    } else if visible_apps_changed {
+        // 托盘只列应用页里开着的应用：不管从哪条路径保存（侧栏「从侧栏隐藏」不会再调
+        // update_tray_menu），开关一变就重建托盘。
+        crate::tray::refresh_tray_menu(&app);
     }
 
     // 关闭自动更新时立即释放内存里已下载的安装包字节，避免几十 MB 常驻进程。

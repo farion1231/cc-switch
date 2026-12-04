@@ -184,7 +184,7 @@ pub(crate) fn reset_test_env() {
 
 /// 服务端按版本过滤列表：报低了少模型（`0.60.0` 返回 0 条），报高了会列出本机驱动不了的
 /// 模型。拿不到版本就不请求，不编一个默认值。
-fn usable_version(version: &str) -> bool {
+pub(crate) fn usable_version(version: &str) -> bool {
     let version = version.trim();
     let core = version.split(['-', '+']).next().unwrap_or_default();
     !core.is_empty()
@@ -211,7 +211,7 @@ fn newest_codex_version(path: Option<String>, others: Vec<String>) -> Option<Str
 
 /// 按 semver 比较 Codex 版本：先比数字段，同一版本的预发布（`-alpha.2`）比正式版旧，
 /// 预发布之间逐段比（数字段按数值）。`+` 之后的构建信息不参与比较。
-fn compare_versions(a: &str, b: &str) -> CmpOrdering {
+pub(crate) fn compare_versions(a: &str, b: &str) -> CmpOrdering {
     fn split(version: &str) -> (Vec<u64>, Option<&str>) {
         let version = version.split('+').next().unwrap_or_default();
         let (core, pre) = match version.split_once('-') {
