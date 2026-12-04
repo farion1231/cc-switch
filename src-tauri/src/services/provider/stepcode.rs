@@ -204,6 +204,7 @@ pub(super) fn update(
     state: &AppState,
     orig_id: Option<&str>,
     mut p: Provider,
+    editor_base: Option<&Value>,
 ) -> Result<bool, AppError> {
     let _guard = lock_stepcode(state);
     if orig_id.is_some_and(|id| id != p.id) {
@@ -220,7 +221,7 @@ pub(super) fn update(
         return save_ok(state, &p);
     }
     align_native_display_name(&mut p);
-    let ch = Change::ReplaceIfPresent(Some(&existing.settings_config));
+    let ch = Change::ReplaceIfPresent(Some(editor_base.unwrap_or(&existing.settings_config)));
     cfg::change_and_commit(&p.id, Some(&p.settings_config), ch, |_| save_ok(state, &p))
 }
 
@@ -439,16 +440,30 @@ mod tests {
 
         let mut stale = base.clone();
         stale.settings_config["models"][0]["id"] = json!("model-b");
-        let err = update(&s, Some("t"), stale).unwrap_err();
+        let err = update(&s, Some("t"), stale.clone(), None).unwrap_err();
         assert!(matches!(err, AppError::Conflict(k) if k == "stepcode.errors.externalChange"));
         assert!(live()["t"]["apiKey"] == "sk-rotated-outside");
 
         let mut fresh = list(&s).unwrap()["t"].clone();
+        let err = Svc::update_from_editor(
+            &s,
+            APP,
+            Some("t"),
+            stale,
+            Some(super::super::EditorSave {
+                base: base.settings_config.clone(),
+                draft: None,
+                on_conflict: Default::default(),
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(err, AppError::Conflict(k) if k == "stepcode.errors.externalChange"));
+        assert_eq!(fs::read(mpath()).unwrap(), bytes);
         let usage = fresh.meta.as_ref().unwrap().usage_script.as_ref().unwrap();
         assert!(fresh.settings_config == ext && usage.code == "return {}");
         fresh.name = "Renamed".into();
         fresh.settings_config["models"][0]["id"] = json!("model-b");
-        update(&s, Some("t"), fresh).unwrap();
+        update(&s, Some("t"), fresh, Some(&ext)).unwrap();
         assert!(live()["t"]["apiKey"] == "sk-rotated-outside");
         assert!(live()["t"]["models"][0]["id"] == "model-b");
         let listed = &list(&s).unwrap()["t"];

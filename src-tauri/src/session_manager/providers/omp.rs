@@ -9,7 +9,6 @@ pub(crate) const OMP: Dialect = Dialect {
     provider_id: "omp",
     label: "Oh My Pi",
     resolve_root: resolve_session_root,
-    resume_command,
     title_slot: true,
     model_selector: true,
 };
@@ -46,11 +45,11 @@ pub fn session_roots() -> Vec<PathBuf> {
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    pi::scan_sessions_for(&OMP)
+    scan_sessions_with_status(&mut super::utils::ScanStatus::default())
 }
 
 pub(crate) fn scan_sessions_with_status(status: &mut super::utils::ScanStatus) -> Vec<SessionMeta> {
-    pi::scan_sessions_for_with_status(&OMP, status)
+    pi::scan_sessions_for_with_status(&OMP, status, &resume_command)
 }
 
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {

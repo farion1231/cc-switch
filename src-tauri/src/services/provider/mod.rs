@@ -6674,6 +6674,9 @@ impl ProviderService {
         editor: Option<EditorSave>,
     ) -> Result<bool, AppError> {
         match (app_type, editor) {
+            (AppType::StepCode, Some(editor)) => {
+                stepcode::update(state, original_id, provider, Some(&editor.base))
+            }
             (AppType::Claude, Some(editor))
                 if original_id.is_none_or(|original| original == provider.id) =>
             {
@@ -6982,7 +6985,7 @@ impl ProviderService {
             return omp::update(state, original_id, provider);
         }
         if app_type == AppType::StepCode {
-            return stepcode::update(state, original_id, provider);
+            return stepcode::update(state, original_id, provider, None);
         }
 
         let original_id = original_id.unwrap_or(provider.id.as_str()).to_string();

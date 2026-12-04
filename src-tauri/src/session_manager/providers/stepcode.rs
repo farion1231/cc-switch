@@ -2,13 +2,13 @@
 
 use super::pi::{self, Dialect, SessionLayout, SessionRootResolution};
 use crate::session_manager::{SessionMessage, SessionMeta};
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
 pub(crate) const STEPCODE: Dialect = Dialect {
     provider_id: "stepcode",
     label: "Step Code",
     resolve_root: resolve_session_root,
-    resume_command,
     title_slot: false,
     model_selector: false,
 };
@@ -46,10 +46,18 @@ pub fn session_roots() -> Vec<PathBuf> {
     pi::session_roots_for(&STEPCODE)
 }
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    pi::scan_sessions_for(&STEPCODE)
+    scan_sessions_with_status(&mut super::utils::ScanStatus::default())
 }
 pub(crate) fn scan_sessions_with_status(status: &mut super::utils::ScanStatus) -> Vec<SessionMeta> {
-    pi::scan_sessions_for_with_status(&STEPCODE, status)
+    let binary = OnceCell::new();
+    pi::scan_sessions_for_with_status(&STEPCODE, status, &|source| {
+        resume_command(
+            source,
+            binary
+                .get_or_init(crate::commands::resolve_verified_step_binary)
+                .as_deref(),
+        )
+    })
 }
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     pi::load_messages_for(&STEPCODE, path)
@@ -58,7 +66,7 @@ pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool
     pi::delete_session_for(&STEPCODE, root, path, session_id)
 }
 
-fn resume_command(source: &str) -> Result<String, String> {
+fn resume_command(source: &str, bin: Option<&Path>) -> Result<String, String> {
     let home = crate::config::get_home_dir();
     let agent = crate::stepcode_config::get_stepcode_agent_dir().map_err(|e| e.to_string())?;
     let agent_str = || agent.to_string_lossy().into_owned();
@@ -76,8 +84,7 @@ fn resume_command(source: &str) -> Result<String, String> {
     if let Some(dir) = nonempty_env("STEP_CODING_AGENT_SESSION_DIR") {
         vars.push(("STEP_CODING_AGENT_SESSION_DIR", dir));
     }
-    let bin = crate::commands::resolve_verified_step_binary();
-    Ok(format_resume_command(bin.as_deref(), source, &vars))
+    Ok(format_resume_command(bin, source, &vars))
 }
 
 fn format_resume_command(bin: Option<&Path>, src: &str, vars: &[(&str, String)]) -> String {
@@ -291,7 +298,7 @@ mod tests {
             &small,
             "#!/bin/sh\necho 'Smallstep CLI/0.27.4 (darwin/arm64)'\n",
         );
-        mk(&real, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '0.4.2'; exit 0; fi\nprintf '%s\\n' \"$STEP_CODING_AGENT_DIR\" \"$STEP_CODING_AGENT_SESSION_DIR\" \"$@\"\n");
+        mk(&real, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo probe >> \"$(dirname \"$0\")/probes\"; echo '0.4.2'; exit 0; fi\nprintf '%s\\n' \"$STEP_CODING_AGENT_DIR\" \"$STEP_CODING_AGENT_SESSION_DIR\" \"$@\"\n");
 
         let p_env = format!(
             "{}:{}",
@@ -308,8 +315,22 @@ mod tests {
         ]);
 
         let agent = crate::stepcode_config::get_stepcode_agent_dir().unwrap();
-        let src = sess.path().join("quote'$(false) name.jsonl");
-        let cmd = resume_command(src.to_str().unwrap()).unwrap();
+        let src = sess
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("quote'$(false) name.jsonl");
+        write_session(&src, "quoted", &[]);
+        write_session(&sess.path().join("other.jsonl"), "other", &[]);
+        let sessions = scan_sessions();
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(fs::read_to_string(c_bin.join("probes")).unwrap(), "probe\n");
+        let cmd = sessions
+            .into_iter()
+            .find(|session| session.session_id == "quoted")
+            .unwrap()
+            .resume_command
+            .unwrap();
         assert!(cmd.contains(real.to_str().unwrap()) && !cmd.contains(small.to_str().unwrap()));
 
         let out = std::process::Command::new("sh")

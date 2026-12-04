@@ -216,10 +216,10 @@ fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
     Ok(Some(buf))
 }
 
-fn ensure_private_parent(path: &Path) -> Result<(), AppError> {
+pub(crate) fn ensure_private_parent(path: &Path) -> Result<(), AppError> {
     let parent = path.parent().ok_or_else(|| {
         let p = path.display();
-        cfg_err(format!("Step Code models path has no parent: {p}"))
+        cfg_err(format!("Step Code configuration path has no parent: {p}"))
     })?;
     let created = !parent.exists();
     fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
@@ -312,14 +312,14 @@ pub(crate) fn read_stepcode_session_dir() -> Result<Option<String>, AppError> {
 
 /// Cross-process atomic directory lock (`<config_path>.lock`), aligned with Step Code's
 /// `proper-lockfile` (`lockSync(path, { realpath: false })`) and `mcp/stepcode.rs`.
-struct ConfigLock(PathBuf);
+pub(crate) struct ConfigLock(PathBuf);
 impl Drop for ConfigLock {
     fn drop(&mut self) {
         let _ = fs::remove_dir(&self.0);
     }
 }
 
-fn acquire_config_lock(path: &Path) -> Result<ConfigLock, AppError> {
+pub(crate) fn acquire_config_lock(path: &Path) -> Result<ConfigLock, AppError> {
     let mut os = path.as_os_str().to_os_string();
     os.push(".lock");
     let lock = PathBuf::from(os);

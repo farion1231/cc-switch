@@ -4,17 +4,17 @@
 //! 保留注释、非 MCP 配置与 Step Code 原生字段（含 `enabled = false`）。
 
 use serde_json::{json, Map, Value};
+use std::fs;
 use std::io::{ErrorKind, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
-use std::{fs, thread};
 
 use crate::app_config::{McpApps, McpServer};
 use crate::config::atomic_write_private;
 use crate::error::AppError;
 use crate::stepcode_config::{
-    get_stepcode_config_path, get_stepcode_config_root, sanitize_toml_error, MAX_FILE_BYTES,
+    acquire_config_lock, ensure_private_parent, get_stepcode_config_path, get_stepcode_config_root,
+    sanitize_toml_error, MAX_FILE_BYTES,
 };
 use crate::store::AppState;
 
@@ -33,58 +33,15 @@ const MANAGED_KEYS: &[&str] = &[
     "http_headers",
     "headers",
 ];
-/// 与上游 Step Code `proper-lockfile` (`lockSync(path, { realpath: false })`) 对齐。
-const LOCK_STALE_AFTER: Duration = Duration::from_secs(10);
-
-/// 跨进程原子目录锁（`<config_path>.lock`），与 Step Code 的 `proper-lockfile` 协同。
-struct ConfigLock(PathBuf);
-
-impl Drop for ConfigLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir(&self.0);
-    }
-}
-
-fn lock_path_for(path: &Path) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(".lock");
-    PathBuf::from(os)
-}
-
-fn acquire_config_lock(path: &Path) -> Result<ConfigLock, AppError> {
-    let lock = lock_path_for(path);
-    let (mut attempts, mut reclaimed) = (0usize, false);
-    loop {
-        match fs::create_dir(&lock) {
-            Ok(()) => return Ok(ConfigLock(lock)),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                let stale = !reclaimed
-                    && fs::metadata(&lock)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|age| age > LOCK_STALE_AFTER);
-                if stale {
-                    reclaimed = true;
-                    match fs::remove_dir(&lock) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == ErrorKind::NotFound => {}
-                        Err(e) => return Err(AppError::io(&lock, e)),
-                    }
-                    continue;
-                }
-                attempts += 1;
-                if attempts >= 3 {
-                    let msg =
-                        "Step Code configuration is busy; retry after Step Code finishes saving";
-                    return Err(AppError::Conflict(msg.into()));
-                }
-                thread::sleep(Duration::from_millis(25));
-            }
-            Err(e) => return Err(AppError::io(&lock, e)),
-        }
-    }
-}
+const HTTP_AUTH_KEYS: &[&str] = &[
+    "headers",
+    "http_headers",
+    "env_http_headers",
+    "http_headers_helper",
+    "bearer_token_env_var",
+    "oauth_resource",
+    "oauth",
+];
 
 fn toml_parse_err(msg: &str, span: Option<std::ops::Range<usize>>, src: &str) -> AppError {
     let clean = sanitize_toml_error(msg, span, src);
@@ -108,23 +65,6 @@ fn read_limited_utf8(path: &Path) -> Result<Option<String>, AppError> {
     String::from_utf8(bytes).map(Some).map_err(|e| {
         AppError::McpValidation(format!("Step Code config.toml must be UTF-8 ({p}): {e}"))
     })
-}
-
-fn ensure_private_parent(path: &Path) -> Result<(), AppError> {
-    let p = path.display();
-    let parent = path
-        .parent()
-        .ok_or_else(|| AppError::Config(format!("Step Code config path has no parent: {p}")))?;
-    #[cfg(unix)]
-    let created = !parent.exists();
-    fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
-    #[cfg(unix)]
-    if created {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
-            .map_err(|e| AppError::io(parent, e))?;
-    }
-    Ok(())
 }
 
 fn normalized_stepcode_transport(spec: &Value) -> Result<&'static str, AppError> {
@@ -252,16 +192,7 @@ pub(super) fn json_server_to_stepcode_toml_table(
             "type" | "timeout" | "autoApprove" | "enabled" | "headers"
         );
         let stdio_only = matches!(ks, "command" | "args" | "env" | "env_vars" | "cwd");
-        let http_only = matches!(
-            ks,
-            "url"
-                | "http_headers"
-                | "env_http_headers"
-                | "http_headers_helper"
-                | "bearer_token_env_var"
-                | "oauth_resource"
-                | "oauth"
-        );
+        let http_only = ks == "url" || HTTP_AUTH_KEYS.contains(&ks);
         !(common_skip || (typ == "stdio" && http_only) || (typ == "http" && stdio_only))
     });
     let mut t = toml_edit::Table::new();
@@ -274,7 +205,11 @@ pub(super) fn json_server_to_stepcode_toml_table(
 }
 
 /// 合并到已有 `[mcp_servers.<id>]` 表：清理旧传输键、写入新传输键、保留原生键（含 `enabled = false` 等）。
-fn upsert_mcp_server_table(doc: &mut toml_edit::DocumentMut, id: &str, table: toml_edit::Table) {
+fn upsert_mcp_server_table(
+    doc: &mut toml_edit::DocumentMut,
+    id: &str,
+    table: toml_edit::Table,
+) -> Result<(), AppError> {
     let promote = |item: &mut toml_edit::Item| {
         if let Some(inline) = item.as_inline_table().cloned() {
             *item = toml_edit::Item::Table(inline.into_table());
@@ -292,6 +227,25 @@ fn upsert_mcp_server_table(doc: &mut toml_edit::DocumentMut, id: &str, table: to
     if let Some(entry) = servers.get_mut(id) {
         promote(entry);
         if let Some(existing) = entry.as_table_mut() {
+            if let Some(next) = table.get("url").and_then(toml_edit::Item::as_str) {
+                let previous = existing.get("url").and_then(toml_edit::Item::as_str);
+                let retains_auth = HTTP_AUTH_KEYS
+                    .iter()
+                    .any(|key| !MANAGED_KEYS.contains(key) && existing.contains_key(key));
+                let supplies_auth = HTTP_AUTH_KEYS.iter().any(|key| table.contains_key(key));
+                let same_origin = previous.is_some_and(|previous| {
+                    previous == next
+                        || reqwest::Url::parse(previous)
+                            .ok()
+                            .zip(reqwest::Url::parse(next).ok())
+                            .is_some_and(|(a, b)| a.origin() == b.origin())
+                });
+                if !same_origin && (retains_auth || previous.is_some() && supplies_auth) {
+                    return Err(AppError::McpValidation(
+                        "Changing this Step Code MCP server's origin could reuse its credentials. Add a separate server for the new origin.".into(),
+                    ));
+                }
+            }
             existing.set_implicit(false);
             for key in MANAGED_KEYS {
                 existing.remove(key);
@@ -302,20 +256,15 @@ fn upsert_mcp_server_table(doc: &mut toml_edit::DocumentMut, id: &str, table: to
                     existing.insert(k, item);
                 }
             }
-            return;
+            return Ok(());
         }
     }
     servers.insert(id, toml_edit::Item::Table(table));
+    Ok(())
 }
 
 fn sync_file_locked(config_path: &Path, id: &str, spec: Option<&Value>) -> Result<(), AppError> {
     let toml_table = spec.map(json_server_to_stepcode_toml_table).transpose()?;
-    if toml_table.is_none() && !config_path.exists() {
-        return Ok(());
-    }
-    ensure_private_parent(config_path)?;
-    let _file_lock = acquire_config_lock(config_path)?;
-
     let existing = read_limited_utf8(config_path)?;
     if toml_table.is_none() && existing.is_none() {
         return Ok(());
@@ -328,7 +277,7 @@ fn sync_file_locked(config_path: &Path, id: &str, spec: Option<&Value>) -> Resul
     };
 
     if let Some(table) = toml_table {
-        upsert_mcp_server_table(&mut doc, id, table);
+        upsert_mcp_server_table(&mut doc, id, table)?;
     } else if doc
         .get_mut("mcp_servers")
         .and_then(toml_edit::Item::as_table_like_mut)
@@ -346,8 +295,7 @@ fn sync_file_locked(config_path: &Path, id: &str, spec: Option<&Value>) -> Resul
 
 /// 从 Step Code `config.toml` 中移除单个 MCP 服务器（文件不存在时直接跳过）。
 pub fn remove_server_from_stepcode(id: &str) -> Result<(), AppError> {
-    let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
-    sync_file_locked(&get_stepcode_config_path()?, id, None)
+    sync_and_commit(id, None, || Ok(()))
 }
 
 /// 与数据库提交原子绑定：写入 `config.toml` 并在 DB 提交失败或 panic 时回滚文件。
@@ -361,6 +309,11 @@ pub(crate) fn sync_and_commit<T>(
     }
     let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
     let config_path = get_stepcode_config_path()?;
+    if spec.is_none() && !config_path.parent().is_some_and(Path::exists) {
+        return commit();
+    }
+    ensure_private_parent(&config_path)?;
+    let _file_lock = acquire_config_lock(&config_path)?;
     crate::mcode_config::write_and_commit(
         &config_path,
         || sync_file_locked(&config_path, id, spec),
@@ -374,7 +327,9 @@ pub(crate) fn sync_if_initialized(id: &str, spec: Option<&Value>) -> Result<(), 
     if !get_stepcode_config_root()?.exists() {
         return Ok(());
     }
-    sync_file_locked(&get_stepcode_config_path()?, id, spec)
+    let config_path = get_stepcode_config_path()?;
+    let _file_lock = acquire_config_lock(&config_path)?;
+    sync_file_locked(&config_path, id, spec)
 }
 
 /// 规范化传输定义，复用 `pi::transport_spec` 并补充 `streamable_http` / `http_headers` 规范化。
@@ -497,6 +452,7 @@ mod tests {
     use crate::services::McpService;
     use crate::stepcode_config::test_support::TestAgentDir;
     use serial_test::serial;
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     fn setup() -> (TestAgentDir, PathBuf) {
@@ -605,6 +561,13 @@ mod tests {
 
         let orig = b"# keep comment\ndefaultProvider = \"deepseek\"\n\n[mcp_servers.managed]\ncommand = \"node\"\n";
         fs::write(&path, orig).unwrap();
+        let lock = path.with_extension("toml.lock");
+        assert!(sync_and_commit("managed", None, || {
+            assert!(lock.is_dir());
+            Err::<(), _>(AppError::Database("commit failed".into()))
+        })
+        .is_err());
+        assert!(!lock.exists() && fs::read(&path).unwrap() == orig);
         let del = || McpService::delete_server(&state, "managed");
         assert!(toggle(false).is_err() && fs::read(&path).unwrap() == orig);
         assert!(del().is_err() && fs::read(&path).unwrap() == orig);
@@ -648,6 +611,15 @@ mod tests {
         check_native(&read_tbl(&path, "docs"));
 
         let http = json!({"type": "http", "url": "https://docs.example.com/mcp", "headers": {"X-Api-Key": "k1"}});
+        let before = read_text(&path);
+        assert!(sync_res("docs", http.clone()).is_err());
+        assert_eq!(read_text(&path), before);
+
+        let mut native = before.replace(
+            "command = \"npx\"",
+            "url = \"https://docs.example.com/old\"",
+        );
+        fs::write(&path, &native).unwrap();
         sync_res("docs", http).unwrap();
         let d = read_tbl(&path, "docs");
         assert_eq!(d["url"].as_str(), Some("https://docs.example.com/mcp"));
@@ -655,6 +627,11 @@ mod tests {
         let gone = ["command", "args", "cwd", "env"];
         assert!(gone.iter().all(|k| !d.contains_key(*k)));
         check_native(&d);
+
+        native = read_text(&path);
+        let other = json!({"url": "https://other.example.com/mcp"});
+        assert!(sync_res("docs", other).is_err());
+        assert_eq!(read_text(&path), native);
 
         let back = json!({"type": "stdio", "command": "uvx", "args": ["docs-mcp"]});
         sync_res("docs", back).unwrap();
@@ -709,7 +686,7 @@ mod tests {
     #[serial]
     fn config_lock_and_malformed_toml_secret_redaction() {
         let (_a, path) = setup();
-        let lock = lock_path_for(&path);
+        let lock = path.with_extension("toml.lock");
         let orig = "defaultProvider = \"deepseek\"\n";
         fs::write(&path, orig).unwrap();
         fs::create_dir(&lock).unwrap();
@@ -721,7 +698,7 @@ mod tests {
 
         #[cfg(unix)]
         {
-            let stale_time = std::time::SystemTime::now() - Duration::from_secs(11);
+            let stale_time = std::time::SystemTime::now() - std::time::Duration::from_secs(11);
             let f = fs::File::open(&lock).unwrap();
             f.set_modified(stale_time).unwrap();
             sync_res("recovered", spec).unwrap();

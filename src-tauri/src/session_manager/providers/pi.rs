@@ -60,7 +60,6 @@ pub(crate) struct Dialect {
     /// 报错和日志里的应用名
     pub label: &'static str,
     pub resolve_root: fn() -> SessionRootResolution,
-    pub resume_command: fn(&str) -> Result<String, String>,
     /// Oh My Pi：首行可能是定宽的 `{"type":"title"}` 标题槽，会话头里也可能带 `title`
     pub title_slot: bool,
     /// Oh My Pi 的 `model_change` 只写 `provider/id` 一个串，Pi 拆成 `provider` + `modelId`
@@ -71,7 +70,6 @@ const PI: Dialect = Dialect {
     provider_id: PROVIDER_ID,
     label: "Pi",
     resolve_root: resolve_session_root,
-    resume_command: |source| Ok(format!("pi --session {}", shell_escape(source))),
     title_slot: false,
     model_selector: false,
 };
@@ -258,20 +256,21 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
 }
 
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
-    scan_sessions_for_with_status(&PI, status)
+    scan_sessions_for_with_status(&PI, status, &resume_command)
 }
 
-pub(crate) fn scan_sessions_for(d: &Dialect) -> Vec<SessionMeta> {
-    scan_sessions_for_with_status(d, &mut ScanStatus::default())
+fn resume_command(source: &str) -> Result<String, String> {
+    Ok(format!("pi --session {}", shell_escape(source)))
 }
 
 pub(crate) fn scan_sessions_for_with_status(
     d: &Dialect,
     status: &mut ScanStatus,
+    resume: &impl Fn(&str) -> Result<String, String>,
 ) -> Vec<SessionMeta> {
     match (d.resolve_root)() {
         SessionRootResolution::Available { root, layout, .. } => {
-            scan_sessions_in_root_with_status(d, &root, layout, status)
+            scan_sessions_in_root_with_status(d, &root, layout, status, resume)
         }
         SessionRootResolution::RequiresProjectContext {
             configured_path, ..
@@ -293,7 +292,7 @@ pub(crate) fn scan_sessions_for_with_status(
 
 #[cfg(test)]
 fn scan_sessions_in_root(d: &Dialect, root: &Path, layout: SessionLayout) -> Vec<SessionMeta> {
-    scan_sessions_in_root_with_status(d, root, layout, &mut ScanStatus::default())
+    scan_sessions_in_root_with_status(d, root, layout, &mut ScanStatus::default(), &resume_command)
 }
 
 fn scan_sessions_in_root_with_status(
@@ -301,22 +300,25 @@ fn scan_sessions_in_root_with_status(
     root: &Path,
     layout: SessionLayout,
     status: &mut ScanStatus,
+    resume: &impl Fn(&str) -> Result<String, String>,
 ) -> Vec<SessionMeta> {
     let mut files = Vec::new();
     collect_jsonl_files_with_status(root, layout, &mut files, true, status);
     files
         .into_iter()
-        .filter_map(|path| match parse_session_with_status(d, &path, status) {
-            Ok(session) => Some(session),
-            Err(error) => {
-                log::debug!(
-                    "Skipping invalid {} session {}: {error}",
-                    d.label,
-                    path.display()
-                );
-                None
-            }
-        })
+        .filter_map(
+            |path| match parse_session_with_status(d, &path, status, resume) {
+                Ok(session) => Some(session),
+                Err(error) => {
+                    log::debug!(
+                        "Skipping invalid {} session {}: {error}",
+                        d.label,
+                        path.display()
+                    );
+                    None
+                }
+            },
+        )
         .collect()
 }
 
@@ -412,13 +414,14 @@ fn layout_for_current_root(d: &Dialect, root: &Path) -> Result<SessionLayout, St
 
 #[cfg(test)]
 fn parse_session(d: &Dialect, path: &Path) -> Result<SessionMeta, String> {
-    parse_session_with_status(d, path, &mut ScanStatus::default())
+    parse_session_with_status(d, path, &mut ScanStatus::default(), &resume_command)
 }
 
 fn parse_session_with_status(
     d: &Dialect,
     path: &Path,
     status: &mut ScanStatus,
+    resume: &impl Fn(&str) -> Result<String, String>,
 ) -> Result<SessionMeta, String> {
     let source = path
         .canonicalize()
@@ -458,7 +461,7 @@ fn parse_session_with_status(
         project_dir: (!header.cwd.trim().is_empty()).then(|| header.cwd.clone()),
         created_at: header.timestamp,
         last_active_at: summary.last_active_at.or(header.timestamp),
-        resume_command: Some((d.resume_command)(&source_path)?),
+        resume_command: Some(resume(&source_path)?),
         source_path: Some(source_path),
     })
 }

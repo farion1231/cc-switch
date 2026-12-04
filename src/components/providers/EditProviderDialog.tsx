@@ -208,6 +208,11 @@ export function EditProviderDialog({
         return;
       }
 
+      if (appId === "stepcode") {
+        commitLiveState(true, asRecord(provider.settingsConfig) ?? {}, null);
+        return;
+      }
+
       // 切换式应用：编辑任何供应商都显示切换投影（关键字段、独有字段来自这一行，其余
       // 来自 live），代理模式下也一样，关键字段显示的是这个供应商自己的值。
       if (appHas(appId, "editorView")) {
@@ -250,7 +255,6 @@ export function EditProviderDialog({
         appId === "kimi" ||
         appId === "dsh" ||
         appId === "omp" ||
-        appId === "stepcode" ||
         appId === "copilot" ||
         appId === "workbuddy" ||
         appId === "codebuddy" ||
@@ -358,12 +362,14 @@ export function EditProviderDialog({
         ...(values.meta ? { meta: values.meta } : {}),
       };
 
+      const editorBase =
+        editorView?.settings ?? (appId === "stepcode" ? liveSettings : null);
       const submit = async (onConflict: EditorConflictPolicy) => {
         await onSubmit({
           provider: updatedProvider,
           originalId: provider.id,
-          ...(editorView
-            ? { editorSave: { base: editorView.settings, onConflict } }
+          ...(editorBase
+            ? { editorSave: { base: editorBase, onConflict } }
             : {}),
         });
         if (currentFormSessionToken.current === formSessionToken) closeDialog();
@@ -376,6 +382,7 @@ export function EditProviderDialog({
       closeDialog,
       provider,
       editorView,
+      liveSettings,
       submitWithConflictRetry,
       formSessionToken,
     ],
@@ -385,7 +392,8 @@ export function EditProviderDialog({
     return null;
   }
 
-  const waitingForEditorView = appHas(appId, "editorView") && !hasLoadedLive;
+  const waitingForEditorView =
+    (appHas(appId, "editorView") || appId === "stepcode") && !hasLoadedLive;
 
   const liveFile = !isProxyTakeover ? LIVE_FILE[appId] : undefined;
   const currentNotice =

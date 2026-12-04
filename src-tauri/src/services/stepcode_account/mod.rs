@@ -17,11 +17,13 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Mutex;
 
 use crate::{
-    config::{atomic_write_private, load_json_or_set_aside},
+    config::{atomic_write_private, load_json_or_set_aside, resolve_symlink_target},
     error::AppError,
+    mcode_config::write_and_commit,
     services::{subscription::SubscriptionQuota, sync_protocol::sha256_hex},
     stepcode_config::{
-        get_stepcode_auth_path, get_stepcode_login_state_path, set_stepcode_default_model,
+        ensure_private_parent, get_stepcode_auth_path, get_stepcode_login_state_path,
+        set_stepcode_default_model,
     },
 };
 
@@ -177,11 +179,7 @@ impl StepCodeAccountManager {
         let flow = {
             let mut pending = self.pending.lock().await;
             let Some(flow) = pending.get(flow_id).cloned() else {
-                return Err(AppError::localized(
-                    "stepcode.account.login_expired",
-                    "这次登录已结束，请重新添加账号",
-                    "This sign-in flow has ended. Start again.",
-                ));
+                return Err(login_expired());
             };
             if now_secs() >= flow.expires_at {
                 pending.remove(flow_id);
@@ -215,23 +213,41 @@ impl StepCodeAccountManager {
                 };
                 Err(AppError::localized(k, zh, en))
             }
-            Some("ready") => {
-                self.pending.lock().await.remove(flow_id);
-                let account = build_ready_account(&payload, flow.profile)?;
-                let mut store = self.store.lock().await;
-                absorb_live(&mut store, &read_live_auth());
-                store.accounts.insert(account.id.clone(), account.clone());
-                self.persist(&mut store)?;
-                activate_native_step_auth(&account.auth_entry, account.login_state.as_ref())?;
-                drop(store);
-                self.quota_cache.lock().await.remove(&account.id);
-                Ok(Some(account))
-            }
+            Some("ready") => self.finish_login(flow_id, &flow, &payload).await.map(Some),
             other => Err(err(format!(
                 "Step CLI login poll returned unknown state: {}",
                 other.unwrap_or_default()
             ))),
         }
+    }
+
+    async fn finish_login(
+        &self,
+        flow_id: &str,
+        flow: &PendingFlow,
+        payload: &Value,
+    ) -> Result<StepCodeAccount, AppError> {
+        let account = build_ready_account(payload, flow.profile)?;
+        let mut store = self.store.lock().await;
+        {
+            let mut pending = self.pending.lock().await;
+            let still_pending = pending.get(flow_id).is_some_and(|current| {
+                current.poll_token == flow.poll_token && now_secs() < current.expires_at
+            });
+            if !still_pending {
+                return Err(login_expired());
+            }
+            pending.remove(flow_id);
+        }
+        absorb_live(&mut store, &read_live_auth());
+        store.accounts.insert(account.id.clone(), account.clone());
+        self.persist(&mut store)?;
+        let activation =
+            activate_native_step_auth(&account.auth_entry, account.login_state.as_ref());
+        drop(store);
+        self.quota_cache.lock().await.remove(&account.id);
+        activation?;
+        Ok(account)
     }
 
     pub async fn cancel_login(&self, flow_id: &str) -> bool {
@@ -415,6 +431,14 @@ fn account_not_found(id: &str) -> AppError {
         "stepcode.account.not_found",
         format!("未找到 Step Plan 账号: {id}"),
         format!("Step Plan account not found: {id}"),
+    )
+}
+
+fn login_expired() -> AppError {
+    AppError::localized(
+        "stepcode.account.login_expired",
+        "这次登录已结束，请重新添加账号",
+        "This sign-in flow has ended. Start again.",
     )
 }
 
@@ -650,18 +674,7 @@ fn write_private_json_line(path: &Path, value: &impl Serialize) -> Result<(), Ap
     let mut bytes =
         serde_json::to_vec_pretty(value).map_err(|source| AppError::JsonSerialize { source })?;
     bytes.push(b'\n');
-    if let Some(parent) = path.parent() {
-        let created = !parent.exists();
-        std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
-        #[cfg(not(unix))]
-        let _ = created;
-        #[cfg(unix)]
-        if created {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
-                .map_err(|e| AppError::io(parent, e))?;
-        }
-    }
+    ensure_private_parent(path)?;
     atomic_write_private(path, &bytes)
 }
 
@@ -670,6 +683,7 @@ fn activate_native_step_auth(
     login_state: Option<&Value>,
 ) -> Result<(), AppError> {
     let auth_path = get_stepcode_auth_path()?;
+    let login_state_path = get_stepcode_login_state_path()?;
     let mut root: Map<String, Value> = match std::fs::read_to_string(&auth_path) {
         Ok(raw) if !raw.trim().is_empty() => match serde_json::from_str::<Value>(&raw) {
             Ok(Value::Object(map)) => map,
@@ -686,17 +700,114 @@ fn activate_native_step_auth(
         Err(e) => return Err(AppError::io(&auth_path, e)),
     };
     root.insert("step".to_string(), auth_entry.clone());
-    write_private_json_line(&auth_path, &Value::Object(root))?;
+    write_and_commit(
+        &auth_path,
+        || write_private_json_line(&auth_path, &Value::Object(root)),
+        || {
+            write_and_commit(
+                &login_state_path,
+                || {
+                    if let Some(state) = login_state {
+                        return write_private_json_line(&login_state_path, state);
+                    }
+                    let target = resolve_symlink_target(&login_state_path);
+                    match std::fs::remove_file(&target) {
+                        Ok(()) => Ok(()),
+                        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+                        Err(e) => Err(AppError::io(&target, e)),
+                    }
+                },
+                || set_stepcode_default_model("step", None),
+            )
+        },
+    )
+}
 
-    let login_state_path = get_stepcode_login_state_path()?;
-    if let Some(state) = login_state {
-        write_private_json_line(&login_state_path, state)?;
-    } else {
-        match std::fs::remove_file(&login_state_path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(AppError::io(&login_state_path, e)),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stepcode_config::{get_stepcode_config_path, test_support::TestAgentDir};
+    use crate::test_support::EnvVars;
+    use serial_test::serial;
+    use std::fs;
+
+    #[test]
+    #[serial]
+    fn failed_activation_restores_native_credentials() {
+        let _agent = TestAgentDir::new();
+        let _env = EnvVars::new()
+            .remove("STEPCODE_AUTH_PATH")
+            .remove("STEPCODE_LOGIN_STATE_PATH");
+        let auth = get_stepcode_auth_path().unwrap();
+        let login = get_stepcode_login_state_path().unwrap();
+        let config = get_stepcode_config_path().unwrap();
+        let old_auth = br#"{"step":{"type":"oauth","access":"old"}}"#;
+        let old_login = br#"{"accessToken":"old"}"#;
+        fs::write(&auth, old_auth).unwrap();
+        fs::write(&login, old_login).unwrap();
+        fs::write(&config, "defaultProvider = \"custom\"\n").unwrap();
+        let lock = config.with_extension("toml.lock");
+        fs::create_dir(&lock).unwrap();
+
+        let new_auth = json!({"type": "oauth", "access": "new"});
+        let new_login = json!({"accessToken": "new"});
+        for state in [Some(&new_login), None] {
+            assert!(activate_native_step_auth(&new_auth, state).is_err());
+            assert_eq!(fs::read(&auth).unwrap(), old_auth);
+            assert_eq!(fs::read(&login).unwrap(), old_login);
         }
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "defaultProvider = \"custom\"\n"
+        );
+
+        fs::remove_dir(&lock).unwrap();
+        activate_native_step_auth(&new_auth, Some(&new_login)).unwrap();
+        assert!(fs::read_to_string(&auth).unwrap().contains("\"new\""));
+        assert!(fs::read_to_string(&login).unwrap().contains("\"new\""));
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "defaultProvider = \"step\"\n"
+        );
     }
-    set_stepcode_default_model("step", None)
+
+    #[tokio::test]
+    async fn late_ready_response_cannot_finish_cancelled_or_expired_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = StepCodeAccountManager::new(dir.path().to_path_buf());
+        let flow = PendingFlow {
+            poll_token: "test-token".into(),
+            profile: PROFILE_CN,
+            auth_base_url: AUTH_BASE_CN,
+            expires_at: now_secs() + 60,
+        };
+        let payload = json!({"credential": {"api_key": "test-key"}});
+
+        manager
+            .pending
+            .lock()
+            .await
+            .insert("cancelled".into(), flow.clone());
+        assert!(manager.cancel_login("cancelled").await);
+        assert!(manager
+            .finish_login("cancelled", &flow, &payload)
+            .await
+            .is_err());
+
+        let expired = PendingFlow {
+            expires_at: now_secs(),
+            ..flow
+        };
+        manager
+            .pending
+            .lock()
+            .await
+            .insert("expired".into(), expired.clone());
+        assert!(manager
+            .finish_login("expired", &expired, &payload)
+            .await
+            .is_err());
+        assert!(manager.list_accounts().await.is_empty());
+        assert!(!dir.path().join(STORE_FILENAME).exists());
+    }
 }
