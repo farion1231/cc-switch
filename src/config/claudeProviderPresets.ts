@@ -1198,6 +1198,24 @@ export const providerPresets: ProviderPreset[] = [
   },
   // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
   {
+    name: "TokenDos",
+    websiteUrl: "https://www.tokendos.com",
+    apiKeyUrl: "https://www.tokendos.com/tokendos-guide/claude-code",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.tokendos.com",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "claude-sonnet-5",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+        ANTHROPIC_SMALL_FAST_MODEL: "claude-haiku-5-5",
+      },
+    },
+    endpointCandidates: ["https://api.tokendos.com"],
+    category: "aggregator",
+  },
+  {
     name: "Tu-zi",
     nameKey: "providerForm.presets.tuzi",
     websiteUrl: "https://api.tu-zi.com",
