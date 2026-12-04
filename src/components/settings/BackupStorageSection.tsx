@@ -132,8 +132,15 @@ export function BackupStorageSection() {
                     {t("settings.backupStorage.itemCount", {
                       count: location.itemCount,
                     })}
-                    {!location.deletable && (
+                    {location.id === "database" && (
                       <> &middot; {t("settings.backupStorage.managedAbove")}</>
+                    )}
+                    {location.id === "appConfigs" && (
+                      <>
+                        {" "}
+                        &middot;{" "}
+                        {t("settings.backupStorage.managedInProviderEditor")}
+                      </>
                     )}
                   </div>
                 </div>

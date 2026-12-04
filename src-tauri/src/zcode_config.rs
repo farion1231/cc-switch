@@ -662,6 +662,20 @@ pub fn read_zcode_provider_config() -> Result<Value, AppError> {
 ///
 /// 用 `atomic_write_private`（0600）：文件里是 API key，不能写成全局可读。
 fn write_zcode_provider_config_unlocked(path: &Path, config: &Value) -> Result<(), AppError> {
+    if path.exists() && path == get_zcode_provider_config_path() {
+        if let Err(err) = crate::services::config_backup::ensure_import_backup(
+            &crate::app_config::AppType::ZCode,
+            Some("first-write"),
+        ) {
+            log::warn!("Failed to create initial ZCode config backup: {err}");
+        }
+        if let Err(err) = crate::services::config_backup::backup_before_edit(
+            &crate::app_config::AppType::ZCode,
+            Some("save_zcode_config"),
+        ) {
+            log::warn!("Failed to back up ZCode provider_config.json before write: {err}");
+        }
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
     }
@@ -1363,6 +1377,14 @@ fn write_mcp_server_unlocked(path: &Path, id: &str, config: Option<Value>) -> Re
             {
                 servers.remove(id);
             }
+        }
+    }
+    if path.exists() && path == get_zcode_cli_config_path() {
+        if let Err(err) = crate::services::config_backup::backup_before_edit(
+            &crate::app_config::AppType::ZCode,
+            Some("mcp_sync"),
+        ) {
+            log::warn!("Failed to back up ZCode cli/config.json before MCP write: {err}");
         }
     }
     write_zcode_cli_config_unlocked(path, &full_config)

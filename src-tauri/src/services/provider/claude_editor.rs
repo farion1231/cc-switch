@@ -386,15 +386,15 @@ pub(crate) struct KeyFieldWrite<'a> {
     pub set_pointer: bool,
 }
 
-/// 把编辑器保存的改动写进 live。没有要写的就什么都不做。
+/// 把编辑器保存的改动写进 live。没有要写的就什么都不做。返回值表示是否实际改动了本地文件。
 pub(crate) fn write_live(
     db: &Database,
     plan: &EditorPlan,
     on_conflict: ConflictPolicy,
     key_fields: Option<KeyFieldWrite<'_>>,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     if plan.changes.is_empty() && key_fields.is_none() {
-        return Ok(());
+        return Ok(false);
     }
     let pointer = key_fields
         .as_ref()
@@ -427,7 +427,7 @@ pub(crate) fn write_live(
     };
 
     // 关键字段的补丁是按调用方读到的行算的：先补完上一次的操作。
-    super::claude_official::with_login_switch(login_target, || {
+    let report = super::claude_official::with_login_switch(login_target, || {
         AppWrite::begin(db, AppType::Claude.as_str()).and_then(|write| {
             let tombstones =
                 claude_direct::note_tombstones(&write.store, patch.key_fields.as_ref());
@@ -451,7 +451,7 @@ pub(crate) fn write_live(
     // 账号目录里的设置是默认 settings.json 的镜像：写完再同步，编辑器里改的 hooks、
     // permissions 才到得了正在用的账号（切换路径上的同步在写入之前，读到的是旧内容）
     crate::services::claude_account::sync_all_shared(&crate::config::get_app_config_dir());
-    Ok(())
+    Ok(!report.changed.is_empty())
 }
 
 #[cfg(test)]
