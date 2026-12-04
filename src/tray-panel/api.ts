@@ -112,7 +112,7 @@ export interface PanelPlacement {
   gap: number;
   radius: number;
   layout: "floating" | "joined";
-  glass: "native" | "frosted";
+  glass: "native" | "wayland-blur" | "frosted";
   texts: PanelTexts;
 }
 

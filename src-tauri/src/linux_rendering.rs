@@ -83,6 +83,10 @@ pub(crate) fn configure_environment() -> Rendering {
 }
 
 impl Rendering {
+    pub(crate) fn supports_transparent_windows(self) -> bool {
+        self == Self::Accelerated && env::var_os(FORCE_SHM).is_some_and(|value| value != "0")
+    }
+
     pub(crate) fn configure_webview(self, view: &tauri::Webview) {
         let label = view.label().to_owned();
         if let Err(error) = view.with_webview(move |webview| {

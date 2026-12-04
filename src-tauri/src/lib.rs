@@ -493,6 +493,7 @@ pub fn run() {
                 .on_webview_ready(move |webview| rendering.configure_webview(&webview))
                 .build(),
         );
+        builder = builder.manage(rendering);
         builder = builder.plugin(linux_window_geometry::init());
     }
 

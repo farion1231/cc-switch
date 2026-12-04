@@ -7,13 +7,16 @@
 //!   两块卡片各垫一块，中间留缝。
 //! - Windows：固定透明画布，网页只为卡片绘制不透明背景，两块卡片并成两栏；
 //!   原生窗口区域跟随卡片裁剪，画布其余部分透明且不拦截鼠标。
-//! - Linux：AppIndicator 不派发点击事件，点图标仍是原生菜单，菜单最上面一项打开面板；没有原生模糊，
-//!   使用不透明窗口和实色画布，避开 WebKitGTK 的透明合成问题。
+//! - Linux：从 AppIndicator 原生菜单打开面板。支持背景模糊的 Wayland 合成器使用原生模糊，
+//!   其余情况使用实色画布。
 //!
 //! 面板只换了外观：每一行沿用原生菜单的事件 id，点击走 `tray::handle_tray_menu_event`，
 //! 切换、路由、故障转移的行为和原生菜单一致。窗口懒创建，之后只隐藏不销毁；失焦即隐藏。
 
 use crate::sync_utils::MutexExt;
+
+#[cfg(target_os = "linux")]
+mod wayland_blur;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -66,7 +69,6 @@ mod style {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod style {
     pub const LAYOUT: &str = "joined";
-    /// 没有原生模糊；面板用不透明窗口和实色画布（见 tray-panel.css），不画半透明毛玻璃
     pub const GLASS: &str = "frosted";
     pub const CARD_GAP: f64 = 0.0;
     pub const RADIUS: f64 = 12.0;
@@ -377,7 +379,7 @@ fn place(
         gap,
         radius: style::RADIUS,
         layout: style::LAYOUT,
-        glass: platform::glass(),
+        glass: style::GLASS,
         texts,
     };
     (x, y, placement)
@@ -433,6 +435,10 @@ fn ensure_window(app: &AppHandle) -> Option<WebviewWindow> {
 fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     // 新窗口还没套过深浅色（轻量模式下面板收起即销毁，会反复新建）。
     *APPLIED_DARK.lock_recover() = None;
+    #[cfg(target_os = "linux")]
+    let transparent = wayland_blur::supports_blur(app);
+    #[cfg(not(target_os = "linux"))]
+    let transparent = !cfg!(target_os = "linux");
     let window =
         WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("tray-panel.html".into()))
             .title("CC Switch")
@@ -441,9 +447,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             .maximizable(false)
             .minimizable(false)
             .decorations(false)
-            // Linux uses a rectangular opaque canvas: transparent WebKitGTK
-            // surfaces can lose damaged regions after lightweight recreation (#9216).
-            .transparent(!cfg!(target_os = "linux"))
+            .transparent(transparent)
             // Windows 使用固定透明画布，整窗系统阴影会暴露画布的外框。
             .shadow(!cfg!(target_os = "windows"))
             .always_on_top(true)
@@ -453,6 +457,10 @@ fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             .focused(false)
             .build()?;
     platform::init(&window);
+    #[cfg(target_os = "linux")]
+    if transparent {
+        wayland_blur::attach(&window);
+    }
 
     let handle = window.clone();
     window.on_window_event(move |event| match event {
@@ -534,6 +542,15 @@ fn show_at(app: &AppHandle, window: &WebviewWindow, icon: (f64, f64, f64, f64)) 
         scale,
         PanelTexts::current(),
     );
+    #[cfg(target_os = "linux")]
+    let placement = PanelPlacement {
+        glass: if wayland_blur::enabled(window) {
+            "wayland-blur"
+        } else {
+            style::GLASS
+        },
+        ..placement
+    };
     *ANCHOR.lock_recover() = Some(Anchor {
         x,
         y,
@@ -661,8 +678,11 @@ pub fn notify_changed(app: &AppHandle) {
 /// 卡片在窗口里的位置（逻辑像素，左上角为原点）。
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-// macOS 按卡片位置垫玻璃，Windows 据此裁剪原生窗口区域。
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+// 各平台按卡片位置摆放模糊区域或裁剪窗口。
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
+    allow(dead_code)
+)]
 pub struct CardRect {
     pub x: f64,
     pub y: f64,
@@ -696,10 +716,6 @@ mod platform {
     use tauri::WebviewWindow;
 
     use super::{style, CardRect, Frame};
-
-    pub fn glass() -> &'static str {
-        style::GLASS
-    }
 
     thread_local! {
         /// 垫在网页下面的玻璃，一块卡片一块（只在主线程上碰）。
@@ -876,10 +892,6 @@ mod platform {
 
     /// 整窗 Acrylic 的合成背景不遵循 SetWindowRgn，会把预留画布涂成灰色；
     /// Windows 在网页卡片内绘制背景，画布本身保持透明。
-    pub fn glass() -> &'static str {
-        style::GLASS
-    }
-
     pub fn init(_window: &WebviewWindow) {}
 
     /// 前端回报的是客户区尺寸；带阴影的无边框窗口仍有非客户区，需补回四边，
@@ -1150,15 +1162,13 @@ mod platform {
 mod platform {
     use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 
-    use super::{style, CardRect, Frame};
-
-    pub fn glass() -> &'static str {
-        style::GLASS
-    }
+    use super::{CardRect, Frame};
 
     pub fn init(_window: &WebviewWindow) {}
 
     pub fn apply(window: &WebviewWindow, frame: Option<Frame>, scale: f64, _cards: Vec<CardRect>) {
+        #[cfg(target_os = "linux")]
+        super::wayland_blur::apply(window, &_cards);
         let Some(frame) = frame else {
             return;
         };
