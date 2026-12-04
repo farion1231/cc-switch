@@ -1,4 +1,90 @@
 use super::*;
+
+// Run each operation in a fresh process so settings and the origin map are
+// reloaded exactly as they are after restarting CC Switch.
+#[tokio::test]
+#[ignore = "requires CC_SWITCH_SESSION_SYNC_REQUEST from scripts/test-session-sync.mjs"]
+async fn session_sync_service_driver() {
+    let path = std::path::PathBuf::from(
+        std::env::var_os("CC_SWITCH_SESSION_SYNC_REQUEST").expect("request path"),
+    );
+    assert!(crate::config::test_home_override().is_some());
+    let request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let backend: Backend = serde_json::from_value(request["backend"].clone()).unwrap();
+    let started = std::time::Instant::now();
+    let result: Result<serde_json::Value, String> = match request["action"].as_str().unwrap() {
+        "upload" => upload(
+            backend,
+            serde_json::from_value(request["session"].clone()).unwrap(),
+        )
+        .await
+        .map(|value| serde_json::to_value(value).unwrap()),
+        "list" => list(backend)
+            .await
+            .map(|value| serde_json::to_value(value).unwrap()),
+        "restore" => restore(
+            backend,
+            serde_json::from_value(request["session"].clone()).unwrap(),
+            request["projectDir"].as_str().unwrap().into(),
+        )
+        .await
+        .map(serde_json::Value::String),
+        "preview" => preview(
+            backend,
+            serde_json::from_value(request["session"].clone()).unwrap(),
+        )
+        .await
+        .map(|value| serde_json::to_value(value).unwrap()),
+        "auto" => {
+            crate::settings::set_session_cloud_sync(SyncOptions {
+                enabled: true,
+                auto_upload: true,
+                backend,
+            })
+            .unwrap();
+            start_worker();
+            let mut revisions = Vec::new();
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(145);
+            while tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                let entries = list(backend).await.unwrap_or_default();
+                if let Some(entry) = entries
+                    .first()
+                    .filter(|entry| !revisions.contains(&entry.revision))
+                {
+                    revisions.push(entry.revision.clone());
+                    if revisions.len() == 2 {
+                        break;
+                    }
+                    // Only the subagent changes; the main transcript is untouched.
+                    let source =
+                        std::path::Path::new(request["session"]["sourcePath"].as_str().unwrap());
+                    let directory = source.with_extension("").join("subagents");
+                    std::fs::create_dir_all(&directory).unwrap();
+                    std::fs::write(directory.join("agent-test.jsonl"), format!("{{\"type\":\"assistant\",\"sessionId\":\"{}\",\"message\":{{\"role\":\"assistant\",\"content\":\"Subagent continued\"}}}}\n", request["session"]["sessionId"].as_str().unwrap())).unwrap();
+                }
+            }
+            if revisions.len() == 2 {
+                Ok(serde_json::json!({"revisions":revisions,"intervalSeconds":60}))
+            } else {
+                Err("Automatic upload did not publish both main and subagent changes".into())
+            }
+        }
+        action => panic!("unknown action: {action}"),
+    };
+    let response = match result {
+        Ok(value) => serde_json::json!({"ok":true,"value":value}),
+        Err(error) => serde_json::json!({"ok":false,"error":error}),
+    };
+    let mut response = response;
+    response["elapsedMs"] = (started.elapsed().as_millis() as u64).into();
+    std::fs::write(
+        path.with_extension("response.json"),
+        serde_json::to_vec(&response).unwrap(),
+    )
+    .unwrap();
+}
 const ID: &str = "123e4567-e89b-12d3-a456-426614174000";
 fn entry(revision: &str, device: &str) -> RemoteSession {
     RemoteSession {

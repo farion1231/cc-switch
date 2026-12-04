@@ -20,3 +20,5 @@ Native restore creates a new UUID and relocates the workspace and Codex provider
 WebDAV uses the existing MKCOL/PUT/GET transport plus Depth-1 PROPFIND. S3 uses the existing SigV4 PUT/GET plus bounded ListObjectsV2 with a delimiter. Limits: 128 devices, 2,000 entries / 4 MiB plaintext per index, 128 MiB per archive. Unknown versions, oversized responses and invalid paths are rejected. Existing objects are verified before reuse. Index publication is not a distributed transaction; readers may need to refresh after concurrent publishing or eventual-consistency delays.
 
 The first client adapters are Codex and Claude Code JSONL, including Claude subagent transcripts. Running or incomplete turns are skipped. Automatic upload is separately opt-in and checks mtime/size; downloads and native restore remain explicit. Both computers run CC Switch against the same backend. No SSH execution, database synchronization, project-file copying or deletion propagation is included.
+
+Automatic upload also checks Claude subagent files for additions, changes and removals. Cross-machine results and reproduction steps are in [session-sync-testing.md](session-sync-testing.md).

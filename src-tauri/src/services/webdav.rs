@@ -216,6 +216,8 @@ pub async fn ensure_remote_directories(
             s if s == StatusCode::METHOD_NOT_ALLOWED
                 || s == StatusCode::CONFLICT
                 || s == StatusCode::BAD_REQUEST
+                // rclone may lock an existing collection during concurrent MKCOL.
+                || s == StatusCode::LOCKED
                 || s.is_redirection() =>
             {
                 if !propfind_exists(&client, &dir_url, auth).await? {
@@ -504,6 +506,33 @@ fn ensure_content_length_within_limit(
 mod tests {
     use super::*;
     use reqwest::header::{HeaderMap, HeaderValue, CONTENT_LENGTH};
+
+    #[tokio::test]
+    async fn locked_mkcol_succeeds_only_when_the_collection_exists() {
+        use axum::{body::Body, http::Request};
+        for exists in [true, false] {
+            let app = axum::Router::new().fallback(move |request: Request<Body>| async move {
+                if request.method().as_str() == "MKCOL" {
+                    axum::http::StatusCode::LOCKED
+                } else if exists {
+                    axum::http::StatusCode::MULTI_STATUS
+                } else {
+                    axum::http::StatusCode::NOT_FOUND
+                }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let result = ensure_remote_directories(
+                &format!("http://{address}"),
+                &["sessions".into()],
+                &None,
+            )
+            .await;
+            assert_eq!(result.is_ok(), exists);
+            task.abort();
+        }
+    }
 
     #[test]
     fn build_remote_url_encodes_path_segments() {

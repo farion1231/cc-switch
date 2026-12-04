@@ -176,6 +176,39 @@ pub(super) fn capture(provider: &str, id: &str, source: &str) -> Result<SessionA
     capture_file(&meta, &path, &root)
 }
 
+pub(super) fn source_stamp(
+    provider: &str,
+    source: &Path,
+) -> Result<Vec<(PathBuf, u64, u128)>, String> {
+    let mut files = vec![source.to_path_buf()];
+    if provider == "claude" {
+        let directory = source.with_extension("").join("subagents");
+        if directory.is_dir() {
+            for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with("agent-") && name.ends_with(".jsonl") {
+                    files.push(entry.path());
+                }
+            }
+        }
+    }
+    files.sort();
+    files
+        .into_iter()
+        .map(|path| {
+            let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
+            let modified = meta
+                .modified()
+                .map_err(|e| e.to_string())?
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_nanos();
+            Ok((path, meta.len(), modified))
+        })
+        .collect()
+}
+
 fn capture_file(meta: &SessionMeta, source: &Path, root: &Path) -> Result<SessionArchive, String> {
     let project_dir = meta
         .project_dir
@@ -389,7 +422,9 @@ fn rewrite_records(
     provider: Option<&str>,
 ) {
     for record in records {
-        rewrite_paths(record, mappings);
+        if !mappings.is_empty() {
+            rewrite_paths(record, mappings);
+        }
         for field in ["sessionId", "parentSessionId"] {
             if record.get(field).and_then(Value::as_str) == Some(old_id) {
                 record[field] = id.into();

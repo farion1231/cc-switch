@@ -450,7 +450,7 @@ pub fn start_worker() {
         return;
     }
     tauri::async_runtime::spawn(async {
-        let mut known = BTreeMap::<String, (u64, u128)>::new();
+        let mut known = BTreeMap::new();
         let mut destination = String::new();
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
@@ -482,17 +482,11 @@ pub fn start_worker() {
                 let Some(source) = session.source_path else {
                     continue;
                 };
-                let Ok(meta) = std::fs::metadata(&source) else {
+                let Ok(stamp) =
+                    archive::source_stamp(&session.provider_id, std::path::Path::new(&source))
+                else {
                     continue;
                 };
-                let stamp = (
-                    meta.len(),
-                    meta.modified()
-                        .ok()
-                        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|d| d.as_nanos())
-                        .unwrap_or_default(),
-                );
                 if known.get(&source) == Some(&stamp) {
                     continue;
                 }

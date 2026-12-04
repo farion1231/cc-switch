@@ -267,6 +267,39 @@ fn a_restored_session_publishes_under_its_original_logical_identity() {
 }
 
 #[test]
+fn identifying_an_unchanged_session_preserves_tool_argument_bytes() {
+    let mut original = archive("codex");
+    original
+        .records
+        .push(json!({"type":"response_item","payload":{
+            "type":"function_call","arguments":"{ \"command\": \"pwd\", \"timeout\": 10 }"
+        }}));
+    let before = serde_json::to_vec(&original).unwrap();
+    original.reidentify("codex", ID).unwrap();
+    assert_eq!(serde_json::to_vec(&original).unwrap(), before);
+}
+
+#[test]
+fn automatic_upload_notices_subagent_changes_without_a_main_transcript_write() {
+    let temp = tempfile::tempdir().unwrap();
+    let main = temp.path().join(format!("{ID}.jsonl"));
+    fs::write(&main, "main\n").unwrap();
+    let before = source_stamp("claude", &main).unwrap();
+    let directory = main.with_extension("").join("subagents");
+    fs::create_dir_all(&directory).unwrap();
+    let agent = directory.join("agent-worker.jsonl");
+    fs::write(&agent, "agent\n").unwrap();
+    let added = source_stamp("claude", &main).unwrap();
+    assert_ne!(before, added);
+    fs::write(&agent, "agent continued\n").unwrap();
+    let changed = source_stamp("claude", &main).unwrap();
+    assert_ne!(added, changed);
+    assert_eq!(changed, source_stamp("claude", &main).unwrap());
+    fs::remove_file(agent).unwrap();
+    assert_eq!(before, source_stamp("claude", &main).unwrap());
+}
+
+#[test]
 fn cloud_preview_uses_native_parser_and_returns_text_after_temporary_file_is_removed() {
     let data = archive("claude");
     let preview = data.preview().unwrap();
