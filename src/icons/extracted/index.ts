@@ -11,6 +11,7 @@ import _antigravity from "./antigravity.svg?url";
 import _apikeyfun from "./apikeyfun.png";
 import _apinebula from "./apinebula_icon.png";
 import _astron from "./astron.png";
+import _atlara from "./atlara.svg?url";
 import _atlascloud from "./atlascloud_icon.png";
 import _bailing from "./bailing.png";
 import _claudeapi from "./ClaudeApi.png";
@@ -177,6 +178,7 @@ export const iconUrls: Record<string, string> = {
   apikeyfun: _apikeyfun,
   apinebula: _apinebula,
   astron: _astron,
+  atlara: _atlara,
   atlascloud: _atlascloud,
   bailing: _bailing,
   byteplus: _byteplus,

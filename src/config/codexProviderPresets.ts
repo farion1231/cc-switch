@@ -5181,4 +5181,25 @@ requires_openai_auth = true`,
       },
     ],
   },
+  {
+    name: "Atlara",
+    websiteUrl: "https://atlara.ai",
+    apiKeyUrl: "https://cloud.atlara.ai",
+    category: "aggregator",
+    // Atlara: local-first, OpenAI-compatible API for open models. It serves
+    // /v1/responses natively (Codex 0.172 with this config: DeepSeek-V4.1-Flash
+    // returned a shell tool call), so Codex connects directly, without conversion.
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "atlara",
+      "https://api.atlara.ai/v1",
+      "DeepSeek-V4.1-Flash",
+    ),
+    apiFormat: "openai_responses",
+    modelCatalog: modelCatalog([
+      { model: "DeepSeek-V4.1-Flash", displayName: "DeepSeek V4.1 Flash" },
+    ]),
+    endpointCandidates: ["https://api.atlara.ai/v1"],
+    icon: "atlara",
+  },
 ];
