@@ -103,6 +103,7 @@ jobs:
               - "src-tauri/src/macos_tray_window.rs"
               - "src-tauri/src/mode/operation.rs"
               - "src-tauri/src/omp_config.rs"
+              - "src-tauri/src/proxy/http_client.rs"
               - "src-tauri/src/services/*_account/**"
               - "src-tauri/src/services/*_account.rs"
               - "src-tauri/src/services/provider/mod.rs"
