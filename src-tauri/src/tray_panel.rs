@@ -388,10 +388,10 @@ fn place(
 }
 
 /// 找出点（物理像素）所在的显示器，返回它的工作区（逻辑像素）和缩放。
-fn monitor_at(app: &AppHandle, window: &WebviewWindow, px: f64, py: f64) -> Option<(Area, f64)> {
+fn monitor_at(app: &AppHandle, _window: &WebviewWindow, px: f64, py: f64) -> Option<(Area, f64)> {
     let monitors = app.available_monitors().ok()?;
     #[cfg(target_os = "linux")]
-    let layout_scale = window
+    let layout_scale = _window
         .gtk_window()
         .ok()
         .map(|window| crate::linux_window_geometry::layout_scale(&window))
