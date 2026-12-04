@@ -5,9 +5,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WhatsNewEntry } from "@/lib/whatsNew";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   getAll: vi.fn(),
@@ -55,9 +56,7 @@ const entry = (version: string, ...texts: string[]): WhatsNewEntry => ({
 });
 
 function renderNotice() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client = createTestQueryClient();
   return render(
     <QueryClientProvider client={client}>
       <WhatsNewNotice />
@@ -157,6 +156,29 @@ describe("WhatsNewNotice", () => {
     await settle();
     expect(title()).not.toBeInTheDocument();
     expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  it("stays hidden for the rest of a first-run session, even if the tutorial did not record a version", async () => {
+    mocks.settings = { firstRunNoticeConfirmed: undefined };
+    const view = renderNotice();
+    await settle();
+
+    // 教程确认了，但当时没读到版本，whatsNewSeenVersion 还是空的
+    mocks.settings = {
+      firstRunNoticeConfirmed: true,
+      newLayoutNoticeConfirmed: true,
+    };
+    view.rerender(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <WhatsNewNotice />
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ whatsNewSeenVersion: "4.0.4" }),
+      ),
+    );
+    expect(title()).not.toBeInTheDocument();
   });
 
   it("waits while the new layout dialog is showing", async () => {

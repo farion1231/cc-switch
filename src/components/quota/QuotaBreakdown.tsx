@@ -44,7 +44,7 @@ export function QuotaBreakdownRow({
           onClick={(event) => event.stopPropagation()}
           className={cn(
             className,
-            "group/breakdown -mx-1 rounded-control px-1 text-start transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-subtle",
+            "group/breakdown -mx-1 rounded-control px-1 text-start transition-colors hover:bg-black/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-black/[0.05] dark:hover:bg-white/[0.08] dark:data-[state=open]:bg-white/[0.08]",
           )}
         >
           {children}
@@ -54,7 +54,7 @@ export function QuotaBreakdownRow({
         align={align}
         sideOffset={6}
         aria-label={breakdown.title}
-        className="w-[236px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
+        className="w-max min-w-[236px] max-w-[320px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
       >
         <div className="mb-2 flex items-baseline justify-between gap-3 text-caption">
           <span className="font-medium text-fg-1">{breakdown.title}</span>
@@ -95,9 +95,17 @@ function BreakdownItems({
   className?: string;
 }) {
   return (
-    <ul className={cn("flex flex-col gap-1 text-caption", className)}>
+    <ul
+      className={cn(
+        "grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-caption",
+        className,
+      )}
+    >
       {items.map((item) => (
-        <li key={item.key} className="flex items-center gap-2">
+        <li
+          key={item.key}
+          className="col-span-3 grid grid-cols-subgrid items-center"
+        >
           <span
             className={cn(
               "whitespace-nowrap",
@@ -106,7 +114,9 @@ function BreakdownItems({
           >
             {item.label}
           </span>
-          <span className="min-w-0 flex-1 truncate text-fg-3">{item.hint}</span>
+          <span className="min-w-0 truncate whitespace-nowrap text-end font-mono tabular-nums text-fg-3">
+            {item.hint}
+          </span>
           <span className="whitespace-nowrap text-end tabular-nums text-fg-2">
             {item.value}
           </span>

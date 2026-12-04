@@ -98,7 +98,7 @@ export function ResetSlot({
   return (
     <span
       className={cn(
-        "inline-flex w-[52px] shrink-0 items-center gap-0.5 text-fg-3",
+        "inline-flex w-[var(--w-quota-reset,52px)] shrink-0 items-center gap-0.5 text-fg-3",
         className,
       )}
     >
@@ -108,7 +108,9 @@ export function ResetSlot({
           <span className="sr-only">
             {t("subscription.resetsIn", { time: countdown })}
           </span>
-          <span aria-hidden>{countdown}</span>
+          <span aria-hidden className="font-mono">
+            {countdown}
+          </span>
         </>
       )}
     </span>
@@ -146,7 +148,7 @@ function isRejectedResult(result: unknown): boolean {
  * 点击触发的重查：从点下去开始转，直到查完且满 MIN_REFRESH_SPIN_MS，再按结果换成 ✓ 或 ✗
  * 停一会儿。✗ 不能省：本来就没查到、再点又失败时，红字前后一模一样，没有它就像没点过。
  *
- * 成败两头看：额度列换成了「额度没查到」，或 refetch() 的结果是失败——后者管的是
+ * 成败两头看：额度列换成了「额度查询失败」，或 refetch() 的结果是失败——后者管的是
  * 「保留上次成功值」窗口里的瞬时失败（界面照旧显示旧值，只看额度行会误打 ✓）。
  * 要等 Promise 有结果且 loading 落下（新的额度行已渲染）两件事都到，才下结论。
  *
@@ -271,9 +273,14 @@ export function QuotaLines({
 
   const className = cn(
     "flex shrink-0 flex-col items-end text-caption leading-[18px] tabular-nums whitespace-nowrap",
-    // 文字仍是 136 宽，倒计时那格（52 + 间距）另加；整列下拉的 ⌄ 那格（14）也另加
-    showReset ? "w-[194px]" : "w-[136px]",
-    breakdown && (showReset ? "w-[208px]" : "w-[150px]"),
+    // 文字占 --w-quota-text（紧凑 136 / 舒适 148），倒计时那格（--w-quota-reset + 6px）与整列下拉的 ⌄（14px）另加
+    breakdown
+      ? showReset
+        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+20px)]"
+        : "w-[calc(var(--w-quota-text,136px)+14px)]"
+      : showReset
+        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+6px)]"
+        : "w-[var(--w-quota-text,136px)]",
     loading && !spinning && "opacity-60",
   );
 
@@ -423,12 +430,12 @@ function DropdownQuotaColumn({
       onMouseLeave={refreshProps.onMouseLeave}
     >
       <span className="relative flex min-w-0">
-        {/* 绝对定位贴在下拉左边、不占宽度：↻ 出现 / 消失时文字不被挤动 */}
+        {/* 绝对定位贴在下拉左边、不占宽度：me-1 对齐下拉的 -mx-1 左缘（无悬停断层），pe-1 给 ↻ 留出 4px 视觉间距 */}
         <button
           type="button"
           title={title}
           aria-label={t("quota.clickToRefresh")}
-          className="group absolute end-full top-0 me-1 flex h-[18px] items-center rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="group absolute end-full top-0 me-1 flex h-[18px] items-center rounded-control pe-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           {...refreshProps}
           // 悬停交给整列：移出这个小按钮、还在列上时 ↻ 不能消失
           onMouseEnter={undefined}
@@ -457,10 +464,10 @@ function DropdownQuotaColumn({
                   </span>
                 ))}
               </span>
+              {resetSlot(row)}
               <span className="ms-0.5 flex w-3 shrink-0">
                 {rowIndex === 0 && <QuotaBreakdownChevron />}
               </span>
-              {resetSlot(row)}
             </span>
           ))}
         </QuotaBreakdownRow>
@@ -560,8 +567,10 @@ function SplitQuotaColumn({
                         <QuotaBreakdownChevron />
                       )}
                     </QuotaBreakdownRow>
-                    {/* 和上一行的「ms-1.5 + 52 宽倒计时格」等宽：gap-0.5 + ms-1 + ⌄ 12 + 40 */}
-                    {chevronInSlot && <span className="w-10" />}
+                    {/* 和上一行的「ms-1.5 + 倒计时格」等宽：gap-0.5 + ms-1 + ⌄ 12 + (--w-quota-reset - 12) */}
+                    {chevronInSlot && (
+                      <span className="w-[calc(var(--w-quota-reset,52px)-12px)]" />
+                    )}
                   </span>
                 );
               }
