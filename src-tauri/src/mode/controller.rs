@@ -28,8 +28,8 @@ use crate::error::AppError;
 use crate::live::engine::DeviceStore;
 use crate::live::project::agy::{self as agy_project, AgyProjection};
 use crate::live::project::claude::{
-    direct_patch, proxy_projection, ClaudeProjection, ProxyAuth, StackRoleModel,
-    PROXY_TOKEN_PLACEHOLDER,
+    direct_patch, keep_portable_model, portable_model, proxy_projection, ClaudeProjection,
+    ProxyAuth, StackRoleModel, MODEL_KEY, PROXY_TOKEN_PLACEHOLDER,
 };
 use crate::live::project::gemini::GeminiProjection;
 use crate::live::project::grok::GrokProjection;
@@ -45,7 +45,7 @@ use super::contract;
 use super::current::{self, Purpose};
 use super::operation;
 use super::stack::{self, StackModel, StackView};
-use super::state::{op, Contract, Mode, ModeState, PendingTarget, StackState};
+use super::state::{self, op, Contract, Mode, ModeState, PendingTarget, StackState};
 
 /// 有路由模式的应用（[`AppSpec::route_mode`](crate::app_config::AppSpec::route_mode)）：本地路由的
 /// 在前（含 Antigravity），Claude Desktop 在后（它经同一个路由服务转发，只是没有故障转移）。
@@ -467,6 +467,8 @@ async fn write_proxy(
             let unchanged = !force && live_now.has_contract(&contract.key);
             let mut patch = direct_patch(live_now.claude_exclusive_owner().as_ref(), &projection);
             crate::services::provider::claude_official::strip_from_patch(&mut patch);
+            let model = claude_model_to_keep(op_name, live_now, &projection);
+            keep_portable_model(&mut patch, model.as_ref(), &projection);
             target.contract = Some(contract);
             claude_direct::run(
                 &state.db,
@@ -585,6 +587,49 @@ async fn write_proxy(
         _ => return Err(format!("{} 不支持本地路由", app.as_str())),
     };
     Ok(!unchanged)
+}
+
+/// 写代理契约时留下的 `/model` 选择：启动时从分离状态接上，先用分离时暂存的（分离写回
+/// 直连时它被换成了直连那家的），用不了再看 live 里现在的。
+///
+/// 暂存值有意优先于 live：CC Switch 关着时用户直连用 Claude Code 又在 `/model` 里选过，
+/// 那是给直连那家选的，接回路由后还原的是路由模式下的选择（暂存值用不了时才用 live 的）。
+fn claude_model_to_keep(
+    op_name: &str,
+    live_now: &LiveNow,
+    projection: &ClaudeProjection,
+) -> Option<Value> {
+    let stashed = (op_name == op::ATTACH && matches!(live_now, LiveNow::Direct(_)))
+        .then(|| {
+            state::proxy_model(&DeviceStore::for_device(), AppType::Claude.as_str()).unwrap_or_else(
+                |error| {
+                    log::warn!("读取分离时暂存的 Claude Code 模型选择失败: {error}");
+                    None
+                },
+            )
+        })
+        .flatten()
+        .map(Value::String);
+    let live = claude_direct::read_settings().get(MODEL_KEY).cloned();
+    [stashed, live].into_iter().flatten().find(|model| {
+        model
+            .as_str()
+            .is_some_and(|model| portable_model(model, projection))
+    })
+}
+
+/// 分离前记下代理模式下 `/model` 的选择，下次接上时还原。记不下来不拦着分离：最多是
+/// 选择丢了，和以前一样。
+fn stash_claude_proxy_model() {
+    let model = claude_direct::read_settings()
+        .get(MODEL_KEY)
+        .and_then(|model| model.as_str())
+        .map(str::to_string);
+    if let Err(error) =
+        state::set_proxy_model(&DeviceStore::for_device(), AppType::Claude.as_str(), model)
+    {
+        log::warn!("暂存 Claude Code 的模型选择失败: {error}");
+    }
 }
 
 /// 写回直连投影（直连指针的供应商）。
@@ -1065,6 +1110,9 @@ fn exit_locked(state: &AppState, app: &AppType, keep_mode: bool) -> Result<(), S
         return Ok(());
     }
     let op_name = if keep_mode { op::DETACH } else { op::EXIT };
+    if keep_mode && *app == AppType::Claude && mode.is_proxy() {
+        stash_claude_proxy_model();
+    }
     let was_stack = settled_stack(app).is_ok_and(|stack| stack.enabled);
     let result = write_direct_for_exit(state, app, op_name, keep_mode, &mode);
     match &result {
@@ -1153,6 +1201,24 @@ pub async fn exit_all(state: &AppState) -> Result<(), String> {
         Ok(())
     } else {
         Err(errors.join("；"))
+    }
+}
+
+/// 退出 CC Switch 时的清理：按「退出时恢复客户端」设置决定分离还是让客户端留在路由上。
+///
+/// 不恢复时只停代理服务，客户端文件和模式状态都不动（仍是已接上）：下次启动接上时契约
+/// 没变，写入引擎发现内容相同就不落盘；CC Switch 关着时客户端被改过的，启动时不覆盖
+/// （见 [`drift_while_closed`]）。
+pub async fn detach_on_exit(state: &AppState) {
+    if crate::settings::get_settings().restore_clients_on_exit {
+        detach_all(state).await;
+        return;
+    }
+    log::info!("退出时不恢复客户端（设置已关闭）：客户端仍指着本地路由，只停止代理服务");
+    if state.proxy_service.is_running().await {
+        if let Err(error) = state.proxy_service.stop().await {
+            log::warn!("退出时停止代理服务失败: {error}");
+        }
     }
 }
 
@@ -1935,6 +2001,36 @@ async fn startup_app(state: &AppState, app: &AppType) -> Result<(), String> {
         mode.attached = true;
     }
 
+    let drift = if want_proxy && !legacy {
+        drift_while_closed(state, app, &mode)
+    } else {
+        None
+    };
+    if let Some((reason, error)) = drift {
+        match reason {
+            StartupAttachReason::Unreadable => log::warn!(
+                "{} 上次退出时仍接着路由，现在读不到它的客户端配置（{error}），不接上，退回直连",
+                app.as_str()
+            ),
+            _ => log::warn!(
+                "{} 的客户端配置在 CC Switch 关闭期间被改过（已经不指向本地路由），不覆盖，退回直连",
+                app.as_str()
+            ),
+        }
+        record_startup_failure(app, reason, error);
+        // 只落定模式，不写客户端文件：现在的内容是用户（或别的工具）写的，或者读不到。
+        return commit_state(
+            state,
+            app,
+            &PendingTarget::mode(ModeState {
+                mode: Some(Mode::Direct),
+                attached: false,
+                proxy_route: mode.proxy_route,
+                contract: None,
+            }),
+        );
+    }
+
     if want_proxy {
         let mode = ModeState {
             mode: Some(Mode::Proxy),
@@ -1945,17 +2041,7 @@ async fn startup_app(state: &AppState, app: &AppType) -> Result<(), String> {
             Ok(()) => return Ok(()),
             Err(error) => {
                 log::error!("启动时接上 {} 的代理失败，退回直连: {error}", app.as_str());
-                let stack = app.spec().stack
-                    && settled_stack(app)
-                        .map(|stack| stack.enabled)
-                        .unwrap_or(false);
-                startup_attach_failures()
-                    .lock_recover()
-                    .push(StartupAttachFailure {
-                        app_type: app.as_str().to_string(),
-                        stack,
-                        error: error.clone(),
-                    });
+                record_startup_failure(app, StartupAttachReason::Error, error.clone());
                 exit_locked(state, app, false)?;
                 return Err(error);
             }
@@ -1991,6 +2077,45 @@ async fn startup_app(state: &AppState, app: &AppType) -> Result<(), String> {
         )?;
     }
     Ok(())
+}
+
+/// 上次退出时没有分离（设置为退出时不恢复，或 CC Switch 被杀、崩溃），客户端文件按理还是
+/// 代理契约；现在里面已经没有本地路由的占位符，说明 CC Switch 关着的时候有人把它改了
+/// （多半是用户发现连不上、自己改回了别处）。这时接上会覆盖掉用户的改动。
+///
+/// 只看占位符，不比整个文件：客户端自己会频繁改这些文件（Claude Code 的 `/model`、权限），
+/// 按文件比对会一直误报。Claude Desktop 退出时本来就不分离，它的契约里也没有占位符，不查。
+///
+/// 文件不存在或解析不了（`Unreadable`，带上读取错误）同样不接上：分不清是用户删的、写坏的
+/// 还是别的工具正在改，宁可留给用户决定；提示里如实说是读不到，不说成被改过。
+fn drift_while_closed(
+    state: &AppState,
+    app: &AppType,
+    mode: &ModeState,
+) -> Option<(StartupAttachReason, String)> {
+    if !mode.is_proxy() || !mode.attached || *app == AppType::ClaudeDesktop {
+        return None;
+    }
+    match state.proxy_service.probe_live_placeholder(app) {
+        Ok(true) => None,
+        Ok(false) => Some((StartupAttachReason::Drift, String::new())),
+        Err(error) => Some((StartupAttachReason::Unreadable, error)),
+    }
+}
+
+fn record_startup_failure(app: &AppType, reason: StartupAttachReason, error: String) {
+    let stack = app.spec().stack
+        && settled_stack(app)
+            .map(|stack| stack.enabled)
+            .unwrap_or(false);
+    startup_attach_failures()
+        .lock_recover()
+        .push(StartupAttachFailure {
+            app_type: app.as_str().to_string(),
+            stack,
+            reason,
+            error,
+        });
 }
 
 /// 旧版的 Desktop 映射卡拆成新版的三样：旧版给映射卡写的一律是本地路由地址，所以客户端
@@ -2117,7 +2242,20 @@ pub fn app_mode_view(state: &AppState, app: &AppType) -> Result<AppModeView, Str
 pub struct StartupAttachFailure {
     pub app_type: String,
     pub stack: bool,
+    pub reason: StartupAttachReason,
     pub error: String,
+}
+
+/// 启动时为什么没有接上。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartupAttachReason {
+    /// 接上时出错，已写回直连配置。
+    Error,
+    /// 客户端配置在 CC Switch 关闭期间被改过，没有覆盖，客户端文件原样保留。
+    Drift,
+    /// 上次退出时仍接着路由，现在读不到客户端配置（不存在或解析不了），没有接上。
+    Unreadable,
 }
 
 fn startup_attach_failures() -> &'static std::sync::Mutex<Vec<StartupAttachFailure>> {
