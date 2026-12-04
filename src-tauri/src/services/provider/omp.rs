@@ -100,6 +100,10 @@ pub(super) fn update(
         .ok_or_else(|| AppError::Config("omp.errors.providerMissing".into()))?;
     prepare(&mut provider)?;
     if original_id != provider.id {
+        let path = omp_config::get_omp_models_path()?;
+        if !path.exists() && path.with_file_name("models.json").exists() {
+            return Err(AppError::Config("omp.errors.legacyModelsJson".into()));
+        }
         return super::pi_family::rename(state, &AppType::Omp, &original_id, &provider);
     }
     omp_config::change_and_commit(
