@@ -233,6 +233,7 @@ describe("App integration with MSW", () => {
     resetProviderState();
     setSettings({
       firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       newLayoutNoticeConfirmed: true,
     });
     toastSuccessMock.mockReset();

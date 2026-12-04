@@ -636,6 +636,11 @@ pub struct AppSettings {
     /// User has confirmed the first-run welcome notice
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_run_notice_confirmed: Option<bool>,
+    /// User has finished or skipped the onboarding tour. Separate from
+    /// `first_run_notice_confirmed` so users who dismissed the old welcome
+    /// dialog still get the tour once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onboarding_tour_seen: Option<bool>,
     /// User has confirmed the one-time "new layout" dialog shown to upgrading users
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_layout_notice_confirmed: Option<bool>,
@@ -832,6 +837,7 @@ impl Default for AppSettings {
             codex_stack_auto_review_model: None,
             failover_confirmed: None,
             first_run_notice_confirmed: None,
+            onboarding_tour_seen: None,
             new_layout_notice_confirmed: None,
             whats_new_seen_version: None,
             common_config_confirmed: None,
