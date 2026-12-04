@@ -1,5 +1,3 @@
-#![allow(non_snake_case)]
-
 use serde_json::Value;
 use tauri::State;
 
@@ -54,8 +52,12 @@ impl SyncBackend for WebDavBackend {
     async fn check_connection(settings: &WebDavSyncSettings) -> Result<(), AppError> {
         webdav_sync_service::check_connection(settings).await
     }
-    async fn upload(db: &Database, settings: &mut WebDavSyncSettings) -> Result<Value, AppError> {
-        webdav_sync_service::upload(db, settings).await
+    async fn upload(
+        db: &Database,
+        settings: &mut WebDavSyncSettings,
+        allow_plaintext_overwrite: bool,
+    ) -> Result<Value, AppError> {
+        webdav_sync_service::upload(db, settings, allow_plaintext_overwrite).await
     }
     async fn download(db: &Database, settings: &mut WebDavSyncSettings) -> Result<Value, AppError> {
         webdav_sync_service::download(db, settings).await
@@ -74,8 +76,12 @@ pub async fn webdav_test_connection(
 }
 
 #[tauri::command]
-pub async fn webdav_sync_upload(state: State<'_, AppState>) -> Result<Value, String> {
-    sync_support::sync_upload::<WebDavBackend>(&state).await
+pub async fn webdav_sync_upload(
+    state: State<'_, AppState>,
+    #[allow(non_snake_case)] allowPlaintextOverwrite: Option<bool>,
+) -> Result<Value, String> {
+    sync_support::sync_upload::<WebDavBackend>(&state, allowPlaintextOverwrite.unwrap_or(false))
+        .await
 }
 
 #[tauri::command]

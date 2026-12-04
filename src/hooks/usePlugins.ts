@@ -1,7 +1,9 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { readLocalCache, writeLocalCache } from "@/lib/localCache";
+import { extractErrorMessage } from "@/utils/errorUtils";
 import {
+  PLUGIN_CLI_NOT_INSTALLED,
   pluginsApi,
   type PluginActionOutcome,
   type PluginApp,
@@ -73,14 +75,10 @@ export const isPluginWriteBusy = (app: PluginApp, key: string) =>
 export const hasPendingPluginWrites = (app: PluginApp) =>
   (pending.get(app) ?? 0) > 0;
 
-/** 本次运行里已经在后台预读过已安装列表的应用。 */
-const prefetched = new Set<PluginApp>();
-
 /** 只给测试用：用例之间清掉模块级状态。 */
 export function resetPluginWriteState() {
   pending.clear();
   reconcileTargets.clear();
-  prefetched.clear();
   busyByApp.clear();
   emitBusy();
 }
@@ -103,22 +101,11 @@ export const installedPluginsQuery = (app: PluginApp) => ({
   staleTime: 15_000,
   retry: false,
   refetchOnMount: idleOnly(app),
-  // 用户可能在终端里用 CLI 改过：切回窗口时重读（便宜的那条）
-  refetchOnWindowFocus: idleOnly(app),
+  // 用户可能在终端里用 CLI 改过：切回窗口时重读（CLI 未装时不反复重探）
+  refetchOnWindowFocus: (query: { state: { error: unknown } }) =>
+    !hasPendingPluginWrites(app) &&
+    extractErrorMessage(query.state.error) !== PLUGIN_CLI_NOT_INSTALLED,
 });
-
-/**
- * 在后台读好另一个应用的已安装列表，切过去不用等。每个应用一次运行只预读一次：应用多了以后
- * 每次打开页面都给每个应用起一个 CLI 太重，之后切过去时本地缓存先显示、再在后台刷新。
- */
-export function prefetchInstalledOnce(
-  queryClient: QueryClient,
-  app: PluginApp,
-) {
-  if (prefetched.has(app)) return;
-  prefetched.add(app);
-  void queryClient.prefetchQuery(installedPluginsQuery(app));
-}
 
 export const pluginCatalogQuery = (app: PluginApp) => ({
   queryKey: pluginKeys.catalog(app),
@@ -139,24 +126,31 @@ export const pluginMarketplacesQuery = (app: PluginApp) => ({
 type ReconcileTarget = "installed" | "catalog" | "marketplaces";
 type InstalledPatch = (entries: PluginEntry[]) => PluginEntry[];
 
-const sameEntry = (a: PluginEntry, b: PluginEntry) =>
-  a.id === b.id && (a.scope ?? null) === (b.scope ?? null);
+/** Claude Code 非 user 范围（project / local）条目的项目路径；其它范围和应用返回 null。 */
+export const projectPathOf = (entry: PluginEntry): string | null =>
+  entry.scope === "user" ? null : entry.projectPath?.trim() || null;
 
-/** 乐观补丁：都按条目 id 作用在「当前」数据上，几个操作交错时互不覆盖。 */
+/** 同一插件可在不同项目装多份 local / project 范围，按 id、scope 和 projectPath 共同识别。 */
+export const samePluginEntry = (a: PluginEntry, b: PluginEntry) =>
+  a.id === b.id &&
+  (a.scope || null) === (b.scope || null) &&
+  projectPathOf(a) === projectPathOf(b);
+
+/** 乐观补丁：都按条目身份作用在「当前」数据上，几个操作交错时互不覆盖。 */
 export const pluginPatches = {
   setEnabled:
     (target: PluginEntry, enabled: boolean): InstalledPatch =>
     (entries) =>
-      entries.map((e) => (sameEntry(e, target) ? { ...e, enabled } : e)),
+      entries.map((e) => (samePluginEntry(e, target) ? { ...e, enabled } : e)),
   remove:
     (target: PluginEntry): InstalledPatch =>
     (entries) =>
-      entries.filter((e) => !sameEntry(e, target)),
+      entries.filter((e) => !samePluginEntry(e, target)),
   /** 加回（卸载失败时）或加入（装好后）；已经在就不重复加。 */
   add:
     (target: PluginEntry, index?: number): InstalledPatch =>
     (entries) => {
-      if (entries.some((e) => sameEntry(e, target))) return entries;
+      if (entries.some((e) => samePluginEntry(e, target))) return entries;
       const next = [...entries];
       next.splice(index ?? next.length, 0, target);
       return next;
@@ -175,6 +169,7 @@ export const isRemovable = (entry: PluginEntry) =>
 export function installedFromCatalog(
   app: PluginApp,
   entry: PluginEntry,
+  enabled = true,
 ): PluginEntry {
   const id = installedIdOf(entry);
   return {
@@ -186,10 +181,11 @@ export function installedFromCatalog(
     installedId: null,
     catalogId: null,
     installed: true,
-    enabled: true,
+    enabled,
     manageable: true,
     removable: true,
     scope: app === "claude" ? "user" : null,
+    projectPath: null,
   };
 }
 
@@ -201,7 +197,7 @@ interface PluginWrite {
   /** 发出请求前就改界面；失败时用 revert 改回 */
   optimistic?: { apply: InstalledPatch; revert: InstalledPatch };
   /** 成功后立即改界面（不等对账） */
-  onSuccess?: InstalledPatch;
+  onSuccess?: (outcome: PluginActionOutcome) => InstalledPatch;
   /** 操作结束后要在后台重读的查询 */
   reconcile: ReconcileTarget[];
 }
@@ -271,7 +267,7 @@ export function usePluginWrites(app: PluginApp) {
         try {
           const outcome = await write.task();
           if (write.onSuccess)
-            patchInstalled(queryClient, app, write.onSuccess);
+            patchInstalled(queryClient, app, write.onSuccess(outcome));
           return { ok: true, outcome };
         } catch (error) {
           if (write.optimistic) {

@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -9,7 +11,6 @@ import {
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useQueryClient } from "@tanstack/react-query";
-import i18n from "i18next";
 import {
   AlertTriangle,
   Check,
@@ -26,10 +27,16 @@ import {
 } from "lucide-react";
 import { AppGlyph } from "@/components/shell/AppGlyph";
 import { ProviderIcon } from "@/components/ProviderIcon";
+import {
+  isLanguage,
+  languageFromLocale,
+  syncDocumentLanguage,
+} from "@/i18n/languages";
 import { cn } from "@/lib/utils";
 import type { AppMode } from "@/types/proxy";
 import {
   CHANGED_EVENT,
+  HIDE_EVENT,
   SHOW_EVENT,
   trayPanelApi,
   type CardRect,
@@ -42,18 +49,36 @@ import {
 } from "./api";
 import { aimingAt, type Point } from "./menuAim";
 import { usePanelTheme } from "./usePanelTheme";
-import { UsageTab } from "./UsageTab";
+
+const LANGUAGE_KEY = "language";
+
+const LazyUsageTab = lazy(async () => {
+  const [{ i18nReady, syncLanguageFromSettings }, { UsageTab }] =
+    await Promise.all([import("@/i18n"), import("./UsageTab")]);
+  await i18nReady;
+  try {
+    const stored = window.localStorage.getItem(LANGUAGE_KEY);
+    if (stored) {
+      await syncLanguageFromSettings(stored);
+    }
+  } catch {
+    // 读不到沿用当前语言
+  }
+  return { default: UsageTab };
+});
 
 type Tab = "config" | "usage";
 const TAB_KEY = "cc-switch-tray-tab";
-/** 主界面保存语言用的键 */
-const LANGUAGE_KEY = "language";
-const MAIN_MAX_HEIGHT = 620;
 /** 使用固定画布时，窗口在一次弹出里的最大高度 */
 const CANVAS_MAX_HEIGHT = 760;
+/**
+ * 主面板最高可以撑满画布：应用行带着额度条，几个应用就能超过 620，
+ * 屏幕放得下时不该让最后一行藏在滚动区里（#10034）。屏幕更矮时仍按可用高度收。
+ */
+const MAIN_MAX_HEIGHT = CANVAS_MAX_HEIGHT;
 /** 分开摆时窗口四周留的透明边距，给卡片的阴影（系统窗口阴影已关掉） */
 const SHADOW_MARGIN = 16;
-const SUB_MAX_HEIGHT = 540;
+const SUB_MAX_HEIGHT = 480;
 /** 悬停多久展开子面板；已经展开时换应用不等，只有鼠标正朝子面板移动才暂缓 */
 const HOVER_OPEN_MS = 50;
 /** 正朝子面板移动时隔这么久再看一次：鼠标停下了或偏离了就切换 */
@@ -77,17 +102,6 @@ function readTab(): Tab {
       : "config";
   } catch {
     return "config";
-  }
-}
-
-function syncLanguage() {
-  try {
-    const language = window.localStorage.getItem(LANGUAGE_KEY);
-    if (language && language !== i18n.language) {
-      void i18n.changeLanguage(language);
-    }
-  } catch {
-    // 读不到沿用当前语言
   }
 }
 
@@ -142,6 +156,81 @@ export function formatResetIn(
   );
 }
 
+/**
+ * 紧凑重置倒计时（如 `1d7h`、`4h47m`、`12m`，与主界面 `countdownStr` 风格一致），
+ * 统一列宽、避免挤压进度条；完整本地化文案仍通过 `formatResetIn` 挂在 `title` 上。
+ */
+export function formatResetCompact(iso: string, now: Date): string | null {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime()) || at <= now) return null;
+  const totalMinutes = Math.max(
+    1,
+    Math.floor((at.getTime() - now.getTime()) / 60_000),
+  );
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return hours > 0 ? `${days}d${hours}h` : `${days}d`;
+  if (hours > 0) return minutes > 0 ? `${hours}h${minutes}m` : `${hours}h`;
+  return `${minutes}m`;
+}
+
+function quotaHasReset(
+  quota: PanelQuota | null | undefined,
+  now: Date,
+): boolean {
+  if (!quota) return false;
+  return quota.lines.some(
+    (line) => line.resetsAt && formatResetCompact(line.resetsAt, now),
+  );
+}
+
+/**
+ * 短档名列宽：同一块面板里的各应用 / 各账号共用一个宽度，进度条才对得齐；
+ * 按其中最长的短档名放宽（Antigravity 的「Gemini 7d」、Kimi 的「Mo total」），至少 50px。
+ * `ch` 按额度网格的字号算，多留 1ch 给粗体。
+ */
+function shortLabelWidth(quotas: Array<PanelQuota | null | undefined>): string {
+  const longest = Math.max(
+    0,
+    ...quotas.flatMap(
+      (quota) => quota?.lines.map((line) => line.shortLabel?.length ?? 0) ?? [],
+    ),
+  );
+  return `max(50px, ${longest + 1}ch)`;
+}
+
+/** 进度条画多长：「已用」显示时画已用的部分，同主界面额度条。 */
+function barPercent(left: number, showsUsed: boolean | undefined): number {
+  return Math.max(showsUsed ? 100 - left : left, 2);
+}
+
+/** 单行正余额时收进标题行右侧纵向居中展示，省去一整行高度。 */
+function singleInlineBalance(quota: PanelQuota | null) {
+  if (!quota || quota.note || (quota.resetCredits ?? 0) > 0) return null;
+  if (quota.lines.length !== 1) return null;
+  const line = quota.lines[0];
+  if (line.left != null || !line.emphasis) return null;
+  return line;
+}
+
+function ResetCreditsBadge({
+  count,
+  texts,
+}: {
+  count: number;
+  texts: PanelTexts;
+}) {
+  return (
+    <span
+      title={texts.resetCredits.replace("{count}", String(count))}
+      className="shrink-0 rounded bg-black/[0.06] px-1.5 py-px text-[10.5px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.1]"
+    >
+      ↻×{count}
+    </span>
+  );
+}
+
 /** 只给数值上绿色（「余额 82.10 CNY」里的金额），和主界面 `TONE_TEXT.normal` 同色。 */
 function EmphasizedText({
   text,
@@ -165,23 +254,115 @@ function QuotaBlock({
   quota,
   texts,
   compact = false,
+  inlineResetCredits = false,
+  reserveResetCol = false,
+  labelWidth = "50px",
 }: {
   quota: PanelQuota;
   texts: PanelTexts;
-  /** 子面板里：最多两档 */
+  /** 子面板里：间距更紧 */
   compact?: boolean;
+  /** 重置次数已内联到标题行，不再单独占一行 */
+  inlineResetCredits?: boolean;
+  /** 同面板有其它应用带重置时间时，无重置时间的块也保留第四列让进度条对齐 */
+  reserveResetCol?: boolean;
+  /** 短档名列宽（`shortLabelWidth`），同一面板共用 */
+  labelWidth?: string;
 }) {
-  if (quota.lines.length === 0 && !quota.note && quota.resetCredits == null) {
+  const showResetCredits =
+    !inlineResetCredits && quota.resetCredits != null && quota.resetCredits > 0;
+  if (quota.lines.length === 0 && !quota.note && !showResetCredits) {
     return null;
   }
   const now = new Date();
-  const lines = quota.lines.slice(0, compact ? 2 : 3).map((line) => ({
+  // 每档都显示，同主界面卡片（Antigravity 有 4–5 档，截断会丢掉周限）；面板超高时滚动
+  const lines = quota.lines.map((line) => ({
     ...line,
     when: line.resetsAt ? formatResetIn(line.resetsAt, now, texts) : null,
+    whenCompact: line.resetsAt ? formatResetCompact(line.resetsAt, now) : null,
   }));
-  // 各档共用一张网格（文字 | 进度条 | 多久重置），进度条的起止才对得齐；
-  // 整块都没有重置时间时不留第三列，免得右边空出一截间距。
+  const allCompactTiers =
+    lines.length > 0 &&
+    lines.every((line) => line.shortLabel && line.left != null);
   const hasWhen = lines.some((line) => line.when);
+  const showResetCol = hasWhen || reserveResetCol;
+
+  if (allCompactTiers) {
+    return (
+      <div
+        data-quota-grid={showResetCol ? "4col" : "3col"}
+        className={cn(
+          // 字号同短档名，`labelWidth` 里的 ch 才按它算
+          "grid items-center gap-x-2 gap-y-1 text-[11.5px]",
+          compact ? "mt-1" : "mt-1.5",
+        )}
+        style={{
+          gridTemplateColumns: `${labelWidth} minmax(1.5rem,1fr) 34px${
+            showResetCol ? " 60px" : ""
+          }`,
+        }}
+      >
+        {lines.map((line, index) => {
+          const left = line.left ?? 0;
+          const displayPct = Math.round(quota.showsUsed ? 100 - left : left);
+          return (
+            <div key={index} className="contents">
+              <span
+                title={line.text}
+                className={cn(
+                  "truncate text-[11.5px] font-medium",
+                  line.warn ? "text-amber-500" : "text-muted-foreground",
+                )}
+              >
+                {line.shortLabel}
+              </span>
+              <span className="h-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                <span
+                  className={cn(
+                    "block h-full rounded-full",
+                    left <= 0
+                      ? "bg-red-500"
+                      : line.warn
+                        ? "bg-amber-500"
+                        : "bg-blue-500",
+                  )}
+                  style={{ width: `${barPercent(left, quota.showsUsed)}%` }}
+                />
+              </span>
+              <span
+                className={cn(
+                  "text-right text-[11.5px] font-medium tabular-nums",
+                  line.warn ? "text-amber-500" : "text-foreground/80",
+                )}
+              >
+                {displayPct}%
+              </span>
+              {showResetCol && (
+                <span
+                  title={line.when ?? undefined}
+                  className="justify-self-end whitespace-nowrap font-mono text-[12px] tabular-nums text-muted-foreground"
+                >
+                  {line.whenCompact ? `↻${line.whenCompact}` : ""}
+                </span>
+              )}
+            </div>
+          );
+        })}
+        {showResetCredits && (
+          <span className="col-span-full text-[11px] text-muted-foreground">
+            {texts.resetCredits.replace("{count}", String(quota.resetCredits))}
+          </span>
+        )}
+        {quota.note && (
+          <span className="col-span-full text-[11px] text-amber-500">
+            {quota.note}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  // 非标准档位（余额、自定义脚本、无短档名数据）：沿用原三列排版
   return (
     <div
       className={cn(
@@ -197,7 +378,7 @@ function QuotaBlock({
           <div key={index} className="contents">
             <span
               className={cn(
-                "whitespace-nowrap text-[11px] tabular-nums",
+                "whitespace-nowrap text-[11.5px] tabular-nums",
                 line.warn ? "text-amber-500" : "text-muted-foreground",
               )}
             >
@@ -216,19 +397,24 @@ function QuotaBlock({
                         ? "bg-amber-500"
                         : "bg-blue-500",
                   )}
-                  style={{ width: `${Math.max(line.left, 2)}%` }}
+                  style={{
+                    width: `${barPercent(line.left, quota.showsUsed)}%`,
+                  }}
                 />
               </span>
             )}
             {hasWhen && (
-              <span className="justify-self-end whitespace-nowrap text-[10.5px] tabular-nums text-muted-foreground">
-                {line.when}
+              <span
+                title={line.when ?? undefined}
+                className="justify-self-end whitespace-nowrap font-mono text-[12px] tabular-nums text-muted-foreground"
+              >
+                {line.whenCompact ? `↻${line.whenCompact}` : line.when}
               </span>
             )}
           </div>
         );
       })}
-      {quota.resetCredits != null && quota.resetCredits > 0 && (
+      {showResetCredits && (
         <span className="col-span-full text-[11px] text-muted-foreground">
           {texts.resetCredits.replace("{count}", String(quota.resetCredits))}
         </span>
@@ -256,6 +442,8 @@ function AppRow({
   texts,
   active,
   side,
+  reserveResetCol,
+  labelWidth,
   onHover,
   onLeave,
   onOpen,
@@ -264,11 +452,19 @@ function AppRow({
   texts: PanelTexts;
   active: boolean;
   side: "left" | "right";
+  reserveResetCol: boolean;
+  labelWidth: string;
   onHover: () => void;
   onLeave: () => void;
   onOpen: () => void;
 }) {
   const Chevron = side === "left" ? ChevronLeft : ChevronRight;
+  const balanceLine = singleInlineBalance(app.quota);
+  const resetCredits =
+    app.quota?.resetCredits != null && app.quota.resetCredits > 0
+      ? app.quota.resetCredits
+      : null;
+
   return (
     <button
       type="button"
@@ -278,13 +474,13 @@ function AppRow({
       onMouseLeave={onLeave}
       onClick={onOpen}
       className={cn(
-        // 图标 | 名称 | 箭头；额度另起一行，从名称列一直铺到箭头下方，进度条才不被箭头那一列挤短
-        "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 rounded-[10px] px-2.5 py-2 text-left",
+        // 图标 | 名称 | 右侧（余额 + 箭头，纵向居中）；多档额度另起一行铺到箭头下方
+        "grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 rounded-[10px] px-2.5 py-2 text-left",
         FOCUS_RING,
         active ? "bg-blue-500/[0.16]" : ROW_HOVER,
       )}
     >
-      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-black/[0.05] dark:bg-white/[0.08]">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-black/[0.05] dark:bg-white/[0.08]">
         <AppGlyph app={app.app} size={20} badgeClassName="bg-transparent" />
       </span>
       <span className="min-w-0">
@@ -302,28 +498,50 @@ function AppRow({
               {app.attention}
             </span>
           )}
+          {resetCredits != null && (
+            <ResetCreditsBadge count={resetCredits} texts={texts} />
+          )}
         </span>
         <span className="block truncate text-xs text-muted-foreground">
           {app.addId ? (
             app.addText
           ) : (
             <>
-              {app.current && `${app.current} · `}
-              <span className={cn("font-medium", MODE_TEXT[app.modeKind])}>
-                {app.mode}
-              </span>
+              {app.current}
+              {app.current && app.mode && " · "}
+              {app.mode && (
+                <span className={cn("font-medium", MODE_TEXT[app.modeKind])}>
+                  {app.mode}
+                </span>
+              )}
             </>
           )}
         </span>
       </span>
-      {app.addId ? (
-        <Plus className="mt-2 h-4 w-4 shrink-0 text-muted-foreground" />
-      ) : (
-        <Chevron className="mt-2 h-4 w-4 shrink-0 text-muted-foreground" />
-      )}
-      {app.quota && (
+      <span className="flex shrink-0 items-center gap-1.5">
+        {balanceLine && (
+          <span
+            title={balanceLine.text}
+            className="whitespace-nowrap text-[12px] font-medium tabular-nums text-green-600 dark:text-green-400"
+          >
+            {balanceLine.emphasis}
+          </span>
+        )}
+        {app.addId ? (
+          <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
+        ) : (
+          <Chevron className="h-4 w-4 shrink-0 text-muted-foreground" />
+        )}
+      </span>
+      {app.quota && !balanceLine && (
         <span className="col-span-2 col-start-2 min-w-0">
-          <QuotaBlock quota={app.quota} texts={texts} />
+          <QuotaBlock
+            quota={app.quota}
+            texts={texts}
+            inlineResetCredits
+            reserveResetCol={reserveResetCol}
+            labelWidth={labelWidth}
+          />
         </span>
       )}
     </button>
@@ -343,10 +561,16 @@ function matches(row: PanelRow, query: string) {
 function SubRow({
   row,
   texts,
+  reserveResetCol,
+  labelWidth,
+  checkedText,
   onAction,
 }: {
   row: PanelRow;
   texts: PanelTexts;
+  reserveResetCol: boolean;
+  labelWidth: string;
+  checkedText: string | null;
   onAction: (id: string) => void;
 }) {
   if (row.kind === "separator") {
@@ -365,6 +589,14 @@ function SubRow({
   const hint =
     provider?.hint && !row.text.includes(provider.hint) ? provider.hint : null;
   const inUse = row.checked && provider != null;
+  const balanceLine = singleInlineBalance(provider?.quota ?? null);
+  const resetCredits =
+    provider?.quota?.resetCredits != null && provider.quota.resetCredits > 0
+      ? provider.quota.resetCredits
+      : null;
+  const hasRightCol = inUse || balanceLine != null;
+  const hasQuotaBlock = provider?.quota != null && !balanceLine;
+
   return (
     <button
       type="button"
@@ -372,13 +604,12 @@ function SubRow({
       disabled={!row.enabled}
       onClick={() => onAction(row.id)}
       className={cn(
-        // 图标 | 名称 | 使用中；额度另起一行铺到「使用中」下方，免得被那一列挤窄
+        // 图标 | 名称 | 右侧（余额 / 使用中，纵向居中）；多档额度另起一行铺到右边缘
         "grid w-full gap-x-2.5 rounded-lg px-2.5 py-1.5 text-left",
-        inUse
+        hasRightCol
           ? "grid-cols-[auto_minmax(0,1fr)_auto]"
           : "grid-cols-[auto_minmax(0,1fr)]",
-        // 带额度的行高，图标和「使用中」贴着第一行
-        provider?.quota ? "items-start" : "items-center",
+        "items-center",
         FOCUS_RING,
         row.enabled ? ROW_HOVER : "cursor-default opacity-55",
       )}
@@ -396,8 +627,11 @@ function SubRow({
         ) : null}
       </span>
       <span className="min-w-0">
-        <span className="block truncate text-[13px] font-medium">
-          {row.text}
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-[13px] font-medium">{row.text}</span>
+          {resetCredits != null && (
+            <ResetCreditsBadge count={resetCredits} texts={texts} />
+          )}
         </span>
         {hint && (
           <span className="block truncate text-[11px] text-muted-foreground">
@@ -405,14 +639,33 @@ function SubRow({
           </span>
         )}
       </span>
-      {inUse && (
-        <span className="text-[11px] font-medium text-blue-500">
-          {texts.inUse}
+      {hasRightCol && (
+        <span className="flex shrink-0 items-center gap-1.5">
+          {balanceLine && (
+            <span
+              title={balanceLine.text}
+              className="whitespace-nowrap text-[11.5px] font-medium tabular-nums text-green-600 dark:text-green-400"
+            >
+              {balanceLine.emphasis}
+            </span>
+          )}
+          {inUse && (
+            <span className="text-[11px] font-medium text-blue-500">
+              {checkedText ?? texts.inUse}
+            </span>
+          )}
         </span>
       )}
-      {provider?.quota && (
+      {hasQuotaBlock && provider?.quota && (
         <span className="min-w-0 [grid-column:2/-1]">
-          <QuotaBlock quota={provider.quota} texts={texts} compact />
+          <QuotaBlock
+            quota={provider.quota}
+            texts={texts}
+            compact
+            inlineResetCredits
+            reserveResetCol={reserveResetCol}
+            labelWidth={labelWidth}
+          />
         </span>
       )}
     </button>
@@ -441,6 +694,13 @@ function SubPanel({
     ? rows.filter((row) => row.kind === "provider" && matches(row, needle))
     : rows;
   const providerCount = rows.filter((row) => row.kind === "provider").length;
+  const now = new Date();
+  const subHasReset = shown.some((row) =>
+    quotaHasReset(row.provider?.quota, now),
+  );
+  const subLabelWidth = shortLabelWidth(
+    shown.map((row) => row.provider?.quota),
+  );
 
   return (
     <>
@@ -477,6 +737,9 @@ function SubPanel({
               key={`${row.id}-${index}`}
               row={row}
               texts={texts}
+              reserveResetCol={subHasReset}
+              labelWidth={subLabelWidth}
+              checkedText={app.checkedText}
               onAction={onAction}
             />
           ))
@@ -551,6 +814,7 @@ export function TrayPanel() {
   const [swapped, setSwapped] = useState(false);
   const [query, setQuery] = useState("");
   const [shownCount, setShownCount] = useState(0);
+  const [panelVisible, setPanelVisible] = useState(true);
   const theme = usePanelTheme(shownCount);
   const queryClient = useQueryClient();
 
@@ -610,7 +874,24 @@ export function TrayPanel() {
       // 否则按旧 seq 回报的尺寸会被后端丢掉，Windows 上面板就不显示了。
       if (next.seq <= shownSeq.current) return;
       shownSeq.current = next.seq;
-      syncLanguage();
+      setPanelVisible(true);
+      try {
+        const stored = window.localStorage.getItem(LANGUAGE_KEY);
+        // 配置页文案来自后端，不加载 i18n，页面语言在这里跟主窗口存的语言对齐；
+        // 还没存过语言（首次安装）时和后端托盘文案一样按系统区域选
+        syncDocumentLanguage(
+          isLanguage(stored)
+            ? stored
+            : languageFromLocale(navigator.language ?? ""),
+        );
+        if (stored && readTab() === "usage") {
+          void import("@/i18n").then(({ syncLanguageFromSettings }) =>
+            syncLanguageFromSettings(stored),
+          );
+        }
+      } catch {
+        // 读不到沿用当前语言
+      }
       setOpenApp(null);
       setQuery("");
       const cold = !lastState.current;
@@ -651,13 +932,17 @@ export function TrayPanel() {
       const offShow = await listen<PanelPlacement>(SHOW_EVENT, (event) => {
         void begin(event.payload);
       });
+      const offHide = await listen(HIDE_EVENT, () => {
+        setPanelVisible(false);
+      });
       const offChanged = await listen(CHANGED_EVENT, () => void load());
       if (disposed) {
         offShow();
+        offHide();
         offChanged();
         return;
       }
-      offs.push(offShow, offChanged);
+      offs.push(offShow, offHide, offChanged);
       // 第一次弹出时窗口是新建的，事件可能早于这里开始监听
       const pending = await trayPanelApi.placement();
       if (pending && !disposed) void begin(pending);
@@ -1116,25 +1401,47 @@ export function TrayPanel() {
                   {state.feedback}
                 </div>
               )}
-              {apps.map((app) => (
-                <AppRow
-                  key={app.app}
-                  app={app}
-                  texts={texts}
-                  active={openEntry?.app === app.app}
-                  side={placement.side}
-                  onHover={() => hoverApp(app)}
-                  onLeave={leaveApp}
-                  onOpen={() =>
-                    app.addId
-                      ? action(app.addId)
-                      : openSub(openApp === app.app ? null : app)
-                  }
-                />
-              ))}
+              {(() => {
+                const now = new Date();
+                const mainHasReset = apps.some((entry) =>
+                  quotaHasReset(entry.quota, now),
+                );
+                const mainLabelWidth = shortLabelWidth(
+                  apps.map((entry) => entry.quota),
+                );
+                return apps.map((app) => (
+                  <AppRow
+                    key={app.app}
+                    app={app}
+                    texts={texts}
+                    active={openEntry?.app === app.app}
+                    side={placement.side}
+                    reserveResetCol={mainHasReset}
+                    labelWidth={mainLabelWidth}
+                    onHover={() => hoverApp(app)}
+                    onLeave={leaveApp}
+                    onOpen={() =>
+                      app.addId
+                        ? action(app.addId)
+                        : openSub(openApp === app.app ? null : app)
+                    }
+                  />
+                ));
+              })()}
             </div>
           ) : (
-            <UsageTab refreshKey={shownCount} visible={tab === "usage"} />
+            <Suspense
+              fallback={
+                <div className="flex h-40 items-center justify-center text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                </div>
+              }
+            >
+              <LazyUsageTab
+                refreshKey={shownCount}
+                visible={panelVisible && tab === "usage"}
+              />
+            </Suspense>
           )}
         </div>
 
