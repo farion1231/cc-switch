@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "cc-switch"
-version = "4.0.45"
+version = "4.0.47"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -804,6 +804,7 @@ dependencies = [
  "prost",
  "regex",
  "reqwest 0.12.28",
+ "ring",
  "rmcp",
  "rquickjs",
  "rusqlite",

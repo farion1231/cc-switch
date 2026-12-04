@@ -62,6 +62,10 @@ pub struct ManagedAuthStatus {
     pub default_account_id: Option<String>,
     pub migration_error: Option<String>,
     pub accounts: Vec<ManagedAuthAccount>,
+    /// agy-only：钥匙串里现在的登录还没收录进账号表，这里给出它的显示名，界面凭它
+    /// 提示用户点「收录当前账号」（状态读取不自动收录，见 agy_account 模块文档）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncollected_login: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -75,8 +79,8 @@ pub struct ManagedAuthDeviceCodeResponse {
     /// 登录页已经由 CLI 自己在浏览器里打开了（Claude 官方账号在 Windows 上），窗口不要再开
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub browser_opened: bool,
-    /// agy 专用：这次登录的入口——`terminal`（终端里跑 agy）或 `desktop`（Antigravity 桌面端
-    /// 登录）。前端按它切换提示文案和「重新打开」按钮。
+    /// agy 专用：这次登录的入口——`acp`（应用内 `agy acp --login`）、`terminal`（终端里跑 agy）
+    /// 或 `desktop`（Antigravity 桌面端登录）。前端按它切换提示文案与操作按钮。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login_surface: Option<String>,
 }
@@ -137,7 +141,10 @@ fn map_xai_account(
     }
 }
 
-fn map_agy_account(account: AgyAccount, current_account_id: Option<&str>) -> ManagedAuthAccount {
+pub(crate) fn map_agy_account(
+    account: AgyAccount,
+    current_account_id: Option<&str>,
+) -> ManagedAuthAccount {
     ManagedAuthAccount {
         is_default: current_account_id == Some(account.id.as_str()),
         login: account.label(),
@@ -301,36 +308,50 @@ pub async fn auth_start_login(
                 .map_err(|e| e.to_string())?;
             Ok(map_device_code_response(auth_provider, response))
         }
-        // 在 agy 里登录：找到 agy 就打开终端跑 `agy`，钥匙串里的登录换了就收录（不用 agy 的
-        // OAuth 客户端）；没装 agy 但装了桌面端时，登录交给 Antigravity 桌面端自己完成（桌面端
-        // Sign in 与 CLI 共用同一把钥匙串），这里只观察收录；桌面端已有没收录过的登录时直接
-        // 收录，不用重新登。重新登录也是这样：同一个号登录后
-        // 按账号覆盖旧副本，所以不需要 target_account_id。既没有用户码也没有授权页，device_code
-        // 放这次登录的 id。
+        // 在 agy 里登录：找到支持 ACP 的新版 agy 时走 `agy acp --login`（返回 Google OAuth 链接，
+        // 授权后粘贴回调/代码完成）；旧版退回终端跑 `agy`，没装 agy 但装了桌面端时交给桌面端。
+        // 桌面端已有没收录过的登录时直接收录，不用重新登。
         AUTH_PROVIDER_AGY_OAUTH => {
             match crate::commands::agy_account::resolve_login_surface().await {
                 LoginSurface::Terminal(bin) => {
-                    let start = agy_state.0.start_login().await?;
-                    if let Err(error) =
-                        crate::commands::agy_account::open_terminal_with_bin(
+                    if crate::services::agy_account::acp_login::supports_acp_login(&bin).await {
+                        let start = agy_state.0.start_login_acp(&bin).await?;
+                        Ok(ManagedAuthDeviceCodeResponse {
+                            provider: auth_provider.to_string(),
+                            device_code: start.flow_id,
+                            user_code: String::new(),
+                            verification_uri: start.auth_url.unwrap_or_default(),
+                            expires_in: start.expires_in,
+                            interval: 1,
+                            browser_opened: false,
+                            login_surface: Some(
+                                crate::commands::agy_account::LOGIN_SURFACE_ACP.into(),
+                            ),
+                        })
+                    } else {
+                        let start = agy_state.0.start_login().await?;
+                        if let Err(error) = crate::commands::agy_account::open_terminal_with_bin(
                             Some(bin),
                             start.exit_status_file.clone(),
                         )
                         .await
-                    {
-                        agy_state.0.cancel_login(&start.flow_id).await;
-                        return Err(error);
+                        {
+                            agy_state.0.cancel_login(&start.flow_id).await;
+                            return Err(error);
+                        }
+                        Ok(ManagedAuthDeviceCodeResponse {
+                            provider: auth_provider.to_string(),
+                            device_code: start.flow_id,
+                            user_code: String::new(),
+                            verification_uri: String::new(),
+                            expires_in: start.expires_in,
+                            interval: 2,
+                            browser_opened: false,
+                            login_surface: Some(
+                                crate::commands::agy_account::LOGIN_SURFACE_TERMINAL.into(),
+                            ),
+                        })
                     }
-                    Ok(ManagedAuthDeviceCodeResponse {
-                        provider: auth_provider.to_string(),
-                        device_code: start.flow_id,
-                        user_code: String::new(),
-                        verification_uri: String::new(),
-                        expires_in: start.expires_in,
-                        interval: 2,
-                        browser_opened: false,
-                        login_surface: Some(crate::commands::agy_account::LOGIN_SURFACE_TERMINAL.into()),
-                    })
                 }
                 LoginSurface::Desktop(launchable) => {
                     let start = agy_state.0.start_login_desktop().await?;
@@ -579,6 +600,7 @@ pub async fn auth_get_status(
                 authenticated: status.authenticated,
                 default_account_id: default_account_id.clone(),
                 migration_error: status.migration_error,
+                uncollected_login: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -597,6 +619,7 @@ pub async fn auth_get_status(
                 authenticated: status.authenticated,
                 default_account_id: default_account_id.clone(),
                 migration_error: None,
+                uncollected_login: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -620,6 +643,7 @@ pub async fn auth_get_status(
                     .into_iter()
                     .map(|account| map_xai_account(account, default_account_id.as_deref()))
                     .collect(),
+                uncollected_login: None,
             })
         }
         // 「默认账号」在这里是 agy 当前登录的那个号
@@ -631,6 +655,7 @@ pub async fn auth_get_status(
                 authenticated: !status.accounts.is_empty(),
                 default_account_id: current.clone(),
                 migration_error: None,
+                uncollected_login: status.uncollected_login,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -652,6 +677,7 @@ pub async fn auth_get_status(
                     .into_iter()
                     .map(|account| map_workbuddy_account(account, current.as_deref()))
                     .collect(),
+                uncollected_login: None,
             })
         }
         // 「默认账号」在这里是 CodeBuddy 当前登录的那个号
@@ -672,6 +698,7 @@ pub async fn auth_get_status(
                     .into_iter()
                     .map(|account| map_codebuddy_account(account, current.as_deref()))
                     .collect(),
+                uncollected_login: None,
             })
         }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
@@ -681,6 +708,7 @@ pub async fn auth_get_status(
                 authenticated: !accounts.is_empty(),
                 default_account_id: None,
                 migration_error: None,
+                uncollected_login: None,
                 accounts: accounts.into_iter().map(map_claude_account).collect(),
             })
         }

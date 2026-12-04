@@ -491,8 +491,23 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
             }
             continue;
         }
-        if let Some(key) = auth.and_then(extract_codex_auth_api_key) {
-            facts.third_party_keys.push(key);
+        // 只收真的指向第三方上游的行的 Key（路由表，或旧版顶层的 `openai_base_url`）。首启从
+        // `codex login --with-api-key` 导入的 default 行也是非官方，但它的 config 没有路由，
+        // Key 就是用户自己的登录：收进来会把 live 里这份登录认成残留，切到第三方时删掉、不进
+        // 暂存，切回官方也还不回来（#10195）。
+        let routes_elsewhere =
+            crate::proxy::providers::has_explicit_codex_third_party_upstream(provider)
+                || provider
+                    .settings_config
+                    .get("config")
+                    .and_then(Value::as_str)
+                    .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+                    .and_then(|doc| doc.get("openai_base_url")?.as_str().map(str::to_string))
+                    .is_some_and(|url| !url.trim().is_empty());
+        if routes_elsewhere {
+            if let Some(key) = auth.and_then(extract_codex_auth_api_key) {
+                facts.third_party_keys.push(key);
+            }
         }
         let Some(doc) = provider
             .settings_config

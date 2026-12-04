@@ -53,9 +53,66 @@
   },
   "firstRunNotice": {
     "title": "CC Switch’e hoş geldiniz",
-    "bodyDefault": "CC Switch, tek bir tıklamayla birden fazla Claude Code / Codex / Gemini CLI sağlayıcısı arasında geçiş yapmanızı sağlar. Bu araçları zaten yapılandırdıysanız, CC Switch mevcut kurulumunuzu \"varsayılan\" adlı bir sağlayıcı olarak kaydetmiştir, böylece önceki yapılandırmalarınızın hiçbiri kaybolmaz.",
-    "bodyOfficial": "Listede “Resmî” ön ayarı da bulunur; resmî varsayılan ayarlara dönmek istediğinizde buna tıklayın. CC Switch, geçiş yapmadan önce mevcut yapılandırmanızı “default” olarak yedekler; böylece iki yapılandırma arasında rahatça geçiş yapabilirsiniz. CC Switch böyle çalışır 😊",
-    "confirm": "Anladım"
+    "bodyDefault": "CC Switch; Claude Code, Codex, Gemini CLI ve diğer yapay zeka kodlama araçları arasında tek tıkla sağlayıcı değiştirmenizi ve MCP, Beceriler, Eklentiler ile oturumları tek yerden yönetmenizi sağlar.",
+    "bodyBackup": "Bu araçları daha önce yapılandırdıysanız, CC Switch mevcut kurulumunuzu otomatik olarak “default” adlı bir sağlayıcı olarak kaydetmiştir; önceki ayarlarınız kaybolmaz.",
+    "bodyOfficial": "İstediğiniz zaman resmî varsayılanlara dönebilmeniz için “Official” ön ayarı da listede yer alır. Geçiş yapmadan önce mevcut yapılandırmanız otomatik olarak default’a yedeklenir, böylece güvenle geçiş yapabilirsiniz."
+  },
+  "tutorial": {
+    "open": "Eğitim",
+    "progress": "Adım {{current}} / {{total}}",
+    "stepCounter": "{{current}} / {{total}}",
+    "skip": "Atla",
+    "back": "Geri",
+    "next": "İleri",
+    "done": "Başla",
+    "apps": {
+      "title": "Bir uygulama seçin",
+      "body": "Bu kenar çubuğu listesi CC Switch'in yönettiği uygulamaları gösterir (Claude Code, Codex, Gemini CLI ve daha fazlası). Sağda sağlayıcılarını görmek için birini seçin. Araç yüklemek veya hangi uygulamaların görüneceğini seçmek için alttaki “Uygulamalar”ı kullanın."
+    },
+    "providers": {
+      "title": "Sağlayıcı değiştirin ve yönetin",
+      "body": "Her kart bir sağlayıcıdır. Kartın sağındaki işlem simgesine (ör. Değiştir ▶ veya Etkinleştir) tıklayarak uygulamanın yapılandırma dosyasına yazın; tepsi menüsünden de hızlıca geçiş yapabilirsiniz.",
+      "empty": "Bu uygulamada henüz sağlayıcı yok. İlk kartınızı oluşturmak için aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” veya “Sağlayıcı Ekle” düğmesini kullanın; ardından kartın işlem simgesinden etkinleştirin."
+    },
+    "add": {
+      "title": "Sağlayıcı ekleyin",
+      "body": "Yeni bir sağlayıcı eklemek için buraya tıklayın. Yaygın hizmetler için hazır ön ayarlar bulunur; birini seçip API anahtarınızı yapıştırmanız yeterlidir veya özel uç nokta tanımlayabilirsiniz."
+    },
+    "modes": {
+      "title": "Bağlantı modları",
+      "body": "Desteklenen uygulamalarda üst çubuktan isteklerin nasıl iletileceğini seçebilirsiniz:",
+      "directTitle": "Doğrudan",
+      "directDesc": "Varsayılan mod. Uygulama yerel proxy olmadan doğrudan seçili sağlayıcıya bağlanır.",
+      "routeTitle": "Yönlendirme",
+      "routeDesc": "İstekler CC Switch'in yerel yönlendirme hizmetinden geçer; anlık geçiş, yedekleme sırası ve kullanım takibi sağlar.",
+      "stackTitle": "Birleştirme",
+      "stackDesc": "Claude Code, Codex, Antigravity ve Claude Desktop için üst sekmelerden doğrudan Birleştirme'ye geçerek birden fazla sağlayıcının modellerini aynı anda model listesine ekleyebilirsiniz.",
+      "unavailable": "Geçerli uygulamada bağlantı modu geçişi yok. Üstteki mod sekmelerini görmek için Claude Code, Codex, Gemini CLI, Grok Build, Antigravity veya Claude Desktop seçin."
+    },
+    "shared": {
+      "title": "MCP, Beceriler, Eklentiler, İstemler ve Oturumlar",
+      "body": "MCP, Beceriler ve İstemler sayfaları paylaşılan yapılandırmaları tek yerden yönetir ve her öğeyi seçtiğiniz uygulamalara eşitler. Eklentiler sayfasından uygulamaların resmî CLI eklentilerini yönetebilir, Oturumlar sayfasından geçmiş konuşmalara göz atıp devam edebilirsiniz."
+    },
+    "more": {
+      "title": "Ayarlar ve tercihler",
+      "body": "Ayarlar bölümünde genel tercihleri, yapılandırma klasörlerini, yerel yönlendirmeyi, ağı ve veri yedeklemelerini düzenleyebilirsiniz.",
+      "replay": "Tekrar görmek isterseniz eğitimi Ayarlar → Hakkında bölümünden istediğiniz zaman yeniden açabilirsiniz."
+    },
+    "appsPage": {
+      "title": "Uygulamalar ve kenar çubuğu",
+      "body": "Desteklenen CLI araçlarını buradan algılayıp kurun ve güncelleyin. Sağdaki anahtarlarla kenar çubuğu görünürlüğünü ayarlayabilir, kurulu satırları sürükleyerek sıralayabilirsiniz.",
+      "callout": "Sağ üstten araç güncellemelerini denetleyebilir, kurulum çakışmalarını tanılama ile kontrol edebilir veya manuel kurulum/kaldırma komutlarını kopyalayabilirsiniz."
+    },
+    "usage": {
+      "title": "Kullanım ve istek günlükleri",
+      "body": "Üstteki filtrelerden tarih aralığı, uygulama, sağlayıcı ve modele göre istekleri, token'ları, önbellek isabet oranını ve maliyeti inceleyin.",
+      "callout": "Sağ üstten oturum günlüklerini hemen eşitleyebilir veya dişli simgesiyle eşitleme sıklığını, sütunları ve model fiyatlarını düzenleyebilirsiniz."
+    },
+    "auth": {
+      "title": "Hesaplar ve abonelikler",
+      "body": "Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek ve diğer abonelik oturumları ile kotaları tek yerden yönetin.",
+      "callout": "Ayrı tarayıcı profilleri için bağlantıyı kopyalamak üzere otomatik tarayıcı açmayı kapatabilir veya sağ üstten tüm kotaları tek seferde yenileyebilirsiniz."
+    }
   },
   "apiKeyInput": {
     "placeholder": "API Anahtarını Girin",
@@ -73,8 +130,8 @@
     "fullSettingsHint": "Tam Claude Code settings.json içeriği",
     "hideAttribution": "AI İlişkilendirmesini Gizle",
     "hideAttributionHelp": "Claude Code tarafından oluşturulan taahhütler ve PR'ler artık Ortak Yazarın fragmanını veya oturum bağlantısını taşımamaktadır. Global: Her sağlayıcı için geçerlidir.",
-    "enableToolSearch": "Araç Aramayı Etkinleştir",
-    "enableToolSearchHelp": "Bağlamdan tasarruf etmek için MCP araç tanımlarını gerektiğinde yükler. Üçüncü taraf uç noktalarında varsayılan olarak kapalıdır; yalnızca sağlayıcı tool_reference destekliyorsa etkinleştirin. Sağlayıcıyla birlikte değişir.",
+    "enableToolSearch": "Araç aramayı açıkça etkinleştir",
+    "enableToolSearchHelp": "İşaretlediğinizde bu sağlayıcı için ENABLE_TOOL_SEARCH değeri \"true\" olur ve Claude Code MCP araçlarını gerektiğinde yükleyebilir. İşareti kaldırdığınızda ayar silinir ve Claude Code varsayılan davranışına döner. Araç aramayı kapatmak için aşağıdaki JSON düzenleyicisinde env altındaki ENABLE_TOOL_SEARCH değerini \"false\" yapın.",
     "disableAutoUpgrade": "Otomatik Yükseltmeyi Devre Dışı Bırak",
     "disableAutoUpgradeHelp": "Keeps Claude Code on its current version instead of updating automatically; Gerektiğinde Claude Update'i kendiniz çalıştırın. Küresel.",
     "disableArtifact": "Artifact Aracını Devre Dışı Bırak",
@@ -225,9 +282,9 @@
       "agy": {
         "endpointHelp": "Google'ın varsayılan API'sini kullanmak için boş bırakın. Yalnızca alan adını veya yol önekini girin; agy /v1beta ya da /v1 ekini kendisi ekler.",
         "modelHelp": "Model listesindeki görünen adı kullanın (Modelleri Getir). Yalnızca bu oturum için geçerlidir.",
-        "keyFieldsHint": "Aşağıda, bu karta geçtikten sonra ~/.gemini/config/config.json dosyasının görünümü var. gateway, models ve caCertPath kartla birlikte değişir ve yukarıdaki seçeneklerden gelir; burada yapılan değişiklikler kaydedilmez. Geri kalan her şey (eklentiler, kullanıcı ayarları, …) agy'nin genel yapılandırmasıdır ve kaydedildikten sonra tüm kartlara uygulanır.",
+        "keyFieldsHint": "gateway, models ve caCertPath yukarıdaki seçeneklerden gelir; burada yapılan değişiklikler kaydedilmez. Geri kalan her şey agy'nin genel yapılandırmasıdır ve kaydedildikten sonra tüm kartlara uygulanır; masaüstü uygulaması yeniden başlatıldıktan sonra okur.",
         "configJson": "Yapılandırma dosyası (config.json)",
-        "configJsonHint": "agy CLI ve Antigravity masaüstü uygulaması bu dosyayı okur; masaüstü uygulaması yalnızca başlangıçta okuduğundan kaydettikten sonra yeniden başlatın. MCP sunucuları MCP panelinde yönetilir.",
+        "configJsonHelp": "Bu karta geçtikten sonra ~/.gemini/config/config.json dosyasının görünümü. agy CLI ve Antigravity masaüstü uygulaması bu dosyayı okur; MCP sunucuları MCP panelinde yönetilir.",
         "configJsonInvalid": "config.json bir JSON nesnesi olmalıdır",
         "account": "Hesap",
         "accountFollow": "agy'nin mevcut oturum açma hesabını kullan",
@@ -242,8 +299,24 @@
         "modelsEmpty": "Model yok: agy model listesini bu uç noktadan alır.",
         "defaultModel": "Varsayılan",
         "setDefaultModel": "Varsayılan yap",
+        "modelOptions": "Diğer seçenekler",
+        "displayName": "Görünen ad",
+        "contextWindow": "Bağlam penceresi",
+        "maxOutputTokens": "Azami çıktı",
+        "limitsHelp": "agy yalnızca Gemini, GPT ve Claude modellerinin bağlam penceresini bilir. Diğer modeller (DeepSeek, Kimi veya Qwen gibi) bir bağlam penceresi ister, yoksa her agy turu hata verir; yalnızca bağlam penceresiyle 4096 çıktı token'ı alırlar. Çıktı sınırını bağlam penceresiyle birlikte, en az iki katı büyüklükte ayarlayın. Listeden model seçince değerler models.dev'den doldurulur.",
+        "effortVariants": "Muhakeme Seviyeleri",
+        "effortVariantsHelp": "Seçtiğiniz seviyeler, agy'nin model menüsünde geçiş yapabileceğiniz muhakeme seçenekleri olur. Yalnızca Yönlendirme veya Birleştirme modunda etkilidir, doğrudan bağlantıda henüz etkili değildir. Listeden model seçince otomatik doldurulur.",
+        "imageInput": "Görüntü girişini destekler",
+        "imageInputHelp": "agy yalnızca kimliğinde gemini, claude veya gpt geçen modellerin görüntü okumasına izin verir; diğer modeller \"not supported by the current model\" hatası verir. Üst akış modeli görüntü görebiliyorsa bunu açın. Listeden model seçtiğinizde models.dev'e göre otomatik açılır.",
+        "imageInputGenaiOnly": "OpenAI uyumlu protokolde agy görüntüleri üst akışa göndermez; bu anahtar yalnızca Gemini yerel protokolünde çalışır.",
+        "limitInvalid": "Bağlam penceresi ve çıktı sınırı pozitif tam sayı olmalıdır",
+        "outputNeedsContext": "Bağlam penceresini de ayarlayın; yalnızca çıktı sınırıyla agy hata verir",
+        "contextTooSmall": "Bağlam penceresi çıktı sınırının en az iki katı olmalıdır, yoksa her agy turu başarısız olur",
+        "contextRequired": "agy bu modeli tanımıyor: bir bağlam penceresi ayarlayın, yoksa her agy turu hata verir",
+        "modelIssue": "Model {{model}}: {{reason}}",
         "caCertPath": "CA sertifikası (isteğe bağlı)",
-        "caCertPathHelp": "Uç nokta kendinden imzalı veya kurum içi bir sertifika kullanıyorsa PEM dosyasının yolunu girin."
+        "caCertPathHelp": "Uç nokta kendinden imzalı veya kurum içi bir sertifika kullanıyorsa PEM dosyasının yolunu girin.",
+        "caCertDirectOnly": "CA sertifikası ayarlanırsa bu kart yalnızca doğrudan bağlanır; yönlendirme olarak kullanılamaz ve birleştirmeye katılamaz."
       },
       "gemini": {
         "model": "Model",
@@ -486,7 +559,7 @@
     "tabAdvanced": "Gelişmiş",
     "tabProxy": "Yönlendirme",
     "authCenter": {
-      "description": "Sağlayıcı olarak GitHub Copilot, ChatGPT ve xAI aboneliklerini kullanın. Yönlendirme hizmeti kimlik bilgilerini enjekte eder, böylece bu sağlayıcılar Yönlendirme modunda çalışır (Codex'in resmî oturum açma entegrasyonu hariç). Antigravity hesapları agy'nin resmî oturum açma hesabını değiştirir.",
+      "description": "Sağlayıcı olarak GitHub Copilot, ChatGPT ve xAI aboneliklerini kullanın. Yönlendirme hizmeti kimlik bilgilerini enjekte eder, böylece bu sağlayıcılar Yönlendirme modunda çalışır (Codex'in resmî oturum açma entegrasyonu hariç). Antigravity hesapları agy'nin resmî oturum açma hesabını değiştirir. Qoder hesapları, Uygulamalar sayfasında seçilen sürüm için resmî Qoder CLI oturumunu değiştirir.",
       "beta": "beta"
     },
     "advanced": {
@@ -725,6 +798,12 @@
       "profile": "Eşitleme profili adı",
       "autoSync": "Otomatik eşitleme",
       "autoSyncHint": "Etkinleştirildiğinde, her veritabanı değişikliği otomatik bir WebDAV yüklemesini tetikler.",
+      "encryptionKey": "Bulut Veri Şifreleme Anahtarı",
+      "encryptionKeyHint": "Yüklemeden önce bulut eşitleme verilerini şifreler; devre dışı bırakmak için boş bırakın",
+      "encryptionKeyPlaceholder": "Şifreleme anahtarını girin (isteğe bağlı)",
+      "encryptionKeyMismatch": "Bu cihazdaki Bulut Veri Şifreleme Anahtarı şifrelenmiş uzak anlık görüntüyle eşleşmiyor. Diğer cihazlarınızda kullandığınız anahtarı girin.",
+      "encryptionMissingKey": "Uzak eşitleme verileri şifrelenmiş. Önce Bulut Veri Şifreleme Anahtarınızı girin.",
+      "encryptionUnsupported": "Uzak eşitleme verileri desteklenmeyen veya geçersiz bir şifreleme biçimi kullanıyor. Lütfen CC Switch'i güncelleyip tekrar deneyin.",
       "test": "Bağlantıyı Test Et",
       "testing": "Test ediliyor...",
       "testSuccess": "Bağlantı başarılı",
@@ -798,6 +877,8 @@
         "dbCompat": "Veritabanı uyumluluğu",
         "warning": "Bu, uzak sunucudaki mevcut eşitleme verilerinin üzerine yazılacaktır",
         "legacyNotice": "Eski uzak veriler algılandı. Bu yükleme, yeni v2/db-v6 yoluna yazacak ve eski yolun üzerine yazılmayacaktır.",
+        "plaintextDowngradeWarning": "Uzak eşitleme verileri şu anda şifrelenmiş durumda ancak bu cihazda şifreleme anahtarı ayarlı değil. Şimdi yüklerseniz şifrelenmemiş düz metinle üzerine yazılacaktır.",
+        "plaintextDowngradeCheckbox": "Riski anlıyorum ve şifrelenmiş uzak verilerin üzerine düz metinle yazmak istiyorum",
         "confirm": "Yüklemeyi Onayla"
       }
     },
@@ -1497,6 +1578,10 @@
     "bucketEarlier": "Daha önce",
     "lastPrefix": "Son: {{text}}",
     "archived": "Arşivlendi",
+    "archiveStatus": "Arşiv durumu",
+    "allArchiveStates": "Tüm durumlar",
+    "unarchived": "Arşivlenmemiş",
+    "noArchiveMatches": "Bu arşiv durumuyla eşleşen oturum yok.",
     "rowTimes": "Son aktif {{last}} · {{created}} oluşturuldu",
     "resumeIn": "{{terminal}}'de devam ettir",
     "resumeInFor": "{{terminal}}'de {{title}}'yi devam ettirin",
@@ -2339,7 +2424,8 @@
       "chatgpt": "ChatGPT hesabıyla oturum açın",
       "github": "GitHub hesabıyla oturum açın",
       "xai": "Bir xAI hesabıyla oturum açın",
-      "google": "Google hesabıyla oturum açın"
+      "google": "Google hesabıyla oturum açın",
+      "qoder": "Qoder hesabıyla oturum açın"
     },
     "versionCount": "{{domain}} · {{n}} versiyonları",
     "matchedVersion": "{{name}} ile eşleşir",
@@ -2666,7 +2752,14 @@
       "showMore": "Daha fazlasını göster",
       "showLess": "Daha az göster",
       "less": "Daha az",
-      "more": "Diğer"
+      "more": "Diğer",
+      "rangeHint": "Aralık seçmek için Shift+tıklayın",
+      "dayCount": "{{count}} gün",
+      "applyRange": "Filtreye uygula",
+      "closeDetail": "Ayrıntıları kapat",
+      "archivedTitle": "Yalnızca günlük özet",
+      "archivedBody": "{{days}} günden eski ham istekler günlük özetlere sıkıştırıldığı için saatlik dağılım kullanılamaz. Çok günlük eğilimleri görmek için başka bir güne Shift+tıklayın.",
+      "cellAriaSingle": "{{date}}: {{tokens}} token, {{requests}} istek, {{cost}}"
     },
     "trend": {
       "title": "Kullanım eğilimi · {{range}}",
@@ -4490,6 +4583,7 @@
       "routeSwitched": "Yönlendirme {{provider}} sağlayıcısına geçirildi. Yeni istekler bu sağlayıcıyı kullanacak.",
       "stackDefaultChanged": "Birleştirme varsayılanı {{provider}} olarak ayarlandı. Seçili birleştirilmiş modeller kendi sağlayıcılarını kullanmaya devam eder.",
       "clientConfigChanged": " İstemci yapılandırması da değişti. Güncel yapılandırmayı yüklemek için {{app}} uygulamasını yeniden başlatın.",
+      "agyDesktopModelList": " Antigravity masaüstü uygulamasının yeni model listesini göstermesi için yeniden başlatılması gerekir.",
       "restartHint": "Uygulamak için {{app}}'yi yeniden başlatın.",
       "failed": "Geçiş yapılamadı: {{detail}}"
     },
@@ -4505,6 +4599,7 @@
       "stackOfficialNote": "Resmi bir abonelik kullanıyorsanız resmi hesabı varsayılan sağlayıcı olarak ayarlayın.",
       "routeNoteFile": "{{file}}'deki adresi ve anahtarı yeniden yazar. Gerçek anahtar CC Switch’te kalır; diğer ayarlara dokunulmaz.",
       "routeNoteSwitch": "Sağlayıcıları daha sonra Yönlendirme sekmesinde değiştirmek, yapılandırma dosyasını yeniden yazmaz.",
+      "agyRouteNoteSwitch": "Daha sonra aynı protokoldeki bir sağlayıcıya geçmek yapılandırma dosyasını yeniden yazmaz; sonraki istek yeni sağlayıcıya gider. Antigravity masaüstü uygulamasının yeni model listesini göstermesi için yeniden başlatılması gerekir.",
       "routeNoteKeepRunning": "CC Switch'yi çalışır durumda tutun. Çıkmak doğrudan yapılandırmayı geri yazar; bir sonraki başlangıçta yeniden bağlanır.",
       "desktopRouteNoteModels": "Claude Desktop'ın model listesinde yönlendirilen sağlayıcının modelleri gösterilir; yönlendirilen sağlayıcıyı değiştirmek yapılandırma dosyasını yeniden yazar.",
       "desktopRouteNoteRestart": "{{app}} yapılandırmasını yalnızca başlatılırken okur: onayladıktan sonra {{app}} uygulamasını yeniden başlatın.",
@@ -4528,7 +4623,10 @@
       "needsRouteTitle": "{{provider}}'nin yönlendirmeye ihtiyacı var",
       "needsRouteLead": "{{provider}}: {{reason}}. Doğrudan geçiş yaparsanız {{app}} onu kullanamayacaktır.",
       "switchAnyway": "Yine de doğrudan geçiş yap",
-      "routeAndUse": "Yönlendirmeyi başlatın ve kullanın"
+      "routeAndUse": "Yönlendirmeyi başlatın ve kullanın",
+      "agyStackNoteMembers": "{{names}} toplam {{count}} model ekler; bunlar Antigravity model seçicisinde ccs- ön ekiyle görünür.",
+      "agyStackNoteOtherProtocol": "{{names}} varsayılandan farklı bir protokol kullandığı için modelleri yayımlanmaz; listede kalırlar.",
+      "agyLeaveStackNote": "ccs- ile başlayan toplanmış modeller Antigravity model seçicisinden kaybolur. Toplama listesi korunur ve yeniden toplamaya geçtiğinizde geri gelirler. Bunlardan birini kullanıyorsanız normal bir model seçin."
     },
     "help": {
       "title": "Bağlantı modları nasıl farklılık gösterir?",
@@ -4571,10 +4669,13 @@
       "noModels": "Model yok",
       "direct": "Doğrudan",
       "hermesManaged": "Hermes tarafından yönetilmektedir",
-      "defaultModel": "Varsayılan model {{model}}"
+      "defaultModel": "Varsayılan model {{model}}",
+      "otherProtocol": "Farklı protokol"
     },
     "reason": {
       "noRoute": "Resmi abonelikler yönlendirmeden geçmez; doğrudan modda tekrar kullanılabilir.",
+      "noRouteNoKey": "API anahtarı olmayan kartlar yalnızca doğrudan bağlanabilir.",
+      "noRouteCaCert": "Özel CA sertifikası kullanan kartlar yalnızca doğrudan bağlanabilir: yönlendirme, üst sunucuya bağlanırken sertifikanızı kullanmaz.",
       "noStack": "Birleştirme'da resmi abonelikler kullanılamaz.",
       "officialStack": "Resmi hesaplar yalnızca varsayılan olabilir; topluluğa katılamazlar.",
       "defaultWhileRouting": "Yönlendirme sırasında varsayılan, yönlendirdiğiniz sağlayıcıdır. Birleştirme'ya geçerken başka bir tane seçebilirsiniz.",
@@ -4582,7 +4683,11 @@
       "defaultCannotRemove": "Varsayılan kaldırılamaz. Önce başka bir sağlayıcıyı varsayılan yapın.",
       "inUseCannotDelete": "Kullanılan sağlayıcı silinemez. Önce diğerine geçin.",
       "directDefaultCannotDelete": "Yönlendirmeden çıkıldığında bu sağlayıcıya dönülür; bu nedenle silinemez. Önce doğrudan bağlantı sayfasında başka bir sağlayıcı için \"Doğrudan bağlantıya dön ve kullan\" seçeneğini seçin.",
-      "noFailover": "Resmi hesaplar yedek sağlayıcıya geçiş kuyruğuna katılamaz: İstemcinin kendi oturum açma bilgilerini kullanırlar ve diğer sağlayıcılarla dönüşümlü olarak çalışamazlar."
+      "noFailover": "Resmi hesaplar yedek sağlayıcıya geçiş kuyruğuna katılamaz: İstemcinin kendi oturum açma bilgilerini kullanırlar ve diğer sağlayıcılarla dönüşümlü olarak çalışamazlar.",
+      "noFailoverProtocol": "Yönlendirilen sağlayıcıdan farklı bir protokol kullandığı için kuyruğa eklenemez: bir Antigravity ağ geçidi yalnızca tek bir protokol kullanır.",
+      "otherProtocolSkipped": "Yönlendirilen sağlayıcıdan farklı bir protokol kullandığı için yedek sağlayıcıya geçişte atlanır: bir Antigravity ağ geçidi yalnızca tek bir protokol kullanır.",
+      "noStackProtocol": "Varsayılan sağlayıcıdan farklı bir protokol kullandığı için toplamaya eklenemez: Bir Antigravity ağ geçidi yalnızca tek bir protokol konuşur.",
+      "stackProtocolUnpublished": "Varsayılan sağlayıcıdan farklı bir protokol kullandığı için modelleri şimdilik yayımlanmıyor. Varsayılan yeniden aynı protokolü kullanan bir sağlayıcı olduğunda geri gelirler."
     },
     "section": {
       "queue": "Sıra · önceliğe göre ({{count}})",
@@ -4600,7 +4705,8 @@
       "addedHelp": "Eklenen sağlayıcıların tümü {{app}}'nin yapılandırmasına yazılır; {{app}} içindeki modeli seçin.",
       "addedEmpty": "Henüz sağlayıcı eklenmedi.",
       "available": "Mevcut · {{count}}",
-      "stackNoDefault": "Henüz varsayılan sağlayıcı yok. Birleştirme'ya geçerken birini seçersiniz."
+      "stackNoDefault": "Henüz varsayılan sağlayıcı yok. Birleştirme'ya geçerken birini seçersiniz.",
+      "stackDefaultHelpAgy": "Ön eki olmayan modeller ona gider; eklenen diğer sağlayıcılar Antigravity model seçicisinde ccs- ön ekiyle görünür ve yalnızca aynı protokolü kullananlar dahil edilir. Antigravity model listesini yalnızca başlangıçta okur; eklenen veya kaldırılan sağlayıcıları görmek için yeniden başlatın."
     }
   },
   "routingSettings": {
@@ -4786,7 +4892,8 @@
       "claudeNote": " (üst düzey mcpServers)",
       "codebuddyNote": " (.mcp.json, mcp.json, ~/.codebuddy.json içinden ilk mevcut olan)",
       "dshNote": " (başlatılmış her profile yazılır: web, desktop, headless, acp. Ana düzeydeki ~/.dsh/cordis.patch.yml okunmaz ve yazılmaz; içindeki MCP sunucularını o dosyada yönetin)",
-      "ok": "Anladım"
+      "ok": "Anladım",
+      "qoderNote": " (settings.json içindeki üst düzey mcpServers; Çin sürümü: ~/.qoder-cn/settings.json)"
     },
     "templateLabels": {
       "sequential-thinking": "Sıralı düşünme"
@@ -4908,7 +5015,10 @@
     "viewAria": "Beceri görünümü",
     "viewInstalled": "Yüklendi",
     "viewInstalledCount": "{{count}} kuruldu",
-    "viewDiscover": "Keşfet",
+    "viewRepos": "Depolar",
+    "countOne": "{{count}} Beceri",
+    "count": "{{count}} Beceri",
+    "countFiltered": "{{shown}} / {{count}}",
     "searchPlaceholder": "Ad, klasör, açıklama veya repoyu arayın",
     "lastChecked": "Son kontrol: {{when}}",
     "justNow": "şimdi",
@@ -4919,11 +5029,13 @@
       "close": "Reddet"
     },
     "filter": {
+      "button": "Filtrele",
+      "statusHeading": "Durum",
+      "sourceHeading": "Kaynak",
       "all": "Tümü",
       "updates": "Güncellemeler var",
       "none": "Hiçbir yerde etkinleştirilmedi",
-      "inApp": "{{app}}'de etkinleştirildi",
-      "sourceButton": "Kaynak: {{source}}"
+      "inApp": "{{app}}'de etkinleştirildi"
     },
     "source": {
       "local": "Yerel"
@@ -4999,8 +5111,6 @@
       "skillsShAria": "Skills.sh'de arama yapın",
       "skillsShHint": "Skills.sh'yi aramak için yukarıya en az 2 karakter yazın ve Enter tuşuna basın.",
       "skillsShNone": "skills.sh'de “{{query}}” için hiçbir şey bulunamadı",
-      "sourceAria": "Kaynağı keşfedin",
-      "sourceRepos": "Depolar · {{count}}",
       "reload": "Depoları yenile",
       "listLabel": "Yükleyebileceğiniz beceriler",
       "installed": "Yüklendi",
@@ -5020,7 +5130,6 @@
       "onlyUninstalled": "Yalnızca yüklü değil"
     },
     "repos": {
-      "buttonAll": "Kaynak: hepsi",
       "buttonSome": "Kaynak: {{count}} / {{total}}",
       "popoverAria": "Discover tarafından kullanılan depolar",
       "enableAria": "Keşfet'te {{repo}}'yi kullanın",
@@ -5171,7 +5280,7 @@
       "copilotHelp": "Claude Code, Claude Desktop ve Codex'deki GitHub Copilot ön ayarları ve Copilot CLI'nin resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "chatgptHelp": "Claude Code ve Claude Desktop'deki ChatGPT ön ayarları ve Codex'nin resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "xaiHelp": "Claude Code, Claude Desktop ve Codex'deki xAI ön ayarları ve Grok Build'in resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
-      "agyHelp": "Antigravity Desktop ve CLI (agy) için ortak resmî oturum açma. Aynı anda yalnızca bir hesap oturum açabilir. Değiştir, seçilen hesabı yazar ve masaüstü uygulaması durumunu temizler; Antigravity yeniden açıldığında geçerli olur. Hesap ekle, agy çalıştıran bir terminal açar; orada oturum açtığınızda hesap otomatik olarak eklenir. agy yüklü değilse ama masaüstü uygulaması varsa, masaüstü uygulaması açılır ve orada oturum açabilirsiniz. Kota yalnızca elle yenilendiğinde agy'nin kendi /usage komutuyla sorgulanır; diğer hesaplar önbellekteki son kotayı gösterir.",
+      "agyHelp": "Antigravity Desktop ve CLI (agy) için ortak resmî oturum açma. Aynı anda yalnızca bir hesap oturum açabilir. Değiştir, seçilen hesabı yazar ve masaüstü uygulaması durumunu temizler; Antigravity yeniden açıldığında geçerli olur. Hesap ekle, tarayıcınızda yetkilendirmeniz için agy üzerinden bir oturum açma bağlantısı alır (eski agy sürümleri bir terminal açar; agy yüklü değilse ama masaüstü uygulaması varsa, orada oturum açmanız için masaüstü uygulaması açılır). Kota yalnızca elle yenilendiğinde agy'nin kendi /usage komutuyla sorgulanır; diğer hesaplar önbellekteki son kotayı gösterir.",
       "codebuddyHelp": "CodeBuddy'un resmi oturumu (Çin ve uluslararası siteler). Hesap değiştirmek için hesabın … menüsünden \"CodeBuddy için bu hesaba geç\" seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı \"CodeBuddy Resmi Oturum\" kartını ekleyin. \"Hesap ekle\" codebuddy'yi bir terminalde açar ve bitince hesabı buraya ekler; CodeBuddy zaten oturum açmışsa oturum geçici olarak kapatılır, vazgeçerseniz geri yüklenebilir. Belirteçleri CodeBuddy kendisi yeniler.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
@@ -5230,16 +5339,26 @@
       "reauthNote": "Oturum süresi doldu, bu hesaba geçilemiyor",
       "addedOn": "{{date}} tarihinde eklendi",
       "statusLoadFailed": "Antigravity hesapları okunamadı. Yeniden deneyin.",
-      "empty": "Henüz Antigravity hesabı yok. Antigravity içinde oturum açılmış hesap burada otomatik olarak görünür; agy içinde oturum açmak için Hesap ekle'ye de tıklayabilirsiniz.",
+      "empty": "Henüz Antigravity hesabı yok. agy içinde oturum açmak için Hesap ekle'ye tıklayın ya da Antigravity içinde oturum açılmış hesabı içe aktarın.",
+      "uncollected": "Antigravity şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz aktarılmadı.",
+      "importCurrent": "Geçerli hesabı içe aktar",
+      "imported": "{{login}} içe aktarıldı.",
       "removeNote": "agy'nin oturumu açık kalır: agy bu hesabı kullanıyorsa kaldırdıktan sonra da çalışmaya devam eder.",
       "switched": "Değiştirildi. Antigravity çalışıyorsa değişikliğin geçerli olması için yeniden başlatın.",
       "pendingNote": "agy bir terminalde açıldı (mevcut oturumunuz kaydedildi). Eklenecek hesapla oturum açmak için yönergeleri izleyin; tamamlandığında buraya otomatik olarak eklenir. İptal ederseniz önceki oturumunuz geri yüklenir.",
+      "acpBrowserNote": "Tarayıcınızda Google oturum açma sayfası açıldı. Yetkilendirmeden sonra kodu veya geri çağırma URL'sini aşağıya yapıştırın.",
+      "acpLinkNote": "Oturum açma bağlantısı kopyalandı. İstediğiniz tarayıcıda açın, Google'ı yetkilendirin ve kodu veya geri çağırma URL'sini aşağıya yapıştırın.",
+      "pasteHint": "Google oturum açma sayfasında gösterilen kodu veya tarayıcınızın adres çubuğundaki tam geri çağırma URL'sini buraya yapıştırın.",
+      "pasteLabel": "Yetkilendirme kodu veya geri çağırma URL'si",
+      "pasteSubmit": "Gönder",
+      "pasteSubmitted": "Gönderildi, oturum açma tamamlanıyor…",
       "pendingNoteDesktop": "agy CLI bulunamadı — masaüstü uygulaması girişine geçildi: eklenecek hesapla Antigravity masaüstü uygulamasında oturum açın (mevcut oturum etkilenmez). Tamamlandığında buraya otomatik eklenir. Aynı hesapla yeniden oturum açmak yeni hesap sayılmaz; önce masaüstü uygulamasında çıkış yapın.",
       "reopenTerminal": "Terminali yeniden aç",
       "openDesktop": "Antigravity'yi aç",
       "quotaNotCurrent": "Kotasını görmek için bu hesaba geçin",
       "quotaRefreshNotCurrent": "agy yalnızca oturum açık olan hesabın kotasını sorgulayabilir. Burada, başka hesaba geçmeden önce en son sorgulanan değer gösterilir. Bu hesaba geçip ardından yenileyin.",
-      "quotaRefreshDisabledHint": "Güncel kotasını görmek için bu hesaba geçin"
+      "quotaRefreshDisabledHint": "Güncel kotasını görmek için bu hesaba geçin",
+      "quotaNotFound": "agy bulunamadı veya oturum durumu değişti. Yeniden deneyin."
     },
     "codebuddy": {
       "mainland": "Çin",
@@ -5300,13 +5419,13 @@
       "runningBody": "Hesap değiştirmeden veya başka bir hesapla oturum açmadan önce WorkBuddy'den tamamen çıkın (menü çubuğu / tepsi dahil); aksi halde mevcut oturumu geri yazar.",
       "unrecognizedTitle": "WorkBuddy'nin geçerli hesabı tanınamadı",
       "unrecognizedBody": "Oturum dosyası biçimi değişmiş olabilir, bu yüzden henüz eklenemiyor. Sağlayıcı listesinden başka bir hesaba geçmeden önce olduğu gibi saklanır.",
-      "notImportedTitle": "WorkBuddy'nin geçerli hesabı henüz eklenmedi",
+      "notImportedTitle": "WorkBuddy şu anda {{login}} ile oturum açmış durumda; bu hesap buraya henüz eklenmedi.",
       "alreadyTitle": "Geçerli hesap zaten listede (anlık görüntü güncellendi)",
       "alreadyBody": "Başka bir hesap eklemek için: WorkBuddy'den tamamen çıkın, Başka bir hesapla oturum aç'a tıklayın (CC Switch yalnızca bu bilgisayarda WorkBuddy'nin oturum açma sayfasında açılmasını sağlar; geçerli hesabın sunucudaki oturumu kapatılmaz), WorkBuddy'de diğer hesapla oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
       "signedOutTitle": "WorkBuddy'de oturum açık değil",
       "signedOutBody": "WorkBuddy'de oturum açın, sonra buraya dönüp Hesap ekle'ye tıklayın.",
       "prepareNewLogin": "Başka bir hesapla oturum aç",
-      "preparedNewLogin": "Geçerli hesap kaydedildi. WorkBuddy oturum açma sayfasında açılacak; başka bir hesapla oturum açıp buraya dönün ve Hesap ekle'ye tıklayın.",
+      "preparedNewLogin": "Mevcut hesap kaydedildi. WorkBuddy oturum açma sayfasında açılacak; başka bir hesapla oturum açtığınızda hesap listesinde otomatik görünür.",
       "openApp": "WorkBuddy'yi aç",
       "plan": {
         "free": "Ücretsiz",
@@ -5529,7 +5648,7 @@
       "accountDeletedChip": "Hesap silindi",
       "accountUnsetChip": "Hesap yok",
       "emptyTitle": "Henüz WorkBuddy hesabı yok",
-      "emptyBody": "WorkBuddy'yi açıp oturum açın; hesap buraya otomatik eklenir.",
+      "emptyBody": "Başka bir hesapla oturum aç düğmesine tıklayıp WorkBuddy'de oturum açın; hesap buraya otomatik eklenir.",
       "addAnotherTitle": "Başka bir hesap mı kullanmak istiyorsunuz?",
       "addAnotherBody": "WorkBuddy'den tamamen çıkın, Başka bir hesapla oturum aç'a tıklayın (WorkBuddy yalnızca bu bilgisayarda oturum açma sayfasında açılır; mevcut hesabın sunucudaki oturumu kapatılmaz), ardından WorkBuddy'de oturum açın. Hesap listede otomatik görünür.",
       "addAnotherRunning": "WorkBuddy çalışıyor. Tamamen çıkın (menü çubuğu / tepsi dahil), sonra Başka bir hesapla oturum aç'a tıklayın.",
@@ -5621,5 +5740,73 @@
       "switched": "「{{name}}」 hesabına geçildi. Antigravity çalışıyorsa değişikliğin geçerli olması için yeniden başlatın.",
       "switchFailed": "Antigravity hesabı değiştirilemedi"
     }
+  },
+  "qoder": {
+    "accountCount": "Kayıtlı hesaplar: {{count}}",
+    "accountManagedByQoder": "Bu hesabı Yetkilendirme Merkezi üzerinden yönetin veya kaldırın.",
+    "addAccount": "Hesap ekle",
+    "addModel": "Model ekle",
+    "apiKeyHint": "Leave empty for local services without authentication. Environment references such as ${ENV_NAME} are supported.",
+    "authType": "Kimlik doğrulama",
+    "autoModel": "Otomatik (Qoder yerleşik)",
+    "baseUrl": "API adresi",
+    "chinaEdition": "Çin",
+    "collectAccount": "CC Switch'e ekle",
+    "contextWindow": "Bağlam penceresi",
+    "currentAccount": "Oturum açık",
+    "deleteAccount": "{{name}} hesabını kaldır",
+    "deleteAccountConfirm": "“{{name}}” CC Switch'ten kaldırılsın mı? Yalnızca CC Switch'in kaydettiği oturum bilgisi silinir; Qoder'dan çıkış yapılmaz. Diğer hesaplar ve sağlayıcı yapılandırmaları korunur.",
+    "deleteAccountTitle": "Qoder hesabını kaldır",
+    "deleteCurrentAccountConfirm": "Geçerli hesap “{{name}}” CC Switch'ten kaldırılsın mı? Yalnızca CC Switch'in kaydettiği oturum bilgisi silinir; Qoder bu hesapla oturum açık kalır. Diğer hesaplar ve sağlayıcı yapılandırmaları korunur.",
+    "deleteProviderDescription": "Delete “{{name}}” and its models. If it is currently selected, the default model will return to automatic selection.",
+    "deleteProviderTitle": "Delete provider",
+    "deleteSessionHint": "Oturum durumu ile geçmişi tutarlı tutmak için oturumları Qoder CLI içinde silin.",
+    "duplicateProvider": "This provider ID already exists",
+    "edition": "Qoder sürümü",
+    "editionHint": "{{edition}} sürümü yönetiliyor. Sürümü Uygulamalar sayfasından değiştirin.",
+    "editProviderTitle": "Sağlayıcıyı düzenle",
+    "globalEdition": "Global",
+    "imported": "Qoder özel sağlayıcı yapılandırması yüklendi",
+    "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
+    "loggedInAs": "Oturum açık: {{name}}",
+    "loginBrowserFailed": "Tarayıcı açılamadı. Aşağıdaki düğmeyle yeniden deneyin.",
+    "loginDescription": "Her biri kendi oturumuyla birden çok resmî Qoder hesabını CC Switch'e kaydedin, ardından Qoder CLI oturumunu değiştirmek için birini seçin.",
+    "loginInstallRequired": "Önce Uygulamalar sayfasından bu Qoder CLI sürümünü yükleyin, ardından hesap durumunu yenileyin.",
+    "loginNotConfirmed": "Qoder oturumu doğrulanamadı. Yeniden deneyin.",
+    "loginOpenBrowser": "Giriş sayfasını aç",
+    "loginWaiting": "Tarayıcı yetkilendirmesi bekleniyor…",
+    "loginWithBrowser": "Qoder hesabına giriş yap",
+    "manageAccounts": "Hesapları yönet",
+    "maxOutputTokens": "En fazla çıktı tokenı",
+    "modelId": "Model kimliği",
+    "modelName": "Görünen ad",
+    "modelNumber": "Model {{number}}",
+    "models": "Modeller",
+    "nothingToImport": "İçe aktarılacak özel sağlayıcı yok. Yeni bir sağlayıcı ekleyin.",
+    "officialAccount": "Qoder Hesabı",
+    "officialAccountCn": "Qoder CN Hesabı",
+    "protocol": "API protokolü",
+    "providerDefaultModel": "Provider default model",
+    "providerId": "Sağlayıcı kimliği",
+    "providerName": "Sağlayıcı adı",
+    "refreshAccounts": "Qoder hesaplarını yenile",
+    "removeModel": "Remove model {{number}}",
+    "saved": "Qoder model yapılandırması kaydedildi",
+    "selectModelAction": "Varsayılan modeli seç",
+    "selectModelPlaceholder": "Select a model",
+    "signedIn": "Oturum açık",
+    "signedOut": "Giriş yapılmadı",
+    "signInAgain": "Yeniden giriş yap",
+    "statusFailed": "Giriş durumu okunamadı",
+    "thinking": "Düşünme modu",
+    "thinkingAdaptive": "Uyarlanabilir",
+    "thinkingEnabled": "Bütçeli",
+    "thinkingOff": "Kapalı",
+    "tools": "Araç çağrıları",
+    "uncollectedLogin": "Qoder'da {{name}} olarak oturum açık, ancak bu hesap CC Switch'e kaydedilmemiş",
+    "uncollectedLoginHint": "CC Switch, Qoder oturumlarını kendiliğinden kaydetmez. Hesaplar arasında buradan geçmek için bunu ekleyin.",
+    "useAccount": "Bu hesabı kullan",
+    "useAfterSave": "Use this provider’s default model after saving",
+    "vision": "Görsel girdisi"
   }
 }

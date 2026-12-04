@@ -267,7 +267,7 @@ pub fn provider_needs_responses_late_arguments_repair(provider: &Provider) -> bo
     !is_codex_official_provider(provider)
 }
 
-fn has_explicit_codex_third_party_upstream(provider: &Provider) -> bool {
+pub(crate) fn has_explicit_codex_third_party_upstream(provider: &Provider) -> bool {
     let non_empty_setting = |key: &str| {
         provider
             .settings_config
@@ -543,9 +543,11 @@ pub fn apply_codex_upstream_model(provider: &Provider, body: &mut JsonValue) -> 
     Some(upstream_model)
 }
 
-/// Stack 请求的上游拒收 Codex 的托管 `web_search`：按这家的地址和模型品牌判断，和它做
-/// 路由时写 `web_search = "disabled"` 的依据相同（归一化后的配置，旧形态的行也认得出
-/// 地址）；另看这次请求的模型：行里配了多个模型时，选中的不一定是行的 `model`。
+/// 判断是否应从 Stack 请求中移除 Codex 托管的 `web_search` 工具。
+/// GitHub Copilot 始终移除；其余情况读取本次选中供应商的归一化配置
+/// （兼容旧格式），若顶层 `web_search = "disabled"` 则移除。
+/// 否则沿用路由模式的地址和模型品牌拒收规则，并额外检查本次请求的模型：
+/// 同一供应商可配置多个模型，请求模型不一定是配置中的默认 `model`。
 pub fn codex_stack_upstream_rejects_web_search(
     provider: &Provider,
     request_model: Option<&str>,
@@ -569,7 +571,8 @@ pub fn codex_stack_upstream_rejects_web_search(
             .and_then(|value| value.as_str())
             .unwrap_or(""),
     };
-    crate::codex_config::codex_native_gateway_rejects_web_search(config_text)
+    crate::codex_config::codex_provider_config_disables_web_search(config_text)
+        || crate::codex_config::codex_native_gateway_rejects_web_search(config_text)
         || request_model.is_some_and(crate::codex_config::codex_model_rejects_web_search)
 }
 

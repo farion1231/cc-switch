@@ -130,6 +130,38 @@ const OMP_INSTALL_WINDOWS_SCRIPT: &str = "irm https://omp.sh/install.ps1 | iex";
 /// Antigravity CLI 官方 installer：把原生二进制放进 `~/.local/bin`，再跑 `agy install`
 /// 把该目录加进 shell 配置。目标处已有 `agy` 时它只提示已安装、exit 0，所以只用于新装；
 /// 升级一律走 `agy update`（实测非 TTY 下照常检查并安装）。
+/// Qoder CLI 官方 installer（国际版 / 国内版各一个地址）。`--force` 覆盖已有安装，
+/// 所以同一条命令既能新装，也能给 `qodercli update` 失败时兜底。
+fn qoder_install_url(tool: &str, windows: bool) -> &'static str {
+    match (tool, windows) {
+        ("qodercn", true) => "https://static.qoder.com.cn/qoder-cli-cn/install.ps1",
+        ("qodercn", false) => "https://static.qoder.com.cn/qoder-cli-cn/install.sh",
+        (_, true) => "https://qoder.com/install.ps1",
+        (_, false) => "https://qoder.com/install",
+    }
+}
+
+fn qoder_install_unix(tool: &str) -> String {
+    format!(
+        r#"bash -c 'tmp=$(mktemp) && curl -fsSL {} -o "$tmp" && bash "$tmp" --force; status=$?; rm -f "$tmp"; exit $status'"#,
+        qoder_install_url(tool, false)
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn qoder_install_windows_command(tool: &str) -> String {
+    // 从 pwsh 启动的 GUI 会继承 PowerShell 7 的模块路径；Windows PowerShell 5.1 要先找到
+    // 自己的 Utility（Get-FileHash）和 Archive。只改 installer 这个进程，用户的其余模块路径保留。
+    let script = format!(
+        r#"$ErrorActionPreference = 'Stop'; $env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"; irm {} | iex"#,
+        qoder_install_url(tool, true)
+    );
+    format!(
+        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(&script)
+    )
+}
+
 const AGY_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://antigravity.google/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 
@@ -351,7 +383,7 @@ enum LifecycleCommandShell {
 fn bare_official_update_command(tool: &str) -> Option<String> {
     tool_spec(tool)
         .official_update_args
-        .map(|args| format!("{tool} {args}"))
+        .map(|args| format!("{} {args}", super::tool_executable(tool)))
 }
 
 fn chain_update_commands(
@@ -411,6 +443,22 @@ fn tool_action_shell_command_for_shell(
                 shell,
             ));
         }
+    }
+
+    if matches!(tool, "qoder" | "qodercn") {
+        let install = match shell {
+            LifecycleCommandShell::Posix => qoder_install_unix(tool),
+            #[cfg(target_os = "windows")]
+            LifecycleCommandShell::WindowsBatch => qoder_install_windows_command(tool),
+            #[cfg(not(target_os = "windows"))]
+            LifecycleCommandShell::WindowsBatch => return None,
+        };
+        return Some(match action {
+            ToolLifecycleAction::Install => install,
+            ToolLifecycleAction::Update => {
+                chain_update_commands(bare_official_update_command(tool)?, install, shell)
+            }
+        });
     }
 
     // 没有 npm 包。重跑 installer 不会升级（已安装就直接退出），升级失败也不拿它兜底。
@@ -1232,6 +1280,13 @@ pub(super) fn anchored_command_from_paths(
     if tool == "hermes" || tool == "agy" {
         return anchored_official_update_command(tool, bin_path);
     }
+    // Qoder 原生安装（不在 node_modules 里）用 CLI 自己的 update；npm 安装照常锚定到那处 npm
+    if matches!(tool, "qoder" | "qodercn")
+        && !real_target.replace('\\', "/").contains("/node_modules/")
+        && is_native_executable(Path::new(real_target))
+    {
+        return anchored_official_update_command(tool, bin_path);
+    }
     if tool == "claude"
         && (real_lower.contains("/.local/share/claude/")
             || real_lower.contains("/claude/versions/"))
@@ -1371,6 +1426,13 @@ pub(super) fn anchored_command_from_paths(
 ) -> Option<String> {
     // Antigravity 原生二进制自升级（Homebrew cask 也标了 auto_updates，`brew upgrade` 默认跳过它）。
     if tool == "hermes" || tool == "agy" {
+        return anchored_official_update_command(tool, bin_path);
+    }
+    // Qoder 原生安装（不在 node_modules 里）用 CLI 自己的 update；npm 安装照常锚定到那处 npm
+    if matches!(tool, "qoder" | "qodercn")
+        && !real_target.replace('\\', "/").contains("/node_modules/")
+        && is_native_executable(Path::new(real_target))
+    {
         return anchored_official_update_command(tool, bin_path);
     }
     if tool == "grok" && is_grok_native_install(bin_path, real_target) {
@@ -1590,6 +1652,7 @@ fn posix_install_command_for(tool: &str) -> String {
         "kimi" => KIMI_INSTALL_UNIX.to_string(),
         "omp" => OMP_INSTALL_UNIX.to_string(),
         "agy" => AGY_INSTALL_UNIX.to_string(),
+        "qoder" | "qodercn" => qoder_install_unix(tool),
         _ => static_fallback_command_for(tool, ToolLifecycleAction::Install),
     }
 }

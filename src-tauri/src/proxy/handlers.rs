@@ -874,7 +874,13 @@ async fn handle_claude_transform(
                 read_decoded_body(response, ctx.tag, body_timeout).await?;
             let body_str = String::from_utf8_lossy(&body_bytes);
             let upstream_response = if aggregate_responses_sse {
-                responses_sse_to_response_value(&body_str)?
+                // A gateway may aggregate SSE into JSON without updating Content-Type.
+                // Keep JSON on the normal conversion/validation path; real SSE still
+                // requires a terminal event from the existing aggregator.
+                match serde_json::from_slice(&body_bytes) {
+                    Ok(value) => value,
+                    Err(_) => responses_sse_to_response_value(&body_str)?,
+                }
             } else {
                 match serde_json::from_slice(&body_bytes) {
                     Ok(value) => value,
@@ -1990,40 +1996,26 @@ async fn handle_codex_chat_to_responses_transform(
     };
     let successful_terminal =
         terminal_hook.is_some() && terminal_value_response_succeeded(&chat_response);
-    let responses_response = transform_codex_chat::chat_completion_to_response_with_context(
+    // The upstream has already billed this request even if output conversion fails.
+    let chat_response = transform::unwrap_chat_completion_envelope(chat_response);
+    let usage = chat_response.get("usage").and_then(|usage| {
+        TokenUsage::from_codex_response(&json!({
+            "id": chat_response["id"].as_str().filter(|id| !id.is_empty())
+                .map(|id| transform_codex_chat::response_id_from_chat_id(Some(id))),
+            "model": chat_response.get("model"),
+            "usage": transform_codex_chat::chat_usage_to_responses_usage(Some(usage)),
+        }))
+    });
+    let converted = transform_codex_chat::chat_completion_to_response_with_context(
         chat_response,
         &tool_context,
-    )
-    .map_err(|e| {
-        log::error!("[Codex] Chat → Responses 响应转换失败: {e}");
-        e
-    })?;
-    if successful_terminal {
-        if let Some(hook) = terminal_hook.take() {
-            hook().await;
-        }
-    }
-    state
-        .codex_chat_history
-        .record_response(
-            &responses_response,
-            ctx.session_client_provided
-                .then_some(ctx.session_id.as_str()),
-        )
-        .await;
+    );
 
-    // 上游非流式 Chat 省略 usage 时，chat_usage_to_responses_usage 会合成全 0 usage
-    // (transform_codex_chat.rs:1581)，from_codex_response 对 input/output 字段存在(哪怕=0)
-    // 即返回 Some。用 has_billable_tokens 闸门跳过全 0，避免空行虚增请求数——与流式分支
-    // 及 Claude transform handler 的 skip 行为对齐。
-    if let Some(usage) = TokenUsage::from_codex_response_auto(&responses_response)
-        .filter(TokenUsage::has_billable_tokens)
-    {
-        let model = responses_response
-            .get("model")
-            .and_then(|m| m.as_str())
-            .filter(|m| !m.is_empty())
-            .map(str::to_string)
+    if let Some(usage) = usage.filter(TokenUsage::has_billable_tokens) {
+        let model = usage
+            .model
+            .clone()
+            .filter(|model| !model.is_empty())
             .or_else(|| ctx.outbound_model.clone())
             .unwrap_or_else(|| ctx.request_model.clone());
         let request_model = ctx.request_model.clone();
@@ -2032,7 +2024,7 @@ async fn handle_codex_chat_to_responses_transform(
             .clone()
             .unwrap_or_else(|| ctx.request_model.clone());
         let app_type_str = ctx.app_type_str;
-        tokio::spawn({
+        let write = {
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
@@ -2056,8 +2048,29 @@ async fn handle_codex_chat_to_responses_transform(
                 )
                 .await;
             }
-        });
+        };
+        if converted.is_err() {
+            write.await;
+        } else {
+            tokio::spawn(write);
+        }
     }
+    let responses_response = converted.inspect_err(|error| {
+        log::error!("[Codex] Chat → Responses 响应转换失败: {error}");
+    })?;
+    if successful_terminal {
+        if let Some(hook) = terminal_hook.take() {
+            hook().await;
+        }
+    }
+    state
+        .codex_chat_history
+        .record_response(
+            &responses_response,
+            ctx.session_client_provided
+                .then_some(ctx.session_id.as_str()),
+        )
+        .await;
 
     strip_entity_headers_for_rebuilt_body(&mut response_headers);
     strip_hop_by_hop_response_headers(&mut response_headers);
@@ -2761,6 +2774,284 @@ pub async fn handle_gemini(
         connection_guard,
     )
     .await
+}
+
+/// Antigravity 路由模式的入口（`/agy/v1beta/*`、`/agy/v1/*`）：去掉 `/agy` 前缀后原样转给
+/// 路由那家，genai 和 openai 两种协议都不转格式。
+///
+/// 路由那家限定了模型时，genai 的 `GET /v1beta/models` 由代理按那家的模型表现场回答：
+/// 契约里不写 `models`（写了 agy 不再问上游，换一家就得改客户端文件），换路由时 agy
+/// 下次刷新模型就看到新的一份。openai 协议的模型表写在契约里，不走这里。
+pub async fn handle_agy(
+    State(state): State<ProxyState>,
+    uri: axum::http::Uri,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    use crate::live::project::agy as agy_project;
+
+    let (parts, req_body) = request.into_parts();
+    let method = parts.method.clone();
+    let headers = parts.headers;
+    let extensions = parts.extensions;
+    let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
+    let body: Value = if body_bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body_bytes)
+            .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?
+    };
+
+    let mut body = body;
+    let mut body_bytes = body_bytes;
+    let mut path = uri
+        .path()
+        .strip_prefix(agy_project::PROXY_PREFIX)
+        .unwrap_or(uri.path())
+        .to_string();
+    // 聚合模型：先换成成员的上游模型名（可能还带着变体的 `@<档位>`），下面再处理变体。
+    let stack = match resolve_agy_stack_target(&state, &mut path, &mut body) {
+        Ok(stack) => stack,
+        Err(rejected) => return Ok(*rejected),
+    };
+    let mut body_changed = stack.is_some() && !path.starts_with("/v1beta/");
+    // 客户端选的模型（变体还带着 `@<档位>`），用量的 `request_model` 记它，看得出选了哪档
+    // （和会话导入一致）。genai 在路径里，openai 在请求体里。
+    let client_model = if path.starts_with("/v1beta/") {
+        crate::proxy::handler_context::extract_gemini_model_from_path(&path)
+    } else {
+        body.get("model")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    // 推理强度变体：去掉 `@<档位>`、覆盖强度。只有改过才重写 body 字节（重试按字节重放）。
+    if let Some((rewritten, level)) =
+        crate::proxy::providers::agy::rewrite_effort_variant(&path, &mut body)
+    {
+        log::debug!("[agy] effort variant {level}: {path} -> {rewritten}");
+        path = rewritten;
+        body_changed = true;
+    }
+    if body_changed && !body.is_null() {
+        body_bytes = serde_json::to_vec(&body)
+            .map_err(|e| ProxyError::Internal(format!("Failed to encode request body: {e}")))?
+            .into();
+    }
+    let path = path.as_str();
+    let genai = path.starts_with("/v1beta/");
+    let endpoint = endpoint_with_query(&uri, path);
+
+    let mut ctx = RequestContext::new(
+        &state,
+        &body,
+        &headers,
+        AppType::Agy,
+        "Antigravity",
+        "agy",
+        stack,
+    )
+    .await?;
+    // genai 发往上游的模型（改写后的路径里，变体已去掉标记）。请求体里没有 `model`，转发器
+    // 取不到出站模型，用量按它记；`request_model` 是客户端选的（聚合请求留着 `ccs-` id）。
+    let genai_upstream_model =
+        genai.then(|| crate::proxy::handler_context::extract_gemini_model_from_path(path));
+    if !ctx.is_stack {
+        if let Some(model) = client_model {
+            ctx.request_model = model;
+        } else if genai {
+            ctx.request_model = genai_upstream_model
+                .clone()
+                .flatten()
+                .unwrap_or_else(|| "unknown".to_string());
+        }
+    }
+    if genai {
+        // 用量记成会话日志里的那一步，会话导入见到同 ID 就跳过（openai 请求没有会话标识，
+        // 成功的不记，见 `log_usage_internal`）
+        ctx.usage_request_id = crate::proxy::providers::agy::session_usage_id(path, &body);
+    }
+
+    if genai && method == http::Method::GET && path == "/v1beta/models" {
+        // 聚合模式下其余成员的模型接在后面。路由那家没限定模型时，先照常取上游的列表再接。
+        let stack_models = agy_stack_model_list(&state);
+        if let Some(mut list) = agy_project::genai_model_list(&ctx.provider.settings_config) {
+            append_genai_models(&mut list, stack_models);
+            return Ok(Json(list).into_response());
+        }
+        if !stack_models.is_empty() {
+            return agy_upstream_model_list_with(
+                &state,
+                ctx,
+                &endpoint,
+                headers,
+                extensions,
+                stack_models,
+            )
+            .await;
+        }
+    }
+
+    let is_stream = body
+        .get("stream")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let forwarder = ctx.create_forwarder(&state);
+    let mut result = match forwarder
+        .forward_with_retry(
+            &AppType::Agy,
+            method,
+            &endpoint,
+            super::forwarder::ForwardBody::from_parsed(body, body_bytes),
+            headers,
+            extensions,
+            ctx.get_providers(),
+        )
+        .await
+    {
+        Ok(result) => result,
+        Err(mut err) => {
+            if let Some(provider) = err.provider.take() {
+                ctx.provider = provider;
+            }
+            // genai 请求体没有 `model`，失败行也要记上游名，不然会落回带 `@<档位>` 的
+            // `request_model`，按模型统计多出一行
+            ctx.outbound_model = err
+                .outbound_model
+                .take()
+                .or_else(|| genai_upstream_model.clone().flatten());
+            log_forward_error(&state, &ctx, is_stream, &err.error).await;
+            return Err(err.error);
+        }
+    };
+
+    let connection_guard = result.connection_guard.take();
+    ctx.outbound_model = result
+        .outbound_model
+        .take()
+        .or_else(|| genai_upstream_model.flatten());
+    ctx.provider = result.provider;
+    let response = result.response;
+
+    let parser = if genai {
+        &GEMINI_PARSER_CONFIG
+    } else {
+        &OPENAI_PARSER_CONFIG
+    };
+    process_response(response, &ctx, &state, parser, is_stream, connection_guard).await
+}
+
+/// Antigravity 的聚合模型（`mode::stack`）：请求带 `ccs-<key>--<模型>` 时查出成员，把路径
+/// （genai）或请求体的 `model`（openai）换成上游名。解不出来按客户端的协议直接返回错误，
+/// 不回落到默认路由。普通模型名不读任何状态。
+fn resolve_agy_stack_target(
+    state: &ProxyState,
+    path: &mut String,
+    body: &mut Value,
+) -> Result<Option<crate::mode::stack::StackTarget>, Box<axum::response::Response>> {
+    use crate::mode::stack::{self, Decoded, Resolved};
+    use crate::proxy::providers::agy;
+
+    let Some(model) = agy::request_model_id(path, body) else {
+        return Ok(None);
+    };
+    if matches!(stack::decode(&AppType::Agy, &model), Decoded::Plain) {
+        return Ok(None);
+    }
+    let resolved = stack::resolve(
+        &state.db,
+        &crate::live::engine::DeviceStore::for_device(),
+        &AppType::Agy,
+        &model,
+    )
+    .map_err(|error| Box::new(ProxyError::DatabaseError(error.to_string()).into_response()))?;
+    match resolved {
+        Resolved::Plain => Ok(None),
+        Resolved::Hit(target) => {
+            *path = agy::replace_request_model(path, body, &target.upstream_model);
+            Ok(Some(*target))
+        }
+        Resolved::Miss(miss) => {
+            let message = miss.message(&model);
+            log::warn!("[agy] {message}");
+            // genai 用 Google API 的错误信封，openai 用 OpenAI 的
+            let body = if path.starts_with("/v1beta/") {
+                json!({"error": {"code": 400, "message": message, "status": "INVALID_ARGUMENT"}})
+            } else {
+                stack_miss_body(&AppType::Agy, &message)
+            };
+            Err(Box::new(
+                (StatusCode::BAD_REQUEST, Json(body)).into_response(),
+            ))
+        }
+    }
+}
+
+/// 聚合模式下其余成员的模型，已换成 genai `models.list` 的形状。不在聚合模式时为空。
+fn agy_stack_model_list(state: &ProxyState) -> Vec<Value> {
+    let entries = crate::mode::stack::agy_published_now(&state.db).unwrap_or_else(|error| {
+        log::warn!("[agy] 读取聚合模型失败，只返回默认供应商的: {error}");
+        Vec::new()
+    });
+    crate::live::project::agy::genai_models_of(entries.iter())
+}
+
+fn append_genai_models(list: &mut Value, models: Vec<Value>) {
+    if models.is_empty() {
+        return;
+    }
+    if let Some(list) = list.get_mut("models").and_then(Value::as_array_mut) {
+        list.extend(models);
+    }
+}
+
+/// 路由那家没限定模型、聚合模式又有成员时：照常向上游取模型列表（单页，agy 一次要 1000 个），
+/// 把成员的模型接在后面。上游失败或回的不是列表时原样返回，不吞掉错误。
+async fn agy_upstream_model_list_with(
+    state: &ProxyState,
+    ctx: RequestContext,
+    endpoint: &str,
+    headers: axum::http::HeaderMap,
+    extensions: http::Extensions,
+    stack_models: Vec<Value>,
+) -> Result<axum::response::Response, ProxyError> {
+    let forwarder = ctx.create_forwarder(state);
+    let result = match forwarder
+        .forward_with_retry(
+            &AppType::Agy,
+            http::Method::GET,
+            endpoint,
+            super::forwarder::ForwardBody::from_parsed(Value::Null, Bytes::new()),
+            headers,
+            extensions,
+            ctx.get_providers(),
+        )
+        .await
+    {
+        Ok(result) => result,
+        Err(err) => {
+            log_forward_error(state, &ctx, false, &err.error).await;
+            return Err(err.error);
+        }
+    };
+    let response = result.response;
+    let status = response.status();
+    let response_headers = response.headers().clone();
+    let bytes = response.bytes_with_limit(MAX_REQUEST_BODY_BYTES).await?;
+    if status.is_success() {
+        if let Ok(mut list) = serde_json::from_slice::<Value>(&bytes) {
+            if list.get("models").is_some_and(Value::is_array) {
+                append_genai_models(&mut list, stack_models);
+                return Ok(Json(list).into_response());
+            }
+        }
+    }
+    let mut builder = axum::response::Response::builder().status(status);
+    if let Some(content_type) = response_headers.get(http::header::CONTENT_TYPE) {
+        builder = builder.header(http::header::CONTENT_TYPE, content_type);
+    }
+    builder
+        .body(axum::body::Body::from(bytes))
+        .map_err(|error| ProxyError::Internal(format!("Failed to build response: {error}")))
 }
 
 fn should_use_claude_transform_streaming(
@@ -4224,6 +4515,60 @@ data: [DONE]\n\n";
     }
 
     #[tokio::test]
+    async fn reasoning_only_chat_error_records_nonstreaming_usage_once() {
+        use crate::mode::stack::StackTarget;
+        use crate::provider::Provider;
+        use crate::proxy::{
+            handler_context::RequestContext, hyper_client::ProxyResponse, server::ProxyState,
+        };
+        use serde_json::json;
+
+        let state = ProxyState::for_test(Arc::new(Database::memory().unwrap()));
+        state.config.write().await.enable_logging = true;
+        let ctx = RequestContext::new(
+            &state,
+            &json!({"model": "gpt-test"}),
+            &HeaderMap::new(),
+            crate::app_config::AppType::Codex,
+            "Codex",
+            "codex",
+            Some(StackTarget {
+                provider: Provider::with_id("test".into(), "Test".into(), json!({}), None),
+                upstream_model: "gpt-test".into(),
+                original_model: "gpt-test".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let chat = json!({"data":{
+            "id":"chatcmpl_123", "model":"gpt-test",
+            "choices":[{"message":{"role":"assistant","reasoning_content":"thinking","content":"\n"},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":32,"completion_tokens":12,"prompt_tokens_details":{"cached_tokens":8}}
+        }});
+        let upstream = ProxyResponse::buffered(
+            StatusCode::OK,
+            HeaderMap::new(),
+            Bytes::from(chat.to_string()),
+        );
+        let error = super::handle_codex_chat_to_responses_transform(
+            upstream,
+            &ctx,
+            &state,
+            false,
+            None,
+            Default::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, ProxyError::TransformError(_)));
+        let totals: (u32, u32, u32, u32) = state.db.conn.lock().unwrap().query_row(
+            "SELECT COUNT(*), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens) FROM proxy_request_logs",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap();
+        assert_eq!(totals, (1, 32, 12, 8));
+    }
+
+    #[tokio::test]
     async fn claude_model_validation_receives_json_when_upstream_forces_sse() {
         use crate::app_config::AppType;
         use crate::mode::stack::StackTarget;
@@ -4269,6 +4614,9 @@ data: [DONE]\n\n";
                 "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-validation\",\"model\":\"test-model\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hi\"}]}],\"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}\n\n"
             );
 
+        // Some gateways aggregate Responses SSE into JSON but retain the SSE header.
+        let responses_json = r#"{"id":"resp-validation","model":"test-model","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hi"}]}],"usage":{"input_tokens":7,"output_tokens":1}}"#;
+
         let incomplete_sse = concat!(
             "event: response.incomplete\n",
             "data: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp-validation\",\"model\":\"test-model\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output\":[],\"usage\":{\"input_tokens\":7,\"output_tokens\":16}}}\n\n"
@@ -4276,6 +4624,13 @@ data: [DONE]\n\n";
 
         for (api_format, sse, expected_text, output_tokens, stop_reason) in [
             ("openai_chat", chat_sse, Some("Hi"), 1, "max_tokens"),
+            (
+                "openai_responses",
+                responses_json,
+                Some("Hi"),
+                1,
+                "end_turn",
+            ),
             ("openai_responses", responses_sse, Some("Hi"), 1, "end_turn"),
             (
                 "openai_responses",
@@ -4342,6 +4697,96 @@ data: [DONE]\n\n";
                 assert_eq!(body["stop_reason"], stop_reason);
                 assert_eq!(body["usage"]["input_tokens"], 7);
                 assert_eq!(body["usage"]["output_tokens"], output_tokens);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn non_streaming_responses_rejects_failed_json_and_unterminated_sse() {
+        use crate::app_config::AppType;
+        use crate::mode::stack::StackTarget;
+        use crate::provider::Provider;
+        use crate::proxy::{
+            handler_context::RequestContext, hyper_client::ProxyResponse, server::ProxyState,
+        };
+        use serde_json::json;
+
+        let state = ProxyState::for_test(Arc::new(Database::memory().unwrap()));
+        state.config.write().await.enable_logging = false;
+        let request = json!({
+            "model": "test-model", "stream": false, "max_tokens": 16,
+            "messages": [{"role": "user", "content": "Hi"}]
+        });
+        let ctx = RequestContext::new(
+            &state,
+            &request,
+            &HeaderMap::new(),
+            AppType::Claude,
+            "Claude",
+            "claude",
+            Some(StackTarget {
+                provider: Provider::with_id(
+                    "responses-error-test".into(),
+                    "Test Provider".into(),
+                    json!({}),
+                    None,
+                ),
+                upstream_model: "test-model".into(),
+                original_model: "test-model".into(),
+            }),
+        )
+        .await
+        .unwrap();
+
+        for (body, expected_error) in [
+            (
+                r#"{"id":"resp-failed","status":"failed","output":[],"error":{"message":"synthetic JSON failure"}}"#,
+                "synthetic JSON failure",
+            ),
+            (
+                r#"{"id":"resp-cancelled","status":"cancelled","output":[],"error":{"message":"synthetic cancellation"}}"#,
+                "synthetic cancellation",
+            ),
+            (
+                r#"{"error":{"message":"synthetic error envelope"}}"#,
+                "synthetic error envelope",
+            ),
+            (
+                "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"partial\"}]}}\n\n",
+                "No response.completed or response.incomplete event",
+            ),
+            (
+                "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"synthetic SSE failure\"}}}\n\n",
+                "synthetic SSE failure",
+            ),
+        ] {
+            for content_type in ["application/json", "text/event-stream"] {
+                let mut headers = HeaderMap::new();
+                headers.insert("content-type", HeaderValue::from_static(content_type));
+                let upstream = ProxyResponse::buffered(
+                    StatusCode::OK,
+                    headers,
+                    Bytes::from_static(body.as_bytes()),
+                );
+                let error = super::handle_claude_transform(
+                    upstream,
+                    &ctx,
+                    &state,
+                    super::ClaudeResponseContext::from_request(&request),
+                    false,
+                    "openai_responses",
+                    None,
+                )
+                .await
+                .unwrap_err();
+
+                match error {
+                    ProxyError::TransformError(message) => assert!(
+                        message.contains(expected_error),
+                        "{content_type}: expected {expected_error:?}, got {message:?}"
+                    ),
+                    other => panic!("expected TransformError, got {other:?}"),
+                }
             }
         }
     }

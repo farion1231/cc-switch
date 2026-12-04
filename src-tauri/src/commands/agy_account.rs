@@ -5,15 +5,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use tokio::sync::Mutex;
 
+use crate::commands::auth::map_agy_account;
 use crate::error::AppError;
 use crate::services::agy_account::AgyAccountManager;
 use crate::services::subscription::SubscriptionQuota;
 
 const TOOL: &str = "agy";
 
-/// `login_surface` 的取值：终端里跑 agy（现有方式）/ Antigravity 桌面端登录。
+/// `login_surface` 的取值：ACP 应用内登录 / 终端里跑 agy / Antigravity 桌面端登录。
+pub(crate) const LOGIN_SURFACE_ACP: &str = "acp";
 pub(crate) const LOGIN_SURFACE_TERMINAL: &str = "terminal";
 pub(crate) const LOGIN_SURFACE_DESKTOP: &str = "desktop";
 
@@ -57,10 +60,21 @@ pub struct AgyAccountState(pub Arc<AgyAccountManager>);
 struct LiveQuery {
     account_id: Option<String>,
     at: Instant,
-    quota: SubscriptionQuota,
+    result: Result<SubscriptionQuota, String>,
 }
 
 static LAST_LIVE_QUERY: LazyLock<Mutex<Option<LiveQuery>>> = LazyLock::new(|| Mutex::new(None));
+
+/// 授权中心 / 绑号卡的 Antigravity 账号额度：Enterprise Gateway 在用时附带 `gatewayInUse: true`，
+/// 供界面区分「未检测到 agy」与「网关在用且无快照」，避免对网关在用状态给出无效重试提示。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyAccountQuota {
+    #[serde(flatten)]
+    pub quota: SubscriptionQuota,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gateway_in_use: bool,
+}
 
 /// 授权中心逐个账号、以及绑了账号的官方卡显示的剩余额度。agy 正登着这个号时问 agy 的
 /// `/usage`；别的号返回切走前最后一次查到的（没查到过时为「没有凭据」，界面不显示）。
@@ -69,11 +83,18 @@ pub async fn agy_account_quota(
     app: tauri::AppHandle,
     app_state: tauri::State<'_, crate::store::AppState>,
     account_id: String,
+    force: Option<bool>,
     state: tauri::State<'_, AgyAccountState>,
-) -> Result<SubscriptionQuota, String> {
-    let quota = agy_quota(&state.0, Some(&account_id), QUOTA_REUSE_INTERACTIVE).await?;
-    remember_account_quota(&app, &app_state, account_id, &quota);
-    Ok(quota)
+) -> Result<AgyAccountQuota, String> {
+    let result = agy_quota_with_gateway(
+        &state.0,
+        Some(&account_id),
+        QUOTA_REUSE_INTERACTIVE,
+        force.unwrap_or(false),
+    )
+    .await?;
+    remember_account_quota(&app, &app_state, account_id, &result.quota);
+    Ok(result)
 }
 
 /// 只读本地保存的上次额度快照，不读钥匙串、不启动 `agy`。
@@ -84,6 +105,16 @@ pub async fn agy_account_last_quota(
     state: tauri::State<'_, AgyAccountState>,
 ) -> Result<Option<SubscriptionQuota>, String> {
     Ok(state.0.last_quota(&account_id).await)
+}
+
+/// 收录 Antigravity 当前登录的账号（已收录的号就更新副本）。状态读取不自动收录没见过
+/// 的号，在 agy 或桌面端登录后由用户在授权中心显式收录。
+#[tauri::command]
+pub async fn agy_account_import_current(
+    state: tauri::State<'_, AgyAccountState>,
+) -> Result<crate::commands::auth::ManagedAuthAccount, String> {
+    let account = state.0.import_current().await.map_err(|e| e.to_string())?;
+    Ok(map_agy_account(account.clone(), Some(&account.id)))
 }
 
 /// 「添加账号」等待中「重新打开终端」：只再开一个终端，不重置这次登录。新终端换一个退出码文件，
@@ -100,6 +131,20 @@ pub async fn agy_account_open_login_terminal(
 #[tauri::command]
 pub async fn agy_account_open_desktop() -> Result<(), String> {
     open_agy_desktop().await
+}
+
+/// ACP 登录（`agy acp --login`）：把用户粘贴的授权码或回调地址写进正在等待的子进程。
+#[tauri::command(rename_all = "camelCase")]
+pub async fn agy_account_submit_paste(
+    flow_id: String,
+    value: String,
+    state: tauri::State<'_, AgyAccountState>,
+) -> Result<(), String> {
+    state
+        .0
+        .submit_paste(&flow_id, &value)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// 按账号查到的额度写进托盘的缓存（托盘逐个账号显示）。不能切号的平台查的是 agy 自己的
@@ -127,14 +172,36 @@ fn snapshot_only(gateway_in_use: bool, requested: Option<&str>, current: Option<
 
 /// Antigravity 官方登录的额度，只问 agy 自己的 `/usage`（不用 agy 的身份发请求）。
 /// 不指定账号就是 agy 现在登着的号；指定的号不是 agy 当前登录、或者网关在用时，返回它最后
-/// 一次查到的。`reuse` 内查过同一个号就不再起 agy。查成功的结果按账号记下。
+/// 一次查到的。`force` 为 `false` 且 `reuse` 内查过同一个号就不再起 agy；`force` 为 `true` 时
+/// 跳过短时缓存但仍持锁排队。查成功的结果按账号记下。
 pub(crate) async fn agy_quota(
     manager: &AgyAccountManager,
     account_id: Option<&str>,
     reuse: Duration,
+    force: bool,
 ) -> Result<SubscriptionQuota, String> {
+    agy_quota_with_gateway(manager, account_id, reuse, force)
+        .await
+        .map(|result| result.quota)
+}
+
+async fn agy_quota_with_gateway(
+    manager: &AgyAccountManager,
+    account_id: Option<&str>,
+    reuse: Duration,
+    force: bool,
+) -> Result<AgyAccountQuota, String> {
     if !crate::services::agy_account::keychain::supported() {
-        return crate::services::subscription_agy::get_agy_subscription_quota().await;
+        let gateway = crate::services::subscription_agy::gateway_in_use().await;
+        let quota = if gateway {
+            SubscriptionQuota::not_found(TOOL)
+        } else {
+            crate::services::subscription_agy::get_agy_subscription_quota().await?
+        };
+        return Ok(AgyAccountQuota {
+            quota,
+            gateway_in_use: gateway,
+        });
     }
     let current = manager.current_account_id().await;
     let gateway = crate::services::subscription_agy::gateway_in_use().await;
@@ -144,13 +211,17 @@ pub(crate) async fn agy_quota(
             Some(id) => manager.last_quota(id).await,
             None => None,
         };
-        return Ok(last.unwrap_or_else(|| SubscriptionQuota::not_found(TOOL)));
+        return Ok(AgyAccountQuota {
+            quota: last.unwrap_or_else(|| SubscriptionQuota::not_found(TOOL)),
+            gateway_in_use: gateway,
+        });
     }
 
     let outcome = query_live_with_cache(
         &LAST_LIVE_QUERY,
         current.as_deref(),
         reuse,
+        force,
         crate::services::subscription_agy::get_agy_subscription_quota,
         || async { manager.current_account_id().await == current },
     )
@@ -158,10 +229,13 @@ pub(crate) async fn agy_quota(
     if !outcome.still_current {
         // 查询期间已切到别的号：这份实时结果不能归到指定账号上，改回它已保存的上次快照
         if let Some(account_id) = account_id {
-            return Ok(manager
-                .last_quota(account_id)
-                .await
-                .unwrap_or_else(|| SubscriptionQuota::not_found(TOOL)));
+            return Ok(AgyAccountQuota {
+                quota: manager
+                    .last_quota(account_id)
+                    .await
+                    .unwrap_or_else(|| SubscriptionQuota::not_found(TOOL)),
+                gateway_in_use: false,
+            });
         }
     }
     if outcome.should_record {
@@ -169,7 +243,10 @@ pub(crate) async fn agy_quota(
             manager.record_quota(account_id, &outcome.quota).await;
         }
     }
-    Ok(outcome.quota)
+    Ok(AgyAccountQuota {
+        quota: outcome.quota,
+        gateway_in_use: false,
+    })
 }
 
 struct LiveQueryResult {
@@ -182,6 +259,7 @@ async fn query_live_with_cache<F, Fut, C, CFut>(
     cache: &Mutex<Option<LiveQuery>>,
     current: Option<&str>,
     reuse: Duration,
+    force: bool,
     fetch: F,
     is_still_current: C,
 ) -> Result<LiveQueryResult, String>
@@ -192,33 +270,36 @@ where
     CFut: Future<Output = bool>,
 {
     let mut last = cache.lock().await;
-    if let Some(query) = last.as_ref() {
-        let effective_reuse = if query.quota.success {
-            reuse
-        } else {
-            reuse.min(QUOTA_FAILURE_REUSE)
-        };
-        if query.account_id.as_deref() == current && query.at.elapsed() < effective_reuse {
-            return Ok(LiveQueryResult {
-                quota: query.quota.clone(),
-                should_record: false,
-                still_current: true,
-            });
+    if !force {
+        if let Some(query) = last.as_ref() {
+            let effective_reuse = if query.result.as_ref().is_ok_and(|quota| quota.success) {
+                reuse
+            } else {
+                reuse.min(QUOTA_FAILURE_REUSE)
+            };
+            if query.account_id.as_deref() == current && query.at.elapsed() < effective_reuse {
+                return Ok(LiveQueryResult {
+                    quota: query.result.clone()?,
+                    should_record: false,
+                    still_current: true,
+                });
+            }
         }
     }
-    let quota = fetch().await?;
+    // 超时也走失败缓存，避免排队中的请求立即再次拉起 agy。
+    let result = fetch().await;
     // 查询要七八秒：期间在别处换了号，这份结果就不知道是谁的，不记到任何账号上
     let still_current = is_still_current().await;
-    let should_record = still_current && quota.success;
+    let should_record = still_current && result.as_ref().is_ok_and(|quota| quota.success);
     if still_current {
         *last = Some(LiveQuery {
             account_id: current.map(str::to_string),
             at: Instant::now(),
-            quota: quota.clone(),
+            result: result.clone(),
         });
     }
     Ok(LiveQueryResult {
-        quota,
+        quota: result?,
         should_record,
         still_current,
     })
@@ -272,9 +353,9 @@ pub(crate) async fn open_agy_login_terminal(exit_file: Option<PathBuf>) -> Resul
 /// .bat 里的命令要交给 cmd 按 PATH 解析，残留的启动器脚本（如被卸载 CLI 留下的
 /// `agy.cmd`）会把客户端文件重新下载回来；没定位到 `agy.exe` 时直接报错，不开必死终端。
 /// cmd 分支给路径多包一层双引号，用户名带 `&`、`(`、`)` 等字符（agy 安装目录随之带上）
-/// 也能跑。macOS/Linux 仍走启动脚本——探测只认真正的可执行文件，脚本只负责跑它；`exit_file`
-/// 给了时脚本在 agy 退出后把退出码写进去，轮询看到就结束等待。Windows 不经脚本，拿不到
-/// 退出码，仍等登录或超时。两边都带上全局代理。
+/// 也能跑；同时经本地命名管道把 `agy.exe` 退出码或用户直接关窗写回 `exit_file`。
+/// macOS/Linux 仍走启动脚本——探测只认真正的可执行文件，脚本只负责跑它；`exit_file`
+/// 给了时脚本在 agy 退出后把退出码写进去，轮询看到就结束等待。两边都带上全局代理。
 pub(crate) async fn open_terminal_with_bin(
     bin: Option<PathBuf>,
     exit_file: Option<PathBuf>,
@@ -292,23 +373,18 @@ pub(crate) async fn open_terminal_with_bin(
             )
             .to_string());
         };
-        // Windows 不经脚本，没有地方写退出码
-        let _ = exit_file;
+        if let Some(path) = exit_file.as_deref() {
+            let _ = std::fs::remove_file(path);
+        }
         // 清掉旧凭据环境变量，保证 agy 走自己的登录流程（等价于原 .bat 里的 `set "VAR="`）
-        tokio::task::spawn_blocking(move || {
-            let envs: Vec<(&str, &str)> = proxy_vars
-                .iter()
-                .map(|(key, value)| (*key, value.as_str()))
-                .collect();
-            crate::commands::terminal_launch::launch_terminal_command(
-                &bin,
-                &[],
-                &envs,
-                &["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
-            )
-        })
+        crate::commands::terminal_launch::launch_terminal_command_with_exit_file(
+            bin,
+            Vec::new(),
+            proxy_vars,
+            &["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
+            exit_file,
+        )
         .await
-        .map_err(|e| format!("launch task join error: {e}"))?
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -416,40 +492,37 @@ mod tests {
         let cache = Mutex::new(None);
         let calls = AtomicUsize::new(0);
         let tray_reuse = Duration::from_secs(300);
+        let timeout = "Antigravity quota query timed out";
 
         // 1. 失败在短 TTL（20s）内复用，防止并发/托盘反复拉起 agy
         let first = query_live_with_cache(
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
-                Ok(SubscriptionQuota::not_found(TOOL))
+                Err(timeout.to_string())
             },
             || async { true },
         )
-        .await
-        .unwrap();
-        assert!(!first.quota.success);
-        assert!(!first.should_record);
-        assert!(first.still_current);
+        .await;
+        assert_eq!(first.err().as_deref(), Some(timeout));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
         let cached_fail = query_live_with_cache(
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(ok_quota(50.0))
             },
             || async { true },
         )
-        .await
-        .unwrap();
-        assert!(!cached_fail.quota.success);
-        assert!(!cached_fail.should_record);
-        assert!(cached_fail.still_current);
+        .await;
+        assert_eq!(cached_fail.err().as_deref(), Some(timeout));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
         // 2. 超过 20s 后失败过期（即使 tray_reuse = 300s），重新触发查询
@@ -458,6 +531,7 @@ mod tests {
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(SubscriptionQuota::error(
@@ -481,6 +555,7 @@ mod tests {
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(ok_quota(12.0))
@@ -492,7 +567,17 @@ mod tests {
         assert!(!switched.should_record);
         assert!(!switched.still_current);
         assert_eq!(calls.load(Ordering::SeqCst), 3);
-        assert!(!cache.lock().await.as_ref().unwrap().quota.success);
+        assert!(
+            !cache
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .result
+                .as_ref()
+                .unwrap()
+                .success
+        );
 
         // 4. 同一账号查询成功写入缓存，25s 后在 300s 复用窗口内仍命中
         cache.lock().await.as_mut().unwrap().at = Instant::now() - Duration::from_secs(25);
@@ -500,6 +585,7 @@ mod tests {
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(ok_quota(35.0))
@@ -518,6 +604,7 @@ mod tests {
             &cache,
             Some("alice"),
             tray_reuse,
+            false,
             || async {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(ok_quota(99.0))
@@ -530,6 +617,102 @@ mod tests {
         assert!(!cached.should_record);
         assert!(cached.still_current);
         assert_eq!(calls.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn live_cache_force_bypasses_cached_failure_and_success_while_false_reuses() {
+        let cache = Mutex::new(None);
+        let calls = AtomicUsize::new(0);
+        let reuse = Duration::from_secs(300);
+
+        // 1. 写入失败缓存
+        let fail = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(SubscriptionQuota::not_found(TOOL))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert!(!fail.quota.success);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // force = false 在 20s 内仍复用失败
+        let reused_fail = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(10.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert!(!reused_fail.quota.success);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // force = true 跳过失败缓存并写回最新成功结果
+        let forced_ok = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            reuse,
+            true,
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(20.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert!(forced_ok.quota.success);
+        assert!(forced_ok.should_record);
+        assert_eq!(forced_ok.quota.tiers[0].utilization, 20.0);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // force = false 复用刚刚写回的成功缓存
+        let reused_ok = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(80.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(reused_ok.quota.tiers[0].utilization, 20.0);
+        assert!(!reused_ok.should_record);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // force = true 同样跳过成功缓存
+        let forced_refresh = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            reuse,
+            true,
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(45.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(forced_refresh.quota.tiers[0].utilization, 45.0);
+        assert!(forced_refresh.should_record);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 
     #[test]
@@ -573,5 +756,109 @@ mod tests {
         assert!(snapshot_only(true, None, Some("a")));
         assert!(snapshot_only(true, Some("a"), Some("a")));
         assert!(snapshot_only(true, None, None));
+    }
+
+    #[test]
+    fn agy_account_quota_serializes_gateway_in_use_only_when_true() {
+        let without_gateway = serde_json::to_value(AgyAccountQuota {
+            quota: SubscriptionQuota::not_found(TOOL),
+            gateway_in_use: false,
+        })
+        .unwrap();
+        assert_eq!(without_gateway["credentialStatus"], "not_found");
+        assert!(without_gateway.get("gatewayInUse").is_none());
+
+        let with_gateway = serde_json::to_value(AgyAccountQuota {
+            quota: SubscriptionQuota::not_found(TOOL),
+            gateway_in_use: true,
+        })
+        .unwrap();
+        assert_eq!(with_gateway["credentialStatus"], "not_found");
+        assert_eq!(with_gateway["gatewayInUse"], true);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn agy_quota_with_gateway_flags_gateway_in_use_when_enterprise_gateway_is_active() {
+        use crate::services::agy_account::keychain::{encode, AgyLoginStore};
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
+        struct StubLogin(std::sync::Mutex<Option<String>>);
+        impl AgyLoginStore for StubLogin {
+            fn read(&self) -> Result<Option<String>, AppError> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn write(&self, value: &str) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = Some(value.to_string());
+                Ok(())
+            }
+            fn delete(&self) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = None;
+                Ok(())
+            }
+        }
+
+        let _home = crate::test_support::TestHome::new();
+        let store_dir = tempfile::tempdir().unwrap();
+        let payload = URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(&serde_json::json!({"sub": "alice", "email": "alice@example.com"}))
+                .unwrap(),
+        );
+        let raw_cred = encode(&serde_json::json!({
+            "token": {
+                "access_token": "a1",
+                "token_type": "Bearer",
+                "refresh_token": "r1",
+                "expiry": "2099-01-01T00:00:00Z",
+                "expires_in": 3599
+            },
+            "auth_method": "consumer",
+            "id_token": format!("e30.{payload}.sig")
+        }))
+        .unwrap();
+        let login = Arc::new(StubLogin(std::sync::Mutex::new(Some(raw_cred))));
+        let manager = AgyAccountManager::with_login_store(store_dir.path().to_path_buf(), login);
+        manager.import_current().await.unwrap();
+
+        let gateway_path = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(gateway_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &gateway_path,
+            r#"{"gateway":{"enabled":true,"url":"https://relay.example","apiKey":"k"}}"#,
+        )
+        .unwrap();
+
+        // 1. 网关在用且无本地快照：返回 not_found + gateway_in_use = true
+        let no_snapshot =
+            agy_quota_with_gateway(&manager, Some("alice"), QUOTA_REUSE_INTERACTIVE, false)
+                .await
+                .unwrap();
+        assert!(matches!(
+            no_snapshot.quota.credential_status,
+            CredentialStatus::NotFound
+        ));
+        assert!(no_snapshot.gateway_in_use);
+
+        // 2. 网关在用但有历史快照：照常返回快照且保留 gateway_in_use = true
+        manager.record_quota("alice", &ok_quota(35.0)).await;
+        let with_snapshot =
+            agy_quota_with_gateway(&manager, Some("alice"), QUOTA_REUSE_INTERACTIVE, false)
+                .await
+                .unwrap();
+        assert!(with_snapshot.quota.success);
+        assert_eq!(with_snapshot.quota.tiers[0].utilization, 35.0);
+        assert!(with_snapshot.gateway_in_use);
+
+        // 3. 关闭网关后，非当前号缺快照不带 gateway_in_use
+        std::fs::write(&gateway_path, r#"{"gateway":{"enabled":false}}"#).unwrap();
+        let without_gateway =
+            agy_quota_with_gateway(&manager, Some("bob"), QUOTA_REUSE_INTERACTIVE, false)
+                .await
+                .unwrap();
+        assert!(matches!(
+            without_gateway.quota.credential_status,
+            CredentialStatus::NotFound
+        ));
+        assert!(!without_gateway.gateway_in_use);
     }
 }
