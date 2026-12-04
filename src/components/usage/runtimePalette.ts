@@ -17,7 +17,9 @@ const RUNTIME_COLORS = new Map<string, string>([
   ["kimi", "var(--heat-app-kimi)"],
   ["mcode", "var(--heat-app-mcode)"],
   ["omp", "var(--heat-app-omp)"],
+  ["qoder", "var(--heat-app-qoder)"],
   ["workbuddy", "var(--heat-app-workbuddy)"],
+  ["zcode", "var(--heat-app-zcode)"],
 ]);
 
 export function runtimeName(app: string): string {

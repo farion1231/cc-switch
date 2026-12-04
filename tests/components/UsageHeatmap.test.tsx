@@ -70,19 +70,27 @@ describe("UsageHeatmap runtime colors", () => {
         ]),
         day(4, [["dsh", 1]]),
         day(5, [], 1),
+        day(6, [["zcode", 1]]),
+        day(7, [["qoder", 1]]),
       ],
     });
     const { container } = render(
       <UsageHeatmap metric="requests" refreshIntervalMs={0} />,
     );
-    expect(fills(screen.getByRole("img", { name: /Claude Code$/ }))).toEqual([
-      expect.stringContaining("var(--agent-claude) var(--heat-strength-1)"),
-    ]);
-    const mixed = screen.getByRole("img", { name: /Claude Code.*Codex/ });
+    expect(fills(screen.getByRole("button", { name: /Claude Code$/ }))).toEqual(
+      [expect.stringContaining("var(--agent-claude) var(--heat-strength-1)")],
+    );
+    const mixed = screen.getByRole("button", { name: /Claude Code.*Codex/ });
     expect(fills(mixed)).toEqual([
       expect.stringContaining("var(--agent-claude) var(--heat-strength-4)"),
     ]);
     expect(screen.getByText("DeepSeek Harness")).toBeInTheDocument();
+    expect(fills(screen.getByRole("button", { name: /ZCode$/ }))).toEqual([
+      expect.stringContaining("var(--heat-app-zcode) var(--heat-strength-1)"),
+    ]);
+    expect(fills(screen.getByRole("button", { name: /Qoder CLI$/ }))).toEqual([
+      expect.stringContaining("var(--heat-app-qoder) var(--heat-strength-1)"),
+    ]);
     const scale = Array.from(
       container.querySelectorAll<HTMLElement>('[style*="--text-2"]'),
     );
@@ -117,7 +125,7 @@ describe("UsageHeatmap runtime colors", () => {
       ],
     });
     render(<UsageHeatmap metric="cost" refreshIntervalMs={0} />);
-    const mixed = screen.getByRole("img", { name: /Claude Code.*Codex/ });
+    const mixed = screen.getByRole("button", { name: /Claude Code.*Codex/ });
     expect(fills(mixed)).toEqual([
       expect.stringContaining("var(--agent-codex) var(--heat-strength-1)"),
     ]);
@@ -169,7 +177,7 @@ describe("UsageHeatmap runtime colors", () => {
       expect.anything(),
       expect.objectContaining({ includeModels: true }),
     );
-    const modelCell = screen.getByRole("img", {
+    const modelCell = screen.getByRole("button", {
       name: /claude-sonnet-4-6.*gpt-5.4/,
     });
     const modelSwatch = screen.getByText("claude-sonnet-4-6")
@@ -185,12 +193,12 @@ describe("UsageHeatmap runtime colors", () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "common.all" }));
-    expect(fills(screen.getByRole("img"))).toEqual(["var(--heat-1)"]);
+    expect(fills(modelCell)).toEqual(["var(--heat-1)"]);
     expect(screen.queryByText("claude-sonnet-4-6")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "usage.trend.byApp" }));
     expect(
-      fills(screen.getByRole("img", { name: /Claude Code.*Codex/ })),
+      fills(screen.getByRole("button", { name: /Claude Code.*Codex/ })),
     ).toEqual([expect.stringContaining("var(--agent-claude)")]);
   });
 
@@ -214,9 +222,8 @@ describe("UsageHeatmap runtime colors", () => {
       },
       expect.anything(),
     );
-    expect(fills(screen.getByRole("img", { name: /Codex$/ }))).toEqual([
+    expect(fills(screen.getByRole("button", { name: /Codex$/ }))).toEqual([
       expect.stringContaining("var(--agent-codex) var(--heat-strength-1)"),
     ]);
-    expect(screen.getAllByRole("img")).toHaveLength(1);
   });
 });

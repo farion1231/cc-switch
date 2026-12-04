@@ -3529,7 +3529,7 @@ fn hourly_trends_keep_last_hour_usage_when_a_request_lands_at_the_inclusive_end(
         }
     }
     let summary = db.get_usage_summary(Some(start), Some(end), Some("claude"), None, None)?;
-    let trend = db.get_daily_trends(Some(start), Some(end), Some("claude"), None, None)?;
+    let trend = db.get_daily_trends(Some(start), Some(end), Some("claude"), None, None, false)?;
     assert_eq!(summary.total_requests, 4);
     assert_eq!(
         trend

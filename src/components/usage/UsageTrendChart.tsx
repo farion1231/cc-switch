@@ -646,13 +646,13 @@ export function UsageTrendChart({
               tickFormatter={formatYTick}
             />
             <Tooltip
-              // Render outside the rounded, overflow-hidden dashboard card.
+              // Escape card clipping and use the shared tooltip layer above dialogs.
               portal={document.body}
               wrapperStyle={{
                 position: "fixed",
                 inset: "0 auto auto 0",
                 pointerEvents: "none",
-                zIndex: 20,
+                zIndex: 130,
               }}
               content={renderTooltip}
               cursor={

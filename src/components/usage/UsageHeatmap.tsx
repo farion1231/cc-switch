@@ -789,9 +789,16 @@ export function UsageHeatmap({
 
   const isDrawerOpen = selectedRange != null;
   const displayedRange = selectedRange ?? closingRange;
+  const activeCell =
+    !isLoading && hover
+      ? visibleSpans
+          .flatMap((span) => span.weeks)
+          .flat()
+          .find((cell) => cell.key === hover.day)
+      : undefined;
   const previewRange =
-    isShiftPressed && rangeAnchor && hover && !hover.cell.future
-      ? normalizeHeatmapRange(rangeAnchor, hover.cell.date)
+    isShiftPressed && rangeAnchor && activeCell && !activeCell.future
+      ? normalizeHeatmapRange(rangeAnchor, activeCell.date)
       : null;
 
   const drawerSelection = useMemo(
@@ -819,13 +826,6 @@ export function UsageHeatmap({
       ? 4
       : 2;
 
-  const activeCell =
-    !isLoading && hover
-      ? visibleSpans
-          .flatMap((span) => span.weeks)
-          .flat()
-          .find((cell) => cell.key === hover.day)
-      : undefined;
   const rows =
     mode === "model"
       ? activeCell?.models
@@ -1051,7 +1051,7 @@ export function UsageHeatmap({
           <div
             ref={tooltipRef}
             role="tooltip"
-            className="pointer-events-none fixed z-20"
+            className="pointer-events-none fixed z-[130]"
           >
             <UsageTooltipCard
               heading={fullDayFormatter.format(activeCell.date)}
