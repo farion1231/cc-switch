@@ -548,7 +548,11 @@ html[data-window-active="false"] .status-heartbeat {
   background-color: var(--border-strong);
 }
 
-::-webkit-scrollbar-thumb:hover {
+/* 悬停或拖动时滑块从 4px 加粗到 6px，提示可以抓取；只改透明边框，
+   滚动条本身仍占 8px，不会让内容跟着挪位（#10292） */
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  border-width: 1px;
   background-color: var(--text-3);
 }
 
