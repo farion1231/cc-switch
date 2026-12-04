@@ -4,6 +4,7 @@ import {
   focusManager,
   QueryClient,
   QueryClientProvider,
+  useQuery,
 } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useManagedAuth } from "@/components/providers/forms/hooks/useManagedAuth";
@@ -1076,6 +1077,75 @@ describe("useManagedAuth", () => {
         created: true,
       }),
     );
+  });
+
+  it("finishes agy_oauth login polling without waiting on slow quota refetch and invalidates once", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    let quotaFetchCount = 0;
+    const quotaObserver = renderHook(
+      () =>
+        useQuery({
+          queryKey: ["agy_oauth", "quota", "acct-slow"],
+          queryFn: () => {
+            quotaFetchCount += 1;
+            return new Promise(() => {});
+          },
+          enabled: true,
+          staleTime: Infinity,
+          initialData: { success: true },
+        }),
+      { wrapper: createWrapper(queryClient) },
+    );
+    apiMocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: false,
+        default_account_id: null,
+        accounts: [],
+      })
+      .mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "acct-slow",
+        accounts: [{ id: "acct-slow", login: "slow@example.com" }],
+      });
+    apiMocks.authStartLogin.mockResolvedValue({
+      provider: "agy_oauth",
+      device_code: "flow-slow-quota",
+      user_code: "",
+      verification_uri: "",
+      expires_in: 600,
+      interval: 2,
+    });
+    apiMocks.authPollForAccount.mockResolvedValueOnce({
+      id: "acct-slow",
+      login: "slow@example.com",
+    });
+
+    const { result } = renderHook(() => useManagedAuth("agy_oauth"), {
+      wrapper: createWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+
+    act(() => result.current.addAccount());
+    await waitFor(() =>
+      expect(result.current.lastCompletedLogin).toEqual({
+        account: { id: "acct-slow", login: "slow@example.com" },
+        created: true,
+      }),
+    );
+    await waitFor(() => expect(result.current.pollingState).toBe("idle"));
+    await waitFor(() => expect(quotaFetchCount).toBe(1));
+    expect(
+      queryClient.getQueryState(["agy_oauth", "quota", "acct-slow"])
+        ?.isInvalidated,
+    ).toBe(true);
+    quotaObserver.unmount();
   });
 
   it("invalidates agy_oauth status when cancelling an in-progress login to surface restored account", async () => {

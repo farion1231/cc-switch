@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use tauri::Emitter;
 use tokio::sync::Mutex;
 
 use crate::commands::auth::map_agy_account;
@@ -68,8 +69,9 @@ where
     LoginSurface::Desktop(desktop_target())
 }
 
-/// 界面上的额度查询在这么短的时间里重复时，直接用上一次 `/usage` 的结果，免得同时起好几个 agy。
-pub(crate) const QUOTA_REUSE_INTERACTIVE: Duration = Duration::from_secs(20);
+/// 界面上的额度查询在这么短的时间里重复时，直接复用缓存或本地快照，免得频繁冷启动 agy。
+/// 与 WorkBuddy、CodeBuddy、托盘及前端 5 分钟自动刷新周期保持一致；点 ↻ 强刷（`force = true`）会跳过它。
+pub(crate) const QUOTA_REUSE_INTERACTIVE: Duration = Duration::from_secs(5 * 60);
 /// 失败或未检测到 agy 的结果仅做短时复用，避免并发或托盘悬停反复拉起 agy，又不至于把失败卡太久。
 const QUOTA_FAILURE_REUSE: Duration = Duration::from_secs(20);
 
@@ -167,8 +169,8 @@ pub async fn agy_account_submit_paste(
         .map_err(|error| error.to_string())
 }
 
-/// 按账号查到的额度写进托盘的缓存（托盘逐个账号显示）。不能切号的平台查的是 agy 自己的
-/// `/usage`，不是这个账号的，不写。
+/// 按账号查到的额度写进托盘的缓存（托盘逐个账号显示），并同步给前端共享缓存。
+/// 不能切号的平台查的是 agy 自己的 `/usage`，不是这个账号的，不写。
 pub(crate) fn remember_account_quota(
     app: &tauri::AppHandle,
     app_state: &crate::store::AppState,
@@ -180,8 +182,18 @@ pub(crate) fn remember_account_quota(
     }
     app_state
         .usage_cache
-        .put_agy_account(account_id, quota.clone());
+        .put_agy_account(account_id.clone(), quota.clone());
     crate::tray::schedule_tray_refresh(app);
+    if quota.success {
+        let payload = serde_json::json!({
+            "kind": "agy_account",
+            "accountId": account_id,
+            "data": quota,
+        });
+        if let Err(e) = app.emit("usage-cache-updated", payload) {
+            log::error!("emit usage-cache-updated (agy_account) 失败: {e}");
+        }
+    }
 }
 
 /// 要不要只给快照、不起 agy：指定的号不是 agy 当前登录的，或者网关在用（钥匙串里的登录
@@ -216,7 +228,21 @@ async fn agy_quota_with_gateway(
         let quota = if gateway {
             SubscriptionQuota::not_found(TOOL)
         } else {
-            crate::services::subscription_agy::get_agy_subscription_quota().await?
+            query_live_with_cache_and_stored(
+                &LAST_LIVE_QUERY,
+                None,
+                reuse,
+                force,
+                || async { None },
+                || {
+                    crate::services::subscription_agy::get_agy_subscription_quota_prechecked(
+                        true, false,
+                    )
+                },
+                || async { true },
+            )
+            .await?
+            .quota
         };
         return Ok(AgyAccountQuota {
             quota,
@@ -237,12 +263,24 @@ async fn agy_quota_with_gateway(
         });
     }
 
-    let outcome = query_live_with_cache(
+    let skip_keychain_check = current.is_some();
+    let outcome = query_live_with_cache_and_stored(
         &LAST_LIVE_QUERY,
         current.as_deref(),
         reuse,
         force,
-        crate::services::subscription_agy::get_agy_subscription_quota,
+        || async {
+            match current.as_deref() {
+                Some(id) => manager.last_quota(id).await,
+                None => None,
+            }
+        },
+        || {
+            crate::services::subscription_agy::get_agy_subscription_quota_prechecked(
+                true,
+                skip_keychain_check,
+            )
+        },
         || async { manager.current_account_id().await == current },
     )
     .await?;
@@ -275,6 +313,21 @@ struct LiveQueryResult {
     still_current: bool,
 }
 
+fn fresh_stored_age(quota: &SubscriptionQuota, reuse: Duration) -> Option<Duration> {
+    if !quota.success {
+        return None;
+    }
+    let queried_at = quota.queried_at?;
+    let now = chrono::Utc::now().timestamp_millis();
+    if queried_at > now {
+        return None;
+    }
+    let age_ms = u64::try_from(now - queried_at).ok()?;
+    let age = Duration::from_millis(age_ms);
+    (age < reuse).then_some(age)
+}
+
+#[cfg(test)]
 async fn query_live_with_cache<F, Fut, C, CFut>(
     cache: &Mutex<Option<LiveQuery>>,
     current: Option<&str>,
@@ -284,6 +337,35 @@ async fn query_live_with_cache<F, Fut, C, CFut>(
     is_still_current: C,
 ) -> Result<LiveQueryResult, String>
 where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<SubscriptionQuota, String>>,
+    C: FnOnce() -> CFut,
+    CFut: Future<Output = bool>,
+{
+    query_live_with_cache_and_stored(
+        cache,
+        current,
+        reuse,
+        force,
+        || async { None },
+        fetch,
+        is_still_current,
+    )
+    .await
+}
+
+async fn query_live_with_cache_and_stored<S, SFut, F, Fut, C, CFut>(
+    cache: &Mutex<Option<LiveQuery>>,
+    current: Option<&str>,
+    reuse: Duration,
+    force: bool,
+    load_stored: S,
+    fetch: F,
+    is_still_current: C,
+) -> Result<LiveQueryResult, String>
+where
+    S: FnOnce() -> SFut,
+    SFut: Future<Output = Option<SubscriptionQuota>>,
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<SubscriptionQuota, String>>,
     C: FnOnce() -> CFut,
@@ -300,6 +382,22 @@ where
             if query.account_id.as_deref() == current && query.at.elapsed() < effective_reuse {
                 return Ok(LiveQueryResult {
                     quota: query.result.clone()?,
+                    should_record: false,
+                    still_current: true,
+                });
+            }
+        }
+        // 进程重启后内存缓存为空时，对齐 WorkBuddy：复用 `reuse` 窗口内已落盘的 `last_quota`。
+        if let Some(stored) = load_stored().await {
+            if let Some(age) = fresh_stored_age(&stored, reuse) {
+                let at = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+                *last = Some(LiveQuery {
+                    account_id: current.map(str::to_string),
+                    at,
+                    result: Ok(stored.clone()),
+                });
+                return Ok(LiveQueryResult {
+                    quota: stored,
                     should_record: false,
                     still_current: true,
                 });
@@ -985,5 +1083,107 @@ mod tests {
             CredentialStatus::NotFound
         ));
         assert!(!without_gateway.gateway_in_use);
+    }
+
+    #[tokio::test]
+    async fn live_cache_reuses_fresh_stored_last_quota_and_skips_when_forced_or_stale() {
+        let cache = Mutex::new(None);
+        let calls = AtomicUsize::new(0);
+        let stored_reads = AtomicUsize::new(0);
+        let reuse = Duration::from_secs(5 * 60);
+        let now_ms = chrono::Utc::now().timestamp_millis();
+
+        // 1. 磁盘已有 1 分钟前的成功快照 -> 不拉起 fetch，直接返回并回填内存缓存
+        let mut fresh_stored = ok_quota(42.0);
+        fresh_stored.queried_at = Some(now_ms - 60_000);
+        let from_disk = query_live_with_cache_and_stored(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                stored_reads.fetch_add(1, Ordering::SeqCst);
+                Some(fresh_stored.clone())
+            },
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(99.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(from_disk.quota.tiers[0].utilization, 42.0);
+        assert!(!from_disk.should_record);
+        assert_eq!(stored_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        // 2. 紧接着再查一次 -> 直接命中内存缓存，连 load_stored 都不再调用
+        let from_mem = query_live_with_cache_and_stored(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                stored_reads.fetch_add(1, Ordering::SeqCst);
+                None
+            },
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(99.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(from_mem.quota.tiers[0].utilization, 42.0);
+        assert_eq!(stored_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        // 3. force = true -> 跳过内存缓存和磁盘快照，执行实时查询
+        let forced = query_live_with_cache_and_stored(
+            &cache,
+            Some("alice"),
+            reuse,
+            true,
+            || async {
+                stored_reads.fetch_add(1, Ordering::SeqCst);
+                Some(fresh_stored.clone())
+            },
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(15.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(forced.quota.tiers[0].utilization, 15.0);
+        assert!(forced.should_record);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // 4. 清空内存缓存，磁盘快照已超过 5 分钟 -> 触发实时查询
+        *cache.lock().await = None;
+        let mut stale_stored = ok_quota(42.0);
+        stale_stored.queried_at = Some(now_ms - 6 * 60_000);
+        let stale = query_live_with_cache_and_stored(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                stored_reads.fetch_add(1, Ordering::SeqCst);
+                Some(stale_stored)
+            },
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(25.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(stale.quota.tiers[0].utilization, 25.0);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }

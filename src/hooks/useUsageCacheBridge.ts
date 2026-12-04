@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { AppId } from "@/lib/api/types";
 import type { UsageResult } from "@/types";
-import type { SubscriptionQuota } from "@/types/subscription";
+import type { AgyAccountQuota, SubscriptionQuota } from "@/types/subscription";
 import { usageKeys } from "@/lib/query/usage";
 import { subscriptionKeys } from "@/lib/query/subscription";
 import { useTauriEvent } from "./useTauriEvent";
@@ -17,6 +17,11 @@ type UsageCacheUpdatedPayload =
       kind: "subscription";
       appType: AppId;
       data: SubscriptionQuota;
+    }
+  | {
+      kind: "agy_account";
+      accountId: string;
+      data: AgyAccountQuota;
     };
 
 /**
@@ -36,6 +41,11 @@ export function useUsageCacheBridge() {
     } else if (payload.kind === "subscription") {
       queryClient.setQueryData<SubscriptionQuota>(
         subscriptionKeys.quota(payload.appType),
+        payload.data,
+      );
+    } else if (payload.kind === "agy_account" && payload.data.success) {
+      queryClient.setQueryData<AgyAccountQuota>(
+        ["agy_oauth", "quota", payload.accountId],
         payload.data,
       );
     }

@@ -60,8 +60,8 @@ export async function invalidateAgyQuotaCaches(
   queryClient: QueryClient,
   currentAccountId?: string | null,
 ) {
-  await resetAgyNotFoundQuotas(queryClient);
   const tasks: Promise<void>[] = [
+    resetAgyNotFoundQuotas(queryClient),
     queryClient.invalidateQueries({ queryKey: subscriptionKeys.quota("agy") }),
     queryClient.invalidateQueries({ queryKey: ["agy_oauth", "last_quota"] }),
   ];
@@ -228,7 +228,7 @@ export async function invalidateManagedAuthQuotaCaches(
         queryKey: agyAuthStatusQuery.queryKey,
       });
     } else {
-      await invalidateAgyLoginCaches(queryClient);
+      await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
     }
     return;
   }
