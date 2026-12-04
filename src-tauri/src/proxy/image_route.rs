@@ -157,115 +157,112 @@ pub(super) async fn handle(
         ));
     }
     let mut last = None;
-    if !crate::settings::codex_proxy_without_official_login() {
-        if let Some(manager) = state
-            .app_handle
-            .as_ref()
-            .and_then(|app| app.try_state::<CodexOAuthState>())
-            .map(|s| s.0.clone())
+    // The text login pause follows text quota; saved image accounts have their own quota.
+    if let Some(manager) = state
+        .app_handle
+        .as_ref()
+        .and_then(|app| app.try_state::<CodexOAuthState>())
+        .map(|s| s.0.clone())
+    {
+        for account in manager
+            .list_accounts()
+            .await
+            .into_iter()
+            .filter(|a| !a.reauth_required)
         {
-            for account in manager
-                .list_accounts()
-                .await
-                .into_iter()
-                .filter(|a| !a.reauth_required)
-            {
-                let Ok(token) = manager.get_valid_token_for_account(&account.id).await else {
-                    continue;
-                };
-                let Ok(workspace) = manager.chatgpt_account_id_for_account(&account.id).await
-                else {
-                    continue;
-                };
-                let provider = Provider::with_id(
-                    format!("chatgpt-image:{}", account.id),
-                    account.login,
-                    json!({}),
-                    None,
-                );
-                let mut result = None;
-                for prefix in ["codex", "wham"] {
-                    let url = format!("https://chatgpt.com/backend-api/{prefix}{endpoint}");
-                    let mut request = super::http_client::no_redirect()
-                        .map_err(ProxyError::ConfigError)?
-                        .request(method.clone(), url)
-                        .bearer_auth(&token)
-                        .header("chatgpt-account-id", &workspace)
-                        .header("content-type", mime)
-                        .header("accept", "application/json")
-                        .body(raw.clone());
-                    for name in [
-                        "originator",
-                        "user-agent",
-                        "x-codex-image-turn-id",
-                        "x-codex-turn-metadata",
-                    ] {
-                        if let Some(value) = headers.get(name) {
-                            request = request.header(name, value);
-                        }
+            let Ok(token) = manager.get_valid_token_for_account(&account.id).await else {
+                continue;
+            };
+            let Ok(workspace) = manager.chatgpt_account_id_for_account(&account.id).await else {
+                continue;
+            };
+            let provider = Provider::with_id(
+                format!("chatgpt-image:{}", account.id),
+                account.login,
+                json!({}),
+                None,
+            );
+            let mut result = None;
+            for prefix in ["codex", "wham"] {
+                let url = format!("https://chatgpt.com/backend-api/{prefix}{endpoint}");
+                let mut request = super::http_client::no_redirect()
+                    .map_err(ProxyError::ConfigError)?
+                    .request(method.clone(), url)
+                    .bearer_auth(&token)
+                    .header("chatgpt-account-id", &workspace)
+                    .header("content-type", mime)
+                    .header("accept", "application/json")
+                    .body(raw.clone());
+                for name in [
+                    "originator",
+                    "user-agent",
+                    "x-codex-image-turn-id",
+                    "x-codex-turn-metadata",
+                ] {
+                    if let Some(value) = headers.get(name) {
+                        request = request.header(name, value);
                     }
-                    let response = request
-                        .send()
-                        .await
-                        .map_err(|_| ProxyError::Internal("Image account request failed".into()))?;
-                    let status = response.status();
-                    if status.is_success() {
-                        return finish(
-                            state,
-                            provider,
-                            &headers,
-                            &body,
-                            ProxyResponse::Reqwest(response),
-                        )
-                        .await;
-                    }
-                    let (_, _, bytes) = super::response_processor::read_decoded_body(
+                }
+                let response = request
+                    .send()
+                    .await
+                    .map_err(|_| ProxyError::Internal("Image account request failed".into()))?;
+                let status = response.status();
+                if status.is_success() {
+                    return finish(
+                        state,
+                        provider,
+                        &headers,
+                        &body,
                         ProxyResponse::Reqwest(response),
-                        "Codex images",
-                        std::time::Duration::from_secs(120),
                     )
-                    .await?;
-                    let fallback = page_fallback(status, &bytes);
-                    result = Some((status, bytes));
-                    if !fallback {
-                        break;
-                    }
+                    .await;
                 }
-                let (status, bytes) = result.expect("account endpoint was attempted");
-                if page_fallback(status, &bytes) {
-                    let turn = headers
-                        .get("x-codex-image-turn-id")
-                        .and_then(|v| v.to_str().ok())
-                        .unwrap_or_default();
-                    let page =
-                        browser::generate(&token, &workspace, endpoint, mime, &raw, turn).await;
-                    if page.status.is_success()
-                        || page.submitted
-                        || !next_candidate(page.status, &page.body)
-                    {
-                        return finish(
-                            state,
-                            provider,
-                            &headers,
-                            &body,
-                            ProxyResponse::buffered(page.status, json_headers(), page.body),
-                        )
-                        .await;
-                    }
-                    last = Some((page.status, page.body));
-                } else {
-                    if !next_candidate(status, &bytes) {
-                        return finish(
-                            state,
-                            provider,
-                            &headers,
-                            &body,
-                            ProxyResponse::buffered(status, json_headers(), bytes),
-                        )
-                        .await;
-                    }
-                    last = Some((status, bytes));
+                let (_, _, bytes) = super::response_processor::read_decoded_body(
+                    ProxyResponse::Reqwest(response),
+                    "Codex images",
+                    std::time::Duration::from_secs(120),
+                )
+                .await?;
+                let fallback = page_fallback(status, &bytes);
+                result = Some((status, bytes));
+                if !fallback {
+                    break;
                 }
+            }
+            let (status, bytes) = result.expect("account endpoint was attempted");
+            if page_fallback(status, &bytes) {
+                let turn = headers
+                    .get("x-codex-image-turn-id")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default();
+                let page = browser::generate(&token, &workspace, endpoint, mime, &raw, turn).await;
+                if page.status.is_success()
+                    || page.submitted
+                    || !next_candidate(page.status, &page.body)
+                {
+                    return finish(
+                        state,
+                        provider,
+                        &headers,
+                        &body,
+                        ProxyResponse::buffered(page.status, json_headers(), page.body),
+                    )
+                    .await;
+                }
+                last = Some((page.status, page.body));
+            } else {
+                if !next_candidate(status, &bytes) {
+                    return finish(
+                        state,
+                        provider,
+                        &headers,
+                        &body,
+                        ProxyResponse::buffered(status, json_headers(), bytes),
+                    )
+                    .await;
+                }
+                last = Some((status, bytes));
             }
         }
     }
