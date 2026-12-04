@@ -53,9 +53,66 @@
   },
   "firstRunNotice": {
     "title": "CC Switch へようこそ",
-    "bodyDefault": "CC Switch は Claude Code / Codex / Gemini CLI の複数プロバイダーをワンクリックで切り替えられるツールです。すでにこれらのツールを設定済みの場合、CC Switch は現在の設定を「default」という名前のプロバイダーとして自動的に保存するので、既存の設定が失われることはありません。",
-    "bodyOfficial": "リストには「Official（公式）」プリセットも用意されており、公式バージョンに戻したくなったらクリックするだけで切り替えられます。切り替える前に現在の設定は自動で default にバックアップされるので、自由に行き来できます。これが CC Switch の仕組みです 😊",
-    "confirm": "了解しました"
+    "bodyDefault": "CC Switch は Claude Code、Codex、Gemini CLI などの AI コーディングツールのプロバイダーをワンクリックで切り替え、MCP・Skills・プラグイン・セッションをまとめて管理できるツールです。",
+    "bodyBackup": "すでにこれらのツールを設定済みの場合、CC Switch は現在の設定を「default」という名前のプロバイダーとして自動的に保存しているため、既存の設定は失われません。",
+    "bodyOfficial": "「Official（公式）」プリセットも用意されており、いつでも公式設定に戻せます。切り替える前に現在の設定は自動で default にバックアップされるため、安心して行き来できます。"
+  },
+  "tutorial": {
+    "open": "チュートリアル",
+    "progress": "ステップ {{current}} / {{total}}",
+    "stepCounter": "{{current}} / {{total}}",
+    "skip": "スキップ",
+    "back": "戻る",
+    "next": "次へ",
+    "done": "使い始める",
+    "apps": {
+      "title": "アプリを選ぶ",
+      "body": "サイドバーのこの列は CC Switch が管理するアプリ（Claude Code、Codex、Gemini CLI など）です。選ぶと右側にそのアプリのプロバイダーが表示されます。ツールの導入や表示するアプリの調整は下の「アプリ」から行えます。"
+    },
+    "providers": {
+      "title": "プロバイダーの切り替えと管理",
+      "body": "カード 1 枚が 1 つのプロバイダーです。カード右側の操作アイコン（「切り替え ▶」や「有効化」など）をクリックすると設定ファイルに書き込まれます。トレイメニューからもすばやく切り替えられます。",
+      "empty": "このアプリにはまだプロバイダーがありません。下の「現在の設定をインポート」または「プロバイダーを追加」から最初のカードを作成すると、カード右側のボタンから切り替え・有効化できるようになります。"
+    },
+    "add": {
+      "title": "プロバイダーを追加",
+      "body": "ここから新しいプロバイダーを追加します。主要なサービスはプリセットが用意されているため、選んで API Key を入力するだけで設定できます。カスタム接続先にも対応しています。"
+    },
+    "modes": {
+      "title": "接続モード：直接接続・ルーティング・集約",
+      "body": "対応アプリではページ上部からリクエストの接続方式を切り替えられます：",
+      "directTitle": "直接接続",
+      "directDesc": "既定のモード。ローカルプロキシを通さず、アプリが選択中のプロバイダーに直接接続します。",
+      "routeTitle": "ルーティング",
+      "routeDesc": "このマシン上のローカルルーティングサービスを経由し、ホットスイッチ・キューによるフェイルオーバー・使用量記録を行います。",
+      "stackTitle": "集約",
+      "stackDesc": "Claude Code・Codex・Antigravity・Claude Desktop では上部タブから直接「集約」に切り替え、複数プロバイダーのモデルをモデル一覧にまとめて表示できます。",
+      "unavailable": "現在のアプリには接続モードの切り替えがありません。Claude Code、Codex、Gemini CLI、Grok Build、Antigravity、Claude Desktop を選ぶとページ上部にモードタブが表示されます。"
+    },
+    "shared": {
+      "title": "MCP・Skills・プラグイン・プロンプト・セッション",
+      "body": "MCP、Skills、プロンプトの各ページで共通設定を一元管理し、項目ごとに同期先のアプリを選べます。「プラグイン」では各アプリの公式プラグインを管理でき、「セッション」では過去の会話を閲覧・再開できます。"
+    },
+    "more": {
+      "title": "設定とチュートリアル",
+      "body": "「設定」では一般設定、設定フォルダー、ローカルルーティングとフェイルオーバー、ネットワーク、WebDAV バックアップなどを調整できます。",
+      "replay": "もう一度見たいときは「設定 → 情報」からいつでもこのチュートリアルを開けます。"
+    },
+    "appsPage": {
+      "title": "アプリ管理とサイドバー",
+      "body": "対応 CLI ツールの検出・インストール・アップデートをまとめて管理できます。右側のスイッチでサイドバーへの表示を切り替え、インストール済みアプリはドラッグで並び替えられます。",
+      "callout": "右上からツール更新の確認や「⋯」メニューでの競合診断、手動インストール／アンインストールコマンドの確認ができます。"
+    },
+    "usage": {
+      "title": "使用量とリクエスト履歴",
+      "body": "上部のフィルターで期間・アプリ・プロバイダー・モデルごとにリクエスト数、トークン、キャッシュヒット率、費用を絞り込み、推移グラフや明細を確認できます。",
+      "callout": "右上からセッションログの即時同期ができ、歯車アイコンから同期頻度・表示列・モデル単価を設定できます。"
+    },
+    "auth": {
+      "title": "アカウント管理",
+      "body": "Claude、GitHub Copilot、ChatGPT、xAI、Kimi、DeepSeek などのサブスクリプションログインとクォータを一元管理します。",
+      "callout": "自動ブラウザ起動をオフにするとリンクをコピーして別プロファイルでログインできます。右上の「すべて更新」で全アカウントの残量を再取得します。"
+    }
   },
   "apiKeyInput": {
     "placeholder": "API Key を入力",
@@ -73,8 +130,8 @@
     "fullSettingsHint": "Claude Code の settings.json 全文",
     "hideAttribution": "AI署名を非表示",
     "hideAttributionHelp": "Claude Code が作成するコミットと PR に Co-Authored-By 署名とセッションリンクを付けません。グローバル設定で、すべてのプロバイダーに適用されます。",
-    "enableToolSearch": "Tool Search を有効化",
-    "enableToolSearchHelp": "MCP ツールが多いとき、ツール定義を必要に応じて読み込みコンテキストを節約します。サードパーティのエンドポイントでは既定でオフ。上流が tool_reference に対応している場合のみオンにしてください。プロバイダーに従って切り替わります。",
+    "enableToolSearch": "Tool Search を明示的に有効化",
+    "enableToolSearchHelp": "チェックすると、このプロバイダーに ENABLE_TOOL_SEARCH=\"true\" が設定され、Claude Code が必要に応じて MCP ツールを読み込みます。チェックを外すと設定が削除され、Claude Code の既定の動作に戻ります。無効にするには、下の JSON の env で ENABLE_TOOL_SEARCH を \"false\" に設定してください。",
     "disableAutoUpgrade": "自動アップグレードを無効化",
     "disableAutoUpgradeHelp": "Claude Code を現在のバージョンのままにし、自動更新しません。必要なときは claude update を手動で実行します。グローバル設定。",
     "disableArtifact": "Artifact ツールを無効化",
@@ -502,7 +559,7 @@
     "tabAdvanced": "詳細",
     "tabProxy": "ルーティング",
     "authCenter": {
-      "description": "GitHub Copilot、ChatGPT、xAI のサブスクリプションをプロバイダーとして使えます。認証情報はルーティングサービスが注入するため、これらのプロバイダーはルーティングモードで使います（Codex の公式ログインのバインドを除く）。Antigravity アカウントは agy の公式ログインの切り替えに使います。",
+      "description": "GitHub Copilot、ChatGPT、xAI のサブスクリプションをプロバイダーとして使えます。認証情報はルーティングサービスが注入するため、これらのプロバイダーはルーティングモードで使います（Codex の公式ログインのバインドを除く）。Antigravity アカウントは agy の公式ログインの切り替えに使います。Qoder アカウントは Qoder CLI の公式ログインを切り替えます。対象は「アプリ」ページで選んだエディションです。",
       "beta": "Beta"
     },
     "advanced": {
@@ -1592,6 +1649,10 @@
     "bucketEarlier": "それ以前",
     "lastPrefix": "最後：{{text}}",
     "archived": "アーカイブ済み",
+    "archiveStatus": "アーカイブ状態",
+    "allArchiveStates": "すべての状態",
+    "unarchived": "未アーカイブ",
+    "noArchiveMatches": "このアーカイブ状態に一致するセッションはありません。",
     "rowTimes": "最終アクティブ {{last}} ・作成 {{created}}",
     "resumeIn": "{{terminal}} で再開",
     "resumeInFor": "{{title}} を {{terminal}} で再開",
@@ -2434,7 +2495,8 @@
       "chatgpt": "ChatGPT アカウントでログイン",
       "github": "GitHub アカウントでログイン",
       "xai": "xAI アカウントでログイン",
-      "google": "Google アカウントでログイン"
+      "google": "Google アカウントでログイン",
+      "qoder": "Qoder アカウントでログイン"
     },
     "versionCount": "{{domain}} · {{n}} バージョン",
     "matchedVersion": "一致：{{name}}",
@@ -4901,7 +4963,8 @@
       "claudeNote": "（トップレベルの mcpServers）",
       "codebuddyNote": "（.mcp.json → mcp.json → ~/.codebuddy.json の順で最初に見つかったファイル）",
       "dshNote": "（初期化済みのすべての profile に書き込みます：web、desktop、headless、acp。ホームレベルの ~/.dsh/cordis.patch.yml は読み書きしません。そこにある MCP はそのファイルで管理してください）",
-      "ok": "OK"
+      "ok": "OK",
+      "qoderNote": "（settings.json のトップレベルの mcpServers。中国版は ~/.qoder-cn/settings.json）"
     },
     "templateLabels": {
       "sequential-thinking": "逐次思考"
@@ -5677,5 +5740,73 @@
       "switched": "「{{name}}」に切り替えました。Antigravity が実行中の場合は、再起動すると有効になります。",
       "switchFailed": "Antigravity アカウントの切り替えに失敗しました"
     }
+  },
+  "qoder": {
+    "accountCount": "保存済みアカウント: {{count}}",
+    "accountManagedByQoder": "認証センターでこのアカウントを管理または削除してください。",
+    "addAccount": "アカウントを追加",
+    "addModel": "モデルを追加",
+    "apiKeyHint": "Leave empty for local services without authentication. Environment references such as ${ENV_NAME} are supported.",
+    "authType": "認証方式",
+    "autoModel": "自動選択（Qoder 内蔵）",
+    "baseUrl": "API エンドポイント",
+    "chinaEdition": "中国版",
+    "collectAccount": "CC Switch に追加",
+    "contextWindow": "コンテキスト長",
+    "currentAccount": "ログイン中",
+    "deleteAccount": "アカウント {{name}} を削除",
+    "deleteAccountConfirm": "「{{name}}」を CC Switch から削除しますか？CC Switch が保存したログイン情報だけを削除し、Qoder からはログアウトしません。他のアカウントとプロバイダー設定は残ります。",
+    "deleteAccountTitle": "Qoder アカウントを削除",
+    "deleteCurrentAccountConfirm": "現在のアカウント「{{name}}」を CC Switch から削除しますか？CC Switch が保存したログイン情報だけを削除し、Qoder はこのアカウントでログインしたままです。他のアカウントとプロバイダー設定は残ります。",
+    "deleteProviderDescription": "Delete “{{name}}” and its models. If it is currently selected, the default model will return to automatic selection.",
+    "deleteProviderTitle": "Delete provider",
+    "deleteSessionHint": "セッションの状態と履歴を整合させるため、Qoder CLI でセッションを削除してください。",
+    "duplicateProvider": "This provider ID already exists",
+    "edition": "Qoder のエディション",
+    "editionHint": "{{edition}}のアカウントを管理しています。エディションは「アプリ」ページで切り替えます。",
+    "editProviderTitle": "プロバイダーを編集",
+    "globalEdition": "国際版",
+    "imported": "Qoder の現在のカスタムプロバイダーを読み込みました",
+    "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
+    "loggedInAs": "ログイン中：{{name}}",
+    "loginBrowserFailed": "ブラウザーを開けませんでした。下のボタンで再試行してください。",
+    "loginDescription": "Qoder の公式アカウントを複数、それぞれのログイン情報ごと CC Switch に保存できます。アカウントを選ぶと Qoder CLI のログインが切り替わります。",
+    "loginInstallRequired": "「アプリ」でこのバージョンの Qoder CLI をインストールし、ログイン状態を更新してください。",
+    "loginNotConfirmed": "Qoder のログインを確認できませんでした。再試行してください。",
+    "loginOpenBrowser": "ログインページを開く",
+    "loginWaiting": "ブラウザーの認証を待っています…",
+    "loginWithBrowser": "Qoder にログイン",
+    "manageAccounts": "アカウントを管理",
+    "maxOutputTokens": "最大出力トークン",
+    "modelId": "モデル ID",
+    "modelName": "表示名",
+    "modelNumber": "Model {{number}}",
+    "models": "モデル一覧",
+    "nothingToImport": "取り込めるカスタムプロバイダーがありません。「プロバイダーを追加」で作成してください。",
+    "officialAccount": "Qoder アカウント",
+    "officialAccountCn": "Qoder CN アカウント",
+    "protocol": "API プロトコル",
+    "providerDefaultModel": "Provider default model",
+    "providerId": "プロバイダー ID",
+    "providerName": "プロバイダー名",
+    "refreshAccounts": "Qoder アカウントを更新",
+    "removeModel": "Remove model {{number}}",
+    "saved": "Qoder のモデル設定を保存しました",
+    "selectModelAction": "既定のモデルを選択",
+    "selectModelPlaceholder": "Select a model",
+    "signedIn": "ログイン済み",
+    "signedOut": "未ログイン",
+    "signInAgain": "再ログイン",
+    "statusFailed": "ログイン状態を取得できません",
+    "thinking": "思考モード",
+    "thinkingAdaptive": "適応型",
+    "thinkingEnabled": "予算指定",
+    "thinkingOff": "無効",
+    "tools": "ツール呼び出し",
+    "uncollectedLogin": "Qoder は {{name}} でログイン中ですが、CC Switch には保存されていません",
+    "uncollectedLoginHint": "CC Switch は Qoder のログインを自動では保存しません。追加すると、ここでアカウントを切り替えられます。",
+    "useAccount": "このアカウントを使用",
+    "useAfterSave": "Use this provider’s default model after saving",
+    "vision": "画像入力"
   }
 }

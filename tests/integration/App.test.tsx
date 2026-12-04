@@ -231,6 +231,10 @@ const renderApp = (AppComponent: ComponentType) => {
 describe("App integration with MSW", () => {
   beforeEach(() => {
     resetProviderState();
+    setSettings({
+      firstRunNoticeConfirmed: true,
+      newLayoutNoticeConfirmed: true,
+    });
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
     skillsPanelMocks.initialViews = [];
@@ -311,6 +315,58 @@ describe("App integration with MSW", () => {
     expect(toastSuccessMock).toHaveBeenCalled();
   }, 10_000);
 
+  it("opens Qoder's provider picker from the standard app header and continues to native configuration", async () => {
+    let modelRequests = 0;
+    server.use(
+      http.post("http://tauri.local/get_qoder_models", () => {
+        modelRequests += 1;
+        return HttpResponse.json({ providers: {}, currentModel: "auto" });
+      }),
+    );
+    const { default: App } = await import("@/App");
+    renderApp(App);
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list")).toBeInTheDocument(),
+    );
+    fireEvent.click(sidebarApp("Qoder CLI"));
+    await waitFor(() => expect(modelRequests).toBeGreaterThan(0));
+    expect(
+      await screen.findByRole("heading", {
+        name: /^(还没有供应商|provider.noProviders|No providers yet)$/,
+        hidden: true,
+      }),
+    ).toBeInTheDocument();
+    const header = document.querySelector(
+      "#content-area header",
+    ) as HTMLElement;
+    fireEvent.click(
+      within(header).getByRole("button", {
+        name: /^(添加供应商|provider.addProvider|Add provider)$/,
+        hidden: true,
+      }),
+    );
+    expect(
+      await screen.findByRole("textbox", {
+        name: /^(搜索预设供应商|providerPreset.searchAriaLabel|Search provider presets)$/,
+        hidden: true,
+      }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /^(自定义配置|providerPreset.custom|Custom Configuration)$/,
+        hidden: true,
+      }),
+    );
+    expect(await screen.findByRole("form", { hidden: true })).toHaveAttribute(
+      "id",
+      "qoder-provider-form",
+    );
+    expect(screen.queryByTestId("add-provider-dialog")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/\/model|Add custom model/),
+    ).not.toBeInTheDocument();
+  }, 15_000);
+
   it("refreshes the route pointer when the proxy fails over to another provider", async () => {
     let routeProviderId = "claude-1";
     let modeRequests = 0;
@@ -371,6 +427,83 @@ describe("App integration with MSW", () => {
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: ["subscription", "quota", "grokbuild"],
       });
+    });
+  });
+
+  // 托盘切到 Antigravity 供应商时只等快速的登录状态，不能被 7–30s 的额度查询卡住后续事件处理
+  it("refreshes Antigravity auth status and fires quota invalidations without blocking on provider-switched", async () => {
+    server.use(
+      http.post("http://tauri.local/auth_get_status", async ({ request }) => {
+        const body = (await request.json()) as { authProvider?: string };
+        if (body.authProvider === "agy_oauth") {
+          return HttpResponse.json({
+            provider: "agy_oauth",
+            authenticated: true,
+            default_account_id: "b",
+            accounts: [],
+          });
+        }
+        return HttpResponse.json({
+          provider: body.authProvider ?? "",
+          authenticated: false,
+          default_account_id: null,
+          accounts: [],
+        });
+      }),
+    );
+
+    const { default: App } = await import("@/App");
+    const { client } = renderApp(App);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list").textContent).toContain(
+        "claude-1",
+      ),
+    );
+
+    client.setQueryData(["managed-auth-status", "agy_oauth"], {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+
+    const originalInvalidate = client.invalidateQueries.bind(client);
+    const invalidateSpy = vi
+      .spyOn(client, "invalidateQueries")
+      .mockImplementation((filters, options) => {
+        const key = filters?.queryKey;
+        if (
+          Array.isArray(key) &&
+          (key[0] === "subscription" || key[0] === "agy_oauth")
+        ) {
+          return new Promise<void>(() => {});
+        }
+        return originalInvalidate(filters, options);
+      });
+
+    emitTauriEvent("provider-switched", {
+      appType: "agy",
+      providerId: "agy-2",
+    });
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["managed-auth-status", "agy_oauth"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["subscription", "quota", "agy"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["agy_oauth", "last_quota"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["agy_oauth", "quota"],
+      });
+      // 必须已越过 await invalidateAgyLoginCaches 继续跑到后面的 codex_oauth 失效，证明未被挂起的额度查询阻塞
+      expect(invalidateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ predicate: expect.any(Function) }),
+      );
     });
   });
 

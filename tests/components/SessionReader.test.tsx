@@ -18,7 +18,7 @@ import {
   clearSessionImageCache,
   type SessionTranscriptResult,
 } from "@/lib/query/sessions";
-import type { SessionMessage, SessionMeta } from "@/types";
+import type { SessionBlock, SessionMessage, SessionMeta } from "@/types";
 import { call, fixtures, msg, result, text } from "./sessions/reader/helpers";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -608,6 +608,69 @@ describe("SessionReader", () => {
     );
     const [markdown] = onCopy.mock.calls[0] as [string, string];
     expect(markdown).toContain("### 梳理现状\n\n> 先读代码");
+  });
+
+  it("keeps final reply image labels in all Markdown outputs", async () => {
+    const image = (file: string, alt?: string): SessionBlock => ({
+      type: "image",
+      image: {
+        alt,
+        mediaType: "image/png",
+        size: 8,
+        source: { kind: "local_file", path: `/fixture/images/${file}` },
+      },
+    });
+    const messages = [
+      msg(
+        "user",
+        [text("Review the output."), image("reference.png", "reference.png")],
+        { turnId: "t1" },
+      ),
+      msg(
+        "assistant",
+        [
+          call("read-source", "read"),
+          result("read-source"),
+          call("check"),
+          result("check"),
+          text("Here are the two results."),
+          image("diagram.png", "diagram.png"),
+          image("unnamed.png"),
+        ],
+        { turnId: "t1" },
+      ),
+    ];
+    const writeMarkdown = vi
+      .spyOn(sessionsApi, "exportMarkdown")
+      .mockResolvedValue("/tmp/result.md");
+    renderReader("opencode", messages);
+    await screen.findByRole("button", { name: "放大查看：diagram.png" });
+    await screen.findByRole("button", { name: "放大查看：图 2" });
+    fireEvent.click(screen.getByRole("button", { name: "复制这一轮" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "opencode 会话 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "复制整段为 Markdown" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "导出为 Markdown 文件" }),
+    );
+    await waitFor(() => expect(writeMarkdown).toHaveBeenCalledTimes(1));
+    const [turn, transcript] = onCopy.mock.calls.map(
+      ([markdown]) => markdown as string,
+    );
+    const exported = writeMarkdown.mock.calls[0][1];
+    expect(exported).toBe(transcript);
+    const outputs = [turn, transcript, exported];
+    for (const markdown of outputs) {
+      expect(markdown).toContain("[reference.png]");
+      expect(markdown).toContain(
+        "Here are the two results.\n\n[diagram.png] [图 2]",
+      );
+      expect(markdown).not.toContain("/fixture/images/");
+      expect(markdown).not.toContain("data:image/");
+    }
   });
 
   it("导出为 Markdown 文件：用会话标题做文件名，内容与复制为 Markdown 一致", async () => {

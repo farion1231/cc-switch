@@ -53,9 +53,66 @@
   },
   "firstRunNotice": {
     "title": "CC Switch’e hoş geldiniz",
-    "bodyDefault": "CC Switch, tek bir tıklamayla birden fazla Claude Code / Codex / Gemini CLI sağlayıcısı arasında geçiş yapmanızı sağlar. Bu araçları zaten yapılandırdıysanız, CC Switch mevcut kurulumunuzu \"varsayılan\" adlı bir sağlayıcı olarak kaydetmiştir, böylece önceki yapılandırmalarınızın hiçbiri kaybolmaz.",
-    "bodyOfficial": "Listede “Resmî” ön ayarı da bulunur; resmî varsayılan ayarlara dönmek istediğinizde buna tıklayın. CC Switch, geçiş yapmadan önce mevcut yapılandırmanızı “default” olarak yedekler; böylece iki yapılandırma arasında rahatça geçiş yapabilirsiniz. CC Switch böyle çalışır 😊",
-    "confirm": "Anladım"
+    "bodyDefault": "CC Switch; Claude Code, Codex, Gemini CLI ve diğer yapay zeka kodlama araçları arasında tek tıkla sağlayıcı değiştirmenizi ve MCP, Beceriler, Eklentiler ile oturumları tek yerden yönetmenizi sağlar.",
+    "bodyBackup": "Bu araçları daha önce yapılandırdıysanız, CC Switch mevcut kurulumunuzu otomatik olarak “default” adlı bir sağlayıcı olarak kaydetmiştir; önceki ayarlarınız kaybolmaz.",
+    "bodyOfficial": "İstediğiniz zaman resmî varsayılanlara dönebilmeniz için “Official” ön ayarı da listede yer alır. Geçiş yapmadan önce mevcut yapılandırmanız otomatik olarak default’a yedeklenir, böylece güvenle geçiş yapabilirsiniz."
+  },
+  "tutorial": {
+    "open": "Eğitim",
+    "progress": "Adım {{current}} / {{total}}",
+    "stepCounter": "{{current}} / {{total}}",
+    "skip": "Atla",
+    "back": "Geri",
+    "next": "İleri",
+    "done": "Başla",
+    "apps": {
+      "title": "Bir uygulama seçin",
+      "body": "Bu kenar çubuğu listesi CC Switch'in yönettiği uygulamaları gösterir (Claude Code, Codex, Gemini CLI ve daha fazlası). Sağda sağlayıcılarını görmek için birini seçin. Araç yüklemek veya hangi uygulamaların görüneceğini seçmek için alttaki “Uygulamalar”ı kullanın."
+    },
+    "providers": {
+      "title": "Sağlayıcı değiştirin ve yönetin",
+      "body": "Her kart bir sağlayıcıdır. Kartın sağındaki işlem simgesine (ör. Değiştir ▶ veya Etkinleştir) tıklayarak uygulamanın yapılandırma dosyasına yazın; tepsi menüsünden de hızlıca geçiş yapabilirsiniz.",
+      "empty": "Bu uygulamada henüz sağlayıcı yok. İlk kartınızı oluşturmak için aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” veya “Sağlayıcı Ekle” düğmesini kullanın; ardından kartın işlem simgesinden etkinleştirin."
+    },
+    "add": {
+      "title": "Sağlayıcı ekleyin",
+      "body": "Yeni bir sağlayıcı eklemek için buraya tıklayın. Yaygın hizmetler için hazır ön ayarlar bulunur; birini seçip API anahtarınızı yapıştırmanız yeterlidir veya özel uç nokta tanımlayabilirsiniz."
+    },
+    "modes": {
+      "title": "Bağlantı modları",
+      "body": "Desteklenen uygulamalarda üst çubuktan isteklerin nasıl iletileceğini seçebilirsiniz:",
+      "directTitle": "Doğrudan",
+      "directDesc": "Varsayılan mod. Uygulama yerel proxy olmadan doğrudan seçili sağlayıcıya bağlanır.",
+      "routeTitle": "Yönlendirme",
+      "routeDesc": "İstekler CC Switch'in yerel yönlendirme hizmetinden geçer; anlık geçiş, yedekleme sırası ve kullanım takibi sağlar.",
+      "stackTitle": "Birleştirme",
+      "stackDesc": "Claude Code, Codex, Antigravity ve Claude Desktop için üst sekmelerden doğrudan Birleştirme'ye geçerek birden fazla sağlayıcının modellerini aynı anda model listesine ekleyebilirsiniz.",
+      "unavailable": "Geçerli uygulamada bağlantı modu geçişi yok. Üstteki mod sekmelerini görmek için Claude Code, Codex, Gemini CLI, Grok Build, Antigravity veya Claude Desktop seçin."
+    },
+    "shared": {
+      "title": "MCP, Beceriler, Eklentiler, İstemler ve Oturumlar",
+      "body": "MCP, Beceriler ve İstemler sayfaları paylaşılan yapılandırmaları tek yerden yönetir ve her öğeyi seçtiğiniz uygulamalara eşitler. Eklentiler sayfasından uygulamaların resmî CLI eklentilerini yönetebilir, Oturumlar sayfasından geçmiş konuşmalara göz atıp devam edebilirsiniz."
+    },
+    "more": {
+      "title": "Ayarlar ve tercihler",
+      "body": "Ayarlar bölümünde genel tercihleri, yapılandırma klasörlerini, yerel yönlendirmeyi, ağı ve veri yedeklemelerini düzenleyebilirsiniz.",
+      "replay": "Tekrar görmek isterseniz eğitimi Ayarlar → Hakkında bölümünden istediğiniz zaman yeniden açabilirsiniz."
+    },
+    "appsPage": {
+      "title": "Uygulamalar ve kenar çubuğu",
+      "body": "Desteklenen CLI araçlarını buradan algılayıp kurun ve güncelleyin. Sağdaki anahtarlarla kenar çubuğu görünürlüğünü ayarlayabilir, kurulu satırları sürükleyerek sıralayabilirsiniz.",
+      "callout": "Sağ üstten araç güncellemelerini denetleyebilir, kurulum çakışmalarını tanılama ile kontrol edebilir veya manuel kurulum/kaldırma komutlarını kopyalayabilirsiniz."
+    },
+    "usage": {
+      "title": "Kullanım ve istek günlükleri",
+      "body": "Üstteki filtrelerden tarih aralığı, uygulama, sağlayıcı ve modele göre istekleri, token'ları, önbellek isabet oranını ve maliyeti inceleyin.",
+      "callout": "Sağ üstten oturum günlüklerini hemen eşitleyebilir veya dişli simgesiyle eşitleme sıklığını, sütunları ve model fiyatlarını düzenleyebilirsiniz."
+    },
+    "auth": {
+      "title": "Hesaplar ve abonelikler",
+      "body": "Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek ve diğer abonelik oturumları ile kotaları tek yerden yönetin.",
+      "callout": "Ayrı tarayıcı profilleri için bağlantıyı kopyalamak üzere otomatik tarayıcı açmayı kapatabilir veya sağ üstten tüm kotaları tek seferde yenileyebilirsiniz."
+    }
   },
   "apiKeyInput": {
     "placeholder": "API Anahtarını Girin",
@@ -73,8 +130,8 @@
     "fullSettingsHint": "Tam Claude Code settings.json içeriği",
     "hideAttribution": "AI İlişkilendirmesini Gizle",
     "hideAttributionHelp": "Claude Code tarafından oluşturulan taahhütler ve PR'ler artık Ortak Yazarın fragmanını veya oturum bağlantısını taşımamaktadır. Global: Her sağlayıcı için geçerlidir.",
-    "enableToolSearch": "Araç Aramayı Etkinleştir",
-    "enableToolSearchHelp": "Bağlamdan tasarruf etmek için MCP araç tanımlarını gerektiğinde yükler. Üçüncü taraf uç noktalarında varsayılan olarak kapalıdır; yalnızca sağlayıcı tool_reference destekliyorsa etkinleştirin. Sağlayıcıyla birlikte değişir.",
+    "enableToolSearch": "Araç aramayı açıkça etkinleştir",
+    "enableToolSearchHelp": "İşaretlediğinizde bu sağlayıcı için ENABLE_TOOL_SEARCH değeri \"true\" olur ve Claude Code MCP araçlarını gerektiğinde yükleyebilir. İşareti kaldırdığınızda ayar silinir ve Claude Code varsayılan davranışına döner. Araç aramayı kapatmak için aşağıdaki JSON düzenleyicisinde env altındaki ENABLE_TOOL_SEARCH değerini \"false\" yapın.",
     "disableAutoUpgrade": "Otomatik Yükseltmeyi Devre Dışı Bırak",
     "disableAutoUpgradeHelp": "Keeps Claude Code on its current version instead of updating automatically; Gerektiğinde Claude Update'i kendiniz çalıştırın. Küresel.",
     "disableArtifact": "Artifact Aracını Devre Dışı Bırak",
@@ -502,7 +559,7 @@
     "tabAdvanced": "Gelişmiş",
     "tabProxy": "Yönlendirme",
     "authCenter": {
-      "description": "Sağlayıcı olarak GitHub Copilot, ChatGPT ve xAI aboneliklerini kullanın. Yönlendirme hizmeti kimlik bilgilerini enjekte eder, böylece bu sağlayıcılar Yönlendirme modunda çalışır (Codex'in resmî oturum açma entegrasyonu hariç). Antigravity hesapları agy'nin resmî oturum açma hesabını değiştirir.",
+      "description": "Sağlayıcı olarak GitHub Copilot, ChatGPT ve xAI aboneliklerini kullanın. Yönlendirme hizmeti kimlik bilgilerini enjekte eder, böylece bu sağlayıcılar Yönlendirme modunda çalışır (Codex'in resmî oturum açma entegrasyonu hariç). Antigravity hesapları agy'nin resmî oturum açma hesabını değiştirir. Qoder hesapları, Uygulamalar sayfasında seçilen sürüm için resmî Qoder CLI oturumunu değiştirir.",
       "beta": "beta"
     },
     "advanced": {
@@ -1521,6 +1578,10 @@
     "bucketEarlier": "Daha önce",
     "lastPrefix": "Son: {{text}}",
     "archived": "Arşivlendi",
+    "archiveStatus": "Arşiv durumu",
+    "allArchiveStates": "Tüm durumlar",
+    "unarchived": "Arşivlenmemiş",
+    "noArchiveMatches": "Bu arşiv durumuyla eşleşen oturum yok.",
     "rowTimes": "Son aktif {{last}} · {{created}} oluşturuldu",
     "resumeIn": "{{terminal}}'de devam ettir",
     "resumeInFor": "{{terminal}}'de {{title}}'yi devam ettirin",
@@ -2363,7 +2424,8 @@
       "chatgpt": "ChatGPT hesabıyla oturum açın",
       "github": "GitHub hesabıyla oturum açın",
       "xai": "Bir xAI hesabıyla oturum açın",
-      "google": "Google hesabıyla oturum açın"
+      "google": "Google hesabıyla oturum açın",
+      "qoder": "Qoder hesabıyla oturum açın"
     },
     "versionCount": "{{domain}} · {{n}} versiyonları",
     "matchedVersion": "{{name}} ile eşleşir",
@@ -4830,7 +4892,8 @@
       "claudeNote": " (üst düzey mcpServers)",
       "codebuddyNote": " (.mcp.json, mcp.json, ~/.codebuddy.json içinden ilk mevcut olan)",
       "dshNote": " (başlatılmış her profile yazılır: web, desktop, headless, acp. Ana düzeydeki ~/.dsh/cordis.patch.yml okunmaz ve yazılmaz; içindeki MCP sunucularını o dosyada yönetin)",
-      "ok": "Anladım"
+      "ok": "Anladım",
+      "qoderNote": " (settings.json içindeki üst düzey mcpServers; Çin sürümü: ~/.qoder-cn/settings.json)"
     },
     "templateLabels": {
       "sequential-thinking": "Sıralı düşünme"
@@ -5677,5 +5740,73 @@
       "switched": "「{{name}}」 hesabına geçildi. Antigravity çalışıyorsa değişikliğin geçerli olması için yeniden başlatın.",
       "switchFailed": "Antigravity hesabı değiştirilemedi"
     }
+  },
+  "qoder": {
+    "accountCount": "Kayıtlı hesaplar: {{count}}",
+    "accountManagedByQoder": "Bu hesabı Yetkilendirme Merkezi üzerinden yönetin veya kaldırın.",
+    "addAccount": "Hesap ekle",
+    "addModel": "Model ekle",
+    "apiKeyHint": "Leave empty for local services without authentication. Environment references such as ${ENV_NAME} are supported.",
+    "authType": "Kimlik doğrulama",
+    "autoModel": "Otomatik (Qoder yerleşik)",
+    "baseUrl": "API adresi",
+    "chinaEdition": "Çin",
+    "collectAccount": "CC Switch'e ekle",
+    "contextWindow": "Bağlam penceresi",
+    "currentAccount": "Oturum açık",
+    "deleteAccount": "{{name}} hesabını kaldır",
+    "deleteAccountConfirm": "“{{name}}” CC Switch'ten kaldırılsın mı? Yalnızca CC Switch'in kaydettiği oturum bilgisi silinir; Qoder'dan çıkış yapılmaz. Diğer hesaplar ve sağlayıcı yapılandırmaları korunur.",
+    "deleteAccountTitle": "Qoder hesabını kaldır",
+    "deleteCurrentAccountConfirm": "Geçerli hesap “{{name}}” CC Switch'ten kaldırılsın mı? Yalnızca CC Switch'in kaydettiği oturum bilgisi silinir; Qoder bu hesapla oturum açık kalır. Diğer hesaplar ve sağlayıcı yapılandırmaları korunur.",
+    "deleteProviderDescription": "Delete “{{name}}” and its models. If it is currently selected, the default model will return to automatic selection.",
+    "deleteProviderTitle": "Delete provider",
+    "deleteSessionHint": "Oturum durumu ile geçmişi tutarlı tutmak için oturumları Qoder CLI içinde silin.",
+    "duplicateProvider": "This provider ID already exists",
+    "edition": "Qoder sürümü",
+    "editionHint": "{{edition}} sürümü yönetiliyor. Sürümü Uygulamalar sayfasından değiştirin.",
+    "editProviderTitle": "Sağlayıcıyı düzenle",
+    "globalEdition": "Global",
+    "imported": "Qoder özel sağlayıcı yapılandırması yüklendi",
+    "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
+    "loggedInAs": "Oturum açık: {{name}}",
+    "loginBrowserFailed": "Tarayıcı açılamadı. Aşağıdaki düğmeyle yeniden deneyin.",
+    "loginDescription": "Her biri kendi oturumuyla birden çok resmî Qoder hesabını CC Switch'e kaydedin, ardından Qoder CLI oturumunu değiştirmek için birini seçin.",
+    "loginInstallRequired": "Önce Uygulamalar sayfasından bu Qoder CLI sürümünü yükleyin, ardından hesap durumunu yenileyin.",
+    "loginNotConfirmed": "Qoder oturumu doğrulanamadı. Yeniden deneyin.",
+    "loginOpenBrowser": "Giriş sayfasını aç",
+    "loginWaiting": "Tarayıcı yetkilendirmesi bekleniyor…",
+    "loginWithBrowser": "Qoder hesabına giriş yap",
+    "manageAccounts": "Hesapları yönet",
+    "maxOutputTokens": "En fazla çıktı tokenı",
+    "modelId": "Model kimliği",
+    "modelName": "Görünen ad",
+    "modelNumber": "Model {{number}}",
+    "models": "Modeller",
+    "nothingToImport": "İçe aktarılacak özel sağlayıcı yok. Yeni bir sağlayıcı ekleyin.",
+    "officialAccount": "Qoder Hesabı",
+    "officialAccountCn": "Qoder CN Hesabı",
+    "protocol": "API protokolü",
+    "providerDefaultModel": "Provider default model",
+    "providerId": "Sağlayıcı kimliği",
+    "providerName": "Sağlayıcı adı",
+    "refreshAccounts": "Qoder hesaplarını yenile",
+    "removeModel": "Remove model {{number}}",
+    "saved": "Qoder model yapılandırması kaydedildi",
+    "selectModelAction": "Varsayılan modeli seç",
+    "selectModelPlaceholder": "Select a model",
+    "signedIn": "Oturum açık",
+    "signedOut": "Giriş yapılmadı",
+    "signInAgain": "Yeniden giriş yap",
+    "statusFailed": "Giriş durumu okunamadı",
+    "thinking": "Düşünme modu",
+    "thinkingAdaptive": "Uyarlanabilir",
+    "thinkingEnabled": "Bütçeli",
+    "thinkingOff": "Kapalı",
+    "tools": "Araç çağrıları",
+    "uncollectedLogin": "Qoder'da {{name}} olarak oturum açık, ancak bu hesap CC Switch'e kaydedilmemiş",
+    "uncollectedLoginHint": "CC Switch, Qoder oturumlarını kendiliğinden kaydetmez. Hesaplar arasında buradan geçmek için bunu ekleyin.",
+    "useAccount": "Bu hesabı kullan",
+    "useAfterSave": "Use this provider’s default model after saving",
+    "vision": "Görsel girdisi"
   }
 }

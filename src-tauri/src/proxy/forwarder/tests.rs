@@ -4864,6 +4864,215 @@ mod bookkeeping {
         )
     }
 
+    fn responses_provider(upstream: &Upstream) -> Provider {
+        let mut provider = provider("p-responses", upstream);
+        provider.meta = Some(crate::provider::ProviderMeta {
+            api_format: Some("openai_responses".to_string()),
+            ..Default::default()
+        });
+        provider
+    }
+
+    #[tokio::test]
+    async fn retries_once_without_a_rejected_optional_sampling_param() {
+        // #6394: gateways that reject temperature/top_p must not break Auto Mode.
+        let upstream = upstream(vec![
+            (
+                400,
+                json!({
+                    "error": {
+                        "type": "invalid_request_error",
+                        "param": "temperature",
+                        "message": "Unsupported parameter: temperature"
+                    }
+                }),
+            ),
+            (
+                200,
+                json!({ "id": "resp_1", "object": "response", "output": [] }),
+            ),
+        ])
+        .await;
+        let provider = responses_provider(&upstream);
+        let forwarder = forwarder(1, "p-responses");
+
+        let result = send(
+            &forwarder,
+            vec![provider],
+            json!({
+                "model": "claude-sonnet-4-5",
+                "max_tokens": 16,
+                "temperature": 0.2,
+                "messages": [{ "role": "user", "content": "hi" }]
+            }),
+        )
+        .await
+        .map_err(|error| error.error.to_string());
+
+        assert!(result.is_ok(), "{:?}", result.err());
+        let requests = upstream.requests.lock().await;
+        assert_eq!(
+            requests.len(),
+            2,
+            "one retry without the rejected parameter"
+        );
+        assert_eq!(
+            requests[0].get("temperature").and_then(Value::as_f64),
+            Some(0.2)
+        );
+        assert!(requests[1].get("temperature").is_none(), "{}", requests[1]);
+    }
+
+    #[test]
+    fn rejected_optional_sampling_param_filters_errors() {
+        for (status, body, expected) in [
+            (
+                400,
+                Some(
+                    json!({"error": {"type": "invalid_request_error", "param": "temperature", "message": "Unsupported parameter: temperature"}})
+                        .to_string(),
+                ),
+                Some("temperature"),
+            ),
+            (
+                422,
+                Some(
+                    json!({"error": {"param": "top_p", "code": "unsupported_parameter"}})
+                        .to_string(),
+                ),
+                Some("top_p"),
+            ),
+            (
+                500,
+                Some(
+                    json!({"error": {"param": "temperature", "message": "Unsupported parameter: temperature"}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(
+                    json!({"error": {"param": "max_tokens", "message": "Unsupported parameter: max_tokens"}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(
+                    json!({"error": {"param": "temperature", "code": "invalid_value", "message": "temperature must be <= 1.0"}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(
+                    json!({"error": {"param": "temperature", "code": "unsupported_value", "message": "'temperature' does not support 0.2 with this model"}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(
+                    json!({"error": {"param": "temperature", "message": "Unsupported parameter value: temperature must be between 0 and 1"}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(
+                    json!({"error": {"param": "temperature", "message": "The temperature parameter is not supported with value 0.2; only 1 is allowed."}})
+                        .to_string(),
+                ),
+                None,
+            ),
+            (
+                400,
+                Some(format!(
+                    r#"{{"error":{{"param":"temperature","message":"Unsupported parameter: temperature"}},"pad":"{}"}}"#,
+                    "x".repeat(65 * 1024)
+                )),
+                None,
+            ),
+            (400, Some("bad gateway".to_string()), None),
+            (400, None, None),
+        ] {
+            assert_eq!(
+                rejected_optional_sampling_param(status, body.as_deref()),
+                expected,
+                "status={status} body={body:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn upstream_error_respects_auto_deadline_on_stalled_body() {
+        let stalled = ProxyResponse::streamed(
+            StatusCode::UNAUTHORIZED,
+            HeaderMap::new(),
+            futures::stream::pending::<Result<Bytes, std::io::Error>>(),
+        );
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(10);
+        let err = upstream_error(stalled, Some(deadline))
+            .await
+            .expect_err("stalled error body must time out at deadline");
+        assert!(matches!(err, ProxyError::Timeout(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_when_the_optional_param_error_is_a_value_error() {
+        for (temperature, code, message) in [
+            (2.0, Some("invalid_value"), "temperature must be <= 1.0"),
+            (
+                0.2,
+                Some("unsupported_value"),
+                "'temperature' does not support 0.2 with this model",
+            ),
+            (
+                2.0,
+                None,
+                "Unsupported parameter value: temperature must be between 0 and 1",
+            ),
+        ] {
+            let mut error_obj = json!({
+                "type": "invalid_request_error",
+                "param": "temperature",
+                "message": message
+            });
+            if let Some(code) = code {
+                error_obj["code"] = json!(code);
+            }
+            let upstream = upstream(vec![(400, json!({ "error": error_obj }))]).await;
+            let provider = responses_provider(&upstream);
+            let forwarder = forwarder(1, "p-responses");
+
+            let error = send(
+                &forwarder,
+                vec![provider],
+                json!({
+                    "model": "claude-sonnet-4-5",
+                    "max_tokens": 16,
+                    "temperature": temperature,
+                    "messages": [{ "role": "user", "content": "hi" }]
+                }),
+            )
+            .await
+            .err()
+            .expect("value errors must be surfaced without retry");
+
+            assert!(
+                matches!(error.error, ProxyError::UpstreamError { status: 400, .. }),
+                "{code:?}: {:?}",
+                error.error
+            );
+            assert_eq!(upstream.requests.lock().await.len(), 1, "{code:?}");
+        }
+    }
+
     const SIGNATURE_ERROR: &str = "messages.1.content.0: Invalid `signature` in `thinking` block";
     const BUDGET_ERROR: &str =
         "thinking.budget_tokens: Input should be greater than or equal to 1024";
@@ -5856,5 +6065,202 @@ fn no_op_copilot_rewrites_do_not_require_another_privacy_scan() {
         let (merged, changed) = merge_tool_results_with_changes(sanitized);
         assert!(!changed);
         assert_eq!(merged, body);
+    }
+}
+
+/// pooled reqwest 路径遇上过期的系统代理：只有连接被拒才值得换客户端重试
+mod stale_system_proxy_refusal {
+    use super::super::send::is_stale_system_proxy_refusal;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// 连接超时在 reqwest 里也是连接错误，但上游丢包不可达和系统代理无关，
+    /// 重试只会把 failover 前的等待翻倍
+    #[tokio::test]
+    async fn connect_timeout_is_not_treated_as_stale_system_proxy() {
+        // DNS 永不返回：连接阶段一直挂着，直到 connect_timeout
+        struct HangingResolver;
+        impl reqwest::dns::Resolve for HangingResolver {
+            fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+                Box::pin(std::future::pending())
+            }
+        }
+        let error = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_millis(50))
+            .dns_resolver(Arc::new(HangingResolver))
+            .build()
+            .expect("build client")
+            .get("http://upstream.invalid/")
+            .send()
+            .await
+            .expect_err("connect must time out");
+        assert!(
+            error.is_connect() && error.is_timeout(),
+            "a connect timeout is both: {error}"
+        );
+        assert!(!is_stale_system_proxy_refusal(
+            &error,
+            "http://upstream.invalid/"
+        ));
+
+        // 连接被拒才值得换客户端重试
+        let refused = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build client")
+            .get("http://127.0.0.1:1/")
+            .send()
+            .await
+            .expect_err("port 1 refuses");
+        assert!(is_stale_system_proxy_refusal(
+            &refused,
+            "https://api.example.com/v1"
+        ));
+        // 本机上游走直连客户端，与系统代理无关
+        assert!(!is_stale_system_proxy_refusal(
+            &refused,
+            "http://127.0.0.1:1/"
+        ));
+    }
+}
+
+/// 系统代理在应用运行期间退出时的端到端行为
+///
+/// 用 `0.0.0.0` 访问本机服务：它不算本机地址（本机地址走直连客户端，碰不到这个问题），
+/// Unix 上连接它会落到本机，所以整个模块只在 Unix 上编译。
+#[cfg(unix)]
+mod system_proxy_quit {
+    use super::super::RequestForwarder;
+    use super::test_forwarder;
+    use crate::proxy::error::ProxyError;
+    use crate::proxy::http_client::test_support::{self, SystemProxyEnv};
+    use crate::proxy::http_client::{self, is_loopback_url};
+    use crate::proxy::hyper_client::ProxyResponse;
+    use std::time::Duration;
+
+    fn non_loopback_url(server: &str) -> String {
+        let url = format!("{}/v1/messages", server.replacen("127.0.0.1", "0.0.0.0", 1));
+        assert!(!is_loopback_url(&url));
+        url
+    }
+
+    async fn send(
+        forwarder: &RequestForwarder,
+        url: &str,
+        streaming: bool,
+    ) -> Result<ProxyResponse, ProxyError> {
+        forwarder
+            .send_upstream(
+                url,
+                "upstream",
+                &http::Method::POST,
+                http::HeaderMap::new(),
+                &http::Extensions::new(),
+                b"{}".to_vec(),
+                streaming,
+                false, // preserve_exact_header_case → pooled reqwest path
+                None,
+            )
+            .await
+    }
+
+    /// 全局客户端还往旧代理端口连、立刻被拒。转发器要用按当前系统代理状态新建的
+    /// 客户端重试一次，成功后替换全局客户端
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn retries_with_client_built_after_system_proxy_quit() {
+        for streaming in [false, true] {
+            let env = SystemProxyEnv::enter();
+            let url = non_loopback_url(&test_support::spawn_ok_server());
+
+            // 代理还在时构建的全局客户端固化了它，代理随后退出
+            env.set(Some("http://127.0.0.1:1"));
+            http_client::apply_proxy(None).expect("build global client while proxy is running");
+            env.set(None);
+            let generation = http_client::generation();
+
+            let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+            let response = send(&forwarder, &url, streaming)
+                .await
+                .unwrap_or_else(|error| panic!("streaming={streaming}: {error}"));
+            assert_eq!(response.status().as_u16(), 200, "streaming={streaming}");
+
+            // 重试成功后全局客户端被替换：别的调用方也直接连得上
+            assert_eq!(http_client::generation(), generation.wrapping_add(1));
+            let healed = http_client::get()
+                .get(&url)
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .expect("global client no longer tunnels to the quit proxy");
+            assert_eq!(healed.status().as_u16(), 200);
+        }
+    }
+
+    /// 重试也被拒，说明连不上与系统代理无关：如实报错，不替换全局客户端
+    /// （否则一个上游挂了，别的上游的连接池也跟着遭殃）
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn keeps_global_client_when_retry_is_refused_too() {
+        let _env = SystemProxyEnv::enter();
+        http_client::apply_proxy(None).expect("apply system proxy");
+        let generation = http_client::generation();
+        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+
+        // 端口 1 要 root 才能监听，连接一定被拒
+        let error = send(&forwarder, "http://0.0.0.0:1/v1/messages", false)
+            .await
+            .err()
+            .expect("upstream is down");
+        assert!(
+            matches!(&error, ProxyError::ForwardFailed(message) if message.starts_with("上游连接失败")),
+            "unexpected error: {error:?}"
+        );
+        assert_eq!(http_client::generation(), generation);
+    }
+
+    /// 系统还配置着代理、只是代理进程没在监听：候选客户端照样跟着系统设置走代理，
+    /// 不静默直连（用户可能靠代理做流量隔离），重试也被拒就如实报错
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn never_bypasses_system_proxy_that_is_still_configured() {
+        let env = SystemProxyEnv::enter();
+        let url = non_loopback_url(&test_support::spawn_ok_server());
+        env.set(Some("http://127.0.0.1:1"));
+        http_client::apply_proxy(None).expect("build global client behind the proxy");
+        let generation = http_client::generation();
+        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+
+        let error = send(&forwarder, &url, false)
+            .await
+            .err()
+            .expect("proxy is configured but not listening");
+        assert!(
+            matches!(&error, ProxyError::ForwardFailed(_)),
+            "request must not bypass the configured system proxy: {error:?}"
+        );
+        assert_eq!(http_client::generation(), generation);
+    }
+
+    /// 用户显式配置的代理不通时不绕过它：上游直连本来能通，也不该偷偷换成直连
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn never_bypasses_explicit_proxy() {
+        let _env = SystemProxyEnv::enter();
+        let url = non_loopback_url(&test_support::spawn_ok_server());
+        http_client::apply_proxy(Some("http://127.0.0.1:1")).expect("apply explicit proxy");
+        let generation = http_client::generation();
+        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+
+        let error = send(&forwarder, &url, false)
+            .await
+            .err()
+            .expect("explicit proxy is unreachable");
+        assert!(
+            matches!(&error, ProxyError::ForwardFailed(_)),
+            "request must not bypass the explicit proxy: {error:?}"
+        );
+        assert_eq!(http_client::generation(), generation);
     }
 }

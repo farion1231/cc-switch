@@ -53,9 +53,66 @@
   },
   "firstRunNotice": {
     "title": "歡迎使用 CC Switch",
-    "bodyDefault": "CC Switch 可以協助您在 Claude Code / Codex / Gemini CLI 的多個供應商之間一鍵切換。如果您之前已經設定過這些工具，CC Switch 會自動將現有設定儲存為名為 default 的供應商，確保您的設定不會遺失。",
-    "bodyOfficial": "清單中還預設了「官方 (Official)」供應商，隨時點擊即可切換回官方預設設定。切換前 CC Switch 會自動將目前設定備份回 default，可以放心來回切換。這就是 CC Switch 的運作方式。",
-    "confirm": "我了解了"
+    "bodyDefault": "CC Switch 可以協助您在 Claude Code、Codex、Gemini CLI 等 AI 程式設計工具的多個供應商之間一鍵切換，並統一管理 MCP、Skills、外掛與歷史工作階段。",
+    "bodyBackup": "如果您之前已經設定過這些工具，CC Switch 已自動將現有設定儲存為名為「default」的供應商，可以放心試用，原有設定不會遺失。",
+    "bodyOfficial": "清單中還預設了「官方 (Official)」供應商，隨時可切換回官方設定；每次切換前 CC Switch 都會先把目前設定自動備份到 default，可以放心來回切換。"
+  },
+  "tutorial": {
+    "open": "使用教學",
+    "progress": "第 {{current}} 步，共 {{total}} 步",
+    "stepCounter": "{{current}} / {{total}}",
+    "skip": "略過",
+    "back": "上一步",
+    "next": "下一步",
+    "done": "開始使用",
+    "apps": {
+      "title": "選擇應用",
+      "body": "側欄這一列是 CC Switch 管理的應用（Claude Code、Codex、Gemini CLI 等），點選後右側就會顯示它的供應商。想安裝應用或調整側欄顯示哪些應用，可點底部的「應用」。"
+    },
+    "providers": {
+      "title": "切換與管理供應商",
+      "body": "每張卡片是一個供應商。點擊卡片右側的操作圖示（如「切換 ▶」或「啟用」）即可寫入這個應用的設定檔；系統匣選單裡也能快速切換。",
+      "empty": "這個應用還沒有供應商。可以先點擊下方的「匯入目前設定」或「新增供應商」建立第一張卡片，之後在卡片右側即可一鍵切換或啟用。"
+    },
+    "add": {
+      "title": "新增供應商",
+      "body": "點這裡新增供應商。常見服務商都準備好了預設，選中後只需填入 API Key；也支援自訂請求位址與模型。"
+    },
+    "modes": {
+      "title": "連線模式：直連、路由與聚合",
+      "body": "部分應用支援在頂部切換請求方式，按需選擇即可：",
+      "directTitle": "直連",
+      "directDesc": "預設模式。應用直接請求目前的供應商，不經過本機代理。",
+      "routeTitle": "路由",
+      "routeDesc": "請求先經過本機的路由服務，支援熱切換、按佇列做故障轉移並記錄用量。",
+      "stackTitle": "聚合",
+      "stackDesc": "Claude Code、Codex、Antigravity 和 Claude Desktop 可直接在頂部切到「聚合」，把多家供應商的模型同時放進模型清單。",
+      "unavailable": "目前的應用沒有連線模式切換。選中 Claude Code、Codex、Gemini CLI、Grok Build、Antigravity 或 Claude Desktop，頁面頂部就會出現模式標籤。"
+    },
+    "shared": {
+      "title": "MCP、Skills、外掛、提示詞與工作階段",
+      "body": "MCP、Skills 和提示詞頁面集中管理跨應用的共享設定，每一項都可以選擇同步到哪些應用；「外掛」頁面可安裝、啟停各應用的官方外掛；「工作階段」頁面用於瀏覽並恢復各個應用的歷史對話。"
+    },
+    "more": {
+      "title": "設定與重溫教學",
+      "body": "在「設定」裡可以調整一般偏好、應用設定目錄、本機路由與容錯轉移規則、網路代理及 WebDAV 資料備份。",
+      "replay": "想隨時重溫這份教學，可以在「設定 → 關於」裡重新開啟。"
+    },
+    "appsPage": {
+      "title": "管理應用與側欄",
+      "body": "這裡集中管理各 CLI 工具的偵測、安裝與升級；右側開關可控制哪些應用顯示在側欄，已安裝的應用還能拖動行首調整順序。",
+      "callout": "右上角可一鍵檢查工具更新，或在「⋯」選單裡診斷安裝衝突、檢視手動安裝與解除安裝指令。"
+    },
+    "usage": {
+      "title": "用量統計與日誌",
+      "body": "頂部篩選列可依時間範圍、應用、供應商與模型篩選請求次數、Token、快取命中率與費用，並檢視趨勢圖、熱力圖與請求明細。",
+      "callout": "右上角可立即同步各工具工作階段日誌；點齒輪圖示可調整自動同步頻率、顯示欄位、模型定價與本機路由統計。"
+    },
+    "auth": {
+      "title": "授權中心",
+      "body": "集中管理 Claude、GitHub Copilot、ChatGPT、xAI、Kimi、DeepSeek 等訂閱帳號的登入狀態與額度查詢。",
+      "callout": "可關閉「自動開啟瀏覽器」改為複製連結以多帳號登入；右上角「全部重新整理」會一併更新目前所有帳號的額度。"
+    }
   },
   "apiKeyInput": {
     "placeholder": "請輸入 API Key",
@@ -73,8 +130,8 @@
     "fullSettingsHint": "完整的 Claude Code settings.json 設定內容",
     "hideAttribution": "隱藏 AI 署名",
     "hideAttributionHelp": "Claude Code 產生的提交和 PR 不再帶 Co-Authored-By 署名和工作階段連結。全域設定，對所有供應商生效。",
-    "enableToolSearch": "啟用 Tool Search",
-    "enableToolSearchHelp": "MCP 工具多時按需載入工具定義，節省上下文。第三方位址預設關閉，上游支援 tool_reference 才能開。隨供應商切換。",
+    "enableToolSearch": "明確啟用 Tool Search",
+    "enableToolSearchHelp": "勾選後會為這張卡寫入 ENABLE_TOOL_SEARCH=\"true\"，讓 Claude Code 視需要載入 MCP 工具。取消勾選會移除該設定，恢復 Claude Code 的預設行為。若要明確關閉，請在下方 JSON 的 env 中將 ENABLE_TOOL_SEARCH 設為 \"false\"。",
     "disableAutoUpgrade": "停用自動升級",
     "disableAutoUpgradeHelp": "Claude Code 維持目前版本，不再自動更新，需要時手動執行 claude update。全域設定。",
     "disableArtifact": "停用 Artifact 工具",
@@ -502,7 +559,7 @@
     "tabAdvanced": "進階",
     "tabProxy": "路由",
     "authCenter": {
-      "description": "把 GitHub Copilot、ChatGPT、xAI 訂閱當作供應商用。憑證由路由服務注入，相關供應商要在路由模式下使用（Codex 官方登入綁定除外）。Antigravity 帳號用來切換 agy 的官方登入。",
+      "description": "把 GitHub Copilot、ChatGPT、xAI 訂閱當作供應商用。憑證由路由服務注入，相關供應商要在路由模式下使用（Codex 官方登入綁定除外）。Antigravity 帳號用來切換 agy 的官方登入。Qoder 帳號用來切換 Qoder CLI 的官方登入，管理的是「應用」頁所選的版本。",
       "beta": "Beta"
     },
     "advanced": {
@@ -1592,6 +1649,10 @@
     "bucketEarlier": "更早",
     "lastPrefix": "最後：{{text}}",
     "archived": "已封存",
+    "archiveStatus": "封存狀態",
+    "allArchiveStates": "全部狀態",
+    "unarchived": "未封存",
+    "noArchiveMatches": "沒有符合此封存狀態的工作階段",
     "rowTimes": "最近活躍 {{last}} · 建立 {{created}}",
     "resumeIn": "在 {{terminal}} 中繼續",
     "resumeInFor": "在 {{terminal}} 中繼續 {{title}}",
@@ -2434,7 +2495,8 @@
       "chatgpt": "用 ChatGPT 帳號登入",
       "github": "用 GitHub 帳號登入",
       "xai": "用 xAI 帳號登入",
-      "google": "用 Google 帳號登入"
+      "google": "用 Google 帳號登入",
+      "qoder": "用 Qoder 帳號登入"
     },
     "versionCount": "{{domain}} · {{n}} 個版本",
     "matchedVersion": "符合：{{name}}",
@@ -4901,7 +4963,8 @@
       "claudeNote": "（頂層 mcpServers）",
       "codebuddyNote": "（依 .mcp.json → mcp.json → ~/.codebuddy.json 讀取最先存在的一個）",
       "dshNote": "（寫入所有已初始化的 profile：web、desktop、headless、acp。home 層級的 ~/.dsh/cordis.patch.yml 不讀取也不改寫，其中的 MCP 請在該檔案裡管理）",
-      "ok": "知道了"
+      "ok": "知道了",
+      "qoderNote": "（settings.json 頂層 mcpServers；中國版為 ~/.qoder-cn/settings.json）"
     },
     "templateLabels": {
       "sequential-thinking": "循序思考"
@@ -5677,5 +5740,73 @@
       "switched": "已切換到「{{name}}」，若 Antigravity 正在執行，重新啟動後生效。",
       "switchFailed": "切換 Antigravity 帳號失敗"
     }
+  },
+  "qoder": {
+    "accountCount": "已儲存 {{count}} 個帳號",
+    "accountManagedByQoder": "請在授權中心管理或刪除此帳號。",
+    "addAccount": "新增帳號",
+    "addModel": "新增模型",
+    "apiKeyHint": "本地免认证服务可留空，也支持 ${ENV_NAME} 环境变量引用。",
+    "authType": "认证方式",
+    "autoModel": "自動選擇（Qoder 內建）",
+    "baseUrl": "API 地址",
+    "chinaEdition": "國內版",
+    "collectAccount": "收錄到 CC Switch",
+    "contextWindow": "上下文長度",
+    "currentAccount": "目前登入",
+    "deleteAccount": "移除帳號 {{name}}",
+    "deleteAccountConfirm": "確定從 CC Switch 移除帳號「{{name}}」？只刪除 CC Switch 儲存的登入資訊，不會登出 Qoder，其他帳號和供應商設定保留。",
+    "deleteAccountTitle": "移除 Qoder 帳號",
+    "deleteCurrentAccountConfirm": "確定從 CC Switch 移除目前帳號「{{name}}」？只刪除 CC Switch 儲存的登入資訊，Qoder 仍保持此帳號登入，其他帳號和供應商設定保留。",
+    "deleteProviderDescription": "删除“{{name}}”及其模型。若当前使用此供应商，默认模型将切回自动选择。",
+    "deleteProviderTitle": "删除供应商",
+    "deleteSessionHint": "請在 Qoder CLI 中刪除工作階段，以同時更新工作階段狀態和歷史。",
+    "duplicateProvider": "该供应商 ID 已存在",
+    "edition": "Qoder 版本",
+    "editionHint": "目前管理{{edition}}帳號，可在「應用」頁切換版本。",
+    "editProviderTitle": "編輯供應商",
+    "globalEdition": "國際版",
+    "imported": "已讀取 Qoder 目前的自訂供應商設定",
+    "invalidProviderId": "以字母或数字开头，只能包含字母、数字、点、下划线和连字符，不能使用保留名称。",
+    "loggedInAs": "已登入：{{name}}",
+    "loginBrowserFailed": "無法開啟瀏覽器，請點擊下方按鈕重試。",
+    "loginDescription": "可在 CC Switch 中儲存多個 Qoder 官方帳號，各自保留登入憑證；選擇帳號即可切換 Qoder CLI 的登入。",
+    "loginInstallRequired": "請先在「應用」頁安裝此版本的 Qoder CLI，再重新整理登入狀態。",
+    "loginNotConfirmed": "尚未確認 Qoder 登入狀態，請重試。",
+    "loginOpenBrowser": "開啟登入頁面",
+    "loginWaiting": "等待瀏覽器授權…",
+    "loginWithBrowser": "登入 Qoder",
+    "manageAccounts": "管理帳號",
+    "maxOutputTokens": "最大輸出 Token",
+    "modelId": "模型 ID",
+    "modelName": "显示名称",
+    "modelNumber": "模型 {{number}}",
+    "models": "模型清單",
+    "nothingToImport": "目前沒有可匯入的自訂供應商，請點選「新增供應商」。",
+    "officialAccount": "Qoder 官方帳號",
+    "officialAccountCn": "Qoder 國內版官方帳號",
+    "protocol": "API 协议",
+    "providerDefaultModel": "供应商默认模型",
+    "providerId": "供應商 ID",
+    "providerName": "供應商名稱",
+    "refreshAccounts": "重新整理 Qoder 帳號",
+    "removeModel": "移除模型 {{number}}",
+    "saved": "Qoder 模型設定已儲存",
+    "selectModelAction": "選擇預設模型",
+    "selectModelPlaceholder": "选择模型",
+    "signedIn": "已登入",
+    "signedOut": "尚未登入",
+    "signInAgain": "重新登入",
+    "statusFailed": "無法讀取登入狀態",
+    "thinking": "思考模式",
+    "thinkingAdaptive": "自適應思考",
+    "thinkingEnabled": "預算思考",
+    "thinkingOff": "關閉",
+    "tools": "工具呼叫",
+    "uncollectedLogin": "Qoder 目前登入的 {{name}} 尚未收錄到 CC Switch",
+    "uncollectedLoginHint": "CC Switch 不會自動收錄 Qoder 的登入。收錄後即可在這裡切換帳號。",
+    "useAccount": "使用此帳號",
+    "useAfterSave": "保存后将此供应商的默认模型设为当前模型",
+    "vision": "圖片輸入"
   }
 }

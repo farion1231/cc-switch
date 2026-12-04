@@ -11,6 +11,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { invoke } from "@tauri-apps/api/core";
+import { QoderPanel } from "@/components/providers/QoderPanel";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ExternalLink,
@@ -25,6 +26,7 @@ import { KNOWN_APP_TYPES, type AppTypeFilter } from "@/types/usage";
 import type { EnvConflict } from "@/types/env";
 import type { SubscriptionQuota } from "@/types/subscription";
 import {
+  invalidateAgyLoginCaches,
   invalidateClaudeOfficialLoginCaches,
   invalidateGrokCliLoginCaches,
 } from "@/lib/query/subscription";
@@ -261,6 +263,11 @@ function App() {
   const [providerSearchOpen, setProviderSearchOpen] = useState(false);
   const [connectionStatusSlot, setConnectionStatusSlot] =
     useState<HTMLDivElement | null>(null);
+  // Qoder 的模型卡在它自己的 settings.json 里，由 QoderPanel 管；页头按钮渲染到这里
+  const [qoderActionSlot, setQoderActionSlot] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const isQoder = activeApp === "qoder";
   useEffect(() => {
     setProviderSearchOpen(false);
   }, [activeApp, currentView]);
@@ -405,6 +412,7 @@ function App() {
   const currentModeView =
     providerModeView?.app === activeApp ? providerModeView.view : undefined;
   const openAddProvider = (modeView: AppMode | undefined) => {
+    if (activeApp === "qoder") return;
     setFormModeView(modeView);
     setIsAddOpen(true);
   };
@@ -550,6 +558,12 @@ function App() {
             if (event.appType === "claude") {
               // 托盘切卡、应用项目同样可能把默认登录收成新账号
               await invalidateClaudeOfficialLoginCaches(queryClient);
+            }
+            if (event.appType === "agy") {
+              // 托盘切卡同样可能切换 Antigravity 网关或绑定账号；只等快速的登录状态，额度后台异步刷新
+              await invalidateAgyLoginCaches(queryClient, {
+                awaitQuota: false,
+              });
             }
             if (event.appType === "grokbuild") {
               // 托盘切卡同样可能把 Grok CLI 原登录收成新账号、换成绑定的号
@@ -1491,7 +1505,13 @@ function App() {
             {t("appPage.viewUsage")}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem onSelect={() => openSettings("appConfig", activeApp)}>
+        <DropdownMenuItem
+          onSelect={() =>
+            isQoder
+              ? void settingsApi.openConfigFolder("qoder")
+              : openSettings("appConfig", activeApp)
+          }
+        >
           {t("appPage.configDirectory")}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openPage("apps")}>
@@ -1545,6 +1565,7 @@ function App() {
             activeApp !== "dsh" &&
             activeApp !== "kimi" &&
             activeApp !== "workbuddy" &&
+            !isQoder &&
             (settingsData?.showProfileSwitcher ?? false) && (
               <ProfileSwitcher activeApp={activeApp} />
             )}
@@ -1559,6 +1580,7 @@ function App() {
             </Button>
           )}
           {currentView === "providers" &&
+            !isQoder &&
             (settingsData?.showProviderSearch ?? true) && (
               <HoverTip
                 content={t("provider.searchButtonTip", {
@@ -1577,15 +1599,19 @@ function App() {
                 </Button>
               </HoverTip>
             )}
-          {currentView === "providers" && (
+          {currentView === "providers" && !isQoder && (
             <Button
               variant="solid"
               size="regular"
+              data-tour="add-provider"
               onClick={() => openAddProvider(currentModeView)}
             >
               <Plus className="h-4 w-4" />
               {t("provider.addProvider")}
             </Button>
+          )}
+          {currentView === "providers" && isQoder && (
+            <div ref={setQoderActionSlot} className="flex items-center gap-2" />
           )}
           {currentView === "hermesMemory" && (
             <Suspense fallback={null}>
@@ -1659,6 +1685,7 @@ function App() {
   };
 
   const renderProviderList = () => {
+    if (isQoder) return <QoderPanel actionSlot={qoderActionSlot} />;
     if (modeAppId) {
       const startupFailure = startupFailures.find(
         (failure) => failure.appType === modeAppId,
@@ -1831,7 +1858,11 @@ function App() {
                   </Badge>
                 </>
               }
-              actions={<RefreshAllQuotaButton />}
+              actions={
+                <span data-tour="auth-refresh" className="inline-flex">
+                  <RefreshAllQuotaButton />
+                </span>
+              }
             />
             <div
               id="main-content"
@@ -2073,7 +2104,18 @@ function App() {
       />
 
       <DeepLinkImportDialog />
-      <FirstRunNoticeDialog />
+      <FirstRunNoticeDialog
+        onBeforeOpen={() => {
+          // 教程要圈的元素都在供应商页上：从设置 → 关于重新打开时先回到这一页
+          closeProviderPanels();
+          setCurrentView("providers");
+        }}
+        onNavigatePage={(page) => {
+          closeProviderPanels();
+          if (page === "usage") setUsageAppFilter("all");
+          setCurrentView(page);
+        }}
+      />
       <NewLayoutDialog />
       <WhatsNewNotice />
     </WindowControlsContext.Provider>

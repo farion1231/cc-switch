@@ -1829,7 +1829,12 @@ mod tests {
                 },
                 "finish_reason": "tool_calls"
             }],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+            "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 5,
+                "total_tokens": 15,
+                "prompt_tokens_details": {"cached_tokens": 4}
+            }
         });
 
         let result = openai_to_anthropic(input).unwrap();
@@ -1838,6 +1843,10 @@ mod tests {
         assert_eq!(result["content"][0]["name"], "get_weather");
         assert_eq!(result["content"][0]["input"]["location"], "Tokyo");
         assert_eq!(result["stop_reason"], "tool_use");
+        assert_eq!(
+            result["usage"],
+            json!({"input_tokens": 6, "output_tokens": 5, "cache_read_input_tokens": 4})
+        );
     }
 
     #[test]

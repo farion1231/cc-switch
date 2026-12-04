@@ -38,7 +38,14 @@ pub const TRAY_ID: &str = "cc-switch";
 /// 进托盘的应用，顺序默认和侧栏一致（`APP_IDS`）；实际显示哪些、什么顺序看
 /// [`shown_tray_apps`]。累加式应用没有「当前供应商」，子菜单见 [`TrayMode::Additive`]；
 /// Antigravity 沿用供应商卡片切换。
-pub const TRAY_APPS: [AppType; AppType::ALL.len()] = AppType::ALL;
+/// Qoder 不进托盘：它的模型在自己的 settings.json 里、由 Qoder 页管理，库里只有用量脚本，
+/// 托盘没有可切换的卡片。
+pub static TRAY_APPS: std::sync::LazyLock<Vec<AppType>> = std::sync::LazyLock::new(|| {
+    AppType::ALL
+        .into_iter()
+        .filter(|app| *app != AppType::Qoder)
+        .collect()
+});
 
 /// 托盘实际显示的应用：应用页里没隐藏的，按应用页排的顺序（`appOrder`）。
 fn shown_tray_apps(settings: &crate::settings::AppSettings) -> Vec<AppType> {
@@ -3697,6 +3704,7 @@ pub(crate) fn reveal_main_window(window: &tauri::WebviewWindow, _source: &'stati
     #[cfg(target_os = "windows")]
     let _ = window.set_skip_taskbar(false);
     let _ = window.unminimize();
+    #[cfg(not(target_os = "linux"))]
     crate::window_fit::fit_to_work_area(window);
     let _ = window.show();
     let _ = window.set_focus();

@@ -817,6 +817,99 @@ fn codex_model_catalog_uses_provider_models_and_context() {
 }
 
 #[test]
+fn proxy_chat_profile_applies_explicit_base_instructions_override() {
+    let template = json!({
+        "slug": "gpt-5.5",
+        "base_instructions": "You are Codex, a coding agent based on GPT-5.",
+        "model_messages": {
+            "instructions_template": "You are Codex, a coding agent based on GPT-5."
+        }
+    });
+    let settings = json!({
+        "modelCatalog": {
+            "models": [
+                {
+                    "model": "deepseek-v4-flash",
+                    "baseInstructions": "You are Codex, a coding agent based on DeepSeek V4 Flash."
+                },
+                { "model": "kimi-k2" }
+            ]
+        }
+    });
+
+    let specs = codex_catalog_model_specs(&settings);
+    let catalog = codex_model_catalog_from_specs(
+        &specs,
+        &template,
+        CodexCatalogToolProfile::ProxyChat,
+        128_000,
+    );
+    let models = catalog["models"].as_array().expect("models array");
+
+    assert_eq!(
+        models[0].get("base_instructions").and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on DeepSeek V4 Flash."),
+        "ProxyChat must apply an explicit, non-empty baseInstructions override"
+    );
+    assert_eq!(
+        models[0]
+            .get("model_messages")
+            .and_then(|messages| messages.get("instructions_template"))
+            .and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on DeepSeek V4 Flash."),
+        "Codex reads instructions_template first, so it must be updated together"
+    );
+    assert_eq!(
+        models[1].get("base_instructions").and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on GPT-5."),
+        "ProxyChat must keep the template default when baseInstructions is absent"
+    );
+    assert_eq!(
+        models[1]
+            .get("model_messages")
+            .and_then(|messages| messages.get("instructions_template"))
+            .and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on GPT-5."),
+        "absent override must keep the template instructions_template"
+    );
+}
+
+#[test]
+fn proxy_chat_official_prefix_alias_applies_explicit_base_instructions_override() {
+    // #5969 follow-up: third-party relay aliases such as `gpt-5.5-relay` match the
+    // official gpt-5.5 entry by prefix, so the template branch alone is not enough.
+    let settings = json!({
+        "modelCatalog": {
+            "models": [
+                {
+                    "model": "gpt-5.5-relay",
+                    "baseInstructions": "You are Codex, a coding agent based on a third-party model."
+                }
+            ]
+        }
+    });
+
+    let catalog =
+        codex_model_catalog_from_settings(&settings, "", CodexCatalogToolProfile::ProxyChat)
+            .expect("catalog generation should not error")
+            .expect("non-empty modelCatalog must yield a catalog");
+
+    let entry = &catalog["models"][0];
+    assert_eq!(
+        entry.get("base_instructions").and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on a third-party model.")
+    );
+    assert_eq!(
+        entry
+            .get("model_messages")
+            .and_then(|messages| messages.get("instructions_template"))
+            .and_then(Value::as_str),
+        Some("You are Codex, a coding agent based on a third-party model."),
+        "official prefix aliases must also honor the explicit instructions override"
+    );
+}
+
+#[test]
 fn native_responses_catalog_honors_per_model_reasoning_levels() {
     // The native template only declares none/high. A per-model
     // reasoningLevels override must replace supported_reasoning_levels and
@@ -3757,6 +3850,180 @@ fn codex_cli_candidates_try_the_desktop_app_cli_after_standalone_installs() {
 
     // 装了独立 CLI 的人照旧先用它，桌面版的只做兜底。
     assert!(position(&standalone) < position(&desktop));
+}
+
+#[test]
+fn windows_msix_codex_package_detection_matches_codex_and_orders_newest_version_first() {
+    assert!(is_windows_msix_codex_package_name(
+        "OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0"
+    ));
+    assert!(is_windows_msix_codex_package_name(
+        "openai.codex_26.1117.4957.0_arm64__2p2nqsd0c76g0"
+    ));
+    assert!(!is_windows_msix_codex_package_name(
+        "OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt"
+    ));
+    assert!(!is_windows_msix_codex_package_name("OpenAI.Codex_"));
+    assert!(!is_windows_msix_codex_package_name("中文包名"));
+
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let now = std::time::SystemTime::now();
+
+    let older_msix_root = temp.path().join("OpenAI.Codex_26.1117.4957.0_x64__pub");
+    let older_msix_cli = older_msix_root.join("app/resources/codex.exe");
+    create_cli_candidate(&older_msix_cli);
+    // 故意把旧包的 mtime 设得更新，验证优先按包版本号排序而非只看 mtime。
+    set_mtime(&older_msix_cli, now);
+
+    let newer_msix_root = temp.path().join("OpenAI.Codex_26.1120.6357.0_x64__pub");
+    let newer_msix_cli = newer_msix_root.join("app/resources/codex.exe");
+    create_cli_candidate(&newer_msix_cli);
+    set_mtime(&newer_msix_cli, now - std::time::Duration::from_secs(3600));
+
+    let discovered =
+        collect_windows_msix_codex_cli_candidates_from_roots(&[older_msix_root, newer_msix_root]);
+    assert_eq!(discovered, vec![newer_msix_cli, older_msix_cli]);
+}
+
+#[test]
+fn windows_path_codex_candidates_resolve_cmd_respect_pathext_and_skip_store_alias_dir() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let custom_dir = temp.path().join("CodexCLI");
+    let mixed_dir = temp.path().join("MixedBin");
+    let alias_dir = temp.path().join("Microsoft").join("WindowsApps");
+
+    let custom_cmd = custom_dir.join("codex.cmd");
+    let mixed_exe = mixed_dir.join("codex.exe");
+    let mixed_cmd = mixed_dir.join("codex.cmd");
+    let alias_exe = alias_dir.join("codex.exe");
+
+    for path in [&custom_cmd, &mixed_exe, &mixed_cmd, &alias_exe] {
+        create_cli_candidate(path);
+    }
+
+    let path_env =
+        std::env::join_paths([&alias_dir, &custom_dir, &mixed_dir]).expect("join PATH entries");
+
+    let mut default_candidates = Vec::new();
+    let mut seen = HashSet::new();
+    push_windows_path_codex_cli_candidates(
+        &mut default_candidates,
+        &mut seen,
+        &path_env,
+        Some(".COM;.EXE;.BAT;.CMD"),
+    );
+    assert_eq!(
+        default_candidates,
+        vec![custom_cmd.clone(), mixed_exe.clone(), mixed_cmd.clone()]
+    );
+
+    let mut cmd_first_candidates = Vec::new();
+    let mut cmd_seen = HashSet::new();
+    push_windows_path_codex_cli_candidates(
+        &mut cmd_first_candidates,
+        &mut cmd_seen,
+        &path_env,
+        Some(".CMD;.EXE"),
+    );
+    assert_eq!(cmd_first_candidates, vec![custom_cmd, mixed_cmd, mixed_exe]);
+}
+
+#[test]
+fn parse_codex_cli_version_extracts_semver_and_ignores_non_versions() {
+    assert_eq!(
+        parse_codex_cli_version("codex-cli 0.171.0-alpha.13.2\n").as_deref(),
+        Some("0.171.0-alpha.13.2")
+    );
+    assert_eq!(
+        parse_codex_cli_version("Active code page: 65001\r\ncodex-cli 0.171.0-alpha.13.2\r\n")
+            .as_deref(),
+        Some("0.171.0-alpha.13.2")
+    );
+    assert_eq!(
+        parse_codex_cli_version("codex v0.167.2\r\n").as_deref(),
+        Some("0.167.2")
+    );
+    assert_eq!(
+        parse_codex_cli_version(r#"{"models":[{"slug":"x"}]}"#),
+        None
+    );
+    assert_eq!(parse_codex_cli_version("codex-cli 2026"), None);
+}
+
+#[test]
+fn bundled_models_prefer_highest_cli_version_and_fall_back_if_newest_fails() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let pick = |catalog: &Value| catalog.get("models").cloned();
+
+    #[cfg(windows)]
+    let write_fake_cli = |name: &str, version: &str, bundled_json: Option<&str>| -> PathBuf {
+        let path = dir.path().join(format!("{name}.cmd"));
+        let bundled_branch = match bundled_json {
+            Some(json) => format!("echo {json}\r\nexit /b 0"),
+            None => "echo bundled failed 1>&2\r\nexit /b 1".to_string(),
+        };
+        let script = format!(
+            "@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo codex-cli {version}\r\n  exit /b 0\r\n)\r\n{bundled_branch}\r\n"
+        );
+        fs::write(&path, script).expect("write fake cmd");
+        path
+    };
+
+    #[cfg(unix)]
+    let write_fake_cli = |name: &str, version: &str, bundled_json: Option<&str>| -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.path().join(name);
+        let bundled_branch = match bundled_json {
+            Some(json) => format!("printf '%s\\n' '{json}'\nexit 0"),
+            None => "echo 'bundled failed' >&2\nexit 1".to_string(),
+        };
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo 'codex-cli {version}'\n  exit 0\nfi\n{bundled_branch}\n"
+        );
+        fs::write(&path, script).expect("write fake sh");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod fake sh");
+        path
+    };
+
+    let older_cli = write_fake_cli(
+        "older",
+        "0.167.2",
+        Some(r#"{"models":[{"slug":"gpt-6.1"}]}"#),
+    );
+    let newer_cli = write_fake_cli(
+        "newer",
+        "0.171.0-alpha.13.2",
+        Some(r#"{"models":[{"slug":"gpt-6.2-sol"}]}"#),
+    );
+    let broken_newest = write_fake_cli("broken", "0.172.0", None);
+    let same_ver_first = write_fake_cli(
+        "same-a",
+        "0.171.0",
+        Some(r#"{"models":[{"slug":"from-standalone"}]}"#),
+    );
+    let same_ver_second = write_fake_cli(
+        "same-b",
+        "0.171.0",
+        Some(r#"{"models":[{"slug":"from-desktop"}]}"#),
+    );
+
+    // 即使旧版 CLI 排在前面，也要优先采用版本更新的候选。
+    assert_eq!(
+        first_bundled_catalog(vec![older_cli.clone(), newer_cli.clone()], None, pick).ok(),
+        Some(json!([{ "slug": "gpt-6.2-sol" }]))
+    );
+
+    // 版本最高的候选在 --bundled 阶段失败时，退回次新且可用的候选。
+    assert_eq!(
+        first_bundled_catalog(vec![older_cli, broken_newest, newer_cli], None, pick).ok(),
+        Some(json!([{ "slug": "gpt-6.2-sol" }]))
+    );
+
+    // 版本号一致时维持原有候选顺序（独立 CLI 优先于桌面版兜底）。
+    assert_eq!(
+        first_bundled_catalog(vec![same_ver_first, same_ver_second], None, pick).ok(),
+        Some(json!([{ "slug": "from-standalone" }]))
+    );
 }
 
 #[test]

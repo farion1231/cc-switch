@@ -53,9 +53,66 @@
   },
   "firstRunNotice": {
     "title": "Willkommen bei CC Switch",
-    "bodyDefault": "Mit CC Switch wechseln Sie mit einem Klick zwischen mehreren Anbietern für Claude Code / Codex / Gemini CLI. Wenn Sie diese Tools bereits konfiguriert hatten, hat CC Switch Ihre bestehende Einrichtung als Anbieter mit dem Namen „default“ gespeichert, sodass keine Ihrer bisherigen Konfigurationen verloren geht.",
-    "bodyOfficial": "In der Liste finden Sie außerdem eine Voreinstellung „Official“ – klicken Sie darauf, wenn Sie jederzeit zur offiziellen Standardeinstellung zurückwechseln möchten. CC Switch sichert Ihre aktuelle Konfiguration vor dem Wechsel automatisch unter „default“, sodass Sie frei hin- und herwechseln können. So funktioniert CC Switch 😊",
-    "confirm": "Verstanden"
+    "bodyDefault": "Mit CC Switch wechseln Sie mit einem Klick zwischen Anbietern für Claude Code, Codex, Gemini CLI und weitere KI-Coding-Tools und verwalten MCP, Skills, Plugins sowie Sitzungen zentral.",
+    "bodyBackup": "Wenn Sie diese Tools bereits konfiguriert hatten, hat CC Switch Ihre bestehende Einrichtung automatisch als Anbieter „default“ gespeichert, sodass keine Konfiguration verloren geht.",
+    "bodyOfficial": "Eine Voreinstellung „Official“ ist ebenfalls enthalten, damit Sie jederzeit zu den offiziellen Standardwerten zurückkehren können. Vor jedem Wechsel sichert CC Switch Ihre aktuelle Konfiguration automatisch unter „default“."
+  },
+  "tutorial": {
+    "open": "Einführung",
+    "progress": "Schritt {{current}} von {{total}}",
+    "stepCounter": "{{current}} / {{total}}",
+    "skip": "Überspringen",
+    "back": "Zurück",
+    "next": "Weiter",
+    "done": "Loslegen",
+    "apps": {
+      "title": "App auswählen",
+      "body": "Diese Seitenleiste zeigt die von CC Switch verwalteten Apps (Claude Code, Codex, Gemini CLI usw.). Wählen Sie eine App aus, um rechts ihre Anbieter zu sehen. Über „Apps“ unten können Sie Tools installieren oder festlegen, welche Apps hier angezeigt werden."
+    },
+    "providers": {
+      "title": "Anbieter wechseln & verwalten",
+      "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf das Aktionssymbol (z. B. „Wechseln ▶“ oder „Aktivieren“), um ihn in die Konfigurationsdatei der App zu schreiben – oder wechseln Sie schnell über das Tray-Menü.",
+      "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und aktivieren Sie sie anschließend über das Aktionssymbol der Karte."
+    },
+    "add": {
+      "title": "Anbieter hinzufügen",
+      "body": "Klicken Sie hier, um einen Anbieter hinzuzufügen. Für gängige Dienste gibt es fertige Voreinstellungen – einfach auswählen und API-Schlüssel einfügen, oder einen eigenen Endpunkt samt Modellen eintragen."
+    },
+    "modes": {
+      "title": "Verbindungsmodi",
+      "body": "Bei unterstützten Apps legen Sie in der oberen Leiste fest, wie Anfragen gesendet werden:",
+      "directTitle": "Direkt",
+      "directDesc": "Standardmodus. Die App verbindet sich ohne lokalen Proxy direkt mit dem aktiven Anbieter.",
+      "routeTitle": "Routing",
+      "routeDesc": "Anfragen laufen über den lokalen Routing-Dienst von CC Switch – für nahtlosen Wechsel, Failover-Warteschlangen und Nutzungserfassung.",
+      "stackTitle": "Aggregation",
+      "stackDesc": "Für Claude Code, Codex, Antigravity und Claude Desktop direkt in den oberen Tabs auswählbar, um Modelle mehrerer Anbieter gemeinsam bereitzustellen.",
+      "unavailable": "Die aktuelle App verwendet keine Verbindungsmodi. Wählen Sie Claude Code, Codex, Gemini CLI, Grok Build, Antigravity oder Claude Desktop, um die Modus-Tabs oben anzuzeigen."
+    },
+    "shared": {
+      "title": "MCP, Skills, Plugins, Prompts & Sitzungen",
+      "body": "Auf den Seiten MCP, Skills und Prompts verwalten Sie gemeinsame Konfigurationen zentral und synchronisieren jeden Eintrag mit ausgewählten Apps. Unter „Plugins“ verwalten Sie offizielle CLI-Plugins je App, und unter „Sitzungen“ durchsuchen und setzen Sie frühere Gespräche fort."
+    },
+    "more": {
+      "title": "Optionen & Einstellungen",
+      "body": "In den „Optionen“ passen Sie allgemeine Einstellungen, Konfigurationsordner, lokales Routing, Netzwerk und Datensicherungen an.",
+      "replay": "Möchten Sie die Einführung erneut ansehen? Sie können sie jederzeit unter Optionen → Über wieder öffnen."
+    },
+    "appsPage": {
+      "title": "Apps & Seitenleiste verwalten",
+      "body": "Erkennen, installieren und aktualisieren Sie CLI-Tools hier zentral. Mit den Schaltern rechts steuern Sie die Sichtbarkeit in der Seitenleiste; installierte Zeilen lassen sich per Ziehen neu anordnen.",
+      "callout": "Oben rechts prüfen Sie auf Tool-Updates, diagnostizieren Installationskonflikte oder kopieren manuelle Installations- und Deinstallationsbefehle."
+    },
+    "usage": {
+      "title": "Nutzung & Anfragenprotokoll",
+      "body": "Filtern Sie Anfragen, Tokens, Cache-Trefferquote und Kosten nach Zeitraum, App, Anbieter oder Modell und prüfen Sie Trends, Heatmap und Detailprotokolle.",
+      "callout": "Oben rechts synchronisieren Sie Sitzungsprotokolle sofort oder öffnen über das Zahnrad Sync-Intervall, Spalten und Modellpreise."
+    },
+    "auth": {
+      "title": "Konten & Abonnements",
+      "body": "Verwalten Sie Anmeldungen und Kontingente für Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek und weitere Dienste an einem Ort.",
+      "callout": "Deaktivieren Sie das automatische Öffnen des Browsers für getrennte Browser-Profile, oder aktualisieren Sie oben rechts alle Kontingente auf einmal."
+    }
   },
   "apiKeyInput": {
     "placeholder": "API-Schlüssel eingeben",
@@ -73,8 +130,8 @@
     "fullSettingsHint": "Vollständiger Inhalt der Claude Code settings.json",
     "hideAttribution": "KI-Urheberhinweis ausblenden",
     "hideAttributionHelp": "Von Claude Code erstellte Commits und PRs enthalten keinen Co-Authored-By-Trailer und keinen Sitzungslink mehr. Global: gilt für jeden Anbieter.",
-    "enableToolSearch": "Tool Search aktivieren",
-    "enableToolSearchHelp": "Lädt MCP-Tool-Definitionen bei Bedarf, um Kontext zu sparen. Bei Drittanbieter-Endpunkten standardmäßig aus; nur aktivieren, wenn der Upstream tool_reference unterstützt. Wechselt mit dem Anbieter.",
+    "enableToolSearch": "Tool Search explizit aktivieren",
+    "enableToolSearchHelp": "Setzt ENABLE_TOOL_SEARCH für diesen Anbieter auf \"true\", damit Claude Code MCP-Tools bei Bedarf laden kann. Wenn Sie das Häkchen entfernen, gilt wieder die Standardeinstellung von Claude Code. Um die Suche auszuschalten, setzen Sie ENABLE_TOOL_SEARCH im JSON-Editor unter env auf \"false\".",
     "disableAutoUpgrade": "Automatisches Upgrade deaktivieren",
     "disableAutoUpgradeHelp": "Belässt Claude Code auf der aktuellen Version, statt es automatisch zu aktualisieren; führen Sie bei Bedarf selbst claude update aus. Global.",
     "disableArtifact": "Artifact-Tool deaktivieren",
@@ -502,7 +559,7 @@
     "tabAdvanced": "Erweitert",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Nutzen Sie GitHub-Copilot-, ChatGPT- und xAI-Abonnements als Anbieter. Der Routing-Dienst fügt deren Zugangsdaten ein, daher laufen diese Anbieter im Routing-Modus (außer bei der Bindung an die offizielle Codex-Anmeldung). Antigravity-Konten wechseln die offizielle Anmeldung von agy.",
+      "description": "Nutzen Sie GitHub-Copilot-, ChatGPT- und xAI-Abonnements als Anbieter. Der Routing-Dienst fügt deren Zugangsdaten ein, daher laufen diese Anbieter im Routing-Modus (außer bei der Bindung an die offizielle Codex-Anmeldung). Antigravity-Konten wechseln die offizielle Anmeldung von agy. Qoder-Konten wechseln die offizielle Anmeldung von Qoder CLI für die auf der Seite „Apps“ gewählte Edition.",
       "beta": "Beta"
     },
     "advanced": {
@@ -1592,6 +1649,10 @@
     "bucketEarlier": "Früher",
     "lastPrefix": "Zuletzt: {{text}}",
     "archived": "Archiviert",
+    "archiveStatus": "Archivstatus",
+    "allArchiveStates": "Alle Status",
+    "unarchived": "Nicht archiviert",
+    "noArchiveMatches": "Keine Sitzungen mit diesem Archivstatus.",
     "rowTimes": "Zuletzt aktiv {{last}} · Erstellt {{created}}",
     "resumeIn": "In {{terminal}} fortsetzen",
     "resumeInFor": "{{title}} in {{terminal}} fortsetzen",
@@ -2434,7 +2495,8 @@
       "chatgpt": "Mit einem ChatGPT-Konto anmelden",
       "github": "Mit einem GitHub-Konto anmelden",
       "xai": "Mit einem xAI-Konto anmelden",
-      "google": "Mit einem Google-Konto anmelden"
+      "google": "Mit einem Google-Konto anmelden",
+      "qoder": "Mit einem Qoder-Konto anmelden"
     },
     "versionCount": "{{domain}} · {{n}} Versionen",
     "matchedVersion": "Entspricht {{name}}",
@@ -4901,7 +4963,8 @@
       "claudeNote": " (mcpServers auf oberster Ebene)",
       "codebuddyNote": " (die erste vorhandene von .mcp.json, mcp.json, ~/.codebuddy.json)",
       "dshNote": " (in jedes initialisierte Profil geschrieben: web, desktop, headless, acp. Die Datei auf Home-Ebene ~/.dsh/cordis.patch.yml wird weder gelesen noch geschrieben; MCP-Server darin bitte dort verwalten)",
-      "ok": "Verstanden"
+      "ok": "Verstanden",
+      "qoderNote": " (mcpServers auf oberster Ebene in settings.json; China-Edition: ~/.qoder-cn/settings.json)"
     },
     "templateLabels": {
       "sequential-thinking": "Sequenzielles Denken"
@@ -5677,5 +5740,73 @@
       "switched": "Zu „{{name}}“ gewechselt. Falls Antigravity läuft, starten Sie es neu, damit die Änderung wirksam wird.",
       "switchFailed": "Antigravity-Konto konnte nicht gewechselt werden"
     }
+  },
+  "qoder": {
+    "accountCount": "Gespeicherte Konten: {{count}}",
+    "accountManagedByQoder": "Verwalten oder entfernen Sie dieses Konto im Autorisierungscenter.",
+    "addAccount": "Konto hinzufügen",
+    "addModel": "Modell hinzufügen",
+    "apiKeyHint": "Für lokale Dienste ohne Authentifizierung leer lassen. Umgebungsverweise wie ${ENV_NAME} werden unterstützt.",
+    "authType": "Authentifizierung",
+    "autoModel": "Automatisch (in Qoder integriert)",
+    "baseUrl": "API-Endpunkt",
+    "chinaEdition": "China",
+    "collectAccount": "Zu CC Switch hinzufügen",
+    "contextWindow": "Kontextfenster",
+    "currentAccount": "Angemeldet",
+    "deleteAccount": "Konto {{name}} entfernen",
+    "deleteAccountConfirm": "„{{name}}“ aus CC Switch entfernen? Gelöscht wird nur die von CC Switch gespeicherte Anmeldung; Qoder wird nicht abgemeldet. Andere Konten und Anbieterkonfigurationen bleiben erhalten.",
+    "deleteAccountTitle": "Qoder-Konto entfernen",
+    "deleteCurrentAccountConfirm": "Das aktuelle Konto „{{name}}“ aus CC Switch entfernen? Gelöscht wird nur die von CC Switch gespeicherte Anmeldung; Qoder bleibt mit diesem Konto angemeldet. Andere Konten und Anbieterkonfigurationen bleiben erhalten.",
+    "deleteProviderDescription": "„{{name}}“ und seine Modelle löschen? Ist er gerade ausgewählt, kehrt das Standardmodell zur automatischen Auswahl zurück.",
+    "deleteProviderTitle": "Anbieter löschen",
+    "deleteSessionHint": "Löschen Sie Sitzungen in Qoder CLI, damit Sitzungsstatus und Verlauf übereinstimmen.",
+    "duplicateProvider": "Diese Anbieter-ID existiert bereits",
+    "edition": "Qoder-Edition",
+    "editionHint": "Verwaltet wird die Edition {{edition}}. Die Edition wechseln Sie auf der Seite „Apps“.",
+    "editProviderTitle": "Anbieter bearbeiten",
+    "globalEdition": "International",
+    "imported": "Aktuelle benutzerdefinierte Qoder-Anbieter geladen",
+    "invalidProviderId": "Mit einem Buchstaben oder einer Ziffer beginnen und nur Buchstaben, Ziffern, Punkte, Unterstriche und Bindestriche verwenden. Reservierte Namen sind nicht erlaubt.",
+    "loggedInAs": "Angemeldet als {{name}}",
+    "loginBrowserFailed": "Der Browser konnte nicht geöffnet werden. Versuchen Sie es mit der Schaltfläche unten erneut.",
+    "loginDescription": "Speichern Sie mehrere offizielle Qoder-Konten mit jeweils eigener Anmeldung in CC Switch und wählen Sie eines aus, um die Anmeldung von Qoder CLI zu wechseln.",
+    "loginInstallRequired": "Installieren Sie diese Edition von Qoder CLI auf der Seite „Apps“ und aktualisieren Sie dann den Kontostatus.",
+    "loginNotConfirmed": "Die Qoder-Anmeldung konnte nicht bestätigt werden. Bitte erneut versuchen.",
+    "loginOpenBrowser": "Anmeldeseite öffnen",
+    "loginWaiting": "Warte auf Autorisierung im Browser…",
+    "loginWithBrowser": "Bei Qoder anmelden",
+    "manageAccounts": "Konten verwalten",
+    "maxOutputTokens": "Maximale Ausgabe-Tokens",
+    "modelId": "Modell-ID",
+    "modelName": "Anzeigename",
+    "modelNumber": "Modell {{number}}",
+    "models": "Modelle",
+    "nothingToImport": "Es sind keine benutzerdefinierten Anbieter konfiguriert. Legen Sie über „Anbieter hinzufügen“ einen an.",
+    "officialAccount": "Qoder-Konto",
+    "officialAccountCn": "Qoder-CN-Konto",
+    "protocol": "API-Protokoll",
+    "providerDefaultModel": "Standardmodell des Anbieters",
+    "providerId": "Anbieter-ID",
+    "providerName": "Anbietername",
+    "refreshAccounts": "Qoder-Konten aktualisieren",
+    "removeModel": "Modell {{number}} entfernen",
+    "saved": "Qoder-Modellkonfiguration gespeichert",
+    "selectModelAction": "Standardmodell auswählen",
+    "selectModelPlaceholder": "Modell auswählen",
+    "signedIn": "Angemeldet",
+    "signedOut": "Abgemeldet",
+    "signInAgain": "Erneut anmelden",
+    "statusFailed": "Anmeldestatus kann nicht gelesen werden",
+    "thinking": "Denkmodus",
+    "thinkingAdaptive": "Adaptiv",
+    "thinkingEnabled": "Mit Budget",
+    "thinkingOff": "Aus",
+    "tools": "Tool-Aufrufe",
+    "uncollectedLogin": "Qoder ist als {{name}} angemeldet, das Konto ist aber nicht in CC Switch gespeichert",
+    "uncollectedLoginHint": "CC Switch speichert Qoder-Anmeldungen nicht von selbst. Fügen Sie diese hinzu, um hier zwischen Konten zu wechseln.",
+    "useAccount": "Dieses Konto verwenden",
+    "useAfterSave": "Nach dem Speichern das Standardmodell dieses Anbieters verwenden",
+    "vision": "Bildeingabe"
   }
 }
