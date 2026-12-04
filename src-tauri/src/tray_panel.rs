@@ -1209,7 +1209,23 @@ mod platform {
 
     pub fn apply(window: &WebviewWindow, frame: Option<Frame>, scale: f64, _cards: Vec<CardRect>) {
         #[cfg(target_os = "linux")]
-        super::wayland_blur::apply(window, &_cards);
+        {
+            let layout_scale = window
+                .gtk_window()
+                .ok()
+                .map(|window| crate::linux_window_geometry::layout_scale(&window))
+                .unwrap_or(1.0);
+            let blur_cards: Vec<_> = _cards
+                .iter()
+                .map(|card| CardRect {
+                    x: card.x * layout_scale,
+                    y: card.y * layout_scale,
+                    width: card.width * layout_scale,
+                    height: card.height * layout_scale,
+                })
+                .collect();
+            super::wayland_blur::apply(window, &blur_cards);
+        }
         let Some(frame) = frame else {
             return;
         };
