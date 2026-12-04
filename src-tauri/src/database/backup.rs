@@ -5,6 +5,7 @@
 use super::{lock_conn, Database};
 use crate::config::get_app_config_dir;
 use crate::error::AppError;
+use crate::services::usage_timezone::UsageTimeZone;
 use chrono::{Local, Utc};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::types::ValueRef;
@@ -589,7 +590,7 @@ impl Database {
         if let Err(e) = self.cleanup_old_stream_check_logs(7) {
             log::warn!("Periodic stream_check_logs cleanup failed: {e}");
         }
-        if let Err(e) = self.rollup_and_prune(30) {
+        if let Err(e) = self.rollup_and_prune_in_tz(30, UsageTimeZone::system_default()) {
             log::warn!("Periodic rollup_and_prune failed: {e}");
         }
         // Also reclaim pages left by deletions before the last shutdown.

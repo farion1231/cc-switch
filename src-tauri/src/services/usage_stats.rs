@@ -9,13 +9,18 @@ use crate::services::sql_helpers::{
     fresh_input_sql, real_total_tokens_sql, INPUT_TOKEN_SEMANTICS_FRESH,
     INPUT_TOKEN_SEMANTICS_LEGACY, INPUT_TOKEN_SEMANTICS_TOTAL,
 };
-use chrono::{Local, NaiveDate, TimeZone, Timelike};
+use crate::services::usage_timezone::UsageTimeZone;
+use chrono::{NaiveDate, Timelike, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
 use std::str::FromStr;
 use std::sync::LazyLock;
+
+const DETAIL_TIME_BOUNDS_SQL: &str = "SELECT
+    (SELECT MIN(created_at) FROM proxy_request_logs WHERE created_at >= ?1 AND created_at <= ?2),
+    (SELECT MAX(created_at) FROM proxy_request_logs WHERE created_at >= ?1 AND created_at <= ?2)";
 
 /// 使用量汇总
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1186,21 +1191,15 @@ struct RollupDateBounds {
     is_empty: bool,
 }
 
-fn local_datetime_from_timestamp(ts: i64) -> Result<chrono::DateTime<Local>, AppError> {
-    Local
-        .timestamp_opt(ts, 0)
-        .single()
-        .ok_or_else(|| AppError::Database(format!("无法解析本地时间戳: {ts}")))
-}
-
 fn compute_rollup_date_bounds(
     start_ts: Option<i64>,
     end_ts: Option<i64>,
+    tz: &UsageTimeZone,
 ) -> Result<RollupDateBounds, AppError> {
     let start = match start_ts {
         Some(ts) => {
-            let local = local_datetime_from_timestamp(ts)?;
-            let day = local.date_naive();
+            let local = tz.naive_datetime_from_timestamp(ts)?;
+            let day = local.date();
             if local.time().num_seconds_from_midnight() == 0 {
                 Some(day.format("%Y-%m-%d").to_string())
             } else {
@@ -1213,8 +1212,8 @@ fn compute_rollup_date_bounds(
 
     let end = match end_ts {
         Some(ts) => {
-            let local = local_datetime_from_timestamp(ts)?;
-            let day = local.date_naive();
+            let local = tz.naive_datetime_from_timestamp(ts)?;
+            let day = local.date();
             if local.time().hour() == 23 && local.time().minute() == 59 {
                 Some(day.format("%Y-%m-%d").to_string())
             } else {
@@ -1249,19 +1248,6 @@ fn push_rollup_date_filters(conditions: &mut SqlWhere, column: &str, bounds: &Ro
     }
 }
 
-fn local_day_start_rfc3339(day: NaiveDate) -> String {
-    let local_midnight = day
-        .and_hms_opt(0, 0, 0)
-        .and_then(|naive| match Local.from_local_datetime(&naive) {
-            chrono::LocalResult::Single(dt) => Some(dt),
-            chrono::LocalResult::Ambiguous(earliest, _) => Some(earliest),
-            chrono::LocalResult::None => None,
-        })
-        .unwrap_or_else(Local::now);
-
-    local_midnight.to_rfc3339()
-}
-
 impl Database {
     /// 获取使用量汇总
     pub fn get_usage_summary(
@@ -1271,6 +1257,25 @@ impl Database {
         app_type: Option<&str>,
         provider_name: Option<&str>,
         model: Option<&str>,
+    ) -> Result<UsageSummary, AppError> {
+        self.get_usage_summary_in_tz(
+            start_date,
+            end_date,
+            app_type,
+            provider_name,
+            model,
+            UsageTimeZone::Local,
+        )
+    }
+
+    pub(crate) fn get_usage_summary_in_tz(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        model: Option<&str>,
+        tz: UsageTimeZone,
     ) -> Result<UsageSummary, AppError> {
         let conn = lock_conn!(self.conn);
 
@@ -1286,7 +1291,7 @@ impl Database {
         let detail_join = filter.join("l", "p");
 
         // Only include rolled-up rows for full local days that are fully covered by the range.
-        let rollup_bounds = compute_rollup_date_bounds(start_date, end_date)?;
+        let rollup_bounds = compute_rollup_date_bounds(start_date, end_date, &tz)?;
         let (rollup_where, rollup_params) =
             filter.rollup_where(&conn, &rollup_bounds)?.into_where();
         let rollup_join = filter.join("r", "p2");
@@ -1381,6 +1386,23 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<UsageSummaryByApp>, AppError> {
+        self.get_usage_summary_by_app_in_tz(
+            start_date,
+            end_date,
+            provider_name,
+            model,
+            UsageTimeZone::Local,
+        )
+    }
+
+    pub(crate) fn get_usage_summary_by_app_in_tz(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        provider_name: Option<&str>,
+        model: Option<&str>,
+        tz: UsageTimeZone,
+    ) -> Result<Vec<UsageSummaryByApp>, AppError> {
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -1394,7 +1416,7 @@ impl Database {
             .into_where();
         let detail_join = filter.join("l", "p");
 
-        let rollup_bounds = compute_rollup_date_bounds(start_date, end_date)?;
+        let rollup_bounds = compute_rollup_date_bounds(start_date, end_date, &tz)?;
         let (rollup_where, rollup_params) =
             filter.rollup_where(&conn, &rollup_bounds)?.into_where();
         let rollup_join = filter.join("r", "p2");
@@ -1508,6 +1530,25 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<DailyStats>, AppError> {
+        self.get_daily_trends_in_tz(
+            start_date,
+            end_date,
+            app_type,
+            provider_name,
+            model,
+            UsageTimeZone::Local,
+        )
+    }
+
+    pub(crate) fn get_daily_trends_in_tz(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        model: Option<&str>,
+        tz: UsageTimeZone,
+    ) -> Result<Vec<DailyStats>, AppError> {
         let conn = lock_conn!(self.conn);
         let filter = UsageFilter {
             app_type,
@@ -1516,7 +1557,7 @@ impl Database {
             pricing: OnceCell::new(),
         };
 
-        let end_ts = end_date.unwrap_or_else(|| Local::now().timestamp());
+        let end_ts = end_date.unwrap_or_else(|| Utc::now().timestamp());
         let mut start_ts = start_date.unwrap_or_else(|| end_ts - 24 * 60 * 60);
 
         if start_ts >= end_ts {
@@ -1599,8 +1640,7 @@ impl Database {
             let mut stats = Vec::with_capacity(bucket_count as usize);
             for i in 0..bucket_count {
                 let bucket_start_ts = start_ts + i * bucket_seconds;
-                let bucket_start = local_datetime_from_timestamp(bucket_start_ts)?;
-                let date = bucket_start.to_rfc3339();
+                let date = tz.timestamp_to_rfc3339(bucket_start_ts)?;
 
                 if let Some(mut stat) = map.remove(&i) {
                     stat.date = date;
@@ -1622,68 +1662,82 @@ impl Database {
             return Ok(stats);
         }
 
-        let start_day = local_datetime_from_timestamp(start_ts)?.date_naive();
-        let end_day = local_datetime_from_timestamp(end_ts)?.date_naive();
+        let start_day = tz.date_from_timestamp(start_ts)?;
+        let end_day = tz.date_from_timestamp(end_ts)?;
         let bucket_count = (end_day.signed_duration_since(start_day).num_days() + 1) as usize;
 
-        let mut extra = SqlWhere::default();
-        filter.push_to(&conn, &mut extra, "l", "p")?;
-        let (extra_filter, extra_params) = extra.into_and();
-        let detail_join = filter.join("l", "p");
-
-        let effective_filter =
-            effective_usage_log_filter_for_range(&conn, "l", Some(start_ts), Some(end_ts))?;
-        let fresh_input = fresh_input_sql("l");
-        let detail_sql = format!(
-            "SELECT
-                date(l.created_at, 'unixepoch', 'localtime') as bucket_date,
-                COUNT(*) as request_count,
-                COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
-                COALESCE(SUM({fresh_input} + l.output_tokens), 0) as total_tokens,
-                COALESCE(SUM({fresh_input}), 0) as total_input_tokens,
-                COALESCE(SUM(l.output_tokens), 0) as total_output_tokens,
-                COALESCE(SUM(l.cache_creation_tokens), 0) as total_cache_creation_tokens,
-                COALESCE(SUM(l.cache_read_tokens), 0) as total_cache_read_tokens
-            FROM proxy_request_logs l {detail_join}
-            WHERE l.created_at >= ?1 AND l.created_at <= ?2
-              AND {effective_filter} {extra_filter}
-            GROUP BY bucket_date
-            ORDER BY bucket_date ASC"
-        );
-
-        let mut detail_stmt = conn.prepare(&detail_sql)?;
-        let detail_row_mapper = |row: &rusqlite::Row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                DailyStats {
-                    date: String::new(),
-                    request_count: row.get::<_, i64>(1)? as u64,
-                    total_cost: format!("{:.6}", row.get::<_, f64>(2)?),
-                    total_tokens: row.get::<_, i64>(3)? as u64,
-                    total_input_tokens: row.get::<_, i64>(4)? as u64,
-                    total_output_tokens: row.get::<_, i64>(5)? as u64,
-                    total_cache_creation_tokens: row.get::<_, i64>(6)? as u64,
-                    total_cache_read_tokens: row.get::<_, i64>(7)? as u64,
-                },
-            ))
+        let detail_bounds = match &tz {
+            UsageTimeZone::Iana(_) => {
+                let (min_ts, max_ts): (Option<i64>, Option<i64>) =
+                    conn.query_row(DETAIL_TIME_BOUNDS_SQL, [start_ts, end_ts], |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })?;
+                min_ts.zip(max_ts)
+            }
+            UsageTimeZone::Local => Some((start_ts, end_ts)),
         };
-
         let mut map: HashMap<NaiveDate, DailyStats> = HashMap::new();
-        let mut detail_all_params: Vec<Box<dyn rusqlite::ToSql>> =
-            vec![Box::new(start_ts), Box::new(end_ts)];
-        detail_all_params.extend(extra_params);
-        let detail_param_refs: Vec<&dyn rusqlite::ToSql> =
-            detail_all_params.iter().map(|p| p.as_ref()).collect();
-        let detail_rows = detail_stmt.query_map(detail_param_refs.as_slice(), detail_row_mapper)?;
+        if let Some((min_ts, max_ts)) = detail_bounds {
+            let bucket_date = tz.sqlite_date_expr("l.created_at", min_ts, max_ts);
+            let mut extra = SqlWhere::default();
+            filter.push_to(&conn, &mut extra, "l", "p")?;
+            let (extra_filter, extra_params) = extra.into_and();
+            let detail_join = filter.join("l", "p");
 
-        for row in detail_rows {
-            let (bucket_date, stat) = row?;
-            let date = NaiveDate::parse_from_str(&bucket_date, "%Y-%m-%d")
-                .map_err(|err| AppError::Database(format!("解析趋势日期失败: {err}")))?;
-            map.insert(date, stat);
+            let effective_filter =
+                effective_usage_log_filter_for_range(&conn, "l", Some(start_ts), Some(end_ts))?;
+            let fresh_input = fresh_input_sql("l");
+            let detail_sql = format!(
+                "SELECT
+                    {bucket_date} as bucket_date,
+                    COUNT(*) as request_count,
+                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
+                    COALESCE(SUM({fresh_input} + l.output_tokens), 0) as total_tokens,
+                    COALESCE(SUM({fresh_input}), 0) as total_input_tokens,
+                    COALESCE(SUM(l.output_tokens), 0) as total_output_tokens,
+                    COALESCE(SUM(l.cache_creation_tokens), 0) as total_cache_creation_tokens,
+                    COALESCE(SUM(l.cache_read_tokens), 0) as total_cache_read_tokens
+                FROM proxy_request_logs l {detail_join}
+                WHERE l.created_at >= ?1 AND l.created_at <= ?2
+                  AND {effective_filter} {extra_filter}
+                GROUP BY bucket_date
+                ORDER BY bucket_date ASC"
+            );
+
+            let mut detail_stmt = conn.prepare(&detail_sql)?;
+            let detail_row_mapper = |row: &rusqlite::Row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    DailyStats {
+                        date: String::new(),
+                        request_count: row.get::<_, i64>(1)? as u64,
+                        total_cost: format!("{:.6}", row.get::<_, f64>(2)?),
+                        total_tokens: row.get::<_, i64>(3)? as u64,
+                        total_input_tokens: row.get::<_, i64>(4)? as u64,
+                        total_output_tokens: row.get::<_, i64>(5)? as u64,
+                        total_cache_creation_tokens: row.get::<_, i64>(6)? as u64,
+                        total_cache_read_tokens: row.get::<_, i64>(7)? as u64,
+                    },
+                ))
+            };
+
+            let mut detail_all_params: Vec<Box<dyn rusqlite::ToSql>> =
+                vec![Box::new(start_ts), Box::new(end_ts)];
+            detail_all_params.extend(extra_params);
+            let detail_param_refs: Vec<&dyn rusqlite::ToSql> =
+                detail_all_params.iter().map(|p| p.as_ref()).collect();
+            let detail_rows =
+                detail_stmt.query_map(detail_param_refs.as_slice(), detail_row_mapper)?;
+
+            for row in detail_rows {
+                let (bucket_date, stat) = row?;
+                let date = NaiveDate::parse_from_str(&bucket_date, "%Y-%m-%d")
+                    .map_err(|err| AppError::Database(format!("解析趋势日期失败: {err}")))?;
+                map.insert(date, stat);
+            }
         }
 
-        let rollup_bounds = compute_rollup_date_bounds(Some(start_ts), Some(end_ts))?;
+        let rollup_bounds = compute_rollup_date_bounds(Some(start_ts), Some(end_ts), &tz)?;
         let (rollup_where, rollup_params) =
             filter.rollup_where(&conn, &rollup_bounds)?.into_where();
         let rollup_join = filter.join("r", "p2");
@@ -1751,9 +1805,13 @@ impl Database {
         let mut stats = Vec::with_capacity(bucket_count);
         let mut current_day = start_day;
         for _ in 0..bucket_count {
-            let date = local_day_start_rfc3339(current_day);
+            let day = current_day;
+            current_day = current_day.succ_opt().unwrap_or(current_day);
+            let Some(date) = tz.day_start_rfc3339_opt(day)? else {
+                continue;
+            };
 
-            if let Some(mut stat) = map.remove(&current_day) {
+            if let Some(mut stat) = map.remove(&day) {
                 stat.date = date;
                 stats.push(stat);
             } else {
@@ -1768,8 +1826,6 @@ impl Database {
                     total_cache_read_tokens: 0,
                 });
             }
-
-            current_day = current_day.succ_opt().unwrap_or(current_day);
         }
 
         Ok(stats)
@@ -1784,6 +1840,16 @@ impl Database {
         app_type: Option<&str>,
         provider_name: Option<&str>,
         model: Option<&str>,
+    ) -> Result<Option<String>, AppError> {
+        self.get_first_usage_date_in_tz(app_type, provider_name, model, UsageTimeZone::Local)
+    }
+
+    pub(crate) fn get_first_usage_date_in_tz(
+        &self,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        model: Option<&str>,
+        tz: UsageTimeZone,
     ) -> Result<Option<String>, AppError> {
         let conn = lock_conn!(self.conn);
 
@@ -1807,7 +1873,7 @@ impl Database {
             |row| row.get(0),
         )?;
         let first_detail = first_detail_ts
-            .map(|ts| local_datetime_from_timestamp(ts).map(|dt| dt.date_naive()))
+            .map(|ts| tz.date_from_timestamp(ts))
             .transpose()?;
 
         let mut rollup = SqlWhere::default();
@@ -1844,6 +1910,25 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<ProviderStats>, AppError> {
+        self.get_provider_stats_in_tz(
+            start_date,
+            end_date,
+            app_type,
+            provider_name,
+            model,
+            UsageTimeZone::Local,
+        )
+    }
+
+    pub(crate) fn get_provider_stats_in_tz(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        model: Option<&str>,
+        tz: UsageTimeZone,
+    ) -> Result<Vec<ProviderStats>, AppError> {
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -1856,7 +1941,7 @@ impl Database {
             .detail_where(&conn, start_date, end_date)?
             .into_where();
 
-        let rollup_bounds = compute_rollup_date_bounds(start_date, end_date)?;
+        let rollup_bounds = compute_rollup_date_bounds(start_date, end_date, &tz)?;
         let (rollup_where, rollup_params) =
             filter.rollup_where(&conn, &rollup_bounds)?.into_where();
 
@@ -1999,6 +2084,25 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<ModelStats>, AppError> {
+        self.get_model_stats_in_tz(
+            start_date,
+            end_date,
+            app_type,
+            provider_name,
+            model,
+            UsageTimeZone::Local,
+        )
+    }
+
+    pub(crate) fn get_model_stats_in_tz(
+        &self,
+        start_date: Option<i64>,
+        end_date: Option<i64>,
+        app_type: Option<&str>,
+        provider_name: Option<&str>,
+        model: Option<&str>,
+        tz: UsageTimeZone,
+    ) -> Result<Vec<ModelStats>, AppError> {
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -2012,7 +2116,7 @@ impl Database {
             .into_where();
         let detail_join = filter.join("l", "p");
 
-        let rollup_bounds = compute_rollup_date_bounds(start_date, end_date)?;
+        let rollup_bounds = compute_rollup_date_bounds(start_date, end_date, &tz)?;
         let (rollup_where, rollup_params) =
             filter.rollup_where(&conn, &rollup_bounds)?.into_where();
         let rollup_join = filter.join("r", "p2");

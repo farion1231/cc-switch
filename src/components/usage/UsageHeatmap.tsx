@@ -32,7 +32,7 @@ import type { UsageMetric } from "./rememberedChoice";
 
 const WEEKS = 53;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** 后端 `rollup_and_prune(30)` 会在 30 天后合并原始请求明细并仅保留每日汇总 */
+/** 后端定时归档会在 30 天后合并原始请求明细并仅保留每日汇总 */
 export const HEATMAP_RAW_RETENTION_DAYS = 30;
 /** 0 档用底色，1–4 档是 --heat-1…4（与趋势图同一色相，色阶在 index.css 按深浅色分别定） */
 const LEVELS = [0, 1, 2, 3, 4];

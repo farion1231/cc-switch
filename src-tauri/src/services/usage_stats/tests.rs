@@ -1,4 +1,5 @@
 use super::*;
+use chrono::{Local, TimeZone};
 
 fn local_ts(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> i64 {
     match Local.with_ymd_and_hms(year, month, day, hour, minute, second) {
@@ -5385,6 +5386,300 @@ fn pricing_snapshot_matches_sql_and_refreshes_after_mutations() -> Result<(), Ap
             .unwrap()
             .0,
         "9"
+    );
+    Ok(())
+}
+
+fn usage_test_timestamp(value: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .unwrap()
+        .timestamp()
+}
+
+fn insert_timed_usage_logs(db: &Database, records: &[(&str, i64)]) -> Result<(), AppError> {
+    let conn = lock_conn!(db.conn);
+    for (time, tokens) in records {
+        insert_usage_log(
+            &conn,
+            time,
+            "claude",
+            "p1",
+            "claude-3",
+            "proxy",
+            usage_test_timestamp(time),
+            *tokens,
+            0,
+            0,
+            0,
+            200,
+            "0.01",
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn taipei_week_and_today_agree_while_los_angeles_splits_the_same_records() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    insert_timed_usage_logs(
+        &db,
+        &[
+            ("2026-12-04T00:00:00+08:00", 11),
+            ("2026-12-04T02:00:00+08:00", 23),
+            ("2026-12-04T15:59:59+08:00", 31),
+            ("2026-12-04T16:00:00+08:00", 47),
+            ("2026-12-04T19:00:00+08:00", 53),
+        ],
+    )?;
+
+    let taipei = UsageTimeZone::Iana(jiff::tz::TimeZone::get("Asia/Taipei").unwrap());
+    let los_angeles = UsageTimeZone::Iana(jiff::tz::TimeZone::get("America/Los_Angeles").unwrap());
+    let start = Some(usage_test_timestamp("2026-11-28T00:00:00+08:00"));
+    let today = Some(usage_test_timestamp("2026-12-04T00:00:00+08:00"));
+    let end = Some(usage_test_timestamp("2026-12-04T19:00:00+08:00"));
+
+    let week = db.get_daily_trends_in_tz(start, end, None, None, None, taipei.clone())?;
+    assert_eq!(week.len(), 7);
+    assert!(week[..6].iter().all(|day| day.total_tokens == 0));
+    assert_eq!(week[6].date, "2026-12-04T00:00:00+08:00");
+    assert_eq!(week[6].total_tokens, 165);
+    let summary = db.get_usage_summary_in_tz(today, end, None, None, None, taipei.clone())?;
+    let hours = db.get_daily_trends_in_tz(today, end, None, None, None, taipei.clone())?;
+    assert_eq!(hours[0].date, week[6].date);
+    assert_eq!(week[6].total_tokens, summary.real_total_tokens);
+    assert_eq!(
+        week[6].total_tokens,
+        hours.iter().map(|hour| hour.total_tokens).sum::<u64>()
+    );
+
+    let week = db.get_daily_trends_in_tz(start, end, None, None, None, los_angeles)?;
+    assert_eq!(week.len(), 8);
+    assert_eq!(week[6].date, "2026-12-03T00:00:00-08:00");
+    assert_eq!(week[6].total_tokens, 65);
+    assert_eq!(week[7].date, "2026-12-04T00:00:00-08:00");
+    assert_eq!(week[7].total_tokens, 100);
+    Ok(())
+}
+
+#[test]
+fn taipei_rollup_day_is_included_in_all_aggregates() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    lock_conn!(db.conn).execute(
+        "INSERT INTO usage_daily_rollups (
+            date, app_type, provider_id, model, request_count, success_count,
+            input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+            total_cost_usd, avg_latency_ms
+         ) VALUES ('2026-10-15', 'claude', 'p1', 'claude-3', 7, 7, 100, 25, 0, 0, '0.07', 100)",
+        [],
+    )?;
+    let tz = UsageTimeZone::Iana(jiff::tz::TimeZone::get("Asia/Taipei").unwrap());
+    let start = Some(usage_test_timestamp("2026-10-15T00:00:00+08:00"));
+    let end = Some(usage_test_timestamp("2026-10-15T23:59:59+08:00"));
+    assert_eq!(
+        db.get_usage_summary_in_tz(start, end, None, None, None, tz.clone())?
+            .total_requests,
+        7
+    );
+    assert_eq!(
+        db.get_usage_summary_by_app_in_tz(start, end, None, None, tz.clone())?[0]
+            .summary
+            .total_requests,
+        7
+    );
+    assert_eq!(
+        db.get_provider_stats_in_tz(start, end, None, None, None, tz.clone())?[0].request_count,
+        7
+    );
+    assert_eq!(
+        db.get_model_stats_in_tz(start, end, None, None, None, tz.clone())?[0].request_count,
+        7
+    );
+
+    let previous_day = Some(usage_test_timestamp("2026-10-14T00:00:00+08:00"));
+    let trends = db.get_daily_trends_in_tz(previous_day, end, None, None, None, tz.clone())?;
+    assert_eq!(trends.len(), 2);
+    assert_eq!(trends[0].request_count, 0);
+    assert_eq!(trends[1].date, "2026-10-15T00:00:00+08:00");
+    assert_eq!(trends[1].request_count, 7);
+    assert_eq!(trends[1].total_tokens, 125);
+    Ok(())
+}
+
+#[test]
+fn first_usage_date_uses_the_requested_time_zone() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    insert_timed_usage_logs(&db, &[("2026-12-04T02:00:00+08:00", 10)])?;
+    for (zone, date) in [
+        ("Asia/Taipei", "2026-12-04"),
+        ("America/Los_Angeles", "2026-12-03"),
+    ] {
+        let first = db.get_first_usage_date_in_tz(
+            None,
+            None,
+            None,
+            UsageTimeZone::Iana(jiff::tz::TimeZone::get(zone).unwrap()),
+        )?;
+        assert_eq!(first.as_deref(), Some(date));
+    }
+    Ok(())
+}
+
+#[test]
+fn daily_trends_group_both_repeated_hours_into_the_fall_back_day() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    insert_timed_usage_logs(
+        &db,
+        &[
+            ("2026-10-31T23:59:59-07:00", 10),
+            ("2026-11-01T00:00:00-07:00", 20),
+            ("2026-11-01T01:30:00-07:00", 30),
+            ("2026-11-01T01:30:00-08:00", 40),
+            ("2026-11-01T23:59:59-08:00", 50),
+            ("2026-11-02T00:00:00-08:00", 60),
+        ],
+    )?;
+    let tz = UsageTimeZone::Iana(jiff::tz::TimeZone::get("America/Los_Angeles").unwrap());
+    let start = Some(usage_test_timestamp("2026-10-31T00:00:00-07:00"));
+    let end = Some(usage_test_timestamp("2026-11-02T23:59:59-08:00"));
+    let stats = db.get_daily_trends_in_tz(start, end, None, None, None, tz.clone())?;
+    assert_eq!(
+        stats
+            .iter()
+            .map(|day| (day.date.as_str(), day.total_tokens))
+            .collect::<Vec<_>>(),
+        [
+            ("2026-10-31T00:00:00-07:00", 10),
+            ("2026-11-01T00:00:00-07:00", 140),
+            ("2026-11-02T00:00:00-08:00", 60),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn updated_time_zone_rules_keep_full_day_rollups_and_detail_in_the_same_day() -> Result<(), AppError>
+{
+    // Model a rule update that postpones the end of DST until December.
+    // This fixture is independent of the host's installed tzdb version.
+    let tz = UsageTimeZone::Iana(jiff::tz::TimeZone::posix("CST5CDT,M3.2.0/0,M12.2.0/0").unwrap());
+    let start = Some(usage_test_timestamp("2026-12-04T00:00:00-04:00"));
+    let end = Some(usage_test_timestamp("2026-12-04T23:59:59-04:00"));
+    let bounds = compute_rollup_date_bounds(start, end, &tz)?;
+    assert_eq!(bounds.start.as_deref(), Some("2026-12-04"));
+    assert_eq!(bounds.end.as_deref(), Some("2026-12-04"));
+    assert!(
+        !bounds.is_empty,
+        "Use the loaded time zone rules for full-day rollup boundaries"
+    );
+
+    let db = Database::memory()?;
+    insert_timed_usage_logs(&db, &[("2026-12-04T00:30:00-04:00", 100)])?;
+    lock_conn!(db.conn).execute(
+        "INSERT INTO usage_daily_rollups (
+            date, app_type, provider_id, model, request_count, success_count,
+            input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+            total_cost_usd, avg_latency_ms
+         ) VALUES ('2026-12-04', 'claude', 'p1', 'claude-3', 7, 7, 100, 25, 0, 0, '0.07', 100)",
+        [],
+    )?;
+    assert_eq!(
+        db.get_usage_summary_in_tz(start, end, None, None, None, tz.clone())?
+            .total_requests,
+        8
+    );
+    assert_eq!(
+        db.get_usage_summary_by_app_in_tz(start, end, None, None, tz.clone())?[0]
+            .summary
+            .total_requests,
+        8
+    );
+    assert_eq!(
+        db.get_provider_stats_in_tz(start, end, None, None, None, tz.clone())?[0].request_count,
+        8
+    );
+    assert_eq!(
+        db.get_model_stats_in_tz(start, end, None, None, None, tz.clone())?[0].request_count,
+        8
+    );
+
+    let previous_day = Some(usage_test_timestamp("2026-12-03T00:00:00-04:00"));
+    let trends = db.get_daily_trends_in_tz(previous_day, end, None, None, None, tz)?;
+    assert_eq!(trends.len(), 2);
+    assert_eq!(trends[1].date, "2026-12-04T00:00:00-04:00");
+    assert_eq!(trends[1].request_count, 8);
+    assert_eq!(trends[1].total_tokens, 225);
+    Ok(())
+}
+
+#[test]
+fn detail_time_bounds_use_two_index_endpoint_lookups() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    let plan = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {DETAIL_TIME_BOUNDS_SQL}"))?
+        .query_map([100, 200], |row| row.get::<_, String>(3))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        plan.iter()
+            .filter(|step| step.contains(
+                "SEARCH proxy_request_logs USING COVERING INDEX idx_request_logs_created_at"
+            ))
+            .count(),
+        2,
+        "Keep MIN and MAX in separate indexed scalar subqueries: {plan:?}"
+    );
+
+    // QUERY PLAN alone also labels the old interval scan as SEARCH.
+    let instructions = conn
+        .prepare(&format!("EXPLAIN {DETAIL_TIME_BOUNDS_SQL}"))?
+        .query_map([100, 200], |row| {
+            Ok((row.get::<_, String>(1)?, row.get::<_, i64>(3)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let aggregates = instructions
+        .iter()
+        .enumerate()
+        .filter(|(_, (opcode, _))| opcode == "AggStep")
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    assert_eq!(aggregates.len(), 2);
+    for i in aggregates {
+        assert_eq!(
+            instructions[i + 1].0,
+            "Goto",
+            "Use SQLite's MIN/MAX endpoint optimization: {instructions:?}"
+        );
+        assert!(instructions[i + 1].1 > (i + 2) as i64);
+    }
+    Ok(())
+}
+
+#[test]
+fn daily_trends_skip_nonexistent_calendar_days_and_keep_both_adjacent_days() -> Result<(), AppError>
+{
+    let db = Database::memory()?;
+    insert_timed_usage_logs(
+        &db,
+        &[
+            ("2011-12-29T00:00:00-10:00", 10),
+            ("2011-12-29T23:59:59-10:00", 20),
+            ("2011-12-31T00:00:00+14:00", 30),
+            ("2011-12-31T23:59:59+14:00", 40),
+        ],
+    )?;
+    let tz = UsageTimeZone::Iana(jiff::tz::TimeZone::get("Pacific/Apia").unwrap());
+    let start = Some(usage_test_timestamp("2011-12-29T00:00:00-10:00"));
+    let end = Some(usage_test_timestamp("2011-12-31T23:59:59+14:00"));
+    let stats = db.get_daily_trends_in_tz(start, end, None, None, None, tz)?;
+    assert_eq!(
+        stats
+            .iter()
+            .map(|day| (day.date.as_str(), day.request_count, day.total_tokens))
+            .collect::<Vec<_>>(),
+        [
+            ("2011-12-29T00:00:00-10:00", 2, 30),
+            ("2011-12-31T00:00:00+14:00", 2, 70),
+        ]
     );
     Ok(())
 }
