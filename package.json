@@ -14,7 +14,9 @@
     "format:check": "prettier --check \"src/**/*.{js,jsx,ts,tsx,css,json}\" \"tests/**/*.{ts,tsx}\"",
     "knip": "knip",
     "test:unit": "vitest run",
-    "test:unit:watch": "vitest watch"
+    "test:unit:watch": "vitest watch",
+    "test:session:codex": "node scripts/test-session-handoff-codex.mjs",
+    "test:session:claude": "node scripts/test-session-handoff-claude.mjs"
   },
   "keywords": [],
   "author": "Jason Young",

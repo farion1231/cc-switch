@@ -799,6 +799,7 @@ describe("WebdavSyncSection", () => {
       ["https://cos.ap-guangzhou.myqcloud.com", "s3-cos"],
       ["https://obs.cn-north-4.myhuaweicloud.com", "s3-obs"],
       ["https://minio.internal:9000", "s3-custom"],
+      ["https://storage.googleapis.com", "s3-gcs"],
     ])("restores the preset for %s", (endpoint, expected) => {
       renderSection(undefined, { ...baseS3Config, endpoint });
 

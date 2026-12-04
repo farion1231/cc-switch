@@ -318,6 +318,44 @@ pub async fn get_bytes(
     Ok(Some((bytes, etag)))
 }
 
+/// List direct child file names without fetching any object bodies.
+pub(crate) async fn list_file_names(
+    url: &str,
+    auth: &WebDavAuth,
+    max: usize,
+) -> Result<Vec<String>, AppError> {
+    let response = apply_auth(
+        http_client::get()
+            .request(method_propfind(), url)
+            .header("Depth", "1")
+            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
+        auth,
+    )
+    .send()
+    .await
+    .map_err(|e| {
+        webdav_transport_error("webdav.list_failed", "列举目录", "list directory", url, e)
+    })?;
+    if response.status() == StatusCode::NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    if !response.status().is_success() {
+        return Err(webdav_status_error("PROPFIND", response.status(), url));
+    }
+    let mut bytes = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| {
+            webdav_transport_error("webdav.list_failed", "列举目录", "list directory", url, e)
+        })?;
+        if bytes.len() + chunk.len() > 1024 * 1024 {
+            return Err(response_too_large_error(url, 1024 * 1024));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    crate::services::session_sync::listing::names(&bytes, b"href", None, max)
+}
+
 /// HEAD request to retrieve the ETag. Returns `None` on 404.
 pub async fn head_etag(url: &str, auth: &WebDavAuth) -> Result<Option<String>, AppError> {
     let client = http_client::get();

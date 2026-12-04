@@ -890,6 +890,8 @@
     "s3Sync": {
       "presets": {
         "label": "サービス",
+        "gcs": "Google Cloud Storage",
+        "gcsHint": "相互運用用 HMAC キー、エンドポイント storage.googleapis.com、リージョン auto を使用します。",
         "awsS3": "AWS S3",
         "awsS3Hint": "IAM Access Keyを使用。s3:PutObject/GetObject/HeadObject権限が必要です。Region例: us-east-1, ap-northeast-1",
         "minio": "MinIO",
@@ -5808,5 +5810,25 @@
     "useAccount": "このアカウントを使用",
     "useAfterSave": "Use this provider’s default model after saving",
     "vision": "画像入力"
+  },
+  "sessionCloud": {
+    "title": "セッションのクラウド同期",
+    "description": "別のパソコンで Codex と Claude Code のセッションを確認し、再開します。",
+    "setup": "保存済みの WebDAV または S3 設定とクラウド暗号化キーを使用します。会話にはコードや秘密情報が含まれる場合があります。プロジェクトファイルと認証情報は転送しません。",
+    "enable": "セッション同期を有効にする",
+    "storage": "ストレージ",
+    "autoUpload": "新しいセッションの版を自動アップロード",
+    "autoHelp": "完了したセッションを毎分確認します。無効にするとバックグラウンドの検索とアップロードを停止します。",
+    "localSession": "ローカルセッションを選択",
+    "upload": "アップロード",
+    "refresh": "クラウドのセッションを更新",
+    "empty": "更新すると保存済みのセッションが表示されます。",
+    "view": "表示",
+    "restore": "復元",
+    "chooseProject": "ローカルのプロジェクトフォルダーを選択",
+    "uploaded": "アップロードしました。別の端末で更新してください。",
+    "restored": "新しいセッションとして復元しました。一覧から開いて再開できます。",
+    "working": "処理中…",
+    "conflict": "複数の版があります。すべて保持しています。"
   }
 }
