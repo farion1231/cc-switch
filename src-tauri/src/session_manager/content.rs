@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::model::{ContentRef, ImageRef, ImageSource};
-use super::providers::{hermes, opencode};
+use super::providers::{codearts, hermes, opencode};
 use super::{canonicalize_existing_path, provider_roots};
 
 /// 单次读取的全文上限
@@ -109,6 +109,11 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
             opencode::parse_sqlite_source(source_path),
             &crate::opencode_config::get_opencode_db_path(),
         )?,
+        "codearts" if source_path.starts_with("sqlite:") => validate_sqlite_source_any(
+            source_path,
+            opencode::parse_sqlite_source(source_path),
+            &codearts::database_paths(),
+        )?,
         "hermes" if source_path.starts_with("sqlite:") => validate_sqlite_source(
             source_path,
             hermes::parse_sqlite_source(source_path),
@@ -175,6 +180,24 @@ pub(super) fn resolve_under_roots(
         "Session source path is outside provider roots: {}",
         source.display()
     ))
+}
+
+fn validate_sqlite_source_any(
+    raw: &str,
+    parsed: Option<(PathBuf, String)>,
+    expected_dbs: &[PathBuf],
+) -> Result<SourceLocation, String> {
+    let (db, session_id) = parsed.ok_or_else(|| format!("Invalid SQLite session source: {raw}"))?;
+    let db = canonicalize_existing_path(&db, "session database")?;
+    for expected_db in expected_dbs {
+        let Ok(expected) = canonicalize_existing_path(expected_db, "session database") else {
+            continue;
+        };
+        if db == expected {
+            return Ok(SourceLocation::Sqlite { db, session_id });
+        }
+    }
+    Err("Session database is not one of the provider's databases".to_string())
 }
 
 fn validate_sqlite_source(
@@ -457,7 +480,7 @@ fn pretty_json(value: &Value) -> Result<String, String> {
 /// 各 provider 允许回取的 (表, 列)；id 与 session_id 用参数绑定，确保只能读本会话的行
 fn sqlite_allowed(provider_id: &str, table: &str, column: &str) -> bool {
     let (tables, columns): (&[&str], &[&str]) = match provider_id {
-        "opencode" => (
+        "opencode" | "codearts" => (
             &["part", "message", "session_message", "session_part"],
             &["data", "content"],
         ),
@@ -683,12 +706,14 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
     }
 
     use super::providers::{
-        claude, codex, gemini, grokbuild, hermes, kimi, mcode, omp, openclaw, opencode, pi,
+        claude, codearts, codex, gemini, grokbuild, hermes, kimi, mcode, omp, openclaw, opencode,
+        pi,
     };
     let sessions = match source.provider_id.as_str() {
         "codex" => codex::scan_sessions(),
         "claude" => claude::scan_sessions(),
         "opencode" => opencode::scan_sessions(),
+        "codearts" => codearts::scan_sessions(),
         "openclaw" => openclaw::scan_sessions(),
         "gemini" => gemini::scan_sessions(),
         "grokbuild" => grokbuild::scan_sessions(),

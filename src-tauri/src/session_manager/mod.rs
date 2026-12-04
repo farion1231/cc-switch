@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 // 其余模型类型从 `session_manager::model` 引用
 pub use model::SessionMessage;
 use providers::{
-    agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, mcode, omp,
-    openclaw, opencode, pi, qoder, workbuddy, zcode,
+    agy, claude, codearts, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, mcode,
+    omp, openclaw, opencode, pi, qoder, workbuddy, zcode,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,10 +97,11 @@ pub(crate) struct SessionScan {
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
     use providers::utils::ScanStatus;
     type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 18] = [
+    let scanners: [(&str, Scanner); 19] = [
         ("codex", codex::scan_sessions_with_status),
         ("claude", claude::scan_sessions_with_status),
         ("opencode", opencode::scan_sessions_with_status),
+        ("codearts", codearts::scan_sessions_with_status),
         ("openclaw", openclaw::scan_sessions_with_status),
         ("gemini", gemini::scan_sessions_with_status),
         ("hermes", hermes::scan_sessions_with_status),
@@ -160,6 +161,10 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
         return mcode::load_messages(source_path);
     }
     // SQLite sessions use a "sqlite:" prefixed source_path
+    if provider_id == "codearts" {
+        let source = content::validate_source(provider_id, source_path)?;
+        return opencode::load_messages_sqlite(&source.load_path());
+    }
     if provider_id == "opencode" && source_path.starts_with("sqlite:") {
         return opencode::load_messages_sqlite(source_path);
     }
@@ -254,6 +259,9 @@ fn delete_session_source(
             "Delete this session in WorkBuddy to keep its session list and history consistent"
                 .into(),
         );
+    }
+    if provider_id == "codearts" {
+        return Err("Manage this session in CodeArts Agent".into());
     }
     if provider_id == "codebuddy" {
         return Err(
