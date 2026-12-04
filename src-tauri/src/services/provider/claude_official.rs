@@ -78,7 +78,7 @@ pub fn with_login_switch<R>(
 
 /// 换掉登录之前默认槽位里是什么：切换的后续步骤失败时用来换回去。
 enum PreviousLogin {
-    /// 原来的号和它被收回到的目录
+    /// 原来的号和它被收回到的目录（账号目录，或没收录的号的暂存槽位）
     Account {
         account: String,
         dir: std::path::PathBuf,
@@ -146,9 +146,7 @@ fn restore_login(previous: PreviousLogin) -> bool {
     }
     let data_dir = crate::config::get_app_config_dir();
     let result = with_snapshot_ctx(&data_dir, |ctx| match &previous {
-        PreviousLogin::Account { account, dir } => {
-            snapshot::check_out(ctx, account, dir).map(|_| ())
-        }
+        PreviousLogin::Account { account, dir } => snapshot::check_back(ctx, account, dir),
         PreviousLogin::Empty { target, dir } => snapshot::vacate(ctx, target, dir),
     });
     match result {
@@ -188,7 +186,9 @@ pub fn recover_login_switch(db: &Database) {
     if !pointer_matches && snapshot::is_live(&journal.target) {
         log::info!("[ClaudeAccount] 上次切换没来得及更新卡片，把登录换回原来的号");
         let previous = match journal.before_owner {
+            // 原来的号不是账号时在它的暂存槽位里
             Some(account) => claude_account::config_dir_on_disk(&data_dir, &account)
+                .or_else(|| snapshot::stashed_dir(&data_dir, &account))
                 .map(|dir| PreviousLogin::Account { account, dir }),
             None => Some(PreviousLogin::Empty {
                 target: journal.target,
@@ -229,8 +229,7 @@ fn pointer_account(db: &Database) -> Option<String> {
     let current =
         crate::mode::current::provider_for(db, &app, crate::mode::current::Purpose::Direct)
             .ok()??;
-    let providers = db.get_all_providers(&app).ok()?;
-    bound_account(providers.get(&current)?)
+    bound_account(&db.get_provider_by_id(&current, &app).ok()??)
 }
 
 /// 账号在默认槽位、要用默认目录开终端时：Claude Code 现在用的必须是官方卡，否则
@@ -241,7 +240,7 @@ pub fn ensure_default_terminal_is_official(db: &Database) -> Result<(), AppError
         None
     } else {
         crate::mode::current::provider_for(db, &app, crate::mode::current::Purpose::Direct)?
-            .and_then(|id| db.get_all_providers(&app).ok()?.get(&id).cloned())
+            .and_then(|id| db.get_provider_by_id(&id, &app).ok()?)
     };
     if in_use.as_ref().is_some_and(is_official) {
         return Ok(());
@@ -266,7 +265,6 @@ fn with_snapshot_ctx<R>(
         default: snapshot::store::Slot::default_slot(),
         store: store.as_ref(),
         accounts: &accounts,
-        adopter: &accounts,
     })
 }
 
@@ -289,19 +287,18 @@ pub async fn refresh_live_after_account_change(
     let Some(current) = current else {
         return Ok(());
     };
-    let providers = state
+    let Some(provider) = state
         .db
-        .get_all_providers(&app)
-        .map_err(|error| error.to_string())?;
-    let Some(provider) = providers.get(&current) else {
+        .get_provider_by_id(&current, &app)
+        .map_err(|error| error.to_string())?
+    else {
         return Ok(());
     };
-    if !is_official(provider) {
+    if !is_official(&provider) {
         return Ok(());
     }
     // 可能要等 Claude Code 的锁、访问钥匙串：别占着异步线程
     let db = state.db.clone();
-    let provider = provider.clone();
     tokio::task::spawn_blocking(move || {
         super::claude_direct::reapply(db.as_ref(), Some(&provider), &provider).map(|_| ())
     })
