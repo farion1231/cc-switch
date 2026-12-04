@@ -70,11 +70,10 @@ function DshBalance({
   const { t } = useTranslation();
   const wallets = status.wallets.map(formatWallet).join(" · ");
   const bonus = status.bonusWallets.map(formatWallet).join(" · ");
-  // 右边让出倒计时格（52）和间距（8），和别的账号「剩余 xx%」那一格右对齐
-  const cell = "me-[60px] self-end text-caption tabular-nums";
+  const cell = "max-w-[220px] truncate text-caption tabular-nums";
   return (
     <>
-      <div className="auth-quota-col flex shrink-0 flex-col justify-center gap-0.5">
+      <div className="flex min-w-0 shrink-0 flex-col items-end justify-center gap-0.5 text-end">
         {status.error ? (
           <span className={`${cell} text-fg-3`}>
             {t("dsh.account.balanceFailed")}
@@ -307,7 +306,10 @@ export function DshAccountCard({ status }: { status: DshAccountStatus }) {
   }
   const balance = status.wallets.map(formatWallet).join(" · ");
   return (
-    <div className="group relative rounded-panel border border-border bg-surface transition-[border-color,box-shadow,background-color] duration-150 hover:border-border-strong hover:shadow-v7-sm">
+    <div
+      data-tour="provider-card"
+      className="group relative rounded-panel border border-border bg-surface transition-[border-color,box-shadow,background-color] duration-150 hover:border-border-strong hover:shadow-v7-sm"
+    >
       <div className="flex min-h-[58px] items-center gap-3 py-2.5 pe-3 ps-2">
         <span className="w-4 shrink-0" />
         <ProviderIconBox

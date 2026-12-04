@@ -10,6 +10,7 @@
 
 use super::{
     browser_guard,
+    copilot_auto_session::AutoSessionManager,
     failover_switch::FailoverSwitchManager,
     handlers,
     log_codes::srv as log_srv,
@@ -26,7 +27,7 @@ use axum::{
     Router,
 };
 use hyper_util::rt::TokioIo;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use tokio::sync::{oneshot, RwLock};
 use tokio::task::JoinHandle;
@@ -46,6 +47,8 @@ pub struct ProxyState {
     pub gemini_shadow: Arc<GeminiShadowStore>,
     /// Codex Chat bridge history，用于恢复 previous_response_id 指向的 tool call
     pub codex_chat_history: Arc<CodexChatHistoryStore>,
+    /// Copilot Auto 会话管理器，跨请求复用 /auto 选模结果与 token
+    pub copilot_auto_sessions: Arc<AutoSessionManager>,
     /// AppHandle，用于发射事件和更新托盘菜单
     pub app_handle: Option<tauri::AppHandle>,
     /// 故障转移切换管理器
@@ -89,6 +92,7 @@ impl ProxyServer {
             provider_router,
             gemini_shadow: Arc::new(GeminiShadowStore::default()),
             codex_chat_history: Arc::new(CodexChatHistoryStore::default()),
+            copilot_auto_sessions: Arc::new(AutoSessionManager::default()),
             app_handle,
             failover_manager,
         };
@@ -107,10 +111,7 @@ impl ProxyServer {
             return Err(ProxyError::AlreadyRunning);
         }
 
-        let addr: SocketAddr =
-            format!("{}:{}", self.config.listen_address, self.config.listen_port)
-                .parse()
-                .map_err(|e| ProxyError::BindFailed(format!("无效的地址: {e}")))?;
+        let addr = listen_socket_addr(&self.config.listen_address, self.config.listen_port)?;
 
         // 创建关闭通道
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -129,8 +130,12 @@ impl ProxyServer {
 
         log::info!("[{}] 代理服务器启动于 {local_addr}", log_srv::STARTED);
 
-        // 更新全局代理端口，用于系统代理检测
+        // 更新全局代理端口，用于系统代理检测；并登记活跃监听器以阻止内部请求回打自身代理
         crate::proxy::http_client::set_proxy_port(actual_port);
+        let active_listener_guard = crate::proxy::http_client::register_active_proxy_listener(
+            self.config.listen_address.clone(),
+            actual_port,
+        );
 
         // 保存关闭句柄
         *self.shutdown_tx.write().await = Some(shutdown_tx);
@@ -149,11 +154,12 @@ impl ProxyServer {
         // 开启 preserve_header_case 以捕获客户端请求头的原始大小写
         let state = self.state.clone();
         let handle = tokio::spawn(async move {
+            let _active_listener_guard = active_listener_guard;
             let mut shutdown_rx = shutdown_rx;
             loop {
                 tokio::select! {
                     result = listener.accept() => {
-                        let (stream, _remote_addr) = match result {
+                        let (stream, remote_addr) = match result {
                             Ok(v) => v,
                             Err(e) => {
                                 log::error!("[{SRV}] accept 失败: {e}", SRV = log_srv::ACCEPT_ERR);
@@ -164,6 +170,11 @@ impl ProxyServer {
 
                         let app = app.clone();
                         tokio::spawn(async move {
+                            let conn_addrs = browser_guard::ConnectionAddrs {
+                                remote: remote_addr,
+                                local: stream.local_addr().ok(),
+                            };
+
                             // Peek raw TCP bytes to capture original header casing
                             // before hyper parses (and lowercases) the header names.
                             let original_cases = {
@@ -194,6 +205,7 @@ impl ProxyServer {
 
                                     // Insert our own header case map alongside hyper's internal one
                                     parts.extensions.insert(cases);
+                                    parts.extensions.insert(conn_addrs);
 
                                     let body = axum::body::Body::new(body);
                                     let axum_req = http::Request::from_parts(parts, body);
@@ -421,8 +433,12 @@ impl ProxyServer {
             .route("/gemini/v1beta/*path", any(handlers::handle_gemini))
             // Gemini 的 GA 版本也叫 /v1，给原 SDK 留一条出口
             .route("/gemini/v1/*path", any(handlers::handle_gemini))
+            // Antigravity 路由模式：网关地址指向 `<代理>/agy`，genai 走 `/v1beta/...`，
+            // openai 走 `/v1/...`，供应商和 Gemini CLI 各管各的。
+            .route("/agy/v1beta/*path", any(handlers::handle_agy))
+            .route("/agy/v1/*path", any(handlers::handle_agy))
             // 提高默认请求体大小限制（避免 413 Payload Too Large）
-            .layer(DefaultBodyLimit::max(200 * 1024 * 1024))
+            .layer(DefaultBodyLimit::max(handlers::MAX_REQUEST_BODY_BYTES))
             // 拒绝网页发来的请求（最外层，读请求体之前）：见 browser_guard
             .layer(middleware::from_fn_with_state(
                 self.state.clone(),
@@ -446,6 +462,40 @@ impl ProxyServer {
             .update_app_configs(app_type, config)
             .await;
     }
+
+    pub async fn forget_circuit_breakers(
+        &self,
+        app_type: &crate::app_config::AppType,
+        provider_id: Option<&str>,
+    ) {
+        self.state
+            .provider_router
+            .forget(app_type, provider_id)
+            .await;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn provider_router(&self) -> Arc<ProviderRouter> {
+        self.state.provider_router.clone()
+    }
+}
+
+/// 监听地址 + 端口拼成 SocketAddr。不能拼字符串再 parse：裸 IPv6（`::1`）拼出来是
+/// `::1:15721`，`SocketAddr` 只认 `[::1]:15721`（#9743）。方括号写法也收；`localhost`
+/// 是旧库可能留下的值，按 IPv4 回环处理（设置页保存时也是这么改写的）。
+fn listen_socket_addr(listen_address: &str, port: u16) -> Result<SocketAddr, ProxyError> {
+    let host = listen_address.trim();
+    let host = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    let ip = if host.eq_ignore_ascii_case("localhost") {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        host.parse::<IpAddr>()
+            .map_err(|e| ProxyError::BindFailed(format!("无效的地址: {e}")))?
+    };
+    Ok(SocketAddr::new(ip, port))
 }
 
 #[cfg(test)]
@@ -485,6 +535,47 @@ mod tests {
             0,
             "listener socket is inheritable"
         );
+    }
+
+    #[test]
+    fn listen_address_accepts_bare_and_bracketed_ipv6() {
+        for (input, expected) in [
+            ("127.0.0.1", "127.0.0.1:15721"),
+            ("0.0.0.0", "0.0.0.0:15721"),
+            ("::1", "[::1]:15721"),
+            ("[::1]", "[::1]:15721"),
+            ("::", "[::]:15721"),
+            (" ::1 ", "[::1]:15721"),
+            ("localhost", "127.0.0.1:15721"),
+        ] {
+            let addr = listen_socket_addr(input, 15721).expect(input);
+            assert_eq!(addr.to_string(), expected, "{input}");
+        }
+        for input in ["", "not-an-ip", "[::1", "::1:15721", "999.0.0.1"] {
+            assert!(listen_socket_addr(input, 15721).is_err(), "{input}");
+        }
+    }
+
+    /// IPv6 回环上能起服务；本机没有 IPv6 时跳过。
+    #[tokio::test]
+    async fn proxy_starts_on_ipv6_loopback() {
+        if std::net::TcpListener::bind("[::1]:0").is_err() {
+            return;
+        }
+        let db = Arc::new(Database::memory().expect("memory database"));
+        let proxy = ProxyServer::new(
+            ProxyConfig {
+                listen_address: "::1".to_string(),
+                listen_port: 0,
+                ..ProxyConfig::default()
+            },
+            db,
+            None,
+        );
+        let info = proxy.start().await.expect("start proxy on ::1");
+        assert_ne!(info.port, 0);
+        std::net::TcpStream::connect(("::1", info.port)).expect("connect to [::1]");
+        proxy.stop().await.expect("stop test proxy");
     }
 
     /// Codex 内置的 openai 先用 WebSocket 连 Responses：握手回 426 它才立刻改走 HTTP。
@@ -580,6 +671,58 @@ mod tests {
         assert_eq!(desktop.status(), StatusCode::UNAUTHORIZED);
 
         proxy.stop().await.expect("stop test proxy");
+    }
+
+    /// 即使代理监听在 0.0.0.0，来自本机回环的 DNS 重绑定请求仍必须被 Host 规则拦截。
+    #[tokio::test]
+    async fn wildcard_listener_still_rejects_loopback_dns_rebinding() {
+        let db = Arc::new(Database::memory().expect("memory database"));
+        let proxy = ProxyServer::new(
+            ProxyConfig {
+                listen_address: "0.0.0.0".to_string(),
+                listen_port: 0,
+                ..ProxyConfig::default()
+            },
+            db,
+            None,
+        );
+        let info = proxy.start().await.expect("start wildcard proxy");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let rebinding = client
+            .get(format!("http://127.0.0.1:{}/status", info.port))
+            .header(header::HOST, format!("rebind.evil.example:{}", info.port))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            rebinding.status(),
+            StatusCode::FORBIDDEN,
+            "0.0.0.0 listener must still reject DNS rebinding Host headers from loopback peers"
+        );
+
+        let local_cli = client
+            .get(format!("http://127.0.0.1:{}/health", info.port))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(local_cli.status(), StatusCode::OK);
+
+        // Reuse the pooled keep-alive connection from the same reqwest::Client to verify
+        // ConnectionAddrs remains attached across subsequent requests on the same TCP stream.
+        let keep_alive_rebinding = client
+            .get(format!("http://127.0.0.1:{}/status", info.port))
+            .header(header::HOST, format!("rebind.evil.example:{}", info.port))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            keep_alive_rebinding.status(),
+            StatusCode::FORBIDDEN,
+            "keep-alive connection reuse on 0.0.0.0 listener must still reject DNS rebinding Host headers"
+        );
+
+        proxy.stop().await.expect("stop wildcard proxy");
     }
 
     /// Regression for #3787: a provider accidentally pointing at the proxy must
@@ -1364,9 +1507,14 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
 
     #[tokio::test]
     async fn alpha_search_routes_forward_to_canonical_upstream() {
+        if !crate::sync_utils::in_isolated_process(
+            "proxy::server::tests::alpha_search_routes_forward_to_canonical_upstream",
+        ) {
+            return;
+        }
         let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
         let mock_app = Router::new().route(
-            "/v1/alpha/search",
+            "/*path",
             post({
                 let captured = captured.clone();
                 move |request: axum::extract::Request| {
@@ -1389,6 +1537,14 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
                                 .map(ToString::to_string),
                             body: serde_json::from_slice(&body).expect("parse mock request body"),
                         });
+
+                        if parts.uri.path() == "/other/v1/alpha/search" {
+                            return (
+                                StatusCode::NOT_FOUND,
+                                HeaderMap::new(),
+                                r#"{"error":{"message":"Search endpoint unavailable"}}"#,
+                            );
+                        }
 
                         let mut headers = HeaderMap::new();
                         headers.insert(
@@ -1524,11 +1680,89 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
             r#"{"encrypted_output":"ciphertext"}"#
         );
 
+        use crate::live::engine::DeviceStore;
+        use crate::mode::state::{self, Mode};
+
+        for (id, base_path, secret) in [
+            ("agentbridge", "/v1", "bridge-secret"),
+            ("other", "/other/v1", "other-secret"),
+        ] {
+            let provider = Provider::with_id(
+                id.to_string(),
+                id.to_string(),
+                json!({
+                    "base_url": format!("http://{mock_addr}{base_path}"),
+                    "auth": {"OPENAI_API_KEY": secret}
+                }),
+                None,
+            );
+            db.save_provider(&AppType::Codex, &provider)
+                .expect("save Stack provider");
+        }
+        state::update(&DeviceStore::for_device(), |live| {
+            let codex = live.apps.entry("codex".to_string()).or_default();
+            codex.mode = Some(Mode::Proxy);
+            codex.proxy_route = Some(provider.id.clone());
+            codex.stack.enabled = true;
+            for id in ["agentbridge", "other"] {
+                codex.stack.members.push(id.to_string());
+                codex.stack.keys.insert(id.to_string(), id.to_string());
+            }
+        })
+        .expect("enable test Stack");
+
+        let stack_cases = [
+            (
+                "ccs-agentbridge/gpt-6.2-sol",
+                "gpt-6.2-sol",
+                "/v1/alpha/search",
+                "bridge-secret",
+                StatusCode::ACCEPTED,
+            ),
+            (
+                "ccs-other/other-model",
+                "other-model",
+                "/other/v1/alpha/search",
+                "other-secret",
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                "gpt-5.6-sol",
+                "gpt-5.6-sol",
+                "/v1/alpha/search",
+                "upstream-secret",
+                StatusCode::ACCEPTED,
+            ),
+        ];
+        for (model, _, _, _, expected_status) in stack_cases {
+            let response = client
+                .post(format!(
+                    "http://127.0.0.1:{}/v1/alpha/search",
+                    proxy_info.port
+                ))
+                .header(header::AUTHORIZATION, "Bearer client-secret")
+                .json(&json!({"model": model, "commands": {"search_query": [{"q": "test"}]}}))
+                .send()
+                .await
+                .expect("send Stack alpha search request");
+            assert_eq!(response.status(), expected_status, "model {model}");
+        }
+
         proxy.stop().await.expect("stop test proxy");
         mock_handle.abort();
 
         let captured = captured.lock().await;
-        assert_eq!(captured.len(), aliases.len() + 1);
+        assert_eq!(captured.len(), aliases.len() + 1 + stack_cases.len());
+        for (request, (_, model, path, secret, _)) in
+            captured[aliases.len() + 1..].iter().zip(stack_cases)
+        {
+            assert_eq!(request.path_and_query, path);
+            assert_eq!(
+                request.authorization.as_deref(),
+                Some(format!("Bearer {secret}").as_str())
+            );
+            assert_eq!(request.body["model"], model);
+        }
         for (index, request) in captured.iter().take(aliases.len()).enumerate() {
             assert_eq!(
                 request.path_and_query,
@@ -1543,7 +1777,7 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
             assert_eq!(request.body["commands"]["search_query"][0]["q"], "test");
         }
 
-        let full_url_request = captured.last().expect("full URL request captured");
+        let full_url_request = &captured[aliases.len()];
         assert_eq!(
             full_url_request.path_and_query,
             "/v1/alpha/search?api-version=test&client_version=0.144.6"

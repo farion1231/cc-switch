@@ -1,13 +1,21 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ClaudeDesktopProviderForm } from "@/components/providers/forms/ClaudeDesktopProviderForm";
+import type { ProviderMeta } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const authState = vi.hoisted(() => ({
   codexReauthRequired: false,
+  copilotAuthenticated: false,
 }));
 const toastMocks = vi.hoisted(() => ({
   error: vi.fn(),
@@ -37,8 +45,16 @@ vi.mock("@/components/providers/forms/hooks", async (importOriginal) => {
   return {
     ...actual,
     useCopilotAuth: () => ({
-      isAuthenticated: false,
-      accounts: [],
+      isAuthenticated: authState.copilotAuthenticated,
+      accounts: authState.copilotAuthenticated
+        ? [
+            {
+              id: "copilot-default",
+              login: "copilot-user",
+              is_default: true,
+            },
+          ]
+        : [],
     }),
     useCodexOauth: () => ({
       isAuthenticated: true,
@@ -98,6 +114,7 @@ function renderForm(
 describe("ClaudeDesktopProviderForm", () => {
   beforeEach(() => {
     authState.codexReauthRequired = false;
+    authState.copilotAuthenticated = false;
     toastMocks.error.mockReset();
     modelFetchMocks.fetchCodexOauthModels.mockReset();
   });
@@ -511,6 +528,64 @@ describe("ClaudeDesktopProviderForm", () => {
     expect(document.activeElement).toBe(currentInput);
   });
 
+  // #6308: 菜单显示名是用户手输的中文，走输入法合成。合成期间任何父级回写都会
+  // 替换掉浏览器自己管理的候选区。#6333 为 Hermes / OpenClaw 的同类行做了修复，
+  // 这个编辑器此前仍是原生受控输入。
+  it("模型映射的菜单显示名在输入法提交前不写回路由状态", async () => {
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Proxy Provider",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.example.com",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "proxy",
+          claudeDesktopModelRoutes: {
+            "claude-old": {
+              model: "upstream-old",
+            },
+          },
+        },
+      },
+      onSubmit,
+    );
+
+    const input = screen.getAllByPlaceholderText(
+      "DeepSeek V4 Pro",
+    )[0] as HTMLInputElement;
+    input.focus();
+
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "深度求索" } });
+
+    // 候选文本留在本地草稿里，输入框既不被重建也不丢焦点。
+    expect(input).toHaveValue("深度求索");
+    expect(document.activeElement).toBe(input);
+
+    fireEvent.compositionEnd(input, {
+      data: "深度求索 V4 Pro",
+      target: { value: "深度求索 V4 Pro" },
+    });
+
+    expect(screen.getAllByPlaceholderText("DeepSeek V4 Pro")[0]).toHaveValue(
+      "深度求索 V4 Pro",
+    );
+
+    // 显示值对不足以说明问题：原生受控输入没有 compositionend 处理器，界面上留着
+    // 合成后的文本，写进路由的却仍是合成中途那半截。所以要断言落库的值。
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(
+      onSubmit.mock.calls[0][0].meta.claudeDesktopModelRoutes["claude-sonnet-5"]
+        .labelOverride,
+    ).toBe("深度求索 V4 Pro");
+  });
+
   it("代理模式始终渲染 Sonnet / Opus / Fable / Haiku 四档（即使只配了一档）", () => {
     renderForm({
       name: "Proxy Provider",
@@ -789,5 +864,262 @@ describe("ClaudeDesktopProviderForm", () => {
       ),
     );
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("a Copilot route can be set to the virtual model while other roles stay concrete, saving without strategy meta", async () => {
+    authState.copilotAuthenticated = true;
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Copilot Provider",
+        category: "third_party",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.individual.githubcopilot.com",
+            ANTHROPIC_AUTH_TOKEN: "copilot-placeholder",
+          },
+        },
+        meta: {
+          providerType: "github_copilot",
+          claudeDesktopMode: "proxy",
+          claudeDesktopModelRoutes: {
+            "claude-sonnet-5": { model: "gpt-4o" },
+          },
+        },
+      },
+      onSubmit,
+    );
+
+    expect(screen.getByText("模型角色")).toBeVisible();
+    const modelInputs = screen.getAllByPlaceholderText(/deepseek-v4/);
+    fireEvent.change(modelInputs[0], {
+      target: { value: "copilot-fusion-auto" },
+    });
+    fireEvent.change(modelInputs[1], { target: { value: "gpt-4o" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+
+    const saved = onSubmit.mock.calls[0][0];
+    expect(
+      Object.keys((saved.meta ?? {}) as Record<string, unknown>),
+    ).not.toContain("copilotModelSelection");
+    expect(
+      saved.meta?.claudeDesktopModelRoutes?.["claude-sonnet-5"]?.model,
+    ).toBe("copilot-fusion-auto");
+    expect(saved.meta?.claudeDesktopModelRoutes?.["claude-opus-5"]?.model).toBe(
+      "gpt-4o",
+    );
+  });
+
+  it("does not list Auto until the Copilot account catalogue advertises it", async () => {
+    authState.copilotAuthenticated = true;
+    renderForm({
+      name: "Copilot Provider",
+      category: "third_party",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://api.individual.githubcopilot.com",
+          ANTHROPIC_AUTH_TOKEN: "copilot-placeholder",
+        },
+      },
+      meta: {
+        providerType: "github_copilot",
+        claudeDesktopMode: "proxy",
+        claudeDesktopModelRoutes: {
+          "claude-sonnet-5": { model: "gpt-4o" },
+        },
+      },
+    });
+
+    const modelInputs = screen.getAllByPlaceholderText(/deepseek-v4/);
+    expect(
+      within(modelInputs[0].parentElement as HTMLElement).queryByRole(
+        "button",
+        {
+          name: "Select model",
+        },
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("legacy fusion strategy meta is inert: the route table shows the saved virtual rows and saving keeps them", async () => {
+    authState.copilotAuthenticated = true;
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Copilot Provider",
+        category: "third_party",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://api.individual.githubcopilot.com",
+            ANTHROPIC_AUTH_TOKEN: "copilot-placeholder",
+          },
+        },
+        meta: {
+          providerType: "github_copilot",
+          copilotModelSelection: "fusion",
+          claudeDesktopMode: "proxy",
+          claudeDesktopModelRoutes: {
+            "claude-sonnet-5": { model: "copilot-fusion-auto" },
+            "claude-opus-5": { model: "copilot-fusion-auto" },
+          },
+          copilotSavedFixedDesktopRoutes: {
+            "claude-sonnet-5": { model: "persisted-fixed-sonnet" },
+          },
+        } as unknown as ProviderMeta,
+      },
+      onSubmit,
+    );
+
+    // 旧版策略选择器已不存在，路由表直接可见，虚拟行照常显示。
+    expect(screen.queryByRole("combobox", { name: "模型选择策略" })).toBeNull();
+    expect(screen.getByText("模型角色")).toBeVisible();
+    expect(screen.getAllByDisplayValue("copilot-fusion-auto").length).toBe(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+
+    const saved = onSubmit.mock.calls[0][0];
+    expect(
+      saved.meta?.claudeDesktopModelRoutes?.["claude-sonnet-5"]?.model,
+    ).toBe("copilot-fusion-auto");
+    expect(saved.meta?.claudeDesktopModelRoutes?.["claude-opus-5"]?.model).toBe(
+      "copilot-fusion-auto",
+    );
+  });
+  it("模型映射模式下显示「完整 URL」开关并随保存写入 meta（#8393）", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Zhipu Proxy Provider",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/paas/v4",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "proxy",
+          apiFormat: "openai_chat",
+          claudeDesktopModelRoutes: {
+            "claude-sonnet-5": { model: "glm-4.6" },
+          },
+        },
+      },
+      onSubmit,
+    );
+
+    const toggle = screen.getByRole("switch", { name: "完整 URL" });
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0].meta.isFullUrl).toBe(true);
+  });
+
+  it("已有的完整 URL 标记在编辑时回显为开启（#8393）", () => {
+    renderForm({
+      name: "Proxy Provider",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/paas/v4",
+          ANTHROPIC_AUTH_TOKEN: "sk-test",
+        },
+      },
+      meta: {
+        claudeDesktopMode: "proxy",
+        apiFormat: "openai_chat",
+        isFullUrl: true,
+        claudeDesktopModelRoutes: {
+          "claude-sonnet-5": { model: "glm-4.6" },
+        },
+      },
+    });
+
+    expect(screen.getByRole("switch", { name: "完整 URL" })).toBeChecked();
+  });
+
+  it("直连模式不显示「完整 URL」开关（#8393）", () => {
+    renderForm({
+      name: "Direct Provider",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://api.example.com",
+          ANTHROPIC_AUTH_TOKEN: "sk-test",
+        },
+      },
+      meta: {
+        claudeDesktopMode: "direct",
+        isFullUrl: true,
+        claudeDesktopModelRoutes: {
+          "claude-sonnet-5": { model: "claude-sonnet-5" },
+        },
+      },
+    });
+
+    expect(
+      screen.queryByRole("switch", { name: "完整 URL" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("托管 OAuth 供应商不显示「完整 URL」开关（#8393）", () => {
+    renderForm({
+      name: "Codex OAuth Provider",
+      category: "third_party",
+      settingsConfig: { env: {} },
+      meta: {
+        providerType: "codex_oauth",
+        authBinding: {
+          source: "managed_account",
+          authProvider: "codex_oauth",
+          accountId: "acct-managed",
+        },
+        claudeDesktopMode: "proxy",
+        claudeDesktopModelRoutes: {
+          "claude-sonnet-5": { model: "upstream-model" },
+        },
+      },
+    });
+
+    expect(
+      screen.queryByRole("switch", { name: "完整 URL" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("从模型映射切回直连时清掉完整 URL 标记（#8393）", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    renderForm(
+      {
+        name: "Proxy Provider",
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/paas/v4",
+            ANTHROPIC_AUTH_TOKEN: "sk-test",
+          },
+        },
+        meta: {
+          claudeDesktopMode: "proxy",
+          apiFormat: "openai_chat",
+          isFullUrl: true,
+          claudeDesktopModelRoutes: {
+            "claude-sonnet-5": { model: "glm-4.6" },
+          },
+        },
+      },
+      onSubmit,
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "接入方式" }));
+    await user.click(await screen.findByRole("option", { name: "直连" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0].meta.isFullUrl).toBeUndefined();
   });
 });

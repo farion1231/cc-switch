@@ -4,7 +4,7 @@ import {
   extractCodexBaseUrl,
   extractCodexModelName,
   extractCodexWireApi,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
 
 const expectedChatPresets = new Map<
   string,
@@ -113,6 +113,17 @@ const expectedChatPresets = new Map<
         "kimi-k3.1-pro": 1048576,
         "deepseek-v4.1-flash": 1048576,
         "mimo-v2.6-pro": 1048576,
+      },
+    },
+  ],
+  [
+    "Gemini",
+    {
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/v1/",
+      contextWindows: {
+        "gemini-4-carbon": 1048576,
+        "gemini-4-hydrogen": 1048576,
+        "gemini-4-neon": 1048576,
       },
     },
   ],
@@ -259,8 +270,8 @@ describe("Codex Chat provider presets", () => {
         {
           baseUrl: "https://api.minimax.cn/v1",
           contextWindows: {
-            "MiniMax-M3": 1000000,
             "MiniMax-M3.1-Flash": 1000000,
+            "MiniMax-M4": 1000000,
           },
         },
       ],
@@ -268,8 +279,8 @@ describe("Codex Chat provider presets", () => {
         "MiniMax en",
         {
           contextWindows: {
-            "MiniMax-M3": 1000000,
             "MiniMax-M3.1-Flash": 1000000,
+            "MiniMax-M4": 1000000,
           },
         },
       ],

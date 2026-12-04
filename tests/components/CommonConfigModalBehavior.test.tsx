@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import CodexConfigEditor from "@/components/providers/forms/CodexConfigEditor";
 import GeminiConfigEditor from "@/components/providers/forms/GeminiConfigEditor";
+import { AgyConfigEditor } from "@/components/providers/forms/AgyConfigEditor";
 
 vi.mock("@/components/common/FullScreenPanel", () => ({
   FullScreenPanel: ({
@@ -114,25 +115,9 @@ describe("Common config modals", () => {
   });
 });
 
-it("describes the Antigravity launcher instead of Gemini CLI global files", () => {
-  render(
-    <GeminiConfigEditor
-      isAgy
-      envValue=""
-      configValue="{}"
-      onEnvChange={vi.fn()}
-      onConfigChange={vi.fn()}
-      envError=""
-      configError=""
-    />,
-  );
-  for (const key of [
-    "keyFieldsHint",
-    "envFile",
-    "envFileHint",
-    "configJson",
-    "configJsonHint",
-  ]) {
+it("describes Antigravity's config.json instead of Gemini CLI global files", () => {
+  render(<AgyConfigEditor value="{}" onChange={vi.fn()} />);
+  for (const key of ["keyFieldsHint", "configJson"]) {
     expect(screen.getByText(`provider.form.agy.${key}`)).toBeInTheDocument();
   }
   expect(screen.queryByText(/Gemini CLI/)).not.toBeInTheDocument();

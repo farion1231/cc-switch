@@ -1,8 +1,5 @@
-#![allow(non_snake_case)]
-
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_opener::OpenerExt;
 
 use crate::app_config::AppType;
 use crate::codex_config;
@@ -114,13 +111,7 @@ pub async fn get_config_status(
                 path,
             })
         }
-        AppType::Agy => {
-            let dir = crate::agy_config::agy_dir();
-            Ok(ConfigStatus {
-                exists: crate::agy_config::settings_path().exists(),
-                path: dir.to_string_lossy().into_owned(),
-            })
-        }
+        AppType::Agy => Ok(crate::agy_config::config_status()),
         AppType::Omp => {
             let config_path = crate::omp_config::get_omp_models_path()?;
             let path = crate::omp_config::get_omp_agent_dir()?
@@ -144,7 +135,37 @@ pub async fn get_config_status(
                 .to_string_lossy()
                 .into_owned(),
         }),
+        AppType::Codebuddy => Ok(ConfigStatus {
+            exists: crate::codebuddy_config::config_path().exists()
+                || crate::codebuddy_config::settings_path().exists(),
+            path: crate::codebuddy_config::data_dir()
+                .to_string_lossy()
+                .into_owned(),
+        }),
+        AppType::Qoder => {
+            let directory = crate::qoder_config::data_dir(crate::qoder_config::current_edition());
+            Ok(ConfigStatus {
+                exists: directory.join("settings.json").exists(),
+                path: directory.to_string_lossy().into_owned(),
+            })
+        }
+        AppType::ZCode => {
+            let provider_config = crate::zcode_config::get_zcode_provider_config_path();
+            Ok(ConfigStatus {
+                exists: provider_config.exists(),
+                path: crate::zcode_config::get_zcode_dir()
+                    .to_string_lossy()
+                    .into_owned(),
+            })
+        }
     }
+}
+
+#[tauri::command]
+pub async fn get_agy_desktop_status() -> Result<crate::agy_config::AgyDesktopStatus, String> {
+    tokio::task::spawn_blocking(crate::agy_config::desktop_status)
+        .await
+        .map_err(|e| format!("检测 Antigravity 桌面应用失败: {e}"))
 }
 
 #[tauri::command]
@@ -171,9 +192,12 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
             .parent()
             .unwrap()
             .to_path_buf(),
-        AppType::Agy => crate::agy_config::agy_dir(),
+        AppType::Agy => crate::agy_config::effective_config_dir(),
         AppType::Copilot => crate::copilot_config::copilot_dir(),
         AppType::WorkBuddy => crate::workbuddy_config::data_dir(),
+        AppType::Codebuddy => crate::codebuddy_config::data_dir(),
+        AppType::ZCode => crate::zcode_config::get_zcode_dir(),
+        AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
     };
 
     Ok(dir)
@@ -187,9 +211,7 @@ pub async fn open_config_folder(handle: AppHandle, app: String) -> Result<bool, 
         std::fs::create_dir_all(&config_dir).map_err(|e| format!("创建目录失败: {e}"))?;
     }
 
-    handle
-        .opener()
-        .open_path(config_dir.to_string_lossy().to_string(), None::<String>)
+    crate::host_open::open_path(&handle, &config_dir)
         .map_err(|e| format!("打开文件夹失败: {e}"))?;
 
     Ok(true)
@@ -234,9 +256,7 @@ pub async fn open_app_config_folder(handle: AppHandle) -> Result<bool, String> {
         std::fs::create_dir_all(&config_dir).map_err(|e| format!("创建目录失败: {e}"))?;
     }
 
-    handle
-        .opener()
-        .open_path(config_dir.to_string_lossy().to_string(), None::<String>)
+    crate::host_open::open_path(&handle, &config_dir)
         .map_err(|e| format!("打开文件夹失败: {e}"))?;
 
     Ok(true)
