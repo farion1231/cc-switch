@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { FormProvider, useForm } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
@@ -68,6 +69,90 @@ const DRAG_HANDLE = /^(provider\.dragHandle|拖拽排序)$/;
 
 const rows = (...models: string[]) =>
   models.map((model, i) => ({ rowId: `r${i}`, model }));
+
+describe("per-model capabilities", () => {
+  // jsdom 没有 scrollIntoView，Radix 下拉打开时会调。
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it.each(["auto", "openai_chat", "openai_responses"] as const)(
+    "hides unsupported Fast and Lite for Copilot %s",
+    (copilotApiFormat) => {
+      render(
+        <Harness
+          {...makeProps({
+            isCopilotPreset: true,
+            copilotApiFormat,
+            apiFormat: "openai_responses",
+            catalogModels: [{ model: "model-1", fast: true, lite: true }],
+          })}
+        />,
+      );
+      expect(screen.queryByRole("combobox", { name: "Fast" })).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Lite" })).toBeNull();
+    },
+  );
+  it("shows stored Fast and Lite and updates the selected row", async () => {
+    const user = userEvent.setup();
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [{ model: "model-1", fast: true, lite: true }],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    expect(screen.getByRole("combobox", { name: "Fast" })).toHaveTextContent(
+      "开启",
+    );
+    await user.click(screen.getByRole("combobox", { name: "Lite" }));
+    await user.click(await screen.findByRole("option", { name: "关闭" }));
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ model: "model-1", fast: true, lite: false }),
+      ]),
+    );
+  });
+
+  it("says the default is off and resets overrides", async () => {
+    const user = userEvent.setup();
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [{ model: "model-1" }],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    const fast = screen.getByRole("combobox", { name: "Fast" });
+    const lite = screen.getByRole("combobox", { name: "Lite" });
+    expect(fast).toHaveTextContent("默认（关）");
+    expect(lite).toHaveTextContent("默认（关）");
+    expect(
+      screen.queryByRole("switch", { name: /保留官方 Fast 档/ }),
+    ).toBeNull();
+
+    const choose = async (box: HTMLElement, option: string) => {
+      await user.click(box);
+      await user.click(await screen.findByRole("option", { name: option }));
+    };
+    await choose(fast, "开启");
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ fast: true })]),
+    );
+    await choose(fast, "默认（关）");
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ fast: undefined })]),
+    );
+    await choose(lite, "开启");
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ lite: true })]),
+    );
+  });
+});
 
 describe("reorderCatalogRows", () => {
   it("makes the row moved to the top the new default model", () => {
