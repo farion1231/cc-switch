@@ -194,11 +194,11 @@ fn local_protection_preserves_rules_across_restores_and_prompt_operations() {
         "unreadable policy must fail closed"
     );
     assert!(
-        PromptService::delete_prompt(&state, AppType::Claude, "remote").is_err(),
+        PromptService::delete_prompt(&state, AppType::Codex, "remote").is_err(),
         "unreadable policy must also fail closed on delete_prompt"
     );
-    let claude_prompts = state.db.get_prompts(&AppType::Claude).unwrap();
-    assert!(claude_prompts.contains_key("remote"));
+    let codex_prompts = state.db.get_prompts(&AppType::Codex).unwrap();
+    assert!(codex_prompts.contains_key("remote"));
     assert_eq!(fs::read(&claude).unwrap(), before);
     fs::remove_file(&policy).unwrap();
     println!("Claude/Codex: protected restores and edits preserved local rules; unprotected restores still work; device-policy persistence, independent app switches and malformed-policy safety passed.");
