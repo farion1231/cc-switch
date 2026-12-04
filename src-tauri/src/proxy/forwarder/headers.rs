@@ -505,6 +505,10 @@ impl OutboundHeaderPlan<'_> {
                 continue;
             }
 
+            if key_str == "x-openai-actor-authorization" && value == "local-image-extension" {
+                continue;
+            }
+
             // Anthropic conversion drops the Codex fingerprint; Routing and Stack
             // requests to other third-party upstreams drop only ChatGPT account
             // identity, preserving session headers used for cache affinity.

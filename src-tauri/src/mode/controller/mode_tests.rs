@@ -4934,7 +4934,13 @@ async fn check_codex_proxy_compaction_preference(name: &str, capability: Option<
                 proxy["experimental_bearer_token"].as_str(),
                 Some("sk-relay")
             );
-            assert!(proxy.get("http_headers").is_none());
+            let headers = proxy["http_headers"].as_table().unwrap();
+            assert_eq!(headers.len(), 1);
+            assert_eq!(
+                headers["x-openai-actor-authorization"].as_str(),
+                Some("local-image-extension")
+            );
+            assert_eq!(doc["features"]["image_generation"].as_bool(), Some(true));
             assert!(proxy
                 .get("capabilities")
                 .and_then(|v| v.get("external_web_access"))

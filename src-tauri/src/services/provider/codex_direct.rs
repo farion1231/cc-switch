@@ -740,6 +740,12 @@ pub(crate) fn plan(
         }
     };
 
+    if matches!(target, Target::Proxy { .. }) {
+        let image_feature = vec!["features".to_string(), "image_generation".to_string()];
+        nested.retain(|(path, _)| path != &image_feature);
+        nested.push((image_feature, TomlValue::from(true)));
+    }
+
     let stack = match target {
         Target::Proxy { stack, .. } => *stack,
         Target::Direct(_) => &[],

@@ -61,6 +61,8 @@ async-stream = "0.3"
 bytes = "1.5"
 prost = "0.14"
 axum = "0.7"
+multer = "3"
+tokio-tungstenite = "0.28"
 tower = "0.4"
 hyper = { version = "1.0", features = ["full"] }
 hyper-util = { version = "0.1", features = ["tokio", "http1", "client-legacy"] }
