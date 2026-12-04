@@ -8846,6 +8846,19 @@ impl ProviderService {
         {
             crate::provider::parse_billing_multiplier(raw).map_err(AppError::InvalidInput)?;
         }
+        if let Some(crate::provider::OutboundProxy::Custom { url }) = provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.outbound_proxy.as_ref())
+        {
+            let url = url.trim();
+            if url.is_empty() {
+                return Err(AppError::InvalidInput(
+                    "Outbound proxy URL is required".into(),
+                ));
+            }
+            crate::proxy::http_client::validate_proxy(Some(url)).map_err(AppError::InvalidInput)?;
+        }
         icon::validate_icon(provider.icon.as_deref())?;
         match app_type {
             AppType::Claude => {
