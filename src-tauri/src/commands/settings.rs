@@ -83,6 +83,24 @@ fn reproject_qoder_edition(state: &crate::store::AppState) {
     }
 }
 
+/// 尽力而为：切换 WorkBuddy 版本后把已开启的 MCP、Skills、提示词重新写进选中版本的目录。
+fn reproject_workbuddy_edition(state: &crate::store::AppState) {
+    if let Err(err) = crate::mcp::workbuddy::sync_enabled(state) {
+        log::warn!("切换 WorkBuddy 版本后写入 MCP 失败: {err}");
+    }
+    if let Err(err) = crate::services::SkillService::sync_to_app(
+        &state.db,
+        &crate::app_config::AppType::WorkBuddy,
+    ) {
+        log::warn!("切换 WorkBuddy 版本后写入 Skills 失败: {err:#}");
+    }
+    if let Err(err) =
+        crate::services::PromptService::sync_to_live(state, crate::app_config::AppType::WorkBuddy)
+    {
+        log::warn!("切换 WorkBuddy 版本后写入提示词失败: {err}");
+    }
+}
+
 #[tauri::command]
 pub async fn get_settings() -> Result<crate::settings::AppSettings, String> {
     Ok(crate::settings::get_settings_for_frontend())
@@ -117,6 +135,8 @@ pub async fn save_settings(
         != existing.preserve_codex_official_auth_on_switch;
     let qoder_edition_changed =
         crate::qoder_config::edition_for(&merged) != crate::qoder_config::edition_for(&existing);
+    let workbuddy_edition_changed = crate::workbuddy_config::edition_for(&merged)
+        != crate::workbuddy_config::edition_for(&existing);
     let next_copilot_vscode = merged.copilot_vscode.clone();
     let previous_copilot_vscode = existing.copilot_vscode.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -129,9 +149,12 @@ pub async fn save_settings(
     .await
     .map_err(|error| format!("Settings save task failed: {error}"))??;
 
-    // Qoder 只写选中的那个版本：换了版本就把 MCP、Skills、提示词重新写进新版本的目录。
+    // Qoder / WorkBuddy 只写选中的那个版本：换了版本就把 MCP、Skills、提示词重新写进新版本的目录。
     if qoder_edition_changed {
         reproject_qoder_edition(state.inner());
+    }
+    if workbuddy_edition_changed {
+        reproject_workbuddy_edition(state.inner());
     }
 
     // 原生托盘菜单 / 托盘面板当场切换，不用重启。

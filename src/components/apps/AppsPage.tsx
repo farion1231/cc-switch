@@ -51,6 +51,11 @@ import type { VisibleApps } from "@/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { useSettings } from "@/hooks/useSettings";
 import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
+import {
+  workbuddyAppName,
+  workbuddyEdition,
+  type WorkBuddyEdition,
+} from "@/config/workbuddy";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { isUpdateAvailable } from "@/lib/version";
 import { cn } from "@/lib/utils";
@@ -247,18 +252,58 @@ export function AppsPage() {
       />
     </div>
   );
+  const wbEdition = workbuddyEdition(settings, i18n.language);
+  const [savingWorkBuddyEdition, setSavingWorkBuddyEdition] = useState(false);
+  const changeWorkBuddyEdition = async (next: WorkBuddyEdition) => {
+    if (!settings || savingWorkBuddyEdition || next === wbEdition) return;
+    const previous = settings.workbuddyEdition;
+    setSavingWorkBuddyEdition(true);
+    updateSettings({ workbuddyEdition: next });
+    try {
+      await autoSaveSettings({ workbuddyEdition: next });
+    } catch {
+      updateSettings({ workbuddyEdition: previous });
+    } finally {
+      setSavingWorkBuddyEdition(false);
+    }
+  };
+  const workbuddyEditionSubRow = (
+    <div className="ms-9 mt-2">
+      <SegmentedControl
+        size="sm"
+        aria-label={t("workbuddy.edition")}
+        className="w-[260px] max-w-full [&>button]:flex-1"
+        value={wbEdition}
+        onValueChange={(next) => void changeWorkBuddyEdition(next)}
+        items={(["global", "cn"] as const).map((value) => ({
+          value,
+          label: t(
+            value === "cn"
+              ? "workbuddy.chinaEdition"
+              : "workbuddy.globalEdition",
+          ),
+          disabled: !settings || savingWorkBuddyEdition,
+        }))}
+      />
+    </div>
+  );
   const tableRef = useRef<HTMLDivElement>(null);
   const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
     queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
     queryFn: () => providersApi.getClaudeDesktopStatus(),
     staleTime: 30_000,
   });
+  const workbuddyStatusEnabled = Boolean(settings) && !savingWorkBuddyEdition;
   const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
     useQuery({
-      queryKey: ["config-status", "workbuddy"],
+      queryKey: ["config-status", "workbuddy", wbEdition],
       queryFn: () => settingsApi.getConfigStatus("workbuddy"),
+      enabled: workbuddyStatusEnabled,
       staleTime: 30_000,
     });
+  const activeWorkbuddyStatus = workbuddyStatusEnabled
+    ? workbuddyStatus
+    : undefined;
   // ZCode 是桌面应用，自己负责更新；用配置目录在不在判断「装没装」
   const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
     queryKey: ["config-status", "zcode"],
@@ -283,7 +328,9 @@ export function AppsPage() {
     }
     // WorkBuddy 同样没有命令可探，按配置目录（~/.workbuddy）在不在判断
     if (row.kind === "workbuddy") {
-      return isWorkbuddyStatusPending ? null : Boolean(workbuddyStatus?.exists);
+      return !workbuddyStatusEnabled || isWorkbuddyStatusPending
+        ? null
+        : Boolean(activeWorkbuddyStatus?.exists);
     }
     if (row.kind === "zcode") {
       return isZcodeStatusPending ? null : Boolean(zcodeStatus?.exists);
@@ -537,18 +584,19 @@ export function AppsPage() {
       <AppRow
         key="workbuddy"
         app="workbuddy"
-        name={<span className="truncate">{APP_DISPLAY_NAME.workbuddy}</span>}
+        name={<span className="truncate">{workbuddyAppName(wbEdition)}</span>}
         version={
           <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-            {workbuddyStatus?.exists
+            {activeWorkbuddyStatus?.exists
               ? t("appsPage.desktopConnected")
               : t("appsPage.desktopNotConnected")}
-            <HelpTip title={APP_DISPLAY_NAME.workbuddy} align="end">
+            <HelpTip title={workbuddyAppName(wbEdition)} align="end">
               {t("appsPage.workbuddyHelp")}
             </HelpTip>
           </span>
         }
         visibility={visibilitySwitch("workbuddy")}
+        subRow={workbuddyEditionSubRow}
       />
     ) : row.kind === "desktop" ? (
       <AppRow

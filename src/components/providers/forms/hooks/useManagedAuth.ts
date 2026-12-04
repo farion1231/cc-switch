@@ -38,6 +38,8 @@ export interface CompletedManagedLogin {
 export interface ManagedAuthOptions {
   /** 登录完成、账号已收录（状态已刷新）后回调，参数是这次登上的账号 */
   onLoginComplete?: (account: ManagedAuthAccount) => void;
+  /** 按版本隔离查询缓存时传入（前缀 `["managed-auth-status", authProvider]` 仍可整体失效） */
+  queryKeyScope?: string;
 }
 
 export function useManagedAuth(
@@ -48,7 +50,9 @@ export function useManagedAuth(
 ) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
-  const queryKey = ["managed-auth-status", authProvider];
+  const queryKey = options?.queryKeyScope
+    ? (["managed-auth-status", authProvider, options.queryKeyScope] as const)
+    : (["managed-auth-status", authProvider] as const);
 
   const [pollingState, setPollingState] = useState<PollingState>("idle");
   const [deviceCode, setDeviceCode] =

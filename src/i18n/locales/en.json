@@ -1360,16 +1360,26 @@
       "accountUnsetChip": "No account",
       "emptyTitle": "No WorkBuddy accounts yet",
       "emptyBody": "Click Sign in to another account, then sign in in WorkBuddy; the account is added here automatically.",
+      "emptyBodyEdition": "Click Sign in to another account, then sign in in {{app}}; the account is added here automatically.",
+      "notInstalledTitle": "No {{app}} client detected",
+      "notInstalledBody": "No installation or sign-in data was found for {{app}} ({{dir}}). Install and sign in to the desktop app, then come back and click Add account, or switch editions on the Apps page.",
       "addAnotherTitle": "Want to use another account?",
       "addAnotherBody": "Quit WorkBuddy completely, click Sign in to another account (WorkBuddy opens at its sign-in page on this computer only; the current account is not signed out on the server), then sign in in WorkBuddy. The account appears in the list automatically.",
       "addAnotherRunning": "WorkBuddy is running. Quit it completely (including the menu bar / tray), then click Sign in to another account.",
+      "addAnotherRunningEdition": "{{app}} is running. Quit it completely (including the menu bar / tray), then click Sign in to another account.",
       "preparedNewLogin": "Current account saved. WorkBuddy will open at its sign-in page; after you sign in to another account, it appears in the account list automatically.",
+      "preparedNewLoginEdition": "Current account saved. {{app}} will open at its sign-in page; after you sign in to another account, it appears in the account list automatically.",
       "switching": "Switching…",
       "onlyOne": "WorkBuddy can only be signed in to one account at a time. Add another official card to switch.",
       "quitFirst": "Quit WorkBuddy before switching accounts",
       "quitFirstBody": "Quit WorkBuddy completely (including the menu bar / tray), then switch again, or it will write its current sign-in back.",
+      "quitFirstEdition": "Quit {{app}} before switching accounts",
+      "quitFirstEditionBody": "Quit {{app}} completely (including the menu bar / tray), then switch again, or it will write its current sign-in back.",
       "switched": "Switched to \"{{name}}\". WorkBuddy will use this account the next time it opens.",
-      "switchFailed": "Couldn't switch the WorkBuddy account"
+      "switchedEdition": "Switched to \"{{name}}\". {{app}} will use this account the next time it opens.",
+      "switchFailed": "Couldn't switch the WorkBuddy account",
+      "otherEditionChip": "{{app}}",
+      "otherEditionHint": "This account belongs to {{app}}. Switch the WorkBuddy edition on the Apps page first."
     },
     "quota": {
       "title": "Quota",
@@ -1394,7 +1404,11 @@
       "expiryTitle": "Credit expiry",
       "expiryShowAll": "Show when each batch of credits expires",
       "inTime": "in {{time}}"
-    }
+    },
+    "edition": "WorkBuddy edition",
+    "globalEdition": "Global",
+    "chinaEdition": "China",
+    "editionHint": "Managing {{app}}. Switch editions on the Apps page."
   },
   "pi": {
     "empty": {
@@ -4545,7 +4559,7 @@
     "columnVisible": "Show",
     "visibleHelp": "When off, the app no longer appears in the sidebar, the tray menu, the MCP / Skills app columns, or the app pickers on Prompts and Sessions. It is only hidden: its providers, MCP servers and other settings stay, and its own config files are left untouched.",
     "desktopHelp": "Claude Desktop is a desktop app and can't be installed or upgraded here; CC Switch connects to it through its config file.",
-    "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.workbuddy/models.json).",
+    "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through the selected edition's config file (~/.workbuddy/models.json or ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Not supported on this system",
@@ -4964,7 +4978,8 @@
       "codebuddyNote": " (the first existing of .mcp.json, mcp.json, ~/.codebuddy.json)",
       "dshNote": " (written to every initialized profile: web, desktop, headless, acp. The home-level ~/.dsh/cordis.patch.yml is neither read nor written; manage the MCP servers in it there)",
       "ok": "Got it",
-      "qoderNote": " (top-level mcpServers in settings.json; China edition: ~/.qoder-cn/settings.json)"
+      "qoderNote": " (top-level mcpServers in settings.json; China edition: ~/.qoder-cn/settings.json)",
+      "workbuddyNote": " (Global edition: ~/.workbuddy-ai/mcp.json)"
     },
     "templateLabels": {
       "sequential-thinking": "Sequential thinking"
@@ -5353,7 +5368,7 @@
       "xaiHelp": "Used by xAI presets in Claude Code, Claude Desktop and Codex, and by Grok Build's official-login binding. Providers without a chosen account use the Default one.",
       "agyHelp": "The shared official sign-in for Antigravity Desktop and CLI (agy). Only one account can be signed in at a time. Switch writes the selected account and clears stale desktop scope state so reopening Antigravity uses it. Add account fetches a sign-in link via agy for you to authorize in your browser (older agy versions fall back to a terminal; if agy isn't installed but the Desktop app is, it opens the Desktop for you to sign in there). Quota is queried via agy's own /usage only when manually refreshed, so only the currently signed-in account can be checked; other accounts show the last cached quota.",
       "codebuddyHelp": "The official sign-in for CodeBuddy (both the China and international sites). To switch accounts, choose \"Switch CodeBuddy to this account\" in the account's … menu, or add the \"CodeBuddy Official Sign-in\" card linked to it in the provider list. \"Add account\" opens a terminal running codebuddy and adds the account here once you finish; if CodeBuddy is already signed in, it's signed out for now and can be restored if you give up. CodeBuddy refreshes its own tokens.",
-      "workbuddyHelp": "The official sign-in of the WorkBuddy desktop app. CC Switch can't sign in to WorkBuddy for you; it can only save the account WorkBuddy is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch WorkBuddy to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
+      "workbuddyHelp": "The official sign-in of the {{app}} desktop app. CC Switch can't sign in to {{app}} for you; it can only save the account {{app}} is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch {{app}} to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
       "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache."
@@ -5460,14 +5475,17 @@
     },
     "workbuddy": {
       "addedOn": "Added {{date}}",
-      "expiredNote": "Sign-in expired. Click Sign in again, then sign in to this account in WorkBuddy",
+      "expiredNote": "Sign-in expired. Click Sign in again, then sign in to this account in {{app}}",
       "reauthPrepared": "WorkBuddy will open at its sign-in page. Sign in as {{login}}; CC Switch then replaces its snapshot with the new sign-in.",
+      "reauthPreparedEdition": "{{app}} will open at its sign-in page. Sign in as {{login}}; CC Switch then replaces its snapshot with the new sign-in.",
       "reauthRunningTitle": "WorkBuddy is running, so it can't be sent to its sign-in page",
       "reauthRunningBody": "Quit WorkBuddy completely (including the menu bar / tray) and click Sign in again, or sign out in WorkBuddy and sign in as {{login}} there. CC Switch replaces its snapshot automatically.",
+      "reauthRunningEditionTitle": "{{app}} is running, so it can't be sent to its sign-in page",
+      "reauthRunningEditionBody": "Quit {{app}} completely (including the menu bar / tray) and click Sign in again, or sign out in {{app}} and sign in as {{login}} there. CC Switch replaces its snapshot automatically.",
       "reauthOtherAdded": "You signed in to a different account than {{target}}. {{login}} was added as a new account.",
       "reauthOtherUpdated": "You signed in to a different account than {{target}}. {{login}} is already in the list; its copy was updated.",
-      "statusLoadFailed": "Couldn't load WorkBuddy accounts. Try again.",
-      "empty": "No WorkBuddy accounts yet. Sign in in WorkBuddy, then add the account it's signed in with.",
+      "statusLoadFailed": "Couldn't load {{app}} accounts. Try again.",
+      "empty": "No {{app}} accounts yet. Sign in in {{app}}, then add the account it's signed in with.",
       "plan": {
         "free": "Free",
         "pro": "Pro",
@@ -5477,20 +5495,27 @@
         "_raw": "{{plan}}"
       },
       "importNow": "Add",
-      "removeNote": "Only deletes the snapshot in CC Switch; WorkBuddy stays signed in.",
+      "removeNote": "Only deletes the snapshot in CC Switch; {{app}} stays signed in.",
       "localOnly": "Snapshots only work on this computer (the sign-in is bound to this device) and are not synced. Add accounts again on another computer.",
       "runningTitle": "WorkBuddy is running",
       "runningBody": "Quit WorkBuddy completely (including the menu bar / tray) before switching accounts or signing in to another one, or it will write its current sign-in back.",
-      "unrecognizedTitle": "Can't recognize WorkBuddy's current account",
+      "runningEditionTitle": "{{app}} is running",
+      "runningEditionBody": "Quit {{app}} completely (including the menu bar / tray) before switching accounts or signing in to another one, or it will write its current sign-in back.",
+      "notInstalledTitle": "No {{app}} client detected",
+      "notInstalledBody": "No installation or sign-in data was found for {{app}} ({{dir}}). Install and sign in to the desktop app, then come back and click Add account, or switch editions on the Apps page.",
+      "unrecognizedTitle": "Can't recognize {{app}}'s current account",
       "unrecognizedBody": "The sign-in file format may have changed, so it can't be added yet. It's stashed as-is before you switch to another account from the provider list.",
-      "notImportedTitle": "WorkBuddy is signed in with {{login}}, which hasn't been added here.",
+      "notImportedTitle": "{{app}} is signed in with {{login}}, which hasn't been added here.",
       "alreadyTitle": "The current account is already in the list (snapshot updated)",
-      "alreadyBody": "To add another account: quit WorkBuddy completely, click Sign in to another account (CC Switch only makes WorkBuddy open at its sign-in page on this computer; the current account is not signed out on the server), sign in to the other account in WorkBuddy, then come back and click Add account.",
-      "signedOutTitle": "WorkBuddy isn't signed in",
-      "signedOutBody": "Sign in in WorkBuddy, then come back and click Add account.",
+      "alreadyBody": "To add another account: quit {{app}} completely, click Sign in to another account (CC Switch only makes {{app}} open at its sign-in page on this computer; the current account is not signed out on the server), sign in to the other account in {{app}}, then come back and click Add account.",
+      "signedOutTitle": "{{app}} isn't signed in",
+      "signedOutBody": "Sign in in {{app}}, then come back and click Add account.",
       "prepareNewLogin": "Sign in to another account",
       "preparedNewLogin": "Current account saved. WorkBuddy will open at its sign-in page; after you sign in to another account, it appears in the account list automatically.",
-      "openApp": "Open WorkBuddy"
+      "preparedNewLoginEdition": "Current account saved. {{app}} will open at its sign-in page; after you sign in to another account, it appears in the account list automatically.",
+      "openApp": "Open WorkBuddy",
+      "openEdition": "Open {{app}}",
+      "editionHint": "Managing the {{edition}} edition. Switch editions on the Apps page."
     },
     "claude": {
       "pasteSubmitted": "Submitted. Finishing sign-in…",

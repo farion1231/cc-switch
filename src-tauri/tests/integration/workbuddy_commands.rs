@@ -1,10 +1,19 @@
 use cc_switch_lib::{
-    AppType, McpServer, McpService, Prompt, PromptService, Provider, ProviderService,
+    update_settings, AppSettings, AppType, McpServer, McpService, Prompt, PromptService, Provider,
+    ProviderService, WorkBuddyEdition,
 };
 use serde_json::{json, Value};
 use std::fs;
 
 use crate::support::{create_test_state, ensure_test_home, reset_test_fs, test_mutex};
+
+fn select_edition(edition: WorkBuddyEdition) {
+    update_settings(AppSettings {
+        workbuddy_edition: Some(edition),
+        ..Default::default()
+    })
+    .unwrap();
+}
 
 fn provider(id: &str, model: &str) -> Provider {
     Provider::with_id(
@@ -29,6 +38,7 @@ fn read_models() -> Value {
 fn workbuddy_providers_are_written_to_models_json_and_removed_cleanly() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let dir = ensure_test_home().join(".workbuddy");
     fs::create_dir_all(&dir).unwrap();
@@ -131,6 +141,7 @@ fn official_card(id: &str, account_id: &str) -> Provider {
 fn workbuddy_official_cards_never_touch_models_json() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let path = ensure_test_home().join(".workbuddy/models.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -215,6 +226,7 @@ fn workbuddy_official_cards_never_touch_models_json() {
 fn workbuddy_official_card_without_live_flag_is_skipped_by_sync() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let path = ensure_test_home().join(".workbuddy/models.json");
     // 旧数据 / 云同步来的行可能没有 live 标记、甚至带着模型配置：全量同步也不能把它写进 models.json
@@ -235,6 +247,7 @@ fn workbuddy_official_card_without_live_flag_is_skipped_by_sync() {
 fn workbuddy_refuses_to_take_over_a_model_id_it_does_not_own() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let path = ensure_test_home().join(".workbuddy/models.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -283,6 +296,7 @@ fn workbuddy_refuses_to_take_over_a_model_id_it_does_not_own() {
 fn workbuddy_prompts_project_to_user_memory_md() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let prompt: Prompt = serde_json::from_value(json!({
         "id": "p", "name": "Rules", "content": "be brief", "enabled": true
@@ -303,6 +317,7 @@ fn read_mcp() -> Value {
 fn workbuddy_mcp_projects_managed_servers_and_keeps_user_entries() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let dir = ensure_test_home().join(".workbuddy");
     fs::create_dir_all(&dir).unwrap();
@@ -363,4 +378,66 @@ fn workbuddy_mcp_projects_managed_servers_and_keeps_user_entries() {
     assert!(doc["mcpServers"].get("fetch").is_none());
     assert!(doc["mcpServers"].get("mine").is_some());
     assert!(doc["mcpServers"].get("paused").is_some());
+}
+
+#[test]
+fn workbuddy_edition_switch_isolates_models_and_reprojects_mcp_and_prompts() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let state = create_test_state().unwrap();
+    let home = ensure_test_home();
+    let cn_dir = home.join(".workbuddy");
+    let ai_dir = home.join(".workbuddy-ai");
+
+    // 1. 国内版：写供应商、MCP、提示词到 ~/.workbuddy
+    select_edition(WorkBuddyEdition::Cn);
+    ProviderService::add(
+        &state,
+        AppType::WorkBuddy,
+        provider("ds-cn", "deepseek-chat"),
+        true,
+    )
+    .unwrap();
+    let server: McpServer = serde_json::from_value(json!({
+        "id": "fetch", "name": "Fetch",
+        "server": {"type": "http", "url": "https://mcp.example.com/mcp"},
+        "apps": {"workbuddy": true}
+    }))
+    .unwrap();
+    McpService::upsert_server(&state, server).unwrap();
+    let prompt: Prompt = serde_json::from_value(json!({
+        "id": "p", "name": "Rules", "content": "be concise", "enabled": true
+    }))
+    .unwrap();
+    PromptService::upsert_prompt(&state, AppType::WorkBuddy, "p", prompt).unwrap();
+
+    assert!(cn_dir.join("models.json").exists());
+    assert!(cn_dir.join("mcp.json").exists());
+    assert_eq!(
+        fs::read_to_string(cn_dir.join("MEMORY.md")).unwrap(),
+        "be concise"
+    );
+    assert!(!ai_dir.join("models.json").exists());
+
+    // 2. 切到国际版：模型隔离，MCP 与提示词重投影到 ~/.workbuddy-ai，且保留国内版文件
+    select_edition(WorkBuddyEdition::Global);
+    ProviderService::add(&state, AppType::WorkBuddy, provider("ds-ai", "gpt-5"), true).unwrap();
+    McpService::sync_enabled_for_app(&state, &AppType::WorkBuddy).unwrap();
+    PromptService::sync_to_live(&state, AppType::WorkBuddy).unwrap();
+
+    let ai_models: Value =
+        serde_json::from_str(&fs::read_to_string(ai_dir.join("models.json")).unwrap()).unwrap();
+    assert_eq!(ai_models["models"][0]["id"], "gpt-5");
+    let cn_models: Value =
+        serde_json::from_str(&fs::read_to_string(cn_dir.join("models.json")).unwrap()).unwrap();
+    assert_eq!(cn_models["models"][0]["id"], "deepseek-chat");
+    let ai_mcp: Value =
+        serde_json::from_str(&fs::read_to_string(ai_dir.join("mcp.json")).unwrap()).unwrap();
+    assert_eq!(ai_mcp["mcpServers"]["fetch"]["type"], "http");
+    assert_eq!(
+        fs::read_to_string(ai_dir.join("MEMORY.md")).unwrap(),
+        "be concise"
+    );
+    assert!(cn_dir.join("mcp.json").exists());
+    assert!(cn_dir.join("MEMORY.md").exists());
 }
