@@ -1,8 +1,10 @@
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
+import { toast } from "@/lib/toast";
 import { HoverTip } from "@/components/ui/hover-tip";
 import {
   ResetSlot,
@@ -29,7 +31,10 @@ import {
   quotaFailureReason,
   quotaRows,
 } from "@/components/SubscriptionQuotaFooter";
-import type { SubscriptionQuota } from "@/types/subscription";
+import type {
+  AgyAccountQuota as AgyAccountQuotaResult,
+  SubscriptionQuota,
+} from "@/types/subscription";
 import type { CodebuddyQuota } from "@/lib/api/auth";
 import { useCopilotQuota } from "@/lib/query/copilot";
 import { copilotQuotaRows } from "@/components/CopilotQuotaFooter";
@@ -493,8 +498,10 @@ export function KimiAccountQuota({
 
 /**
  * Antigravity 账号的剩余额度：只有 agy 当前登着的号能经 `/usage` 实时刷新；
- * 其他号纯本地只读切走前保存的 `last_quota` 快照（不读钥匙串、不起 agy），
- * 右侧 ↻ 置灰禁用，从没查到过时提示切过去才能查。
+ * 当前号与非当前号都纯本地只读磁盘保存的 `last_quota` 快照（不读钥匙串、不起 agy）：
+ * 当前号在无本次实时结果、加载中或实时刷新失败时保留历史快照并保持右侧 ↻ 可点
+ * （手动点刷新失败时弹 toast 说明原因，仅无历史快照时才在额度列直接报错或显示待刷新）；
+ * 非当前号右侧 ↻ 置灰禁用，从没查到过时提示切过去才能查。
  */
 export function AgyAccountQuota({
   accountId,
@@ -511,6 +518,27 @@ export function AgyAccountQuota({
   return <CurrentAgyAccountQuota accountId={accountId} login={login} />;
 }
 
+function agyRefreshFailureReason(
+  t: TFunction,
+  quota: AgyAccountQuotaResult | undefined,
+): string | null {
+  if (!quota) return null;
+  if (quota.credentialStatus === "not_found") {
+    return quota.gatewayInUse
+      ? null
+      : t("authCenter.agy.quotaNotFound", {
+          defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
+        });
+  }
+  if (quota.credentialStatus === "parse_error") {
+    return quota.error || t("subscription.queryFailed");
+  }
+  if (!quota.success) {
+    return quotaFailureReason(t, quota);
+  }
+  return null;
+}
+
 function CurrentAgyAccountQuota({
   accountId,
   login,
@@ -520,35 +548,110 @@ function CurrentAgyAccountQuota({
 }) {
   const { t, i18n } = useTranslation();
   const display = useQuotaDisplay();
+  const queryClient = useQueryClient();
+  const activeAccountRef = useRef<string | null>(accountId);
+  useEffect(() => {
+    activeAccountRef.current = accountId;
+    return () => {
+      activeAccountRef.current = null;
+    };
+  }, [accountId]);
+
   const {
     data: quota,
     isFetching: loading,
     refetch,
     manualIdle,
   } = useAgyAccountQuota(accountId, { enabled: true, autoQuery: false });
-  // 当前账号拿到 not_found 时不能把额度列隐藏，否则 ↻ 重试按钮会一起消失（重试期间保持 loading 避免闪烁）；
-  // 但 Enterprise Gateway 在用且无本地快照时，点重试也查不到，照旧隐藏整列。
-  const state: AccountQuotaState =
-    quota?.credentialStatus === "not_found"
-      ? quota.gatewayInUse
-        ? null
-        : loading
-          ? { kind: "loading" }
-          : {
-              kind: "failed",
-              reason: t("authCenter.agy.quotaNotFound", {
-                defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
-              }),
-            }
-      : subscriptionQuotaState(t, quota, loading, i18n.language, display);
+  const { data: lastQuota, isLoading: lastQuotaLoading } =
+    useAgyAccountLastQuota(accountId);
+
+  const liveSuccess = quota?.success ? quota : undefined;
+  const liveRowsState = subscriptionQuotaState(
+    t,
+    liveSuccess,
+    false,
+    i18n.language,
+    display,
+  );
+  const snapshot = lastQuota?.success ? lastQuota : undefined;
+  const snapshotState = subscriptionQuotaState(
+    t,
+    snapshot,
+    false,
+    i18n.language,
+    display,
+  );
+
+  // 优先级：1. 本次实时成功结果；2. 磁盘 last_quota 历史快照（手动模式回显、自动模式占位、
+  // 刷新失败/not_found 时保留旧进度条与真实时间不被覆盖）；3. 无快照时退回原有加载/报错/待刷新状态。
+  let state: AccountQuotaState;
+  let queriedAt: number | null;
+  if (liveRowsState) {
+    state = liveRowsState;
+    queriedAt = liveSuccess?.queriedAt ?? null;
+  } else if (snapshotState) {
+    state = snapshotState;
+    queriedAt = snapshot?.queriedAt ?? null;
+  } else if (lastQuotaLoading) {
+    state = null;
+    queriedAt = null;
+  } else if (quota?.credentialStatus === "not_found") {
+    // 当前账号拿到 not_found 且无历史快照时不能把额度列隐藏，否则 ↻ 重试按钮会一起消失（重试期间保持 loading 避免闪烁）；
+    // 但 Enterprise Gateway 在用且无本地快照时，点重试也查不到，照旧隐藏整列。
+    state = quota.gatewayInUse
+      ? null
+      : loading
+        ? { kind: "loading" }
+        : {
+            kind: "failed",
+            reason: t("authCenter.agy.quotaNotFound", {
+              defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
+            }),
+          };
+    queriedAt = quota.queriedAt ?? null;
+  } else {
+    state = subscriptionQuotaState(t, quota, loading, i18n.language, display);
+    queriedAt = quota?.queriedAt ?? null;
+  }
+
+  const handleRefresh = async () => {
+    const targetAccountId = accountId;
+    const result = await refetch();
+    if (activeAccountRef.current !== targetAccountId) return;
+    const reason = result.isError
+      ? extractErrorMessage(result.error) || t("subscription.queryFailed")
+      : agyRefreshFailureReason(t, result.data);
+    if (!reason) return;
+    const stored = queryClient.getQueryData<SubscriptionQuota | null>([
+      "agy_oauth",
+      "last_quota",
+      targetAccountId,
+    ]);
+    const hasStoredSnapshot =
+      Boolean(stored?.success) &&
+      subscriptionQuotaState(
+        t,
+        stored ?? undefined,
+        false,
+        i18n.language,
+        display,
+      ) !== null;
+    if (hasStoredSnapshot) {
+      toast.error(t("quota.failed", { defaultValue: "额度查询失败" }), {
+        description: reason,
+      });
+    }
+  };
+
   return (
     <AccountQuotaColumn
       login={login}
       state={state}
-      queriedAt={quota?.queriedAt ?? null}
+      queriedAt={queriedAt}
       loading={loading}
-      onRefresh={() => void refetch()}
-      idle={manualIdle}
+      onRefresh={() => void handleRefresh()}
+      idle={manualIdle && !lastQuotaLoading}
     />
   );
 }

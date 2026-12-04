@@ -271,7 +271,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
       iconName="antigravity"
       help={t("authCenter.group.agyHelp", {
         defaultValue:
-          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会通过 agy 在应用内获取登录链接并由你在浏览器完成授权（旧版 agy 会打开终端；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录）。额度仅在手动刷新时用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
+          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会通过 agy 在应用内获取登录链接并由你在浏览器完成授权（旧版 agy 会打开终端；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录）。额度用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
       })}
       helpSide={helpSide}
       accounts={rows}
