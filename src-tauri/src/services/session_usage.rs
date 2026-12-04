@@ -188,6 +188,10 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 crate::services::session_usage_zcode::sync_zcode_usage_with_cursors,
             ),
             (
+                "Qoder CLI",
+                crate::services::session_usage_qoder::sync_qoder_usage,
+            ),
+            (
                 "GitHub Copilot CLI",
                 crate::services::session_usage_copilot::sync_copilot_usage,
             ),
@@ -198,6 +202,10 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
             (
                 "CodeBuddy",
                 crate::services::session_usage_codebuddy::sync_codebuddy_usage,
+            ),
+            (
+                "CodeBuddy IDE",
+                crate::services::session_usage_codebuddy_ide::sync_codebuddy_ide_usage,
             ),
             (
                 "DeepSeek Harness",
@@ -350,21 +358,20 @@ fn record_chain_node(chain: &mut ChainNodes, value: &serde_json::Value) {
 
 /// 增量读取时往游标前回看的字节数。回复的第一块常常紧跟在游标后面，而它的
 /// 起点行（用户消息、工具结果）在游标前面：工具结果先落盘，回复要等整条
-/// 结束才一次写完。起点行比这个窗口还大（比如带图片的工具结果）时，那一条
-/// 请求就不估耗时。
+/// 结束才一次写完。
 const CHAIN_SEED_BYTES: i64 = 256 * 1024;
+/// 只有正常窗口找不到请求起点时，才用更大的窗口重试一次。
+const MAX_CHAIN_SEED_BYTES: i64 = 1024 * 1024;
 
-/// 把游标前一小段里的行记进对话链、请求发出记录和回复计时（只取这些，不导入）。
-/// 回复的前几块可能已经被上一轮读走，这一轮要靠它们才知道回复从哪一块开始。返回后
-/// 文件位置停在 `offset`。回看读不出来不算错，只是少估几条耗时。
+/// 读取游标前窗口里的完整记录。返回后文件位置停在 `offset`。
+/// 回看读不出来不算错，只是少估几条耗时。
 fn read_chain_seed(
     file: &mut fs::File,
     offset: i64,
-    chain: &mut ChainNodes,
-    api_requests: &mut ApiRequests,
-    timings: &mut HashMap<String, MessageTiming>,
+    max_bytes: i64,
+    mut record: impl FnMut(&serde_json::Value),
 ) -> Result<(), AppError> {
-    let len = offset.clamp(0, CHAIN_SEED_BYTES);
+    let len = offset.clamp(0, max_bytes);
     if len == 0 {
         return Ok(());
     }
@@ -386,11 +393,7 @@ fn read_chain_seed(
     }
     for line in lines {
         if let Ok(value) = serde_json::from_slice::<serde_json::Value>(line) {
-            record_chain_node(chain, &value);
-            record_api_request(api_requests, &value);
-            if let Some(msg_id) = assistant_message_id(&value) {
-                record_block_timing(timings, &value, msg_id);
-            }
+            record(&value);
         }
     }
     Ok(())
@@ -482,12 +485,12 @@ const MAX_CHAIN_HOPS: usize = 32;
 /// 原样重发时，链上起点还停在第一次之前，挂住的时间（常见十几分钟）会全算进
 /// 这条回复的耗时和首字，估算速度被拉低一截。所以回复指向的那行 `api-request`
 /// 对得上、又比链上起点晚时，改从它发出的时刻算。
-fn resolve_request_start_ms(
-    chain: &ChainNodes,
+fn resolve_request_start_ms<'a>(
+    find_node: impl FnMut(&uuid::Uuid) -> Option<&'a ChainNode>,
     api_requests: &ApiRequests,
     timing: &MessageTiming,
 ) -> Option<i64> {
-    let chain_start = resolve_chain_start_ms(chain, timing.first_parent);
+    let chain_start = resolve_chain_start_ms(find_node, timing.first_parent);
     let sent_ms = timing
         .request_ref
         .as_deref()
@@ -500,10 +503,13 @@ fn resolve_request_start_ms(
 
 /// 对话链上的起点：从回复第一块的父行往上，跳过 `attachment`，第一个别的行（用户
 /// 消息、工具结果、出错重试的 system 行）的时间戳。
-fn resolve_chain_start_ms(chain: &ChainNodes, first_parent: Option<uuid::Uuid>) -> Option<i64> {
+fn resolve_chain_start_ms<'a>(
+    mut find_node: impl FnMut(&uuid::Uuid) -> Option<&'a ChainNode>,
+    first_parent: Option<uuid::Uuid>,
+) -> Option<i64> {
     let mut cursor = first_parent?;
     for _ in 0..MAX_CHAIN_HOPS {
-        let node = chain.get(&cursor)?;
+        let node = find_node(&cursor)?;
         if !node.is_attachment {
             return node.timestamp_ms;
         }
@@ -801,13 +807,13 @@ fn sync_single_file(
                     ..Default::default()
                 });
             }
-            read_chain_seed(
-                &mut file,
-                offset,
-                &mut chain,
-                &mut api_requests,
-                &mut timings,
-            )?;
+            read_chain_seed(&mut file, offset, CHAIN_SEED_BYTES, |value| {
+                record_chain_node(&mut chain, value);
+                record_api_request(&mut api_requests, value);
+                if let Some(msg_id) = assistant_message_id(value) {
+                    record_block_timing(&mut timings, value, msg_id);
+                }
+            })?;
             (offset, 0, seed.unwrap_or_default())
         }
         // 旧行号游标：从头按行转换（下方转换段），tail 缓冲从空积累
@@ -846,7 +852,7 @@ fn sync_single_file(
     }
 
     let mut read_error: Option<String> = None;
-    let mut messages: HashMap<String, ParsedAssistantUsage> = HashMap::new();
+    let mut messages = HashMap::<String, (ParsedAssistantUsage, Option<EstimatedTiming>)>::new();
     let mut current_session_id: Option<String> = None;
 
     loop {
@@ -949,7 +955,7 @@ fn sync_single_file(
         // 按 message.id 去重：优先保留有 stop_reason 的条目，否则保留最新的
         let should_replace = match messages.get(&msg_id) {
             None => true,
-            Some(existing) => {
+            Some((existing, _)) => {
                 // 新条目有 stop_reason 而旧条目没有 → 替换
                 if parsed.stop_reason.is_some() && existing.stop_reason.is_none() {
                     true
@@ -964,24 +970,13 @@ fn sync_single_file(
         };
 
         if should_replace {
-            messages.insert(msg_id, parsed);
+            messages.insert(msg_id, (parsed, None));
         }
     }
 
-    // 写入数据库：单次取锁 + 事务，插入与游标推进原子提交，
-    // 避免逐条插入时反复抢占连接锁
-    let mut imported: u32 = 0;
-    let mut skipped: u32 = 0;
-
-    let conn = lock_conn!(db.conn);
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|e| AppError::Database(format!("启动会话用量导入事务失败: {e}")))?;
-    // 只在这次持有连接锁的文件事务内复用定价（含未找到的模型）。
-    // 下一文件/下一轮新建缓存，事务之间的定价更新或新增立即可见。
-    let mut pricing_cache = SessionPricingCache::default();
-
-    for msg in messages.values() {
+    // 先估算每条回复的计时，普通窗口只查一次。需要时在取数据库锁前按需回看一次。
+    let mut wider_seed = None;
+    messages.retain(|_, (msg, estimate)| {
         // 只要产生了真实计费 token 就导入，不再强制要求 stop_reason 或 output>0。
         //
         // Anthropic 在受理请求时即对 input + cache_read + cache_creation 计费
@@ -999,23 +994,44 @@ fn sync_single_file(
             || msg.cache_read_tokens > 0
             || msg.cache_creation_tokens > 0;
         if !has_billable_tokens {
-            continue;
+            return false;
         }
-
-        let request_id = format!(
-            "{}{}",
-            crate::proxy::usage::parser::SESSION_REQUEST_ID_PREFIX,
-            msg.message_id
-        );
 
         // 耗时估算：只给写完整了的回复算（有 stop_reason），而且要看得到它的第一块
         // （这一批里，或游标前的回看窗口里），否则起点对不上
-        let timing = timings
+        *estimate = timings
             .get(&msg.message_id)
             .filter(|timing| msg.stop_reason.is_some() && timing.starts_at_first_block)
             .and_then(|timing| {
-                let start_ms = resolve_request_start_ms(&chain, &api_requests, timing)?;
-                let latency_ms = estimated_latency_ms(start_ms, timing.end_ms?)?;
+                let end_ms = timing.end_ms?;
+                let start_ms = resolve_request_start_ms(|id| chain.get(id), &api_requests, timing)
+                    .or_else(|| {
+                        if start_byte <= CHAIN_SEED_BYTES
+                            || (timing.first_parent.is_none() && timing.request_ref.is_none())
+                        {
+                            return None;
+                        }
+                        let (wider_chain, wider_requests) = wider_seed.get_or_insert_with(|| {
+                            let mut wider_chain = ChainNodes::new();
+                            let mut wider_requests = ApiRequests::new();
+                            let _ = read_chain_seed(
+                                reader.get_mut(),
+                                start_byte,
+                                MAX_CHAIN_SEED_BYTES,
+                                |value| {
+                                    record_chain_node(&mut wider_chain, value);
+                                    record_api_request(&mut wider_requests, value);
+                                },
+                            );
+                            (wider_chain, wider_requests)
+                        });
+                        resolve_request_start_ms(
+                            |id| chain.get(id).or_else(|| wider_chain.get(id)),
+                            wider_requests,
+                            timing,
+                        )
+                    })?;
+                let latency_ms = estimated_latency_ms(start_ms, end_ms)?;
                 let first_token_ms = timing.first_output_ms.and_then(|first_output_ms| {
                     estimated_first_token_ms(start_ms, first_output_ms, latency_ms)
                 });
@@ -1024,8 +1040,30 @@ fn sync_single_file(
                     first_token_ms,
                 })
             });
+        true
+    });
 
-        match upsert_session_log_entry_on_conn(&tx, &request_id, msg, timing, &mut pricing_cache) {
+    // 写入数据库：单次取锁 + 事务，插入与游标推进原子提交，
+    // 避免逐条插入时反复抢占连接锁
+    let mut imported: u32 = 0;
+    let mut skipped: u32 = 0;
+
+    let conn = lock_conn!(db.conn);
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| AppError::Database(format!("启动会话用量导入事务失败: {e}")))?;
+    // 只在这次持有连接锁的文件事务内复用定价（含未找到的模型）。
+    // 下一文件/下一轮新建缓存，事务之间的定价更新或新增立即可见。
+    let mut pricing_cache = SessionPricingCache::default();
+
+    for (msg, timing) in messages.values() {
+        let request_id = format!(
+            "{}{}",
+            crate::proxy::usage::parser::SESSION_REQUEST_ID_PREFIX,
+            msg.message_id
+        );
+
+        match upsert_session_log_entry_on_conn(&tx, &request_id, msg, *timing, &mut pricing_cache) {
             // 补全已有的行也算进 imported：数据变了，界面要跟着刷新
             Ok(SessionRowOutcome::Inserted | SessionRowOutcome::Updated) => imported += 1,
             Ok(SessionRowOutcome::Skipped) => skipped += 1,
@@ -1903,6 +1941,72 @@ mod tests {
     }
 
     #[test]
+    fn test_insert_claude_session_skips_matching_proxy_log_via_request_model(
+    ) -> Result<(), AppError> {
+        let db = Database::memory()?;
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rusqlite::params![
+                    "proxy-rewritten-model-id",
+                    "cpa-provider",
+                    "claude",
+                    "grok-4.5-build-free",
+                    "claude-fable-5",
+                    100,
+                    20,
+                    10,
+                    5,
+                    "0.02",
+                    100,
+                    200,
+                    1000,
+                    "proxy"
+                ],
+            )?;
+        }
+
+        // 响应 model 被代理回写为客户端请求模型后，Claude Code jsonl 记录的是 claude-fable-5
+        let msg = ParsedAssistantUsage {
+            message_id: "msg_rewritten_1".to_string(),
+            model: "claude-fable-5".to_string(),
+            input_tokens: 100,
+            output_tokens: 20,
+            cache_read_tokens: 10,
+            cache_creation_tokens: 5,
+            cache_creation_1h_tokens: 0,
+            stop_reason: Some("end_turn".to_string()),
+            timestamp: Some("1970-01-01T00:16:45Z".to_string()),
+            session_id: Some("session-1".to_string()),
+        };
+
+        let outcome = {
+            let conn = lock_conn!(db.conn);
+            upsert_session_log_entry_on_conn(
+                &conn,
+                "session:msg_rewritten_1",
+                &msg,
+                None,
+                &mut SessionPricingCache::default(),
+            )?
+        };
+        assert_eq!(outcome, SessionRowOutcome::Skipped);
+
+        let conn = lock_conn!(db.conn);
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |row| {
+            row.get(0)
+        })?;
+        assert_eq!(count, 1);
+
+        Ok(())
+    }
+
+    #[test]
     fn test_collect_jsonl_files_includes_subagents() {
         let tmp = std::env::temp_dir().join(format!("cc-switch-test-{}", uuid::Uuid::new_v4()));
         let project = tmp.join("project");
@@ -2622,6 +2726,70 @@ mod tests {
         assert_eq!(latency_of(&db, "msg_t"), 9_000);
 
         fs::remove_dir_all(&tmp).ok();
+        Ok(())
+    }
+
+    #[test]
+    fn test_long_attachment_chain_has_same_timing_after_incremental_sync() -> Result<(), AppError> {
+        let mut observed = Vec::new();
+        for (attachment_kib, should_match) in
+            [(250, true), (260, true), (350, true), (1_100, false)]
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            let file = tmp.path().join("session.jsonl");
+            let db = Database::memory()?;
+            let whole_db = Database::memory()?;
+            let pad = "x".repeat(attachment_kib * 1024 / 16);
+            // Keep the cursor past the normal seed size even for the in-window case.
+            let unrelated = "x".repeat(32 * 1024);
+            let mut prefix = vec![
+                format!(r#"{{"type":"attachment","content":"{unrelated}"}}"#),
+                chain_line("user", 1, None, "2026-11-23T22:53:48.882Z"),
+            ];
+            for uuid in 2..=17 {
+                prefix.push(
+                    chain_line(
+                        "attachment",
+                        uuid,
+                        Some(uuid - 1),
+                        "2026-11-23T22:53:48.900Z",
+                    )
+                    .replacen('{', &format!(r#"{{"content":"{pad}","#), 1),
+                );
+            }
+
+            let msg_id = "msg_long";
+            append_lines(&file, &prefix);
+            assert_eq!(sync_with_cursor(&db, &file)?.imported, 0);
+            assert_eq!(
+                byte_cursor(&db, &file),
+                Some(fs::metadata(&file).unwrap().len() as i64)
+            );
+            append_lines(
+                &file,
+                &[
+                    thinking_block(msg_id, 30, 17, "2026-11-23T23:05:11.452Z", 679_875, true),
+                    assistant_block(msg_id, 31, 30, 1, "2026-11-23T23:05:12.673Z"),
+                    assistant_block(msg_id, 32, 31, 2, "2026-11-23T23:05:13.102Z"),
+                ],
+            );
+            assert_eq!(sync_with_cursor(&db, &file)?.imported, 1);
+            assert_eq!(sync_single_file(&whole_db, &file, None)?.imported, 1);
+            let incremental = (latency_of(&db, msg_id), first_token_of(&db, msg_id));
+            let whole = (
+                latency_of(&whole_db, msg_id),
+                first_token_of(&whole_db, msg_id),
+            );
+            assert_eq!(whole, (684_220, Some(2_695)));
+            let expected = if should_match { whole } else { (0, None) };
+            observed.push((attachment_kib, incremental, expected));
+        }
+        assert!(
+            observed
+                .iter()
+                .all(|(_, incremental, expected)| incremental == expected),
+            "attachment KiB, incremental timings, expected timings: {observed:?}"
+        );
         Ok(())
     }
 

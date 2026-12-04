@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::store::memory::MemoryStore;
 use super::*;
@@ -27,7 +27,6 @@ struct Fixture {
     data: PathBuf,
     store: MemoryStore,
     accounts: FakeAccounts,
-    adopter: FakeAdopter,
 }
 
 #[derive(Default)]
@@ -36,27 +35,6 @@ struct FakeAccounts(RefCell<HashMap<String, PathBuf>>);
 impl Accounts for FakeAccounts {
     fn dir_of(&self, account: &str) -> Option<PathBuf> {
         self.0.borrow().get(account).cloned()
-    }
-}
-
-struct FakeAdopter {
-    root: PathBuf,
-    adopted: RefCell<Vec<String>>,
-}
-
-impl Adopter for FakeAdopter {
-    fn adopt(&self, found: &identity::Identity, profile: &Value) -> Result<PathBuf, AppError> {
-        let dir = self
-            .root
-            .join(format!("adopted-{}", self.adopted.borrow().len()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join(".claude.json"),
-            serde_json::to_vec(&json!({ "oauthAccount": profile })).unwrap(),
-        )
-        .unwrap();
-        self.adopted.borrow_mut().push(found.key.clone());
-        Ok(dir)
     }
 }
 
@@ -82,16 +60,11 @@ impl Fixture {
         let data = tmp.path().join("data");
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         std::fs::create_dir_all(&data).unwrap();
-        let adopter = FakeAdopter {
-            root: tmp.path().join("accounts"),
-            adopted: RefCell::default(),
-        };
         Fixture {
             home,
             data,
             store: MemoryStore::default(),
             accounts: FakeAccounts::default(),
-            adopter,
             _tmp: tmp,
         }
     }
@@ -108,7 +81,6 @@ impl Fixture {
             default: self.default(),
             store: &self.store,
             accounts: &self.accounts,
-            adopter: &self.adopter,
         }
     }
 
@@ -146,6 +118,10 @@ impl Fixture {
         .unwrap();
     }
 
+    fn stash_root(&self) -> PathBuf {
+        layout::stash_root(&self.data)
+    }
+
     fn default_profile(&self) -> Value {
         serde_json::from_slice(&std::fs::read(self.default().global_config()).unwrap()).unwrap()
     }
@@ -162,18 +138,17 @@ impl Fixture {
 }
 
 #[test]
-fn first_switch_adopts_the_default_login_and_moves_the_target_in() {
+fn first_switch_stashes_the_default_login_and_moves_the_target_in() {
     let fx = Fixture::new();
     fx.sign_in_default("me", "org-me", "rt-me");
     let (work, work_dir) = fx.account("work", "org-work", "rt-work");
 
     let outcome = check_out(&fx.ctx(), &work, &work_dir).unwrap();
-    let adopted_dir = fx.adopter.root.join("adopted-0");
+    let stash = layout::stash_dir(&fx.data, "me:org-me");
     assert_eq!(
         outcome,
         Outcome::Switched {
-            adopted: Some("me:org-me".into()),
-            previous: Some(("me:org-me".into(), adopted_dir.clone())),
+            previous: Some(("me:org-me".into(), stash.clone())),
         }
     );
 
@@ -186,11 +161,13 @@ fn first_switch_adopts_the_default_login_and_moves_the_target_in() {
     let left = fx.store.get(&Slot::Account(work_dir)).unwrap();
     assert!(left.0.get("claudeAiOauth").is_none());
     assert_eq!(left.0["mcpOAuth"], json!({"server": "kept-per-slot"}));
-    // 原来的号收进了新账号目录
-    assert_eq!(
-        fx.refresh_of(&Slot::Account(adopted_dir)).as_deref(),
-        Some("rt-me")
-    );
+    // 原来的号进了暂存槽位：只有账号键，资料认得出是它，没有收录成账号、也不记过期时间
+    let stashed = fx.store.get(&Slot::Account(stash.clone())).unwrap();
+    assert_eq!(stashed.0["claudeAiOauth"]["refreshToken"], json!("rt-me"));
+    assert!(stashed.0.get("mcpOAuth").is_none());
+    assert_eq!(stashed_dir(&fx.data, "me:org-me"), Some(stash));
+    assert!(fx.accounts.dir_of("me:org-me").is_none());
+    assert!(!load_state(&fx.data).login_expiry.contains_key("me:org-me"));
     // 资料换成 work 的，账号缓存删掉，其他键不碰
     let doc = fx.default_profile();
     assert_eq!(doc["oauthAccount"]["accountUuid"], "work");
@@ -201,6 +178,120 @@ fn first_switch_adopts_the_default_login_and_moves_the_target_in() {
         Some(work.clone())
     );
     assert_eq!(default_owner(&fx.default()).as_deref(), Some(work.as_str()));
+}
+
+#[test]
+fn checking_back_restores_the_stashed_login_and_removes_the_stash() {
+    let fx = Fixture::new();
+    fx.sign_in_default("me", "org-me", "rt-me");
+    let (work, work_dir) = fx.account("work", "org-work", "rt-work");
+    let Outcome::Switched {
+        previous: Some((me, stash)),
+    } = check_out(&fx.ctx(), &work, &work_dir).unwrap()
+    else {
+        panic!("should have switched");
+    };
+
+    // 写卡片失败：换回原来的号
+    check_back(&fx.ctx(), &me, &stash).unwrap();
+    assert_eq!(fx.refresh_of(&fx.default()).as_deref(), Some("rt-me"));
+    assert_eq!(default_owner(&fx.default()).as_deref(), Some(me.as_str()));
+    // work 回到它自己的槽位
+    assert_eq!(
+        fx.refresh_of(&Slot::Account(work_dir)).as_deref(),
+        Some("rt-work")
+    );
+    // 暂存删干净：凭据、备份槽位和整个暂存目录
+    assert!(fx.store.get(&Slot::Account(stash.clone())).is_none());
+    assert!(fx.store.get(&Slot::Account(backup_dir(&stash))).is_none());
+    assert!(!stash.parent().unwrap().exists());
+    assert_eq!(stashed_dir(&fx.data, &me), None);
+}
+
+#[test]
+fn checking_back_to_an_account_dir_keeps_it() {
+    let fx = Fixture::new();
+    fx.sign_in_default("me", "org-me", "rt-me");
+    let (me, me_dir) = fx.account("me", "org-me", "rt-me-old");
+    let (work, work_dir) = fx.account("work", "org-work", "rt-work");
+    check_out(&fx.ctx(), &work, &work_dir).unwrap();
+
+    check_back(&fx.ctx(), &me, &me_dir).unwrap();
+    assert_eq!(fx.refresh_of(&fx.default()).as_deref(), Some("rt-me"));
+    // 账号目录不是暂存槽位，不删
+    assert!(me_dir.join(".claude.json").is_file());
+    assert!(!fx.stash_root().exists());
+}
+
+#[test]
+fn recovery_can_find_the_previous_login_in_the_stash() {
+    let fx = Fixture::new();
+    fx.sign_in_default("me", "org-me", "rt-me");
+    let (work, work_dir) = fx.account("work", "org-work", "rt-work");
+    check_out(&fx.ctx(), &work, &work_dir).unwrap();
+
+    // 启动时按切换日志找原来的号：它不在账号表里，在暂存槽位
+    let journal = done(&fx.data).unwrap();
+    let before = journal.before_owner.unwrap();
+    assert_eq!(before, "me:org-me");
+    assert!(fx.accounts.dir_of(&before).is_none());
+    let dir = stashed_dir(&fx.data, &before).unwrap();
+    check_back(&fx.ctx(), &before, &dir).unwrap();
+    assert_eq!(fx.refresh_of(&fx.default()).as_deref(), Some("rt-me"));
+    assert!(!dir.exists());
+
+    // 资料认不出是这个号时不算
+    let other = layout::stash_dir(&fx.data, "ghost:org");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(
+        other.join(".claude.json"),
+        serde_json::to_vec(&json!({"oauthAccount": profile("me", "org-me")})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stashed_dir(&fx.data, "ghost:org"), None);
+}
+
+#[test]
+fn stashing_the_same_login_twice_reuses_the_stash_and_backs_up_the_older_one() {
+    let fx = Fixture::new();
+    fx.sign_in_default("me", "org-me", "rt-me-1");
+    let (work, work_dir) = fx.account("work", "org-work", "rt-work");
+    let (other, other_dir) = fx.account("other", "org-other", "rt-other");
+    check_out(&fx.ctx(), &work, &work_dir).unwrap();
+    let stash = layout::stash_dir(&fx.data, "me:org-me");
+
+    // 之后用户在 Claude Code 里又登了 me（另一次登录），再切卡
+    fx.sign_in_default("me", "org-me", "rt-me-2");
+    let outcome = check_out(&fx.ctx(), &other, &other_dir).unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Switched {
+            previous: Some(("me:org-me".into(), stash.clone())),
+        }
+    );
+    // 同一个暂存目录：新的那份在槽位里，旧的挪进备份槽位
+    assert_eq!(
+        fx.refresh_of(&Slot::Account(stash.clone())).as_deref(),
+        Some("rt-me-2")
+    );
+    assert_eq!(
+        fx.refresh_of(&Slot::Account(backup_dir(&stash))).as_deref(),
+        Some("rt-me-1")
+    );
+    assert_eq!(std::fs::read_dir(fx.stash_root()).unwrap().count(), 1);
+    assert!(fx.accounts.dir_of("me:org-me").is_none());
+}
+
+#[test]
+fn discarding_a_non_stash_dir_does_nothing() {
+    let fx = Fixture::new();
+    let (_, work_dir) = fx.account("work", "org-work", "rt-work");
+    discard_stash(&fx.ctx(), &work_dir).unwrap();
+    assert_eq!(
+        fx.refresh_of(&Slot::Account(work_dir.clone())).as_deref(),
+        Some("rt-work")
+    );
+    assert!(work_dir.join(".claude.json").is_file());
 }
 
 #[test]
@@ -225,7 +316,6 @@ fn switching_back_parks_the_live_account_in_its_own_slot() {
     assert_eq!(
         outcome,
         Outcome::Switched {
-            adopted: None,
             previous: Some((work.clone(), work_dir.clone())),
         }
     );
@@ -236,7 +326,7 @@ fn switching_back_parks_the_live_account_in_its_own_slot() {
         Some("rt-work-2")
     );
     assert!(fx.refresh_of(&Slot::Account(me_dir.clone())).is_none());
-    assert!(fx.adopter.adopted.borrow().is_empty());
+    assert!(!fx.stash_root().exists());
     // 第一次收回时 me 槽位里那份另外的登录没被覆盖掉，留在备份里（只有账号键）
     let backup = fx.store.get(&Slot::Account(backup_dir(&me_dir))).unwrap();
     assert_eq!(
@@ -294,7 +384,7 @@ fn expired_target_is_refused_without_changes() {
     );
     assert!(check_out(&fx.ctx(), &work, &work_dir).is_err());
     assert_eq!(fx.refresh_of(&fx.default()).as_deref(), Some("rt-me"));
-    assert!(fx.adopter.adopted.borrow().is_empty());
+    assert!(!fx.stash_root().exists());
 }
 
 #[test]
@@ -348,7 +438,7 @@ fn signed_out_target_is_refused_without_changes() {
     fx.store.delete(&Slot::Account(work_dir.clone())).unwrap();
     assert!(check_out(&fx.ctx(), &work, &work_dir).is_err());
     assert_eq!(fx.refresh_of(&fx.default()).as_deref(), Some("rt-me"));
-    assert!(fx.adopter.adopted.borrow().is_empty());
+    assert!(!fx.stash_root().exists());
 }
 
 #[test]
@@ -371,13 +461,7 @@ fn empty_default_slot_just_receives_the_target() {
     let fx = Fixture::new();
     let (work, work_dir) = fx.account("work", "org-work", "rt-work");
     let outcome = check_out(&fx.ctx(), &work, &work_dir).unwrap();
-    assert_eq!(
-        outcome,
-        Outcome::Switched {
-            adopted: None,
-            previous: None,
-        }
-    );
+    assert_eq!(outcome, Outcome::Switched { previous: None });
     assert_eq!(fx.refresh_of(&fx.default()).as_deref(), Some("rt-work"));
     assert_eq!(fx.default_profile()["oauthAccount"]["accountUuid"], "work");
 }
@@ -662,7 +746,6 @@ fn failure_after_the_commit_still_counts_as_switched() {
     assert_eq!(
         outcome,
         Outcome::Switched {
-            adopted: None,
             previous: Some((me, me_dir)),
         }
     );
@@ -856,13 +939,7 @@ fn vacate_moves_the_login_back_out_of_an_empty_default() {
         ),
     );
     let outcome = check_out(&fx.ctx(), &work, &work_dir).unwrap();
-    assert_eq!(
-        outcome,
-        Outcome::Switched {
-            adopted: None,
-            previous: None,
-        }
-    );
+    assert_eq!(outcome, Outcome::Switched { previous: None });
     assert!(done(&fx.data).unwrap().before_owner.is_none());
 
     vacate(&fx.ctx(), &work, &work_dir).unwrap();

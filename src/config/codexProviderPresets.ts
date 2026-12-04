@@ -74,6 +74,7 @@ export function generateThirdPartyConfig(
     // requires_openai_auth = true 会被后端 keyless 安全闸拒绝切换
     // （provider.codex.config.official_auth_fallback）。
     requiresOpenAiAuth?: boolean;
+    reasoningEffort?: string;
   },
 ): string {
   const tomlString = (value: string) => JSON.stringify(value);
@@ -81,7 +82,7 @@ export function generateThirdPartyConfig(
 
   return `model_provider = "custom"
 model = ${tomlString(modelName)}
-model_reasoning_effort = "high"
+model_reasoning_effort = ${tomlString(options?.reasoningEffort ?? "high")}
 
 [model_providers.custom]
 name = ${tomlString(providerName)}
@@ -185,6 +186,17 @@ const streamLakeModels = (): CodexCatalogModel[] =>
 const miniMaxModels = (): CodexCatalogModel[] =>
   modelCatalog([
     {
+      model: "MiniMax-M4",
+      displayName: "MiniMax-M4",
+      contextWindow: 1000000,
+      reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+      defaultReasoningLevel: "max",
+      supportsParallelToolCalls: true,
+      inputModalities: ["text", "image"],
+      baseInstructions:
+        "You are Codex, a coding agent based on MiniMax-M4. You and the user share the same workspace and collaborate to achieve the user's goals.",
+    },
+    {
       model: "MiniMax-M3.1-Flash",
       displayName: "MiniMax-M3.1-Flash",
       contextWindow: 1000000,
@@ -193,16 +205,6 @@ const miniMaxModels = (): CodexCatalogModel[] =>
       inputModalities: ["text", "image"],
       baseInstructions:
         "You are Codex, a coding agent based on MiniMax-M3.1-Flash. You and the user share the same workspace and collaborate to achieve the user's goals.",
-    },
-    {
-      model: "MiniMax-M3",
-      displayName: "MiniMax-M3",
-      contextWindow: 1000000,
-      reasoningLevels: ["none", "high"],
-      supportsParallelToolCalls: true,
-      inputModalities: ["text", "image"],
-      baseInstructions:
-        "You are Codex, a coding agent based on MiniMax-M3. You and the user share the same workspace and collaborate to achieve the user's goals.",
     },
   ]);
 
@@ -720,33 +722,6 @@ requires_openai_auth = true`,
     isPartner: true,
     partnerPromotionKey: "buytoken",
     icon: "buytoken",
-  },
-  {
-    name: "V-API",
-    websiteUrl: "https://gpt.ge",
-    apiKeyUrl: "https://gpt.ge/signup?aff=URNP",
-    category: "aggregator",
-    auth: generateThirdPartyAuth(""),
-    // gpt-5.6-sol 支持 /v1/responses，令牌选 codex 或 default 分组
-    // （gpt.ge/models/gpt-5.6-sol，2026-10-23）；默认已上调 gpt-6.1-sol
-    // （2026-10-24 按官方阵容，站点目录需 Key 才可见，未实测）
-    config: generateThirdPartyConfig(
-      "vapi",
-      "https://api.gpt.ge/v1",
-      "gpt-6.1-sol",
-    ),
-    // 备用线路取自 gpt.ge/api/status 的 api_list（2026-10-23）
-    endpointCandidates: [
-      "https://api.gpt.ge/v1",
-      "https://api.vveai.com/v1",
-      "https://run.v3.cm/v1",
-      "https://api1.v3.cm/v1",
-      "https://api2.v3.cm/v1",
-      "https://us.gpt.ge/v1",
-    ],
-    isPartner: true,
-    partnerPromotionKey: "vapi",
-    icon: "vapi",
   },
   {
     name: "TokenFactory",
@@ -1668,9 +1643,27 @@ requires_openai_auth = true`,
     icon: "alltokens-si",
   },
   {
+    name: "APIONE",
+    websiteUrl: "https://apione.ai",
+    apiKeyUrl: "https://apione.ai/zh?source=ccswitch",
+    category: "aggregator",
+    // 文档 apione.ai/docs/guides/codex.md：base_url=https://api.apione.ai/v1、wire_api=responses；
+    // gpt-6.2-sol 见模型广场 apione.ai/zh/models（2026-11-28），/v1/models 要 Key，未用真 Key 验证
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "apione",
+      "https://api.apione.ai/v1",
+      "gpt-6.2-sol",
+    ),
+    apiFormat: "openai_responses",
+    isPartner: true,
+    partnerPromotionKey: "apione",
+    icon: "apione",
+  },
+  {
     name: "FastAIToken",
     websiteUrl: "https://www.fastaitoken.com",
-    apiKeyUrl: "https://www.fastaitoken.com",
+    apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
     category: "aggregator",
     // Sub2API 网关：Key 绑定分组，GPT 要用 OpenAI 分组的 Key（docs.fastaitoken.com/docs/api-manual）；
     // 模型列表要登录才能看，模型 ID 取自官方文档示例 gpt-6.1-sol，未用真 Key 验证
@@ -1816,6 +1809,57 @@ requires_openai_auth = true`,
     category: "cn_official",
     icon: "openai",
     iconColor: "#00A67E",
+  },
+  {
+    // Google Gemini 官方 OpenAI 兼容端点（Chat Completions，不支持原生 /v1/responses）：
+    // - API 请求地址与官网对齐用户/AI Studio 配置（/v1beta/openai/v1/）
+    // - gemini-4-carbon（low/medium/high）、gemini-4-hydrogen & gemini-4-neon（low/medium/high/xhigh）
+    //   均为 1M（1,048,576）上下文、支持图文输入，且均不支持关闭思考或 minimal
+    // - 后端已对 Chat 历史中的 Gemini thought_signature 自动回填兜底
+    name: "Gemini",
+    websiteUrl: "https://aistudio.google.com/",
+    apiKeyUrl: "https://aistudio.google.com/app/apikey",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "gemini",
+      "https://generativelanguage.googleapis.com/v1beta/openai/v1/",
+      "gemini-4-carbon",
+    ),
+    endpointCandidates: [
+      "https://generativelanguage.googleapis.com/v1beta/openai/v1/",
+    ],
+    apiFormat: "openai_chat",
+    modelCatalog: [
+      {
+        model: "gemini-4-carbon",
+        contextWindow: 1048576,
+        inputModalities: ["text", "image"],
+        reasoningLevels: ["low", "medium", "high"],
+      },
+      {
+        model: "gemini-4-hydrogen",
+        contextWindow: 1048576,
+        inputModalities: ["text", "image"],
+        reasoningLevels: ["low", "medium", "high", "xhigh"],
+      },
+      {
+        model: "gemini-4-neon",
+        contextWindow: 1048576,
+        inputModalities: ["text", "image"],
+        reasoningLevels: ["low", "medium", "high", "xhigh"],
+      },
+    ],
+    codexChatReasoning: {
+      supportsThinking: false,
+      supportsEffort: true,
+      thinkingParam: "none",
+      effortParam: "reasoning_effort",
+      effortValueMode: "passthrough",
+      outputFormat: "auto",
+    },
+    category: "cn_official",
+    icon: "gemini",
+    iconColor: "#4285F4",
   },
   {
     name: "DeepSeek",
@@ -3145,13 +3189,13 @@ requires_openai_auth = true`,
     iconColor: "#29E154",
   },
   {
-    name: "TeleAI",
+    name: "XingChenAGI",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
-      "teleai",
+      "xingchenagi",
       "https://api-maas.teleai.com.cn/v1",
       "Xing4.1-Preview",
     ),
@@ -3170,7 +3214,7 @@ requires_openai_auth = true`,
       },
     ]),
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
   },
   {
     name: "MiniMax",
@@ -3182,16 +3226,16 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "minimax",
       "https://api.minimax.cn/v1",
-      "MiniMax-M3.1-Flash",
+      "MiniMax-M4",
+      { reasoningEffort: "max" },
     ),
     endpointCandidates: ["https://api.minimax.cn/v1"],
     // MiniMax 官方 API 参考已列 /v1/responses 为正式端点（CN/intl 双区，POST /v1/responses），原生 Responses，无需路由接管转换
     apiFormat: "openai_responses",
     // 官方 Codex catalog（platform.minimax.cn/docs/token-plan/codex）：
     // shell_command 编辑、并行工具、文本+图像，不声明 freeform apply_patch。
-    // 档位照抄官方 catalog：none/high（M3 的 effort 是思考开关，minimal/low/medium
-    // 端点接受但与 high 行为完全等价，不给假差异档）。与模板默认一致故 Codex 侧
-    // 零行为变化，显式声明只为表单可见（"未设置"误导性更大，Jason 2026-08-15 拍板）
+    // 官方现只提供 M4（默认）和 M3.1-Flash。两者思考不可关，effort 为 low..max
+    //（none 会被拒绝）。显式声明只为表单可见。
     modelCatalog: miniMaxModels(),
     category: "cn_official",
     theme: {
@@ -3211,16 +3255,16 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "minimax_en",
       "https://api.minimax.io/v1",
-      "MiniMax-M3.1-Flash",
+      "MiniMax-M4",
+      { reasoningEffort: "max" },
     ),
     endpointCandidates: ["https://api.minimax.io/v1"],
     // MiniMax 官方 API 参考已列 /v1/responses 为正式端点（CN/intl 双区，POST /v1/responses），原生 Responses，无需路由接管转换
     apiFormat: "openai_responses",
     // 官方 Codex catalog（platform.minimax.io/docs/token-plan/codex）：
     // shell_command 编辑、并行工具、文本+图像，不声明 freeform apply_patch。
-    // 档位照抄官方 catalog：none/high（M3 的 effort 是思考开关，minimal/low/medium
-    // 端点接受但与 high 行为完全等价，不给假差异档）。与模板默认一致故 Codex 侧
-    // 零行为变化，显式声明只为表单可见（"未设置"误导性更大，Jason 2026-08-15 拍板）
+    // 官方现只提供 M4（默认）和 M3.1-Flash。两者思考不可关，effort 为 low..max
+    //（none 会被拒绝）。显式声明只为表单可见。
     modelCatalog: miniMaxModels(),
     category: "cn_official",
     theme: {

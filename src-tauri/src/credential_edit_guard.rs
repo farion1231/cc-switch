@@ -152,7 +152,8 @@ fn native_auth(app: &AppType, settings: &Value) -> Result<Value, AppError> {
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => return Err(unsupported()),
+        | AppType::ZCode
+        | AppType::Qoder => return Err(unsupported()),
     })
 }
 
@@ -190,7 +191,8 @@ fn inline_key(app: &AppType, settings: &Value) -> Result<Option<String>, AppErro
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => return Err(unsupported()),
+        | AppType::ZCode
+        | AppType::Qoder => return Err(unsupported()),
     })
 }
 

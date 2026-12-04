@@ -19,6 +19,8 @@ export interface FetchedModel {
 export interface ModelFetchOptions {
   apiFormat?: string;
   requestHeaders?: Record<string, string>;
+  /** 保留中转标成图片 / 视频 / 向量的模型（默认滤掉，见 #10026）。 */
+  includeNonChatModels?: boolean;
 }
 
 /**
@@ -94,6 +96,7 @@ export async function fetchModelsForConfig(
     customUserAgent,
     apiFormat: options?.apiFormat,
     requestHeaders: options?.requestHeaders,
+    includeNonChatModels: options?.includeNonChatModels,
   });
 }
 

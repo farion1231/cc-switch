@@ -53,6 +53,8 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::WorkBuddy => crate::services::workbuddy_account::user_data_dir(),
         // ZCode 的全局指令是 `$ZCODE_HOME/AGENTS.md`（cli/ 上一级）。
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
+        // Qoder CLI 读数据目录下的 AGENTS.md，国际版 / 国内版各一个，按设置里选的版本。
+        AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
         AppType::ClaudeDesktop => unreachable!("handled above"),
     };
 
@@ -71,7 +73,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         | AppType::Omp => "AGENTS.md",
         AppType::Copilot => "copilot-instructions.md",
         AppType::WorkBuddy => "MEMORY.md",
-        AppType::ZCode => "AGENTS.md",
+        AppType::ZCode | AppType::Qoder => "AGENTS.md",
         AppType::ClaudeDesktop => unreachable!("handled above"),
     };
 

@@ -207,7 +207,7 @@ const grooRouteProModels = (): PiPresetModel[] => [
   piModel("anthropic/claude-sonnet-5.5", { id: "claude-sonnet-5-5" }),
 ];
 
-const vApiModels = (): PiPresetModel[] => [
+const claudeDashIdModels = (): PiPresetModel[] => [
   piModel("anthropic/claude-opus-5.5", { id: "claude-opus-5-5" }),
   piModel("anthropic/claude-sonnet-5.5", { id: "claude-sonnet-5-5" }),
   piModel("anthropic/claude-fable-5.1", { id: "claude-fable-5-1" }),
@@ -278,14 +278,14 @@ const streamLakeModels = (): PiPresetModel[] => [
 ];
 
 const miniMaxModels = (): PiPresetModel[] => [
+  piModel("minimax/minimax-m4", {
+    id: "MiniMax-M4",
+    thinkingProfile: "minimaxM31",
+  }),
   piModel("minimax/minimax-m3.1-flash", {
     id: "MiniMax-M3.1-Flash",
     maxTokens: 131072,
     thinkingProfile: "minimaxM31",
-  }),
-  piModel("minimax/minimax-m3", {
-    id: "MiniMax-M3",
-    maxTokens: 131072,
   }),
 ];
 
@@ -610,23 +610,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "buytoken",
   },
   {
-    name: "V-API",
-    providerKey: "cc-switch-vapi",
-    websiteUrl: "https://gpt.ge",
-    apiKeyUrl: "https://gpt.ge/signup?aff=URNP",
-    settingsConfig: {
-      name: "V-API",
-      baseUrl: "https://api.gpt.ge",
-      api: "anthropic-messages",
-      apiKey: "",
-      models: vApiModels(),
-    },
-    category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "vapi",
-    icon: "vapi",
-  },
-  {
     name: "TokenFactory",
     nameKey: "providerForm.presets.tokenfactory",
     providerKey: "cc-switch-tokenfactory",
@@ -844,7 +827,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://open.ospreyai.cn",
       api: "anthropic-messages",
       apiKey: "",
-      models: vApiModels(),
+      models: claudeDashIdModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -970,7 +953,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://api.teamorouter.com",
       api: "anthropic-messages",
       apiKey: "",
-      models: vApiModels(),
+      models: claudeDashIdModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -1352,10 +1335,29 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "alltokens-si",
   },
   {
+    name: "APIONE",
+    providerKey: "cc-switch-apione",
+    websiteUrl: "https://apione.ai",
+    apiKeyUrl: "https://apione.ai/zh?source=ccswitch",
+    // 文档 apione.ai/docs/guides/codex.md：base_url=https://api.apione.ai/v1、wire_api=responses；
+    // gpt-6.2-sol 见模型广场 apione.ai/zh/models（2026-11-28），/v1/models 要 Key，未用真 Key 验证
+    settingsConfig: {
+      name: "APIONE",
+      baseUrl: "https://api.apione.ai/v1",
+      api: "openai-responses",
+      apiKey: "",
+      models: [piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol" })],
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "apione",
+    icon: "apione",
+  },
+  {
     name: "FastAIToken",
     providerKey: "cc-switch-fastaitoken",
     websiteUrl: "https://www.fastaitoken.com",
-    apiKeyUrl: "https://www.fastaitoken.com",
+    apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
     // Sub2API 网关：Key 绑定分组，GPT 要用 OpenAI 分组的 Key（docs.fastaitoken.com/docs/api-manual）；
     // 模型列表要登录才能看，模型 ID 取自官方文档示例 gpt-6.1-sol，未用真 Key 验证
     settingsConfig: {
@@ -1737,24 +1739,24 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     iconColor: "#29E154",
   },
   {
-    name: "TeleAI",
-    providerKey: "cc-switch-teleai",
+    name: "XingChenAGI",
+    providerKey: "cc-switch-xingchenagi",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
     settingsConfig: {
-      name: "TeleAI",
+      name: "XingChenAGI",
       baseUrl: "https://api-maas.teleai.com.cn/v1",
       api: "openai-completions",
       apiKey: "",
       models: [
-        piModel("teleai/xing4.1-preview", {
+        piModel("xingchenagi/xing4.1-preview", {
           id: "Xing4.1-Preview",
         }),
       ],
     },
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
   },
   {
     name: "MiniMax",

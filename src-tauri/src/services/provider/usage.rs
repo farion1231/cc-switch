@@ -120,7 +120,34 @@ fn resolve_script_credentials(
         .map(|value| value.trim_end_matches('/').to_owned())
         .unwrap_or(provider_base_url);
 
+    // Qoder 的 Key 可以写成 `${VAR}` 引用环境变量，脚本里显式填的也按同样规则解析。
+    let api_key = if matches!(app_type, AppType::Qoder) {
+        crate::qoder_config::resolve_credential(&api_key)
+    } else {
+        api_key
+    };
     (api_key, base_url)
+}
+
+/// Qoder 的卡片在它自己的 settings.json 里，库里只存用量脚本；其余应用直接读供应商表。
+fn load_usage_provider(
+    state: &AppState,
+    app_type: &AppType,
+    provider_id: &str,
+) -> Result<Option<crate::provider::Provider>, AppError> {
+    if matches!(app_type, AppType::Qoder) {
+        return crate::qoder_models::usage_provider(
+            &state.db,
+            crate::qoder_config::current_edition(),
+            provider_id,
+        )
+        .map(Some);
+    }
+    Ok(state
+        .db
+        .get_provider_rows(app_type)?
+        .get(provider_id)?
+        .cloned())
 }
 
 /// Query provider usage (using saved script configuration)
@@ -130,8 +157,8 @@ pub async fn query_usage(
     provider_id: &str,
 ) -> Result<UsageResult, AppError> {
     let (script_code, timeout, api_key, base_url, access_token, user_id, template_type) = {
-        let providers = state.db.get_provider_rows(&app_type)?;
-        let provider = providers.get(provider_id)?.ok_or_else(|| {
+        let provider = load_usage_provider(state, &app_type, provider_id)?;
+        let provider = provider.as_ref().ok_or_else(|| {
             AppError::localized(
                 "provider.not_found",
                 format!("供应商不存在: {provider_id}"),
@@ -203,8 +230,8 @@ pub async fn test_usage_script(
     user_id: Option<&str>,
     template_type: Option<&str>,
 ) -> Result<UsageResult, AppError> {
-    let providers = state.db.get_provider_rows(&app_type)?;
-    let provider = providers.get(provider_id)?.ok_or_else(|| {
+    let provider = load_usage_provider(state, &app_type, provider_id)?;
+    let provider = provider.as_ref().ok_or_else(|| {
         AppError::localized(
             "provider.not_found",
             format!("供应商不存在: {provider_id}"),

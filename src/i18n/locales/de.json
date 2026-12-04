@@ -53,9 +53,66 @@
   },
   "firstRunNotice": {
     "title": "Willkommen bei CC Switch",
-    "bodyDefault": "Mit CC Switch wechseln Sie mit einem Klick zwischen mehreren Anbietern für Claude Code / Codex / Gemini CLI. Wenn Sie diese Tools bereits konfiguriert hatten, hat CC Switch Ihre bestehende Einrichtung als Anbieter mit dem Namen „default“ gespeichert, sodass keine Ihrer bisherigen Konfigurationen verloren geht.",
-    "bodyOfficial": "In der Liste finden Sie außerdem eine Voreinstellung „Official“ – klicken Sie darauf, wenn Sie jederzeit zur offiziellen Standardeinstellung zurückwechseln möchten. CC Switch sichert Ihre aktuelle Konfiguration vor dem Wechsel automatisch unter „default“, sodass Sie frei hin- und herwechseln können. So funktioniert CC Switch 😊",
-    "confirm": "Verstanden"
+    "bodyDefault": "Mit CC Switch wechseln Sie mit einem Klick zwischen Anbietern für Claude Code, Codex, Gemini CLI und weitere KI-Coding-Tools und verwalten MCP, Skills, Plugins sowie Sitzungen zentral.",
+    "bodyBackup": "Wenn Sie diese Tools bereits konfiguriert hatten, hat CC Switch Ihre bestehende Einrichtung automatisch als Anbieter „default“ gespeichert, sodass keine Konfiguration verloren geht.",
+    "bodyOfficial": "Eine Voreinstellung „Official“ ist ebenfalls enthalten, damit Sie jederzeit zu den offiziellen Standardwerten zurückkehren können. Vor jedem Wechsel sichert CC Switch Ihre aktuelle Konfiguration automatisch unter „default“."
+  },
+  "tutorial": {
+    "open": "Einführung",
+    "progress": "Schritt {{current}} von {{total}}",
+    "stepCounter": "{{current}} / {{total}}",
+    "skip": "Überspringen",
+    "back": "Zurück",
+    "next": "Weiter",
+    "done": "Loslegen",
+    "apps": {
+      "title": "App auswählen",
+      "body": "Diese Seitenleiste zeigt die von CC Switch verwalteten Apps (Claude Code, Codex, Gemini CLI usw.). Wählen Sie eine App aus, um rechts ihre Anbieter zu sehen. Über „Apps“ unten können Sie Tools installieren oder festlegen, welche Apps hier angezeigt werden."
+    },
+    "providers": {
+      "title": "Anbieter wechseln & verwalten",
+      "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf das Aktionssymbol (z. B. „Wechseln ▶“ oder „Aktivieren“), um ihn in die Konfigurationsdatei der App zu schreiben – oder wechseln Sie schnell über das Tray-Menü.",
+      "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und aktivieren Sie sie anschließend über das Aktionssymbol der Karte."
+    },
+    "add": {
+      "title": "Anbieter hinzufügen",
+      "body": "Klicken Sie hier, um einen Anbieter hinzuzufügen. Für gängige Dienste gibt es fertige Voreinstellungen – einfach auswählen und API-Schlüssel einfügen, oder einen eigenen Endpunkt samt Modellen eintragen."
+    },
+    "modes": {
+      "title": "Verbindungsmodi",
+      "body": "Bei unterstützten Apps legen Sie in der oberen Leiste fest, wie Anfragen gesendet werden:",
+      "directTitle": "Direkt",
+      "directDesc": "Standardmodus. Die App verbindet sich ohne lokalen Proxy direkt mit dem aktiven Anbieter.",
+      "routeTitle": "Routing",
+      "routeDesc": "Anfragen laufen über den lokalen Routing-Dienst von CC Switch – für nahtlosen Wechsel, Failover-Warteschlangen und Nutzungserfassung.",
+      "stackTitle": "Aggregation",
+      "stackDesc": "Für Claude Code, Codex, Antigravity und Claude Desktop direkt in den oberen Tabs auswählbar, um Modelle mehrerer Anbieter gemeinsam bereitzustellen.",
+      "unavailable": "Die aktuelle App verwendet keine Verbindungsmodi. Wählen Sie Claude Code, Codex, Gemini CLI, Grok Build, Antigravity oder Claude Desktop, um die Modus-Tabs oben anzuzeigen."
+    },
+    "shared": {
+      "title": "MCP, Skills, Plugins, Prompts & Sitzungen",
+      "body": "Auf den Seiten MCP, Skills und Prompts verwalten Sie gemeinsame Konfigurationen zentral und synchronisieren jeden Eintrag mit ausgewählten Apps. Unter „Plugins“ verwalten Sie offizielle CLI-Plugins je App, und unter „Sitzungen“ durchsuchen und setzen Sie frühere Gespräche fort."
+    },
+    "more": {
+      "title": "Optionen & Einstellungen",
+      "body": "In den „Optionen“ passen Sie allgemeine Einstellungen, Konfigurationsordner, lokales Routing, Netzwerk und Datensicherungen an.",
+      "replay": "Möchten Sie die Einführung erneut ansehen? Sie können sie jederzeit unter Optionen → Über wieder öffnen."
+    },
+    "appsPage": {
+      "title": "Apps & Seitenleiste verwalten",
+      "body": "Erkennen, installieren und aktualisieren Sie CLI-Tools hier zentral. Mit den Schaltern rechts steuern Sie die Sichtbarkeit in der Seitenleiste; installierte Zeilen lassen sich per Ziehen neu anordnen.",
+      "callout": "Oben rechts prüfen Sie auf Tool-Updates, diagnostizieren Installationskonflikte oder kopieren manuelle Installations- und Deinstallationsbefehle."
+    },
+    "usage": {
+      "title": "Nutzung & Anfragenprotokoll",
+      "body": "Filtern Sie Anfragen, Tokens, Cache-Trefferquote und Kosten nach Zeitraum, App, Anbieter oder Modell und prüfen Sie Trends, Heatmap und Detailprotokolle.",
+      "callout": "Oben rechts synchronisieren Sie Sitzungsprotokolle sofort oder öffnen über das Zahnrad Sync-Intervall, Spalten und Modellpreise."
+    },
+    "auth": {
+      "title": "Konten & Abonnements",
+      "body": "Verwalten Sie Anmeldungen und Kontingente für Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek und weitere Dienste an einem Ort.",
+      "callout": "Deaktivieren Sie das automatische Öffnen des Browsers für getrennte Browser-Profile, oder aktualisieren Sie oben rechts alle Kontingente auf einmal."
+    }
   },
   "apiKeyInput": {
     "placeholder": "API-Schlüssel eingeben",
@@ -73,8 +130,8 @@
     "fullSettingsHint": "Vollständiger Inhalt der Claude Code settings.json",
     "hideAttribution": "KI-Urheberhinweis ausblenden",
     "hideAttributionHelp": "Von Claude Code erstellte Commits und PRs enthalten keinen Co-Authored-By-Trailer und keinen Sitzungslink mehr. Global: gilt für jeden Anbieter.",
-    "enableToolSearch": "Tool Search aktivieren",
-    "enableToolSearchHelp": "Lädt MCP-Tool-Definitionen bei Bedarf, um Kontext zu sparen. Bei Drittanbieter-Endpunkten standardmäßig aus; nur aktivieren, wenn der Upstream tool_reference unterstützt. Wechselt mit dem Anbieter.",
+    "enableToolSearch": "Tool Search explizit aktivieren",
+    "enableToolSearchHelp": "Setzt ENABLE_TOOL_SEARCH für diesen Anbieter auf \"true\", damit Claude Code MCP-Tools bei Bedarf laden kann. Wenn Sie das Häkchen entfernen, gilt wieder die Standardeinstellung von Claude Code. Um die Suche auszuschalten, setzen Sie ENABLE_TOOL_SEARCH im JSON-Editor unter env auf \"false\".",
     "disableAutoUpgrade": "Automatisches Upgrade deaktivieren",
     "disableAutoUpgradeHelp": "Belässt Claude Code auf der aktuellen Version, statt es automatisch zu aktualisieren; führen Sie bei Bedarf selbst claude update aus. Global.",
     "disableArtifact": "Artifact-Tool deaktivieren",
@@ -192,7 +249,6 @@
       "description": "Ein Terminal wird im gewählten Ordner geöffnet und startet {{app}} mit den Einstellungen von „{{name}}“. Meist wählen Sie Ihren Projektordner.",
       "isolationTitle": "Dieses Terminal ist isoliert",
       "isolationBody": "Es bleibt bei „{{name}}“: Ein späterer Anbieterwechsel in CC Switch wirkt sich nicht darauf aus, und es ändert nicht den Anbieter, den CC Switch gerade verwendet.",
-      "isolationBodyAgy": "Schlüssel und Endpunkt von „{{name}}“ gehen nur an agy in diesem Terminal und werden nie in eine Datei geschrieben; wenn Sie agy direkt in einem anderen Terminal ausführen, wird weiterhin Ihre Google-Anmeldung verwendet.",
       "noDir": "Kein Ordner ausgewählt",
       "choose": "Ordner auswählen …",
       "change": "Ändern …",
@@ -207,7 +263,6 @@
       "agyBindingMissing": "Das mit dieser Karte verknüpfte Antigravity-Konto fehlt auf diesem Computer. Füge es unter „Konten“ hinzu oder verwende für diesen Start die aktuelle agy-Anmeldung.",
       "agyUseCurrentLogin": "Aktuelle agy-Anmeldung für diesen Start verwenden",
       "agySwitchBody": "Vor dem Öffnen wechselt die Anmeldung von agy zu {{account}}; danach gestartete agy-Sitzungen verwenden dieses Konto.",
-      "agySwitchRunning": "agy läuft: Geöffnete agy-Sitzungen behalten das vorherige Konto und schreiben es möglicherweise zurück. Beenden Sie sie nach Möglichkeit zuerst.",
       "isolationBodyCopilot": "copilot startet in diesem Terminal mit --model auf das erste Modell von „{{name}}“, nur für diese Sitzung. Endpunkt und Schlüssel stammen aus der providers.json von Copilot, daher können andere Terminals es ebenfalls mit /model auswählen."
     },
     "name": "Name",
@@ -225,17 +280,43 @@
     "geminiConfigHint": "Gemini im .env-Format konfigurieren",
     "form": {
       "agy": {
-        "endpointHelp": "Leer lassen für die Standard-API von Google. Endpunkte von Drittanbietern müssen die Gemini-API und die integrierten Gemini-Modelle von agy unterstützen.",
+        "endpointHelp": "Leer lassen, um die Standard-API von Google zu verwenden. Geben Sie nur die Domain oder das Pfadpräfix an; agy hängt /v1beta oder /v1 selbst an.",
         "modelHelp": "Verwenden Sie den Anzeigenamen aus der Modellliste (Modelle abrufen). Gilt nur für diese Sitzung.",
-        "keyFieldsHint": "Modell, Schlüssel und Endpunkt werden nur von „Terminal öffnen“ verwendet und nie in die eigenen Einstellungen von Antigravity geschrieben.",
-        "envFile": "Umgebungsvariablen des Starters",
-        "envFileHint": "Wenn agy über „Terminal öffnen“ der Karte gestartet wird, übergibt CC Switch API-Schlüssel und Endpunkt nur an diesen einen agy-Prozess und schreibt sie nie in eine Datei. Andere Umgebungsvariablen werden nicht angewendet.",
-        "configJson": "Modellkonfiguration (CC-Switch-Format)",
-        "configJsonHint": "Hier werden nur Modelleinstellungen unterstützt. Ändern Sie andere Antigravity-Optionen in agy; verwalten Sie MCP im MCP-Bereich.",
+        "keyFieldsHint": "gateway, models und caCertPath kommen aus den Optionen oben; Änderungen daran werden hier nicht gespeichert. Alles andere ist die globale Konfiguration von agy und gilt nach dem Speichern für alle Karten; die Desktop-App übernimmt sie erst nach einem Neustart.",
+        "configJson": "Konfigurationsdatei (config.json)",
+        "configJsonHelp": "~/.gemini/config/config.json so, wie sie nach dem Wechsel zu dieser Karte aussieht. Die agy-CLI und die Antigravity-Desktop-App lesen beide diese Datei; MCP-Server werden im MCP-Bereich verwaltet.",
+        "configJsonInvalid": "config.json muss ein JSON-Objekt sein",
         "account": "Konto",
         "accountFollow": "Aktueller Anmeldung von agy folgen",
         "accountMissing": "Ein Konto, das nicht auf diesem Computer vorhanden ist",
-        "accountHelp": "Wenn Sie eine neue Kontoverknüpfung speichern, verwenden neue agy-Sitzungen dieses Konto. Auch beim Öffnen eines Terminals über diese Karte wechselt agy zum verknüpften Konto. Konten können Sie in der Kontoverwaltung hinzufügen."
+        "accountHelp": "Wenn Sie eine neue Kontoverknüpfung speichern, verwenden neue agy-Sitzungen dieses Konto. Auch beim Öffnen eines Terminals über diese Karte wechselt agy zum verknüpften Konto. Konten können Sie in der Kontoverwaltung hinzufügen.",
+        "protocol": "Protokoll",
+        "protocolGenai": "Gemini nativ (genai)",
+        "protocolOpenai": "OpenAI-kompatibel (Chat Completions)",
+        "protocolHelp": "Das Format, mit dem agy diesen Endpunkt aufruft. Wählen Sie genai für die Google-API und Gemini-Relays, OpenAI-kompatibel für Relays, die nur /v1/chat/completions unterstützen.",
+        "models": "Modell-IDs",
+        "modelsHelp": "Die Modellauswahl von agy zeigt nur diese Modelle; die erste Zeile ist das Standardmodell. Bleibt die Liste leer, holt agy die Modellliste von diesem Endpunkt.",
+        "modelsEmpty": "Keine Modelle: agy holt die Modellliste von diesem Endpunkt.",
+        "defaultModel": "Standard",
+        "setDefaultModel": "Als Standard festlegen",
+        "modelOptions": "Weitere Optionen",
+        "displayName": "Anzeigename",
+        "contextWindow": "Kontextfenster",
+        "maxOutputTokens": "Max. Ausgabe",
+        "limitsHelp": "agy kennt das Kontextfenster nur bei Gemini-, GPT- und Claude-Modellen. Andere Modelle (etwa DeepSeek, Kimi oder Qwen) brauchen ein Kontextfenster, sonst schlägt jede agy-Runde fehl; mit nur einem Kontextfenster bekommen sie 4096 Ausgabe-Tokens. Gib das Kontextfenster zusammen mit dem Ausgabelimit an, mindestens doppelt so groß. Bei Auswahl aus der Liste werden die Werte aus models.dev ergänzt.",
+        "effortVariants": "Reasoning-Stufen",
+        "effortVariantsHelp": "Die gewählten Stufen erscheinen im Modellmenü von agy als umschaltbare Denkstufen. Sie wirken nur im Modus Routing oder Aggregation, bei Direktverbindung vorerst nicht. Bei Auswahl eines Modells aus der Liste werden sie automatisch ausgefüllt.",
+        "imageInput": "Unterstützt Bildeingabe",
+        "imageInputHelp": "agy lässt nur Modelle Bilder lesen, deren ID gemini, claude oder gpt enthält; bei anderen Modellen schlägt das mit „not supported by the current model“ fehl. Schalte es ein, wenn das Upstream-Modell Bilder sehen kann. Beim Auswählen eines Modells aus der Liste wird es anhand von models.dev eingeschaltet.",
+        "imageInputGenaiOnly": "Mit dem OpenAI-kompatiblen Protokoll sendet agy keine Bilder an den Upstream; dieser Schalter wirkt nur mit dem nativen Gemini-Protokoll.",
+        "limitInvalid": "Kontextfenster und Ausgabelimit müssen positive ganze Zahlen sein",
+        "outputNeedsContext": "Gib auch das Kontextfenster an; agy schlägt mit nur einem Ausgabelimit fehl",
+        "contextTooSmall": "Das Kontextfenster muss mindestens doppelt so groß wie das Ausgabelimit sein, sonst schlägt jede agy-Runde fehl",
+        "contextRequired": "agy kennt dieses Modell nicht: Gib ein Kontextfenster an, sonst schlägt jede agy-Runde fehl",
+        "modelIssue": "Modell {{model}}: {{reason}}",
+        "caCertPath": "CA-Zertifikat (optional)",
+        "caCertPathHelp": "Wenn der Endpunkt ein selbstsigniertes oder internes Zertifikat verwendet, geben Sie den Pfad zur PEM-Datei an.",
+        "caCertDirectOnly": "Mit einem CA-Zertifikat kann diese Karte nur direkt verbinden; sie kann weder als Route dienen noch an der Aggregation teilnehmen."
       },
       "gemini": {
         "model": "Modell",
@@ -352,6 +433,7 @@
   },
   "notifications": {
     "providerAdded": "Anbieter hinzugefügt",
+    "officialProviderExists": "Dieser offizielle Anbieter ist bereits vorhanden – er muss nicht erneut hinzugefügt werden",
     "switchSuccess": "Wechsel erfolgreich!",
     "codexRestartRequired": "Wechsel erfolgreich. Starten Sie den Client neu, um die Änderungen zu übernehmen.",
     "geminiRestartRequired": "Wechsel erfolgreich. Starten Sie Gemini CLI neu, um die Änderungen zu übernehmen.",
@@ -402,7 +484,8 @@
       "thirdPartyBucket": "Drittanbietern",
       "migrationFinished": "{{count}} alte Sitzungen migriert. Starten Sie Codex neu, um sie fortzusetzen.",
       "migrationFailed": "Alte Sitzungen konnten nicht migriert werden: {{error}}. CC Switch versucht es beim nächsten Start erneut."
-    }
+    },
+    "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird"
   },
   "confirm": {
     "deleteProvider": "Anbieter löschen",
@@ -476,7 +559,7 @@
     "tabAdvanced": "Erweitert",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Nutzen Sie GitHub-Copilot-, ChatGPT- und xAI-Abonnements als Anbieter. Der Routing-Dienst fügt deren Zugangsdaten ein, daher laufen diese Anbieter im Routing-Modus (außer bei der Bindung an die offizielle Codex-Anmeldung). Antigravity-Konten wechseln die offizielle Anmeldung von agy.",
+      "description": "Nutzen Sie GitHub-Copilot-, ChatGPT- und xAI-Abonnements als Anbieter. Der Routing-Dienst fügt deren Zugangsdaten ein, daher laufen diese Anbieter im Routing-Modus (außer bei der Bindung an die offizielle Codex-Anmeldung). Antigravity-Konten wechseln die offizielle Anmeldung von agy. Qoder-Konten wechseln die offizielle Anmeldung von Qoder CLI für die auf der Seite „Apps“ gewählte Edition.",
       "beta": "Beta"
     },
     "advanced": {
@@ -715,6 +798,12 @@
       "profile": "Name des Synchronisierungsprofils",
       "autoSync": "Automatische Synchronisierung",
       "autoSyncHint": "Wenn aktiviert, löst jede Änderung an der Datenbank automatisch einen WebDAV-Upload aus.",
+      "encryptionKey": "Cloud-Daten-Verschlüsselungsschlüssel",
+      "encryptionKeyHint": "Verschlüsselt synchronisierte Cloud-Daten vor dem Hochladen; leer lassen zum Deaktivieren",
+      "encryptionKeyPlaceholder": "Verschlüsselungsschlüssel eingeben (optional)",
+      "encryptionKeyMismatch": "Der Cloud-Daten-Verschlüsselungsschlüssel dieses Geräts stimmt nicht mit dem verschlüsselten Remote-Snapshot überein. Geben Sie denselben Schlüssel wie auf Ihren anderen Geräten ein.",
+      "encryptionMissingKey": "Die Remote-Synchronisierungsdaten sind verschlüsselt. Geben Sie zuerst den Cloud-Daten-Verschlüsselungsschlüssel ein.",
+      "encryptionUnsupported": "Die Remote-Synchronisierungsdaten verwenden ein nicht unterstütztes oder ungültiges Verschlüsselungsformat. Bitte aktualisieren Sie CC Switch und versuchen Sie es erneut.",
       "test": "Verbindung testen",
       "testing": "Wird getestet …",
       "testSuccess": "Verbindung erfolgreich",
@@ -788,6 +877,8 @@
         "dbCompat": "DB-Kompatibilität",
         "warning": "Dadurch werden vorhandene Synchronisierungsdaten auf dem Remote-Server überschrieben",
         "legacyNotice": "Alte Remote-Daten wurden erkannt. Dieser Upload schreibt in den neuen v2/db-v6-Pfad und überschreibt den alten Pfad nicht.",
+        "plaintextDowngradeWarning": "Die Remote-Synchronisierungsdaten sind derzeit verschlüsselt, aber auf diesem Gerät ist kein Verschlüsselungsschlüssel festgelegt. Ein Upload überschreibt sie mit unverschlüsseltem Klartext.",
+        "plaintextDowngradeCheckbox": "Ich verstehe das Risiko und möchte die verschlüsselten Remote-Daten mit Klartext überschreiben",
         "confirm": "Upload bestätigen"
       }
     },
@@ -1268,7 +1359,7 @@
       "accountDeletedChip": "Konto gelöscht",
       "accountUnsetChip": "Kein Konto",
       "emptyTitle": "Noch keine WorkBuddy-Konten",
-      "emptyBody": "Öffnen Sie WorkBuddy und melden Sie sich an; das Konto wird hier automatisch hinzugefügt.",
+      "emptyBody": "Klicken Sie auf „Mit anderem Konto anmelden“ und melden Sie sich in WorkBuddy an; das Konto wird hier automatisch hinzugefügt.",
       "addAnotherTitle": "Möchten Sie ein anderes Konto verwenden?",
       "addAnotherBody": "Beenden Sie WorkBuddy vollständig, klicken Sie auf „Mit anderem Konto anmelden“ (WorkBuddy öffnet sich nur auf diesem Computer auf der Anmeldeseite; das aktuelle Konto wird auf dem Server nicht abgemeldet) und melden Sie sich dann in WorkBuddy an. Das Konto erscheint automatisch in der Liste.",
       "addAnotherRunning": "WorkBuddy läuft. Beenden Sie es vollständig (einschließlich Menüleiste/Tray) und klicken Sie dann auf „Mit anderem Konto anmelden“.",
@@ -1558,6 +1649,10 @@
     "bucketEarlier": "Früher",
     "lastPrefix": "Zuletzt: {{text}}",
     "archived": "Archiviert",
+    "archiveStatus": "Archivstatus",
+    "allArchiveStates": "Alle Status",
+    "unarchived": "Nicht archiviert",
+    "noArchiveMatches": "Keine Sitzungen mit diesem Archivstatus.",
     "rowTimes": "Zuletzt aktiv {{last}} · Erstellt {{created}}",
     "resumeIn": "In {{terminal}} fortsetzen",
     "resumeInFor": "{{title}} in {{terminal}} fortsetzen",
@@ -1593,6 +1688,7 @@
     "codexResumeNote": "Ältere Sitzungen lassen sich nach einem Anbieterwechsel möglicherweise nicht fortsetzen: Codex führt den Verlauf pro Anbieter getrennt.",
     "noResumeOpenclaw": "OpenClaw-Sitzungen werden von dessen Gateway verwaltet und können nicht in einem Terminal fortgesetzt werden",
     "noResumeHermes": "Das Fortsetzen von Hermes-Sitzungen über die Befehlszeile wird noch nicht unterstützt",
+    "noResumeAgyDesktop": "Setzen Sie diese Sitzung in der Antigravity-Desktop-App fort",
     "launchedIn": "Befehl zum Fortsetzen in {{terminal}} ausgeführt",
     "launchFailed": "{{terminal}} konnte nicht geöffnet werden: {{error}}. Der Befehl zum Fortsetzen wurde kopiert; fügen Sie ihn in ein beliebiges Terminal ein.",
     "onlyChat": "Nur Chat",
@@ -1816,7 +1912,8 @@
       "tokenplus": "TokenPlus macht KI-Programmierung zuverlässiger, günstiger und sorgenfreier: Zugriff auf Modelle mehrerer Anbieter mit einem Schlüssel, Stabilität durch intelligentes Umschalten, Ersparnisse durch optimierte Preise und Caching sowie Abrechnung, Teams und Datensicherheit an einem Ort.",
       "kimi": "Neue Kimi-Nutzer erhalten 10 % ihrer ersten erfolgreichen Aufladung als Bonus-API-Guthaben zurück, bis zu 1.000 CNY ¥.",
       "a6api": "A6API ist eine Token-Aggregationsplattform mit integrierter Echtzeit-Preisrangliste, die automatisch den günstigsten Marktpreis wählt. Reibungslos und stabil, einfach zu bedienen und ohne lästige Preisvergleiche. Jetzt registrieren und kostenloses Testguthaben sichern!",
-      "fastaitoken": "FastAIToken bietet Zugriff auf Claude, GPT und DeepSeek aus einer Hand – ab 6 % des Listenpreises, mit Rechnungsstellung für Unternehmen.",
+      "apione": "APIONE bindet Claude, GPT, Gemini und weitere führende KI-Modelle mit einem Klick an – für preiswertes KI-Coding. Die Web-App ist sofort einsatzbereit für KI-Chat, Bild- und Videogenerierung. Neue Nutzer erhalten bei der Registrierung 5 $ Testguthaben, mehrere vergünstigte Routen senken die API-Kosten.",
+      "fastaitoken": "FastAIToken bietet Zugriff auf Claude, GPT und DeepSeek aus einer Hand – ab 6 % des Listenpreises, mit Rechnungsstellung für Unternehmen. Bei Registrierung über den CC Switch-Einladungslink gibt es 10 $ Guthaben.",
       "sudocode": "SudoCode bietet Claude Code und Codex einen gemeinsamen API-Endpunkt; die Konsole schlüsselt Token-Verbrauch und Kosten jeder Anfrage nach Modell auf. Registrieren Sie sich und treten Sie der QQ-Gruppe 1030742788 bei, um einen Tagespass im Wert von 10 CNY ¥ zu erhalten.",
       "packycode": "PackyCode ist ein offizieller Partner von CC Switch. Registrieren Sie sich über diesen Link und geben Sie beim Aufladen den Promo-Code „cc-switch“ ein, um 10 % Rabatt zu erhalten",
       "apikeyfun": "APIKEY.FUN bietet CC-Switch-Nutzern ein Sonderangebot. Registrieren Sie sich über den exklusiven Link und erhalten Sie dauerhaft bis zu 5 % Rabatt auf Aufladungen.",
@@ -1859,7 +1956,6 @@
       "openmodel": "OpenModel bietet clientspezifische Rabatte von bis zu 90 % für Codex und 60 % für Claude Code auf unterstützte Modelle. CC-Switch-Nutzer, die sich über diesen Link registrieren und den Promo-Code „cc-switch“ verwenden, erhalten 10 % Rabatt auf ihre erste Aufladung!",
       "grooroute": "GrooRoute Pro ist ein zuverlässiger KI-API-Relay mit Zugang zu OpenAI, Claude, DeepSeek und weiteren gängigen Modellen, mit nutzungsbasierten Tarifen und Abonnements. CC-Switch-Nutzer erhalten bei der Registrierung über diesen Link ¥5 Testguthaben gratis!",
       "buytoken": "BuyToken bietet Relay-Zugang für Claude Code, Codex, DeepSeek und mehr, mit Nebenläufigkeit auf Unternehmensniveau und schneller Rechnungsstellung – gebaut als stabiler Dauerdienst. CC-Switch-Nutzer, die sich über diesen Link registrieren, erhalten ¥3 Testguthaben und 10 % Rabatt auf ihre erste Aufladung!",
-      "vapi": "V-API ist eine drei Jahre alte Marke, die Einzelpersonen, Entwicklern und Unternehmen stabile, schnelle und sichere hochwertige LLM-API-Dienste bietet, mit formellen Verträgen und offiziellen Rechnungen (allgemein / Spezial-MwSt.). CC-Switch-Nutzer, die sich über diesen Link registrieren, erhalten ¥2 Nachlass und 10 % Rabatt auf ihre erste Bestellung!",
       "ospreyai": "ACS OspreyAI ist eine Multimodell-API-Plattform aus einer Hand für Entwickler und Unternehmen. Mit einem einzigen API-Schlüssel greifen Sie auf führende chinesische und internationale Modelle zu, darunter Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek und Tencent Hunyuan. Die Plattform ist kompatibel mit OpenAI, Anthropic und weiteren gängigen API-Protokollen und funktioniert mit beliebten KI-Tools wie Claude Code, Codex, OpenCode, Pi und Hermes. Internationale Modelle kosten 20–40 % weniger als die offiziellen Preise, chinesische Modelle 30–50 % weniger. Einheitliche Aufladung, einheitliche Abrechnung, Nutzungsverfolgung und flexibles Modellwechseln eignen sich für die Entwicklung von KI-Anwendungen, Content-Produktion und automatisierte Workflows. Erstellen Sie über diesen Link ein Konto, um einen Rabatt zu erhalten und schnell Zugang zu führenden Modellen aus China und dem Ausland zu bekommen."
     },
     "presets": {
@@ -2250,9 +2346,13 @@
     "autoReviewModelCodexDefault": "Codex-Standard (codex-auto-review)",
     "autoReviewModelMainDefault": "Hauptmodell prüft selbst (Standard)",
     "autoReviewModelNoList": "Diese Karte hat keine Modellliste: Codex prüft Genehmigungen mit dem offiziellen codex-auto-review, das nur manche Relays akzeptieren, die an ChatGPT-Konten weiterleiten; die übrigen geben 404 zurück. Fügen Sie oben Modelle zur Liste hinzu, um eines auszuwählen.",
-    "officialSpeedTiersLabel": "Offizielle Fast-Stufe beibehalten",
-    "officialSpeedTiersHint": "Behält die offizielle Fast-Geschwindigkeitsstufe bei GPT-Modellen in der Modellliste bei, sodass die Wahl von Fast in Codex service_tier=priority sendet. Nur Relays, die an offizielle ChatGPT-Konten weiterleiten (z. B. CPA), akzeptieren das, und es verbraucht das Kontingent schneller; andere Upstreams lehnen es eventuell ab oder berechnen einen höheren Preis. Die Codex-Desktop-App zeigt Fast nur an, solange sie mit ChatGPT angemeldet ist: Melden Sie sich dort an und aktivieren Sie in den Einstellungen „Offizielle Anmeldung bei direkten Wechseln beibehalten“ (oder nutzen Sie den Routing-Modus); Anfragen gehen weiterhin an diese Karte. Ohne Anmeldung kann nur die Codex-CLI Fast verwenden (/fast). Nach dem Aktivieren gilt eine unter der offiziellen Karte getroffene Fast-Wahl sofort für diesen Anbieter. Wird im Aggregationsmodus nicht verwendet. Starten Sie Codex nach der Änderung neu.",
-    "officialSpeedTiersNoList": "Diese Karte hat keine Modellliste: Die Fast-Stufe wird nur GPT-Modellen in der Modellliste hinzugefügt und lässt sich daher noch nicht aktivieren. Fügen Sie oben GPT-Modelle zur Liste hinzu, um sie zu aktivieren.",
+    "catalogFastLabel": "Fast",
+    "catalogLiteLabel": "Lite",
+    "catalogFastHint": "Wenn aktiviert, lässt sich für dieses Modell in Codex die Fast-Geschwindigkeitsstufe wählen, und Anfragen senden service_tier=priority; offizielle GPT-Modelle behalten die offiziellen Stufen. Nur Relays, die an offizielle ChatGPT-Konten weiterleiten (z. B. CPA), akzeptieren das, und es verbraucht das Kontingent schneller; andere Upstreams lehnen es eventuell ab oder berechnen einen höheren Preis. Die Codex-Desktop-App zeigt Fast nur an, solange sie mit ChatGPT angemeldet ist: Melden Sie sich dort an und aktivieren Sie in den Einstellungen „Offizielle Anmeldung bei direkten Wechseln beibehalten“ (oder nutzen Sie den Routing-Modus); Anfragen gehen weiterhin an diese Karte. Ohne Anmeldung kann nur die Codex-CLI Fast verwenden (/fast). Eine unter der offiziellen Karte getroffene Fast-Wahl gilt sofort für diesen Anbieter. Gilt auch im Aggregationsmodus. Starten Sie Codex nach der Änderung neu.",
+    "catalogLiteHint": "Wenn aktiviert, sendet Codex für dieses Modell Responses-Lite-Anfragen: Tool-Definitionen stehen in der Eingabe, das Reasoning aller Runden wird mitgeschickt, und die Nutzung gilt als bereits inklusive früheren Reasonings, sodass der Kontext nicht wegen doppelt gezählten Reasonings zu früh komprimiert wird. Nur Relays, die an offizielle ChatGPT-Konten weiterleiten, akzeptieren dieses Format; andere Upstreams verlieren eventuell Tools oder melden Fehler, dort bleibt es beim Standard. Starten Sie Codex nach der Änderung neu.",
+    "tierDefaultOff": "Standard (aus)",
+    "tierEnabled": "Aktiviert",
+    "tierDisabled": "Deaktiviert",
     "modelListHint": "Starten Sie Codex nach Änderungen neu.",
     "modelListDefaultHelp": "Diese Modelle erscheinen im /model-Menü von Codex; die erste Zeile ist das Standardmodell. Zeilen, die nach einem offiziellen GPT-Modell benannt sind, verwenden den offiziellen Eintrag; ihr Anzeigename, Fenster und Reasoning-Stufen werden ignoriert.",
     "addCatalogModel": "Manuell hinzufügen",
@@ -2395,7 +2495,8 @@
       "chatgpt": "Mit einem ChatGPT-Konto anmelden",
       "github": "Mit einem GitHub-Konto anmelden",
       "xai": "Mit einem xAI-Konto anmelden",
-      "google": "Mit einem Google-Konto anmelden"
+      "google": "Mit einem Google-Konto anmelden",
+      "qoder": "Mit einem Qoder-Konto anmelden"
     },
     "versionCount": "{{domain}} · {{n}} Versionen",
     "matchedVersion": "Entspricht {{name}}",
@@ -2722,7 +2823,14 @@
       "showMore": "Mehr anzeigen",
       "showLess": "Weniger anzeigen",
       "less": "Weniger",
-      "more": "Mehr"
+      "more": "Mehr",
+      "rangeHint": "Shift+Klick für Bereichsauswahl",
+      "dayCount": "{{count}} Tage",
+      "applyRange": "Auf Filter anwenden",
+      "closeDetail": "Details schließen",
+      "archivedTitle": "Nur Tageszusammenfassung",
+      "archivedBody": "Rohdaten, die älter als {{days}} Tage sind, werden zu Tageswerten verdichtet, sodass kein Stundenverlauf verfügbar ist. Mit Shift+Klick auf einen anderen Tag lassen sich mehrtägige Verläufe anzeigen.",
+      "cellAriaSingle": "{{date}}: {{tokens}} Token, {{requests}} Anfragen, {{cost}}"
     },
     "trend": {
       "title": "Nutzungstrend · {{range}}",
@@ -3715,7 +3823,7 @@
       "syncTitle": "Wie Skills zu den Apps gelangen",
       "syncAuto": "Automatisch: zuerst Symlink, bei Fehlschlag kopieren (empfohlen)",
       "syncSymlink": "Nur Symlink",
-      "syncSymlinkDesc": "Erfordert den Entwicklermodus unter Windows",
+      "syncSymlinkDesc": "Unter Windows ohne Entwicklermodus wird stattdessen eine Verzeichnisverbindung (Junction) verwendet, ohne Administratorrechte",
       "syncCopy": "Nur kopieren",
       "syncCopyDesc": "Belegt mehr Speicherplatz; wird nach jedem Update erneut kopiert",
       "moveHint": "Beim Umstellen werden {{count}} Skills an den neuen Ort verschoben."
@@ -4351,6 +4459,8 @@
       "agyThirdPartyFiveHour": "Claude 5 Std.",
       "agyThirdPartyWeekly": "Claude Wo.",
       "monthly": "Mon.",
+      "kimiMonthlyTotal": "Mo gesamt",
+      "kimiMonthlyCode": "Mo Code",
       "credits": "Credits",
       "copilotPremium": "Credits"
     },
@@ -4364,14 +4474,16 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5 Stunden",
     "agyGeminiWeekly": "Gemini wöchentlich",
     "agyGeminiArgonWeekly": "Argon wöchentlich",
-    "agyThirdPartyFiveHour": "Claude/GPT 5 Stunden",
-    "agyThirdPartyWeekly": "Claude/GPT wöchentlich",
+    "agyThirdPartyFiveHour": "Claude 5 Stunden",
+    "agyThirdPartyWeekly": "Claude wöchentlich",
     "weeklyLimit": "Woche",
     "monthly": "Monat",
+    "kimiMonthlyTotal": "Monat gesamt",
+    "kimiMonthlyCode": "Monat Coding",
     "credits": "Credits",
     "copilotPremium": "Credits",
     "copilotCompletions": "Vervollständigungen",
@@ -4434,6 +4546,7 @@
     "visibleHelp": "Wenn ausgeschaltet, erscheint die App nicht mehr in der Seitenleiste, im Tray-Menü, in den App-Spalten von MCP / Skills oder in den App-Auswahlen bei Prompts und Sitzungen. Sie wird nur ausgeblendet: Ihre Anbieter, MCP-Server und anderen Einstellungen bleiben erhalten, und ihre eigenen Konfigurationsdateien bleiben unberührt.",
     "desktopHelp": "Claude Desktop ist eine Desktop-App und kann hier weder installiert noch aktualisiert werden; CC Switch verbindet sich über deren Konfigurationsdatei damit.",
     "workbuddyHelp": "WorkBuddy ist eine Desktop-App und kann hier weder installiert noch aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über deren Konfigurationsdatei (~/.workbuddy/models.json) damit.",
+    "agyDesktopHelp": "Antigravity Desktop aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Es teilt MCP, Skills und Prompts unter ~/.gemini/config mit der Antigravity CLI und nutzt denselben Antigravity-Eintrag in der Seitenleiste.",
     "zcodeHelp": "ZCode ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über ihre Konfigurationsdatei (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Auf diesem System nicht unterstützt",
     "desktopConnected": "Verbunden",
@@ -4541,6 +4654,7 @@
       "routeSwitched": "Routing auf {{provider}} umgestellt. Neue Anfragen verwenden diesen Anbieter.",
       "stackDefaultChanged": "Aggregations-Standard auf {{provider}} gesetzt. Ausgewählte aggregierte Modelle nutzen weiterhin ihre jeweiligen Anbieter.",
       "clientConfigChanged": " Auch die Client-Konfiguration wurde geändert. Starten Sie {{app}} neu, um die aktualisierte Konfiguration zu laden.",
+      "agyDesktopModelList": " Die Antigravity-Desktop-App muss neu gestartet werden, um die neue Modellliste anzuzeigen.",
       "restartHint": " Starten Sie {{app}} neu, um die Änderung anzuwenden.",
       "failed": "Wechsel nicht möglich: {{detail}}"
     },
@@ -4556,6 +4670,7 @@
       "stackOfficialNote": "Wenn Sie ein offizielles Abonnement nutzen, legen Sie das offizielle Konto als Standardanbieter fest.",
       "routeNoteFile": "Schreibt Adresse und Schlüssel in {{file}} um. Der echte Schlüssel bleibt in CC Switch; andere Einstellungen bleiben unberührt.",
       "routeNoteSwitch": "Ein späterer Anbieterwechsel im Tab „Routing“ schreibt die Konfigurationsdatei nicht um.",
+      "agyRouteNoteSwitch": "Ein späterer Wechsel zu einem Anbieter mit demselben Protokoll schreibt die Konfigurationsdatei nicht um; die nächste Anfrage geht an den neuen Anbieter. Die Antigravity-Desktop-App muss neu gestartet werden, um die neue Modellliste anzuzeigen.",
       "routeNoteKeepRunning": "Lassen Sie CC Switch laufen. Beim Beenden wird die direkte Konfiguration zurückgeschrieben; beim nächsten Start verbindet es sich wieder.",
       "desktopRouteNoteModels": "Die Modellliste von Claude Desktop wird zu den Modellen des gerouteten Anbieters; ein späterer Wechsel des gerouteten Anbieters schreibt die Konfigurationsdatei um.",
       "desktopRouteNoteRestart": "{{app}} liest seine Konfiguration nur beim Start: Starten Sie {{app}} nach der Bestätigung neu.",
@@ -4579,7 +4694,10 @@
       "needsRouteTitle": "{{provider}} benötigt Routing",
       "needsRouteLead": "{{provider}}: {{reason}}. Wenn Sie direkt dorthin wechseln, kann {{app}} ihn nicht verwenden.",
       "switchAnyway": "Trotzdem direkt wechseln",
-      "routeAndUse": "Routing starten und verwenden"
+      "routeAndUse": "Routing starten und verwenden",
+      "agyStackNoteMembers": "{{names}} fügen {{count}} Modelle hinzu, die in der Modellauswahl von Antigravity mit dem Präfix ccs- erscheinen.",
+      "agyStackNoteOtherProtocol": "{{names}} nutzen ein anderes Protokoll als der Standard, daher werden ihre Modelle nicht veröffentlicht; sie bleiben auf der Liste.",
+      "agyLeaveStackNote": "Die aggregierten ccs--Modelle verschwinden aus der Modellauswahl von Antigravity. Die Aggregationsliste bleibt erhalten und sie kehren zurück, wenn du wieder zur Aggregation wechselst. Nutzt du gerade eines davon, wähle ein normales Modell."
     },
     "help": {
       "title": "Worin sich die Verbindungsmodi unterscheiden",
@@ -4622,10 +4740,13 @@
       "noModels": "Keine Modelle",
       "direct": "Direkt",
       "hermesManaged": "Von Hermes verwaltet",
-      "defaultModel": "Standardmodell {{model}}"
+      "defaultModel": "Standardmodell {{model}}",
+      "otherProtocol": "Anderes Protokoll"
     },
     "reason": {
       "noRoute": "Offizielle Abonnements laufen nicht über das Routing; im Direktmodus wieder verfügbar.",
+      "noRouteNoKey": "Karten ohne API-Schlüssel können nur direkt verbinden.",
+      "noRouteCaCert": "Karten mit eigenem CA-Zertifikat können nur direkt verbinden: Das Routing verwendet Ihr Zertifikat nicht zum Upstream.",
       "noStack": "Offizielle Abonnements können in der Aggregation nicht verwendet werden.",
       "officialStack": "Offizielle Konten können nur der Standard sein; sie können nicht an der Aggregation teilnehmen.",
       "defaultWhileRouting": "Beim Routing ist der Standard der Anbieter, zu dem geroutet wird. Beim Wechsel zur Aggregation können Sie einen anderen wählen.",
@@ -4633,7 +4754,11 @@
       "defaultCannotRemove": "Der Standard kann nicht entfernt werden. Legen Sie zuerst einen anderen Anbieter als Standard fest.",
       "inUseCannotDelete": "Der verwendete Anbieter kann nicht gelöscht werden. Wechseln Sie zuerst zu einem anderen.",
       "directDefaultCannotDelete": "Beim Verlassen des Routings wird zu diesem Anbieter zurückgewechselt, daher kann er nicht gelöscht werden. Wählen Sie auf der Direkt-Seite zuerst bei einem anderen Anbieter „Zurück zu Direkt und verwenden“.",
-      "noFailover": "Offizielle Konten können nicht in die Failover-Warteschlange aufgenommen werden: Sie verwenden die eigene Anmeldung des Clients und können nicht mit anderen Anbietern rotieren."
+      "noFailover": "Offizielle Konten können nicht in die Failover-Warteschlange aufgenommen werden: Sie verwenden die eigene Anmeldung des Clients und können nicht mit anderen Anbietern rotieren.",
+      "noFailoverProtocol": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, und kann daher nicht in die Warteschlange: Ein Antigravity-Gateway spricht nur ein Protokoll.",
+      "otherProtocolSkipped": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, daher überspringt das Failover ihn: Ein Antigravity-Gateway spricht nur ein Protokoll.",
+      "noStackProtocol": "Nutzt ein anderes Protokoll als der Standardanbieter und kann daher nicht zur Aggregation hinzugefügt werden: Ein Antigravity-Gateway spricht nur ein Protokoll.",
+      "stackProtocolUnpublished": "Nutzt ein anderes Protokoll als der Standardanbieter, daher werden seine Modelle vorerst nicht veröffentlicht. Sie kehren zurück, sobald der Standard wieder ein Anbieter mit demselben Protokoll ist."
     },
     "section": {
       "queue": "Warteschlange · nach Priorität ({{count}})",
@@ -4651,7 +4776,8 @@
       "addedHelp": "Hinzugefügte Anbieter werden alle in die Konfiguration von {{app}} geschrieben; wählen Sie das Modell innerhalb von {{app}}.",
       "addedEmpty": "Noch keine Anbieter hinzugefügt.",
       "available": "Verfügbar · {{count}}",
-      "stackNoDefault": "Noch kein Standardanbieter. Sie wählen einen beim Wechsel zur Aggregation."
+      "stackNoDefault": "Noch kein Standardanbieter. Sie wählen einen beim Wechsel zur Aggregation.",
+      "stackDefaultHelpAgy": "Modelle ohne Präfix gehen an ihn; andere hinzugefügte Anbieter erscheinen in der Modellauswahl von Antigravity mit dem Präfix ccs-, aber nur solche mit demselben Protokoll. Antigravity liest die Modellliste nur beim Start; starte es neu, um hinzugefügte oder entfernte Anbieter zu sehen."
     }
   },
   "routingSettings": {
@@ -4837,7 +4963,8 @@
       "claudeNote": " (mcpServers auf oberster Ebene)",
       "codebuddyNote": " (die erste vorhandene von .mcp.json, mcp.json, ~/.codebuddy.json)",
       "dshNote": " (in jedes initialisierte Profil geschrieben: web, desktop, headless, acp. Die Datei auf Home-Ebene ~/.dsh/cordis.patch.yml wird weder gelesen noch geschrieben; MCP-Server darin bitte dort verwalten)",
-      "ok": "Verstanden"
+      "ok": "Verstanden",
+      "qoderNote": " (mcpServers auf oberster Ebene in settings.json; China-Edition: ~/.qoder-cn/settings.json)"
     },
     "templateLabels": {
       "sequential-thinking": "Sequenzielles Denken"
@@ -4959,7 +5086,10 @@
     "viewAria": "Skills-Ansicht",
     "viewInstalled": "Installiert",
     "viewInstalledCount": "Installiert {{count}}",
-    "viewDiscover": "Entdecken",
+    "viewRepos": "Repositories",
+    "countOne": "{{count}} Skill",
+    "count": "{{count}} Skills",
+    "countFiltered": "{{shown}} von {{count}}",
     "searchPlaceholder": "Name, Ordner, Beschreibung oder Repo suchen",
     "lastChecked": "Zuletzt geprüft: {{when}}",
     "justNow": "gerade eben",
@@ -4970,11 +5100,13 @@
       "close": "Schließen"
     },
     "filter": {
+      "button": "Filter",
+      "statusHeading": "Status",
+      "sourceHeading": "Quelle",
       "all": "Alle",
       "updates": "Mit Updates",
       "none": "Nirgends aktiviert",
-      "inApp": "In {{app}} aktiviert",
-      "sourceButton": "Quelle: {{source}}"
+      "inApp": "In {{app}} aktiviert"
     },
     "source": {
       "local": "Lokal"
@@ -5050,8 +5182,6 @@
       "skillsShAria": "skills.sh durchsuchen",
       "skillsShHint": "Geben Sie oben mindestens 2 Zeichen ein und drücken Sie die Eingabetaste, um skills.sh zu durchsuchen.",
       "skillsShNone": "Auf skills.sh wurde nichts zu „{{query}}“ gefunden",
-      "sourceAria": "Quelle für „Entdecken“",
-      "sourceRepos": "Repos · {{count}}",
       "reload": "Repos aktualisieren",
       "listLabel": "Installierbare Skills",
       "installed": "Installiert",
@@ -5071,7 +5201,6 @@
       "onlyUninstalled": "Nur nicht installierte"
     },
     "repos": {
-      "buttonAll": "Quelle: alle",
       "buttonSome": "Quelle: {{count}} von {{total}}",
       "popoverAria": "Von „Entdecken“ verwendete Repositories",
       "enableAria": "{{repo}} in „Entdecken“ verwenden",
@@ -5222,7 +5351,7 @@
       "copilotHelp": "Wird von GitHub-Copilot-Vorlagen in Claude Code, Claude Desktop und Codex sowie von der Bindung an die offizielle Copilot-CLI-Anmeldung verwendet. Anbieter ohne ausgewähltes Konto verwenden das Standardkonto.",
       "chatgptHelp": "Wird von ChatGPT-Vorlagen in Claude Code und Claude Desktop sowie von der Bindung an die offizielle Codex-Anmeldung verwendet. Anbieter ohne ausgewähltes Konto verwenden das Standardkonto.",
       "xaiHelp": "Wird von xAI-Vorlagen in Claude Code, Claude Desktop und Codex sowie von der Bindung an die offizielle Grok-Build-Anmeldung verwendet. Anbieter ohne ausgewähltes Konto verwenden das Standardkonto.",
-      "agyHelp": "Die offizielle Anmeldung der Antigravity CLI (agy). agy kann nur mit einem Konto gleichzeitig angemeldet sein; „Wechseln“ ersetzt die Anmeldung von agy durch das ausgewählte Konto, und danach gestartete agy-Sitzungen verwenden es. Das Konto, mit dem agy bereits angemeldet war, wird hier automatisch hinzugefügt, sodass es beim Wechseln nie verloren geht. „Konto hinzufügen“ öffnet ein Terminal mit agy; melde dich dort an, dann wird das Konto hier automatisch hinzugefügt. Das Kontingent stammt aus agys eigenem /usage, daher lässt sich nur das Konto prüfen, mit dem agy gerade angemeldet ist; andere Konten zeigen das zuletzt vor dem Wechsel abgefragte Kontingent.",
+      "agyHelp": "Die gemeinsame offizielle Anmeldung für Antigravity Desktop und CLI (agy). Es kann nur ein Konto gleichzeitig angemeldet sein. „Wechseln“ schreibt das ausgewählte Konto und räumt den Zustand der Desktop-App auf; nach dem erneuten Öffnen von Antigravity ist es aktiv. „Konto hinzufügen“ ruft über agy einen Anmeldelink zur Autorisierung im Browser ab (ältere agy-Versionen öffnen ein Terminal; ist agy nicht installiert, aber die Desktop-App vorhanden, öffnet sich die Desktop-App zur Anmeldung). Das Kontingent wird nur beim manuellen Aktualisieren über agys /usage abgefragt; andere Konten zeigen das zuletzt zwischengespeicherte Kontingent.",
       "codebuddyHelp": "Die offizielle Anmeldung für CodeBuddy (China- und internationale Website). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „CodeBuddy auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „CodeBuddy-Offizielle-Anmeldung“ hinzu. „Konto hinzufügen“ öffnet ein Terminal mit codebuddy und fügt das Konto hier hinzu, sobald Sie fertig sind; ist CodeBuddy bereits angemeldet, wird es vorübergehend abgemeldet und kann wiederhergestellt werden, falls Sie abbrechen. CodeBuddy erneuert seine Tokens selbst.",
       "workbuddyHelp": "Die offizielle Anmeldung der WorkBuddy-Desktop-App. CC Switch kann sich nicht für Sie bei WorkBuddy anmelden; es kann nur das Konto speichern, mit dem WorkBuddy angemeldet ist (ein Snapshot seiner Anmeldedateien). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „WorkBuddy auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „WorkBuddy Official Sign-in“ hinzu (es wird jeweils nur eine offizielle Karte hinzugefügt). Snapshots funktionieren nur auf diesem Computer und werden nicht synchronisiert.",
       "claudeHelpTerminal": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Der Claude-Konfigurationsordner ist in den Optionen überschrieben, daher ändert der Kartenwechsel die Anmeldung von Claude Code nicht. Wählen Sie ein Konto auf einer offiziellen Karte und verwenden Sie „Terminal öffnen“ auf der Karte.",
@@ -5267,7 +5396,9 @@
     },
     "toast": {
       "added": "{{service}}-Konto hinzugefügt.",
-      "reauthed": "Erneut als {{login}} angemeldet."
+      "reauthed": "Erneut als {{login}} angemeldet.",
+      "reauthOtherAdded": "Sie haben sich mit einem anderen Konto als {{target}} angemeldet. {{login}} wurde als neues Konto hinzugefügt.",
+      "reauthOtherUpdated": "Sie haben sich mit einem anderen Konto als {{target}} angemeldet. {{login}} ist bereits in der Liste; seine Kopie wurde aktualisiert."
     },
     "quota": {
       "loading": "Kontingent wird geprüft …",
@@ -5279,13 +5410,26 @@
       "reauthNote": "Anmeldung abgelaufen, Wechsel dorthin nicht möglich",
       "addedOn": "Hinzugefügt am {{date}}",
       "statusLoadFailed": "Antigravity-Konten konnten nicht gelesen werden. Versuchen Sie es erneut.",
-      "empty": "Noch keine Antigravity-Konten. Das Konto, mit dem agy angemeldet ist, erscheint hier automatisch; oder klicke auf „Konto hinzufügen“, um dich in agy anzumelden.",
+      "empty": "Noch keine Antigravity-Konten. Klicken Sie auf „Konto hinzufügen“, um sich in agy anzumelden, oder importieren Sie das aktuell in Antigravity angemeldete Konto.",
+      "uncollected": "Antigravity ist derzeit mit {{login}} angemeldet; dieses Konto wurde noch nicht hier importiert.",
+      "importCurrent": "Aktuelles Konto importieren",
+      "imported": "{{login}} importiert.",
       "removeNote": "agy bleibt angemeldet: Wenn agy dieses Konto verwendet, funktioniert es nach dem Entfernen weiter.",
-      "switched": "Gewechselt. Neue agy-Sitzungen verwenden dieses Konto.",
-      "switchedWhileRunning": "Gewechselt. agy läuft: Geöffnete agy-Sitzungen verwenden weiter das vorherige Konto und schreiben es möglicherweise zurück. Beenden Sie agy und öffnen Sie es erneut.",
-      "pendingNote": "agy ist in einem Terminal geöffnet. Ist es nicht angemeldet, folge den Hinweisen; ist es angemeldet, gib /logout und dann /login mit dem hinzuzufügenden Konto ein. Danach wird es hier automatisch hinzugefügt.",
+      "switched": "Gewechselt. Falls Antigravity läuft, starten Sie es neu, damit die Änderung wirksam wird.",
+      "pendingNote": "agy ist in einem Terminal geöffnet (Ihre aktuelle Anmeldung wurde gesichert). Folgen Sie den Hinweisen, um sich mit dem hinzuzufügenden Konto anzumelden; danach wird es hier automatisch hinzugefügt. Beim Abbrechen wird die vorherige Anmeldung wiederhergestellt.",
+      "acpBrowserNote": "Die Google-Anmeldung wurde im Browser geöffnet. Füge nach der Autorisierung den Code oder die Callback-URL unten ein.",
+      "acpLinkNote": "Anmeldelink kopiert. Öffne ihn im gewünschten Browser, autorisiere Google und füge den Code oder die Callback-URL unten ein.",
+      "pasteHint": "Füge hier den auf der Google-Anmeldeseite angezeigten Code oder die vollständige Callback-URL aus der Adressleiste ein.",
+      "pasteLabel": "Autorisierungscode oder Callback-URL",
+      "pasteSubmit": "Absenden",
+      "pasteSubmitted": "Gesendet, Anmeldung wird abgeschlossen…",
+      "pendingNoteDesktop": "Keine agy-CLI gefunden – zur Desktop-Anmeldung gewechselt: Melde dich in der Antigravity-Desktop-App mit dem Konto an, das hinzugefügt werden soll (die aktuelle Anmeldung bleibt erhalten). Es wird hier automatisch übernommen. Dieselbe Anmeldung zählt nicht als neues Konto; melde dich vorher in der Desktop-App ab.",
       "reopenTerminal": "Terminal erneut öffnen",
-      "quotaNotCurrent": "Wechsle zu diesem Konto, um sein Kontingent abzufragen"
+      "openDesktop": "Antigravity öffnen",
+      "quotaNotCurrent": "Wechsle zu diesem Konto, um sein Kontingent abzufragen",
+      "quotaRefreshNotCurrent": "agy kann nur das Kontingent des angemeldeten Kontos abfragen. Angezeigt wird der zuletzt vor dem Wechsel abgefragte Stand. Wechsle zu diesem Konto und aktualisiere dann.",
+      "quotaRefreshDisabledHint": "Wechsle zu diesem Konto, um das aktuelle Kontingent abzufragen",
+      "quotaNotFound": "agy wurde nicht gefunden oder der Anmeldestatus hat sich geändert. Bitte erneut versuchen."
     },
     "codebuddy": {
       "mainland": "China",
@@ -5339,13 +5483,13 @@
       "runningBody": "Beenden Sie WorkBuddy vollständig (auch in der Menüleiste bzw. im Tray), bevor Sie das Konto wechseln oder sich mit einem anderen anmelden, sonst schreibt es seine aktuelle Anmeldung zurück.",
       "unrecognizedTitle": "Das aktuelle Konto von WorkBuddy wird nicht erkannt",
       "unrecognizedBody": "Das Format der Anmeldedatei hat sich möglicherweise geändert, daher kann es noch nicht hinzugefügt werden. Es wird unverändert zwischengespeichert, bevor Sie über die Anbieterliste zu einem anderen Konto wechseln.",
-      "notImportedTitle": "Das aktuelle Konto von WorkBuddy wurde noch nicht hinzugefügt",
+      "notImportedTitle": "WorkBuddy ist derzeit mit {{login}} angemeldet; dieses Konto wurde noch nicht hier hinzugefügt.",
       "alreadyTitle": "Das aktuelle Konto ist bereits in der Liste (Snapshot aktualisiert)",
       "alreadyBody": "So fügen Sie ein weiteres Konto hinzu: Beenden Sie WorkBuddy vollständig, klicken Sie auf „Mit anderem Konto anmelden“ (CC Switch lässt WorkBuddy nur auf diesem Computer auf der Anmeldeseite öffnen; das aktuelle Konto wird auf dem Server nicht abgemeldet), melden Sie sich in WorkBuddy mit dem anderen Konto an und klicken Sie danach hier auf „Konto hinzufügen“.",
       "signedOutTitle": "WorkBuddy ist nicht angemeldet",
       "signedOutBody": "Melden Sie sich in WorkBuddy an und klicken Sie danach hier auf „Konto hinzufügen“.",
       "prepareNewLogin": "Mit anderem Konto anmelden",
-      "preparedNewLogin": "Aktuelles Konto gespeichert. WorkBuddy öffnet sich auf seiner Anmeldeseite; melden Sie sich mit einem anderen Konto an und klicken Sie danach hier auf „Konto hinzufügen“.",
+      "preparedNewLogin": "Aktuelles Konto gespeichert. WorkBuddy öffnet sich auf der Anmeldeseite; nachdem Sie sich mit einem anderen Konto angemeldet haben, erscheint es automatisch in der Kontoliste.",
       "openApp": "WorkBuddy öffnen"
     },
     "claude": {
@@ -5369,7 +5513,7 @@
     },
     "autoQuota": {
       "title": "Kontingent automatisch abfragen",
-      "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab. DeepSeek-Kontoguthaben werden zusammen mit dem Anmeldestatus angezeigt und sind von diesem Schalter nicht betroffen."
+      "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab."
     }
   },
   "kimi": {
@@ -5601,5 +5745,79 @@
     "providerNamePlaceholder": "Mein Anbieter",
     "toggleModelDetails": "Modelldetails ein-/ausblenden",
     "activationHint": "In ZCode sind alle Anbieter gleichzeitig eingetragen: Beim Speichern wird dieser Anbieter in die Liste von ZCode aufgenommen. Damit er wirkt, wählen Sie ihn in ZCode in der Anbieterauswahl aus."
+  },
+  "agy": {
+    "official": {
+      "switched": "Zu „{{name}}“ gewechselt. Falls Antigravity läuft, starten Sie es neu, damit die Änderung wirksam wird.",
+      "switchFailed": "Antigravity-Konto konnte nicht gewechselt werden"
+    }
+  },
+  "qoder": {
+    "accountCount": "Gespeicherte Konten: {{count}}",
+    "accountManagedByQoder": "Verwalten oder entfernen Sie dieses Konto im Autorisierungscenter.",
+    "addAccount": "Konto hinzufügen",
+    "addModel": "Modell hinzufügen",
+    "apiKeyHint": "Für lokale Dienste ohne Authentifizierung leer lassen. Umgebungsverweise wie ${ENV_NAME} werden unterstützt.",
+    "authType": "Authentifizierung",
+    "autoModel": "Automatisch (in Qoder integriert)",
+    "baseUrl": "API-Endpunkt",
+    "chinaEdition": "China",
+    "collectAccount": "Zu CC Switch hinzufügen",
+    "contextWindow": "Kontextfenster",
+    "currentAccount": "Angemeldet",
+    "deleteAccount": "Konto {{name}} entfernen",
+    "deleteAccountConfirm": "„{{name}}“ aus CC Switch entfernen? Gelöscht wird nur die von CC Switch gespeicherte Anmeldung; Qoder wird nicht abgemeldet. Andere Konten und Anbieterkonfigurationen bleiben erhalten.",
+    "deleteAccountTitle": "Qoder-Konto entfernen",
+    "deleteCurrentAccountConfirm": "Das aktuelle Konto „{{name}}“ aus CC Switch entfernen? Gelöscht wird nur die von CC Switch gespeicherte Anmeldung; Qoder bleibt mit diesem Konto angemeldet. Andere Konten und Anbieterkonfigurationen bleiben erhalten.",
+    "deleteProviderDescription": "„{{name}}“ und seine Modelle löschen? Ist er gerade ausgewählt, kehrt das Standardmodell zur automatischen Auswahl zurück.",
+    "deleteProviderTitle": "Anbieter löschen",
+    "deleteSessionHint": "Löschen Sie Sitzungen in Qoder CLI, damit Sitzungsstatus und Verlauf übereinstimmen.",
+    "duplicateProvider": "Diese Anbieter-ID existiert bereits",
+    "edition": "Qoder-Edition",
+    "editionHint": "Verwaltet wird die Edition {{edition}}. Die Edition wechseln Sie auf der Seite „Apps“.",
+    "editProviderTitle": "Anbieter bearbeiten",
+    "globalEdition": "International",
+    "imported": "Aktuelle benutzerdefinierte Qoder-Anbieter geladen",
+    "invalidProviderId": "Mit einem Buchstaben oder einer Ziffer beginnen und nur Buchstaben, Ziffern, Punkte, Unterstriche und Bindestriche verwenden. Reservierte Namen sind nicht erlaubt.",
+    "loggedInAs": "Angemeldet als {{name}}",
+    "loginBrowserFailed": "Der Browser konnte nicht geöffnet werden. Versuchen Sie es mit der Schaltfläche unten erneut.",
+    "loginDescription": "Speichern Sie mehrere offizielle Qoder-Konten mit jeweils eigener Anmeldung in CC Switch und wählen Sie eines aus, um die Anmeldung von Qoder CLI zu wechseln.",
+    "loginInstallRequired": "Installieren Sie diese Edition von Qoder CLI auf der Seite „Apps“ und aktualisieren Sie dann den Kontostatus.",
+    "loginNotConfirmed": "Die Qoder-Anmeldung konnte nicht bestätigt werden. Bitte erneut versuchen.",
+    "loginOpenBrowser": "Anmeldeseite öffnen",
+    "loginWaiting": "Warte auf Autorisierung im Browser…",
+    "loginWithBrowser": "Bei Qoder anmelden",
+    "manageAccounts": "Konten verwalten",
+    "maxOutputTokens": "Maximale Ausgabe-Tokens",
+    "modelId": "Modell-ID",
+    "modelName": "Anzeigename",
+    "modelNumber": "Modell {{number}}",
+    "models": "Modelle",
+    "nothingToImport": "Es sind keine benutzerdefinierten Anbieter konfiguriert. Legen Sie über „Anbieter hinzufügen“ einen an.",
+    "officialAccount": "Qoder-Konto",
+    "officialAccountCn": "Qoder-CN-Konto",
+    "protocol": "API-Protokoll",
+    "providerDefaultModel": "Standardmodell des Anbieters",
+    "providerId": "Anbieter-ID",
+    "providerName": "Anbietername",
+    "refreshAccounts": "Qoder-Konten aktualisieren",
+    "removeModel": "Modell {{number}} entfernen",
+    "saved": "Qoder-Modellkonfiguration gespeichert",
+    "selectModelAction": "Standardmodell auswählen",
+    "selectModelPlaceholder": "Modell auswählen",
+    "signedIn": "Angemeldet",
+    "signedOut": "Abgemeldet",
+    "signInAgain": "Erneut anmelden",
+    "statusFailed": "Anmeldestatus kann nicht gelesen werden",
+    "thinking": "Denkmodus",
+    "thinkingAdaptive": "Adaptiv",
+    "thinkingEnabled": "Mit Budget",
+    "thinkingOff": "Aus",
+    "tools": "Tool-Aufrufe",
+    "uncollectedLogin": "Qoder ist als {{name}} angemeldet, das Konto ist aber nicht in CC Switch gespeichert",
+    "uncollectedLoginHint": "CC Switch speichert Qoder-Anmeldungen nicht von selbst. Fügen Sie diese hinzu, um hier zwischen Konten zu wechseln.",
+    "useAccount": "Dieses Konto verwenden",
+    "useAfterSave": "Nach dem Speichern das Standardmodell dieses Anbieters verwenden",
+    "vision": "Bildeingabe"
   }
 }

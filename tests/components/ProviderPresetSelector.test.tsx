@@ -26,6 +26,7 @@ import {
   sectionPresetRows,
 } from "@/components/providers/forms/presetGroups";
 import { providerPresets } from "@/config/claudeProviderPresets";
+import { PRESET_SORT_WEIGHTS } from "@/config/presetSortOrder";
 import {
   dshAccountPreset,
   DSH_ACCOUNT_PRESET_ID,
@@ -207,6 +208,38 @@ describe("preset helpers", () => {
       "ollama-local",
       "zhipu",
     ]);
+  });
+
+  it("orders by sort weight within a category, then by name", () => {
+    const withWeighted: PresetEntry[] = [
+      {
+        id: "fastaitoken",
+        preset: preset("FastAIToken", "aggregator", "https://fastaitoken.com"),
+      },
+      {
+        id: "zeta",
+        preset: preset("Zeta", "aggregator", "https://zeta.com"),
+      },
+      ...entries,
+    ];
+    const thirdpartyRows = () =>
+      sectionPresetRows(getVisiblePresetRows(withWeighted, { query: "", t }))
+        .find((section) => section.group === "thirdparty")
+        ?.items.map((item) => item.row.key);
+
+    // FastAIToken 登记了正权重，排在第三方平台最后
+    expect(thirdpartyRows()).toEqual(["gamma", "zeta", "fastaitoken"]);
+    expect(
+      getVisiblePresetEntries(withWeighted, { query: "", t }).at(-1)?.id,
+    ).toBe("fastaitoken");
+
+    // 负权重排在前面
+    PRESET_SORT_WEIGHTS.Zeta = -100;
+    try {
+      expect(thirdpartyRows()).toEqual(["zeta", "gamma", "fastaitoken"]);
+    } finally {
+      delete PRESET_SORT_WEIGHTS.Zeta;
+    }
   });
 
   it("searches display names, domains and aliases but not TLDs", () => {

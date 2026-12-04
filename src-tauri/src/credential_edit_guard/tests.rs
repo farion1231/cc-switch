@@ -31,7 +31,8 @@ fn provider(app: &AppType) -> Provider {
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => {
+        | AppType::ZCode
+        | AppType::Qoder => {
             json!({"apiKey":"test-key-a", "baseUrl":"https://example.com", "model":"model-a"})
         }
     };
@@ -62,6 +63,7 @@ fn credential_guard_all_app_configs_allow_model_edits_but_reject_key_and_destina
                 | AppType::WorkBuddy
                 | AppType::Codebuddy
                 | AppType::ZCode
+                | AppType::Qoder
         ) {
             assert!(db.save_provider(&app, &original).is_err());
             assert!(db.get_provider_by_id(&original.id, &app).unwrap().is_none());

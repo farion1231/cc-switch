@@ -295,6 +295,8 @@ export interface CodexCatalogModel {
   model: string;
   displayName?: string;
   contextWindow?: string | number;
+  fast?: boolean;
+  lite?: boolean;
   // Hidden provider capability metadata for the generated model catalog.
   // supportsParallelToolCalls is native-profile-only; inputModalities wins over
   // automatic text-only model detection for every profile.
@@ -339,6 +341,7 @@ export interface WebDavSyncSettings {
   password?: string;
   remoteRoot?: string;
   profile?: string;
+  encryptionKey?: string;
   status?: WebDavSyncStatus;
 }
 
@@ -355,10 +358,19 @@ export interface S3SyncSettings {
   profile?: string;
   /** Selected S3 provider preset id; presentational, persisted so it survives reopening. */
   preset?: string;
+  encryptionKey?: string;
   status?: WebDavSyncStatus;
 }
 
 export type RemoteSnapshotLayout = "current" | "legacy";
+
+export type RemoteEncryptionStatus =
+  | "none"
+  | "matched"
+  | "missing_key"
+  | "key_mismatch"
+  | "unsupported_version"
+  | "malformed";
 
 // 远端快照信息（下载前预览）
 export interface RemoteSnapshotInfo {
@@ -372,6 +384,8 @@ export interface RemoteSnapshotInfo {
   artifacts: string[];
   layout: RemoteSnapshotLayout;
   remotePath: string;
+  encrypted?: boolean;
+  encryptionStatus?: RemoteEncryptionStatus;
 }
 
 /** 用量金额的显示方式；对应 Rust `UsageDisplaySettings`。值由前端校验兜底。 */
@@ -488,6 +502,8 @@ export interface Settings {
   commonConfigConfirmed?: boolean;
   // 首选语言（可选，默认中文）
   language?: Language;
+  // Qoder CLI 用哪个版本（设备级）：没设时中文界面默认国内版，其余默认国际版
+  qoderEdition?: "global" | "cn";
   // 按档的额度百分比写剩余还是已用（默认剩余；余额、Credits 不受影响）
   quotaDisplay?: "left" | "used";
   // 官方账号额度只在手动刷新时查询（授权中心开关，#8990；默认自动查询）
@@ -863,6 +879,7 @@ export interface McpApps {
   pi?: boolean;
   omp?: boolean;
   zcode?: boolean;
+  qoder?: boolean;
 }
 
 // MCP 服务器条目（v3.7.0 统一结构）
@@ -1012,6 +1029,7 @@ export interface OpenClawDefaultModel {
 // OpenClaw 模型目录条目（agents.defaults.models 中的值）
 export interface OpenClawModelCatalogEntry {
   alias?: string;
+  params?: { thinking?: string };
 }
 
 export interface OpenClawHealthWarning {
