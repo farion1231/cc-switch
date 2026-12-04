@@ -55,7 +55,7 @@
     "title": "CC Switch’e hoş geldiniz",
     "bodyDefault": "CC Switch; Claude Code, Codex, Gemini CLI ve diğer yapay zeka kodlama araçları arasında tek tıkla sağlayıcı değiştirmenizi ve MCP, Beceriler, Eklentiler ile oturumları tek yerden yönetmenizi sağlar.",
     "bodyBackup": "Bu araçları daha önce yapılandırdıysanız, CC Switch mevcut kurulumunuzu otomatik olarak “default” adlı bir sağlayıcı olarak kaydetmiştir; önceki ayarlarınız kaybolmaz.",
-    "bodyOfficial": "İstediğiniz zaman resmî varsayılanlara dönebilmeniz için “Official” ön ayarı da listede yer alır. Geçiş yapmadan önce mevcut yapılandırmanız otomatik olarak default’a yedeklenir, böylece güvenle geçiş yapabilirsiniz."
+    "bodyOfficial": "İstediğiniz zaman resmî varsayılanlara dönebilmeniz için “Official” ön ayarı da listede yer alır. Geçiş yaparken yalnızca uç nokta, anahtar ve model değişir; yapılandırma dosyanızdaki diğer ayarlar olduğu gibi kalır, böylece güvenle geçiş yapabilirsiniz."
   },
   "tutorial": {
     "open": "Eğitim",
@@ -71,8 +71,8 @@
     },
     "providers": {
       "title": "Sağlayıcı değiştirin ve yönetin",
-      "body": "Her kart bir sağlayıcıdır. Kartın sağındaki işlem simgesine (ör. Değiştir ▶ veya Etkinleştir) tıklayarak uygulamanın yapılandırma dosyasına yazın; tepsi menüsünden de hızlıca geçiş yapabilirsiniz.",
-      "empty": "Bu uygulamada henüz sağlayıcı yok. İlk kartınızı oluşturmak için aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” veya “Sağlayıcı Ekle” düğmesini kullanın; ardından kartın işlem simgesinden etkinleştirin."
+      "body": "Her kart bir sağlayıcıdır. Uygulamanın yapılandırma dosyasına yazmak için kartın sağındaki Geçiş yap düğmesine tıklayın. Aynı anda birden fazla sağlayıcı kullanabilen uygulamalarda (ör. OpenCode) bunun yerine Ekle ve Kaldır düğmeleri görünür. Tepsi menüsünden de hızlıca geçiş yapabilirsiniz.",
+      "empty": "Bu uygulamada henüz sağlayıcı yok. İlk kartınızı oluşturmak için aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” veya “Sağlayıcı Ekle” düğmesini kullanın; ardından kartın sağındaki Geçiş yap ya da Ekle düğmesine tıklayın."
     },
     "add": {
       "title": "Sağlayıcı ekleyin",

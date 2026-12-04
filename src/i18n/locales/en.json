@@ -55,7 +55,7 @@
     "title": "Welcome to CC Switch",
     "bodyDefault": "CC Switch lets you switch providers for Claude Code, Codex, Gemini CLI, and other AI coding tools in one click, while managing shared MCP servers, Skills, plugins, and sessions.",
     "bodyBackup": "If you already had these tools configured, CC Switch has automatically saved your existing setup as a provider named “default” so none of your configuration is lost.",
-    "bodyOfficial": "An “Official” preset is also included so you can jump back to official defaults any time. Before switching, CC Switch backs up your current config to “default”, so feel free to switch back and forth."
+    "bodyOfficial": "An “Official” preset is also included so you can jump back to official defaults any time. Switching only changes the endpoint, key, and model—your other settings in the config file stay as they are—so feel free to switch back and forth."
   },
   "tutorial": {
     "open": "Tutorial",
@@ -71,8 +71,8 @@
     },
     "providers": {
       "title": "Switch & manage providers",
-      "body": "Each card is a provider. Click the action icon on the right of a card (such as Switch ▶ or Enable) to write it into that app's config file, or switch quickly from the tray menu.",
-      "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then activate it from the card's action icon."
+      "body": "Each card is a provider. Click Switch on the right of a card to write it into that app's config file. Apps that can use several providers at once (such as OpenCode) show Add and Remove instead. You can also switch quickly from the tray menu.",
+      "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then click Switch or Add on the right of the card to use it."
     },
     "add": {
       "title": "Add a provider",
