@@ -118,7 +118,7 @@ fn is_normal(surface: &gdk::Window) -> bool {
         .intersects(WindowState::MAXIMIZED | WindowState::ICONIFIED | WindowState::FULLSCREEN)
 }
 
-fn layout_scale(window: &gtk::ApplicationWindow) -> f64 {
+pub(crate) fn layout_scale(window: &gtk::ApplicationWindow) -> f64 {
     css_to_gtk_factor(WidgetExt::screen(window).map_or(-1.0, |screen| screen.resolution()))
 }
 

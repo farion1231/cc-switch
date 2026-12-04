@@ -388,10 +388,18 @@ fn place(
 }
 
 /// 找出点（物理像素）所在的显示器，返回它的工作区（逻辑像素）和缩放。
-fn monitor_at(app: &AppHandle, px: f64, py: f64) -> Option<(Area, f64)> {
+fn monitor_at(app: &AppHandle, window: &WebviewWindow, px: f64, py: f64) -> Option<(Area, f64)> {
     let monitors = app.available_monitors().ok()?;
+    #[cfg(target_os = "linux")]
+    let layout_scale = window
+        .gtk_window()
+        .ok()
+        .map(|window| crate::linux_window_geometry::layout_scale(&window))
+        .unwrap_or(1.0);
+    #[cfg(not(target_os = "linux"))]
+    let layout_scale = 1.0;
     let to_area = |m: &tauri::Monitor| {
-        let scale = m.scale_factor();
+        let scale = m.scale_factor() * layout_scale;
         let work = m.work_area();
         let area = Area {
             left: work.position.x as f64 / scale,
@@ -542,7 +550,7 @@ fn reveal(window: &WebviewWindow) {
 /// 在 `icon`（物理像素的图标矩形）旁弹出面板。
 fn show_at(app: &AppHandle, window: &WebviewWindow, icon: (f64, f64, f64, f64)) {
     let (px, py, pw, ph) = icon;
-    let Some((work, scale)) = monitor_at(app, px + pw / 2.0, py + ph / 2.0) else {
+    let Some((work, scale)) = monitor_at(app, window, px + pw / 2.0, py + ph / 2.0) else {
         log::warn!("[TrayPanel] 找不到图标所在的显示器");
         return;
     };
