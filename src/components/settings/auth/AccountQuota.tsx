@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { isCancelledError, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -46,6 +46,7 @@ import {
   useKimiAccountQuota,
   useXaiOauthQuotaByAccountId,
 } from "@/lib/query/subscription";
+import { isTransientUsageError, KEEP_LAST_GOOD_MS } from "@/lib/query/queries";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import type { WorkBuddyQuota } from "@/lib/api/auth";
 import {
@@ -549,11 +550,11 @@ function CurrentAgyAccountQuota({
   const { t, i18n } = useTranslation();
   const display = useQuotaDisplay();
   const queryClient = useQueryClient();
-  const activeAccountRef = useRef<string | null>(accountId);
+  const refreshGenerationRef = useRef(0);
   useEffect(() => {
-    activeAccountRef.current = accountId;
+    refreshGenerationRef.current += 1;
     return () => {
-      activeAccountRef.current = null;
+      refreshGenerationRef.current += 1;
     };
   }, [accountId]);
 
@@ -574,6 +575,24 @@ function CurrentAgyAccountQuota({
     i18n.language,
     display,
   );
+  const rawLiveState = queryClient.getQueryState<AgyAccountQuotaResult>([
+    "agy_oauth",
+    "quota",
+    accountId,
+  ]);
+  const liveGoodAtRef = useRef<{ accountId: string; at: number | null }>({
+    accountId,
+    at: null,
+  });
+  if (liveGoodAtRef.current.accountId !== accountId) {
+    liveGoodAtRef.current = { accountId, at: null };
+  }
+  if (!liveRowsState) {
+    liveGoodAtRef.current.at = null;
+  } else if (rawLiveState?.data?.success) {
+    liveGoodAtRef.current.at = rawLiveState.dataUpdatedAt || Date.now();
+  }
+
   const snapshot = lastQuota?.success ? lastQuota : undefined;
   const snapshotState = subscriptionQuotaState(
     t,
@@ -582,12 +601,18 @@ function CurrentAgyAccountQuota({
     i18n.language,
     display,
   );
+  const preferSnapshotOverLive =
+    Boolean(snapshotState) &&
+    snapshot?.queriedAt != null &&
+    liveSuccess?.queriedAt != null &&
+    snapshot.queriedAt > liveSuccess.queriedAt;
 
-  // 优先级：1. 本次实时成功结果；2. 磁盘 last_quota 历史快照（手动模式回显、自动模式占位、
-  // 刷新失败/not_found 时保留旧进度条与真实时间不被覆盖）；3. 无快照时退回原有加载/报错/待刷新状态。
+  // 优先级：1. 本次实时成功结果与磁盘 last_quota 快照中较新的一份（托盘或未绑号卡片
+  // 更新磁盘后不退回较旧的前端 live 缓存；手动模式回显、自动模式占位、刷新失败/not_found
+  // 时保留旧进度条与真实时间不被覆盖）；2. 无快照时退回原有加载/报错/待刷新状态。
   let state: AccountQuotaState;
   let queriedAt: number | null;
-  if (liveRowsState) {
+  if (liveRowsState && !preferSnapshotOverLive) {
     state = liveRowsState;
     queriedAt = liveSuccess?.queriedAt ?? null;
   } else if (snapshotState) {
@@ -617,12 +642,38 @@ function CurrentAgyAccountQuota({
 
   const handleRefresh = async () => {
     const targetAccountId = accountId;
+    const prevState = queryClient.getQueryState<AgyAccountQuotaResult>([
+      "agy_oauth",
+      "quota",
+      targetAccountId,
+    ]);
+    const prevDataUpdateCount = prevState?.dataUpdateCount ?? 0;
+    const prevErrorUpdateCount = prevState?.errorUpdateCount ?? 0;
+    const prevLiveGoodAt =
+      liveGoodAtRef.current.accountId === targetAccountId
+        ? liveGoodAtRef.current.at
+        : null;
+    const generation = ++refreshGenerationRef.current;
+
     const result = await refetch();
-    if (activeAccountRef.current !== targetAccountId) return;
-    const reason = result.isError
+    if (refreshGenerationRef.current !== generation) return;
+
+    const nextState = queryClient.getQueryState<AgyAccountQuotaResult>([
+      "agy_oauth",
+      "quota",
+      targetAccountId,
+    ]);
+    const settledError =
+      (nextState?.errorUpdateCount ?? 0) > prevErrorUpdateCount;
+    const settledData = (nextState?.dataUpdateCount ?? 0) > prevDataUpdateCount;
+    if (!settledError && !settledData) return;
+    if (settledError && isCancelledError(result.error)) return;
+
+    const reason = settledError
       ? extractErrorMessage(result.error) || t("subscription.queryFailed")
       : agyRefreshFailureReason(t, result.data);
     if (!reason) return;
+
     const stored = queryClient.getQueryData<SubscriptionQuota | null>([
       "agy_oauth",
       "last_quota",
@@ -637,7 +688,13 @@ function CurrentAgyAccountQuota({
         i18n.language,
         display,
       ) !== null;
-    if (hasStoredSnapshot) {
+    const keepsLiveRows =
+      prevLiveGoodAt !== null &&
+      (settledError ||
+        (result.data != null && isTransientUsageError(result.data))) &&
+      Date.now() - prevLiveGoodAt < KEEP_LAST_GOOD_MS;
+
+    if (hasStoredSnapshot || keepsLiveRows) {
       toast.error(t("quota.failed", { defaultValue: "额度查询失败" }), {
         description: reason,
       });

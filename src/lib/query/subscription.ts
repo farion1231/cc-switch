@@ -542,16 +542,35 @@ export function useAgyAccountQuota(
         accountId,
         skipCache,
       );
-      if (quota.success && !signal.aborted) {
+      if (quota.success && quota.tiers.length > 0 && !signal.aborted) {
         const { gatewayInUse: _gatewayInUse, ...snapshot } = quota;
-        await queryClient.cancelQueries({
-          queryKey: ["agy_oauth", "last_quota", accountId],
-        });
-        if (!signal.aborted) {
-          queryClient.setQueryData<SubscriptionQuota | null>(
-            ["agy_oauth", "last_quota", accountId],
-            snapshot,
+        const isNewerSnapshot = (
+          previous: SubscriptionQuota | null | undefined,
+        ) =>
+          Boolean(
+            previous?.success &&
+              previous.tiers.length > 0 &&
+              previous.queriedAt != null &&
+              snapshot.queriedAt != null &&
+              previous.queriedAt > snapshot.queriedAt,
           );
+        const currentStored =
+          queryClient.getQueryData<SubscriptionQuota | null>([
+            "agy_oauth",
+            "last_quota",
+            accountId,
+          ]);
+        if (!isNewerSnapshot(currentStored)) {
+          await queryClient.cancelQueries({
+            queryKey: ["agy_oauth", "last_quota", accountId],
+          });
+          if (!signal.aborted) {
+            queryClient.setQueryData<SubscriptionQuota | null>(
+              ["agy_oauth", "last_quota", accountId],
+              (previous) =>
+                previous && isNewerSnapshot(previous) ? previous : snapshot,
+            );
+          }
         }
       }
       return quota;
