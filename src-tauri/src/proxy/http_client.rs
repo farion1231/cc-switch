@@ -6,8 +6,8 @@
 use reqwest::Client;
 use std::env;
 use std::net::IpAddr;
-use std::sync::{OnceLock, RwLock};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 /// 全局代理 URL、主客户端和辅助客户端缓存共享同一把锁。
 struct ProxyHttpState {
@@ -16,6 +16,7 @@ struct ProxyHttpState {
     generation: u64,
     no_redirect: Option<Client>,
     https_only: Option<Client>,
+    system_proxy: Option<TrackedSystemProxy>,
 }
 
 static PROXY_STATE: RwLock<ProxyHttpState> = RwLock::new(ProxyHttpState {
@@ -24,7 +25,40 @@ static PROXY_STATE: RwLock<ProxyHttpState> = RwLock::new(ProxyHttpState {
     generation: 0,
     no_redirect: None,
     https_only: None,
+    system_proxy: None,
 });
+
+const TRACK_SYSTEM_PROXY: bool = cfg!(target_os = "macos");
+const SYSTEM_PROXY_RECHECK_INTERVAL: Duration = Duration::from_secs(5);
+static SYSTEM_PROXY_CHECK_IN_PROGRESS: Mutex<()> = Mutex::new(());
+
+/// 使用 hyper-util 的分协议代理配置与绕过规则检测设置变化。
+#[derive(Clone, PartialEq, Eq, Default)]
+#[cfg_attr(test, derive(Debug))]
+struct SystemProxySnapshot {
+    http: Option<String>,
+    https: Option<String>,
+    all: Option<String>,
+    no_proxy: Option<String>,
+}
+
+struct TrackedSystemProxy {
+    snapshot: SystemProxySnapshot,
+    last_checked: Instant,
+}
+
+impl TrackedSystemProxy {
+    fn read() -> Self {
+        Self {
+            last_checked: Instant::now(),
+            snapshot: read_system_proxy_snapshot(),
+        }
+    }
+
+    fn check_due(&self) -> bool {
+        self.last_checked.elapsed() >= SYSTEM_PROXY_RECHECK_INTERVAL
+    }
+}
 
 /// 不走任何代理的客户端：上游是本机地址（Ollama、LM Studio 等）时使用
 static DIRECT_CLIENT: OnceLock<Client> = OnceLock::new();
@@ -142,6 +176,9 @@ pub fn validate_proxy(proxy_url: Option<&str>) -> Result<(), String> {
 /// * `proxy_url` - 代理 URL，None 或空字符串表示直连
 pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
     let effective_url = proxy_url.filter(|s| !s.trim().is_empty());
+    // 先取快照再构建。若构建期间配置变了，下次检查仍能识别新的配置。
+    let system_proxy =
+        (TRACK_SYSTEM_PROXY && effective_url.is_none()).then(TrackedSystemProxy::read);
     let client = build_client(effective_url)?;
     let mut state = PROXY_STATE.write().map_err(|e| {
         log::error!("[GlobalProxy] [GP-001] Failed to acquire write lock: {e}");
@@ -153,6 +190,7 @@ pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
         generation: state.generation.wrapping_add(1),
         no_redirect: None,
         https_only: None,
+        system_proxy,
     };
     let previous = std::mem::replace(&mut *state, next);
     drop(state);
@@ -168,6 +206,12 @@ pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) struct SystemProxyCandidate {
+    pub(crate) client: Client,
+    generation: u64,
+    system_proxy: Option<TrackedSystemProxy>,
+}
+
 /// 按当前系统代理状态新建的候选客户端，不改动全局客户端
 ///
 /// reqwest 只在构建客户端时解析一次系统代理：系统代理在应用运行期间退出或更换端口，
@@ -177,7 +221,7 @@ pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
 ///
 /// 配置了显式代理时返回 `None`：显式代理由用户管理，新建只会得到同样的配置。
 /// 返回值带新建时看到的全局代际。
-pub(crate) fn system_proxy_candidate() -> Option<(Client, u64)> {
+pub(crate) fn system_proxy_candidate() -> Option<SystemProxyCandidate> {
     let generation = {
         let state = PROXY_STATE.read().ok()?;
         if state.proxy_url.is_some() {
@@ -185,28 +229,200 @@ pub(crate) fn system_proxy_candidate() -> Option<(Client, u64)> {
         }
         state.generation
     };
+    let system_proxy = TRACK_SYSTEM_PROXY.then(TrackedSystemProxy::read);
     let client = build_client(None).ok()?;
-    Some((client, generation))
+    Some(SystemProxyCandidate {
+        client,
+        generation,
+        system_proxy,
+    })
 }
 
 /// 用重试成功的候选客户端替换全局客户端，辅助客户端随之失效、按需重建
 ///
 /// 候选新建后全局代际已变（别的请求先替换了，或用户改了代理设置）就放弃：
 /// 全局客户端已经更新，再替换只会白白丢掉它的连接池。
-pub(crate) fn adopt_system_proxy_candidate(candidate: Client, generation: u64) {
+pub(crate) fn adopt_system_proxy_candidate(candidate: SystemProxyCandidate) {
+    if replace_system_proxy_client(candidate) {
+        log::info!(
+            "[GlobalProxy] [GP-011] System proxy changed, rebuilt client for the current one"
+        );
+    }
+}
+
+fn replace_system_proxy_client(candidate: SystemProxyCandidate) -> bool {
     let Ok(mut state) = PROXY_STATE.write() else {
         log::warn!("[GlobalProxy] [GP-010] Failed to adopt system-proxy client: lock poisoned");
-        return;
+        return false;
     };
-    if state.generation != generation {
+    if state.generation != candidate.generation || state.proxy_url.is_some() {
+        return false;
+    }
+    let next = ProxyHttpState {
+        proxy_url: None,
+        client: Some(candidate.client),
+        generation: candidate.generation.wrapping_add(1),
+        no_redirect: None,
+        https_only: None,
+        system_proxy: candidate.system_proxy,
+    };
+    let previous = std::mem::replace(&mut *state, next);
+    drop(state);
+    drop(previous);
+    true
+}
+
+/// 节流检查跟随系统代理的客户端，检查期间不阻塞其他调用方。
+fn refresh_system_proxy_if_changed() {
+    if !TRACK_SYSTEM_PROXY
+        || !PROXY_STATE.read().ok().is_some_and(|state| {
+            state
+                .system_proxy
+                .as_ref()
+                .is_some_and(TrackedSystemProxy::check_due)
+        })
+    {
         return;
     }
-    state.client = Some(candidate);
-    state.generation = generation.wrapping_add(1);
-    state.no_redirect = None;
-    state.https_only = None;
-    drop(state);
-    log::info!("[GlobalProxy] [GP-011] System proxy changed, rebuilt client for the current one");
+    let Ok(_check) = SYSTEM_PROXY_CHECK_IN_PROGRESS.try_lock() else {
+        return;
+    };
+
+    let (generation, previous) = {
+        let Ok(mut state) = PROXY_STATE.write() else {
+            return;
+        };
+        let generation = state.generation;
+        let Some(tracked) = state
+            .system_proxy
+            .as_mut()
+            .filter(|tracked| tracked.check_due())
+        else {
+            return;
+        };
+        tracked.last_checked = Instant::now();
+        (generation, tracked.snapshot.clone())
+    };
+
+    let current = TrackedSystemProxy::read();
+    if current.snapshot == previous {
+        return;
+    }
+    let client = match build_client(None) {
+        Ok(client) => client,
+        Err(e) => {
+            log::warn!("[GlobalProxy] Failed to rebuild client after system proxy change: {e}");
+            return;
+        }
+    };
+    adopt_system_proxy_candidate(SystemProxyCandidate {
+        client,
+        generation,
+        system_proxy: Some(current),
+    });
+}
+
+/// 读取"跟随系统代理"的结构化解析结果（环境变量优先，系统配置填空）
+fn read_system_proxy_snapshot() -> SystemProxySnapshot {
+    // mut 仅在下方 macOS cfg 块中使用，其他平台不触发 unused_mut
+    #[allow(unused_mut)]
+    let mut snapshot = env_system_proxy_snapshot();
+
+    // macOS 系统配置只填补环境变量仍为空的协议槽（与 hyper-util 的
+    // "环境变量优先、系统配置补缺"顺序一致）
+    #[cfg(target_os = "macos")]
+    {
+        let (system_http, system_https) = macos_system_proxy_state();
+        if snapshot.https.is_none() {
+            snapshot.https = system_https;
+        }
+        if snapshot.http.is_none() {
+            snapshot.http = system_http;
+        }
+    }
+
+    snapshot
+}
+
+/// 与 hyper-util 一致：各协议独立，先取第一个存在的变量，再判断是否为空。
+fn env_system_proxy_snapshot() -> SystemProxySnapshot {
+    let env_group = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|key| env::var(key).ok())
+            .filter(|value| !value.is_empty())
+    };
+    SystemProxySnapshot {
+        http: env_group(&["HTTP_PROXY", "http_proxy"]),
+        https: env_group(&["HTTPS_PROXY", "https_proxy"]),
+        all: env_group(&["ALL_PROXY", "all_proxy"]),
+        no_proxy: env_group(&["NO_PROXY", "no_proxy"]),
+    }
+}
+
+/// macOS 系统代理的分协议条目（SCDynamicStore，与 reqwest/hyper-util 的
+/// 数据源一致），返回 (http, https)
+#[cfg(target_os = "macos")]
+fn macos_system_proxy_state() -> (Option<String>, Option<String>) {
+    use system_configuration::core_foundation::base::CFType;
+    use system_configuration::core_foundation::dictionary::CFDictionary;
+    use system_configuration::core_foundation::number::CFNumber;
+    use system_configuration::core_foundation::string::{CFString, CFStringRef};
+    use system_configuration::dynamic_store::SCDynamicStoreBuilder;
+    use system_configuration::sys::schema_definitions::{
+        kSCPropNetProxiesHTTPEnable, kSCPropNetProxiesHTTPPort, kSCPropNetProxiesHTTPProxy,
+        kSCPropNetProxiesHTTPSEnable, kSCPropNetProxiesHTTPSPort, kSCPropNetProxiesHTTPSProxy,
+    };
+
+    fn read_entry(
+        proxies_map: &CFDictionary<CFString, CFType>,
+        enabled_key: CFStringRef,
+        host_key: CFStringRef,
+        port_key: CFStringRef,
+    ) -> Option<String> {
+        let enabled = proxies_map
+            .find(enabled_key)
+            .and_then(|flag| flag.downcast::<CFNumber>())
+            .and_then(|flag| flag.to_i32())
+            .unwrap_or(0)
+            == 1;
+        if !enabled {
+            return None;
+        }
+        let host = proxies_map
+            .find(host_key)
+            .and_then(|v| v.downcast::<CFString>())
+            .map(|v| v.to_string())?;
+        let port = proxies_map
+            .find(port_key)
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|v| v.to_i32());
+        Some(match port {
+            Some(port) => format!("{host}:{port}"),
+            None => host,
+        })
+    }
+
+    fn read_entries() -> Option<(Option<String>, Option<String>)> {
+        let store = SCDynamicStoreBuilder::new("cc-switch").build()?;
+        let proxies_map = store.get_proxies()?;
+        Some((
+            read_entry(
+                &proxies_map,
+                unsafe { kSCPropNetProxiesHTTPEnable },
+                unsafe { kSCPropNetProxiesHTTPProxy },
+                unsafe { kSCPropNetProxiesHTTPPort },
+            ),
+            read_entry(
+                &proxies_map,
+                unsafe { kSCPropNetProxiesHTTPSEnable },
+                unsafe { kSCPropNetProxiesHTTPSProxy },
+                unsafe { kSCPropNetProxiesHTTPSPort },
+            ),
+        ))
+    }
+
+    // SCDynamicStore 读取失败时按"无系统代理"处理，交给环境变量与直连语义
+    read_entries().unwrap_or_default()
 }
 
 /// 全局客户端的代际，每次替换递增
@@ -225,6 +441,7 @@ fn fallback_client() -> Client {
 
 /// 获取配置了代理的客户端。未设置代理时，客户端跟随系统代理。
 pub fn get() -> Client {
+    refresh_system_proxy_if_changed();
     PROXY_STATE
         .read()
         .ok()
@@ -250,6 +467,7 @@ pub(crate) fn upstream_for_url(url: &str) -> (Option<String>, Client) {
     if is_loopback_url(url) {
         return (None, direct_client());
     }
+    refresh_system_proxy_if_changed();
     PROXY_STATE
         .read()
         .ok()
@@ -338,6 +556,7 @@ fn build_https_only_client(proxy_url: Option<&str>) -> Result<Client, String> {
 }
 
 fn get_or_init_secondary(slot: SecondarySlot) -> Result<Client, String> {
+    refresh_system_proxy_if_changed();
     loop {
         let (generation, proxy_url) = {
             let state = PROXY_STATE
@@ -423,6 +642,7 @@ pub(crate) fn build_for_url(builder: reqwest::ClientBuilder, url: &str) -> Resul
             .build()
             .map_err(|e| format!("Failed to build HTTP client: {e}"));
     }
+    refresh_system_proxy_if_changed();
     build_client_from(builder, get_current_proxy_url().as_deref())
 }
 
@@ -940,6 +1160,96 @@ mod tests {
         assert_eq!(response.status().as_u16(), 200);
     }
 
+    #[cfg(target_os = "macos")]
+    fn make_system_proxy_check_due() {
+        let mut state = PROXY_STATE.write().unwrap();
+        state.system_proxy.as_mut().unwrap().last_checked =
+            Instant::now() - SYSTEM_PROXY_RECHECK_INTERVAL;
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[serial_test::serial]
+    fn test_proxy_accessors_refresh_and_invalidate_shared_clients() {
+        let env = test_support::SystemProxyEnv::enter();
+        let url = "https://example.invalid";
+        for (use_client, recreated_no_redirect, recreated_https_only) in [
+            ((|| drop(get())) as fn(), false, false),
+            (
+                || drop(upstream_for_url("https://example.invalid")),
+                false,
+                false,
+            ),
+            (|| drop(no_redirect().unwrap()), true, false),
+            (|| drop(https_only().unwrap()), false, true),
+            (
+                || drop(build_for_url(Client::builder(), "https://example.invalid").unwrap()),
+                false,
+                false,
+            ),
+        ] {
+            env.set(Some("http://127.0.0.1:7890"));
+            apply_proxy(None).unwrap();
+            drop(no_redirect().unwrap());
+            drop(https_only().unwrap());
+            let before = generation();
+
+            env.set(None);
+            make_system_proxy_check_due();
+            use_client();
+            {
+                let state = PROXY_STATE.read().unwrap();
+                assert_eq!(state.generation, before.wrapping_add(1));
+                assert_eq!(state.no_redirect.is_some(), recreated_no_redirect);
+                assert_eq!(state.https_only.is_some(), recreated_https_only);
+            }
+
+            // Every path now shares the refreshed state. Rechecking the same
+            // settings does not discard any connection pools.
+            make_system_proxy_check_due();
+            drop(upstream_for_url(url));
+            assert_eq!(generation(), before.wrapping_add(1));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn test_throttled_refresh_routes_through_new_system_proxy() {
+        let env = test_support::SystemProxyEnv::enter();
+        let new_proxy = spawn_ok_server();
+        let url = "http://cc-switch-proxy-test.invalid/health";
+        env.set(Some("http://127.0.0.1:1"));
+        apply_proxy(None).unwrap();
+        let before = generation();
+
+        env.set(Some(&new_proxy));
+        let still_throttled = get();
+        assert_eq!(generation(), before);
+
+        make_system_proxy_check_due();
+        let refreshed = get();
+        assert_eq!(generation(), before.wrapping_add(1));
+
+        let stale_error = still_throttled
+            .get(url)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect_err("the throttled client still points at the previous proxy");
+        assert_eq!(
+            classify_reqwest_error(&stale_error),
+            NetworkErrorKind::Refused
+        );
+        let response = refreshed
+            .get(url)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect("the request uses the new proxy to reach the synthetic destination");
+        assert_eq!(response.status().as_u16(), 200);
+    }
+
     #[test]
     #[serial_test::serial]
     fn test_system_proxy_candidate_not_offered_for_explicit_proxy() {
@@ -948,6 +1258,7 @@ mod tests {
 
         // 显式代理由用户管理：新建客户端只会得到同样的配置，没有候选可言
         assert!(system_proxy_candidate().is_none());
+        assert!(PROXY_STATE.read().unwrap().system_proxy.is_none());
     }
 
     /// 候选客户端重试成功后替换全局客户端，之后所有调用方都不再经过期的代理
@@ -970,9 +1281,11 @@ mod tests {
             "global client still tunnels to the quit proxy"
         );
 
-        let (candidate, seen) = system_proxy_candidate().expect("no explicit proxy");
+        let candidate = system_proxy_candidate().expect("no explicit proxy");
+        let seen = candidate.generation;
         assert_eq!(
             candidate
+                .client
                 .get(&url)
                 .timeout(Duration::from_secs(5))
                 .send()
@@ -984,7 +1297,11 @@ mod tests {
         );
 
         // 新建之后全局代际已变（别的请求先替换了）：过期候选不覆盖新的全局客户端
-        adopt_system_proxy_candidate(candidate.clone(), seen.wrapping_sub(1));
+        adopt_system_proxy_candidate(SystemProxyCandidate {
+            client: candidate.client.clone(),
+            generation: seen.wrapping_sub(1),
+            system_proxy: None,
+        });
         assert_eq!(generation(), seen);
         assert!(get()
             .get(&url)
@@ -993,7 +1310,7 @@ mod tests {
             .await
             .is_err());
 
-        adopt_system_proxy_candidate(candidate, seen);
+        adopt_system_proxy_candidate(candidate);
         assert_eq!(generation(), seen.wrapping_add(1));
         assert_eq!(
             get()
