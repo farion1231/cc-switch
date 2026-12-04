@@ -5296,9 +5296,9 @@ fn test_merged_reasoning_models_keep_totals_filters_and_pooled_medians() -> Resu
             "INSERT INTO usage_daily_rollups (
                     date, app_type, provider_id, model, request_count, success_count,
                     input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                    total_cost_usd, avg_latency_ms
-                ) VALUES ('2026-06-08', 'agy', '_agy_session', 'gemini-4-argon-high', 2, 1, 200, 400, 40, 10, '5', 1000)",
-            [],
+                    total_cost_usd, avg_latency_ms, input_token_semantics
+                ) VALUES ('2026-06-08', 'agy', '_agy_session', 'gemini-4-argon-high', 2, 1, 200, 400, 40, 10, '5', 1000, ?1)",
+            [INPUT_TOKEN_SEMANTICS_FRESH],
         )?;
         // 带前缀的 `-tiered` 也要支持合并及筛选回查。
         insert_usage_log(
