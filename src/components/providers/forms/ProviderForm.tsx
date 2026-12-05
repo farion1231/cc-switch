@@ -144,7 +144,6 @@ import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
 import { CodebuddyProviderForm } from "./CodebuddyProviderForm";
 import { PiProviderForm } from "./PiProviderForm";
 import { OmoFormFields } from "./OmoFormFields";
-import { parseOmoOtherFieldsObject } from "@/types/omo";
 import type { AppMode } from "@/types/proxy";
 import {
   useProviderCategory,
@@ -1333,10 +1332,12 @@ function ProviderFormFull({
 
   const omoDraft = useOmoDraftState({
     initialOmoSettings,
-    isEditMode,
-    appId,
     category,
   });
+  const omoConfigError = omoDraft.otherFieldsError
+    ? t(omoDraft.otherFieldsError, { field: t("omo.otherFields") })
+    : omoDraft.jsonError &&
+      t(omoDraft.jsonError.key, { field: omoDraft.jsonError.field });
 
   const openclawForm = useOpenclawFormState({
     initialData,
@@ -1850,35 +1851,9 @@ function ProviderFormFull({
       return;
     }
 
-    // OMO Other Fields JSON：B 类（格式错了保存下去数据就坏了）
-    if (
-      appId === "opencode" &&
-      isAnyOmoCategory &&
-      omoDraft.omoOtherFieldsStr.trim()
-    ) {
-      try {
-        const otherFields = parseOmoOtherFieldsObject(
-          omoDraft.omoOtherFieldsStr,
-        );
-        if (!otherFields) {
-          toast.error(
-            t("omo.jsonMustBeObject", {
-              field: t("omo.otherFields", {
-                defaultValue: "Other Config",
-              }),
-              defaultValue: "{{field}} must be a JSON object",
-            }),
-          );
-          return;
-        }
-      } catch {
-        toast.error(
-          t("omo.invalidJson", {
-            defaultValue: "Other Fields contains invalid JSON",
-          }),
-        );
-        return;
-      }
+    if (appId === "opencode" && isAnyOmoCategory && omoConfigError) {
+      toast.error(omoConfigError);
+      return;
     }
 
     // 非官方供应商端点 / API Key 空：A 类
@@ -2075,26 +2050,7 @@ function ProviderFormFull({
       appId === "opencode" &&
       (category === "omo" || category === "omo-slim")
     ) {
-      const omoConfig: Record<string, unknown> = {};
-      if (Object.keys(omoDraft.omoAgents).length > 0) {
-        omoConfig.agents = omoDraft.omoAgents;
-      }
-      if (
-        category === "omo" &&
-        Object.keys(omoDraft.omoCategories).length > 0
-      ) {
-        omoConfig.categories = omoDraft.omoCategories;
-      }
-      if (omoDraft.omoOtherFieldsStr.trim()) {
-        // 格式已在 handleSubmit 前置校验中验证过，此处可以安全解析
-        const otherFields = parseOmoOtherFieldsObject(
-          omoDraft.omoOtherFieldsStr,
-        );
-        if (otherFields) {
-          omoConfig.otherFields = otherFields;
-        }
-      }
-      settingsConfig = JSON.stringify(omoConfig);
+      settingsConfig = JSON.stringify(omoDraft.getSettingsConfig());
     } else {
       settingsConfig = values.settingsConfig.trim();
     }
@@ -3336,22 +3292,27 @@ function ProviderFormFull({
 
           {appId === "opencode" &&
             (category === "omo" || category === "omo-slim") && (
-              <OmoFormFields
-                modelOptions={omoModelOptions}
-                modelVariantsMap={omoModelVariantsMap}
-                presetMetaMap={omoPresetMetaMap}
-                agents={omoDraft.omoAgents}
-                onAgentsChange={omoDraft.setOmoAgents}
-                categories={
-                  category === "omo" ? omoDraft.omoCategories : undefined
-                }
-                onCategoriesChange={
-                  category === "omo" ? omoDraft.setOmoCategories : undefined
-                }
-                otherFieldsStr={omoDraft.omoOtherFieldsStr}
-                onOtherFieldsStrChange={omoDraft.setOmoOtherFieldsStr}
-                isSlim={category === "omo-slim"}
-              />
+              <fieldset
+                className="min-w-0"
+                disabled={Boolean(omoDraft.jsonError)}
+              >
+                <OmoFormFields
+                  modelOptions={omoModelOptions}
+                  modelVariantsMap={omoModelVariantsMap}
+                  presetMetaMap={omoPresetMetaMap}
+                  agents={omoDraft.omoAgents}
+                  onAgentsChange={omoDraft.setOmoAgents}
+                  categories={
+                    category === "omo" ? omoDraft.omoCategories : undefined
+                  }
+                  onCategoriesChange={
+                    category === "omo" ? omoDraft.setOmoCategories : undefined
+                  }
+                  otherFieldsStr={omoDraft.omoOtherFieldsStr}
+                  onOtherFieldsStrChange={omoDraft.setOmoOtherFieldsStr}
+                  isSlim={category === "omo-slim"}
+                />
+              </fieldset>
             )}
 
           {/* OpenClaw 专属字段 */}
@@ -3473,13 +3434,19 @@ function ProviderFormFull({
             <div className="space-y-2">
               <Label>{t("provider.configJson")}</Label>
               <JsonEditor
-                value={omoDraft.mergedOmoJsonPreview}
-                onChange={() => {}}
+                ariaLabel={t("provider.configJson")}
+                value={omoDraft.configJson}
+                onChange={omoDraft.changeJson}
+                readOnly={Boolean(omoDraft.otherFieldsError)}
                 rows={3}
-                showValidation={false}
                 language="json"
                 darkMode={isDarkMode}
               />
+              {omoConfigError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {omoConfigError}
+                </p>
+              )}
             </div>
           ) : appId === "opencode" &&
             category !== "omo" &&
