@@ -74,19 +74,13 @@ where
 pub(crate) const QUOTA_REUSE_INTERACTIVE: Duration = Duration::from_secs(5 * 60);
 /// 失败或未检测到 agy 的结果仅做短时复用，避免并发或托盘悬停反复拉起 agy，又不至于把失败卡太久。
 const QUOTA_FAILURE_REUSE: Duration = Duration::from_secs(20);
-/// 为前端 `setInterval` 自动轮询预留少量调度抖动余量：卡片按 N 分钟轮询时，
-/// 首次查询经过 IPC / 钥匙串读取后再计时，下一拍可能落在 `N*60s` 前几十毫秒内，
-/// 预留 2 秒余量避免整拍命中缓存而被推迟一个周期。
+// Allow for IPC and polling timer jitter at the reuse boundary.
 const INTERACTIVE_REUSE_SKEW_MARGIN: Duration = Duration::from_secs(2);
 
-/// 交互式查询的缓存复用上限：默认 5 分钟；当卡片配置了更短的自动查询间隔（例如 1 分钟）
-/// 时，将上限收敛到该间隔，避免定时轮询反复命中旧缓存。
 pub(crate) fn effective_interactive_reuse(max_age_secs: Option<u64>) -> Duration {
-    let cap = match max_age_secs {
-        Some(secs) => QUOTA_REUSE_INTERACTIVE.min(Duration::from_secs(secs)),
-        None => QUOTA_REUSE_INTERACTIVE,
-    };
-    cap.saturating_sub(INTERACTIVE_REUSE_SKEW_MARGIN)
+    Duration::from_secs(max_age_secs.unwrap_or(QUOTA_REUSE_INTERACTIVE.as_secs()))
+        .min(QUOTA_REUSE_INTERACTIVE)
+        .saturating_sub(INTERACTIVE_REUSE_SKEW_MARGIN)
 }
 
 pub struct AgyAccountState(pub Arc<AgyAccountManager>);
@@ -238,32 +232,7 @@ async fn agy_quota_with_gateway(
     reuse: Duration,
     force: bool,
 ) -> Result<AgyAccountQuota, String> {
-    if !crate::services::agy_account::keychain::supported() {
-        let gateway = crate::services::subscription_agy::gateway_in_use().await;
-        let quota = if gateway {
-            SubscriptionQuota::not_found(TOOL)
-        } else {
-            query_live_with_cache_and_stored(
-                &LAST_LIVE_QUERY,
-                None,
-                reuse,
-                force,
-                || async { None },
-                || {
-                    crate::services::subscription_agy::get_agy_subscription_quota_prechecked(
-                        true, false,
-                    )
-                },
-                || async { true },
-            )
-            .await?
-            .quota
-        };
-        return Ok(AgyAccountQuota {
-            quota,
-            gateway_in_use: gateway,
-        });
-    }
+    let account_id = account_id.filter(|_| crate::services::agy_account::keychain::supported());
     let current = manager.current_account_id().await;
     let gateway = crate::services::subscription_agy::gateway_in_use().await;
     if snapshot_only(gateway, account_id, current.as_deref()) {
@@ -278,7 +247,6 @@ async fn agy_quota_with_gateway(
         });
     }
 
-    let skip_keychain_check = current.is_some();
     let outcome = query_live_with_cache_and_stored(
         &LAST_LIVE_QUERY,
         current.as_deref(),
@@ -291,9 +259,8 @@ async fn agy_quota_with_gateway(
             }
         },
         || {
-            crate::services::subscription_agy::get_agy_subscription_quota_prechecked(
-                true,
-                skip_keychain_check,
+            crate::services::subscription_agy::get_agy_subscription_quota_with_login(
+                current.is_some(),
             )
         },
         || async { manager.current_account_id().await == current },
@@ -334,10 +301,7 @@ fn fresh_stored_age(quota: &SubscriptionQuota, reuse: Duration) -> Option<Durati
     }
     let queried_at = quota.queried_at?;
     let now = chrono::Utc::now().timestamp_millis();
-    if queried_at > now {
-        return None;
-    }
-    let age_ms = u64::try_from(now - queried_at).ok()?;
+    let age_ms = u64::try_from(now.checked_sub(queried_at)?).ok()?;
     let age = Duration::from_millis(age_ms);
     (age < reuse).then_some(age)
 }
@@ -405,10 +369,10 @@ where
                 });
             }
         } else if let Some(stored) = load_stored().await {
-            // 仅在内存缓存中尚未记录当前账号（如进程刚启动或刚切号）时，才用 `reuse` 窗口内的
-            // 磁盘 `last_quota` 初始化缓存；内存中已有的失败结果过期后直接重试，不回退旧快照。
-            if let Some(age) = fresh_stored_age(&stored, reuse) {
-                let at = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+            // 已有失败记录过期时直接重试，磁盘快照只用于初始化缓存。
+            if let Some(at) =
+                fresh_stored_age(&stored, reuse).and_then(|age| Instant::now().checked_sub(age))
+            {
                 *last = Some(LiveQuery {
                     account_id: current.map(str::to_string),
                     at,
@@ -427,13 +391,9 @@ where
     let result = fetch().await;
     // 查询要七八秒：期间在别处换了号，这份结果就不知道是谁的，不记到任何账号上
     let still_current = is_still_current().await;
-    let should_record = still_current && result.as_ref().is_ok_and(|quota| quota.success);
+    let success = result.as_ref().is_ok_and(|quota| quota.success);
     if still_current {
-        let at = if result.as_ref().is_ok_and(|quota| quota.success) {
-            started_at
-        } else {
-            Instant::now()
-        };
+        let at = if success { started_at } else { Instant::now() };
         *last = Some(LiveQuery {
             account_id: current.map(str::to_string),
             at,
@@ -442,7 +402,7 @@ where
     }
     Ok(LiveQueryResult {
         quota: result?,
-        should_record,
+        should_record: still_current && success,
         still_current,
     })
 }

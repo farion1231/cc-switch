@@ -10,16 +10,8 @@ export const subscriptionApi = {
   getQuota: (
     tool: string,
     options?: { force?: boolean; maxAgeSecs?: number },
-  ): Promise<SubscriptionQuota> => {
-    const params: { tool: string; force?: boolean; maxAgeSecs?: number } = {
-      tool,
-    };
-    if (options?.force) params.force = true;
-    if (options?.maxAgeSecs !== undefined) {
-      params.maxAgeSecs = options.maxAgeSecs;
-    }
-    return invoke("get_subscription_quota", params);
-  },
+  ): Promise<SubscriptionQuota> =>
+    invoke("get_subscription_quota", { tool, ...options }),
   getCodexOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
     invoke("get_codex_oauth_quota", { accountId }),
   getXaiOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
@@ -34,16 +26,12 @@ export const subscriptionApi = {
     accountId: string,
     force = false,
     maxAgeSecs?: number,
-  ): Promise<AgyAccountQuota> => {
-    const params: {
-      accountId: string;
-      force?: boolean;
-      maxAgeSecs?: number;
-    } = { accountId };
-    if (force) params.force = true;
-    if (maxAgeSecs !== undefined) params.maxAgeSecs = maxAgeSecs;
-    return invoke("agy_account_quota", params);
-  },
+  ): Promise<AgyAccountQuota> =>
+    invoke("agy_account_quota", {
+      accountId,
+      ...(force ? { force } : {}),
+      ...(maxAgeSecs !== undefined ? { maxAgeSecs } : {}),
+    }),
   /** 只读本地保存的 Antigravity 额度快照，不读钥匙串、不启动 `agy`。 */
   getAgyAccountLastQuota: (
     accountId: string,

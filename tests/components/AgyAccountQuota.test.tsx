@@ -5,6 +5,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -21,6 +22,7 @@ import {
   invalidateAgyLoginCaches,
   syncAgyLoginOnWindowFocus,
   useAgyAccountQuota,
+  useSubscriptionQuota,
 } from "@/lib/query/subscription";
 import type {
   AgyAccountQuota as AgyAccountQuotaResult,
@@ -1052,23 +1054,21 @@ describe("AgyAccountQuota", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("passes force=true on manual refresh for unbound agy SubscriptionQuotaFooter and clears it on invalidation", async () => {
+  it("forces the manual unbound quota refresh even while the initial fetch is pending", async () => {
     mocks.getSettings.mockResolvedValue({});
-    mocks.getQuota.mockResolvedValue(makeQuota());
+    mocks.getQuota
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValue(makeQuota());
 
     const client = newClient();
-    render(
-      <SubscriptionQuotaFooter appId="agy" isCurrent autoQueryInterval={0} />,
-      {
-        wrapper: wrapperFor(client),
-      },
-    );
+    const { result } = renderHook(() => useSubscriptionQuota("agy", true), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(mocks.getQuota).toHaveBeenCalledWith("agy"));
 
-    expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
-    expect(mocks.getQuota).toHaveBeenNthCalledWith(1, "agy");
-
-    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
-    await waitFor(() => expect(mocks.getQuota).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await result.current.refetch();
+    });
     expect(mocks.getQuota).toHaveBeenNthCalledWith(2, "agy", { force: true });
 
     await act(async () => {
@@ -1076,8 +1076,20 @@ describe("AgyAccountQuota", () => {
         queryKey: ["subscription", "quota", "agy"],
       });
     });
-    await waitFor(() => expect(mocks.getQuota).toHaveBeenCalledTimes(3));
     expect(mocks.getQuota).toHaveBeenNthCalledWith(3, "agy");
+  });
+
+  it("refetches an old unbound snapshot even when IPC returned it just now", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getQuota.mockResolvedValue(makeQuota({ queriedAt: Date.now() }));
+
+    const client = newClient();
+    client.setQueryData(["subscription", "quota", "agy"], makeQuota());
+    render(<SubscriptionQuotaFooter appId="agy" isCurrent />, {
+      wrapper: wrapperFor(client),
+    });
+
+    await waitFor(() => expect(mocks.getQuota).toHaveBeenCalledWith("agy"));
   });
 
   it("passes card autoQueryInterval maxAgeSecs for unbound agy card and force=true on manual refresh", async () => {

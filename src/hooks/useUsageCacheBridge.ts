@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { AppId } from "@/lib/api/types";
 import type { UsageResult } from "@/types";
 import type { AgyAccountQuota, SubscriptionQuota } from "@/types/subscription";
@@ -25,7 +25,7 @@ type UsageCacheUpdatedPayload =
     };
 
 function setQuotaIfNewer<T extends SubscriptionQuota>(
-  queryClient: ReturnType<typeof useQueryClient>,
+  queryClient: QueryClient,
   queryKey: readonly unknown[],
   data: T,
 ) {
@@ -38,15 +38,11 @@ function setQuotaIfNewer<T extends SubscriptionQuota>(
     return;
   }
   const existing = queryClient.getQueryState<T>(queryKey);
-  const existingAt =
-    typeof existing?.data?.queriedAt === "number"
-      ? existing.data.queriedAt
-      : existing && existing.dataUpdatedAt > 0
-        ? existing.dataUpdatedAt
-        : existing && existing.errorUpdatedAt > 0
-          ? existing.errorUpdatedAt
-          : null;
-  if (existingAt != null && queriedAt <= existingAt) {
+  const existingAt = Math.max(
+    existing?.data?.queriedAt ?? existing?.dataUpdatedAt ?? 0,
+    existing?.errorUpdatedAt ?? 0,
+  );
+  if (queriedAt <= existingAt) {
     return;
   }
   queryClient.setQueryData<T>(queryKey, data, { updatedAt: queriedAt });
@@ -69,12 +65,12 @@ export function useUsageCacheBridge() {
     } else if (payload.kind === "subscription") {
       const key = subscriptionKeys.quota(payload.appType);
       if (payload.appType === "agy" && payload.data.success) {
-        setQuotaIfNewer<SubscriptionQuota>(queryClient, key, payload.data);
+        setQuotaIfNewer(queryClient, key, payload.data);
       } else {
         queryClient.setQueryData<SubscriptionQuota>(key, payload.data);
       }
     } else if (payload.kind === "agy_account" && payload.data.success) {
-      setQuotaIfNewer<AgyAccountQuota>(
+      setQuotaIfNewer(
         queryClient,
         ["agy_oauth", "quota", payload.accountId],
         payload.data,

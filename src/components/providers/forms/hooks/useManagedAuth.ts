@@ -261,12 +261,12 @@ export function useManagedAuth(
             const created = !previousIds.has(newAccount.id);
             setLastCompletedLogin({ account: newAccount, created });
             setPollingState("success");
-            await refetchStatus();
-            await queryClient.invalidateQueries({ queryKey });
             if (authProvider === "agy_oauth") {
               await invalidateAgyLoginCaches(queryClient, {
                 awaitQuota: false,
               });
+            } else {
+              await queryClient.invalidateQueries({ queryKey });
             }
             if (completionGeneration !== flowGenerationRef.current) return;
             onLoginCompleteRef.current?.(newAccount);

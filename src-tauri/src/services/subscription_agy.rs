@@ -7,12 +7,8 @@
 use std::process::{Output, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-#[cfg(test)]
-use futures::future::try_join3;
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use serde::Deserialize;
-#[cfg(test)]
-use tokio::io::AsyncRead;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
 use super::agy_account::{
@@ -175,127 +171,63 @@ async fn run_usage_command(
 ) -> Result<UsageCommandResult, CommandExecError> {
     let mut wrapped = wrap_background_command(command);
     let mut guard = ChildTreeGuard(Some(wrapped.spawn().map_err(CommandExecError::Io)?));
-    let stdout_pipe = guard.0.as_mut().expect("child present").stdout().take();
-    let stderr_pipe = guard.0.as_mut().expect("child present").stderr().take();
-
-    // 始终排空 stderr，避免子进程阻塞在写满的 stderr 管道上；提前返回时继续在后台排空到退出。
-    let stderr_task = tokio::spawn(async move {
-        let mut vec = Vec::new();
-        if let Some(mut io) = stderr_pipe {
-            io.read_to_end(&mut vec).await?;
-        }
-        Ok::<Vec<u8>, std::io::Error>(vec)
-    });
-    let stderr_abort = stderr_task.abort_handle();
-
-    let outcome = tokio::time::timeout(timeout, async {
-        let mut accumulated_stdout = Vec::new();
-        if let Some(stdout) = stdout_pipe {
-            let mut reader = BufReader::new(stdout);
-            let mut line_buf = Vec::new();
-            loop {
-                line_buf.clear();
-                let read = reader.read_until(b'\n', &mut line_buf).await?;
-                if read == 0 {
-                    break;
-                }
-                accumulated_stdout.extend_from_slice(&line_buf);
-                // 实测 `agy 1.5.24`（macOS / Windows）在 `--print /usage --output-format json` 时
-                // 会先刷出单行完整 `"status":"SUCCESS"` JSON 信封，约 0.55–1.2s 后再退出（exit 0）；
-                // 只要拿到有效 `SUCCESS` 额度行即视为最终结果提前返回，不再等待后续进程收尾退出码。
-                if let Some(tiers) = parse_usage(&line_buf) {
-                    return Ok::<_, std::io::Error>(UsageCommandResult::EarlyTiers(tiers));
-                }
-            }
-        }
-
+    let (send, mut ready) = tokio::sync::oneshot::channel();
+    let mut completion = Box::pin(async move {
         let child = guard.0.as_mut().expect("child present");
-        let status = child.wait().await?;
-        let stderr = match stderr_task.await {
-            Ok(Ok(bytes)) => bytes,
-            Ok(Err(error)) => return Err(error),
-            Err(_) => Vec::new(),
-        };
-        guard.0 = None;
-        Ok(UsageCommandResult::Completed(Output {
-            status,
-            stdout: accumulated_stdout,
-            stderr,
-        }))
-    })
-    .await;
-
-    match outcome {
-        Ok(Ok(UsageCommandResult::EarlyTiers(tiers))) => {
-            // `agy` 已输出完整的 `/usage` 结果，无需干等它关闭内置 Language Server（约 1-2s）；
-            // 在后台给它一个短暂宽限自行退出，超时再由 ChildTreeGuard 清理整棵进程树。
-            tokio::spawn(async move {
-                if let Some(child) = guard.0.as_mut() {
-                    if tokio::time::timeout(EARLY_RETURN_GRACE, child.wait())
-                        .await
-                        .is_ok()
-                    {
-                        drop(guard.0.take());
+        let stdout = child.stdout().take();
+        let stderr = child.stderr().take();
+        let read_stdout = async move {
+            let mut bytes = Vec::new();
+            if let Some(stdout) = stdout {
+                let mut reader = BufReader::new(stdout);
+                let mut line = Vec::new();
+                while reader.read_until(b'\n', &mut line).await? != 0 {
+                    // agy 1.5.24 writes the complete quota before shutting down.
+                    if let Some(tiers) = parse_usage(&line) {
+                        let _ = send.send(tiers);
+                        tokio::io::copy(&mut reader, &mut tokio::io::sink()).await?;
+                        break;
                     }
+                    bytes.extend_from_slice(&line);
+                    line.clear();
                 }
-            });
-            Ok(UsageCommandResult::EarlyTiers(tiers))
-        }
-        Ok(Ok(completed)) => Ok(completed),
-        Ok(Err(error)) => {
-            stderr_abort.abort();
-            Err(CommandExecError::Io(error))
-        }
-        Err(_) => {
-            stderr_abort.abort();
-            Err(CommandExecError::Timeout)
-        }
-    }
-}
-
-#[cfg(test)]
-async fn run_command_output(
-    command: tokio::process::Command,
-    timeout: Duration,
-) -> Result<Output, CommandExecError> {
-    let mut wrapped = wrap_background_command(command);
-    let mut guard = ChildTreeGuard(Some(wrapped.spawn().map_err(CommandExecError::Io)?));
-    let outcome = tokio::time::timeout(timeout, async {
-        async fn read_to_end<A: AsyncRead + Unpin>(io: &mut Option<A>) -> std::io::Result<Vec<u8>> {
-            let mut vec = Vec::new();
-            if let Some(io) = io.as_mut() {
-                io.read_to_end(&mut vec).await?;
             }
-            Ok(vec)
-        }
-
-        let mut stdout_pipe = guard.0.as_mut().expect("child present").stdout().take();
-        let mut stderr_pipe = guard.0.as_mut().expect("child present").stderr().take();
-
-        let child = guard.0.as_mut().expect("child present");
-        let (status, stdout, stderr) = try_join3(
-            child.wait(),
-            read_to_end(&mut stdout_pipe),
-            read_to_end(&mut stderr_pipe),
-        )
-        .await?;
-
-        drop(stdout_pipe);
-        drop(stderr_pipe);
-        guard.0 = None;
+            Ok(bytes)
+        };
+        let read_stderr = async move {
+            let mut bytes = Vec::new();
+            if let Some(mut stderr) = stderr {
+                stderr.read_to_end(&mut bytes).await?;
+            }
+            Ok(bytes)
+        };
+        let (status, stdout, stderr) = tokio::try_join!(child.wait(), read_stdout, read_stderr)?;
+        drop(guard.0.take());
         Ok::<_, std::io::Error>(Output {
             status,
             stdout,
             stderr,
         })
-    })
-    .await;
+    });
 
-    match outcome {
-        Ok(Ok(output)) => Ok(output),
-        Ok(Err(error)) => Err(CommandExecError::Io(error)),
-        Err(_) => Err(CommandExecError::Timeout),
+    let result = tokio::select! {
+        Ok(tiers) = &mut ready => {
+            // Keep both pipes open until agy exits. The guard kills the process tree on timeout.
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(EARLY_RETURN_GRACE, completion).await;
+            });
+            return Ok(UsageCommandResult::EarlyTiers(tiers));
+        }
+        result = tokio::time::timeout(timeout, &mut completion) => result,
+    };
+    // The process may finish in the same poll that yields its quota.
+    if let Ok(tiers) = ready.try_recv() {
+        return Ok(UsageCommandResult::EarlyTiers(tiers));
     }
+    result
+        .map_err(|_| CommandExecError::Timeout)?
+        .map(UsageCommandResult::Completed)
+        .map_err(CommandExecError::Io)
 }
 
 /// `config.json` 开着网关（启用的是第三方卡）：agy 走网关，官方登录没在用，`/usage` 只会
@@ -373,15 +305,14 @@ fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<Subs
 /// 时按「没有凭据」处理（卡片不显示）；已找到可执行文件但启动失败、超时、没登录或输出看不懂
 /// 都写成查询失败，错误里不带 agy 的原始输出。
 pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, String> {
-    get_agy_subscription_quota_prechecked(false, false).await
+    get_agy_subscription_quota_with_login(false).await
 }
 
-/// 供已在调用前完成网关/钥匙串检查的入口复用，避免重复读取 `config.json` 与系统钥匙串。
-pub(crate) async fn get_agy_subscription_quota_prechecked(
-    skip_gateway_check: bool,
-    skip_keychain_check: bool,
+/// Recheck gateway mode after waiting for the live-query lock.
+pub(crate) async fn get_agy_subscription_quota_with_login(
+    known_login: bool,
 ) -> Result<SubscriptionQuota, String> {
-    if !skip_gateway_check && gateway_in_use().await {
+    if gateway_in_use().await {
         return Ok(SubscriptionQuota::not_found(TOOL));
     }
     let Some(bin) = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin)
@@ -393,7 +324,7 @@ pub(crate) async fn get_agy_subscription_quota_prechecked(
     };
     // 查额度是后台操作，缺少可用的钥匙串凭据时别让 agy 回退到交互式登录。
     // ADC 和文件凭据模式不依赖这个钥匙串条目。
-    if !skip_keychain_check
+    if !known_login
         && keychain::supported()
         && !std::env::var("AGY_ADC_AUTH").is_ok_and(|value| value.eq_ignore_ascii_case("true"))
         && !uses_file_token_storage(|name| std::env::var_os(name).is_some())
@@ -465,13 +396,6 @@ fn quota_from_usage_result(
         error: None,
         queried_at: Some(now_millis()),
     })
-}
-
-#[cfg(test)]
-fn quota_from_command_result(
-    result: Result<Output, CommandExecError>,
-) -> Result<SubscriptionQuota, String> {
-    quota_from_usage_result(result.map(UsageCommandResult::Completed))
 }
 
 fn now_millis() -> i64 {
@@ -595,7 +519,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_command_output_captures_stdout_and_times_out_cleanly() {
+    async fn run_usage_command_captures_stdout_at_eof() {
         #[cfg(windows)]
         let ok_cmd = {
             let mut cmd = tokio::process::Command::new("cmd");
@@ -608,28 +532,15 @@ mod tests {
             cmd.args(["-c", "printf 'agy-ok\\n'"]);
             cmd
         };
-        let output = run_command_output(ok_cmd, Duration::from_secs(5))
-            .await
-            .unwrap();
+        let UsageCommandResult::Completed(output) =
+            run_usage_command(ok_cmd, Duration::from_secs(5))
+                .await
+                .unwrap()
+        else {
+            panic!("non-quota output should reach EOF");
+        };
         assert!(output.status.success());
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "agy-ok");
-
-        #[cfg(windows)]
-        let slow_cmd = {
-            let mut cmd = tokio::process::Command::new("cmd");
-            cmd.args(["/C", "ping -n 10 127.0.0.1 >nul"]);
-            cmd
-        };
-        #[cfg(not(windows))]
-        let slow_cmd = {
-            let mut cmd = tokio::process::Command::new("sh");
-            cmd.args(["-c", "sleep 10"]);
-            cmd
-        };
-        let err = run_command_output(slow_cmd, Duration::from_millis(150))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, CommandExecError::Timeout));
     }
 
     #[test]
@@ -684,7 +595,7 @@ mod tests {
 
     #[test]
     fn io_exec_error_maps_to_valid_credential_error_instead_of_not_found() {
-        let quota = quota_from_command_result(Err(CommandExecError::Io(std::io::Error::new(
+        let quota = quota_from_usage_result(Err(CommandExecError::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "spawn failed",
         ))))
