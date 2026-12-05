@@ -101,8 +101,11 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static VSCODE_SYNC_FAILURE: Mutex<Option<(crate::copilot_vscode::SyncSettings, String)>> =
     Mutex::new(None);
 
-/// `~/.copilot`；设置了 `COPILOT_HOME` 时跟随它（CC Switch 进程需要继承这个环境变量）。
+/// Copilot 配置目录：优先使用设置里的 `copilot_config_dir`，其次 `COPILOT_HOME`，默认 `~/.copilot`。
 pub fn copilot_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Copilot) {
+        return dir;
+    }
     std::env::var_os("COPILOT_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -1433,6 +1436,9 @@ pub(crate) fn prepare_launch(id: &str, settings: &Value) -> Result<CopilotLaunch
     validate_provider(id, settings)?;
     let mut env: Vec<(&'static str, Option<String>)> =
         BYOK_ENV_KEYS.iter().map(|key| (*key, None)).collect();
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Copilot) {
+        env.push(("COPILOT_HOME", Some(dir.to_string_lossy().into_owned())));
+    }
     if !is_byok_settings(settings) {
         let projection = CopilotProjection::of(settings);
         return Ok(CopilotLaunch {
@@ -1463,6 +1469,18 @@ pub(crate) fn prepare_launch(id: &str, settings: &Value) -> Result<CopilotLaunch
 
 /// 会话页的恢复命令。
 pub fn resume_command(session_id: &str) -> String {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Copilot) {
+        #[cfg(windows)]
+        return format!(
+            "$env:COPILOT_HOME = '{}'; copilot --resume={session_id}",
+            dir.to_string_lossy().replace('\'', "''")
+        );
+        #[cfg(not(windows))]
+        return format!(
+            "env COPILOT_HOME={} copilot --resume={session_id}",
+            crate::session_manager::terminal::shell_escape(&dir.to_string_lossy())
+        );
+    }
     format!("copilot --resume={session_id}")
 }
 
@@ -2055,5 +2073,30 @@ mod tests {
             json!({"env":{"COPILOT_MODEL":"gpt-5-mini"}})
         );
         assert!(save_and_commit("deepseek", None, false, || Ok(())).is_ok());
+    }
+
+    #[test]
+    #[serial]
+    fn settings_override_takes_precedence_over_copilot_home_and_updates_resume_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("COPILOT_HOME", &env_dir);
+
+        assert_eq!(resume_command("abc-123"), "copilot --resume=abc-123");
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.copilot_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(copilot_dir(), override_dir);
+        let cmd = resume_command("abc-123");
+        assert!(cmd.contains("COPILOT_HOME"), "{cmd}");
+        assert!(cmd.contains("copilot --resume=abc-123"), "{cmd}");
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

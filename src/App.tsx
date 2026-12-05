@@ -1499,13 +1499,7 @@ function App() {
             {t("appPage.viewUsage")}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem
-          onSelect={() =>
-            isQoder
-              ? void settingsApi.openConfigFolder("qoder")
-              : openSettings("appConfig", activeApp)
-          }
-        >
+        <DropdownMenuItem onSelect={() => openSettings("appConfig", activeApp)}>
           {t("appPage.configDirectory")}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openPage("apps")}>

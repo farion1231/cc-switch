@@ -656,7 +656,7 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
 pub(crate) fn terminal_launch(provider: &Provider) -> Result<agy_config::AgyLaunch, AppError> {
     let settings = live_settings(provider)?;
     let launch = agy_config::prepare_launch(&provider.id, &settings)?;
-    if launch.gemini_dir.is_none() && agy_config::live_gateway_enabled() {
+    if !launch.key_mode && agy_config::live_gateway_enabled() {
         return Err(AppError::localized(
             "agy.terminal.gateway_active",
             format!(

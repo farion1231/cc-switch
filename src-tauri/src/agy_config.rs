@@ -32,19 +32,45 @@ use crate::live::patch::json::JsonPatch;
 use crate::live::patch::{KeyPath, LivePatch};
 use crate::sync_utils::MutexExt;
 
+/// 设置里为 Antigravity 指定的覆盖根目录（规范化掉 `antigravity-cli` / `antigravity` /
+/// `config` 子目录）；未设置时返回 `None`（使用原生默认 `~/.gemini`）。
+pub(crate) fn override_root_dir() -> Option<PathBuf> {
+    crate::settings::get_override_dir(&crate::app_config::AppType::Agy)
+        .map(|dir| agy_root_from_override(&dir))
+}
+
+/// Antigravity 根目录：优先使用设置里的 `agy_config_dir`（指向 `antigravity-cli` /
+/// `antigravity` / `config` 子目录时自动回退到其上级目录），未设置时为 `~/.gemini`。
+pub(crate) fn agy_root_dir() -> PathBuf {
+    override_root_dir().unwrap_or_else(|| get_home_dir().join(".gemini"))
+}
+
+fn agy_root_from_override(dir: &Path) -> PathBuf {
+    let is_subdir = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| matches!(name, "antigravity-cli" | "antigravity" | "config"));
+    if is_subdir {
+        if let Some(parent) = dir.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            return parent.to_path_buf();
+        }
+    }
+    dir.to_path_buf()
+}
+
 /// `~/.gemini/antigravity-cli`
 pub fn agy_dir() -> PathBuf {
-    get_home_dir().join(".gemini").join("antigravity-cli")
+    agy_root_dir().join("antigravity-cli")
 }
 
 /// `~/.gemini/antigravity`：Antigravity 桌面应用的数据目录（会话、状态、内置插件）。
 pub fn desktop_dir() -> PathBuf {
-    get_home_dir().join(".gemini").join("antigravity")
+    agy_root_dir().join("antigravity")
 }
 
 /// `~/.gemini/config`：CLI、桌面版和 IDE 共用的 MCP / Skills / 提示词 / 插件配置目录。
 pub fn customizations_dir() -> PathBuf {
-    get_home_dir().join(".gemini").join("config")
+    agy_root_dir().join("config")
 }
 
 /// `~/.gemini/config/config.json`：CLI 和桌面版都从这里读 Enterprise Gateway 的
@@ -825,10 +851,13 @@ pub(crate) fn release_model_provider(
 /// 在终端里启动这张卡要用的参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgyLaunch {
-    /// Key 模式的私有 `--gemini_dir`；官方登录卡为 `None`，直接跑原生 `agy`。
+    /// 启动时传给 `agy` 的 `--gemini_dir`：Key 卡始终用它的私有目录，官方登录卡仅在设置
+    /// 覆盖了根目录时使用该覆盖根目录；未覆盖且为官方卡时为 `None`，直接跑原生 `agy`。
     pub gemini_dir: Option<PathBuf>,
     /// 官方登录卡的 `--model`（显示名，只对这次会话生效）；Key 卡的模型写在私有目录里，为 `None`。
     pub model: Option<String>,
+    /// 是否为第三方 Key 卡（用于区分私有 profile 展示与官方卡网关互斥保护）。
+    pub key_mode: bool,
     /// 只给这一个 agy 进程的环境变量；`None` 表示要清掉（用户 rc 里可能 export 过）。
     pub env: Vec<(&'static str, Option<String>)>,
 }
@@ -852,8 +881,9 @@ pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyL
     let projection = AgyProjection::of(settings);
     if !projection.is_key_mode() {
         return Ok(AgyLaunch {
-            gemini_dir: None,
+            gemini_dir: override_root_dir(),
             model: projection.model,
+            key_mode: false,
             env: Vec::new(),
         });
     }
@@ -863,6 +893,7 @@ pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyL
     Ok(AgyLaunch {
         gemini_dir: Some(dir),
         model: None,
+        key_mode: true,
         env: LAUNCH_CLEARED_ENV
             .iter()
             .map(|name| (*name, None))
@@ -2658,5 +2689,41 @@ mod integration_tests {
         let _home = HomeGuard::new();
         let _ = real_agy_bin_fresh();
         assert!(LOGIN_SHELL_CACHE.lock_recover().is_none());
+    }
+
+    #[test]
+    fn agy_root_from_override_normalizes_subdirectories_and_root_paths() {
+        let base = PathBuf::from("/custom/gemini");
+        assert_eq!(agy_root_from_override(&base), base);
+        assert_eq!(agy_root_from_override(&base.join("antigravity-cli")), base);
+        assert_eq!(agy_root_from_override(&base.join("antigravity")), base);
+        assert_eq!(agy_root_from_override(&base.join("config")), base);
+    }
+
+    #[test]
+    #[serial]
+    fn agy_override_dir_redirects_cli_desktop_and_customizations_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+        let custom_root = dir.path().join("wsl-gemini");
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.agy_config_dir = Some(
+            custom_root
+                .join("antigravity-cli")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(agy_dir(), custom_root.join("antigravity-cli"));
+        assert_eq!(desktop_dir(), custom_root.join("antigravity"));
+        assert_eq!(customizations_dir(), custom_root.join("config"));
+        assert_eq!(
+            gateway_config_path(),
+            custom_root.join("config").join("config.json")
+        );
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

@@ -518,6 +518,8 @@ export interface Settings {
   // ===== 设备级目录覆盖 =====
   // 覆盖 Claude Code 配置目录（可选）
   claudeConfigDir?: string;
+  // 覆盖 Claude Desktop 配置目录（可选）
+  claudeDesktopConfigDir?: string;
   // 覆盖 Codex 配置目录（可选）
   codexConfigDir?: string;
   // 覆盖 Gemini 配置目录（可选）
@@ -532,12 +534,28 @@ export interface Settings {
   hermesConfigDir?: string;
   // 覆盖 Pi agent 配置目录（可选）
   piConfigDir?: string;
+  // 覆盖 MiniMax Code 数据目录（可选）
+  mcodeConfigDir?: string;
+  // 覆盖 Kimi Code 主目录（可选）
+  kimiConfigDir?: string;
   // 覆盖 Oh My Pi agent 配置目录（可选）
   ompConfigDir?: string;
-  // 覆盖 ZCode 配置目录（可选）
-  zcodeConfigDir?: string;
   // 覆盖 DeepSeek Harness 主目录（相当于 DSH_HOME，可选）
   dshConfigDir?: string;
+  // 覆盖 Antigravity 配置根目录（可选）
+  agyConfigDir?: string;
+  // 覆盖 GitHub Copilot CLI 配置目录（可选）
+  copilotConfigDir?: string;
+  // 覆盖 WorkBuddy 数据目录（可选）
+  workbuddyConfigDir?: string;
+  // 覆盖 CodeBuddy 配置目录（可选）
+  codebuddyConfigDir?: string;
+  // 覆盖 ZCode 配置目录（可选）
+  zcodeConfigDir?: string;
+  // 覆盖 Qoder CLI（国际版）配置目录（可选）
+  qoderConfigDir?: string;
+  // 覆盖 Qoder CLI（国内版）配置目录（可选）
+  qoderCnConfigDir?: string;
 
   // ===== 当前供应商 ID（设备级）=====
   // 当前 Claude 供应商 ID（优先于数据库 is_current）
