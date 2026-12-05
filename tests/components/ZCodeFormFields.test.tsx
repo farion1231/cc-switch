@@ -101,6 +101,39 @@ describe("ZCodeFormFields model fetch", () => {
     );
   });
 
+  it("fills model limits from gateway metadata on fetched models", async () => {
+    vi.mocked(fetchModelsForConfig).mockResolvedValue([
+      {
+        id: "gateway-custom-model",
+        ownedBy: "gateway",
+        metadata: {
+          meta: {
+            models_dev: {
+              limit: { context: 262144, output: 32768 },
+            },
+          },
+        },
+      },
+    ]);
+    const props = renderZCodeForm();
+
+    fireEvent.click(screen.getByRole("button", { name: FETCH }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("checkbox", { name: /gateway-custom-model/ }),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: APPLY }));
+
+    await vi.waitFor(() =>
+      expect(props.onModelsChange).toHaveBeenLastCalledWith({
+        "kept-model": {},
+        "gateway-custom-model": {
+          limit: { context: 262144, output: 32768 },
+        },
+      }),
+    );
+  });
+
   it("does not fetch without a key", () => {
     renderZCodeForm({ apiKey: "" });
 
