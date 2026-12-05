@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { TFunction } from "i18next";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
+import { subscribeWindowFocus } from "@/lib/windowActivity";
 import {
   appTargetsApi,
   distroOf,
@@ -11,6 +12,7 @@ import {
 
 export const APP_TARGETS_QUERY_KEY = ["appTargets", "overview"] as const;
 export const WSL_ROUTE_INFO_QUERY_KEY = ["appTargets", "wslRouteInfo"] as const;
+const WINDOW_FOCUS_REFRESH_THROTTLE_MS = 1_500;
 
 export interface AppTargetsOverviewOptions {
   /** 设置页多环境/路由配置打开时为 true，按较短周期跟踪 WSL 启停。 */
@@ -50,18 +52,44 @@ export function useAppTargetsOverview(
         ) ?? false;
       return watchRunning || hasEnabledWsl ? 15_000 : false;
     },
+    refetchOnMount: (query) => {
+      if (query.state.data?.inventory.hostWindows === false) return false;
+      return watchRunning ? "always" : true;
+    },
     refetchOnWindowFocus: (query) =>
       query.state.data?.inventory.hostWindows === false ? false : true,
   });
 }
 
-/** 订阅后端后台跟随同步完成事件，及时刷新多环境状态指示。 */
+/** 订阅后端跟随同步事件及窗口回焦事件，快速感知 WSL 启停与同步状态。 */
 export function useAppTargetsEvents() {
   const queryClient = useQueryClient();
-  useTauriEvent<string>("app-targets-updated", () => {
+  const lastFocusRefreshRef = useRef(0);
+
+  const invalidateTargets = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: APP_TARGETS_QUERY_KEY });
     void queryClient.invalidateQueries({ queryKey: WSL_ROUTE_INFO_QUERY_KEY });
-  });
+  }, [queryClient]);
+
+  useTauriEvent<string>("app-targets-updated", invalidateTargets);
+
+  useEffect(() => {
+    return subscribeWindowFocus(() => {
+      const cached = queryClient.getQueryData<AppTargetsOverview>(
+        APP_TARGETS_QUERY_KEY,
+      );
+      if (cached?.inventory.hostWindows === false) return;
+      const now = Date.now();
+      if (
+        now - lastFocusRefreshRef.current <
+        WINDOW_FOCUS_REFRESH_THROTTLE_MS
+      ) {
+        return;
+      }
+      lastFocusRefreshRef.current = now;
+      invalidateTargets();
+    });
+  }, [invalidateTargets, queryClient]);
 }
 
 export function useInvalidateAppTargets() {

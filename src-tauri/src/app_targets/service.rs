@@ -789,7 +789,7 @@ pub struct WslRouteInfo {
 /// 各 WSL 发行版写给客户端的代理主机（保存的、自动推导的）和监听地址冲突提示。
 /// `probe` 为真时进发行版重新检测网络（会启动它）。
 pub fn wsl_route_info(state: &AppState, probe: bool) -> Vec<WslRouteInfo> {
-    let inventory = wsl::inventory(false);
+    let inventory = wsl::inventory(probe);
     let listen = futures::executor::block_on(state.db.get_listen_config())
         .map(|c| c.listen_address)
         .unwrap_or_else(|_| "127.0.0.1".to_string());
@@ -799,13 +799,9 @@ pub fn wsl_route_info(state: &AppState, probe: bool) -> Vec<WslRouteInfo> {
         .iter()
         .filter(|env| !inventory.host_windows || (env.available && env.running))
         .map(|env| {
-            let linux = if probe {
-                wsl::probe(&env.distro).unwrap_or_else(|_| env.env.clone())
-            } else {
-                env.env.clone()
-            };
+            let linux = &env.env;
             let saved_host = crate::settings::get_proxy_wsl_client_host(&env.distro);
-            let detected_host = sync::detected_client_host(&linux);
+            let detected_host = sync::detected_client_host(linux);
             let effective = saved_host.clone().or(detected_host.clone());
             let listen_unreachable = listen_loopback
                 && effective
