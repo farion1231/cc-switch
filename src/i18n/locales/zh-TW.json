@@ -890,6 +890,8 @@
     "s3Sync": {
       "presets": {
         "label": "服務商",
+        "gcs": "Google Cloud Storage",
+        "gcsHint": "使用互通性 HMAC 金鑰，端點 storage.googleapis.com，區域 auto。",
         "awsS3": "AWS S3",
         "awsS3Hint": "使用 IAM Access Key，需要 s3:PutObject/GetObject/HeadObject 權限。Region 範例：us-east-1, ap-northeast-1",
         "minio": "MinIO",
@@ -5803,5 +5805,25 @@
       "removeHint": "Qoder 同時只能登入一個帳號，新增另一張官方卡即可切換",
       "statusLoading": "正在讀取帳號…"
     }
+  },
+  "sessionCloud": {
+    "title": "工作階段雲端同步",
+    "description": "在另一台電腦查看並接續 Codex 和 Claude Code 工作階段。",
+    "setup": "使用設定中儲存的 WebDAV 或 S3 連線與雲端資料加密金鑰。工作階段可能包含程式碼和金鑰；專案檔案與登入憑證不會傳輸。",
+    "enable": "啟用工作階段同步",
+    "storage": "儲存空間",
+    "autoUpload": "自動上傳工作階段新版本",
+    "autoHelp": "每分鐘檢查一次已完成的工作階段。關閉後停止背景掃描和上傳。",
+    "localSession": "選擇本機工作階段",
+    "upload": "上傳",
+    "refresh": "重新整理雲端工作階段",
+    "empty": "按重新整理以查看已上傳的工作階段。",
+    "view": "檢視",
+    "restore": "還原",
+    "chooseProject": "選擇本機專案目錄",
+    "uploaded": "已上傳，請在另一台裝置重新整理。",
+    "restored": "已還原為新工作階段，可從清單開啟並繼續。",
+    "working": "處理中…",
+    "conflict": "存在多個版本，均已保留。"
   }
 }

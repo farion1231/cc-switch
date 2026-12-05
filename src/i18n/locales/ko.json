@@ -890,6 +890,8 @@
     "s3Sync": {
       "presets": {
         "label": "공급자",
+        "gcs": "Google Cloud Storage",
+        "gcsHint": "상호 운용 HMAC 키, 엔드포인트 storage.googleapis.com, 리전 auto를 사용하세요.",
         "awsS3": "AWS S3",
         "awsS3Hint": "s3:PutObject/GetObject/HeadObject 권한이 있는 IAM 액세스 키를 사용하세요. 리전: us-east-1, ap-northeast-1 등",
         "minio": "MinIO",
@@ -5803,5 +5805,25 @@
       "removeHint": "Qoder는 한 번에 한 계정만 로그인할 수 있습니다. 다른 공식 카드를 추가하면 전환됩니다",
       "statusLoading": "계정을 불러오는 중…"
     }
+  },
+  "sessionCloud": {
+    "title": "세션 클라우드 동기화",
+    "description": "다른 컴퓨터에서 Codex 및 Claude Code 세션을 보고 이어서 작업합니다.",
+    "setup": "저장된 WebDAV 또는 S3 설정과 클라우드 암호화 키를 사용합니다. 세션에 코드와 비밀 정보가 포함될 수 있습니다. 프로젝트 파일과 로그인 정보는 전송하지 않습니다.",
+    "enable": "세션 동기화 사용",
+    "storage": "저장소",
+    "autoUpload": "새 세션 버전 자동 업로드",
+    "autoHelp": "완료된 세션을 매분 확인합니다. 끄면 백그라운드 검색과 업로드가 중지됩니다.",
+    "localSession": "로컬 세션 선택",
+    "upload": "업로드",
+    "refresh": "클라우드 세션 새로 고침",
+    "empty": "새로 고침하여 저장된 세션을 확인하세요.",
+    "view": "보기",
+    "restore": "복원",
+    "chooseProject": "로컬 프로젝트 폴더 선택",
+    "uploaded": "업로드했습니다. 다른 기기에서 새로 고침하세요.",
+    "restored": "새 세션으로 복원했습니다. 세션 목록에서 열어 계속하세요.",
+    "working": "처리 중…",
+    "conflict": "여러 버전이 있으며 모두 보존됩니다."
   }
 }

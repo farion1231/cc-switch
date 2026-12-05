@@ -216,6 +216,8 @@ pub async fn ensure_remote_directories(
             s if s == StatusCode::METHOD_NOT_ALLOWED
                 || s == StatusCode::CONFLICT
                 || s == StatusCode::BAD_REQUEST
+                // rclone may lock an existing collection during concurrent MKCOL.
+                || s == StatusCode::LOCKED
                 || s.is_redirection() =>
             {
                 if !propfind_exists(&client, &dir_url, auth).await? {
@@ -316,6 +318,44 @@ pub async fn get_bytes(
         bytes.extend_from_slice(&chunk);
     }
     Ok(Some((bytes, etag)))
+}
+
+/// List direct child file names without fetching any object bodies.
+pub(crate) async fn list_file_names(
+    url: &str,
+    auth: &WebDavAuth,
+    max: usize,
+) -> Result<Vec<String>, AppError> {
+    let response = apply_auth(
+        http_client::get()
+            .request(method_propfind(), url)
+            .header("Depth", "1")
+            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
+        auth,
+    )
+    .send()
+    .await
+    .map_err(|e| {
+        webdav_transport_error("webdav.list_failed", "列举目录", "list directory", url, e)
+    })?;
+    if response.status() == StatusCode::NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    if !response.status().is_success() {
+        return Err(webdav_status_error("PROPFIND", response.status(), url));
+    }
+    let mut bytes = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| {
+            webdav_transport_error("webdav.list_failed", "列举目录", "list directory", url, e)
+        })?;
+        if bytes.len() + chunk.len() > 1024 * 1024 {
+            return Err(response_too_large_error(url, 1024 * 1024));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    crate::services::session_sync::listing::names(&bytes, b"href", None, max)
 }
 
 /// HEAD request to retrieve the ETag. Returns `None` on 404.
@@ -466,6 +506,33 @@ fn ensure_content_length_within_limit(
 mod tests {
     use super::*;
     use reqwest::header::{HeaderMap, HeaderValue, CONTENT_LENGTH};
+
+    #[tokio::test]
+    async fn locked_mkcol_succeeds_only_when_the_collection_exists() {
+        use axum::{body::Body, http::Request};
+        for exists in [true, false] {
+            let app = axum::Router::new().fallback(move |request: Request<Body>| async move {
+                if request.method().as_str() == "MKCOL" {
+                    axum::http::StatusCode::LOCKED
+                } else if exists {
+                    axum::http::StatusCode::MULTI_STATUS
+                } else {
+                    axum::http::StatusCode::NOT_FOUND
+                }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let result = ensure_remote_directories(
+                &format!("http://{address}"),
+                &["sessions".into()],
+                &None,
+            )
+            .await;
+            assert_eq!(result.is_ok(), exists);
+            task.abort();
+        }
+    }
 
     #[test]
     fn build_remote_url_encodes_path_segments() {

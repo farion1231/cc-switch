@@ -1,0 +1,105 @@
+{
+  "startedAt": "2026-12-04T09:06:18.422Z",
+  "backend": "webdav",
+  "cases": [
+    {
+      "name": "objects-reject",
+      "passed": true,
+      "elapsedMs": 4811,
+      "retryUploadMs": 1868,
+      "errorReported": true,
+      "headsAfterRetry": 1
+    },
+    {
+      "name": "objects-lost-response",
+      "passed": true,
+      "elapsedMs": 4799,
+      "retryUploadMs": 1834,
+      "errorReported": true,
+      "headsAfterRetry": 1
+    },
+    {
+      "name": "indexes-reject",
+      "passed": true,
+      "elapsedMs": 5695,
+      "retryUploadMs": 1817,
+      "errorReported": true,
+      "headsAfterRetry": 1
+    },
+    {
+      "name": "indexes-lost-response",
+      "passed": true,
+      "elapsedMs": 4713,
+      "retryUploadMs": 866,
+      "errorReported": true,
+      "headsAfterRetry": 1
+    },
+    {
+      "name": "offline-restart-retry",
+      "passed": true,
+      "elapsedMs": 2961,
+      "restoreAfterReconnectMs": 871
+    },
+    {
+      "name": "wrong-key-cannot-publish",
+      "passed": true,
+      "elapsedMs": 3730,
+      "peerIndexPreserved": true
+    },
+    {
+      "name": "tampered-object-rejected-then-retried",
+      "passed": true,
+      "elapsedMs": 4248,
+      "corruptArchiveRejected": true
+    },
+    {
+      "name": "codex-concurrent-branches",
+      "passed": true,
+      "elapsedMs": 9043,
+      "preservedHeads": 2
+    },
+    {
+      "name": "claude-concurrent-branches",
+      "passed": true,
+      "elapsedMs": 8987,
+      "preservedHeads": 2
+    },
+    {
+      "name": "1-MiB",
+      "passed": true,
+      "elapsedMs": 3956,
+      "bytes": 1049081,
+      "uploadMs": 1887,
+      "listMs": 846,
+      "restoreMs": 980,
+      "uploadMaxRssBytes": 37060608,
+      "restoreMaxRssBytes": 34684928,
+      "listPayloadRequests": 0
+    },
+    {
+      "name": "8-MiB",
+      "passed": true,
+      "elapsedMs": 5567,
+      "bytes": 8389113,
+      "uploadMs": 2572,
+      "listMs": 843,
+      "restoreMs": 1884,
+      "uploadMaxRssBytes": 80019456,
+      "restoreMaxRssBytes": 74006528,
+      "listPayloadRequests": 0
+    },
+    {
+      "name": "32-MiB",
+      "passed": true,
+      "elapsedMs": 10843,
+      "bytes": 33554938,
+      "uploadMs": 5034,
+      "listMs": 854,
+      "restoreMs": 4653,
+      "uploadMaxRssBytes": 197296128,
+      "restoreMaxRssBytes": 144162816,
+      "listPayloadRequests": 0
+    }
+  ],
+  "completedAt": "2026-12-04T09:07:27.813Z"
+}

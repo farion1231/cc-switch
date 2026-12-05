@@ -804,6 +804,7 @@ dependencies = [
  "png 0.18.1",
  "process-wrap",
  "prost",
+ "quick-xml",
  "regex",
  "reqwest 0.12.28",
  "ring",
@@ -839,6 +840,7 @@ dependencies = [
  "toml 0.8.23",
  "toml_edit 0.22.27",
  "tower 0.4.13",
+ "unicode-normalization",
  "url",
  "uuid",
  "webkit2gtk",
@@ -6680,6 +6682,15 @@ name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"
