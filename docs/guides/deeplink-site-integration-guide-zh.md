@@ -127,6 +127,31 @@ Claude Desktop、MiniMax Code 的供应商暂不支持深链接导入，链接�
 
 `configUrl`（远程配置）还没实现，带了这个参数的链接会被直接拒绝。
 
+### 模型能力
+
+好几个客户端把没写能力的模型当成只收文字、不思考：Kimi Code 只给带 `image_in` 的模型发图片，OpenCode 对没写 `modalities.input: image` 的模型会把图片替换掉，OpenClaw / Pi 的 `input` 默认只有 text。链接里的 `model` 能看图或能思考时，用下面几个可选参数说明，CC Switch 会写进对应应用自己的模型字段。
+
+| 参数 | 取值 |
+|------|------|
+| `contextWindow` | 上下文窗口，token 数，正整数 |
+| `maxOutputTokens` | 最大输出 token 数，正整数 |
+| `inputModalities` | 模型能收图片时写 `text,image`。只认 `text` 和 `image`；只写 text 不报错，但什么都不写入 |
+| `reasoning` | 模型能思考时写 `true`。写 `false` 不报错，但什么都不写入 |
+
+这些值只往「支持」方向写，链接不会关掉客户端自己能识别的能力。不带这些参数的链接，导入结果和以前完全一样。
+
+| `app` | 给链接里的模型写入的字段 |
+|------|------|
+| `opencode`、`mcode`、`dsh` | `limit.context` / `limit.output`、`modalities: { input: [text, image], output: [text] }`、`reasoning: true` |
+| `zcode` | 同 OpenCode，`reasoning` 写成 `{ enabled: true }` |
+| `openclaw`、`pi`、`omp` | `contextWindow`、`maxTokens`、`input: [text, image]`、`reasoning: true` |
+| `hermes` | `context_length`、`supports_vision: true` |
+| `workbuddy` | `maxInputTokens`、`maxOutputTokens`、`supportsImages: true`、`supportsReasoning: true` |
+| `kimi` | `max_context_size`（没带时 128K）、`capabilities` 加上 `image_in` / `thinking` |
+| `copilot` | `maxContextWindowTokens`、`maxOutputTokens` |
+
+其余应用忽略这几个参数：Claude Code、Codex、Grok Build 默认就会发图片，Codex / Grok Build 的思考设置走 `config`（见下文）。
+
 ### 带上你的图标：iconUrl
 
 CC Switch 内置图标里没有你的品牌时，用 `iconUrl` 给一个图片地址。确认框一打开，CC Switch 就下载这张图并显示在顶部，用户导入后它就是卡片图标，不需要用户再点什么。
@@ -240,6 +265,9 @@ stream_idle_timeout_ms = 300000
 | 应用不支持这种 `apiFormat` | `is not supported for app` |
 | Pi 没写模型 | `Pi providers need a model` |
 | OpenCode / OpenClaw / Hermes / Pi 的名称、地址、Key、模型里带了会被客户端展开的写法（见下） | `uses syntax that … would expand` |
+| `contextWindow` / `maxOutputTokens` 不是正整数 | `must be a positive whole number` |
+| `inputModalities` 有 `text` / `image` 以外的值 | `Unsupported inputModalities value` |
+| `reasoning` 不是 `true` / `false` | `'reasoning' must be true or false` |
 | 带了 `configUrl` | `'configUrl' is not supported yet` |
 | Base64 解不开 | `config 参数 Base64 解码失败` |
 | Codex / Grok 只靠 `env_key` 给 Key | `supplies its API key indirectly` |

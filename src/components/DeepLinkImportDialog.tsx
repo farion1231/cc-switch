@@ -625,6 +625,33 @@ export function DeepLinkImportDialog() {
                     </div>
                   )}
 
+                  {(request.contextWindow ||
+                    request.maxOutputTokens ||
+                    request.imageInput ||
+                    request.reasoning) && (
+                    <div className="grid grid-cols-3 items-start gap-4">
+                      <div className="font-medium text-sm text-fg-2">
+                        {t("deeplink.modelCapabilities")}
+                      </div>
+                      <div className="col-span-2 text-sm">
+                        {[
+                          request.contextWindow &&
+                            t("deeplink.modelContextWindow", {
+                              count: request.contextWindow,
+                            }),
+                          request.maxOutputTokens &&
+                            t("deeplink.modelMaxOutput", {
+                              count: request.maxOutputTokens,
+                            }),
+                          request.imageInput && t("deeplink.modelImageInput"),
+                          request.reasoning && t("deeplink.modelReasoning"),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Notes (if present) */}
                   {request.notes && (
                     <div className="grid grid-cols-3 items-start gap-4">

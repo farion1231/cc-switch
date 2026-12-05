@@ -1995,3 +1995,139 @@ fn copilot_inline_links_keep_credentials_and_all_model_ids_after_preview() {
         );
     }
 }
+
+// =============================================================================
+// Model capabilities on provider links
+// =============================================================================
+
+const CAPS: &str = "&contextWindow=262144&maxOutputTokens=32768&inputModalities=text%2Cimage&reasoning=true";
+
+fn settings_with_caps(app: &str, caps: &str) -> serde_json::Value {
+    let url = format!("{}{caps}", provider_link(app, None));
+    let request = parse_deeplink_url(&url).expect("parse link");
+    let app_type: AppType = app.parse().expect("app type");
+    build_provider_from_request(&app_type, &request)
+        .expect("build provider")
+        .settings_config
+}
+
+/// The single model entry the link wrote, whether `models` is a list or keyed by model id.
+fn only_model(settings: &serde_json::Value) -> serde_json::Value {
+    let models = &settings["models"];
+    let entry = match models {
+        serde_json::Value::Array(list) => list.first(),
+        serde_json::Value::Object(map) => map.values().next(),
+        _ => None,
+    };
+    entry.cloned().expect("one model entry")
+}
+
+#[test]
+fn provider_link_parses_model_capabilities() {
+    let request = parse_deeplink_url(&format!("{}{CAPS}", provider_link("opencode", None))).unwrap();
+    let meta = &request.model_meta;
+    assert_eq!(meta.context_window, Some(262_144));
+    assert_eq!(meta.max_output_tokens, Some(32_768));
+    assert!(meta.image_input);
+    assert!(meta.reasoning);
+
+    // Only toward "supported": text-only and reasoning=false are accepted but not kept.
+    let request = parse_deeplink_url(&format!(
+        "{}&inputModalities=text&reasoning=false",
+        provider_link("opencode", None)
+    ))
+    .unwrap();
+    assert!(request.model_meta.is_empty());
+
+    // Links without the parameters are unchanged.
+    let request = parse_deeplink_url(&provider_link("opencode", None)).unwrap();
+    assert!(request.model_meta.is_empty());
+}
+
+#[test]
+fn provider_link_rejects_bad_model_capabilities() {
+    for (param, value) in [
+        ("contextWindow", "0"),
+        ("contextWindow", "-5"),
+        ("contextWindow", "128k"),
+        ("maxOutputTokens", "100000001"),
+        ("inputModalities", "text,audio"),
+        ("reasoning", "yes"),
+    ] {
+        let err = parse_deeplink_url(&link_with("opencode", param, value));
+        assert!(err.is_err(), "{param}={value} should be rejected");
+    }
+}
+
+#[test]
+fn model_capabilities_reach_each_apps_native_fields() {
+    let opencode = only_model(&settings_with_caps("opencode", CAPS));
+    assert_eq!(opencode["limit"], json!({ "context": 262144, "output": 32768 }));
+    assert_eq!(
+        opencode["modalities"],
+        json!({ "input": ["text", "image"], "output": ["text"] })
+    );
+    assert_eq!(opencode["reasoning"], json!(true));
+
+    for app in ["mcode", "dsh"] {
+        let entry = only_model(&settings_with_caps(app, CAPS));
+        assert_eq!(entry["limit"]["context"], json!(262144), "{app}");
+        assert_eq!(entry["modalities"]["input"], json!(["text", "image"]), "{app}");
+        assert_eq!(entry["reasoning"], json!(true), "{app}");
+    }
+
+    let zcode = only_model(&settings_with_caps("zcode", CAPS));
+    assert_eq!(zcode["limit"]["output"], json!(32768));
+    assert_eq!(zcode["reasoning"], json!({ "enabled": true }));
+
+    for app in ["openclaw", "pi", "omp"] {
+        let entry = only_model(&settings_with_caps(app, CAPS));
+        assert_eq!(entry["input"], json!(["text", "image"]), "{app}");
+        assert_eq!(entry["reasoning"], json!(true), "{app}");
+        assert_eq!(entry["contextWindow"], json!(262144), "{app}");
+        assert_eq!(entry["maxTokens"], json!(32768), "{app}");
+    }
+
+    let hermes = only_model(&settings_with_caps("hermes", CAPS));
+    assert_eq!(hermes["context_length"], json!(262144));
+    assert_eq!(hermes["supports_vision"], json!(true));
+
+    let workbuddy = only_model(&settings_with_caps("workbuddy", CAPS));
+    assert_eq!(workbuddy["supportsImages"], json!(true));
+    assert_eq!(workbuddy["supportsReasoning"], json!(true));
+    assert_eq!(workbuddy["maxInputTokens"], json!(262144));
+    assert_eq!(workbuddy["maxOutputTokens"], json!(32768));
+    assert_eq!(workbuddy["supportsToolCall"], json!(true));
+
+    let kimi = only_model(&settings_with_caps("kimi", CAPS));
+    assert_eq!(kimi["max_context_size"], json!(262144));
+    assert_eq!(kimi["capabilities"], json!(["tool_use", "image_in", "thinking"]));
+
+    let copilot = only_model(&settings_with_caps("copilot", CAPS));
+    assert_eq!(copilot["maxContextWindowTokens"], json!(262144));
+    assert_eq!(copilot["maxOutputTokens"], json!(32768));
+}
+
+#[test]
+fn model_entries_are_unchanged_without_capabilities() {
+    assert_eq!(
+        only_model(&settings_with_caps("opencode", "")),
+        json!({ "name": "example-model" })
+    );
+    assert_eq!(
+        only_model(&settings_with_caps("pi", "")),
+        json!({ "id": "example-model", "name": "example-model" })
+    );
+    assert_eq!(only_model(&settings_with_caps("zcode", "")), json!({}));
+    let kimi = only_model(&settings_with_caps("kimi", ""));
+    assert_eq!(kimi["capabilities"], json!(["tool_use"]));
+    assert_eq!(kimi["max_context_size"], json!(131072));
+    assert_eq!(
+        only_model(&settings_with_caps("workbuddy", "")),
+        json!({ "id": "example-model", "supportsToolCall": true })
+    );
+    assert_eq!(
+        only_model(&settings_with_caps("copilot", "")),
+        json!({ "id": "example-model" })
+    );
+}
