@@ -29,7 +29,6 @@ const SYSTEM_DISTROS: &[&str] = &[
 ];
 
 /// HOME 等环境信息多久重新探测一次（运行中的发行版）。
-#[cfg(any(windows, test))]
 const ENV_MAX_AGE_SECS: i64 = 6 * 60 * 60;
 /// 未能解析到 HOME（如无普通用户的精简发行版）时的负缓存时间，避免每次轮询重复跨 9P 读盘。
 #[cfg(any(windows, test))]
