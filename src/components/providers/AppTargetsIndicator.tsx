@@ -124,8 +124,15 @@ export function AppTargetsIndicator({
   const providerName = (id?: string) =>
     id ? (providers?.[id]?.name ?? id) : undefined;
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (nextOpen) {
+      void overview.refetch?.();
+    }
+  };
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button
           variant="quiet"

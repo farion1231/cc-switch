@@ -29,7 +29,21 @@ const SYSTEM_DISTROS: &[&str] = &[
 ];
 
 /// HOME 等环境信息多久重新探测一次（运行中的发行版）。
+#[cfg(any(windows, test))]
 const ENV_MAX_AGE_SECS: i64 = 6 * 60 * 60;
+/// 未能解析到 HOME（如无普通用户的精简发行版）时的负缓存时间，避免每次轮询重复跨 9P 读盘。
+#[cfg(any(windows, test))]
+const UNRESOLVED_ENV_MAX_AGE_SECS: i64 = 5 * 60;
+
+#[cfg(any(windows, test))]
+fn is_env_cache_fresh(cached: &CachedEnv, now: i64) -> bool {
+    let max_age = if cached.env.home.is_some() {
+        ENV_MAX_AGE_SECS
+    } else {
+        UNRESOLVED_ENV_MAX_AGE_SECS
+    };
+    now >= cached.detected_at && now - cached.detected_at < max_age
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -231,6 +245,11 @@ pub fn probe(distro: &str) -> Result<LinuxEnv, String> {
     if !is_valid_distro_name(distro) || !is_running(distro) {
         return Err(format!("WSL · {distro} is not running; start it manually"));
     }
+    Ok(probe_running(distro))
+}
+
+#[cfg(windows)]
+fn probe_running(distro: &str) -> LinuxEnv {
     let localhost_root = PathBuf::from(format!(r"\\wsl.localhost\{distro}"));
     let root = if localhost_root.join("etc/passwd").exists() {
         localhost_root
@@ -267,7 +286,7 @@ pub fn probe(distro: &str) -> Result<LinuxEnv, String> {
             .or(env.gateway);
     }
     store_cache(distro, &env);
-    Ok(env)
+    env
 }
 
 #[cfg(any(windows, test))]
@@ -319,12 +338,12 @@ pub fn probe(_distro: &str) -> Result<LinuxEnv, String> {
     Err("WSL is only available on Windows".to_string())
 }
 
-/// 只枚举并读取运行中发行版的文件；停止的发行版仅使用缓存。
-pub fn inventory(probe_stopped: bool) -> WslInventory {
+/// 只枚举运行中发行版（单次 `wsl.exe -l -q --running`）并读取缺失或过期缓存的文件。
+pub fn inventory(force_probe: bool) -> WslInventory {
     #[cfg(windows)]
     {
-        let all = match list(false) {
-            Ok(all) => all,
+        let running = match list(true) {
+            Ok(running) => running,
             Err(error) => {
                 return WslInventory {
                     host_windows: true,
@@ -334,50 +353,35 @@ pub fn inventory(probe_stopped: bool) -> WslInventory {
                 }
             }
         };
-        let running = list(true).unwrap_or_default();
         let cache = load_cache();
-        let distros = all
+        let now = chrono::Utc::now().timestamp();
+        let distros = running
             .into_iter()
+            .filter(|distro| is_valid_distro_name(distro))
             .map(|distro| {
-                let is_running = running.iter().any(|r| r.eq_ignore_ascii_case(&distro));
                 let cached = cache
                     .iter()
                     .find(|(name, _)| name.eq_ignore_ascii_case(&distro))
                     .map(|(_, env)| env.clone());
-                // 运行中的发行版有新近的 HOME 结果就不再进去探测：每次概览都进发行版跑命令，
-                // 会一直重置它的空闲计时，让本该自动停下的发行版停不下来。
-                let fresh = cached.as_ref().is_some_and(|c| {
-                    c.env.home.is_some()
-                        && chrono::Utc::now().timestamp() - c.detected_at < ENV_MAX_AGE_SECS
-                });
-                if is_running && (probe_stopped || !fresh) {
-                    match probe(&distro) {
-                        Ok(env) => WslEnvironment {
-                            distro,
-                            available: true,
-                            running: true,
-                            env,
-                            cached: false,
-                            detected_at: Some(chrono::Utc::now().timestamp()),
-                            error: None,
-                        },
-                        Err(error) => WslEnvironment {
-                            distro,
-                            available: true,
-                            running: is_running,
-                            env: cached.as_ref().map(|c| c.env.clone()).unwrap_or_default(),
-                            cached: cached.is_some(),
-                            detected_at: cached.map(|c| c.detected_at),
-                            error: Some(error),
-                        },
+                let fresh = cached.as_ref().is_some_and(|c| is_env_cache_fresh(c, now));
+                if force_probe || !fresh {
+                    let env = probe_running(&distro);
+                    WslEnvironment {
+                        distro,
+                        available: true,
+                        running: true,
+                        env,
+                        cached: false,
+                        detected_at: Some(chrono::Utc::now().timestamp()),
+                        error: None,
                     }
                 } else {
                     WslEnvironment {
                         distro,
                         available: true,
-                        running: is_running,
+                        running: true,
                         env: cached.as_ref().map(|c| c.env.clone()).unwrap_or_default(),
-                        cached: !is_running && cached.is_some(),
+                        cached: false,
                         detected_at: cached.map(|c| c.detected_at),
                         error: None,
                     }
@@ -393,7 +397,7 @@ pub fn inventory(probe_stopped: bool) -> WslInventory {
     }
     #[cfg(not(windows))]
     {
-        let _ = probe_stopped;
+        let _ = force_probe;
         WslInventory {
             host_windows: false,
             wsl_available: false,
@@ -508,5 +512,41 @@ mod tests {
             network_mode_from_config("[other]\nnetworkingMode=mirrored"),
             "nat"
         );
+    }
+
+    #[test]
+    fn env_cache_freshness_throttles_unresolved_home_probes() {
+        let now = 1_700_000_000;
+        let resolved = CachedEnv {
+            env: LinuxEnv {
+                home: Some("/home/me".into()),
+                ..Default::default()
+            },
+            detected_at: now - (ENV_MAX_AGE_SECS - 1),
+        };
+        assert!(is_env_cache_fresh(&resolved, now));
+        let resolved_expired = CachedEnv {
+            detected_at: now - ENV_MAX_AGE_SECS,
+            ..resolved
+        };
+        assert!(!is_env_cache_fresh(&resolved_expired, now));
+
+        let unresolved = CachedEnv {
+            env: LinuxEnv::default(),
+            detected_at: now - (UNRESOLVED_ENV_MAX_AGE_SECS - 1),
+        };
+        assert!(is_env_cache_fresh(&unresolved, now));
+        let unresolved_expired = CachedEnv {
+            detected_at: now - UNRESOLVED_ENV_MAX_AGE_SECS,
+            ..unresolved
+        };
+        assert!(!is_env_cache_fresh(&unresolved_expired, now));
+        assert!(!is_env_cache_fresh(
+            &CachedEnv {
+                env: LinuxEnv::default(),
+                detected_at: now + 10,
+            },
+            now
+        ));
     }
 }

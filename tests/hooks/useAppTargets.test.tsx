@@ -12,6 +12,8 @@ import type { AppTargetsOverview } from "@/lib/api/appTargets";
 
 const overviewMock = vi.fn<() => Promise<AppTargetsOverview>>();
 let registeredHandler: ((payload: string) => void) | undefined;
+let focusHandler: (() => void) | undefined;
+const unsubscribeFocusMock = vi.fn();
 
 vi.mock("@/lib/api/appTargets", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/appTargets")>();
@@ -29,6 +31,13 @@ vi.mock("@/hooks/useTauriEvent", () => ({
     if (eventName === "app-targets-updated") {
       registeredHandler = handler;
     }
+  },
+}));
+
+vi.mock("@/lib/windowActivity", () => ({
+  subscribeWindowFocus: (handler: () => void) => {
+    focusHandler = handler;
+    return unsubscribeFocusMock;
   },
 }));
 
@@ -67,6 +76,8 @@ describe("useAppTargets", () => {
   beforeEach(() => {
     overviewMock.mockReset();
     registeredHandler = undefined;
+    focusHandler = undefined;
+    unsubscribeFocusMock.mockReset();
   });
 
   it("disables background polling on non-Windows hosts", async () => {
@@ -86,6 +97,7 @@ describe("useAppTargets", () => {
     const observer = (query as any)?.observers?.[0];
     expect(observer.options.refetchInterval(query)).toBe(false);
     expect(observer.options.staleTime(query)).toBe(Infinity);
+    expect(observer.options.refetchOnMount(query)).toBe(false);
     expect(observer.options.refetchOnWindowFocus(query)).toBe(false);
   });
 
@@ -103,6 +115,7 @@ describe("useAppTargets", () => {
       .find({ queryKey: APP_TARGETS_QUERY_KEY });
     const idleObserver = (query as any)?.observers?.[0];
     expect(idleObserver.options.refetchInterval(query)).toBe(false);
+    expect(idleObserver.options.refetchOnMount(query)).toBe(true);
 
     const watchHook = renderHook(
       () => useAppTargetsOverview(true, { watchRunning: true }),
@@ -110,6 +123,7 @@ describe("useAppTargets", () => {
     );
     const watchObserver = (query as any)?.observers?.[1];
     expect(watchObserver.options.refetchInterval(query)).toBe(15_000);
+    expect(watchObserver.options.refetchOnMount(query)).toBe("always");
     watchHook.unmount();
 
     client.setQueryData(APP_TARGETS_QUERY_KEY, makeOverview(true, true));
@@ -123,8 +137,9 @@ describe("useAppTargets", () => {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
 
-    renderHook(() => useAppTargetsEvents(), { wrapper });
+    const { unmount } = renderHook(() => useAppTargetsEvents(), { wrapper });
     expect(registeredHandler).toBeDefined();
+    expect(focusHandler).toBeDefined();
 
     await act(async () => {
       registeredHandler?.("claude");
@@ -136,5 +151,42 @@ describe("useAppTargets", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: WSL_ROUTE_INFO_QUERY_KEY,
     });
+
+    unmount();
+    expect(unsubscribeFocusMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes on window focus on Windows with throttling and skips non-Windows", async () => {
+    const client = new QueryClient();
+    client.setQueryData(APP_TARGETS_QUERY_KEY, makeOverview(true, false));
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const nowSpy = vi.spyOn(Date, "now");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    renderHook(() => useAppTargetsEvents(), { wrapper });
+
+    nowSpy.mockReturnValue(2_000);
+    await act(async () => {
+      focusHandler?.();
+    });
+    expect(invalidateSpy).toHaveBeenCalledTimes(2);
+
+    // 节流窗口内重复聚焦不重复失效
+    nowSpy.mockReturnValue(2_800);
+    await act(async () => {
+      focusHandler?.();
+    });
+    expect(invalidateSpy).toHaveBeenCalledTimes(2);
+
+    // 非 Windows 宿主回焦直接跳过
+    client.setQueryData(APP_TARGETS_QUERY_KEY, makeOverview(false, false));
+    nowSpy.mockReturnValue(10_000);
+    await act(async () => {
+      focusHandler?.();
+    });
+    expect(invalidateSpy).toHaveBeenCalledTimes(2);
+    nowSpy.mockRestore();
   });
 });
