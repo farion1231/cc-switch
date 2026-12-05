@@ -259,6 +259,13 @@ fn build_model_fetch_headers(
         };
         headers.insert(name, value);
     }
+    // Anthropic 的 /v1/models 缺版本头会直接 400（#3738）
+    if api_format == Some("anthropic-messages") {
+        headers.insert(
+            HeaderName::from_static("anthropic-version"),
+            HeaderValue::from_static("2023-06-01"),
+        );
+    }
 
     if let Some(user_agent) = user_agent {
         headers.insert(USER_AGENT, user_agent.clone());
@@ -415,6 +422,7 @@ mod tests {
             build_model_fetch_headers("anthropic-key", Some("anthropic-messages"), None, None)
                 .unwrap();
         assert_eq!(anthropic["x-api-key"], "anthropic-key");
+        assert_eq!(anthropic["anthropic-version"], "2023-06-01");
         assert!(!anthropic.contains_key(AUTHORIZATION));
 
         let google =
