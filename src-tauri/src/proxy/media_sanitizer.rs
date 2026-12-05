@@ -298,7 +298,7 @@ fn gemini_part_has_image(part: &Value) -> bool {
             .is_some_and(|parts| parts.iter().any(gemini_part_has_image))
 }
 
-fn gemini_media_payload_is_image(payload: Option<&Value>) -> bool {
+pub(super) fn gemini_media_payload_is_image(payload: Option<&Value>) -> bool {
     payload
         .and_then(|payload| payload.get("mimeType").or_else(|| payload.get("mime_type")))
         .and_then(Value::as_str)
@@ -547,7 +547,7 @@ fn strip_non_image_media_from_responses_item(item: &mut Value) -> usize {
     replaced
 }
 
-fn is_image_block_type(block_type: Option<&str>) -> bool {
+pub(super) fn is_image_block_type(block_type: Option<&str>) -> bool {
     matches!(block_type, Some("image" | "image_url" | "input_image"))
 }
 
@@ -559,7 +559,7 @@ fn replace_non_image_media_block_with_text_marker(block: &mut Value, text_type: 
     replace_block_with_text_marker(block, text_type, UNSUPPORTED_MEDIA_MARKER);
 }
 
-fn replace_block_with_text_marker(block: &mut Value, text_type: &str, marker: &str) {
+pub(super) fn replace_block_with_text_marker(block: &mut Value, text_type: &str, marker: &str) {
     let cache_control = block.get("cache_control").cloned();
     *block = json!({
         "type": text_type,
