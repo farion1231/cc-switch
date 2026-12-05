@@ -132,6 +132,8 @@ export const StepcodeAccountSection: React.FC<{
           </Button>
         }
       />
+    ) : live?.status === "platform" ? (
+      <Notice title={t("authCenter.stepcode.platformSignIn")} />
     ) : live?.status === "invalid" ? (
       <Notice tone="warning" title={t("authCenter.stepcode.invalid")} />
     ) : undefined;

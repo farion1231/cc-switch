@@ -715,7 +715,7 @@ export const handlers = [
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/stepcode_account_switch_provider`, () =>
-    success(true),
+    success("stepcode-mock-account"),
   ),
   http.post(`${TAURI_ENDPOINT}/stepcode_account_quota`, () =>
     success({

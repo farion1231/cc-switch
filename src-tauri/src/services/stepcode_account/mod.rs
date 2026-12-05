@@ -50,7 +50,7 @@ pub struct StepCodeAccount {
     pub authenticated_at: i64,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct StoreFile {
     #[serde(default)]
     version: u32,
@@ -73,6 +73,7 @@ pub enum StepCodeLiveStatus {
     Missing,
     Collected,
     Uncollected,
+    Platform,
     Invalid,
 }
 
@@ -101,6 +102,7 @@ struct PendingFlow {
 
 enum LiveAuth {
     Missing,
+    Platform,
     Invalid,
     Valid(Box<StepCodeAccount>),
 }
@@ -239,13 +241,23 @@ impl StepCodeAccountManager {
             }
             pending.remove(flow_id);
         }
-        absorb_live(&mut store, &read_live_auth());
-        store.accounts.insert(account.id.clone(), account.clone());
-        self.persist(&mut store)?;
-        let activation = activate_native_step_auth(&account, &store);
+        let mut updated = store.clone();
+        updated.accounts.insert(account.id.clone(), account.clone());
+        let is_current_account =
+            |live| matches!(live, LiveAuth::Valid(active) if active.id == account.id);
+        if store.accounts.contains_key(&account.id) && is_current_account(read_live_auth()) {
+            // Refresh credentials for this account only, with the same rollback as a switch.
+            write_native_step_auth(
+                &account,
+                |live| Ok(is_current_account(live)),
+                || self.persist(&mut updated),
+            )?;
+        } else {
+            self.persist(&mut updated)?;
+        }
+        *store = updated;
         drop(store);
         self.quota_cache.lock().await.remove(&account.id);
-        activation?;
         Ok(account)
     }
 
@@ -281,6 +293,7 @@ impl StepCodeAccountManager {
         self.sync_live(&mut store, &live)?;
         let (status, acct) = match live {
             LiveAuth::Missing => (StepCodeLiveStatus::Missing, None),
+            LiveAuth::Platform => (StepCodeLiveStatus::Platform, None),
             LiveAuth::Invalid => (StepCodeLiveStatus::Invalid, None),
             LiveAuth::Valid(a) => {
                 let s = if store.accounts.contains_key(&a.id) {
@@ -303,7 +316,7 @@ impl StepCodeAccountManager {
         let mut store = self.store.lock().await;
         let mut account = match read_live_auth() {
             LiveAuth::Valid(a) => *a,
-            LiveAuth::Missing => {
+            LiveAuth::Missing | LiveAuth::Platform => {
                 return Err(AppError::localized(
                     "stepcode.account.not_logged_in",
                     "Step Code 当前没有登录 Step Plan 账号",
@@ -337,13 +350,7 @@ impl StepCodeAccountManager {
         }
         self.sync_live(&mut store, &read_live_auth())?;
         let target = &store.accounts[account_id];
-        if !activate_native_step_auth(target, &store)? {
-            return Err(AppError::localized(
-                "stepcode.account.collect_first",
-                "Step Code 当前登录的账号尚未收录。请先在授权中心收录当前登录，或在 Step Code 中退出登录，再切换账号。",
-                "Step Code is signed in to an unsaved account. Add the current sign-in in Authorization Center, or sign out in Step Code, before switching accounts.",
-            ));
-        }
+        activate_native_step_auth(target, &store)?;
         log::info!("[StepCodeAccount] Switched Step Code login to {account_id}");
         Ok(())
     }
@@ -607,10 +614,13 @@ fn parse_live_entry(entry: &Value) -> Option<StepCodeAccount> {
     let obj = entry.as_object()?;
     (obj.get("type").and_then(Value::as_str) == Some("oauth")).then_some(())?;
     let access = trimmed(obj.get("access"))?;
-    let profile = match obj.get("profile").and_then(Value::as_str).map(str::trim) {
-        None | Some("") | Some("step") | Some(PROFILE_CN) => PROFILE_CN,
-        Some(PROFILE_OVERSEA) => PROFILE_OVERSEA,
-        Some(_) => return None,
+    let profile = match obj.get("profile") {
+        None => PROFILE_CN,
+        Some(value) => match value.as_str()?.trim() {
+            "" | "step" | PROFILE_CN => PROFILE_CN,
+            PROFILE_OVERSEA => PROFILE_OVERSEA,
+            _ => return None,
+        },
     };
     let uid = trimmed(obj.get("uid")).filter(|u| valid_id(u, 64, b"_.@:-"));
     let (id, login) = account_identity(uid.as_deref(), profile, &access);
@@ -626,21 +636,29 @@ fn parse_live_entry(entry: &Value) -> Option<StepCodeAccount> {
 }
 
 fn read_live_auth() -> LiveAuth {
-    let Ok(path) = get_stepcode_auth_path() else {
+    match get_stepcode_auth_path().and_then(|path| read_auth_file(&path)) {
+        Ok(root) => classify_live_auth(root.get("step")),
+        Err(_) => LiveAuth::Invalid,
+    }
+}
+
+fn classify_live_auth(entry: Option<&Value>) -> LiveAuth {
+    let Some(entry) = entry.filter(|v| !v.is_null()) else {
         return LiveAuth::Missing;
     };
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(t) if !t.trim().is_empty() => t,
-        Ok(_) => return LiveAuth::Missing,
-        Err(e) if e.kind() == ErrorKind::NotFound => return LiveAuth::Missing,
-        Err(_) => return LiveAuth::Invalid,
+    let is_platform = match entry.get("type").and_then(Value::as_str) {
+        Some("api_key") => trimmed(entry.get("key")).is_some(),
+        Some("oauth") => {
+            matches!(
+                entry.get("profile").and_then(Value::as_str).map(str::trim),
+                Some("platform_cn" | "platform_oversea")
+            ) && trimmed(entry.get("access")).is_some()
+        }
+        _ => false,
     };
-    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&raw) else {
-        return LiveAuth::Invalid;
-    };
-    let Some(entry) = root.get("step").filter(|v| !v.is_null()) else {
-        return LiveAuth::Missing;
-    };
+    if is_platform {
+        return LiveAuth::Platform;
+    }
     parse_live_entry(entry).map_or(LiveAuth::Invalid, |a| LiveAuth::Valid(Box::new(a)))
 }
 
@@ -683,37 +701,57 @@ fn write_private_json_line(path: &Path, value: &impl Serialize) -> Result<(), Ap
     atomic_write_private(path, &bytes)
 }
 
-/// Returns false when activating the saved account would overwrite an unsaved Step Plan login.
-fn activate_native_step_auth(
+fn read_auth_file(path: &Path) -> Result<Map<String, Value>, AppError> {
+    match std::fs::read_to_string(path) {
+        Ok(raw) if !raw.trim().is_empty() => match serde_json::from_str(&raw) {
+            Ok(Value::Object(root)) => Ok(root),
+            _ => Err(AppError::localized(
+                "stepcode.account.auth_corrupt",
+                "Step Code 的 auth.json 格式损坏，无法安全写入",
+                "Step Code auth.json is corrupt and cannot be updated safely.",
+            )),
+        },
+        Ok(_) => Ok(Map::new()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Map::new()),
+        Err(e) => Err(AppError::io(path, e)),
+    }
+}
+
+fn activate_native_step_auth(account: &StepCodeAccount, store: &StoreFile) -> Result<(), AppError> {
+    let should_write = |live| {
+        match live {
+        LiveAuth::Missing => Ok(true),
+        LiveAuth::Valid(active) if store.accounts.contains_key(&active.id) => Ok(true),
+        LiveAuth::Valid(_) => Err(AppError::localized(
+            "stepcode.account.collect_first",
+            "Step Code 当前登录的账号尚未收录。请先在授权中心收录当前登录，或在 Step Code 中退出登录，再切换账号。",
+            "Step Code is signed in to an unsaved account. Add the current sign-in in Authorization Center, or sign out in Step Code, before switching accounts.",
+        )),
+        LiveAuth::Platform | LiveAuth::Invalid => Err(AppError::localized(
+            "stepcode.account.native_auth_protected",
+            "切换账号会覆盖 Step Code 当前的原生凭据。请先在 Step Code 中退出登录，或检查 auth.json 后重试。",
+            "Switching would overwrite Step Code's native credential. Sign out in Step Code, or check auth.json before trying again.",
+        )),
+    }
+    };
+    write_native_step_auth(account, should_write, || {
+        set_stepcode_default_model("step", None)
+    })
+}
+
+fn write_native_step_auth(
     account: &StepCodeAccount,
-    store: &StoreFile,
-) -> Result<bool, AppError> {
+    should_write: impl FnOnce(LiveAuth) -> Result<bool, AppError>,
+    commit: impl FnOnce() -> Result<(), AppError>,
+) -> Result<(), AppError> {
     let auth_path = get_stepcode_auth_path()?;
-    let login_state_path = get_stepcode_login_state_path()?;
     ensure_private_parent(&auth_path)?;
     let _auth_lock = acquire_config_lock(&auth_path)?;
-    let mut root: Map<String, Value> = match std::fs::read_to_string(&auth_path) {
-        Ok(raw) if !raw.trim().is_empty() => match serde_json::from_str::<Value>(&raw) {
-            Ok(Value::Object(map)) => map,
-            _ => {
-                return Err(AppError::localized(
-                    "stepcode.account.auth_corrupt",
-                    "Step Code 的 auth.json 格式损坏，无法安全写入",
-                    "Step Code auth.json is corrupt and cannot be updated safely.",
-                ));
-            }
-        },
-        Ok(_) => Map::new(),
-        Err(e) if e.kind() == ErrorKind::NotFound => Map::new(),
-        Err(e) => return Err(AppError::io(&auth_path, e)),
-    };
-    if root
-        .get("step")
-        .and_then(parse_live_entry)
-        .is_some_and(|active| !store.accounts.contains_key(&active.id))
-    {
-        return Ok(false);
+    let mut root = read_auth_file(&auth_path)?;
+    if !should_write(classify_live_auth(root.get("step")))? {
+        return commit();
     }
+    let login_state_path = get_stepcode_login_state_path()?;
     ensure_private_parent(&login_state_path)?;
     let _login_state_lock = acquire_config_lock(&login_state_path)?;
     root.insert("step".to_string(), account.auth_entry.clone());
@@ -734,11 +772,10 @@ fn activate_native_step_auth(
                         Err(e) => Err(AppError::io(&target, e)),
                     }
                 },
-                || set_stepcode_default_model("step", None),
+                commit,
             )
         },
-    )?;
-    Ok(true)
+    )
 }
 
 #[cfg(test)]
@@ -748,6 +785,165 @@ mod tests {
     use crate::test_support::EnvVars;
     use serial_test::serial;
     use std::fs;
+
+    async fn finish_test_login(
+        manager: &StepCodeAccountManager,
+        uid: &str,
+        key: &str,
+    ) -> Result<StepCodeAccount, AppError> {
+        let flow = PendingFlow {
+            poll_token: "test-token".into(),
+            profile: PROFILE_CN,
+            auth_base_url: AUTH_BASE_CN,
+            expires_at: now_secs() + 60,
+        };
+        manager
+            .pending
+            .lock()
+            .await
+            .insert(uid.into(), flow.clone());
+        let payload = json!({"uid": uid, "credential": {"api_key": key}});
+        manager.finish_login(uid, &flow, &payload).await
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn native_platform_and_unknown_credentials_are_protected() {
+        let _agent = TestAgentDir::new();
+        let _env = EnvVars::new()
+            .remove("STEPCODE_AUTH_PATH")
+            .remove("STEPCODE_LOGIN_STATE_PATH");
+        let dir = tempfile::tempdir().unwrap();
+        let manager = StepCodeAccountManager::new(dir.path().to_path_buf());
+        let auth = get_stepcode_auth_path().unwrap();
+        let login = get_stepcode_login_state_path().unwrap();
+        let config = get_stepcode_config_path().unwrap();
+        let native_login = br#"{"accessToken":"native"}"#;
+        let native_config = b"defaultProvider = \"custom\"\ndefaultModel = \"custom-model\"\n";
+        fs::write(&login, native_login).unwrap();
+        fs::write(&config, native_config).unwrap();
+
+        for (n, (entry, status)) in [
+            (
+                json!({"type":"oauth", "profile":"platform_cn", "access":"native"}),
+                StepCodeLiveStatus::Platform,
+            ),
+            (
+                json!({"type":"oauth", "profile":"platform_oversea", "access":"native"}),
+                StepCodeLiveStatus::Platform,
+            ),
+            (
+                json!({"type":"api_key", "key":"native"}),
+                StepCodeLiveStatus::Platform,
+            ),
+            (
+                json!({"type":"future", "key":"native"}),
+                StepCodeLiveStatus::Invalid,
+            ),
+            (
+                json!({"type":"oauth", "profile":42, "access":"native"}),
+                StepCodeLiveStatus::Invalid,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let native_auth = serde_json::to_vec(&json!({"step": entry})).unwrap();
+            fs::write(&auth, &native_auth).unwrap();
+            assert_eq!(manager.live_summary().await.unwrap().status, status);
+            assert!(manager.import_current().await.is_err());
+
+            let added = finish_test_login(&manager, &format!("new-{n}"), "fresh")
+                .await
+                .unwrap();
+            assert!(manager.switch_to(&added.id).await.is_err());
+            assert_eq!(fs::read(&auth).unwrap(), native_auth);
+            assert_eq!(fs::read(&login).unwrap(), native_login);
+            assert_eq!(fs::read(&config).unwrap(), native_config);
+        }
+        assert_eq!(manager.list_accounts().await.len(), 5);
+
+        for raw in ["null", "{"] {
+            fs::write(&auth, raw).unwrap();
+            assert_eq!(
+                manager.live_summary().await.unwrap().status,
+                StepCodeLiveStatus::Invalid
+            );
+            assert!(manager.switch_to("new-0@step_plan").await.is_err());
+            assert_eq!(fs::read_to_string(&auth).unwrap(), raw);
+        }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn login_only_refreshes_the_matching_current_account_and_keeps_model_defaults() {
+        let _agent = TestAgentDir::new();
+        let _env = EnvVars::new()
+            .remove("STEPCODE_AUTH_PATH")
+            .remove("STEPCODE_LOGIN_STATE_PATH");
+        let dir = tempfile::tempdir().unwrap();
+        let manager = StepCodeAccountManager::new(dir.path().to_path_buf());
+        let auth = get_stepcode_auth_path().unwrap();
+        let login = get_stepcode_login_state_path().unwrap();
+        let config = get_stepcode_config_path().unwrap();
+        let first = finish_test_login(&manager, "first", "old-first")
+            .await
+            .unwrap();
+        assert!(!auth.exists());
+        assert!(!config.exists());
+        manager.switch_to(&first.id).await.unwrap();
+        let native_auth = fs::read(&auth).unwrap();
+        let native_config = b"defaultProvider = \"custom\"\ndefaultModel = \"custom-model\"\n";
+        fs::write(&config, native_config).unwrap();
+
+        let second = finish_test_login(&manager, "second", "old-second")
+            .await
+            .unwrap();
+        let updated = finish_test_login(&manager, "second", "new-second")
+            .await
+            .unwrap();
+        assert_eq!(updated.id, second.id);
+        assert_eq!(fs::read(&auth).unwrap(), native_auth);
+        assert_eq!(fs::read(&config).unwrap(), native_config);
+
+        let stored_path = dir.path().join(STORE_FILENAME);
+        let stored_before = fs::read(&stored_path).unwrap();
+        let lock = acquire_config_lock(&login).unwrap();
+        assert!(finish_test_login(&manager, "first", "new-first")
+            .await
+            .is_err());
+        assert_eq!(fs::read(&stored_path).unwrap(), stored_before);
+        assert_eq!(fs::read(&auth).unwrap(), native_auth);
+        drop(lock);
+
+        fs::remove_file(&stored_path).unwrap();
+        fs::create_dir(&stored_path).unwrap();
+        assert!(finish_test_login(&manager, "first", "new-first")
+            .await
+            .is_err());
+        assert_eq!(fs::read(&auth).unwrap(), native_auth);
+        assert_eq!(
+            manager.store.lock().await.accounts[&first.id].auth_entry["access"],
+            "old-first"
+        );
+        fs::remove_dir(&stored_path).unwrap();
+
+        let updated = finish_test_login(&manager, "first", "new-first")
+            .await
+            .unwrap();
+        assert_eq!(updated.id, first.id);
+        assert_eq!(
+            read_auth_file(&auth).unwrap()["step"]["access"],
+            "new-first"
+        );
+        assert_eq!(fs::read(&config).unwrap(), native_config);
+        let stored: StoreFile = serde_json::from_slice(&fs::read(stored_path).unwrap()).unwrap();
+        assert_eq!(stored.accounts[&first.id].auth_entry["access"], "new-first");
+        assert_eq!(
+            stored.accounts[&second.id].auth_entry["access"],
+            "new-second"
+        );
+    }
 
     #[test]
     #[serial]
@@ -771,7 +967,7 @@ mod tests {
             build_ready_account(&json!({"credential": {"api_key": "new"}}), PROFILE_CN).unwrap();
         let new_login = json!({"accessToken": "new"});
         let mut store = StoreFile::default();
-        assert!(!activate_native_step_auth(&account, &store).unwrap());
+        assert!(activate_native_step_auth(&account, &store).is_err());
         assert_eq!(fs::read(&auth).unwrap(), old_auth);
         assert_eq!(fs::read(&login).unwrap(), old_login);
         let old = parse_live_entry(&json!({"type": "oauth", "access": "old"})).unwrap();
@@ -795,7 +991,7 @@ mod tests {
         assert_eq!(fs::read(&auth).unwrap(), old_auth);
         assert_eq!(fs::read(&login).unwrap(), old_login);
         drop(native_lock);
-        assert!(activate_native_step_auth(&account, &store).unwrap());
+        activate_native_step_auth(&account, &store).unwrap();
         assert!(fs::read_to_string(&auth).unwrap().contains("\"new\""));
         assert!(fs::read_to_string(&login).unwrap().contains("\"new\""));
         assert_eq!(
