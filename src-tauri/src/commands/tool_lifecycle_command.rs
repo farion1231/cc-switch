@@ -551,7 +551,7 @@ fn build_tool_action_line(
         // ① WSL 工具(override 是 UNC `\\wsl$\<distro>\...`):锚定的绝对路径是 Windows
         //    主机路径,跨 wsl.exe 进入 distro 文件系统后无效;且 enumerate 不参与 WSL。
         //    install 走 POSIX 安装优先级,update 走 POSIX 静态/官方 update 命令,
-        //    再通过 wsl.exe -d distro -- sh 包一层。
+        //    再通过 wsl.exe -d distro --exec sh 包一层（--exec 跳过 WSL 默认 shell）。
         //    **必须用 wsl_tool_action_shell_command 而非 tool_action_shell_command**:
         //    后者在 Windows target 给 hermes 返回 PowerShell installer,且 Windows batch
         //    语义也不适合跨 wsl.exe;这里统一替换为 POSIX 版安装/更新命令。
@@ -668,8 +668,10 @@ fn build_wsl_tool_action_line(
         default_flag_for_shell(shell)
     };
 
+    // 同上用 `--exec`：否则 WSL 默认 shell 先把命令里的 `$(mktemp)` / `$tmp` / `$?` 展开掉，
+    // 官方安装脚本根本跑不起来。
     Ok(format!(
-        "wsl.exe -d {distro} -- {shell} {flag} {}",
+        "wsl.exe -d {distro} --exec {shell} {flag} {}",
         windows_cmd_double_quote_arg(command)
     ))
 }
@@ -2388,6 +2390,14 @@ mod tests {
             assert!(
                 line.starts_with("wsl.exe -d Ubuntu --exec sh -c "),
                 "{line}"
+            );
+
+            let explicit =
+                build_wsl_tool_action_line("Ubuntu", HERMES_INSTALL_UNIX, Some("bash"), None)
+                    .expect("valid WSL command line");
+            assert!(
+                explicit.starts_with("wsl.exe -d Ubuntu --exec bash -lic "),
+                "{explicit}"
             );
             assert!(!line.contains("| bash") && line.contains(" -o $tmp && bash $tmp"));
         }
