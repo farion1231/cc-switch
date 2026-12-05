@@ -81,6 +81,7 @@ struct LiveQuery {
     account_id: Option<String>,
     at: Instant,
     result: Result<SubscriptionQuota, String>,
+    previous_success: Option<(Instant, SubscriptionQuota)>,
 }
 
 static LAST_LIVE_QUERY: LazyLock<Mutex<Option<LiveQuery>>> = LazyLock::new(|| Mutex::new(None));
@@ -291,15 +292,23 @@ where
 {
     let mut last = cache.lock().await;
     if !force {
-        if let Some(query) = last.as_ref() {
+        if let Some(query) = last
+            .as_ref()
+            .filter(|query| query.account_id.as_deref() == current)
+        {
             let effective_reuse = if query.result.as_ref().is_ok_and(|quota| quota.success) {
                 reuse
             } else {
                 reuse.min(QUOTA_FAILURE_REUSE)
             };
-            if query.account_id.as_deref() == current && query.at.elapsed() < effective_reuse {
+            let cached = match &query.previous_success {
+                Some((at, quota)) if at.elapsed() < reuse => Some(Ok(quota.clone())),
+                _ if query.at.elapsed() < effective_reuse => Some(query.result.clone()),
+                _ => None,
+            };
+            if let Some(cached) = cached {
                 return Ok(LiveQueryResult {
-                    quota: query.result.clone()?,
+                    quota: cached?,
                     should_record: false,
                     still_current: true,
                 });
@@ -312,10 +321,22 @@ where
     let still_current = is_still_current().await;
     let should_record = still_current && result.as_ref().is_ok_and(|quota| quota.success);
     if still_current {
+        // 瞬时错误走短缓存，同时保留上一份成功额度的原始时间，供托盘继续复用。
+        let previous_success = if result.is_err() && current.is_some() {
+            last.take()
+                .filter(|query| query.account_id.as_deref() == current)
+                .and_then(|query| match query.result {
+                    Ok(quota) if quota.success => Some((query.at, quota)),
+                    _ => query.previous_success,
+                })
+        } else {
+            None
+        };
         *last = Some(LiveQuery {
             account_id: current.map(str::to_string),
             at: Instant::now(),
             result: result.clone(),
+            previous_success,
         });
     }
     Ok(LiveQueryResult {
@@ -637,6 +658,74 @@ mod tests {
         assert!(!cached.should_record);
         assert!(cached.still_current);
         assert_eq!(calls.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn live_cache_keeps_unexpired_success_after_a_forced_timeout() {
+        let cache = Mutex::new(None);
+        let tray_reuse = Duration::from_secs(300);
+        let timeout = "Antigravity quota query timed out";
+        let success_at = Instant::now() - Duration::from_secs(260);
+        query_live_with_cache(
+            &cache,
+            Some("alice"),
+            tray_reuse,
+            false,
+            || async { Ok(ok_quota(35.0)) },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        cache.lock().await.as_mut().unwrap().at = success_at;
+
+        let forced = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            QUOTA_REUSE_INTERACTIVE,
+            true,
+            || async { Err(timeout.to_string()) },
+            || async { true },
+        )
+        .await;
+        assert_eq!(forced.err().as_deref(), Some(timeout));
+
+        let interactive = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            QUOTA_REUSE_INTERACTIVE,
+            false,
+            || async { panic!("fresh timeout should be reused") },
+            || async { true },
+        )
+        .await;
+        assert_eq!(interactive.err().as_deref(), Some(timeout));
+
+        cache.lock().await.as_mut().unwrap().at = Instant::now() - Duration::from_secs(25);
+        let tray = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            tray_reuse,
+            false,
+            || async { panic!("tray should reuse the unexpired success") },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(tray.quota.tiers[0].utilization, 35.0);
+        assert!(!tray.should_record);
+
+        let expired = query_live_with_cache(
+            &cache,
+            Some("alice"),
+            Duration::from_secs(250),
+            false,
+            || async { Ok(ok_quota(50.0)) },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(expired.quota.tiers[0].utilization, 50.0);
+        assert!(expired.should_record);
     }
 
     #[tokio::test]
