@@ -1389,6 +1389,7 @@ fn exe_names_for(edition: WorkBuddyEdition) -> &'static [&'static str] {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn is_version_suffix(rest: &str) -> bool {
     let trimmed = rest.trim();
     if trimmed.is_empty() {
@@ -1402,6 +1403,7 @@ fn is_version_suffix(rest: &str) -> bool {
 }
 
 /// Windows 卸载注册表里的 DisplayName 是否属于指定版本的 WorkBuddy 桌面端。
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn is_workbuddy_display_name_for(name: &str, edition: WorkBuddyEdition) -> bool {
     let trimmed = name.trim();
     match edition {

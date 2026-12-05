@@ -967,6 +967,7 @@ impl AppSettings {
             &mut self.agy_config_dir,
             &mut self.copilot_config_dir,
             &mut self.workbuddy_config_dir,
+            &mut self.workbuddy_global_config_dir,
             &mut self.codebuddy_config_dir,
             &mut self.zcode_config_dir,
             &mut self.qoder_config_dir,
@@ -1748,7 +1749,9 @@ mod tests {
             dsh_config_dir: Some("/custom/dsh".into()),
             agy_config_dir: Some("/custom/agy".into()),
             copilot_config_dir: Some("/custom/copilot".into()),
+            workbuddy_edition: Some(WorkBuddyEdition::Cn),
             workbuddy_config_dir: Some("/custom/workbuddy".into()),
+            workbuddy_global_config_dir: Some("/custom/workbuddy-global".into()),
             codebuddy_config_dir: Some("/custom/codebuddy".into()),
             qoder_edition: Some(QoderEdition::Global),
             zcode_config_dir: Some("/custom/zcode".into()),
@@ -1806,6 +1809,16 @@ mod tests {
         assert_eq!(
             get_qoder_override_dir(QoderEdition::Cn),
             Some(PathBuf::from("/custom/qoder-cn"))
+        );
+        poison();
+        assert_eq!(
+            get_workbuddy_override_dir(WorkBuddyEdition::Cn),
+            Some(PathBuf::from("/custom/workbuddy"))
+        );
+        poison();
+        assert_eq!(
+            get_workbuddy_override_dir(WorkBuddyEdition::Global),
+            Some(PathBuf::from("/custom/workbuddy-global"))
         );
         poison();
         assert_eq!(

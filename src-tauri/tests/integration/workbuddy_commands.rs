@@ -226,6 +226,7 @@ fn workbuddy_official_cards_never_touch_models_json() {
 fn workbuddy_official_card_without_live_flag_is_skipped_by_sync() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let path = ensure_test_home().join(".workbuddy/models.json");
     // 旧数据 / 云同步来的行可能没有 live 标记、甚至带着模型配置：全量同步也不能把它写进 models.json
@@ -246,6 +247,7 @@ fn workbuddy_official_card_without_live_flag_is_skipped_by_sync() {
 fn workbuddy_refuses_to_take_over_a_model_id_it_does_not_own() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let path = ensure_test_home().join(".workbuddy/models.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
