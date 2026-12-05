@@ -18,6 +18,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   invalidateManagedAuthQuotaCaches,
   useClaudeAccountQuota,
+  useCodexOauthQuotaByAccountId,
   useCodebuddyAccountQuota,
   useCodexOauthQuota,
 } from "@/lib/query/subscription";
@@ -32,6 +33,7 @@ import zh from "@/i18n/locales/zh.json";
 
 const mocks = vi.hoisted(() => ({
   getClaudeAccountQuota: vi.fn(),
+  getDshCodexQuota: vi.fn(),
   getCodexOauthQuota: vi.fn(),
   workbuddyAccountQuota: vi.fn(),
   codebuddyAccountQuota: vi.fn(),
@@ -51,6 +53,7 @@ vi.mock("@/lib/api/kimiOAuth", () => ({
 vi.mock("@/lib/api/subscription", () => ({
   subscriptionApi: {
     getClaudeAccountQuota: mocks.getClaudeAccountQuota,
+    getDshCodexQuota: mocks.getDshCodexQuota,
     getCodexOauthQuota: mocks.getCodexOauthQuota,
   },
 }));
@@ -100,6 +103,7 @@ const newClient = () =>
 
 describe("manual-only official quota (#8990)", () => {
   beforeEach(() => {
+    mocks.getDshCodexQuota.mockReset().mockResolvedValue(quota);
     mocks.getClaudeAccountQuota.mockReset().mockResolvedValue(quota);
     mocks.getCodexOauthQuota.mockReset().mockResolvedValue(quota);
     mocks.workbuddyAccountQuota.mockReset().mockResolvedValue({
@@ -197,6 +201,119 @@ describe("manual-only official quota (#8990)", () => {
     await screen.findByText("loaded");
     expect(mocks.getClaudeAccountQuota).toHaveBeenCalledTimes(1);
   });
+
+  it("refreshes the bound DSH Codex account on demand with its own quota cache", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    const client = newClient();
+    const { result } = renderHook(
+      () =>
+        useCodexOauthQuotaByAccountId("acc", { useDsh: true, autoQuery: true }),
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() => expect(result.current.manualIdle).toBe(true));
+    expect(mocks.getDshCodexQuota).not.toHaveBeenCalled();
+    render(<RefreshAllQuotaButton />, { wrapper: wrapperFor(client) });
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    await waitFor(() => expect(result.current.data?.success).toBe(true));
+    expect(mocks.getDshCodexQuota).toHaveBeenCalledTimes(1);
+    expect(mocks.getDshCodexQuota).toHaveBeenCalledWith("acc");
+    expect(
+      client.getQueryData(["codex_oauth", "quota", "acc"]),
+    ).toBeUndefined();
+  });
+
+  it("keeps two synthetic DSH accounts' quota isolated during account removal", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getDshCodexQuota.mockImplementation(async (id: string) => ({
+      ...quota,
+      planName: id === "synthetic-a" ? "Plus" : "Pro",
+    }));
+    const client = newClient();
+    const { result } = renderHook(
+      () => ({
+        a: useCodexOauthQuotaByAccountId("synthetic-a", { useDsh: true }),
+        b: useCodexOauthQuotaByAccountId("synthetic-b", { useDsh: true }),
+      }),
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() =>
+      expect(result.current.a.manualIdle && result.current.b.manualIdle).toBe(
+        true,
+      ),
+    );
+    await act(async () => {
+      await Promise.all([
+        result.current.a.refetch(),
+        result.current.b.refetch(),
+      ]);
+    });
+    await waitFor(() => {
+      expect(result.current.a.data?.planName).toBe("Plus");
+      expect(result.current.b.data?.planName).toBe("Pro");
+    });
+    await act(async () => {
+      await invalidateManagedAuthQuotaCaches(client, "codex_oauth", {
+        accountId: "synthetic-a",
+      });
+    });
+    await waitFor(() => expect(result.current.a.manualIdle).toBe(true));
+    expect(result.current.a.data).toBeUndefined();
+    expect(result.current.b.data?.planName).toBe("Pro");
+    await act(async () => {
+      await invalidateManagedAuthQuotaCaches(client, "codex_oauth", {
+        allAccounts: true,
+      });
+    });
+    await waitFor(() => expect(result.current.b.manualIdle).toBe(true));
+    expect(result.current.b.data).toBeUndefined();
+    expect(mocks.getDshCodexQuota).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { options: { accountId: "acc" }, cleared: true },
+    { options: { allAccounts: true }, cleared: true },
+    { options: { accountId: "another-account" }, cleared: false },
+    { options: undefined, cleared: false },
+  ])(
+    "resets only affected DSH quota after an Auth Center change: $options",
+    async ({ options, cleared }) => {
+      mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+      mocks.getDshCodexQuota.mockResolvedValue({ ...quota, planName: "Plus" });
+      const client = newClient();
+      const key = ["dsh_codex_oauth", "quota", "acc"];
+      client.setQueryData(["dsh-codex-account"], "acc");
+      client.setQueryData(["providers", "dsh"], { "openai-codex": {} });
+      const { result } = renderHook(
+        () => ({
+          quota: useCodexOauthQuotaByAccountId("acc", { useDsh: true }),
+          plan: useQuotaPlan(key),
+        }),
+        { wrapper: wrapperFor(client) },
+      );
+      await waitFor(() => expect(result.current.quota.manualIdle).toBe(true));
+      await act(async () => {
+        await result.current.quota.refetch();
+      });
+      await waitFor(() => expect(result.current.plan).toBe("Plus"));
+
+      await act(async () => {
+        await invalidateManagedAuthQuotaCaches(client, "codex_oauth", options);
+      });
+      await waitFor(() => {
+        expect(result.current.quota.manualIdle).toBe(cleared);
+        expect(result.current.plan).toBe(cleared ? null : "Plus");
+        if (cleared) expect(result.current.quota.data).toBeUndefined();
+      });
+      expect(mocks.getDshCodexQuota).toHaveBeenCalledTimes(1);
+      for (const key of [["dsh-codex-account"], ["providers", "dsh"]]) {
+        expect(client.getQueryState(key)?.isInvalidated).toBe(
+          options !== undefined,
+        );
+      }
+    },
+  );
 
   it("shows a refresh hint instead of nothing while idle", () => {
     const refetch = vi.fn();
