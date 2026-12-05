@@ -615,6 +615,21 @@ fn build_tool_action_line(
     }
 }
 
+/// WSL 安装 / 升级在「自动」shell 下的载荷：bash / zsh 用 `$SHELL -lic` 读 rc 文件，
+/// 其余（fish 不认 POSIX 语法、dash 等不一定支持 `-i`）仍用原来的 `sh -c`。
+/// 只跑一次、不做 `-lic || -lc || -c` 兜底：安装命令失败时重试会把升级跑两遍。
+/// 用户显式选了启动标志（调用方已校验）时两边都用它，与版本探测保持一致。
+/// 模板里不写双引号；`shell_single_quote` 转义单引号时生成的 `'"'"'` 总是成对的，
+/// 外层转成 `\"` 后不改变 cmd.exe 引号的奇偶，`wsl.exe --exec` 拆参数时再还原成 `"`。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn wsl_login_shell_payload(command: &str, flag: Option<&str>) -> String {
+    let (login_flag, sh_flag) = flag.map_or(("-lic", "-c"), |flag| (flag, flag));
+    format!(
+        "case ${{SHELL##*/}} in bash|zsh) s=$SHELL f={login_flag};; *) s=sh f={sh_flag};; esac; exec $s $f {}",
+        shell_single_quote(command)
+    )
+}
+
 #[cfg(target_os = "windows")]
 fn build_wsl_tool_action_line(
     distro: &str,
@@ -626,9 +641,20 @@ fn build_wsl_tool_action_line(
         return Err(format!("Invalid WSL distro name: {distro}"));
     }
 
-    let shell = force_shell
-        .map(|s| s.rsplit('/').next().unwrap_or(s))
-        .unwrap_or("sh");
+    // 未指定 shell 时，交给用户的登录 shell 跑（#8110）：裸 `sh -c` 不读 rc 文件，
+    // nvm / mise / fnm 放进 PATH 的 npm 找不到。
+    // 必须用 `--exec`：`-- <命令行>` 会先经 WSL 默认 shell 的 `$SHELL -c` 解析一遍，
+    // 载荷里只在内层定义的 `$s` / `$f` 会被提前展开成空串（同 tool_uninstall::wsl_process）。
+    let Some(force_shell) = force_shell else {
+        if let Some(flag) = force_shell_flag.filter(|flag| !is_valid_shell_flag(flag)) {
+            return Err(format!("Invalid WSL shell flag: {flag}"));
+        }
+        return Ok(format!(
+            "wsl.exe -d {distro} --exec sh -c {}",
+            windows_cmd_double_quote_arg(&wsl_login_shell_payload(command, force_shell_flag))
+        ));
+    };
+    let shell = force_shell.rsplit('/').next().unwrap_or(force_shell);
     if !is_valid_shell(shell) {
         return Err(format!("Invalid WSL shell: {shell}"));
     }
@@ -2093,6 +2119,91 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    mod wsl_login_shell_payload_cases {
+        use super::super::*;
+
+        fn run(shell: &str, home: &std::path::Path, command: &str) -> String {
+            run_with_flag(shell, home, command, None)
+        }
+
+        fn run_with_flag(
+            shell: &str,
+            home: &std::path::Path,
+            command: &str,
+            flag: Option<&str>,
+        ) -> String {
+            let out = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(wsl_login_shell_payload(command, flag))
+                .env("SHELL", shell)
+                .env("HOME", home)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("run sh");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+
+        #[test]
+        fn bash_reads_login_profile_so_nvm_path_is_visible() {
+            let home = tempfile::tempdir().unwrap();
+            std::fs::write(
+                home.path().join(".bash_profile"),
+                "export CCS_MARK=from_rc\n",
+            )
+            .unwrap();
+            assert_eq!(
+                run("/bin/bash", home.path(), "echo \"$CCS_MARK\""),
+                "from_rc"
+            );
+        }
+
+        #[test]
+        fn unknown_shells_keep_plain_sh() {
+            let home = tempfile::tempdir().unwrap();
+            std::fs::write(home.path().join(".profile"), "export CCS_MARK=from_rc\n").unwrap();
+            assert_eq!(
+                run("/usr/bin/fish", home.path(), "echo \"[$CCS_MARK]\""),
+                "[]"
+            );
+        }
+
+        #[test]
+        fn single_quotes_in_command_survive() {
+            let home = tempfile::tempdir().unwrap();
+            assert_eq!(run("/bin/sh", home.path(), "echo 'a b'"), "a b");
+            assert!(!wsl_login_shell_payload("x", None).contains('"'));
+        }
+
+        #[test]
+        fn command_with_quotes_and_dollars_reaches_inner_shell_intact() {
+            // 安装命令常带单引号和 $（如 bash -c 'tmp=$(mktemp) ...'），要原样交给内层 shell
+            let home = tempfile::tempdir().unwrap();
+            assert_eq!(
+                run(
+                    "/bin/sh",
+                    home.path(),
+                    "v=inner; sh -c 'echo \"[$0]\"' \"$v\""
+                ),
+                "[inner]"
+            );
+        }
+
+        #[test]
+        fn explicit_flag_overrides_login_default() {
+            let home = tempfile::tempdir().unwrap();
+            std::fs::write(
+                home.path().join(".bash_profile"),
+                "export CCS_MARK=from_rc\n",
+            )
+            .unwrap();
+            assert_eq!(
+                run_with_flag("/bin/bash", home.path(), "echo \"[$CCS_MARK]\"", Some("-c")),
+                "[]"
+            );
+        }
+    }
+
     #[cfg(target_os = "windows")]
     mod windows {
         use super::super::*;
@@ -2273,7 +2384,11 @@ mod tests {
         fn wsl_action_line_quotes_unix_installer_without_pipefail() {
             let line = build_wsl_tool_action_line("Ubuntu", HERMES_INSTALL_UNIX, None, None)
                 .expect("valid WSL command line");
-            assert!(line.starts_with("wsl.exe -d Ubuntu -- sh -c "), "{line}");
+            // --exec 跳过 WSL 默认 shell，载荷里的 $ 不会被提前展开（#8110）
+            assert!(
+                line.starts_with("wsl.exe -d Ubuntu --exec sh -c "),
+                "{line}"
+            );
             assert!(!line.contains("| bash") && line.contains(" -o $tmp && bash $tmp"));
         }
     }
