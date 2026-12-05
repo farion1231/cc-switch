@@ -52,7 +52,7 @@ fn maybe_set_initial_default(p: &Provider) {
         return;
     }
     match cfg::read_stepcode_native_defaults() {
-        Ok(d) if d.default_provider.is_none() => {}
+        Ok(d) if d.default_provider.is_none() && d.default_model.is_none() => {}
         Ok(_) => return,
         Err(e) => return log::warn!("Skipping Step Code initial default for '{}': {e}", p.id),
     }
@@ -285,25 +285,26 @@ pub(super) fn set_default_model(
     if pid.eq_ignore_ascii_case("step") {
         return cfg::set_stepcode_default_model("step", explicit);
     }
-    let (target, config) = match state.db.get_provider_by_id(pid, &APP)? {
-        Some(p) if cfg::is_official_provider(&p) => return Err(official_not_a_model()),
-        Some(p) => {
-            if !cfg::provider_exists(&p.id)? {
-                insert_into_live(&p)?;
-            }
-            (p.id, p.settings_config)
-        }
-        None => {
-            let native = cfg::get_providers()?
-                .shift_remove(pid)
-                .ok_or_else(|| AppError::Config("stepcode.errors.providerMissing".into()))?;
-            (pid.to_string(), native)
-        }
+    let set_default = |config: &Value| {
+        let fallback = if explicit.is_none() {
+            first_custom_model_id(config)
+        } else {
+            None
+        };
+        cfg::set_stepcode_default_model(pid, explicit.or(fallback.as_deref()))
     };
-    let resolved = explicit
-        .map(str::to_string)
-        .or_else(|| first_custom_model_id(&config));
-    cfg::set_stepcode_default_model(&target, resolved.as_deref())
+    let saved = state.db.get_provider_by_id(pid, &APP)?;
+    if saved.as_ref().is_some_and(cfg::is_official_provider) {
+        return Err(official_not_a_model());
+    }
+    if let Some(native) = cfg::get_providers()?.get(pid) {
+        return set_default(native);
+    }
+    let p = saved.ok_or_else(|| AppError::Config("stepcode.errors.providerMissing".into()))?;
+    ProviderService::validate_provider_settings(&APP, &p)?;
+    cfg::change_and_commit(pid, Some(&p.settings_config), Change::Insert, |_| {
+        set_default(&p.settings_config)
+    })
 }
 
 #[cfg(test)]
@@ -550,5 +551,18 @@ mod tests {
         Svc::delete(&s, APP, "relay").unwrap();
         assert_defs(None, None);
         kept(None);
+
+        // A native model-only default must survive enabling another provider.
+        fs::remove_file(auth).unwrap();
+        w(&cfg_path, "defaultModel = \"native-model\"\n");
+        Svc::add(&s, APP, p_id("another"), true).unwrap();
+        assert_defs(None, Some("native-model"));
+
+        // A failed default change must undo enabling the previously inactive provider.
+        Svc::add(&s, APP, p_id("inactive"), false).unwrap();
+        let native_before = fs::read(mpath()).unwrap();
+        w(&cfg_path, "invalid = [");
+        assert!(Svc::set_stepcode_default_model(&s, "inactive", None).is_err());
+        assert_eq!(fs::read(mpath()).unwrap(), native_before);
     }
 }

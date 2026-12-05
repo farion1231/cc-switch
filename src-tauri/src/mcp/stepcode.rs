@@ -217,47 +217,41 @@ fn upsert_mcp_server_table(
     };
     let root = doc.entry("mcp_servers").or_insert(toml_edit::table());
     promote(root);
-    if !root.is_table() {
-        if !root.is_none() {
-            log::warn!("Step Code config.toml 的 mcp_servers 不是表，已重置为空表");
-        }
-        *root = toml_edit::table();
-    }
-    let servers = root.as_table_mut().expect("mcp_servers table");
+    let invalid_mcp = || AppError::Config("stepcode.errors.invalidMcp".into());
+    let servers = root.as_table_mut().ok_or_else(invalid_mcp)?;
     if let Some(entry) = servers.get_mut(id) {
         promote(entry);
-        if let Some(existing) = entry.as_table_mut() {
-            if let Some(next) = table.get("url").and_then(toml_edit::Item::as_str) {
-                let previous = existing.get("url").and_then(toml_edit::Item::as_str);
-                let retains_auth = HTTP_AUTH_KEYS
-                    .iter()
-                    .any(|key| !MANAGED_KEYS.contains(key) && existing.contains_key(key));
-                let supplies_auth = HTTP_AUTH_KEYS.iter().any(|key| table.contains_key(key));
-                let same_origin = previous.is_some_and(|previous| {
-                    previous == next
-                        || reqwest::Url::parse(previous)
-                            .ok()
-                            .zip(reqwest::Url::parse(next).ok())
-                            .is_some_and(|(a, b)| a.origin() == b.origin())
-                });
-                if !same_origin && (retains_auth || previous.is_some() && supplies_auth) {
-                    return Err(AppError::McpValidation(
-                        "Changing this Step Code MCP server's origin could reuse its credentials. Add a separate server for the new origin.".into(),
-                    ));
-                }
+        let existing = entry.as_table_mut().ok_or_else(invalid_mcp)?;
+        if let Some(next) = table.get("url").and_then(toml_edit::Item::as_str) {
+            let previous = existing.get("url").and_then(toml_edit::Item::as_str);
+            let retains_auth = HTTP_AUTH_KEYS
+                .iter()
+                .any(|key| !MANAGED_KEYS.contains(key) && existing.contains_key(key));
+            let supplies_auth = HTTP_AUTH_KEYS.iter().any(|key| table.contains_key(key));
+            let same_origin = previous.is_some_and(|previous| {
+                previous == next
+                    || reqwest::Url::parse(previous)
+                        .ok()
+                        .zip(reqwest::Url::parse(next).ok())
+                        .is_some_and(|(a, b)| a.origin() == b.origin())
+            });
+            if !same_origin && (retains_auth || previous.is_some() && supplies_auth) {
+                return Err(AppError::McpValidation(
+                    "Changing this Step Code MCP server's origin could reuse its credentials. Add a separate server for the new origin.".into(),
+                ));
             }
-            existing.set_implicit(false);
-            for key in MANAGED_KEYS {
-                existing.remove(key);
-            }
-            for (key, item) in table {
-                let k = key.as_str();
-                if k != "enabled" && (MANAGED_KEYS.contains(&k) || !existing.contains_key(k)) {
-                    existing.insert(k, item);
-                }
-            }
-            return Ok(());
         }
+        existing.set_implicit(false);
+        for key in MANAGED_KEYS {
+            existing.remove(key);
+        }
+        for (key, item) in table {
+            let k = key.as_str();
+            if k != "enabled" && (MANAGED_KEYS.contains(&k) || !existing.contains_key(k)) {
+                existing.insert(k, item);
+            }
+        }
+        return Ok(());
     }
     servers.insert(id, toml_edit::Item::Table(table));
     Ok(())
@@ -707,9 +701,15 @@ mod tests {
         #[cfg(not(unix))]
         fs::remove_dir(&lock).unwrap();
 
+        let node = json!({"type": "stdio", "command": "node"});
+        for invalid in ["mcp_servers = []\n", "[mcp_servers]\nother = false\n"] {
+            fs::write(&path, invalid).unwrap();
+            assert!(sync_res("other", node.clone()).is_err());
+            assert_eq!(read_text(&path), invalid);
+        }
+
         let secret = "sk-top-secret-mcp-leak-test";
         fs::write(&path, format!("[mcp_servers.secret]\nurl = \"https://mcp.example.com\"\n[mcp_servers.secret.http_headers]\nAuthorization = \"Bearer {secret}\n")).unwrap();
-        let node = json!({"type": "stdio", "command": "node"});
         let w = sync_res("other", node).unwrap_err().to_string();
         assert!(!w.contains(secret) && w.contains("line "), "{w}");
         let (_, state) = mem_state();

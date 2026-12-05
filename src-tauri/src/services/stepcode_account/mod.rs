@@ -22,8 +22,8 @@ use crate::{
     mcode_config::write_and_commit,
     services::{subscription::SubscriptionQuota, sync_protocol::sha256_hex},
     stepcode_config::{
-        ensure_private_parent, get_stepcode_auth_path, get_stepcode_login_state_path,
-        set_stepcode_default_model,
+        acquire_config_lock, ensure_private_parent, get_stepcode_auth_path,
+        get_stepcode_login_state_path, set_stepcode_default_model,
     },
 };
 
@@ -242,8 +242,7 @@ impl StepCodeAccountManager {
         absorb_live(&mut store, &read_live_auth());
         store.accounts.insert(account.id.clone(), account.clone());
         self.persist(&mut store)?;
-        let activation =
-            activate_native_step_auth(&account.auth_entry, account.login_state.as_ref());
+        let activation = activate_native_step_auth(&account, &store);
         drop(store);
         self.quota_cache.lock().await.remove(&account.id);
         activation?;
@@ -301,6 +300,7 @@ impl StepCodeAccountManager {
     }
 
     pub async fn import_current(&self) -> Result<StepCodeAccount, AppError> {
+        let mut store = self.store.lock().await;
         let mut account = match read_live_auth() {
             LiveAuth::Valid(a) => *a,
             LiveAuth::Missing => {
@@ -318,7 +318,6 @@ impl StepCodeAccountManager {
                 ));
             }
         };
-        let mut store = self.store.lock().await;
         account.login_state = read_live_login_state(&account.profile);
         account.authenticated_at = store
             .accounts
@@ -338,7 +337,13 @@ impl StepCodeAccountManager {
         }
         self.sync_live(&mut store, &read_live_auth())?;
         let target = &store.accounts[account_id];
-        activate_native_step_auth(&target.auth_entry, target.login_state.as_ref())?;
+        if !activate_native_step_auth(target, &store)? {
+            return Err(AppError::localized(
+                "stepcode.account.collect_first",
+                "Step Code 当前登录的账号尚未收录。请先在授权中心收录当前登录，或在 Step Code 中退出登录，再切换账号。",
+                "Step Code is signed in to an unsaved account. Add the current sign-in in Authorization Center, or sign out in Step Code, before switching accounts.",
+            ));
+        }
         log::info!("[StepCodeAccount] Switched Step Code login to {account_id}");
         Ok(())
     }
@@ -678,12 +683,15 @@ fn write_private_json_line(path: &Path, value: &impl Serialize) -> Result<(), Ap
     atomic_write_private(path, &bytes)
 }
 
+/// Returns false when activating the saved account would overwrite an unsaved Step Plan login.
 fn activate_native_step_auth(
-    auth_entry: &Value,
-    login_state: Option<&Value>,
-) -> Result<(), AppError> {
+    account: &StepCodeAccount,
+    store: &StoreFile,
+) -> Result<bool, AppError> {
     let auth_path = get_stepcode_auth_path()?;
     let login_state_path = get_stepcode_login_state_path()?;
+    ensure_private_parent(&auth_path)?;
+    let _auth_lock = acquire_config_lock(&auth_path)?;
     let mut root: Map<String, Value> = match std::fs::read_to_string(&auth_path) {
         Ok(raw) if !raw.trim().is_empty() => match serde_json::from_str::<Value>(&raw) {
             Ok(Value::Object(map)) => map,
@@ -699,7 +707,16 @@ fn activate_native_step_auth(
         Err(e) if e.kind() == ErrorKind::NotFound => Map::new(),
         Err(e) => return Err(AppError::io(&auth_path, e)),
     };
-    root.insert("step".to_string(), auth_entry.clone());
+    if root
+        .get("step")
+        .and_then(parse_live_entry)
+        .is_some_and(|active| !store.accounts.contains_key(&active.id))
+    {
+        return Ok(false);
+    }
+    ensure_private_parent(&login_state_path)?;
+    let _login_state_lock = acquire_config_lock(&login_state_path)?;
+    root.insert("step".to_string(), account.auth_entry.clone());
     write_and_commit(
         &auth_path,
         || write_private_json_line(&auth_path, &Value::Object(root)),
@@ -707,7 +724,7 @@ fn activate_native_step_auth(
             write_and_commit(
                 &login_state_path,
                 || {
-                    if let Some(state) = login_state {
+                    if let Some(state) = &account.login_state {
                         return write_private_json_line(&login_state_path, state);
                     }
                     let target = resolve_symlink_target(&login_state_path);
@@ -720,7 +737,8 @@ fn activate_native_step_auth(
                 || set_stepcode_default_model("step", None),
             )
         },
-    )
+    )?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -749,10 +767,19 @@ mod tests {
         let lock = config.with_extension("toml.lock");
         fs::create_dir(&lock).unwrap();
 
-        let new_auth = json!({"type": "oauth", "access": "new"});
+        let mut account =
+            build_ready_account(&json!({"credential": {"api_key": "new"}}), PROFILE_CN).unwrap();
         let new_login = json!({"accessToken": "new"});
+        let mut store = StoreFile::default();
+        assert!(!activate_native_step_auth(&account, &store).unwrap());
+        assert_eq!(fs::read(&auth).unwrap(), old_auth);
+        assert_eq!(fs::read(&login).unwrap(), old_login);
+        let old = parse_live_entry(&json!({"type": "oauth", "access": "old"})).unwrap();
+        store.accounts.insert(old.id.clone(), old);
+        store.accounts.insert(account.id.clone(), account.clone());
         for state in [Some(&new_login), None] {
-            assert!(activate_native_step_auth(&new_auth, state).is_err());
+            account.login_state = state.cloned();
+            assert!(activate_native_step_auth(&account, &store).is_err());
             assert_eq!(fs::read(&auth).unwrap(), old_auth);
             assert_eq!(fs::read(&login).unwrap(), old_login);
         }
@@ -762,7 +789,13 @@ mod tests {
         );
 
         fs::remove_dir(&lock).unwrap();
-        activate_native_step_auth(&new_auth, Some(&new_login)).unwrap();
+        account.login_state = Some(new_login);
+        let native_lock = acquire_config_lock(&login).unwrap();
+        assert!(activate_native_step_auth(&account, &store).is_err());
+        assert_eq!(fs::read(&auth).unwrap(), old_auth);
+        assert_eq!(fs::read(&login).unwrap(), old_login);
+        drop(native_lock);
+        assert!(activate_native_step_auth(&account, &store).unwrap());
         assert!(fs::read_to_string(&auth).unwrap().contains("\"new\""));
         assert!(fs::read_to_string(&login).unwrap().contains("\"new\""));
         assert_eq!(
