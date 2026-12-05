@@ -1,13 +1,14 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   getAll: vi.fn(),
   save: vi.fn(),
   openExternal: vi.fn(),
   settings: undefined as
-    | { firstRunNoticeConfirmed?: boolean; newLayoutNoticeConfirmed?: boolean }
+    | { onboardingTourSeen?: boolean; newLayoutNoticeConfirmed?: boolean }
     | undefined,
 }));
 
@@ -23,12 +24,10 @@ vi.mock("@tauri-apps/api/app", () => ({
 }));
 
 import { NewLayoutDialog } from "@/components/shell/NewLayoutDialog";
-import { APP_IDS } from "@/config/appConfig";
+import { APP_IDS } from "@/config/appSpecs";
 
 function renderDialog() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client = createTestQueryClient();
   return render(
     <QueryClientProvider client={client}>
       <NewLayoutDialog />
@@ -38,7 +37,7 @@ function renderDialog() {
 
 describe("NewLayoutDialog", () => {
   beforeEach(() => {
-    mocks.settings = { firstRunNoticeConfirmed: true };
+    mocks.settings = { onboardingTourSeen: true };
     mocks.save.mockReset().mockResolvedValue(true);
     mocks.openExternal.mockReset().mockResolvedValue(undefined);
     mocks.getAll
@@ -93,7 +92,7 @@ describe("NewLayoutDialog", () => {
 
   it("stays closed once confirmed", async () => {
     mocks.settings = {
-      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       newLayoutNoticeConfirmed: true,
     };
     renderDialog();
@@ -111,7 +110,7 @@ describe("NewLayoutDialog", () => {
   });
 
   it("never shows to a fresh install that is seeing the welcome dialog", async () => {
-    mocks.settings = { firstRunNoticeConfirmed: undefined };
+    mocks.settings = { onboardingTourSeen: undefined };
     renderDialog();
     expect(mocks.getAll).not.toHaveBeenCalled();
     expect(screen.queryByText("newLayoutNotice.title")).not.toBeInTheDocument();

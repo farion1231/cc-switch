@@ -14,6 +14,7 @@ const updateTrayMenuMock = vi.fn();
 const getCurrentMock = vi.fn();
 const getAllMock = vi.fn();
 const getQueryDataMock = vi.fn();
+const invalidateQueriesMock = vi.fn(async (_arg?: unknown) => {});
 const invalidatePiDirectoryCachesMock = vi.fn();
 const toastErrorMock = vi.fn();
 const toastSuccessMock = vi.fn();
@@ -60,6 +61,7 @@ vi.mock("@tanstack/react-query", async () => {
     ...actual,
     useQueryClient: () => ({
       getQueryData: (...args: unknown[]) => getQueryDataMock(...args),
+      invalidateQueries: (arg: unknown) => invalidateQueriesMock(arg),
     }),
   };
 });
@@ -361,6 +363,122 @@ describe("useSettings hook", () => {
     expect(metadataMock.setRequiresRestart).toHaveBeenCalledWith(false);
     // 目录未变化，不应触发同步
     expect(syncCurrentProvidersLiveMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["claudeConfigDir", 1],
+    ["claudeDesktopConfigDir", 1],
+    ["codexConfigDir", 1],
+    ["geminiConfigDir", 1],
+    ["grokConfigDir", 1],
+    ["opencodeConfigDir", 1],
+    ["openclawConfigDir", 1],
+    ["hermesConfigDir", 1],
+    ["piConfigDir", 0],
+    ["mcodeConfigDir", 0],
+    ["kimiConfigDir", 0],
+    ["dshConfigDir", 0],
+    ["agyConfigDir", 1],
+    ["ompConfigDir", 0],
+    ["copilotConfigDir", 0],
+    ["workbuddyConfigDir", 1],
+    ["codebuddyConfigDir", 0],
+    ["zcodeConfigDir", 1],
+    ["qoderConfigDir", 0],
+    ["qoderCnConfigDir", 0],
+  ] as const)(
+    "saves a changed %s and projects providers %i time(s)",
+    async (field, syncCalls) => {
+      settingsFormMock = createSettingsFormMock({
+        settings: { ...serverSettings, [field]: "  /custom/dir  " },
+      });
+
+      const { result } = renderHook(() => useSettings());
+
+      await act(async () => {
+        await result.current.saveSettings(undefined, { silent: true });
+      });
+
+      const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
+      expect(payload[field]).toBe("/custom/dir");
+      expect(syncCurrentProvidersLiveMock).toHaveBeenCalledTimes(syncCalls);
+    },
+  );
+
+  it("invalidates app-specific query caches when newly added directories change", async () => {
+    invalidateQueriesMock.mockClear();
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        claudeDesktopConfigDir: "/custom/desktop",
+        mcodeConfigDir: "/custom/mcode",
+        kimiConfigDir: "/custom/kimi",
+        agyConfigDir: "/custom/agy",
+        copilotConfigDir: "/custom/copilot",
+        workbuddyConfigDir: "/custom/workbuddy",
+        codebuddyConfigDir: "/custom/codebuddy",
+        qoderConfigDir: "/custom/qoder",
+      },
+    });
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const invalidatedKeys = invalidateQueriesMock.mock.calls.map(
+      ([arg]) => (arg as { queryKey: unknown[] }).queryKey,
+    );
+    expect(invalidatedKeys).toEqual(
+      expect.arrayContaining([
+        ["providers", "claude-desktop"],
+        ["claudeDesktopStatus"],
+        ["providers", "mcode"],
+        ["plugins", "mcode", "installed"],
+        ["providers", "kimi"],
+        ["providers", "agy"],
+        ["plugins", "agy", "installed"],
+        ["agy-desktop-status"],
+        ["providers", "copilot"],
+        ["copilot", "cli-signed-in-account"],
+        ["providers", "workbuddy"],
+        ["config-status", "workbuddy"],
+        ["providers", "codebuddy"],
+        ["providers", "qoder"],
+        ["qoder"],
+        ["skills", "installed"],
+        ["sessions"],
+      ]),
+    );
+  });
+
+  it("invalidates Qoder caches when qoderCnConfigDir changes", async () => {
+    invalidateQueriesMock.mockClear();
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        qoderCnConfigDir: "/custom/qoder-cn",
+      },
+    });
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const invalidatedKeys = invalidateQueriesMock.mock.calls.map(
+      ([arg]) => (arg as { queryKey: unknown[] }).queryKey,
+    );
+    expect(invalidatedKeys).toEqual(
+      expect.arrayContaining([
+        ["providers", "qoder"],
+        ["qoder"],
+        ["skills", "installed"],
+        ["sessions"],
+      ]),
+    );
   });
 
   it("sanitizes the Pi directory without projecting providers", async () => {

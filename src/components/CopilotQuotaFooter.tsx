@@ -11,6 +11,7 @@ import { resolveManagedAccountId } from "@/lib/authBinding";
 import { PROVIDER_TYPES } from "@/config/constants";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
+import { ManualQuotaIdle } from "@/components/SubscriptionQuotaFooter";
 import {
   failedLines,
   tierLine,
@@ -76,27 +77,35 @@ interface CopilotQuotaFooterProps {
   inline?: boolean;
   /** 是否为当前激活的供应商 */
   isCurrent?: boolean;
+  /** 指定查询的账号，覆盖 meta 里绑定的账号（Copilot CLI 官方卡跟着 CLI 当前登录） */
+  accountId?: string | null;
 }
 
 const CopilotQuotaFooter: React.FC<CopilotQuotaFooterProps> = ({
   meta,
   inline = false,
   isCurrent = false,
+  accountId: accountIdOverride,
 }) => {
   const { t, i18n } = useTranslation();
   const display = useQuotaDisplay();
-  const accountId = resolveManagedAccountId(
-    meta,
-    PROVIDER_TYPES.GITHUB_COPILOT,
-  );
+  const accountId =
+    accountIdOverride !== undefined
+      ? accountIdOverride
+      : resolveManagedAccountId(meta, PROVIDER_TYPES.GITHUB_COPILOT);
 
   const {
     data: quota,
     isFetching: loading,
     refetch,
+    manualIdle,
   } = useCopilotQuota(accountId, { enabled: true, autoQuery: isCurrent });
 
-  if (!quota) return null;
+  if (!quota) {
+    return manualIdle ? (
+      <ManualQuotaIdle inline={inline} loading={loading} refetch={refetch} />
+    ) : null;
+  }
 
   if (!quota.success) {
     return inline ? (
