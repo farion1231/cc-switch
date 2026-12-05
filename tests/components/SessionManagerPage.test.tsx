@@ -8,6 +8,8 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "i18next";
+import zh from "@/i18n/locales/zh.json";
 import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
 import { UNKNOWN_PROJECT_DIR_KEY } from "@/components/sessions/utils";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
@@ -154,6 +156,13 @@ const setupZetaSession = (word = "zeta") => {
 
 describe("SessionManagerPage", () => {
   beforeEach(() => {
+    i18n.addResourceBundle(
+      "zh",
+      "translation",
+      { desktopHistory: zh.desktopHistory },
+      true,
+      true,
+    );
     // 固定在本地时间的中午：会话时间都是「现在往前几小时」，凌晨跑时会跨到昨天，
     // 「按时间」分组就不稳定。只假 Date 且照常走时，计时器保持真实。
     vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
@@ -666,12 +675,39 @@ describe("SessionManagerPage", () => {
   });
 
   it("shows the Claude Desktop note when coming from Claude Desktop", async () => {
+    platform.mac = true;
     renderPage("claude", { fromApp: "claude-desktop" });
     expect(
       await screen.findByText(
-        "Claude Desktop 没有单独的会话记录，这里显示 Claude Code 的会话。",
+        "这里显示 Claude Code 的会话文件。打开 Desktop 历史可按账号和归档状态查看记录。",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Desktop 历史" })).toBeEnabled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "会话的更多操作" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", { name: "Desktop 历史" }),
+    ).toBeEnabled();
+  });
+
+  it("hides Desktop history entry points on unsupported platforms", async () => {
+    renderPage("claude", { fromApp: "claude-desktop" });
+    await screen.findByText("Claude Session");
+    expect(screen.queryByText(/打开 Desktop 历史/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Desktop 历史" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "会话的更多操作" }),
+    );
+    const menu = await screen.findByRole("menu");
+    expect(
+      within(menu).queryByRole("menuitem", { name: "Desktop 历史" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(menu).getByRole("menuitem", { name: /会话记录在哪里/ }),
+    ).toBeEnabled();
   });
 
   it("filters by search and offers to clear an empty search", async () => {
