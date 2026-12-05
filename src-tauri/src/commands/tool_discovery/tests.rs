@@ -804,14 +804,18 @@ mod anchored_upgrade {
     fn parse_login_shell_env_extracts_toolchain_vars_after_marker() {
         let raw = format!(
             "PATH=/stale/bin\nVP_HOME=/stale\n{LOGIN_ENV_MARKER}\
-             PATH=/usr/bin\0VP_HOME=/Users/me/.vite-plus\0XDG_DATA_HOME=relative\0\
+             PATH=/usr/bin\0VP_HOME=/Users/me/.vite-plus\0PNPM_HOME=/Users/me/Library/pnpm\0\
+             PNPM_HOME=relative\0XDG_DATA_HOME=relative\0\
              OTHER=value\nVP_HOME=/wrong/home\0NPM_CONFIG_REGISTRY=https://example.org\0"
         );
         let parsed = parse_login_shell_env_output(&raw).unwrap();
         assert_eq!(parsed.path.as_deref(), Some("/usr/bin"));
         assert_eq!(
             parsed.vars,
-            [("VP_HOME".to_owned(), "/Users/me/.vite-plus".to_owned())]
+            [
+                ("VP_HOME".to_owned(), "/Users/me/.vite-plus".to_owned()),
+                ("PNPM_HOME".to_owned(), "/Users/me/Library/pnpm".to_owned()),
+            ]
         );
         assert!(parse_login_shell_env_output("PATH=/stale/bin").is_none());
     }
@@ -1399,5 +1403,51 @@ fn opencode_desktop_sidecar_needs_the_gui_layout() {
     assert_eq!(
         infer_install_source_for_tool("opencode", &unrelated, &unrelated),
         "system"
+    );
+}
+
+#[test]
+fn npm_prefix_for_paths_handles_case_insensitive_windows_shim_and_non_canonical_real() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // Non-canonical `real` path (via `.` segment) still matches canonicalized `package_dir`.
+    let posix_prefix = dir.path().join("posix");
+    let posix_pkg = posix_prefix.join("lib/node_modules/@openai/codex");
+    std::fs::create_dir_all(posix_prefix.join("bin")).unwrap();
+    std::fs::create_dir_all(&posix_pkg).unwrap();
+    std::fs::write(
+        posix_pkg.join("package.json"),
+        r#"{"name":"@openai/codex"}"#,
+    )
+    .unwrap();
+    let posix_bin = posix_prefix.join("bin/codex");
+    let posix_js = posix_pkg.join("codex.js");
+    std::fs::write(&posix_bin, "#!/bin/sh\n").unwrap();
+    std::fs::write(&posix_js, "// js").unwrap();
+    let non_canonical_real = posix_pkg.join(".").join("codex.js");
+    assert_eq!(
+        tool_uninstall::npm_prefix_for_paths(
+            "codex",
+            &posix_bin.to_string_lossy(),
+            &non_canonical_real,
+            false,
+        ),
+        Some(("@openai/codex", posix_prefix))
+    );
+
+    // Case-insensitive scoped package path in Windows `.cmd` shim.
+    let win_prefix = dir.path().join("win");
+    let win_pkg = win_prefix.join("node_modules/@openai/codex");
+    std::fs::create_dir_all(&win_pkg).unwrap();
+    std::fs::write(win_pkg.join("package.json"), r#"{"name":"@openai/codex"}"#).unwrap();
+    let win_cmd = win_prefix.join("codex.cmd");
+    std::fs::write(
+        &win_cmd,
+        "@\"%~dp0\\NODE_MODULES\\@OpenAI\\Codex\\bin\\codex.js\" %*\r\n",
+    )
+    .unwrap();
+    assert_eq!(
+        tool_uninstall::npm_prefix_for_paths("codex", &win_cmd.to_string_lossy(), &win_cmd, true,),
+        Some(("@openai/codex", win_prefix))
     );
 }

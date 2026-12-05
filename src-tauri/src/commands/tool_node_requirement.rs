@@ -65,17 +65,43 @@ pub(super) async fn ensure_update_node(tool: &str) -> Result<(), String> {
     }
 }
 
+/// 判断一处安装是否由 Node（npm / pnpm）管理，而非原生二进制、Homebrew 或 Bun。
+/// Windows 上的 npm / pnpm 全局入口是 `.cmd` 脚本而非软链，canonicalize 后真身不含
+/// `/node_modules/`，因此需要结合 npm 包归属或 pnpm shim 内容识别。
+fn is_node_managed_install(tool: &str, inst: &ToolInstallation) -> bool {
+    if inst.source == "bun" {
+        return false;
+    }
+    let real = inst.real.to_string_lossy();
+    #[cfg(not(target_os = "windows"))]
+    if is_brew_managed_path(&real) {
+        return false;
+    }
+    if real.replace('\\', "/").contains("/node_modules/") {
+        return true;
+    }
+    if tool_uninstall::npm_prefix(tool, inst).is_some() {
+        return true;
+    }
+    if inst.source == "pnpm" {
+        let launcher = Path::new(&inst.path);
+        return !is_native_executable(launcher)
+            && std::fs::read_to_string(launcher).is_ok_and(|script| {
+                script
+                    .replace('\\', "/")
+                    .to_ascii_lowercase()
+                    .contains("node_modules/")
+            });
+    }
+    false
+}
+
 /// 升级默认那处时用到的 node 版本：与锚定升级同源，先找安装旁边的 node，再按 PATH 找。
 /// 默认那处不由 node 运行（原生二进制、Homebrew 管、bun）时返回 None。
 fn update_node_version(tool: &str) -> Option<String> {
     let installs = enumerate_tool_installations(tool);
     let inst = default_install(&installs)?;
-    let real = inst.real.to_string_lossy();
-    if !real.replace('\\', "/").contains("/node_modules/") || inst.source == "bun" {
-        return None;
-    }
-    #[cfg(not(target_os = "windows"))]
-    if is_brew_managed_path(&real) {
+    if !is_node_managed_install(tool, inst) {
         return None;
     }
 
@@ -98,6 +124,8 @@ fn update_node_version(tool: &str) -> Option<String> {
         .ok()
         .flatten()?,
     };
+    #[cfg(target_os = "windows")]
+    let node = windows_shell_compatible_path(&node);
     let dir = node.parent()?;
     #[cfg(not(target_os = "windows"))]
     let path = prepend_search_dir_to_path(dir, &effective_path_os().unwrap_or_default());
@@ -303,5 +331,109 @@ mod tests {
         // 一侧认不出、另一侧满足时仍算满足。
         assert_eq!(node_range_satisfied("lts/* || >=18", "20.0.0"), Some(true));
         assert_eq!(node_range_satisfied(">=20", "not-a-version"), None);
+    }
+
+    #[test]
+    fn node_managed_install_detection_handles_shims_and_native_binaries() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // 1. Windows npm global `.cmd` shim (real is the `.cmd` itself, no `/node_modules/` in real).
+        let npm_prefix = dir.path().join("AppData/Roaming/npm");
+        let pkg_dir = npm_prefix.join("node_modules/@openai/codex");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::write(pkg_dir.join("package.json"), r#"{"name":"@openai/codex"}"#).unwrap();
+        let npm_cmd = npm_prefix.join("codex.cmd");
+        std::fs::write(
+            &npm_cmd,
+            "@\"%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n",
+        )
+        .unwrap();
+        let npm_inst = ToolInstallation {
+            path: npm_cmd.to_string_lossy().into_owned(),
+            real: std::fs::canonicalize(&npm_cmd).unwrap(),
+            version: Some("1.0.0".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "system".into(),
+            is_path_default: true,
+        };
+        assert_eq!(
+            is_node_managed_install("codex", &npm_inst),
+            cfg!(target_os = "windows")
+        );
+
+        // 2. pnpm global `.cmd` / wrapper script referencing `node_modules/`.
+        let pnpm_dir = dir.path().join("pnpm");
+        std::fs::create_dir_all(&pnpm_dir).unwrap();
+        let pnpm_shim = pnpm_dir.join("codex.cmd");
+        std::fs::write(
+            &pnpm_shim,
+            "@\"%~dp0\\global\\5\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n",
+        )
+        .unwrap();
+        let pnpm_inst = ToolInstallation {
+            path: pnpm_shim.to_string_lossy().into_owned(),
+            real: std::fs::canonicalize(&pnpm_shim).unwrap(),
+            version: Some("1.0.0".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "pnpm".into(),
+            is_path_default: true,
+        };
+        assert!(is_node_managed_install("codex", &pnpm_inst));
+
+        // 3. Native PE binary (e.g. Scoop/standalone) must not be treated as Node-managed.
+        let native = npm_prefix.join("codex.exe");
+        std::fs::write(&native, b"MZ\x90\x00").unwrap();
+        let native_inst = ToolInstallation {
+            path: native.to_string_lossy().into_owned(),
+            real: std::fs::canonicalize(&native).unwrap(),
+            version: Some("1.0.0".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "system".into(),
+            is_path_default: true,
+        };
+        assert!(!is_node_managed_install("codex", &native_inst));
+
+        // 4. Bun install must be excluded even when real path contains `/node_modules/`.
+        let bun_target = dir
+            .path()
+            .join(".bun/install/global/node_modules/@openai/codex/bin/codex.js");
+        std::fs::create_dir_all(bun_target.parent().unwrap()).unwrap();
+        std::fs::write(&bun_target, "// js").unwrap();
+        let bun_inst = ToolInstallation {
+            path: dir
+                .path()
+                .join(".bun/bin/codex")
+                .to_string_lossy()
+                .into_owned(),
+            real: bun_target,
+            version: Some("1.0.0".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "bun".into(),
+            is_path_default: true,
+        };
+        assert!(!is_node_managed_install("codex", &bun_inst));
+
+        // 5. Unrelated `.cmd` script without `node_modules` must be excluded.
+        let unrelated = pnpm_dir.join("unrelated.cmd");
+        std::fs::write(&unrelated, "@echo off\r\n").unwrap();
+        let unrelated_inst = ToolInstallation {
+            path: unrelated.to_string_lossy().into_owned(),
+            real: unrelated.clone(),
+            version: Some("1.0.0".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "pnpm".into(),
+            is_path_default: true,
+        };
+        assert!(!is_node_managed_install("codex", &unrelated_inst));
     }
 }
