@@ -480,12 +480,16 @@ describe("CodebuddyProviderForm", () => {
         screen.queryByLabelText("providerForm.apiEndpoint"),
       ).not.toBeInTheDocument();
       expect(screen.queryByLabelText("API Key")).not.toBeInTheDocument();
-      const alice = await screen.findByRole("radio", { name: /alice/ });
-      await waitFor(() =>
-        expect(alice).toHaveAttribute("aria-checked", "true"),
-      );
-      expect(screen.getByLabelText("provider.name")).toHaveValue("alice");
-      expect(screen.getByText("CodeBuddy 在用")).toBeInTheDocument();
+      // Account selection, form registration and live-account status can
+      // settle in different renders. Wait for all visible results together.
+      await waitFor(() => {
+        expect(screen.getByRole("radio", { name: /alice/ })).toHaveAttribute(
+          "aria-checked",
+          "true",
+        );
+        expect(screen.getByLabelText("provider.name")).toHaveValue("alice");
+        expect(screen.getByText("CodeBuddy 在用")).toBeInTheDocument();
+      });
 
       // 换成 bob，名字跟着换
       fireEvent.click(screen.getByRole("radio", { name: /bob/ }));

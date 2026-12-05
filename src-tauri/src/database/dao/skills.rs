@@ -262,6 +262,21 @@ impl Database {
         Ok(())
     }
 
+    /// Discovery runs before saving. Preserve a source added concurrently.
+    pub fn insert_skill_repo(&self, repo: &SkillRepo) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        let inserted = conn.execute(
+            "INSERT INTO skill_repos (owner, name, branch, enabled, host)
+             SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS
+             (SELECT 1 FROM skill_repos WHERE owner = ?1 COLLATE NOCASE AND name = ?2 COLLATE NOCASE)",
+            params![repo.owner, repo.name, repo.branch, repo.enabled, repo.host],
+        ).map_err(|e| AppError::Database(e.to_string()))?;
+        if inserted == 0 {
+            return Err(AppError::Database("Repository already exists".into()));
+        }
+        Ok(())
+    }
+
     /// 当仓库配置分支仍为发现启动时的哨兵值（空串或 HEAD）且同主机/仍启用时，回写解析出的真实分支。
     pub fn update_skill_repo_branch(
         &self,
