@@ -1202,8 +1202,8 @@ fn parse_login_shell_env_output(raw: &str) -> Option<LoginShellEnv> {
         }
         match key {
             "PATH" => env.path = Some(value.to_owned()),
-            "VP_HOME" | "VP_BIN_DIR" | "VP_DATA_DIR" | "VP_CACHE_DIR" | "XDG_DATA_HOME"
-            | "XDG_CONFIG_HOME" | "XDG_CACHE_HOME" | "XDG_STATE_HOME" => {
+            "PNPM_HOME" | "VP_HOME" | "VP_BIN_DIR" | "VP_DATA_DIR" | "VP_CACHE_DIR"
+            | "XDG_DATA_HOME" | "XDG_CONFIG_HOME" | "XDG_CACHE_HOME" | "XDG_STATE_HOME" => {
                 env.vars.push((key.to_owned(), value.to_owned()));
             }
             _ => {}

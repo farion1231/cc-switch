@@ -885,21 +885,17 @@ pub(super) fn is_pi_managed_install(entry: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 含空格才用 POSIX 单引号包一层,否则保持裸路径——命令展示更干净。
-/// claude / brew / volta / bun / npm 五个锚定分支共用,避免"含空格"判定漂移。
-///
-/// **仅按空格判定,不防其他 shell 元字符**(`$` / `` ` `` / `'` / `"` / `;` 等)。
-/// 调用方传入的是探测得到的可执行路径(`enumerate_tool_installations` 里来源于
-/// `Path::display()`),实际 macOS/Linux 上 home dir 名几乎不允许这类字符、
-/// npm/brew/volta/bun 也不会装到含这类字符的路径,与 diff 前内联在 npm 分支里的
-/// `if npm.contains(' ')` 实现等价。若未来要扩广,改成 `shell_single_quote` 无条件
-/// 包裹即可,但会失去"无空格时的清洁展示"。
+/// 仅由安全字符组成的路径保持简洁展示，其余路径按 POSIX 单引号字面量转义。
+/// 自定义 prefix / 包管理器路径即使不含空格，也可能包含括号、引号或 `$`。
 #[cfg(not(target_os = "windows"))]
-fn quote_path_if_spaced(p: &str) -> String {
-    if p.contains(' ') {
-        shell_single_quote(p)
-    } else {
+fn quote_path_for_shell(p: &str) -> String {
+    if !p.is_empty()
+        && p.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte))
+    {
         p.to_string()
+    } else {
+        shell_single_quote(p)
     }
 }
 
@@ -922,7 +918,7 @@ fn quote_path_if_spaced(p: &str) -> String {
 /// `!`(delayed expansion)只在 `setlocal enabledelayedexpansion` 下生效——我们
 /// .bat 头只有 `chcp 65001` 和 `@echo off`、没开,所以不需要处理。`'` 在 cmd 中无特殊意义。
 ///
-/// 镜像 POSIX `quote_path_if_spaced` 的"轻量条件包装"语义:不含任何特殊字符就保持
+/// 镜像 POSIX `quote_path_for_shell` 的"轻量条件包装"语义:不含任何特殊字符就保持
 /// 裸路径(命令展示更干净),否则用 `win_double_quote` 包并做必要转义。
 #[cfg(target_os = "windows")]
 pub(super) fn win_quote_path_for_batch(p: &str) -> String {
@@ -1028,7 +1024,7 @@ fn anchored_npm_command(bin_path: &str, args: &str) -> Option<String> {
     Some(format!(
         "PATH={}:\"$PATH\" {} {args}",
         shell_single_quote(&dir),
-        quote_path_if_spaced(&npm)
+        quote_path_for_shell(&npm)
     ))
 }
 
@@ -1043,7 +1039,7 @@ fn npm_scripts_env_prefix(pkg: &str) -> String {
 fn anchored_official_update_command(tool: &str, bin_path: &str) -> Option<String> {
     tool_spec(tool)
         .official_update_args
-        .map(|args| format!("{} {args}", quote_path_if_spaced(bin_path)))
+        .map(|args| format!("{} {args}", quote_path_for_shell(bin_path)))
 }
 
 #[cfg(target_os = "windows")]
@@ -1227,11 +1223,11 @@ where
     if dir.is_empty() {
         return None;
     }
-    let prefix_quoted = quote_path_if_spaced(&prefix.to_string_lossy());
+    let prefix_quoted = quote_path_for_shell(&prefix.to_string_lossy());
     let npm_cmd = format!(
         "PATH={}:\"$PATH\" {}",
         shell_single_quote(&dir),
-        quote_path_if_spaced(&npm)
+        quote_path_for_shell(&npm)
     );
     Some(format!(
         "{npm_cmd} uninstall -g --prefix {prefix_quoted} {pkg} || true; {npm_cmd} i -g --prefix {prefix_quoted} {pkg}@latest"
@@ -1258,12 +1254,12 @@ fn package_manager_anchored_command_from_paths(
         let brew = sibling_bin(bin_path, "brew")?;
         return Some(format!(
             "{} upgrade --cask {cask}",
-            quote_path_if_spaced(&brew)
+            quote_path_for_shell(&brew)
         ));
     }
     if let Some(formula) = brew_formula_from_path(real_target) {
         let brew = sibling_bin(bin_path, "brew")?;
-        return Some(format!("{} upgrade {formula}", quote_path_if_spaced(&brew)));
+        return Some(format!("{} upgrade {formula}", quote_path_for_shell(&brew)));
     }
     let NpmPackage {
         name: pkg,
@@ -1277,13 +1273,13 @@ fn package_manager_anchored_command_from_paths(
     match source {
         "volta" => {
             let volta = sibling_bin(bin_path, "volta")?;
-            return Some(format!("{} install {pkg}", quote_path_if_spaced(&volta)));
+            return Some(format!("{} install {pkg}", quote_path_for_shell(&volta)));
         }
         "bun" => {
             let bun = sibling_bin(bin_path, "bun")?;
             return Some(format!(
                 "{} add -g {pkg}@latest",
-                quote_path_if_spaced(&bun)
+                quote_path_for_shell(&bun)
             ));
         }
         // 自带同级 npm 的 node 管理器：落到下面锚定到那处的 npm。
@@ -1319,18 +1315,34 @@ where
         if is_native_executable(Path::new(&inst.path)) {
             return None;
         }
-        let NpmPackage { name: pkg, .. } = npm_package_for_install(tool, &inst.path, &real)?;
+        // POSIX pnpm 的入口是普通脚本，canonicalize 后仍是 shim 本身。
+        // 自升级失败时仍须保留 2.x 包归属，不能回退安装会覆盖入口的 opencode-ai。
+        let package = if tool == "opencode"
+            && (inst.version.as_deref().is_some_and(is_opencode_v2_version)
+                || std::fs::read_to_string(&inst.path)
+                    .is_ok_and(|shim| mentions_opencode_v2_package(&shim)))
+        {
+            OPENCODE_V2_NPM
+        } else {
+            npm_package_for_install(tool, &inst.path, &real)?
+        };
+        let pkg = package.name;
         let pnpm = sibling_bin(&inst.path, "pnpm")
             .filter(|p| Path::new(p).is_file())
             .or_else(|| resolve_manager("pnpm"))?;
         let dir = parent_dir(&pnpm);
+        let bin_dir = Path::new(&inst.path).parent()?.to_string_lossy();
         if dir.is_empty() {
             return None;
         }
+        // GUI 可能没有 PNPM_HOME；明确写回当前入口目录，并满足 pnpm 对该目录在 PATH
+        // 中的要求。包目录仍由 pnpm 配置和恢复的登录 shell PNPM_HOME 决定。
         return Some(format!(
-            "PATH={}:\"$PATH\" {} add -g {pkg}@latest",
+            "PATH={}:{}:\"$PATH\" {} add -g --global-bin-dir {} {pkg}@latest",
             shell_single_quote(&dir),
-            quote_path_if_spaced(&pnpm)
+            shell_single_quote(&bin_dir),
+            quote_path_for_shell(&pnpm),
+            quote_path_for_shell(&bin_dir)
         ));
     }
     let (pkg_name, prefix) = tool_uninstall::npm_prefix(tool, inst)?;
@@ -1348,8 +1360,8 @@ where
     Some(format!(
         "PATH={}:\"$PATH\" {} i -g --prefix {} {pkg}@latest{install_args}",
         shell_single_quote(&dir),
-        quote_path_if_spaced(&npm),
-        quote_path_if_spaced(&prefix.to_string_lossy())
+        quote_path_for_shell(&npm),
+        quote_path_for_shell(&prefix.to_string_lossy())
     ))
 }
 
@@ -2834,6 +2846,179 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     mod posix {
         use super::super::*;
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        fn executable(path: &Path, body: &str) {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        fn installation(path: &Path, version: Option<&str>) -> ToolInstallation {
+            ToolInstallation {
+                path: path.to_string_lossy().into_owned(),
+                real: std::fs::canonicalize(path).unwrap(),
+                version: version.map(str::to_owned),
+                runnable: version.is_some(),
+                error: None,
+                exited_with_error: version.is_none(),
+                source: infer_install_source(path).into(),
+                is_path_default: true,
+            }
+        }
+
+        #[test]
+        fn pnpm_opencode_fallback_preserves_package_line() {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = dir.path().join("pnpm");
+            let launcher = bin.join("opencode");
+            executable(&bin.join("pnpm"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n");
+            for (version, reference, package) in [
+                (
+                    Some("1.2.3"),
+                    "node_modules/opencode-ai/bin/opencode",
+                    "opencode-ai",
+                ),
+                (Some("2.0.0"), "", "@opencode/cli"),
+                (
+                    None,
+                    "node_modules/@opencode/cli/bin/opencode",
+                    "@opencode/cli",
+                ),
+            ] {
+                // A real pnpm shim stays a regular file after canonicalize. Force self-update
+                // to fail so the test executes the package-manager fallback, not only its text.
+                executable(&launcher, &format!("#!/bin/sh\n# {reference}\nexit 1\n"));
+                let command =
+                    installs_anchored_command("opencode", &[installation(&launcher, version)])
+                        .unwrap();
+                let output = Command::new("bash")
+                    .args(["-c", &command])
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{command}: {output:?}");
+                assert_eq!(
+                    String::from_utf8(output.stdout).unwrap(),
+                    format!(
+                        "add\n-g\n--global-bin-dir\n{}\n{package}@latest\n",
+                        bin.display()
+                    ),
+                    "{command}",
+                );
+            }
+        }
+
+        #[test]
+        fn pnpm_anchor_supplies_bin_dir_without_pnpm_home() {
+            let dir = tempfile::tempdir().unwrap();
+            let manager = dir.path().join("manager(custom)/pnpm");
+            executable(
+                &manager,
+                r#"#!/bin/sh
+set -eu
+test -z "${PNPM_HOME:-}"
+test "$1" = add
+test "$2" = -g
+test "$3" = --global-bin-dir
+test "$4" = "$CC_SWITCH_EXPECTED_PNPM_BIN"
+case ":$PATH:" in
+  *":$CC_SWITCH_EXPECTED_PNPM_BIN:"*) ;;
+  *) exit 41 ;;
+esac
+printf '%s\n' "$@"
+"#,
+            );
+            // pnpm 10 places launchers directly under PNPM_HOME; newer layouts use bin/.
+            for layout in ["pnpm", "pnpm/bin"] {
+                let bin = dir.path().join(layout);
+                let launcher = bin.join("codex");
+                executable(&launcher, "#!/bin/sh\nexit 0\n");
+                let command = package_manager_anchored_command_for_install_with_resolver(
+                    "codex",
+                    &installation(&launcher, Some("1.0.0")),
+                    |name| (name == "pnpm").then(|| manager.to_string_lossy().into_owned()),
+                )
+                .unwrap();
+                let output = Command::new("/bin/bash")
+                    .args(["-c", &command])
+                    .env_remove("PNPM_HOME")
+                    .env("PATH", "/usr/bin:/bin")
+                    .env("CC_SWITCH_EXPECTED_PNPM_BIN", &bin)
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{command}: {output:?}");
+                assert_eq!(
+                    String::from_utf8(output.stdout).unwrap(),
+                    format!(
+                        "add\n-g\n--global-bin-dir\n{}\n@openai/codex@latest\n",
+                        bin.display()
+                    ),
+                );
+            }
+        }
+
+        #[test]
+        fn npm_upgrade_and_repair_preserve_literal_paths() {
+            let dir = tempfile::tempdir().unwrap();
+            let manager = dir.path().join("manager(custom)$HOME/npm");
+            // A failed uninstall must still be followed by the repair install.
+            executable(
+                &manager,
+                "#!/bin/sh\nprintf '%s\\n' \"$@\"\n[ \"$1\" != uninstall ]\n",
+            );
+            for name in [
+                "npm(custom)",
+                "npm'quoted",
+                "npm$HOME",
+                "npm;false",
+                "npm`false`",
+                "npm[glob]",
+            ] {
+                let prefix = dir.path().join(name);
+                let package = prefix.join("lib/node_modules/@openai/codex");
+                std::fs::create_dir_all(prefix.join("bin")).unwrap();
+                std::fs::create_dir_all(&package).unwrap();
+                std::fs::write(package.join("package.json"), r#"{"name":"@openai/codex"}"#)
+                    .unwrap();
+                executable(&package.join("codex.js"), "#!/bin/sh\nexit 0\n");
+                let launcher = prefix.join("bin/codex");
+                std::os::unix::fs::symlink(package.join("codex.js"), &launcher).unwrap();
+                let inst = installation(&launcher, Some("1.0.0"));
+                let resolve =
+                    |name: &str| (name == "npm").then(|| manager.to_string_lossy().into_owned());
+                let upgrade = package_manager_anchored_command_for_install_with_resolver(
+                    "codex", &inst, resolve,
+                )
+                .unwrap();
+                let repair = codex_repair_command_with_resolver(
+                    &inst.path,
+                    &inst.real.to_string_lossy(),
+                    resolve,
+                )
+                .unwrap();
+                let install_args = format!(
+                    "i\n-g\n--prefix\n{}\n@openai/codex@latest\n",
+                    prefix.display()
+                );
+                let repair_args = format!(
+                    "uninstall\n-g\n--prefix\n{}\n@openai/codex\n{install_args}",
+                    prefix.display()
+                );
+                for (command, expected) in [(upgrade, &install_args), (repair, &repair_args)] {
+                    let output = Command::new("bash")
+                        .args(["-c", &format!("set -e\n{command}")])
+                        .output()
+                        .unwrap();
+                    assert!(output.status.success(), "{command}: {output:?}");
+                    assert_eq!(
+                        &String::from_utf8(output.stdout).unwrap(),
+                        expected,
+                        "{command}"
+                    );
+                }
+            }
+        }
 
         #[test]
         fn posix_install_anchoring_supports_pnpm_and_system_npm_prefix() {
@@ -2867,9 +3052,11 @@ mod tests {
                 .as_deref(),
                 Some(
                     format!(
-                        "PATH={}:\"$PATH\" {} add -g @openai/codex@latest",
+                        "PATH={}:{}:\"$PATH\" {} add -g --global-bin-dir {} @openai/codex@latest",
                         shell_single_quote(&brew_bin.to_string_lossy()),
-                        quote_path_if_spaced(&brew_pnpm.to_string_lossy())
+                        shell_single_quote(&pnpm_bin.to_string_lossy()),
+                        quote_path_for_shell(&brew_pnpm.to_string_lossy()),
+                        quote_path_for_shell(&pnpm_bin.to_string_lossy())
                     )
                     .as_str()
                 )
@@ -2885,9 +3072,11 @@ mod tests {
                 .as_deref(),
                 Some(
                     format!(
-                        "PATH={}:\"$PATH\" {} add -g @openai/codex@latest",
+                        "PATH={}:{}:\"$PATH\" {} add -g --global-bin-dir {} @openai/codex@latest",
                         shell_single_quote(&pnpm_bin.to_string_lossy()),
-                        quote_path_if_spaced(&sibling_pnpm.to_string_lossy())
+                        shell_single_quote(&pnpm_bin.to_string_lossy()),
+                        quote_path_for_shell(&sibling_pnpm.to_string_lossy()),
+                        quote_path_for_shell(&pnpm_bin.to_string_lossy())
                     )
                     .as_str()
                 )
@@ -2929,8 +3118,8 @@ mod tests {
                     format!(
                         "PATH={}:\"$PATH\" {} i -g --prefix {} @openai/codex@latest",
                         shell_single_quote(&sys_npm_dir.to_string_lossy()),
-                        quote_path_if_spaced(&sys_npm.to_string_lossy()),
-                        quote_path_if_spaced(&prefix.to_string_lossy())
+                        quote_path_for_shell(&sys_npm.to_string_lossy()),
+                        quote_path_for_shell(&prefix.to_string_lossy())
                     )
                     .as_str()
                 )

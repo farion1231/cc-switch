@@ -804,14 +804,18 @@ mod anchored_upgrade {
     fn parse_login_shell_env_extracts_toolchain_vars_after_marker() {
         let raw = format!(
             "PATH=/stale/bin\nVP_HOME=/stale\n{LOGIN_ENV_MARKER}\
-             PATH=/usr/bin\0VP_HOME=/Users/me/.vite-plus\0XDG_DATA_HOME=relative\0\
+             PATH=/usr/bin\0VP_HOME=/Users/me/.vite-plus\0PNPM_HOME=/Users/me/Library/pnpm\0\
+             PNPM_HOME=relative\0XDG_DATA_HOME=relative\0\
              OTHER=value\nVP_HOME=/wrong/home\0NPM_CONFIG_REGISTRY=https://example.org\0"
         );
         let parsed = parse_login_shell_env_output(&raw).unwrap();
         assert_eq!(parsed.path.as_deref(), Some("/usr/bin"));
         assert_eq!(
             parsed.vars,
-            [("VP_HOME".to_owned(), "/Users/me/.vite-plus".to_owned())]
+            [
+                ("VP_HOME".to_owned(), "/Users/me/.vite-plus".to_owned()),
+                ("PNPM_HOME".to_owned(), "/Users/me/Library/pnpm".to_owned()),
+            ]
         );
         assert!(parse_login_shell_env_output("PATH=/stale/bin").is_none());
     }
