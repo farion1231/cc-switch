@@ -1,7 +1,7 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { AppId } from "@/lib/api/types";
 import type { UsageResult } from "@/types";
-import type { SubscriptionQuota } from "@/types/subscription";
+import type { AgyAccountQuota, SubscriptionQuota } from "@/types/subscription";
 import { usageKeys } from "@/lib/query/usage";
 import { subscriptionKeys } from "@/lib/query/subscription";
 import { useTauriEvent } from "./useTauriEvent";
@@ -17,7 +17,36 @@ type UsageCacheUpdatedPayload =
       kind: "subscription";
       appType: AppId;
       data: SubscriptionQuota;
+    }
+  | {
+      kind: "agy_account";
+      accountId: string;
+      data: AgyAccountQuota;
     };
+
+function setQuotaIfNewer<T extends SubscriptionQuota>(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  data: T,
+) {
+  const queriedAt = data.queriedAt;
+  if (
+    typeof queriedAt !== "number" ||
+    !Number.isFinite(queriedAt) ||
+    queriedAt <= 0
+  ) {
+    return;
+  }
+  const existing = queryClient.getQueryState<T>(queryKey);
+  const existingAt = Math.max(
+    existing?.data?.queriedAt ?? existing?.dataUpdatedAt ?? 0,
+    existing?.errorUpdatedAt ?? 0,
+  );
+  if (queriedAt <= existingAt) {
+    return;
+  }
+  queryClient.setQueryData<T>(queryKey, data, { updatedAt: queriedAt });
+}
 
 /**
  * 后端 `UsageCache` 写入后会 emit `usage-cache-updated`，本 hook 把 payload 同步到
@@ -34,8 +63,16 @@ export function useUsageCacheBridge() {
         payload.data,
       );
     } else if (payload.kind === "subscription") {
-      queryClient.setQueryData<SubscriptionQuota>(
-        subscriptionKeys.quota(payload.appType),
+      const key = subscriptionKeys.quota(payload.appType);
+      if (payload.appType === "agy" && payload.data.success) {
+        setQuotaIfNewer(queryClient, key, payload.data);
+      } else {
+        queryClient.setQueryData<SubscriptionQuota>(key, payload.data);
+      }
+    } else if (payload.kind === "agy_account" && payload.data.success) {
+      setQuotaIfNewer(
+        queryClient,
+        ["agy_oauth", "quota", payload.accountId],
         payload.data,
       );
     }

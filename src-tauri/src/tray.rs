@@ -4218,11 +4218,11 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
                             Err(e) => Err(e),
                         }
                     }
-                    TrayUsageSource::Subscription => {
-                        crate::commands::get_subscription_quota(app_clone, state, app_str)
-                            .await
-                            .map(|_| ())
-                    }
+                    TrayUsageSource::Subscription => crate::commands::get_subscription_quota(
+                        app_clone, state, app_str, None, None,
+                    )
+                    .await
+                    .map(|_| ()),
                     TrayUsageSource::Script => crate::commands::queryProviderUsage(
                         app_clone,
                         state,

@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import {
+  notifyManager,
   queryOptions,
   useQuery,
   useQueryClient,
@@ -44,24 +45,23 @@ export const agyAuthStatusQuery = queryOptions<ManagedAuthStatus>({
   refetchOnWindowFocus: "always",
 });
 
-function resetAgyNotFoundQuotas(queryClient: QueryClient) {
-  // 清掉之前作为非当前号缓存的 not_found：使用 resetQueries 而非 removeQueries，
-  // 保留 Query 实例与仍在观察的组件（如自动模式下的绑号官方卡）的订阅连接，
-  // 同时把 data 重置为 undefined，便于紧接着的 invalidateQueries 正常重查或进入 manualIdle。
-  return queryClient.resetQueries({
-    queryKey: ["agy_oauth", "quota"],
-    predicate: (query) =>
-      (query.state.data as SubscriptionQuota | undefined)?.credentialStatus ===
-      "not_found",
-  });
-}
-
 export async function invalidateAgyQuotaCaches(
   queryClient: QueryClient,
   currentAccountId?: string | null,
 ) {
-  await resetAgyNotFoundQuotas(queryClient);
-  const tasks: Promise<void>[] = [
+  // 保留观察者并清掉 not_found，只在下面按最新登录状态决定重查哪个账号。
+  notifyManager.batch(() => {
+    const queries = queryClient.getQueryCache().findAll({
+      queryKey: ["agy_oauth", "quota"],
+      predicate: (query) =>
+        (query.state.data as SubscriptionQuota | undefined)
+          ?.credentialStatus === "not_found",
+    });
+    for (const query of queries) {
+      query.reset();
+    }
+  });
+  const tasks = [
     queryClient.invalidateQueries({ queryKey: subscriptionKeys.quota("agy") }),
     queryClient.invalidateQueries({ queryKey: ["agy_oauth", "last_quota"] }),
   ];
@@ -97,10 +97,6 @@ export async function invalidateAgyLoginCaches(
   queryClient: QueryClient,
   options?: { awaitQuota?: boolean },
 ) {
-  const awaitQuota = options?.awaitQuota ?? true;
-  if (awaitQuota) {
-    await resetAgyNotFoundQuotas(queryClient);
-  }
   // 先刷新当前登录号，再按最新的当前号失效额度缓存。
   await queryClient.invalidateQueries({
     queryKey: agyAuthStatusQuery.queryKey,
@@ -116,7 +112,7 @@ export async function invalidateAgyLoginCaches(
     queryClient,
     currentAccountId,
   );
-  if (awaitQuota) {
+  if (options?.awaitQuota !== false) {
     await quotaInvalidation;
   } else {
     void quotaInvalidation.catch(() => undefined);
@@ -228,7 +224,7 @@ export async function invalidateManagedAuthQuotaCaches(
         queryKey: agyAuthStatusQuery.queryKey,
       });
     } else {
-      await invalidateAgyLoginCaches(queryClient);
+      await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
     }
     return;
   }
@@ -381,27 +377,78 @@ function autoRefetch(
   };
 }
 
+function agyAutoReuseSecs(
+  autoQuery: boolean,
+  autoQueryIntervalMinutes: number,
+): number | undefined {
+  if (!autoQuery || autoQueryIntervalMinutes <= 0) return undefined;
+  const secs = Math.round(Math.max(autoQueryIntervalMinutes, 1) * 60);
+  return secs < REFETCH_INTERVAL / 1000 ? secs : undefined;
+}
+
+function agyQuotaStaleTime(
+  maxAge: number,
+  {
+    data,
+    dataUpdatedAt,
+  }: { data: SubscriptionQuota | undefined; dataUpdatedAt: number },
+) {
+  const queriedAt = data?.queriedAt;
+  // IPC can return a cached snapshot whose quota is older than the response.
+  return queriedAt && queriedAt < dataUpdatedAt
+    ? Math.max(0, maxAge - (dataUpdatedAt - queriedAt))
+    : maxAge;
+}
+
 export function useSubscriptionQuota(
   appId: AppId,
   enabled: boolean,
   autoQuery = false,
   autoQueryIntervalMinutes = 5,
 ) {
+  const force = useRef(false);
+  const queryClient = useQueryClient();
+  const queryKey = subscriptionKeys.quota(appId);
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
+  const maxAgeSecs =
+    appId === "agy"
+      ? agyAutoReuseSecs(autoAllowed && autoQuery, autoQueryIntervalMinutes)
+      : undefined;
+  const staleMs =
+    autoQueryIntervalMinutes > 0
+      ? Math.max(autoQueryIntervalMinutes, 1) * 60 * 1000
+      : REFETCH_INTERVAL;
   const query = useQuery({
-    queryKey: subscriptionKeys.quota(appId),
-    queryFn: () => subscriptionApi.getQuota(appId),
+    queryKey,
+    queryFn: () => {
+      if (force.current) {
+        force.current = false;
+        return subscriptionApi.getQuota(appId, { force: true });
+      }
+      return maxAgeSecs === undefined
+        ? subscriptionApi.getQuota(appId)
+        : subscriptionApi.getQuota(appId, { maxAgeSecs });
+    },
     enabled: autoAllowed && enabled && appHas(appId, "officialSubscription"),
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime:
-      autoQueryIntervalMinutes > 0
-        ? Math.max(autoQueryIntervalMinutes, 1) * 60 * 1000
-        : REFETCH_INTERVAL,
+      appId === "agy"
+        ? ({ state }) => agyQuotaStaleTime(staleMs, state)
+        : staleMs,
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, appId, policy);
+  const keepLastGood = useQuotaKeepLastGood(query, appId, policy);
+  if (appId !== "agy") return keepLastGood;
+
+  const refetch: typeof query.refetch = (refetchOptions) => {
+    // An initial fetch with no data would otherwise absorb this manual refresh.
+    void queryClient.cancelQueries({ queryKey, exact: true });
+    force.current = true;
+    return query.refetch(refetchOptions);
+  };
+  return { ...keepLastGood, refetch };
 }
 
 export interface UseCodexOauthQuotaOptions {
@@ -527,31 +574,44 @@ export function useAgyAccountQuota(
     autoQueryIntervalMinutes = 5,
   } = options;
   const force = useRef(false);
+  const queryClient = useQueryClient();
+  const queryKey = ["agy_oauth", "quota", accountId] as const;
   const seenForceEpoch = useRef(agyForceRefreshEpoch);
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
+  const maxAgeSecs = agyAutoReuseSecs(
+    autoAllowed && autoQuery,
+    autoQueryIntervalMinutes,
+  );
+  const staleMs =
+    autoQueryIntervalMinutes > 0
+      ? Math.max(autoQueryIntervalMinutes, 1) * 60 * 1000
+      : REFETCH_INTERVAL;
   const query = useQuery<AgyAccountQuota>({
-    queryKey: ["agy_oauth", "quota", accountId],
+    queryKey,
     queryFn: () => {
       const skipCache =
         force.current || seenForceEpoch.current !== agyForceRefreshEpoch;
       force.current = false;
       seenForceEpoch.current = agyForceRefreshEpoch;
-      return subscriptionApi.getAgyAccountQuota(accountId, skipCache);
+      return !skipCache && maxAgeSecs !== undefined
+        ? subscriptionApi.getAgyAccountQuota(accountId, false, maxAgeSecs)
+        : subscriptionApi.getAgyAccountQuota(accountId, skipCache);
     },
     enabled: autoAllowed && enabled,
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     // 缓存里如果是之前作为非当前号拿到的 not_found，成为当前号重新挂载时立刻重查，不等 5 分钟。
-    staleTime: (current) =>
-      current.state.data?.credentialStatus === "not_found"
+    staleTime: ({ state }) =>
+      state.data?.credentialStatus === "not_found"
         ? 0
-        : REFETCH_INTERVAL,
+        : agyQuotaStaleTime(staleMs, state),
     // 每次查都要冷启动一次 agy（~7–10s，超时 30s），失败/超时不自动重试以免翻倍耗时
     retry: false,
   });
 
   const keepLastGood = useQuotaKeepLastGood(query, accountId, policy);
   const refetch: typeof query.refetch = (refetchOptions) => {
+    void queryClient.cancelQueries({ queryKey, exact: true });
     force.current = true;
     return query.refetch(refetchOptions);
   };
