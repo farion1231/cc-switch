@@ -11,6 +11,7 @@ import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ClaudeDesktopProviderForm } from "@/components/providers/forms/ClaudeDesktopProviderForm";
 import type { ProviderMeta } from "@/types";
+import { waitForOverlayTransition } from "../utils/overlayTransition";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const authState = vi.hoisted(() => ({
@@ -817,6 +818,7 @@ describe("ClaudeDesktopProviderForm", () => {
     await user.click(checkbox());
     await waitFor(() => expect(checkbox()).not.toBeChecked());
 
+    await waitForOverlayTransition();
     await openModels();
     await user.click(
       await screen.findByRole("option", { name: "claude-opus-5" }),

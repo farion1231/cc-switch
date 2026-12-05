@@ -592,6 +592,7 @@ describe("PiProviderForm model fetching", () => {
     const modelNameInput = screen.getByLabelText("pi.form.modelName");
     await waitFor(() => expect(modelNameInput).toHaveValue("Model A"));
 
+    await waitForOverlayTransition();
     await openModelMenu();
     await user.click(await screen.findByRole("option", { name: "model-b" }));
     await waitFor(() => expect(modelNameInput).toHaveValue("Model B"));
