@@ -34,6 +34,18 @@ pub enum QoderEdition {
     Cn,
 }
 
+/// WorkBuddy 的版本：国内版（`~/.workbuddy`，WorkBuddy）或国际版（`~/.workbuddy-ai`，WorkBuddy AI）。
+/// 两版的数据、账号和 MCP / Skills 目录互相独立，CC Switch 按设备设置 `workbuddyEdition` 选当前管理的那一个。
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkBuddyEdition {
+    Global,
+    #[default]
+    Cn,
+}
+
 /// 主页面显示的应用配置。缺省值与前端 `DEFAULT_VISIBLE_APPS` 一致（全部显示），
 /// 否则应用页开关显示为开、托盘却不列这个应用
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -656,6 +668,10 @@ pub struct AppSettings {
     /// （前端 `qoderEdition` 同一规则）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qoder_edition: Option<QoderEdition>,
+    /// WorkBuddy 用哪个版本。没选过时按界面语言：中文用国内版，其余用国际版
+    /// （前端 `workbuddyEdition` 同一规则）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbuddy_edition: Option<WorkBuddyEdition>,
     /// 按档的额度百分比写「剩余」还是「已用」（`"left"` / `"used"`，缺省为剩余）。卡片、
     /// 授权中心和托盘一起变；余额、Credits、重置次数不受影响（#8024）
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -706,6 +722,9 @@ pub struct AppSettings {
     pub copilot_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workbuddy_config_dir: Option<String>,
+    /// 覆盖 WorkBuddy AI（国际版）数据目录（可选）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbuddy_global_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codebuddy_config_dir: Option<String>,
     /// ZCode 配置根目录（相当于 `~/.zcode`）
@@ -863,6 +882,7 @@ impl Default for AppSettings {
             common_config_confirmed: None,
             language: None,
             qoder_edition: None,
+            workbuddy_edition: None,
             quota_display: None,
             official_quota_manual_only: false,
             visible_apps: None,
@@ -883,6 +903,7 @@ impl Default for AppSettings {
             agy_config_dir: None,
             copilot_config_dir: None,
             workbuddy_config_dir: None,
+            workbuddy_global_config_dir: None,
             codebuddy_config_dir: None,
             zcode_config_dir: None,
             qoder_config_dir: None,
@@ -1423,7 +1444,10 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::Dsh => &settings.dsh_config_dir,
         AppType::Agy => &settings.agy_config_dir,
         AppType::Copilot => &settings.copilot_config_dir,
-        AppType::WorkBuddy => &settings.workbuddy_config_dir,
+        AppType::WorkBuddy => match crate::workbuddy_config::edition_for(&settings) {
+            WorkBuddyEdition::Global => &settings.workbuddy_global_config_dir,
+            WorkBuddyEdition::Cn => &settings.workbuddy_config_dir,
+        },
         AppType::Codebuddy => &settings.codebuddy_config_dir,
         AppType::ZCode => &settings.zcode_config_dir,
         AppType::Qoder => match crate::qoder_config::edition_for(&settings) {
@@ -1440,6 +1464,16 @@ pub fn get_qoder_override_dir(edition: QoderEdition) -> Option<PathBuf> {
     let dir = match edition {
         QoderEdition::Global => &settings.qoder_config_dir,
         QoderEdition::Cn => &settings.qoder_cn_config_dir,
+    };
+    dir.as_deref().map(resolve_override_path)
+}
+
+/// 用户在设置里为指定 WorkBuddy 版本指定的数据目录（国内版 / 国际版彼此独立）。
+pub fn get_workbuddy_override_dir(edition: WorkBuddyEdition) -> Option<PathBuf> {
+    let settings = read_settings();
+    let dir = match edition {
+        WorkBuddyEdition::Global => &settings.workbuddy_global_config_dir,
+        WorkBuddyEdition::Cn => &settings.workbuddy_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }

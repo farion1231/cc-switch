@@ -111,7 +111,15 @@ beforeEach(() => {
           return {
             installedApps: installedQoderEditions.length > 0 ? ["qoder"] : [],
             qoderEditions: installedQoderEditions,
+            workbuddyEditions: [],
           };
+        }
+        if (command === "save_settings") {
+          const saved = args.settings as
+            | { qoderEdition?: QoderEdition }
+            | undefined;
+          if (saved?.qoderEdition) active = saved.qoderEdition;
+          return undefined;
         }
         if (command === "get_settings")
           return {
@@ -854,6 +862,11 @@ describe("Qoder accounts in the Authorization Center", () => {
     );
     expect(await screen.findByText("Global account")).toBeInTheDocument();
     expect(screen.queryByText("Existing account")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("save_settings", {
+        settings: expect.objectContaining({ qoderEdition: "global" }),
+      }),
+    );
   });
 
   it("shows a status error with a retry", async () => {

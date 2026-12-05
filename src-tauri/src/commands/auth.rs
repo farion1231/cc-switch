@@ -86,13 +86,14 @@ pub struct ManagedAuthDeviceCodeResponse {
     pub login_surface: Option<String>,
 }
 
-/// 授权中心本机安装探测结果：只列本机实际安装的应用及 Qoder 已安装的版本，
-/// 用于隐藏未安装应用、并让 Qoder 按实际安装的版本对齐登入点。
+/// 授权中心本机安装探测结果：只列本机实际安装的应用及 Qoder / WorkBuddy 已安装的版本，
+/// 用于隐藏未安装应用、并让双版本应用按实际安装的版本对齐登入点。
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthCenterInstallStatus {
     pub installed_apps: Vec<String>,
     pub qoder_editions: Vec<crate::qoder_config::QoderEdition>,
+    pub workbuddy_editions: Vec<crate::workbuddy_config::WorkBuddyEdition>,
 }
 
 #[tauri::command]
@@ -124,8 +125,9 @@ pub async fn get_auth_center_install_status() -> Result<AuthCenterInstallStatus,
         tokio::task::spawn_blocking(crate::claude_desktop_config::is_installed);
     let agy_desktop_task =
         tokio::task::spawn_blocking(|| crate::agy_config::desktop_status().installed);
-    let workbuddy_task =
-        tokio::task::spawn_blocking(crate::services::workbuddy_account::workbuddy_installed);
+    let workbuddy_task = tokio::task::spawn_blocking(
+        crate::services::workbuddy_account::installed_workbuddy_editions,
+    );
 
     let (cli_results, claude_desktop, agy_desktop, workbuddy) = tokio::join!(
         futures::future::join_all(cli_tasks),
@@ -160,7 +162,8 @@ pub async fn get_auth_center_install_status() -> Result<AuthCenterInstallStatus,
     if has_tool("agy") || agy_desktop.unwrap_or(false) {
         installed_apps.push("agy".to_string());
     }
-    if workbuddy.unwrap_or(false) {
+    let workbuddy_editions = workbuddy.unwrap_or_default();
+    if !workbuddy_editions.is_empty() {
         installed_apps.push("workbuddy".to_string());
     }
 
@@ -178,6 +181,7 @@ pub async fn get_auth_center_install_status() -> Result<AuthCenterInstallStatus,
     Ok(AuthCenterInstallStatus {
         installed_apps,
         qoder_editions,
+        workbuddy_editions,
     })
 }
 
@@ -258,27 +262,33 @@ pub(crate) fn map_agy_account(
     }
 }
 
-/// WorkBuddy 的「默认」是桌面端现在登着的那个号；明文刷新期限已过的标成需要重新登录。
+/// WorkBuddy 的「默认」是对应版本桌面端现在登着的那个号；明文刷新期限已过的标成需要重新登录。
 pub(crate) fn map_workbuddy_account(
     account: WorkBuddyAccount,
-    current_account_id: Option<&str>,
+    is_current: bool,
 ) -> ManagedAuthAccount {
+    let domain = account.edition.account_domain().to_string();
+    let label = account.label();
+    let id = account.id;
+    let added_at = account.added_at;
+    let expired = account.expired;
+    let account_kind = account.plan.or(account.kind);
     ManagedAuthAccount {
-        is_default: current_account_id == Some(account.id.as_str()),
-        login: account.label(),
+        is_default: is_current,
+        login: label,
         avatar_url: None,
-        authenticated_at: account.added_at,
-        github_domain: "workbuddy".to_string(),
+        authenticated_at: added_at,
+        github_domain: domain,
         reauth_required: false,
-        requires_reauth: account.expired,
+        requires_reauth: expired,
         provider: AUTH_PROVIDER_WORKBUDDY_ACCOUNT.to_string(),
         // 优先显示版型 / 套餐（editionType，如 free / pro），没有时退回账号类型（personal 等）。
         // 两者都是 WorkBuddy 明文字段，前端按已知 code 本地化、未知 code 原样显示。
-        account_kind: account.plan.or(account.kind),
+        account_kind,
         login_expires_at: None,
         plan: None,
         rate_limit_tier: None,
-        id: account.id,
+        id,
     }
 }
 
@@ -677,6 +687,7 @@ pub async fn auth_cancel_login(
 #[tauri::command(rename_all = "camelCase")]
 pub async fn auth_get_status(
     auth_provider: String,
+    edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
     copilot_state: State<'_, CopilotAuthState>,
     codex_state: State<'_, CodexOAuthState>,
     xai_state: State<'_, XaiOAuthState>,
@@ -759,19 +770,26 @@ pub async fn auth_get_status(
                     .collect(),
             })
         }
-        // 「默认账号」是 WorkBuddy 桌面端当前登录的那个号
+        // 「默认账号」是对应版本 WorkBuddy 桌面端当前登录的那个号
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
-            let status = run_workbuddy(&workbuddy_state.0, |manager| manager.status()).await?;
+            let status = run_workbuddy(&workbuddy_state.0, move |manager| {
+                manager.status_for(edition)
+            })
+            .await?;
             let current = status.current_account_id;
+            let current_ids = status.current_account_ids;
             Ok(ManagedAuthStatus {
                 provider: auth_provider.to_string(),
                 authenticated: !status.accounts.is_empty(),
-                default_account_id: current.clone(),
+                default_account_id: current,
                 migration_error: None,
                 accounts: status
                     .accounts
                     .into_iter()
-                    .map(|account| map_workbuddy_account(account, current.as_deref()))
+                    .map(|account| {
+                        let is_current = current_ids.iter().any(|id| id == &account.id);
+                        map_workbuddy_account(account, is_current)
+                    })
                     .collect(),
                 uncollected_login: None,
             })

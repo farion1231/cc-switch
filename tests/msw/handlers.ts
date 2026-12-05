@@ -666,6 +666,7 @@ export const handlers = [
         "qoder",
       ],
       qoderEditions: ["global", "cn"],
+      workbuddyEditions: ["global", "cn"],
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/workbuddy_account_live_state`, () =>

@@ -39,12 +39,115 @@ pub(crate) fn is_official_provider(provider: &crate::provider::Provider) -> bool
     provider.has_official_category()
 }
 
-pub(crate) fn data_dir() -> PathBuf {
-    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::WorkBuddy) {
+pub use crate::settings::WorkBuddyEdition;
+
+impl WorkBuddyEdition {
+    pub const fn default_dir_name(self) -> &'static str {
+        match self {
+            Self::Cn => ".workbuddy",
+            Self::Global => ".workbuddy-ai",
+        }
+    }
+
+    pub const fn info_filename(self) -> &'static str {
+        match self {
+            Self::Cn => "workbuddy-desktop.info",
+            Self::Global => "workbuddy-desktop-ai.info",
+        }
+    }
+
+    pub const fn logout_marker_filename(self) -> &'static str {
+        match self {
+            Self::Cn => "workbuddy-desktop.info.logged-out",
+            Self::Global => "workbuddy-desktop-ai.info.logged-out",
+        }
+    }
+
+    pub const fn lock_dirname(self) -> &'static str {
+        match self {
+            Self::Cn => ".workbuddy-desktop.info.workbuddy.lock",
+            Self::Global => ".workbuddy-desktop-ai.info.workbuddy.lock",
+        }
+    }
+
+    pub const fn observation_prefix(self) -> &'static str {
+        match self {
+            Self::Cn => "workbuddy-desktop.info.",
+            Self::Global => "workbuddy-desktop-ai.info.",
+        }
+    }
+
+    pub const fn stash_filename(self) -> &'static str {
+        match self {
+            Self::Cn => "workbuddy-login-stash.json",
+            Self::Global => "workbuddy-global-login-stash.json",
+        }
+    }
+
+    pub const fn account_domain(self) -> &'static str {
+        match self {
+            Self::Cn => "workbuddy",
+            Self::Global => "workbuddy-ai",
+        }
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Cn => "WorkBuddy",
+            Self::Global => "WorkBuddy AI",
+        }
+    }
+
+    pub fn account_id(self, raw_uid: &str) -> String {
+        match self {
+            Self::Cn => raw_uid.to_string(),
+            Self::Global => format!("global:{raw_uid}"),
+        }
+    }
+
+    pub fn strip_account_prefix(id: &str) -> &str {
+        id.strip_prefix("global:").unwrap_or(id)
+    }
+}
+
+/// 设备上选中的 WorkBuddy 版本；没选过时按界面语言（中文用国内版），与前端 `workbuddyEdition` 一致。
+pub fn current_edition() -> WorkBuddyEdition {
+    edition_for(&crate::settings::get_settings())
+}
+
+/// 设置里没选版本时，中文界面默认国内版，其余默认国际版。
+pub fn edition_for(settings: &crate::settings::AppSettings) -> WorkBuddyEdition {
+    settings.workbuddy_edition.unwrap_or_else(|| {
+        let language = settings
+            .language
+            .clone()
+            .unwrap_or_else(|| crate::tray::detect_system_tray_language().to_string());
+        default_edition_for_language(&language)
+    })
+}
+
+fn default_edition_for_language(language: &str) -> WorkBuddyEdition {
+    if language.to_ascii_lowercase().starts_with("zh") {
+        WorkBuddyEdition::Cn
+    } else {
+        WorkBuddyEdition::Global
+    }
+}
+
+pub(crate) fn data_dir_for(edition: WorkBuddyEdition) -> PathBuf {
+    if let Some(dir) = crate::settings::get_workbuddy_override_dir(edition) {
         return dir;
     }
-    explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref())
-        .unwrap_or_else(|| get_home_dir().join(".workbuddy"))
+    let env_var = match edition {
+        WorkBuddyEdition::Cn => "WORKBUDDY_CONFIG_DIR",
+        WorkBuddyEdition::Global => "WORKBUDDY_AI_CONFIG_DIR",
+    };
+    explicit_data_dir(std::env::var(env_var).ok().as_deref())
+        .unwrap_or_else(|| get_home_dir().join(edition.default_dir_name()))
+}
+
+pub(crate) fn data_dir() -> PathBuf {
+    data_dir_for(current_edition())
 }
 
 fn explicit_data_dir(value: Option<&str>) -> Option<PathBuf> {
@@ -575,10 +678,61 @@ mod tests {
 
         let prev = crate::settings::get_settings();
         let mut next = prev.clone();
+        next.workbuddy_edition = Some(WorkBuddyEdition::Cn);
         next.workbuddy_config_dir = Some(override_dir.to_string_lossy().into_owned());
         crate::settings::update_settings(next).unwrap();
 
         assert_eq!(data_dir(), override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[test]
+    fn workbuddy_edition_defaults_follow_the_interface_language() {
+        let mut settings = crate::settings::AppSettings {
+            language: Some("zh".into()),
+            workbuddy_edition: None,
+            ..Default::default()
+        };
+        assert_eq!(edition_for(&settings), WorkBuddyEdition::Cn);
+        settings.language = Some("en".into());
+        assert_eq!(edition_for(&settings), WorkBuddyEdition::Global);
+        settings.workbuddy_edition = Some(WorkBuddyEdition::Cn);
+        assert_eq!(edition_for(&settings), WorkBuddyEdition::Cn);
+        settings.workbuddy_edition = Some(WorkBuddyEdition::Global);
+        settings.language = Some("zh-CN".into());
+        assert_eq!(edition_for(&settings), WorkBuddyEdition::Global);
+        assert_eq!(default_edition_for_language("zh"), WorkBuddyEdition::Cn);
+        assert_eq!(default_edition_for_language("ja"), WorkBuddyEdition::Global);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn data_dir_for_isolates_overrides_between_editions() {
+        let dir = tempfile::tempdir().unwrap();
+        let cn_override = dir.path().join("custom-workbuddy");
+        let ai_override = dir.path().join("custom-workbuddy-ai");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("WORKBUDDY_CONFIG_DIR", &cn_override)
+            .set("WORKBUDDY_AI_CONFIG_DIR", &ai_override);
+
+        assert_eq!(data_dir_for(WorkBuddyEdition::Cn), cn_override);
+        assert_eq!(data_dir_for(WorkBuddyEdition::Global), ai_override);
+
+        let prev = crate::settings::get_settings();
+        let cn_settings_dir = dir.path().join("settings-cn");
+        let ai_settings_dir = dir.path().join("settings-ai");
+        let mut next = prev.clone();
+        next.workbuddy_config_dir = Some(cn_settings_dir.to_string_lossy().into_owned());
+        next.workbuddy_global_config_dir = Some(ai_settings_dir.to_string_lossy().into_owned());
+        next.workbuddy_edition = Some(WorkBuddyEdition::Cn);
+        crate::settings::update_settings(next.clone()).unwrap();
+        assert_eq!(data_dir(), cn_settings_dir);
+
+        next.workbuddy_edition = Some(WorkBuddyEdition::Global);
+        crate::settings::update_settings(next).unwrap();
+        assert_eq!(data_dir(), ai_settings_dir);
 
         crate::settings::update_settings(prev).unwrap();
     }

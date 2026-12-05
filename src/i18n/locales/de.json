@@ -5498,7 +5498,11 @@
       "signedOutBody": "Melden Sie sich in WorkBuddy an und klicken Sie danach hier auf „Konto hinzufügen“.",
       "prepareNewLogin": "Mit anderem Konto anmelden",
       "preparedNewLogin": "Aktuelles Konto gespeichert. WorkBuddy öffnet sich auf der Anmeldeseite; nachdem Sie sich mit einem anderen Konto angemeldet haben, erscheint es automatisch in der Kontoliste.",
-      "openApp": "WorkBuddy öffnen"
+      "openApp": "WorkBuddy öffnen",
+      "edition": "WorkBuddy-Edition",
+      "globalEdition": "Global",
+      "chinaEdition": "China",
+      "openAppNamed": "{{app}} öffnen"
     },
     "claude": {
       "pasteSubmitted": "Gesendet. Anmeldung wird abgeschlossen …",

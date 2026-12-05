@@ -5496,7 +5496,11 @@
       "signedOutBody": "Войдите в WorkBuddy, затем вернитесь и нажмите «Добавить аккаунт».",
       "prepareNewLogin": "Войти в другой аккаунт",
       "preparedNewLogin": "Текущий аккаунт сохранён. WorkBuddy откроется на странице входа; после входа в другой аккаунт он автоматически появится в списке аккаунтов.",
-      "openApp": "Открыть WorkBuddy"
+      "openApp": "Открыть WorkBuddy",
+      "edition": "Версия WorkBuddy",
+      "globalEdition": "Международная",
+      "chinaEdition": "Китайская",
+      "openAppNamed": "Открыть {{app}}"
     },
     "claude": {
       "pasteSubmitted": "Отправлено. Завершение входа…",

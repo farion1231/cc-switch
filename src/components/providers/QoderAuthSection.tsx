@@ -1,6 +1,9 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { QoderEdition } from "@/config/qoder";
 import { useQoderEdition } from "@/hooks/useQoderEdition";
+import { useSaveSettingsMutation, useSettingsQuery } from "@/lib/query";
+import type { Settings } from "@/types";
 import { QoderAccountLogin } from "./QoderAccountLogin";
 
 interface QoderAuthSectionProps {
@@ -9,15 +12,18 @@ interface QoderAuthSectionProps {
 }
 
 /**
- * 授权中心里的 Qoder 一组：只管理本机实际安装的版本（只装了一个时直接锁定它，
- * 两个都装了则允许在授权中心内切换要管理/登录的版本）。
+ * 授权中心里的 Qoder 一组：只管理本机实际安装的版本（只装了一个时直接锁定该版本登入点，
+ * 两个都装了则跟随设置页/应用页选中的版本，并在切换时同步写回设置）。
  */
 export function QoderAuthSection({
   installedEditions,
   helpSide,
 }: QoderAuthSectionProps) {
+  const queryClient = useQueryClient();
+  const { data: settings } = useSettingsQuery();
+  const saveSettings = useSaveSettingsMutation();
   const preferredEdition = useQoderEdition();
-  const [selectedEdition, setSelectedEdition] = useState<QoderEdition | null>(
+  const [fallbackEdition, setFallbackEdition] = useState<QoderEdition | null>(
     null,
   );
   const availableEditions: readonly QoderEdition[] =
@@ -31,18 +37,32 @@ export function QoderAuthSection({
   const activeEdition =
     availableEditions.length === 1
       ? availableEditions[0]
-      : selectedEdition && availableEditions.includes(selectedEdition)
-        ? selectedEdition
-        : preferredEdition && availableEditions.includes(preferredEdition)
-          ? preferredEdition
+      : preferredEdition && availableEditions.includes(preferredEdition)
+        ? preferredEdition
+        : fallbackEdition && availableEditions.includes(fallbackEdition)
+          ? fallbackEdition
           : availableEditions[0];
+
+  const handleSelectEdition = (next: QoderEdition) => {
+    if (next === activeEdition || availableEditions.length <= 1) return;
+    if (!settings) {
+      setFallbackEdition(next);
+      return;
+    }
+    const previous = settings;
+    const updated: Settings = { ...settings, qoderEdition: next };
+    queryClient.setQueryData<Settings>(["settings"], updated);
+    void saveSettings.mutateAsync(updated).catch(() => {
+      queryClient.setQueryData<Settings>(["settings"], previous);
+    });
+  };
 
   return (
     <QoderAccountLogin
       key={activeEdition}
       edition={activeEdition}
       availableEditions={availableEditions}
-      onSelectEdition={setSelectedEdition}
+      onSelectEdition={handleSelectEdition}
       helpSide={helpSide}
     />
   );

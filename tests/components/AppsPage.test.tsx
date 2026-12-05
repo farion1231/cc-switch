@@ -649,13 +649,19 @@ describe("AppsPage visibility column", () => {
       await within(row).findByText("appsPage.desktopConnected"),
     ).toBeInTheDocument();
     expect(mocks.getConfigStatus).toHaveBeenCalledWith("workbuddy");
-    // 除了「已安装」组的拖动把手，唯一的按钮是说明的问号
+    // 版本切换器和说明按钮（没有其它操作按钮）
+    const wbEditionGroup = within(row).getByRole("group", {
+      name: "authCenter.workbuddy.edition",
+    });
+    expect(wbEditionGroup).toBeInTheDocument();
+    const wbEditionButtons = within(wbEditionGroup).getAllByRole("button");
     expect(
       within(row)
         .getAllByRole("button")
         .filter(
           (button) =>
-            button.getAttribute("aria-label") !== "appsPage.dragHandle",
+            button.getAttribute("aria-label") !== "appsPage.dragHandle" &&
+            !wbEditionButtons.includes(button),
         ),
     ).toEqual([within(row).getByRole("button", { name: "WorkBuddy" })]);
   });
@@ -863,5 +869,40 @@ describe("AppsPage Qoder edition", () => {
   it("defaults to the China edition for a Chinese interface", async () => {
     await renderApps();
     expect(card("Qoder CLI CN").getByRole("group")).toBeInTheDocument();
+  });
+});
+
+describe("AppsPage WorkBuddy edition", () => {
+  it("saves a switch between WorkBuddy Global and China editions", async () => {
+    mocks.settings = { workbuddyEdition: "global" } as typeof mocks.settings;
+    try {
+      await renderApps();
+      const row = screen
+        .getByText("WorkBuddy", { selector: "span" })
+        .closest("[data-tool-row]") as HTMLElement;
+      const edition = within(row).getByRole("group", {
+        name: "authCenter.workbuddy.edition",
+      });
+      expect(
+        within(edition).getByRole("button", {
+          name: "authCenter.workbuddy.globalEdition",
+        }),
+      ).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(
+        within(edition).getByRole("button", {
+          name: "authCenter.workbuddy.chinaEdition",
+        }),
+      );
+      await waitFor(() =>
+        expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+          workbuddyEdition: "cn",
+        }),
+      );
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        workbuddyEdition: "cn",
+      });
+    } finally {
+      mocks.settings = {};
+    }
   });
 });

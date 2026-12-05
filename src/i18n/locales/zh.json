@@ -5498,7 +5498,11 @@
       "signedOutBody": "在 WorkBuddy 里登录后，回到这里点「添加账号」收录。",
       "prepareNewLogin": "登录另一个账号",
       "preparedNewLogin": "已收录当前账号，WorkBuddy 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
-      "openApp": "打开 WorkBuddy"
+      "openApp": "打开 WorkBuddy",
+      "edition": "WorkBuddy 版本",
+      "globalEdition": "国际版",
+      "chinaEdition": "国内版",
+      "openAppNamed": "打开 {{app}}"
     },
     "claude": {
       "pasteSubmitted": "已提交，正在完成登录…",

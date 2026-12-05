@@ -20,6 +20,7 @@ const ALL_AUTH_APPS: AuthCenterInstallStatus = {
     "qoder",
   ],
   qoderEditions: ["global", "cn"],
+  workbuddyEditions: ["global", "cn"],
 };
 
 const mocks = vi.hoisted(() => ({
@@ -76,8 +77,18 @@ vi.mock("@/components/providers/KimiAccountLogin", () => ({
   ),
 }));
 vi.mock("@/components/settings/auth/WorkBuddyAccountSection", () => ({
-  WorkBuddyAccountSection: ({ helpSide }: { helpSide?: string }) => (
-    <div data-testid="workbuddy" data-help-side={helpSide} />
+  WorkBuddyAccountSection: ({
+    helpSide,
+    installedEditions,
+  }: {
+    helpSide?: string;
+    installedEditions?: readonly string[];
+  }) => (
+    <div
+      data-testid="workbuddy"
+      data-help-side={helpSide}
+      data-editions={(installedEditions ?? []).join(",")}
+    />
   ),
 }));
 vi.mock("@/components/settings/auth/AutoQuotaToggle", () => ({
@@ -455,19 +466,32 @@ describe("AuthCenterPanel card order and visibility", () => {
 
   it("hides uninstalled apps even when visible in sidebar", () => {
     mocks.installStatus = {
-      installedApps: ["claude", "qoder"],
+      installedApps: ["claude", "qoder", "workbuddy"],
       qoderEditions: ["cn"],
+      workbuddyEditions: ["global"],
     };
     render(<AuthCenterPanel />);
-    // claude（带动 claude_official、github_copilot、codex_oauth、xai_oauth）和 qoder（cn）
-    expect(cardOrder()).toEqual(["claude", "copilot", "codex", "xai", "qoder"]);
+    // claude（带动 claude_official、github_copilot、codex_oauth、xai_oauth）、workbuddy（global）和 qoder（cn）
+    expect(cardOrder()).toEqual([
+      "claude",
+      "copilot",
+      "codex",
+      "xai",
+      "workbuddy",
+      "qoder",
+    ]);
     expect(screen.getByTestId("qoder")).toHaveAttribute("data-editions", "cn");
+    expect(screen.getByTestId("workbuddy")).toHaveAttribute(
+      "data-editions",
+      "global",
+    );
   });
 
   it("hides multi-app cards only when none of their visible apps are installed", () => {
     mocks.installStatus = {
       installedApps: ["grokbuild"],
       qoderEditions: [],
+      workbuddyEditions: [],
     };
     const { rerender } = render(<AuthCenterPanel />);
     expect(cardOrder()).toEqual(["xai"]);
@@ -487,6 +511,7 @@ describe("AuthCenterPanel card order and visibility", () => {
     mocks.installStatus = {
       installedApps: [],
       qoderEditions: [],
+      workbuddyEditions: [],
     };
     render(<AuthCenterPanel authScrollTarget="workbuddy_account" />);
     expect(cardOrder()).toEqual(["workbuddy"]);

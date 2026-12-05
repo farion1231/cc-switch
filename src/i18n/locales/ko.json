@@ -5498,7 +5498,11 @@
       "signedOutBody": "WorkBuddy에서 로그인한 다음 돌아와 ‘계정 추가’를 클릭하세요.",
       "prepareNewLogin": "다른 계정으로 로그인",
       "preparedNewLogin": "현재 계정을 저장했습니다. WorkBuddy가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
-      "openApp": "WorkBuddy 열기"
+      "openApp": "WorkBuddy 열기",
+      "edition": "WorkBuddy 에디션",
+      "globalEdition": "글로벌",
+      "chinaEdition": "중국",
+      "openAppNamed": "{{app}} 열기"
     },
     "claude": {
       "pasteSubmitted": "제출되었습니다. 로그인을 완료하는 중…",

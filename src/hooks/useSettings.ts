@@ -15,6 +15,11 @@ import {
 } from "@/lib/query/queries";
 import { pluginKeys } from "@/hooks/usePlugins";
 import { qoderKeys } from "@/lib/api/qoder";
+import {
+  WORKBUDDY_LIVE_KEY,
+  WORKBUDDY_STATUS_KEY,
+} from "@/components/providers/workbuddyOfficial";
+import { WORKBUDDY_QUOTA_KEY } from "@/components/providers/workbuddyQuota";
 import type { Settings } from "@/types";
 import {
   ALL_DIRECTORY_FIELDS,
@@ -489,9 +494,15 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["copilot", "cli-signed-in-account"]);
           invalidateSkillsAndSessions = true;
         }
-        if (dirChanged("workbuddyConfigDir")) {
+        if (
+          dirChanged("workbuddyConfigDir") ||
+          dirChanged("workbuddyGlobalConfigDir")
+        ) {
           invalidate(["providers", "workbuddy"]);
           invalidate(["config-status", "workbuddy"]);
+          invalidate(WORKBUDDY_STATUS_KEY);
+          invalidate(WORKBUDDY_LIVE_KEY);
+          invalidate(WORKBUDDY_QUOTA_KEY);
           invalidateSkillsAndSessions = true;
         }
         if (dirChanged("codebuddyConfigDir")) {

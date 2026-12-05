@@ -5442,7 +5442,11 @@
         "enterprise": "Kurumsal",
         "personal": "Kişisel",
         "_raw": "{{plan}}"
-      }
+      },
+      "edition": "WorkBuddy Sürümü",
+      "globalEdition": "Küresel",
+      "chinaEdition": "Çin",
+      "openAppNamed": "{{app}} uygulamasını aç"
     },
     "openBrowser": {
       "title": "Oturum açarken tarayıcıyı aç",

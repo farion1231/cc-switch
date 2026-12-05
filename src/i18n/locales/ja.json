@@ -5498,7 +5498,11 @@
       "signedOutBody": "WorkBuddy でログインしてから、ここに戻って「アカウントを追加」をクリックしてください。",
       "prepareNewLogin": "別のアカウントでログイン",
       "preparedNewLogin": "現在のアカウントを取り込みました。WorkBuddy はログイン画面で開きます。別のアカウントでログインすると、自動でアカウント一覧に表示されます。",
-      "openApp": "WorkBuddy を開く"
+      "openApp": "WorkBuddy を開く",
+      "edition": "WorkBuddy エディション",
+      "globalEdition": "グローバル版",
+      "chinaEdition": "中国版",
+      "openAppNamed": "{{app}} を開く"
     },
     "claude": {
       "pasteSubmitted": "送信しました。ログインを完了しています…",

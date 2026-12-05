@@ -5498,7 +5498,11 @@
       "signedOutBody": "Sign in in WorkBuddy, then come back and click Add account.",
       "prepareNewLogin": "Sign in to another account",
       "preparedNewLogin": "Current account saved. WorkBuddy will open at its sign-in page; after you sign in to another account, it appears in the account list automatically.",
-      "openApp": "Open WorkBuddy"
+      "openApp": "Open WorkBuddy",
+      "edition": "WorkBuddy Edition",
+      "globalEdition": "Global",
+      "chinaEdition": "China",
+      "openAppNamed": "Open {{app}}"
     },
     "claude": {
       "pasteSubmitted": "Submitted. Finishing sign-in…",

@@ -17,6 +17,8 @@ import {
 } from "@/components/ui/select";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { WORKBUDDY_ACCOUNT_AUTH_PROVIDER } from "@/config/workbuddyOfficialMeta";
+import { workbuddyAppName } from "@/config/workbuddy";
+import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import {
   WORKBUDDY_LIVE_KEY,
   WORKBUDDY_STATUS_KEY,
@@ -42,16 +44,23 @@ export function WorkBuddyOfficialSection({
 }: WorkBuddyOfficialSectionProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const edition = useWorkBuddyEdition();
+  const appName = workbuddyAppName(edition);
   // 读状态不收录没见过的号；点过「登录另一个账号」后新登录的号会被收录，轮询让它出现在下拉里
   const { data: status, isSuccess } = useQuery({
-    queryKey: WORKBUDDY_STATUS_KEY,
-    queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
+    queryKey: edition
+      ? [...WORKBUDDY_STATUS_KEY, edition]
+      : WORKBUDDY_STATUS_KEY,
+    queryFn: () =>
+      authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER, edition),
+    enabled: Boolean(edition),
     staleTime: 30_000,
     refetchInterval: 5_000,
   });
   const { data: live } = useQuery({
-    queryKey: WORKBUDDY_LIVE_KEY,
-    queryFn: authApi.workbuddyAccountLiveState,
+    queryKey: edition ? [...WORKBUDDY_LIVE_KEY, edition] : WORKBUDDY_LIVE_KEY,
+    queryFn: () => authApi.workbuddyAccountLiveState(edition),
+    enabled: Boolean(edition),
     refetchInterval: 5_000,
   });
   const accounts = status?.accounts ?? [];
@@ -76,13 +85,14 @@ export function WorkBuddyOfficialSection({
     ]);
 
   const prepare = useMutation({
-    mutationFn: () => authApi.workbuddyAccountPrepareNewLogin(),
+    mutationFn: () =>
+      authApi.workbuddyAccountPrepareNewLogin(undefined, edition),
     onSuccess: async () => {
       toast.success(t("workbuddy.official.preparedNewLogin"), {
         closeButton: true,
       });
       await refresh();
-      await openWorkBuddyApp();
+      await openWorkBuddyApp(edition);
     },
     onError: async (error) => {
       toast.error(extractErrorMessage(error) || String(error));
@@ -91,7 +101,7 @@ export function WorkBuddyOfficialSection({
   });
 
   const importCurrent = useMutation({
-    mutationFn: authApi.workbuddyAccountImportCurrent,
+    mutationFn: () => authApi.workbuddyAccountImportCurrent(edition),
     onSuccess: async (result) => {
       await refresh();
       // 还没选账号时直接绑上刚收录的号
@@ -225,10 +235,15 @@ export function WorkBuddyOfficialSection({
               variant="quiet"
               size="compact"
               className="gap-1"
-              onClick={() => void openWorkBuddyApp()}
+              onClick={() => void openWorkBuddyApp(edition)}
             >
               <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
-              {t("authCenter.workbuddy.openApp")}
+              {edition === "global"
+                ? t("authCenter.workbuddy.openAppNamed", {
+                    app: appName,
+                    defaultValue: "打开 {{app}}",
+                  })
+                : t("authCenter.workbuddy.openApp")}
             </Button>
           </>
         }

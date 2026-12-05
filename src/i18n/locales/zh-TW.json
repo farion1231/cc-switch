@@ -5498,7 +5498,11 @@
       "signedOutBody": "在 WorkBuddy 裡登入後，回到這裡點「新增帳號」收錄。",
       "prepareNewLogin": "登入另一個帳號",
       "preparedNewLogin": "已收錄目前帳號，WorkBuddy 開啟後會停在登入頁。登入另一個帳號後，它會自動出現在帳號列表裡。",
-      "openApp": "開啟 WorkBuddy"
+      "openApp": "開啟 WorkBuddy",
+      "edition": "WorkBuddy 版本",
+      "globalEdition": "國際版",
+      "chinaEdition": "國內版",
+      "openAppNamed": "開啟 {{app}}"
     },
     "claude": {
       "pasteSubmitted": "已送出，正在完成登入…",

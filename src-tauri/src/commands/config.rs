@@ -172,10 +172,18 @@ pub async fn get_agy_desktop_status() -> Result<crate::agy_config::AgyDesktopSta
 pub async fn get_config_dir(
     app: String,
     qoder_edition: Option<crate::qoder_config::QoderEdition>,
+    workbuddy_edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
 ) -> Result<String, String> {
     if app == "qoder" {
         if let Some(edition) = qoder_edition {
             return Ok(crate::qoder_config::data_dir(edition)
+                .to_string_lossy()
+                .into_owned());
+        }
+    }
+    if app == "workbuddy" {
+        if let Some(edition) = workbuddy_edition {
+            return Ok(crate::workbuddy_config::data_dir_for(edition)
                 .to_string_lossy()
                 .into_owned());
         }
@@ -317,7 +325,9 @@ mod tests {
             (None, &global),
         ] {
             assert_eq!(
-                get_config_dir("qoder".into(), requested).await.unwrap(),
+                get_config_dir("qoder".into(), requested, None)
+                    .await
+                    .unwrap(),
                 *expected
             );
         }
@@ -326,13 +336,45 @@ mod tests {
         let mut settings = crate::settings::get_settings();
         settings.qoder_edition = Some(QoderEdition::Cn);
         crate::settings::update_settings(settings).unwrap();
-        assert_eq!(get_config_dir("qoder".into(), None).await.unwrap(), cn);
         assert_eq!(
-            get_config_dir("qoder".into(), Some(QoderEdition::Global))
+            get_config_dir("qoder".into(), None, None).await.unwrap(),
+            cn
+        );
+        assert_eq!(
+            get_config_dir("qoder".into(), Some(QoderEdition::Global), None)
                 .await
                 .unwrap(),
             global
         );
         assert_eq!(crate::qoder_config::current_edition(), QoderEdition::Cn);
+
+        use crate::workbuddy_config::WorkBuddyEdition;
+        let wb_cn = home
+            .path()
+            .join("workbuddy-cn")
+            .to_string_lossy()
+            .into_owned();
+        let wb_global = home
+            .path()
+            .join("workbuddy-ai")
+            .to_string_lossy()
+            .into_owned();
+        let mut settings = crate::settings::get_settings();
+        settings.workbuddy_edition = Some(WorkBuddyEdition::Global);
+        settings.workbuddy_config_dir = Some(wb_cn.clone());
+        settings.workbuddy_global_config_dir = Some(wb_global.clone());
+        crate::settings::update_settings(settings).unwrap();
+        assert_eq!(
+            get_config_dir("workbuddy".into(), None, Some(WorkBuddyEdition::Cn))
+                .await
+                .unwrap(),
+            wb_cn
+        );
+        assert_eq!(
+            get_config_dir("workbuddy".into(), None, None)
+                .await
+                .unwrap(),
+            wb_global
+        );
     }
 }

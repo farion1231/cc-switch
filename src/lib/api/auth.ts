@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { QoderEdition } from "@/config/qoder";
+import type { WorkBuddyEdition } from "@/config/workbuddy";
 import type { AppId } from "@/lib/api/types";
 import type { CredentialStatus } from "@/types/subscription";
 
@@ -110,9 +111,11 @@ export async function authCancelLogin(
 
 export async function authGetStatus(
   authProvider: ManagedAuthProvider,
+  edition?: WorkBuddyEdition,
 ): Promise<ManagedAuthStatus> {
   return invoke<ManagedAuthStatus>("auth_get_status", {
     authProvider,
+    ...(edition ? { edition } : {}),
   });
 }
 
@@ -167,8 +170,9 @@ export async function agyAccountImportCurrent(): Promise<ManagedAuthAccount> {
   return invoke<ManagedAuthAccount>("agy_account_import_current");
 }
 
-/** WorkBuddy 桌面端这边的登录情况：有没有安装、在不在运行、有没有登录、认不认得出、收录过没有。 */
+/** WorkBuddy 桌面端这边的登录情况：哪个版本、有没有安装、在不在运行、有没有登录、认不认得出、收录过没有。 */
 export interface WorkBuddyLiveState {
+  edition?: WorkBuddyEdition;
   installed?: boolean;
   running: boolean;
   signedIn: boolean;
@@ -180,10 +184,11 @@ export interface WorkBuddyLiveState {
   reauth?: WorkBuddyReauthOutcome | null;
 }
 
-/** 授权中心探测到的本机已安装应用与 Qoder 已安装版本。 */
+/** 授权中心探测到的本机已安装应用与 Qoder / WorkBuddy 已安装版本。 */
 export interface AuthCenterInstallStatus {
   installedApps: AppId[];
   qoderEditions: QoderEdition[];
+  workbuddyEditions: WorkBuddyEdition[];
 }
 
 export async function getAuthCenterInstallStatus(): Promise<AuthCenterInstallStatus> {
@@ -210,13 +215,23 @@ export interface WorkBuddyImportResult {
   created: boolean;
 }
 
-export async function workbuddyAccountLiveState(): Promise<WorkBuddyLiveState> {
-  return invoke<WorkBuddyLiveState>("workbuddy_account_live_state");
+export async function workbuddyAccountLiveState(
+  edition?: WorkBuddyEdition,
+): Promise<WorkBuddyLiveState> {
+  return invoke<WorkBuddyLiveState>(
+    "workbuddy_account_live_state",
+    edition ? { edition } : undefined,
+  );
 }
 
 /** 收录 WorkBuddy 当前登录的账号（已收录的就更新副本）。 */
-export async function workbuddyAccountImportCurrent(): Promise<WorkBuddyImportResult> {
-  return invoke<WorkBuddyImportResult>("workbuddy_account_import_current");
+export async function workbuddyAccountImportCurrent(
+  edition?: WorkBuddyEdition,
+): Promise<WorkBuddyImportResult> {
+  return invoke<WorkBuddyImportResult>(
+    "workbuddy_account_import_current",
+    edition ? { edition } : undefined,
+  );
 }
 
 /**
@@ -228,15 +243,24 @@ export async function workbuddyAccountImportCurrent(): Promise<WorkBuddyImportRe
  */
 export async function workbuddyAccountPrepareNewLogin(
   reauthAccountId?: string,
+  edition?: WorkBuddyEdition,
 ): Promise<ManagedAuthAccount | null> {
   return invoke<ManagedAuthAccount | null>(
     "workbuddy_account_prepare_new_login",
-    { reauthAccountId: reauthAccountId ?? null },
+    {
+      reauthAccountId: reauthAccountId ?? null,
+      ...(edition ? { edition } : {}),
+    },
   );
 }
 
-export async function workbuddyAccountOpenApp(): Promise<void> {
-  return invoke("workbuddy_account_open_app");
+export async function workbuddyAccountOpenApp(
+  edition?: WorkBuddyEdition,
+): Promise<void> {
+  return invoke(
+    "workbuddy_account_open_app",
+    edition ? { edition } : undefined,
+  );
 }
 
 /** 一次经 WorkBuddy 查到的套餐与积分（缓存在 CC Switch 的账号表里）。 */

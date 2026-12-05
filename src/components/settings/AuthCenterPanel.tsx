@@ -13,7 +13,11 @@ import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAcc
 import { QoderAuthSection } from "@/components/providers/QoderAuthSection";
 import { canSwitchAgyAccount } from "@/lib/authBinding";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
-import type { AuthCenterInstallStatus, AuthCenterTarget } from "@/lib/api";
+import type {
+  AuthCenterInstallStatus,
+  AuthCenterTarget,
+  WorkBuddyEdition,
+} from "@/lib/api";
 import type { QoderEdition } from "@/config/qoder";
 import { ToggleCard } from "@/components/settings/auth/ToggleCard";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
@@ -73,6 +77,7 @@ type HelpSide = "top" | "bottom";
 interface AuthCardRenderContext {
   helpSide: HelpSide;
   qoderEditions?: readonly QoderEdition[];
+  workbuddyEditions?: readonly WorkBuddyEdition[];
 }
 
 interface AuthCard {
@@ -131,7 +136,12 @@ const AUTH_CARDS: readonly AuthCard[] = [
   {
     target: "workbuddy_account",
     apps: ["workbuddy"],
-    render: ({ helpSide }) => <WorkBuddyAccountSection helpSide={helpSide} />,
+    render: ({ helpSide, workbuddyEditions }) => (
+      <WorkBuddyAccountSection
+        helpSide={helpSide}
+        installedEditions={workbuddyEditions}
+      />
+    ),
   },
   {
     target: "codebuddy_oauth",
@@ -322,6 +332,7 @@ export function AuthCenterPanel({
             {card.render({
               helpSide,
               qoderEditions: installStatus?.qoderEditions,
+              workbuddyEditions: installStatus?.workbuddyEditions,
             })}
           </div>
         );

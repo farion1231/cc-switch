@@ -23,3 +23,4 @@ export type {
   ManagedAuthStatus,
   ManagedAuthDeviceCodeResponse,
 } from "./auth";
+export type { WorkBuddyEdition } from "@/config/workbuddy";
