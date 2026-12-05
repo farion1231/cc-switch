@@ -27,6 +27,7 @@ mod omp;
 #[cfg(test)]
 mod opencode_tests;
 mod pi;
+pub(crate) mod qoder;
 mod usage;
 
 use indexmap::IndexMap;
@@ -6028,9 +6029,8 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<IndexMap<String, Provider>, AppError> {
-        // Qoder 的供应商表只存用量脚本这类附加信息，卡片列表由 Qoder 页从 settings.json 读。
         if app_type == AppType::Qoder {
-            return Ok(IndexMap::new());
+            return qoder::list(state);
         }
         let _native_guard = lock_native_provider_operations(state, &app_type);
         if app_type == AppType::Dsh {
@@ -6179,6 +6179,9 @@ impl ProviderService {
     ///
     /// 对于累加模式应用（OpenCode, OpenClaw），不存在"当前供应商"概念，直接返回空字符串。
     pub fn current(state: &AppState, app_type: AppType) -> Result<String, AppError> {
+        if app_type == AppType::Qoder {
+            return qoder::current();
+        }
         if app_type == AppType::Kimi {
             return crate::kimi_config::current_provider();
         }
@@ -6335,6 +6338,9 @@ impl ProviderService {
         }
         if app_type == AppType::Pi {
             return pi::add(state, provider, add_to_live);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::add(state, provider, add_to_live);
         }
         // CodeBuddy 官方登录卡只绑定账号，永远不写进 models.json
         let add_to_live = add_to_live && !Self::is_codebuddy_official(&app_type, &provider);
@@ -6971,6 +6977,10 @@ impl ProviderService {
             return omp::update(state, original_id, provider);
         }
 
+        if app_type == AppType::Qoder {
+            return qoder::update(state, original_id, provider);
+        }
+
         let original_id = original_id.unwrap_or(provider.id.as_str()).to_string();
         let provider_id_changed = original_id != provider.id;
         // 读旧行、判断谁是当前供应商、存行、写 live 都在切换锁里：进入代理和切换都等这次
@@ -7263,6 +7273,15 @@ impl ProviderService {
         Ok(true)
     }
 
+    /// Qoder「设为默认」：见 [`qoder::set_default`]。
+    pub fn set_qoder_default(
+        state: &AppState,
+        id: &str,
+        model: Option<&str>,
+    ) -> Result<(), AppError> {
+        qoder::set_default(state, id, model)
+    }
+
     pub(crate) fn update_pi_usage_script(
         state: &AppState,
         app_type: AppType,
@@ -7322,6 +7341,9 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::delete(state, id);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::delete(state, id);
         }
 
         // Additive mode apps - no current provider concept
@@ -7434,6 +7456,9 @@ impl ProviderService {
         if app_type == AppType::Copilot {
             return Self::add_copilot_to_live(state, id);
         }
+        if app_type == AppType::Qoder {
+            return qoder::add_to_live(state, id);
+        }
         if app_type != AppType::Kimi {
             return Err(AppError::InvalidInput(format!(
                 "{} adds providers through switch",
@@ -7529,6 +7554,9 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::remove(state, id);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::remove(state, id);
         }
 
         if app_type == AppType::WorkBuddy {
@@ -7678,6 +7706,9 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::enable(state, id);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::switch(state, id);
         }
 
         // Check if provider exists. 别的行读不出来不拦这次切换（它们在下面只用来找上一家；
@@ -9019,11 +9050,10 @@ impl ProviderService {
                     ));
                 }
             }
-            // Qoder 的模型由 Qoder 页的专用命令写进它自己的 settings.json，不经供应商表。
+            // 官方账号卡只绑定账号，不写进 settings.json
+            AppType::Qoder if qoder::is_official(provider) => {}
             AppType::Qoder => {
-                return Err(AppError::InvalidInput(
-                    "Manage Qoder models on the Qoder page".into(),
-                ));
+                crate::qoder_models::validate_provider(&provider.id, &provider.settings_config)?
             }
         }
 

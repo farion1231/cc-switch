@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useNewLayoutNoticePending } from "@/components/shell/NewLayoutDialog";
 import { settingsApi } from "@/lib/api";
 import { useSettingsQuery } from "@/lib/query";
+import { tourReplacesWhatsNew } from "@/lib/onboardingTour";
 import {
   WHATS_NEW_ENTRIES,
   changelogUrl,
@@ -169,13 +170,15 @@ export function WhatsNewNotice() {
   });
   const [closed, setClosed] = useState(false);
   const stampedRef = useRef(false);
-  // 这次启动弹过首次运行教程：整个会话都不弹更新摘要，教程确认后只静默记下当前版本。
-  // 教程确认时本来就会记下版本，这里兜住它读不到版本、没记上的情况。
+  // 这次启动弹的教程代替了更新摘要（新装、从 3.x 升上来）：整个会话都不弹摘要，
+  // 教程确认后只静默记下当前版本。教程确认时本来就会记下版本，这里兜住它读不到版本、
+  // 没记上的情况。4.x 老用户不在此列，教程结束后照常弹摘要。
   const [firstRunSession, setFirstRunSession] = useState(false);
   if (
     !firstRunSession &&
     settings != null &&
-    settings.firstRunNoticeConfirmed !== true
+    settings.onboardingTourSeen !== true &&
+    tourReplacesWhatsNew(settings)
   ) {
     setFirstRunSession(true);
   }
@@ -183,7 +186,7 @@ export function WhatsNewNotice() {
   const seen = settings?.whatsNewSeenVersion;
   const due =
     settings != null &&
-    settings.firstRunNoticeConfirmed === true &&
+    settings.onboardingTourSeen === true &&
     newLayoutPending === false &&
     !!currentVersion &&
     isNewerThanSeen(currentVersion, seen);

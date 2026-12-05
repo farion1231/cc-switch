@@ -1,28 +1,25 @@
 //! Qoder's native custom-provider schema (`settings.json.providers`).
-//! The account's runtime access remains Qoder's responsibility; this module
-//! edits local configuration without changing authentication or runtime access.
+//! 供应商卡片存在供应商表里（同 Kimi）：「添加」把卡片写进所选版本的 `providers`，
+//! 「默认」是 `model.name`（`auto` 是 Qoder 官方自动选模，其余是 `<供应商>/<模型>`）。
+//! 账号的运行权限仍归 Qoder 管：这里只改本地配置，不碰登录态。
 use crate::{
-    app_config::AppType,
-    database::Database,
     error::AppError,
     jsonc_document::JsoncDocument,
-    provider::{Provider, ProviderMeta},
     qoder_config::{self, QoderEdition},
 };
-use serde::Serialize;
-use serde_json::{json, Map, Value};
+use indexmap::IndexMap;
+use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QoderModels {
-    pub providers: Map<String, Value>,
-    pub current_model: String,
-    pub metadata: HashMap<String, ProviderMeta>,
+/// Qoder 官方自动选模。
+pub(crate) const AUTO_MODEL: &str = "auto";
+
+fn settings_path(edition: QoderEdition) -> PathBuf {
+    qoder_config::data_dir(edition).join("settings.json")
 }
 
 fn read(path: &Path) -> Result<JsoncDocument, AppError> {
@@ -77,176 +74,127 @@ fn read(path: &Path) -> Result<JsoncDocument, AppError> {
     Ok(document)
 }
 
-fn snapshot(document: &Value) -> QoderModels {
-    QoderModels {
-        metadata: HashMap::new(),
-        providers: document
-            .get("providers")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default(),
-        current_model: document
-            .pointer("/model/name")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .unwrap_or("auto")
-            .into(),
-    }
-}
-
-pub fn get(edition: QoderEdition) -> Result<QoderModels, AppError> {
-    let _guard = qoder_config::settings_write_lock(edition)
+fn lock(edition: QoderEdition) -> Result<std::sync::MutexGuard<'static, ()>, AppError> {
+    qoder_config::settings_write_lock(edition)
         .lock()
-        .map_err(|error| AppError::Message(error.to_string()))?;
-    Ok(snapshot(
-        read(&qoder_config::data_dir(edition).join("settings.json"))?.value(),
-    ))
+        .map_err(|error| AppError::Message(error.to_string()))
 }
 
-pub(crate) fn with_metadata(
-    db: &Database,
-    mut models: QoderModels,
-) -> Result<QoderModels, AppError> {
-    for (id, stored) in db.get_all_providers(&AppType::Qoder)? {
-        if models.providers.contains_key(&id) {
-            if let Some(meta) = stored.meta {
-                models.metadata.insert(id, meta);
-            }
-        }
-    }
-    Ok(models)
+fn providers_in(document: &Value) -> IndexMap<String, Value> {
+    document
+        .get("providers")
+        .and_then(Value::as_object)
+        .map(|providers| {
+            providers
+                .iter()
+                .map(|(id, provider)| (id.clone(), provider.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
-/// Credentials always come from the native file. CC Switch stores only its
-/// usage-query metadata in the database, without duplicating Qoder settings.
-pub(crate) fn usage_provider(
-    db: &Database,
-    edition: QoderEdition,
-    id: &str,
-) -> Result<Provider, AppError> {
-    let mut models = get(edition)?;
-    let config = models
-        .providers
-        .remove(id)
-        .ok_or_else(|| AppError::InvalidInput(format!("Qoder provider not found: {id}")))?;
-    let name = config
-        .get("displayName")
+fn current_model_in(document: &Value) -> String {
+    document
+        .pointer("/model/name")
         .and_then(Value::as_str)
-        .unwrap_or(id)
-        .to_string();
-    let mut provider = Provider::with_id(id.into(), name, config, None);
-    provider.meta = db
-        .get_provider_by_id(id, &AppType::Qoder)?
-        .and_then(|stored| stored.meta);
-    Ok(provider)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(AUTO_MODEL)
+        .into()
 }
 
-pub fn save_usage_script(
-    db: &Database,
-    edition: QoderEdition,
-    id: &str,
-    script: crate::provider::UsageScript,
-) -> Result<QoderModels, AppError> {
-    crate::services::provider::validate_usage_script(&script)?;
-    let mut provider = usage_provider(db, edition, id)?;
-    provider
-        .meta
-        .get_or_insert_with(Default::default)
-        .usage_script = Some(script);
-    provider.settings_config = json!({});
-    db.save_provider(&AppType::Qoder, &provider)?;
-    with_metadata(db, get(edition)?)
+/// 所选版本 settings.json 里的自带供应商（按文件顺序）。
+pub(crate) fn providers(edition: QoderEdition) -> Result<IndexMap<String, Value>, AppError> {
+    let _guard = lock(edition)?;
+    Ok(providers_in(read(&settings_path(edition))?.value()))
 }
 
-fn update(
+/// 所选版本的默认模型（`model.name`，没写时是 `auto`）。
+pub(crate) fn current_model(edition: QoderEdition) -> Result<String, AppError> {
+    let _guard = lock(edition)?;
+    Ok(current_model_in(read(&settings_path(edition))?.value()))
+}
+
+/// 默认模型属于哪家自带供应商：供应商 ID 不含 `/`，所以按第一个 `/` 切。
+pub(crate) fn model_owner(model: &str) -> Option<&str> {
+    model
+        .split_once('/')
+        .map(|(id, _)| id)
+        .filter(|id| !id.is_empty())
+}
+
+/// 保序改写所选版本的 settings.json，再提交库；提交失败时把文件还回去。
+pub(crate) fn change_and_commit<T>(
     edition: QoderEdition,
     change: impl FnOnce(&mut Value) -> Result<(), AppError>,
-) -> Result<QoderModels, AppError> {
-    let _guard = qoder_config::settings_write_lock(edition)
-        .lock()
-        .map_err(|error| AppError::Message(error.to_string()))?;
-    update_file(
-        &qoder_config::data_dir(edition).join("settings.json"),
-        change,
+    commit: impl FnOnce() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    let _guard = lock(edition)?;
+    change_file_and_commit(&settings_path(edition), change, commit)
+}
+
+fn change_file_and_commit<T>(
+    path: &Path,
+    change: impl FnOnce(&mut Value) -> Result<(), AppError>,
+    commit: impl FnOnce() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    crate::mcode_config::write_and_commit(
+        path,
+        || {
+            let mut document = read(path)?;
+            let mut next = document.value().clone();
+            change(&mut next)?;
+            qoder_config::write_settings(path, &mut document, &mut next)
+        },
+        commit,
     )
 }
 
-fn update_file(
-    path: &Path,
-    change: impl FnOnce(&mut Value) -> Result<(), AppError>,
-) -> Result<QoderModels, AppError> {
-    let mut document = read(path)?;
-    let mut next = document.value().clone();
-    change(&mut next)?;
-    qoder_config::write_settings(path, &mut document, &mut next)?;
-    Ok(snapshot(&next))
-}
-
-pub fn save_provider(
-    edition: QoderEdition,
-    id: &str,
-    provider: Value,
-    expected: Option<Value>,
-    make_default: bool,
-) -> Result<QoderModels, AppError> {
-    validate_provider(id, &provider)?;
-    update(edition, |document| {
-        save_provider_in(document, id, provider, expected.as_ref(), make_default)
-    })
-}
-
-fn save_provider_in(
+/// 写入（或替换）一家供应商。默认模型指着它、但改完后它已经没有那个模型时，
+/// 改指向它的默认模型，免得 Qoder 启动时找不到模型。
+pub(crate) fn put_provider_in(
     document: &mut Value,
     id: &str,
     provider: Value,
-    expected: Option<&Value>,
-    make_default: bool,
 ) -> Result<(), AppError> {
-    check_expected(document, id, expected)?;
     if document.get("providers").is_none() {
         document["providers"] = json!({});
     }
-    let current = snapshot(document).current_model;
+    let current = current_model_in(document);
     let default = default_model(&provider)
-        .ok_or_else(|| AppError::InvalidInput("Add a Qoder model first".into()))?;
-    let chosen = format!("{id}/{default}");
-    let removed_active_model = current
+        .ok_or_else(|| AppError::InvalidInput("Add a Qoder model first".into()))?
+        .to_string();
+    let lost_default = current
         .strip_prefix(&format!("{id}/"))
         .is_some_and(|model| !has_model(&provider, model));
     document["providers"][id] = provider;
-    if make_default || removed_active_model {
-        set_model_in(document, &chosen)?;
+    if lost_default {
+        set_model_in(document, &format!("{id}/{default}"))?;
     }
     Ok(())
 }
 
-pub fn delete_provider(
-    edition: QoderEdition,
-    id: &str,
-    expected: Value,
-) -> Result<QoderModels, AppError> {
-    update(edition, |document| {
-        check_expected(document, id, Some(&expected))?;
-        if snapshot(document)
-            .current_model
-            .starts_with(&format!("{id}/"))
-        {
-            set_model_in(document, "auto")?;
-        }
-        if let Some(providers) = document.get_mut("providers").and_then(Value::as_object_mut) {
-            providers.remove(id);
-        }
-        Ok(())
-    })
+/// 从 settings.json 拿掉一家供应商；默认模型指着它时拒绝（先把别的设为默认）。
+pub(crate) fn remove_provider_in(document: &mut Value, id: &str) -> Result<(), AppError> {
+    if model_owner(&current_model_in(document)) == Some(id) {
+        return Err(AppError::localized(
+            "qoder.provider.defaultCannotRemove",
+            "这家是 Qoder 的默认模型，先把别的设为默认再移除",
+            "This provider holds Qoder's default model. Set another default before removing it",
+        ));
+    }
+    if let Some(providers) = document.get_mut("providers").and_then(Value::as_object_mut) {
+        providers.remove(id);
+    }
+    Ok(())
 }
 
-pub fn set_model(edition: QoderEdition, model: &str) -> Result<QoderModels, AppError> {
-    update(edition, |document| set_model_in(document, model))
+/// 改默认模型：`auto` 或 settings.json 里已有的 `<供应商>/<模型>`。
+pub(crate) fn set_model(edition: QoderEdition, model: &str) -> Result<(), AppError> {
+    change_and_commit(edition, |document| set_model_in(document, model), || Ok(()))
 }
 
-fn set_model_in(document: &mut Value, model: &str) -> Result<(), AppError> {
-    let current = snapshot(document).current_model;
-    if model != "auto" && model != current {
+pub(crate) fn set_model_in(document: &mut Value, model: &str) -> Result<(), AppError> {
+    if model != AUTO_MODEL && model != current_model_in(document) {
         let (id, model_id) = model
             .split_once('/')
             .ok_or_else(|| AppError::InvalidInput("Select an available Qoder model".into()))?;
@@ -254,14 +202,12 @@ fn set_model_in(document: &mut Value, model: &str) -> Result<(), AppError> {
             .get("providers")
             .and_then(|providers| providers.get(id))
             .ok_or_else(|| {
-                AppError::InvalidInput(
-                    "Qoder provider is no longer configured; refresh the model list".into(),
-                )
+                AppError::InvalidInput("Add this provider to Qoder before using its model".into())
             })?;
         validate_provider(id, provider)?;
         if !has_model(provider, model_id) {
             return Err(AppError::InvalidInput(
-                "Qoder model is no longer configured; refresh the model list".into(),
+                "Qoder model is no longer configured; refresh the provider list".into(),
             ));
         }
     }
@@ -272,20 +218,8 @@ fn set_model_in(document: &mut Value, model: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn check_expected(document: &Value, id: &str, expected: Option<&Value>) -> Result<(), AppError> {
-    let current = document
-        .get("providers")
-        .and_then(|providers| providers.get(id));
-    if current != expected {
-        return Err(AppError::InvalidInput(
-            "Qoder provider changed outside this editor. Refresh and reopen it before saving"
-                .into(),
-        ));
-    }
-    Ok(())
-}
-
-fn default_model(provider: &Value) -> Option<&str> {
+/// 供应商的默认模型：`model`，没写时取模型列表的第一个。
+pub(crate) fn default_model(provider: &Value) -> Option<&str> {
     provider
         .get("model")
         .and_then(Value::as_str)
@@ -300,7 +234,7 @@ fn default_model(provider: &Value) -> Option<&str> {
         })
 }
 
-fn has_model(provider: &Value, id: &str) -> bool {
+pub(crate) fn has_model(provider: &Value, id: &str) -> bool {
     provider.get("model").and_then(Value::as_str) == Some(id)
         || provider
             .get("models")
@@ -495,14 +429,19 @@ mod tests {
         fs::write(&path, "{\n  // native settings\n  \"model\": {\"name\": \"auto\", \"reasoningEffort\": \"high\"},\n  \"mcpServers\": {\"local\": {\"command\": \"node\"}},\n  \"skills\": {\"custom\": true},\n  \"modelConfigs\": {\"customModels\": [{\"provider\":\"legacy\"}]},\n  \"providers\": {\"other\": {\"model\":\"native\",\"apiKey\":\"untouched\"}}\n}\n").unwrap();
         let before = read(&path).unwrap().value().clone();
         validate_provider("example", &provider()).unwrap();
-        let state = update_file(&path, |document| {
-            save_provider_in(document, "example", provider(), None, true)
-        })
+        change_file_and_commit(
+            &path,
+            |document| {
+                put_provider_in(document, "example", provider())?;
+                set_model_in(document, "example/vendor/model-one")
+            },
+            || Ok(()),
+        )
         .unwrap();
-        assert_eq!(state.current_model, "example/vendor/model-one");
         let source = fs::read_to_string(&path).unwrap();
         assert!(source.contains("// native settings"));
         let saved = read(&path).unwrap();
+        assert_eq!(current_model_in(saved.value()), "example/vendor/model-one");
         for field in ["mcpServers", "skills", "modelConfigs"] {
             assert_eq!(saved.value()[field], before[field]);
         }
@@ -511,35 +450,34 @@ mod tests {
             before["providers"]["other"]
         );
         assert_eq!(saved.value()["model"]["reasoningEffort"], "high");
-        assert_eq!(saved.value()["privacy"], before["privacy"]);
         assert_eq!(saved.value()["providers"]["example"], provider());
-        assert!(saved.value()["providers"]["example"]["models"].is_array());
+        assert_eq!(
+            providers_in(saved.value()).keys().collect::<Vec<_>>(),
+            ["other", "example"]
+        );
     }
 
     #[test]
-    fn qoder_model_editor_rejects_stale_snapshots_and_keeps_invalid_files() {
+    fn qoder_settings_survive_failed_commits_and_invalid_files() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("settings.json");
         let original =
-            json!({"providers":{"example":provider()},"model":{"name":"auto"}}).to_string();
+            json!({"providers":{"example":provider()},"model":{"name":"example/vendor/model-one"}})
+                .to_string();
         fs::write(&path, &original).unwrap();
-        let mut changed = provider();
-        changed["apiKey"] = json!("changed-in-other-app");
-        assert!(update_file(&path, |document| save_provider_in(
-            document,
-            "example",
-            provider(),
-            Some(&changed),
-            true
-        ))
+        // 默认模型指着的供应商不能移除
+        assert!(change_file_and_commit(
+            &path,
+            |document| remove_provider_in(document, "example"),
+            || Ok(())
+        )
         .is_err());
-        assert!(update_file(&path, |document| save_provider_in(
-            document,
-            "example",
-            provider(),
-            None,
-            false
-        ))
+        // 库提交失败时文件还原
+        assert!(change_file_and_commit(
+            &path,
+            |document| set_model_in(document, AUTO_MODEL),
+            || Err::<(), _>(AppError::Message("db".into()))
+        )
         .is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
         for malformed in [
@@ -549,7 +487,7 @@ mod tests {
             "{\"providers\":{},\"providers\":{}}",
         ] {
             fs::write(&path, malformed).unwrap();
-            assert!(update_file(&path, |_| Ok(())).is_err());
+            assert!(change_file_and_commit(&path, |_| Ok(()), || Ok(())).is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), malformed);
         }
     }
@@ -587,7 +525,7 @@ mod tests {
         let mut edited = provider();
         edited["model"] = json!("model-two");
         edited["models"] = json!([{"model":"model-two"}]);
-        save_provider_in(&mut document, "example", edited, Some(&provider()), false).unwrap();
+        put_provider_in(&mut document, "example", edited).unwrap();
         assert_eq!(document["model"]["name"], "example/model-two");
         assert_eq!(document["model"]["reasoningEffort"], "high");
         let before = document.clone();

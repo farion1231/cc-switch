@@ -1850,6 +1850,12 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
             "qwen/qwen3-coder-plus",
             "https://some-aggregator.example/v1",
         ),
+        // Gemini behind a native Responses relay (#10230, #10173).
+        ("gemini-4-neon", "https://some-relay.example/v1"),
+        (
+            "google/Gemini-4-Carbon",
+            "https://some-aggregator.example/v1",
+        ),
     ] {
         assert!(
             codex_native_gateway_rejects_web_search(&cfg(model, host)),

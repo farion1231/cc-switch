@@ -585,6 +585,17 @@ CC_SWITCH_GDK_BACKEND=wayland ./CC-Switch-*.AppImage
 
 </details>
 
+<details>
+<summary><strong>Linux: переключить WebView на программную отрисовку</strong></summary>
+
+В WebKitGTK 2.44 и новее при доступном GPU-устройстве отрисовки CC Switch включает ускорение WebView и передаёт кадры через общую память. Если окно остаётся пустым, появляются артефакты отрисовки или приложение падает при изменении размера окна, закройте CC Switch и запустите его снова с `CC_SWITCH_DISABLE_GPU=1`.
+
+```bash
+CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
+```
+
+</details>
+
 Остальные вопросы см. в [FAQ](docs/user-manual/en/5-faq/5.2-questions.md) в Руководстве пользователя.
 
 ## Участие в разработке

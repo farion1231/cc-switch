@@ -585,6 +585,17 @@ Bir masaüstü simgesinden başlatıyorsanız bunu `.desktop` dosyasındaki `Exe
 
 </details>
 
+<details>
+<summary><strong>Linux: WebView'i yazılım işlemeye geçirme</strong></summary>
+
+WebKitGTK 2.44 veya daha yeni sürümlerde erişilebilir GPU işleme aygıtı varsa CC Switch WebView hızlandırmasını açar ve kareleri paylaşılan bellekle aktarır. Boş pencere, çizim bozuklukları ya da pencere yeniden boyutlandırılırken çökme görürseniz CC Switch'ten çıkıp `CC_SWITCH_DISABLE_GPU=1` ile yeniden başlatın.
+
+```bash
+CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
+```
+
+</details>
+
 Daha fazla soru için Kullanım Kılavuzu'ndaki [SSS](docs/user-manual/en/5-faq/5.2-questions.md) bölümüne bakın.
 
 ## Katkıda Bulunma

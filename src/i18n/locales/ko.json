@@ -55,7 +55,7 @@
     "title": "CC Switch에 오신 것을 환영합니다",
     "bodyDefault": "CC Switch를 사용하면 Claude Code, Codex, Gemini CLI 등 AI 코딩 도구의 공급자를 클릭 한 번으로 전환하고 MCP, 스킬, 플러그인, 세션을 한곳에서 관리할 수 있습니다.",
     "bodyBackup": "이러한 도구를 이미 설정해 두셨다면 CC Switch가 기존 구성을 ‘default’라는 공급자로 자동 저장해 두었으므로 기존 설정을 잃을 걱정 없이 안심하고 사용해 보세요.",
-    "bodyOfficial": "‘공식(Official)’ 프리셋도 함께 제공되므로 언제든지 공식 기본 설정으로 돌아갈 수 있습니다. 전환할 때마다 현재 설정을 ‘default’에 자동 백업하므로 자유롭게 오갈 수 있습니다."
+    "bodyOfficial": "‘공식(Official)’ 프리셋도 함께 제공되므로 언제든지 공식 기본 설정으로 돌아갈 수 있습니다. 전환할 때는 엔드포인트, 키, 모델만 바뀌고 설정 파일의 나머지 설정은 그대로 유지되므로 자유롭게 오갈 수 있습니다."
   },
   "tutorial": {
     "open": "사용 튜토리얼",
@@ -71,8 +71,8 @@
     },
     "providers": {
       "title": "공급자 전환 및 관리",
-      "body": "각 카드가 하나의 공급자입니다. 카드 오른쪽의 작업 아이콘(‘전환 ▶’ 또는 ‘활성화’ 등)을 누르면 해당 앱의 설정 파일에 반영됩니다. 트레이 메뉴에서도 빠르게 전환할 수 있습니다.",
-      "empty": "이 앱에는 아직 공급자가 없습니다. 아래의 ‘현재 설정 가져오기’ 또는 ‘공급자 추가’를 눌러 첫 카드를 만든 뒤, 카드 오른쪽 작업 아이콘으로 전환하거나 활성화할 수 있습니다."
+      "body": "각 카드가 하나의 공급자입니다. 카드 오른쪽의 ‘전환’을 누르면 해당 앱의 설정 파일에 반영됩니다. 여러 공급자를 동시에 쓸 수 있는 앱(OpenCode 등)에서는 ‘추가’와 ‘제거’ 버튼이 표시됩니다. 트레이 메뉴에서도 빠르게 전환할 수 있습니다.",
+      "empty": "이 앱에는 아직 공급자가 없습니다. 아래의 ‘현재 설정 가져오기’ 또는 ‘공급자 추가’를 눌러 첫 카드를 만든 뒤, 카드 오른쪽의 ‘전환’ 또는 ‘추가’를 눌러 사용하세요."
     },
     "add": {
       "title": "공급자 추가",
@@ -4476,12 +4476,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5시간",
     "agyGeminiWeekly": "Gemini 주간",
     "agyGeminiArgonWeekly": "Argon 주간",
-    "agyThirdPartyFiveHour": "Claude/GPT 5시간",
-    "agyThirdPartyWeekly": "Claude/GPT 주간",
+    "agyThirdPartyFiveHour": "Claude 5시간",
+    "agyThirdPartyWeekly": "Claude 주간",
     "weeklyLimit": "주간",
     "monthly": "월간",
     "kimiMonthlyTotal": "월간 총 사용량",
@@ -5515,7 +5515,7 @@
     },
     "autoQuota": {
       "title": "할당량 자동 조회",
-      "description": "끄면 새로고침을 클릭할 때만 공식 계정 할당량을 조회합니다. 인증 센터 열기, 카드 예약 새로고침 및 트레이 아이콘 마우스오버 시에는 조회하지 않습니다. DeepSeek 계정 잔액은 로그인 상태와 함께 표시되므로 이 스위치의 영향을 받지 않습니다."
+      "description": "끄면 새로고침을 클릭할 때만 공식 계정 할당량을 조회합니다. 인증 센터 열기, 카드 예약 새로고침 및 트레이 아이콘 마우스오버 시에는 조회하지 않습니다."
     }
   },
   "kimi": {
@@ -5747,11 +5747,8 @@
     "accountCount": "저장된 계정: {{count}}개",
     "accountManagedByQoder": "인증 센터에서 이 계정을 관리하거나 제거하세요.",
     "addAccount": "계정 추가",
-    "addModel": "모델 추가",
     "apiKeyHint": "인증이 없는 로컬 서비스는 비워 두세요. ${ENV_NAME} 같은 환경 변수 참조를 지원합니다.",
     "authType": "인증 방식",
-    "autoModel": "자동(Qoder 내장)",
-    "baseUrl": "API 엔드포인트",
     "chinaEdition": "중국판",
     "collectAccount": "CC Switch에 추가",
     "contextWindow": "컨텍스트 길이",
@@ -5760,15 +5757,10 @@
     "deleteAccountConfirm": "CC Switch에서 “{{name}}”을(를) 제거할까요? CC Switch가 저장한 로그인 정보만 삭제되며 Qoder에서 로그아웃되지 않습니다. 다른 계정과 공급자 구성은 유지됩니다.",
     "deleteAccountTitle": "Qoder 계정 제거",
     "deleteCurrentAccountConfirm": "현재 계정 “{{name}}”을(를) CC Switch에서 제거할까요? CC Switch가 저장한 로그인 정보만 삭제되며 Qoder는 이 계정으로 로그인된 상태를 유지합니다. 다른 계정과 공급자 구성은 유지됩니다.",
-    "deleteProviderDescription": "“{{name}}”과 해당 모델을 삭제합니다. 현재 선택된 공급자라면 기본 모델이 자동 선택으로 돌아갑니다.",
-    "deleteProviderTitle": "공급자 삭제",
     "deleteSessionHint": "세션 상태와 기록을 일치시키려면 Qoder CLI에서 세션을 삭제하세요.",
-    "duplicateProvider": "이미 존재하는 공급자 ID입니다",
     "edition": "Qoder 에디션",
     "editionHint": "{{edition}} 계정을 관리하는 중입니다. 에디션은 앱 페이지에서 전환하세요.",
-    "editProviderTitle": "공급자 편집",
     "globalEdition": "글로벌판",
-    "imported": "현재 Qoder 사용자 지정 공급자를 불러왔습니다",
     "invalidProviderId": "영문자나 숫자로 시작하고 영문자, 숫자, 점, 밑줄, 하이픈만 사용하세요. 예약된 이름은 사용할 수 없습니다.",
     "loggedInAs": "{{name}}(으)로 로그인됨",
     "loginBrowserFailed": "브라우저를 열지 못했습니다. 아래 버튼으로 다시 시도하세요.",
@@ -5780,22 +5772,10 @@
     "loginWithBrowser": "Qoder 로그인",
     "manageAccounts": "계정 관리",
     "maxOutputTokens": "최대 출력 토큰",
-    "modelId": "모델 ID",
-    "modelName": "표시 이름",
-    "modelNumber": "모델 {{number}}",
-    "models": "모델",
-    "nothingToImport": "구성된 사용자 지정 공급자가 없습니다. 공급자 추가로 새로 만드세요.",
     "officialAccount": "Qoder 계정",
     "officialAccountCn": "Qoder CN 계정",
-    "protocol": "API 프로토콜",
     "providerDefaultModel": "공급자 기본 모델",
-    "providerId": "공급자 ID",
-    "providerName": "공급자 이름",
     "refreshAccounts": "Qoder 계정 새로 고침",
-    "removeModel": "모델 {{number}} 제거",
-    "saved": "Qoder 모델 구성을 저장했습니다",
-    "selectModelAction": "기본 모델 선택",
-    "selectModelPlaceholder": "모델 선택",
     "signedIn": "로그인됨",
     "signedOut": "로그아웃됨",
     "signInAgain": "다시 로그인",
@@ -5808,8 +5788,23 @@
     "uncollectedLogin": "Qoder에 {{name}}(으)로 로그인되어 있지만 CC Switch에 저장되지 않았습니다",
     "uncollectedLoginHint": "CC Switch는 Qoder 로그인을 자동으로 저장하지 않습니다. 추가하면 여기서 계정을 전환할 수 있습니다.",
     "useAccount": "이 계정 사용",
-    "useAfterSave": "저장 후 이 공급자의 기본 모델 사용",
-    "vision": "이미지 입력"
+    "vision": "이미지 입력",
+    "configJsonSchema": "설정은 JSON 객체여야 합니다",
+    "modelSelectionHint": "이 모델들은 Qoder의 /model 목록에 표시됩니다. Qoder의 기본 모델은 「더 보기」 메뉴의 「기본값으로 설정」에서 고릅니다.",
+    "officialCardManaged": "이 카드는 인증 센터의 Qoder 계정 하나에 해당합니다. 로그인과 계정 삭제는 인증 센터에서 합니다.",
+    "providerDefaultModelHint": "「더 보기」에서 이 제공업체를 기본값으로 설정하면서 모델을 고르지 않았을 때 사용됩니다.",
+    "empty": {
+      "title": "아직 Qoder 제공업체가 없습니다",
+      "description": "추가한 제공업체는 현재 Qoder 에디션의 settings.json에 기록됩니다. 공식 계정은 인증 센터에서 로그인하면 여기에 표시됩니다."
+    },
+    "official": {
+      "accountMissing": "이 계정은 더 이상 인증 센터에 없습니다",
+      "added": "{{name}}을(를) 추가했습니다. Qoder가 이 계정으로 전환되었습니다",
+      "adding": "추가하는 중…",
+      "collectFirst": "Qoder가 아직 저장되지 않은 {{name}}(으)로 로그인되어 있습니다. 전환하면 이 로그인이 덮어써지므로 먼저 인증 센터에서 저장하세요.",
+      "removeHint": "Qoder는 한 번에 한 계정만 로그인할 수 있습니다. 다른 공식 카드를 추가하면 전환됩니다",
+      "statusLoading": "계정을 불러오는 중…"
+    }
   },
   "sessionCloud": {
     "title": "세션 클라우드 동기화",

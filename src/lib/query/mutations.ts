@@ -27,6 +27,7 @@ import {
 } from "@/lib/query/subscription";
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { appHas } from "@/config/appSpecs";
+import { qoderEdition } from "@/config/qoder";
 
 export const useAddProviderMutation = (appId: AppId) => {
   const queryClient = useQueryClient();
@@ -283,10 +284,10 @@ export const useUpdateProviderMutation = (appId: AppId) => {
         await invalidatePiProviderCaches(queryClient, appId);
       } else if (appId === "agy") {
         await invalidateAgyLoginCaches(queryClient);
-      } else if (appId === "kimi") {
-        // 默认模型可能在 Kimi Code 里改过：失败时也重读，页面上的「默认」才跟得上
+      } else if (appId === "kimi" || appId === "qoder") {
+        // 默认模型可能在 Kimi Code / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
         await queryClient.invalidateQueries({
-          queryKey: ["providers", "kimi"],
+          queryKey: ["providers", appId],
         });
       } else if (appId === "grokbuild") {
         // 保存当前绑号的 Grok 官方卡会把原 CLI 登录收进授权中心再写入绑定的号；
@@ -380,10 +381,10 @@ export const useDeleteProviderMutation = (appId: AppId) => {
     onSettled: async () => {
       if (appHas(appId, "piFamily")) {
         await invalidatePiProviderCaches(queryClient, appId);
-      } else if (appId === "kimi") {
-        // 默认模型可能在 Kimi Code 里改过：失败时也重读，页面上的「默认」才跟得上
+      } else if (appId === "kimi" || appId === "qoder") {
+        // 默认模型可能在 Kimi Code / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
         await queryClient.invalidateQueries({
-          queryKey: ["providers", "kimi"],
+          queryKey: ["providers", appId],
         });
       }
     },
@@ -549,16 +550,29 @@ export const useDeleteSessionMutation = () => {
 
 export const useSaveSettingsMutation = () => {
   const queryClient = useQueryClient();
+  const { i18n } = useTranslation();
 
   return useMutation({
     mutationFn: async (settings: Settings) => {
+      // 保存前的版本要在保存前从缓存里取：没选版本时改界面语言也会换版本
+      const previous = queryClient.getQueryData<Settings>(["settings"]);
       await settingsApi.save(settings);
+      return (
+        qoderEdition(previous, i18n.language) !==
+        qoderEdition(settings, i18n.language)
+      );
     },
-    onSuccess: async () => {
+    onSuccess: async (qoderEditionChanged) => {
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       await queryClient.invalidateQueries({
         queryKey: ["opencode", "runtime-models"],
       });
+      // 供应商列表的键不带版本：换了版本不重读，就还显示上一个版本的「已添加 / 默认」
+      if (qoderEditionChanged) {
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", "qoder"],
+        });
+      }
     },
   });
 };

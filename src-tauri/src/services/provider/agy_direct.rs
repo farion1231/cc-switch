@@ -229,6 +229,37 @@ pub(crate) fn switch_with_login(
     switch(state, Some(accounts), id)
 }
 
+/// 授权中心切号时，若当前直连官方卡绑了另一个号，就启用目标账号对应的官方卡。
+pub(crate) fn switch_account(
+    state: &AppState,
+    accounts: &AgyAccountManager,
+    account_id: &str,
+) -> Result<bool, AppError> {
+    let app = AppType::Agy;
+    let _guard = lock_native_provider_operations(state, &app);
+    crate::mode::controller::settle_locked(state, &app)?;
+    if !crate::mode::current::is_proxy(&app) {
+        let current_binding = crate::mode::current::direct_provider(&state.db, &app)?
+            .as_ref()
+            .and_then(bound_account_id);
+        if current_binding.is_some_and(|id| id != account_id) {
+            let providers = state
+                .db
+                .get_provider_rows(&app)?
+                .into_readable("切换 Antigravity 登录");
+            if let Some(target) = providers
+                .values()
+                .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
+            {
+                switch(state, Some(accounts), &target.id)?;
+                return Ok(true);
+            }
+        }
+    }
+    tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+    Ok(false)
+}
+
 /// 这张卡能不能当路由目标：官方登录、没填 Key、用了自定义 CA 证书的都只能直连（代理连上游
 /// 不带用户的 CA；拒绝的原因见 `mode::controller::agy_contract`）。托盘据此把卡置灰。
 pub(crate) fn can_route(provider: &Provider) -> bool {

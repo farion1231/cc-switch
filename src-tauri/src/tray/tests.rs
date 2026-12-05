@@ -150,14 +150,11 @@ fn tray_lists_every_app_in_sidebar_order() {
             "WorkBuddy",
             "CodeBuddy",
             "ZCode",
+            "Qoder CLI",
         ]
     );
-    // 新应用接进来时别再漏掉托盘。Qoder 是唯一的例外：它没有可在托盘切换的卡片。
-    let all: Vec<AppType> = AppType::all().collect();
-    assert!(all
-        .iter()
-        .all(|app| *app == AppType::Qoder || TRAY_APPS.contains(app)));
-    assert!(!TRAY_APPS.contains(&AppType::Qoder));
+    // 新应用接进来时别再漏掉托盘。
+    assert!(AppType::all().all(|app| TRAY_APPS.contains(&app)));
 }
 
 #[test]
@@ -3106,6 +3103,7 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
             AppType::WorkBuddy,
             AppType::Codebuddy,
             AppType::ZCode,
+            AppType::Qoder,
             AppType::Codex,
             AppType::Gemini,
             AppType::GrokBuild,

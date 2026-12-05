@@ -37,6 +37,8 @@ mod lightweight;
 #[cfg(target_os = "linux")]
 mod linux_fix;
 #[cfg(target_os = "linux")]
+mod linux_rendering;
+#[cfg(target_os = "linux")]
 mod linux_window_geometry;
 pub mod live;
 #[cfg(target_os = "macos")]
@@ -473,6 +475,10 @@ fn handle_second_instance(app: &tauri::AppHandle, args: Vec<String>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // WebKit caches its process-wide renderer settings before creating the first view.
+    #[cfg(target_os = "linux")]
+    let rendering = linux_rendering::configure_environment();
+
     // 设置 panic hook，在应用崩溃时记录日志到 <app_config_dir>/crash.log（默认 ~/.cc-switch/crash.log）
     panic_hook::setup_panic_hook();
 
@@ -484,9 +490,10 @@ pub fn run() {
     {
         builder = builder.plugin(
             tauri::plugin::Builder::<_, ()>::new("linux-webview-rendering")
-                .on_webview_ready(|webview| linux_fix::configure_webview(&webview))
+                .on_webview_ready(move |webview| rendering.configure_webview(&webview))
                 .build(),
         );
+        builder = builder.manage(rendering);
         builder = builder.plugin(linux_window_geometry::init());
     }
 
@@ -1693,11 +1700,7 @@ pub fn run() {
             commands::delete_pi_prompt_template,
             // Pi native provider and session views
             commands::get_pi_current_state,
-            commands::get_qoder_models,
-            commands::save_qoder_provider,
-            commands::delete_qoder_provider,
-            commands::set_qoder_model,
-            commands::save_qoder_usage_script,
+            commands::set_qoder_default_model,
             commands::get_qoder_auth_status,
             commands::start_qoder_login,
             commands::poll_qoder_login,

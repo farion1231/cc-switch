@@ -55,7 +55,7 @@
     "title": "欢迎使用 CC Switch",
     "bodyDefault": "CC Switch 可以帮你在 Claude Code、Codex、Gemini CLI 等 AI 编程工具的多个供应商之间一键切换，并统一管理 MCP、Skills、插件与历史会话。",
     "bodyBackup": "如果你之前已经配置过这些工具，CC Switch 已自动把现有设置保存为名为 “default” 的供应商，可以放心试用，原有配置不会丢失。",
-    "bodyOfficial": "列表里还预置了 “官方（Official）” 供应商，随时可切回官方配置；每次切换前 CC Switch 都会先把当前配置自动备份到 default，可以放心来回切。"
+    "bodyOfficial": "列表里还预置了 “官方（Official）” 供应商，随时可切回官方配置。切换时 CC Switch 只改地址、Key、模型这几项，你在配置文件里的其他设置都会保留，可以放心来回切。"
   },
   "tutorial": {
     "open": "使用教程",
@@ -71,8 +71,8 @@
     },
     "providers": {
       "title": "切换与管理供应商",
-      "body": "每张卡片是一个供应商。点击卡片右侧的操作图标（如「切换 ▶」或「启用」）即可写入该应用的配置文件；系统托盘菜单里也能快速切换。",
-      "empty": "这个应用还没有供应商。可以先点击下方的「导入当前配置」或「添加供应商」创建第一张卡片，之后在卡片右侧即可一键切换或启用。"
+      "body": "每张卡片是一个供应商。点卡片右侧的「切换」就会写入该应用的配置文件；能同时用多家供应商的应用（如 OpenCode）按钮是「添加」和「移除」。系统托盘菜单里也能快速切换。",
+      "empty": "这个应用还没有供应商。可以先点击下方的「导入当前配置」或「添加供应商」创建第一张卡片，之后点卡片右侧的「切换」或「添加」即可使用。"
     },
     "add": {
       "title": "添加供应商",
@@ -4476,12 +4476,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5 小时",
     "agyGeminiWeekly": "Gemini 每周",
     "agyGeminiArgonWeekly": "Argon 每周",
-    "agyThirdPartyFiveHour": "Claude/GPT 5 小时",
-    "agyThirdPartyWeekly": "Claude/GPT 每周",
+    "agyThirdPartyFiveHour": "Claude 5 小时",
+    "agyThirdPartyWeekly": "Claude 每周",
     "weeklyLimit": "每周",
     "monthly": "每月",
     "kimiMonthlyTotal": "月总额度",
@@ -5515,7 +5515,7 @@
     },
     "autoQuota": {
       "title": "自动查询额度",
-      "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心、卡片定时刷新和悬停托盘都不会自动去查。DeepSeek 账号的余额和登录状态一起显示，不受这个开关影响。"
+      "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心、卡片定时刷新和悬停托盘都不会自动去查。"
     }
   },
   "kimi": {
@@ -5747,11 +5747,8 @@
     "accountCount": "已保存 {{count}} 个账号",
     "accountManagedByQoder": "请在授权中心管理或删除此账号。",
     "addAccount": "添加账号",
-    "addModel": "添加模型",
     "apiKeyHint": "本地免认证服务可留空，也支持 ${ENV_NAME} 环境变量引用。",
     "authType": "认证方式",
-    "autoModel": "自动选择（Qoder 内置）",
-    "baseUrl": "API 地址",
     "chinaEdition": "国内版",
     "collectAccount": "收录到 CC Switch",
     "contextWindow": "上下文长度",
@@ -5760,15 +5757,10 @@
     "deleteAccountConfirm": "确定从 CC Switch 移除账号「{{name}}」？只删除 CC Switch 保存的登录信息，不会退出 Qoder，其他账号和供应商配置保留。",
     "deleteAccountTitle": "移除 Qoder 账号",
     "deleteCurrentAccountConfirm": "确定从 CC Switch 移除当前账号「{{name}}」？只删除 CC Switch 保存的登录信息，Qoder 仍保持此账号登录，其他账号和供应商配置保留。",
-    "deleteProviderDescription": "删除“{{name}}”及其模型。若当前使用此供应商，默认模型将切回自动选择。",
-    "deleteProviderTitle": "删除供应商",
     "deleteSessionHint": "请在 Qoder CLI 中删除会话，以同时更新会话状态和历史。",
-    "duplicateProvider": "该供应商 ID 已存在",
     "edition": "Qoder 版本",
     "editionHint": "当前管理{{edition}}账号，可在「应用」页切换版本。",
-    "editProviderTitle": "编辑供应商",
     "globalEdition": "国际版",
-    "imported": "已读取 Qoder 当前自定义供应商配置",
     "invalidProviderId": "以字母或数字开头，只能包含字母、数字、点、下划线和连字符，不能使用保留名称。",
     "loggedInAs": "已登录：{{name}}",
     "loginBrowserFailed": "未能打开浏览器，请点击下方按钮重试。",
@@ -5780,22 +5772,10 @@
     "loginWithBrowser": "登录 Qoder",
     "manageAccounts": "管理账号",
     "maxOutputTokens": "最大输出 Token",
-    "modelId": "模型 ID",
-    "modelName": "显示名称",
-    "modelNumber": "模型 {{number}}",
-    "models": "模型列表",
-    "nothingToImport": "当前没有可导入的自定义供应商，请点击“添加供应商”。",
     "officialAccount": "Qoder 官方账号",
     "officialAccountCn": "Qoder 国内版官方账号",
-    "protocol": "API 协议",
     "providerDefaultModel": "供应商默认模型",
-    "providerId": "供应商 ID",
-    "providerName": "供应商名称",
     "refreshAccounts": "刷新 Qoder 账号",
-    "removeModel": "移除模型 {{number}}",
-    "saved": "Qoder 模型配置已保存",
-    "selectModelAction": "选择默认模型",
-    "selectModelPlaceholder": "选择模型",
     "signedIn": "已登录",
     "signedOut": "未登录",
     "signInAgain": "重新登录",
@@ -5808,8 +5788,23 @@
     "uncollectedLogin": "Qoder 当前登录的 {{name}} 尚未收录到 CC Switch",
     "uncollectedLoginHint": "CC Switch 不会自动收录 Qoder 的登录。收录后即可在这里切换账号。",
     "useAccount": "使用此账号",
-    "useAfterSave": "保存后将此供应商的默认模型设为当前模型",
-    "vision": "图片输入"
+    "vision": "图片输入",
+    "configJsonSchema": "配置必须是一个 JSON 对象",
+    "modelSelectionHint": "这些模型会出现在 Qoder 的 /model 列表里。在「更多」菜单的「设为默认」里选 Qoder 默认用哪个。",
+    "officialCardManaged": "这张卡对应授权中心里的一个 Qoder 账号，登录和移除账号都在授权中心。",
+    "providerDefaultModelHint": "在「更多」里把这家设为默认、又没选具体模型时用它。",
+    "empty": {
+      "title": "还没有 Qoder 供应商",
+      "description": "添加的模型供应商会写进当前版本 Qoder 的 settings.json；官方账号在授权中心登录后会出现在这里。"
+    },
+    "official": {
+      "accountMissing": "这个账号已不在授权中心",
+      "added": "已添加 {{name}}，Qoder 已切换到这个账号",
+      "adding": "正在添加…",
+      "collectFirst": "Qoder 现在登着还没收录的 {{name}}，切换会覆盖它的登录。请先在授权中心收录。",
+      "removeHint": "Qoder 同时只能登录一个账号，添加另一张官方卡即可切换",
+      "statusLoading": "正在读取账号…"
+    }
   },
   "sessionCloud": {
     "title": "会话云同步",

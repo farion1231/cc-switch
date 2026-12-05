@@ -55,7 +55,7 @@
     "title": "Willkommen bei CC Switch",
     "bodyDefault": "Mit CC Switch wechseln Sie mit einem Klick zwischen Anbietern für Claude Code, Codex, Gemini CLI und weitere KI-Coding-Tools und verwalten MCP, Skills, Plugins sowie Sitzungen zentral.",
     "bodyBackup": "Wenn Sie diese Tools bereits konfiguriert hatten, hat CC Switch Ihre bestehende Einrichtung automatisch als Anbieter „default“ gespeichert, sodass keine Konfiguration verloren geht.",
-    "bodyOfficial": "Eine Voreinstellung „Official“ ist ebenfalls enthalten, damit Sie jederzeit zu den offiziellen Standardwerten zurückkehren können. Vor jedem Wechsel sichert CC Switch Ihre aktuelle Konfiguration automatisch unter „default“."
+    "bodyOfficial": "Eine Voreinstellung „Official“ ist ebenfalls enthalten, damit Sie jederzeit zu den offiziellen Standardwerten zurückkehren können. Beim Wechseln ändert CC Switch nur Endpunkt, Schlüssel und Modell – Ihre übrigen Einstellungen in der Konfigurationsdatei bleiben erhalten. Sie können also bedenkenlos hin- und herwechseln."
   },
   "tutorial": {
     "open": "Einführung",
@@ -71,8 +71,8 @@
     },
     "providers": {
       "title": "Anbieter wechseln & verwalten",
-      "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf das Aktionssymbol (z. B. „Wechseln ▶“ oder „Aktivieren“), um ihn in die Konfigurationsdatei der App zu schreiben – oder wechseln Sie schnell über das Tray-Menü.",
-      "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und aktivieren Sie sie anschließend über das Aktionssymbol der Karte."
+      "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf „Wechseln“, um ihn in die Konfigurationsdatei der App zu schreiben. Apps, die mehrere Anbieter gleichzeitig nutzen können (z. B. OpenCode), zeigen stattdessen „Hinzufügen“ und „Entfernen“. Über das Tray-Menü können Sie ebenfalls schnell wechseln.",
+      "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und klicken Sie dann rechts auf der Karte auf „Wechseln“ oder „Hinzufügen“."
     },
     "add": {
       "title": "Anbieter hinzufügen",
@@ -4476,12 +4476,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5 Stunden",
     "agyGeminiWeekly": "Gemini wöchentlich",
     "agyGeminiArgonWeekly": "Argon wöchentlich",
-    "agyThirdPartyFiveHour": "Claude/GPT 5 Stunden",
-    "agyThirdPartyWeekly": "Claude/GPT wöchentlich",
+    "agyThirdPartyFiveHour": "Claude 5 Stunden",
+    "agyThirdPartyWeekly": "Claude wöchentlich",
     "weeklyLimit": "Woche",
     "monthly": "Monat",
     "kimiMonthlyTotal": "Monat gesamt",
@@ -5515,7 +5515,7 @@
     },
     "autoQuota": {
       "title": "Kontingent automatisch abfragen",
-      "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab. DeepSeek-Kontoguthaben werden zusammen mit dem Anmeldestatus angezeigt und sind von diesem Schalter nicht betroffen."
+      "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab."
     }
   },
   "kimi": {
@@ -5747,11 +5747,8 @@
     "accountCount": "Gespeicherte Konten: {{count}}",
     "accountManagedByQoder": "Verwalten oder entfernen Sie dieses Konto im Autorisierungscenter.",
     "addAccount": "Konto hinzufügen",
-    "addModel": "Modell hinzufügen",
     "apiKeyHint": "Für lokale Dienste ohne Authentifizierung leer lassen. Umgebungsverweise wie ${ENV_NAME} werden unterstützt.",
     "authType": "Authentifizierung",
-    "autoModel": "Automatisch (in Qoder integriert)",
-    "baseUrl": "API-Endpunkt",
     "chinaEdition": "China",
     "collectAccount": "Zu CC Switch hinzufügen",
     "contextWindow": "Kontextfenster",
@@ -5760,15 +5757,10 @@
     "deleteAccountConfirm": "„{{name}}“ aus CC Switch entfernen? Gelöscht wird nur die von CC Switch gespeicherte Anmeldung; Qoder wird nicht abgemeldet. Andere Konten und Anbieterkonfigurationen bleiben erhalten.",
     "deleteAccountTitle": "Qoder-Konto entfernen",
     "deleteCurrentAccountConfirm": "Das aktuelle Konto „{{name}}“ aus CC Switch entfernen? Gelöscht wird nur die von CC Switch gespeicherte Anmeldung; Qoder bleibt mit diesem Konto angemeldet. Andere Konten und Anbieterkonfigurationen bleiben erhalten.",
-    "deleteProviderDescription": "„{{name}}“ und seine Modelle löschen? Ist er gerade ausgewählt, kehrt das Standardmodell zur automatischen Auswahl zurück.",
-    "deleteProviderTitle": "Anbieter löschen",
     "deleteSessionHint": "Löschen Sie Sitzungen in Qoder CLI, damit Sitzungsstatus und Verlauf übereinstimmen.",
-    "duplicateProvider": "Diese Anbieter-ID existiert bereits",
     "edition": "Qoder-Edition",
     "editionHint": "Verwaltet wird die Edition {{edition}}. Die Edition wechseln Sie auf der Seite „Apps“.",
-    "editProviderTitle": "Anbieter bearbeiten",
     "globalEdition": "International",
-    "imported": "Aktuelle benutzerdefinierte Qoder-Anbieter geladen",
     "invalidProviderId": "Mit einem Buchstaben oder einer Ziffer beginnen und nur Buchstaben, Ziffern, Punkte, Unterstriche und Bindestriche verwenden. Reservierte Namen sind nicht erlaubt.",
     "loggedInAs": "Angemeldet als {{name}}",
     "loginBrowserFailed": "Der Browser konnte nicht geöffnet werden. Versuchen Sie es mit der Schaltfläche unten erneut.",
@@ -5780,22 +5772,10 @@
     "loginWithBrowser": "Bei Qoder anmelden",
     "manageAccounts": "Konten verwalten",
     "maxOutputTokens": "Maximale Ausgabe-Tokens",
-    "modelId": "Modell-ID",
-    "modelName": "Anzeigename",
-    "modelNumber": "Modell {{number}}",
-    "models": "Modelle",
-    "nothingToImport": "Es sind keine benutzerdefinierten Anbieter konfiguriert. Legen Sie über „Anbieter hinzufügen“ einen an.",
     "officialAccount": "Qoder-Konto",
     "officialAccountCn": "Qoder-CN-Konto",
-    "protocol": "API-Protokoll",
     "providerDefaultModel": "Standardmodell des Anbieters",
-    "providerId": "Anbieter-ID",
-    "providerName": "Anbietername",
     "refreshAccounts": "Qoder-Konten aktualisieren",
-    "removeModel": "Modell {{number}} entfernen",
-    "saved": "Qoder-Modellkonfiguration gespeichert",
-    "selectModelAction": "Standardmodell auswählen",
-    "selectModelPlaceholder": "Modell auswählen",
     "signedIn": "Angemeldet",
     "signedOut": "Abgemeldet",
     "signInAgain": "Erneut anmelden",
@@ -5808,8 +5788,23 @@
     "uncollectedLogin": "Qoder ist als {{name}} angemeldet, das Konto ist aber nicht in CC Switch gespeichert",
     "uncollectedLoginHint": "CC Switch speichert Qoder-Anmeldungen nicht von selbst. Fügen Sie diese hinzu, um hier zwischen Konten zu wechseln.",
     "useAccount": "Dieses Konto verwenden",
-    "useAfterSave": "Nach dem Speichern das Standardmodell dieses Anbieters verwenden",
-    "vision": "Bildeingabe"
+    "vision": "Bildeingabe",
+    "configJsonSchema": "Die Konfiguration muss ein JSON-Objekt sein",
+    "modelSelectionHint": "Diese Modelle erscheinen in der /model-Liste von Qoder. Über „Als Standard festlegen“ im Menü „Mehr“ wählst du das Standardmodell von Qoder.",
+    "officialCardManaged": "Diese Karte steht für ein Qoder-Konto im Autorisierungscenter. Anmelden und Konten entfernen erfolgt dort.",
+    "providerDefaultModelHint": "Wird verwendet, wenn du diesen Anbieter im Menü „Mehr“ als Standard festlegst, ohne ein Modell zu wählen.",
+    "empty": {
+      "title": "Noch keine Qoder-Anbieter",
+      "description": "Hinzugefügte Anbieter werden in die settings.json der aktuellen Qoder-Edition geschrieben. Offizielle Konten erscheinen hier, nachdem du dich im Autorisierungscenter angemeldet hast."
+    },
+    "official": {
+      "accountMissing": "Dieses Konto ist nicht mehr im Autorisierungscenter",
+      "added": "{{name}} hinzugefügt. Qoder verwendet jetzt dieses Konto",
+      "adding": "Wird hinzugefügt…",
+      "collectFirst": "Qoder ist als {{name}} angemeldet, das noch nicht gespeichert ist. Ein Wechsel würde diese Anmeldung überschreiben – speichere sie zuerst im Autorisierungscenter.",
+      "removeHint": "Qoder kann jeweils nur bei einem Konto angemeldet sein. Füge eine andere offizielle Karte hinzu, um zu wechseln",
+      "statusLoading": "Konten werden geladen…"
+    }
   },
   "sessionCloud": {
     "title": "Sitzungen synchronisieren",

@@ -129,25 +129,28 @@ fn resolve_script_credentials(
     (api_key, base_url)
 }
 
-/// Qoder 的卡片在它自己的 settings.json 里，库里只存用量脚本；其余应用直接读供应商表。
 fn load_usage_provider(
     state: &AppState,
     app_type: &AppType,
     provider_id: &str,
 ) -> Result<Option<crate::provider::Provider>, AppError> {
-    if matches!(app_type, AppType::Qoder) {
-        return crate::qoder_models::usage_provider(
-            &state.db,
-            crate::qoder_config::current_edition(),
-            provider_id,
-        )
-        .map(Some);
-    }
-    Ok(state
+    let mut provider = state
         .db
         .get_provider_rows(app_type)?
         .get(provider_id)?
-        .cloned())
+        .cloned();
+    // Qoder 的地址和 Key 以 settings.json 为准：在 Qoder 里改过之后，不等刷新列表也按新的查。
+    if matches!(app_type, AppType::Qoder) {
+        if let Some(provider) = provider.as_mut() {
+            if let Some(native) =
+                crate::qoder_models::providers(crate::qoder_config::current_edition())?
+                    .shift_remove(provider_id)
+            {
+                provider.settings_config = native;
+            }
+        }
+    }
+    Ok(provider)
 }
 
 /// Query provider usage (using saved script configuration)

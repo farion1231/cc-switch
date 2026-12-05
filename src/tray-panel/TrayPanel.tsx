@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 import type { AppMode } from "@/types/proxy";
 import {
   CHANGED_EVENT,
+  GLASS_EVENT,
   HIDE_EVENT,
   SHOW_EVENT,
   trayPanelApi,
@@ -786,6 +787,15 @@ function FooterButton({
 
 export function TrayPanel() {
   const [nativePlacement, setPlacement] = useState<PanelPlacement | null>(null);
+  const [glassUpdate, setGlassUpdate] = useState<Pick<
+    PanelPlacement,
+    "seq" | "glass"
+  > | null>(null);
+  const glass =
+    glassUpdate && glassUpdate.seq === nativePlacement?.seq
+      ? glassUpdate.glass
+      : nativePlacement?.glass;
+  const layout = nativePlacement?.layout;
   const [pixelRatio, setPixelRatio] = useState(window.devicePixelRatio || 1);
   // 将 CSS 像素换算为原生窗口逻辑像素，适配文本和 WebKit 缩放。
   const coordinateScale =
@@ -929,6 +939,13 @@ export function TrayPanel() {
     let disposed = false;
     const offs: Array<() => void> = [];
     void (async () => {
+      const offGlass = await listen<Pick<PanelPlacement, "seq" | "glass">>(
+        GLASS_EVENT,
+        ({ payload }) =>
+          setGlassUpdate((current) =>
+            current && current.seq > payload.seq ? current : payload,
+          ),
+      );
       const offShow = await listen<PanelPlacement>(SHOW_EVENT, (event) => {
         void begin(event.payload);
       });
@@ -936,13 +953,11 @@ export function TrayPanel() {
         setPanelVisible(false);
       });
       const offChanged = await listen(CHANGED_EVENT, () => void load());
+      offs.push(offGlass, offShow, offHide, offChanged);
       if (disposed) {
-        offShow();
-        offHide();
-        offChanged();
+        offs.forEach((off) => off());
         return;
       }
-      offs.push(offShow, offHide, offChanged);
       // 第一次弹出时窗口是新建的，事件可能早于这里开始监听
       const pending = await trayPanelApi.placement();
       if (pending && !disposed) void begin(pending);
@@ -953,11 +968,11 @@ export function TrayPanel() {
     };
   }, [begin, load]);
 
-  useEffect(() => {
-    if (!placement) return;
-    document.documentElement.dataset.glass = placement.glass;
-    document.documentElement.dataset.layout = placement.layout;
-  }, [placement]);
+  useLayoutEffect(() => {
+    if (!glass || !layout) return;
+    document.documentElement.dataset.glass = glass;
+    document.documentElement.dataset.layout = layout;
+  }, [glass, layout]);
 
   const apps = state?.apps ?? [];
   const openEntry =
