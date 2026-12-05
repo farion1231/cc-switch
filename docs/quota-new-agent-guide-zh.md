@@ -250,7 +250,7 @@ codexAccount: withAccount("codexAccount", {
 1. `src/lib/query/quotaView.ts` 的 `quotaViewQueryKey` 给这种来源键加一条缓存键（沿用它原来的查询键，别处按键做的失效不用改）。按供应商存的键（脚本）用 `get_quota_view`（按卡片解析来源），账号、客户端登录用 `get_source_quota_view`。
 2. `presentationViews.tsx` 加这种形状的排版函数（模型 → `QuotaView`）：只挑行、排行、写文字。原来的转行函数里凡是“读原始结果”的判断都已经在模型里（缺了就给模型加字段，不在前端补）。
 3. 登记表条目的 `useCardQuota` / `account.useQuota` 换成经 `useSourceQuotaView` 的查询，`toView` 换成上一步的函数，`test` 换成对同一份查询声明发 `fetchQuotaManually`。
-4. **删旧的转行函数之前**先写对照：后端生成的每份样本（原始结果 + 模型）在每个版面、剩余 / 已用两种写法下，模型这条路画的和旧转行函数画的逐项相同。对上之后把模型这条路画的东西记成快照（`tests/components/presentationViews.test.tsx`），再删旧函数。
+4. **删旧的转行函数之前**先写对照：后端生成的每份样本（原始结果 + 模型）在每个版面、剩余 / 已用两种写法下，模型这条路画的和旧转行函数画的逐项相同。对上之后把模型这条路画的东西记下来（`tests/components/presentationViews.test.tsx`：先是整版快照，核对完换成了按排版规则写的断言），再删旧函数。
 5. 删掉这种额度的命令封装（`src/lib/api/`）、查询 hook、转行函数、`useUsageCacheBridge` 里的分支，以及后端不再有前端调用方的命令（`lib.rs` 的注册、`quota/mod.rs` 的 `QUOTA_FETCH_COMMANDS`、`tests/lib/quotaPolicyBoundary.test.ts` 的名单一起删）。
 6. 测试：渲染断言不变，mock 换成 `get_source_quota_view` / `get_quota_view`。模型夹具都取后端生成的：`tests/utils/quotaView.ts` 的 `quotaViewScenario`（有代表性的整份模型，`frontend_parity_tests.rs` 的 `view_scenarios()`）；测试里照旧写“服务方回了什么”的，用 `tests/utils/quotaRawCases.ts` 的 `quotaViewOfRaw` 按那份原始结果查后端替它算出的模型（`raw_cases()` 里的几张表，缺的会报错并给出要补的那一行）。只测转行函数的用例改成 `view.rs` 的测试，或喂模型夹具的渲染测试。
 7. `quotaRawShapeBoundary.test.ts` 的名单里删掉不再读原始形状的文件。
@@ -377,7 +377,7 @@ QuotaPresentation
 | `quota::tests::quota_store_file_is_written_only_here` | 落盘模块之外的任何源码（含测试）提到仓库文件的名字；又把额度存进账号表的旧写法回来（`persisted_quota(`、`load_persisted(`、`record_quota(`、`save_quota(`、`.last_quota`） | 不提文件名、用别的办法拼出路径去碰它；新起一个名字不同的额度备份字段 |
 | `quota::store` 的落盘测试 | 写下去再读回来丢状态（五种形状、瞬时失败盖在成功上、确定性失败、传输层报错、另外留着的上一次数据）；坏文件 / 未知版本 / 坏条目挡住启动或连累别的条目；清掉的快照还留在文件里；重启后保留窗口从重启那一刻重新算；文件里出现凭据（报错原文带出的 Key、像是放凭据的字段名）；并发变更丢最后一次；文件权限不是 0600；只在内存里的仓库碰了磁盘；旧备份重复导入或导入时动了账号文件 | 真实应用启动 / 退出时的接线（要应用句柄）；`scrub` 认不出的凭据写法 |
 | `quota::view` 的测试 | 每种形状转成的行（分组与 `groupWorst`、取整、快用完 / 已用完、余额、过期、Copilot 三项、积分与到期）、主窗口用的几项（原始顺序、卡片分组与 `cardShown`、窗口次序、只给托盘的行、Credits 的美元数、脚本每条的明细、展示截止时刻、WorkBuddy 查不了的原因）、失败与 keep-last-good 的状态、按卡片只读自己的键、下发的 JSON 形状 | 新形状没加用例时它的行 |
-| `tests/components/presentationViews.test.tsx` | 主窗口经展示模型画出来的东西变了：后端生成的每份样本（订阅额度、脚本额度、Copilot、CodeBuddy、WorkBuddy）在卡片、展开、账号行三个版面、剩余 / 已用两种写法下画成什么记在快照里（迁移时对着原来吃原始结果的转行函数逐项核对过）；弹窗“测试”对每份样本说的那句话同样记着；过了 `shownUntil` 按失败画 | 样本里没有的形状 |
+| `tests/components/presentationViews.test.tsx` | 主窗口经展示模型画出来的东西变了：后端生成的每份样本（订阅额度、脚本额度、Copilot、CodeBuddy、WorkBuddy）按排版规则逐条断言（每条规则至少一份样本；期望值摘自迁移时对着原来吃原始结果的转行函数逐项核对过的整版快照），另有三条对每份样本、每个版面、两种写法都成立的规则（剩余 / 已用只改措辞、失败不画成行、不显示就什么都不画）；几份样本用真的中英文语言包各画一遍；弹窗“测试”对每份样本说的那句话逐份写明；过了 `shownUntil` 按失败画 | 样本里没有的形状；规则断言没点到的那些项（比如某份样本某一行的悬停说明） |
 | `tests/lib/quotaView.test.tsx` | 展示模型的查询不按来源键缓存、不带 `trigger`、瞬时失败后不读后端留着的那份 | — |
 | `tests/lib/quotaRawShapeBoundary.test.ts` | `src/` 里名单之外的文件又读原始额度形状（类型名 `SubscriptionQuota` / `QuotaTier` / `CopilotQuota` / `UsageResult`…、字段 `utilization` / `credentialStatus` / `quota_snapshots` / `entitlement` / `has_quota` / `.tiers` / `.expiries`、解构出来的 `tiers`，以及把原始结果摊平带出来的 `UsageTestResult` / `CodingPlanTestResult`）；名单按“文件 + 许它出现的记号”记，名单里的文件多读了一种也过不了、已经不读了却没从名单里删也过不了；已经删掉的转行函数、按服务各写一份的查询 hook 又回来；前端又出现自己的 keep-last-good（`KEEP_LAST_GOOD` / `resolveDisplayUsage`…） | 换个名字的原始类型；`tiers` / `expiries` 当局部变量名再取值的写法；名单里的文件（弹窗的试跑 / 试查摘要）继续读已经列出的记号 |
 | `quota::refresh` 的 `refresh_view_follows_the_refresh_policies_and_reads_the_refreshed_key`、`last_known_*` | `get_quota_view` 的核心不守刷新策略（“只手动查询额度”、确定性失败以 `Ok` 返回、瞬时失败是 `Err`、只读不取数）；Antigravity / WorkBuddy 的账号没查成之后丢了上一次查到的数据 | 命令本体（要应用句柄） |
@@ -390,7 +390,7 @@ QuotaPresentation
 | `quota::store` / `quota::refresh` 的测试 | 每种形状的读写、失败占位、keep-last-good；“只手动查询额度”下自动触发不取数；确定性失败覆盖旧数据、瞬时失败不覆盖 | 新形状没加用例时它的这些行为 |
 | `quota::source` 的规则测试表、`every_card_kind_has_a_concrete_auto_query_interval` | 来源解析的规则被改坏；某种卡的定时重查间隔变了 | 没写进表的新卡种 |
 | `commands::auth` 的 `auth_providers_and_quota_account_services_map_one_to_one` | 加了账号服务，却没说明它的账号删除、登出时在哪里清快照 | 写了 `false`（自己删号）却没调 `forget_account` |
-| `frontend_parity_tests` 的 `backend_constants_match_shared_fixture`、`tests/config/backendConstants.test.ts` | 后端的展示方式、账号服务、失败类别、结果形状、卡片种类、账号的绑定方式和定不出的原因、用量模板集、展示模型的状态 / 档位分组 / 卡片分组 / Copilot 三项 / 行主体 / 行数值 / 脚本明细的种类 / 查不了的原因、展示模型各类型的字段名（夹具里的 `quotaViewSamples`：每种行主体、行数值各一份样本，带脚本明细，加 `get_quota_view`、`get_source_quota_view` 各一份完整结果）和前端手抄的不一致。同一份夹具里的 `quotaTiers`（每个档名在模型里是什么）、`quotaViewScenarios`（几份原始结果和后端替它们算出的模型）、`quotaRawCases`（前端测试里写到的原始结果各自的模型）给前端测试当输入，改了转换规则要重新生成 | 字段的取值类型（只比字段名） |
+| `frontend_parity_tests` 的 `backend_constants_match_shared_fixture`、`tests/config/backendConstants.test.ts` | 后端的展示方式、账号服务、失败类别、结果形状、卡片种类、账号的绑定方式和定不出的原因、用量模板集、展示模型的状态 / 档位分组 / 卡片分组 / Copilot 三项 / 行主体 / 行数值 / 脚本明细的种类 / 查不了的原因、展示模型各类型的字段名（夹具里的 `quotaViewSamples`：每种行主体、行数值各一份样本，带脚本明细，加 `get_quota_view`、`get_source_quota_view` 各一份完整结果）和前端手抄的不一致。同一份夹具里的 `quotaTiers`（每个档名在模型里是什么）、`quotaViewScenarios`（后端替几份原始结果算出的模型；原始结果就写在生成它的 `view_scenarios()` 里，夹具不带）、`quotaRawCases`（前端测试里写到的原始结果各自的模型）给前端测试当输入，改了转换规则要重新生成 | 字段的取值类型（只比字段名） |
 | `frontend_parity_tests` 的 `quota_sources_match_shared_fixture` | 身份或来源解析的规则变了（夹具卡片算出的身份、额度来源、“测试”来源和提交的 `quotaSources.json` 不同）。前端卡片、弹窗测试从这份夹具取身份，没有“前端再算一遍”可比 | 夹具里没有的卡 |
 | `quotaRegistry.tsx` 的 `satisfies`（typecheck） | 后端加了展示种类或账号服务，前端登记表没加 | — |
 | `tests/components/quotaRegistry.test.tsx` | 登记表声明的缓存键和查询 hook 实际用的不一致；账号行画不出来；卡片没按后端给的间隔轮询、账号行在轮询 | 新种类没加进用例表时它的间隔 |
@@ -400,7 +400,7 @@ QuotaPresentation
 | `tests/lib/registeredCommands.test.ts` | 注册了没有前端调用方的命令，或前端调了没注册的命令 | — |
 | `tests/config/localeParity.test.ts` | 语言文件的键不齐；JSX 里直接写了中文 | 档名没登记进 `TIER_I18N_KEYS` |
 
-新增展示种类后记得在 `tests/components/quotaRegistry.test.tsx` 的用例表里补上它（种类和账号服务的清单取自 `backendConstants.json`，不用手写），并给 `source.rs` 的规则测试表加用例；新的结果形状还要在 `frontend_parity_tests.rs` 的 `view_scenarios()` 里加几份有代表性的样本，`presentationViews.test.tsx` 的快照就会带上它在各版面画成什么。前端卡片、用量弹窗测试要画这种卡时，用 `tests/utils/quotaSource.ts` 的 `seedResolvedCard(queryClient, appId, provider, runtime)` 把 `quotaSources.json` 里后端算好的身份和来源放进列表缓存（要断言某一项用 `resolvedCard`），不要在测试里模仿后端的规则；夹具里缺这张卡就加进 `quota_sources::cards()`。没绑账号、跟默认账号的卡用 `"signedIn"` 这份状态，授权中心账号的 mock 用夹具里的默认账号 id（`cx-default`、`gh-default`、`xai-default`、`agy-active`）。列表类测试的 msw 默认处理（`get_provider_cards`）对夹具里有的卡下发同一份，其余照普通第三方卡。
+新增展示种类后记得在 `tests/components/quotaRegistry.test.tsx` 的用例表里补上它（种类和账号服务的清单取自 `backendConstants.json`，不用手写），并给 `source.rs` 的规则测试表加用例；新的结果形状还要在 `frontend_parity_tests.rs` 的 `view_scenarios()` 里加几份有代表性的样本，并在 `presentationViews.test.tsx` 里给它的排版规则各写一条断言（对每份样本都成立的那三条规则会自动带上它）。前端卡片、用量弹窗测试要画这种卡时，用 `tests/utils/quotaSource.ts` 的 `seedResolvedCard(queryClient, appId, provider, runtime)` 把 `quotaSources.json` 里后端算好的身份和来源放进列表缓存（要断言某一项用 `resolvedCard`），不要在测试里模仿后端的规则；夹具里缺这张卡就加进 `quota_sources::cards()`。没绑账号、跟默认账号的卡用 `"signedIn"` 这份状态，授权中心账号的 mock 用夹具里的默认账号 id（`cx-default`、`gh-default`、`xai-default`、`agy-active`）。列表类测试的 msw 默认处理（`get_provider_cards`）对夹具里有的卡下发同一份，其余照普通第三方卡。
 
 ## 提交前检查
 

@@ -704,13 +704,12 @@ mod quota_enums {
         // 时刻都取 UTC 正午前后：界面把它们写成本地日期，换个时区跑测试也是同一天
         const RESET: Option<&str> = Some("2099-01-01T12:00:00Z");
         let scenarios = std::cell::RefCell::new(serde_json::Map::new());
-        // `raw` 是命令原来交给界面的那份 JSON（和事件里带的是同一份）
+        // 只带后端算出的模型：原始结果就写在下面，前端没有读它的地方
         let add_raw = |name: &str, raw: QuotaRaw| {
-            let json = raw.to_json();
             let view = view_of(raw);
             let previous = scenarios
                 .borrow_mut()
-                .insert(name.to_string(), json!({ "raw": json, "view": view }));
+                .insert(name.to_string(), json!({ "view": view }));
             assert!(previous.is_none(), "duplicate scenario `{name}`");
         };
         let add = |name: &str, mut quota: SubscriptionQuota| {
@@ -1165,7 +1164,6 @@ mod quota_enums {
             {"planName": "monthly", "remaining": 9.5, "unit": "USD"}
         ]}],
         ["scriptEmpty", {"success": true, "data": []}],
-        ["scriptNoData", {"success": true}],
         ["scriptFailed", {"success": false, "error": "HTTP 401"}],
         ["scriptFailedWithoutMessage", {"success": false}],
         ["scriptFailedTransient", {"success": false, "error": "API error (HTTP 503)", "failureKind": "transient"}],
@@ -1658,7 +1656,7 @@ fn backend_constants_match_shared_fixture() {
         "quotaViewScenarios": quota_enums::view_scenarios(),
         "quotaRawCases": quota_enums::raw_cases(),
     });
-    let expected = serde_json::to_string_pretty(&constants).unwrap() + "\n";
+    let expected = fixture_text(&constants);
     if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {
         std::fs::write(&path, &expected).unwrap();
     }
@@ -1667,6 +1665,77 @@ fn backend_constants_match_shared_fixture() {
         actual, expected,
         "tests/config/backendConstants.json is out of date; after an intended change, regenerate it with CC_SWITCH_UPDATE_GOLDEN=1 and update the frontend copy"
     );
+}
+
+/// 额度样本那几节展开到第几层：再往里一份样本写成一行。
+const SAMPLE_SECTIONS: &[(&str, usize)] = &[
+    ("quotaViewSamples", 2),
+    ("quotaTiers", 1),
+    ("quotaViewScenarios", 1),
+    ("quotaRawCases", 2),
+];
+
+/// `backendConstants.json` 的文本：照常逐字段展开，只有额度样本那几节一份样本一行。它们
+/// 是机器生成、机器读的，逐字段展开有一万两千多行，改一条规则就是上千行的差异；一行一份
+/// 时差异正好是受影响的那几份。
+fn fixture_text(constants: &Value) -> String {
+    let sections: Vec<String> = constants
+        .as_object()
+        .expect("the fixture is an object")
+        .iter()
+        .map(|(name, value)| {
+            let text = match SAMPLE_SECTIONS.iter().find(|(section, _)| section == name) {
+                Some((_, depth)) => one_per_line(value, *depth, 1),
+                None => serde_json::to_string_pretty(value)
+                    .unwrap()
+                    .replace('\n', "\n  "),
+            };
+            format!("  {}: {text}", serde_json::to_string(name).unwrap())
+        })
+        .collect();
+    format!("{{\n{}\n}}\n", sections.join(",\n"))
+}
+
+/// 往里展开 `depth` 层（一项一行），再往里写成紧凑的一行。
+fn one_per_line(value: &Value, depth: usize, indent: usize) -> String {
+    let compact = |value: &Value| serde_json::to_string(value).unwrap();
+    let pad = "  ".repeat(indent + 1);
+    let close = "  ".repeat(indent);
+    match value {
+        Value::Object(map) if depth > 0 && !map.is_empty() => {
+            let items: Vec<String> = map
+                .iter()
+                .map(|(key, item)| {
+                    let key = serde_json::to_string(key).unwrap();
+                    format!("{pad}{key}: {}", one_per_line(item, depth - 1, indent + 1))
+                })
+                .collect();
+            format!("{{\n{}\n{close}}}", items.join(",\n"))
+        }
+        Value::Array(items) if depth > 0 && !items.is_empty() => {
+            let items: Vec<String> = items
+                .iter()
+                .map(|item| format!("{pad}{}", one_per_line(item, depth - 1, indent + 1)))
+                .collect();
+            format!("[\n{}\n{close}]", items.join(",\n"))
+        }
+        other => compact(other),
+    }
+}
+
+#[test]
+fn fixture_text_expands_only_the_outer_levels_of_sample_sections() {
+    let text = fixture_text(&json!({
+        "plain": {"a": [1, 2]},
+        "quotaViewScenarios": {"one": {"view": {"lines": [1, 2]}}, "two": {"view": null}},
+        "quotaRawCases": {"script": [{"raw": {"x": 1}}, {"raw": {"x": 2}}]},
+    }));
+    assert_eq!(
+        text,
+        "{\n  \"plain\": {\n    \"a\": [\n      1,\n      2\n    ]\n  },\n  \"quotaViewScenarios\": {\n    \"one\": {\"view\":{\"lines\":[1,2]}},\n    \"two\": {\"view\":null}\n  },\n  \"quotaRawCases\": {\n    \"script\": [\n      {\"raw\":{\"x\":1}},\n      {\"raw\":{\"x\":2}}\n    ]\n  }\n}\n"
+    );
+    let parsed: Value = serde_json::from_str(&text).expect("still JSON");
+    assert_eq!(parsed["quotaRawCases"]["script"][1]["raw"]["x"], 2);
 }
 
 /// 供应商卡片 → 后端算出的身份和额度来源，前端卡片测试用的夹具。
