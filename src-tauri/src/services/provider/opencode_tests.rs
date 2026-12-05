@@ -166,12 +166,12 @@ fn opencode_failed_update_skips_rollback_when_row_changed_concurrently() {
     fixture
         .state
         .db
-        .save_provider("opencode", &invalid)
+        .save_provider(&AppType::OpenCode, &invalid)
         .unwrap();
     let written = fixture
         .state
         .db
-        .get_provider_by_id("opencode-go", "opencode")
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
         .unwrap();
 
     // B：并发更新先完成，有效配置已落库并写进 live。
@@ -212,12 +212,12 @@ fn opencode_failed_update_still_restores_row_without_concurrent_write() {
     fixture
         .state
         .db
-        .save_provider("opencode", &invalid)
+        .save_provider(&AppType::OpenCode, &invalid)
         .unwrap();
     let written = fixture
         .state
         .db
-        .get_provider_by_id("opencode-go", "opencode")
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
         .unwrap();
 
     let rolled_back = ProviderService::rollback_failed_update_row(
@@ -251,12 +251,12 @@ fn opencode_failed_create_skips_delete_when_row_changed_concurrently() {
     fixture
         .state
         .db
-        .save_provider("opencode", &created)
+        .save_provider(&AppType::OpenCode, &created)
         .unwrap();
     let written = fixture
         .state
         .db
-        .get_provider_by_id("opencode-go", "opencode")
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
         .unwrap();
 
     // B：并发把这行改成了自己的内容。
@@ -267,7 +267,7 @@ fn opencode_failed_create_skips_delete_when_row_changed_concurrently() {
     fixture
         .state
         .db
-        .save_provider("opencode", &concurrent)
+        .save_provider(&AppType::OpenCode, &concurrent)
         .unwrap();
 
     let rolled_back = ProviderService::rollback_failed_update_row(
@@ -297,12 +297,12 @@ fn opencode_failed_create_still_deletes_own_row() {
     fixture
         .state
         .db
-        .save_provider("opencode", &created)
+        .save_provider(&AppType::OpenCode, &created)
         .unwrap();
     let written = fixture
         .state
         .db
-        .get_provider_by_id("opencode-go", "opencode")
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
         .unwrap();
 
     let rolled_back = ProviderService::rollback_failed_update_row(
@@ -316,7 +316,7 @@ fn opencode_failed_create_still_deletes_own_row() {
     assert!(fixture
         .state
         .db
-        .get_provider_by_id("opencode-go", "opencode")
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
         .unwrap()
         .is_none());
 }

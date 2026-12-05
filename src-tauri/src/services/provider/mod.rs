@@ -7306,11 +7306,9 @@ impl ProviderService {
         live_config_managed: bool,
     ) -> Result<bool, AppError> {
         let app_type = AppType::OpenCode;
-        state.db.save_provider(app_type.as_str(), provider)?;
+        state.db.save_provider(&app_type, provider)?;
         // 记下本次写入后的行：回滚前再读一次，两行不一致就是有并发更新落在我们的写入之后。
-        let written = state
-            .db
-            .get_provider_by_id(&provider.id, app_type.as_str())?;
+        let written = state.db.get_provider_by_id(&provider.id, &app_type)?;
         if !live_config_managed {
             return Ok(true);
         }
@@ -7343,7 +7341,7 @@ impl ProviderService {
         existing: Option<&Provider>,
         provider_id: &str,
     ) -> Result<bool, AppError> {
-        let app = AppType::OpenCode.as_str();
+        let app = &AppType::OpenCode;
         let unchanged = match (written, state.db.get_provider_by_id(provider_id, app)?) {
             (Some(written), Some(current)) => Self::provider_row_unchanged(written, &current),
             // 行不见了或拿不到本次写入的行：都不是「只有我们在动这行」的状态，不回滚。
