@@ -170,45 +170,49 @@ export function ManualUninstallDialog({
               selectedMethod,
               environmentForTool,
               qoderTool,
-            ).map(({ tool, command, variant }) => (
-              <li key={command} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-strong text-fg-1">
-                    {toolDisplayName(tool)}
-                    {variant && ` (${variant})`}
-                    {environmentLabels.length > 1 && (
-                      <span className="ml-2 text-caption font-normal text-fg-2">
-                        {environmentLabelForTool(tool)}
-                      </span>
-                    )}
-                  </span>
-                  <Button
-                    variant="neutral"
-                    size="compact"
-                    aria-label={t("settings.copyToolUninstallCommand", {
-                      tool: toolDisplayName(tool),
-                    })}
-                    onClick={() => void copyCommand(command)}
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                    {t("common.copy")}
-                  </Button>
-                </div>
-                {tool === "openclaw" && (
-                  <p className="text-caption text-fg-2">
-                    {t("settings.manualUninstallOpenClawHint")}
-                  </p>
-                )}
-                {tool === "openclaw" && selectedMethod === "bun" && (
-                  <p className="text-caption text-fg-2">
-                    {t("settings.manualUninstallBunLauncherHint")}
-                  </p>
-                )}
-                <pre className="overflow-x-auto rounded-control border border-border bg-subtle px-3 py-2.5 font-mono text-caption">
-                  <code>{command}</code>
-                </pre>
-              </li>
-            ))}
+            ).map(({ tool, command, variant }) => {
+              const name = variant
+                ? `${toolDisplayName(tool)} (${variant})`
+                : toolDisplayName(tool);
+              return (
+                <li key={command} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-strong text-fg-1">
+                      {name}
+                      {environmentLabels.length > 1 && (
+                        <span className="ml-2 text-caption font-normal text-fg-2">
+                          {environmentLabelForTool(tool)}
+                        </span>
+                      )}
+                    </span>
+                    <Button
+                      variant="neutral"
+                      size="compact"
+                      aria-label={t("settings.copyToolUninstallCommand", {
+                        tool: name,
+                      })}
+                      onClick={() => void copyCommand(command)}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      {t("common.copy")}
+                    </Button>
+                  </div>
+                  {tool === "openclaw" && (
+                    <p className="text-caption text-fg-2">
+                      {t("settings.manualUninstallOpenClawHint")}
+                    </p>
+                  )}
+                  {tool === "openclaw" && selectedMethod === "bun" && (
+                    <p className="text-caption text-fg-2">
+                      {t("settings.manualUninstallBunLauncherHint")}
+                    </p>
+                  )}
+                  <pre className="overflow-x-auto rounded-control border border-border bg-subtle px-3 py-2.5 font-mono text-caption">
+                    <code>{command}</code>
+                  </pre>
+                </li>
+              );
+            })}
           </ul>
           <p className="text-caption text-fg-2">
             {t("settings.manualUninstallOtherMethods")}

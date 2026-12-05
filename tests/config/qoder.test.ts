@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
-import { installCommandsFor } from "@/components/apps/useToolManagement";
+import { getInstallChannels } from "@/components/apps/installCommands";
 import { uninstallCommandsFor } from "@/components/apps/toolUninstallCommands";
-import * as platform from "@/lib/platform";
 
 describe("Qoder edition selection", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -33,11 +32,11 @@ describe("Qoder edition selection", () => {
   it.each(["qoder", "qodercn"] as const)(
     "uses native PowerShell modules in the %s Windows install instructions",
     (tool) => {
-      vi.spyOn(platform, "isWindows").mockReturnValue(true);
-      const command = installCommandsFor(tool);
-      const encoded = command.match(
-        /# Qoder CLI(?: CN)?\n.*-EncodedCommand (\S+)/,
-      )?.[1];
+      const command =
+        getInstallChannels(tool, "windows").find(
+          (channel) => channel.name === "PowerShell",
+        )?.command ?? "";
+      const encoded = command.match(/-EncodedCommand (\S+)/)?.[1];
       expect(encoded).toBeTruthy();
       const script = Buffer.from(encoded!, "base64").toString("utf16le");
       expect(script).toContain(
@@ -54,7 +53,10 @@ describe("Qoder edition selection", () => {
   it.each(["qoder", "qodercn"] as const)(
     "pairs %s install and uninstall commands",
     (tool) => {
-      const install = installCommandsFor(tool);
+      const install =
+        getInstallChannels(tool, "macos").find(
+          (channel) => channel.method === "curl",
+        )?.command ?? "";
       const uninstall = uninstallCommandsFor(
         "npm",
         () => "windows",
@@ -68,9 +70,7 @@ describe("Qoder edition selection", () => {
         tool === "qoder" ? "@qoder-ai/qodercli" : "@qodercn-ai/qoderclicn",
       );
       // Windows instructions carry UTF-16 PowerShell; verify the decoded script too.
-      const encoded = install.match(
-        /# Qoder CLI(?: CN)?\n.*-EncodedCommand (\S+)/,
-      )?.[1];
+      const encoded = install.match(/-EncodedCommand (\S+)/)?.[1];
       const script = encoded
         ? Buffer.from(encoded, "base64").toString("utf16le")
         : install;
