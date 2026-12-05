@@ -19,7 +19,7 @@ import {
   agyAuthStatusQuery,
   invalidateAgyLoginCaches,
   syncAgyLoginOnWindowFocus,
-  isAgyQuotaNotFound,
+  isAgyQuotaOutdatedBySwitch,
 } from "@/lib/query/subscription";
 import { useSourceQuotaView } from "@/lib/query/quotaView";
 import type { QuotaPresentation } from "@/lib/api/subscription";
@@ -127,13 +127,22 @@ const NOT_FOUND_QUOTA: SubscriptionQuota = {
 };
 
 /**
+ * 后端对「这个号现在查不了、又从没查到过」给的结果（`AgyQuota::last_known(None)`）：查的
+ * 那一刻它不是 agy 登着的号，或者 Enterprise Gateway 在用。模型是 `hidden` + `unavailable`。
+ */
+const NOT_CURRENT_QUOTA: SubscriptionQuota = {
+  ...NOT_FOUND_QUOTA,
+  failureKind: "unavailable",
+};
+
+/**
  * 直接观察一个账号的额度查询（卡片、账号行用的就是这一条）：把模型说回「查到了 / 没有
  * 凭据」，下面的用例只看这两样。
  */
 function useAgyAccountQuota(accountId: string) {
   const query = useSourceQuotaView(
     { kind: "account", service: "agy", accountId },
-    { retries: 0, surfacesErrorOver: isAgyQuotaNotFound },
+    { retries: 0, surfacesErrorOver: isAgyQuotaOutdatedBySwitch },
   );
   const view = query.data;
   return {
@@ -141,7 +150,9 @@ function useAgyAccountQuota(accountId: string) {
     data: view
       ? {
           success: view.status === "lines",
-          credentialStatus: isAgyQuotaNotFound(view) ? "not_found" : "valid",
+          credentialStatus: isAgyQuotaOutdatedBySwitch(view)
+            ? "not_found"
+            : "valid",
         }
       : undefined,
   };
@@ -151,7 +162,7 @@ function useAgyAccountQuota(accountId: string) {
 function useAgyUsedPercent(accountId: string): number | undefined {
   const { data: view } = useSourceQuotaView(
     { kind: "account", service: "agy", accountId },
-    { retries: 0, surfacesErrorOver: isAgyQuotaNotFound },
+    { retries: 0, surfacesErrorOver: isAgyQuotaOutdatedBySwitch },
   );
   const value = view?.lines[0]?.value;
   return value?.kind === "percent" ? value.usedPercent : undefined;
@@ -310,7 +321,7 @@ describe("AgyAccountQuota", () => {
 
     const client = newClient();
     // 模拟之前作为非当前号（例如供应商卡片）在共享缓存里留下 not_found
-    client.setQueryData(["agy_oauth", "quota", "b"], viewOf(NOT_FOUND_QUOTA));
+    client.setQueryData(["agy_oauth", "quota", "b"], viewOf(NOT_CURRENT_QUOTA));
     await invalidateAgyLoginCaches(client);
 
     render(<AgyAccountQuota accountId="b" login="b@example.com" isCurrent />, {
@@ -340,6 +351,69 @@ describe("AgyAccountQuota", () => {
     expect(await screen.findByText("剩余 80%")).toBeInTheDocument();
   });
 
+  // 「只手动查询」下绑 B 号的卡在 B 不是当前号时查过一次：后端给的是 hidden + unavailable。
+  // 切到 B 之后这份结果要清掉，账号行回到「点刷新查询额度」并留着 ↻，点了能查到
+  it("recovers after a manual query made while the account was not agy's current login", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    mocks.getAgyAccountQuota.mockResolvedValue(NOT_CURRENT_QUOTA);
+
+    function BoundCard() {
+      const b = useAgyAccountQuota("b");
+      return (
+        <button type="button" onClick={() => void b.refetch()}>
+          query-b:{b.data?.credentialStatus ?? "empty"}
+        </button>
+      );
+    }
+    const client = newClient();
+    const card = render(<BoundCard />, { wrapper: wrapperFor(client) });
+    fireEvent.click(await screen.findByText("query-b:empty"));
+    expect(await screen.findByText("query-b:not_found")).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(["agy_oauth", "quota", "b"])).toMatchObject({
+      status: "hidden",
+      failure: { kind: "unavailable" },
+    });
+    card.unmount();
+
+    // 切到 B
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "b",
+      accounts: [],
+    });
+    await invalidateAgyLoginCaches(client);
+    expect(client.getQueryData(["agy_oauth", "quota", "b"])).toBeUndefined();
+    // 只手动查询：不自动重查
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+
+    mocks.getAgyAccountQuota.mockResolvedValue(
+      makeQuota({
+        tiers: [
+          { name: "agy_gemini_five_hour", utilization: 20, resetsAt: null },
+        ],
+      }),
+    );
+    render(<AgyAccountQuota accountId="b" login="b@example.com" isCurrent />, {
+      wrapper: wrapperFor(client),
+    });
+    expect(await screen.findByText(zh.quota.manualIdle)).toBeInTheDocument();
+    const refreshButton = screen.getByRole("button", {
+      name: "刷新 b@example.com 的额度",
+    });
+    expect(refreshButton).toHaveAttribute("aria-disabled", "false");
+    fireEvent.click(refreshButton);
+    expect(await screen.findByText("剩余 80%")).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("b", "manual");
+  });
+
   it("refetches a mounted auto-mode observer with cached not_found instead of detaching it when switching accounts", async () => {
     mocks.getSettings.mockResolvedValue({});
     let switched = false;
@@ -350,7 +424,7 @@ describe("AgyAccountQuota", () => {
           resolveNextQuota = resolve;
         });
       }
-      return Promise.resolve(NOT_FOUND_QUOTA);
+      return Promise.resolve(NOT_CURRENT_QUOTA);
     });
     mocks.authGetStatus
       .mockResolvedValueOnce({
@@ -442,7 +516,7 @@ describe("AgyAccountQuota", () => {
     );
 
     const client = newClient();
-    client.setQueryData(["agy_oauth", "quota", "b"], viewOf(NOT_FOUND_QUOTA));
+    client.setQueryData(["agy_oauth", "quota", "b"], viewOf(NOT_CURRENT_QUOTA));
     await invalidateAgyLoginCaches(client);
 
     render(<AgyAccountQuota accountId="b" login="b@example.com" isCurrent />, {
@@ -572,7 +646,7 @@ describe("AgyAccountQuota", () => {
     );
 
     const client = newClient();
-    client.setQueryData(["agy_oauth", "quota", "b"], viewOf(NOT_FOUND_QUOTA));
+    client.setQueryData(["agy_oauth", "quota", "b"], viewOf(NOT_CURRENT_QUOTA));
     await invalidateAgyLoginCaches(client);
 
     render(<AgyAccountQuota accountId="b" login="b@example.com" isCurrent />, {
@@ -594,7 +668,7 @@ describe("AgyAccountQuota", () => {
     const order: string[] = [];
     const client = newClient();
     client.setQueryData(["agy_oauth", "quota", "a"], viewOf(makeQuota()));
-    client.setQueryData(["agy_oauth", "quota", "b"], viewOf(NOT_FOUND_QUOTA));
+    client.setQueryData(["agy_oauth", "quota", "b"], viewOf(NOT_CURRENT_QUOTA));
     client.setQueryData(["agy_oauth", "last_quota", "a"], null);
     client.setQueryData(agyAuthStatusQuery.queryKey, {
       provider: "agy_oauth",

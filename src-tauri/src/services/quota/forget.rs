@@ -470,6 +470,23 @@ mod tests {
         forget_unused(&store, &app, [&card], &native("cn", "sk-native"));
         assert!(!store.contains(&key), "换了版本：上一个版本查的那份不留");
 
+        // 原生配置这次没读到：不知道变没变，不给指纹，快照留着；读回来还是那份就接着用
+        queried(&global);
+        let unreadable = QuotaRuntime::default();
+        assert!(unreadable.qoder_native.is_none());
+        assert_eq!(
+            resolve(&app, &card, &unreadable).and_then(|s| s.revision().map(str::to_string)),
+            None
+        );
+        forget_unused(&store, &app, [&card], &unreadable);
+        assert!(store.contains(&key), "读不到原生配置：不当成配置改了");
+        forget_unused(&store, &app, [&card], &global);
+        assert!(store.contains(&key), "读回来还是那份：留着");
+        // 读不到的那段时间里其实改了：读回来就对不上，照旧清掉
+        forget_unused(&store, &app, [&card], &unreadable);
+        forget_unused(&store, &app, [&card], &native("global", "sk-rotated"));
+        assert!(!store.contains(&key));
+
         // 指纹是摘要，看不出 Key
         assert!(!revision(&global).contains("sk-native") && revision(&global).len() == 24);
         // 别的应用的指纹不受 Qoder 原生配置影响

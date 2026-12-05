@@ -28,6 +28,7 @@ import { managedAuthStatusQuery } from "@/lib/query/managedAuth";
 import {
   agyAuthStatusQuery,
   isAgyQuotaNotFound,
+  isAgyQuotaOutdatedBySwitch,
   subscriptionKeys,
   useAgyAccountLastQuota,
   syncAgyLoginOnWindowFocus,
@@ -370,12 +371,13 @@ const ACCOUNT_QUERY = { enabled: true, autoQuery: false } as const;
 /**
  * Antigravity 的查询：每次查都要冷启动一次 agy（~7–10s，超时 30s），失败 / 超时不自动重试
  * 以免翻倍耗时；缓存里如果是之前作为非当前号拿到的「没有凭据」，成为当前号重新挂载时立刻
- * 重查，不等到间隔；那份「没有凭据」也不盖住之后一次查询的报错。
+ * 重查，不等到间隔；那份「没有凭据」也不盖住之后一次查询的报错。「这个号现在查不了、又从没
+ * 查到过」的那份（后端给 `hidden` + `unavailable`）同样处理。
  */
 const AGY_QUERY: UseQuotaViewOptions = {
   retries: 0,
-  surfacesErrorOver: isAgyQuotaNotFound,
-  alwaysStale: isAgyQuotaNotFound,
+  surfacesErrorOver: isAgyQuotaOutdatedBySwitch,
+  alwaysStale: isAgyQuotaOutdatedBySwitch,
 };
 
 /**

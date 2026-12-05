@@ -30,13 +30,29 @@ export const agyAuthStatusQuery = queryOptions<ManagedAuthStatus>({
 });
 
 /**
- * 缓存里的这份 Antigravity 额度是不是「没有凭据」：查的那一刻这个号不是 agy 登着的（又从没
- * 查到过）、没找到 agy、登录正好变了。换了号之后它就过时了，要清掉重查。
+ * 缓存里的这份 Antigravity 额度是不是「没有凭据」：没找到 agy、查的那一刻登录正好变了。
+ * agy 当前登着的号查到它时，账号行写成查询失败并留着 ↻（见 `useAgyActiveAccountQuota`）。
  */
 export function isAgyQuotaNotFound(
   view: QuotaPresentation | null | undefined,
 ): boolean {
   return view?.status === "hidden" && view.failure?.kind === "noCredentials";
+}
+
+/**
+ * 缓存里的这份 Antigravity 额度是不是一换号就过时：上面那种「没有凭据」，加上「这个号现在
+ * 查不了、又从没查到过」（后端给 `hidden` + `unavailable`：查的那一刻它不是 agy 登着的号，
+ * 或者 Enterprise Gateway 在用）。它成了当前号之后要清掉重查，不能一直留在缓存里把额度列
+ * 藏起来。网关在用时重查读回的还是同一份、照旧不显示，不写成查询失败（上游 #10259）。
+ */
+export function isAgyQuotaOutdatedBySwitch(
+  view: QuotaPresentation | null | undefined,
+): boolean {
+  return (
+    view?.status === "hidden" &&
+    (view.failure?.kind === "noCredentials" ||
+      view.failure?.kind === "unavailable")
+  );
 }
 
 function resetAgyNotFoundQuotas(queryClient: QueryClient) {
@@ -46,7 +62,7 @@ function resetAgyNotFoundQuotas(queryClient: QueryClient) {
   return queryClient.resetQueries({
     queryKey: ["agy_oauth", "quota"],
     predicate: (query) =>
-      isAgyQuotaNotFound(
+      isAgyQuotaOutdatedBySwitch(
         query.state.data as QuotaPresentation | null | undefined,
       ),
   });

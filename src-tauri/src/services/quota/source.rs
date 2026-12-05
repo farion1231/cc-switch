@@ -41,7 +41,8 @@ pub struct QuotaRuntime {
     pub agy_can_switch: bool,
     /// 设置里的额度自动查询全局默认间隔（分钟）；没填为 `None`
     pub default_auto_query_minutes: Option<u64>,
-    /// Qoder CLI 所选版本的原生配置（它自己的 settings.json）；读不到为 `None`
+    /// Qoder CLI 所选版本的原生配置（它自己的 settings.json）；读不到为 `None`，这时
+    /// Qoder 卡片的快照不比对配置指纹（见 [`resolve_identified`] 里的 `revision`）
     pub qoder_native: Option<QoderNative>,
 }
 
@@ -354,7 +355,10 @@ pub fn resolve_identified(
         && template == Some(TEMPLATE_OFFICIAL_SUBSCRIPTION);
 
     let source = |key: Option<QuotaSourceKey>, display, auto_query_minutes| {
-        let revision = matches!(key, Some(QuotaSourceKey::Provider { .. }))
+        // Qoder 的原生配置这次没读到（文件正被改写、读不懂）：不知道配置变没变，不给指纹
+        // ——没有指纹的键不比对，仓库里照上一次配置查的快照留着，不当成配置改了清掉
+        let unreadable = *app == AppType::Qoder && runtime.qoder_native.is_none();
+        let revision = (matches!(key, Some(QuotaSourceKey::Provider { .. })) && !unreadable)
             .then(|| config_revision(app, provider, script, runtime));
         Some(QuotaSource {
             key,
