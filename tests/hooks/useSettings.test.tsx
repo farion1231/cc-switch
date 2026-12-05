@@ -385,6 +385,7 @@ describe("useSettings hook", () => {
     ["codebuddyConfigDir", 0],
     ["zcodeConfigDir", 1],
     ["qoderConfigDir", 0],
+    ["qoderCnConfigDir", 0],
   ] as const)(
     "saves a changed %s and projects providers %i time(s)",
     async (field, syncCalls) => {
@@ -444,6 +445,34 @@ describe("useSettings hook", () => {
         ["providers", "workbuddy"],
         ["config-status", "workbuddy"],
         ["providers", "codebuddy"],
+        ["providers", "qoder"],
+        ["qoder"],
+        ["skills", "installed"],
+        ["sessions"],
+      ]),
+    );
+  });
+
+  it("invalidates Qoder caches when qoderCnConfigDir changes", async () => {
+    invalidateQueriesMock.mockClear();
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        qoderCnConfigDir: "/custom/qoder-cn",
+      },
+    });
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const invalidatedKeys = invalidateQueriesMock.mock.calls.map(
+      ([arg]) => (arg as { queryKey: unknown[] }).queryKey,
+    );
+    expect(invalidatedKeys).toEqual(
+      expect.arrayContaining([
         ["providers", "qoder"],
         ["qoder"],
         ["skills", "installed"],

@@ -142,7 +142,7 @@ describe("useDirectorySettings", () => {
     ["workbuddy", "workbuddyConfigDir"],
     ["codebuddy", "codebuddyConfigDir"],
     ["zcode", "zcodeConfigDir"],
-    ["qoder", "qoderConfigDir"],
+    ["qoder", "qoderCnConfigDir"],
   ] as const)(
     "syncs the %s display when form drafts are discarded",
     async (app, field) => {
@@ -402,7 +402,7 @@ describe("useDirectorySettings", () => {
     ["workbuddy", "workbuddyConfigDir", "/home/mock/.workbuddy"],
     ["codebuddy", "codebuddyConfigDir", "/home/mock/.codebuddy"],
     ["zcode", "zcodeConfigDir", "/home/mock/.zcode"],
-    ["qoder", "qoderConfigDir", "/home/mock/.qoder-cn"],
+    ["qoder", "qoderCnConfigDir", "/home/mock/.qoder-cn"],
   ] as const)(
     "resets the %s directory to its default under home",
     async (app, field, expected) => {
@@ -423,14 +423,15 @@ describe("useDirectorySettings", () => {
     },
   );
 
-  it("resets qoder to .qoder for global edition and refreshes on edition change", async () => {
+  it("isolates Qoder overrides per edition across edition switches and resets", async () => {
     getConfigDirMock.mockImplementation(async (app: string) => {
       if (app === "qoder") return "/remote/qoder-global";
       return `/remote/${app}`;
     });
     const initialSettings = createSettings({
       qoderEdition: "global",
-      qoderConfigDir: undefined,
+      qoderConfigDir: "/custom/qoder-global",
+      qoderCnConfigDir: undefined,
     });
     const { result, rerender } = renderHook(
       ({ settings }) => useDirectorySettings({ settings, onUpdateSettings }),
@@ -450,15 +451,30 @@ describe("useDirectorySettings", () => {
       expect(result.current.resolvedDirs.qoder).toBe("/remote/qoder-cn"),
     );
 
+    act(() => {
+      result.current.updateDirectory("qoder", "/custom/qoder-cn");
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      qoderCnConfigDir: "/custom/qoder-cn",
+    });
+
     rerender({
       settings: {
         ...initialSettings,
         qoderEdition: "global",
-        qoderConfigDir: "/custom/qoder",
+        qoderConfigDir: "/custom/qoder-global",
+        qoderCnConfigDir: "/custom/qoder-cn",
       },
     });
+    await waitFor(() =>
+      expect(result.current.resolvedDirs.qoder).toBe("/custom/qoder-global"),
+    );
+
     await act(async () => {
       await result.current.resetDirectory("qoder");
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      qoderConfigDir: undefined,
     });
     expect(result.current.resolvedDirs.qoder).toBe("/home/mock/.qoder");
   });

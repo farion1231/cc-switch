@@ -6,6 +6,7 @@ import { settingsApi } from "@/lib/api";
 import {
   DIRECTORY_APP,
   DIRECTORY_APPS,
+  directoryFieldForApp,
   type DirectoryAppId,
   sanitizeDir,
 } from "@/config/directoryApps";
@@ -263,25 +264,50 @@ export function useDirectorySettings({
   }, [commitAppConfigDir, enabled]);
 
   const previousSettingsRef = useRef(settings);
+  const previousLanguageRef = useRef(language);
   const localDirectoryUpdatesRef = useRef<ResolvedAppDirectoryOverrides>({});
   const directoryRevisionsRef = useRef<Partial<Record<DirectoryAppId, number>>>(
     {},
   );
   useEffect(() => {
     const previousSettings = previousSettingsRef.current;
+    const previousLanguage = previousLanguageRef.current;
     previousSettingsRef.current = settings;
+    previousLanguageRef.current = language;
     if (!previousSettings || !settings) return;
+
+    const qoderEditionChanged =
+      qoderEdition(settings, language) !==
+      qoderEdition(previousSettings, previousLanguage);
+    if (qoderEditionChanged && homeDirRef.current !== undefined) {
+      defaultsRef.current = {
+        ...defaultsRef.current,
+        qoder: joinHomePath(
+          homeDirRef.current,
+          defaultFolderForApp("qoder", homeDirRef.current, settings, language),
+        ),
+      };
+    }
 
     // Refetch can discard a draft. Resolve cleared overrides through the backend,
     // whose defaults may depend on the platform or environment variables.
-    for (const { app: key, field } of DIRECTORY_APPS) {
-      const value = sanitizeDir(settings[field] as string | undefined);
+    for (const { app: key } of DIRECTORY_APPS) {
+      const prevField = directoryFieldForApp(
+        key,
+        previousSettings,
+        previousLanguage,
+      );
+      const nextField = directoryFieldForApp(key, settings, language);
+      const value = sanitizeDir(settings[nextField] as string | undefined);
+      const editionSwitched = key === "qoder" && qoderEditionChanged;
       if (
-        value === sanitizeDir(previousSettings[field] as string | undefined)
+        !editionSwitched &&
+        value === sanitizeDir(previousSettings[prevField] as string | undefined)
       ) {
         continue;
       }
       if (
+        !editionSwitched &&
         key in localDirectoryUpdatesRef.current &&
         localDirectoryUpdatesRef.current[key] === value
       ) {
@@ -291,7 +317,10 @@ export function useDirectorySettings({
       delete localDirectoryUpdatesRef.current[key];
       const revision = (directoryRevisionsRef.current[key] ?? 0) + 1;
       directoryRevisionsRef.current[key] = revision;
-      setResolvedDirs((prev) => ({ ...prev, [key]: value ?? "" }));
+      setResolvedDirs((prev) => ({
+        ...prev,
+        [key]: value ?? (editionSwitched ? defaultsRef.current[key] : ""),
+      }));
       if (value !== undefined) continue;
 
       void settingsApi.getConfigDir(key).then(
@@ -309,43 +338,6 @@ export function useDirectorySettings({
           );
         },
       );
-    }
-
-    const nextQoderEdition = qoderEdition(settings, language);
-    if (nextQoderEdition !== qoderEdition(previousSettings, language)) {
-      if (homeDirRef.current !== undefined) {
-        defaultsRef.current = {
-          ...defaultsRef.current,
-          qoder: joinHomePath(
-            homeDirRef.current,
-            defaultFolderForApp(
-              "qoder",
-              homeDirRef.current,
-              settings,
-              language,
-            ),
-          ),
-        };
-      }
-      if (sanitizeDir(settings.qoderConfigDir) === undefined) {
-        const revision = (directoryRevisionsRef.current.qoder ?? 0) + 1;
-        directoryRevisionsRef.current.qoder = revision;
-        void settingsApi.getConfigDir("qoder").then(
-          (resolved) => {
-            setResolvedDirs((prev) =>
-              directoryRevisionsRef.current.qoder === revision
-                ? { ...prev, qoder: resolved }
-                : prev,
-            );
-          },
-          (error) => {
-            console.error(
-              "[useDirectorySettings] Failed to resolve config dir",
-              error,
-            );
-          },
-        );
-      }
     }
   }, [language, settings]);
 
@@ -365,7 +357,11 @@ export function useDirectorySettings({
       if (key === "appConfig") {
         setAppConfigDir(sanitized);
       } else {
-        const field = DIRECTORY_APP[key].field;
+        const field = directoryFieldForApp(
+          key,
+          settingsRef.current,
+          languageRef.current,
+        );
         // Local edits already update the display below. Do not resolve a local
         // reset against the old persisted override, or let an older read win.
         directoryRevisionsRef.current[key] =
@@ -401,9 +397,9 @@ export function useDirectorySettings({
 
   const browseDirectory = useCallback(
     async (app: DirectoryAppId) => {
+      const field = directoryFieldForApp(app, settings, language);
       const currentValue =
-        (settings?.[DIRECTORY_APP[app].field] as string | undefined) ??
-        resolvedDirs[app];
+        (settings?.[field] as string | undefined) ?? resolvedDirs[app];
 
       try {
         const picked = await settingsApi.selectConfigDirectory(currentValue);
@@ -419,7 +415,7 @@ export function useDirectorySettings({
         );
       }
     },
-    [settings, resolvedDirs, t, updateDirectoryState],
+    [language, settings, resolvedDirs, t, updateDirectoryState],
   );
 
   const browseAppConfigDir = useCallback(async () => {

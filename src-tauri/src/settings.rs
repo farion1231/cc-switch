@@ -711,8 +711,12 @@ pub struct AppSettings {
     /// ZCode 配置根目录（相当于 `~/.zcode`）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zcode_config_dir: Option<String>,
+    /// 覆盖 Qoder CLI（国际版）配置目录（可选）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qoder_config_dir: Option<String>,
+    /// 覆盖 Qoder CLI（国内版）配置目录（可选）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qoder_cn_config_dir: Option<String>,
 
     // ===== 当前供应商 ID（设备级）=====
     /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
@@ -882,6 +886,7 @@ impl Default for AppSettings {
             codebuddy_config_dir: None,
             zcode_config_dir: None,
             qoder_config_dir: None,
+            qoder_cn_config_dir: None,
             current_provider_claude: None,
             current_provider_claude_desktop: None,
             current_provider_codex: None,
@@ -944,6 +949,7 @@ impl AppSettings {
             &mut self.codebuddy_config_dir,
             &mut self.zcode_config_dir,
             &mut self.qoder_config_dir,
+            &mut self.qoder_cn_config_dir,
         ] {
             *dir = dir
                 .as_deref()
@@ -1420,7 +1426,20 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::WorkBuddy => &settings.workbuddy_config_dir,
         AppType::Codebuddy => &settings.codebuddy_config_dir,
         AppType::ZCode => &settings.zcode_config_dir,
-        AppType::Qoder => &settings.qoder_config_dir,
+        AppType::Qoder => match crate::qoder_config::edition_for(&settings) {
+            QoderEdition::Global => &settings.qoder_config_dir,
+            QoderEdition::Cn => &settings.qoder_cn_config_dir,
+        },
+    };
+    dir.as_deref().map(resolve_override_path)
+}
+
+/// 用户在设置里为指定 Qoder 版本指定的配置目录（国际版 / 国内版彼此独立）。
+pub fn get_qoder_override_dir(edition: QoderEdition) -> Option<PathBuf> {
+    let settings = read_settings();
+    let dir = match edition {
+        QoderEdition::Global => &settings.qoder_config_dir,
+        QoderEdition::Cn => &settings.qoder_cn_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1697,8 +1716,10 @@ mod tests {
             copilot_config_dir: Some("/custom/copilot".into()),
             workbuddy_config_dir: Some("/custom/workbuddy".into()),
             codebuddy_config_dir: Some("/custom/codebuddy".into()),
+            qoder_edition: Some(QoderEdition::Global),
             zcode_config_dir: Some("/custom/zcode".into()),
             qoder_config_dir: Some("/custom/qoder".into()),
+            qoder_cn_config_dir: Some("/custom/qoder-cn".into()),
             current_provider_claude: Some("local-provider".into()),
             webdav_sync: Some(WebDavSyncSettings::default()),
             s3_sync: Some(S3SyncSettings::default()),
@@ -1742,6 +1763,16 @@ mod tests {
                 Some(PathBuf::from(format!("/custom/{name}")))
             );
         }
+        poison();
+        assert_eq!(
+            get_qoder_override_dir(QoderEdition::Global),
+            Some(PathBuf::from("/custom/qoder"))
+        );
+        poison();
+        assert_eq!(
+            get_qoder_override_dir(QoderEdition::Cn),
+            Some(PathBuf::from("/custom/qoder-cn"))
+        );
         poison();
         assert_eq!(
             get_current_provider(&AppType::Claude).as_deref(),
@@ -1815,6 +1846,7 @@ mod tests {
             "codebuddyConfigDir",
             "zcodeConfigDir",
             "qoderConfigDir",
+            "qoderCnConfigDir",
         ];
         for key in keys {
             let mut padded: AppSettings =

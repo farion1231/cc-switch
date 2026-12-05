@@ -1,4 +1,5 @@
 import type { AppId } from "@/lib/api";
+import { qoderEdition } from "@/config/qoder";
 import type { Settings } from "@/types";
 
 /**
@@ -150,8 +151,24 @@ export const DIRECTORY_APPS = [
 
 type DirectoryApp = (typeof DIRECTORY_APPS)[number];
 export type DirectoryAppId = DirectoryApp["app"];
-export type DirectoryField = DirectoryApp["field"];
+export type DirectoryField = DirectoryApp["field"] | "qoderCnConfigDir";
 export type DirectoryFields = Pick<Settings, DirectoryField>;
+
+/** 含按版本拆分的全部目录覆盖字段（Qoder 额外带国内版 `qoderCnConfigDir`）。 */
+export const ALL_DIRECTORY_FIELDS: readonly DirectoryField[] = [
+  ...DIRECTORY_APPS.map(({ field }) => field),
+  "qoderCnConfigDir",
+];
+
+/** 按当前激活版本解析应用在设置中对应的目录覆盖字段。 */
+export const directoryFieldForApp = (
+  app: DirectoryAppId,
+  settings?: Pick<Settings, "qoderEdition" | "language"> | null,
+  language?: string,
+): DirectoryField =>
+  app === "qoder" && qoderEdition(settings, language) === "cn"
+    ? "qoderCnConfigDir"
+    : DIRECTORY_APP[app].field;
 
 // 编译期保证每个 AppId 都在 DIRECTORY_APPS 中有对应条目。
 type _AssertAllAppsCovered =
@@ -174,5 +191,5 @@ export const sanitizeDirectoryFields = (
   source: Partial<DirectoryFields> | null | undefined,
 ): DirectoryFields =>
   Object.fromEntries(
-    DIRECTORY_APPS.map(({ field }) => [field, sanitizeDir(source?.[field])]),
+    ALL_DIRECTORY_FIELDS.map((field) => [field, sanitizeDir(source?.[field])]),
   ) as DirectoryFields;

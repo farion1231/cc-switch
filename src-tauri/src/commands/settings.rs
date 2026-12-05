@@ -115,9 +115,17 @@ pub async fn save_settings(
         merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;
     let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
         != existing.preserve_codex_official_auth_on_switch;
-    let qoder_edition_changed =
-        crate::qoder_config::edition_for(&merged) != crate::qoder_config::edition_for(&existing);
-    let qoder_dir_changed = merged.qoder_config_dir != existing.qoder_config_dir;
+    let prev_qoder_edition = crate::qoder_config::edition_for(&existing);
+    let next_qoder_edition = crate::qoder_config::edition_for(&merged);
+    let qoder_edition_changed = next_qoder_edition != prev_qoder_edition;
+    let qoder_dir_changed = match next_qoder_edition {
+        crate::qoder_config::QoderEdition::Global => {
+            merged.qoder_config_dir != existing.qoder_config_dir
+        }
+        crate::qoder_config::QoderEdition::Cn => {
+            merged.qoder_cn_config_dir != existing.qoder_cn_config_dir
+        }
+    };
     let next_copilot_vscode = merged.copilot_vscode.clone();
     let previous_copilot_vscode = existing.copilot_vscode.clone();
     tauri::async_runtime::spawn_blocking(move || {

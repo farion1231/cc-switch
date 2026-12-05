@@ -32,12 +32,17 @@ use crate::live::patch::json::JsonPatch;
 use crate::live::patch::{KeyPath, LivePatch};
 use crate::sync_utils::MutexExt;
 
+/// 设置里为 Antigravity 指定的覆盖根目录（规范化掉 `antigravity-cli` / `antigravity` /
+/// `config` 子目录）；未设置时返回 `None`（使用原生默认 `~/.gemini`）。
+pub(crate) fn override_root_dir() -> Option<PathBuf> {
+    crate::settings::get_override_dir(&crate::app_config::AppType::Agy)
+        .map(|dir| agy_root_from_override(&dir))
+}
+
 /// Antigravity 根目录：优先使用设置里的 `agy_config_dir`（指向 `antigravity-cli` /
 /// `antigravity` / `config` 子目录时自动回退到其上级目录），未设置时为 `~/.gemini`。
 fn agy_root_dir() -> PathBuf {
-    crate::settings::get_override_dir(&crate::app_config::AppType::Agy)
-        .map(|dir| agy_root_from_override(&dir))
-        .unwrap_or_else(|| get_home_dir().join(".gemini"))
+    override_root_dir().unwrap_or_else(|| get_home_dir().join(".gemini"))
 }
 
 fn agy_root_from_override(dir: &Path) -> PathBuf {
@@ -846,10 +851,13 @@ pub(crate) fn release_model_provider(
 /// 在终端里启动这张卡要用的参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgyLaunch {
-    /// Key 模式的私有 `--gemini_dir`；官方登录卡为 `None`，直接跑原生 `agy`。
+    /// 启动时传给 `agy` 的 `--gemini_dir`：Key 卡始终用它的私有目录，官方登录卡仅在设置
+    /// 覆盖了根目录时使用该覆盖根目录；未覆盖且为官方卡时为 `None`，直接跑原生 `agy`。
     pub gemini_dir: Option<PathBuf>,
     /// 官方登录卡的 `--model`（显示名，只对这次会话生效）；Key 卡的模型写在私有目录里，为 `None`。
     pub model: Option<String>,
+    /// 是否为第三方 Key 卡（用于区分私有 profile 展示与官方卡网关互斥保护）。
+    pub key_mode: bool,
     /// 只给这一个 agy 进程的环境变量；`None` 表示要清掉（用户 rc 里可能 export 过）。
     pub env: Vec<(&'static str, Option<String>)>,
 }
@@ -873,8 +881,9 @@ pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyL
     let projection = AgyProjection::of(settings);
     if !projection.is_key_mode() {
         return Ok(AgyLaunch {
-            gemini_dir: None,
+            gemini_dir: override_root_dir(),
             model: projection.model,
+            key_mode: false,
             env: Vec::new(),
         });
     }
@@ -884,6 +893,7 @@ pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyL
     Ok(AgyLaunch {
         gemini_dir: Some(dir),
         model: None,
+        key_mode: true,
         env: LAUNCH_CLEARED_ENV
             .iter()
             .map(|name| (*name, None))

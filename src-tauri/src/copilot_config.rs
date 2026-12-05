@@ -1436,6 +1436,9 @@ pub(crate) fn prepare_launch(id: &str, settings: &Value) -> Result<CopilotLaunch
     validate_provider(id, settings)?;
     let mut env: Vec<(&'static str, Option<String>)> =
         BYOK_ENV_KEYS.iter().map(|key| (*key, None)).collect();
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Copilot) {
+        env.push(("COPILOT_HOME", Some(dir.to_string_lossy().into_owned())));
+    }
     if !is_byok_settings(settings) {
         let projection = CopilotProjection::of(settings);
         return Ok(CopilotLaunch {

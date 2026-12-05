@@ -391,7 +391,7 @@ describe("SettingsPage integration", () => {
     ],
     [
       "qoder",
-      "qoderConfigDir",
+      "qoderCnConfigDir",
       "settings.browsePlaceholderQoder",
       "/env/qoder",
     ],

@@ -14,7 +14,9 @@ import { pluginKeys } from "@/hooks/usePlugins";
 import { qoderKeys } from "@/lib/api/qoder";
 import type { Settings } from "@/types";
 import {
+  ALL_DIRECTORY_FIELDS,
   DIRECTORY_APPS,
+  directoryFieldForApp,
   type DirectoryAppId,
   type DirectoryField,
   sanitizeDir,
@@ -74,7 +76,7 @@ export interface UseSettingsOptions {
  * - 重置设置逻辑
  */
 export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { data } = useSettingsQuery();
   const saveMutation = useSaveSettingsMutation();
   const queryClient = useQueryClient();
@@ -126,15 +128,16 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
     syncLanguage(initialLanguage);
     resetAllDirectories(
       Object.fromEntries(
-        DIRECTORY_APPS.map(({ app, field }) => [
+        DIRECTORY_APPS.map(({ app }) => [
           app,
-          sanitizeDir(data?.[field]),
+          sanitizeDir(data?.[directoryFieldForApp(app, data, i18n?.language)]),
         ]),
       ),
     );
     setRequiresRestart(false);
   }, [
     data,
+    i18n?.language,
     initialLanguage,
     resetForm,
     syncLanguage,
@@ -202,7 +205,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       if (!mergedSettings) return null;
 
       // 目录草稿只由显式「保存」写入，自动保存沿用已确认的值
-      for (const { field } of DIRECTORY_APPS) {
+      for (const field of ALL_DIRECTORY_FIELDS) {
         if (!(field in updates)) mergedSettings[field] = data?.[field];
       }
 
@@ -492,7 +495,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["providers", "codebuddy"]);
           invalidateSkillsAndSessions = true;
         }
-        if (dirChanged("qoderConfigDir")) {
+        if (dirChanged("qoderConfigDir") || dirChanged("qoderCnConfigDir")) {
           invalidate(["providers", "qoder"]);
           invalidate(qoderKeys.all);
           invalidateSkillsAndSessions = true;

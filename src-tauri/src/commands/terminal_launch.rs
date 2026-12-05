@@ -692,35 +692,39 @@ fn claude_account_terminal_launch(config_dir: Option<PathBuf>) -> ProviderLaunch
 /// Key 卡用它的私有 `--gemini_dir`，Key 和地址只经环境变量传给这一个进程。
 fn agy_terminal_launch(provider: &crate::provider::Provider) -> Result<ProviderLaunch, String> {
     let launch = crate::services::provider::agy_direct::terminal_launch(provider)?;
-    let Some(dir) = launch.gemini_dir else {
-        let (args, batch_command, batch_vars) = match launch.model {
-            Some(model) => (
-                vec![format!("--model={model}")],
-                format!("agy \"--model=%{AGY_MODEL_BATCH_VAR}%\""),
-                vec![(AGY_MODEL_BATCH_VAR, model)],
-            ),
-            None => (Vec::new(), "agy".to_string(), Vec::new()),
-        };
-        return Ok(ProviderLaunch {
-            title: "Starting Antigravity CLI with your signed-in account",
-            detail: None,
-            program: "agy",
-            args,
-            batch_command,
-            env: launch.env,
-            batch_vars,
-            cleanup: Vec::new(),
-            proxy_env: Vec::new(),
-        });
+    let mut args = Vec::new();
+    let mut batch_parts = vec!["agy".to_string()];
+    let mut batch_vars = Vec::new();
+
+    if let Some(dir) = &launch.gemini_dir {
+        let dir_text = dir.to_string_lossy().into_owned();
+        args.push(format!("--gemini_dir={dir_text}"));
+        batch_parts.push(format!("\"--gemini_dir=%{AGY_DIR_BATCH_VAR}%\""));
+        batch_vars.push((AGY_DIR_BATCH_VAR, dir_text));
+    }
+    if let Some(model) = launch.model {
+        args.push(format!("--model={model}"));
+        batch_parts.push(format!("\"--model=%{AGY_MODEL_BATCH_VAR}%\""));
+        batch_vars.push((AGY_MODEL_BATCH_VAR, model));
+    }
+
+    let (title, detail) = if launch.key_mode {
+        (
+            "Using a private Antigravity profile for this provider:",
+            launch.gemini_dir,
+        )
+    } else {
+        ("Starting Antigravity CLI with your signed-in account", None)
     };
+
     Ok(ProviderLaunch {
-        title: "Using a private Antigravity profile for this provider:",
-        detail: Some(dir.clone()),
+        title,
+        detail,
         program: "agy",
-        args: vec![format!("--gemini_dir={}", dir.to_string_lossy())],
-        batch_command: format!("agy \"--gemini_dir=%{AGY_DIR_BATCH_VAR}%\""),
+        args,
+        batch_command: batch_parts.join(" "),
         env: launch.env,
-        batch_vars: vec![(AGY_DIR_BATCH_VAR, dir.to_string_lossy().into_owned())],
+        batch_vars,
         cleanup: Vec::new(),
         proxy_env: Vec::new(),
     })
@@ -3167,6 +3171,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn provider_specific_terminal_launches() {
         // Grok: managed GROK_HOME + skip_permissions + user args
         let mut grok = grok_launch("/home/me/.grok".to_string());
@@ -3346,6 +3351,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn copilot_byok_and_login_terminal_launches() {
         // BYOK card: clears COPILOT_PROVIDER_* / COPILOT_MODEL, ignores bound account, passes reasoning effort
         let prepared = crate::copilot_config::prepare_launch(
@@ -3773,5 +3779,162 @@ mod tests {
         ] {
             assert!(!valid_user_shell_path(&bad), "{bad}");
         }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn copilot_terminal_launch_passes_custom_copilot_home_without_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .remove("COPILOT_HOME")
+            .remove("COPILOT_PROVIDERS_CONFIG");
+        let custom_dir = dir.path().join("custom-copilot");
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.copilot_config_dir = Some(custom_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        let state = crate::store::AppState::new(std::sync::Arc::new(
+            crate::database::Database::memory().unwrap(),
+        ));
+        let byok_row = crate::provider::Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            serde_json::json!({
+                "provider": {"type":"openai","wireApi":"responses","baseUrl":"https://relay.test/v1","apiKey":"fixture-key"},
+                "models": [{"id":"gpt-5.4"}],
+                "reasoningEffort": "medium"
+            }),
+            None,
+        );
+        crate::services::provider::ProviderService::add(
+            &state,
+            AppType::Copilot,
+            byok_row.clone(),
+            false,
+        )
+        .unwrap();
+        crate::services::provider::ProviderService::add_to_live_config(
+            &state,
+            AppType::Copilot,
+            "relay",
+        )
+        .unwrap();
+        assert!(custom_dir.join("providers.json").is_file());
+
+        let custom_str = custom_dir.to_string_lossy().into_owned();
+        let byok_launch = copilot_terminal_launch(&byok_row, None).unwrap();
+        assert!(byok_launch
+            .env
+            .contains(&("COPILOT_HOME", Some(custom_str.clone()))));
+        assert!(unix_launch_command(&byok_launch).contains("COPILOT_HOME="));
+        assert!(unix_launch_env_file(&byok_launch).contains(&custom_str));
+
+        let mut official_row = crate::provider::Provider::with_id(
+            "login".into(),
+            "GitHub".into(),
+            serde_json::json!({"env":{"COPILOT_MODEL":"claude-sonnet-4.6"}}),
+            None,
+        );
+        official_row.category = Some("official".into());
+        let official_launch = copilot_terminal_launch(&official_row, None).unwrap();
+        assert!(official_launch
+            .env
+            .contains(&("COPILOT_HOME", Some(custom_str.clone()))));
+        assert!(unix_launch_command(&official_launch).contains("COPILOT_HOME="));
+        assert!(unix_launch_env_file(&official_launch).contains(&custom_str));
+
+        crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn agy_terminal_launch_uses_override_root_and_preserves_gateway_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+        let custom_root = dir.path().join("custom-agy-root");
+        let custom_cli = custom_root.join("antigravity-cli");
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.agy_config_dir = Some(custom_cli.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        let custom_root_str = custom_root.to_string_lossy().into_owned();
+        let mut official = crate::provider::Provider::with_id(
+            "login".into(),
+            "Google".into(),
+            serde_json::json!({"env":{},"config":{"model":{"name":"Gemini 3.1 Pro (High)"}}}),
+            None,
+        );
+        official.category = Some("official".into());
+
+        let launch_with_model = agy_terminal_launch(&official).unwrap();
+        assert!(launch_with_model.detail.is_none());
+        assert_eq!(
+            launch_with_model.args,
+            vec![
+                format!("--gemini_dir={custom_root_str}"),
+                "--model=Gemini 3.1 Pro (High)".to_string(),
+            ]
+        );
+        assert_eq!(
+            launch_with_model.batch_command,
+            format!(
+                "agy \"--gemini_dir=%{AGY_DIR_BATCH_VAR}%\" \"--model=%{AGY_MODEL_BATCH_VAR}%\""
+            )
+        );
+        assert_eq!(
+            launch_with_model.batch_vars,
+            vec![
+                (AGY_DIR_BATCH_VAR, custom_root_str.clone()),
+                (AGY_MODEL_BATCH_VAR, "Gemini 3.1 Pro (High)".to_string()),
+            ]
+        );
+        let unix_cmd = unix_launch_command(&launch_with_model);
+        assert!(unix_cmd.contains("--gemini_dir="), "{unix_cmd}");
+        assert!(
+            unix_cmd.contains("'--model=Gemini 3.1 Pro (High)'"),
+            "{unix_cmd}"
+        );
+        assert!(open_agy_resume_terminal(&official, "abc", None).is_err());
+
+        official.settings_config = serde_json::json!({"env":{},"config":{}});
+        let launch_plain = agy_terminal_launch(&official).unwrap();
+        assert_eq!(
+            launch_plain.args,
+            vec![format!("--gemini_dir={custom_root_str}")]
+        );
+
+        // Active gateway in the overridden config root still blocks official card launch.
+        let shared_config_dir = custom_root.join("config");
+        std::fs::create_dir_all(&shared_config_dir).unwrap();
+        std::fs::write(
+            shared_config_dir.join("config.json"),
+            r#"{"gateway":{"enabled":true}}"#,
+        )
+        .unwrap();
+        let err = crate::services::provider::agy_direct::terminal_launch(&official).unwrap_err();
+        assert!(matches!(
+            err,
+            crate::error::AppError::Localized {
+                key: "agy.terminal.gateway_active",
+                ..
+            }
+        ));
+
+        // Key card still launches with its own private profile even while gateway is active.
+        let key_card = crate::provider::Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            serde_json::json!({"env":{"GEMINI_API_KEY":"fixture","GOOGLE_GEMINI_BASE_URL":"https://r.test"}}),
+            None,
+        );
+        let key_launch = agy_terminal_launch(&key_card).unwrap();
+        assert!(key_launch.detail.is_some());
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

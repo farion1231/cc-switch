@@ -214,6 +214,9 @@ pub(crate) async fn gateway_in_use() -> bool {
 /// 并在 Windows 上对原生 `.exe` 清空 `PATH` 与当前目录回退以防拉起外部控制台子进程。
 fn build_usage_command(bin: &std::path::Path) -> tokio::process::Command {
     let mut command = crate::agy_config::background_command(bin);
+    if let Some(dir) = crate::agy_config::override_root_dir() {
+        command.arg(format!("--gemini_dir={}", dir.display()));
+    }
     command
         .args(["--print", "/usage", "--output-format", "json"])
         // 只问官方登录：GUI 进程里残留的 Key 会让 agy 改走 Key 模式。
