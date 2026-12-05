@@ -17,6 +17,25 @@ use std::collections::{HashMap, VecDeque};
 use std::str::FromStr;
 use std::sync::LazyLock;
 
+/// 改价重算按 request_id 分块 UPDATE 的块大小（SQLite 变量数上限 999）。
+const REPRICE_UPDATE_CHUNK_SIZE: usize = 500;
+
+/// 会话导入器写入的「上游自带费用」来源。
+///
+/// 这些导入器的成本取自 CLI/客户端自己报的账单（Pi/Oh My Pi 的
+/// `record.costs.reported()`、GrokBuild 的 `turn.reported_cost_usd()`、
+/// OpenCode 的 `cost` 字段、MiniMax Code 的原生 `cost_usd` 列），不是本地按
+/// 定价表算出来的。改价重算必须原样保留它们，否则会把权威账单覆盖成本地估算。
+///
+/// 新增会话导入器时若它写入上游费用，务必补进此表。
+const PROVIDER_REPORTED_COST_SOURCES: &[&str] = &[
+    "pi_session",
+    "grok_session",
+    "omp_session",
+    "opencode_session",
+    "mcode_session",
+];
+
 /// 使用量汇总
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -481,7 +500,12 @@ pub(crate) const SESSION_PROXY_DEDUP_WINDOW_SECONDS: i64 = 10 * 60;
 /// `tests::create_legacy_nullable_logs_table`）。所有用到 data_source 的查询
 /// 都应通过此 helper 生成片段，避免遗漏。
 fn data_source_expr(log_alias: &str) -> String {
-    format!("COALESCE({log_alias}.data_source, 'proxy')")
+    let prefix = if log_alias.is_empty() {
+        String::new()
+    } else {
+        format!("{log_alias}.")
+    };
+    format!("COALESCE({prefix}data_source, 'proxy')")
 }
 
 fn dedup_app_type_match_sql(left: &str, right: &str) -> String {
@@ -2424,6 +2448,81 @@ impl Database {
         }
 
         Ok(updated)
+    }
+
+    /// 改价重算：把该模型作用域内已有成本的明细行五个成本列清零，再复用
+    /// 零成本回填按新价补回。
+    ///
+    /// 行作用域筛选必须与 `backfill_missing_usage_costs_for_model` 共用同一套
+    /// `model_pricing_candidates`＋`log_pricing_scope_matches` 归一化，另造第二套
+    /// 会漏掉以原始别名落库的行（如 `openrouter/anthropic/claude-sonnet-4.5:free`）。
+    ///
+    /// 上游自带费用的行（见 [`PROVIDER_REPORTED_COST_SOURCES`]）不参与重算：
+    /// 它们的分项/总价是账单事实，按本地定价重算只会覆盖成估算值。
+    /// 查不到价的行清零后保持 0，等待下次补价。
+    pub(crate) fn reprice_usage_costs_for_model(&self, model_id: &str) -> Result<u64, AppError> {
+        let excluded_sources = PROVIDER_REPORTED_COST_SOURCES
+            .iter()
+            .map(|source| format!("'{source}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let data_source = data_source_expr("");
+        let fresh_input = fresh_input_sql("");
+        // 列序必须与 row_to_request_log_detail 完全一致（当前 27 列）：
+        // 少一列不会编译报错，但运行期 row.get(26) 会直接失败。
+        let priced_rows_sql = format!(
+            "SELECT request_id, provider_id, NULL AS provider_name, app_type, model, request_model,
+                        cost_multiplier,
+                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                        input_cost_usd, output_cost_usd, cache_read_cost_usd,
+                        cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
+                        first_token_ms, duration_ms, status_code, error_message, created_at,
+                        data_source, pricing_model, input_token_semantics,
+                        {fresh_input} AS fresh_input_tokens
+             FROM proxy_request_logs
+             WHERE CAST(total_cost_usd AS REAL) > 0
+               AND (input_tokens > 0 OR output_tokens > 0
+                    OR cache_read_tokens > 0 OR cache_creation_tokens > 0)
+               AND {data_source} NOT IN ({excluded_sources})"
+        );
+
+        let zeroed = {
+            let conn = lock_conn!(self.conn);
+            let target = model_pricing_candidates(model_id);
+            let request_ids = {
+                let mut stmt = conn.prepare(&priced_rows_sql)?;
+                let rows = stmt.query_map([], row_to_request_log_detail)?;
+                rows.collect::<Result<Vec<_>, _>>()?
+                    .into_iter()
+                    .filter(|log| log_pricing_scope_matches(log, &target))
+                    .map(|log| log.request_id)
+                    .collect::<Vec<_>>()
+            };
+            if request_ids.is_empty() {
+                return Ok(0);
+            }
+
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|e| AppError::Database(format!("改价重算清零事务失败: {e}")))?;
+            let mut zeroed = 0u64;
+            for chunk in request_ids.chunks(REPRICE_UPDATE_CHUNK_SIZE) {
+                let placeholders = vec!["?"; chunk.len()].join(",");
+                let sql = format!(
+                    "UPDATE proxy_request_logs
+                     SET input_cost_usd = '0', output_cost_usd = '0', cache_read_cost_usd = '0',
+                         cache_creation_cost_usd = '0', total_cost_usd = '0'
+                     WHERE request_id IN ({placeholders})"
+                );
+                zeroed += tx.execute(&sql, rusqlite::params_from_iter(chunk.iter()))? as u64;
+            }
+            tx.commit()
+                .map_err(|e| AppError::Database(format!("提交改价重算清零事务失败: {e}")))?;
+            zeroed
+        };
+
+        self.backfill_missing_usage_costs_for_model(model_id)?;
+        Ok(zeroed)
     }
 
     /// 尝试为单条 log 回填成本字段。返回是否实际写入（true=已 UPDATE，false=跳过）。
