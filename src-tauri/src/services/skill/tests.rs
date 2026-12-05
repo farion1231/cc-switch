@@ -978,6 +978,7 @@ fn doc_url_platform_falls_back_to_the_shape_of_the_discovered_link() {
         repo_owner: "team".to_string(),
         repo_name: "skills".to_string(),
         repo_branch: "main".to_string(),
+        repo_commit: None,
     };
     let gitea_link = "https://git.example.com/team/skills/src/branch/main/demo/SKILL.md";
     let gitlab_link = "https://git.example.com/team/skills/-/blob/main/demo/SKILL.md";
@@ -4040,6 +4041,311 @@ fn repo(owner: &str, name: &str, enabled: bool) -> SkillRepo {
 }
 
 #[tokio::test]
+async fn saved_repo_preview_respects_enable_branch_and_force_refresh() {
+    let remote = tempdir().unwrap();
+    let service = SkillService {
+        repo_fixture: Some(remote.path().to_owned()),
+        ..SkillService::new()
+    };
+    let saved = repo("team", "skills", false);
+    write_skill(&remote.path().join("one"), "one");
+    assert!(service
+        .discover_saved_repo(saved.clone(), false, None, true)
+        .await
+        .unwrap()
+        .skills
+        .is_empty());
+    let preview =
+        || service.discover_saved_repo(saved.clone(), true, Some("feature".into()), false);
+    let found = preview().await.unwrap();
+    assert_eq!(found.skills[0].repo_branch, "feature");
+    write_skill(&remote.path().join("two"), "two");
+    assert_eq!(preview().await.unwrap().skills.len(), 1);
+    assert_eq!(
+        service
+            .discover_saved_repo(saved, true, Some("feature".into()), true)
+            .await
+            .unwrap()
+            .skills
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn picker_rejects_an_archive_from_a_fallback_branch() {
+    let home = tempdir().unwrap();
+    let guard = TestHomeGuard::set(home.path());
+    let _storage = StorageLocationGuard::set(&guard, SkillStorageLocation::CcSwitch);
+    let remote = tempdir().unwrap();
+    write_skill(&remote.path().join("demo"), "demo");
+    let service = SkillService::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let mut source = repo("team", "skills", true);
+    source.branch = "reviewed".into();
+    let mut skills = vec![];
+    service
+        .scan_dir_recursive(remote.path(), remote.path(), &source, &mut skills)
+        .unwrap();
+    let mut archive = Some(Ok((remote, "main".into())));
+    assert!(service
+        .install_from_archive(&db, &skills[0], &AppType::Codex, &mut archive, true)
+        .await
+        .is_err());
+    assert!(db.get_all_installed_skills().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn picker_pins_portable_revision_and_cleans_failed_destination() {
+    let home = tempdir().unwrap();
+    let guard = TestHomeGuard::set(home.path());
+    let _storage = StorageLocationGuard::set(&guard, SkillStorageLocation::CcSwitch);
+    let remote = tempdir().unwrap();
+    write_skill(&remote.path().join("group/demo"), "reviewed");
+    let service = SkillService::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let mut found = vec![];
+    service
+        .scan_dir_recursive(
+            remote.path(),
+            remote.path(),
+            &repo("team", "skills", true),
+            &mut found,
+        )
+        .unwrap();
+    let mut selected = found.remove(0);
+    selected.repo_commit = Some("a".repeat(40));
+    let mut stale = Some(Ok((tempdir().unwrap(), "main".into())));
+    assert!(service
+        .install_from_archive(&db, &selected, &AppType::Codex, &mut stale, true)
+        .await
+        .is_err());
+    let mut exact = Some(Ok((remote, "a".repeat(40))));
+    let app_dir = SkillService::get_app_skills_dir(&AppType::Codex).unwrap();
+    fs::create_dir_all(app_dir.parent().unwrap()).unwrap();
+    fs::write(&app_dir, "blocked").unwrap();
+    assert!(service
+        .install_from_archive(&db, &selected, &AppType::Codex, &mut exact, true)
+        .await
+        .is_err());
+    assert!(!SkillService::get_ssot_dir().unwrap().join("demo").exists());
+    fs::remove_file(&app_dir).unwrap();
+    assert!(service
+        .install_from_archive(&db, &selected, &AppType::Codex, &mut exact, true)
+        .await
+        .is_ok());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[serial_test::serial]
+async fn picker_preserves_source_spaces_and_requires_the_reviewed_revision() {
+    let home = tempdir().unwrap();
+    let guard = TestHomeGuard::set(home.path());
+    let _storage = StorageLocationGuard::set(&guard, SkillStorageLocation::CcSwitch);
+    let remote = tempdir().unwrap();
+    write_skill(&remote.path().join("trusted /reviewed"), "reviewed-content");
+    write_skill(&remote.path().join("trusted/reviewed"), "different-content");
+    let service = SkillService::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let source = repo("team", "skills", true);
+    let mut found = vec![];
+    service
+        .scan_dir_recursive(remote.path(), remote.path(), &source, &mut found)
+        .unwrap();
+    let mut selected = found
+        .iter()
+        .find(|skill| skill.directory == "trusted /reviewed")
+        .unwrap()
+        .clone();
+    selected.repo_commit = Some("a".repeat(40));
+    let mut stale = Some(Ok((tempdir().unwrap(), "main".into())));
+    assert!(service
+        .install_from_archive(&db, &selected, &AppType::Codex, &mut stale, true)
+        .await
+        .is_err());
+    assert!(db.get_all_installed_skills().unwrap().is_empty());
+    let mut exact = Some(Ok((remote, "a".repeat(40))));
+    // A blocked app destination must not leave an untracked SSOT copy.
+    let app_dir = SkillService::get_app_skills_dir(&AppType::Codex).unwrap();
+    fs::create_dir_all(app_dir.parent().unwrap()).unwrap();
+    fs::write(&app_dir, "blocked").unwrap();
+    assert!(service
+        .install_from_archive(&db, &selected, &AppType::Codex, &mut exact, true)
+        .await
+        .is_err());
+    assert!(!SkillService::get_ssot_dir()
+        .unwrap()
+        .join("reviewed")
+        .exists());
+    fs::remove_file(&app_dir).unwrap();
+    let installed = service
+        .install_from_archive(&db, &selected, &AppType::Codex, &mut exact, true)
+        .await
+        .unwrap();
+    assert_eq!(installed.repo_branch.as_deref(), Some("main"));
+    let content = fs::read_to_string(
+        SkillService::get_ssot_dir()
+            .unwrap()
+            .join("reviewed/SKILL.md"),
+    )
+    .unwrap();
+    assert!(content.contains("reviewed-content"));
+    assert!(!content.contains("different-content"));
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn picker_uses_the_exact_root_and_rejects_untracked_destinations() {
+    let home = tempdir().unwrap();
+    let guard = TestHomeGuard::set(home.path());
+    let _storage = StorageLocationGuard::set(&guard, SkillStorageLocation::CcSwitch);
+    let remote = tempdir().unwrap();
+    write_skill(remote.path(), "root-skill");
+    write_skill(&remote.path().join("skills"), "different-child");
+    let service = SkillService {
+        repo_fixture: Some(remote.path().to_owned()),
+        ..SkillService::new()
+    };
+    let db = Arc::new(Database::memory().unwrap());
+    let mut found = vec![];
+    service
+        .scan_dir_recursive(
+            remote.path(),
+            remote.path(),
+            &repo("team", "skills", true),
+            &mut found,
+        )
+        .unwrap();
+    let installed = service
+        .install_repo_batch(&db, &found, &AppType::Codex)
+        .await
+        .unwrap();
+    assert!(installed[0].is_ok(), "{installed:?}");
+    let text = fs::read_to_string(
+        SkillService::get_ssot_dir()
+            .unwrap()
+            .join("skills/SKILL.md"),
+    )
+    .unwrap();
+    assert!(text.contains("root-skill"), "{text}");
+    assert!(!text.contains("different-child"));
+    let untracked = SkillService::get_ssot_dir().unwrap().join("untracked");
+    write_skill(&untracked, "keep-local");
+    let mut selected = found[0].clone();
+    selected.directory = "untracked".into();
+    selected.key = "team/skills:untracked".into();
+    let outcome = service
+        .install_repo_batch(&db, &[selected], &AppType::Codex)
+        .await
+        .unwrap();
+    assert!(outcome[0].is_err());
+    assert_eq!(db.get_all_installed_skills().unwrap().len(), 1);
+    assert!(fs::read_to_string(untracked.join("SKILL.md"))
+        .unwrap()
+        .contains("keep-local"));
+}
+
+#[tokio::test]
+async fn picker_caches_under_the_resolved_saved_branch() {
+    let db = Database::memory().unwrap();
+    let remote = tempdir().unwrap();
+    write_skill(&remote.path().join("demo"), "demo");
+    let service = SkillService {
+        repo_fixture: Some(remote.path().to_owned()),
+        ..SkillService::new()
+    };
+    let mut source = repo("team", "skills", true);
+    source.branch = "HEAD".into();
+    let (branch, _) = service.discover_and_add_repo(&db, source).await.unwrap();
+    assert_eq!(branch, "main");
+    let saved = db.get_skill_repos().unwrap().remove(0);
+    fs::remove_dir_all(remote.path()).unwrap();
+    assert_eq!(service.discover_repo(&saved).await.skills.len(), 1);
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn picker_batch_shares_archive_and_reports_individual_failures() {
+    let home = tempdir().unwrap();
+    let guard = TestHomeGuard::set(home.path());
+    let _storage = StorageLocationGuard::set(&guard, SkillStorageLocation::CcSwitch);
+    let remote = tempdir().unwrap();
+    let service = SkillService {
+        repo_fixture: Some(remote.path().to_owned()),
+        ..SkillService::new()
+    };
+    let db = Arc::new(Database::memory().unwrap());
+    for name in ["one", "two"] {
+        write_skill(&remote.path().join(name), name);
+    }
+    let mut skills = vec![];
+    service
+        .scan_dir_recursive(
+            remote.path(),
+            remote.path(),
+            &repo("team", "skills", true),
+            &mut skills,
+        )
+        .unwrap();
+    let mut other = skills[0].clone();
+    other.repo_branch = "different".into();
+    assert!(service
+        .install_repo_batch(&db, &[skills[0].clone(), other], &AppType::Codex)
+        .await
+        .is_err());
+    let mut missing = skills[0].clone();
+    missing.directory = "missing".into();
+    missing.key = "team/skills:missing".into();
+    skills.insert(1, missing);
+    let outcomes = service
+        .install_repo_batch(&db, &skills, &AppType::Codex)
+        .await
+        .unwrap();
+    assert!(
+        outcomes[0].is_ok() && outcomes[1].is_err() && outcomes[2].is_ok(),
+        "{outcomes:?}"
+    );
+    assert_eq!(service.fixture_downloads.load(Ordering::Relaxed), 1);
+    assert_eq!(db.get_all_installed_skills().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn picker_saves_only_readable_sources_and_reuses_discovery() {
+    let db = Database::memory().unwrap();
+    let remote = tempdir().unwrap();
+    let archive = remote.path().join("repo");
+    let service = SkillService {
+        repo_fixture: Some(archive.clone()),
+        ..SkillService::new()
+    };
+    let source = repo("team", "skills", true);
+    assert!(service
+        .discover_and_add_repo(&db, source.clone())
+        .await
+        .is_err());
+    assert!(db.get_skill_repos().unwrap().is_empty());
+    write_skill(&archive.join("demo"), "demo");
+    let (branch, found) = service
+        .discover_and_add_repo(&db, source.clone())
+        .await
+        .unwrap();
+    assert_eq!(branch, "main");
+    assert_eq!(found.skills.len(), 1);
+    let mut conflicting = source.clone();
+    conflicting.host = "gitlab.com".into();
+    assert!(service
+        .discover_and_add_repo(&db, conflicting)
+        .await
+        .is_err());
+    assert_eq!(db.get_skill_repos().unwrap()[0].host, source.host);
+    std::fs::remove_dir_all(archive).unwrap();
+    assert_eq!(service.discover_repo(&source).await.skills.len(), 1);
+}
+
+#[tokio::test]
 async fn discover_report_lists_unreadable_repos_and_ignores_disabled_ones() {
     let remote = tempdir().expect("remote repo");
     write_skill(&remote.path().join("pdf"), "pdf");
@@ -4586,6 +4892,7 @@ fn discovery_disk_cache_round_trips_and_scrubs_on_token_change() {
         repo_owner: "team".to_string(),
         repo_name: "skills".to_string(),
         repo_branch: "main".to_string(),
+        repo_commit: None,
     };
 
     let writer = SkillService::new();
