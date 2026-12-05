@@ -19,6 +19,7 @@ mod kimi_commands;
 mod mcode_commands;
 mod mcp_commands;
 mod profile_roundtrip;
+mod prompt_file_protection;
 mod prompt_live_sync;
 mod provider_commands;
 mod provider_service;
