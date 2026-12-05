@@ -323,7 +323,11 @@ export function useDirectorySettings({
       }));
       if (value !== undefined) continue;
 
-      void settingsApi.getConfigDir(key).then(
+      const request =
+        key === "qoder"
+          ? settingsApi.getConfigDir(key, qoderEdition(settings, language))
+          : settingsApi.getConfigDir(key);
+      void request.then(
         (resolved) => {
           setResolvedDirs((prev) =>
             directoryRevisionsRef.current[key] === revision
