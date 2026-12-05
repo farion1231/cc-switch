@@ -309,15 +309,55 @@ describe("quota drawn from the backend's presentation", () => {
       }
     });
 
-    it.each(SCENARIOS)("%s: a failed result is never drawn as rows", (name) => {
+    /** 这份样本是哪一类额度的（名字的前缀；订阅额度的样本没有前缀） */
+    const familyOf = (name: string) =>
+      /^(script|copilot|codebuddy|workbuddy)/.exec(name)?.[1] ?? "subscription";
+    const familiesOf = (names: string[]) => [...new Set(names.map(familyOf))];
+
+    // 这条规则管哪些样本：先挑出来再逐份断言，没挑中的不算「通过」
+    const FAILED = SCENARIOS.filter((name) => {
       const view = quotaViewScenario(name);
-      const script = name.startsWith("script");
+      // WorkBuddy 查不了有它自己的几种说法（见下面 WorkBuddy 那几条）
+      if (name.startsWith("workbuddy")) return false;
       // 脚本额度：最近一次没查成、又没有留着的上一次结果，就是失败（没有凭据也写出来）
-      const failed = script
+      return name.startsWith("script")
         ? view.status === "failed" || (view.failure !== null && !view.stale)
         : view.status === "failed";
-      // WorkBuddy 查不了有它自己的几种说法（见下面 WorkBuddy 那几条）
-      if (!failed || name.startsWith("workbuddy")) return;
+    });
+    // 脚本额度、WorkBuddy 的「不显示」另有规则（脚本照套餐明细画，WorkBuddy 提示打开客户端）
+    const HIDDEN = SCENARIOS.filter(
+      (name) =>
+        quotaViewScenario(name).status === "hidden" &&
+        !/^(script|workbuddy)/.test(name),
+    );
+
+    it("the two rules below each have samples of every kind of quota they cover", () => {
+      expect(familiesOf(FAILED).sort()).toEqual([
+        "codebuddy",
+        "copilot",
+        "script",
+        "subscription",
+      ]);
+      expect(familiesOf(HIDDEN).sort()).toEqual([
+        "codebuddy",
+        "copilot",
+        "subscription",
+      ]);
+      // 两条规则不重叠地各管一批；脚本的「没有凭据」模型是 hidden，照失败画
+      expect(FAILED).toContain("scriptFailedNoCredentials");
+      expect(FAILED.filter((name) => HIDDEN.includes(name))).toEqual([]);
+      // 订阅额度查成功但没有可画的：Kimi 的写法在这条规则里写一句
+      expect(
+        HIDDEN.some(
+          (name) =>
+            familyOf(name) === "subscription" && quotaViewScenario(name).empty,
+        ),
+      ).toBe(true);
+    });
+
+    it.each(FAILED)("%s: a failed result is never drawn as rows", (name) => {
+      const view = quotaViewScenario(name);
+      const script = name.startsWith("script");
       const fixed: Record<string, string> = {
         loginExpired: "quota.reason.loginExpired",
         tokenRefreshPending: name.startsWith("codebuddy")
@@ -341,10 +381,8 @@ describe("quota drawn from the backend's presentation", () => {
       });
     });
 
-    it.each(SCENARIOS)("%s: a hidden result draws nothing", (name) => {
+    it.each(HIDDEN)("%s: a hidden result draws nothing", (name) => {
       const view = quotaViewScenario(name);
-      // 脚本额度、WorkBuddy 的「不显示」另有规则（脚本照套餐明细画，WorkBuddy 提示打开客户端）
-      if (view.status !== "hidden" || /^(script|workbuddy)/.test(name)) return;
       everyDrawing(name, (drawn, { how }) => {
         // Kimi 查成功但没有订阅时写一句
         if (how === "kimi" && view.empty) {
@@ -555,6 +593,366 @@ describe("quota drawn from the backend's presentation", () => {
       expect(draw("emptySuccess", { how: "kimi" })).toEqual(note);
       expect(draw("notSignedIn", { how: "kimi" })).toBeNull();
       expect(draw("noTiers", { how: "claude" })).toBeNull();
+    });
+  });
+
+  // ── 文字之外各版面还要读的几项 ─────────────────────────────────────────
+  describe("what a row carries besides its text", () => {
+    const lineOf = (view: QuotaView, key: string) => {
+      const line =
+        view?.kind === "rows" &&
+        view.rows.find((row) => row.line.key === key)?.line;
+      if (!line) throw new Error(`no ${key} row`);
+      return line;
+    };
+    /** 额度条、数值格、紧凑写法、倒计时和排序用的那几项 */
+    const meter = (view: QuotaView, key: string) => {
+      const { bar, emphasis, value, short, resetsAt, window } = lineOf(
+        view,
+        key,
+      );
+      return { bar, emphasis, value, short, resetsAt, window };
+    };
+
+    it("a tier row: bar, emphasised number, value cell, short form, reset time and window", () => {
+      expect(meter(draw("claudeTiers"), "five_hour")).toEqual({
+        bar: 62,
+        emphasis: "62%",
+        resetsAt: "2099-01-01T12:00:00Z",
+        short: "quota.tierShort{label=subscription.short.fiveHour, value=62}",
+        value: "quota.left{value=62}",
+        window: 0,
+      });
+      expect(
+        meter(draw("claudeTiers", { display: "used" }), "seven_day_opus"),
+      ).toEqual({
+        bar: 81,
+        emphasis: "81%",
+        resetsAt: null,
+        short:
+          "quota.tierShort{label=subscription.short.sevenDayOpus, value=81}",
+        value: "quota.used{value=81}",
+        window: 2,
+      });
+      // 用完的那档：没有要强调的数字，数值格写「已用完」，紧凑写法照写百分比
+      expect(meter(draw("codexCredits"), "five_hour")).toEqual({
+        bar: 0,
+        emphasis: undefined,
+        resetsAt: "2099-01-01T12:00:00Z",
+        short: "quota.tierShort{label=subscription.short.fiveHour, value=0}",
+        value: "quota.usedUp",
+        window: 0,
+      });
+      expect(
+        meter(draw("codexCredits", { display: "used" }), "five_hour"),
+      ).toEqual({
+        bar: 100,
+        emphasis: undefined,
+        resetsAt: "2099-01-01T12:00:00Z",
+        short: "quota.tierShort{label=subscription.short.fiveHour, value=100}",
+        value: "quota.usedUp",
+        window: 0,
+      });
+      // 并进卡片分组的档：紧凑写法就是卡片上那句
+      expect(meter(draw("agyTiers"), "agy_gemini_five_hour")).toEqual({
+        bar: 100,
+        emphasis: "100%",
+        resetsAt: "2099-01-01T12:00:00Z",
+        short:
+          "quota.tierShort{label=subscription.short.agyGeminiFiveHour, value=100}",
+        value: "quota.left{value=100}",
+        window: 0,
+      });
+      expect(
+        meter(draw("agyTiers", { surface: "expanded" }), "agy_gemini_weekly"),
+      ).toEqual({
+        bar: 42,
+        emphasis: "42%",
+        resetsAt: "2099-01-01T12:00:00Z",
+        short:
+          "quota.tierShort{label=subscription.short.agyGeminiWeekly, value=42}",
+        value: "quota.left{value=42}",
+        window: 9,
+      });
+      expect(meter(draw("kimiTiers"), "kimi_monthly_code")).toEqual({
+        bar: 45,
+        emphasis: "45%",
+        resetsAt: null,
+        short: "quota.tierShort{label=subscription.monthly, value=45}",
+        value: "quota.left{value=45}",
+        window: 3,
+      });
+      // Coding Plan 模板按档画的、Copilot 的同样带这几项
+      expect(
+        meter(
+          draw("scriptTokenPlan", { how: "script, coding plan template" }),
+          "1-weekly_limit",
+        ),
+      ).toEqual({
+        bar: 5,
+        emphasis: "5%",
+        resetsAt: "2099-01-03T12:00:00Z",
+        short: "quota.tierShort{label=subscription.short.sevenDay, value=5}",
+        value: "quota.left{value=5}",
+        window: 2,
+      });
+      expect(meter(draw("copilotPro", { display: "used" }), "premium")).toEqual(
+        {
+          bar: 90,
+          emphasis: "90%",
+          resetsAt: "2099-01-01",
+          short: undefined,
+          value: "quota.used{value=90}",
+          window: 3,
+        },
+      );
+    });
+
+    it("the tier dropdown: its title, and a countdown for each tier that resets", () => {
+      const dropdown = (view: QuotaView) =>
+        view?.kind === "rows" && view.breakdown
+          ? {
+              title: view.breakdown.title,
+              openLabel: view.breakdown.openLabel,
+              items: view.breakdown.items.map((item) =>
+                [item.key, item.hint ?? "-", item.value].join(" | "),
+              ),
+            }
+          : null;
+      expect(dropdown(draw("agyTiers"))).toEqual({
+        items: [
+          "agy_gemini_five_hour | subscription.resetsIn{time=214d00h} | quota.left{value=100}",
+          "agy_gemini_weekly | subscription.resetsIn{time=214d00h} | quota.left{value=42}",
+          "agy_gemini_argon_weekly | - | quota.left{value=88}",
+          "agy_third_party_five_hour | subscription.resetsIn{time=214d00h} | quota.left{value=14}",
+          "agy_third_party_weekly | - | quota.left{value=60}",
+        ],
+        openLabel: "quota.windows.showAll",
+        title: "quota.windows.title",
+      });
+      expect(
+        dropdown(draw("agyTiers", { when: "a day before the first expiry" })),
+      ).toEqual({
+        items: [
+          "agy_gemini_five_hour | subscription.resetsIn{time=24h00m} | quota.left{value=100}",
+          "agy_gemini_weekly | subscription.resetsIn{time=24h00m} | quota.left{value=42}",
+          "agy_gemini_argon_weekly | - | quota.left{value=88}",
+          "agy_third_party_five_hour | subscription.resetsIn{time=24h00m} | quota.left{value=14}",
+          "agy_third_party_weekly | - | quota.left{value=60}",
+        ],
+        openLabel: "quota.windows.showAll",
+        title: "quota.windows.title",
+      });
+      expect(dropdown(draw("kimiTiers", { display: "used" }))).toEqual({
+        items: [
+          "five_hour | subscription.resetsIn{time=214d00h} | quota.used{value=10}",
+          "kimi_monthly_total | subscription.resetsIn{time=214d00h} | quota.used{value=30}",
+          "kimi_monthly_code | - | quota.used{value=55}",
+        ],
+        openLabel: "quota.windows.showAll",
+        title: "quota.windows.title",
+      });
+      expect(
+        dropdown(
+          draw("scriptTokenPlanKimi", {
+            how: "script, coding plan template",
+            display: "used",
+          }),
+        ),
+      ).toEqual({
+        items: [
+          "five_hour | - | quota.used{value=23}",
+          "kimi_monthly_total | - | quota.used{value=40}",
+          "kimi_monthly_code | subscription.resetsIn{time=214d00h} | quota.used{value=80}",
+        ],
+        openLabel: "quota.windows.showAll",
+        title: "quota.windows.title",
+      });
+      // 没合并的卡片、逐档列出的版面没有下拉
+      expect(dropdown(draw("claudeTiers"))).toBeNull();
+      expect(dropdown(draw("agyTiers", { surface: "expanded" }))).toBeNull();
+    });
+
+    it("a tier name given twice: the card keeps the more used one, the dropdown lists both", () => {
+      const card = draw("duplicateTiers");
+      expect(sketch(card)).toEqual({
+        breakdown: [
+          "subscription.fiveHour | quota.left{value=90} | normal",
+          "subscription.fiveHour | quota.left{value=30} | normal",
+          "subscription.sevenDay | quota.left{value=80} | normal",
+        ],
+        rows: [
+          "subscription.fiveHour | five_hour | normal | quota.tierLeft{label=subscription.fiveHour, labelSp=subscription.fiveHour , value=30}",
+          "subscription.sevenDay | seven_day | normal | quota.tierLeft{label=subscription.sevenDay, labelSp=subscription.sevenDay , value=80}",
+        ],
+      });
+      expect(meter(card, "five_hour")).toEqual({
+        bar: 30,
+        emphasis: "30%",
+        resetsAt: "2099-01-01T12:00:00Z",
+        short: "quota.tierShort{label=subscription.short.fiveHour, value=30}",
+        value: "quota.left{value=30}",
+        window: 0,
+      });
+      expect(sketch(draw("duplicateTiers", { display: "used" }))).toEqual({
+        breakdown: [
+          "subscription.fiveHour | quota.used{value=10} | normal",
+          "subscription.fiveHour | quota.used{value=70} | normal",
+          "subscription.sevenDay | quota.used{value=20} | normal",
+        ],
+        rows: [
+          "subscription.fiveHour | five_hour | normal | quota.tierUsed{label=subscription.fiveHour, labelSp=subscription.fiveHour , value=70}",
+          "subscription.sevenDay | seven_day | normal | quota.tierUsed{label=subscription.sevenDay, labelSp=subscription.sevenDay , value=20}",
+        ],
+      });
+    });
+
+    it("writes used percentages where tiers are listed one by one", () => {
+      expect(
+        sketch(draw("claudeTiers", { surface: "expanded", display: "used" })),
+      ).toEqual({
+        footer: true,
+        rows: [
+          "subscription.fiveHour | five_hour | normal | quota.tierUsed{label=subscription.fiveHour, labelSp=subscription.fiveHour , value=38}",
+          "subscription.sevenDay | seven_day | normal | quota.tierUsed{label=subscription.sevenDay, labelSp=subscription.sevenDay , value=64}",
+          "subscription.sevenDaySonnet | seven_day_sonnet | normal | quota.tierUsed{label=subscription.sevenDaySonnet, labelSp=subscription.sevenDaySonnet , value=10}",
+          "subscription.sevenDayOpus | seven_day_opus | warning | quota.tierUsed{label=subscription.sevenDayOpus, labelSp=subscription.sevenDayOpus , value=81}",
+        ],
+      });
+      expect(
+        each(
+          draw("claudeTiers", { surface: "account", display: "used" }),
+          "value",
+        ),
+      ).toEqual([
+        "quota.used{value=38}",
+        "quota.used{value=64}",
+        "quota.used{value=10}",
+        "quota.used{value=81}",
+      ]);
+      expect(
+        sketch(
+          draw("scriptTokenPlanKimi", {
+            how: "script, coding plan template",
+            surface: "expanded",
+            display: "used",
+          }),
+        ),
+      ).toEqual({
+        rows: [
+          "subscription.fiveHour | 0-five_hour | normal | quota.tierUsed{label=subscription.fiveHour, labelSp=subscription.fiveHour , value=23}",
+          "subscription.kimiMonthlyTotal | 1-kimi_monthly_total | normal | quota.tierUsed{label=subscription.kimiMonthlyTotal, labelSp=subscription.kimiMonthlyTotal , value=40}",
+          "subscription.kimiMonthlyCode | 2-kimi_monthly_code | normal | quota.tierUsed{label=subscription.kimiMonthlyCode, labelSp=subscription.kimiMonthlyCode , value=80}",
+        ],
+        title: "usage.planUsage",
+      });
+      expect(
+        sketch(
+          draw("copilotAllCounted", { surface: "account", display: "used" }),
+        ),
+      ).toEqual({
+        rows: [
+          "subscription.copilotPremium | premium | normal | quota.tierUsed{label=subscription.copilotPremium, labelSp=subscription.copilotPremium , value=20}",
+          "subscription.copilotCompletions | completions | normal | quota.tierUsed{label=subscription.copilotCompletions, labelSp=subscription.copilotCompletions , value=0}",
+          "subscription.copilotChat | chat | normal | quota.tierUsed{label=subscription.copilotChat, labelSp=subscription.copilotChat , value=45}",
+        ],
+        title: "Pro+",
+      });
+    });
+
+    it("the Credits row: dollars up front, the raw balance in the caption and hover text", () => {
+      const line = lineOf(draw("codexCredits"), "credits_balance");
+      expect(line).toEqual({
+        caption: "62,500",
+        detail: "quota.credits.detail{balance=62,500, usd=$2500}",
+        emphasis: "$2500",
+        key: "credits_balance",
+        left: Infinity,
+        short: "$2500",
+        text: "quota.credits.text{usd=$2500}",
+        tone: "normal",
+        value: "quota.credits.usd{usd=$2500}",
+        window: 11,
+      });
+      for (const surface of ["expanded", "account"] as const) {
+        expect(
+          lineOf(draw("codexCredits", { surface }), "credits_balance"),
+        ).toEqual(line);
+      }
+    });
+
+    it("the reset-credits row: count, next expiry, each batch, and the balance under a card's dropdown", () => {
+      const card = lineOf(draw("codexCredits"), "reset_credits");
+      expect(card).toEqual({
+        breakdown: {
+          footer: [
+            {
+              hint: "62,500",
+              key: "credits_balance",
+              label: "quota.credits.label",
+              tone: "normal",
+              value: "quota.credits.usd{usd=$2500}",
+            },
+          ],
+          items: [
+            {
+              hint: "quota.resetCredits.inTime{time=213d23h}",
+              key: "2099年1月1日",
+              label: "2099年1月1日",
+              tone: "normal",
+              value: "quota.resetCredits.times{count=2}",
+            },
+            {
+              hint: undefined,
+              key: "no_expiry",
+              label: "quota.resetCredits.noExpiry",
+              tone: "normal",
+              value: "quota.resetCredits.times{count=1}",
+            },
+          ],
+          openLabel: "quota.resetCredits.showAll{count=3}",
+          title: "quota.resetCredits.title",
+        },
+        caption: "quota.resetCredits.expiresOn{date=2099年1月1日}",
+        detail: "quota.resetCredits.detail{count=3, date=2099年1月1日}",
+        emphasis: "3",
+        key: "reset_credits",
+        left: Infinity,
+        short: "quota.resetCredits.short{count=3}",
+        text: "quota.resetCredits.left{count=3}",
+        tone: "normal",
+        value: "quota.resetCredits.value{count=3}",
+        window: 10,
+      });
+      // 展开时余额自己有一行，下拉里不重复
+      const { breakdown, ...rest } = card;
+      const listed = lineOf(
+        draw("codexCredits", { surface: "expanded" }),
+        "reset_credits",
+      );
+      expect(listed).toEqual({
+        ...rest,
+        breakdown: { ...breakdown, footer: undefined },
+      });
+      expect(breakdown?.footer).toHaveLength(1);
+      // 最早那批三天内到期：这一行和那一批都标出来，倒计时跟着变
+      const soon = lineOf(
+        draw("codexCredits", { when: "a day before the first expiry" }),
+        "reset_credits",
+      );
+      expect(soon.tone).toBe("warning");
+      expect(
+        soon.breakdown?.items.map((item) =>
+          [item.key, item.hint ?? "-", item.value, item.tone].join(" | "),
+        ),
+      ).toEqual([
+        "2099年1月1日 | quota.resetCredits.inTime{time=23h00m} | quota.resetCredits.times{count=2} | warning",
+        "no_expiry | - | quota.resetCredits.times{count=1} | normal",
+      ]);
+      expect({ ...soon, tone: card.tone, breakdown: undefined }).toEqual({
+        ...card,
+        breakdown: undefined,
+      });
     });
   });
 

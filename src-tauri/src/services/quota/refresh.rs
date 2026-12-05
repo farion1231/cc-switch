@@ -1998,6 +1998,91 @@ mod tests {
         assert!(store.last_known(&codex).is_none());
     }
 
+    /// 上游 #10259：Enterprise Gateway 在用（或这个号不是 agy 当前登录）时不起 agy，取数
+    /// 那一步只给仓库里它上一次查到的（`fetch_agy` 对 `AgyQuota::LastKnown` 的处理）。这里
+    /// 把那一步照样做一遍，走完 取数 → 仓库 → 展示模型：
+    /// - 从没查到过：不显示，类别是「现在查不了」——不是查询失败，也不是「没有凭据」；
+    ///   这份结果从不算新，下一次自动问照样再问一遍（成了当前号就能真的查到）；
+    /// - 查到过：照画上一次的数字，标着是留着的旧结果。
+    #[tokio::test]
+    async fn agy_last_known_goes_through_the_store_into_the_view() {
+        use crate::commands::AgyQuota;
+        use crate::services::quota::QuotaViewStatus::{Hidden, Lines};
+        use crate::services::subscription::QuotaTier;
+
+        let store: &'static QuotaStore = Box::leak(Box::new(QuotaStore::new()));
+        // 不能切号的平台按客户端登录的键存：和刷新入口用同一个键
+        let key = normalized(QuotaRequest::new(QuotaSourceKey::account(
+            QuotaAccountService::Agy,
+            "alice",
+        )))
+        .key;
+        let fetches = AtomicUsize::new(0);
+        let ask = |live: Option<SubscriptionQuota>, max_age: Duration| {
+            let (key, fetches) = (key.clone(), &fetches);
+            async move {
+                // `fetch_agy`：实时查到的原样给；查不了的给仓库里上一次查到的
+                let quota = live.unwrap_or_else(|| {
+                    AgyQuota::last_known(
+                        store.last_known(&key).and_then(QuotaRaw::into_subscription),
+                    )
+                });
+                refresh_view_with(store, QuotaRequest::new(key), false, |request| async move {
+                    refresh_with(
+                        store,
+                        false,
+                        &request,
+                        max_age,
+                        QuotaTrigger::Auto,
+                        None,
+                        || async move {
+                            fetches.fetch_add(1, Ordering::SeqCst);
+                            Ok::<_, QuotaFetchError>(Fetched::from(QuotaRaw::from(quota)))
+                        },
+                    )
+                    .await
+                })
+                .await
+                .unwrap()
+                .expect("the refresh wrote an entry")
+            }
+        };
+        let kind = |view: &QuotaPresentation| view.failure.as_ref().map(|failure| failure.kind);
+
+        // 没查到过
+        let never = ask(None, 5 * MINUTE).await;
+        assert_eq!(never.status, Hidden);
+        assert_eq!(kind(&never), Some(QuotaFailureKind::Unavailable));
+        assert!(never.lines.is_empty());
+        // 还在间隔内，也再问一遍
+        let again = ask(None, 5 * MINUTE).await;
+        assert_eq!(again.status, Hidden);
+        assert_eq!(fetches.load(Ordering::SeqCst), 2, "「现在查不了」从不算新");
+
+        // 成了当前号、实时查到了
+        let mut live = good("pro");
+        live.tiers = vec![QuotaTier {
+            name: crate::services::subscription_agy::TIER_AGY_GEMINI_FIVE_HOUR.to_string(),
+            utilization: 35.0,
+            resets_at: None,
+            used_value_usd: None,
+            max_value_usd: None,
+        }];
+        let fresh = ask(Some(live), 5 * MINUTE).await;
+        assert_eq!(fresh.status, Lines);
+        assert_eq!(kind(&fresh), None);
+        assert_eq!(fresh.lines.len(), 1);
+
+        // 又查不了了（网关开了 / 切走了）：画的还是那份数字
+        // （刚查到的那份还在间隔内，这里按间隔已过来问）
+        let kept = ask(None, Duration::ZERO).await;
+        assert_eq!(kept.status, Lines);
+        assert_eq!(kind(&kept), Some(QuotaFailureKind::Unavailable));
+        assert!(kept.stale);
+        assert_eq!(kept.lines[0].left_rank(), fresh.lines[0].left_rank());
+        assert_eq!(fetches.load(Ordering::SeqCst), 4);
+    }
+
     /// `get_quota_view` 的核心：替一张卡刷新一次再读展示模型，和别的额度命令守同样的规矩。
     /// - 自动触发、开了「只手动查询额度」：官方来源不取数，给仓库里现有的（没有就是空）；
     ///   第三方脚本照查；手动照查；

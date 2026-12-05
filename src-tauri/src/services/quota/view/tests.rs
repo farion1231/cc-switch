@@ -1342,3 +1342,22 @@ fn failures_say_when_they_were_queried_only_if_there_was_a_result() {
         None
     );
 }
+
+/// 脚本查成功但没有可画的：`data` 是空表、或者根本没给 `data`，都是「查到了、没有额度」——
+/// 不显示、标着 `empty`，不算失败（前端夹具里只留了空表那一份 `scriptEmpty`）。
+#[test]
+fn a_successful_script_result_without_data_is_hidden_and_empty() {
+    let no_data = UsageResult {
+        failure_kind: None,
+        success: true,
+        data: None,
+        error: None,
+    };
+    for raw in [no_data, script(Vec::new())] {
+        let view = shown(raw);
+        assert_eq!(view.status, QuotaViewStatus::Hidden);
+        assert!(view.empty);
+        assert!(view.failure.is_none());
+        assert!(view.lines.is_empty() && view.plans.is_empty());
+    }
+}
