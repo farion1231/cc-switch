@@ -38,7 +38,8 @@ impl AutoSyncBackend for WebDavAutoSync {
         db: &'a Database,
         settings: &'a mut WebDavSyncSettings,
     ) -> impl Future<Output = Result<Value, AppError>> + Send + 'a {
-        webdav_sync::upload(db, settings)
+        // Auto-sync never downgrades an encrypted remote snapshot to plaintext.
+        webdav_sync::upload(db, settings, false)
     }
 }
 

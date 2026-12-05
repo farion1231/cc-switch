@@ -1,5 +1,15 @@
 use super::*;
 
+pub(crate) const AGY_CONFIG_DIR_ENV: &str = "CC_SWITCH_AGY_CONFIG_DIR";
+
+fn configured_tool_args(args: &[&str], agy_config_dir: Option<&str>) -> Vec<String> {
+    agy_config_dir
+        .map(|dir| format!("--gemini_dir={dir}"))
+        .into_iter()
+        .chain(args.iter().map(|arg| (*arg).to_string()))
+        .collect()
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct CommandDeadline {
     expires_at: std::time::Instant,
@@ -174,6 +184,16 @@ fn apply_extra_env(cmd: &mut std::process::Command, extra_env: &[(&str, String)]
     }
 }
 
+/// 参数会经过 `cmd /C call`（双引号包裹）或 WSL 里的 `sh -c '…'`（单引号包裹后再分词），
+/// 只放行在两边都不会被解释的字符。`@ / : +` 给插件 id（`name@marketplace`）和
+/// 市场来源（`owner/repo`、`https://…`）用；空格、引号、`%`、`&`、`\`、`~` 一律不放。
+pub(crate) fn is_safe_tool_command_arg(arg: &str) -> bool {
+    !arg.is_empty()
+        && arg.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | '/' | ':' | '+')
+        })
+}
+
 pub(crate) fn run_detected_tool_command_with_timeout(
     tool: &str,
     args: &[&str],
@@ -184,13 +204,15 @@ pub(crate) fn run_detected_tool_command_with_timeout(
     if known_tool(tool).is_none() {
         return Err(format!("Unsupported tool: {tool}"));
     }
-    if args.iter().any(|arg| {
-        arg.is_empty()
-            || !arg
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    }) {
+    if args.iter().any(|arg| !is_safe_tool_command_arg(arg)) {
         return Err("Invalid tool command arguments".to_string());
+    }
+    let agy_config_dir = extra_env
+        .iter()
+        .find(|(key, _)| tool == "agy" && *key == AGY_CONFIG_DIR_ENV)
+        .map(|(_, dir)| dir.as_str());
+    if agy_config_dir.is_some_and(|dir| dir.chars().any(char::is_control)) {
+        return Err("Invalid Antigravity configuration directory".to_string());
     }
 
     let deadline = CommandDeadline::from_timeout(timeout);
@@ -202,29 +224,13 @@ pub(crate) fn run_detected_tool_command_with_timeout(
 
     // Runtime execution only needs the default entry point. Full installation
     // enumeration runs `--version` for every candidate and belongs to diagnostics.
-    let tool_path = locate_default_tool(tool, deadline)?;
-    let dir = tool_path
-        .parent()
-        .ok_or_else(|| format!("Invalid {tool} executable path"))?;
-    #[cfg(target_os = "windows")]
-    let current_path = effective_path_string();
-    // GUI 启动时继承的是 launchd 的窄 PATH（/usr/bin:/bin:/usr/sbin:/sbin）。npm 装的 CLI
-    // 是 `#!/usr/bin/env node` 脚本，node 常不在工具自己的目录里（如 codex 在
-    // /opt/homebrew/bin、node 在 /usr/local/bin），只补工具目录会 exit 127（#8653）。
-    // 与安装/升级同样补上登录 shell 的 PATH。
-    #[cfg(not(target_os = "windows"))]
-    let current_path = {
-        let inherited = std::env::var_os("PATH")
-            .map(|value| value.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        match login_shell_path(deadline) {
-            Some(login_path) => merge_path_segments(&login_path, &inherited),
-            None => inherited,
-        }
-    };
-
     #[cfg(target_os = "windows")]
     {
+        let tool_path = locate_default_tool(tool, deadline)?;
+        let dir = tool_path
+            .parent()
+            .ok_or_else(|| format!("Invalid {tool} executable path"))?;
+        let current_path = effective_path_string();
         run_windows_tool_command_capture(
             &tool_path,
             args,
@@ -232,26 +238,41 @@ pub(crate) fn run_detected_tool_command_with_timeout(
             deadline,
             extra_env,
             working_dir,
+            agy_config_dir,
         )
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
 
-        let mut cmd = Command::new(&tool_path);
-        cmd.args(args)
-            .env("PATH", format!("{}:{current_path}", dir.display()))
-            .current_dir(working_dir)
+        let args = configured_tool_args(args, agy_config_dir);
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        let mut cmd = detected_unix_tool_command(tool, &args, deadline)?;
+        // stdin 置 null：继承来的终端（`pnpm dev`）会让要确认的 CLI 一直等到超时。
+        cmd.current_dir(working_dir)
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         apply_extra_env(&mut cmd, extra_env);
-        isolate_child_process_group(&mut cmd);
         let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to run {tool}: {e}"))?;
         wait_child_output(child, deadline)
     }
+}
+
+/// 只确认能找到工具的默认入口（规则同 [`run_detected_tool_command_with_timeout`]），不运行它。
+/// 配置在 WSL 里的工具这里不探测、直接放行，运行时由 WSL 里的 `command -v` 判断。
+pub(crate) fn locate_detected_tool(tool: &str, timeout: std::time::Duration) -> Result<(), String> {
+    if known_tool(tool).is_none() {
+        return Err(format!("Unsupported tool: {tool}"));
+    }
+    #[cfg(target_os = "windows")]
+    if wsl_distro_for_tool(tool).is_some() {
+        return Ok(());
+    }
+    locate_default_tool(tool, CommandDeadline::from_timeout(Some(timeout))).map(|_| ())
 }
 
 /// 构造运行本机工具默认入口的命令（定位规则和 PATH 补全同 [`run_detected_tool_command_with_timeout`]），
@@ -274,32 +295,44 @@ pub(crate) fn detected_tool_command(
         ));
     }
 
-    let tool_path = locate_default_tool(tool, deadline)?;
-    let dir = tool_path
-        .parent()
-        .ok_or_else(|| format!("Invalid {tool} executable path"))?;
-
     #[cfg(target_os = "windows")]
     {
+        let tool_path = locate_default_tool(tool, deadline)?;
+        let dir = tool_path
+            .parent()
+            .ok_or_else(|| format!("Invalid {tool} executable path"))?;
         let new_path = format!("{};{}", dir.display(), effective_path_string());
         Ok(build_windows_tool_command(&tool_path, args, &new_path))
     }
 
     #[cfg(not(target_os = "windows"))]
-    {
-        let inherited = std::env::var_os("PATH")
-            .map(|value| value.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let current_path = match login_shell_path(deadline) {
-            Some(login_path) => merge_path_segments(&login_path, &inherited),
-            None => inherited,
-        };
-        let mut cmd = std::process::Command::new(&tool_path);
-        cmd.args(args)
-            .env("PATH", format!("{}:{current_path}", dir.display()));
-        isolate_child_process_group(&mut cmd);
-        Ok(cmd)
+    detected_unix_tool_command(tool, args, deadline)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn detected_unix_tool_command(
+    tool: &str,
+    args: &[&str],
+    deadline: Option<CommandDeadline>,
+) -> Result<std::process::Command, String> {
+    let tool_path = locate_default_tool(tool, deadline)?;
+    let dir = tool_path
+        .parent()
+        .ok_or_else(|| format!("Invalid {tool} executable path"))?;
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let login_env = login_shell_env(deadline);
+    let path = match login_env.as_ref().and_then(|env| env.path.as_deref()) {
+        Some(login_path) => merge_path_segments(login_path, &inherited.to_string_lossy()).into(),
+        None => inherited,
+    };
+    let mut cmd = std::process::Command::new(&tool_path);
+    cmd.args(args)
+        .env("PATH", prepend_search_dir_to_path(dir, &path));
+    if let Some(env) = login_env {
+        apply_login_shell_vars(&mut cmd, &env.vars);
     }
+    isolate_child_process_group(&mut cmd);
+    Ok(cmd)
 }
 
 #[cfg(target_os = "windows")]
@@ -310,12 +343,26 @@ fn run_windows_tool_command_capture(
     deadline: Option<CommandDeadline>,
     extra_env: &[(&str, String)],
     working_dir: &Path,
+    agy_config_dir: Option<&str>,
 ) -> Result<std::process::Output, String> {
     use std::process::Stdio;
 
-    let mut cmd = build_windows_tool_command(tool_path, args, new_path);
+    let args = configured_tool_args(args, agy_config_dir);
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let mut cmd = if agy_config_dir.is_some() {
+        // 让 std::process 负责 .cmd/.bat 参数转义，不经过 CALL 的二次展开。
+        // 去掉规范化路径的前缀，cmd.exe 无法执行带 \\?\ 前缀的批处理文件。
+        let mut cmd = std::process::Command::new(windows_shell_compatible_path(tool_path));
+        cmd.args(&args)
+            .env("PATH", new_path)
+            .creation_flags(CREATE_NO_WINDOW);
+        cmd
+    } else {
+        build_windows_tool_command(tool_path, &args, new_path)
+    };
     apply_extra_env(&mut cmd, extra_env);
     cmd.current_dir(working_dir)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let child = cmd
@@ -374,7 +421,19 @@ fn build_wsl_env_argv(extra_env: &[(&str, String)]) -> Result<Vec<String>, Strin
             return Err(format!("invalid env for {key}"));
         }
 
-        let linux_value = if *key == "OPENCODE_CONFIG_DIR" {
+        // 配置目录类的变量是 Windows 侧的 `\\wsl$\…` 路径，进发行版前换成 Linux 路径；
+        // 换不了（不是 WSL 路径）就不传，让工具用它自己的默认目录。
+        let linux_value = if matches!(
+            *key,
+            "OPENCODE_CONFIG_DIR"
+                | "CODEX_HOME"
+                | "CLAUDE_CONFIG_DIR"
+                | "GROK_HOME"
+                | AGY_CONFIG_DIR_ENV
+                | "OPENCLAW_STATE_DIR"
+                | "OPENCLAW_CONFIG_PATH"
+                | "PI_CODING_AGENT_DIR"
+        ) {
             let Some(value) = wsl_unc_path_to_linux(Path::new(value)) else {
                 continue;
             };
@@ -390,18 +449,28 @@ fn build_wsl_env_argv(extra_env: &[(&str, String)]) -> Result<Vec<String>, Strin
     Ok(env_argv)
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn wsl_tool_invocation(tool: &str, args: &[&str], agy_config_dir: bool) -> String {
+    let directory_arg = if agy_config_dir {
+        format!(" --gemini_dir=\"${AGY_CONFIG_DIR_ENV}\"")
+    } else {
+        String::new()
+    };
+    format!("{tool}{directory_arg} {}", args.join(" "))
+        .trim_end()
+        .to_string()
+}
+
 #[cfg(target_os = "windows")]
 fn build_wsl_tool_command(
     tool: &str,
     args: &[&str],
     deadline: Option<CommandDeadline>,
+    agy_config_dir: bool,
 ) -> Result<String, String> {
-    let invocation = std::iter::once(tool)
-        .chain(args.iter().copied())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let invocation = shell_single_quote(&wsl_tool_invocation(tool, args, agy_config_dir));
     let command = format!(
-        "for flag in -lic -lc -c; do if \"${{SHELL:-sh}}\" \"$flag\" 'command -v {tool}' >/dev/null 2>&1; then exec \"${{SHELL:-sh}}\" \"$flag\" '{invocation}'; fi; done; exit 127"
+        "for flag in -lic -lc -c; do if \"${{SHELL:-sh}}\" \"$flag\" 'command -v {tool}' >/dev/null 2>&1; then exec \"${{SHELL:-sh}}\" \"$flag\" {invocation}; fi; done; exit 127"
     );
 
     let Some(deadline) = deadline else {
@@ -430,7 +499,9 @@ fn run_wsl_tool_command(
         return Err(format!("[WSL:{distro}] invalid distro name"));
     }
 
-    let command = build_wsl_tool_command(tool, args, deadline)?;
+    let has_config_dir =
+        tool == "agy" && extra_env.iter().any(|(key, _)| *key == AGY_CONFIG_DIR_ENV);
+    let command = build_wsl_tool_command(tool, args, deadline, has_config_dir)?;
     let linux_working_dir = wsl_unc_path_to_linux(working_dir)
         .ok_or_else(|| format!("[WSL:{distro}] invalid working directory"))?;
     let env_argv = build_wsl_env_argv(extra_env).map_err(|e| format!("[WSL:{distro}] {e}"))?;
@@ -449,6 +520,7 @@ fn run_wsl_tool_command(
     }
     cmd.args(["sh", "-c", &command])
         .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let child = cmd
@@ -475,6 +547,37 @@ fn run_wsl_tool_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_directory_is_one_literal_argument_for_native_and_wsl_commands() {
+        let root = "/tmp/custom 'gemini' $(printf injected) & root";
+        let expected = format!("--gemini_dir={root}\nplugin\nlist\n--json\n");
+        let args = ["plugin", "list", "--json"];
+        let native = std::process::Command::new("/bin/sh")
+            .args(["-c", "printf '%s\\n' \"$@\"", "fixture-agy"])
+            .args(configured_tool_args(&args, Some(root)))
+            .output()
+            .unwrap();
+        assert!(native.status.success());
+        assert_eq!(String::from_utf8(native.stdout).unwrap(), expected);
+
+        let invocation = wsl_tool_invocation("agy", &args, true);
+        let wsl = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!("agy() {{ printf '%s\\n' \"$@\"; }}; {invocation}"),
+            ])
+            .env(AGY_CONFIG_DIR_ENV, root)
+            .output()
+            .unwrap();
+        assert!(wsl.status.success());
+        assert_eq!(String::from_utf8(wsl.stdout).unwrap(), expected);
+        assert_eq!(
+            wsl_tool_invocation("codex", &args, false),
+            "codex plugin list --json"
+        );
+    }
 
     /// 超时击杀路径：挂死的子进程到点被整组击杀、wait 返回超时错误而非永等。
     /// 同时锚定 setsid 改造后的语义——child 是新会话/新进程组组长，
@@ -506,37 +609,56 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[test]
-    fn wsl_env_allows_spaces_in_unc_config_path() {
+    fn wsl_env_translates_unc_config_paths_and_skips_host_paths() {
         let extra_env = [
             (
                 "OPENCODE_CONFIG_DIR",
                 r"\\wsl$\Ubuntu\home\Jane Doe\.config\opencode".to_string(),
             ),
+            ("CODEX_HOME", r"\\wsl$\Ubuntu\home\jane\.codex".to_string()),
+            (
+                "CLAUDE_CONFIG_DIR",
+                r"\\wsl.localhost\Ubuntu\home\jane\claude-alt".to_string(),
+            ),
+            ("GROK_HOME", r"\\wsl$\Ubuntu\home\jane\.grok".to_string()),
+            (
+                AGY_CONFIG_DIR_ENV,
+                r"\\wsl$\Ubuntu\home\Jane Doe\custom 'gemini'".to_string(),
+            ),
+            (
+                "OPENCLAW_STATE_DIR",
+                r"\\wsl$\Ubuntu\home\jane\.openclaw".to_string(),
+            ),
+            (
+                "OPENCLAW_CONFIG_PATH",
+                r"\\wsl$\Ubuntu\home\jane\.openclaw\openclaw.json".to_string(),
+            ),
             ("OPENCODE_DISABLE_PROJECT_CONFIG", "true".to_string()),
         ];
-
         assert_eq!(
             build_wsl_env_argv(&extra_env).unwrap(),
             vec![
                 "OPENCODE_CONFIG_DIR=/home/Jane Doe/.config/opencode".to_string(),
+                "CODEX_HOME=/home/jane/.codex".to_string(),
+                "CLAUDE_CONFIG_DIR=/home/jane/claude-alt".to_string(),
+                "GROK_HOME=/home/jane/.grok".to_string(),
+                "CC_SWITCH_AGY_CONFIG_DIR=/home/Jane Doe/custom 'gemini'".to_string(),
+                "OPENCLAW_STATE_DIR=/home/jane/.openclaw".to_string(),
+                "OPENCLAW_CONFIG_PATH=/home/jane/.openclaw/openclaw.json".to_string(),
                 "OPENCODE_DISABLE_PROJECT_CONFIG=true".to_string(),
             ]
         );
-    }
 
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn wsl_env_skips_host_config_path() {
-        let extra_env = [
+        let host_paths = [
             (
                 "OPENCODE_CONFIG_DIR",
                 r"C:\Users\Jane Doe\.config\opencode".to_string(),
             ),
+            ("CODEX_HOME", r"C:\Users\jane\.codex".to_string()),
             ("OPENCODE_DISABLE_PROJECT_CONFIG", "true".to_string()),
         ];
-
         assert_eq!(
-            build_wsl_env_argv(&extra_env).unwrap(),
+            build_wsl_env_argv(&host_paths).unwrap(),
             vec!["OPENCODE_DISABLE_PROJECT_CONFIG=true".to_string()]
         );
     }
@@ -569,6 +691,7 @@ mod tests {
                 CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(10))),
                 &[("CC_SWITCH_CAPTURE_TEST", "preserved".into())],
                 root.path(),
+                None,
             )
             .unwrap();
             let stdout = decode_command_output(&output.stdout);
@@ -577,6 +700,54 @@ mod tests {
             assert!(stdout.contains("env=preserved"), "{stdout}");
             assert!(stdout.contains("helper-found"), "{stdout}");
             assert!(decode_command_output(&output.stderr).contains("captured-stderr"));
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn agy_batch_directory_preserves_spaces_and_shell_characters() {
+        let root = tempfile::tempdir().unwrap();
+        let entry = root.path().join("agy.cmd");
+        std::fs::write(&entry, "@echo off\r\necho \"%~1\"\r\necho %~2\r\n").unwrap();
+        let config = root.path().join("custom %CC_SWITCH_ARG_TEST% ! & 'gemini'");
+        let config = config.to_str().unwrap();
+        let output = run_windows_tool_command_capture(
+            &std::fs::canonicalize(entry).unwrap(),
+            &["plugin", "list"],
+            &effective_path_string(),
+            CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(10))),
+            &[("CC_SWITCH_ARG_TEST", "must-not-expand".into())],
+            root.path(),
+            Some(config),
+        )
+        .unwrap();
+        assert!(output.status.success());
+        let stdout = decode_command_output(&output.stdout);
+        let lines: Vec<_> = stdout.lines().collect();
+        assert_eq!(
+            lines,
+            [format!("\"--gemini_dir={config}\""), "plugin".into()]
+        );
+    }
+
+    #[test]
+    fn tool_command_args_allow_plugin_ids_and_reject_shell_syntax() {
+        for ok in [
+            "plugin",
+            "--json",
+            "frontend-design@claude-plugins-official",
+            "anthropics/claude-plugins-official",
+            "https://github.com/owner/repo.git",
+            "git@github.com:owner/repo.git",
+            "c++",
+        ] {
+            assert!(is_safe_tool_command_arg(ok), "{ok}");
+        }
+        for bad in [
+            "", "a b", "a&b", "a|b", "%PATH%", "$(id)", "a'b", "a\"b", r"C:\path", "~/x", "a;b",
+            "a#b",
+        ] {
+            assert!(!is_safe_tool_command_arg(bad), "{bad}");
         }
     }
 }

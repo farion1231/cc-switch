@@ -293,7 +293,7 @@ fn unreadable_tombstone_directories_still_hide_unverified_history() {
     fs::create_dir(&other).unwrap();
     fs::write(other.join("deleted_deleted"), "1").unwrap();
     let permissions = fs::metadata(&other).unwrap().permissions();
-    fs::set_permissions(&other, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o0)).unwrap();
     let inventory = f.store.inventory();
     fs::set_permissions(&other, permissions).unwrap();
 

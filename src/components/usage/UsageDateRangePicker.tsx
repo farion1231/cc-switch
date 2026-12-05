@@ -37,6 +37,10 @@ function startOfDay(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
 
+function endOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59);
+}
+
 function isSameDay(a: Date, b: Date): boolean {
   return (
     a.getFullYear() === b.getFullYear() &&
@@ -63,12 +67,28 @@ function fmtTime(ts: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-function parseDateInput(ts: number, value: string): number {
-  const [y, m, d] = value.split("-").map(Number);
-  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d))
-    return ts;
-  const base = fromTs(ts);
-  return toTs(new Date(y, m - 1, d, base.getHours(), base.getMinutes()));
+/** 开始取当天 00:00:00，结束取当天 23:59:59：选日期就是选整天 */
+function getDayBoundaryTs(day: Date, field: DraftField): number {
+  return toTs(field === "start" ? startOfDay(day) : endOfDay(day));
+}
+
+/**
+ * 日期框的 `YYYY-MM-DD` 换成当天的边界时间戳（开始 00:00:00、结束 23:59:59）；
+ * 不是完整日期时返回 null。
+ * 逐位键入年份时浏览器会先给出 `0002-11-18` 这样没打完的值，而 `new Date`
+ * 把 0–99 年当成 1900 年代，提交它会把年份改成 1902 / 1905 并打断输入（#9699），
+ * 所以四位数以下的年份一律当作还没打完。
+ */
+function parseDateInput(value: string, field: DraftField): number | null {
+  const match = /^(\d{4,})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (y < 1000) return null;
+  const date = new Date(y, m - 1, d);
+  if (date.getMonth() !== m - 1 || date.getDate() !== d) return null;
+  return getDayBoundaryTs(date, field);
 }
 
 function parseTimeInput(ts: number, value: string): number {
@@ -149,6 +169,10 @@ export function UsageDateRangePicker({
   const [draftLiveEnd, setDraftLiveEnd] = useState(
     selection.preset === "custom" ? (selection.liveEndTime ?? false) : false,
   );
+  // 还没动过日期时，选开始日期就当作只看这一天，结束跟着落到当天 23:59:59
+  const [hasEditedCustomDraft, setHasEditedCustomDraft] = useState(
+    selection.preset === "custom",
+  );
   const [displayMonth, setDisplayMonth] = useState(
     () =>
       new Date(
@@ -158,6 +182,12 @@ export function UsageDateRangePicker({
       ),
   );
   const [error, setError] = useState<string | null>(null);
+  // 日期框正在输入时的原始文本：没打完的值不提交，但要原样留在框里，
+  // 受控 value 一被改写浏览器就会重置正在编辑的年份段。失焦后回到格式化的值
+  const [dateText, setDateText] = useState<Record<DraftField, string | null>>({
+    start: null,
+    end: null,
+  });
   // 可选范围：最早到有用量记录的那天，最晚到今天。趋势图按天出柱，
   // 选到 1905 年这种起点会一次画四万多根柱子把界面卡死（#9691）。
   // 最早日期没查到之前不知道下界，先不让确认；查到 null（没有记录）时页面是空状态、不画图，不设下界。
@@ -184,6 +214,7 @@ export function UsageDateRangePicker({
     setDraftLiveEnd(
       selection.preset === "custom" ? (selection.liveEndTime ?? false) : false,
     );
+    setHasEditedCustomDraft(selection.preset === "custom");
     setDisplayMonth(
       new Date(
         fromTs(r.startDate).getFullYear(),
@@ -193,6 +224,7 @@ export function UsageDateRangePicker({
     );
     setActiveField("start");
     setError(null);
+    setDateText({ start: null, end: null });
   }, [open, selection]);
 
   // Keep draftEnd ticking when live mode is active and popover is open
@@ -226,6 +258,7 @@ export function UsageDateRangePicker({
   /* Pick a date from the calendar */
   const handleDatePick = (day: Date) => {
     setError(null);
+    setDateText({ start: null, end: null });
 
     // When live end time is active, calendar only controls start date
     if (draftLiveEnd) {
@@ -234,27 +267,31 @@ export function UsageDateRangePicker({
       return;
     }
 
-    const nextTs = clampTs(
-      setDateKeepTime(activeField === "start" ? draftStart : draftEnd, day),
-    );
+    const nextTs = clampTs(getDayBoundaryTs(day, activeField));
 
     if (activeField === "start") {
       setDraftStart(nextTs);
-      // Auto-swap if start > end
-      if (nextTs > draftEnd) {
-        setDraftEnd(nextTs);
+      // 第一次选、原本就是同一天、或开始越过了结束：结束落到这一天的末尾
+      if (
+        !hasEditedCustomDraft ||
+        isSameDay(startDay, endDay) ||
+        nextTs > draftEnd
+      ) {
+        setDraftEnd(clampTs(getDayBoundaryTs(day, "end")));
       }
       // Auto-advance to end field
       setActiveField("end");
     } else {
       // If picked end < start, treat as new start and auto-advance
       if (nextTs < draftStart) {
-        setDraftStart(nextTs);
+        setDraftStart(clampTs(getDayBoundaryTs(day, "start")));
+        setDraftEnd(nextTs);
         setActiveField("end");
       } else {
         setDraftEnd(nextTs);
       }
     }
+    setHasEditedCustomDraft(true);
 
     // Navigate calendar if the day is outside the displayed month
     if (
@@ -323,20 +360,43 @@ export function UsageDateRangePicker({
               "h-7 flex-1 border-0 bg-transparent p-0 text-body shadow-none focus:ring-0 focus-visible:ring-0",
               isEndLive && "pointer-events-none",
             )}
-            value={fmtDate(ts)}
+            value={dateText[field] ?? fmtDate(ts)}
             min={minTs != null ? fmtDate(minTs) : undefined}
             max={fmtDate(maxTs)}
             onChange={(e) => {
               if (isEndLive) return;
-              const next = parseDateInput(ts, e.target.value);
-              setTs(next);
+              const raw = e.target.value;
+              const next = parseDateInput(raw, field);
+              // 完整日期格式化后与原文相同，直接交给 state，草稿只留没打完的值
+              setDateText((prev) => ({
+                ...prev,
+                [field]: next == null ? raw : null,
+              }));
+              if (next == null) return;
               const d = fromTs(next);
+              if (field === "start") {
+                setDraftStart(next);
+                if (
+                  !hasEditedCustomDraft ||
+                  isSameDay(startDay, endDay) ||
+                  next > draftEnd
+                ) {
+                  setDraftEnd(getDayBoundaryTs(d, "end"));
+                }
+              } else if (next < draftStart) {
+                setDraftStart(getDayBoundaryTs(d, "start"));
+                setDraftEnd(next);
+              } else {
+                setDraftEnd(next);
+              }
+              setHasEditedCustomDraft(true);
               setDisplayMonth(new Date(d.getFullYear(), d.getMonth(), 1));
               setError(null);
             }}
             onFocus={() => {
               if (!isEndLive) setActiveField(field);
             }}
+            onBlur={() => setDateText((prev) => ({ ...prev, [field]: null }))}
             readOnly={isEndLive}
           />
           <Input

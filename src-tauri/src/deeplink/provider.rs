@@ -110,10 +110,17 @@ pub fn import_provider_from_deeplink(
         copilot_link_provider_id(state, &name)?
     } else if matches!(
         app_type,
-        AppType::OpenCode | AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Omp
+        AppType::OpenCode
+            | AppType::Mcode
+            | AppType::Kimi
+            | AppType::Dsh
+            | AppType::Omp
+            | AppType::ZCode
+            | AppType::Qoder
     ) {
         // Display names may be Unicode, but these apps' native keys must pass their slug rules
-        // (DeepSeek Harness only takes lowercase hyphenated ids, MCode ASCII letters and digits).
+        // (DeepSeek Harness only takes lowercase hyphenated ids, MCode ASCII letters and digits,
+        // ZCode `[A-Za-z0-9:_-]`).
         let slug = name
             .split(|c: char| !c.is_ascii_alphanumeric())
             .filter(|part| !part.is_empty())
@@ -173,8 +180,8 @@ pub fn import_provider_from_deeplink(
         }
     }
 
-    // If enabled=true, set as current provider. Antigravity 没有「启用」，只导入。
-    if !additive && activate && !matches!(app_type, AppType::Agy) {
+    // If enabled=true, set as current provider.
+    if !additive && activate {
         ProviderService::switch(state, app_type.clone(), &provider_id)?;
         log::info!("Provider '{provider_id}' set as current for {app_type:?}");
     }
@@ -200,10 +207,7 @@ fn copilot_link_provider_id(state: &AppState, name: &str) -> Result<String, AppE
     slug.truncate(56);
     let slug = slug.trim_end_matches('-').to_string();
     let taken = |id: &str| -> Result<bool, AppError> {
-        Ok(state
-            .db
-            .get_provider_by_id(id, &AppType::Copilot)?
-            .is_some()
+        Ok(state.db.provider_exists(id, &AppType::Copilot)?
             || crate::copilot_config::provider_key_exists(id)?)
     };
     if !taken(&slug)? {
@@ -247,7 +251,8 @@ impl ApiFormat {
     ///
     /// Claude Code、Codex、Grok Build 写进 `meta.apiFormat`（非原生格式由本地路由转换）；
     /// 其余应用写进各自配置里选择协议的字段：OpenCode 的 `npm`、OpenClaw / Pi 的 `api`、
-    /// Hermes 的 `api_mode`。Gemini CLI 只有原生接口。
+    /// Hermes 的 `api_mode`。Gemini CLI 只有原生接口。WorkBuddy 的自定义模型只走
+    /// Chat Completions，卡片不写协议字段，这里只用来放行这一种格式。
     fn native_value(self, app_type: &AppType) -> Option<&'static str> {
         use ApiFormat::*;
         match (app_type, self) {
@@ -282,6 +287,9 @@ impl ApiFormat {
             (AppType::OpenClaw | AppType::Pi | AppType::Omp, GeminiNative) => {
                 Some("google-generative-ai")
             }
+            (AppType::Qoder, Anthropic) => Some("anthropic"),
+            (AppType::Qoder, OpenAiChat) => Some("openai"),
+            (AppType::Qoder, OpenAiResponses) => Some("openai-responses"),
             (AppType::Kimi, Anthropic) => Some("anthropic"),
             (AppType::Kimi, OpenAiChat) => Some("openai"),
             (AppType::Kimi, OpenAiResponses) => Some("openai_responses"),
@@ -292,6 +300,12 @@ impl ApiFormat {
             (AppType::Copilot, Anthropic) => Some("anthropic"),
             (AppType::Copilot, OpenAiChat) => Some("completions"),
             (AppType::Copilot, OpenAiResponses) => Some("responses"),
+            (AppType::WorkBuddy, OpenAiChat) => Some("openai-completions"),
+            // ZCode 卡片的 `kind` 是 CC Switch 自己的取值（anthropic / openai-compatible /
+            // openai），写盘时再由 zcode_config 换成 ZCode 原生的 api.type。
+            (AppType::ZCode, Anthropic) => Some("anthropic"),
+            (AppType::ZCode, OpenAiChat) => Some("openai-compatible"),
+            (AppType::ZCode, OpenAiResponses) => Some("openai"),
             _ => None,
         }
     }
@@ -429,17 +443,20 @@ pub(crate) fn build_provider_from_request(
         AppType::Gemini => build_gemini_settings(request),
         AppType::GrokBuild => build_grokbuild_settings(request)?,
         AppType::OpenCode => build_opencode_settings(request, api_format),
+        AppType::ZCode => build_zcode_settings(request, api_format)?,
         AppType::OpenClaw => build_additive_app_settings(request, api_format),
         AppType::Hermes => build_hermes_settings(request, api_format),
         AppType::Pi => build_pi_settings(request, api_format)?,
+        AppType::Qoder => build_qoder_settings(request, api_format)?,
         AppType::Mcode | AppType::Dsh => {
             build_custom_provider_settings(app_type, request, api_format)?
         }
         AppType::Kimi => build_kimi_settings(request, api_format)?,
         AppType::Copilot => build_copilot_settings(request, api_format)?,
-        AppType::WorkBuddy => {
+        AppType::WorkBuddy => build_workbuddy_settings(request)?,
+        AppType::Codebuddy => {
             return Err(AppError::InvalidInput(
-                "Add WorkBuddy providers from the WorkBuddy page".into(),
+                "Add CodeBuddy models from the CodeBuddy page".into(),
             ))
         }
         AppType::Agy => {
@@ -1038,6 +1055,42 @@ fn build_opencode_settings(
     })
 }
 
+/// Build settings for ZCode (`~/.zcode/v2/provider_config.json` 的个人规则)。
+/// 结构与 OpenCode 同类：`kind` 指定协议，凭据放在 `options.baseURL` / `options.apiKey`。
+fn build_zcode_settings(
+    request: &DeepLinkImportRequest,
+    api_format: Option<ApiFormat>,
+) -> Result<serde_json::Value, AppError> {
+    let endpoint = get_primary_endpoint(request);
+
+    let mut options = serde_json::Map::new();
+    if !endpoint.is_empty() {
+        options.insert("baseURL".to_string(), json!(endpoint));
+    }
+    if let Some(api_key) = &request.api_key {
+        options.insert("apiKey".to_string(), json!(api_key));
+    }
+
+    let mut models = serde_json::Map::new();
+    models.insert(
+        required_link_model(&AppType::ZCode, request)?.to_string(),
+        json!({}),
+    );
+
+    let mut config = serde_json::Map::new();
+    config.insert(
+        "name".to_string(),
+        json!(request.name.clone().unwrap_or_default()),
+    );
+    config.insert(
+        "kind".to_string(),
+        json!(native_protocol(&AppType::ZCode, api_format)),
+    );
+    config.insert("options".to_string(), json!(options));
+    config.insert("models".to_string(), json!(models));
+    Ok(config.into())
+}
+
 /// Build settings for OpenClaw (camelCase live config).
 /// Format: { baseUrl, apiKey, api, models }
 fn build_additive_app_settings(
@@ -1190,6 +1243,21 @@ fn build_custom_provider_settings(
     }))
 }
 
+/// WorkBuddy 的自定义模型卡，形状同 WorkBuddy 页面的编辑器。`url` 是完整的 Chat Completions
+/// 地址，和其他应用一样照链接原样写；模型声明 `supportsToolCall`（同编辑器「获取模型」），
+/// 否则 WorkBuddy 不让这个模型用工具。
+fn build_workbuddy_settings(
+    request: &DeepLinkImportRequest,
+) -> Result<serde_json::Value, AppError> {
+    let model = required_link_model(&AppType::WorkBuddy, request)?;
+    Ok(json!({
+        "vendor": request.name.clone().unwrap_or_default(),
+        "url": get_primary_endpoint(request),
+        "apiKey": normalize_deeplink_api_key(request.api_key.as_deref().unwrap_or_default()),
+        "models": [{ "id": model, "supportsToolCall": true }],
+    }))
+}
+
 /// 链接导入的 Kimi Code 模型的上下文窗口。Kimi 自己要求每个模型都带正数
 /// `max_context_size`（缺了拒绝运行），链接里没有这个字段。取偏小的 128K：Kimi 按它决定何时压缩，
 /// 报大了长会话会被上游拒绝，报小了只是早一点压缩。用户可在编辑器里改。
@@ -1214,6 +1282,24 @@ fn build_kimi_settings(
                 "capabilities": ["tool_use"],
             }
         },
+    }))
+}
+
+/// Qoder 的 `settings.json.providers` 节点：一家供应商、链接里的一个模型；Key 原样写入
+/// （也可以是 `${ENV}` 引用）。不支持的协议（Gemini 原生）在解析链接时就被拒。
+fn build_qoder_settings(
+    request: &DeepLinkImportRequest,
+    api_format: Option<ApiFormat>,
+) -> Result<serde_json::Value, AppError> {
+    let model = required_link_model(&AppType::Qoder, request)?;
+    let protocol = native_protocol(&AppType::Qoder, api_format);
+    Ok(json!({
+        "displayName": request.name.clone().unwrap_or_default(),
+        "protocol": protocol,
+        "baseUrl": get_primary_endpoint(request),
+        "apiKey": request.api_key.clone().unwrap_or_default(),
+        "model": model,
+        "models": [{"model": model}],
     }))
 }
 
@@ -1310,7 +1396,8 @@ pub fn parse_and_merge_config(
         "copilot" => merge_copilot_config(&mut merged, &config_value)?,
         "grokbuild" => merge_grokbuild_config(&mut merged, &config_value)?,
         // Additive mode apps use JSON config directly; pass through as-is
-        "openclaw" | "opencode" | "hermes" | "pi" | "mcode" | "kimi" | "dsh" | "omp" => {
+        "openclaw" | "opencode" | "hermes" | "pi" | "mcode" | "kimi" | "dsh" | "omp"
+        | "workbuddy" => {
             merge_additive_config(&mut merged, &config_value)?;
             // 从 config 里补来的地址和 Key 同样要查，让确认框当场报错
             if let Ok(app_type) = AppType::from_str(request.app.as_deref().unwrap_or("")) {
@@ -1699,13 +1786,14 @@ fn merge_additive_config(
         }
     }
 
-    // Extract endpoint from config if not provided in URL
+    // Extract endpoint from config if not provided in URL. WorkBuddy cards keep it as `url`.
     if request.endpoint.as_ref().is_none_or(|s| s.is_empty()) {
         if let Some(base_url) = config
             .get("baseUrl")
             .or_else(|| config.get("base_url"))
             .or_else(|| config.get("options").and_then(|o| o.get("baseURL")))
             .or_else(|| config.pointer("/provider/base_url"))
+            .or_else(|| config.get("url"))
             .and_then(|v| v.as_str())
         {
             request.endpoint = Some(base_url.to_string());
@@ -1725,18 +1813,6 @@ fn merge_additive_config(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn hermes_request() -> DeepLinkImportRequest {
-        DeepLinkImportRequest {
-            resource: "provider".to_string(),
-            app: Some("hermes".to_string()),
-            name: Some("MyHermes".to_string()),
-            endpoint: Some("https://api.example.com/v1".to_string()),
-            api_key: Some("sk-test".to_string()),
-            model: Some("anthropic/claude-opus-4-8".to_string()),
-            ..Default::default()
-        }
-    }
 
     /// deeplink 同时声明 `api_key` 与 `env_key` 时，导入结果只保留用户可见的
     /// `api_key`：既不能带上解析后的明文环境变量，也不能把 `env_key` 这个间接
@@ -1845,54 +1921,64 @@ mod tests {
     }
 
     #[test]
-    fn build_hermes_settings_emits_snake_case() {
-        let settings = build_hermes_settings(&hermes_request(), None);
-        let obj = settings.as_object().expect("settings must be object");
-
-        assert_eq!(obj.get("name").unwrap(), "MyHermes");
-        assert_eq!(obj.get("base_url").unwrap(), "https://api.example.com/v1");
-        assert_eq!(obj.get("api_key").unwrap(), "sk-test");
-
-        // camelCase and legacy fields must NOT be present
-        assert!(obj.get("baseUrl").is_none(), "no camelCase baseUrl");
-        assert!(obj.get("apiKey").is_none(), "no camelCase apiKey");
-        assert!(obj.get("api").is_none(), "no legacy 'api' field");
-
-        // models array with the deeplink model id
-        let models = obj.get("models").unwrap().as_array().unwrap();
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0]["id"], "anthropic/claude-opus-4-8");
-    }
-
-    #[test]
-    fn build_hermes_settings_writes_default_api_mode() {
-        let settings = build_hermes_settings(&hermes_request(), None);
-        assert_eq!(
-            settings.as_object().unwrap().get("api_mode").unwrap(),
-            "chat_completions",
-            "api_mode must be written explicitly so Hermes never falls back to URL auto-detection"
+    fn hermes_and_openclaw_settings_preserve_native_field_casing() {
+        // Hermes uses snake_case and writes api_mode explicitly (never URL heuristics).
+        let full = build_hermes_settings(
+            &DeepLinkImportRequest {
+                resource: "provider".to_string(),
+                app: Some("hermes".to_string()),
+                name: Some("MyHermes".to_string()),
+                endpoint: Some("https://api.example.com/v1".to_string()),
+                api_key: Some("sk-test".to_string()),
+                model: Some("anthropic/claude-opus-4-8".to_string()),
+                ..Default::default()
+            },
+            None,
         );
-    }
+        let obj = full.as_object().expect("settings must be object");
+        assert_eq!(obj["name"], "MyHermes");
+        assert_eq!(obj["base_url"], "https://api.example.com/v1");
+        assert_eq!(obj["api_key"], "sk-test");
+        assert_eq!(obj["api_mode"], "chat_completions");
+        assert_eq!(
+            obj["models"],
+            json!([{ "id": "anthropic/claude-opus-4-8", "name": "anthropic/claude-opus-4-8" }])
+        );
+        assert!(obj.get("baseUrl").is_none());
+        assert!(obj.get("apiKey").is_none());
+        assert!(obj.get("api").is_none());
 
-    #[test]
-    fn build_hermes_settings_skips_missing_optional_fields() {
-        let request = DeepLinkImportRequest {
-            resource: "provider".to_string(),
-            app: Some("hermes".to_string()),
-            name: Some("Minimal".to_string()),
-            endpoint: None,
-            api_key: None,
-            model: None,
-            ..Default::default()
-        };
-        let settings = build_hermes_settings(&request, None);
-        let obj = settings.as_object().unwrap();
+        let minimal = build_hermes_settings(
+            &DeepLinkImportRequest {
+                resource: "provider".to_string(),
+                app: Some("hermes".to_string()),
+                name: Some("Minimal".to_string()),
+                ..Default::default()
+            },
+            None,
+        );
+        let min_obj = minimal.as_object().expect("settings must be object");
+        assert_eq!(min_obj["name"], "Minimal");
+        assert_eq!(min_obj["api_mode"], "chat_completions");
+        assert!(min_obj.get("base_url").is_none());
+        assert!(min_obj.get("api_key").is_none());
+        assert!(min_obj.get("models").is_none());
 
-        assert_eq!(obj.get("name").unwrap(), "Minimal");
-        assert!(obj.get("base_url").is_none());
-        assert!(obj.get("api_key").is_none());
-        assert!(obj.get("models").is_none());
-        assert_eq!(obj.get("api_mode").unwrap(), "chat_completions");
+        // OpenClaw natively uses camelCase; guard against refactoring it to snake_case.
+        let openclaw = build_additive_app_settings(
+            &DeepLinkImportRequest {
+                resource: "provider".to_string(),
+                app: Some("openclaw".to_string()),
+                name: Some("c".to_string()),
+                endpoint: Some("https://api.example.com".to_string()),
+                api_key: Some("k".to_string()),
+                ..Default::default()
+            },
+            None,
+        );
+        let oc_obj = openclaw.as_object().expect("settings must be object");
+        assert!(oc_obj.contains_key("baseUrl"));
+        assert!(oc_obj.contains_key("apiKey"));
     }
 
     #[test]
@@ -1934,23 +2020,5 @@ mod tests {
                 .and_then(|value| value.as_str()),
             Some("https://api.example.com/v1")
         );
-    }
-
-    #[test]
-    fn openclaw_still_uses_camel_case() {
-        // OpenClaw's live config natively uses camelCase; guard against a
-        // refactor accidentally flipping it to snake_case.
-        let request = DeepLinkImportRequest {
-            resource: "provider".to_string(),
-            app: Some("openclaw".to_string()),
-            name: Some("c".to_string()),
-            endpoint: Some("https://api.example.com".to_string()),
-            api_key: Some("k".to_string()),
-            ..Default::default()
-        };
-        let settings = build_additive_app_settings(&request, None);
-        let obj = settings.as_object().unwrap();
-        assert!(obj.contains_key("baseUrl"));
-        assert!(obj.contains_key("apiKey"));
     }
 }

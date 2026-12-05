@@ -163,6 +163,7 @@ fn fills_nickname_and_plan_from_the_plaintext_profile() {
     // 切到一个画像对不上的号：u-1 的昵称/版型作为缓存保留，不被清掉
     fixture.sign_in("u-2", 0);
     fixture.write_profile("u-2", "Bob", "free");
+    manager.import_current().unwrap();
     let status = manager.status().unwrap();
     let u1 = status.accounts.iter().find(|a| a.id == "u-1").unwrap();
     assert_eq!(u1.nickname.as_deref(), Some("Ada"));
@@ -241,10 +242,10 @@ fn imports_the_current_account_with_its_whole_bundle() {
     assert_eq!(status.current_account_id.as_deref(), Some("u-1"));
 
     // 账号表 0600、能重新加载
-    let store_path = fixture.data_dir.join(STORE_FILENAME);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let store_path = fixture.data_dir.join(STORE_FILENAME);
         let mode = std::fs::metadata(&store_path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
@@ -262,15 +263,29 @@ fn imports_the_current_account_with_its_whole_bundle() {
 }
 
 #[test]
-fn status_auto_absorbs_the_current_login_and_keeps_it_fresh() {
+fn status_reports_an_uncollected_login_and_keeps_collected_ones_fresh() {
     let fixture = Fixture::new();
     let manager = fixture.manager();
     fixture.sign_in("u-1", 0);
 
-    // 没有手动收录，光读 status 就把当前登录收了进来
+    // 没有手动收录：查看状态不收录，只提示当前登着一个没收录的号
+    let status = manager.status().unwrap();
+    assert!(status.accounts.is_empty());
+    assert_eq!(status.current_account_id, None);
+    let live = manager.live_state();
+    assert!(!live.imported);
+    assert_eq!(live.uncollected_login.as_deref(), Some("u-1"));
+    assert!(
+        !fixture.data_dir.join(STORE_FILENAME).exists(),
+        "查看不写账号表"
+    );
+
+    // 用户点「收录」后才进来
+    manager.import_current().unwrap();
     let status = manager.status().unwrap();
     assert_eq!(status.accounts.len(), 1);
     assert_eq!(status.current_account_id.as_deref(), Some("u-1"));
+    assert_eq!(manager.live_state().uncollected_login, None);
 
     // WorkBuddy 刷新 token（换了 keyblob/.info 的字节）后，再读 status 把快照更新成最新
     fixture.sign_in("u-1", 5);
@@ -292,7 +307,7 @@ fn removed_account_is_not_auto_absorbed_until_re_imported() {
     let fixture = Fixture::new();
     let manager = fixture.manager();
     fixture.sign_in("u-1", 0);
-    manager.status().unwrap();
+    manager.import_current().unwrap();
 
     // 删掉后，即便 WorkBuddy 还登着它，自动收录也不把它加回来
     manager.remove("u-1").unwrap();
@@ -319,7 +334,7 @@ fn switching_away_recaptures_even_a_removed_live_login() {
     fixture.sign_in("u-1", 0);
     manager.import_current().unwrap();
     fixture.sign_in("u-2", 0);
-    manager.status().unwrap();
+    manager.import_current().unwrap();
 
     // 用户删掉了当前登着的 u-2，但它仍是 WorkBuddy 的 live 登录
     manager.remove("u-2").unwrap();
@@ -513,6 +528,7 @@ fn parses_the_resource_summary_like_workbuddy_does() {
             total: 1500.0,
             remaining: 750.5,
             used: 749.5,
+            unlimited: false,
             queried_at: 42,
             expiries: None,
         }
@@ -521,6 +537,59 @@ fn parses_the_resource_summary_like_workbuddy_does() {
     let refused = json!({"code": 11001, "msg": "invalid", "data": null});
     assert!(matches!(
         quota::parse_summary(&serde_json::to_vec(&refused).unwrap(), 0),
+        Err(quota::FetchError::Failed(_))
+    ));
+}
+
+/// 字段形态取自 #9694 里企业账号经 WBIPC 查到的回包。
+#[test]
+fn parses_the_enterprise_usage_like_workbuddy_does() {
+    let now = 1_795_000_000_000; // 2026-11-18
+    let body = json!({
+        "code": 0,
+        "data": {
+            "credit": 6542.27,
+            "limitNum": 8000,
+            "cycleStartTime": "2026-10-27 00:00:00",
+            "cycleEndTime": "2026-11-26 23:59:59",
+            "cycleResetTime": "2026-11-27 00:00:00",
+        }
+    });
+    let snapshot =
+        quota::parse_enterprise_usage(&serde_json::to_vec(&body).unwrap(), now).expect("parses");
+    assert!(snapshot.is_paid && !snapshot.unlimited);
+    assert_eq!(snapshot.plan_name, None);
+    assert_eq!(snapshot.total, 8000.0);
+    assert_eq!(snapshot.used, 6542.27);
+    assert!((snapshot.remaining - 1457.73).abs() < 1e-9);
+    // 剩下的限额到本周期结束（北京时间 11-26 23:59:59）作废
+    assert_eq!(
+        snapshot.expiries,
+        Some(vec![quota::WorkBuddyCreditExpiry {
+            credits: snapshot.remaining,
+            expires_at: Some(1_795_708_799_000),
+        }])
+    );
+
+    // 另一种拼法；超额时剩余记 0，没有可到期的
+    let snake = json!({"code": 0, "data": {"limit_num": "100", "used_num": 130}});
+    let over =
+        quota::parse_enterprise_usage(&serde_json::to_vec(&snake).unwrap(), now).expect("parses");
+    assert_eq!((over.total, over.remaining, over.used), (100.0, 0.0, 130.0));
+    assert_eq!(over.expiries, Some(vec![]));
+
+    // 不限额
+    let unlimited = json!({"code": 0, "data": {"limitNum": -1, "credit": 12.5}});
+    let unlimited =
+        quota::parse_enterprise_usage(&serde_json::to_vec(&unlimited).unwrap(), now).unwrap();
+    assert!(unlimited.unlimited);
+    assert_eq!(unlimited.used, 12.5);
+    assert_eq!(unlimited.expiries, Some(vec![]));
+
+    // 没给限额不能当 0 显示成「已用完」
+    let missing = json!({"code": 0, "data": {"credit": 1}});
+    assert!(matches!(
+        quota::parse_enterprise_usage(&serde_json::to_vec(&missing).unwrap(), now),
         Err(quota::FetchError::Failed(_))
     ));
 }
@@ -643,6 +712,7 @@ fn quota_cache_survives_re_captures_of_the_login() {
         total: 10.0,
         remaining: 4.0,
         used: 6.0,
+        unlimited: false,
         queried_at: 1,
         expiries: Some(vec![quota::WorkBuddyCreditExpiry {
             credits: 4.0,
@@ -897,6 +967,61 @@ mod wbipc {
     }
 
     #[tokio::test]
+    async fn enterprise_accounts_query_the_enterprise_usage_only() {
+        let fx = Fixture::new();
+        let mut doc: Value = serde_json::from_str(&info_doc("u-1", 1)).unwrap();
+        fx.sign_in("u-1", 1);
+        doc["account"]["enterpriseId"] = json!("ent-9");
+        std::fs::write(fx.paths.info(), doc.to_string()).unwrap();
+        fx.running.store(true, Ordering::SeqCst);
+        let manager = Arc::new(fx.manager());
+        manager.import_current().unwrap();
+        let broker = start(
+            &fx,
+            "the-ticket",
+            "the-ticket",
+            vec![
+                // 企业号在个人接口下是空的：要是还查它就会显示成 0
+                (
+                    quota::SUMMARY_PATH,
+                    json!({"code": 0, "data": {"Packages": [], "IsPaidUser": false}}),
+                ),
+                (
+                    quota::ENTERPRISE_USAGE_PATH,
+                    json!({"code": 0, "data": {"credit": 483.6, "limitNum": 20000}}),
+                ),
+            ],
+        );
+
+        let quota = account_quota(manager, "u-1".into(), true).await.unwrap();
+        assert_eq!(quota.unavailable, None);
+        let snapshot = quota.snapshot.expect("fresh snapshot");
+        assert_eq!((snapshot.total, snapshot.used), (20000.0, 483.6));
+        assert_eq!(snapshot.remaining, 20000.0 - 483.6);
+        broker.task.await.unwrap();
+
+        // 只发了一次查询：空 body 的企业限额，不带 WBIPC 不放行的头
+        let frames = broker.frames.lock().unwrap().clone();
+        let fetches: Vec<&Value> = frames
+            .iter()
+            .filter(|frame| frame["method"] == json!("c:wb.request/http.fetch"))
+            .collect();
+        assert_eq!(fetches.len(), 1);
+        assert_eq!(
+            fetches[0]["params"]["path"],
+            json!(quota::ENTERPRISE_USAGE_PATH)
+        );
+        assert_eq!(
+            fetches[0]["params"]["body_b64"],
+            json!(STANDARD.encode("{}"))
+        );
+        let headers = fetches[0]["params"]["headers"].as_object().unwrap();
+        assert!(headers
+            .keys()
+            .all(|name| name == "content-type" || name == "accept"));
+    }
+
+    #[tokio::test]
     async fn refuses_an_endpoint_that_cannot_prove_the_ticket() {
         let fx = Fixture::new();
         fx.sign_in("u-1", 1);
@@ -1095,6 +1220,40 @@ fn reauth_while_workbuddy_runs_waits_for_a_login_inside_workbuddy() {
 }
 
 #[test]
+fn signing_in_another_account_collects_the_new_login() {
+    let fixture = Fixture::new();
+    let manager = fixture.manager();
+    fixture.sign_in("u-1", 0);
+    manager.import_current().unwrap();
+
+    manager.prepare_new_login().unwrap();
+    // 登录页上还没登：等着，原来的号自己刷新 token 也不算新登录
+    // （WorkBuddy 登录后自己会清掉登出标记）
+    fixture.sign_in("u-1", 3);
+    let _ = std::fs::remove_file(fixture.paths.logout_marker());
+    assert_eq!(manager.status().unwrap().accounts.len(), 1);
+
+    // 用户在 WorkBuddy 里登了另一个号：这是用户自己点的加号流程，照常收录
+    fixture.sign_in("u-2", 0);
+    let live = manager.live_state();
+    assert!(live.imported);
+    assert_eq!(live.uncollected_login, None);
+    assert_eq!(live.reauth, None, "不是重新登录，不报重新登录的结果");
+    let status = manager.status().unwrap();
+    assert_eq!(status.accounts.len(), 2);
+    assert_eq!(status.current_account_id.as_deref(), Some("u-2"));
+
+    // 只收这一次：之后再换的号回到「提示后手动收录」
+    fixture.sign_in("u-3", 0);
+    let status = manager.status().unwrap();
+    assert_eq!(status.accounts.len(), 2);
+    assert_eq!(
+        manager.live_state().uncollected_login.as_deref(),
+        Some("u-3")
+    );
+}
+
+#[test]
 fn plain_new_login_and_removal_cancel_a_pending_reauth() {
     let fixture = Fixture::new();
     let manager = fixture.manager();
@@ -1157,4 +1316,30 @@ fn user_data_dir_falls_back_when_the_account_is_unreadable() {
     }
     std::fs::write(fixture.paths.info(), "not json").unwrap();
     assert_eq!(user_data_dir_in(&fixture.paths, &root), root);
+}
+
+/// An account file that can't be read (a hand-edit typo, a newer format after a
+/// downgrade) holds the only copies of the other accounts' logins. Collecting the
+/// live login saves; that save must not destroy the old file.
+#[test]
+fn an_unreadable_account_file_is_kept_instead_of_overwritten() {
+    let fx = Fixture::new();
+    fx.sign_in("u-1", 0);
+    fx.manager().import_current().unwrap();
+    fx.sign_in("u-2", 0);
+    fx.manager().import_current().unwrap();
+    let store_path = fx.data_dir.join(STORE_FILENAME);
+    let mut unreadable = std::fs::read(&store_path).unwrap();
+    unreadable.extend_from_slice(b"\n}");
+    std::fs::write(&store_path, &unreadable).unwrap();
+
+    let manager = fx.manager();
+    manager.import_current().unwrap();
+    let status = manager.status().unwrap();
+
+    assert_eq!(status.current_account_id.as_deref(), Some("u-2"));
+    assert!(
+        crate::test_support::dir_holds_file_with(&fx.data_dir, &unreadable),
+        "the unreadable account file was overwritten"
+    );
 }

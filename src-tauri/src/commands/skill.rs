@@ -12,11 +12,11 @@ use crate::services::skill::{
     SkillBackupEntry, SkillDiscoveryResult, SkillRepo, SkillService, SkillStorageLocation,
     SkillUninstallResult, SkillUpdateCheckResult, SkillsShSearchResult, ZipInstallResult,
 };
+use crate::services::skill_repo_tokens::RepoTokenList;
 use crate::store::AppState;
 use std::str::FromStr;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
-use tauri_plugin_opener::OpenerExt;
 
 /// SkillService 状态包装
 pub struct SkillServiceState(pub Arc<SkillService>);
@@ -153,17 +153,16 @@ pub async fn import_skills_from_apps(
 
 /// 发现可安装的 Skills（从仓库获取），并逐仓库报告没读到的仓库
 ///
-/// `force_refresh` 为 true（手动刷新）时绕过按仓库的发现缓存。
+/// `force_refresh` 为 true（手动刷新）时绕过按仓库的发现缓存（仍用远端 commit SHA 判重）。
 #[tauri::command]
 pub async fn discover_available_skills(
     force_refresh: Option<bool>,
     service: State<'_, SkillServiceState>,
     app_state: State<'_, AppState>,
 ) -> Result<SkillDiscoveryResult, String> {
-    let repos = app_state.db.get_skill_repos()?;
     service
         .0
-        .discover_available_report(repos, force_refresh.unwrap_or(false))
+        .discover_available_for_db(&app_state.db, force_refresh.unwrap_or(false))
         .await
         .map_err(|e| e.to_string())
 }
@@ -184,7 +183,7 @@ pub async fn discover_repo_skills(
     else {
         return Ok(SkillDiscoveryResult::default());
     };
-    Ok(service.0.discover_repo(&repo).await)
+    Ok(service.0.discover_repo_for_db(&app_state.db, &repo).await)
 }
 
 /// 检查 Skills 更新，并逐仓库报告没读到的仓库
@@ -252,10 +251,7 @@ pub async fn open_cc_switch_skills_dir(handle: AppHandle) -> Result<bool, String
     if !dir.exists() {
         std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败: {e}"))?;
     }
-    handle
-        .opener()
-        .open_path(dir.to_string_lossy().to_string(), None::<String>)
-        .map_err(|e| format!("打开文件夹失败: {e}"))?;
+    crate::host_open::open_path(&handle, &dir).map_err(|e| format!("打开文件夹失败: {e}"))?;
     Ok(true)
 }
 
@@ -266,10 +262,7 @@ pub async fn open_skill_dir(handle: AppHandle, directory: String) -> Result<bool
     if !dir.is_dir() {
         return Err(format!("目录不存在: {}", dir.display()));
     }
-    handle
-        .opener()
-        .open_path(dir.to_string_lossy().to_string(), None::<String>)
-        .map_err(|e| format!("打开文件夹失败: {e}"))?;
+    crate::host_open::open_path(&handle, &dir).map_err(|e| format!("打开文件夹失败: {e}"))?;
     Ok(true)
 }
 
@@ -320,6 +313,50 @@ pub async fn remove_skill_repo(
         Ok::<_, AppError>(true)
     })
     .await
+}
+
+// ========== 仓库访问令牌（#9666） ==========
+//
+// 令牌按主机存在本机（钥匙串或 0600 文件），不进数据库、不随同步。读写钥匙串在 macOS
+// 上会起 `security` 子进程，都放到阻塞线程里做。
+
+/// 设置了访问令牌的主机（不含令牌本身）
+#[tauri::command]
+pub async fn get_skill_repo_tokens(
+    service: State<'_, SkillServiceState>,
+) -> Result<RepoTokenList, String> {
+    let service = Arc::clone(&service.0);
+    tokio::task::spawn_blocking(move || service.repo_token_list())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// 保存（覆盖）一台主机的访问令牌，返回规范化后的主机名
+#[tauri::command]
+pub async fn set_skill_repo_token(
+    host: String,
+    token: String,
+    service: State<'_, SkillServiceState>,
+) -> Result<String, String> {
+    let service = Arc::clone(&service.0);
+    tokio::task::spawn_blocking(move || service.set_repo_token(&host, &token))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// 删除一台主机的访问令牌，返回规范化后的主机名
+#[tauri::command]
+pub async fn delete_skill_repo_token(
+    host: String,
+    service: State<'_, SkillServiceState>,
+) -> Result<String, String> {
+    let service = Arc::clone(&service.0);
+    tokio::task::spawn_blocking(move || service.delete_repo_token(&host))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 /// 从 ZIP 文件安装 Skills；目录名已被占用的如实列在 `skipped` 里（#3749）

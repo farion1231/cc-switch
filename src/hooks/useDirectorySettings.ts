@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { homeDir, join } from "@tauri-apps/api/path";
+import { homeDir } from "@tauri-apps/api/path";
 import { settingsApi } from "@/lib/api";
 import {
   DIRECTORY_APP,
   DIRECTORY_APPS,
+  directoryFieldForApp,
   type DirectoryAppId,
   sanitizeDir,
 } from "@/config/directoryApps";
+import { qoderEdition } from "@/config/qoder";
 import type { SettingsFormState } from "./useSettingsForm";
 
 type DirectoryKey = "appConfig" | DirectoryAppId;
@@ -23,10 +25,81 @@ const emptyDirectories = (): ResolvedDirectories => ({
   >),
 });
 
+/** Join a relative path under `home` without issuing a Tauri path IPC. */
+function joinHomePath(home: string, relativePath: string): string {
+  const useBackslash = home.includes("\\");
+  const sep = useBackslash ? "\\" : "/";
+  const trimmedHome = home.replace(/[\\/]+$/, "");
+  const normalizedRel = relativePath
+    .replace(/^[\\/]+/, "")
+    .replace(/[\\/]+/g, sep);
+  return `${trimmedHome}${sep}${normalizedRel}`;
+}
+
+let inflightHomeDir: Promise<string> | null = null;
+function getHomeDir(): Promise<string> {
+  inflightHomeDir ??= homeDir().finally(() => {
+    inflightHomeDir = null;
+  });
+  return inflightHomeDir;
+}
+
+function defaultFolderForApp(
+  app: DirectoryAppId,
+  home: string,
+  settings?: SettingsFormState | null,
+  language?: string,
+): string {
+  if (app === "qoder") {
+    return qoderEdition(settings, language) === "cn" ? ".qoder-cn" : ".qoder";
+  }
+  if (app === "claude-desktop") {
+    if (home.includes("\\")) return "AppData/Local/Claude-3p/configLibrary";
+    if (home.startsWith("/Users/"))
+      return "Library/Application Support/Claude-3p/configLibrary";
+    return ".config/Claude-3p/configLibrary";
+  }
+  return DIRECTORY_APP[app].defaultFolder;
+}
+
+interface DirectoryLoadSnapshot {
+  overrideRaw: string | null | undefined;
+  remoteDirs: string[];
+  home: string | undefined;
+}
+
+let inflightInitialLoad: Promise<DirectoryLoadSnapshot> | null = null;
+function loadInitialDirectorySnapshot(): Promise<DirectoryLoadSnapshot> {
+  inflightInitialLoad ??= (async () => {
+    const [overrideRaw, remoteDirs, home] = await Promise.all([
+      settingsApi.getAppConfigDirOverride(),
+      Promise.all(
+        DIRECTORY_APPS.map(({ app }) => settingsApi.getConfigDir(app)),
+      ),
+      getHomeDir().catch((error) => {
+        console.error(
+          "[useDirectorySettings] Failed to resolve home directory",
+          error,
+        );
+        return undefined;
+      }),
+    ]);
+
+    return {
+      overrideRaw,
+      remoteDirs,
+      home,
+    };
+  })().finally(() => {
+    inflightInitialLoad = null;
+  });
+  return inflightInitialLoad;
+}
+
 const computeDefaultAppConfigDir = async (): Promise<string | undefined> => {
   try {
-    const home = await homeDir();
-    return await join(home, ".cc-switch");
+    const home = await getHomeDir();
+    return joinHomePath(home, ".cc-switch");
   } catch (error) {
     console.error(
       "[useDirectorySettings] Failed to resolve default app config dir",
@@ -38,10 +111,15 @@ const computeDefaultAppConfigDir = async (): Promise<string | undefined> => {
 
 const computeDefaultConfigDir = async (
   app: DirectoryAppId,
+  settings?: SettingsFormState | null,
+  language?: string,
 ): Promise<string | undefined> => {
   try {
-    const home = await homeDir();
-    return await join(home, DIRECTORY_APP[app].defaultFolder);
+    const home = await getHomeDir();
+    return joinHomePath(
+      home,
+      defaultFolderForApp(app, home, settings, language),
+    );
   } catch (error) {
     console.error(
       "[useDirectorySettings] Failed to resolve default config dir",
@@ -54,6 +132,7 @@ const computeDefaultConfigDir = async (
 export interface UseDirectorySettingsProps {
   settings: SettingsFormState | null;
   onUpdateSettings: (updates: Partial<SettingsFormState>) => void;
+  enabled?: boolean;
 }
 
 export interface UseDirectorySettingsResult {
@@ -88,17 +167,25 @@ export type ResolvedAppDirectoryOverrides = Partial<
 export function useDirectorySettings({
   settings,
   onUpdateSettings,
+  enabled = true,
 }: UseDirectorySettingsProps): UseDirectorySettingsResult {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const language = i18n?.language;
 
   const [appConfigDir, setAppConfigDir] = useState<string | undefined>(
     undefined,
   );
   const [resolvedDirs, setResolvedDirs] =
     useState<ResolvedDirectories>(emptyDirectories);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(enabled);
+  const hasLoadedRef = useRef(false);
 
   const defaultsRef = useRef<ResolvedDirectories>(emptyDirectories());
+  const homeDirRef = useRef<string | undefined>(undefined);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const languageRef = useRef(language);
+  languageRef.current = language;
   // 已保存的数据目录（保存按钮和「需要重启」都和它比）。ref 给回调用，state 让比较它的
   // 组件在保存后重渲染：保存成功要把它更新成刚存的值，否则保存按钮一直在、改回去存不了
   const initialAppConfigDirRef = useRef<string | undefined>(undefined);
@@ -112,33 +199,44 @@ export function useDirectorySettings({
 
   // 加载目录信息
   useEffect(() => {
+    if (!enabled) {
+      setIsLoading(false);
+      return;
+    }
+    if (hasLoadedRef.current) return;
+
     let active = true;
     setIsLoading(true);
 
     const load = async () => {
       try {
-        const [overrideRaw, remoteDirs, defaultAppConfig, defaultDirs] =
-          await Promise.all([
-            settingsApi.getAppConfigDirOverride(),
-            Promise.all(
-              DIRECTORY_APPS.map(({ app }) => settingsApi.getConfigDir(app)),
-            ),
-            computeDefaultAppConfigDir(),
-            Promise.all(
-              DIRECTORY_APPS.map(({ app }) => computeDefaultConfigDir(app)),
-            ),
-          ]);
+        const { overrideRaw, remoteDirs, home } =
+          await loadInitialDirectorySnapshot();
 
         if (!active) return;
 
+        hasLoadedRef.current = true;
+        homeDirRef.current = home;
         const normalizedOverride = sanitizeDir(overrideRaw ?? undefined);
 
         const defaults = emptyDirectories();
         const resolved = emptyDirectories();
-        defaults.appConfig = defaultAppConfig ?? "";
+        defaults.appConfig =
+          home !== undefined ? joinHomePath(home, ".cc-switch") : "";
         resolved.appConfig = normalizedOverride ?? defaults.appConfig;
         DIRECTORY_APPS.forEach(({ app }, i) => {
-          defaults[app] = defaultDirs[i] ?? "";
+          defaults[app] =
+            home !== undefined
+              ? joinHomePath(
+                  home,
+                  defaultFolderForApp(
+                    app,
+                    home,
+                    settingsRef.current,
+                    languageRef.current,
+                  ),
+                )
+              : "";
           resolved[app] = remoteDirs[i] || defaults[app];
         });
         defaultsRef.current = defaults;
@@ -163,28 +261,53 @@ export function useDirectorySettings({
     return () => {
       active = false;
     };
-  }, []);
+  }, [commitAppConfigDir, enabled]);
 
   const previousSettingsRef = useRef(settings);
+  const previousLanguageRef = useRef(language);
   const localDirectoryUpdatesRef = useRef<ResolvedAppDirectoryOverrides>({});
   const directoryRevisionsRef = useRef<Partial<Record<DirectoryAppId, number>>>(
     {},
   );
   useEffect(() => {
     const previousSettings = previousSettingsRef.current;
+    const previousLanguage = previousLanguageRef.current;
     previousSettingsRef.current = settings;
+    previousLanguageRef.current = language;
     if (!previousSettings || !settings) return;
+
+    const qoderEditionChanged =
+      qoderEdition(settings, language) !==
+      qoderEdition(previousSettings, previousLanguage);
+    if (qoderEditionChanged && homeDirRef.current !== undefined) {
+      defaultsRef.current = {
+        ...defaultsRef.current,
+        qoder: joinHomePath(
+          homeDirRef.current,
+          defaultFolderForApp("qoder", homeDirRef.current, settings, language),
+        ),
+      };
+    }
 
     // Refetch can discard a draft. Resolve cleared overrides through the backend,
     // whose defaults may depend on the platform or environment variables.
-    for (const { app: key, field } of DIRECTORY_APPS) {
-      const value = sanitizeDir(settings[field] as string | undefined);
+    for (const { app: key } of DIRECTORY_APPS) {
+      const prevField = directoryFieldForApp(
+        key,
+        previousSettings,
+        previousLanguage,
+      );
+      const nextField = directoryFieldForApp(key, settings, language);
+      const value = sanitizeDir(settings[nextField] as string | undefined);
+      const editionSwitched = key === "qoder" && qoderEditionChanged;
       if (
-        value === sanitizeDir(previousSettings[field] as string | undefined)
+        !editionSwitched &&
+        value === sanitizeDir(previousSettings[prevField] as string | undefined)
       ) {
         continue;
       }
       if (
+        !editionSwitched &&
         key in localDirectoryUpdatesRef.current &&
         localDirectoryUpdatesRef.current[key] === value
       ) {
@@ -194,10 +317,17 @@ export function useDirectorySettings({
       delete localDirectoryUpdatesRef.current[key];
       const revision = (directoryRevisionsRef.current[key] ?? 0) + 1;
       directoryRevisionsRef.current[key] = revision;
-      setResolvedDirs((prev) => ({ ...prev, [key]: value ?? "" }));
+      setResolvedDirs((prev) => ({
+        ...prev,
+        [key]: value ?? (editionSwitched ? defaultsRef.current[key] : ""),
+      }));
       if (value !== undefined) continue;
 
-      void settingsApi.getConfigDir(key).then(
+      const request =
+        key === "qoder"
+          ? settingsApi.getConfigDir(key, qoderEdition(settings, language))
+          : settingsApi.getConfigDir(key);
+      void request.then(
         (resolved) => {
           setResolvedDirs((prev) =>
             directoryRevisionsRef.current[key] === revision
@@ -213,7 +343,7 @@ export function useDirectorySettings({
         },
       );
     }
-  }, [settings]);
+  }, [language, settings]);
 
   useEffect(
     () => () => {
@@ -231,7 +361,11 @@ export function useDirectorySettings({
       if (key === "appConfig") {
         setAppConfigDir(sanitized);
       } else {
-        const field = DIRECTORY_APP[key].field;
+        const field = directoryFieldForApp(
+          key,
+          settingsRef.current,
+          languageRef.current,
+        );
         // Local edits already update the display below. Do not resolve a local
         // reset against the old persisted override, or let an older read win.
         directoryRevisionsRef.current[key] =
@@ -267,9 +401,9 @@ export function useDirectorySettings({
 
   const browseDirectory = useCallback(
     async (app: DirectoryAppId) => {
+      const field = directoryFieldForApp(app, settings, language);
       const currentValue =
-        (settings?.[DIRECTORY_APP[app].field] as string | undefined) ??
-        resolvedDirs[app];
+        (settings?.[field] as string | undefined) ?? resolvedDirs[app];
 
       try {
         const picked = await settingsApi.selectConfigDirectory(currentValue);
@@ -285,7 +419,7 @@ export function useDirectorySettings({
         );
       }
     },
-    [settings, resolvedDirs, t, updateDirectoryState],
+    [language, settings, resolvedDirs, t, updateDirectoryState],
   );
 
   const browseAppConfigDir = useCallback(async () => {
@@ -310,8 +444,23 @@ export function useDirectorySettings({
 
   const resetDirectory = useCallback(
     async (app: DirectoryAppId) => {
-      if (!defaultsRef.current[app]) {
-        const fallback = await computeDefaultConfigDir(app);
+      if (!defaultsRef.current[app] || app === "qoder") {
+        const fallback =
+          homeDirRef.current !== undefined
+            ? joinHomePath(
+                homeDirRef.current,
+                defaultFolderForApp(
+                  app,
+                  homeDirRef.current,
+                  settingsRef.current,
+                  languageRef.current,
+                ),
+              )
+            : await computeDefaultConfigDir(
+                app,
+                settingsRef.current,
+                languageRef.current,
+              );
         if (fallback) {
           defaultsRef.current = {
             ...defaultsRef.current,

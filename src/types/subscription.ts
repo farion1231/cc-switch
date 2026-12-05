@@ -39,7 +39,7 @@ export interface SubscriptionQuota {
   resetCredits?: ResetCredits | null;
   /** ChatGPT 订阅买的 Codex Credits 余额（额度用完后才扣）；没有时缺省 */
   creditsBalance?: number | null;
-  /** 套餐名（「Pro 200」「Google AI Pro」「SuperGrok」…），授权中心的账号额度会带；没有时缺省 */
+  /** 套餐名（「Pro 200」「AI Pro」「SuperGrok」…），授权中心的账号额度会带；没有时缺省 */
   planName?: string | null;
   error: string | null;
   queriedAt: number | null;
@@ -54,4 +54,9 @@ export interface ClaudeAccountPlan {
 /** 绑号卡的额度，带上这个号的套餐（读不到时缺省） */
 export interface ClaudeAccountQuota extends SubscriptionQuota {
   plan?: ClaudeAccountPlan | null;
+}
+
+/** Antigravity 账号额度（Enterprise Gateway 在用时附带 `gatewayInUse: true`） */
+export interface AgyAccountQuota extends SubscriptionQuota {
+  gatewayInUse?: boolean;
 }
