@@ -251,8 +251,8 @@ impl ApiFormat {
     ///
     /// Claude Code、Codex、Grok Build 写进 `meta.apiFormat`（非原生格式由本地路由转换）；
     /// 其余应用写进各自配置里选择协议的字段：OpenCode 的 `npm`、OpenClaw / Pi 的 `api`、
-    /// Hermes 的 `api_mode`。Gemini CLI 只有原生接口。WorkBuddy 的自定义模型只走
-    /// Chat Completions，卡片不写协议字段，这里只用来放行这一种格式。
+    /// Hermes 的 `api_mode`、Antigravity 的 `gateway.wireProtocol`。Gemini CLI 只有原生接口。
+    /// WorkBuddy 的自定义模型只走 Chat Completions，卡片不写协议字段，这里只用来放行这一种格式。
     fn native_value(self, app_type: &AppType) -> Option<&'static str> {
         use ApiFormat::*;
         match (app_type, self) {
@@ -267,7 +267,9 @@ impl ApiFormat {
             ) => Some("openai_responses"),
             (AppType::Claude | AppType::ClaudeDesktop, GeminiNative) => Some("gemini_native"),
             (AppType::Codex | AppType::GrokBuild, Anthropic) => Some("anthropic"),
-            (AppType::Gemini | AppType::Agy, GeminiNative) => Some("gemini_native"),
+            (AppType::Gemini, GeminiNative) => Some("gemini_native"),
+            (AppType::Agy, GeminiNative) => Some(crate::live::project::agy::WIRE_GENAI),
+            (AppType::Agy, OpenAiChat) => Some(crate::live::project::agy::WIRE_OPENAI),
             (AppType::OpenCode, Anthropic) => Some("@ai-sdk/anthropic"),
             (AppType::OpenCode, OpenAiChat) => Some("@ai-sdk/openai-compatible"),
             (AppType::OpenCode, OpenAiResponses) => Some("@ai-sdk/openai"),
@@ -459,17 +461,7 @@ pub(crate) fn build_provider_from_request(
                 "Add CodeBuddy models from the CodeBuddy page".into(),
             ))
         }
-        AppType::Agy => {
-            let mut settings = build_gemini_settings(request);
-            settings["env"]
-                .as_object_mut()
-                .unwrap()
-                .remove("GEMINI_MODEL");
-            if let Some(model) = &request.model {
-                settings["config"] = json!({"model": {"name": model}});
-            }
-            settings
-        }
+        AppType::Agy => build_agy_settings(request, api_format)?,
         AppType::Omp => build_omp_settings(request, api_format)?,
     };
 
@@ -984,6 +976,44 @@ fn build_gemini_settings(request: &DeepLinkImportRequest) -> serde_json::Value {
     }
 
     json!({ "env": env })
+}
+
+/// Antigravity 第三方卡：地址和 Key 沿用 Gemini 的 env 形状，协议和模型写进行的 `gateway`
+/// 选项，和表单保存的形状一样（`live/project/agy.rs`）。模型不写 `config.model.name`：
+/// 那是官方登录卡的显示名，网关不投影它。
+fn build_agy_settings(
+    request: &DeepLinkImportRequest,
+    api_format: Option<ApiFormat>,
+) -> Result<serde_json::Value, AppError> {
+    use crate::live::project::agy::WIRE_OPENAI;
+
+    let mut settings = build_gemini_settings(request);
+    if let Some(env) = settings["env"].as_object_mut() {
+        env.remove("GEMINI_MODEL");
+    }
+    let mut gateway = serde_json::Map::new();
+    if api_format.and_then(|format| format.native_value(&AppType::Agy)) == Some(WIRE_OPENAI) {
+        // Google 的默认地址不是 Chat Completions，OpenAI 协议必须有地址
+        if get_primary_endpoint(request).is_empty() {
+            return Err(AppError::InvalidInput(
+                "Antigravity OpenAI-compatible gateways need an 'endpoint'".into(),
+            ));
+        }
+        gateway.insert("wireProtocol".into(), json!(WIRE_OPENAI));
+    }
+    if let Some(model) = request
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+    {
+        gateway.insert("models".into(), json!([model]));
+        gateway.insert("defaultModel".into(), json!(model));
+    }
+    if !gateway.is_empty() {
+        settings["gateway"] = serde_json::Value::Object(gateway);
+    }
+    Ok(settings)
 }
 
 /// 链接附带了 `config.toml` 时，按白名单收下选中的那张模型表（[`grok_link`]）；没带时用
