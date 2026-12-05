@@ -24,6 +24,34 @@ type UsageCacheUpdatedPayload =
       data: AgyAccountQuota;
     };
 
+function setQuotaIfNewer<T extends SubscriptionQuota>(
+  queryClient: ReturnType<typeof useQueryClient>,
+  queryKey: readonly unknown[],
+  data: T,
+) {
+  const queriedAt = data.queriedAt;
+  if (
+    typeof queriedAt !== "number" ||
+    !Number.isFinite(queriedAt) ||
+    queriedAt <= 0
+  ) {
+    return;
+  }
+  const existing = queryClient.getQueryState<T>(queryKey);
+  const existingAt =
+    typeof existing?.data?.queriedAt === "number"
+      ? existing.data.queriedAt
+      : existing && existing.dataUpdatedAt > 0
+        ? existing.dataUpdatedAt
+        : existing && existing.errorUpdatedAt > 0
+          ? existing.errorUpdatedAt
+          : null;
+  if (existingAt != null && queriedAt <= existingAt) {
+    return;
+  }
+  queryClient.setQueryData<T>(queryKey, data, { updatedAt: queriedAt });
+}
+
 /**
  * 后端 `UsageCache` 写入后会 emit `usage-cache-updated`，本 hook 把 payload 同步到
  * React Query 缓存，让托盘触发的刷新（不经前端）也能立刻反映到主界面，避免
@@ -39,12 +67,15 @@ export function useUsageCacheBridge() {
         payload.data,
       );
     } else if (payload.kind === "subscription") {
-      queryClient.setQueryData<SubscriptionQuota>(
-        subscriptionKeys.quota(payload.appType),
-        payload.data,
-      );
+      const key = subscriptionKeys.quota(payload.appType);
+      if (payload.appType === "agy" && payload.data.success) {
+        setQuotaIfNewer<SubscriptionQuota>(queryClient, key, payload.data);
+      } else {
+        queryClient.setQueryData<SubscriptionQuota>(key, payload.data);
+      }
     } else if (payload.kind === "agy_account" && payload.data.success) {
-      queryClient.setQueryData<AgyAccountQuota>(
+      setQuotaIfNewer<AgyAccountQuota>(
+        queryClient,
         ["agy_oauth", "quota", payload.accountId],
         payload.data,
       );

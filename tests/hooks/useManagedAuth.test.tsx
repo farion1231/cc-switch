@@ -1299,4 +1299,85 @@ describe("useManagedAuth", () => {
       ).toBe(true);
     });
   });
+
+  it("ignores stale completion callback and state reset when another CodeBuddy login starts during status refresh", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    let resolveDelayedStatus!: (value: unknown) => void;
+    apiMocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "codebuddy_oauth",
+        authenticated: false,
+        default_account_id: null,
+        accounts: [],
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveDelayedStatus = resolve;
+          }),
+      );
+    apiMocks.authStartLogin
+      .mockResolvedValueOnce({
+        provider: "codebuddy_oauth",
+        device_code: "flow-1",
+        user_code: "",
+        verification_uri: "",
+        browser_opened: true,
+        expires_in: 600,
+        interval: 2,
+      })
+      .mockResolvedValueOnce({
+        provider: "codebuddy_oauth",
+        device_code: "flow-2",
+        user_code: "",
+        verification_uri: "",
+        browser_opened: true,
+        expires_in: 600,
+        interval: 2,
+      });
+    apiMocks.authPollForAccount
+      .mockResolvedValueOnce({ id: "acct-1", login: "first@example.com" })
+      .mockImplementation(() => new Promise(() => {}));
+
+    const onLoginComplete = vi.fn();
+    const { result, unmount } = renderHook(
+      () =>
+        useManagedAuth("codebuddy_oauth", undefined, undefined, {
+          onLoginComplete,
+        }),
+      { wrapper: createWrapper(queryClient) },
+    );
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(result.current.pollingState).toBe("success"));
+    expect(resolveDelayedStatus).toBeDefined();
+
+    // 第一次登录的状态刷新尚未完成时发起第二次登录
+    act(() => result.current.addAccount());
+    await waitFor(() => {
+      expect(result.current.pollingState).toBe("polling");
+      expect(result.current.deviceCode?.device_code).toBe("flow-2");
+    });
+
+    // 第一次登录的刷新最终完成：不能回调 onLoginComplete，也不能把新流程设成 idle 或清空 deviceCode
+    await act(async () => {
+      resolveDelayedStatus({
+        provider: "codebuddy_oauth",
+        authenticated: true,
+        default_account_id: "acct-1",
+        accounts: [{ id: "acct-1", login: "first@example.com" }],
+      });
+    });
+
+    expect(onLoginComplete).not.toHaveBeenCalled();
+    expect(result.current.pollingState).toBe("polling");
+    expect(result.current.deviceCode?.device_code).toBe("flow-2");
+    unmount();
+  });
 });

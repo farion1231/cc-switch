@@ -267,8 +267,8 @@ export function useManagedAuth(
               await invalidateAgyLoginCaches(queryClient, {
                 awaitQuota: false,
               });
-              if (completionGeneration !== flowGenerationRef.current) return;
             }
+            if (completionGeneration !== flowGenerationRef.current) return;
             onLoginCompleteRef.current?.(newAccount);
             setPollingState("idle");
             setDeviceCode(null);

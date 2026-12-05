@@ -200,6 +200,9 @@ async fn run_usage_command(
                     break;
                 }
                 accumulated_stdout.extend_from_slice(&line_buf);
+                // 实测 `agy 1.5.24`（macOS / Windows）在 `--print /usage --output-format json` 时
+                // 会先刷出单行完整 `"status":"SUCCESS"` JSON 信封，约 0.55–1.2s 后再退出（exit 0）；
+                // 只要拿到有效 `SUCCESS` 额度行即视为最终结果提前返回，不再等待后续进程收尾退出码。
                 if let Some(tiers) = parse_usage(&line_buf) {
                     return Ok::<_, std::io::Error>(UsageCommandResult::EarlyTiers(tiers));
                 }
@@ -771,5 +774,39 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, CommandExecError::Timeout));
+    }
+
+    #[tokio::test]
+    async fn run_usage_command_accepts_valid_success_line_even_if_child_exits_nonzero() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample_path = dir.path().join("usage.json");
+        let compact = SAMPLE.split_whitespace().collect::<Vec<_>>().join(" ");
+        std::fs::write(&sample_path, format!("{compact}\n")).unwrap();
+
+        #[cfg(windows)]
+        let nonzero_cmd = {
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.current_dir(dir.path())
+                .args(["/C", "type usage.json & exit /b 1"]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let nonzero_cmd = {
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args([
+                "-c",
+                "cat \"$1\"; exit 1",
+                "_",
+                &sample_path.to_string_lossy(),
+            ]);
+            cmd
+        };
+
+        let quota =
+            quota_from_usage_result(run_usage_command(nonzero_cmd, Duration::from_secs(5)).await)
+                .unwrap();
+        assert!(quota.success);
+        assert_eq!(quota.tiers.len(), 5);
+        assert_eq!(quota.tiers[0].name, TIER_AGY_GEMINI_FIVE_HOUR);
     }
 }

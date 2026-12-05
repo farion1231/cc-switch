@@ -74,6 +74,20 @@ where
 pub(crate) const QUOTA_REUSE_INTERACTIVE: Duration = Duration::from_secs(5 * 60);
 /// 失败或未检测到 agy 的结果仅做短时复用，避免并发或托盘悬停反复拉起 agy，又不至于把失败卡太久。
 const QUOTA_FAILURE_REUSE: Duration = Duration::from_secs(20);
+/// 为前端 `setInterval` 自动轮询预留少量调度抖动余量：卡片按 N 分钟轮询时，
+/// 首次查询经过 IPC / 钥匙串读取后再计时，下一拍可能落在 `N*60s` 前几十毫秒内，
+/// 预留 2 秒余量避免整拍命中缓存而被推迟一个周期。
+const INTERACTIVE_REUSE_SKEW_MARGIN: Duration = Duration::from_secs(2);
+
+/// 交互式查询的缓存复用上限：默认 5 分钟；当卡片配置了更短的自动查询间隔（例如 1 分钟）
+/// 时，将上限收敛到该间隔，避免定时轮询反复命中旧缓存。
+pub(crate) fn effective_interactive_reuse(max_age_secs: Option<u64>) -> Duration {
+    let cap = match max_age_secs {
+        Some(secs) => QUOTA_REUSE_INTERACTIVE.min(Duration::from_secs(secs)),
+        None => QUOTA_REUSE_INTERACTIVE,
+    };
+    cap.saturating_sub(INTERACTIVE_REUSE_SKEW_MARGIN)
+}
 
 pub struct AgyAccountState(pub Arc<AgyAccountManager>);
 
@@ -106,12 +120,13 @@ pub async fn agy_account_quota(
     app_state: tauri::State<'_, crate::store::AppState>,
     account_id: String,
     force: Option<bool>,
+    max_age_secs: Option<u64>,
     state: tauri::State<'_, AgyAccountState>,
 ) -> Result<AgyAccountQuota, String> {
     let result = agy_quota_with_gateway(
         &state.0,
         Some(&account_id),
-        QUOTA_REUSE_INTERACTIVE,
+        effective_interactive_reuse(max_age_secs),
         force.unwrap_or(false),
     )
     .await?;
@@ -373,22 +388,25 @@ where
 {
     let mut last = cache.lock().await;
     if !force {
-        if let Some(query) = last.as_ref() {
+        if let Some(query) = last
+            .as_ref()
+            .filter(|query| query.account_id.as_deref() == current)
+        {
             let effective_reuse = if query.result.as_ref().is_ok_and(|quota| quota.success) {
                 reuse
             } else {
                 reuse.min(QUOTA_FAILURE_REUSE)
             };
-            if query.account_id.as_deref() == current && query.at.elapsed() < effective_reuse {
+            if query.at.elapsed() < effective_reuse {
                 return Ok(LiveQueryResult {
                     quota: query.result.clone()?,
                     should_record: false,
                     still_current: true,
                 });
             }
-        }
-        // 进程重启后内存缓存为空时，对齐 WorkBuddy：复用 `reuse` 窗口内已落盘的 `last_quota`。
-        if let Some(stored) = load_stored().await {
+        } else if let Some(stored) = load_stored().await {
+            // 仅在内存缓存中尚未记录当前账号（如进程刚启动或刚切号）时，才用 `reuse` 窗口内的
+            // 磁盘 `last_quota` 初始化缓存；内存中已有的失败结果过期后直接重试，不回退旧快照。
             if let Some(age) = fresh_stored_age(&stored, reuse) {
                 let at = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
                 *last = Some(LiveQuery {
@@ -405,14 +423,20 @@ where
         }
     }
     // 超时也走失败缓存，避免排队中的请求立即再次拉起 agy。
+    let started_at = Instant::now();
     let result = fetch().await;
     // 查询要七八秒：期间在别处换了号，这份结果就不知道是谁的，不记到任何账号上
     let still_current = is_still_current().await;
     let should_record = still_current && result.as_ref().is_ok_and(|quota| quota.success);
     if still_current {
+        let at = if result.as_ref().is_ok_and(|quota| quota.success) {
+            started_at
+        } else {
+            Instant::now()
+        };
         *last = Some(LiveQuery {
             account_id: current.map(str::to_string),
-            at: Instant::now(),
+            at,
             result: result.clone(),
         });
     }
@@ -1185,5 +1209,152 @@ mod tests {
         .unwrap();
         assert_eq!(stale.quota.tiers[0].utilization, 25.0);
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn effective_interactive_reuse_follows_card_interval_up_to_default_cap() {
+        assert_eq!(effective_interactive_reuse(None), Duration::from_secs(298));
+        assert_eq!(
+            effective_interactive_reuse(Some(60)),
+            Duration::from_secs(58)
+        );
+        assert_eq!(
+            effective_interactive_reuse(Some(180)),
+            Duration::from_secs(178)
+        );
+        assert_eq!(
+            effective_interactive_reuse(Some(600)),
+            Duration::from_secs(298)
+        );
+        assert_eq!(effective_interactive_reuse(Some(0)), Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn live_cache_retries_fetch_after_failure_expires_instead_of_reloading_disk_snapshot() {
+        let cache = Mutex::new(None);
+        let calls = AtomicUsize::new(0);
+        let stored_reads = AtomicUsize::new(0);
+        let reuse = Duration::from_secs(5 * 60);
+        let now_ms = chrono::Utc::now().timestamp_millis();
+
+        let mut fresh_stored = ok_quota(42.0);
+        fresh_stored.queried_at = Some(now_ms - 60_000);
+
+        // 1. 强刷触发 Err 失败（如超时），在 20s 失败窗口内复用该失败且不回退磁盘快照
+        let first_err = query_live_with_cache_and_stored(
+            &cache,
+            Some("alice"),
+            reuse,
+            true,
+            || async {
+                stored_reads.fetch_add(1, Ordering::SeqCst);
+                Some(fresh_stored.clone())
+            },
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Err("Antigravity quota query timed out".to_string())
+            },
+            || async { true },
+        )
+        .await;
+        assert_eq!(
+            first_err.err().as_deref(),
+            Some("Antigravity quota query timed out")
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(stored_reads.load(Ordering::SeqCst), 0);
+
+        let within_window = query_live_with_cache_and_stored(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                stored_reads.fetch_add(1, Ordering::SeqCst);
+                Some(fresh_stored.clone())
+            },
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(99.0))
+            },
+            || async { true },
+        )
+        .await;
+        assert_eq!(
+            within_window.err().as_deref(),
+            Some("Antigravity quota query timed out")
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(stored_reads.load(Ordering::SeqCst), 0);
+
+        // 2. 超过 20s 后失败过期：即使磁盘快照仍在 5 分钟内，也应直接重查而不是读回旧成功快照
+        cache.lock().await.as_mut().unwrap().at = Instant::now() - Duration::from_secs(25);
+        let retried_ok = query_live_with_cache_and_stored(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                stored_reads.fetch_add(1, Ordering::SeqCst);
+                Some(fresh_stored.clone())
+            },
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(55.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(retried_ok.quota.tiers[0].utilization, 55.0);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(stored_reads.load(Ordering::SeqCst), 0);
+
+        // 3. 强刷返回 Ok(success: false) 同样在 20s 过期后直接重查，不回退磁盘快照
+        let second_fail = query_live_with_cache_and_stored(
+            &cache,
+            Some("alice"),
+            reuse,
+            true,
+            || async {
+                stored_reads.fetch_add(1, Ordering::SeqCst);
+                Some(fresh_stored.clone())
+            },
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(SubscriptionQuota::error(
+                    TOOL,
+                    CredentialStatus::Valid,
+                    "failed".into(),
+                ))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert!(!second_fail.quota.success);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+        cache.lock().await.as_mut().unwrap().at = Instant::now() - Duration::from_secs(25);
+        let retried_after_ok_fail = query_live_with_cache_and_stored(
+            &cache,
+            Some("alice"),
+            reuse,
+            false,
+            || async {
+                stored_reads.fetch_add(1, Ordering::SeqCst);
+                Some(fresh_stored)
+            },
+            || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ok_quota(65.0))
+            },
+            || async { true },
+        )
+        .await
+        .unwrap();
+        assert_eq!(retried_after_ok_fail.quota.tiers[0].utilization, 65.0);
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+        assert_eq!(stored_reads.load(Ordering::SeqCst), 0);
     }
 }
