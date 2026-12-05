@@ -103,14 +103,37 @@ fn sync_file(path: &Path, id: &str, spec: Option<&Value>) -> Result<(), AppError
     crate::qoder_config::write_settings(path, &mut source, &mut document)
 }
 
-pub fn import(state: &AppState) -> Result<usize, AppError> {
+pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
+    let source = read(&settings_path(current_edition()))?;
+    Ok(source.value()["mcpServers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, native)| {
+            super::validation::validate_server_spec(&unified_spec(native)).is_ok()
+        })
+        .map(|(id, _)| id.clone())
+        .collect())
+}
+
+pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result<usize, AppError> {
     let app = &AppType::Qoder;
     let source = read(&settings_path(current_edition()))?;
     let document = source.value();
-    let mut existing = state.db.get_all_mcp_servers()?;
+    let (mut existing, unreadable) = state
+        .db
+        .get_mcp_server_rows()?
+        .into_readable_and_unreadable_ids();
     let mut count = 0;
     let mut skipped = Vec::new();
     for (id, native) in document["mcpServers"].as_object().into_iter().flatten() {
+        if super::outside_selection(selection, id) {
+            continue;
+        }
+        if unreadable.contains(id) {
+            log::warn!("从 Qoder 导入 MCP 时跳过 '{id}'：库里同名的这一行读不出来");
+            continue;
+        }
         let mut spec = unified_spec(native);
         if super::validation::validate_server_spec(&spec).is_err() {
             skipped.push(format!("'{id}': invalid transport configuration"));
