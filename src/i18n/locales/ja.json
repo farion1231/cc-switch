@@ -1486,7 +1486,7 @@
     "expandContent": "全文を表示",
     "collapseContent": "折りたたむ",
     "helpTitle": "セッションの出どころ",
-    "helpBody": "CC Switch はローカルに保存された会話記録を読み取ります。その他の操作から Desktop のアカウント履歴を開けます。",
+    "helpBody": "CC Switch は各アプリがこのコンピューターに保存しているセッション記録を読み取ります。保存場所は右上の ⋯ の「セッションの保存場所」で確認できます。",
     "moreActions": "セッションのその他の操作",
     "refreshList": "一覧を更新",
     "listRefreshed": "セッション一覧を更新しました",
@@ -1494,7 +1494,7 @@
     "preferredTerminal": "優先ターミナル",
     "whereMenu": "セッションの保存場所",
     "whereTitle": "セッションの保存場所",
-    "whereLead": "CC Switch は次の場所からセッションを読み取ります。Claude Desktop には独自のセッション記録はありません。",
+    "whereLead": "CC Switch は次の場所からセッションを読み取ります。",
     "whereNote": "設定で構成ディレクトリを変更したアプリは、変更後のディレクトリから読み取ります。",
     "appPrefix": "アプリ：",
     "chooseApp": "アプリを選択",
@@ -5331,7 +5331,7 @@
       "missing": "会話記録 {{number}} がありません",
       "ambiguous": "会話記録 {{number}} に複数の候補があります"
     },
-    "transcriptHint": "Desktop の記録と会話ファイルは別々です。記録をコピーしても欠落した会話は復元されません。各リンクは既存のリーダーで参照先の会話を開きます。",
+    "transcriptHint": "Desktop の記録と会話ファイルは別々です。欠落した会話にはその旨が表示されます。各リンクは既存のリーダーで参照先の会話を開きます。",
     "title": "Desktop の履歴",
     "description": "保存済みの Claude Desktop アカウント、アーカイブ済みの履歴、利用可能なローカル会話を確認します。",
     "profile": "アカウント / プロファイル"

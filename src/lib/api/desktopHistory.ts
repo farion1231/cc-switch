@@ -6,7 +6,7 @@ export interface DesktopProfileKey {
   org: string;
 }
 export type TranscriptLink =
-  | { kind: "available"; id: string; path: string }
+  | { kind: "available"; id: string }
   | { kind: "missing" | "ambiguous"; id: string };
 export interface DesktopSession {
   id: string;

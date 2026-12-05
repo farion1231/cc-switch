@@ -1486,7 +1486,7 @@
     "expandContent": "Vollständigen Inhalt anzeigen",
     "collapseContent": "Einklappen",
     "helpTitle": "Woher Sitzungen stammen",
-    "helpBody": "CC Switch liest lokal gespeicherte Gespräche. Den Desktop-Kontoverlauf öffnen Sie im Menü für weitere Aktionen.",
+    "helpBody": "CC Switch liest die Sitzungsaufzeichnungen, die jede App auf diesem Computer ablegt. Siehe „Speicherorte der Sitzungen“ im ⋯-Menü.",
     "moreActions": "Weitere Sitzungsaktionen",
     "refreshList": "Liste aktualisieren",
     "listRefreshed": "Sitzungsliste aktualisiert",
@@ -1494,7 +1494,7 @@
     "preferredTerminal": "Bevorzugtes Terminal",
     "whereMenu": "Speicherorte der Sitzungen",
     "whereTitle": "Speicherorte der Sitzungen",
-    "whereLead": "CC Switch liest Sitzungen von diesen Orten. Claude Desktop hat keine eigenen Sitzungsaufzeichnungen.",
+    "whereLead": "CC Switch liest Sitzungen von diesen Orten.",
     "whereNote": "Apps mit einem benutzerdefinierten Konfigurationsverzeichnis in den Optionen werden aus diesem Verzeichnis gelesen.",
     "appPrefix": "App: ",
     "chooseApp": "App auswählen",
@@ -5331,7 +5331,7 @@
       "missing": "Transkript {{number}} fehlt",
       "ambiguous": "Transkript {{number}} ist mehrdeutig"
     },
-    "transcriptHint": "Desktop-Einträge und Gesprächsdateien sind getrennt. Fehlende Transkripte bleiben markiert; das Kopieren eines Eintrags stellt das Gespräch nicht wieder her. Links öffnen die zugehörigen Transkripte im vorhandenen Leser.",
+    "transcriptHint": "Desktop-Einträge und Gesprächsdateien sind getrennt. Fehlende Transkripte bleiben markiert. Links öffnen die zugehörigen Transkripte im vorhandenen Leser.",
     "title": "Desktop-Verlauf",
     "description": "Gespeicherte Claude-Desktop-Konten, archivierte Einträge und verfügbare lokale Gespräche durchsuchen.",
     "profile": "Konto / Profil"

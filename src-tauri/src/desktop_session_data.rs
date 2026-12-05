@@ -1,4 +1,4 @@
-//! Account-scoped Desktop Code record state, shared by history and migration.
+//! Account-scoped Desktop Code record state for read-only history.
 use crate::desktop_data::{component, error, field, parse, profile_dirs, Dir, ProfileKey};
 use serde::Serialize;
 use serde_json::Value;
@@ -9,6 +9,7 @@ pub(crate) struct Group {
     pub records: BTreeMap<String, Vec<u8>>,
     pub archived: BTreeSet<String>,
     pub deleted: BTreeSet<String>,
+    pub warnings: Vec<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,11 +22,23 @@ pub(crate) fn group(roots: &[PathBuf; 2], key: &ProfileKey) -> Result<(Dir, Grou
     component(&key.org)?;
     let (account, dir) = profile_dirs(roots, key)?;
     let mut deleted = BTreeSet::new();
+    let mut warnings = Vec::new();
     for org in account.entries().map_err(error)? {
         if component(&org).is_err() {
             continue;
         }
-        let child = account.child(&org).map_err(error)?;
+        let child = match account.child(&org) {
+            Ok(child) => child,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || matches!(e.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) =>
+            {
+                warnings.push(format!("Desktop organization omitted: {org}: {e}"));
+                continue;
+            }
+            // An unreadable directory may contain account-wide deletion markers.
+            Err(e) => return Err(format!("Cannot verify Desktop deletions in {org}: {e}")),
+        };
         for name in child.entries().map_err(error)? {
             if let Some(id) = name.strip_prefix("deleted_") {
                 component(id)?;
@@ -58,9 +71,12 @@ pub(crate) fn group(roots: &[PathBuf; 2], key: &ProfileKey) -> Result<(Dir, Grou
             .strip_suffix(".json")
             .filter(|id| id.starts_with("local_"))
         {
-            component(id)?;
-            // A bad or linked source fails this profile closed; it is never copied.
-            records.insert(id.to_owned(), dir.read(&name, RECORD_LIMIT).map_err(error)?);
+            match component(id).and_then(|()| dir.read(&name, RECORD_LIMIT).map_err(error)) {
+                Ok(bytes) => {
+                    records.insert(id.to_owned(), bytes);
+                }
+                Err(e) => warnings.push(format!("Desktop session omitted: {name}: {e}")),
+            }
         }
     }
     Ok((
@@ -69,6 +85,7 @@ pub(crate) fn group(roots: &[PathBuf; 2], key: &ProfileKey) -> Result<(Dir, Grou
             records,
             archived,
             deleted,
+            warnings,
         },
     ))
 }
@@ -107,14 +124,17 @@ pub(crate) fn is_deleted(group: &Group, id: &str, record: &Value) -> bool {
 
 pub(crate) fn session_record(group: &Group, id: &str, bytes: &[u8]) -> Result<Value, Problem> {
     let mut value = parse(bytes).map_err(|_| Problem::Unverified)?;
-    if field(&value, "sessionId") != id || !value.get("isArchived").is_some_and(Value::is_boolean) {
+    if field(&value, "sessionId") != id || !value.get("isArchived").is_none_or(Value::is_boolean) {
         return Err(Problem::Unverified);
     }
     if is_deleted(group, id, &value) {
         return Err(Problem::Deleted);
     }
-    if group.archived.contains(id) {
-        value["isArchived"] = true.into();
-    }
+    value["isArchived"] = (value
+        .get("isArchived")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || group.archived.contains(id))
+    .into();
     Ok(value)
 }

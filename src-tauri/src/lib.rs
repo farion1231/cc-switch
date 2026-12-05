@@ -17,11 +17,11 @@ mod config;
 mod copilot_config;
 mod database;
 mod deeplink;
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 mod desktop_data;
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 mod desktop_history;
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 mod desktop_session_data;
 mod dsh_config;
 mod error;

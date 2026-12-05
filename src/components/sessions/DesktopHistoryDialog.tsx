@@ -78,8 +78,12 @@ export function DesktopHistoryDialog({
           {(error || inventory.error) && (
             <p role="alert">{error ?? extractErrorMessage(inventory.error)}</p>
           )}
-          {inventory.data?.warnings.map((w) => (
-            <p key={w} role="status" className="text-sm text-fg-2">
+          {inventory.data?.warnings.map((w, index) => (
+            <p
+              key={`${index}-${w}`}
+              role="status"
+              className="text-sm text-fg-2"
+            >
               {w}
             </p>
           ))}
@@ -118,8 +122,12 @@ export function DesktopHistoryDialog({
           )}
           {profile && (
             <>
-              {profile.warnings.map((w) => (
-                <p key={w} role="status" className="text-sm text-fg-2">
+              {profile.warnings.map((w, index) => (
+                <p
+                  key={`${index}-${w}`}
+                  role="status"
+                  className="text-sm text-fg-2"
+                >
                   {w}
                 </p>
               ))}

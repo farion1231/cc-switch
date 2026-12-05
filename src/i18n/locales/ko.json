@@ -1486,7 +1486,7 @@
     "expandContent": "전체 콘텐츠 펼치기",
     "collapseContent": "접기",
     "helpTitle": "세션의 출처",
-    "helpBody": "CC Switch는 로컬에 저장된 대화 기록을 읽습니다. 더 보기 메뉴에서 Desktop 계정 기록을 열 수 있습니다.",
+    "helpBody": "CC Switch는 각 앱이 이 컴퓨터에 보관하는 세션 기록을 읽습니다. ⋯ 메뉴에서 “세션이 저장되는 위치”를 참조하세요.",
     "moreActions": "추가 세션 작업",
     "refreshList": "목록 새로 고침",
     "listRefreshed": "세션 목록이 새로 고쳐졌습니다.",
@@ -1494,7 +1494,7 @@
     "preferredTerminal": "선호하는 터미널",
     "whereMenu": "세션이 저장되는 위치",
     "whereTitle": "세션이 저장되는 위치",
-    "whereLead": "CC Switch는 이러한 위치에서 세션을 읽습니다. Claude Desktop에는 자체 세션 기록이 없습니다.",
+    "whereLead": "CC Switch는 이러한 위치에서 세션을 읽습니다.",
     "whereNote": "설정에서 앱의 설정 디렉터리를 변경한 경우 변경된 디렉터리에서 세션을 읽습니다.",
     "appPrefix": "앱:",
     "chooseApp": "앱 선택",
@@ -5331,7 +5331,7 @@
       "missing": "대화 기록 {{number}} 없음",
       "ambiguous": "대화 기록 {{number}}의 일치 파일이 여러 개임"
     },
-    "transcriptHint": "Desktop 항목과 대화 파일은 별도로 저장됩니다. 항목을 복사해도 누락된 대화는 복구되지 않습니다. 각 링크는 기존 뷰어에서 참조된 대화 기록을 엽니다.",
+    "transcriptHint": "Desktop 항목과 대화 파일은 별도로 저장됩니다. 누락된 대화는 누락 상태로 표시됩니다. 각 링크는 기존 뷰어에서 참조된 대화 기록을 엽니다.",
     "title": "Desktop 기록",
     "description": "저장된 Claude Desktop 계정, 보관된 기록, 사용 가능한 로컬 대화를 확인합니다.",
     "profile": "계정 / 프로필"

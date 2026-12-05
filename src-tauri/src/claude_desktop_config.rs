@@ -308,7 +308,7 @@ pub fn get_config_library_path() -> Result<PathBuf, AppError> {
 }
 
 /// The same roots used for Desktop configuration, without creating either one.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 pub(crate) fn desktop_data_dirs() -> Result<(PathBuf, PathBuf), AppError> {
     let paths = current_platform_paths()?;
     let parent = |path: PathBuf| {

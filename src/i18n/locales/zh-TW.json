@@ -1486,7 +1486,7 @@
     "expandContent": "展開完整內容",
     "collapseContent": "收起",
     "helpTitle": "工作階段從哪裡來",
-    "helpBody": "CC Switch 讀取儲存在本機的對話記錄。Claude Desktop 的帳號歷史可從更多操作中開啟。",
+    "helpBody": "CC Switch 讀取各個應用保存在本機的工作階段記錄，位置見右上角 ⋯ 裡的「工作階段記錄在哪裡」。",
     "moreActions": "工作階段的更多操作",
     "refreshList": "重新整理列表",
     "listRefreshed": "已重新整理工作階段列表",
@@ -1494,7 +1494,7 @@
     "preferredTerminal": "偏好終端機",
     "whereMenu": "工作階段記錄在哪裡",
     "whereTitle": "工作階段記錄在哪裡",
-    "whereLead": "CC Switch 從這些位置讀取工作階段。Claude Desktop 沒有單獨的工作階段記錄。",
+    "whereLead": "CC Switch 從這些位置讀取工作階段。",
     "whereNote": "在設定裡改過設定目錄的應用，按改過的目錄讀取。",
     "appPrefix": "應用：",
     "chooseApp": "選擇應用",
@@ -5331,7 +5331,7 @@
       "missing": "對話紀錄 {{number}} 遺失",
       "ambiguous": "對話紀錄 {{number}} 有多個相符檔案"
     },
-    "transcriptHint": "Desktop 紀錄與對話檔案分開儲存。遺失的對話會被標記，複製紀錄不會復原對話內容。連結會在現有閱讀器中開啟對應的對話檔案。",
+    "transcriptHint": "Desktop 紀錄與對話檔案分開儲存。遺失的對話會被標記。連結會在現有閱讀器中開啟對應的對話檔案。",
     "title": "Desktop 歷史",
     "description": "依帳號查看已儲存的 Claude Desktop 歷史、封存記錄及可用的本機對話。",
     "profile": "帳號 / 設定檔"

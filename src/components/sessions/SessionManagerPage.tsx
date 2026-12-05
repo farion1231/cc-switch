@@ -1109,7 +1109,7 @@ export function SessionManagerPage({
             >
               {t("sessionManager.helpBody", {
                 defaultValue:
-                  "CC Switch 读取保存在本机的会话记录。Claude Desktop 的账号历史可从更多操作中打开。",
+                  "CC Switch 读取各个应用保存在本机的会话记录，位置见右上角 ⋯ 里的「会话记录在哪里」。",
               })}
             </HelpTip>
           }
@@ -1133,13 +1133,14 @@ export function SessionManagerPage({
                 align="end"
                 className="w-[196px] rounded-panel p-1 shadow-v7-md"
               >
-                <DropdownMenuItem
-                  className={sessionMenuItemClass}
-                  disabled={!isMac()}
-                  onSelect={() => setDesktopOpen(true)}
-                >
-                  {t("desktopHistory.title")}
-                </DropdownMenuItem>
+                {isMac() && (
+                  <DropdownMenuItem
+                    className={sessionMenuItemClass}
+                    onSelect={() => setDesktopOpen(true)}
+                  >
+                    {t("desktopHistory.title")}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem
                   className={sessionMenuItemClass}
                   onSelect={() => void refreshList()}
@@ -1411,22 +1412,23 @@ export function SessionManagerPage({
             </p>
           )}
 
-          {fromApp === "claude-desktop" && appFilter === "claude" && (
-            <p className="m-0 mx-6 mt-2 shrink-0 text-caption text-fg-2">
-              {t("sessionManager.desktopNote", {
-                defaultValue:
-                  "这里显示 Claude Code 的会话文件。打开 Desktop 历史可按账号和归档状态查看记录。",
-              })}{" "}
-              <button
-                type="button"
-                className={linkButton}
-                disabled={!isMac()}
-                onClick={() => setDesktopOpen(true)}
-              >
-                {t("desktopHistory.title")}
-              </button>
-            </p>
-          )}
+          {isMac() &&
+            fromApp === "claude-desktop" &&
+            appFilter === "claude" && (
+              <p className="m-0 mx-6 mt-2 shrink-0 text-caption text-fg-2">
+                {t("sessionManager.desktopNote", {
+                  defaultValue:
+                    "这里显示 Claude Code 的会话文件。打开 Desktop 历史可按账号和归档状态查看记录。",
+                })}{" "}
+                <button
+                  type="button"
+                  className={linkButton}
+                  onClick={() => setDesktopOpen(true)}
+                >
+                  {t("desktopHistory.title")}
+                </button>
+              </p>
+            )}
 
           {appFilter === "dsh" && (
             <p className="m-0 mx-6 mt-2 shrink-0 text-caption text-fg-2">

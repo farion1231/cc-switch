@@ -1486,7 +1486,7 @@
     "expandContent": "展开完整内容",
     "collapseContent": "收起",
     "helpTitle": "会话从哪里来",
-    "helpBody": "CC Switch 读取保存在本机的会话记录。Claude Desktop 的账号历史可从更多操作中打开。",
+    "helpBody": "CC Switch 读取各个应用保存在本机的会话记录，位置见右上角 ⋯ 里的「会话记录在哪里」。",
     "moreActions": "会话的更多操作",
     "refreshList": "刷新列表",
     "listRefreshed": "已刷新会话列表",
@@ -1494,7 +1494,7 @@
     "preferredTerminal": "首选终端",
     "whereMenu": "会话记录在哪里",
     "whereTitle": "会话记录在哪里",
-    "whereLead": "CC Switch 从这些位置读取会话。Claude Desktop 没有单独的会话记录。",
+    "whereLead": "CC Switch 从这些位置读取会话。",
     "whereNote": "在设置里改过配置目录的应用，按改过的目录读取。",
     "appPrefix": "应用：",
     "chooseApp": "选择应用",
@@ -5331,7 +5331,7 @@
       "missing": "对话 {{number}} 缺失",
       "ambiguous": "对话 {{number}} 有多个匹配文件"
     },
-    "transcriptHint": "Desktop 记录与对话文件分开保存。缺失的对话会被标记，复制记录不会恢复对话内容。链接会在现有阅读器中打开对应的对话文件。",
+    "transcriptHint": "Desktop 记录与对话文件分开保存。缺失的对话会被标记。链接会在现有阅读器中打开对应的对话文件。",
     "title": "Desktop 历史",
     "description": "按账号查看已保存的 Claude Desktop 历史、归档记录及可用的本地对话。",
     "profile": "账号 / 配置"

@@ -1486,7 +1486,7 @@
     "expandContent": "Expand full content",
     "collapseContent": "Collapse",
     "helpTitle": "Where sessions come from",
-    "helpBody": "CC Switch reads locally saved session records. Open Desktop account history from the more-actions menu.",
+    "helpBody": "CC Switch reads the session records each app keeps on this computer. See “Where sessions are stored” in the ⋯ menu.",
     "moreActions": "More session actions",
     "refreshList": "Refresh list",
     "listRefreshed": "Session list refreshed",
@@ -1494,7 +1494,7 @@
     "preferredTerminal": "Preferred terminal",
     "whereMenu": "Where sessions are stored",
     "whereTitle": "Where sessions are stored",
-    "whereLead": "CC Switch reads sessions from these locations. Claude Desktop has no session records of its own.",
+    "whereLead": "CC Switch reads sessions from these locations.",
     "whereNote": "Apps with a custom config directory in Settings are read from that directory.",
     "appPrefix": "App: ",
     "chooseApp": "Choose app",
@@ -5331,7 +5331,7 @@
       "missing": "Transcript {{number}} missing",
       "ambiguous": "Transcript {{number}} has multiple matches"
     },
-    "transcriptHint": "Desktop records and conversation files are separate. Missing transcripts stay marked; copying a record does not recover its conversation. Each link opens a referenced transcript in the existing reader.",
+    "transcriptHint": "Desktop records and conversation files are separate. Missing transcripts stay marked. Each link opens a referenced transcript in the existing reader.",
     "title": "Desktop history",
     "description": "Browse saved Claude Desktop accounts, archived records, and their available local transcripts.",
     "profile": "Account / profile"

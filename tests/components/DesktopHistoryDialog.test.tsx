@@ -40,7 +40,6 @@ const fixtures = (): DesktopInventory => ({
             {
               kind: "available",
               id: "cli-fixture",
-              path: "/fictional/projects/cli-fixture.jsonl",
             },
           ],
         },
@@ -102,9 +101,6 @@ describe("DesktopHistoryDialog", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "包含已归档历史" }));
     expect(screen.getByText("Archived fixture")).toBeInTheDocument();
     expect(screen.getByText("对话 1 缺失")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "执行恢复" }),
-    ).not.toBeInTheDocument();
   });
 
   it("resolves transcript links through the owning Desktop profile before opening the reader", async () => {

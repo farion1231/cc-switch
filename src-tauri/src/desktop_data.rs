@@ -19,7 +19,7 @@ pub(crate) fn component(value: &str) -> Result<(), String> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
     {
-        return Err("Invalid Desktop account, organization, session, or task identifier".into());
+        return Err("Invalid Desktop account, organization, or session identifier".into());
     }
     Ok(())
 }
@@ -73,7 +73,7 @@ impl Dir {
     }
 
     pub fn entries(&self) -> io::Result<Vec<String>> {
-        // Enumeration supplies names only. Every subsequent read/write opens relative
+        // Enumeration supplies names only. Every subsequent read opens relative
         // to the held descriptor, never trusts an entry's path or follows its symlink.
         let mut names = Vec::new();
         for entry in fs::read_dir(&self.path)? {

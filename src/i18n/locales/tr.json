@@ -1417,7 +1417,7 @@
     "expandContent": "Tüm içeriği genişlet",
     "collapseContent": "Daralt",
     "helpTitle": "Oturumların nereden geldiği",
-    "helpBody": "CC Switch yerel olarak kaydedilen konuşmaları okur. Diğer işlemler menüsünden Desktop hesap geçmişini açabilirsiniz.",
+    "helpBody": "CC Switch, her uygulamanın bu bilgisayarda tuttuğu oturum kayıtlarını okur. ⋯ menüsündeki “Oturumların nerede saklandığı” konusuna bakın.",
     "moreActions": "Daha fazla oturum eylemi",
     "refreshList": "Listeyi yenile",
     "listRefreshed": "Oturum listesi yenilendi",
@@ -1425,7 +1425,7 @@
     "preferredTerminal": "Tercih edilen terminal",
     "whereMenu": "Oturumların depolandığı yer",
     "whereTitle": "Oturumların depolandığı yer",
-    "whereLead": "CC Switch bu konumlardaki oturumları okur. Claude Desktop'nin kendine ait oturum kaydı yoktur.",
+    "whereLead": "CC Switch bu konumlardaki oturumları okur.",
     "whereNote": "Ayarlar'da özel bir yapılandırma dizinine sahip uygulamalar bu dizinden okunur.",
     "appPrefix": "Uygulama:",
     "chooseApp": "Uygulamayı seçin",
@@ -5331,7 +5331,7 @@
       "missing": "Konuşma kaydı {{number}} eksik",
       "ambiguous": "Konuşma kaydı {{number}} birden fazla dosyayla eşleşiyor"
     },
-    "transcriptHint": "Desktop kayıtları ve konuşma dosyaları ayrıdır. Bir kaydı kopyalamak eksik konuşmayı kurtarmaz. Bağlantılar ilgili konuşma kaydını mevcut okuyucuda açar.",
+    "transcriptHint": "Desktop kayıtları ve konuşma dosyaları ayrıdır. Eksik konuşmalar işaretlenir. Bağlantılar ilgili konuşma kaydını mevcut okuyucuda açar.",
     "title": "Desktop geçmişi",
     "description": "Kayıtlı Claude Desktop hesaplarını, arşivlenmiş kayıtları ve kullanılabilir yerel konuşmaları inceleyin.",
     "profile": "Hesap / profil"

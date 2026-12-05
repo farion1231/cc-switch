@@ -5,13 +5,19 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, io, path::PathBuf};
 #[derive(Debug, Clone, Serialize)]
-// Unsupported-platform commands retain the response types but construct no entries.
-#[cfg_attr(not(unix), allow(dead_code))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TranscriptLink {
-    Available { id: String, path: String },
-    Missing { id: String },
-    Ambiguous { id: String },
+    Available {
+        id: String,
+        #[serde(skip_serializing)]
+        path: String,
+    },
+    Missing {
+        id: String,
+    },
+    Ambiguous {
+        id: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -50,7 +56,7 @@ impl Store {
         })
     }
     fn transcript_index(&self) -> Result<BTreeMap<String, Vec<String>>, String> {
-        let root = match Dir::open(&self.projects) {
+        let root = match std::fs::canonicalize(&self.projects).and_then(|path| Dir::open(&path)) {
             Ok(root) => root,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
             Err(e) => return Err(error(e)),
@@ -81,8 +87,11 @@ impl Store {
     }
 
     pub fn inventory(&self) -> Result<Inventory, String> {
-        let index = self.transcript_index()?;
-        let (locations, warnings) = discover(&self.roots)?;
+        let (locations, mut warnings) = discover(&self.roots)?;
+        let index = self.transcript_index().unwrap_or_else(|e| {
+            warnings.push(format!("Could not read Claude transcript files: {e}"));
+            BTreeMap::new()
+        });
         let mut profiles = vec![];
         for location in locations {
             let mut profile = Profile {
@@ -93,6 +102,7 @@ impl Store {
             };
             match group(&self.roots, &profile.key) {
                 Ok((_, group)) => {
+                    profile.warnings.extend(group.warnings.iter().cloned());
                     for (id, bytes) in &group.records {
                         match session_record(&group, id, bytes) {
                             Ok(record) => profile.sessions.push(DesktopSession {
@@ -145,9 +155,9 @@ impl Store {
         Ok(crate::session_manager::SessionMeta {
             provider_id: "claude".into(),
             session_id: transcript_id.to_owned(),
-            title: Some(field(&record, "title").to_owned()),
+            title: nonempty_field(&record, "title"),
             summary: None,
-            project_dir: Some(field(&record, "cwd").to_owned()),
+            project_dir: nonempty_field(&record, "cwd"),
             created_at: record.get("createdAt").and_then(Value::as_i64),
             last_active_at: record.get("lastActivityAt").and_then(Value::as_i64),
             source_path: Some(path),
@@ -155,6 +165,14 @@ impl Store {
         })
     }
 }
+fn nonempty_field(record: &Value, key: &str) -> Option<String> {
+    record
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
 fn transcript_links(record: &Value, index: &BTreeMap<String, Vec<String>>) -> Vec<TranscriptLink> {
     // SSH/WSL/VM sessions are not same-machine local transcript sources.
     if record.get("sshConfig").is_some_and(|v| !v.is_null())
