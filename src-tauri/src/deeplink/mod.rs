@@ -200,4 +200,36 @@ pub struct DeepLinkImportRequest {
     /// Auto query interval in minutes (0 to disable)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage_auto_interval: Option<u64>,
+
+    // ============ Model capabilities (provider links) ============
+    /// What the linked `model` supports; each app writes it into its own model fields.
+    #[serde(flatten, default)]
+    pub model_meta: LinkModelMeta,
+}
+
+/// Optional capabilities of the linked `model`, from the provider link's `contextWindow`,
+/// `maxOutputTokens`, `inputModalities` and `reasoning` parameters.
+///
+/// Same rule as the provider forms' metadata fill: only toward "supported". A text-only
+/// `inputModalities` or `reasoning=false` is not kept, because writing it would only switch
+/// off support the client would otherwise detect by itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkModelMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
+    /// The link lists `image` in `inputModalities`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub image_input: bool,
+    /// The link says `reasoning=true`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reasoning: bool,
+}
+
+impl LinkModelMeta {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
 }

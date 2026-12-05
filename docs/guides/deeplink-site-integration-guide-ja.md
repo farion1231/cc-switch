@@ -127,6 +127,31 @@ Claude Desktop、MiniMax Code のプロバイダーは現在ディープリン�
 
 `configUrl`（リモート設定）はまだ実装されておらず、このパラメーターを含むリンクはそのまま拒否されます。
 
+### モデルの機能
+
+機能が書かれていないモデルを、テキストのみ・推論なしとして扱うクライアントがいくつかあります。Kimi Code は `image_in` のあるモデルにしか画像を送らず、OpenCode は `modalities.input` に image がないモデルでは画像を置き換え、OpenClaw / Pi の `input` は既定で text のみです。リンクの `model` が画像や推論に対応している場合は、次の任意パラメーターで指定してください。CC Switch が各アプリのモデル項目に書き込みます。
+
+| パラメーター | 値 |
+|------|------|
+| `contextWindow` | コンテキストウィンドウ（トークン数、正の整数） |
+| `maxOutputTokens` | 最大出力トークン数（正の整数） |
+| `inputModalities` | 画像を受け付けるモデルなら `text,image`。`text` と `image` のみ有効で、text だけの場合はエラーにはならず何も書き込みません |
+| `reasoning` | 推論できるモデルなら `true`。`false` はエラーにはならず何も書き込みません |
+
+値は「対応」の方向にだけ書き込まれるため、クライアント自身が判別できる機能をリンクがオフにすることはありません。これらのパラメーターのないリンクは、従来とまったく同じ内容でインポートされます。
+
+| `app` | リンクのモデルに書き込む項目 |
+|------|------|
+| `opencode`、`mcode`、`dsh` | `limit.context` / `limit.output`、`modalities: { input: [text, image], output: [text] }`、`reasoning: true` |
+| `zcode` | OpenCode と同じ。`reasoning` は `{ enabled: true }` |
+| `openclaw`、`pi`、`omp` | `contextWindow`、`maxTokens`、`input: [text, image]`、`reasoning: true` |
+| `hermes` | `context_length`、`supports_vision: true` |
+| `workbuddy` | `maxInputTokens`、`maxOutputTokens`、`supportsImages: true`、`supportsReasoning: true` |
+| `kimi` | `max_context_size`（未指定時は 128K）、`capabilities` に `image_in` / `thinking` を追加 |
+| `copilot` | `maxContextWindowTokens`、`maxOutputTokens` |
+
+その他のアプリはこれらのパラメーターを無視します。Claude Code、Codex、Grok Build は既定で画像を送り、Codex / Grok Build の推論設定は `config` で渡します（後述）。
+
 ### 自社アイコンを付ける：iconUrl
 
 CC Switch の内蔵アイコンに自社ブランドがない場合は、`iconUrl` で画像の URL を指定します。確認ダイアログが開いた時点で CC Switch がその画像をダウンロードして上部に表示し、インポート後はそれがカードのアイコンになります。ユーザーが追加で何かを押す必要はありません。
@@ -240,6 +265,9 @@ stream_idle_timeout_ms = 300000
 | そのアプリがこの `apiFormat` に対応していない | `is not supported for app` |
 | Pi でモデルを書いていない | `Pi providers need a model` |
 | OpenCode / OpenClaw / Hermes / Pi の名前、エンドポイント、Key、モデルに、クライアントが展開する書き方が含まれる（下記参照） | `uses syntax that … would expand` |
+| `contextWindow` / `maxOutputTokens` が正の整数でない | `must be a positive whole number` |
+| `inputModalities` に `text` / `image` 以外の値がある | `Unsupported inputModalities value` |
+| `reasoning` が `true` / `false` でない | `'reasoning' must be true or false` |
 | `configUrl` を含む | `'configUrl' is not supported yet` |
 | Base64 をデコードできない | `config 参数 Base64 解码失败`（config パラメーターの Base64 デコードに失敗） |
 | Codex / Grok で `env_key` だけで Key を渡している | `supplies its API key indirectly` |

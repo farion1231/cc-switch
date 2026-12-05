@@ -72,6 +72,12 @@ export interface DeepLinkImportRequest {
   usageAccessToken?: string;
   usageUserId?: string;
   usageAutoInterval?: number;
+
+  // Capabilities of the linked model (provider links); only "supported" values are kept
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  imageInput?: boolean;
+  reasoning?: boolean;
 }
 
 export type ImportResult =
