@@ -209,6 +209,19 @@ impl QuotaCache {
         snapshot
     }
 
+    /// Stores a refreshed `wham/usage` quota reading unless a newer reading
+    /// arrived after the refresh started.
+    fn store_quota_observation(&self, key: String, snapshot: Snapshot, started_at: i64) {
+        let mut accounts = self.accounts.lock_recover();
+        if accounts
+            .get(&key)
+            .is_some_and(|cached| cached.observed_at > started_at)
+        {
+            return;
+        }
+        Self::insert(&mut accounts, key, snapshot);
+    }
+
     fn insert(accounts: &mut HashMap<String, Snapshot>, key: String, snapshot: Snapshot) {
         if accounts.len() >= MAX_ACCOUNTS && !accounts.contains_key(&key) {
             let oldest = accounts
@@ -283,7 +296,7 @@ fn cache() -> &'static QuotaCache {
     CACHE.get_or_init(QuotaCache::default)
 }
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as i64)
@@ -333,6 +346,26 @@ pub(crate) fn observe_response(token: &str, request_headers: &HeaderMap, respons
     if let Some(snapshot) = Snapshot::from_headers(response, now_unix()) {
         cache().store(request_account_key(token, request_headers), snapshot);
     }
+}
+
+/// Syncs a successful `wham/usage` quota refresh (e.g. UI or tray refresh after
+/// a web reset card) into the protection cache unless a newer reading landed
+/// after `started_at`.
+pub(crate) fn observe_quota(
+    token: &str,
+    account_id: Option<&str>,
+    quota: &SubscriptionQuota,
+    started_at: i64,
+) {
+    if !quota.success
+        || !crate::settings::get_settings()
+            .codex_quota_protection
+            .enabled
+    {
+        return;
+    }
+    let snapshot = Snapshot::from_quota(quota, now_unix());
+    cache().store_quota_observation(account_key(token, account_id), snapshot, started_at);
 }
 
 #[cfg(test)]
@@ -729,5 +762,80 @@ mod tests {
         assert_eq!(accounts.len(), MAX_ACCOUNTS);
         assert!(!accounts.contains_key("0"));
         assert!(accounts.contains_key("new"));
+    }
+
+    #[tokio::test]
+    async fn quota_refresh_clears_cached_block_without_waiting_for_ttl() {
+        let cache = QuotaCache::default();
+        let config = enabled();
+        let no_query = || async { panic!("must not query") };
+
+        // Account hits the 5h threshold and is blocked.
+        cache.store(
+            "a".into(),
+            Snapshot {
+                five_hour: window(95.0, Some(NOW + 3_600)),
+                weekly: window(20.0, None),
+                observed_at: NOW,
+            },
+        );
+        assert!(matches!(
+            cache
+                .admit_with("a".into(), &config, NOW + 5, no_query)
+                .await,
+            Err(ProxyError::CodexQuotaProtection(_))
+        ));
+
+        // User applies a web reset card and refreshes quota before the 5m TTL expires.
+        let refreshed = Snapshot::from_quota(&quota(Some(0.0), Some(20.0)), NOW + 11);
+        cache.store_quota_observation("a".into(), refreshed, NOW + 10);
+
+        assert!(cache
+            .admit_with("a".into(), &config, NOW + 12, no_query)
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn quota_refresh_preserves_newer_response_reading_and_applies_higher_usage() {
+        let cache = QuotaCache::default();
+        let config = enabled();
+        let no_query = || async { panic!("must not query") };
+
+        // A response header arrives at NOW + 1 after a slower refresh started at NOW.
+        cache.store(
+            "a".into(),
+            Snapshot {
+                five_hour: window(96.0, None),
+                weekly: None,
+                observed_at: NOW + 1,
+            },
+        );
+        let stale_refresh = Snapshot::from_quota(&quota(Some(80.0), None), NOW + 2);
+        cache.store_quota_observation("a".into(), stale_refresh, NOW);
+        assert!(matches!(
+            cache
+                .admit_with("a".into(), &config, NOW + 3, no_query)
+                .await,
+            Err(ProxyError::CodexQuotaProtection(_))
+        ));
+
+        // A refresh started after the last reading that observes threshold usage blocks immediately.
+        cache.store(
+            "b".into(),
+            Snapshot {
+                five_hour: window(50.0, None),
+                weekly: None,
+                observed_at: NOW,
+            },
+        );
+        let over_limit = Snapshot::from_quota(&quota(Some(96.0), None), NOW + 6);
+        cache.store_quota_observation("b".into(), over_limit, NOW + 5);
+        assert!(matches!(
+            cache
+                .admit_with("b".into(), &config, NOW + 7, no_query)
+                .await,
+            Err(ProxyError::CodexQuotaProtection(_))
+        ));
     }
 }
