@@ -1112,6 +1112,7 @@ pub(super) enum ShellProbe {
 #[cfg(not(target_os = "windows"))]
 fn try_get_version(tool: &str) -> ShellProbe {
     use std::process::{Command, Stdio};
+    let tool = super::tool_executable(tool);
 
     // Summary and per-copy probes must read the same Volta store. A fresh
     // login shell can otherwise override the cached root used by update plans.

@@ -237,6 +237,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "openclaw",
     "opencode",
     "pi",
+    "qoder",
     "workbuddy",
     "zcode",
   ];
@@ -833,6 +834,7 @@ describe("AppsPage visibility column", () => {
           "copilot",
           "workbuddy",
           "zcode",
+          "qoder",
         ].map((app) => [app, false]),
       ),
     };
@@ -957,5 +959,58 @@ describe("AppsPage visibility column", () => {
         callsBefore,
       ),
     );
+  });
+});
+
+describe("AppsPage Qoder edition", () => {
+  it("shows the CLI of the edition chosen in settings and saves a switch", async () => {
+    mocks.settings = { qoderEdition: "global" } as typeof mocks.settings;
+    try {
+      const view = await renderApps();
+      const names = Array.from(
+        view.container.querySelectorAll("[data-tool-row]"),
+        (row) => row.textContent ?? "",
+      );
+      expect(names.some((name) => name.includes("Qoder CLI CN"))).toBe(false);
+      const row = card("Qoder CLI");
+      const edition = row.getByRole("group", { name: "qoder.edition" });
+      expect(
+        within(edition).getByRole("button", { name: "qoder.globalEdition" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(
+        within(edition).getByRole("button", { name: "qoder.chinaEdition" }),
+      );
+      await waitFor(() =>
+        expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+          qoderEdition: "cn",
+        }),
+      );
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        qoderEdition: "cn",
+      });
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("keeps the inactive Qoder edition out of batch updates", async () => {
+    mocks.settings = { qoderEdition: "global" } as typeof mocks.settings;
+    outdated.clear();
+    outdated.add("qoder").add("qodercn");
+    try {
+      await renderApps();
+      fireEvent.click(updateAllButton());
+      await waitFor(() => expect(isReady("Qoder CLI")).toBe(true));
+      expect(
+        mocks.runToolLifecycleAction.mock.calls.map(([tools]) => tools),
+      ).toEqual([["qoder"]]);
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("defaults to the China edition for a Chinese interface", async () => {
+    await renderApps();
+    expect(card("Qoder CLI CN").getByRole("group")).toBeInTheDocument();
   });
 });

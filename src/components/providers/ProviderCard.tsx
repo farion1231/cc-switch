@@ -88,7 +88,7 @@ interface ProviderCardProps {
   isCurrent: boolean;
   onEdit: (provider: Provider) => void;
   onDelete: (provider: Provider) => void;
-  onConfigureUsage: (provider: Provider) => void;
+  onConfigureUsage?: (provider: Provider) => void;
   onOpenWebsite: (url: string) => void;
   onDuplicate?: (provider: Provider) => void;
   onTest?: (provider: Provider) => void;
@@ -506,6 +506,7 @@ export function ProviderCard({
   );
   return (
     <div
+      data-tour="provider-card"
       className={cn(
         "group relative rounded-panel border transition-[border-color,box-shadow,background-color] duration-150",
         presentation.tone
@@ -627,8 +628,8 @@ export function ProviderCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-3">
-          {/* 额度列 136 宽，带重置倒计时时 194 宽（见 QuotaLines） */}
-          <div className="max-w-[208px] text-end">
+          {/* 额度列宽度随密度变化（见 QuotaLines 与 --w-quota-*） */}
+          <div className="max-w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+20px)] text-end">
             <div className="flex items-center justify-end gap-1">
               {copilotCliQuotaEnabled ? (
                 <CopilotCliQuotaFooter
@@ -759,7 +760,7 @@ export function ProviderCard({
               // CodeBuddy 的卡片 ID 就是 models.json 里的模型 id（发给上游的模型名），副本只能换一个
               // 不存在的 id 且编辑时改不了；官方登录卡另建即可，所以 CodeBuddy 不提供复制
               onDuplicate &&
-              !(appId === "kimi" && isOfficial) &&
+              !((appId === "kimi" || appId === "qoder") && isOfficial) &&
               appId !== "codebuddy"
                 ? () => onDuplicate(provider)
                 : undefined
@@ -778,7 +779,9 @@ export function ProviderCard({
               (isCodexOauth && !isBoundCodexOfficial) ||
               (isXaiOauth && !grokBoundAccountId)
                 ? undefined
-                : () => onConfigureUsage(provider)
+                : onConfigureUsage
+                  ? () => onConfigureUsage(provider)
+                  : undefined
             }
             onOpenTerminal={
               onOpenTerminal && terminalAvailable(provider, appId, isCurrent)

@@ -271,7 +271,7 @@ static UNKNOWN_TOOL: ToolSpec = ToolSpec::not_on_npm("", "Unknown");
 const OPENCODE_V2_NPM_PACKAGE: &str = "@opencode/cli";
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 15] = [
+static TOOLS: [ToolSpec; 17] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -307,7 +307,21 @@ static TOOLS: [ToolSpec; 15] = [
     // 依赖没有 install 脚本，npm 12 不需要 `--allow-scripts`。
     ToolSpec::npm("codebuddy", "CodeBuddy", "@tencent-ai/codebuddy-code")
         .official_update("update"),
+    // Qoder CLI 国际版 / 国内版是两个不同的 CLI（`qodercli` / `qoderclicn`），同一个应用按
+    // `qoderEdition` 只管其中一个。新装走官方原生 installer；旧的 npm 安装照常锚定升级。
+    ToolSpec::npm("qoder", "Qoder CLI", "@qoder-ai/qodercli").official_update("update"),
+    ToolSpec::npm("qodercn", "Qoder CLI CN", "@qodercn-ai/qoderclicn").official_update("update"),
 ];
+
+/// 工具 ID 对应的可执行文件名。Qoder 的 `qoder` / `qodercn` 是和 IDE 共用的分发器，
+/// 探测版本、定位、升级都看 CLI 本体，免得把只装了 IDE 当成装了 CLI。
+pub(super) fn tool_executable(tool: &str) -> &str {
+    match tool {
+        "qoder" => "qodercli",
+        "qodercn" => "qoderclicn",
+        _ => tool,
+    }
+}
 
 fn known_tool(id: &str) -> Option<&'static ToolSpec> {
     TOOLS.iter().find(|tool| tool.id == id)
@@ -2434,6 +2448,25 @@ mod tests {
         assert!(!pnpm_supports_allow_build("10.3.0"));
         assert!(pnpm_supports_allow_build("10.4.0"));
         assert!(app_install_command("workbuddy", InstallMethod::Homebrew, "macos").is_err());
+        for (tool, url, package) in [
+            ("qoder", "https://qoder.com/install", "@qoder-ai/qodercli"),
+            (
+                "qodercn",
+                "https://static.qoder.com.cn/qoder-cli-cn/install.sh",
+                "@qodercn-ai/qoderclicn",
+            ),
+        ] {
+            for platform in ["macos", "linux"] {
+                assert!(app_install_command(tool, InstallMethod::Curl, platform)
+                    .unwrap()
+                    .contains(url));
+            }
+            assert!(app_install_command(tool, InstallMethod::Curl, "windows").is_err());
+            assert_eq!(
+                app_install_command(tool, InstallMethod::Npm, "windows").unwrap(),
+                format!("npm install -g {package}@latest")
+            );
+        }
     }
 
     /// 前端「应用」页的工具表（`TOOL_NAMES` / `TOOL_DISPLAY_NAMES`）对照

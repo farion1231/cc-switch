@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 import type { AppMode } from "@/types/proxy";
 import {
   CHANGED_EVENT,
+  GLASS_EVENT,
   HIDE_EVENT,
   SHOW_EVENT,
   trayPanelApi,
@@ -78,7 +79,7 @@ const CANVAS_MAX_HEIGHT = 760;
 const MAIN_MAX_HEIGHT = CANVAS_MAX_HEIGHT;
 /** 分开摆时窗口四周留的透明边距，给卡片的阴影（系统窗口阴影已关掉） */
 const SHADOW_MARGIN = 16;
-const SUB_MAX_HEIGHT = 540;
+const SUB_MAX_HEIGHT = 480;
 /** 悬停多久展开子面板；已经展开时换应用不等，只有鼠标正朝子面板移动才暂缓 */
 const HOVER_OPEN_MS = 50;
 /** 正朝子面板移动时隔这么久再看一次：鼠标停下了或偏离了就切换 */
@@ -563,12 +564,14 @@ function SubRow({
   texts,
   reserveResetCol,
   labelWidth,
+  checkedText,
   onAction,
 }: {
   row: PanelRow;
   texts: PanelTexts;
   reserveResetCol: boolean;
   labelWidth: string;
+  checkedText: string | null;
   onAction: (id: string) => void;
 }) {
   if (row.kind === "separator") {
@@ -649,7 +652,7 @@ function SubRow({
           )}
           {inUse && (
             <span className="text-[11px] font-medium text-blue-500">
-              {texts.inUse}
+              {checkedText ?? texts.inUse}
             </span>
           )}
         </span>
@@ -737,6 +740,7 @@ function SubPanel({
               texts={texts}
               reserveResetCol={subHasReset}
               labelWidth={subLabelWidth}
+              checkedText={app.checkedText}
               onAction={onAction}
             />
           ))
@@ -783,6 +787,15 @@ function FooterButton({
 
 export function TrayPanel() {
   const [nativePlacement, setPlacement] = useState<PanelPlacement | null>(null);
+  const [glassUpdate, setGlassUpdate] = useState<Pick<
+    PanelPlacement,
+    "seq" | "glass"
+  > | null>(null);
+  const glass =
+    glassUpdate && glassUpdate.seq === nativePlacement?.seq
+      ? glassUpdate.glass
+      : nativePlacement?.glass;
+  const layout = nativePlacement?.layout;
   const [pixelRatio, setPixelRatio] = useState(window.devicePixelRatio || 1);
   // 将 CSS 像素换算为原生窗口逻辑像素，适配文本和 WebKit 缩放。
   const coordinateScale =
@@ -926,6 +939,13 @@ export function TrayPanel() {
     let disposed = false;
     const offs: Array<() => void> = [];
     void (async () => {
+      const offGlass = await listen<Pick<PanelPlacement, "seq" | "glass">>(
+        GLASS_EVENT,
+        ({ payload }) =>
+          setGlassUpdate((current) =>
+            current && current.seq > payload.seq ? current : payload,
+          ),
+      );
       const offShow = await listen<PanelPlacement>(SHOW_EVENT, (event) => {
         void begin(event.payload);
       });
@@ -933,13 +953,11 @@ export function TrayPanel() {
         setPanelVisible(false);
       });
       const offChanged = await listen(CHANGED_EVENT, () => void load());
+      offs.push(offGlass, offShow, offHide, offChanged);
       if (disposed) {
-        offShow();
-        offHide();
-        offChanged();
+        offs.forEach((off) => off());
         return;
       }
-      offs.push(offShow, offHide, offChanged);
       // 第一次弹出时窗口是新建的，事件可能早于这里开始监听
       const pending = await trayPanelApi.placement();
       if (pending && !disposed) void begin(pending);
@@ -950,11 +968,11 @@ export function TrayPanel() {
     };
   }, [begin, load]);
 
-  useEffect(() => {
-    if (!placement) return;
-    document.documentElement.dataset.glass = placement.glass;
-    document.documentElement.dataset.layout = placement.layout;
-  }, [placement]);
+  useLayoutEffect(() => {
+    if (!glass || !layout) return;
+    document.documentElement.dataset.glass = glass;
+    document.documentElement.dataset.layout = layout;
+  }, [glass, layout]);
 
   const apps = state?.apps ?? [];
   const openEntry =

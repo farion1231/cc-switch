@@ -25,6 +25,7 @@ import { KNOWN_APP_TYPES, type AppTypeFilter } from "@/types/usage";
 import type { EnvConflict } from "@/types/env";
 import type { SubscriptionQuota } from "@/types/subscription";
 import {
+  invalidateAgyLoginCaches,
   invalidateClaudeOfficialLoginCaches,
   invalidateGrokCliLoginCaches,
 } from "@/lib/query/subscription";
@@ -133,9 +134,10 @@ import {
   useDisableCurrentOmoSlim,
 } from "@/lib/query/omo";
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
-import { refreshAdditiveLiveState as refreshAdditiveLiveStateFor } from "@/lib/query/additiveLiveState";
+import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { preloadOnIdle } from "@/lib/preloadOnIdle";
 import { useCreateEditProviderStore } from "@/components/providers/editProviderStore";
@@ -235,7 +237,7 @@ const getInitialApp = (): AppId => {
 };
 
 function App() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { hasUpdate } = useUpdate();
 
@@ -261,6 +263,7 @@ function App() {
   const [providerSearchOpen, setProviderSearchOpen] = useState(false);
   const [connectionStatusSlot, setConnectionStatusSlot] =
     useState<HTMLDivElement | null>(null);
+  const isQoder = activeApp === "qoder";
   useEffect(() => {
     setProviderSearchOpen(false);
   }, [activeApp, currentView]);
@@ -331,7 +334,9 @@ function App() {
   // 「启动时检查应用更新」（默认关）：打开了才在后台查一次，查到新版本侧栏「应用」上出现圆点
   const checkToolUpdatesOnStartup =
     settingsData?.checkToolUpdatesOnStartup ?? false;
-  const toolUpdatesAvailable = useToolUpdatesAvailable();
+  const toolUpdatesAvailable = useToolUpdatesAvailable(
+    qoderToolId(qoderEdition(settingsData, i18n.language)),
+  );
   const startupToolCheckDoneRef = useRef(false);
   useEffect(() => {
     if (!checkToolUpdatesOnStartup || startupToolCheckDoneRef.current) return;
@@ -471,7 +476,7 @@ function App() {
   // Copilot CLI 的自带模型卡同理：「添加」只写进 providers.json，默认模型在 copilot 里用 /model 选
   const handleAddNativeProvider = async (
     provider: Provider,
-    app: "kimi" | "copilot",
+    app: "kimi" | "copilot" | "qoder",
   ) => {
     try {
       await providersApi.addToLiveConfig(provider.id, app);
@@ -486,6 +491,12 @@ function App() {
     } finally {
       await queryClient.invalidateQueries({ queryKey: ["providers", app] });
     }
+    await providersApi.updateTrayMenu().catch((error) => {
+      console.error(
+        "Failed to update tray menu after adding provider to config",
+        error,
+      );
+    });
     toast.success(
       t("notifications.addToConfigSuccess", { defaultValue: "已添加到配置" }),
       { closeButton: true },
@@ -539,12 +550,17 @@ function App() {
             await queryClient.invalidateQueries({
               queryKey: ["providers", event.appType],
             });
-            if (event.appType === "pi") {
-              await invalidatePiProviderCaches(queryClient);
-            }
+            // 托盘里添加累加式应用的供应商时，主界面的「已添加」也要跟上
+            await refreshAdditiveLiveState(queryClient, event.appType);
             if (event.appType === "claude") {
               // 托盘切卡、应用项目同样可能把默认登录收成新账号
               await invalidateClaudeOfficialLoginCaches(queryClient);
+            }
+            if (event.appType === "agy") {
+              // 托盘切卡同样可能切换 Antigravity 网关或绑定账号；只等快速的登录状态，额度后台异步刷新
+              await invalidateAgyLoginCaches(queryClient, {
+                awaitQuota: false,
+              });
             }
             if (event.appType === "grokbuild") {
               // 托盘切卡同样可能把 Grok CLI 原登录收成新账号、换成绑定的号
@@ -1120,10 +1136,6 @@ function App() {
     await updateProvider(provider, originalId, editorSave);
   };
 
-  // 累加式应用的「已添加」和「默认」都现读客户端文件，移除前后重读一遍
-  const refreshAdditiveLiveState = (app: AppId) =>
-    refreshAdditiveLiveStateFor(queryClient, app);
-
   const handleConfirmAction = async () => {
     if (!confirmAction) return;
     const { provider, action } = confirmAction;
@@ -1142,14 +1154,22 @@ function App() {
               ? translateKimiProviderMutationError(detail, t)
               : "") || detail;
         // 默认模型可能在客户端里改过、页面还是旧的：失败了也重读，让「默认」和移除按钮跟上
-        void refreshAdditiveLiveState(activeApp).catch(() => undefined);
+        void refreshAdditiveLiveState(queryClient, activeApp).catch(
+          () => undefined,
+        );
         toast.error(t("notifications.removeFromConfigFailed"), {
           description: description || t("common.unknown"),
           closeButton: true,
         });
         return;
       }
-      await refreshAdditiveLiveState(activeApp);
+      await refreshAdditiveLiveState(queryClient, activeApp);
+      await providersApi.updateTrayMenu().catch((error) => {
+        console.error(
+          "Failed to update tray menu after removing provider from config",
+          error,
+        );
+      });
       toast.success(
         appHas(activeApp, "piFamily")
           ? t(`${activeApp}.provider.removed`, {
@@ -1482,7 +1502,13 @@ function App() {
             {t("appPage.viewUsage")}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem onSelect={() => openSettings("appConfig", activeApp)}>
+        <DropdownMenuItem
+          onSelect={() =>
+            isQoder
+              ? void settingsApi.openConfigFolder("qoder")
+              : openSettings("appConfig", activeApp)
+          }
+        >
           {t("appPage.configDirectory")}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openPage("apps")}>
@@ -1536,6 +1562,7 @@ function App() {
             activeApp !== "dsh" &&
             activeApp !== "kimi" &&
             activeApp !== "workbuddy" &&
+            !isQoder &&
             (settingsData?.showProfileSwitcher ?? false) && (
               <ProfileSwitcher activeApp={activeApp} />
             )}
@@ -1572,6 +1599,7 @@ function App() {
             <Button
               variant="solid"
               size="regular"
+              data-tour="add-provider"
               onClick={() => openAddProvider(currentModeView)}
             >
               <Plus className="h-4 w-4" />
@@ -1697,7 +1725,9 @@ function App() {
             onSwitch={(provider) =>
               void (appHas(activeApp, "piFamily")
                 ? handleEnablePiProvider(provider, activeApp)
-                : activeApp === "kimi" || activeApp === "copilot"
+                : activeApp === "kimi" ||
+                    activeApp === "copilot" ||
+                    activeApp === "qoder"
                   ? handleAddNativeProvider(provider, activeApp)
                   : switchProvider(provider))
             }
@@ -1713,7 +1743,9 @@ function App() {
               activeApp === "opencode" ? handleDisableOmoSlim : undefined
             }
             onSetAsDefault={
-              activeApp === "openclaw" || activeApp === "opencode"
+              activeApp === "openclaw" ||
+              activeApp === "opencode" ||
+              activeApp === "qoder"
                 ? (provider, modelId) =>
                     void setAsDefaultModel(provider, modelId)
                 : activeApp === "hermes" || activeApp === "kimi"
@@ -1822,7 +1854,11 @@ function App() {
                   </Badge>
                 </>
               }
-              actions={<RefreshAllQuotaButton />}
+              actions={
+                <span data-tour="auth-refresh" className="inline-flex">
+                  <RefreshAllQuotaButton />
+                </span>
+              }
             />
             <div
               id="main-content"
@@ -2064,7 +2100,18 @@ function App() {
       />
 
       <DeepLinkImportDialog />
-      <FirstRunNoticeDialog />
+      <FirstRunNoticeDialog
+        onBeforeOpen={() => {
+          // 教程要圈的元素都在供应商页上：从设置 → 关于重新打开时先回到这一页
+          closeProviderPanels();
+          setCurrentView("providers");
+        }}
+        onNavigatePage={(page) => {
+          closeProviderPanels();
+          if (page === "usage") setUsageAppFilter("all");
+          setCurrentView(page);
+        }}
+      />
       <NewLayoutDialog />
       <WhatsNewNotice />
     </WindowControlsContext.Provider>

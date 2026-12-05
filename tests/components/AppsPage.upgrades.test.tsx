@@ -1348,6 +1348,24 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
     ).toBeNull();
   });
 
+  it("shows the update dot only for the selected Qoder edition", async () => {
+    outdated.clear();
+    outdated.add("qodercn");
+    const { checkToolUpdatesInBackground, useToolUpdatesAvailable } =
+      await import("@/components/apps/useToolManagement");
+    const { result, rerender } = renderHook(
+      ({ edition }: { edition: "qoder" | "qodercn" }) =>
+        useToolUpdatesAvailable(edition),
+      { initialProps: { edition: "qoder" as "qoder" | "qodercn" } },
+    );
+    await act(async () => {
+      await checkToolUpdatesInBackground();
+    });
+    expect(result.current).toBe(false);
+    rerender({ edition: "qodercn" });
+    expect(result.current).toBe(true);
+  });
+
   it("keeps the sidebar dot off for a Desktop-managed OpenCode after the background check", async () => {
     listWithDesktopOpenCode();
     outdated.clear();

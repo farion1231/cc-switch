@@ -57,6 +57,8 @@ import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { useSettings } from "@/hooks/useSettings";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { isUpdateAvailable } from "@/lib/version";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -207,12 +209,51 @@ export function AppsPage() {
   const [expanded, setExpanded] = useState<Partial<Record<ToolName, boolean>>>(
     {},
   );
-  const tools = useToolManagement(expanded);
   const [desktopInstalling, setDesktopInstalling] = useState(false);
   const { settings, updateSettings, autoSaveSettings } = useSettings({
     loadDirectories: false,
     loadMetadata: false,
   });
+  // Qoder CLI 的国际版 / 国内版是同一个应用，这里只显示设置里选的那个版本
+  const edition = qoderEdition(settings, i18n.language);
+  const qoderTool = qoderToolId(edition);
+  const tools = useToolManagement(expanded, qoderTool);
+  const [savingEdition, setSavingEdition] = useState(false);
+  const changeQoderEdition = async (next: QoderEdition) => {
+    if (!settings || savingEdition || next === edition) return;
+    const previous = settings.qoderEdition;
+    setSavingEdition(true);
+    updateSettings({ qoderEdition: next });
+    try {
+      await autoSaveSettings({ qoderEdition: next });
+    } catch {
+      updateSettings({ qoderEdition: previous });
+    } finally {
+      setSavingEdition(false);
+    }
+  };
+  const qoderEditionSubRow = (
+    <div className="ms-9 mt-2">
+      <SegmentedControl
+        size="sm"
+        aria-label={t("qoder.edition")}
+        className="w-[260px] max-w-full [&>button]:flex-1"
+        value={edition}
+        onValueChange={(next) => void changeQoderEdition(next)}
+        items={(["global", "cn"] as const).map((value) => ({
+          value,
+          label: t(
+            value === "cn" ? "qoder.chinaEdition" : "qoder.globalEdition",
+          ),
+          disabled:
+            !settings ||
+            savingEdition ||
+            tools.busyTools.has("qoder") ||
+            tools.busyTools.has("qodercn"),
+        }))}
+      />
+    </div>
+  );
   const tableRef = useRef<HTMLDivElement>(null);
   const {
     data: desktopStatus,
@@ -353,7 +394,10 @@ export function AppsPage() {
   };
   // 两组共用一份顺序（拖动后写进设置，侧栏也按它排），每组只是按装没装过滤
   const appOrder = orderAppIds(settings?.appOrder, alphabeticalAppOrder);
-  const orderedRows = appOrder.map((app) => ROW_BY_APP[app]);
+  const orderedRows = appOrder.map(
+    (app): Row =>
+      app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app],
+  );
   const rowStates = orderedRows.map((row) => ({
     row,
     installed: rowInstalled(row),
@@ -681,7 +725,7 @@ export function AppsPage() {
       />
     ) : (
       <ToolRow
-        key={row.tool}
+        key={rowKey(row)}
         tool={row.tool}
         tools={tools}
         onInstall={(manualUpdate) =>
@@ -697,10 +741,12 @@ export function AppsPage() {
         }
         visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
         subRow={
-          row.tool === "agy" &&
-          (section !== "installed" || agyDesktopStatus?.installed)
-            ? agyDesktopSubRow
-            : undefined
+          row.tool === qoderTool
+            ? qoderEditionSubRow
+            : row.tool === "agy" &&
+                (section !== "installed" || agyDesktopStatus?.installed)
+              ? agyDesktopSubRow
+              : undefined
         }
       />
     );
@@ -716,7 +762,7 @@ export function AppsPage() {
           </HelpTip>
         }
         actions={
-          <>
+          <div data-tour="apps-actions" className="flex items-center gap-2">
             <span className="whitespace-nowrap text-caption text-fg-3">
               {lastChecked}
             </span>
@@ -824,7 +870,7 @@ export function AppsPage() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          </>
+          </div>
         }
       />
 
@@ -924,6 +970,7 @@ export function AppsPage() {
       {installCommandsFor && (
         <InstallCommandsDialog
           initialTool={installCommandsFor.tool}
+          qoderTool={qoderTool}
           manualUpdateRequested={installCommandsFor.manualUpdate}
           onClose={() => setInstallCommandsFor(null)}
           toolVersionByName={tools.toolVersionByName}
@@ -934,7 +981,13 @@ export function AppsPage() {
           isAppInstalled={(app) => {
             if (app === "zcode") return false;
             const id = isDesktopInstallApp(app) ? app : TOOL_APP_IDS[app];
-            return rowInstalled(ROW_BY_APP[id]) === true;
+            return (
+              rowInstalled(
+                isDesktopInstallApp(app)
+                  ? ROW_BY_APP[id]
+                  : { kind: "tool", tool: app },
+              ) === true
+            );
           }}
           onInstall={installFromChannel}
           isInstallBusy={(app) =>
@@ -953,6 +1006,7 @@ export function AppsPage() {
         open={showUninstallCommands}
         onOpenChange={setShowUninstallCommands}
         toolVersionByName={tools.toolVersionByName}
+        qoderTool={qoderTool}
       />
 
       {pendingUninstall && (
@@ -1017,6 +1071,7 @@ function AppRow({
   return (
     <div
       data-tool-row={app}
+      data-tour="apps-row"
       className="group relative px-4 py-3 focus-within:bg-subtle"
     >
       {dragHandle && (

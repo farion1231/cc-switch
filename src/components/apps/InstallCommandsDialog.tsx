@@ -52,6 +52,7 @@ INSTALL_APPS.sort((left, right) =>
 
 export function InstallCommandsDialog({
   initialTool,
+  qoderTool = "qoder",
   manualUpdateRequested = false,
   onClose,
   toolVersionByName,
@@ -65,6 +66,7 @@ export function InstallCommandsDialog({
   isInstallQueued,
 }: {
   initialTool: InstallApp;
+  qoderTool?: "qoder" | "qodercn";
   manualUpdateRequested?: boolean;
   onClose: () => void;
   toolVersionByName: ReadonlyMap<string, ToolVersion>;
@@ -99,8 +101,10 @@ export function InstallCommandsDialog({
     "windows" | "wsl" | null
   >(null);
   const query = search.trim().toLowerCase();
-  const visibleTools = INSTALL_APPS.filter((name) =>
-    installAppName(name).toLowerCase().includes(query),
+  const visibleTools = INSTALL_APPS.filter(
+    (name) =>
+      (!(name === "qoder" || name === "qodercn") || name === qoderTool) &&
+      installAppName(name).toLowerCase().includes(query),
   );
   const environment = toolVersionByName.get(tool);
   const canSelectEnvironment = isWindows() && !isDesktopInstallApp(tool);

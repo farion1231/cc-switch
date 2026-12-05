@@ -28,3 +28,11 @@ fn parse_unknown_app_returns_localized_error_message() {
     assert!(msg.contains("可选值") || msg.contains("Allowed"));
     assert!(msg.contains("unknown"));
 }
+
+#[test]
+fn qoder_is_one_app_for_both_editions() {
+    assert_eq!(AppType::from_str("qoder").unwrap(), AppType::Qoder);
+    assert_eq!(AppType::from_str("qodercli").unwrap(), AppType::Qoder);
+    assert!(AppType::from_str("qoder-cn").is_err());
+    assert_eq!(AppType::Qoder.as_str(), "qoder");
+}

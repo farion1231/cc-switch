@@ -1019,7 +1019,8 @@ fn model_pricing_seed_repairs_known_outdated_builtin_prices() {
     assert_eq!(glm, ("9".to_string(), "9".to_string(), "9".to_string()));
 
     // 2026-09-06 条目同样依赖顺序：
-    //   gpt-5.6-sol  5/30/0.50/0 →(07-12 补 cache_write)→ 5/30/0.50/6.25 →(09-06 促销)→ 4/20/0.40/5
+    //   gpt-5.6-sol  5/30/0.50/0 →(07-12 补 cache_write)→ 5/30/0.50/6.25（12-02 促销结束，
+    //   「挂牌→促销」条目已删，停在挂牌价；促销价行的修回见 model_pricing_repair_reverts_expired_promotions）
     //   minimax-m2.5 0.12/0.95/0.03/0 →(0.12→0.15 条目)→ 0.15/… →(09-06 官方价)→ 0.30/1.20/0.03/0.375
     let sol: (String, String, String, String) = conn
         .query_row(
@@ -1033,10 +1034,10 @@ fn model_pricing_seed_repairs_known_outdated_builtin_prices() {
     assert_eq!(
         sol,
         (
-            "4".to_string(),
-            "20".to_string(),
-            "0.40".to_string(),
-            "5".to_string()
+            "5".to_string(),
+            "30".to_string(),
+            "0.50".to_string(),
+            "6.25".to_string()
         )
     );
     let m25: (String, String, String, String) = conn
@@ -1403,6 +1404,70 @@ fn model_pricing_seed_includes_gemini_4_neon() {
 }
 
 #[test]
+fn model_pricing_repair_reverts_expired_promotions() {
+    // 2026-12-02：GPT-5.6 Sol 促销价、Gemini 4 Argon / Carbon 介绍价到期，gemini-2.5-pro 停用后按
+    // 3.8 Flash 计费。老库里停在旧价的行应被改回；用户手改过的行（这里是 gpt-5.6-low）不动。
+    let db = Database::memory().expect("create memory db");
+    let set = |conn: &rusqlite::Connection, id: &str, p: [&str; 4]| {
+        conn.execute(
+            "UPDATE model_pricing
+             SET input_cost_per_million = ?2,
+                 output_cost_per_million = ?3,
+                 cache_read_cost_per_million = ?4,
+                 cache_creation_cost_per_million = ?5
+             WHERE model_id = ?1",
+            rusqlite::params![id, p[0], p[1], p[2], p[3]],
+        )
+        .expect("set old price");
+    };
+    {
+        let conn = db.conn.lock().expect("lock conn");
+        for id in ["gpt-5.6-sol", "gpt-5.6", "gpt-5.6-high"] {
+            set(&conn, id, ["4", "20", "0.40", "5"]);
+        }
+        set(&conn, "gpt-5.6-low", ["3", "18", "0.30", "4"]);
+        for id in ["gemini-4-argon", "gemini-4-carbon"] {
+            set(&conn, id, ["2.00", "10.00", "0.10", "0"]);
+        }
+        set(&conn, "gemini-2.5-pro", ["1.25", "10", "0.125", "0"]);
+    }
+
+    // 跑两次：确认 repair 条目之间不会来回改（旧的「挂牌→促销」条目若还在，就会跟新条目互相覆盖）
+    db.ensure_model_pricing_seeded()
+        .expect("ensure pricing seeded");
+    db.ensure_model_pricing_seeded()
+        .expect("ensure pricing seeded again");
+
+    let conn = db.conn.lock().expect("lock conn");
+    let get = |id: &str| -> (String, String, String, String) {
+        conn.query_row(
+            "SELECT input_cost_per_million, output_cost_per_million,
+                    cache_read_cost_per_million, cache_creation_cost_per_million
+             FROM model_pricing WHERE model_id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("query price")
+    };
+    let owned = |p: [&str; 4]| {
+        (
+            p[0].to_string(),
+            p[1].to_string(),
+            p[2].to_string(),
+            p[3].to_string(),
+        )
+    };
+    for id in ["gpt-5.6-sol", "gpt-5.6", "gpt-5.6-high"] {
+        assert_eq!(get(id), owned(["5", "30", "0.50", "6.25"]), "{id}");
+    }
+    assert_eq!(get("gpt-5.6-low"), owned(["3", "18", "0.30", "4"]));
+    for id in ["gemini-4-argon", "gemini-4-carbon"] {
+        assert_eq!(get(id), owned(["4.00", "20.00", "0.20", "0"]), "{id}");
+    }
+    assert_eq!(get("gemini-2.5-pro"), owned(["0.75", "3.75", "0.075", "0"]));
+}
+
+#[test]
 fn model_pricing_seed_includes_gemini_4_argon() {
     let db = Database::memory().expect("create memory db");
     let conn = db.conn.lock().expect("lock conn");
@@ -1420,9 +1485,9 @@ fn model_pricing_seed_includes_gemini_4_argon() {
     assert_eq!(
         price,
         (
-            "2.00".to_string(),
-            "10.00".to_string(),
-            "0.10".to_string(),
+            "4.00".to_string(),
+            "20.00".to_string(),
+            "0.20".to_string(),
             "0".to_string(),
         )
     );
@@ -1446,9 +1511,9 @@ fn model_pricing_seed_includes_gemini_4_carbon() {
     assert_eq!(
         price,
         (
-            "2.00".to_string(),
-            "10.00".to_string(),
-            "0.10".to_string(),
+            "4.00".to_string(),
+            "20.00".to_string(),
+            "0.20".to_string(),
             "0".to_string(),
         )
     );

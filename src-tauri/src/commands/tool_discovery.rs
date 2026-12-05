@@ -253,6 +253,7 @@ fn shadowed_by_pathext_sibling(path: &Path, pathext: Option<&str>) -> bool {
 }
 
 pub(super) fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::path::PathBuf> {
+    let tool = super::tool_executable(tool);
     #[cfg(target_os = "windows")]
     {
         let extensionless = dir.join(tool);
@@ -514,6 +515,18 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         for path in extra_paths {
             push_unique_path(&mut search_paths, path);
         }
+    }
+    if matches!(tool, "qoder" | "qodercn") {
+        // 官方 installer 把 CLI 放在各版本数据目录的 bin 下，GUI 进程的 PATH 里通常没有
+        let edition = if tool == "qodercn" {
+            crate::qoder_config::QoderEdition::Cn
+        } else {
+            crate::qoder_config::QoderEdition::Global
+        };
+        push_unique_path(
+            &mut search_paths,
+            crate::qoder_config::data_dir(edition).join("bin"),
+        );
     }
     if matches!(tool, "omp" | "codebuddy" | "openclaw") {
         // A Bun global install (`bun install -g @oh-my-pi/pi-coding-agent`) puts
@@ -1706,7 +1719,11 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
 
 /// Resolved files establish bundle and Homebrew ownership. Keep the launcher
 /// path for version manager shims such as nvm, Volta, and fnm.
-fn infer_install_source_for_install(tool: &str, launcher: &Path, real: &Path) -> &'static str {
+pub(super) fn infer_install_source_for_install(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+) -> &'static str {
     let real_s = real
         .to_string_lossy()
         .replace('\\', "/")
@@ -1723,6 +1740,15 @@ fn infer_install_source_for_install(tool: &str, launcher: &Path, real: &Path) ->
     }
     if real_s.contains("/cellar/") || real_s.contains("/caskroom/") {
         return "homebrew";
+    }
+    if super::tool_uninstall::qoder_native_bin_dir(tool, real).is_some()
+        && is_native_executable(real)
+    {
+        return if cfg!(target_os = "windows") {
+            "powershell"
+        } else {
+            "curl"
+        };
     }
     if tool == "codex" && is_standalone_codex(launcher, real) {
         return "curl";
@@ -1980,6 +2006,7 @@ pub(super) fn resolve_path_default_entry(
     tool: &str,
     deadline: Option<CommandDeadline>,
 ) -> Result<Option<ResolvedPathDefault>, String> {
+    let tool = super::tool_executable(tool);
     use std::process::{Command, Stdio};
 
     let shell = std::env::var("SHELL")
@@ -2060,6 +2087,7 @@ pub(super) fn resolve_path_default_entry(
     tool: &str,
     deadline: Option<CommandDeadline>,
 ) -> Result<Option<ResolvedPathDefault>, String> {
+    let tool = super::tool_executable(tool);
     // Restrict `where` to the merged effective PATH. A bare `where {tool}` also
     // searches the current directory first, which would let a project-local
     // `codex.cmd` be executed by a passive version check. The `$PATH:pattern`

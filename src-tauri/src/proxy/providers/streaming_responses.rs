@@ -9,6 +9,7 @@
 //! 与 Chat Completions 的 delta chunk 模型完全不同，需要独立的状态机处理。
 
 use super::reasoning_bridge::{encode_openai_reasoning_item, reasoning_summary_text};
+use super::streaming::hold_block_stops_until_next_event;
 use super::transform_responses::{
     build_anthropic_usage_from_responses, map_responses_stop_reason,
     merge_web_search_result_metadata, responses_to_anthropic_with_web_search_options,
@@ -2395,7 +2396,10 @@ pub(crate) fn create_anthropic_sse_stream_from_responses_with_web_search_options
         max_web_search_uses,
         can_preserve_web_search_citations,
     );
-    order_anthropic_web_search_result_stream(raw_stream, hosted_web_search_name)
+    hold_block_stops_until_next_event(order_anthropic_web_search_result_stream(
+        raw_stream,
+        hosted_web_search_name,
+    ))
 }
 
 /// The closing `message_delta` + `message_stop` of a completed response. The

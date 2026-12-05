@@ -40,6 +40,18 @@ const installersByApp: Partial<
 > = installers;
 
 const powershell = (url: string) => command("PowerShell", `irm ${url} | iex`);
+const qoderPowerShell = (url: string) => {
+  const script = `$ErrorActionPreference = 'Stop'; $env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; irm ${url} | iex`;
+  const bytes = Array.from(script, (char) => {
+    const code = char.charCodeAt(0);
+    return String.fromCharCode(code & 0xff, code >> 8);
+  }).join("");
+  return command(
+    "PowerShell",
+    `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${btoa(bytes)}`,
+  );
+};
+
 const packageChannel = (
   app: InstallApp,
   method: InstallMethod,
@@ -80,11 +92,23 @@ export const OFFICIAL_INSTALL_PAGES: Record<
   },
   "claude-desktop": "https://claude.com/download",
   zcode: "https://zcode.z.ai/#all-downloads",
+  qoder: "https://qoder.com/",
+  qodercn: "https://qoder.com.cn/",
   copilot:
     "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
 };
 
 const channels: Record<InstallApp, PlatformChannels> = {
+  qoder: {
+    all: [packageChannel("qoder", "npm", "npm")],
+    windows: [qoderPowerShell("https://qoder.com/install.ps1")],
+  },
+  qodercn: {
+    all: [packageChannel("qodercn", "npm", "npm")],
+    windows: [
+      qoderPowerShell("https://static.qoder.com.cn/qoder-cli-cn/install.ps1"),
+    ],
+  },
   codebuddy: {
     all: [
       packageChannel("codebuddy", "npm", "npm"),

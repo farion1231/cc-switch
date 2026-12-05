@@ -82,6 +82,9 @@ export const TOOL_NAMES = [
   "omp",
   "copilot",
   "codebuddy",
+  // Qoder CLI 的国际版 / 国内版：应用页只显示设置里选的那一个
+  "qoder",
+  "qodercn",
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 export type ToolLifecycleAction = "install" | "update" | "uninstall";
@@ -178,6 +181,13 @@ export const ENV_BADGE_CONFIG: Record<
   },
 };
 
+/** 国际版 qoder、国内版 qodercn */
+export type QoderTool = "qoder" | "qodercn";
+
+/** 没选中的那个 Qoder 版本 */
+const isOtherQoderEdition = (tool: ToolName, qoderTool: QoderTool) =>
+  (tool === "qoder" || tool === "qodercn") && tool !== qoderTool;
+
 export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   claude: "Claude Code",
   codex: "Codex",
@@ -194,6 +204,8 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   omp: "Oh My Pi",
   copilot: "GitHub Copilot CLI",
   codebuddy: "CodeBuddy",
+  qoder: "Qoder CLI",
+  qodercn: "Qoder CLI CN",
 };
 
 // 后端返回的 tool 是 string；这里收敛唯一的 ToolName 断言与兜底，供升级确认
@@ -218,6 +230,8 @@ export const TOOL_APP_IDS: Record<ToolName, AppId> = {
   omp: "omp",
   copilot: "copilot",
   codebuddy: "codebuddy",
+  qoder: "qoder",
+  qodercn: "qoder",
 };
 
 // 工具版本探测代价高：每个工具一次 `--version` 子进程 + 一次 npm/github/pypi 网络请求。
@@ -466,7 +480,9 @@ async function runBackgroundToolCheck(): Promise<void> {
 }
 
 /** 已检查过的命令行应用里有没有可升级的（不触发检查，只读缓存）。 */
-export function useToolUpdatesAvailable(): boolean {
+export function useToolUpdatesAvailable(
+  qoderTool: QoderTool = "qoder",
+): boolean {
   const { toolVersionsCache, installReports, overviews } = useSyncExternalStore(
     subscribeToolManagement,
     getToolManagementState,
@@ -474,6 +490,7 @@ export function useToolUpdatesAvailable(): boolean {
   return (
     toolVersionsCache?.data.some(
       (tool) =>
+        !isOtherQoderEdition(tool.name as ToolName, qoderTool) &&
         !isDesktopManagedTool(tool.name, overviews) &&
         !tool.desktop_managed &&
         !installReports?.[tool.name as ToolName]?.unmanaged &&
@@ -484,6 +501,7 @@ export function useToolUpdatesAvailable(): boolean {
 
 export function useToolManagement(
   expanded: Partial<Record<ToolName, boolean>>,
+  qoderTool: QoderTool = "qoder",
 ) {
   const { t } = useTranslation();
   const {
@@ -583,7 +601,9 @@ export function useToolManagement(
             checkIndependentUpdates,
           ),
         enabled:
-          !usesWsl && (Boolean(expanded[tool]) || checkIndependentUpdates),
+          !isOtherQoderEdition(tool, qoderTool) &&
+          !usesWsl &&
+          (Boolean(expanded[tool]) || checkIndependentUpdates),
         staleTime: 30_000,
         retry: false,
       }),
@@ -602,7 +622,11 @@ export function useToolManagement(
   >;
   const batchEntries = TOOL_NAMES.flatMap((tool) => {
     const info = toolVersionByName.get(tool);
-    if (busyTools.has(tool) || loadingTools[tool]) {
+    if (
+      isOtherQoderEdition(tool, qoderTool) ||
+      busyTools.has(tool) ||
+      loadingTools[tool]
+    ) {
       return [];
     }
     const { checkIndependentUpdates, updates } = installationsByTool[tool];
@@ -682,10 +706,11 @@ export function useToolManagement(
   );
   const checkingIndependentUpdates = Object.values(installationsByTool).some(
     ({ tool, usesWsl, checkIndependentUpdates, updates }) =>
-      (checkIndependentUpdates && updates.isFetching) ||
-      (installationReportsPending &&
-        !usesWsl &&
-        isPrereleaseVersion(toolVersionByName.get(tool)?.latest_version)),
+      !isOtherQoderEdition(tool, qoderTool) &&
+      ((checkIndependentUpdates && updates.isFetching) ||
+        (installationReportsPending &&
+          !usesWsl &&
+          isPrereleaseVersion(toolVersionByName.get(tool)?.latest_version))),
   );
 
   const refreshToolVersions = useCallback(

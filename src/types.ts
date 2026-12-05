@@ -490,6 +490,9 @@ export interface Settings {
   failoverConfirmed?: boolean;
   // User has confirmed the first-run welcome notice
   firstRunNoticeConfirmed?: boolean;
+  // User has finished or skipped the onboarding tour (shown once to every user,
+  // including those who dismissed the old welcome dialog)
+  onboardingTourSeen?: boolean;
   // User has confirmed the one-time "new layout" dialog shown to upgrading users
   newLayoutNoticeConfirmed?: boolean;
   // Highest app version whose "what's new" summary the user has seen on this device
@@ -500,6 +503,8 @@ export interface Settings {
   commonConfigConfirmed?: boolean;
   // 首选语言（可选，默认中文）
   language?: Language;
+  // Qoder CLI 用哪个版本（设备级）：没设时中文界面默认国内版，其余默认国际版
+  qoderEdition?: "global" | "cn";
   // 按档的额度百分比写剩余还是已用（默认剩余；余额、Credits 不受影响）
   quotaDisplay?: "left" | "used";
   // 官方账号额度只在手动刷新时查询（授权中心开关，#8990；默认自动查询）
@@ -875,6 +880,7 @@ export interface McpApps {
   pi?: boolean;
   omp?: boolean;
   zcode?: boolean;
+  qoder?: boolean;
 }
 
 // MCP 服务器条目（v3.7.0 统一结构）
@@ -1024,6 +1030,7 @@ export interface OpenClawDefaultModel {
 // OpenClaw 模型目录条目（agents.defaults.models 中的值）
 export interface OpenClawModelCatalogEntry {
   alias?: string;
+  params?: { thinking?: string };
 }
 
 export interface OpenClawHealthWarning {

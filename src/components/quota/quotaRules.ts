@@ -87,8 +87,9 @@ export function countdownStr(
   if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-  if (hours > 24) return `${Math.floor(hours / 24)}d${hours % 24}h`;
-  if (hours > 0) return `${hours}h${minutes}m`;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 24) return `${Math.floor(hours / 24)}d${pad(hours % 24)}h`;
+  if (hours > 0) return `${hours}h${pad(minutes)}m`;
   return `${minutes}m`;
 }
 
@@ -123,7 +124,11 @@ export function tierLine(
   t: TFunction,
   tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt">,
   label: string,
-  { short, display = "left" }: { short?: string; display?: QuotaDisplay } = {},
+  {
+    short,
+    display = "left",
+    compact = false,
+  }: { short?: string; display?: QuotaDisplay; compact?: boolean } = {},
 ): QuotaLine {
   const left = Math.max(0, Math.round(100 - (tier.utilization ?? 0)));
   const used = display === "used";
@@ -138,10 +143,12 @@ export function tierLine(
     text:
       left <= 0
         ? t("quota.tierUsedUp", params)
-        : t(used ? "quota.tierUsed" : "quota.tierLeft", {
-            ...params,
-            value: shown,
-          }),
+        : compact
+          ? t("quota.tierShort", { label, value: shown })
+          : t(used ? "quota.tierUsed" : "quota.tierLeft", {
+              ...params,
+              value: shown,
+            }),
     value:
       left <= 0
         ? t("quota.usedUp")

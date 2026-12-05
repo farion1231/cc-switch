@@ -1323,6 +1323,8 @@ describe("AppsPage installation channels", () => {
       omp: [5, 5, 2],
       codebuddy: [6, 6, 5],
       copilot: [4, 4, 3],
+      qoder: [2, 2, 2],
+      qodercn: [2, 2, 2],
       workbuddy: [0, 0, 0],
       "claude-desktop": [1, 0, 0],
     };
@@ -1382,6 +1384,7 @@ describe("AppsPage installation channels", () => {
             <QueryClientProvider client={createTestQueryClient()}>
               <InstallCommandsDialog
                 initialTool={app}
+                qoderTool={app === "qodercn" ? "qodercn" : "qoder"}
                 onClose={() => {}}
                 onInstall={onInstall}
                 isInstallBusy={() => false}
@@ -1540,7 +1543,7 @@ describe("AppsPage installation channels", () => {
     });
     expect(mocks.getToolInstallationUpdates).not.toHaveBeenCalled();
 
-    for (const tool of TOOL_NAMES) {
+    for (const tool of TOOL_NAMES.filter((tool) => tool !== "qoder")) {
       const app = within(
         view.container.querySelector(
           `[data-tool-row="${TOOL_APP_IDS[tool]}"]`,
