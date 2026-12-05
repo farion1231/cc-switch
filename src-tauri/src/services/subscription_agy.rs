@@ -1,5 +1,4 @@
-//! Antigravity CLI 官方登录的剩余额度：问 agy 自己的 `/usage` 命令
-//! （`agy -p /usage --output-format json`），这条命令不调模型、不新建会话，启动 agy 要七八秒。
+//! Antigravity CLI 官方登录的剩余额度：执行 `agy usage --json`，不触发交互式登录。
 //!
 //! 这是唯一的查询方式：CC Switch 不拿 agy 的令牌、也不冒充 agy 的客户端标识去问 Google，
 //! 所以只能查 agy 现在登着的那个号（别的号显示切走前最后一次查到的，见 `agy_account`）。
@@ -218,7 +217,8 @@ fn build_usage_command(bin: &std::path::Path) -> tokio::process::Command {
         command.arg(format!("--gemini_dir={}", dir.display()));
     }
     command
-        .args(["--print", "/usage", "--output-format", "json"])
+        // 不回退到 --print /usage：静默认证失败时它可能打开浏览器。
+        .args(["usage", "--json"])
         // 只问官方登录：GUI 进程里残留的 Key 会让 agy 改走 Key 模式。
         .env_remove("GEMINI_API_KEY")
         .env_remove("GOOGLE_GEMINI_BASE_URL");
@@ -290,7 +290,7 @@ pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, St
         log::debug!("[AgyQuota] 未找到 agy 可执行文件，跳过额度查询");
         return Ok(SubscriptionQuota::not_found(TOOL));
     };
-    // 查额度是后台操作，缺少可用的钥匙串凭据时别让 agy 回退到交互式登录。
+    // 缺少可用的钥匙串凭据时，直接返回登录提示，不启动 agy。
     // ADC 和文件凭据模式不依赖这个钥匙串条目。
     if keychain::supported()
         && !std::env::var("AGY_ADC_AUTH").is_ok_and(|value| value.eq_ignore_ascii_case("true"))
@@ -344,7 +344,7 @@ fn quota_from_command_result(
         return Ok(SubscriptionQuota::error(
             TOOL,
             CredentialStatus::Valid,
-            "Antigravity did not return quota. Sign in with agy and try again.".to_string(),
+            "Antigravity did not return quota.".to_string(),
         ));
     };
     Ok(SubscriptionQuota {
@@ -527,6 +527,7 @@ mod tests {
 
         let exe_cmd = build_usage_command(Path::new(r"C:\agy\agy.exe"));
         let std_exe = exe_cmd.as_std();
+        assert!(std_exe.get_args().eq(["usage", "--json"]));
         let envs: Vec<(&OsStr, Option<&OsStr>)> = std_exe.get_envs().collect();
         assert!(envs.contains(&(
             OsStr::new("AGY_CLI_DISABLE_AUTO_UPDATE"),
