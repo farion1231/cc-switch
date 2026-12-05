@@ -136,6 +136,10 @@ export const mcodeProviderPresets: McodeProviderPreset[] =
     return [
       {
         ...preset,
+        // Pi 的键带 `cc-switch-` 是为了不遮蔽 Pi 的内置供应商；MCode 的
+        // custom_provider 和内置的 provider 分开，重名在添加时就被拦下，
+        // 去掉前缀后选择器里显示 `custom_provider:deep-seek/<模型>`。
+        providerKey: preset.providerKey.replace(/^cc-switch-/, ""),
         settingsConfig: {
           name: preset.name,
           kind: "custom",
