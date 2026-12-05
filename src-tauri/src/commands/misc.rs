@@ -1123,10 +1123,10 @@ pub(crate) fn tool_runs_in_wsl(tool: &str) -> bool {
 
 #[cfg(target_os = "windows")]
 pub(super) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
-    let app = known_tool(tool)?
-        .id
-        .parse::<crate::app_config::AppType>()
-        .ok()?;
+    let app = match known_tool(tool)?.id {
+        "qodercn" => crate::app_config::AppType::Qoder,
+        id => id.parse::<crate::app_config::AppType>().ok()?,
+    };
     let override_dir = crate::settings::get_override_dir(&app)?;
 
     wsl_distro_from_path(&override_dir)

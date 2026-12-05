@@ -143,15 +143,17 @@ export function AppConfigSection({
                 codexConfigDir={savedSettings?.codexConfigDir}
               />
             )}
+            {app === "copilot" && (
+              <CopilotVscodeSettings
+                settings={settings}
+                isSaving={isSaving}
+                onAutoSave={onAutoSave}
+              />
+            )}
             {directoryRow(app)}
           </SettingsCard>
         </SettingsBlock>
       ))}
-      <CopilotVscodeSettings
-        settings={settings}
-        isSaving={isSaving}
-        onAutoSave={onAutoSave}
-      />
     </>
   );
 }

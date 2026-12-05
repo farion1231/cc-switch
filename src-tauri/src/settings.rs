@@ -676,6 +676,8 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_desktop_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gemini_config_dir: Option<String>,
@@ -690,13 +692,27 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcode_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kimi_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omp_config_dir: Option<String>,
     /// DeepSeek Harness 主目录（相当于 `DSH_HOME`，优先于环境变量）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agy_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copilot_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbuddy_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codebuddy_config_dir: Option<String>,
     /// ZCode 配置根目录（相当于 `~/.zcode`）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zcode_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qoder_config_dir: Option<String>,
 
     // ===== 当前供应商 ID（设备级）=====
     /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
@@ -848,6 +864,7 @@ impl Default for AppSettings {
             visible_apps: None,
             app_order: None,
             claude_config_dir: None,
+            claude_desktop_config_dir: None,
             codex_config_dir: None,
             gemini_config_dir: None,
             grok_config_dir: None,
@@ -855,9 +872,16 @@ impl Default for AppSettings {
             openclaw_config_dir: None,
             hermes_config_dir: None,
             pi_config_dir: None,
+            mcode_config_dir: None,
+            kimi_config_dir: None,
             omp_config_dir: None,
             dsh_config_dir: None,
+            agy_config_dir: None,
+            copilot_config_dir: None,
+            workbuddy_config_dir: None,
+            codebuddy_config_dir: None,
             zcode_config_dir: None,
+            qoder_config_dir: None,
             current_provider_claude: None,
             current_provider_claude_desktop: None,
             current_provider_codex: None,
@@ -902,6 +926,7 @@ impl AppSettings {
     fn normalize_paths(&mut self) {
         for dir in [
             &mut self.claude_config_dir,
+            &mut self.claude_desktop_config_dir,
             &mut self.codex_config_dir,
             &mut self.gemini_config_dir,
             &mut self.grok_config_dir,
@@ -909,9 +934,16 @@ impl AppSettings {
             &mut self.openclaw_config_dir,
             &mut self.hermes_config_dir,
             &mut self.pi_config_dir,
+            &mut self.mcode_config_dir,
+            &mut self.kimi_config_dir,
             &mut self.omp_config_dir,
             &mut self.dsh_config_dir,
+            &mut self.agy_config_dir,
+            &mut self.copilot_config_dir,
+            &mut self.workbuddy_config_dir,
+            &mut self.codebuddy_config_dir,
             &mut self.zcode_config_dir,
+            &mut self.qoder_config_dir,
         ] {
             *dir = dir
                 .as_deref()
@@ -1366,11 +1398,12 @@ pub fn reload_settings() -> Result<(), AppError> {
     Ok(())
 }
 
-/// 用户在设置里为该应用指定的配置目录。没有目录覆盖项的应用返回 `None`。
+/// 用户在设置里为该应用指定的配置目录。每个应用都在 match 中显式映射，新增应用时漏写会编译不过。
 pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
     let settings = read_settings();
     let dir = match app {
         AppType::Claude => &settings.claude_config_dir,
+        AppType::ClaudeDesktop => &settings.claude_desktop_config_dir,
         AppType::Codex => &settings.codex_config_dir,
         AppType::Gemini => &settings.gemini_config_dir,
         AppType::GrokBuild => &settings.grok_config_dir,
@@ -1378,17 +1411,16 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::OpenClaw => &settings.openclaw_config_dir,
         AppType::Hermes => &settings.hermes_config_dir,
         AppType::Pi => &settings.pi_config_dir,
+        AppType::Mcode => &settings.mcode_config_dir,
+        AppType::Kimi => &settings.kimi_config_dir,
         AppType::Omp => &settings.omp_config_dir,
         AppType::Dsh => &settings.dsh_config_dir,
+        AppType::Agy => &settings.agy_config_dir,
+        AppType::Copilot => &settings.copilot_config_dir,
+        AppType::WorkBuddy => &settings.workbuddy_config_dir,
+        AppType::Codebuddy => &settings.codebuddy_config_dir,
         AppType::ZCode => &settings.zcode_config_dir,
-        AppType::ClaudeDesktop
-        | AppType::Qoder
-        | AppType::Mcode
-        | AppType::Kimi
-        | AppType::Agy
-        | AppType::Copilot
-        | AppType::Codebuddy
-        | AppType::WorkBuddy => return None,
+        AppType::Qoder => &settings.qoder_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1649,6 +1681,7 @@ mod tests {
         }
         let configured = AppSettings {
             claude_config_dir: Some("/custom/claude".into()),
+            claude_desktop_config_dir: Some("/custom/claude-desktop".into()),
             codex_config_dir: Some("/custom/codex".into()),
             gemini_config_dir: Some("/custom/gemini".into()),
             grok_config_dir: Some("/custom/grok".into()),
@@ -1656,8 +1689,16 @@ mod tests {
             openclaw_config_dir: Some("/custom/openclaw".into()),
             hermes_config_dir: Some("/custom/hermes".into()),
             pi_config_dir: Some("/custom/pi".into()),
+            mcode_config_dir: Some("/custom/mcode".into()),
+            kimi_config_dir: Some("/custom/kimi".into()),
             omp_config_dir: Some("/custom/omp".into()),
             dsh_config_dir: Some("/custom/dsh".into()),
+            agy_config_dir: Some("/custom/agy".into()),
+            copilot_config_dir: Some("/custom/copilot".into()),
+            workbuddy_config_dir: Some("/custom/workbuddy".into()),
+            codebuddy_config_dir: Some("/custom/codebuddy".into()),
+            zcode_config_dir: Some("/custom/zcode".into()),
+            qoder_config_dir: Some("/custom/qoder".into()),
             current_provider_claude: Some("local-provider".into()),
             webdav_sync: Some(WebDavSyncSettings::default()),
             s3_sync: Some(S3SyncSettings::default()),
@@ -1676,6 +1717,7 @@ mod tests {
         };
         for (app, name) in [
             (AppType::Claude, "claude"),
+            (AppType::ClaudeDesktop, "claude-desktop"),
             (AppType::Codex, "codex"),
             (AppType::Gemini, "gemini"),
             (AppType::GrokBuild, "grok"),
@@ -1683,8 +1725,16 @@ mod tests {
             (AppType::OpenClaw, "openclaw"),
             (AppType::Hermes, "hermes"),
             (AppType::Pi, "pi"),
+            (AppType::Mcode, "mcode"),
+            (AppType::Kimi, "kimi"),
             (AppType::Omp, "omp"),
             (AppType::Dsh, "dsh"),
+            (AppType::Agy, "agy"),
+            (AppType::Copilot, "copilot"),
+            (AppType::WorkBuddy, "workbuddy"),
+            (AppType::Codebuddy, "codebuddy"),
+            (AppType::ZCode, "zcode"),
+            (AppType::Qoder, "qoder"),
         ] {
             poison();
             assert_eq!(
@@ -1747,6 +1797,7 @@ mod tests {
     fn every_directory_override_is_trimmed_and_a_blank_one_is_cleared() {
         let keys = [
             "claudeConfigDir",
+            "claudeDesktopConfigDir",
             "codexConfigDir",
             "geminiConfigDir",
             "grokConfigDir",
@@ -1754,8 +1805,16 @@ mod tests {
             "openclawConfigDir",
             "hermesConfigDir",
             "piConfigDir",
+            "mcodeConfigDir",
+            "kimiConfigDir",
             "ompConfigDir",
             "dshConfigDir",
+            "agyConfigDir",
+            "copilotConfigDir",
+            "workbuddyConfigDir",
+            "codebuddyConfigDir",
+            "zcodeConfigDir",
+            "qoderConfigDir",
         ];
         for key in keys {
             let mut padded: AppSettings =

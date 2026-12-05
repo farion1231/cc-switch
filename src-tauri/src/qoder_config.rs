@@ -68,6 +68,11 @@ pub(crate) fn settings_write_lock(edition: QoderEdition) -> &'static Mutex<()> {
 }
 
 pub fn data_dir(edition: QoderEdition) -> PathBuf {
+    if edition == current_edition() {
+        if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Qoder) {
+            return dir;
+        }
+    }
     let (variable, directory) = match edition {
         QoderEdition::Cn => ("QODERCN_CONFIG_DIR", ".qoder-cn"),
         QoderEdition::Global => ("QODER_CONFIG_DIR", ".qoder"),
@@ -254,5 +259,24 @@ mod tests {
         assert_eq!(value["model"]["name"], "auto");
         assert_eq!(value["privacy"]["usageStatisticsEnabled"], true);
         assert_eq!(value["privacy"]["otherOption"], "keep");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_applies_only_to_current_edition() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+        let override_dir = dir.path().join("custom-qoder");
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.qoder_edition = Some(QoderEdition::Cn);
+        next.qoder_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(QoderEdition::Cn), override_dir);
+        assert_eq!(data_dir(QoderEdition::Global), dir.path().join(".qoder"));
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }
