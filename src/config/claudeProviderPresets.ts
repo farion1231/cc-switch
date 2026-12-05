@@ -3284,4 +3284,24 @@ export const providerPresets: ProviderPreset[] = [
     icon: "genesis",
     apiFormat: "openai_chat",
   },
+  {
+    name: "SplitSignal",
+    websiteUrl: "https://consumer.splitsignal.ai",
+    apiKeyUrl: "https://consumer.splitsignal.ai/#/keys",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://consumer.splitsignal.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "splitsignal-auto",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "splitsignal-light",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "splitsignal-medium",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "splitsignal-heavy",
+      },
+    },
+    modelsUrl: "https://consumer.splitsignal.ai/v1/models",
+    endpointCandidates: ["https://consumer.splitsignal.ai"],
+    category: "aggregator",
+    icon: "splitsignal",
+    iconColor: "#FF5A1F",
+  },
 ];
