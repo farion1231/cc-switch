@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { QoderEdition } from "@/config/qoder";
+import type { AppId } from "@/lib/api/types";
 import type { CredentialStatus } from "@/types/subscription";
 
 export type ManagedAuthProvider =
@@ -165,8 +167,9 @@ export async function agyAccountImportCurrent(): Promise<ManagedAuthAccount> {
   return invoke<ManagedAuthAccount>("agy_account_import_current");
 }
 
-/** WorkBuddy 桌面端这边的登录情况：在不在运行、有没有登录、认不认得出、收录过没有。 */
+/** WorkBuddy 桌面端这边的登录情况：有没有安装、在不在运行、有没有登录、认不认得出、收录过没有。 */
 export interface WorkBuddyLiveState {
+  installed?: boolean;
   running: boolean;
   signedIn: boolean;
   recognized: boolean;
@@ -175,6 +178,16 @@ export interface WorkBuddyLiveState {
   uncollectedLogin?: string | null;
   /** 最近一次「重新登录」的结果（后端会留一会儿，按 id 只提示一次） */
   reauth?: WorkBuddyReauthOutcome | null;
+}
+
+/** 授权中心探测到的本机已安装应用与 Qoder 已安装版本。 */
+export interface AuthCenterInstallStatus {
+  installedApps: AppId[];
+  qoderEditions: QoderEdition[];
+}
+
+export async function getAuthCenterInstallStatus(): Promise<AuthCenterInstallStatus> {
+  return invoke<AuthCenterInstallStatus>("get_auth_center_install_status");
 }
 
 /** 「重新登录」的结果：登回了原来的号（替换了它的快照），或登进了别的号（按普通收录处理）。 */

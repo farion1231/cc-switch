@@ -650,8 +650,27 @@ export const handlers = [
       error: null,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_auth_center_install_status`, () =>
+    success({
+      installedApps: [
+        "claude",
+        "claude-desktop",
+        "codex",
+        "grokbuild",
+        "kimi",
+        "dsh",
+        "agy",
+        "copilot",
+        "workbuddy",
+        "codebuddy",
+        "qoder",
+      ],
+      qoderEditions: ["global", "cn"],
+    }),
+  ),
   http.post(`${TAURI_ENDPOINT}/workbuddy_account_live_state`, () =>
     success({
+      installed: true,
       running: false,
       signedIn: false,
       recognized: false,

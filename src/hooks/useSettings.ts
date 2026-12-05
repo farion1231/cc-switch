@@ -9,7 +9,10 @@ import {
   useSettingsQuery,
   useSaveSettingsMutation,
 } from "@/lib/query";
-import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import {
+  AUTH_CENTER_INSTALL_STATUS_KEY,
+  CLAUDE_DESKTOP_STATUS_QUERY_KEY,
+} from "@/lib/query/queries";
 import { pluginKeys } from "@/hooks/usePlugins";
 import { qoderKeys } from "@/lib/api/qoder";
 import type { Settings } from "@/types";
@@ -503,6 +506,9 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
         if (invalidateSkillsAndSessions) {
           invalidate(["skills", "installed"]);
           invalidate(["sessions"]);
+        }
+        if (ALL_DIRECTORY_FIELDS.some(dirChanged)) {
+          invalidate(AUTH_CENTER_INSTALL_STATUS_KEY);
         }
         if (invalidations.length > 0) {
           await Promise.all(invalidations);

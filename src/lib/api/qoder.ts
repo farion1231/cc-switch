@@ -66,21 +66,39 @@ export const qoderKeys = {
     ["qoder", "login", edition, flowId] as const,
 };
 export const qoderApi = {
-  getAuthStatus: () => invoke<QoderAuthStatus>("get_qoder_auth_status"),
+  getAuthStatus: (edition?: QoderEdition) =>
+    invoke<QoderAuthStatus>(
+      "get_qoder_auth_status",
+      edition ? { edition } : undefined,
+    ),
   /** 收录 Qoder 当前登录的账号（只在用户点「收录」时调用） */
-  importCurrentAccount: () =>
-    invoke<QoderAuthStatus>("import_current_qoder_account"),
-  startLogin: (accountId?: string) =>
-    invoke<string>("start_qoder_login", { accountId: accountId ?? null }),
+  importCurrentAccount: (edition?: QoderEdition) =>
+    invoke<QoderAuthStatus>(
+      "import_current_qoder_account",
+      edition ? { edition } : undefined,
+    ),
+  startLogin: (accountId?: string, edition?: QoderEdition) =>
+    invoke<string>(
+      "start_qoder_login",
+      edition
+        ? { accountId: accountId ?? null, edition }
+        : { accountId: accountId ?? null },
+    ),
   pollLogin: (flowId: string) =>
     invoke<QoderLoginProgress>("poll_qoder_login", { flowId }),
   cancelLogin: (flowId: string) =>
     invoke<void>("cancel_qoder_login", { flowId }),
-  useAccount: (accountId: string) =>
-    invoke<QoderAuthStatus>("use_qoder_account", { accountId }),
+  useAccount: (accountId: string, edition?: QoderEdition) =>
+    invoke<QoderAuthStatus>(
+      "use_qoder_account",
+      edition ? { accountId, edition } : { accountId },
+    ),
   /** 只从 CC Switch 的账号列表里删掉，不会在 Qoder 里登出 */
-  deleteAccount: (accountId: string) =>
-    invoke<QoderAuthStatus>("delete_qoder_account", { accountId }),
+  deleteAccount: (accountId: string, edition?: QoderEdition) =>
+    invoke<QoderAuthStatus>(
+      "delete_qoder_account",
+      edition ? { accountId, edition } : { accountId },
+    ),
   /** 设为默认：自定义卡把 `model.name` 指到它的模型（不传 model 用它自己的默认模型），官方卡改成 auto */
   setDefaultModel: (providerId: string, model?: string) =>
     invoke<void>("set_qoder_default_model", {

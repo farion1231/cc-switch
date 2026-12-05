@@ -122,7 +122,7 @@ export function WorkBuddyAccountSection({
       toast.success(
         t("authCenter.workbuddy.preparedNewLogin", {
           defaultValue:
-            "已收录当前账号，WorkBuddy 打开后会停在登录页。登录另一个账号后回到这里点「添加账号」。",
+            "已收录当前账号，WorkBuddy 打开后会停在登录页。登录另一个账号后，它会自动出现在账号列表里。",
         }),
       );
       await refresh();
@@ -267,7 +267,15 @@ export function WorkBuddyAccountSection({
     };
   });
 
-  const liveNotice = live?.running ? (
+  const installed = live?.installed !== false;
+  const hasUnrecognized = Boolean(
+    installed && live?.signedIn && !live.recognized,
+  );
+  const hasUncollected = Boolean(
+    installed && live?.signedIn && live.recognized && !live.imported,
+  );
+
+  const liveNotice = !installed ? null : live?.running ? (
     <Notice
       tone="neutral"
       title={t("authCenter.workbuddy.runningTitle", {
@@ -279,7 +287,7 @@ export function WorkBuddyAccountSection({
           "切换账号或登录另一个账号前，请先完全退出 WorkBuddy（含菜单栏/托盘），否则它会把当前登录写回去。",
       })}
     </Notice>
-  ) : live?.signedIn && !live.recognized ? (
+  ) : hasUnrecognized ? (
     <Notice
       tone="warning"
       title={t("authCenter.workbuddy.unrecognizedTitle", {
@@ -291,12 +299,12 @@ export function WorkBuddyAccountSection({
           "登录文件的格式可能变了，暂时不能收录。在供应商列表切换到别的账号前会把它原样暂存。",
       })}
     </Notice>
-  ) : live?.signedIn && live.recognized && !live.imported ? (
+  ) : hasUncollected ? (
     <Notice
       tone="neutral"
       title={t("authCenter.workbuddy.notImportedTitle", {
         defaultValue: "WorkBuddy 当前登着 {{login}}，还没收录到这里。",
-        login: live.uncollectedLogin ?? "WorkBuddy",
+        login: live?.uncollectedLogin ?? "WorkBuddy",
       })}
       actions={
         <Button
@@ -306,7 +314,9 @@ export function WorkBuddyAccountSection({
           disabled={importMutation.isPending}
           onClick={() => importMutation.mutate()}
         >
-          {t("authCenter.workbuddy.importNow", { defaultValue: "收录" })}
+          {t("authCenter.workbuddy.importNow", {
+            defaultValue: "收录当前账号",
+          })}
         </Button>
       }
     />
@@ -360,7 +370,7 @@ export function WorkBuddyAccountSection({
         {addHint === "already"
           ? t("authCenter.workbuddy.alreadyBody", {
               defaultValue:
-                "要添加另一个账号：先完全退出 WorkBuddy，点「登录另一个账号」（CC Switch 只在本机让 WorkBuddy 停在登录页，不会在服务端登出当前账号），在 WorkBuddy 里登录另一个账号，再回来点「添加账号」。",
+                "要添加另一个账号：先完全退出 WorkBuddy，点「登录另一个账号」（CC Switch 只在本机让 WorkBuddy 停在登录页，不会在服务端登出当前账号），在 WorkBuddy 里登录另一个账号后，它会自动出现在账号列表里。",
             })
           : t("authCenter.workbuddy.signedOutBody", {
               defaultValue:
@@ -387,6 +397,7 @@ export function WorkBuddyAccountSection({
       })}
       onRetryStatus={() => void refresh()}
       notice={liveNotice}
+      hideEmpty={hasUncollected || hasUnrecognized}
       emptyText={t("authCenter.workbuddy.empty", {
         defaultValue:
           "还没有 WorkBuddy 账号。先在 WorkBuddy 里登录，再收录当前登录的账号。",

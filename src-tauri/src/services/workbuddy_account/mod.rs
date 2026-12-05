@@ -230,6 +230,7 @@ pub struct WorkBuddyAccountStatus {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkBuddyLiveState {
+    pub installed: bool,
     pub running: bool,
     /// 有 `.info` 且没有登出标记
     pub signed_in: bool,
@@ -328,11 +329,13 @@ enum LiveLogin {
 }
 
 pub type RunningCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+pub type InstalledCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
 pub struct WorkBuddyAccountManager {
     data_dir: PathBuf,
     paths: WorkBuddyPaths,
     running: RunningCheck,
+    installed: InstalledCheck,
     /// 账号表；同时充当所有改动（含写 WorkBuddy 的文件）的互斥锁
     store: Mutex<StoreFile>,
     /// 额度查询同一时间只开一条 WBIPC 会话
@@ -345,20 +348,31 @@ pub struct WorkBuddyAccountManager {
 
 impl WorkBuddyAccountManager {
     pub fn new(data_dir: PathBuf) -> Self {
-        Self::with_paths(
+        Self::with_checks(
             data_dir,
             WorkBuddyPaths::system(),
             Arc::new(workbuddy_running),
+            Arc::new(workbuddy_installed),
         )
     }
 
     pub fn with_paths(data_dir: PathBuf, paths: WorkBuddyPaths, running: RunningCheck) -> Self {
+        Self::with_checks(data_dir, paths, running, Arc::new(|| true))
+    }
+
+    pub fn with_checks(
+        data_dir: PathBuf,
+        paths: WorkBuddyPaths,
+        running: RunningCheck,
+        installed: InstalledCheck,
+    ) -> Self {
         let path = data_dir.join(STORE_FILENAME);
         let store = crate::config::load_json_or_set_aside(&path, "WorkBuddyAccount");
         Self {
             data_dir,
             paths,
             running,
+            installed,
             store: Mutex::new(store),
             quota_gate: tokio::sync::Mutex::new(()),
             reauth: Mutex::new(None),
@@ -376,24 +390,29 @@ impl WorkBuddyAccountManager {
     /// 的号不会被自动加回来。只写 CC Switch 自己的账号表，绝不碰 WorkBuddy 的凭据文件。
     pub fn status(&self) -> Result<WorkBuddyAccountStatus, AppError> {
         let mut store = self.lock();
-        let current = match self.read_live() {
-            Ok(LiveLogin::Known { bundle, identity }) => {
-                if let Some(pending) = self.take_settled_reauth(&bundle, &identity) {
-                    let account = self.settle_reauth(&mut store, pending, bundle, identity);
-                    self.persist(&store)?;
-                    Some(account.id)
-                } else {
-                    let (id, changed) = absorb_known(&mut store, bundle, identity, false, false);
-                    if changed {
+        let current = if !(self.installed)() {
+            None
+        } else {
+            match self.read_live() {
+                Ok(LiveLogin::Known { bundle, identity }) => {
+                    if let Some(pending) = self.take_settled_reauth(&bundle, &identity) {
+                        let account = self.settle_reauth(&mut store, pending, bundle, identity);
                         self.persist(&store)?;
+                        Some(account.id)
+                    } else {
+                        let (id, changed) =
+                            absorb_known(&mut store, bundle, identity, false, false);
+                        if changed {
+                            self.persist(&store)?;
+                        }
+                        id
                     }
-                    id
                 }
-            }
-            Ok(_) => None,
-            Err(error) => {
-                log::warn!("[WorkBuddyAccount] 读取 WorkBuddy 当前登录失败: {error}");
-                None
+                Ok(_) => None,
+                Err(error) => {
+                    log::warn!("[WorkBuddyAccount] 读取 WorkBuddy 当前登录失败: {error}");
+                    None
+                }
             }
         };
         Ok(WorkBuddyAccountStatus {
@@ -403,31 +422,36 @@ impl WorkBuddyAccountManager {
     }
 
     pub fn live_state(&self) -> WorkBuddyLiveState {
-        let running = (self.running)();
+        let installed = (self.installed)();
+        let running = installed && (self.running)();
         let mut store = self.lock();
-        let (signed_in, recognized, imported, uncollected_login) = match self.read_live() {
-            Ok(LiveLogin::Known { bundle, identity }) => {
-                // 等着重新登录时顺手收下新登录，好把结果告诉界面
-                if let Some(pending) = self.take_settled_reauth(&bundle, &identity) {
-                    self.settle_reauth(&mut store, pending, bundle, identity.clone());
-                    if let Err(error) = self.persist(&store) {
-                        log::warn!("[WorkBuddyAccount] 保存重新登录的账号失败: {error}");
+        let (signed_in, recognized, imported, uncollected_login) = if !installed {
+            (false, false, false, None)
+        } else {
+            match self.read_live() {
+                Ok(LiveLogin::Known { bundle, identity }) => {
+                    // 等着重新登录时顺手收下新登录，好把结果告诉界面
+                    if let Some(pending) = self.take_settled_reauth(&bundle, &identity) {
+                        self.settle_reauth(&mut store, pending, bundle, identity.clone());
+                        if let Err(error) = self.persist(&store) {
+                            log::warn!("[WorkBuddyAccount] 保存重新登录的账号失败: {error}");
+                        }
                     }
+                    let imported = store.accounts.contains_key(&identity.id);
+                    let label = identity
+                        .nickname
+                        .clone()
+                        .unwrap_or_else(|| identity.id.clone());
+                    (
+                        true,
+                        true,
+                        imported,
+                        if imported { None } else { Some(label) },
+                    )
                 }
-                let imported = store.accounts.contains_key(&identity.id);
-                let label = identity
-                    .nickname
-                    .clone()
-                    .unwrap_or_else(|| identity.id.clone());
-                (
-                    true,
-                    true,
-                    imported,
-                    if imported { None } else { Some(label) },
-                )
+                Ok(LiveLogin::Unrecognized(_)) => (true, false, false, None),
+                Ok(LiveLogin::None) | Err(_) => (false, false, false, None),
             }
-            Ok(LiveLogin::Unrecognized(_)) => (true, false, false, None),
-            Ok(LiveLogin::None) | Err(_) => (false, false, false, None),
         };
         let reauth = {
             let mut outcome = self.reauth_outcome.lock_recover();
@@ -440,6 +464,7 @@ impl WorkBuddyAccountManager {
             outcome.as_ref().map(|(_, outcome)| outcome.clone())
         };
         WorkBuddyLiveState {
+            installed,
             running,
             signed_in,
             recognized,
@@ -1124,6 +1149,181 @@ fn account_not_found(account_id: &str) -> AppError {
 /// macOS 上 WorkBuddy 的 bundle id。
 #[cfg(target_os = "macos")]
 const MAC_BUNDLE_ID: &str = "com.tencent.workbuddy.mac";
+
+/// Windows 卸载注册表里的 DisplayName 是否属于 WorkBuddy 桌面端（排除 WorkBuddy AI 等）。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn is_workbuddy_desktop_display_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.eq_ignore_ascii_case("workbuddy") {
+        return true;
+    }
+    let Some(rest) = trimmed
+        .get(..10)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("workbuddy "))
+        .map(|_| trimmed[10..].trim())
+    else {
+        return false;
+    };
+    if rest.is_empty() {
+        return false;
+    }
+    let version_part = rest
+        .strip_prefix('v')
+        .or_else(|| rest.strip_prefix('V'))
+        .unwrap_or(rest);
+    version_part.starts_with(|c: char| c.is_ascii_digit())
+}
+
+#[cfg(windows)]
+fn strip_wrapping_quotes(raw: &str) -> &str {
+    raw.trim().trim_matches('"').trim()
+}
+
+#[cfg(windows)]
+fn parse_display_icon_exe(raw: &str) -> Option<PathBuf> {
+    let trimmed = strip_wrapping_quotes(raw);
+    let path_str = match trimmed.rsplit_once(',') {
+        Some((head, idx))
+            if !idx.is_empty()
+                && idx
+                    .trim()
+                    .trim_start_matches('-')
+                    .chars()
+                    .all(|c| c.is_ascii_digit()) =>
+        {
+            strip_wrapping_quotes(head)
+        }
+        _ => trimmed,
+    };
+    if path_str.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(path_str);
+    let is_exe = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("workbuddy.exe"));
+    is_exe.then_some(path)
+}
+
+#[cfg(windows)]
+fn parse_uninstall_dir(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let exe_str = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split_once('"')?.0
+    } else {
+        trimmed.split_whitespace().next()?
+    };
+    Path::new(exe_str).parent().map(Path::to_path_buf)
+}
+
+/// 探测本机安装的 WorkBuddy 可执行文件（不把卸载后残留的 `~/.workbuddy` 或 `.info` 当成已安装）。
+pub fn detect_workbuddy_executable() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        use winreg::RegKey;
+
+        let roots = [
+            (
+                HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+            ),
+            (
+                HKEY_LOCAL_MACHINE,
+                r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+            ),
+            (
+                HKEY_LOCAL_MACHINE,
+                r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            ),
+        ];
+        for (hive, subkey) in roots {
+            let Ok(parent) = RegKey::predef(hive).open_subkey(subkey) else {
+                continue;
+            };
+            for name in parent.enum_keys().flatten() {
+                let Ok(item) = parent.open_subkey(&name) else {
+                    continue;
+                };
+                let Ok(display_name) = item.get_value::<String, _>("DisplayName") else {
+                    continue;
+                };
+                if !is_workbuddy_desktop_display_name(&display_name) {
+                    continue;
+                }
+                let mut candidates = Vec::new();
+                if let Ok(icon) = item.get_value::<String, _>("DisplayIcon") {
+                    if let Some(path) = parse_display_icon_exe(&icon) {
+                        candidates.push(path);
+                    }
+                }
+                if let Ok(loc) = item.get_value::<String, _>("InstallLocation") {
+                    let dir = strip_wrapping_quotes(&loc);
+                    if !dir.is_empty() {
+                        candidates.push(PathBuf::from(dir).join("WorkBuddy.exe"));
+                    }
+                }
+                if let Ok(uninst) = item.get_value::<String, _>("UninstallString") {
+                    if let Some(dir) = parse_uninstall_dir(&uninst) {
+                        candidates.push(dir.join("WorkBuddy.exe"));
+                    }
+                }
+                for candidate in candidates {
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+        let mut standard = Vec::new();
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            standard.push(
+                PathBuf::from(local)
+                    .join("Programs")
+                    .join("WorkBuddy")
+                    .join("WorkBuddy.exe"),
+            );
+        }
+        for env_var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(pf) = std::env::var_os(env_var).filter(|v| !v.is_empty()) {
+                standard.push(PathBuf::from(pf).join("WorkBuddy").join("WorkBuddy.exe"));
+            }
+        }
+        standard.into_iter().find(|exe| exe.is_file())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let bundles = [
+            PathBuf::from("/Applications/WorkBuddy.app"),
+            crate::config::get_home_dir()
+                .join("Applications")
+                .join("WorkBuddy.app"),
+        ];
+        bundles
+            .into_iter()
+            .find(|bundle| bundle.is_dir() && bundle.join("Contents").join("Info.plist").is_file())
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let home = crate::config::get_home_dir();
+        let bins = [
+            PathBuf::from("/opt/WorkBuddy/workbuddy"),
+            PathBuf::from("/usr/bin/workbuddy"),
+            PathBuf::from("/usr/local/bin/workbuddy"),
+            home.join(".local/bin/workbuddy"),
+        ];
+        bins.into_iter().find(|bin| bin.is_file())
+    }
+}
+
+/// WorkBuddy 桌面端是否仍安装在本机（不看卸载后残留的数据目录或 `.info` 凭据文件）。
+pub fn workbuddy_installed() -> bool {
+    detect_workbuddy_executable().is_some() || workbuddy_running()
+}
 
 /// WorkBuddy 有没有在运行。macOS 查 bundle id 和 `WorkBuddy.app` 里的进程（主进程叫
 /// `Electron`，只看进程名认不出来）；其他平台按进程名尽力而为。

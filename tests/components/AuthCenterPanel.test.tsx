@@ -1,16 +1,45 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthCenterPanel } from "@/components/settings/AuthCenterPanel";
+import type { AuthCenterInstallStatus } from "@/lib/api";
 import type { Settings } from "@/types";
 import { APP_IDS } from "@/config/appSpecs";
+
+const ALL_AUTH_APPS: AuthCenterInstallStatus = {
+  installedApps: [
+    "claude",
+    "claude-desktop",
+    "codex",
+    "grokbuild",
+    "kimi",
+    "dsh",
+    "agy",
+    "copilot",
+    "workbuddy",
+    "codebuddy",
+    "qoder",
+  ],
+  qoderEditions: ["global", "cn"],
+};
 
 const mocks = vi.hoisted(() => ({
   settings: undefined as Partial<Settings> | undefined,
   canSwitchAgy: true,
+  installStatus: undefined as AuthCenterInstallStatus | undefined,
+  installStatusPending: false,
+  installStatusError: false,
 }));
 
 vi.mock("@/lib/query", () => ({
   useSettingsQuery: () => ({ data: mocks.settings }),
+  useAuthCenterInstallStatusQuery: () => ({
+    data:
+      mocks.installStatusPending || mocks.installStatusError
+        ? undefined
+        : (mocks.installStatus ?? ALL_AUTH_APPS),
+    isPending: mocks.installStatusPending,
+    isError: mocks.installStatusError,
+  }),
 }));
 vi.mock("@/lib/authBinding", () => ({
   canSwitchAgyAccount: () => mocks.canSwitchAgy,
@@ -65,7 +94,19 @@ vi.mock("@/components/providers/DshAccount", () => ({
   ),
 }));
 vi.mock("@/components/providers/QoderAuthSection", () => ({
-  QoderAuthSection: () => <div data-testid="qoder" />,
+  QoderAuthSection: ({
+    helpSide,
+    installedEditions,
+  }: {
+    helpSide?: string;
+    installedEditions?: readonly string[];
+  }) => (
+    <div
+      data-testid="qoder"
+      data-help-side={helpSide}
+      data-editions={(installedEditions ?? []).join(",")}
+    />
+  ),
 }));
 
 let resizeCallbacks: Array<() => void> = [];
@@ -203,6 +244,9 @@ describe("AuthCenterPanel card order and visibility", () => {
   afterEach(() => {
     mocks.settings = undefined;
     mocks.canSwitchAgy = true;
+    mocks.installStatus = undefined;
+    mocks.installStatusPending = false;
+    mocks.installStatusError = false;
   });
 
   it("keeps the default order before the sidebar is customized", () => {
@@ -319,8 +363,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["agy", "bottom"],
       ["workbuddy", "bottom"],
       ["codebuddy", "bottom"],
-      // Qoder 的账号区没有帮助气泡，不接 helpSide
-      ["qoder", undefined],
+      ["qoder", "top"],
     ]);
 
     // 拖拽排序后：WorkBuddy 排在最前改为向下弹，Claude 排在最后改为向上弹
@@ -408,5 +451,57 @@ describe("AuthCenterPanel card order and visibility", () => {
     };
     rerender(<AuthCenterPanel />);
     expect(cardHelpSides()).toEqual([["workbuddy", "bottom"]]);
+  });
+
+  it("hides uninstalled apps even when visible in sidebar", () => {
+    mocks.installStatus = {
+      installedApps: ["claude", "qoder"],
+      qoderEditions: ["cn"],
+    };
+    render(<AuthCenterPanel />);
+    // claude（带动 claude_official、github_copilot、codex_oauth、xai_oauth）和 qoder（cn）
+    expect(cardOrder()).toEqual(["claude", "copilot", "codex", "xai", "qoder"]);
+    expect(screen.getByTestId("qoder")).toHaveAttribute("data-editions", "cn");
+  });
+
+  it("hides multi-app cards only when none of their visible apps are installed", () => {
+    mocks.installStatus = {
+      installedApps: ["grokbuild"],
+      qoderEditions: [],
+    };
+    const { rerender } = render(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual(["xai"]);
+
+    // Grok Build 被隐藏时，xai 也随之隐藏
+    mocks.settings = {
+      visibleApps: onlyVisibleApps("claude", "codex"),
+    };
+    rerender(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual([]);
+    expect(
+      screen.getByText("当前没有已安装的支持账号管理的应用。"),
+    ).toBeInTheDocument();
+  });
+
+  it("always shows pinned authScrollTarget even if uninstalled", () => {
+    mocks.installStatus = {
+      installedApps: [],
+      qoderEditions: [],
+    };
+    render(<AuthCenterPanel authScrollTarget="workbuddy_account" />);
+    expect(cardOrder()).toEqual(["workbuddy"]);
+  });
+
+  it("waits for install detection before rendering cards and falls back on error", () => {
+    mocks.installStatusPending = true;
+    const { rerender } = render(<AuthCenterPanel />);
+    expect(cardOrder()).toEqual([]);
+    expect(screen.getByText("正在加载账号…")).toBeInTheDocument();
+
+    mocks.installStatusPending = false;
+    mocks.installStatusError = true;
+    rerender(<AuthCenterPanel />);
+    expect(cardOrder()).toContain("workbuddy");
+    expect(cardOrder()).toContain("qoder");
   });
 });

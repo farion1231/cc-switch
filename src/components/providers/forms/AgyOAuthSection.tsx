@@ -281,9 +281,10 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
       })}
       onRetryStatus={() => void refetchStatus()}
       notice={notice}
+      hideEmpty={Boolean(uncollectedLogin)}
       emptyText={t("authCenter.agy.empty", {
         defaultValue:
-          "还没有 Antigravity 账号。点「添加账号」在 agy 里登录，或收录 Antigravity 当前登录的号。",
+          "还没有 Antigravity 账号。点「添加账号」登录，或收录 Antigravity 当前登录的号。",
       })}
       onAdd={addAccount}
       defaultLabel={t("authCenter.inUseBy", {

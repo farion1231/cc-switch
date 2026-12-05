@@ -86,7 +86,8 @@ const account = (id: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const live = (patch: Record<string, boolean> = {}) => ({
+const live = (patch: Record<string, boolean | string | null> = {}) => ({
+  installed: true,
   running: false,
   signedIn: true,
   recognized: true,
@@ -315,6 +316,51 @@ describe("WorkBuddyAccountSection", () => {
     renderWithClient(<WorkBuddyAccountSection />);
 
     expect(await screen.findByText("WorkBuddy 正在运行")).toBeInTheDocument();
+  });
+
+  it("ignores stale credential notice when WorkBuddy is not installed", async () => {
+    mocks.useManagedAuth.mockReturnValue(baseAuth());
+    mocks.liveState.mockResolvedValue(
+      live({
+        installed: false,
+        running: false,
+        signedIn: true,
+        recognized: true,
+        imported: false,
+        uncollectedLogin: "ea095bc4-5e3b-4bea-b67e-6591f943ffaa",
+      }),
+    );
+    renderWithClient(<WorkBuddyAccountSection />);
+
+    expect(
+      await screen.findByText(
+        "还没有 WorkBuddy 账号。先在 WorkBuddy 里登录，再收录当前登录的账号。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/ea095bc4/)).not.toBeInTheDocument();
+  });
+
+  it("hides contradictory empty-state text when an uncollected login notice is shown", async () => {
+    mocks.useManagedAuth.mockReturnValue(baseAuth());
+    mocks.liveState.mockResolvedValue(
+      live({
+        installed: true,
+        signedIn: true,
+        recognized: true,
+        imported: false,
+        uncollectedLogin: "alice",
+      }),
+    );
+    renderWithClient(<WorkBuddyAccountSection />);
+
+    expect(
+      await screen.findByText("WorkBuddy 当前登着 alice，还没收录到这里。"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "还没有 WorkBuddy 账号。先在 WorkBuddy 里登录，再收录当前登录的账号。",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   describe("sign in again", () => {

@@ -97,6 +97,8 @@ interface ManagedAccountsGroupProps {
   notice?: React.ReactNode;
   /** 不能登录的原因（Claude 官方账号：配置目录在 WSL 里）：「添加账号」「重新登录」置灰，原因显示在标题行下面 */
   loginDisabledReason?: string;
+  /** 已有顶部未收录 / 异常提示时隐藏空状态，避免和提示互相矛盾 */
+  hideEmpty?: boolean;
   emptyText: string;
   /** 标题行的「添加账号」，有没有账号都在（Copilot 先打开部署类型选择） */
   onAdd: () => void;
@@ -142,6 +144,7 @@ export function ManagedAccountsGroup({
   onRetryStatus,
   notice,
   loginDisabledReason,
+  hideEmpty = false,
   emptyText,
   onAdd,
   chooser,
@@ -297,7 +300,8 @@ export function ManagedAccountsGroup({
   };
 
   const ready = status === "ready";
-  const showEmpty = ready && accounts.length === 0 && !busy && !chooser;
+  const showEmpty =
+    ready && accounts.length === 0 && !busy && !chooser && !hideEmpty;
 
   return (
     <section

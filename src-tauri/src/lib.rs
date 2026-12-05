@@ -1940,6 +1940,7 @@ pub fn run() {
             // Window theme control
             commands::set_window_theme,
             // Generic managed auth commands
+            commands::get_auth_center_install_status,
             commands::auth_start_login,
             commands::auth_poll_for_account,
             commands::auth_cancel_login,

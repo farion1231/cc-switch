@@ -1343,3 +1343,41 @@ fn an_unreadable_account_file_is_kept_instead_of_overwritten() {
         "the unreadable account file was overwritten"
     );
 }
+
+#[test]
+fn uninstalled_workbuddy_ignores_leftover_credential_files() {
+    let fixture = Fixture::new();
+    fixture.sign_in("ea095bc4-5e3b-4bea-b67e-6591f943ffaa", 0);
+    fixture.write_profile("ea095bc4-5e3b-4bea-b67e-6591f943ffaa", "alice", "pro");
+
+    let manager = WorkBuddyAccountManager::with_checks(
+        fixture.data_dir.clone(),
+        fixture.paths.clone(),
+        Arc::new(|| false),
+        Arc::new(|| false),
+    );
+
+    let live = manager.live_state();
+    assert!(!live.installed);
+    assert!(!live.running);
+    assert!(!live.signed_in);
+    assert!(!live.recognized);
+    assert!(!live.imported);
+    assert_eq!(live.uncollected_login, None);
+
+    let status = manager.status().unwrap();
+    assert!(status.accounts.is_empty());
+    assert_eq!(status.current_account_id, None);
+}
+
+#[test]
+fn workbuddy_display_name_matching_excludes_workbuddy_ai() {
+    assert!(is_workbuddy_desktop_display_name("WorkBuddy"));
+    assert!(is_workbuddy_desktop_display_name("workbuddy"));
+    assert!(is_workbuddy_desktop_display_name("WorkBuddy 1.4.2"));
+    assert!(is_workbuddy_desktop_display_name("WorkBuddy v2.0.1"));
+    assert!(!is_workbuddy_desktop_display_name("WorkBuddy AI"));
+    assert!(!is_workbuddy_desktop_display_name("WorkBuddy AI 1.0"));
+    assert!(!is_workbuddy_desktop_display_name("CodeBuddy"));
+    assert!(!is_workbuddy_desktop_display_name(""));
+}

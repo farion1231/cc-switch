@@ -66,6 +66,10 @@ vi.mock("@/components/providers/DshAccount", () => ({
   DshAccountLogin: () => <div />,
 }));
 
+vi.mock("@/components/providers/QoderAuthSection", () => ({
+  QoderAuthSection: () => <div />,
+}));
+
 describe("CodexOAuthSection", () => {
   let scrollIntoViewDescriptor: PropertyDescriptor | undefined;
 
@@ -146,18 +150,20 @@ describe("CodexOAuthSection", () => {
     expect(screen.queryByTestId("account-quota")).not.toBeInTheDocument();
   });
 
-  it("renders account quota in Auth Center", () => {
+  it("renders account quota in Auth Center", async () => {
     render(
       <QueryClientProvider client={createTestQueryClient()}>
         <AuthCenterPanel />
       </QueryClientProvider>,
     );
 
+    const quotas = await screen.findAllByTestId("account-quota");
     expect(mocks.renderAccountQuota).toHaveBeenCalledWith("account-1");
     expect(mocks.renderAccountQuota).toHaveBeenCalledWith("account-2");
-    expect(
-      screen.getAllByTestId("account-quota").map((quota) => quota.textContent),
-    ).toEqual(["account-1", "account-2"]);
+    expect(quotas.map((quota) => quota.textContent)).toEqual([
+      "account-1",
+      "account-2",
+    ]);
   });
 
   it("shows how many providers use each account", () => {

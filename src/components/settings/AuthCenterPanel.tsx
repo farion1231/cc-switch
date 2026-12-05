@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Loader2 } from "lucide-react";
 import { CopilotAuthSection } from "@/components/providers/forms/CopilotAuthSection";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
 import { XaiOAuthSection } from "@/components/providers/forms/XaiOAuthSection";
@@ -12,12 +13,13 @@ import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAcc
 import { QoderAuthSection } from "@/components/providers/QoderAuthSection";
 import { canSwitchAgyAccount } from "@/lib/authBinding";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
-import type { AuthCenterTarget } from "@/lib/api";
+import type { AuthCenterInstallStatus, AuthCenterTarget } from "@/lib/api";
+import type { QoderEdition } from "@/config/qoder";
 import { ToggleCard } from "@/components/settings/auth/ToggleCard";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
 import type { AppId } from "@/lib/api/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
-import { useSettingsQuery } from "@/lib/query";
+import { useAuthCenterInstallStatusQuery, useSettingsQuery } from "@/lib/query";
 
 interface AuthCenterPanelProps {
   authScrollTarget?: AuthCenterTarget | null;
@@ -68,14 +70,19 @@ function findScrollContainer(element: HTMLElement): HTMLElement | null {
 
 type HelpSide = "top" | "bottom";
 
+interface AuthCardRenderContext {
+  helpSide: HelpSide;
+  qoderEditions?: readonly QoderEdition[];
+}
+
 interface AuthCard {
   target: AuthCenterTarget;
   /**
-   * 用到这个账号的应用。卡片排在其中侧栏最靠前的那个的位置；全部隐藏了才隐藏卡片
+   * 用到这个账号的应用。卡片排在其中侧栏最靠前的那个的位置；全部隐藏或全部未安装时才隐藏卡片
    * （Copilot、ChatGPT、xAI 也能在 Claude Code 等应用里当供应商用，只看一个应用会把还在用的卡藏掉）。
    */
   apps: readonly AppId[];
-  render: (helpSide: HelpSide) => ReactNode;
+  render: (ctx: AuthCardRenderContext) => ReactNode;
   available?: () => boolean;
 }
 
@@ -84,64 +91,71 @@ const AUTH_CARDS: readonly AuthCard[] = [
   {
     target: "claude_official",
     apps: ["claude"],
-    render: (helpSide) => <ClaudeOfficialSection helpSide={helpSide} />,
+    render: ({ helpSide }) => <ClaudeOfficialSection helpSide={helpSide} />,
   },
   {
     target: "github_copilot",
     apps: ["copilot", "claude", "claude-desktop", "codex"],
-    render: (helpSide) => <CopilotAuthSection helpSide={helpSide} />,
+    render: ({ helpSide }) => <CopilotAuthSection helpSide={helpSide} />,
   },
   {
     target: "codex_oauth",
     apps: ["codex", "claude", "claude-desktop"],
-    render: (helpSide) => (
+    render: ({ helpSide }) => (
       <CodexOAuthSection showAccountQuota helpSide={helpSide} />
     ),
   },
   {
     target: "xai_oauth",
     apps: ["grokbuild", "claude", "claude-desktop", "codex"],
-    render: (helpSide) => <XaiOAuthSection mode="manage" helpSide={helpSide} />,
+    render: ({ helpSide }) => (
+      <XaiOAuthSection mode="manage" helpSide={helpSide} />
+    ),
   },
   {
     target: "kimi_oauth",
     apps: ["kimi"],
-    render: (helpSide) => <KimiAccountLogin helpSide={helpSide} />,
+    render: ({ helpSide }) => <KimiAccountLogin helpSide={helpSide} />,
   },
   {
     target: "dsh_account",
     apps: ["dsh"],
-    render: (helpSide) => <DshAccountLogin helpSide={helpSide} />,
+    render: ({ helpSide }) => <DshAccountLogin helpSide={helpSide} />,
   },
   {
     target: "agy_oauth",
     apps: ["agy"],
-    render: (helpSide) => <AgyOAuthSection helpSide={helpSide} />,
+    render: ({ helpSide }) => <AgyOAuthSection helpSide={helpSide} />,
     available: canSwitchAgyAccount,
   },
   {
     target: "workbuddy_account",
     apps: ["workbuddy"],
-    render: (helpSide) => <WorkBuddyAccountSection helpSide={helpSide} />,
+    render: ({ helpSide }) => <WorkBuddyAccountSection helpSide={helpSide} />,
   },
   {
     target: "codebuddy_oauth",
     apps: ["codebuddy"],
-    render: (helpSide) => <CodebuddyAccountSection helpSide={helpSide} />,
+    render: ({ helpSide }) => <CodebuddyAccountSection helpSide={helpSide} />,
   },
   {
     target: "qoder_oauth",
     apps: ["qoder"],
-    render: () => <QoderAuthSection />,
+    render: ({ helpSide, qoderEditions }) => (
+      <QoderAuthSection helpSide={helpSide} installedEditions={qoderEditions} />
+    ),
   },
 ];
 
 /**
- * 跟侧栏走：按「应用」页拖出来的顺序排，对应的应用全部隐藏的卡片不显示。
- * 要定位的那张（供应商表单里点「管理账号」进来）总是显示，免得跳过去扑空。
+ * 跟侧栏走：按「应用」页拖出来的顺序排，对应的应用全部隐藏或全部未安装时隐藏卡片。
+ * 探测完成前只渲染要定位的那张（若有），避免未安装应用闪现并触发多余查询；
+ * 探测失败时回退到只按侧栏可见性过滤。
  */
 function useOrderedAuthCards(
   pinned: AuthCenterTarget | null | undefined,
+  installStatus: AuthCenterInstallStatus | undefined,
+  isInstallStatusPending: boolean,
 ): AuthCard[] {
   const { data: settings } = useSettingsQuery();
   const appOrder = settings?.appOrder;
@@ -151,9 +165,24 @@ function useOrderedAuthCards(
     const rank = new Map(orderAppIds(appOrder).map((app, i) => [app, i]));
     const position = (apps: readonly AppId[]) =>
       Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
+
+    if (isInstallStatusPending && !installStatus) {
+      if (!pinned) return [];
+      return AUTH_CARDS.filter(
+        (card) =>
+          card.target === pinned && (!card.available || card.available()),
+      );
+    }
+
+    const installedSet = installStatus
+      ? new Set<string>(installStatus.installedApps)
+      : null;
+
     return AUTH_CARDS.flatMap((card) => {
       if (card.available && !card.available()) return [];
-      const shownApps = card.apps.filter((app) => visible[app]);
+      const shownApps = card.apps.filter(
+        (app) => visible[app] && (!installedSet || installedSet.has(app)),
+      );
       if (shownApps.length === 0 && card.target !== pinned) return [];
       return [
         {
@@ -164,7 +193,7 @@ function useOrderedAuthCards(
     })
       .sort((a, b) => a.position - b.position)
       .map(({ card }) => card);
-  }, [appOrder, visibleApps, pinned]);
+  }, [appOrder, visibleApps, pinned, installStatus, isInstallStatusPending]);
 }
 
 /**
@@ -181,7 +210,15 @@ export function AuthCenterPanel({
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const sectionRefs = useRef(new Map<AuthCenterTarget, HTMLDivElement>());
-  const cards = useOrderedAuthCards(authScrollTarget);
+  const installStatusQuery = useAuthCenterInstallStatusQuery();
+  const installStatus = installStatusQuery.data;
+  const isInstallStatusPending =
+    installStatusQuery.isPending && !installStatusQuery.isError;
+  const cards = useOrderedAuthCards(
+    authScrollTarget,
+    installStatus,
+    isInstallStatusPending,
+  );
 
   useEffect(() => {
     if (!authScrollTarget) return;
@@ -282,10 +319,26 @@ export function AuthCenterPanel({
               else sectionRefs.current.delete(card.target);
             }}
           >
-            {card.render(helpSide)}
+            {card.render({
+              helpSide,
+              qoderEditions: installStatus?.qoderEditions,
+            })}
           </div>
         );
       })}
+      {isInstallStatusPending && cards.length === 0 && (
+        <div className="flex items-center gap-2 rounded-panel border border-border bg-surface px-4 py-3.5 text-caption text-fg-2">
+          <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
+          {t("authCenter.statusLoading", { defaultValue: "正在加载账号…" })}
+        </div>
+      )}
+      {!isInstallStatusPending && cards.length === 0 && (
+        <div className="rounded-panel border border-border bg-surface px-4 py-3.5 text-caption text-fg-2">
+          {t("authCenter.noInstalledApps", {
+            defaultValue: "当前没有已安装的支持账号管理的应用。",
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -86,6 +86,101 @@ pub struct ManagedAuthDeviceCodeResponse {
     pub login_surface: Option<String>,
 }
 
+/// 授权中心本机安装探测结果：只列本机实际安装的应用及 Qoder 已安装的版本，
+/// 用于隐藏未安装应用、并让 Qoder 按实际安装的版本对齐登入点。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthCenterInstallStatus {
+    pub installed_apps: Vec<String>,
+    pub qoder_editions: Vec<crate::qoder_config::QoderEdition>,
+}
+
+#[tauri::command]
+pub async fn get_auth_center_install_status() -> Result<AuthCenterInstallStatus, String> {
+    use crate::qoder_config::QoderEdition;
+
+    const CLI_TOOLS: [&str; 10] = [
+        "claude",
+        "codex",
+        "grok",
+        "kimi",
+        "dsh",
+        "agy",
+        "copilot",
+        "codebuddy",
+        "qoder",
+        "qodercn",
+    ];
+
+    let cli_tasks = CLI_TOOLS.into_iter().map(|tool| async move {
+        let installed =
+            tokio::task::spawn_blocking(move || super::misc::is_tool_installed_locally(tool))
+                .await
+                .unwrap_or(false);
+        (tool, installed)
+    });
+
+    let claude_desktop_task =
+        tokio::task::spawn_blocking(crate::claude_desktop_config::is_installed);
+    let agy_desktop_task =
+        tokio::task::spawn_blocking(|| crate::agy_config::desktop_status().installed);
+    let workbuddy_task =
+        tokio::task::spawn_blocking(crate::services::workbuddy_account::workbuddy_installed);
+
+    let (cli_results, claude_desktop, agy_desktop, workbuddy) = tokio::join!(
+        futures::future::join_all(cli_tasks),
+        claude_desktop_task,
+        agy_desktop_task,
+        workbuddy_task,
+    );
+
+    let has_tool = |id: &str| {
+        cli_results
+            .iter()
+            .any(|(tool, installed)| *tool == id && *installed)
+    };
+
+    let mut installed_apps = Vec::new();
+    for (tool, app_id) in [
+        ("claude", "claude"),
+        ("codex", "codex"),
+        ("grok", "grokbuild"),
+        ("kimi", "kimi"),
+        ("dsh", "dsh"),
+        ("copilot", "copilot"),
+        ("codebuddy", "codebuddy"),
+    ] {
+        if has_tool(tool) {
+            installed_apps.push(app_id.to_string());
+        }
+    }
+    if claude_desktop.unwrap_or(false) {
+        installed_apps.push("claude-desktop".to_string());
+    }
+    if has_tool("agy") || agy_desktop.unwrap_or(false) {
+        installed_apps.push("agy".to_string());
+    }
+    if workbuddy.unwrap_or(false) {
+        installed_apps.push("workbuddy".to_string());
+    }
+
+    let mut qoder_editions = Vec::new();
+    if has_tool("qoder") {
+        qoder_editions.push(QoderEdition::Global);
+    }
+    if has_tool("qodercn") {
+        qoder_editions.push(QoderEdition::Cn);
+    }
+    if !qoder_editions.is_empty() {
+        installed_apps.push("qoder".to_string());
+    }
+
+    Ok(AuthCenterInstallStatus {
+        installed_apps,
+        qoder_editions,
+    })
+}
+
 fn ensure_auth_provider(auth_provider: &str) -> Result<&'static str, String> {
     match auth_provider {
         AUTH_PROVIDER_GITHUB_COPILOT => Ok(AUTH_PROVIDER_GITHUB_COPILOT),

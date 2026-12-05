@@ -105,15 +105,10 @@ fn open_workbuddy() -> Result<(), String> {
             return Ok(());
         }
     }
-    // 推断的安装位置（未实测）：%LOCALAPPDATA%\Programs\WorkBuddy\WorkBuddy.exe
     #[cfg(windows)]
     {
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            let exe = std::path::PathBuf::from(local)
-                .join("Programs")
-                .join("WorkBuddy")
-                .join("WorkBuddy.exe");
-            if exe.exists() && std::process::Command::new(&exe).spawn().is_ok() {
+        if let Some(exe) = crate::services::workbuddy_account::detect_workbuddy_executable() {
+            if std::process::Command::new(&exe).spawn().is_ok() {
                 return Ok(());
             }
         }

@@ -15,6 +15,7 @@ vi.mock("@/lib/clipboard", () => ({ copyText: mocks.copy }));
 // The backend serves whichever edition settings select; each edition keeps its
 // own saved accounts, so the fixtures hold one auth state per edition.
 let active: QoderEdition = "cn";
+let installedQoderEditions: QoderEdition[] = ["cn"];
 let authState: Record<QoderEdition, QoderAuthStatus>;
 let loginProgress: Record<QoderEdition, QoderLoginProgress>;
 
@@ -26,8 +27,12 @@ const otherEdition = (edition: QoderEdition): QoderEdition =>
  * Mount the Authorization Center with only Qoder visible in the sidebar, so the
  * other services' cards stay out of the way.
  */
-function mount(edition: QoderEdition = "cn") {
+function mount(
+  edition: QoderEdition = "cn",
+  editionsToInstall: QoderEdition[] = [edition],
+) {
   active = edition;
+  installedQoderEditions = editionsToInstall;
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -101,15 +106,16 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(
       async (command: string, args: Record<string, unknown> = {}) => {
-        // Qoder is one app: the backend picks the edition, the UI never sends it.
-        if (command.includes("qoder")) {
-          expect(args).not.toHaveProperty("app");
-          expect(args).not.toHaveProperty("edition");
+        const edition = (args.edition as QoderEdition | undefined) ?? active;
+        if (command === "get_auth_center_install_status") {
+          return {
+            installedApps: installedQoderEditions.length > 0 ? ["qoder"] : [],
+            qoderEditions: installedQoderEditions,
+          };
         }
-        const edition = active;
         if (command === "get_settings")
           return {
-            qoderEdition: edition,
+            qoderEdition: active,
             visibleApps: Object.fromEntries(
               APP_IDS.map((app) => [app, app === "qoder"]),
             ),
@@ -175,8 +181,12 @@ beforeEach(() => {
           return structuredClone(authState[edition]);
         }
         if (command === "start_qoder_login") return `${edition}-login`;
-        if (command === "poll_qoder_login")
-          return structuredClone(loginProgress[edition]);
+        if (command === "poll_qoder_login") {
+          const flowEdition = String(args.flowId ?? "").startsWith("global-")
+            ? "global"
+            : "cn";
+          return structuredClone(loginProgress[flowEdition]);
+        }
         if (command === "cancel_qoder_login" || command === "open_external")
           return;
         throw new Error(
@@ -204,6 +214,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("start_qoder_login", {
           accountId: null,
+          edition,
         }),
       );
       await waitFor(() =>
@@ -246,6 +257,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("use_qoder_account", {
           accountId: "new-account",
+          edition,
         }),
       );
       await screen.findByText("qoder.currentAccount");
@@ -334,6 +346,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("use_qoder_account", {
           accountId: "mine",
+          edition,
         }),
       );
       expect(authState[other].currentAccountId).toBeUndefined();
@@ -368,7 +381,12 @@ describe("Qoder accounts in the Authorization Center", () => {
       screen.getByRole("button", { name: "qoder.collectAccount" }),
     );
     await waitFor(() =>
-      expect(mocks.invoke).toHaveBeenCalledWith("import_current_qoder_account"),
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        "import_current_qoder_account",
+        {
+          edition: "cn",
+        },
+      ),
     );
     expect(await screen.findByText("Native login")).toBeInTheDocument();
     expect(
@@ -417,6 +435,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("start_qoder_login", {
           accountId: "saved",
+          edition,
         }),
       );
       authState[edition].accounts![1].plan = "Pro";
@@ -503,6 +522,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("start_qoder_login", {
           accountId: null,
+          edition,
         }),
       );
       authState[edition].accounts!.push({
@@ -558,6 +578,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("delete_qoder_account", {
           accountId: "saved",
+          edition,
         }),
       );
       await waitFor(() =>
@@ -740,13 +761,14 @@ describe("Qoder accounts in the Authorization Center", () => {
     ).toBeEnabled();
   });
 
-  it("requires the selected edition to be installed before starting browser login", async () => {
+  it("disables browser login without showing an Apps-page install notice when status says not installed", async () => {
     authState.cn.installed = false;
     mount("cn");
+    expect(await screen.findByText("qoder.signedOut")).toBeInTheDocument();
     expect(
-      await screen.findByText("qoder.loginInstallRequired"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("common.notInstalled")).toBeInTheDocument();
+      screen.queryByText("qoder.loginInstallRequired"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("common.notInstalled")).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "qoder.loginWithBrowser" }),
     ).toBeDisabled();
@@ -754,6 +776,84 @@ describe("Qoder accounts in the Authorization Center", () => {
       "start_qoder_login",
       expect.anything(),
     );
+  });
+
+  it("targets the actually installed Qoder edition even when settings selects the other edition", async () => {
+    loginProgress.global = {
+      complete: false,
+      authUrl: "https://qoder.com/login?code=fixture",
+    };
+    const user = userEvent.setup();
+    // 设置里是国内版，但本机只装了国际版
+    mount("cn", ["global"]);
+    expect(await screen.findByText("qoder.signedOut")).toBeInTheDocument();
+    expect(mocks.invoke).toHaveBeenCalledWith("get_qoder_auth_status", {
+      edition: "global",
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "qoder.loginWithBrowser" }),
+    );
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("start_qoder_login", {
+        accountId: null,
+        edition: "global",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("open_external", {
+        url: "https://qoder.com/login?code=fixture",
+      }),
+    );
+  });
+
+  it("targets CN edition when settings selects global but only CN is installed", async () => {
+    loginProgress.cn = {
+      complete: false,
+      authUrl: "https://qoder.com.cn/login?code=fixture",
+    };
+    const user = userEvent.setup();
+    mount("global", ["cn"]);
+    expect(await screen.findByText("qoder.signedOut")).toBeInTheDocument();
+    expect(mocks.invoke).toHaveBeenCalledWith("get_qoder_auth_status", {
+      edition: "cn",
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "qoder.loginWithBrowser" }),
+    );
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("start_qoder_login", {
+        accountId: null,
+        edition: "cn",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("open_external", {
+        url: "https://qoder.com.cn/login?code=fixture",
+      }),
+    );
+  });
+
+  it("lets users switch between both Qoder editions in Auth Center when both are installed", async () => {
+    savedAccounts("cn");
+    authState.global = {
+      installed: true,
+      loggedIn: true,
+      accounts: [
+        { id: "global-acc", username: "Global account", isCurrent: true },
+      ],
+    };
+    const user = userEvent.setup();
+    mount("cn", ["global", "cn"]);
+    expect(await screen.findByText("Existing account")).toBeInTheDocument();
+    expect(screen.queryByText("Global account")).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "qoder.globalEdition" }),
+    );
+    expect(await screen.findByText("Global account")).toBeInTheDocument();
+    expect(screen.queryByText("Existing account")).not.toBeInTheDocument();
   });
 
   it("shows a status error with a retry", async () => {
