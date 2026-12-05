@@ -204,7 +204,7 @@ fn parse_provider_deeplink(
     let usage_auto_interval = params
         .get("usageAutoInterval")
         .and_then(|v| v.parse::<u64>().ok());
-    let model_meta = parse_link_model_meta(&params)?;
+    let model_meta = parse_link_model_meta(params)?;
 
     let request = DeepLinkImportRequest {
         version,
@@ -292,9 +292,9 @@ fn parse_link_model_meta(params: &HashMap<String, String>) -> Result<LinkModelMe
     }
     let reasoning = match params.get("reasoning").map(|v| v.trim()) {
         None | Some("") => false,
-        Some(value) => value.parse::<bool>().map_err(|_| {
-            AppError::InvalidInput("'reasoning' must be true or false".to_string())
-        })?,
+        Some(value) => value
+            .parse::<bool>()
+            .map_err(|_| AppError::InvalidInput("'reasoning' must be true or false".to_string()))?,
     };
     Ok(LinkModelMeta {
         context_window: parse_link_model_tokens(params, "contextWindow")?,

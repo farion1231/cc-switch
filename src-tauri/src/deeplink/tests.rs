@@ -2000,7 +2000,8 @@ fn copilot_inline_links_keep_credentials_and_all_model_ids_after_preview() {
 // Model capabilities on provider links
 // =============================================================================
 
-const CAPS: &str = "&contextWindow=262144&maxOutputTokens=32768&inputModalities=text%2Cimage&reasoning=true";
+const CAPS: &str =
+    "&contextWindow=262144&maxOutputTokens=32768&inputModalities=text%2Cimage&reasoning=true";
 
 fn settings_with_caps(app: &str, caps: &str) -> serde_json::Value {
     let url = format!("{}{caps}", provider_link(app, None));
@@ -2024,7 +2025,8 @@ fn only_model(settings: &serde_json::Value) -> serde_json::Value {
 
 #[test]
 fn provider_link_parses_model_capabilities() {
-    let request = parse_deeplink_url(&format!("{}{CAPS}", provider_link("opencode", None))).unwrap();
+    let request =
+        parse_deeplink_url(&format!("{}{CAPS}", provider_link("opencode", None))).unwrap();
     let meta = &request.model_meta;
     assert_eq!(meta.context_window, Some(262_144));
     assert_eq!(meta.max_output_tokens, Some(32_768));
@@ -2062,7 +2064,10 @@ fn provider_link_rejects_bad_model_capabilities() {
 #[test]
 fn model_capabilities_reach_each_apps_native_fields() {
     let opencode = only_model(&settings_with_caps("opencode", CAPS));
-    assert_eq!(opencode["limit"], json!({ "context": 262144, "output": 32768 }));
+    assert_eq!(
+        opencode["limit"],
+        json!({ "context": 262144, "output": 32768 })
+    );
     assert_eq!(
         opencode["modalities"],
         json!({ "input": ["text", "image"], "output": ["text"] })
@@ -2072,7 +2077,11 @@ fn model_capabilities_reach_each_apps_native_fields() {
     for app in ["mcode", "dsh"] {
         let entry = only_model(&settings_with_caps(app, CAPS));
         assert_eq!(entry["limit"]["context"], json!(262144), "{app}");
-        assert_eq!(entry["modalities"]["input"], json!(["text", "image"]), "{app}");
+        assert_eq!(
+            entry["modalities"]["input"],
+            json!(["text", "image"]),
+            "{app}"
+        );
         assert_eq!(entry["reasoning"], json!(true), "{app}");
     }
 
@@ -2101,7 +2110,10 @@ fn model_capabilities_reach_each_apps_native_fields() {
 
     let kimi = only_model(&settings_with_caps("kimi", CAPS));
     assert_eq!(kimi["max_context_size"], json!(262144));
-    assert_eq!(kimi["capabilities"], json!(["tool_use", "image_in", "thinking"]));
+    assert_eq!(
+        kimi["capabilities"],
+        json!(["tool_use", "image_in", "thinking"])
+    );
 
     let copilot = only_model(&settings_with_caps("copilot", CAPS));
     assert_eq!(copilot["maxContextWindowTokens"], json!(262144));
