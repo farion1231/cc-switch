@@ -492,7 +492,7 @@
     "deleteProviderMessage": "Are you sure you want to delete provider \"{{name}}\"? This action cannot be undone.",
     "removeProvider": "Remove Provider",
     "removeProviderMessage": "Are you sure you want to remove provider \"{{name}}\" from the configuration?\n\nAfter removal, this provider will no longer be active, but the configuration data will be retained in CC Switch. You can re-add it at any time.",
-    "piDefaultProviderWarning": "Pi's global default currently points to this provider. If you continue, Pi will try another available model; use /model to choose one or /login to sign in to another provider.",
+    "piDefaultProviderWarning": "{{app}}'s global default currently points to this provider. If you continue, {{app}} will try another available model; use /model to choose one or /login to sign in to another provider.",
     "proxy": {
       "title": "Enable Local Routing",
       "message": "Local routing is an advanced feature. Please make sure you understand how it works before enabling.\n\nWe recommend consulting the relevant documentation or your provider for proper configuration.",
@@ -1325,7 +1325,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -2504,7 +2505,8 @@
       "github": "Sign in with a GitHub account",
       "xai": "Sign in with an xAI account",
       "google": "Sign in with a Google account",
-      "qoder": "Sign in with a Qoder account"
+      "qoder": "Sign in with a Qoder account",
+      "stepcode": "Sign in with a StepFun Step Plan account"
     },
     "versionCount": "{{domain}} · {{n}} versions",
     "matchedVersion": "Matches {{name}}",
@@ -4579,7 +4581,8 @@
       "mcode": "Installs with the official script, falls back to npm",
       "agy": "Installs with the official script",
       "copilot": "Installs with npm",
-      "omp": "Installs with the official script"
+      "omp": "Installs with the official script",
+      "step": "Installs with the official script"
     }
   },
   "appPage": {
@@ -5364,7 +5367,8 @@
       "workbuddyHelp": "The official sign-in of the WorkBuddy desktop app. CC Switch can't sign in to WorkBuddy for you; it can only save the account WorkBuddy is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch WorkBuddy to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
-      "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache."
+      "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache.",
+      "stepcodeHelp": "Official Step Plan sign-ins for Step Code (China and Global sites). To switch accounts, choose \"Switch Step Code to this account\" in the account's … menu, or activate a \"Step Plan (Official Account)\" card in the provider list. \"Add account\" opens the browser for OAuth login and adds the account here once you finish."
     },
     "addAccount": "Add account",
     "accountMenu": "More actions for {{login}}",
@@ -5522,6 +5526,23 @@
     "autoQuota": {
       "title": "Query quota automatically",
       "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center, scheduled card refreshes and hovering the tray won't query them."
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan region",
+      "regionCn": "Step Plan (China)",
+      "regionOversea": "Step Plan (Global)",
+      "expiredNote": "Sign-in expired, sign in again",
+      "imported": "Added {{login}}.",
+      "uncollected": "Step Code is signed in as {{login}}, which isn't in this list yet.",
+      "importCurrent": "Add current account",
+      "platformSignIn": "Step Code is using a Step Platform or API key sign-in. Sign out in Step Code before switching to a saved Step Plan account.",
+      "invalid": "CC Switch couldn't read or recognize Step Code's sign-in. Check the sign-in in Step Code before switching accounts.",
+      "statusLoadFailed": "Couldn't read Step Code accounts. Try again.",
+      "empty": "No Step Code accounts yet. Click Add account to sign in, or add the account Step Code is signed in with.",
+      "login": "Sign in to new account",
+      "current": "In use by Step Code",
+      "removeNote": "Only removes CC Switch's copy. Step Code stays signed in.",
+      "localOnly": "Account copies are kept only on this computer and are not synced. Add accounts again on another computer."
     }
   },
   "kimi": {
@@ -5810,6 +5831,49 @@
       "collectFirst": "Qoder is signed in as {{name}}, which isn't saved yet. Switching would overwrite that sign-in, so save it in the Authorization Center first.",
       "removeHint": "Qoder can sign in to one account at a time. Add another official card to switch",
       "statusLoading": "Loading accounts…"
+    }
+  },
+  "stepcode": {
+    "empty": {
+      "title": "No API key providers yet",
+      "description": "Use the + button in the top-right corner to add a preset or custom provider."
+    },
+    "provider": {
+      "enabled": "Enabled in Step Code",
+      "enableFailed": "Could not enable this provider in Step Code",
+      "removed": "Removed from Step Code"
+    },
+    "current": {
+      "readFailed": "Could not read Step Code's provider configuration",
+      "stateUnavailableHint": "Provider changes are disabled until CC Switch can read Step Code's provider configuration."
+    },
+    "errors": {
+      "fileTooLarge": "Step Code configuration exceeds the 1 MiB limit.",
+      "externalChange": "Step Code configuration changed outside CC Switch. Refresh and try again.",
+      "invalidMcp": "Invalid Step Code MCP TOML. Check [mcp_servers] in ~/.stepcode/config.toml.",
+      "invalidJson": "Invalid Step Code models.json. The root and providers must be JSON objects.",
+      "invalidProvider": "Invalid Step Code provider. Check required fields, API format and field types.",
+      "duplicateProvider": "This Step Code provider key already exists.",
+      "reservedStepKey": "\"step\" is reserved for Step Code's built-in provider. Use another provider key.",
+      "renameProvider": "Step Code provider keys cannot be renamed.",
+      "providerMissing": "This Step Code provider is no longer saved."
+    },
+    "official": {
+      "presetName": "Step Plan (Official Account)",
+      "account": "Account",
+      "accountHint": "Choose the Step Code account this card uses. Activating this card signs Step Code in to the account and sets the built-in Step Plan provider as default.",
+      "accountDeleted": "Account removed. Choose another one.",
+      "accountDeletedChip": "Account removed",
+      "unbound": "No account chosen yet. Edit the card to choose one.",
+      "statusLoading": "Loading accounts…",
+      "expired": "This account's sign-in has expired. Sign in again in the Auth Center before activating it.",
+      "importCurrent": "Add current sign-in ({{login}})",
+      "manageAccounts": "Manage accounts…",
+      "switching": "Switching…",
+      "switched": "Step Code is now signed in to {{name}}.",
+      "switchFailed": "Couldn't switch: {{error}}",
+      "removeHint": "Step Code uses one active Step Plan account at a time. Switch to another card to change it.",
+      "noSubscription": "No Step Plan quota available"
     }
   }
 }

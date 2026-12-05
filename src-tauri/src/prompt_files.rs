@@ -26,6 +26,9 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
             "This app does not support Prompts",
         ));
     }
+    if matches!(app, AppType::StepCode) {
+        return crate::stepcode_config::get_stepcode_prompts_file();
+    }
 
     let base_dir: PathBuf = match app {
         AppType::Claude => get_base_dir_with_fallback(get_claude_settings_path(), ".claude"),
@@ -55,7 +58,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         // Qoder CLI 读数据目录下的 AGENTS.md，国际版 / 国内版各一个，按设置里选的版本。
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
-        AppType::ClaudeDesktop => unreachable!("handled above"),
+        AppType::ClaudeDesktop | AppType::StepCode => unreachable!("handled above"),
     };
 
     let filename = match app {
@@ -74,10 +77,34 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::Copilot => "copilot-instructions.md",
         AppType::WorkBuddy => "MEMORY.md",
         AppType::ZCode | AppType::Qoder => "AGENTS.md",
-        AppType::ClaudeDesktop => unreachable!("handled above"),
+        AppType::ClaudeDesktop | AppType::StepCode => unreachable!("handled above"),
     };
 
     Ok(base_dir.join(filename))
+}
+
+/// Step Code prioritizes a sibling `AGENTS.override.md` over `AGENTS.md` in `<agentDir>`.
+/// Log a warning when writing `AGENTS.md` if `AGENTS.override.md` is present.
+pub(crate) fn warn_if_prompt_shadowed(app: &AppType, target_path: &Path) {
+    if *app != AppType::StepCode {
+        return;
+    }
+    if let Some(override_path) = stepcode_override_prompt_path(target_path) {
+        if override_path.exists() {
+            log::warn!(
+                "Step Code prioritizes {} over {}; changes written to {} may be shadowed",
+                override_path.display(),
+                target_path.display(),
+                target_path.display()
+            );
+        }
+    }
+}
+
+fn stepcode_override_prompt_path(target_path: &Path) -> Option<PathBuf> {
+    target_path
+        .parent()
+        .map(|parent| parent.join("AGENTS.override.md"))
 }
 
 /// 把用户主目录前缀换成 `~`，给界面显示用（复制路径仍用完整路径）。
@@ -149,6 +176,30 @@ mod tests {
         assert_eq!(
             path.file_name().and_then(|name| name.to_str()),
             Some("AGENTS.md")
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn stepcode_prompt_file_uses_stepcode_prompts_file() {
+        let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+        let path = prompt_file_path(&AppType::StepCode).expect("Step Code prompt path");
+
+        assert_eq!(
+            path,
+            crate::stepcode_config::get_stepcode_prompts_file().unwrap()
+        );
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("AGENTS.md")
+        );
+        assert_eq!(
+            stepcode_override_prompt_path(&path),
+            Some(
+                crate::stepcode_config::get_stepcode_agent_dir()
+                    .unwrap()
+                    .join("AGENTS.override.md")
+            )
         );
     }
 

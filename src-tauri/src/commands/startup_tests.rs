@@ -333,6 +333,14 @@ fn pi_state_commands_yield_while_a_provider_switch_holds_the_lock() {
     )
     .unwrap();
     assert!(omp.enabled_provider_ids.is_empty());
+    let stepcode = while_switch_locked(
+        &state,
+        "stepcode",
+        "get_stepcode_current_state",
+        super::get_stepcode_current_state(app.state()),
+    )
+    .unwrap();
+    assert!(stepcode.enabled_provider_ids.is_empty());
 }
 
 /// Profile and universal-provider mutations are read-modify-write and used to

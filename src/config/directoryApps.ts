@@ -170,9 +170,9 @@ export const directoryFieldForApp = (
     ? "qoderCnConfigDir"
     : DIRECTORY_APP[app].field;
 
-// 编译期保证每个 AppId 都在 DIRECTORY_APPS 中有对应条目。
+// Step Code 的配置目录由原生环境变量决定，其余应用都必须有设置条目。
 type _AssertAllAppsCovered =
-  Exclude<AppId, DirectoryAppId> extends never ? true : never;
+  Exclude<AppId, DirectoryAppId | "stepcode"> extends never ? true : never;
 const _ALL_APPS_COVERED: _AssertAllAppsCovered = true;
 void _ALL_APPS_COVERED;
 

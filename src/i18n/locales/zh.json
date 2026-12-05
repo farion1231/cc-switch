@@ -492,7 +492,7 @@
     "deleteProviderMessage": "确定要删除供应商 \"{{name}}\" 吗？此操作无法撤销。",
     "removeProvider": "移除供应商",
     "removeProviderMessage": "确定要从配置中移除供应商 \"{{name}}\" 吗？\n\n移除后该供应商将不再生效，但配置数据会保留在 CC Switch 中，您可以随时重新添加。",
-    "piDefaultProviderWarning": "Pi 的全局默认项当前指向此供应商。继续后，Pi 会尝试其他可用模型；你可以在 Pi 中使用 /model 重新选择，或使用 /login 登录其他供应商。",
+    "piDefaultProviderWarning": "{{app}} 的全局默认项当前指向此供应商。继续后，{{app}} 会尝试其他可用模型；你可以在其中使用 /model 重新选择，或使用 /login 登录其他供应商。",
     "proxy": {
       "title": "启用本地路由服务",
       "message": "本地路由是一项高级功能，启用前请确保您已了解其工作原理。\n\n建议先查阅相关文档或咨询您的供应商，以获取正确的配置方式。",
@@ -1325,7 +1325,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -2504,7 +2505,8 @@
       "github": "用 GitHub 账号登录",
       "xai": "用 xAI 账号登录",
       "google": "用 Google 账号登录",
-      "qoder": "用 Qoder 账号登录"
+      "qoder": "用 Qoder 账号登录",
+      "stepcode": "使用阶跃星辰 Step Plan 账号登录"
     },
     "versionCount": "{{domain}} · {{n}} 个版本",
     "matchedVersion": "匹配：{{name}}",
@@ -4579,7 +4581,8 @@
       "mcode": "安装时运行官方安装脚本，失败时改用 npm",
       "agy": "安装时运行官方安装脚本",
       "copilot": "通过 npm 安装",
-      "omp": "安装时运行官方安装脚本"
+      "omp": "安装时运行官方安装脚本",
+      "step": "安装时运行官方安装脚本"
     }
   },
   "appPage": {
@@ -5364,7 +5367,8 @@
       "workbuddyHelp": "WorkBuddy 桌面端的官方登录。CC Switch 不能替 WorkBuddy 登录，只能收录它当前登着的账号（整组登录文件的快照）。要切换账号，在账号的「…」里选「切换 WorkBuddy 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy 官方登录」卡（同一时间只有一张在「已添加」）。快照只在这台电脑上有效，不会随云同步。",
       "claudeHelpTerminal": "Claude Code 的官方订阅账号（Pro / Max / Team）。设置里覆盖了 Claude 配置目录，切卡不会切换 Claude Code 的登录；在官方卡上选一个账号，再从卡片「打开终端」使用。",
       "claudeHelpWsl": "Claude Code 的官方订阅账号（Pro / Max / Team）。Claude 配置目录在 WSL 里时暂不支持，后续会跟进。",
-      "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。"
+      "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。",
+      "stepcodeHelp": "Step Code 的官方 Step Plan 登录（国内站与海外站都在这里）。要切换账号，在账号的「…」里选「切换 Step Code 到这个账号」，或在供应商列表里启用绑定了它的「Step Plan（官方账号）」卡。「添加账号」会在浏览器里完成 OAuth 登录并自动收录。"
     },
     "addAccount": "添加账号",
     "accountMenu": "{{login}} 的更多操作",
@@ -5522,6 +5526,23 @@
     "autoQuota": {
       "title": "自动查询额度",
       "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心、卡片定时刷新和悬停托盘都不会自动去查。"
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan 区域",
+      "regionCn": "Step Plan 国内",
+      "regionOversea": "Step Plan 海外",
+      "expiredNote": "登录已过期，需要重新登录",
+      "imported": "已收录 {{login}}。",
+      "uncollected": "Step Code 当前登着 {{login}}，还没收录到这里。",
+      "importCurrent": "收录当前账号",
+      "platformSignIn": "Step Code 当前使用 Step Platform 或 API Key 登录。切换到已保存的 Step Plan 账号前，请先在 Step Code 退出登录。",
+      "invalid": "CC Switch 无法读取或识别 Step Code 的登录凭据。切换账号前，请先在 Step Code 检查登录状态。",
+      "statusLoadFailed": "无法读取 Step Code 账号，请重试。",
+      "empty": "还没有 Step Code 账号。点「添加账号」登录，或收录 Step Code 当前登录的号。",
+      "login": "登录新账号",
+      "current": "Step Code 在用",
+      "removeNote": "只删除 CC Switch 里的副本，不会让 Step Code 退出登录。",
+      "localOnly": "账号副本只保存在这台电脑上，不会随云同步，换电脑后需要重新收录。"
     }
   },
   "kimi": {
@@ -5810,6 +5831,49 @@
       "collectFirst": "Qoder 现在登着还没收录的 {{name}}，切换会覆盖它的登录。请先在授权中心收录。",
       "removeHint": "Qoder 同时只能登录一个账号，添加另一张官方卡即可切换",
       "statusLoading": "正在读取账号…"
+    }
+  },
+  "stepcode": {
+    "empty": {
+      "title": "还没有添加 API Key 供应商",
+      "description": "点击右上角 +，从预设或自定义配置添加供应商。"
+    },
+    "provider": {
+      "enabled": "已在 Step Code 中启用",
+      "enableFailed": "无法在 Step Code 中启用此供应商",
+      "removed": "已从 Step Code 移除"
+    },
+    "current": {
+      "readFailed": "无法读取 Step Code 供应商配置",
+      "stateUnavailableHint": "CC Switch 读取到 Step Code 供应商配置前，供应商变更已暂时禁用。"
+    },
+    "errors": {
+      "fileTooLarge": "Step Code 配置超过 1 MiB 大小限制。",
+      "externalChange": "Step Code 配置已被其他程序修改，请刷新后重试。",
+      "invalidMcp": "Step Code MCP TOML 格式无效，请检查 ~/.stepcode/config.toml 中的 [mcp_servers]。",
+      "invalidJson": "Step Code models.json 无效，根节点和 providers 必须为 JSON 对象。",
+      "invalidProvider": "Step Code 供应商配置无效，请检查必填字段、API 格式和字段类型。",
+      "duplicateProvider": "此 Step Code 供应商标识已存在。",
+      "reservedStepKey": "「step」为 Step Code 内置供应商保留标识，请换一个供应商标识。",
+      "renameProvider": "Step Code 供应商标识不能重命名。",
+      "providerMissing": "此 Step Code 供应商已不在保存的列表中。"
+    },
+    "official": {
+      "presetName": "Step Plan（官方账号）",
+      "account": "登录账号",
+      "accountHint": "选择这张卡要用的 Step Code 账号。启用这张卡会把 Step Code 切换到这个账号，并将内置 Step Plan 设为默认供应商。",
+      "accountDeleted": "账号已删除，请重新选择",
+      "accountDeletedChip": "账号已删除",
+      "unbound": "还没有选择账号，请编辑卡片选择一个",
+      "statusLoading": "正在读取账号…",
+      "expired": "这个账号的登录已过期，请在授权中心重新登录后再启用",
+      "importCurrent": "收录当前登录（{{login}}）",
+      "manageAccounts": "管理账号…",
+      "switching": "正在切换…",
+      "switched": "Step Code 已切换到 {{name}}。",
+      "switchFailed": "切换失败：{{error}}",
+      "removeHint": "Step Code 同时只能登录一个 Step Plan 账号，切换到其他卡片即可更换",
+      "noSubscription": "暂无 Step Plan 额度"
     }
   }
 }

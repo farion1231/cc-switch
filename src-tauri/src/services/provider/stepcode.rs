@@ -1,0 +1,568 @@
+use super::{ProviderService, SwitchResult};
+use crate::{
+    app_config::AppType,
+    error::AppError,
+    provider::{Provider, ProviderMeta},
+    stepcode_config::{self as cfg, Change},
+    store::AppState,
+};
+use indexmap::IndexMap;
+use serde_json::Value;
+use std::collections::HashSet;
+
+const APP: AppType = AppType::StepCode;
+const BUILTIN_MODELS: &[&str] = &[
+    "step-5-preview",
+    "step-3.7-flash",
+    "step-3.5-flash-2603",
+    "step-3.5-flash",
+    "step-router-v1",
+];
+
+fn lock_stepcode(state: &AppState) -> tokio::sync::OwnedMutexGuard<()> {
+    futures::executor::block_on(state.proxy_service.lock_switch_for_app("stepcode"))
+}
+
+fn official_not_a_model() -> AppError {
+    AppError::localized(
+        "stepcode.official.not_a_model",
+        "Step Code 官方登录卡不会写进 models.json，请在供应商列表里点这张卡切换它的账号",
+        "Step Code official sign-in cards are not written to models.json; switch its account from the provider card instead",
+    )
+}
+
+fn first_custom_model_id(config: &Value) -> Option<String> {
+    let mut first = None;
+    for m in config.get("models")?.as_array()? {
+        let Some(id) = m.get("id").and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        if !id.is_empty() && !BUILTIN_MODELS.contains(&id) {
+            return Some(id.to_string());
+        }
+        if !id.is_empty() {
+            first.get_or_insert(id);
+        }
+    }
+    first.map(str::to_string)
+}
+
+fn maybe_set_initial_default(p: &Provider) {
+    if cfg::is_official_provider(p) || cfg::has_native_step_login() {
+        return;
+    }
+    match cfg::read_stepcode_native_defaults() {
+        Ok(d) if d.default_provider.is_none() && d.default_model.is_none() => {}
+        Ok(_) => return,
+        Err(e) => return log::warn!("Skipping Step Code initial default for '{}': {e}", p.id),
+    }
+    let model = first_custom_model_id(&p.settings_config);
+    if let Err(e) = cfg::set_stepcode_default_model(&p.id, model.as_deref()) {
+        log::warn!(
+            "Failed to set initial Step Code default provider '{}': {e}",
+            p.id
+        );
+    }
+}
+
+fn clear_default_if_matches(id: &str) {
+    if let Err(e) = cfg::clear_stepcode_default_if_matches(id) {
+        log::warn!("Failed to clear Step Code default provider '{id}': {e}");
+    }
+}
+
+fn prepare(provider: &mut Provider) -> Result<(), AppError> {
+    let official = cfg::is_official_provider(provider);
+    provider.in_failover_queue = false;
+    provider.meta = provider.meta.take().map(|meta| ProviderMeta {
+        usage_script: meta.usage_script,
+        is_partner: meta.is_partner,
+        partner_promotion_key: meta.partner_promotion_key,
+        auth_binding: if official { meta.auth_binding } else { None },
+        ..Default::default()
+    });
+    if official && cfg::official_account_id(provider).is_none() {
+        return Err(AppError::localized(
+            "stepcode.official.unbound",
+            "Step Code 官方登录卡必须绑定一个托管账号",
+            "Step Code official sign-in card must be bound to a managed account",
+        ));
+    }
+    ProviderService::validate_provider_settings(&APP, provider)?;
+    ProviderService::normalize_usage_script_credential_overrides(&APP, provider);
+    Ok(())
+}
+
+fn align_native_display_name(provider: &mut Provider) {
+    if let Some(map) = provider.settings_config.as_object_mut() {
+        if map.contains_key("name") {
+            map.insert("name".into(), Value::String(provider.name.clone()));
+        }
+    }
+}
+
+fn save_ok(state: &AppState, p: &Provider) -> Result<bool, AppError> {
+    state.db.save_provider(&APP, p)?;
+    Ok(true)
+}
+fn load_provider(state: &AppState, id: &str) -> Result<Provider, AppError> {
+    state
+        .db
+        .get_provider_by_id(id, &APP)?
+        .ok_or_else(|| AppError::Config("stepcode.errors.providerMissing".into()))
+}
+fn load_custom(state: &AppState, id: &str) -> Result<Provider, AppError> {
+    let p = load_provider(state, id)?;
+    if cfg::is_official_provider(&p) {
+        return Err(official_not_a_model());
+    }
+    Ok(p)
+}
+fn insert_into_live(p: &Provider) -> Result<(), AppError> {
+    ProviderService::validate_provider_settings(&APP, p)?;
+    cfg::change_and_commit(&p.id, Some(&p.settings_config), Change::Insert, |_| Ok(()))
+}
+
+pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppError> {
+    let _guard = lock_stepcode(state);
+    if let Err(e) = sync_native(state) {
+        log::warn!("Failed to read Step Code providers; showing saved catalog: {e}");
+    }
+    Ok(state.db.get_provider_rows(&APP)?.readable)
+}
+
+fn sync_native(state: &AppState) -> Result<usize, AppError> {
+    let native = cfg::get_providers()?;
+    let rows = state.db.get_provider_rows(&APP)?;
+    for e in &rows.unreadable {
+        log::warn!(
+            "Skipping unreadable Step Code row '{}' during sync: {}",
+            e.id,
+            e.error
+        );
+    }
+    let (saved, unreadable_ids) = rows.into_readable_and_unreadable_ids();
+    let unreadable: HashSet<&str> = unreadable_ids.iter().map(String::as_str).collect();
+    let mut changed = 0;
+    for (id, config) in native {
+        let is_official = saved.get(&id).is_some_and(cfg::is_official_provider);
+        if id.eq_ignore_ascii_case("step") || unreadable.contains(id.as_str()) || is_official {
+            continue;
+        }
+        if let Err(e) = cfg::validate_provider(&id, &config) {
+            log::warn!("Skipping invalid native Step Code provider '{id}': {e}");
+            continue;
+        }
+        let mut p = saved.get(&id).cloned().unwrap_or_else(|| {
+            let n = config
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty());
+            let mut p =
+                Provider::with_id(id.clone(), n.unwrap_or(&id).into(), config.clone(), None);
+            (p.category, p.icon) = (Some("custom".into()), Some("stepfun".into()));
+            p
+        });
+        if saved.contains_key(&id) && p.settings_config == config {
+            continue;
+        }
+        p.settings_config = config;
+        state.db.save_provider(&APP, &p)?;
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+pub(super) fn import_from_live(state: &AppState) -> Result<usize, AppError> {
+    let _guard = lock_stepcode(state);
+    sync_native(state)
+}
+
+pub(super) fn add(state: &AppState, mut p: Provider, add_to_live: bool) -> Result<bool, AppError> {
+    let _guard = lock_stepcode(state);
+    prepare(&mut p)?;
+    if state.db.get_provider_by_id(&p.id, &APP)?.is_some() {
+        return Err(AppError::Config("stepcode.errors.duplicateProvider".into()));
+    }
+    if cfg::is_official_provider(&p) {
+        return save_ok(state, &p);
+    }
+    align_native_display_name(&mut p);
+    if add_to_live {
+        let c = Some(&p.settings_config);
+        cfg::change_and_commit(&p.id, c, Change::Insert, |_| save_ok(state, &p))?;
+        maybe_set_initial_default(&p);
+        Ok(true)
+    } else if cfg::provider_exists(&p.id)? {
+        Err(AppError::Config("stepcode.errors.duplicateProvider".into()))
+    } else {
+        save_ok(state, &p)
+    }
+}
+
+pub(super) fn update(
+    state: &AppState,
+    orig_id: Option<&str>,
+    mut p: Provider,
+    editor_base: Option<&Value>,
+) -> Result<bool, AppError> {
+    let _guard = lock_stepcode(state);
+    if orig_id.is_some_and(|id| id != p.id) {
+        return Err(AppError::Config("stepcode.errors.renameProvider".into()));
+    }
+    let existing = load_provider(state, &p.id)?;
+    prepare(&mut p)?;
+    let is_official = cfg::is_official_provider(&p);
+    if cfg::is_official_provider(&existing) != is_official {
+        let msg = "Cannot change Step Code provider between official and custom";
+        return Err(AppError::InvalidInput(msg.into()));
+    }
+    if is_official {
+        return save_ok(state, &p);
+    }
+    align_native_display_name(&mut p);
+    let ch = Change::ReplaceIfPresent(Some(editor_base.unwrap_or(&existing.settings_config)));
+    cfg::change_and_commit(&p.id, Some(&p.settings_config), ch, |_| save_ok(state, &p))
+}
+
+pub(super) fn delete(state: &AppState, id: &str) -> Result<(), AppError> {
+    let _guard = lock_stepcode(state);
+    if state
+        .db
+        .get_provider_by_id(id, &APP)?
+        .is_some_and(|p| cfg::is_official_provider(&p))
+    {
+        return state.db.delete_provider(&APP, id);
+    }
+    cfg::change_and_commit(id, None, Change::Remove, |_| {
+        state.db.delete_provider(&APP, id)
+    })?;
+    clear_default_if_matches(id);
+    Ok(())
+}
+
+pub(super) fn remove(state: &AppState, id: &str) -> Result<(), AppError> {
+    let _guard = lock_stepcode(state);
+    let mut p = load_custom(state, id)?;
+    cfg::change_and_commit(id, None, Change::Remove, |old| {
+        if let Some(config) = old {
+            p.settings_config = config;
+            state.db.save_provider(&APP, &p)?;
+        }
+        Ok(())
+    })?;
+    clear_default_if_matches(id);
+    Ok(())
+}
+
+pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppError> {
+    let _guard = lock_stepcode(state);
+    let mut p = load_custom(state, id)?;
+    if let Some(native) = cfg::get_providers()?.get(id) {
+        cfg::validate_provider(id, native)?;
+        p.settings_config = native.clone();
+        state.db.save_provider(&APP, &p)?;
+    } else {
+        insert_into_live(&p)?;
+    }
+    maybe_set_initial_default(&p);
+    Ok(SwitchResult::default())
+}
+
+pub(super) fn set_default_model(
+    state: &AppState,
+    provider_id: &str,
+    model_id: Option<&str>,
+) -> Result<(), AppError> {
+    let _guard = lock_stepcode(state);
+    let pid = provider_id.trim();
+    if pid.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Step Code default provider ID cannot be empty".into(),
+        ));
+    }
+    let explicit = model_id.map(str::trim).filter(|m| !m.is_empty());
+    if pid.eq_ignore_ascii_case("step") {
+        return cfg::set_stepcode_default_model("step", explicit);
+    }
+    let set_default = |config: &Value| {
+        let fallback = if explicit.is_none() {
+            first_custom_model_id(config)
+        } else {
+            None
+        };
+        cfg::set_stepcode_default_model(pid, explicit.or(fallback.as_deref()))
+    };
+    let saved = state.db.get_provider_by_id(pid, &APP)?;
+    if saved.as_ref().is_some_and(cfg::is_official_provider) {
+        return Err(official_not_a_model());
+    }
+    if let Some(native) = cfg::get_providers()?.get(pid) {
+        return set_default(native);
+    }
+    let p = saved.ok_or_else(|| AppError::Config("stepcode.errors.providerMissing".into()))?;
+    ProviderService::validate_provider_settings(&APP, &p)?;
+    cfg::change_and_commit(pid, Some(&p.settings_config), Change::Insert, |_| {
+        set_default(&p.settings_config)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        database::Database, stepcode_config::test_support::TestAgentDir, test_support::EnvVars,
+    };
+    use serde_json::json;
+    use std::{fs, path::PathBuf, sync::Arc};
+
+    type Svc = ProviderService;
+
+    fn w(p: &std::path::Path, s: &str) {
+        fs::write(p, s).unwrap();
+    }
+    fn env() -> (TestAgentDir, AppState) {
+        let db = Arc::new(Database::memory().unwrap());
+        (TestAgentDir::new(), AppState::new(db))
+    }
+    fn mpath() -> PathBuf {
+        cfg::get_stepcode_models_path().unwrap()
+    }
+    fn live() -> IndexMap<String, Value> {
+        cfg::get_providers().unwrap()
+    }
+    fn assert_defs(p: Option<&str>, m: Option<&str>) {
+        let d = cfg::read_stepcode_native_defaults().unwrap();
+        assert!(d.default_provider.as_deref() == p && d.default_model.as_deref() == m);
+    }
+    fn p_id(id: &str) -> Provider {
+        let c = json!({"baseUrl": "https://example.com/v1", "apiKey": "sk-test", "api": "openai-completions", "models": [{"id": "model-a"}]});
+        Provider::with_id(id.into(), "Test".into(), c, None)
+    }
+    fn official_card(id: &str, acc: Option<&str>) -> Provider {
+        let mut card = Provider::with_id(id.into(), "Step Official".into(), json!({}), None);
+        card.category = Some("official".into());
+        if let Some(a) = acc {
+            let v = json!({"authBinding": {"source": "managed_account", "authProvider": "stepcode_oauth", "accountId": a}});
+            card.meta = Some(serde_json::from_value(v).unwrap());
+        }
+        card
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn membership_lifecycle_reserved_key_and_config_preservation() {
+        let (_a, s) = env();
+        let cfg_path = cfg::get_stepcode_config_path().unwrap();
+        let raw = "defaultProvider = \"step\"\ndefaultModel = \"step-3.5-flash\"\n";
+        w(&cfg_path, raw);
+
+        let err = Svc::add(&s, APP, p_id("STEP"), true).unwrap_err();
+        assert!(matches!(err, AppError::InvalidInput(k) if k == "stepcode.errors.reservedStepKey"));
+        assert!(!mpath().exists());
+
+        Svc::add(&s, APP, p_id("t"), true).unwrap();
+        assert!(live().contains_key("t"));
+        let mut ch = p_id("t");
+        ch.settings_config["models"][0]["id"] = json!("model-b");
+        Svc::update(&s, APP, None, ch).unwrap();
+        assert!(live()["t"]["models"][0]["id"] == "model-b");
+
+        Svc::remove_from_live_config(&s, APP, "t").unwrap();
+        assert!(live().is_empty());
+        Svc::switch(&s, APP, "t").unwrap();
+        assert!(live()["t"]["models"][0]["id"] == "model-b");
+        Svc::delete(&s, APP, "t").unwrap();
+        assert!(live().is_empty() && fs::read_to_string(&cfg_path).unwrap() == raw);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn native_sync_imports_valid_skips_reserved_invalid_and_unreadable_rows() {
+        let (_a, s) = env();
+        let save = |id: &str| s.db.save_provider(&APP, &p_id(id)).unwrap();
+        save("corrupted");
+        let sql = "UPDATE providers SET settings_config = '{not-json' WHERE app_type = 'stepcode' AND id = 'corrupted'";
+        s.db.conn.lock().unwrap().execute(sql, []).unwrap();
+        w(
+            &mpath(),
+            r#"{"providers":{"step":{"baseUrl":"https://api.stepfun.com/v1"},"deepseek":{"name":"DeepSeek","baseUrl":"https://api.deepseek.com/v1","api":"openai-completions","models":[{"id":"deepseek-chat"}]},"good":{"name":"Good","baseUrl":"https://good.example/v1","api":"google-generative-ai","models":[{"id":"gemini-2.5-pro","contextWindow":1000000}]},"broken":{"baseUrl":"https://broken.example/v1","models":[{"id":"bad","contextWindow":0.5}]},"corrupted":{"baseUrl":"https://corrupted.example/v1","models":[{"id":"m"}]}}}"#,
+        );
+
+        let listed = list(&s).unwrap();
+        assert!(listed.contains_key("good") && !listed.contains_key("step"));
+        assert!(!listed.contains_key("broken") && !listed.contains_key("corrupted"));
+        let ds = &listed["deepseek"];
+        assert!(ds.name == "DeepSeek" && ds.icon.as_deref() == Some("stepfun"));
+        assert!(ds.category.as_deref() == Some("custom"));
+        let rows = s.db.get_provider_rows(&APP).unwrap();
+        assert!(rows.unreadable.len() == 1 && rows.unreadable[0].id == "corrupted");
+        save("broken");
+        assert!(enable(&s, "broken").is_err());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn external_rotation_usage_script_display_name_validation_and_rollback() {
+        let (_a, s) = env();
+        let mut base = p_id("t");
+        base.name = "Initial".into();
+        base.settings_config["name"] = json!("Initial");
+
+        let bad = |b: &Provider| {
+            let (mut icon, mut sc) = (b.clone(), b.clone());
+            icon.icon = Some("data:image/png;base64,not-a-valid-png".into());
+            let v = json!({"enabled": true, "language": "javascript", "code": "return {}", "autoQueryInterval": 1441});
+            let usage_script = Some(serde_json::from_value(v).unwrap());
+            sc.meta = Some(ProviderMeta {
+                usage_script,
+                ..Default::default()
+            });
+            [icon, sc]
+        };
+        for b in bad(&base) {
+            assert!(Svc::add(&s, APP, b, false).is_err());
+        }
+        Svc::add(&s, APP, base.clone(), false).unwrap();
+        assert!(!mpath().exists());
+        for b in bad(&base) {
+            assert!(Svc::update(&s, APP, Some("t"), b).is_err());
+        }
+        enable(&s, "t").unwrap();
+
+        let mut ext = base.settings_config.clone();
+        ext["apiKey"] = json!("sk-rotated-outside");
+        let ch = Change::ReplaceIfPresent(None);
+        cfg::change_and_commit("t", Some(&ext), ch, |_| Ok(())).unwrap();
+        let bytes = fs::read(mpath()).unwrap();
+        let v = json!({"enabled": true, "language": "javascript", "code": "return {}"});
+        Svc::update_pi_usage_script(&s, APP, "t", serde_json::from_value(v).unwrap()).unwrap();
+        assert!(fs::read(mpath()).unwrap() == bytes);
+
+        let mut stale = base.clone();
+        stale.settings_config["models"][0]["id"] = json!("model-b");
+        let err = update(&s, Some("t"), stale.clone(), None).unwrap_err();
+        assert!(matches!(err, AppError::Conflict(k) if k == "stepcode.errors.externalChange"));
+        assert!(live()["t"]["apiKey"] == "sk-rotated-outside");
+
+        let mut fresh = list(&s).unwrap()["t"].clone();
+        let err = Svc::update_from_editor(
+            &s,
+            APP,
+            Some("t"),
+            stale,
+            Some(super::super::EditorSave {
+                base: base.settings_config.clone(),
+                draft: None,
+                on_conflict: Default::default(),
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(err, AppError::Conflict(k) if k == "stepcode.errors.externalChange"));
+        assert_eq!(fs::read(mpath()).unwrap(), bytes);
+        let usage = fresh.meta.as_ref().unwrap().usage_script.as_ref().unwrap();
+        assert!(fresh.settings_config == ext && usage.code == "return {}");
+        fresh.name = "Renamed".into();
+        fresh.settings_config["models"][0]["id"] = json!("model-b");
+        update(&s, Some("t"), fresh, Some(&ext)).unwrap();
+        assert!(live()["t"]["apiKey"] == "sk-rotated-outside");
+        assert!(live()["t"]["models"][0]["id"] == "model-b");
+        let listed = &list(&s).unwrap()["t"];
+        assert!(listed.name == "Renamed" && listed.settings_config["name"] == "Renamed");
+
+        let snap = fs::read(mpath()).unwrap();
+        {
+            let db = s.db.conn.lock().unwrap();
+            db.execute_batch("PRAGMA query_only = ON").unwrap();
+        }
+        assert!(remove(&s, "t").is_err() && fs::read(mpath()).unwrap() == snap);
+        assert!(delete(&s, "t").is_err() && fs::read(mpath()).unwrap() == snap);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn official_card_never_touches_models_json_and_requires_account_binding() {
+        let _clean = EnvVars::new().remove("STEPCODE_AUTH_PATH");
+        let (_a, s) = env();
+
+        assert!(Svc::add(&s, APP, official_card("off-1", None), true).is_err());
+        assert!(!mpath().exists());
+        let card = official_card("off-1", Some("acc-1"));
+        Svc::add(&s, APP, card.clone(), true).unwrap();
+        assert!(!mpath().exists());
+        assert_defs(None, None);
+        assert!(cfg::official_account_id(&list(&s).unwrap()["off-1"]).as_deref() == Some("acc-1"));
+
+        let mut upd = card.clone();
+        upd.name = "Step Work".into();
+        Svc::update(&s, APP, Some("off-1"), upd).unwrap();
+        assert!(!mpath().exists() && list(&s).unwrap()["off-1"].name == "Step Work");
+
+        let mut bad_icon = card;
+        bad_icon.icon = Some("data:image/png;base64,not-a-valid-png".into());
+        assert!(Svc::update(&s, APP, Some("off-1"), bad_icon).is_err());
+        assert!(Svc::switch(&s, APP, "off-1").is_err());
+        assert!(Svc::remove_from_live_config(&s, APP, "off-1").is_err() && !mpath().exists());
+        Svc::delete(&s, APP, "off-1").unwrap();
+        assert!(!list(&s).unwrap().contains_key("off-1") && !mpath().exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn default_model_auto_selection_activation_and_cleanup() {
+        let _clean = EnvVars::new().remove("STEPCODE_AUTH_PATH");
+        let (_a, s) = env();
+        let cfg_path = cfg::get_stepcode_config_path().unwrap();
+
+        let mut first = p_id("deepseek");
+        first.settings_config["models"] =
+            json!([{"id": "step-3.5-flash"}, {"id": "deepseek-chat"}]);
+        Svc::add(&s, APP, first, true).unwrap();
+        assert_defs(Some("deepseek"), Some("deepseek-chat"));
+        Svc::add(&s, APP, p_id("openrouter"), true).unwrap();
+        assert_defs(Some("deepseek"), Some("deepseek-chat"));
+        Svc::remove_from_live_config(&s, APP, "deepseek").unwrap();
+        assert_defs(None, None);
+
+        let auth = cfg::get_stepcode_auth_path().unwrap();
+        w(&auth, r#"{"step":{"type":"oauth","access":"tok-live"}}"#);
+        Svc::switch(&s, APP, "deepseek").unwrap();
+        assert_defs(None, None);
+
+        let tpl = "#:schema https://stepcode.example/schema.json\n# User comment\n\n[mcp_servers.fs]\ncommand = \"npx\"\n";
+        w(&cfg_path, tpl);
+        let mut cat = p_id("relay");
+        cat.settings_config["models"] = json!([{"id": "claude-sonnet-4"}, {"id": "gpt-4.1"}]);
+        Svc::add(&s, APP, cat, false).unwrap();
+        assert!(!live().contains_key("relay"));
+
+        Svc::set_stepcode_default_model(&s, "relay", None).unwrap();
+        assert!(live().contains_key("relay"));
+        assert_defs(Some("relay"), Some("claude-sonnet-4"));
+        let kept = |extra: Option<&str>| {
+            let t = fs::read_to_string(&cfg_path).unwrap();
+            assert!(t.contains("#:schema https://stepcode.example/schema.json"));
+            assert!(t.contains("[mcp_servers.fs]") && extra.is_none_or(|e| t.contains(e)));
+        };
+        kept(Some("# User comment"));
+
+        Svc::set_stepcode_default_model(&s, "relay", Some("gpt-4.1")).unwrap();
+        assert_defs(Some("relay"), Some("gpt-4.1"));
+        Svc::delete(&s, APP, "relay").unwrap();
+        assert_defs(None, None);
+        kept(None);
+
+        // A native model-only default must survive enabling another provider.
+        fs::remove_file(auth).unwrap();
+        w(&cfg_path, "defaultModel = \"native-model\"\n");
+        Svc::add(&s, APP, p_id("another"), true).unwrap();
+        assert_defs(None, Some("native-model"));
+
+        // A failed default change must undo enabling the previously inactive provider.
+        Svc::add(&s, APP, p_id("inactive"), false).unwrap();
+        let native_before = fs::read(mpath()).unwrap();
+        w(&cfg_path, "invalid = [");
+        assert!(Svc::set_stepcode_default_model(&s, "inactive", None).is_err());
+        assert_eq!(fs::read(mpath()).unwrap(), native_before);
+    }
+}

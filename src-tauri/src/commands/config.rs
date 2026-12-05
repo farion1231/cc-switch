@@ -158,6 +158,16 @@ pub async fn get_config_status(
                     .into_owned(),
             })
         }
+        AppType::StepCode => {
+            let config_path = crate::stepcode_config::get_stepcode_models_path()?;
+            let path = crate::stepcode_config::get_stepcode_config_root()?
+                .to_string_lossy()
+                .to_string();
+            Ok(ConfigStatus {
+                exists: config_path.exists(),
+                path,
+            })
+        }
     }
 }
 
@@ -208,6 +218,7 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
+        AppType::StepCode => crate::stepcode_config::get_stepcode_config_root()?,
     };
 
     Ok(dir)

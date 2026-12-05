@@ -27,6 +27,7 @@ const unrelatedAccounts = {
   codebuddy_oauth: "codebuddy@example.test",
   codex_oauth: "codex@example.test",
   github_copilot: "copilot@example.test",
+  stepcode_oauth: "stepcode@example.test",
   workbuddy_account: "workbuddy@example.test",
   xai_oauth: "grok@example.test",
 } satisfies Record<ManagedAuthProvider, string>;
