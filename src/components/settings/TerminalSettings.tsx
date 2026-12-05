@@ -43,6 +43,14 @@ const LINUX_TERMINALS = [
   { value: "alacritty", labelKey: "settings.terminal.options.linux.alacritty" },
   { value: "kitty", labelKey: "settings.terminal.options.linux.kitty" },
   { value: "ghostty", labelKey: "settings.terminal.options.linux.ghostty" },
+  { value: "ptyxis", labelKey: "settings.terminal.options.linux.ptyxis" },
+  { value: "kgx", labelKey: "settings.terminal.options.linux.gnomeConsole" },
+  {
+    value: "terminator",
+    labelKey: "settings.terminal.options.linux.terminator",
+  },
+  { value: "wezterm", labelKey: "settings.terminal.options.linux.wezterm" },
+  { value: "foot", labelKey: "settings.terminal.options.linux.foot" },
 ] as const;
 
 // Get terminals for the current platform

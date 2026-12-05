@@ -1586,6 +1586,14 @@ fn linux_terminal_candidates(preferred: Option<&str>) -> Vec<(String, Vec<&'stat
         ("alacritty", vec!["-e"]),
         ("kitty", vec!["-e"]),
         ("ghostty", vec!["-e"]),
+        // Fedora 41+ / Ubuntu 25.10+ 的默认终端（#2589）
+        ("ptyxis", vec!["--"]),
+        // GNOME Console
+        ("kgx", vec!["--"]),
+        ("terminator", vec!["-x"]),
+        ("wezterm", vec!["start", "--"]),
+        // foot 把位置参数直接当命令
+        ("foot", vec![]),
         ("x-terminal-emulator", vec!["-e"]),
         ("xdg-terminal-exec", vec!["--"]),
     ];
@@ -3032,6 +3040,13 @@ mod tests {
         assert!(candidates
             .iter()
             .any(|(name, args)| { name == "xfce4-terminal" && args == &["-x"] }));
+        // Fedora / Ubuntu 新版默认终端（#2589）
+        assert!(candidates
+            .iter()
+            .any(|(name, args)| { name == "ptyxis" && args == &["--"] }));
+        assert!(candidates
+            .iter()
+            .any(|(name, args)| { name == "wezterm" && args == &["start", "--"] }));
         assert!(candidates
             .iter()
             .any(|(name, args)| { name == "xdg-terminal-exec" && args == &["--"] }));
