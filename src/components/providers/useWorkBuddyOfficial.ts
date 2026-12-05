@@ -102,21 +102,24 @@ export function useWorkBuddyOfficial(enabled: boolean) {
   const queryClient = useQueryClient();
   const preferredEdition = useWorkBuddyEdition();
   // 读状态时后端会顺手收录 WorkBuddy 当前登录的号，轮询让「当前在用」跟得上
-  const { data: status } = useQuery({
+  const statusQuery = useQuery({
     queryKey: WORKBUDDY_STATUS_KEY,
     queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
     enabled,
     staleTime: 30_000,
     refetchInterval: enabled ? 5_000 : false,
   });
-  const { data: live } = useQuery({
+  const liveEnabled = enabled && Boolean(preferredEdition);
+  const liveQuery = useQuery({
     queryKey: preferredEdition
       ? [...WORKBUDDY_LIVE_KEY, preferredEdition]
       : WORKBUDDY_LIVE_KEY,
     queryFn: () => authApi.workbuddyAccountLiveState(preferredEdition),
-    enabled: enabled && Boolean(preferredEdition),
-    refetchInterval: enabled && Boolean(preferredEdition) ? 5_000 : false,
+    enabled: liveEnabled,
+    refetchInterval: liveEnabled ? 5_000 : false,
   });
+  const status = enabled ? statusQuery.data : undefined;
+  const live = liveEnabled ? liveQuery.data : undefined;
   const { switchToAccount, switching } = useWorkBuddySwitch();
 
   const switchTo = useCallback(

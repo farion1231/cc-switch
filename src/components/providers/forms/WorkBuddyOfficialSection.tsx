@@ -45,24 +45,28 @@ export function WorkBuddyOfficialSection({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const edition = useWorkBuddyEdition();
+  const editionReady = Boolean(edition);
   const appName = workbuddyAppName(edition);
   // 读状态不收录没见过的号；点过「登录另一个账号」后新登录的号会被收录，轮询让它出现在下拉里
-  const { data: status, isSuccess } = useQuery({
+  const statusQuery = useQuery({
     queryKey: edition
       ? [...WORKBUDDY_STATUS_KEY, edition]
       : WORKBUDDY_STATUS_KEY,
     queryFn: () =>
       authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER, edition),
-    enabled: Boolean(edition),
+    enabled: editionReady,
     staleTime: 30_000,
     refetchInterval: 5_000,
   });
-  const { data: live } = useQuery({
+  const liveQuery = useQuery({
     queryKey: edition ? [...WORKBUDDY_LIVE_KEY, edition] : WORKBUDDY_LIVE_KEY,
     queryFn: () => authApi.workbuddyAccountLiveState(edition),
-    enabled: Boolean(edition),
+    enabled: editionReady,
     refetchInterval: 5_000,
   });
+  const status = editionReady ? statusQuery.data : undefined;
+  const isSuccess = editionReady && statusQuery.isSuccess;
+  const live = editionReady ? liveQuery.data : undefined;
   const accounts = status?.accounts ?? [];
   const currentId = status?.default_account_id ?? null;
   const missing =
