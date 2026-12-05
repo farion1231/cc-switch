@@ -3284,4 +3284,26 @@ export const providerPresets: ProviderPreset[] = [
     icon: "genesis",
     apiFormat: "openai_chat",
   },
+  {
+    name: "Atlara",
+    websiteUrl: "https://atlara.ai",
+    apiKeyUrl: "https://cloud.atlara.ai",
+    // Atlara: local-first, OpenAI-compatible API for open models. It also serves the
+    // Anthropic Messages API natively at /v1/messages (Claude Code 2.1.318 ran a Bash
+    // tool call through it with DeepSeek-V4.1-Flash), so no format conversion is needed.
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.atlara.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "DeepSeek-V4.1-Flash",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "DeepSeek-V4.1-Flash",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "DeepSeek-V4.1-Flash",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "DeepSeek-V4.1-Flash",
+      },
+    },
+    endpointCandidates: ["https://api.atlara.ai"],
+    category: "aggregator",
+    icon: "atlara",
+    apiFormat: "anthropic",
+  },
 ];
