@@ -428,6 +428,7 @@ pub fn transform_claude_request_for_api_format(
     match api_format {
         "openai_responses" => {
             let targets_xai = claude_responses_targets_xai(provider);
+            let targets_copilot = is_copilot || ClaudeAdapter::new().is_github_copilot(provider);
             let body_has_previous_response_id =
                 super::transform_responses::has_non_empty_previous_response_id(&body);
             // Codex OAuth (ChatGPT Plus/Pro 反代) 需要在请求体里强制 store: false
@@ -445,7 +446,7 @@ pub fn transform_claude_request_for_api_format(
             let mut effective_cache_key_source = cache_key_source;
             if explicit_cache_key.is_none()
                 && !is_codex_oauth
-                && !is_copilot
+                && !targets_copilot
                 && !targets_xai
                 && !body_has_previous_response_id
             {

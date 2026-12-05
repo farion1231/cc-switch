@@ -1449,6 +1449,42 @@ fn test_standard_responses_gpt62_without_prefix_falls_back_to_session_key() {
 }
 
 #[test]
+fn test_standard_responses_gpt62_skips_prefix_hash_for_legacy_copilot_url_fields() {
+    for field in ["base_url", "baseURL", "apiEndpoint"] {
+        let provider = create_provider_with_meta(
+            json!({
+                field: "https://api.githubcopilot.com"
+            }),
+            ProviderMeta {
+                api_format: Some("openai_responses".to_string()),
+                ..ProviderMeta::default()
+            },
+        );
+        let body = json!({
+            "model": "gpt-6.2-sol",
+            "max_tokens": 1024,
+            "system": "You are Claude Code.",
+            "messages": [{ "role": "user", "content": "hello" }]
+        });
+
+        let transformed = transform_claude_request_for_api_format(
+            body,
+            &provider,
+            "openai_responses",
+            Some("real-session-123"),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(
+            transformed["prompt_cache_key"],
+            json!("real-session-123"),
+            "Copilot provider via {field} must keep session prompt_cache_key"
+        );
+    }
+}
+
+#[test]
 fn test_transform_claude_request_for_codex_oauth_keeps_explicit_cache_key() {
     let provider = create_provider_with_meta(
         json!({
