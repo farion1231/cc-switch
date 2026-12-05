@@ -86,6 +86,7 @@ pub async fn add_provider(
                 state.inner(),
                 &app_handle.state::<AgyAccountState>().0,
                 provider,
+                editorSave,
             )
             .map_err(|e| e.to_string());
         }
@@ -114,6 +115,7 @@ pub async fn update_provider(
                 state.inner(),
                 &app_handle.state::<AgyAccountState>().0,
                 provider,
+                editorSave,
             )
             .map_err(|e| e.to_string());
         }
@@ -251,6 +253,14 @@ pub async fn switch_provider(
         let state = handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
+        if app_type == AppType::Agy {
+            return agy_direct::switch_with_login(
+                state.inner(),
+                &handle.state::<AgyAccountState>().0,
+                &id,
+            )
+            .map_err(|e| e.to_string());
+        }
         switch_provider_internal(state.inner(), app_type, &id).map_err(|e| e.to_string())
     })
     .await
@@ -679,7 +689,10 @@ async fn query_provider_usage_inner(
         .unwrap_or("");
 
     // ── GitHub Copilot 专用路径 ──
-    if template_type == TEMPLATE_TYPE_GITHUB_COPILOT {
+    // 新建的 Copilot 反代卡不存用量配置（入口已隐藏），按卡认；托盘按同一规则查它（#10106）。
+    let copilot_proxy =
+        app_type != AppType::Copilot && provider.is_some_and(|p| p.is_github_copilot());
+    if template_type == TEMPLATE_TYPE_GITHUB_COPILOT || copilot_proxy {
         let copilot_account_id = provider
             .and_then(|p| p.meta.as_ref())
             .and_then(|m| m.managed_account_id_for(TEMPLATE_TYPE_GITHUB_COPILOT));

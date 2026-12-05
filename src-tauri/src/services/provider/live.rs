@@ -41,6 +41,8 @@ pub(crate) fn provider_exists_in_live_config(
         AppType::Omp => Ok(crate::omp_config::get_providers()?.contains_key(provider_id)),
         AppType::Codebuddy => crate::codebuddy_config::provider_key_exists(provider_id),
         AppType::Copilot => crate::copilot_config::provider_key_exists(provider_id),
+        AppType::Qoder => crate::qoder_models::providers(crate::qoder_config::current_edition())
+            .map(|providers| providers.contains_key(provider_id)),
         AppType::WorkBuddy => crate::workbuddy_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
         AppType::ZCode => crate::zcode_config::get_providers()
@@ -81,6 +83,7 @@ pub(crate) fn remove_provider_from_live(
         | AppType::Dsh
         | AppType::Agy
         | AppType::Omp
+        | AppType::Qoder
         | AppType::Copilot => Err(AppError::Message(format!(
             "App {} does not support remove from live config",
             app_type.as_str()
@@ -361,6 +364,7 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
+        | AppType::Qoder
         | AppType::ClaudeDesktop => false,
     }
 }
@@ -445,7 +449,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => Ok(settings.clone()),
+        | AppType::ZCode
+        | AppType::Qoder => Ok(settings.clone()),
     }
 }
 
@@ -484,10 +489,14 @@ pub(crate) fn write_live_for_state(
         super::grok_direct::reapply(state, Some(provider), provider)?;
         return Ok(());
     }
-    if matches!(app_type, AppType::Agy | AppType::Copilot) {
-        // Antigravity 的卡只作用于它打开的终端，全量同步不写真实 settings.json。Copilot 自带
-        // 模型卡只经「添加 / 编辑」写进 providers.json（文件里的条目归 Copilot，列表从文件读回），
-        // 全量同步不重写它；官方卡从不写文件。
+    if matches!(app_type, AppType::Agy) {
+        // Antigravity 同理：只替换 config.json 的网关块，不换登录。
+        super::agy_direct::reapply(db, Some(provider), provider)?;
+        return Ok(());
+    }
+    if matches!(app_type, AppType::Copilot) {
+        // Copilot 自带模型卡只经「添加 / 编辑」写进 providers.json（文件里的条目归 Copilot，
+        // 列表从文件读回），全量同步不重写它；官方卡从不写文件。
         return Ok(());
     }
 
@@ -606,6 +615,12 @@ pub(crate) fn codex_managed_oauth_live_auth(
 /// Write live configuration snapshot for a provider
 pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Result<(), AppError> {
     match app_type {
+        // Qoder 的条目和库由 `services::provider::qoder` 在同一个操作里提交
+        AppType::Qoder => {
+            return Err(AppError::InvalidInput(
+                "Qoder providers are written by the Qoder provider service".into(),
+            ));
+        }
         AppType::Claude => {
             return Err(AppError::localized(
                 "claude.live.requires_engine",
@@ -1035,6 +1050,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
                 | AppType::Omp
                 | AppType::Codebuddy
                 | AppType::Copilot
+                | AppType::Qoder
         ) {
             continue;
         }
@@ -1192,6 +1208,9 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
         }
         AppType::Mcode => Ok(json!(crate::mcode_config::get_providers()?)),
         AppType::ZCode => Ok(json!(crate::zcode_config::get_providers()?)),
+        AppType::Qoder => Ok(json!(crate::qoder_models::providers(
+            crate::qoder_config::current_edition()
+        )?)),
         AppType::Kimi => Ok(json!(crate::kimi_config::get_providers()?)),
         AppType::Dsh => Ok(json!(crate::dsh_config::get_providers()?)),
         AppType::WorkBuddy => Ok(json!(crate::workbuddy_config::get_providers()?)),
@@ -1310,7 +1329,14 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
             })
         }
         AppType::Agy => {
-            let live = crate::agy_config::read_live_settings()?;
+            // 只装了桌面版、从没跑过 agy CLI 时没有 settings.json：没什么可导入，不报错。
+            let live = match crate::agy_config::read_live_settings() {
+                Err(AppError::Localized {
+                    key: "agy.config.missing",
+                    ..
+                }) => return Ok(false),
+                other => other?,
+            };
             // agy 首次启动就会写出空的 settings.json；没有 Key、端点、模型的配置
             // 不是用户的供应商，不导入。
             if !crate::agy_config::has_managed_content(&live) {
@@ -1342,8 +1368,9 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::ZCode => {
-            unreachable!("additive mode apps are handled by early return")
+        | AppType::ZCode
+        | AppType::Qoder => {
+            unreachable!("additive mode apps and Qoder are handled by early return")
         }
     };
 
@@ -1374,8 +1401,15 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
             } else {
                 "custom"
             }
-        } else if matches!(app_type, AppType::Agy | AppType::Copilot) {
-            // Key 只在进程环境里，从不落盘：从 live 导入的一定是客户端自己的登录。
+        } else if matches!(app_type, AppType::Agy) {
+            // config.json 里有网关（带 Key）的导入成第三方卡，否则是 agy 自己的登录。
+            if crate::agy_config::has_gateway_key(&provider.settings_config) {
+                "custom"
+            } else {
+                "official"
+            }
+        } else if matches!(app_type, AppType::Copilot) {
+            // 从 live 导入的一定是 Copilot 自己的登录。
             "official"
         } else {
             "custom"

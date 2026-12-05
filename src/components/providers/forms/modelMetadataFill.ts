@@ -15,6 +15,7 @@ import {
 } from "@/config/workbuddyProviderPresets";
 import type { CodebuddyModelConfig } from "@/config/codebuddyProviderPresets";
 import type { KimiProviderConfig } from "@/config/kimiProviderPresets";
+import type { QoderModel } from "@/lib/api/qoder";
 import {
   PI_THINKING_LEVELS,
   type PiThinkingLevelMap,
@@ -232,6 +233,30 @@ export function fillKimiModel(
 }
 
 /**
+ * Qoder settings.json 里的一条模型：空着的上下文窗口和最大输出才补；图片输入只往
+ * 「支持」方向补。思考模式要按协议选（预算 / 自适应），不自动开。
+ */
+export function fillQoderModel(
+  model: QoderModel,
+  metadata: KnownModelMetadata,
+): QoderModel {
+  const next = { ...model };
+  if (isBlank(model.contextWindow) && metadata.contextWindow) {
+    next.contextWindow = metadata.contextWindow;
+  }
+  if (isBlank(model.maxOutputTokens) && metadata.maxOutputTokens) {
+    next.maxOutputTokens = metadata.maxOutputTokens;
+  }
+  if (
+    metadata.inputModalities?.includes("image") &&
+    !model.capabilities?.vision
+  ) {
+    next.capabilities = { ...model.capabilities, vision: true };
+  }
+  return next;
+}
+
+/**
  * CodeBuddy models.json 的一条模型：上下文窗口当作最大输入，空着的 token 上限才补；
  * 图片输入和推理只往「支持」方向补。
  */
@@ -383,4 +408,45 @@ export function piPresetThinkingFor(
     }
   }
   return { map: { ...piThinking.thinkingLevelMap }, missingCompat };
+}
+
+/** Antigravity 网关模型行里能补的字段（表单里数字是输入框的字符串）。 */
+interface AgyFillableModel {
+  maxTokens?: string;
+  maxOutputTokens?: string;
+  effortVariants?: string[];
+  supportsImages?: boolean;
+}
+
+/**
+ * agy 的上下文至少要是输出上限的 2 倍（否则每次对话都报错，见后端 `agy_direct`），
+ * 查到的输出上限超过一半时按一半补。思考等级和 Codex 一样按 `knownLevels` 的顺序补、
+ * 丢掉 agy 不认的档位（minimal、none）；当前协议用不到的档位照存，后端发布时跳过。
+ */
+export function fillAgyModel<T extends AgyFillableModel>(
+  row: T,
+  metadata: KnownModelMetadata,
+  knownLevels: readonly string[],
+): T {
+  const next = { ...row };
+  if (!row.effortVariants?.length && metadata.reasoningEfforts) {
+    const levels = knownLevels.filter((level) =>
+      metadata.reasoningEfforts?.includes(level),
+    );
+    if (levels.length > 0) next.effortVariants = levels;
+  }
+  const context = isBlank(row.maxTokens)
+    ? metadata.contextWindow
+    : Number(row.maxTokens);
+  if (isBlank(row.maxTokens) && metadata.contextWindow) {
+    next.maxTokens = String(metadata.contextWindow);
+  }
+  if (isBlank(row.maxOutputTokens) && metadata.maxOutputTokens && context) {
+    next.maxOutputTokens = String(
+      Math.min(metadata.maxOutputTokens, Math.floor(context / 2)),
+    );
+  }
+  // 图片输入只往「支持」补；openai 协议下后端不投影，照存不影响
+  if (metadata.inputModalities?.includes("image")) next.supportsImages = true;
+  return next;
 }

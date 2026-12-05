@@ -27,7 +27,30 @@ fn require_failover_provider(
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("供应商不存在: {provider_id}"))?;
     if !crate::proxy::provider_router::provider_supports_failover(app_type, &provider) {
-        return Err("Codex Official 账号卡不支持自动故障转移".to_string());
+        return Err(match app_type {
+            AppType::Agy => {
+                "这张卡只能直连（官方订阅、没填 Key 或用了自定义 CA 证书），不能加入故障转移队列"
+                    .to_string()
+            }
+            _ => "Codex Official 账号卡不支持自动故障转移".to_string(),
+        });
+    }
+    // Antigravity 的队列只收和路由那家同协议的卡（选家时也会跳过，防止之后换了路由留下的）。
+    if *app_type == AppType::Agy {
+        let route =
+            crate::mode::current::provider_for(db, app_type, crate::mode::current::Purpose::InUse)
+                .map_err(|error| error.to_string())?
+                .filter(|id| id != provider_id)
+                .and_then(|id| db.get_provider_by_id(&id, app_type).ok().flatten())
+                .filter(crate::services::provider::agy_direct::can_route);
+        if route.is_some_and(|route| {
+            !crate::proxy::provider_router::same_wire_protocol(app_type, &route, &provider)
+        }) {
+            return Err(
+                "这张卡的协议和路由那家不同：Antigravity 一个网关只能用一种协议，不能加入故障转移队列"
+                    .to_string(),
+            );
+        }
     }
     Ok(provider)
 }
@@ -43,6 +66,8 @@ mod tests {
     #[test]
     fn failover_rejects_apps_without_a_proxy_data_plane() {
         assert!(require_failover_app("claude").is_ok());
+        assert!(require_failover_app("agy").is_ok());
+        assert!(require_failover_app("claude-desktop").is_err());
         assert!(require_failover_app("pi").is_err());
     }
 
@@ -69,6 +94,64 @@ mod tests {
 
         assert!(require_failover_provider(&db, &AppType::Codex, &official.id).is_err());
     }
+
+    /// agy：只能直连的卡、和路由那家协议不同的卡都进不了队列。
+    #[test]
+    #[serial_test::serial]
+    fn failover_rejects_agy_direct_only_and_other_protocol_cards() {
+        let _home = crate::test_support::TempUserHome::new();
+        crate::settings::reload_settings().expect("reload settings");
+        let db = Database::memory().expect("memory db");
+        let card = |id: &str, settings: serde_json::Value| {
+            Provider::with_id(id.to_string(), id.to_string(), settings, None)
+        };
+        let mut official = card("google", json!({"env": {}}));
+        official.category = Some("official".to_string());
+        let cards = [
+            official,
+            card(
+                "keyless",
+                json!({"env": {"GOOGLE_GEMINI_BASE_URL": "https://k.test"}}),
+            ),
+            card(
+                "ca",
+                json!({"env": {"GEMINI_API_KEY": "k"}, "gateway": {"caCertPath": "/etc/ca.pem"}}),
+            ),
+            card(
+                "deepseek",
+                json!({"env": {"GEMINI_API_KEY": "k",
+                    "GOOGLE_GEMINI_BASE_URL": "https://api.deepseek.com/v1"},
+                    "gateway": {"wireProtocol": "openai"}}),
+            ),
+            card("rc", json!({"env": {"GEMINI_API_KEY": "k"}})),
+            card("packy", json!({"env": {"GEMINI_API_KEY": "k"}})),
+        ];
+        for card in &cards {
+            db.save_provider(&AppType::Agy, card).expect("save card");
+        }
+        db.set_current_provider(&AppType::Agy, "packy")
+            .expect("set current");
+
+        for id in ["google", "keyless", "ca", "deepseek"] {
+            assert!(
+                require_failover_provider(&db, &AppType::Agy, id).is_err(),
+                "{id}"
+            );
+        }
+        let deepseek = db
+            .get_provider_by_id("deepseek", &AppType::Agy)
+            .expect("read card")
+            .expect("card exists");
+        assert!(crate::services::provider::agy_direct::can_route(&deepseek));
+        assert!(require_failover_provider(&db, &AppType::Agy, "rc").is_ok());
+        // 路由那家自己（开故障转移时队列为空会自动加进来）
+        assert!(require_failover_provider(&db, &AppType::Agy, "packy").is_ok());
+        // 路由是 openai 那家时，genai 的卡反过来进不去
+        db.set_current_provider(&AppType::Agy, "deepseek")
+            .expect("set current");
+        assert!(require_failover_provider(&db, &AppType::Agy, "deepseek").is_ok());
+        assert!(require_failover_provider(&db, &AppType::Agy, "rc").is_err());
+    }
 }
 
 #[tauri::command]
@@ -78,7 +161,7 @@ pub async fn get_failover_queue(
 ) -> Result<Vec<FailoverQueueItem>, String> {
     let app_enum = require_failover_app(&app_type)?;
     let queue = state.db.get_failover_queue(&app_enum)?;
-    if app_enum != AppType::Codex {
+    if !matches!(app_enum, AppType::Codex | AppType::Agy) {
         return Ok(queue);
     }
     let providers = state

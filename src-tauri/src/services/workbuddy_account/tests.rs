@@ -163,6 +163,7 @@ fn fills_nickname_and_plan_from_the_plaintext_profile() {
     // 切到一个画像对不上的号：u-1 的昵称/版型作为缓存保留，不被清掉
     fixture.sign_in("u-2", 0);
     fixture.write_profile("u-2", "Bob", "free");
+    manager.import_current().unwrap();
     let status = manager.status().unwrap();
     let u1 = status.accounts.iter().find(|a| a.id == "u-1").unwrap();
     assert_eq!(u1.nickname.as_deref(), Some("Ada"));
@@ -262,15 +263,29 @@ fn imports_the_current_account_with_its_whole_bundle() {
 }
 
 #[test]
-fn status_auto_absorbs_the_current_login_and_keeps_it_fresh() {
+fn status_reports_an_uncollected_login_and_keeps_collected_ones_fresh() {
     let fixture = Fixture::new();
     let manager = fixture.manager();
     fixture.sign_in("u-1", 0);
 
-    // 没有手动收录，光读 status 就把当前登录收了进来
+    // 没有手动收录：查看状态不收录，只提示当前登着一个没收录的号
+    let status = manager.status().unwrap();
+    assert!(status.accounts.is_empty());
+    assert_eq!(status.current_account_id, None);
+    let live = manager.live_state();
+    assert!(!live.imported);
+    assert_eq!(live.uncollected_login.as_deref(), Some("u-1"));
+    assert!(
+        !fixture.data_dir.join(STORE_FILENAME).exists(),
+        "查看不写账号表"
+    );
+
+    // 用户点「收录」后才进来
+    manager.import_current().unwrap();
     let status = manager.status().unwrap();
     assert_eq!(status.accounts.len(), 1);
     assert_eq!(status.current_account_id.as_deref(), Some("u-1"));
+    assert_eq!(manager.live_state().uncollected_login, None);
 
     // WorkBuddy 刷新 token（换了 keyblob/.info 的字节）后，再读 status 把快照更新成最新
     fixture.sign_in("u-1", 5);
@@ -292,7 +307,7 @@ fn removed_account_is_not_auto_absorbed_until_re_imported() {
     let fixture = Fixture::new();
     let manager = fixture.manager();
     fixture.sign_in("u-1", 0);
-    manager.status().unwrap();
+    manager.import_current().unwrap();
 
     // 删掉后，即便 WorkBuddy 还登着它，自动收录也不把它加回来
     manager.remove("u-1").unwrap();
@@ -319,7 +334,7 @@ fn switching_away_recaptures_even_a_removed_live_login() {
     fixture.sign_in("u-1", 0);
     manager.import_current().unwrap();
     fixture.sign_in("u-2", 0);
-    manager.status().unwrap();
+    manager.import_current().unwrap();
 
     // 用户删掉了当前登着的 u-2，但它仍是 WorkBuddy 的 live 登录
     manager.remove("u-2").unwrap();
@@ -1205,6 +1220,40 @@ fn reauth_while_workbuddy_runs_waits_for_a_login_inside_workbuddy() {
 }
 
 #[test]
+fn signing_in_another_account_collects_the_new_login() {
+    let fixture = Fixture::new();
+    let manager = fixture.manager();
+    fixture.sign_in("u-1", 0);
+    manager.import_current().unwrap();
+
+    manager.prepare_new_login().unwrap();
+    // 登录页上还没登：等着，原来的号自己刷新 token 也不算新登录
+    // （WorkBuddy 登录后自己会清掉登出标记）
+    fixture.sign_in("u-1", 3);
+    let _ = std::fs::remove_file(fixture.paths.logout_marker());
+    assert_eq!(manager.status().unwrap().accounts.len(), 1);
+
+    // 用户在 WorkBuddy 里登了另一个号：这是用户自己点的加号流程，照常收录
+    fixture.sign_in("u-2", 0);
+    let live = manager.live_state();
+    assert!(live.imported);
+    assert_eq!(live.uncollected_login, None);
+    assert_eq!(live.reauth, None, "不是重新登录，不报重新登录的结果");
+    let status = manager.status().unwrap();
+    assert_eq!(status.accounts.len(), 2);
+    assert_eq!(status.current_account_id.as_deref(), Some("u-2"));
+
+    // 只收这一次：之后再换的号回到「提示后手动收录」
+    fixture.sign_in("u-3", 0);
+    let status = manager.status().unwrap();
+    assert_eq!(status.accounts.len(), 2);
+    assert_eq!(
+        manager.live_state().uncollected_login.as_deref(),
+        Some("u-3")
+    );
+}
+
+#[test]
 fn plain_new_login_and_removal_cancel_a_pending_reauth() {
     let fixture = Fixture::new();
     let manager = fixture.manager();
@@ -1270,21 +1319,23 @@ fn user_data_dir_falls_back_when_the_account_is_unreadable() {
 }
 
 /// An account file that can't be read (a hand-edit typo, a newer format after a
-/// downgrade) holds the only copies of the other accounts' logins. Listing accounts
-/// adopts the live login and saves; that save must not destroy the old file.
+/// downgrade) holds the only copies of the other accounts' logins. Collecting the
+/// live login saves; that save must not destroy the old file.
 #[test]
 fn an_unreadable_account_file_is_kept_instead_of_overwritten() {
     let fx = Fixture::new();
     fx.sign_in("u-1", 0);
-    fx.manager().status().unwrap();
+    fx.manager().import_current().unwrap();
     fx.sign_in("u-2", 0);
-    fx.manager().status().unwrap();
+    fx.manager().import_current().unwrap();
     let store_path = fx.data_dir.join(STORE_FILENAME);
     let mut unreadable = std::fs::read(&store_path).unwrap();
     unreadable.extend_from_slice(b"\n}");
     std::fs::write(&store_path, &unreadable).unwrap();
 
-    let status = fx.manager().status().unwrap();
+    let manager = fx.manager();
+    manager.import_current().unwrap();
+    let status = manager.status().unwrap();
 
     assert_eq!(status.current_account_id.as_deref(), Some("u-2"));
     assert!(

@@ -2,12 +2,14 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use cc_switch_lib::{hermes_config, update_settings, AppSettings, McpServer, McpService};
+use cc_switch_lib::{
+    hermes_config, qoder_config::QoderEdition, update_settings, AppSettings, McpServer, McpService,
+};
 use serde_json::json;
 
 use crate::support::{create_test_state, ensure_test_home, reset_test_fs, test_mutex};
 
-const SOURCES: [&str; 16] = [
+const SOURCES: [&str; 17] = [
     ".claude.json",
     ".codex/config.toml",
     ".gemini/settings.json",
@@ -24,6 +26,7 @@ const SOURCES: [&str; 16] = [
     ".workbuddy/mcp.json",
     ".codebuddy/.mcp.json",
     ".zcode/cli/config.json",
+    ".qoder/settings.json",
 ];
 
 struct SourceFixture;
@@ -51,6 +54,7 @@ fn reset_sources() -> SourceFixture {
     ] {
         std::env::remove_var(var);
     }
+    std::env::set_var("QODER_CONFIG_DIR", ensure_test_home().join(".qoder"));
     std::env::set_var("COPILOT_HOME", ensure_test_home().join(".copilot"));
     std::env::set_var(
         "WORKBUDDY_CONFIG_DIR",
@@ -67,6 +71,7 @@ fn reset_sources() -> SourceFixture {
                 .to_string_lossy()
                 .into_owned(),
         ),
+        qoder_edition: Some(QoderEdition::Global),
         ..AppSettings::default()
     })
     .expect("set Hermes discovery fixture directory");
@@ -104,7 +109,7 @@ fn snapshots(home: &Path) -> BTreeMap<&'static str, Option<Vec<u8>>> {
 }
 
 #[test]
-fn discovery_deduplicates_sixteen_apps_is_read_only_and_import_keeps_flat_ids() {
+fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids() {
     let _guard = test_mutex().lock().unwrap();
     let _sources = reset_sources();
     let state = create_test_state().unwrap();
@@ -166,6 +171,10 @@ fn discovery_deduplicates_sixteen_apps_is_read_only_and_import_keeps_flat_ids() 
         SOURCES[15],
         r#"{"mcp":{"servers":{"zcode-only":{"type":"stdio","command":"node"}}}}"#,
     );
+    write_source(
+        SOURCES[16],
+        r#"{"mcpServers":{"shared":{"command":"node"},"qoder-disabled":{"command":"node","disabled":true}}}"#,
+    );
     let before = snapshots(ensure_test_home());
     let rows_before = serde_json::to_value(state.db.get_all_mcp_servers().unwrap()).unwrap();
 
@@ -182,6 +191,7 @@ fn discovery_deduplicates_sixteen_apps_is_read_only_and_import_keeps_flat_ids() 
                 "mini-disabled",
                 "omp-only",
                 "pi-disabled",
+                "qoder-disabled",
                 "shared",
                 "workbuddy-only",
                 "zcode-only",
@@ -198,7 +208,8 @@ fn discovery_deduplicates_sixteen_apps_is_read_only_and_import_keeps_flat_ids() 
                 "opencode",
                 "hermes",
                 "mcode",
-                "pi"
+                "pi",
+                "qoder"
             ]
         );
         assert!(
@@ -213,9 +224,9 @@ fn discovery_deduplicates_sixteen_apps_is_read_only_and_import_keeps_flat_ids() 
         assert_eq!(snapshots(ensure_test_home()), before);
     }
 
-    assert_eq!(McpService::import_from_all_apps(&state).unwrap(), 11);
+    assert_eq!(McpService::import_from_all_apps(&state).unwrap(), 12);
     let servers = state.db.get_all_mcp_servers().unwrap();
-    assert_eq!(servers.len(), 12);
+    assert_eq!(servers.len(), 13);
     assert!(servers["codebuddy-only"].apps.codebuddy);
     assert!(servers["zcode-only"].apps.zcode);
     assert_eq!(servers["managed"].name, "Keep my name");
@@ -225,10 +236,12 @@ fn discovery_deduplicates_sixteen_apps_is_read_only_and_import_keeps_flat_ids() 
     assert!(!servers.contains_key("connector"));
     assert!(!servers["pi-disabled"].apps.pi);
     assert!(!servers["mini-disabled"].apps.mcode);
+    assert!(!servers["qoder-disabled"].apps.qoder);
     assert!(servers["shared"].apps.claude && servers["shared"].apps.codex);
     assert!(servers["shared"].apps.gemini && servers["shared"].apps.grokbuild);
     assert!(servers["shared"].apps.opencode && servers["shared"].apps.hermes);
     assert!(servers["shared"].apps.pi && servers["shared"].apps.mcode);
+    assert!(servers["shared"].apps.qoder);
     assert!(McpService::scan_unmanaged(&state)
         .unwrap()
         .servers
@@ -274,6 +287,7 @@ fn discovery_treats_missing_sources_as_empty_and_ignores_invalid_entries() {
         r#"{"mcpServers":{"invalid":{"env":{"API_KEY":"unused"}}}}"#,
     );
     write_source(SOURCES[7], r#"{"mcpServers":{"invalid":{"command":17}}}"#);
+    write_source(SOURCES[16], r#"{"mcpServers":{"invalid":{"command":17}}}"#);
     let result = McpService::scan_unmanaged(&state).unwrap();
     assert!(result.servers.is_empty());
     assert!(result.failed_apps.is_empty());
@@ -301,17 +315,22 @@ fn discovery_skips_unreadable_managed_ids_without_hiding_new_native_entries() {
         SOURCES[0],
         r#"{"mcpServers":{"broken":{"command":"node"},"new":{"command":"node"}}}"#,
     );
+    write_source(
+        SOURCES[16],
+        r#"{"mcpServers":{"broken":{"command":"node"},"qoder-only":{"command":"node"}}}"#,
+    );
     let before = snapshots(ensure_test_home());
     let result = McpService::scan_unmanaged(&state).unwrap();
-    assert_eq!(ids(&result), ["new"]);
+    assert_eq!(ids(&result), ["new", "qoder-only"]);
     assert!(result.failed_apps.is_empty());
-    assert_eq!(McpService::import_from_all_apps(&state).unwrap(), 1);
+    assert_eq!(McpService::import_from_all_apps(&state).unwrap(), 2);
     assert!(McpService::scan_unmanaged(&state)
         .unwrap()
         .servers
         .is_empty());
     let rows = state.db.get_mcp_server_rows().unwrap();
     assert!(rows.readable.contains_key("new"));
+    assert!(rows.readable["qoder-only"].apps.qoder);
     assert_eq!(rows.unreadable.len(), 1);
     assert_eq!(rows.unreadable[0].id, "broken");
     let raw: String = conn
@@ -368,6 +387,10 @@ fn selected_import_only_touches_chosen_ids() {
     );
     write_source(SOURCES[1], "[mcp_servers.keep]\ncommand = 'node'\n");
     write_source(SOURCES[7], r#"{"mcpServers":{"skip":{"command":"node"}}}"#);
+    write_source(
+        SOURCES[16],
+        r#"{"mcpServers":{"keep":{"type":"stdio","command":"node"},"qoder-skip":{"command":"node"}}}"#,
+    );
     let before = snapshots(ensure_test_home());
 
     let selection: HashSet<String> = ["keep".to_string()].into();
@@ -378,8 +401,13 @@ fn selected_import_only_touches_chosen_ids() {
     let servers = state.db.get_all_mcp_servers().unwrap();
     assert_eq!(servers.len(), 2);
     assert!(servers["keep"].apps.claude && servers["keep"].apps.codex);
+    assert!(servers["keep"].apps.qoder);
     assert!(!servers.contains_key("skip"));
+    assert!(!servers.contains_key("qoder-skip"));
     assert!(!servers["managed"].apps.claude);
-    assert_eq!(ids(&McpService::scan_unmanaged(&state).unwrap()), ["skip"]);
+    assert_eq!(
+        ids(&McpService::scan_unmanaged(&state).unwrap()),
+        ["qoder-skip", "skip"]
+    );
     assert_eq!(snapshots(ensure_test_home()), before);
 }
