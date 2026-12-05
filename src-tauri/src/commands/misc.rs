@@ -18,7 +18,7 @@ mod tool_lifecycle_progress;
 #[path = "tool_node_requirement.rs"]
 mod tool_node_requirement;
 #[path = "tool_process.rs"]
-pub(super) mod tool_process;
+pub(crate) mod tool_process;
 #[path = "tool_uninstall.rs"]
 mod tool_uninstall;
 #[path = "tool_version.rs"]
@@ -895,11 +895,7 @@ pub(super) fn wsl_auto_shell_command(payload: &str, flag: Option<&str>) -> Strin
 /// WSL 发行版名称只允许字母、数字、连字符、下划线和点（如 `Ubuntu-22.04`）
 #[cfg(target_os = "windows")]
 pub(super) fn is_valid_wsl_distro_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    crate::app_targets::model::is_valid_distro_name(name)
 }
 
 /// Validate that the given shell name is one of the allowed shells.
@@ -1108,7 +1104,8 @@ pub async fn list_tool_installations(
         .collect()
 }
 
-/// 这个工具的配置目录是不是指向 WSL（只有 Windows 上会是）。
+/// 非多环境同步应用（或未纳入 `app_targets` 的应用）配置目录指向 WSL 时返回 `true`。
+/// 多环境同步应用（`claude`/`codex`/`gemini`/`opencode`）的应用管理固定作用于宿主客户端。
 pub(crate) fn tool_runs_in_wsl(tool: &str) -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -1132,6 +1129,10 @@ pub(super) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
         }
         id => {
             let app = id.parse::<crate::app_config::AppType>().ok()?;
+            // 多环境同步应用的应用管理只作用于宿主，不因配置同步目标改变命令的执行环境。
+            if crate::app_targets::model::supports(&app) {
+                return None;
+            }
             crate::settings::get_override_dir(&app)?
         }
     };
@@ -1691,6 +1692,55 @@ mod tests {
             false,
         );
         assert_eq!(mcode_receipt_install_root(&entry, layout), None);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[serial_test::serial]
+    fn unc_sync_targets_do_not_redirect_tool_management_into_wsl() {
+        let original = crate::settings::get_settings();
+        let mut configured = original.clone();
+        configured.claude_config_dir = Some(r"\\wsl.localhost\Ubuntu\home\me\.claude".into());
+        configured.codex_config_dir = Some(r"\\wsl$\Ubuntu\home\me\.codex".into());
+        crate::settings::update_settings(configured).unwrap();
+        let command =
+            build_tool_lifecycle_command(&["claude", "codex"], ToolLifecycleAction::Install, None)
+                .unwrap();
+        let env = tool_env_type_and_wsl_distro("claude");
+        let distro = wsl_distro_for_tool("codex");
+        let runs_in_wsl = tool_runs_in_wsl("claude");
+        crate::settings::update_settings(original).unwrap();
+        assert_eq!(env, ("windows".into(), None));
+        assert_eq!(distro, None);
+        assert!(!runs_in_wsl);
+        assert!(!command.contains("wsl.exe"), "{command}");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[serial_test::serial]
+    fn non_app_target_tools_keep_wsl_unc_detection() {
+        let original = crate::settings::get_settings();
+        let mut configured = original.clone();
+        configured.hermes_config_dir = Some(r"\\wsl$\Ubuntu\home\me\.hermes".into());
+        configured.qoder_config_dir = Some(r"\\wsl.localhost\Debian\home\me\.qoder".into());
+        configured.qoder_cn_config_dir = Some(r"\\wsl$\Alpine\home\me\.qoder-cn".into());
+        crate::settings::update_settings(configured).unwrap();
+        let hermes_distro = wsl_distro_for_tool("hermes");
+        let hermes_runs_in_wsl = tool_runs_in_wsl("hermes");
+        let qoder_distro = wsl_distro_for_tool("qoder");
+        let qodercn_distro = wsl_distro_for_tool("qodercn");
+        let hermes_cmd = crate::commands::terminal_launch::hermes_dashboard_command_line();
+        crate::settings::update_settings(original).unwrap();
+        assert_eq!(hermes_distro.as_deref(), Some("Ubuntu"));
+        assert!(hermes_runs_in_wsl);
+        assert_eq!(qoder_distro.as_deref(), Some("Debian"));
+        assert_eq!(qodercn_distro.as_deref(), Some("Alpine"));
+        let cmd = hermes_cmd.expect("hermes dashboard command");
+        assert!(
+            cmd.starts_with("wsl.exe -d Ubuntu -- sh -c "),
+            "unexpected command: {cmd}"
+        );
     }
 
     #[cfg(target_os = "windows")]
