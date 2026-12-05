@@ -7,6 +7,7 @@ import type {
 } from "@/types";
 import type { AppId } from "./types";
 import type { AutoUpdateStatus, ReadyUpdate } from "@/lib/updater";
+import type { QoderEdition } from "@/config/qoder";
 
 export interface ConfigTransferResult {
   success: boolean;
@@ -108,8 +109,14 @@ export const settingsApi = {
     return await invoke("is_portable_mode");
   },
 
-  async getConfigDir(appId: AppId): Promise<string> {
-    return await invoke("get_config_dir", { app: appId });
+  async getConfigDir(
+    appId: AppId,
+    qoderEdition?: QoderEdition,
+  ): Promise<string> {
+    return await invoke("get_config_dir", {
+      app: appId,
+      ...(qoderEdition === undefined ? {} : { qoderEdition }),
+    });
   },
 
   async getConfigStatus(

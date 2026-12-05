@@ -819,10 +819,7 @@ impl SkillService {
                 return Ok(crate::stepcode_config::get_stepcode_skills_dir()?);
             }
             AppType::Agy => {
-                return Ok(crate::config::get_home_dir()
-                    .join(".gemini")
-                    .join("config")
-                    .join("skills"));
+                return Ok(crate::agy_config::customizations_dir().join("skills"));
             }
         }
 
@@ -853,7 +850,7 @@ impl SkillService {
             AppType::Pi => crate::pi_config::get_pi_agent_dir()?.join("skills"),
             AppType::Omp => crate::omp_config::get_omp_agent_dir()?.join("skills"),
             AppType::StepCode => crate::stepcode_config::get_stepcode_skills_dir()?,
-            AppType::Agy => home.join(".gemini").join("config").join("skills"),
+            AppType::Agy => crate::agy_config::customizations_dir().join("skills"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),
         })
     }

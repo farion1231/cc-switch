@@ -1502,8 +1502,8 @@ function App() {
         )}
         <DropdownMenuItem
           onSelect={() =>
-            isQoder
-              ? void settingsApi.openConfigFolder("qoder")
+            activeApp === "stepcode"
+              ? void settingsApi.openConfigFolder(activeApp)
               : openSettings("appConfig", activeApp)
           }
         >
