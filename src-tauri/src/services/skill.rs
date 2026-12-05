@@ -547,6 +547,24 @@ fn get_agents_skills_dir() -> Option<PathBuf> {
     dir.exists().then_some(dir)
 }
 
+fn excluded_hermes_skills(exclude_bundled: bool) -> HashSet<String> {
+    if !exclude_bundled {
+        return HashSet::new();
+    }
+    let manifest = crate::hermes_config::get_hermes_dir()
+        .join("skills")
+        .join(".bundled_manifest");
+    // Hermes v1 lists names; v2 records name:hash. Both use the SKILL.md name.
+    fs::read_to_string(manifest)
+        .unwrap_or_default()
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(|line| line.split_once(':').map_or(line, |(name, _)| name).trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// 解析 `~/.agents/.skill-lock.json`，返回 skill_name -> 仓库信息
 fn parse_agents_lock() -> HashMap<String, LockRepoInfo> {
     let path = crate::config::get_home_dir()
@@ -1659,7 +1677,15 @@ impl SkillService {
     ///
     /// 扫描各应用目录，找出未被 CC Switch 管理的 Skills
     pub fn scan_unmanaged(db: &Arc<Database>) -> Result<Vec<UnmanagedSkill>> {
+        Self::scan_unmanaged_for_import(db, false)
+    }
+
+    pub fn scan_unmanaged_for_import(
+        db: &Arc<Database>,
+        exclude_bundled_hermes: bool,
+    ) -> Result<Vec<UnmanagedSkill>> {
         let _state_guard = skill_state_read_guard();
+        let excluded = excluded_hermes_skills(exclude_bundled_hermes);
         let managed_skills = db.get_all_installed_skills()?;
         let managed_dirs: HashSet<String> = managed_skills
             .values()
@@ -1702,6 +1728,9 @@ impl SkillService {
                     continue;
                 }
                 let (name, description) = Self::read_skill_name_desc(&skill_md, &dir_name);
+                if label == "hermes" && excluded.contains(&name) {
+                    continue;
+                }
 
                 unmanaged
                     .entry(dir_name.clone())
@@ -1726,7 +1755,16 @@ impl SkillService {
         db: &Arc<Database>,
         imports: Vec<ImportSkillSelection>,
     ) -> Result<Vec<InstalledSkill>> {
+        Self::import_from_apps_filtered(db, imports, false)
+    }
+
+    pub fn import_from_apps_filtered(
+        db: &Arc<Database>,
+        imports: Vec<ImportSkillSelection>,
+        exclude_bundled_hermes: bool,
+    ) -> Result<Vec<InstalledSkill>> {
         let _state_guard = skill_state_write_guard();
+        let excluded = excluded_hermes_skills(exclude_bundled_hermes);
         let ssot_dir = Self::get_ssot_dir()?;
         let agents_lock = parse_agents_lock();
         let mut imported = Vec::new();
@@ -1769,6 +1807,13 @@ impl SkillService {
             for (base, label) in &search_sources {
                 let skill_path = base.join(&dir_name);
                 if skill_path.exists() {
+                    if label == "hermes" && !excluded.is_empty() {
+                        let (name, _) =
+                            Self::read_skill_name_desc(&skill_path.join("SKILL.md"), &dir_name);
+                        if excluded.contains(&name) {
+                            continue;
+                        }
+                    }
                     if source_path.is_none() {
                         source_path = Some(skill_path);
                     }

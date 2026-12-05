@@ -11,6 +11,7 @@ import type {
   SkillBackupEntry,
   SkillRepoFailure,
   SkillUpdateInfo,
+  UnmanagedSkill,
 } from "@/lib/api/skills";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 
@@ -18,6 +19,8 @@ const m = vi.hoisted(() => ({
   discoverableMounted: vi.fn(),
   reposMounted: vi.fn(),
   scanUnmanaged: vi.fn(),
+  unmanaged: [] as UnmanagedSkill[],
+  filteredUnmanaged: [] as UnmanagedSkill[],
   toggle: vi.fn(),
   bulkToggle: vi.fn(),
   uninstall: vi.fn(),
@@ -87,15 +90,8 @@ vi.mock("@/hooks/useSkills", () => ({
     isPending: false,
   }),
   useUninstallSkill: () => ({ mutateAsync: m.uninstall, isPending: false }),
-  useScanUnmanagedSkills: () => ({
-    data: [
-      {
-        directory: "shared-skill",
-        name: "Shared Skill",
-        foundIn: ["grokbuild", "claude"],
-        path: "/tmp/shared-skill",
-      },
-    ],
+  useScanUnmanagedSkills: (options?: { excludeBundledHermes?: boolean }) => ({
+    data: options?.excludeBundledHermes ? m.filteredUnmanaged : m.unmanaged,
     refetch: m.scanUnmanaged,
   }),
   useImportSkillsFromApps: () => ({
@@ -195,16 +191,18 @@ describe("UnifiedSkillsPanel", () => {
     m.repoFailures = [];
     m.checking = false;
     m.visibleApps = ["claude", "codex", "pi"];
-    m.scanUnmanaged.mockReset().mockResolvedValue({
-      data: [
-        {
-          directory: "shared-skill",
-          name: "Shared Skill",
-          foundIn: ["grokbuild", "claude"],
-          path: "/tmp/shared-skill",
-        },
-      ],
-    });
+    m.unmanaged = [
+      {
+        directory: "shared-skill",
+        name: "Shared Skill",
+        foundIn: ["grokbuild", "claude"],
+        path: "/tmp/shared-skill",
+      },
+    ];
+    m.filteredUnmanaged = [];
+    m.scanUnmanaged
+      .mockReset()
+      .mockImplementation(async () => ({ data: m.unmanaged }));
     m.toggle.mockReset().mockResolvedValue(true);
     m.bulkToggle
       .mockReset()
@@ -1021,6 +1019,46 @@ describe("UnifiedSkillsPanel", () => {
           qoder: false,
         },
       },
+    ]);
+  });
+
+  it("excludes bundled Hermes skills from select all and import, and can show them again", async () => {
+    m.installed = [makeSkill()];
+    m.filteredUnmanaged = [...m.unmanaged];
+    m.unmanaged.push({
+      directory: "bundled",
+      name: "Bundled Hermes skill",
+      foundIn: ["hermes"],
+      path: "/tmp/hermes/skills/bundled",
+    });
+    renderPanel();
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.banner.reviewImport" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    const filter = dialog.getByRole("checkbox", {
+      name: "skillsPage.import.excludeBundledHermes",
+    });
+    expect(dialog.getByText("Bundled Hermes skill")).toBeInTheDocument();
+    await userEvent.click(filter);
+    expect(dialog.queryByText("Bundled Hermes skill")).not.toBeInTheDocument();
+    await userEvent.click(filter);
+    expect(dialog.getByText("Bundled Hermes skill")).toBeInTheDocument();
+    await userEvent.click(filter);
+    await userEvent.click(
+      dialog.getByRole("button", { name: "skillsPage.import.selectNone" }),
+    );
+    expect(
+      dialog.getByRole("button", { name: "skillsPage.import.submit" }),
+    ).toBeDisabled();
+    await userEvent.click(
+      dialog.getByRole("button", { name: "skillsPage.import.selectAll" }),
+    );
+    await userEvent.click(
+      dialog.getByRole("button", { name: "skillsPage.import.submit" }),
+    );
+    expect(m.importSkills).toHaveBeenCalledWith([
+      expect.objectContaining({ directory: "shared-skill" }),
     ]);
   });
 
