@@ -93,6 +93,19 @@ export const piThinkingProfiles = {
       max: null,
     },
   },
+  // Mistral Small 4 只收 reasoning_effort 的 none 和 high（Pi 1.5.0 内置
+  // mistral 目录同此映射）
+  noneOrHigh: {
+    map: {
+      off: "none",
+      minimal: null,
+      low: null,
+      medium: null,
+      high: "high",
+      xhigh: null,
+      max: null,
+    },
+  },
   openaiResponsesGpt5: {
     map: {
       off: null,
@@ -329,6 +342,11 @@ export const piThinkingBindings: readonly PiThinkingBinding[] = [
     catalogKey: "openai/gpt-6-astra",
     api: "openai-responses",
     profileId: "openaiResponsesGpt6Astra",
+  },
+  {
+    catalogKey: "openai/gpt-6.2-sol",
+    api: "openai-responses",
+    profileId: "openaiResponsesGpt56",
   },
   {
     catalogKey: "openai/gpt-6.1-sol",

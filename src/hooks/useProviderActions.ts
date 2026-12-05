@@ -16,7 +16,10 @@ import type {
   OpenClawDefaultModel,
 } from "@/types";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
-import type { OpenClawSuggestedDefaults } from "@/config/openclawProviderPresets";
+import {
+  savedOpenClawModelIds,
+  type OpenClawSuggestedDefaults,
+} from "@/config/openclawProviderPresets";
 import type { ProviderEditorSave } from "@/lib/api/providers";
 import { injectCodingPlanUsageScript } from "@/config/codingPlanProviders";
 import {
@@ -29,9 +32,12 @@ import { usageKeys } from "@/lib/query/usage";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
+import { qoderApi } from "@/lib/api/qoder";
 import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
 import { getRoutingReason } from "@/utils/routingReason";
 import { logFrontendInfo } from "@/lib/frontendLogger";
+import { codexHistorySplitToastExtras } from "@/utils/codexHistorySplitHint";
+import { appHas } from "@/config/appSpecs";
 
 /**
  * Hook for managing provider actions (add, update, delete, switch)
@@ -100,7 +106,13 @@ export function useProviderActions(
           // 1. Merge model catalog (allowlist)
           if (modelCatalog && Object.keys(modelCatalog).length > 0) {
             const existingCatalog = (await openclawApi.getModelCatalog()) || {};
-            const mergedCatalog = { ...existingCatalog, ...modelCatalog };
+            // 新补的空条目不覆盖已有条目（别名、手加的字段）；预设条目照旧覆盖
+            const mergedCatalog = { ...existingCatalog };
+            for (const [ref, entry] of Object.entries(modelCatalog)) {
+              if (Object.keys(entry).length > 0 || !(ref in mergedCatalog)) {
+                mergedCatalog[ref] = entry;
+              }
+            }
             await openclawApi.setModelCatalog(mergedCatalog);
             await queryClient.invalidateQueries({
               queryKey: openclawKeys.health,
@@ -153,6 +165,32 @@ export function useProviderActions(
         editorSave,
       });
 
+      // OpenClaw: 编辑时新加的模型也登记到 /model 列表。只写进配置的供应商才登记，
+      // 目录未设置时不新建，已有条目（别名、手加的字段）原样保留
+      if (activeApp === "openclaw") {
+        try {
+          const live = await openclawApi.getLiveProvider(provider.id);
+          const catalog = live && (await openclawApi.getModelCatalog());
+          const added = catalog
+            ? savedOpenClawModelIds(JSON.stringify(live))
+                .map((id) => `${provider.id}/${id}`)
+                .filter((ref) => !(ref in catalog))
+            : [];
+          if (catalog && added.length > 0) {
+            await openclawApi.setModelCatalog({
+              ...catalog,
+              ...Object.fromEntries(added.map((ref) => [ref, {}])),
+            });
+            await queryClient.invalidateQueries({ queryKey: openclawKeys.all });
+          }
+        } catch (error) {
+          console.warn(
+            "[OpenClaw] Failed to register edited models to allowlist:",
+            error,
+          );
+        }
+      }
+
       // 更新托盘菜单（失败不影响主操作）
       try {
         await providersApi.updateTrayMenu();
@@ -163,7 +201,7 @@ export function useProviderActions(
         );
       }
     },
-    [updateProviderMutation],
+    [updateProviderMutation, activeApp, queryClient],
   );
 
   // 切换供应商
@@ -222,21 +260,30 @@ export function useProviderActions(
         // message for an auth-cleanup warning would point the user at the
         // wrong problem entirely.
         if (result?.warnings?.length) {
-          const authCleanupFailed = result.warnings.some((warning) =>
-            warning.startsWith("codex_auth_cleanup_failed"),
-          );
-          const hasOtherWarnings = result.warnings.some(
-            (warning) => !warning.startsWith("codex_auth_cleanup_failed"),
-          );
-          if (authCleanupFailed) {
-            toast.warning(
-              t("notifications.codexAuthCleanupFailed", {
+          const coded = [
+            {
+              code: "codex_auth_cleanup_failed",
+              message: t("notifications.codexAuthCleanupFailed", {
                 defaultValue:
                   "切换成功，但未能删除 auth.json，官方登录凭据仍留在磁盘上；如需彻底移除请手动删除 Codex 配置目录中的 auth.json",
               }),
-              { duration: 6000 },
-            );
+            },
+            {
+              code: "omo_variant_cleanup_failed",
+              message: t("notifications.omoVariantCleanupFailed", {
+                defaultValue:
+                  "切换成功，但未能删除另一个 OMO 变体（OMO / OMO Slim）的配置文件，OpenCode 可能同时加载两者；请在 OpenCode 配置目录中手动删除它",
+              }),
+            },
+          ];
+          for (const { code, message } of coded) {
+            if (result.warnings.some((warning) => warning.startsWith(code))) {
+              toast.warning(message, { duration: 6000 });
+            }
           }
+          const hasOtherWarnings = result.warnings.some(
+            (warning) => !coded.some(({ code }) => warning.startsWith(code)),
+          );
           if (hasOtherWarnings) {
             toast.warning(
               t("notifications.backfillWarning", {
@@ -247,6 +294,11 @@ export function useProviderActions(
             );
           }
         }
+
+        // 会话分组的提醒并进「切换成功」那条，不另弹
+        const splitExtras = result?.codexHistorySplit
+          ? codexHistorySplitToastExtras(result.codexHistorySplit, t)
+          : undefined;
 
         // 若已弹过 proxyRequired 警告则不再弹 success
         if (!proxyRequiredReason) {
@@ -265,10 +317,16 @@ export function useProviderActions(
             // 直连、路由换一家都改了 Desktop 的配置文件，它只在启动时读
             messageKey = "notifications.claudeDesktopRestartRequired";
             defaultMessage = "切换成功，重启 Claude Desktop 后生效";
+          } else if (activeApp === "agy") {
+            // CLI 每次启动都读 config.json；桌面版只在启动时读
+            messageKey = "notifications.agyRestartRequired";
+            defaultMessage =
+              "切换成功。新开的 agy 立即生效，Antigravity 桌面版重启后生效";
           } else if (
-            activeApp === "opencode" ||
-            activeApp === "openclaw" ||
-            activeApp === "mcode"
+            // 共存式应用走到这里是「添加」；Hermes、Kimi 用同一个动作设默认，仍算「切换」
+            appHas(activeApp, "additive") &&
+            activeApp !== "hermes" &&
+            activeApp !== "kimi"
           ) {
             messageKey = "notifications.addToConfigSuccess";
             defaultMessage = "已添加到配置";
@@ -278,6 +336,13 @@ export function useProviderActions(
             : t(messageKey, { defaultValue: defaultMessage });
           toast.success(message, {
             closeButton: true,
+            ...splitExtras,
+          });
+        } else if (splitExtras?.description) {
+          // 没弹「切换成功」时单独提醒一句，仍然只是一行
+          toast.info(splitExtras.description as string, {
+            closeButton: true,
+            duration: splitExtras.duration,
           });
         }
       } catch {
@@ -307,7 +372,7 @@ export function useProviderActions(
           },
         };
 
-        if (activeApp === "pi" || activeApp === "omp") {
+        if (appHas(activeApp, "piFamily")) {
           await piApi.updateProviderUsageScript(provider.id, script, activeApp);
         } else {
           await providersApi.update(updatedProvider, activeApp);
@@ -391,11 +456,36 @@ export function useProviderActions(
     [queryClient, t],
   );
 
-  // Set provider as default model (OpenClaw / OpenCode)
+  // Set provider as default model (OpenClaw / OpenCode / Qoder)
   const setAsDefaultModel = useCallback(
     async (provider: Provider, modelId?: string) => {
       if (activeApp === "opencode") {
         await setOpenCodeDefaultModel(provider, modelId);
+        return;
+      }
+      if (activeApp === "qoder") {
+        // 自定义卡把 model.name 指到它的模型（没选就用它自己的默认模型），官方卡改成 auto
+        try {
+          await qoderApi.setDefaultModel(provider.id, modelId);
+          toast.success(
+            t("notifications.openclawDefaultModelSet", {
+              defaultValue: "已设为默认模型",
+            }),
+            { closeButton: true },
+          );
+        } catch (error) {
+          toast.error(
+            extractErrorMessage(error) ||
+              t("notifications.openclawDefaultModelSetFailed", {
+                defaultValue: "设置默认模型失败",
+              }),
+          );
+        } finally {
+          await queryClient.invalidateQueries({
+            queryKey: ["providers", "qoder"],
+          });
+          await providersApi.updateTrayMenu().catch(() => {});
+        }
         return;
       }
       const config = provider.settingsConfig as OpenClawProviderConfig;
@@ -465,10 +555,5 @@ export function useProviderActions(
     deleteProvider,
     saveUsageScript,
     setAsDefaultModel,
-    isLoading:
-      addProviderMutation.isPending ||
-      updateProviderMutation.isPending ||
-      deleteProviderMutation.isPending ||
-      switchProviderMutation.isPending,
   };
 }

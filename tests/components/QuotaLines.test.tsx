@@ -228,7 +228,9 @@ describe("reset countdown on the card", () => {
   it("only widens the column when some tier has a reset time", () => {
     vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
     const { container, rerender } = render(<QuotaLines lines={lines} />);
-    expect(container.firstElementChild).toHaveClass("w-[136px]");
+    expect(container.firstElementChild).toHaveClass(
+      "w-[var(--w-quota-text,136px)]",
+    );
     expect(container.querySelector("svg")).toBeNull();
 
     rerender(
@@ -236,7 +238,31 @@ describe("reset countdown on the card", () => {
         lines={[{ ...lines[0], resetsAt: "2026-10-04T12:30:00Z" }]}
       />,
     );
-    expect(container.firstElementChild).toHaveClass("w-[194px]");
+    expect(container.firstElementChild).toHaveClass(
+      "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+6px)]",
+    );
     expect(screen.getByText("2h30m")).toBeInTheDocument();
+  });
+
+  it("adds chevron room and clears the -mx-1 hover pill when breakdown is set", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const { container } = render(
+      <QuotaLines
+        lines={[{ ...lines[0], resetsAt: "2026-10-04T12:30:00Z" }]}
+        onRefresh={vi.fn()}
+        breakdown={{
+          title: "Quota",
+          openLabel: "Show all",
+          items: [{ key: "a", label: "5h", value: "80%", tone: "normal" }],
+        }}
+      />,
+    );
+    expect(container.firstElementChild).toHaveClass(
+      "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+20px)]",
+    );
+    const refreshButton = screen.getByRole("button", {
+      name: "quota.clickToRefresh",
+    });
+    expect(refreshButton).toHaveClass("me-1", "pe-1");
   });
 });
