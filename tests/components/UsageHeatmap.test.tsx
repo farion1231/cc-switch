@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UsageHeatmap } from "@/components/usage/UsageHeatmap";
 import { runtimeColor } from "@/components/usage/runtimePalette";
+import { useAppSpotlight } from "@/components/usage/useAppSpotlight";
 import type { DailyStats } from "@/types/usage";
 
 const trends = vi.hoisted(() => vi.fn());
@@ -123,6 +124,46 @@ describe("UsageHeatmap runtime colors", () => {
     );
     expect(claude).toHaveTextContent(/Claude Code\s*8/);
     expect(codex).toHaveTextContent(/Codex\s*2/);
+  });
+
+  it("highlights a non-dominant app without changing the day's intensity", () => {
+    trends.mockReturnValue({
+      data: [
+        day(1, [["claude", 5]]),
+        day(2, [
+          ["claude", 8],
+          ["new-cli", 2],
+        ]),
+      ],
+    });
+    function HeatmapWithSpotlight() {
+      const spotlight = useAppSpotlight();
+      return (
+        <UsageHeatmap
+          metric="requests"
+          refreshIntervalMs={0}
+          spotlight={spotlight}
+        />
+      );
+    }
+    render(<HeatmapWithSpotlight />);
+    const legend = screen.getByRole("button", { name: "new-cli" });
+    const mixed = screen.getByRole("button", { name: /Claude Code.*new-cli/ });
+    const claude = screen.getByRole("button", { name: /· Claude Code$/ });
+    const defaultFill = fills(mixed)[0];
+    expect(defaultFill).toContain(runtimeColor("claude"));
+    expect(runtimeColor("new-cli")).toMatch(/^oklch\(/);
+
+    fireEvent.click(legend);
+    expect(legend).toHaveAttribute("aria-pressed", "true");
+    expect(fills(mixed)).toEqual([
+      defaultFill.replace(runtimeColor("claude"), runtimeColor("new-cli")),
+    ]);
+    expect(claude.firstElementChild).toHaveStyle({ opacity: "0.25" });
+
+    fireEvent.click(legend);
+    expect(legend).toHaveAttribute("aria-pressed", "false");
+    expect(fills(mixed)).toEqual([defaultFill]);
   });
 
   it("changes the dominant app with the selected metric and shows the cost breakdown", () => {

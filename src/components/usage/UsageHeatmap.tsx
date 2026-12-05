@@ -37,6 +37,7 @@ import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import type { UsageMetric } from "./rememberedChoice";
 import { runtimeColor, runtimeName } from "./runtimePalette";
 import { UsageAppLegend } from "./UsageAppLegend";
+import type { AppSpotlight } from "./useAppSpotlight";
 import { buildModelTrendSeries, modelTrendMetric } from "./modelTrendSeries";
 import {
   UsageBreakdownControl,
@@ -69,6 +70,7 @@ interface UsageHeatmapProps {
   refreshIntervalMs: number;
   /** 可选：把热力图当前选中的单日或连续区间同步应用到主仪表盘筛选器 */
   onApplyRange?: (selection: UsageRangeSelection) => void;
+  spotlight?: AppSpotlight;
 }
 
 interface DayCell {
@@ -567,6 +569,7 @@ export function UsageHeatmap({
   model,
   refreshIntervalMs,
   onApplyRange,
+  spotlight,
 }: UsageHeatmapProps) {
   const { t, i18n } = useTranslation();
   const { money } = useMoneyFormat();
@@ -730,6 +733,12 @@ export function UsageHeatmap({
       ),
     ),
   ).sort();
+  const activeApp =
+    spotlight?.active !== undefined && visibleApps.includes(spotlight.active)
+      ? spotlight.active
+      : undefined;
+  const activeAppColor =
+    activeApp === undefined ? undefined : runtimeColor(activeApp);
   const shortDayFormatter = useMemo(
     () =>
       new Intl.DateTimeFormat(locale, {
@@ -879,7 +888,7 @@ export function UsageHeatmap({
         {t("usage.heatmap.rangeHint")}
       </p>
       {!isLoading && mode === "app" && (
-        <UsageAppLegend apps={visibleApps} />
+        <UsageAppLegend apps={visibleApps} spotlight={spotlight} />
       )}
       {!isLoading && mode === "model" && heat.models.length > 0 && (
         <ul className="mb-0 mt-1 flex flex-wrap gap-x-3 gap-y-1 p-0 text-badge text-fg-3">
@@ -952,6 +961,14 @@ export function UsageHeatmap({
                         );
                       }
                       const level = levelOf(cell.value, heat.thresholds);
+                      const hasActiveApp =
+                        activeApp !== undefined &&
+                        cell.runtimeStats.some(
+                          ({ appType }) => appType === activeApp,
+                        );
+                      const cellColor = hasActiveApp
+                        ? activeAppColor
+                        : cell.color;
                       const isSelected = isDayInHeatmapRange(
                         cell.date,
                         selectedRange,
@@ -1034,7 +1051,13 @@ export function UsageHeatmap({
                             <span
                               aria-hidden="true"
                               className="usage-heat-fill flex-1 rounded-[3px]"
-                              style={heatFillStyle(level, cell.color)}
+                              style={{
+                                ...heatFillStyle(level, cellColor),
+                                opacity:
+                                  activeApp !== undefined && !hasActiveApp
+                                    ? 0.25
+                                    : undefined,
+                              }}
                             />
                           )}
                         </button>
@@ -1238,6 +1261,7 @@ export function UsageHeatmap({
                   providerName={providerName}
                   model={model}
                   refreshIntervalMs={refreshIntervalMs}
+                  spotlight={spotlight}
                 />
               )}
             </div>

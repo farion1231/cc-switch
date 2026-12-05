@@ -1,5 +1,8 @@
 import { AppGlyph } from "@/components/shell/AppGlyph";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { isKnownRuntime, runtimeColor, runtimeName } from "./runtimePalette";
+import type { AppSpotlight } from "./useAppSpotlight";
 
 export function UsageAppLabel({ app }: { app: string }) {
   return (
@@ -14,9 +17,11 @@ export function UsageAppLabel({ app }: { app: string }) {
 
 export function UsageAppLegend({
   apps,
+  spotlight,
   testId,
 }: {
   apps: string[];
+  spotlight?: AppSpotlight;
   testId?: string;
 }) {
   if (apps.length === 0) return null;
@@ -39,9 +44,40 @@ export function UsageAppLegend({
         );
         return (
           <li key={app} className="min-w-0">
-            <span className="inline-flex items-center gap-1.5 px-1.5">
-              {label}
-            </span>
+            {spotlight ? (
+              <Button
+                type="button"
+                size="compact"
+                variant="quiet"
+                aria-pressed={spotlight.pinned === app}
+                className={cn(
+                  "h-auto min-h-control-sm gap-1.5 whitespace-normal px-1.5 py-0.5 text-start text-caption font-normal",
+                  spotlight.active === app && "bg-subtle",
+                  spotlight.pinned === app && "border-border-strong",
+                )}
+                onPointerEnter={(event) => {
+                  if (event.pointerType === "mouse") spotlight.setHovered(app);
+                }}
+                onPointerLeave={(event) => {
+                  if (event.pointerType === "mouse") {
+                    spotlight.setHovered(undefined);
+                  }
+                }}
+                onFocus={(event) => {
+                  if (event.currentTarget.matches(":focus-visible")) {
+                    spotlight.setFocused(app);
+                  }
+                }}
+                onBlur={() => spotlight.setFocused(undefined)}
+                onClick={() => spotlight.toggle(app)}
+              >
+                {label}
+              </Button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-1.5">
+                {label}
+              </span>
+            )}
           </li>
         );
       })}

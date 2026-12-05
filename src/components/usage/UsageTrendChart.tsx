@@ -39,6 +39,7 @@ import { useSettingsQuery } from "@/lib/query/settings";
 import type { UsageMetric } from "./rememberedChoice";
 import { runtimeColor, runtimeName } from "./runtimePalette";
 import { UsageAppLabel, UsageAppLegend } from "./UsageAppLegend";
+import type { AppSpotlight } from "./useAppSpotlight";
 import { buildModelTrendSeries, modelTrendMetric } from "./modelTrendSeries";
 import {
   UsageBreakdownControl,
@@ -55,6 +56,7 @@ interface UsageTrendChartProps {
   refreshIntervalMs: number;
   /** 嵌在热力图折叠抽屉里时收紧外边距，避免与外层卡片留白叠加 */
   embedded?: boolean;
+  spotlight?: AppSpotlight;
 }
 
 export interface UsageTrendStatLike {
@@ -386,6 +388,7 @@ export function UsageTrendChart({
   model,
   refreshIntervalMs,
   embedded = false,
+  spotlight,
 }: UsageTrendChartProps) {
   const { t, i18n } = useTranslation();
   const { money, moneyTick, rate } = useMoneyFormat();
@@ -461,6 +464,12 @@ export function UsageTrendChart({
       ).sort(),
     [chartData],
   );
+  const activeApp =
+    mode === "app" &&
+    spotlight?.active !== undefined &&
+    runtimes.includes(spotlight.active)
+      ? spotlight.active
+      : undefined;
   const modelSeries = useMemo(
     () =>
       mode === "model" && selectedModelMetric
@@ -594,7 +603,11 @@ export function UsageTrendChart({
       </div>
 
       {mode === "app" && (
-        <UsageAppLegend apps={runtimes} testId="usage-trend-legend" />
+        <UsageAppLegend
+          apps={runtimes}
+          spotlight={spotlight}
+          testId="usage-trend-legend"
+        />
       )}
       {mode === "model" && hasBreakdown && (
         <ul
@@ -675,6 +688,8 @@ export function UsageTrendChart({
               }
             />
             {series.map(({ key, name, color, value }) => {
+              const opacity =
+                activeApp !== undefined && key !== activeApp ? 0.22 : 1;
               const stackId =
                 hasBreakdown &&
                 metric !== "hitRate" &&
@@ -693,6 +708,7 @@ export function UsageTrendChart({
                   name={name}
                   stackId={stackId}
                   fill={color}
+                  fillOpacity={opacity}
                   radius={stackId ? undefined : [3, 3, 0, 0]}
                   maxBarSize={36}
                   isAnimationActive={false}
@@ -705,11 +721,12 @@ export function UsageTrendChart({
                   name={name}
                   stackId={stackId}
                   stroke={color}
+                  strokeOpacity={opacity}
                   strokeWidth={2}
                   fill={color}
-                  fillOpacity={stackId ? 0.3 : 0.16}
-                  dot={chartData.length === 1 ? { r: 3 } : false}
-                  activeDot={{ r: 4 }}
+                  fillOpacity={(stackId ? 0.3 : 0.16) * opacity}
+                  dot={chartData.length === 1 ? { r: 3, opacity } : false}
+                  activeDot={{ r: 4, opacity }}
                   isAnimationActive={false}
                 />
               );
