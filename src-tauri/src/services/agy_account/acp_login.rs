@@ -411,7 +411,7 @@ pub(crate) mod unix_browser_shim {
 
     const BROWSER_SHIM_DIRNAME: &str = "agy-no-browser";
     const NOOP_OPENER_SCRIPT: &str = "#!/bin/sh\nexit 0\n";
-    const BROWSER_OPENER_BIN: &str = if cfg!(target_os = "macos") {
+    pub(super) const BROWSER_OPENER_BIN: &str = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
@@ -557,6 +557,9 @@ pub(crate) mod unix_browser_shim {
         suppressed_path_with(data_dir, current_path, is_executable_by_os)
     }
 }
+
+#[cfg(all(test, unix))]
+pub(crate) const BROWSER_OPENER_BIN: &str = unix_browser_shim::BROWSER_OPENER_BIN;
 
 /// 拦截 `agy acp --login` 内部的 `auth.OpenBrowser(authURL)` 调用，避免绕过 CC Switch 的
 /// 「登录时自动打开浏览器」开关或在开关开启时重复打开浏览器。
