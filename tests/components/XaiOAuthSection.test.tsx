@@ -4,7 +4,10 @@ import { XaiOAuthSection } from "@/components/providers/forms/XaiOAuthSection";
 
 const mockUseXaiOauth = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/query/accountPlans", () => ({
+vi.mock("@/components/quota/quotaRegistry", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/components/quota/quotaRegistry")
+  >()),
   useAccountQuotaPlans: () => ({}),
 }));
 

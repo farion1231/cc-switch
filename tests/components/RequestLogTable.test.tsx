@@ -8,6 +8,7 @@ import {
   formatLogTime,
 } from "@/components/usage/RequestLogTable";
 import { REQUEST_LOG_COLUMNS } from "@/components/usage/requestLogColumns";
+import { APP_IDS } from "@/config/appSpecs";
 import type { UsageRangeSelection } from "@/types/usage";
 
 const useRequestLogsMock = vi.hoisted(() => vi.fn());
@@ -373,6 +374,33 @@ describe("RequestLogTable", () => {
     expect(appCell).toHaveTextContent("Claude");
     expect(appShortName("claude-desktop")).toBe("Desktop");
     expect(appShortName("unknown-app")).toBe("unknown-app");
+  });
+
+  it("keeps the short name of every app", () => {
+    // 短名表只列比全称短的，其余回落到全称；这里钉住每个应用实际显示的文字
+    expect(
+      Object.fromEntries(APP_IDS.map((app) => [app, appShortName(app)])),
+    ).toEqual({
+      claude: "Claude",
+      "claude-desktop": "Desktop",
+      codex: "Codex",
+      gemini: "Gemini",
+      grokbuild: "Grok",
+      opencode: "OpenCode",
+      openclaw: "OpenClaw",
+      hermes: "Hermes",
+      pi: "Pi",
+      mcode: "MiniMax",
+      kimi: "Kimi",
+      dsh: "DSH",
+      agy: "Antigravity",
+      omp: "omp",
+      copilot: "Copilot",
+      workbuddy: "WorkBuddy",
+      codebuddy: "CodeBuddy",
+      zcode: "ZCode",
+      qoder: "Qoder CLI",
+    });
   });
 
   it("shows fresh input net of both cache reads and cache writes", () => {

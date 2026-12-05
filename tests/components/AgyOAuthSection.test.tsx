@@ -26,7 +26,10 @@ vi.mock("@/lib/toast", () => ({
   },
 }));
 
-vi.mock("@/lib/query/accountPlans", () => ({
+vi.mock("@/components/quota/quotaRegistry", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/components/quota/quotaRegistry")
+  >()),
   useAccountQuotaPlans: () => ({}),
 }));
 
@@ -39,9 +42,13 @@ vi.mock("@/components/providers/forms/hooks/useManagedAccountUsers", () => ({
 }));
 // 额度列单独查询（React Query）；这里只看每个号有没有挂上
 vi.mock("@/components/settings/auth/AccountQuota", () => ({
-  AgyAccountQuota: ({ accountId }: { accountId: string }) => (
-    <span data-testid="agy-quota">{accountId}</span>
-  ),
+  AccountQuota: ({
+    service,
+    accountId,
+  }: {
+    service: string;
+    accountId: string;
+  }) => <span data-testid={`${service}-quota`}>{accountId}</span>,
 }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();

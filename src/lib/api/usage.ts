@@ -13,16 +13,16 @@ import type {
   PaginatedLogs,
   SessionSyncResult,
 } from "@/types/usage";
-import type { FetchedExchangeRates, UsageResult } from "@/types";
+import type { FetchedExchangeRates } from "@/types";
+import type { UsageTestResult } from "./subscription";
 import type { AppId } from "./types";
 import type { TemplateType } from "@/config/constants";
 
 export const usageApi = {
-  // Provider usage script methods
-  query: async (providerId: string, appId: AppId): Promise<UsageResult> => {
-    return invoke("queryProviderUsage", { providerId, app: appId });
-  },
-
+  /**
+   * 用量配置弹窗的「测试」：试跑表单里还没保存的脚本。结果是脚本形状的原始结果（弹窗写成
+   * 一句摘要），连同它画成什么（`view`，测试成功后写进这张卡的额度缓存）。
+   */
   testScript: async (
     providerId: string,
     appId: AppId,
@@ -33,7 +33,7 @@ export const usageApi = {
     accessToken?: string,
     userId?: string,
     templateType?: TemplateType,
-  ): Promise<UsageResult> => {
+  ): Promise<UsageTestResult> => {
     return invoke("testUsageScript", {
       providerId,
       app: appId,

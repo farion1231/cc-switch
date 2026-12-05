@@ -35,9 +35,9 @@ import {
   ManagedAccountsGroup,
   type GroupAccountRow,
 } from "@/components/settings/auth/ManagedAccountsGroup";
-import { XaiAccountQuota } from "@/components/settings/auth/AccountQuota";
+import { AccountQuota } from "@/components/settings/auth/AccountQuota";
 import { signedInDate } from "@/components/settings/auth/accountDetails";
-import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
+import { useAccountQuotaPlans } from "@/components/quota/quotaRegistry";
 
 interface XaiOAuthSectionProps {
   className?: string;
@@ -141,7 +141,7 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
 
   // 授权中心第二行的套餐（额度查到才有）
   const plans = useAccountQuotaPlans(
-    "xai_oauth",
+    "xai",
     accounts.map((account) => account.id),
   );
 
@@ -171,7 +171,11 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
         needsReauth,
         users: accountUsers([account.id]),
         quota: needsReauth ? undefined : (
-          <XaiAccountQuota accountId={account.id} login={account.login} />
+          <AccountQuota
+            service="xai"
+            accountId={account.id}
+            login={account.login}
+          />
         ),
       };
     });

@@ -636,6 +636,10 @@
         "enabledDescription": "cc-switch.log'u kontrol eder; istek kullanım kayıtları ve Crash.log etkilenmez",
         "openLog": "Günlüğü aç",
         "openLogFailed": "Günlük konumu açılamadı: {{error}}",
+        "copyQuotaDiagnostics": "Kota tanılama bilgisini kopyala",
+        "quotaDiagnosticsCopied": "Kota tanılama bilgisi kopyalandı ({{count}} anlık görüntü)",
+        "quotaDiagnosticsFailed": "Kota tanılama bilgisi kopyalanamadı: {{error}}",
+        "quotaDiagnosticsHint": "Tepsi ile ana pencere farklı kota gösterdiğinde kopyalayıp geliştiricilere iletin. Yalnızca her kota anlık görüntüsünün kaynağını, zamanını ve hata türünü içerir; hesap ve sağlayıcı kimlikleri maskelenir",
         "level": "Günlük Düzeyi",
         "levelDescription": "Çıkış için minimum günlük düzeyini ayarlayın",
         "levels": {
@@ -5472,6 +5476,12 @@
     "autoQuota": {
       "title": "Kotayı otomatik sorgula",
       "description": "Kapalıyken resmi hesap kotaları yalnızca yenile düğmesine tıkladığınızda sorgulanır: Yetkilendirme Merkezi’ni açmak, kartların zamanlanmış yenilemeleri ve tepsi simgesinin üzerine gelmek kotaları sorgulamaz."
+    },
+    "quotaInterval": {
+      "title": "Kota otomatik sorgulama aralığı",
+      "description": "Kartında ayrı bir aralık ayarlanmamış kotaların ne sıklıkla otomatik sorgulanacağı. Boş bırakırsanız her kaynağın varsayılan aralığı kullanılır (genellikle 5 dakika). Kartlar, Yetkilendirme Merkezi ve tepsi bu aralığı paylaşır; elle yenileme sınırlanmaz.",
+      "placeholder": "Varsayılan",
+      "unit": "dk"
     }
   },
   "kimi": {

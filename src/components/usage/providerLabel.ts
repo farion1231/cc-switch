@@ -1,29 +1,36 @@
 import type { TFunction } from "i18next";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import { APP_IDS_WITH, APP_SPECS } from "@/config/appSpecs";
 import type { AppId } from "@/lib/api";
 
 /**
- * 后端给会话日志导入的用量返回的占位供应商名（`usage_stats.rs` 的
- * `provider_name_coalesce`）。这些名字同时是供应商筛选的取值，原样回传后端
+ * 占位供应商名里的应用名和应用全称不一样的：Claude、Gemini 沿用最初的短名
+ * （后端 `session_provider_label` 同样处理）。
+ */
+const SESSION_PROVIDER_APP_NAME: Partial<Record<AppId, string>> = {
+  claude: "Claude",
+  gemini: "Gemini",
+};
+
+/**
+ * 后端给 `app` 的会话日志用量返回的占位供应商名（`usage_stats.rs` 的
+ * `session_provider_label`），如 `Claude (Session)`；没有会话日志导入器的应用是 null。
+ * 两边的结果由 tests/config/backendConstants.test.ts 校验。
+ */
+export function sessionProviderLabel(app: AppId): string | null {
+  if (!APP_SPECS[app].sessionUsage) return null;
+  return `${SESSION_PROVIDER_APP_NAME[app] ?? APP_DISPLAY_NAME[app]} (Session)`;
+}
+
+/**
+ * 占位供应商名 → 应用，从应用表派生。这些名字同时是供应商筛选的取值，原样回传后端
  * 精确匹配，所以只在显示时翻译，不能改动传给后端的值。
  */
 const SESSION_PROVIDER_APPS: Record<string, AppId> = {
-  "Claude (Session)": "claude",
-  "Codex (Session)": "codex",
-  "Gemini (Session)": "gemini",
-  "OpenCode (Session)": "opencode",
-  "Grok Build (Session)": "grokbuild",
-  "MiniMax Code (Session)": "mcode",
-  "Kimi Code (Session)": "kimi",
-  "WorkBuddy (Session)": "workbuddy",
-  "CodeBuddy (Session)": "codebuddy",
-  "Pi (Session)": "pi",
-  "Oh My Pi (Session)": "omp",
-  "Antigravity (Session)": "agy",
-  "Copilot CLI (Session)": "copilot",
-  "DeepSeek Harness (Session)": "dsh",
-  "ZCode (Session)": "zcode",
-  "Qoder CLI (Session)": "qoder",
+  ...Object.fromEntries(
+    APP_IDS_WITH.sessionUsage.map((app) => [sessionProviderLabel(app), app]),
+  ),
+  // Qoder CLI 中国版是同一个应用的第二个占位名（后端 `usage_stats.rs` 单独列出）
   "Qoder CLI CN (Session)": "qoder",
 };
 

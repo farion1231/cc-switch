@@ -6,6 +6,11 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  failedQuotaPresentation,
+  quotaPresentation,
+  tierViewLine,
+} from "../utils/quotaView";
 import { useManagedAuth } from "@/components/providers/forms/hooks/useManagedAuth";
 import { CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR } from "@/lib/api/auth";
 
@@ -651,9 +656,11 @@ describe("useManagedAuth", () => {
         ).toBe(true),
       );
       await waitFor(() => expect(result.current.accounts).toHaveLength(0));
+      // 别的应用下也可能有跟这个服务默认账号走的卡（Claude 应用里的 Codex OAuth 卡）：
+      // 每个应用的列表都重新解析
       expect(
         queryClient.getQueryState(["providers", "claude"])?.isInvalidated,
-      ).toBe(false);
+      ).toBe(true);
       if (fails) expect(result.current.error).toContain("解绑失败");
     },
   );
@@ -825,22 +832,8 @@ describe("useManagedAuth", () => {
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     );
-    const quotaA = {
-      tool: "agy",
-      credentialStatus: "valid",
-      credentialMessage: null,
-      success: true,
-      tiers: [],
-      extraUsage: null,
-      error: null,
-      queriedAt: 1,
-    };
-    const notFound = {
-      ...quotaA,
-      credentialStatus: "not_found",
-      success: false,
-      queriedAt: null,
-    };
+    const quotaA = quotaPresentation([tierViewLine("five_hour", 10)]);
+    const notFound = failedQuotaPresentation("noCredentials");
     queryClient.setQueryData(["agy_oauth", "quota", "a"], quotaA);
     queryClient.setQueryData(["agy_oauth", "quota", "b"], notFound);
     queryClient.setQueryData(["agy_oauth", "last_quota", "a"], null);
@@ -906,16 +899,10 @@ describe("useManagedAuth", () => {
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     );
-    queryClient.setQueryData(["agy_oauth", "quota", "a"], {
-      tool: "agy",
-      credentialStatus: "valid",
-      credentialMessage: null,
-      success: true,
-      tiers: [],
-      extraUsage: null,
-      error: null,
-      queriedAt: 1,
-    });
+    queryClient.setQueryData(
+      ["agy_oauth", "quota", "a"],
+      quotaPresentation([tierViewLine("five_hour", 10)]),
+    );
     apiMocks.authGetStatus.mockResolvedValue({
       provider: "agy_oauth",
       authenticated: true,
@@ -948,22 +935,8 @@ describe("useManagedAuth", () => {
         mutations: { retry: false },
       },
     });
-    const quotaA = {
-      tool: "agy",
-      credentialStatus: "valid",
-      credentialMessage: null,
-      success: true,
-      tiers: [],
-      extraUsage: null,
-      error: null,
-      queriedAt: 1,
-    };
-    const notFound = {
-      ...quotaA,
-      credentialStatus: "not_found",
-      success: false,
-      queriedAt: null,
-    };
+    const quotaA = quotaPresentation([tierViewLine("five_hour", 10)]);
+    const notFound = failedQuotaPresentation("noCredentials");
     queryClient.setQueryData(["agy_oauth", "quota", "a"], quotaA);
     queryClient.setQueryData(["agy_oauth", "quota", "b"], notFound);
     queryClient.setQueryData(["agy_oauth", "last_quota", "a"], null);
@@ -1115,7 +1088,7 @@ describe("useManagedAuth", () => {
     );
   });
 
-  it("resets shared default and account quota caches on removeAccount and logout", async () => {
+  it("resets the account's quota cache on removeAccount and every account's on logout", async () => {
     const queryClient = new QueryClient({
       defaultOptions: {
         queries: { retry: false },
@@ -1124,9 +1097,8 @@ describe("useManagedAuth", () => {
     });
     apiMocks.authRemoveAccount.mockResolvedValue(undefined);
     apiMocks.authLogout.mockResolvedValue(undefined);
-    queryClient.setQueryData(["codex_oauth", "quota", "default"], { ok: 1 });
     queryClient.setQueryData(["codex_oauth", "quota", "acct-1"], { ok: 1 });
-    queryClient.setQueryData(["copilot", "quota", "default"], { ok: 1 });
+    queryClient.setQueryData(["codex_oauth", "quota", "acct-2"], { ok: 1 });
     queryClient.setQueryData(["copilot", "quota", "acct-gh"], { ok: 1 });
 
     const codex = renderHook(() => useManagedAuth("codex_oauth"), {
@@ -1141,9 +1113,10 @@ describe("useManagedAuth", () => {
         queryClient.getQueryData(["codex_oauth", "quota", "acct-1"]),
       ).toBeUndefined(),
     );
+    // 别的账号的额度不动
     expect(
-      queryClient.getQueryData(["codex_oauth", "quota", "default"]),
-    ).toBeUndefined();
+      queryClient.getQueryData(["codex_oauth", "quota", "acct-2"]),
+    ).toEqual({ ok: 1 });
 
     const copilot = renderHook(() => useManagedAuth("github_copilot"), {
       wrapper: createWrapper(queryClient),
@@ -1157,12 +1130,9 @@ describe("useManagedAuth", () => {
         queryClient.getQueryData(["copilot", "quota", "acct-gh"]),
       ).toBeUndefined(),
     );
-    expect(
-      queryClient.getQueryData(["copilot", "quota", "default"]),
-    ).toBeUndefined();
   });
 
-  it("resets default quota and invalidates plan caches on setDefaultAccount across providers", async () => {
+  it("resets client-login quota and invalidates plan caches on setDefaultAccount across providers", async () => {
     const queryClient = new QueryClient({
       defaultOptions: {
         queries: { retry: false },
@@ -1174,7 +1144,7 @@ describe("useManagedAuth", () => {
       plan: "max",
     });
     queryClient.setQueryData(["subscription", "quota", "claude"], { ok: 1 });
-    queryClient.setQueryData(["xai_oauth", "quota", "default"], { ok: 1 });
+    queryClient.setQueryData(["xai_oauth", "quota", "acct-9"], { ok: 1 });
     queryClient.setQueryData(["subscription", "quota", "agy"], { ok: 1 });
     queryClient.setQueryData(["agy_oauth", "last_quota", "acct-1"], { ok: 1 });
 
@@ -1199,12 +1169,35 @@ describe("useManagedAuth", () => {
       wrapper: createWrapper(queryClient),
     });
     await waitFor(() => expect(xai.result.current.isStatusSuccess).toBe(true));
+    // 没绑号的卡跟的是默认账号：换了默认账号，各应用的卡片列表（连同每张卡的额度来源键）
+    // 都要重新解析，卡片才改读新默认账号那条缓存
+    queryClient.setQueryData(["providers", "grokbuild"], { cards: {} });
+    queryClient.setQueryData(["providers", "claude"], { cards: {} });
+    queryClient.setQueryData(["providers", "claude", "mode"], { mode: 1 });
     act(() => xai.result.current.setDefaultAccount("acct-1"));
     await waitFor(() =>
-      expect(
-        queryClient.getQueryData(["xai_oauth", "quota", "default"]),
-      ).toBeUndefined(),
+      expect(apiMocks.authSetDefaultAccount).toHaveBeenCalledWith(
+        "xai_oauth",
+        "acct-1",
+      ),
     );
+    await waitFor(() => {
+      for (const app of ["grokbuild", "claude"]) {
+        expect(
+          queryClient.getQueryState(["providers", app])?.isInvalidated,
+          app,
+        ).toBe(true);
+      }
+    });
+    // 只是卡片列表：同一前缀下别的查询不动
+    expect(
+      queryClient.getQueryState(["providers", "claude", "mode"])?.isInvalidated,
+    ).toBe(false);
+    // 账号额度按账号 id 缓存：换默认账号不动它们（跟默认账号的卡经后端重新解析出的来源键
+    // 改读新默认账号那一条）
+    expect(queryClient.getQueryData(["xai_oauth", "quota", "acct-9"])).toEqual({
+      ok: 1,
+    });
 
     const agy = renderHook(() => useManagedAuth("agy_oauth"), {
       wrapper: createWrapper(queryClient),

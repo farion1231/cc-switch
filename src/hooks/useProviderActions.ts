@@ -1,3 +1,4 @@
+import { invalidateQuotaViews } from "@/lib/query/quotaView";
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
@@ -30,6 +31,7 @@ import {
   useSwitchProviderMutation,
 } from "@/lib/query";
 import { usageKeys } from "@/lib/query/usage";
+import { subscriptionKeys } from "@/lib/query/subscription";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
@@ -391,8 +393,11 @@ export function useProviderActions(
           queryKey: usageKeys.script(provider.id, activeApp),
         });
         await queryClient.invalidateQueries({
-          queryKey: ["subscription", "quota", activeApp],
+          queryKey: subscriptionKeys.quota(activeApp),
         });
+        // 这张卡的间隔可能改了，它指向的来源（账号、客户端登录）别的卡和账号行也在读：
+        // 缓存着的模型里带的是旧间隔，都重新问一次（间隔内的不打上游）
+        await invalidateQuotaViews(queryClient);
         toast.success(
           t("provider.usageSaved", {
             defaultValue: "用量查询配置已保存",

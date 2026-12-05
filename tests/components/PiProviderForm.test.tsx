@@ -6,6 +6,7 @@ import { PiProviderForm } from "@/components/providers/forms/PiProviderForm";
 import { parse as parseYaml } from "yaml";
 import { http, HttpResponse } from "msw";
 import { server } from "../msw/server";
+import { plainProviderCards } from "../utils/providerCardFixture";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import { piProviderPresets } from "@/config/piProviderPresets";
 import {
@@ -54,14 +55,16 @@ describe("PiProviderForm", () => {
     const user = userEvent.setup();
     const preset = piProviderPresets.find((entry) => entry.name === "Kimi")!;
     server.use(
-      http.post("http://tauri.local/get_providers", () =>
-        HttpResponse.json({
-          [preset.providerKey]: {
-            id: preset.providerKey,
-            name: "Kimi",
-            settingsConfig: {},
-          },
-        }),
+      http.post("http://tauri.local/get_provider_cards", () =>
+        HttpResponse.json(
+          plainProviderCards({
+            [preset.providerKey]: {
+              id: preset.providerKey,
+              name: "Kimi",
+              settingsConfig: {},
+            },
+          }),
+        ),
       ),
     );
     const onSubmit = vi.fn();
@@ -94,13 +97,18 @@ describe("PiProviderForm", () => {
   it("checks provider keys against the current app only", async () => {
     const user = userEvent.setup();
     server.use(
-      http.post("http://tauri.local/get_providers", async ({ request }) => {
-        const { app } = (await request.json()) as { app: string };
-        const key = app === "pi" ? "pi-only" : "omp-only";
-        return HttpResponse.json({
-          [key]: { id: key, name: key, settingsConfig: {} },
-        });
-      }),
+      http.post(
+        "http://tauri.local/get_provider_cards",
+        async ({ request }) => {
+          const { app } = (await request.json()) as { app: string };
+          const key = app === "pi" ? "pi-only" : "omp-only";
+          return HttpResponse.json(
+            plainProviderCards({
+              [key]: { id: key, name: key, settingsConfig: {} },
+            }),
+          );
+        },
+      ),
     );
     render(
       <PiProviderForm

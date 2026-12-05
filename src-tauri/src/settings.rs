@@ -664,6 +664,10 @@ pub struct AppSettings {
     /// 悬停也不刷新官方账号额度；第三方余额脚本不受影响
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub official_quota_manual_only: bool,
+    /// 额度自动查询的全局默认间隔（分钟，授权中心里填）：卡上没存间隔的来源多久重查一次。
+    /// 不填（或 0）就是各来源自己的默认。怎么用见 `services::quota::interval`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_auto_query_minutes: Option<u64>,
 
     // ===== 主页面显示的应用 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -865,6 +869,7 @@ impl Default for AppSettings {
             qoder_edition: None,
             quota_display: None,
             official_quota_manual_only: false,
+            quota_auto_query_minutes: None,
             visible_apps: None,
             app_order: None,
             claude_config_dir: None,
@@ -2036,6 +2041,52 @@ mod tests {
             resolve_override_path(r"~\pi\agent"),
             home.join("pi").join("agent")
         );
+    }
+
+    /// 额度自动查询的全局默认间隔：存进设置文件（和「只手动查询额度」同一份）、读回来一样；
+    /// 没填时文件里没有这一项。改了之后额度来源下一次解析就按新的来，不用重启。
+    #[test]
+    #[serial_test::serial]
+    fn quota_auto_query_minutes_round_trips_and_applies_at_once() {
+        use crate::services::quota::QuotaRuntime;
+
+        let home = crate::test_support::TestHome::new();
+        let on_disk = || -> serde_json::Value {
+            let path = AppSettings::settings_path().expect("settings path");
+            serde_json::from_str(&std::fs::read_to_string(path).expect("settings file"))
+                .expect("settings json")
+        };
+        let runtime_default = || QuotaRuntime::load_from(home.path()).default_auto_query_minutes;
+        assert_eq!(get_settings().quota_auto_query_minutes, None);
+        assert_eq!(runtime_default(), None);
+
+        update_settings(AppSettings {
+            quota_auto_query_minutes: Some(12),
+            official_quota_manual_only: true,
+            ..get_settings()
+        })
+        .expect("save");
+        assert_eq!(on_disk()["quotaAutoQueryMinutes"], 12);
+        assert_eq!(on_disk()["officialQuotaManualOnly"], true);
+        reload_settings().expect("reload");
+        assert_eq!(get_settings().quota_auto_query_minutes, Some(12));
+        assert_eq!(runtime_default(), Some(12), "下一次解析就是新的");
+
+        update_settings(AppSettings {
+            quota_auto_query_minutes: None,
+            ..get_settings()
+        })
+        .expect("save");
+        assert!(on_disk().get("quotaAutoQueryMinutes").is_none());
+        assert_eq!(runtime_default(), None);
+
+        // 旧文件里没有这一项、前端传回来的是数字
+        let parsed: AppSettings =
+            serde_json::from_value(serde_json::json!({ "quotaAutoQueryMinutes": 3 }))
+                .expect("parse");
+        assert_eq!(parsed.quota_auto_query_minutes, Some(3));
+        let parsed: AppSettings = serde_json::from_value(serde_json::json!({})).expect("parse");
+        assert_eq!(parsed.quota_auto_query_minutes, None);
     }
 
     #[test]

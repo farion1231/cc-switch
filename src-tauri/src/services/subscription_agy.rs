@@ -18,6 +18,7 @@ use super::agy_account::{
 };
 use super::subscription::{CredentialStatus, QuotaTier, SubscriptionQuota};
 use crate::error::AppError;
+use crate::services::quota::QuotaFetchError;
 
 const TOOL: &str = "agy";
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -279,13 +280,13 @@ fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<Subs
 /// 由 `subscription::get_subscription_quota("agy")` 分发。没装 agy、或网关在用（官方登录没在用）
 /// 时按「没有凭据」处理（卡片不显示）；已找到可执行文件但启动失败、超时、没登录或输出看不懂
 /// 都写成查询失败，错误里不带 agy 的原始输出。
-pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, String> {
+pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, QuotaFetchError> {
     if gateway_in_use().await {
         return Ok(SubscriptionQuota::not_found(TOOL));
     }
     let Some(bin) = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin)
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| QuotaFetchError::config(e.to_string()))?
     else {
         log::debug!("[AgyQuota] 未找到 agy 可执行文件，跳过额度查询");
         return Ok(SubscriptionQuota::not_found(TOOL));
@@ -299,7 +300,7 @@ pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, St
         let failure =
             tokio::task::spawn_blocking(|| keychain_quota_failure(SystemKeychain::agy().read()))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| QuotaFetchError::config(e.to_string()))?;
         if let Some(quota) = failure {
             return Ok(quota);
         }
@@ -312,7 +313,7 @@ pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, St
 
 fn quota_from_command_result(
     result: Result<Output, CommandExecError>,
-) -> Result<SubscriptionQuota, String> {
+) -> Result<SubscriptionQuota, QuotaFetchError> {
     let output = match result {
         Ok(output) => output,
         Err(CommandExecError::Io(error)) => {
@@ -326,7 +327,9 @@ fn quota_from_command_result(
         }
         Err(CommandExecError::Timeout) => {
             log::warn!("[AgyQuota] agy /usage 查询超时（{}s）", TIMEOUT.as_secs());
-            return Err("Antigravity quota query timed out".to_string());
+            return Err(QuotaFetchError::transient(
+                "Antigravity quota query timed out",
+            ));
         }
     };
     let tiers = output
@@ -348,6 +351,7 @@ fn quota_from_command_result(
         ));
     };
     Ok(SubscriptionQuota {
+        failure_kind: None,
         tool: TOOL.to_string(),
         credential_status: CredentialStatus::Valid,
         credential_message: None,

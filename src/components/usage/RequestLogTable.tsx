@@ -108,31 +108,23 @@ export function appDisplayName(appType: string): string {
 /**
  * 请求日志「应用」列用的短名：图标已经区分了品牌（Claude Code / Desktop 靠角标），
  * 列里只留最短能认出的名字，把宽度让给供应商列。全名在悬停提示里。
+ * 这里只列比全称（`APP_DISPLAY_NAME`）更短的；没列的应用直接用全称，新增应用不必来改。
  */
-const APP_SHORT_NAME: Record<AppId, string> = {
+const APP_SHORT_NAME: Partial<Record<AppId, string>> = {
   claude: "Claude",
   "claude-desktop": "Desktop",
-  codex: "Codex",
   gemini: "Gemini",
   grokbuild: "Grok",
-  opencode: "OpenCode",
-  openclaw: "OpenClaw",
-  hermes: "Hermes",
-  pi: "Pi",
   mcode: "MiniMax",
   kimi: "Kimi",
   dsh: "DSH",
-  qoder: "Qoder CLI",
-  agy: "Antigravity",
   omp: "omp",
   copilot: "Copilot",
-  workbuddy: "WorkBuddy",
-  codebuddy: "CodeBuddy",
-  zcode: "ZCode",
 };
 
 export function appShortName(appType: string): string {
-  return isKnownAppId(appType) ? APP_SHORT_NAME[appType] : appType;
+  if (!isKnownAppId(appType)) return appType;
+  return APP_SHORT_NAME[appType] ?? APP_DISPLAY_NAME[appType];
 }
 
 const isSuccessStatus = (code: number) => code >= 200 && code < 300;

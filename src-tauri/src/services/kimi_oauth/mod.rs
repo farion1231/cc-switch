@@ -17,7 +17,14 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 
-use crate::{config::atomic_write_private, kimi_config, services::subscription::SubscriptionQuota};
+use crate::{
+    config::atomic_write_private,
+    kimi_config,
+    services::{
+        quota::{QuotaFailureKind, QuotaFetchError},
+        subscription::SubscriptionQuota,
+    },
+};
 
 const CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
 const PROVIDER_ID: &str = kimi_config::OFFICIAL_PROVIDER_ID;
@@ -516,13 +523,28 @@ fn identify(request: reqwest::RequestBuilder, device_id: &str) -> reqwest::Reque
         .header("X-Msh-Os-Version", std::env::consts::OS)
 }
 
-async fn response_json(response: reqwest::Response) -> Result<(u16, Value), String> {
+/// 读出状态码和 JSON 回包。响应体没读完（连接中途断了）是瞬时；读完了但不是 JSON 时看
+/// 状态码（见 [`parse_response_json`]）。登录流程的调用方只要文案，额度查询按类别记失败。
+async fn response_json(response: reqwest::Response) -> Result<(u16, Value), QuotaFetchError> {
     let status = response.status().as_u16();
-    let payload = response
-        .json::<Value>()
-        .await
-        .map_err(|_| format!("Unexpected Kimi response (HTTP {status})"))?;
-    Ok((status, payload))
+    let body = response.bytes().await.map_err(|_| {
+        QuotaFetchError::transient(format!("Unexpected Kimi response (HTTP {status})"))
+    })?;
+    parse_response_json(status, &body)
+}
+
+/// 回包不是 JSON：上游 5xx / 429 给的是网关的错误页，按状态码归类（瞬时）；其余是回包
+/// 格式不对，重试也一样。
+fn parse_response_json(status: u16, body: &[u8]) -> Result<(u16, Value), QuotaFetchError> {
+    serde_json::from_slice(body)
+        .map(|payload| (status, payload))
+        .map_err(|_| {
+            let kind = match status {
+                500..=599 | 429 => QuotaFailureKind::from_http_status(status),
+                _ => QuotaFailureKind::ConfigError,
+            };
+            QuotaFetchError::new(kind, format!("Unexpected Kimi response (HTTP {status})"))
+        })
 }
 
 fn required_string<'a>(payload: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -655,9 +677,9 @@ impl KimiOAuthManager {
         accounts_status(&home, &store)
     }
 
-    pub async fn quota(&self, account_id: &str) -> Result<SubscriptionQuota, String> {
+    pub async fn quota(&self, account_id: &str) -> Result<SubscriptionQuota, QuotaFetchError> {
         let home = kimi_config::data_dir();
-        let device = device_id(&home)?;
+        let device = device_id(&home).map_err(QuotaFetchError::config)?;
         account::quota(&home, &self.store(), account_id, &device).await
     }
 
@@ -1248,6 +1270,30 @@ mod tests {
         manager.pending.lock().await.as_mut().unwrap().next_poll = Instant::now();
     }
 
+    /// 回包不是 JSON 时按状态码归类：上游 5xx / 429 的错误页是瞬时，其余是回包格式不对
+    /// （配置错误）；是 JSON 就原样给出，不论状态码。
+    #[test]
+    fn non_json_kimi_replies_are_classified_by_status() {
+        use QuotaFailureKind::*;
+        for (status, expected) in [
+            (500, Transient),
+            (502, Transient),
+            (503, Transient),
+            (429, Transient),
+            (200, ConfigError),
+            (400, ConfigError),
+            (404, ConfigError),
+        ] {
+            let error =
+                parse_response_json(status, b"<html>Bad Gateway</html>").expect_err("not JSON");
+            assert_eq!(error.kind, expected, "HTTP {status}");
+            assert!(error.message.contains(&status.to_string()), "{error}");
+        }
+        let (status, payload) =
+            parse_response_json(401, br#"{"error":"invalid_grant"}"#).expect("JSON body");
+        assert_eq!(status, 401);
+        assert_eq!(payload["error"], "invalid_grant");
+    }
     #[test]
     fn selected_region_uses_fixed_endpoints_even_with_process_overrides() {
         struct RestoreEnv(Vec<(&'static str, Option<std::ffi::OsString>)>);

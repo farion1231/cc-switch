@@ -20,6 +20,7 @@ import {
 } from "../msw/state";
 import { emitTauriEvent } from "../msw/tauriMocks";
 import { server } from "../msw/server";
+import { plainProviderCards } from "../utils/providerCardFixture";
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
@@ -950,19 +951,24 @@ describe("App integration with MSW", () => {
     let liveConfigManaged = true;
     let providerRequests = 0;
     server.use(
-      http.post("http://tauri.local/get_providers", async ({ request }) => {
-        const { app } = (await request.json()) as { app: string };
-        if (app !== "mcode") return;
-        providerRequests += 1;
-        return HttpResponse.json({
-          custom: {
-            id: "custom",
-            name: "Custom MiniMax Code",
-            settingsConfig: {},
-            meta: { liveConfigManaged },
-          },
-        });
-      }),
+      http.post(
+        "http://tauri.local/get_provider_cards",
+        async ({ request }) => {
+          const { app } = (await request.json()) as { app: string };
+          if (app !== "mcode") return;
+          providerRequests += 1;
+          return HttpResponse.json(
+            plainProviderCards({
+              custom: {
+                id: "custom",
+                name: "Custom MiniMax Code",
+                settingsConfig: {},
+                meta: { liveConfigManaged },
+              },
+            }),
+          );
+        },
+      ),
       http.post(
         "http://tauri.local/remove_provider_from_live_config",
         async ({ request }) => {
@@ -1005,24 +1011,29 @@ describe("App integration with MSW", () => {
     let kimiCurrent = "kimi-sub";
     let currentRequests = 0;
     server.use(
-      http.post("http://tauri.local/get_providers", async ({ request }) => {
-        const { app } = (await request.json()) as { app: string };
-        if (app !== "kimi") return;
-        return HttpResponse.json({
-          go: {
-            id: "go",
-            name: "OpenCode Go",
-            settingsConfig: {},
-            meta: { liveConfigManaged: true },
-          },
-          "kimi-sub": {
-            id: "kimi-sub",
-            name: "Kimi subscription",
-            settingsConfig: {},
-            meta: { liveConfigManaged: true },
-          },
-        });
-      }),
+      http.post(
+        "http://tauri.local/get_provider_cards",
+        async ({ request }) => {
+          const { app } = (await request.json()) as { app: string };
+          if (app !== "kimi") return;
+          return HttpResponse.json(
+            plainProviderCards({
+              go: {
+                id: "go",
+                name: "OpenCode Go",
+                settingsConfig: {},
+                meta: { liveConfigManaged: true },
+              },
+              "kimi-sub": {
+                id: "kimi-sub",
+                name: "Kimi subscription",
+                settingsConfig: {},
+                meta: { liveConfigManaged: true },
+              },
+            }),
+          );
+        },
+      ),
       http.post(
         "http://tauri.local/get_current_provider",
         async ({ request }) => {

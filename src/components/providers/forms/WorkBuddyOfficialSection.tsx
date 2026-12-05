@@ -23,7 +23,7 @@ import {
 } from "@/components/providers/workbuddyOfficial";
 import { openWorkBuddyApp } from "@/components/providers/useWorkBuddyOfficial";
 import { workbuddyPlanLabel } from "@/components/settings/auth/workbuddyPlan";
-import { WorkBuddyAccountQuota } from "@/components/settings/auth/AccountQuota";
+import { AccountQuota } from "@/components/settings/auth/AccountQuota";
 
 interface WorkBuddyOfficialSectionProps {
   /** 绑定的账号 id；null 表示还没选 */
@@ -174,7 +174,8 @@ export function WorkBuddyOfficialSection({
             <span className="min-w-0 flex-1 truncate text-caption text-fg-2">
               {t("workbuddy.quota.title")}
             </span>
-            <WorkBuddyAccountQuota
+            <AccountQuota
+              service="workbuddy"
               accountId={selected.id}
               login={selected.login}
             />

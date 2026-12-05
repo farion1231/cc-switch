@@ -4,7 +4,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useModeActions } from "@/hooks/useModeActions";
-import { useSubscriptionQuota } from "@/lib/query/subscription";
+import { useSourceQuotaView } from "@/lib/query/quotaView";
+import { quotaPresentation } from "../utils/quotaView";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -31,19 +32,10 @@ describe("useModeActions", () => {
       http.post("http://tauri.local/get_settings", () =>
         HttpResponse.json({ officialQuotaManualOnly: false }),
       ),
-      http.post("http://tauri.local/get_subscription_quota", () => {
+      http.post("http://tauri.local/get_source_quota_view", () => {
         quotaCalls += 1;
         if (quotaCalls === 1) {
-          return HttpResponse.json({
-            tool: "claude",
-            credentialStatus: "valid",
-            credentialMessage: null,
-            success: true,
-            tiers: [],
-            extraUsage: null,
-            error: null,
-            queriedAt: 1,
-          });
+          return HttpResponse.json({ view: quotaPresentation(), plan: null });
         }
         return new Promise(() => {});
       }),
@@ -72,7 +64,7 @@ describe("useModeActions", () => {
     );
     const { result } = renderHook(
       () => ({
-        quota: useSubscriptionQuota("claude", true),
+        quota: useSourceQuotaView({ kind: "clientLogin", app: "claude" }),
         actions: useModeActions("claude"),
       }),
       { wrapper },

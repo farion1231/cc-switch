@@ -137,6 +137,7 @@ pub(crate) fn save_from_editor(
     let written = (|| {
         if binding_changed {
             tauri::async_runtime::block_on(switch_to_bound_account(accounts, &provider))?;
+            forget_previous_login_quota(state, &provider);
         }
         if is_current {
             write_with_edits(&state.db, previous.as_ref(), &provider, None, &edits)?;
@@ -169,6 +170,7 @@ pub(crate) fn switch(
     }
     if let Some(accounts) = accounts {
         tauri::async_runtime::block_on(switch_to_bound_account(accounts, &target))?;
+        forget_previous_login_quota(state, &target);
     }
     let previous =
         crate::mode::current::provider_for(&state.db, &app, crate::mode::current::Purpose::Direct)?
@@ -373,6 +375,13 @@ pub(crate) fn run(
         })
         .collect();
     write.run(op, &changes, target)
+}
+
+/// 换成这张卡绑定的号之后：客户端登录键下那份额度是上一个号的，清掉。没绑号的卡不换登录。
+fn forget_previous_login_quota(state: &AppState, provider: &Provider) {
+    if bound_account_id(provider).is_some() && keychain::supported() {
+        crate::services::quota::forget_client_login(&state.quota_store, &AppType::Agy);
+    }
 }
 
 /// 用授权中心的同一套切换逻辑，写入并核对 agy 的实际登录。

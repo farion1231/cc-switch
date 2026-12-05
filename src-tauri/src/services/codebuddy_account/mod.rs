@@ -34,6 +34,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::error::AppError;
+use crate::services::quota::QuotaFetchError;
 
 const STORE_FILENAME: &str = "codebuddy_accounts.json";
 const STASH_FILENAME: &str = "codebuddy-login-stash.json";
@@ -264,14 +265,21 @@ enum LiveLogin {
     Unrecognized(Vec<u8>),
 }
 
+/// 套餐名用哪种语言查：中文界面要中文，其余要英文。
+pub(crate) fn quota_lang(lang: &str) -> &'static str {
+    if lang.to_ascii_lowercase().starts_with("zh") {
+        "zh"
+    } else {
+        "en"
+    }
+}
+
 pub struct CodebuddyAccountManager {
     data_dir: PathBuf,
     auth_dir: PathBuf,
     /// 账号表；同时充当所有改动（含写凭据文件）的进程内互斥锁
     store: Mutex<StoreFile>,
     pending: Mutex<HashMap<String, PendingLogin>>,
-    /// 额度缓存：`(账号 id, 语言)` → (查询时刻, 结果)
-    quota_cache: Mutex<HashMap<(String, String), (Instant, CodebuddyQuota)>>,
 }
 
 /// 认不出的登录内容存档（`STASH_FILENAME`）
@@ -294,7 +302,6 @@ impl CodebuddyAccountManager {
             auth_dir,
             store: Mutex::new(store),
             pending: Mutex::new(HashMap::new()),
-            quota_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -540,49 +547,37 @@ impl CodebuddyAccountManager {
         if store.accounts.remove(account_id).is_none() {
             return Err(account_not_found(account_id));
         }
-        self.quota_cache
-            .lock()
-            .await
-            .retain(|(id, _), _| id != account_id);
         self.persist(&store)
     }
 
     // ---------- 额度 ----------
 
     /// 这个账号的套餐与积分。先把凭据文件里现在那份收回来（当前登录的号用 CodeBuddy 刚续过的
-    /// 令牌），再用副本里的 accessToken 只读查询；令牌过期时不查也不续期。`force` 跳过缓存。
+    /// 令牌），再用副本里的 accessToken 只读查询；令牌过期时不查也不续期。
+    /// 多久之内不重查由统一刷新入口决定，这里每次都真的查。
     pub async fn quota(
         &self,
         account_id: &str,
         lang: &str,
-        force: bool,
-    ) -> Result<CodebuddyQuota, AppError> {
-        let lang = if lang.to_ascii_lowercase().starts_with("zh") {
-            "zh"
-        } else {
-            "en"
-        };
-        let key = (account_id.to_string(), lang.to_string());
-        if !force {
-            if let Some((at, cached)) = self.quota_cache.lock().await.get(&key) {
-                if at.elapsed() < quota::QUOTA_CACHE_TTL {
-                    return Ok(cached.clone());
-                }
-            }
-        }
+    ) -> Result<CodebuddyQuota, QuotaFetchError> {
+        let lang = quota_lang(lang);
 
         let raw = {
             let mut store = self.store.lock().await;
             let live = self.read_live();
             let (_, changed) = absorb(&mut store, &live, false);
             if changed {
-                self.persist(&store)?;
+                self.persist(&store)
+                    .map_err(|error| QuotaFetchError::config(error.to_string()))?;
             }
+            // 账号表里没有这个号：没有凭据可查
             store
                 .accounts
                 .get(account_id)
                 .map(|account| account.raw.clone())
-                .ok_or_else(|| account_not_found(account_id))?
+                .ok_or_else(|| {
+                    QuotaFetchError::no_credentials(account_not_found(account_id).to_string())
+                })?
         };
         let Some(creds) = quota::credentials_of(&raw) else {
             return Ok(CodebuddyQuota::failed(
@@ -590,7 +585,7 @@ impl CodebuddyAccountManager {
                 "这个账号的登录信息认不出",
             ));
         };
-        let result = match quota::expired_status(&creds, now_ms()) {
+        let mut result = match quota::expired_status(&creds, now_ms()) {
             Some(status) => {
                 let message = match status {
                     crate::services::subscription::CredentialStatus::Expired => {
@@ -602,13 +597,7 @@ impl CodebuddyAccountManager {
             }
             None => quota::fetch(&creds, lang).await,
         };
-        // 只缓存查到的；失败的下次再试
-        if result.success {
-            self.quota_cache
-                .lock()
-                .await
-                .insert(key, (Instant::now(), result.clone()));
-        }
+        result.lang = lang;
         Ok(result)
     }
 

@@ -9,7 +9,31 @@ pub(crate) enum JsonReply {
     /// HTTP 401 or 403.
     Denied(StatusCode),
     /// Any other status, or a complete body that is not JSON. The text is shown as is.
-    Failed(String),
+    Failed(ReplyFailure),
+}
+
+/// Why a usage endpoint gave no usable body: the text to show, and the upstream status when
+/// the server answered with a non-2xx one (5xx / 429 are transient, see `QuotaFailureKind`).
+pub(crate) struct ReplyFailure {
+    pub message: String,
+    pub status: Option<StatusCode>,
+}
+
+impl ReplyFailure {
+    pub(crate) fn kind(&self) -> Option<crate::services::quota::QuotaFailureKind> {
+        self.status.map(|status| {
+            crate::services::quota::QuotaFailureKind::from_http_status(status.as_u16())
+        })
+    }
+}
+
+impl From<String> for ReplyFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            status: None,
+        }
+    }
 }
 
 /// Sends `request` and reads its JSON reply.
@@ -28,9 +52,10 @@ pub(crate) async fn send_for_json(request: RequestBuilder) -> Result<JsonReply, 
     }
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        return Ok(JsonReply::Failed(format!(
-            "API error (HTTP {status}): {body}"
-        )));
+        return Ok(JsonReply::Failed(ReplyFailure {
+            message: format!("API error (HTTP {status}): {body}"),
+            status: Some(status),
+        }));
     }
 
     // 先 bytes() 再解析：读体失败（超时/连接中断）是瞬时 → Err；拿到完整响应体
@@ -41,7 +66,7 @@ pub(crate) async fn send_for_json(request: RequestBuilder) -> Result<JsonReply, 
         .map_err(|e| format!("Failed to read response: {e}"))?;
     Ok(match serde_json::from_slice(&raw) {
         Ok(body) => JsonReply::Body(body),
-        Err(e) => JsonReply::Failed(format!("Failed to parse response: {e}")),
+        Err(e) => JsonReply::Failed(format!("Failed to parse response: {e}").into()),
     })
 }
 

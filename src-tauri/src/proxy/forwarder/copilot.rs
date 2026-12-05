@@ -119,9 +119,9 @@ pub(super) fn codex_copilot_lookup_error(model_id: &str, error: CopilotAuthError
         | CopilotAuthError::GitHubTokenInvalid
         | CopilotAuthError::NoCopilotSubscription
         | CopilotAuthError::AccountNotFound(_) => ProxyError::AuthError(message),
-        CopilotAuthError::NetworkError(_) | CopilotAuthError::CopilotTokenFetchFailed(_) => {
-            ProxyError::ForwardFailed(message)
-        }
+        CopilotAuthError::NetworkError(_)
+        | CopilotAuthError::CopilotTokenFetchFailed(_)
+        | CopilotAuthError::UsageRequestFailed { .. } => ProxyError::ForwardFailed(message),
         CopilotAuthError::ParseError(_)
         | CopilotAuthError::IoError(_)
         | CopilotAuthError::InvalidDomain(_) => ProxyError::ConfigError(message),

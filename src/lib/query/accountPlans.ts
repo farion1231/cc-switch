@@ -1,14 +1,16 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
+/** 缓存里的额度展示模型（`QuotaPresentation`）里读套餐要看的几项 */
 interface PlanCarrier {
-  success?: boolean;
+  status?: string;
+  failure?: unknown;
   planName?: string | null;
 }
 
-type PlanPicker = (data: unknown) => string | null | undefined;
-
-const defaultPick: PlanPicker = (data) => (data as PlanCarrier).planName;
+/** 这次没查成功（套餐沿用上次的）：画的不是额度行、又带着失败 */
+const isFailed = (data: PlanCarrier) =>
+  data.failure != null && data.status !== "lines";
 
 /**
  * 额度查询顺带带回的套餐：只读缓存、不发请求，额度查到才有。一次刷新失败时沿用上次
@@ -16,7 +18,6 @@ const defaultPick: PlanPicker = (data) => (data as PlanCarrier).planName;
  */
 export function useQuotaPlansByKey(
   entries: [string, QueryKey][],
-  pick: PlanPicker,
 ): Record<string, string> {
   const queryClient = useQueryClient();
   const subscribe = useCallback(
@@ -29,13 +30,14 @@ export function useQuotaPlansByKey(
     JSON.stringify(
       entries.map(([name, key]): [string, string | null | false] => {
         const data = queryClient.getQueryData(key);
-        if (data === undefined) {
+        // 展示模型的缓存里 null 是「还没查过」
+        if (data === undefined || data === null) {
           return [name, false];
         }
-        if ((data as PlanCarrier).success === false) {
+        if (isFailed(data as PlanCarrier)) {
           return [name, null];
         }
-        return [name, pick(data)?.trim() || ""];
+        return [name, (data as PlanCarrier).planName?.trim() || ""];
       }),
     ),
   );
@@ -54,28 +56,10 @@ export function useQuotaPlansByKey(
   }, [snapshot]);
 }
 
-/**
- * 授权中心账号行第二行的套餐：各服务的账号额度查询（`[service, "quota", accountId]`）
- * 顺带带回套餐。
- */
-export function useAccountQuotaPlans(
-  service: string,
-  accountIds: string[],
-  pick: PlanPicker = defaultPick,
-): Record<string, string> {
-  return useQuotaPlansByKey(
-    accountIds.map((id) => [id, [service, "quota", id]]),
-    pick,
-  );
-}
-
 /** 供应商卡片副标题的套餐：读卡片额度那个查询的缓存；`queryKey` 为 null 时不显示 */
-export function useQuotaPlan(
-  queryKey: QueryKey | null,
-  pick: PlanPicker = defaultPick,
-): string | null {
+export function useQuotaPlan(queryKey: QueryKey | null): string | null {
   // 名字带上查询键：换了账号时不沿用上一个号的套餐
   const name = JSON.stringify(queryKey);
-  const plans = useQuotaPlansByKey(queryKey ? [[name, queryKey]] : [], pick);
+  const plans = useQuotaPlansByKey(queryKey ? [[name, queryKey]] : []);
   return plans[name] ?? null;
 }

@@ -32,9 +32,8 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 
 use super::WorkBuddyAccountManager;
 use crate::error::AppError;
+use crate::services::quota::QuotaFetchError;
 
-/// 当前账号查过之后这么久内直接用缓存（手动刷新除外）。
-pub(super) const QUOTA_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
 /// 整个会话（连接 + 握手 + 一次后端请求）的超时；WorkBuddy 自己对后端的超时是 50 秒。
 const SESSION_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_FRAME: usize = 1024 * 1024;
@@ -83,7 +82,7 @@ const BILLING_UTC_OFFSET_SECS: i32 = 8 * 3600;
 /// 到期时间远于这么久（官方用 2035、2049 这类日期占位）当作不会过期
 const NEVER_EXPIRES_AFTER_MS: i64 = 10 * 365 * 24 * 3600 * 1000;
 
-/// 一次查询的结果（存进账号表，也原样给前端）。
+/// 一次查询的结果（存进额度仓库，也原样给前端）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkBuddyQuotaSnapshot {
@@ -118,7 +117,7 @@ pub struct WorkBuddyCreditExpiry {
 }
 
 /// 这次没能拿到新结果的原因。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuotaUnavailable {
     /// WorkBuddy 没在运行（额度只能经它查）
@@ -131,7 +130,7 @@ pub enum QuotaUnavailable {
     Failed,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkBuddyQuota {
     /// 最近一次成功的结果（可能是这次刚查的，也可能是上次缓存的）
@@ -145,7 +144,6 @@ pub struct WorkBuddyQuota {
 
 /// 查额度前在阻塞线程里收集的上下文。
 pub(super) struct QuotaContext {
-    pub cached: Option<WorkBuddyQuotaSnapshot>,
     pub current: bool,
     pub running: bool,
     /// 当前登录是企业号
@@ -160,20 +158,30 @@ pub(super) enum FetchError {
     Failed(String),
 }
 
-/// 这个账号的套餐与积分。别的号直接给缓存；当前号在缓存过期（或 `force`）且 WorkBuddy 在运行时
-/// 经 WBIPC 查一次并写回账号表。
+/// 这个账号的套餐与积分。别的号直接给上次的结果；当前号在 WorkBuddy 运行时经 WBIPC 查
+/// 一次。多久之内不重查由统一刷新入口决定，这里每次都真的查。
+///
+/// `last_known` 是这个号上一次查到的结果，由调用方从额度仓库取（`quota::last_known`，
+/// 仓库自己落盘）——账号表里不存额度。
 pub async fn account_quota(
     manager: Arc<WorkBuddyAccountManager>,
     account_id: String,
-    force: bool,
-) -> Result<WorkBuddyQuota, AppError> {
-    // 同一时间只开一条会话：几个界面同时要额度时，后来的直接吃前一个写好的缓存
+    last_known: Option<WorkBuddyQuotaSnapshot>,
+) -> Result<WorkBuddyQuota, QuotaFetchError> {
+    // 同一时间只开一条会话
     let _gate = manager.quota_gate.lock().await;
     let ctx = blocking(&manager, {
         let id = account_id.clone();
         move |manager| manager.quota_context(&id)
     })
-    .await?;
+    .await
+    .map_err(|error| QuotaFetchError::config(error.to_string()))?;
+    // 账号表里没有这个号：没有凭据可查
+    let Some(ctx) = ctx else {
+        return Err(QuotaFetchError::no_credentials(
+            super::account_not_found(&account_id).to_string(),
+        ));
+    };
     let reply = |snapshot, unavailable, error| WorkBuddyQuota {
         snapshot,
         current: ctx.current,
@@ -182,22 +190,14 @@ pub async fn account_quota(
     };
     if !ctx.current {
         return Ok(reply(
-            ctx.cached.clone(),
+            last_known.clone(),
             Some(QuotaUnavailable::NotCurrent),
             None,
         ));
     }
-    let now = chrono::Utc::now().timestamp_millis();
-    if !force {
-        if let Some(cached) = &ctx.cached {
-            if now - cached.queried_at < QUOTA_CACHE_TTL_MS {
-                return Ok(reply(Some(cached.clone()), None, None));
-            }
-        }
-    }
     if !ctx.running {
         return Ok(reply(
-            ctx.cached.clone(),
+            last_known.clone(),
             Some(QuotaUnavailable::NotRunning),
             None,
         ));
@@ -207,40 +207,49 @@ pub async fn account_quota(
         Ok(snapshot) => {
             let saved = blocking(&manager, {
                 let id = account_id.clone();
-                let snapshot = snapshot.clone();
-                move |manager| manager.save_quota(&id, snapshot)
+                move |manager| Ok(manager.still_current(&id))
             })
-            .await?;
+            .await
+            .map_err(|error| QuotaFetchError::config(error.to_string()))?;
             if saved {
                 Ok(reply(Some(snapshot), None, None))
             } else {
                 // 查询期间 WorkBuddy 换了号：这份结果不属于它，丢掉
                 Ok(reply(
-                    ctx.cached.clone(),
+                    last_known.clone(),
                     Some(QuotaUnavailable::NotCurrent),
                     None,
                 ))
             }
         }
         Err(FetchError::NotRunning) => Ok(reply(
-            ctx.cached.clone(),
+            last_known.clone(),
             Some(QuotaUnavailable::NotRunning),
             None,
         )),
         Err(FetchError::NotSignedIn) => Ok(reply(
-            ctx.cached.clone(),
+            last_known.clone(),
             Some(QuotaUnavailable::NotSignedIn),
             None,
         )),
         Err(FetchError::Failed(message)) => {
             log::warn!("[WorkBuddyAccount] 经 WorkBuddy 查询额度失败: {message}");
             Ok(reply(
-                ctx.cached.clone(),
+                last_known.clone(),
                 Some(QuotaUnavailable::Failed),
                 Some(message),
             ))
         }
     }
+}
+
+/// 这个号现在是不是 WorkBuddy 登着的那个（只读本地登录状态，不连 WorkBuddy）。
+pub async fn is_current_account(manager: Arc<WorkBuddyAccountManager>, account_id: String) -> bool {
+    blocking(&manager, move |manager| {
+        Ok(manager.status()?.current_account_id.as_deref() == Some(account_id.as_str()))
+    })
+    .await
+    .unwrap_or(false)
 }
 
 async fn blocking<T: Send + 'static>(

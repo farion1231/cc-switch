@@ -13,6 +13,7 @@ import { kimiConfigToToml } from "@/components/providers/forms/helpers/kimiToml"
 import type { ProviderCategory } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import { server } from "../msw/server";
+import { plainProviderCards } from "../utils/providerCardFixture";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView ??= vi.fn();
@@ -376,14 +377,16 @@ describe("KimiProviderForm", () => {
       (preset) => preset.name === "Kimi",
     )!;
     server.use(
-      http.post("http://tauri.local/get_providers", () =>
-        HttpResponse.json({
-          [selected.providerKey]: {
-            id: selected.providerKey,
-            name: "Kimi",
-            settingsConfig: {},
-          },
-        }),
+      http.post("http://tauri.local/get_provider_cards", () =>
+        HttpResponse.json(
+          plainProviderCards({
+            [selected.providerKey]: {
+              id: selected.providerKey,
+              name: "Kimi",
+              settingsConfig: {},
+            },
+          }),
+        ),
       ),
     );
     render(

@@ -23,7 +23,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Provider, VisibleApps } from "@/types";
 import { KNOWN_APP_TYPES, type AppTypeFilter } from "@/types/usage";
 import type { EnvConflict } from "@/types/env";
-import type { SubscriptionQuota } from "@/types/subscription";
+import type { QuotaViewData } from "@/lib/query/quotaView";
 import {
   invalidateAgyLoginCaches,
   invalidateClaudeOfficialLoginCaches,
@@ -51,6 +51,7 @@ import { hermesApi } from "@/lib/api/hermes";
 import type { ProviderEditorSave } from "@/lib/api/providers";
 import { useProxyStatus } from "@/hooks/useProxyStatus";
 import { useUsageCacheBridge } from "@/hooks/useUsageCacheBridge";
+import { useQuotaSourceSync } from "@/lib/query/quotaSource";
 import {
   useTrayAppPageSeen,
   useTrayNavigation,
@@ -387,6 +388,7 @@ function App() {
   const providerScrollContainerRef = useRef<HTMLDivElement>(null);
 
   useUsageCacheBridge();
+  useQuotaSourceSync();
 
   useLayoutEffect(() => {
     if (currentView !== "providers") return;
@@ -571,8 +573,8 @@ function App() {
                 query.queryKey[0] === "codex_oauth" &&
                 query.queryKey[1] === "quota" &&
                 (query.state.status === "error" ||
-                  (query.state.data as SubscriptionQuota | undefined)
-                    ?.success === false),
+                  (query.state.data as QuotaViewData | undefined)?.failure !=
+                    null),
             });
           },
         );

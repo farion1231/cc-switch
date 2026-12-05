@@ -636,6 +636,10 @@
         "enabledDescription": "控制 cc-switch.log；不影响请求用量记录和 crash.log",
         "openLog": "打开日志",
         "openLogFailed": "打开日志所在位置失败：{{error}}",
+        "copyQuotaDiagnostics": "复制额度诊断信息",
+        "quotaDiagnosticsCopied": "额度诊断信息已复制（{{count}} 条快照）",
+        "quotaDiagnosticsFailed": "复制额度诊断信息失败：{{error}}",
+        "quotaDiagnosticsHint": "托盘和主窗口显示的额度对不上时，复制后贴给开发者。只含各额度快照的来源、时间和失败类别，账号与供应商 ID 已打码",
         "level": "日志级别",
         "levelDescription": "设置输出的最低日志级别",
         "levels": {
@@ -5543,6 +5547,12 @@
     "autoQuota": {
       "title": "自动查询额度",
       "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心、卡片定时刷新和悬停托盘都不会自动去查。"
+    },
+    "quotaInterval": {
+      "title": "额度自动查询间隔",
+      "description": "卡片上没有单独设置间隔的额度多久自动查询一次。留空则使用各自的默认间隔（一般为 5 分钟）。卡片、授权中心和托盘共用这个间隔，手动刷新不受限制。",
+      "placeholder": "默认",
+      "unit": "分钟"
     }
   },
   "kimi": {

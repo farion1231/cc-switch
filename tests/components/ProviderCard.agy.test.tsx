@@ -6,24 +6,24 @@ import type { AppId, ManagedAuthStatus } from "@/lib/api";
 import { agyAuthStatusQuery, subscriptionKeys } from "@/lib/query/subscription";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { seedResolvedCard } from "../utils/quotaSource";
 
 vi.mock("@/components/providers/ProviderCardActions", () => ({
   ProviderCardActions: () => null,
 }));
 vi.mock("@/components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("@/components/UsageFooter", () => ({ default: () => null }));
-vi.mock("@/components/SubscriptionQuotaFooter", () => ({
-  default: ({ appId }: { appId: string }) => (
-    <span data-testid="subscription-quota">{appId}</span>
-  ),
-}));
-vi.mock("@/components/CopilotQuotaFooter", () => ({ default: () => null }));
-vi.mock("@/components/CodexOauthQuotaFooter", () => ({ default: () => null }));
-vi.mock("@/components/XaiOauthQuotaFooter", () => ({ default: () => null }));
-vi.mock("@/components/AgyAccountQuotaFooter", () => ({
-  default: ({ accountId }: { accountId: string }) => (
-    <span data-testid="agy-account-quota">{accountId}</span>
-  ),
+vi.mock("@/components/quota/ProviderQuotaFooter", async () => ({
+  ProviderQuotaFooter: (
+    await import("../utils/quotaFooterMock")
+  ).quotaFooterByKind({
+    clientLogin: ({ appId }) => (
+      <span data-testid="subscription-quota">{appId}</span>
+    ),
+    agyAccount: ({ accountId }) => (
+      <span data-testid="agy-account-quota">{accountId}</span>
+    ),
+  }),
 }));
 const platform = vi.hoisted(() => ({ mac: false, linux: false }));
 vi.mock("@/lib/platform", async (importOriginal) => ({
@@ -35,8 +35,10 @@ vi.mock("@/lib/platform", async (importOriginal) => ({
 vi.mock("@/lib/query/failover", () => ({
   useProviderHealth: () => ({ data: undefined }),
 }));
-vi.mock("@/lib/query/queries", () => ({
-  useUsageQuery: () => ({ data: undefined }),
+// 卡片自己那条按卡片查的额度（多套餐展开用）：这里不查
+vi.mock("@/lib/query/quotaView", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/query/quotaView")>()),
+  useCardQuotaView: () => ({ data: undefined }),
 }));
 
 function renderCard(
@@ -46,6 +48,15 @@ function renderCard(
   cachedPlanName?: string,
 ) {
   const queryClient = createTestQueryClient();
+  // 能不能切 agy 的登录由后端按平台判断：夹具里两种平台各解析了一份。界面读过 agy 的登录
+  // 状态之后，后端就知道 agy 登着哪个号（夹具里是 agy-active）
+  const runtime =
+    appId !== "agy" || platform.mac || platform.linux
+      ? cachedAgyAuthStatus
+        ? "signedIn"
+        : "signedOut"
+      : "signedOutNoAgySwitch";
+  seedResolvedCard(queryClient, appId, provider, runtime);
   if (cachedAgyAuthStatus) {
     // A disabled React Query observer still receives existing cache entries.
     queryClient.setQueryData(agyAuthStatusQuery.queryKey, cachedAgyAuthStatus);

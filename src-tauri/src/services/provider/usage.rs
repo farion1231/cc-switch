@@ -84,6 +84,7 @@ pub(crate) async fn execute_and_format_usage_result(
             };
 
             Ok(UsageResult {
+                failure_kind: None,
                 success: true,
                 data: Some(usage_list),
                 error: None,
@@ -101,14 +102,16 @@ pub(crate) async fn execute_and_format_usage_result(
             // 瞬时传输失败（send 失败/超时、读体中断）以 Err 传播，让前端 invoke
             // reject → react-query retry 并保留上次成功值；按错误 key 判定而非
             // 文案匹配。其余脚本/配置/HTTP 业务错误折叠成 success:false 展示文案。
-            if let AppError::Localized { key, .. } = &err {
-                if matches!(
-                    *key,
-                    "usage_script.request_failed" | "usage_script.read_response_failed"
-                ) {
-                    return Err(err);
-                }
+            if is_transport_error(&err) {
+                return Err(err);
             }
+
+            // 上游 5xx / 429 是瞬时；其余脚本、配置、HTTP 业务错误是确定性的
+            let failure_kind = matches!(
+                &err,
+                AppError::Localized { key, .. } if *key == usage_script::HTTP_UNAVAILABLE_ERROR_KEY
+            )
+            .then_some(crate::services::quota::QuotaFailureKind::Transient);
 
             let lang = settings::get_settings()
                 .language
@@ -127,11 +130,35 @@ pub(crate) async fn execute_and_format_usage_result(
             };
 
             Ok(UsageResult {
+                failure_kind,
                 success: false,
                 data: None,
                 error: Some(msg),
             })
         }
+    }
+}
+
+/// 脚本的请求发不出去、响应读到一半断了：传输层失败，按错误 key 认。
+fn is_transport_error(err: &AppError) -> bool {
+    matches!(
+        err,
+        AppError::Localized { key, .. }
+            if matches!(
+                *key,
+                "usage_script.request_failed" | "usage_script.read_response_failed"
+            )
+    )
+}
+
+/// 脚本查询以报错告终时归哪一类：只有传输层失败是瞬时；供应商不存在、没配脚本、没启用、
+/// 数据格式不对都是配置问题，重试也一样。
+pub(crate) fn usage_fetch_error(err: AppError) -> crate::services::quota::QuotaFetchError {
+    use crate::services::quota::QuotaFetchError;
+    if is_transport_error(&err) {
+        QuotaFetchError::transient(err.to_string())
+    } else {
+        QuotaFetchError::config(err.to_string())
     }
 }
 
@@ -320,6 +347,52 @@ pub(crate) fn validate_usage_script(script: &UsageScript) -> Result<(), AppError
 #[cfg(test)]
 mod tests {
     use super::resolve_script_credentials;
+    use super::usage_fetch_error;
+    use crate::error::AppError;
+    use crate::services::quota::QuotaFailureKind;
+
+    /// 脚本查询以报错告终时的类别：只有请求发不出去、响应读不完是瞬时，按错误 key 认；
+    /// 文案里带不带「network」「timeout」都不算数。
+    #[test]
+    fn script_query_errors_are_transient_only_for_transport_failures() {
+        let localized =
+            |key: &'static str| AppError::localized(key, "网络 超时", "network timeout");
+        let cases = [
+            (
+                localized("usage_script.request_failed"),
+                QuotaFailureKind::Transient,
+            ),
+            (
+                localized("usage_script.read_response_failed"),
+                QuotaFailureKind::Transient,
+            ),
+            (
+                localized("provider.not_found"),
+                QuotaFailureKind::ConfigError,
+            ),
+            (
+                localized("provider.usage.script.missing"),
+                QuotaFailureKind::ConfigError,
+            ),
+            (
+                localized("provider.usage.disabled"),
+                QuotaFailureKind::ConfigError,
+            ),
+            (
+                localized("usage_script.data_format_error"),
+                QuotaFailureKind::ConfigError,
+            ),
+            (
+                AppError::Message("Network error: timed out".to_string()),
+                QuotaFailureKind::ConfigError,
+            ),
+        ];
+        for (error, expected) in cases {
+            let label = format!("{error:?}");
+            assert_eq!(usage_fetch_error(error).kind, expected, "{label}");
+        }
+    }
+
     use crate::app_config::AppType;
     use crate::provider::Provider;
     use serde_json::json;

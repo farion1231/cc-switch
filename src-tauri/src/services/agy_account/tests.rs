@@ -695,29 +695,6 @@ mod switching {
         assert!(manager.poll_login(&start.flow_id).await.is_err());
     }
 
-    #[tokio::test]
-    async fn quota_is_remembered_per_account() {
-        let dir = tempfile::tempdir().unwrap();
-        let login = Arc::new(MemoryLogin::default());
-        let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login.clone());
-        add(&manager, "alice").await;
-        assert!(manager.last_quota("alice").await.is_none());
-        let quota = SubscriptionQuota::not_found("agy");
-        manager.record_quota("alice", &quota).await;
-        manager.record_quota("nobody", &quota).await;
-        // 存在账号文件里，重启后还在
-        let reopened = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
-        assert_eq!(
-            reopened
-                .last_quota("alice")
-                .await
-                .map(|q| q.tool)
-                .as_deref(),
-            Some("agy")
-        );
-        assert_eq!(reopened.list().await.len(), 1);
-    }
-
     /// agy 1.5 自己写回钥匙串的格式：没有 id_token，只有 id_token_email 和 writer_id。
     pub(super) fn agy15_credential(sub: &str, access: &str) -> Value {
         let mut credential = credential(sub, access);
@@ -1046,50 +1023,6 @@ async fn an_unreadable_account_file_is_kept_instead_of_overwritten() {
 }
 
 #[tokio::test]
-async fn last_quota_reads_stored_snapshot_without_touching_keychain() {
-    use crate::services::subscription::{CredentialStatus, QuotaTier};
-
-    let (_dir, login, manager) = manager();
-    add(&manager, "alice").await;
-    add(&manager, "bob").await;
-    *login.locked.lock().unwrap() = true;
-
-    let saved = SubscriptionQuota {
-        tool: "agy".into(),
-        credential_status: CredentialStatus::Valid,
-        credential_message: None,
-        success: true,
-        tiers: vec![QuotaTier {
-            name: "agy_gemini_five_hour".into(),
-            utilization: 35.0,
-            resets_at: Some("2026-10-21T04:16:37Z".into()),
-            used_value_usd: None,
-            max_value_usd: None,
-        }],
-        extra_usage: None,
-        reset_credits: None,
-        credits_balance: None,
-        plan_name: None,
-        error: None,
-        queried_at: Some(1_700_000_000_000),
-    };
-    manager.record_quota("alice", &saved).await;
-
-    let alice = manager.last_quota("alice").await.expect("stored snapshot");
-    assert!(alice.success);
-    assert_eq!(alice.queried_at, Some(1_700_000_000_000));
-    assert_eq!(alice.tiers.len(), 1);
-    assert!(manager.last_quota("bob").await.is_none());
-    assert!(manager.last_quota("missing").await.is_none());
-    assert_eq!(
-        *login.reads.lock().unwrap(),
-        0,
-        "读取本地快照不应触发钥匙串读取"
-    );
-    assert_eq!(*login.writes.lock().unwrap(), 0);
-}
-
-#[tokio::test]
 async fn legacy_account_file_ignores_removed_picture_field() {
     let dir = tempfile::tempdir().unwrap();
     let store_path = dir.path().join(STORE_FILENAME);
@@ -1122,13 +1055,12 @@ async fn legacy_account_file_ignores_removed_picture_field() {
     assert_eq!(accounts[0].email.as_deref(), Some("alice@example.com"));
     assert_eq!(accounts[1].id, "bob");
 
-    // 再次写盘后旧的 picture 键不再保留
-    manager
-        .record_quota("alice", &SubscriptionQuota::not_found("agy"))
-        .await;
-    let saved: Value = serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+    // 再次写盘后旧的 picture 键不再保留（额度不再记在账号表里，这里用移除一个号来触发写盘）
+    manager.remove("bob").await.unwrap();
+    let text = std::fs::read_to_string(&store_path).unwrap();
+    let saved: Value = serde_json::from_str(&text).unwrap();
     assert!(saved["accounts"]["alice"].get("picture").is_none());
-    assert!(saved["accounts"]["bob"].get("picture").is_none());
+    assert!(!text.contains("picture"));
 }
 
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]

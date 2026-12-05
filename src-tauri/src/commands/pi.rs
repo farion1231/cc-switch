@@ -27,7 +27,10 @@ pub(crate) async fn update_pi_provider_usage_script(
 ) -> Result<bool, String> {
     let app_type = AppType::from_str(&app)?;
     run_db_task(&state, move |state| {
-        ProviderService::update_pi_usage_script(state, app_type, &id, usageScript)
+        // 关掉用量查询、换了模板：这张卡原来的额度快照不再有卡指向，一并清掉
+        let updated =
+            ProviderService::update_pi_usage_script(state, app_type.clone(), &id, usageScript);
+        super::provider::forgetting_unused_quota(state, &[app_type], updated)
             .map_err(|error| error.to_string())
     })
     .await

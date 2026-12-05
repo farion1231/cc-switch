@@ -4,24 +4,18 @@ use tauri::{Emitter, Manager, State};
 use super::run_db_task;
 use crate::app_config::AppType;
 use crate::commands::agy_account::AgyAccountState;
-use crate::commands::copilot::CopilotAuthState;
 use crate::commands::xai_oauth::XaiOAuthState;
 use crate::error::AppError;
-use crate::provider::{ClaudeDesktopMode, Provider, ProviderMeta};
+use crate::provider::{usage_template, ClaudeDesktopMode, Provider, ProviderMeta};
+use crate::provider_identity::{self, CardIdentity};
 use crate::provider_kind::ProviderKind;
 use crate::services::provider::{agy_direct, EditorSave, EditorView};
+use crate::services::quota::{self, QuotaFetchError, QuotaRuntime, QuotaSource};
 use crate::services::{
     EndpointLatency, ProviderService, ProviderSortUpdate, SpeedtestService, SwitchResult,
 };
 use crate::store::AppState;
 use std::str::FromStr;
-
-// 常量定义
-const TEMPLATE_TYPE_GITHUB_COPILOT: &str = "github_copilot";
-const TEMPLATE_TYPE_TOKEN_PLAN: &str = "token_plan";
-const TEMPLATE_TYPE_BALANCE: &str = "balance";
-const TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION: &str = "official_subscription";
-const COPILOT_UNIT_PREMIUM: &str = "requests";
 
 #[tauri::command]
 pub async fn get_providers(
@@ -97,6 +91,38 @@ pub async fn add_provider(
     .map_err(|e| format!("供应商添加任务执行失败: {e}"))?
 }
 
+/// 供应商改过或删了之后：这个应用下已经没有卡指向的额度快照立即清掉（关了用量查询、
+/// 换了来源、卡被删），不等托盘下次重建。
+pub(super) fn forget_unused_quota(state: &AppState, app_type: &AppType) {
+    // 只读数据库里的行（不合并原生配置、不碰文件）；读不到就不清，留给下一次改动
+    let Ok(providers) = state.db.get_all_providers(app_type) else {
+        return;
+    };
+    quota::forget_unused(
+        &state.quota_store,
+        app_type,
+        providers.values(),
+        &QuotaRuntime::load(),
+    );
+}
+
+/// 通用供应商的子供应商落在这几个应用下：删除、同步之后各清一遍。
+const UNIVERSAL_CHILD_APPS: [AppType; 3] = [AppType::Claude, AppType::Codex, AppType::Gemini];
+
+/// 一次供应商写入的结果原样往下传；写成了就清掉 `apps` 下已经没有卡指向的额度快照。
+pub(super) fn forgetting_unused_quota<T, E>(
+    state: &AppState,
+    apps: &[AppType],
+    written: Result<T, E>,
+) -> Result<T, E> {
+    if written.is_ok() {
+        for app_type in apps {
+            forget_unused_quota(state, app_type);
+        }
+    }
+    written
+}
+
 #[tauri::command]
 pub async fn update_provider(
     app_handle: tauri::AppHandle,
@@ -110,23 +136,28 @@ pub async fn update_provider(
         let state = app_handle
             .try_state::<AppState>()
             .ok_or_else(|| "应用状态不可用".to_string())?;
-        if app_type == AppType::Agy && originalId.as_ref().is_none_or(|id| id == &provider.id) {
-            return agy_direct::save_from_editor(
+        let updated = if app_type == AppType::Agy
+            && originalId.as_ref().is_none_or(|id| id == &provider.id)
+        {
+            agy_direct::save_from_editor(
                 state.inner(),
                 &app_handle.state::<AgyAccountState>().0,
                 provider,
                 editorSave,
             )
-            .map_err(|e| e.to_string());
+        } else {
+            ProviderService::update_from_editor(
+                state.inner(),
+                app_type.clone(),
+                originalId.as_deref(),
+                provider,
+                editorSave,
+            )
+        };
+        if updated.is_ok() {
+            forget_unused_quota(state.inner(), &app_type);
         }
-        ProviderService::update_from_editor(
-            state.inner(),
-            app_type,
-            originalId.as_deref(),
-            provider,
-            editorSave,
-        )
-        .map_err(|e| e.to_string())
+        updated.map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("供应商更新任务执行失败: {e}"))?
@@ -178,7 +209,9 @@ pub async fn delete_provider(
     let app_type = AppType::from_str(&app)?;
     let state = state.inner().clone();
     Ok(tauri::async_runtime::spawn_blocking(move || {
-        ProviderService::delete(&state, app_type, &id).map(|_| true)
+        ProviderService::delete(&state, app_type.clone(), &id)?;
+        forget_unused_quota(&state, &app_type);
+        Ok::<_, AppError>(true)
     })
     .await
     .map_err(|e| format!("供应商删除任务失败: {e}"))??)
@@ -208,7 +241,8 @@ pub async fn remove_provider_from_live_config(
     let app_type = AppType::from_str(&app)?;
     let state = state.inner().clone();
     Ok(tauri::async_runtime::spawn_blocking(move || {
-        ProviderService::remove_from_live_config(&state, app_type, &id).map(|_| true)
+        let removed = ProviderService::remove_from_live_config(&state, app_type.clone(), &id);
+        forgetting_unused_quota(&state, &[app_type], removed).map(|_| true)
     })
     .await
     .map_err(|e| format!("供应商从应用移除任务失败: {e}"))??)
@@ -577,49 +611,54 @@ pub(crate) fn suggested_claude_desktop_routes(
     (!routes.is_empty()).then_some(routes)
 }
 
-#[allow(non_snake_case)]
-#[tauri::command]
-pub async fn queryProviderUsage(
-    app_handle: tauri::AppHandle,
-    state: State<'_, AppState>,
-    copilot_state: State<'_, CopilotAuthState>,
-    xai_state: State<'_, XaiOAuthState>,
-    #[allow(non_snake_case)] providerId: String, // 使用 camelCase 匹配前端
-    app: String,
-) -> Result<crate::provider::UsageResult, String> {
-    let app_type = AppType::from_str(&app)?;
-    // inner 可能以两种形式失败：
-    //   1) 返回 Ok(UsageResult { success: false, .. }) —— 确定性失败（401、脚本
-    //      报错、未知供应商等）。写进 UsageCache 并刷新托盘，让
-    //      format_script_summary 的 success 守卫生效、suffix 自然消失。
-    //   2) 返回 Err(String) —— 瞬时传输失败（网络/超时）及 DB/Copilot fetch 等。
-    //      不写失败快照、不 emit：保留上一份托盘快照，与前端 react-query reject
-    //      保留上次 data 的语义一致；否则失败快照会经 useUsageCacheBridge 盲写
-    //      回 query 缓存，抹掉 reject 本该保留的旧值。
-    let inner = query_provider_usage_inner(
-        &state,
-        &copilot_state,
-        &xai_state,
-        app_type.clone(),
-        &providerId,
-    )
-    .await;
-    if let Ok(snapshot) = &inner {
-        let payload = serde_json::json!({
-            "kind": "script",
-            "appType": app_type.as_str(),
-            "providerId": &providerId,
-            "data": snapshot,
-        });
-        if let Err(e) = app_handle.emit("usage-cache-updated", payload) {
-            log::error!("emit usage-cache-updated (script) 失败: {e}");
+/// 供应商列表里的一张卡：卡片本身，连同后端对它的判断。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCard {
+    pub provider: Provider,
+    /// 这张卡是谁的：是不是官方卡、用哪个账号、按哪种卡画、用量配置入口和默认开关
+    pub identity: CardIdentity,
+    /// 额度来源；`null` 表示这张卡不查额度
+    pub quota_source: Option<QuotaSource>,
+    /// 用量配置弹窗的「测试」查的来源：把额度查询打开后这张卡会查的那份；「测试」拿表单
+    /// 里的值试查的卡为 `null`
+    pub quota_test_source: Option<QuotaSource>,
+}
+
+impl ProviderCard {
+    fn of(app: &AppType, provider: &Provider, runtime: &QuotaRuntime) -> Self {
+        let identity = provider_identity::identify(app, provider, runtime);
+        Self {
+            quota_source: quota::resolve_identified(app, provider, &identity, runtime),
+            quota_test_source: quota::resolve_as_enabled(app, provider, runtime),
+            identity,
+            provider: provider.clone(),
         }
-        state
-            .usage_cache
-            .put_script(app_type, providerId, snapshot.clone());
-        crate::tray::schedule_tray_refresh(&app_handle);
     }
-    inner
+}
+
+/// 这个应用下的供应商列表，每张卡带着它的身份和额度来源。卡片的副标题、用量配置入口、
+/// 额度区都按这份结果画，不再读卡上的字段自己判断；身份和来源出自同一次解析，和托盘用
+/// 的是同一个 `provider_identity::identify` / `quota::resolve`。
+#[tauri::command]
+pub async fn get_provider_cards(
+    state: State<'_, AppState>,
+    app: String,
+) -> Result<IndexMap<String, ProviderCard>, String> {
+    let app_type = AppType::from_str(&app)?;
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // 和 `get_providers` 读同一份列表：Kimi 等应用的卡片是和原生配置合并出来的
+        let providers =
+            ProviderService::list(&state, app_type.clone()).map_err(|e| e.to_string())?;
+        let runtime = QuotaRuntime::load();
+        Ok(providers
+            .iter()
+            .map(|(id, provider)| (id.clone(), ProviderCard::of(&app_type, provider, &runtime)))
+            .collect())
+    })
+    .await
+    .map_err(|e| format!("读取供应商列表任务失败: {e}"))?
 }
 
 /// Resolve `(base_url, api_key)` for native usage queries, delegating to the
@@ -666,21 +705,149 @@ fn resolve_coding_plan_credentials(
     }
 }
 
-async fn query_provider_usage_inner(
-    state: &AppState,
-    copilot_state: &CopilotAuthState,
-    xai_state: &XaiOAuthState,
-    app_type: AppType,
+/// 按这张卡存的用量配置查一次（Coding Plan、官方余额、官方订阅、自定义脚本）。Copilot 的
+/// 额度不经这里：它按 GitHub 账号查（`quota::refresh` 的账号键）。
+/// 只取数，不写仓库、不发事件：那些由统一刷新入口做。
+///
+/// `source` 是这张卡解析好的额度来源（刷新请求带过来的）：官方模板查哪个账号以它为准，
+/// 这里不再按卡上的绑定另判一次。
+pub(crate) async fn query_usage_by_script(
+    app_handle: &tauri::AppHandle,
+    app_type: &AppType,
     provider_id: &str,
-) -> Result<crate::provider::UsageResult, String> {
+    source: Option<&QuotaSource>,
+) -> Result<crate::provider::UsageResult, QuotaFetchError> {
+    let state = app_handle.state::<AppState>();
+    let xai_state = app_handle.state::<XaiOAuthState>();
     // 从数据库读取供应商信息，检查特殊模板类型
     let providers = state
         .db
-        .get_provider_rows(&app_type)
-        .map_err(|e| format!("Failed to get providers: {e}"))?;
+        .get_provider_rows(app_type)
+        .map_err(|e| QuotaFetchError::config(format!("Failed to get providers: {e}")))?;
     let provider = providers
         .get(provider_id)
-        .map_err(|e| format!("Failed to get providers: {e}"))?;
+        .map_err(|e| QuotaFetchError::config(format!("Failed to get providers: {e}")))?;
+    query_usage_for(&state, &xai_state, app_type, provider_id, provider, source).await
+}
+
+/// 订阅额度换成脚本结果的形状：每档一条，百分比。
+fn subscription_as_usage(
+    quota: crate::services::subscription::SubscriptionQuota,
+) -> crate::provider::UsageResult {
+    if !quota.success {
+        return crate::provider::UsageResult {
+            failure_kind: crate::services::quota::classify(&quota.clone().into()),
+            success: false,
+            data: None,
+            error: quota.error.or(quota.credential_message),
+        };
+    }
+
+    let data: Vec<crate::provider::UsageData> = quota
+        .tiers
+        .iter()
+        .map(|tier| crate::provider::UsageData {
+            plan_name: Some(tier.name.clone()),
+            remaining: Some(100.0 - tier.utilization),
+            total: Some(100.0),
+            used: Some(tier.utilization),
+            unit: Some("%".to_string()),
+            is_valid: Some(true),
+            invalid_message: None,
+            extra: tier.resets_at.clone(),
+        })
+        .collect();
+
+    crate::provider::UsageResult {
+        failure_kind: None,
+        success: true,
+        data: if data.is_empty() { None } else { Some(data) },
+        error: None,
+    }
+}
+
+/// Coding Plan 的额度换成脚本结果的形状（卡片按供应商存的就是它）：每档一条，百分比。
+pub(crate) fn coding_plan_as_usage(
+    quota: crate::services::subscription::SubscriptionQuota,
+) -> crate::provider::UsageResult {
+    if !quota.success {
+        return crate::provider::UsageResult {
+            failure_kind: crate::services::quota::classify(&quota.clone().into()),
+            success: false,
+            data: None,
+            error: quota.error,
+        };
+    }
+
+    // ZenMux 的 tier 携带 USD 额度信息，需要编码为 JSON extra
+    let has_usd = quota
+        .tiers
+        .first()
+        .map(|t| t.used_value_usd.is_some())
+        .unwrap_or(false);
+    let plan_label = quota
+        .credential_message
+        .as_deref()
+        .and_then(|msg| msg.split(' ').next())
+        .map(|tier| format!("ZenMux·{}", tier.to_uppercase()));
+    let mut first_tier = true;
+
+    let data: Vec<crate::provider::UsageData> = quota
+        .tiers
+        .iter()
+        .map(|tier| {
+            let total = 100.0;
+            let used = tier.utilization;
+            let remaining = total - used;
+            let extra = if has_usd {
+                let mut extra_json = serde_json::json!({
+                    "resetsAt": tier.resets_at,
+                });
+                if let Some(v) = tier.used_value_usd {
+                    extra_json["usedValueUsd"] = serde_json::json!(v);
+                }
+                if let Some(v) = tier.max_value_usd {
+                    extra_json["maxValueUsd"] = serde_json::json!(v);
+                }
+                if first_tier {
+                    if let Some(ref label) = plan_label {
+                        extra_json["planLabel"] = serde_json::json!(label);
+                    }
+                    first_tier = false;
+                }
+                Some(extra_json.to_string())
+            } else {
+                tier.resets_at.clone()
+            };
+            crate::provider::UsageData {
+                plan_name: Some(tier.name.clone()),
+                remaining: Some(remaining),
+                total: Some(total),
+                used: Some(used),
+                unit: Some("%".to_string()),
+                is_valid: Some(true),
+                invalid_message: None,
+                extra,
+            }
+        })
+        .collect();
+
+    crate::provider::UsageResult {
+        failure_kind: None,
+        success: true,
+        data: if data.is_empty() { None } else { Some(data) },
+        error: None,
+    }
+}
+
+async fn query_usage_for(
+    state: &AppState,
+    xai_state: &XaiOAuthState,
+    app_type: &AppType,
+    provider_id: &str,
+    provider: Option<&Provider>,
+    source: Option<&QuotaSource>,
+) -> Result<crate::provider::UsageResult, QuotaFetchError> {
     let usage_script = provider
         .and_then(|p| p.meta.as_ref())
         .and_then(|m| m.usage_script.as_ref());
@@ -688,49 +855,19 @@ async fn query_provider_usage_inner(
         .and_then(|s| s.template_type.as_deref())
         .unwrap_or("");
 
-    // ── GitHub Copilot 专用路径 ──
-    // 新建的 Copilot 反代卡不存用量配置（入口已隐藏），按卡认；托盘按同一规则查它（#10106）。
-    let copilot_proxy =
-        app_type != AppType::Copilot && provider.is_some_and(|p| p.is_github_copilot());
-    if template_type == TEMPLATE_TYPE_GITHUB_COPILOT || copilot_proxy {
-        let copilot_account_id = provider
-            .and_then(|p| p.meta.as_ref())
-            .and_then(|m| m.managed_account_id_for(TEMPLATE_TYPE_GITHUB_COPILOT));
-
-        let auth_manager = copilot_state.0.read().await;
-        let usage = match copilot_account_id.as_deref() {
-            Some(account_id) => auth_manager
-                .fetch_usage_for_account(account_id)
-                .await
-                .map_err(|e| format!("Failed to fetch Copilot usage: {e}"))?,
-            None => auth_manager
-                .fetch_usage()
-                .await
-                .map_err(|e| format!("Failed to fetch Copilot usage: {e}"))?,
-        };
-        let premium = &usage.quota_snapshots.premium_interactions;
-        let used = premium.entitlement - premium.remaining;
-
-        return Ok(crate::provider::UsageResult {
-            success: true,
-            data: Some(vec![crate::provider::UsageData {
-                plan_name: Some(usage.copilot_plan),
-                remaining: Some(premium.remaining as f64),
-                total: Some(premium.entitlement as f64),
-                used: Some(used as f64),
-                unit: Some(COPILOT_UNIT_PREMIUM.to_string()),
-                is_valid: Some(true),
-                invalid_message: None,
-                extra: Some(format!("Reset: {}", usage.quota_reset_date)),
-            }]),
-            error: None,
-        });
+    // ── GitHub Copilot ──
+    // Copilot 的额度是 GitHub 账号的，按账号键查、按账号键存；来源解析不会把这种卡解析到
+    // 按供应商存的键上，界面和托盘也不替它走这条路径。真走到这里也不取数：脚本路径的结果
+    // 是按供应商存的脚本形状，Copilot 的用量不能落在那里
+    if provider.is_some_and(|p| provider_identity::copilot_evidence(app_type, p).is_some()) {
+        return Err(QuotaFetchError::config(format!(
+            "Provider {provider_id} reports its Copilot quota through its GitHub account, not the usage script"
+        )));
     }
 
     // ── Coding Plan 专用路径 ──
-    if template_type == TEMPLATE_TYPE_TOKEN_PLAN {
-        let (base_url, api_key) =
-            resolve_coding_plan_credentials(&app_type, provider, usage_script);
+    if template_type == usage_template::TOKEN_PLAN {
+        let (base_url, api_key) = resolve_coding_plan_credentials(app_type, provider, usage_script);
 
         // 火山方舟用账号 AK/SK 签名查询用量（存于 usage_script，与推理 api_key 分离）；
         // 其他供应商为 None，service 层沿用 api_key。
@@ -752,7 +889,7 @@ async fn query_provider_usage_inner(
             team_project_id.as_deref(),
         )
         .await
-        .map_err(|e| format!("Failed to query coding plan: {e}"))?;
+        .map_err(|e| QuotaFetchError::transient(format!("Failed to query coding plan: {e}")))?;
 
         // 智谱按量账户没有 Coding Plan：有套餐显示套餐，没有就显示账户余额（#8465），
         // 不再显示「查询失败」让人以为供应商坏了。卡片和托盘都按余额样式显示这条结果。
@@ -761,115 +898,45 @@ async fn query_provider_usage_inner(
             crate::services::coding_plan::CodingPlanOutcome::ZhipuNoPlan(_) => {
                 return crate::services::balance::query_zhipu_balance(&base_url, &api_key)
                     .await
-                    .map_err(|e| format!("Failed to query balance: {e}"));
+                    .map_err(|e| {
+                        QuotaFetchError::transient(format!("Failed to query balance: {e}"))
+                    });
             }
         };
 
-        // 将 SubscriptionQuota 转换为 UsageResult
-        if !quota.success {
-            return Ok(crate::provider::UsageResult {
-                success: false,
-                data: None,
-                error: quota.error,
-            });
-        }
-
-        // ZenMux 的 tier 携带 USD 额度信息，需要编码为 JSON extra
-        let has_usd = quota
-            .tiers
-            .first()
-            .map(|t| t.used_value_usd.is_some())
-            .unwrap_or(false);
-        let plan_label = quota
-            .credential_message
-            .as_deref()
-            .and_then(|msg| msg.split(' ').next())
-            .map(|tier| format!("ZenMux·{}", tier.to_uppercase()));
-        let mut first_tier = true;
-
-        let data: Vec<crate::provider::UsageData> = quota
-            .tiers
-            .iter()
-            .map(|tier| {
-                let total = 100.0;
-                let used = tier.utilization;
-                let remaining = total - used;
-                let extra = if has_usd {
-                    let mut extra_json = serde_json::json!({
-                        "resetsAt": tier.resets_at,
-                    });
-                    if let Some(v) = tier.used_value_usd {
-                        extra_json["usedValueUsd"] = serde_json::json!(v);
-                    }
-                    if let Some(v) = tier.max_value_usd {
-                        extra_json["maxValueUsd"] = serde_json::json!(v);
-                    }
-                    if first_tier {
-                        if let Some(ref label) = plan_label {
-                            extra_json["planLabel"] = serde_json::json!(label);
-                        }
-                        first_tier = false;
-                    }
-                    Some(extra_json.to_string())
-                } else {
-                    tier.resets_at.clone()
-                };
-                crate::provider::UsageData {
-                    plan_name: Some(tier.name.clone()),
-                    remaining: Some(remaining),
-                    total: Some(total),
-                    used: Some(used),
-                    unit: Some("%".to_string()),
-                    is_valid: Some(true),
-                    invalid_message: None,
-                    extra,
-                }
-            })
-            .collect();
-
-        return Ok(crate::provider::UsageResult {
-            success: true,
-            data: if data.is_empty() { None } else { Some(data) },
-            error: None,
-        });
+        return Ok(coding_plan_as_usage(quota));
     }
 
     // ── 官方余额查询路径 ──
-    if template_type == TEMPLATE_TYPE_BALANCE {
+    if template_type == usage_template::BALANCE {
         // 按 app 区分的凭据存储格式提取 Base URL 与 API Key
-        let (base_url, api_key) = resolve_native_credentials(&app_type, provider);
+        let (base_url, api_key) = resolve_native_credentials(app_type, provider);
 
         return crate::services::balance::get_balance(&base_url, &api_key)
             .await
-            .map_err(|e| format!("Failed to query balance: {e}"));
+            .map_err(|e| QuotaFetchError::transient(format!("Failed to query balance: {e}")));
     }
 
     // ── 官方订阅额度查询路径 ──
-    if template_type == TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION {
+    if template_type == usage_template::OFFICIAL_SUBSCRIPTION {
         if !usage_script.map(|s| s.enabled).unwrap_or(false) {
             return Ok(crate::provider::UsageResult {
+                failure_kind: None,
                 success: false,
                 data: None,
                 error: Some("Usage query is disabled".to_string()),
             });
         }
 
-        // xAI OAuth 托管供应商的额度属绑定的 SuperGrok 账号，而非所在 app 的
-        // CLI 凭据（对 codex/claude 而言 CLI 凭据是 ChatGPT/Claude 订阅，跨了
-        // 订阅体系，查出来的数字张冠李戴）。
-        // 绑了授权中心账号的 Grok 官方卡同理：额度就是这个号的。
-        let xai_account = match provider {
-            Some(p) if p.is_xai_oauth() => Some(
-                p.meta
-                    .as_ref()
-                    .and_then(|m| m.managed_account_id_for("xai_oauth")),
-            ),
-            Some(p) if matches!(app_type, AppType::GrokBuild) => {
-                crate::services::provider::grok_direct::bound_account(p).map(Some)
-            }
-            _ => None,
-        };
-        let quota = if let Some(account_id) = xai_account {
+        // xAI OAuth 托管供应商、绑了授权中心账号的 Grok 官方卡：额度属于授权中心的 xAI
+        // 账号，而非所在 app 的 CLI 凭据（对 codex/claude 而言 CLI 凭据是 ChatGPT/Claude
+        // 订阅，跨了订阅体系，查出来的数字张冠李戴）。是不是这种卡、是哪个号都读来源解析
+        // 的结果；能定出账号时这张卡按账号键取数、不到这里，到这里的是授权中心里还定不出
+        // 账号的回退：不指定账号（没有默认账号时结果是「没有凭据」）。
+        let quota = if source.is_some_and(QuotaSource::belongs_to_xai_account) {
+            let account_id = source
+                .and_then(QuotaSource::xai_account)
+                .map(str::to_string);
             crate::commands::xai_oauth::query_xai_oauth_quota_for(xai_state, account_id, false)
                 .await?
         } else if matches!(app_type, AppType::GrokBuild) {
@@ -878,45 +945,20 @@ async fn query_provider_usage_inner(
                 false,
             )
             .await
-            .map_err(|e| format!("Failed to query subscription quota: {e}"))?
+            .map_err(|e| e.context("Failed to query subscription quota"))?
         } else {
             crate::services::subscription::get_subscription_quota(app_type.as_str())
                 .await
-                .map_err(|e| format!("Failed to query subscription quota: {e}"))?
+                .map_err(|e| e.context("Failed to query subscription quota"))?
         };
 
-        if !quota.success {
-            return Ok(crate::provider::UsageResult {
-                success: false,
-                data: None,
-                error: quota.error.or(quota.credential_message),
-            });
-        }
-
-        let data: Vec<crate::provider::UsageData> = quota
-            .tiers
-            .iter()
-            .map(|tier| crate::provider::UsageData {
-                plan_name: Some(tier.name.clone()),
-                remaining: Some(100.0 - tier.utilization),
-                total: Some(100.0),
-                used: Some(tier.utilization),
-                unit: Some("%".to_string()),
-                is_valid: Some(true),
-                invalid_message: None,
-                extra: tier.resets_at.clone(),
-            })
-            .collect();
-
-        return Ok(crate::provider::UsageResult {
-            success: true,
-            data: if data.is_empty() { None } else { Some(data) },
-            error: None,
-        });
+        return Ok(subscription_as_usage(quota));
     }
 
     // ── 通用 JS 脚本路径 ──
-    Ok(ProviderService::query_usage(state, app_type, provider_id).await?)
+    ProviderService::query_usage(state, app_type.clone(), provider_id)
+        .await
+        .map_err(crate::services::provider::usage_fetch_error)
 }
 
 #[allow(non_snake_case)]
@@ -933,9 +975,9 @@ pub async fn testUsageScript(
     #[allow(non_snake_case)] accessToken: Option<String>,
     #[allow(non_snake_case)] userId: Option<String>,
     #[allow(non_snake_case)] templateType: Option<String>,
-) -> Result<crate::provider::UsageResult, AppError> {
+) -> Result<UsageTestResult, AppError> {
     let app_type = AppType::from_str(&app)?;
-    ProviderService::test_usage_script(
+    let result = ProviderService::test_usage_script(
         state.inner(),
         app_type,
         &providerId,
@@ -947,7 +989,27 @@ pub async fn testUsageScript(
         userId.as_deref(),
         templateType.as_deref(),
     )
-    .await
+    .await?;
+    Ok(UsageTestResult::of(result))
+}
+
+/// 用量配置弹窗「测试」的结果：试跑 / 试查拿到的脚本结果（弹窗把它写成一句摘要），连同
+/// 这份结果画成什么（`view`：测试成功后弹窗把它写进这张卡的额度缓存，卡片立刻看得到）。
+/// 试的是表单里还没保存的值，结果不进额度仓库。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct UsageTestResult {
+    #[serde(flatten)]
+    pub result: crate::provider::UsageResult,
+    pub view: quota::QuotaPresentation,
+}
+
+impl UsageTestResult {
+    pub fn of(result: crate::provider::UsageResult) -> Self {
+        Self {
+            view: quota::preview_view(result.clone().into()),
+            result,
+        }
+    }
 }
 
 #[tauri::command]
@@ -1098,7 +1160,11 @@ pub async fn delete_universal_provider(
 ) -> Result<bool, String> {
     let target = id.clone();
     let result = universal_mutation(&state, move |state| {
-        ProviderService::delete_universal(state, &target)
+        forgetting_unused_quota(
+            state,
+            &UNIVERSAL_CHILD_APPS,
+            ProviderService::delete_universal(state, &target),
+        )
     })
     .await?;
 
@@ -1115,7 +1181,11 @@ pub async fn sync_universal_provider(
 ) -> Result<bool, String> {
     let target = id.clone();
     let result = universal_mutation(&state, move |state| {
-        ProviderService::sync_universal_to_apps(state, &target)
+        forgetting_unused_quota(
+            state,
+            &UNIVERSAL_CHILD_APPS,
+            ProviderService::sync_universal_to_apps(state, &target),
+        )
     })
     .await?;
 
@@ -1266,6 +1336,133 @@ mod import_claude_desktop_tests {
 }
 
 #[cfg(test)]
+mod forget_unused_quota_tests {
+    use super::{forget_unused_quota, forgetting_unused_quota, UNIVERSAL_CHILD_APPS};
+    use crate::app_config::AppType;
+    use crate::error::AppError;
+    use crate::provider::{Provider, UniversalProvider};
+    use crate::services::quota::QuotaSourceKey;
+    use crate::services::ProviderService;
+    use crate::store::AppState;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn state() -> AppState {
+        AppState::new(Arc::new(crate::database::Database::memory().unwrap()))
+    }
+
+    /// 一张第三方卡，用量脚本开着或关着。
+    fn script_card(id: &str, enabled: bool) -> Provider {
+        serde_json::from_value(json!({
+            "id": id,
+            "name": id,
+            "category": "third_party",
+            "settingsConfig": { "env": { "ANTHROPIC_BASE_URL": "https://relay.example.test" } },
+            "meta": {
+                "usage_script": { "enabled": enabled, "language": "javascript", "code": "" },
+            },
+        }))
+        .expect("provider fixture")
+    }
+
+    fn seed(state: &AppState, key: &QuotaSourceKey) {
+        state.quota_store.seed(
+            key.clone(),
+            crate::provider::UsageResult {
+                failure_kind: None,
+                success: true,
+                data: None,
+                error: None,
+            },
+        );
+    }
+
+    /// 供应商写入之后的清快照：写成了才清，只清传进来的那些应用下已经没有卡指向的键。
+    /// Pi 保存用量配置、从应用里移除供应商、通用供应商的删除与同步都经这一个函数。
+    #[test]
+    fn a_successful_provider_write_drops_snapshots_no_card_points_at() {
+        let state = state();
+        let on = QuotaSourceKey::provider(AppType::Claude, "on");
+        let off = QuotaSourceKey::provider(AppType::Claude, "off");
+        let gone = QuotaSourceKey::provider(AppType::Claude, "gone");
+        let codex = QuotaSourceKey::provider(AppType::Codex, "gone");
+        state
+            .db
+            .save_provider(&AppType::Claude, &script_card("on", true))
+            .unwrap();
+        state
+            .db
+            .save_provider(&AppType::Claude, &script_card("off", false))
+            .unwrap();
+        let seed_all = || {
+            for key in [&on, &off, &gone, &codex] {
+                seed(&state, key);
+            }
+        };
+
+        seed_all();
+        let failed: Result<(), AppError> = Err(AppError::Message("write failed".into()));
+        assert!(forgetting_unused_quota(&state, &[AppType::Claude], failed).is_err());
+        for key in [&on, &off, &gone, &codex] {
+            assert!(state.quota_store.contains(key), "写入没成：不清 {key:?}");
+        }
+
+        let written = forgetting_unused_quota(&state, &[AppType::Claude], Ok::<_, AppError>(7));
+        assert_eq!(written.unwrap(), 7, "写入的结果原样返回");
+        assert!(state.quota_store.contains(&on));
+        assert!(!state.quota_store.contains(&off), "关了用量查询的卡");
+        assert!(!state.quota_store.contains(&gone), "已经删掉的卡");
+        assert!(state.quota_store.contains(&codex), "没传进来的应用不动");
+
+        forget_unused_quota(&state, &AppType::Codex);
+        assert!(!state.quota_store.contains(&codex));
+    }
+
+    /// 删除通用供应商会连带删掉它在 Claude / Codex / Gemini 下生成的子供应商：这些卡的
+    /// 额度快照跟着清，别的卡的不动。
+    #[test]
+    fn deleting_a_universal_provider_drops_its_childrens_snapshots() {
+        let state = state();
+        let universal: UniversalProvider = serde_json::from_value(json!({
+            "id": "u1",
+            "name": "Universal",
+            "providerType": "custom",
+            "apps": { "claude": true, "codex": true, "gemini": false },
+            "baseUrl": "https://relay.example.test",
+            "apiKey": "sk-test",
+        }))
+        .expect("universal provider fixture");
+        state.db.save_universal_provider(&universal).unwrap();
+        for app in [AppType::Claude, AppType::Codex] {
+            let child = script_card(&format!("universal-{}-u1", app.as_str()), true);
+            state.db.save_provider(&app, &child).unwrap();
+        }
+        state
+            .db
+            .save_provider(&AppType::Claude, &script_card("own", true))
+            .unwrap();
+
+        let claude_child = QuotaSourceKey::provider(AppType::Claude, "universal-claude-u1");
+        let codex_child = QuotaSourceKey::provider(AppType::Codex, "universal-codex-u1");
+        let own = QuotaSourceKey::provider(AppType::Claude, "own");
+        for key in [&claude_child, &codex_child, &own] {
+            seed(&state, key);
+        }
+
+        let deleted = forgetting_unused_quota(
+            &state,
+            &UNIVERSAL_CHILD_APPS,
+            ProviderService::delete_universal(&state, "u1"),
+        );
+
+        assert!(deleted.unwrap());
+        assert!(!state.quota_store.contains(&claude_child));
+        assert!(!state.quota_store.contains(&codex_child));
+        assert!(state.quota_store.contains(&own));
+    }
+}
+
+#[cfg(test)]
 mod native_query_credentials_tests {
     use super::{resolve_coding_plan_credentials, resolve_native_credentials};
     use crate::app_config::AppType;
@@ -1294,6 +1491,55 @@ mod native_query_credentials_tests {
             team_organization_id: None,
             team_project_id: None,
         }
+    }
+
+    /// 界面按这几个键读每张卡：卡片本身、身份、额度来源、「测试」查的来源。
+    #[test]
+    fn provider_card_serializes_identity_and_sources_next_to_the_provider() {
+        use super::ProviderCard;
+        use crate::services::quota::QuotaRuntime;
+
+        let provider: Provider = serde_json::from_value(json!({
+            "id": "claude-work",
+            "name": "Claude Work",
+            "category": "official",
+            "settingsConfig": { "env": {} },
+            "meta": { "authBinding": {
+                "source": "managed_account",
+                "authProvider": "claude_official",
+                "accountId": "acct-1",
+            } },
+        }))
+        .expect("provider fixture");
+        let card = serde_json::to_value(ProviderCard::of(
+            &AppType::Claude,
+            &provider,
+            &QuotaRuntime::default(),
+        ))
+        .expect("serialize card");
+
+        assert_eq!(card["provider"]["id"], "claude-work");
+        assert_eq!(card["provider"]["settingsConfig"], json!({ "env": {} }));
+        assert_eq!(card["identity"]["kind"], "claudeAccount");
+        assert_eq!(card["identity"]["account"]["accountId"], "acct-1");
+        assert_eq!(
+            card["quotaSource"]["display"],
+            json!({ "kind": "claudeAccount", "accountId": "acct-1" })
+        );
+        // 身份和来源出自同一次解析：来源查的就是身份里的那个号
+        assert_eq!(card["quotaSource"]["key"]["accountId"], "acct-1");
+        assert_eq!(card["quotaTestSource"], card["quotaSource"]);
+        let mut keys: Vec<&str> = card
+            .as_object()
+            .expect("card object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["identity", "provider", "quotaSource", "quotaTestSource"]
+        );
     }
 
     #[test]
@@ -1365,5 +1611,58 @@ mod native_query_credentials_tests {
                 "sk-provider".to_string()
             )
         );
+    }
+}
+
+#[cfg(test)]
+mod usage_test_result_tests {
+    use super::{coding_plan_as_usage, UsageTestResult};
+    use serde_json::json;
+
+    /// 试跑 / 试查的结果下发时：脚本结果的各项原样在顶层（弹窗照旧读它写摘要），另带 `view`。
+    #[test]
+    fn serializes_the_raw_result_flat_with_its_view() {
+        let result: crate::provider::UsageResult = serde_json::from_value(json!({
+            "success": true,
+            "data": [{ "remaining": 5.0, "unit": "USD" }],
+        }))
+        .unwrap();
+        let value = serde_json::to_value(UsageTestResult::of(result)).unwrap();
+        assert_eq!(value["success"], true);
+        assert_eq!(value["data"][0]["remaining"], 5.0);
+        assert_eq!(value["view"]["status"], "lines");
+        assert_eq!(value["view"]["plans"][0]["kind"], "balance");
+    }
+
+    /// Coding Plan 的额度换成卡片存的那种形状：每档一条、百分比，重置时间在附带信息里。
+    #[test]
+    fn coding_plan_tiers_become_percent_plans() {
+        let quota: crate::services::subscription::SubscriptionQuota =
+            serde_json::from_value(json!({
+                "tool": "coding_plan", "credentialStatus": "valid", "credentialMessage": null,
+                "success": true, "extraUsage": null, "error": null, "queriedAt": 1,
+                "tiers": [
+                    { "name": "five_hour", "utilization": 38.0, "resetsAt": "2099-01-01T00:00:00Z" },
+                    { "name": "weekly_limit", "utilization": 5.0, "resetsAt": null },
+                ],
+            }))
+            .unwrap();
+        let usage = coding_plan_as_usage(quota);
+        let data = usage.data.expect("tiers");
+        assert_eq!(data.len(), 2);
+        assert_eq!(data[0].plan_name.as_deref(), Some("five_hour"));
+        assert_eq!((data[0].used, data[0].total), (Some(38.0), Some(100.0)));
+        assert_eq!(data[0].unit.as_deref(), Some("%"));
+        assert_eq!(data[0].extra.as_deref(), Some("2099-01-01T00:00:00Z"));
+        let view = crate::services::quota::preview_view(
+            crate::provider::UsageResult {
+                failure_kind: None,
+                success: true,
+                data: Some(data),
+                error: None,
+            }
+            .into(),
+        );
+        assert!(view.plans.iter().all(|plan| plan.tier.is_some()));
     }
 }

@@ -19,9 +19,9 @@ import {
   type ManagedAccountRemoveTarget,
 } from "./ManagedAccountRemoveDialog";
 import { useManagedAccountUsers } from "./hooks/useManagedAccountUsers";
-import CodexOauthAccountQuota from "@/components/CodexOauthAccountQuota";
+import { AccountQuota } from "@/components/settings/auth/AccountQuota";
 import { cn } from "@/lib/utils";
-import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
+import { useAccountQuotaPlans } from "@/components/quota/quotaRegistry";
 import {
   ManagedAccountsGroup,
   type GroupAccountRow,
@@ -350,7 +350,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
 
   // 授权中心第二行的套餐（额度查到才有）
   const plans = useAccountQuotaPlans(
-    "codex_oauth",
+    "codex",
     accounts.map((account) => account.id),
   );
 
@@ -447,7 +447,8 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
       users: accountUsers([account.id]),
       quota:
         showAccountQuota && !needsReauth ? (
-          <CodexOauthAccountQuota
+          <AccountQuota
+            service="codex"
             accountId={account.id}
             login={account.login}
           />

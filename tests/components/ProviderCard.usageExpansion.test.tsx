@@ -7,20 +7,24 @@ import type { TemplateType } from "@/config/constants";
 import { usageKeys } from "@/lib/query/usage";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { seedResolvedCard } from "../utils/quotaSource";
+import { quotaViewOfRaw } from "../utils/quotaRawCases";
+import { justQueried } from "../utils/quotaView";
 
 vi.mock("@/components/providers/ProviderActions", () => ({
   ProviderActions: () => null,
 }));
 vi.mock("@/components/ProviderIcon", () => ({ ProviderIcon: () => null }));
-vi.mock("@/components/UsageFooter", () => ({
-  default: ({ inline }: { inline: boolean }) =>
-    inline ? null : <div>expanded-plan-details</div>,
-}));
-vi.mock("@/components/SubscriptionQuotaFooter", () => ({
-  default: () => <div>official-subscription-quota</div>,
-}));
-vi.mock("@/components/CopilotQuotaFooter", () => ({
-  default: () => <div>copilot-account-quota</div>,
+vi.mock("@/components/quota/ProviderQuotaFooter", async () => ({
+  ProviderQuotaFooter: (
+    await import("../utils/quotaFooterMock")
+  ).quotaFooterByKind({
+    clientLogin: () => <div>official-subscription-quota</div>,
+    copilot: () => <div>copilot-account-quota</div>,
+    // 脚本额度：卡片右侧那份不看，只看展开后的多套餐额度条出没出
+    script: ({ expanded }) =>
+      expanded ? <div>expanded-plan-details</div> : null,
+  }),
 }));
 vi.mock("@/lib/query/failover", () => ({
   useProviderHealth: () => ({ data: undefined }),
@@ -47,14 +51,33 @@ function renderCard({
     },
   };
   const queryClient = createTestQueryClient();
+  seedResolvedCard(queryClient, "claude", provider);
   // A disabled React Query observer still receives existing cache entries.
-  queryClient.setQueryData(usageKeys.script(provider.id, "claude"), {
-    success: true,
-    data: [
-      { planName: "five_hour", total: 100, used: 0, remaining: 100, unit: "%" },
-      { planName: "seven_day", total: 100, used: 30, remaining: 70, unit: "%" },
-    ],
-  });
+  // 缓存里是后端替这份脚本结果算出的展示模型
+  queryClient.setQueryData(
+    usageKeys.script(provider.id, "claude"),
+    justQueried(
+      quotaViewOfRaw("script", {
+        success: true,
+        data: [
+          {
+            planName: "five_hour",
+            total: 100,
+            used: 0,
+            remaining: 100,
+            unit: "%",
+          },
+          {
+            planName: "seven_day",
+            total: 100,
+            used: 30,
+            remaining: 70,
+            unit: "%",
+          },
+        ],
+      }),
+    ),
+  );
 
   render(
     <QueryClientProvider client={queryClient}>

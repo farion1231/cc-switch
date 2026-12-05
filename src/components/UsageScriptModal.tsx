@@ -5,15 +5,10 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Provider, UsageScript, UsageData, createUsageScript } from "@/types";
 import { usageApi, settingsApi, type AppId } from "@/lib/api";
-import {
-  copilotCliSignedInAccount,
-  copilotGetUsage,
-  copilotGetUsageForAccount,
-} from "@/lib/api/copilot";
-import { isCopilotByok } from "@/config/copilotConfig";
 import { useSettingsQuery } from "@/lib/query";
-import { resolveManagedAccountId } from "@/lib/authBinding";
-import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
+import { useProviderCardInfo } from "@/lib/query/quotaSource";
+import { usageKeys } from "@/lib/query/usage";
+import { runCardQuotaTest } from "@/components/quota/quotaRegistry";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { useDarkMode } from "@/hooks/useDarkMode";
 import {
@@ -32,11 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
-import {
-  TEMPLATE_TYPES,
-  PROVIDER_TYPES,
-  type TemplateType,
-} from "@/config/constants";
+import { TEMPLATE_TYPES, type TemplateType } from "@/config/constants";
 import {
   CODING_PLAN_PROVIDERS,
   detectCodingPlanProvider,
@@ -186,44 +177,6 @@ const TEMPLATE_NAME_KEYS: Record<string, string> = {
   [TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION]:
     "usageScript.templateOfficialSubscription",
 };
-
-function isOfficialSubscriptionProvider(provider: Provider, appId: AppId) {
-  if (!appHas(appId, "officialSubscription")) return false;
-  if (provider.category === "official") return true;
-
-  const config = provider.settingsConfig as Record<string, any>;
-  if (appId === "claude") {
-    const baseUrl = config?.env?.ANTHROPIC_BASE_URL;
-    return !baseUrl || (typeof baseUrl === "string" && baseUrl.trim() === "");
-  }
-  if (appId === "codex") {
-    const apiKey = config?.auth?.OPENAI_API_KEY;
-    const bearerToken =
-      typeof config?.config === "string"
-        ? extractCodexExperimentalBearerToken(config.config)
-        : undefined;
-    return (
-      !bearerToken &&
-      (!apiKey || (typeof apiKey === "string" && apiKey.trim() === ""))
-    );
-  }
-  if (appId === "gemini" || appId === "agy") {
-    const env = config?.env || {};
-    const apiKey = env.GEMINI_API_KEY;
-    const baseUrl = env.GOOGLE_GEMINI_BASE_URL;
-    return (
-      (!apiKey || (typeof apiKey === "string" && apiKey.trim() === "")) &&
-      (!baseUrl || (typeof baseUrl === "string" && baseUrl.trim() === ""))
-    );
-  }
-  // grokbuild 不做配置启发式，只认上方的 category === "official"：官方态判定
-  // 在后端是 TOML 解析（grok_config::is_official_live_config），正则无法忠实
-  // 镜像（引号键/inline table/非法 TOML 均会误判为官方），误判会让本组件的
-  // state 初始化丢弃已保存的非官方脚本。claude/codex/gemini 的启发式建立在
-  // 已解析的 JSON 字段上是精确的，不受此限。官方判定以 category 为 SSOT 的
-  // 理由见 ProviderCard 中的注释。
-  return false;
-}
 
 const NATIVE_USAGE_TEMPLATES = new Set<string>([
   TEMPLATE_TYPES.GITHUB_COPILOT,
@@ -387,49 +340,22 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
   const providerCredentials = getProviderCredentials();
   const balanceProvider = detectBalanceProvider(providerCredentials.baseUrl);
-  const isBoundCodexOfficial =
-    resolveCodexOfficialIdentity(appId, provider) === "managed_account";
-  const isOfficialSubscription = isOfficialSubscriptionProvider(
-    provider,
-    appId,
-  );
-  // Copilot CLI 官方卡：只有 Copilot Premium 额度一种查询；没设置过时，绑了授权中心账号的卡
-  // 默认打开（和卡片上的显示一致）。
-  const isCopilotCliOfficial =
-    appId === "copilot" && !isCopilotByok(provider.settingsConfig);
-  const copilotBoundAccountId = resolveManagedAccountId(
-    provider.meta,
-    PROVIDER_TYPES.GITHUB_COPILOT,
-  );
-  // 绑了授权中心账号的 Claude 官方卡：额度按这个号查（同 ProviderCard 的 claudeBoundAccountId）
-  const claudeBoundAccountId =
-    appId === "claude" && isOfficialSubscription
-      ? resolveManagedAccountId(provider.meta, "claude_official")?.trim() ||
-        null
-      : null;
-  // 绑了授权中心 xAI 账号的 Grok 官方卡：额度按这个号查（同 ProviderCard 的 grokBoundAccountId）
-  const grokBoundAccountId =
-    appId === "grokbuild" && isOfficialSubscription
-      ? resolveManagedAccountId(
-          provider.meta,
-          PROVIDER_TYPES.XAI_OAUTH,
-        )?.trim() || null
-      : null;
-  // 绑了账号的官方卡没保存过开关时默认开（卡片和托盘同一规则）；Antigravity 官方卡
-  // 不论绑没绑号都默认开
-  const defaultsToEnabled =
-    isBoundCodexOfficial ||
-    Boolean(claudeBoundAccountId) ||
-    Boolean(grokBoundAccountId) ||
-    (appId === "agy" && isOfficialSubscription);
+  // 这张卡给哪些模板、没存过开关时默认查不查、「测试」查哪份来源，都由后端随卡片身份下发
+  const { identity, quotaTestSource } = useProviderCardInfo(appId, provider.id);
+  // 只有 Copilot 额度一种查询的卡：Copilot CLI 官方卡、Copilot 反代卡
+  const isCopilotOnly = identity.usage.templates === "copilot";
+  const isOfficialSubscription =
+    identity.usage.templates === "officialSubscription";
+  // 绑了账号的官方卡没保存过开关时默认开（卡片和托盘同一规则）
+  const defaultsToEnabled = identity.usage.defaultEnabled;
 
   const [script, setScript] = useState<UsageScript>(() => {
     const savedScript = provider.meta?.usage_script;
-    if (isCopilotCliOfficial) {
+    if (identity.kind === "copilotCliOfficial") {
       return createUsageScript({
         ...(savedScript ? createUsageScript(savedScript) : {}),
         templateType: TEMPLATE_TYPES.GITHUB_COPILOT,
-        enabled: savedScript?.enabled ?? Boolean(copilotBoundAccountId),
+        enabled: savedScript?.enabled ?? defaultsToEnabled,
       });
     }
     if (savedScript) {
@@ -535,10 +461,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     () => {
       const existingScript = provider.meta?.usage_script;
       // Copilot 供应商默认使用 Copilot 模板
-      if (
-        isCopilotCliOfficial ||
-        provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT
-      ) {
+      if (isCopilotOnly) {
         return TEMPLATE_TYPES.GITHUB_COPILOT;
       }
       // 优先使用保存的 templateType
@@ -624,43 +547,25 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   const handleTest = async () => {
     setTesting(true);
     try {
-      // 官方订阅额度模板使用 CLI/OAuth 凭据和官方 API
-      if (selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION) {
-        const { subscriptionApi } = await import("@/lib/api/subscription");
-        const accountId = isBoundCodexOfficial
-          ? (resolveManagedAccountId(
-              provider.meta,
-              PROVIDER_TYPES.CODEX_OAUTH,
-            ) ?? null)
-          : null;
-        const quota = isBoundCodexOfficial
-          ? await subscriptionApi.getCodexOauthQuota(accountId)
-          : claudeBoundAccountId
-            ? await subscriptionApi.getClaudeAccountQuota(claudeBoundAccountId)
-            : grokBoundAccountId
-              ? await subscriptionApi.getXaiOauthQuota(grokBoundAccountId)
-              : await subscriptionApi.getQuota(appId);
-        if (quota.success && quota.tiers.length > 0) {
-          const summary = quota.tiers
-            .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
-            .join(",");
-          toast.success(`${t("usageScript.testSuccess")}${summary}`, {
+      // 官方订阅额度、Copilot 额度：查的是哪个账号由后端随卡片下发，发的是卡片上那条额度
+      // 查询（经额度登记表），结果写进卡片读的同一条缓存
+      if (
+        selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION ||
+        selectedTemplate === TEMPLATE_TYPES.GITHUB_COPILOT
+      ) {
+        const outcome = await runCardQuotaTest(queryClient, t, {
+          appId,
+          provider,
+          source: quotaTestSource,
+        });
+        if (outcome.ok) {
+          toast.success(`${t("usageScript.testSuccess")}${outcome.summary}`, {
             duration: 3000,
             closeButton: true,
           });
-          queryClient.setQueryData(
-            isBoundCodexOfficial
-              ? ["codex_oauth", "quota", accountId ?? "default"]
-              : claudeBoundAccountId
-                ? ["claude_official", "quota", claudeBoundAccountId]
-                : grokBoundAccountId
-                  ? ["xai_oauth", "quota", grokBoundAccountId]
-                  : ["subscription", "quota", appId],
-            quota,
-          );
         } else {
           toast.error(
-            `${t("usageScript.testFailed")}: ${quota.error || t("endpointTest.noResult")}`,
+            `${t("usageScript.testFailed")}: ${outcome.reason || t("endpointTest.noResult")}`,
             { duration: 5000 },
           );
         }
@@ -687,7 +592,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             duration: 3000,
             closeButton: true,
           });
-          queryClient.setQueryData(["usage", provider.id, appId], result);
+          // 测试成功后，把这份结果画成什么（后端算的）写进这张卡的额度缓存
+          queryClient.setQueryData(
+            usageKeys.script(provider.id, appId),
+            result.view,
+          );
         } else {
           toast.error(
             `${t("usageScript.testFailed")}: ${result.error || t("endpointTest.noResult")}`,
@@ -728,69 +637,17 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             duration: 3000,
             closeButton: true,
           });
-          // 将结果转换为 UsageResult 格式更新缓存
-          const usageData = quota.tiers.map((tier) => ({
-            planName: tier.name,
-            remaining: 100 - tier.utilization,
-            total: 100,
-            used: tier.utilization,
-            unit: "%",
-          }));
-          queryClient.setQueryData(["usage", provider.id, appId], {
-            success: true,
-            data: usageData,
-          });
+          // 卡片按这份结果会画成什么（后端算的）：写进这张卡的额度缓存
+          queryClient.setQueryData(
+            usageKeys.script(provider.id, appId),
+            quota.view,
+          );
         } else {
           toast.error(
             `${t("usageScript.testFailed")}: ${quota.error || t("endpointTest.noResult")}`,
             { duration: 5000 },
           );
         }
-        return;
-      }
-
-      // Copilot 模板使用专用 API
-      if (selectedTemplate === TEMPLATE_TYPES.GITHUB_COPILOT) {
-        let accountId = copilotBoundAccountId;
-        if (isCopilotCliOfficial && !accountId) {
-          // 没绑账号的 Copilot CLI 官方卡跟着 CLI 当前登录的账号查，和卡片一致。
-          const signedIn = await copilotCliSignedInAccount();
-          if (!signedIn?.accountId) {
-            toast.error(
-              signedIn
-                ? t("copilot.quota.accountNotInAuthCenter", {
-                    login: signedIn.login,
-                  })
-                : t("copilot.quota.notSignedIn"),
-              { duration: 5000 },
-            );
-            return;
-          }
-          accountId = signedIn.accountId;
-        }
-        const usage = accountId
-          ? await copilotGetUsageForAccount(accountId)
-          : await copilotGetUsage();
-        const premium = usage.quota_snapshots.premium_interactions;
-        const used = premium.entitlement - premium.remaining;
-        const summary = `[${usage.copilot_plan}] ${t("usage.remaining")} ${premium.remaining}/${premium.entitlement} (${t("usageScript.resetDate")}: ${usage.quota_reset_date})`;
-        toast.success(`${t("usageScript.testSuccess")}${summary}`, {
-          duration: 3000,
-          closeButton: true,
-        });
-        // 更新缓存
-        queryClient.setQueryData(["usage", provider.id, appId], {
-          success: true,
-          data: [
-            {
-              planName: usage.copilot_plan,
-              remaining: premium.remaining,
-              total: premium.entitlement,
-              used: used,
-              unit: t("usageScript.premiumRequests"),
-            },
-          ],
-        });
         return;
       }
 
@@ -820,8 +677,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           closeButton: true,
         });
 
-        // 🔧 测试成功后，更新主界面列表的用量查询缓存
-        queryClient.setQueryData(["usage", provider.id, appId], result);
+        // 🔧 测试成功后，更新主界面列表的用量查询缓存（缓存里放的是后端算的展示模型）
+        queryClient.setQueryData(
+          usageKeys.script(provider.id, appId),
+          result.view,
+        );
       } else {
         toast.error(
           `${t("usageScript.testFailed")}: ${result.error || t("endpointTest.noResult")}`,
@@ -1038,11 +898,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             <div className="flex gap-2 flex-wrap">
               {Object.keys(PRESET_TEMPLATES)
                 .filter((name) => {
-                  const isCopilotProvider =
-                    isCopilotCliOfficial ||
-                    provider.meta?.providerType === "github_copilot";
                   // Copilot 供应商只显示 copilot 模板
-                  if (isCopilotProvider) {
+                  if (isCopilotOnly) {
                     return name === TEMPLATE_TYPES.GITHUB_COPILOT;
                   }
                   // 官方 CLI/OAuth 供应商只显示官方订阅额度模板

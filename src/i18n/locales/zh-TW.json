@@ -636,6 +636,10 @@
         "enabledDescription": "控制 cc-switch.log；不影響請求用量記錄和 crash.log",
         "openLog": "開啟日誌",
         "openLogFailed": "開啟日誌所在位置失敗：{{error}}",
+        "copyQuotaDiagnostics": "複製額度診斷資訊",
+        "quotaDiagnosticsCopied": "額度診斷資訊已複製（{{count}} 筆快照）",
+        "quotaDiagnosticsFailed": "複製額度診斷資訊失敗：{{error}}",
+        "quotaDiagnosticsHint": "系統匣和主視窗顯示的額度對不上時，複製後貼給開發者。只含各額度快照的來源、時間和失敗類別，帳號與供應商 ID 已遮蔽",
         "level": "日誌層級",
         "levelDescription": "設定輸出的最低日誌層級",
         "levels": {
@@ -5543,6 +5547,12 @@
     "autoQuota": {
       "title": "自動查詢額度",
       "description": "關掉後，官方帳號的額度只在你點重新整理時查詢，開啟授權中心、卡片定時重新整理和懸停系統匣都不會自動去查。"
+    },
+    "quotaInterval": {
+      "title": "額度自動查詢間隔",
+      "description": "卡片上沒有單獨設定間隔的額度多久自動查詢一次。留空則使用各自的預設間隔（一般為 5 分鐘）。卡片、授權中心和系統匣共用這個間隔，手動重新整理不受限制。",
+      "placeholder": "預設",
+      "unit": "分鐘"
     }
   },
   "kimi": {

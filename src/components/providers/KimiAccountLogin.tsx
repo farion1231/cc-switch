@@ -8,8 +8,8 @@ import {
   type GroupAccountRow,
 } from "@/components/settings/auth/ManagedAccountsGroup";
 import type { KimiOAuthAccount, KimiRegion } from "@/lib/api/kimiOAuth";
-import { KimiAccountQuota } from "@/components/settings/auth/AccountQuota";
-import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
+import { AccountQuota } from "@/components/settings/auth/AccountQuota";
+import { useAccountQuotaPlans } from "@/components/quota/quotaRegistry";
 import { useKimiOAuth } from "./forms/hooks/useKimiOAuth";
 
 interface KimiAccountLoginProps {
@@ -49,7 +49,7 @@ export function KimiAccountLogin({ helpSide }: KimiAccountLoginProps) {
 
   // 第二行的套餐（额度查到才有）
   const plans = useAccountQuotaPlans(
-    "kimi_oauth",
+    "kimi",
     accounts.map((account) => account.id),
   );
   const rows: GroupAccountRow[] = accounts.map((account) => {
@@ -69,7 +69,11 @@ export function KimiAccountLogin({ helpSide }: KimiAccountLoginProps) {
       needsReauth: !account.authenticated,
       users: [],
       quota: account.authenticated ? (
-        <KimiAccountQuota accountId={account.id} login={account.name} />
+        <AccountQuota
+          service="kimi"
+          accountId={account.id}
+          login={account.name}
+        />
       ) : undefined,
       removeLabel: account.primary
         ? t("kimi.oauth.dismissAccount")

@@ -30,7 +30,10 @@ const failedStatus = (refetchStatus: () => void) => ({
   refetchStatus,
 });
 
-vi.mock("@/lib/query/accountPlans", () => ({
+vi.mock("@/components/quota/quotaRegistry", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/components/quota/quotaRegistry")
+  >()),
   useAccountQuotaPlans: () => ({}),
 }));
 

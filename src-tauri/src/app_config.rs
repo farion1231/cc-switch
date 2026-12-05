@@ -363,6 +363,11 @@ pub struct AppSpec {
     pub route_mode: bool,
     /// 支持 Stack 模式（`mode::stack`）
     pub stack: bool,
+    /// 有会话日志导入器，用量页能看到它的用量（导入器登记在
+    /// `services::session_usage::session_importer`，两边由测试对齐）
+    pub session_usage: bool,
+    /// 官方卡能查订阅额度（`services::subscription::get_subscription_quota`）；额度来源解析靠它决定官方卡有没有额度可查
+    pub official_subscription: bool,
 }
 
 impl AppType {
@@ -375,6 +380,8 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: true,
+                session_usage: true,
+                official_subscription: true,
             },
             AppType::ClaudeDesktop => AppSpec {
                 id: "claude-desktop",
@@ -382,6 +389,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: true,
                 stack: true,
+                session_usage: false,
+                official_subscription: false,
             },
             AppType::Codex => AppSpec {
                 id: "codex",
@@ -389,6 +398,8 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: true,
+                session_usage: true,
+                official_subscription: true,
             },
             AppType::Gemini => AppSpec {
                 id: "gemini",
@@ -396,6 +407,8 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: false,
+                session_usage: true,
+                official_subscription: true,
             },
             AppType::GrokBuild => AppSpec {
                 id: "grokbuild",
@@ -403,6 +416,8 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: false,
+                session_usage: true,
+                official_subscription: true,
             },
             AppType::OpenCode => AppSpec {
                 id: "opencode",
@@ -410,6 +425,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: true,
+                official_subscription: false,
             },
             AppType::OpenClaw => AppSpec {
                 id: "openclaw",
@@ -417,6 +434,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: false,
+                official_subscription: false,
             },
             AppType::Hermes => AppSpec {
                 id: "hermes",
@@ -424,6 +443,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: false,
+                official_subscription: false,
             },
             AppType::Pi => AppSpec {
                 id: "pi",
@@ -431,6 +452,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: true,
+                official_subscription: false,
             },
             AppType::Mcode => AppSpec {
                 id: "mcode",
@@ -438,6 +461,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: true,
+                official_subscription: false,
             },
             AppType::Kimi => AppSpec {
                 id: "kimi",
@@ -445,6 +470,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: true,
+                official_subscription: false,
             },
             AppType::Dsh => AppSpec {
                 id: "dsh",
@@ -452,6 +479,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: true,
+                official_subscription: false,
             },
             AppType::Agy => AppSpec {
                 id: "agy",
@@ -459,6 +488,8 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: true,
+                session_usage: true,
+                official_subscription: true,
             },
             AppType::Omp => AppSpec {
                 id: "omp",
@@ -466,6 +497,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: true,
+                official_subscription: false,
             },
             AppType::Copilot => AppSpec {
                 id: "copilot",
@@ -473,6 +506,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: true,
+                official_subscription: false,
             },
             AppType::WorkBuddy => AppSpec {
                 id: "workbuddy",
@@ -480,6 +515,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: true,
+                official_subscription: false,
             },
             AppType::Codebuddy => AppSpec {
                 id: "codebuddy",
@@ -487,6 +524,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: true,
+                official_subscription: false,
             },
             AppType::ZCode => AppSpec {
                 id: "zcode",
@@ -494,6 +533,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: true,
+                official_subscription: false,
             },
             // 国际版、国内版是同一个应用，按设备设置 `qoderEdition` 选数据目录和 CLI。
             // 累加式（同 Kimi）：卡片存库，「添加」写进所选版本 settings.json 的 providers。
@@ -503,6 +544,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                session_usage: true,
+                official_subscription: false,
             },
         }
     }

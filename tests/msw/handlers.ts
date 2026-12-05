@@ -28,6 +28,8 @@ import {
   renameCustomIcon,
   deleteCustomIcon,
 } from "./state";
+import { providerCardEntries } from "../utils/providerCardFixture";
+import backend from "../config/backendConstants.json";
 
 const TAURI_ENDPOINT = "http://tauri.local";
 
@@ -60,6 +62,12 @@ export const handlers = [
     return success(getProviders(app));
   }),
 
+  // 供应商列表连同后端对每张卡的判断（身份、额度来源）：夹具里有的卡取后端算好的那份，
+  // 其余照普通第三方卡、不查额度
+  http.post(`${TAURI_ENDPOINT}/get_provider_cards`, async ({ request }) => {
+    const { app } = await withJson<{ app: AppId }>(request);
+    return success(providerCardEntries(app, getProviders(app)));
+  }),
   http.post(`${TAURI_ENDPOINT}/get_unreadable_providers`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_unreadable_mcp_servers`, () => success([])),
 
@@ -663,14 +671,23 @@ export const handlers = [
       imported: false,
     }),
   ),
-  http.post(`${TAURI_ENDPOINT}/workbuddy_account_quota`, () =>
-    success({
-      snapshot: null,
-      current: false,
-      unavailable: "not_running",
-      error: null,
-    }),
-  ),
+  // 额度展示模型：默认只有 WorkBuddy 账号有结果可回（它没在运行、这个号也没查到过——不显示）；
+  // 别的来源由用到它的测试自己给（`sourceViewHandler`）
+  http.post(`${TAURI_ENDPOINT}/get_source_quota_view`, async ({ request }) => {
+    const { key } = (await request.json()) as {
+      key: { kind: string; service?: string };
+    };
+    if (key.service === "workbuddy") {
+      return success({
+        view: backend.quotaViewScenarios.workbuddyNotRunningOther.view,
+        plan: null,
+      });
+    }
+    return HttpResponse.json(
+      `No default quota view for ${JSON.stringify(key)}: server.use(sourceViewHandler(...)) in the test`,
+      { status: 500 },
+    );
+  }),
   http.post(`${TAURI_ENDPOINT}/agy_account_last_quota`, () => success(null)),
   // 授权中心的 CodeBuddy 分区一打开就读本机登录状态：默认没装 / 没登录
   http.post(`${TAURI_ENDPOINT}/codebuddy_account_live`, () =>

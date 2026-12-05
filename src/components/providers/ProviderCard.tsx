@@ -1,63 +1,35 @@
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, type ReactNode } from "react";
 import { GripVertical, ChevronDown, ChevronUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { QueryKey } from "@tanstack/react-query";
 import type {
   DraggableAttributes,
   DraggableSyntheticListeners,
 } from "@dnd-kit/core";
 import type { Provider } from "@/types";
 import type { AppId } from "@/lib/api";
+import type { CardAccount } from "@/lib/api/providers";
 import { cn } from "@/lib/utils";
 import { ProviderIconBox } from "@/components/ProviderIconBox";
 import { HoverTip } from "@/components/ui/hover-tip";
-import UsageFooter from "@/components/UsageFooter";
-import SubscriptionQuotaFooter from "@/components/SubscriptionQuotaFooter";
-import CopilotCliQuotaFooter from "@/components/CopilotCliQuotaFooter";
-import CopilotQuotaFooter from "@/components/CopilotQuotaFooter";
-import CodexOauthQuotaFooter from "@/components/CodexOauthQuotaFooter";
-import XaiOauthQuotaFooter from "@/components/XaiOauthQuotaFooter";
-import AgyAccountQuotaFooter from "@/components/AgyAccountQuotaFooter";
 import { ClaudeBoundAccountLine } from "@/components/providers/forms/ClaudeOfficialSection";
 import { GrokBoundAccountLine } from "@/components/providers/forms/GrokOfficialAccount";
-import ClaudeAccountQuotaFooter from "@/components/ClaudeAccountQuotaFooter";
 import { claudePlanLabel } from "@/lib/claudePlan";
-import {
-  subscriptionKeys,
-  useClaudeDefaultPlan,
-} from "@/lib/query/subscription";
+import { useClaudeDefaultPlan } from "@/lib/query/subscription";
 import { useQuotaPlan } from "@/lib/query/accountPlans";
-import type { CopilotQuota } from "@/lib/query/copilot";
-import KimiAccountQuotaFooter from "@/components/KimiAccountQuotaFooter";
-import { PROVIDER_TYPES, TEMPLATE_TYPES } from "@/config/constants";
-import {
-  extractCodexExperimentalBearerToken,
-  extractProviderBaseUrl,
-} from "@/utils/codexConfigUtils";
-import {
-  copilotByokConfigOf,
-  copilotEnvOf,
-  isCopilotByok,
-} from "@/config/copilotConfig";
-import {
-  canSwitchAgyAccount,
-  resolveManagedAccountId,
-} from "@/lib/authBinding";
-import {
-  isOfficialAccount,
-  resolveCodexOfficialIdentity,
-  supportsConnectivityCheck,
-} from "@/utils/providerCapabilities";
+import { useProviderCardInfo } from "@/lib/query/quotaSource";
+import { ProviderQuotaFooter } from "@/components/quota/ProviderQuotaFooter";
+import { quotaCardPlanQuery } from "@/components/quota/quotaRegistry";
+import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
+import { copilotByokConfigOf, copilotEnvOf } from "@/config/copilotConfig";
+import { supportsConnectivityCheck } from "@/utils/providerCapabilities";
 import { useProviderHealth } from "@/lib/query/failover";
-import { useUsageQuery } from "@/lib/query/queries";
+import { useCardQuotaView } from "@/lib/query/quotaView";
+import { isPastShownUntil } from "@/components/quota/presentationViews";
 import { resolveProviderIcon } from "@/utils/providerIcon";
-import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
-import { WorkBuddyQuotaFooter } from "@/components/providers/WorkBuddyQuotaFooter";
 import {
   AgyOfficialSubtitle,
   CodebuddyOfficialAccountLine,
-  CodebuddyOfficialQuota,
   CodexOauthAccountLine,
   CopilotAccountSubtitle,
   XaiAccountSubtitle,
@@ -70,8 +42,6 @@ import {
 } from "./OpenTerminalDialog";
 import type { CardChip, CardPresentation, CardTone } from "./presentation";
 import { appHas } from "@/config/appSpecs";
-
-const copilotPlan = (data: unknown) => (data as CopilotQuota).plan;
 
 interface DragHandleProps {
   attributes: DraggableAttributes;
@@ -146,47 +116,13 @@ function HealthChip({
   return <CardChipBadge chip={chip} />;
 }
 
-/** 判断是否为官方供应商（无自定义 base URL / API key，直连官方 API） */
-function isOfficialProvider(provider: Provider, appId: AppId): boolean {
-  if (appId === "kimi") return isOfficialAccount(appId, provider);
-  if (provider.category === "official") {
-    return true;
-  }
-  if (appId === "copilot") return !isCopilotByok(provider.settingsConfig);
-
-  const config = provider.settingsConfig as Record<string, any>;
-  if (appId === "claude") {
-    const baseUrl = config?.env?.ANTHROPIC_BASE_URL;
-    return !baseUrl || (typeof baseUrl === "string" && baseUrl.trim() === "");
-  }
-  if (appId === "codex") {
-    // 无 OPENAI_API_KEY → 使用 Codex CLI 内置 OAuth（官方）
-    const apiKey = config?.auth?.OPENAI_API_KEY;
-    const bearerToken =
-      typeof config?.config === "string"
-        ? extractCodexExperimentalBearerToken(config.config)
-        : undefined;
-    return (
-      !bearerToken &&
-      (!apiKey || (typeof apiKey === "string" && apiKey.trim() === ""))
-    );
-  }
-  if (appId === "gemini" || appId === "agy") {
-    // 无 GEMINI_API_KEY 且无 GOOGLE_GEMINI_BASE_URL → Google OAuth 官方模式
-    const apiKey = config?.env?.GEMINI_API_KEY;
-    const baseUrl = config?.env?.GOOGLE_GEMINI_BASE_URL;
-    return (
-      (!apiKey || (typeof apiKey === "string" && apiKey.trim() === "")) &&
-      (!baseUrl || (typeof baseUrl === "string" && baseUrl.trim() === ""))
-    );
-  }
-  return false;
-}
-
 /** Copilot CLI 卡片显示模型（`COPILOT_MODEL`），自带模型卡再带上地址。 */
-function extractCopilotSummary(provider: Provider): string | null {
+function extractCopilotSummary(
+  provider: Provider,
+  official: boolean,
+): string | null {
   // 官方卡写的是 --model；自带模型卡写 providers.json 里的第一个模型（打开终端用它）和地址
-  if (!isCopilotByok(provider.settingsConfig)) {
+  if (official) {
     return copilotEnvOf(provider.settingsConfig).COPILOT_MODEL?.trim() || null;
   }
   const { provider: node, models } = copilotByokConfigOf(
@@ -227,22 +163,11 @@ export function ProviderCard({
   dragHandleProps,
 }: ProviderCardProps) {
   const { t } = useTranslation();
-  const codexOfficialIdentity = resolveCodexOfficialIdentity(appId, provider);
-  const isBoundCodexOfficial = codexOfficialIdentity === "managed_account";
-  const isCodexOauth =
-    appId === "codex"
-      ? isBoundCodexOfficial
-      : provider.meta?.providerType === PROVIDER_TYPES.CODEX_OAUTH;
-  const managedCodexAccountId = resolveManagedAccountId(
-    provider.meta,
-    "codex_oauth",
-  )?.trim();
-  // CodeBuddy 官方登录卡：第二行写绑定的账号，右侧写这个号的套餐积分
-  const isCodebuddyOfficial =
-    appId === "codebuddy" && provider.category === "official";
-  const codebuddyAccountId = isCodebuddyOfficial
-    ? resolveManagedAccountId(provider.meta, "codebuddy_oauth")?.trim() || null
-    : null;
+  // 这张卡是谁的（是不是官方卡、用哪个账号、按哪种卡画、有没有用量配置入口）和额度属于谁
+  // 都由后端解析好随列表下发；怎么查、怎么画、套餐读哪份缓存在额度登记表里。
+  const { identity, quotaSource } = useProviderCardInfo(appId, provider.id);
+  const quotaDisplay = quotaSource?.display ?? null;
+  const isOfficial = identity.official;
   const manualNote = provider.notes?.trim() || undefined;
 
   const { data: health } = useProviderHealth(
@@ -260,8 +185,9 @@ export function ProviderCard({
   }, [provider, fallbackUrlText]);
 
   const copilotSummary = useMemo(
-    () => (appId === "copilot" ? extractCopilotSummary(provider) : null),
-    [appId, provider],
+    () =>
+      appId === "copilot" ? extractCopilotSummary(provider, isOfficial) : null,
+    [appId, provider, isOfficial],
   );
 
   const isClickableUrl = useMemo(() => {
@@ -274,45 +200,9 @@ export function ProviderCard({
     return true;
   }, [provider.notes, displayUrl, fallbackUrlText]);
 
-  const isOfficial = isOfficialProvider(provider, appId);
-  // Claude 官方卡绑了 Claude 官方账号：副标题写账号，额度按这个号查
-  const claudeBoundAccountId =
-    appId === "claude" && isOfficial
-      ? resolveManagedAccountId(provider.meta, "claude_official")?.trim() ||
-        null
-      : null;
-  // Grok 官方卡绑了授权中心的 xAI 账号：额度按这个号查，和 xai_oauth 卡同一份缓存
-  const grokBoundAccountId =
-    appId === "grokbuild" && isOfficial
-      ? resolveManagedAccountId(
-          provider.meta,
-          PROVIDER_TYPES.XAI_OAUTH,
-        )?.trim() || null
-      : null;
-  // Antigravity 官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度（同托盘）
-  const agyOfficialDefaultsOn =
-    appId === "agy" && isOfficial && !provider.meta?.usage_script;
-  // 绑了账号的官方卡（Codex / Claude / Grok）默认查额度，和 Kimi、agy 的账号卡一样（同托盘）
-  const usageEnabled =
-    provider.meta?.usage_script?.enabled ??
-    (isBoundCodexOfficial ||
-      Boolean(claudeBoundAccountId) ||
-      Boolean(grokBoundAccountId) ||
-      agyOfficialDefaultsOn);
-  const supportsOfficialSubscription =
-    isOfficial && appHas(appId, "officialSubscription");
-  const isOfficialSubscriptionUsage =
-    agyOfficialDefaultsOn ||
-    provider.meta?.usage_script?.templateType ===
-      TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
-  const officialSubscriptionEnabled =
-    supportsOfficialSubscription && usageEnabled && isOfficialSubscriptionUsage;
   // 没绑账号的 Claude 官方卡用 Claude Code 的默认登录：开了额度查询时，地址后面跟默认登录的套餐
   const showClaudeDefaultPlan =
-    appId === "claude" &&
-    isOfficial &&
-    !claudeBoundAccountId &&
-    officialSubscriptionEnabled;
+    appId === "claude" && quotaDisplay?.kind === "clientLogin";
   const { data: claudeDefaultPlan } = useClaudeDefaultPlan(
     showClaudeDefaultPlan,
   );
@@ -324,110 +214,28 @@ export function ProviderCard({
       )
     : null;
 
-  // Copilot CLI 官方卡的 Premium 额度可在「配置用量查询」里开关；没设置过时，绑了授权中心
-  // 账号的卡默认显示，没绑的默认不显示（打开后跟着 Copilot CLI 当前登录的账号查）。
-  const isCopilotCliOfficial = appId === "copilot" && isOfficial;
-  const copilotCliQuotaEnabled =
-    isCopilotCliOfficial &&
-    (provider.meta?.usage_script?.enabled ??
-      Boolean(resolveManagedAccountId(provider.meta, "github_copilot")));
-  const isCopilot =
-    appId !== "copilot" &&
-    (provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT ||
-      provider.meta?.usage_script?.templateType === "github_copilot");
-  // Copilot 反代卡和 Codex OAuth 卡同一套写法：副标题（官网地址的位置）写绑定的
-  // GitHub 账号，未绑定时回落授权中心的默认账号；账号读不到就保留原来的网址。
-  const copilotAccountId = isCopilot
-    ? resolveManagedAccountId(
-        provider.meta,
-        PROVIDER_TYPES.GITHUB_COPILOT,
-      )?.trim() || undefined
-    : undefined;
-  // xAI OAuth (SuperGrok 反代)：额度经自管 OAuth token 自动显示，副标题同 Copilot / Codex OAuth 写账号
-  const isXaiOauthProvider =
-    provider.meta?.providerType === PROVIDER_TYPES.XAI_OAUTH;
-  // 绑了 xAI 账号的 Grok 官方卡额度也走 xai_oauth；副标题另由 GrokBoundAccountLine 显示
-  const isXaiOauth = isXaiOauthProvider || Boolean(grokBoundAccountId);
-  const xaiAccountId = isXaiOauthProvider
-    ? resolveManagedAccountId(
-        provider.meta,
-        PROVIDER_TYPES.XAI_OAUTH,
-      )?.trim() || undefined
-    : undefined;
-  // 支持 agy 切号的平台上，Antigravity 官方卡查询所绑定账号的额度与在用状态（由条件挂载的子组件订阅缓存）。
-  const canShowAgyAccount =
-    appId === "agy" && isOfficial && canSwitchAgyAccount();
-  const agyBoundAccountId = canShowAgyAccount
-    ? resolveManagedAccountId(provider.meta, "agy_oauth")?.trim() || null
-    : null;
-  // 副标题末尾的套餐：读右边额度那个查询的缓存（键和各额度 footer 一致），额度查到才有。
+  // 副标题末尾的套餐：读右边额度那个查询的缓存，额度查到才有。
   // Claude 官方卡另有写法（claudeDefaultPlanLabel / ClaudeBoundAccountLine）
-  const quotaPlanKey: QueryKey | null = isCopilot
-    ? [
-        "copilot",
-        "quota",
-        resolveManagedAccountId(provider.meta, PROVIDER_TYPES.GITHUB_COPILOT) ??
-          "default",
-      ]
-    : isCodexOauth
-      ? !isBoundCodexOfficial || usageEnabled
-        ? [
-            "codex_oauth",
-            "quota",
-            resolveManagedAccountId(
-              provider.meta,
-              PROVIDER_TYPES.CODEX_OAUTH,
-            ) ?? "default",
-          ]
-        : null
-      : isXaiOauth
-        ? !grokBoundAccountId || usageEnabled
-          ? [
-              "xai_oauth",
-              "quota",
-              resolveManagedAccountId(
-                provider.meta,
-                PROVIDER_TYPES.XAI_OAUTH,
-              ) ?? "default",
-            ]
-          : null
-        : appId === "kimi" && isOfficial
-          ? ["kimi_oauth", "quota", provider.id]
-          : isOfficial && officialSubscriptionEnabled && appId !== "claude"
-            ? agyBoundAccountId
-              ? ["agy_oauth", "quota", agyBoundAccountId]
-              : subscriptionKeys.quota(appId)
-            : null;
-  const quotaPlan = useQuotaPlan(
-    quotaPlanKey,
-    isCopilot ? copilotPlan : undefined,
-  );
+  const planQuery = quotaCardPlanQuery(appId, quotaSource);
+  const quotaPlan = useQuotaPlan(planQuery?.queryKey ?? null);
   const subtitlePlan = claudeDefaultPlanLabel ?? quotaPlan;
   const planSuffix = (className = "-ms-1") =>
     subtitlePlan ? (
       <span className={cn("shrink-0", className)}>· {subtitlePlan}</span>
     ) : null;
-  // 获取用量数据以判断是否有多套餐，按用户配置刷新，不依赖供应商启用状态。
-  const autoQueryInterval = provider.meta?.usage_script?.autoQueryInterval ?? 0;
 
-  // Copilot 额度由专用 footer 查询；展开判定必须复用脚本查询谓词，
-  // 因为禁用的 React Query observer 仍会返回同 key 的旧缓存。
-  const scriptUsageActive =
-    usageEnabled && !isOfficial && !isOfficialSubscriptionUsage && !isCopilot;
-  const { data: usage } = useUsageQuery(provider.id, appId, {
-    enabled: scriptUsageActive,
-    autoQueryInterval,
+  // 脚本额度有多个套餐时卡片可以展开。展开判定必须和额度区用同一个来源：
+  // 禁用的 React Query observer 仍会返回同 key 的旧缓存。
+  const multiPlanScript =
+    quotaDisplay?.kind === "script" && quotaDisplay.multiPlan;
+  const { data: usageView } = useCardQuotaView(appId, provider.id, {
+    enabled: multiPlanScript,
+    autoQueryIntervalMinutes: quotaSource?.autoQueryMinutes ?? 0,
   });
-
-  const isTokenPlan =
-    provider.meta?.usage_script?.templateType === "token_plan";
-  // 官方订阅的额度窗口不能按普通多套餐展开；缓存残留的旧脚本结果同样不认。
-  const hasMultiplePlans =
-    scriptUsageActive &&
-    !isTokenPlan &&
-    usage?.success &&
-    usage.data &&
-    usage.data.length > 1;
+  // 模型里的 plans 是脚本结果的每一条（没查成时为空）
+  const planCount =
+    usageView && !isPastShownUntil(usageView) ? usageView.plans.length : 0;
+  const hasMultiplePlans = multiPlanScript && planCount > 1;
 
   const [isExpanded, setIsExpanded] = useState(false);
   const expandLabel = isExpanded
@@ -482,28 +290,169 @@ export function ProviderCard({
         <span className="min-w-0 truncate">{displayUrl}</span>
       </button>
     ) : null;
-  const xaiSubtitle = isXaiOauthProvider ? (
-    <XaiAccountSubtitle
-      providerName={provider.name}
-      accountId={xaiAccountId}
-      manualNote={manualNote}
-      planSuffix={planSuffix()}
-      fallback={defaultUrlSubtitle}
-    />
-  ) : (
-    defaultUrlSubtitle
-  );
-  const oauthSubtitle = isCopilot ? (
-    <CopilotAccountSubtitle
-      providerName={provider.name}
-      accountId={copilotAccountId}
-      manualNote={manualNote}
-      planSuffix={planSuffix()}
-      fallback={xaiSubtitle}
-    />
-  ) : (
-    xaiSubtitle
-  );
+  /** 写这个账号的副标题；读不到（且不是卡上绑的号）时画 `fallback`。 */
+  const accountSubtitle = (
+    account: CardAccount | null,
+    fallback: ReactNode,
+  ): ReactNode => {
+    switch (account?.service) {
+      case "copilot":
+        return (
+          <CopilotAccountSubtitle
+            providerName={provider.name}
+            account={account}
+            manualNote={manualNote}
+            planSuffix={planSuffix()}
+            fallback={fallback}
+          />
+        );
+      case "xai":
+        return (
+          <XaiAccountSubtitle
+            providerName={provider.name}
+            account={account}
+            manualNote={manualNote}
+            planSuffix={planSuffix()}
+            fallback={fallback}
+          />
+        );
+      case "codex":
+        return (
+          <CodexOauthAccountLine
+            provider={provider}
+            accountId={account.accountId}
+            manualNote={manualNote}
+            planSuffix={planSuffix()}
+            onEdit={onEdit}
+          />
+        );
+      default:
+        return fallback;
+    }
+  };
+  const modelSubtitle = copilotSummary ? (
+    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+      <span className="min-w-0 truncate" title={copilotSummary}>
+        {copilotSummary}
+      </span>
+      {planSuffix("-ms-0.5")}
+    </div>
+  ) : null;
+  const boundAccountId = identity.account?.accountId ?? null;
+  // 副标题按后端给的卡片种类画，不读卡上的字段判断
+  const renderSubtitle = (): ReactNode => {
+    switch (identity.kind) {
+      case "codebuddyOfficial":
+        return (
+          <CodebuddyOfficialAccountLine
+            provider={provider}
+            accountId={boundAccountId}
+            manualNote={manualNote}
+            onEdit={onEdit}
+          />
+        );
+      case "workbuddyOfficial":
+        return (
+          <WorkBuddyOfficialAccountLine
+            provider={provider}
+            accountId={boundAccountId}
+            onEdit={onEdit}
+          />
+        );
+      case "codexNativeLogin":
+        return (
+          <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption text-fg-2">
+            <span className="min-w-0 truncate" title={manualNote}>
+              {manualNote ??
+                t("codex.followCodexLoginDescription", {
+                  defaultValue: "账号会随 Codex CLI 当前登录变化",
+                })}
+            </span>
+            {planSuffix()}
+          </div>
+        );
+      case "codexAccount":
+      case "codexOAuth":
+        return accountSubtitle(identity.account, defaultUrlSubtitle);
+      case "grokAccount":
+        return boundAccountId ? (
+          <GrokBoundAccountLine
+            accountId={boundAccountId}
+            providerName={provider.name}
+            note={manualNote}
+            plan={subtitlePlan}
+          />
+        ) : (
+          defaultUrlSubtitle
+        );
+      case "claudeAccount":
+        return boundAccountId ? (
+          <ClaudeBoundAccountLine
+            accountId={boundAccountId}
+            providerName={provider.name}
+            note={manualNote}
+            showPlan={quotaDisplay?.kind === "claudeAccount"}
+          />
+        ) : (
+          defaultUrlSubtitle
+        );
+      // 写所用的账号（绑定的，或 agy 当前登着的）
+      case "agyOfficial":
+        return (
+          <AgyOfficialSubtitle
+            accountId={boundAccountId}
+            manualNote={manualNote}
+            planSuffix={planSuffix("-ms-0.5")}
+            fallback={accountSubtitle(
+              identity.subtitleFallback,
+              defaultUrlSubtitle,
+            )}
+          />
+        );
+      // Copilot 反代卡、xAI OAuth 卡：副标题（官网地址的位置）写所用的账号，账号读不到就
+      // 保留原来的网址
+      case "copilotProxy":
+      case "xaiOAuth":
+        return (
+          modelSubtitle ??
+          accountSubtitle(
+            identity.account,
+            accountSubtitle(identity.subtitleFallback, defaultUrlSubtitle),
+          )
+        );
+      case "plain":
+      case "copilotCliOfficial":
+      case "kimiOfficial":
+        return modelSubtitle ?? defaultUrlSubtitle;
+      default:
+        // 后端加了种类而这里没画时 typecheck 报错；版本对不上时照普通卡画
+        identity.kind satisfies never;
+        return modelSubtitle ?? defaultUrlSubtitle;
+    }
+  };
+  const renderQuota = () => {
+    if (!quotaSource) return null;
+    // 多套餐的脚本额度：卡片上只写个数，各套餐在下面展开
+    if (hasMultiplePlans) {
+      return (
+        <span className="text-caption text-fg-2">
+          {t("usage.multiplePlans", {
+            count: planCount,
+            defaultValue: `${planCount} 个套餐`,
+          })}
+        </span>
+      );
+    }
+    return (
+      <ProviderQuotaFooter
+        appId={appId}
+        provider={provider}
+        source={quotaSource}
+        isCurrent={isCurrent}
+      />
+    );
+  };
+
   return (
     <div
       data-tour="provider-card"
@@ -568,169 +517,14 @@ export function ProviderCard({
             )}
           </div>
 
-          {isCodebuddyOfficial ? (
-            <CodebuddyOfficialAccountLine
-              provider={provider}
-              accountId={codebuddyAccountId}
-              manualNote={manualNote}
-              onEdit={onEdit}
-            />
-          ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
-            <WorkBuddyOfficialAccountLine provider={provider} onEdit={onEdit} />
-          ) : codexOfficialIdentity === "native_login" ? (
-            <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption text-fg-2">
-              <span className="min-w-0 truncate" title={manualNote}>
-                {manualNote ??
-                  t("codex.followCodexLoginDescription", {
-                    defaultValue: "账号会随 Codex CLI 当前登录变化",
-                  })}
-              </span>
-              {planSuffix()}
-            </div>
-          ) : isCodexOauth ? (
-            <CodexOauthAccountLine
-              provider={provider}
-              accountId={managedCodexAccountId}
-              manualNote={manualNote}
-              planSuffix={planSuffix()}
-              onEdit={onEdit}
-            />
-          ) : grokBoundAccountId ? (
-            <GrokBoundAccountLine
-              accountId={grokBoundAccountId}
-              providerName={provider.name}
-              note={manualNote}
-              plan={subtitlePlan}
-            />
-          ) : claudeBoundAccountId ? (
-            <ClaudeBoundAccountLine
-              accountId={claudeBoundAccountId}
-              providerName={provider.name}
-              note={manualNote}
-              showPlan={usageEnabled}
-            />
-          ) : canShowAgyAccount ? (
-            <AgyOfficialSubtitle
-              boundAccountId={agyBoundAccountId}
-              manualNote={manualNote}
-              planSuffix={planSuffix("-ms-0.5")}
-              fallback={oauthSubtitle}
-            />
-          ) : copilotSummary ? (
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
-              <span className="min-w-0 truncate" title={copilotSummary}>
-                {copilotSummary}
-              </span>
-              {planSuffix("-ms-0.5")}
-            </div>
-          ) : (
-            oauthSubtitle
-          )}
+          {renderSubtitle()}
         </div>
 
         <div className="flex shrink-0 items-center gap-3">
           {/* 额度列宽度随密度变化（见 QuotaLines 与 --w-quota-*） */}
           <div className="max-w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+20px)] text-end">
             <div className="flex items-center justify-end gap-1">
-              {copilotCliQuotaEnabled ? (
-                <CopilotCliQuotaFooter
-                  meta={provider.meta}
-                  isCurrent={isCurrent}
-                />
-              ) : isCopilot ? (
-                <CopilotQuotaFooter
-                  meta={provider.meta}
-                  inline={true}
-                  isCurrent={isCurrent}
-                />
-              ) : isCodexOauth ? (
-                !isBoundCodexOfficial || usageEnabled ? (
-                  <CodexOauthQuotaFooter
-                    meta={provider.meta}
-                    inline={true}
-                    isCurrent={isCurrent}
-                    autoQueryInterval={
-                      isBoundCodexOfficial
-                        ? (provider.meta?.usage_script?.autoQueryInterval ?? 5)
-                        : undefined
-                    }
-                  />
-                ) : null
-              ) : isXaiOauth ? (
-                !grokBoundAccountId || usageEnabled ? (
-                  <XaiOauthQuotaFooter
-                    meta={provider.meta}
-                    inline={true}
-                    isCurrent={isCurrent}
-                    autoQueryInterval={
-                      grokBoundAccountId
-                        ? (provider.meta?.usage_script?.autoQueryInterval ?? 5)
-                        : undefined
-                    }
-                  />
-                ) : null
-              ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
-                // 官方登录卡的额度按卡上绑定的账号查（只有 WorkBuddy 运行时当前账号能刷新）
-                <WorkBuddyQuotaFooter provider={provider} />
-              ) : isCodebuddyOfficial ? (
-                <CodebuddyOfficialQuota accountId={codebuddyAccountId} />
-              ) : appId === "kimi" && isOfficial ? (
-                // 每张 Kimi 官方卡就是授权中心里的一个账号，额度按卡上那个号查
-                <KimiAccountQuotaFooter
-                  accountId={provider.id}
-                  name={provider.name}
-                  inline={true}
-                  isCurrent={isCurrent}
-                />
-              ) : claudeBoundAccountId ? (
-                usageEnabled ? (
-                  <ClaudeAccountQuotaFooter
-                    accountId={claudeBoundAccountId}
-                    inline={true}
-                    isCurrent={isCurrent}
-                    autoQueryInterval={
-                      provider.meta?.usage_script?.autoQueryInterval ?? 5
-                    }
-                  />
-                ) : null
-              ) : isOfficial ? (
-                officialSubscriptionEnabled ? (
-                  agyBoundAccountId ? (
-                    <AgyAccountQuotaFooter
-                      accountId={agyBoundAccountId}
-                      inline={true}
-                      isCurrent={isCurrent}
-                      autoQueryInterval={
-                        provider.meta?.usage_script?.autoQueryInterval ?? 0
-                      }
-                    />
-                  ) : (
-                    <SubscriptionQuotaFooter
-                      appId={appId}
-                      inline={true}
-                      isCurrent={isCurrent}
-                      autoQueryInterval={
-                        provider.meta?.usage_script?.autoQueryInterval ?? 0
-                      }
-                    />
-                  )
-                ) : null
-              ) : hasMultiplePlans ? (
-                <span className="text-caption text-fg-2">
-                  {t("usage.multiplePlans", {
-                    count: usage?.data?.length || 0,
-                    defaultValue: `${usage?.data?.length || 0} 个套餐`,
-                  })}
-                </span>
-              ) : (
-                <UsageFooter
-                  provider={provider}
-                  providerId={provider.id}
-                  appId={appId}
-                  usageEnabled={usageEnabled}
-                  inline={true}
-                />
-              )}
+              {renderQuota()}
               {hasMultiplePlans && (
                 <HoverTip content={expandLabel}>
                   <button
@@ -773,16 +567,9 @@ export function ProviderCard({
             }
             isTesting={isTesting}
             onConfigureUsage={
-              (isOfficial &&
-                !supportsOfficialSubscription &&
-                !isCopilotCliOfficial) ||
-              isCopilot ||
-              (isCodexOauth && !isBoundCodexOfficial) ||
-              (isXaiOauth && !grokBoundAccountId)
-                ? undefined
-                : onConfigureUsage
-                  ? () => onConfigureUsage(provider)
-                  : undefined
+              identity.usage.configurable && onConfigureUsage
+                ? () => onConfigureUsage(provider)
+                : undefined
             }
             onOpenTerminal={
               onOpenTerminal && terminalAvailable(provider, appId, isCurrent)
@@ -804,14 +591,14 @@ export function ProviderCard({
         </div>
       </div>
 
-      {isExpanded && hasMultiplePlans && (
+      {isExpanded && hasMultiplePlans && quotaSource && (
         <div className="mx-4 mb-3 border-t border-border pt-3">
-          <UsageFooter
-            provider={provider}
-            providerId={provider.id}
+          <ProviderQuotaFooter
             appId={appId}
-            usageEnabled={usageEnabled}
-            inline={false}
+            provider={provider}
+            source={quotaSource}
+            isCurrent={isCurrent}
+            expanded
           />
         </div>
       )}

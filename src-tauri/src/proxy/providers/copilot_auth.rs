@@ -442,6 +442,9 @@ pub enum CopilotAuthError {
     #[error("Copilot 令牌获取失败: {0}")]
     CopilotTokenFetchFailed(String),
 
+    #[error("获取使用量失败: {status} - {body}")]
+    UsageRequestFailed { status: u16, body: String },
+
     #[error("网络错误: {0}")]
     NetworkError(String),
 
@@ -637,6 +640,29 @@ pub fn labels_on_disk(data_dir: &std::path::Path) -> (HashMap<String, String>, O
         .map(|(id, data)| (id.clone(), GitHubAccount::from(data).login))
         .collect();
     (labels, default_id)
+}
+
+/// 磁盘账号表里用户名和域名都对得上的账号 id（不分大小写，同授权中心按 Copilot CLI 当前登录
+/// 找账号的口径）。
+pub fn account_id_on_disk(
+    data_dir: &std::path::Path,
+    login: &str,
+    github_domain: &str,
+) -> Option<String> {
+    let content = fs::read_to_string(data_dir.join("copilot_auth.json")).ok()?;
+    let store = serde_json::from_str::<CopilotAuthStore>(&content).ok()?;
+    if store.version < 2 {
+        return None;
+    }
+    store
+        .accounts
+        .values()
+        .map(GitHubAccount::from)
+        .find(|account| {
+            account.login.eq_ignore_ascii_case(login)
+                && account.github_domain.eq_ignore_ascii_case(github_domain)
+        })
+        .map(|account| account.id)
 }
 
 type CopilotModelCache = HashMap<(String, &'static str), Vec<CopilotModel>>;
@@ -1446,15 +1472,16 @@ impl CopilotAuthManager {
 
         if !response.status().is_success() {
             let status = response.status();
-            let text = response.text().await.unwrap_or_default();
-            return Err(CopilotAuthError::CopilotTokenFetchFailed(format!(
-                "获取使用量失败: {status} - {text}"
-            )));
+            let body = response.text().await.unwrap_or_default();
+            return Err(CopilotAuthError::UsageRequestFailed {
+                status: status.as_u16(),
+                body,
+            });
         }
 
-        let usage: CopilotUsageResponse = response
-            .json()
-            .await
+        // 先读完响应体再解析：读到一半断了是网络错误，拿到完整响应却读不懂才是解析错误
+        let raw = response.bytes().await?;
+        let usage: CopilotUsageResponse = serde_json::from_slice(&raw)
             .map_err(|e| CopilotAuthError::ParseError(e.to_string()))?;
 
         // 存储动态 API 端点（如果有）
@@ -1473,16 +1500,6 @@ impl CopilotAuthManager {
         );
 
         Ok(usage)
-    }
-
-    /// 获取 Copilot 使用量信息（向后兼容：使用第一个账号）
-    pub async fn fetch_usage(&self) -> Result<CopilotUsageResponse, CopilotAuthError> {
-        self.ensure_migration_for_default().await?;
-
-        match self.resolve_default_account_id().await {
-            Some(id) => self.fetch_usage_for_account(&id).await,
-            None => Err(CopilotAuthError::GitHubTokenInvalid),
-        }
     }
 
     // ==================== 状态查询 ====================
@@ -2124,6 +2141,54 @@ mod tests {
     use crate::provider::CodexCopilotApiFormat;
     use tempfile::tempdir;
     use tokio::sync::Notify;
+
+    /// Copilot CLI 当前登录在授权中心里对应哪个账号：按用户名和域名找，不分大小写；
+    /// 同名不同域是两个账号，找不到为 `None`。
+    #[test]
+    fn account_id_on_disk_matches_login_and_domain_case_insensitively() {
+        let dir = tempdir().unwrap();
+        let account = |login: &str, id: u64, domain: &str| {
+            serde_json::json!({
+                "github_token": "ghu_x",
+                "user": { "login": login, "id": id },
+                "authenticated_at": 100,
+                "github_domain": domain,
+            })
+        };
+        std::fs::write(
+            dir.path().join("copilot_auth.json"),
+            serde_json::json!({
+                "version": 3,
+                "default_account_id": "1",
+                "accounts": {
+                    "1": account("Octo", 1, "github.com"),
+                    "ghe.example.com:2": account("octo", 2, "ghe.example.com"),
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let find = |login: &str, domain: &str| account_id_on_disk(dir.path(), login, domain);
+
+        assert_eq!(find("octo", "github.com").as_deref(), Some("1"));
+        assert_eq!(find("OCTO", "GitHub.com").as_deref(), Some("1"));
+        assert_eq!(
+            find("octo", "ghe.example.com").as_deref(),
+            Some("ghe.example.com:2")
+        );
+        assert_eq!(find("other", "github.com"), None);
+        assert_eq!(find("octo", "other.example.com"), None);
+
+        // 没有账号表、旧的单账号格式：都找不到
+        let empty = tempdir().unwrap();
+        assert_eq!(account_id_on_disk(empty.path(), "octo", "github.com"), None);
+        std::fs::write(
+            empty.path().join("copilot_auth.json"),
+            serde_json::json!({ "version": 1, "github_token": "ghu_x" }).to_string(),
+        )
+        .unwrap();
+        assert_eq!(account_id_on_disk(empty.path(), "octo", "github.com"), None);
+    }
 
     #[test]
     fn extracts_model_capabilities_and_supported_endpoints() {

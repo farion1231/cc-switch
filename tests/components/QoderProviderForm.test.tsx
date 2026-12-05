@@ -10,6 +10,7 @@ import type { QoderProvider } from "@/lib/api/qoder";
 import { getSettings } from "../msw/state";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { plainProviderCards } from "../utils/providerCardFixture";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView ??= vi.fn();
@@ -228,10 +229,12 @@ describe("QoderProviderForm", () => {
 
   it("flags an id that another Qoder card already uses", async () => {
     server.use(
-      http.post("http://tauri.local/get_providers", () =>
-        HttpResponse.json({
-          "my-api": { id: "my-api", name: "Mine", settingsConfig: {} },
-        }),
+      http.post("http://tauri.local/get_provider_cards", () =>
+        HttpResponse.json(
+          plainProviderCards({
+            "my-api": { id: "my-api", name: "Mine", settingsConfig: {} },
+          }),
+        ),
       ),
     );
     const { onSubmit } = setup();

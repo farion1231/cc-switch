@@ -20,6 +20,7 @@ use super::{
     parse_credential, read_config, request, response_json, Endpoints, KimiRegion, PROVIDER_ID,
 };
 use crate::config::atomic_write_private;
+use crate::services::quota::{QuotaFailureKind, QuotaFetchError};
 use crate::services::subscription::{CredentialStatus, SubscriptionQuota};
 
 const STORE_FILENAME: &str = "kimi_accounts.json";
@@ -247,9 +248,10 @@ pub(super) async fn access_token(
     home: &Path,
     provider: &Value,
     device_id: &str,
-) -> Result<Access, String> {
-    let path = credential_path(home, &provider["oauth"])?;
-    let credential = match read_credential(&path)? {
+) -> Result<Access, QuotaFetchError> {
+    let path = credential_path(home, &provider["oauth"]).map_err(QuotaFetchError::config)?;
+    // 登录文件读不了、读不懂：读不到凭据
+    let credential = match read_credential(&path).map_err(QuotaFetchError::no_credentials)? {
         Credential::Missing | Credential::Revoked => return Ok(Access::NeedsReauth),
         Credential::Valid(credential) => credential,
     };
@@ -266,8 +268,11 @@ pub(super) async fn access_token(
         });
     }
     let name = slot_name(&path);
-    let _lock = lock::acquire(home, &name).await?;
-    let current = match read_credential(&path)? {
+    // 等不到 Kimi 的凭据锁（别的进程正拿着刷新）：过一会儿再试就好
+    let _lock = lock::acquire(home, &name)
+        .await
+        .map_err(QuotaFetchError::transient)?;
+    let current = match read_credential(&path).map_err(QuotaFetchError::no_credentials)? {
         Credential::Missing | Credential::Revoked => return Ok(Access::NeedsReauth),
         Credential::Valid(credential) => credential,
     };
@@ -298,28 +303,39 @@ pub(super) async fn access_token(
         ])
         .send()
         .await
-        .map_err(|e| network_error("Kimi token refresh failed", &endpoints.oauth_host, e))?;
+        .map_err(|e| {
+            QuotaFetchError::transient(network_error(
+                "Kimi token refresh failed",
+                &endpoints.oauth_host,
+                e,
+            ))
+        })?;
     let (status, payload) = response_json(response).await?;
     if status == 200 {
-        let refreshed = parse_credential(&payload)?;
-        write_credential(&path, &refreshed)?;
+        let refreshed = parse_credential(&payload).map_err(QuotaFetchError::config)?;
+        write_credential(&path, &refreshed).map_err(QuotaFetchError::config)?;
         return Ok(Access::Token(
             refreshed["access_token"].as_str().unwrap().into(),
         ));
     }
     if matches!(status, 401 | 403) || payload["error"] == "invalid_grant" {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if let Credential::Valid(recovered) = read_credential(&path)? {
+        if let Credential::Valid(recovered) =
+            read_credential(&path).map_err(QuotaFetchError::no_credentials)?
+        {
             if recovered["refresh_token"].as_str() != Some(refresh_token.as_str()) {
                 return Ok(Access::Token(
                     recovered["access_token"].as_str().unwrap_or("").into(),
                 ));
             }
         }
-        write_credential(&path, &tombstone(&current))?;
+        write_credential(&path, &tombstone(&current)).map_err(QuotaFetchError::config)?;
         return Ok(Access::NeedsReauth);
     }
-    Err(format!("Kimi token refresh failed (HTTP {status})"))
+    Err(QuotaFetchError::new(
+        QuotaFailureKind::from_http_status(status),
+        format!("Kimi token refresh failed (HTTP {status})"),
+    ))
 }
 
 /// Credential file stem, which is also Kimi's lock name.
@@ -378,6 +394,7 @@ pub(super) async fn identify_accounts(home: &Path, store: &Path) {
 
 fn quota_status(status: CredentialStatus, message: &str) -> SubscriptionQuota {
     SubscriptionQuota {
+        failure_kind: None,
         tool: "kimi_oauth".into(),
         credential_status: status,
         credential_message: Some(message.into()),
@@ -397,26 +414,28 @@ pub(super) async fn quota(
     store: &Path,
     account_id: &str,
     device_id: &str,
-) -> Result<SubscriptionQuota, String> {
-    let config = read_config(home)?;
+) -> Result<SubscriptionQuota, QuotaFetchError> {
+    let config = read_config(home).map_err(QuotaFetchError::config)?;
     // A card synced from another device has no node or no login here: show
     // nothing instead of an error.
     let not_here = || SubscriptionQuota {
+        failure_kind: None,
         credential_message: None,
         ..quota_status(CredentialStatus::NotFound, "")
     };
     let Ok(provider) = account_provider(&config, account_id) else {
         return Ok(not_here());
     };
-    if matches!(
-        read_credential(&credential_path(home, &provider["oauth"])?)?,
-        Credential::Missing
-    ) {
+    // 登录文件读不了、读不懂：读不到凭据
+    let credential_file =
+        credential_path(home, &provider["oauth"]).map_err(QuotaFetchError::config)?;
+    let credential = read_credential(&credential_file).map_err(QuotaFetchError::no_credentials)?;
+    if matches!(credential, Credential::Missing) {
         return Ok(not_here());
     }
     let base_url = provider["base_url"]
         .as_str()
-        .ok_or("Kimi account has no base URL")?;
+        .ok_or_else(|| QuotaFetchError::config("Kimi account has no base URL"))?;
     let token = match access_token(home, provider, device_id).await? {
         Access::Token(token) => token,
         Access::Expired => {
@@ -428,9 +447,7 @@ pub(super) async fn quota(
         Access::NeedsReauth => return Ok(quota_status(CredentialStatus::Expired, "Sign in again")),
     };
     // A refresh may have rotated the token; label the account with it too.
-    if let Ok(Credential::Valid(credential)) =
-        read_credential(&credential_path(home, &provider["oauth"])?)
-    {
+    if let Ok(Credential::Valid(credential)) = read_credential(&credential_file) {
         let marker = token_marker(&credential);
         if Store::load(store)
             .accounts
@@ -448,7 +465,8 @@ pub(super) async fn quota(
         crate::services::coding_plan::query_kimi_at(base_url, &token),
         fetch_plan(base_url, &token, device_id),
     );
-    let mut quota = quota?;
+    // `query_kimi_at` 的 `Err` 只有传输层失败
+    let mut quota = quota.map_err(QuotaFetchError::transient)?;
     quota.tool = "kimi_oauth".into();
     if quota.success {
         quota.plan_name = plan;

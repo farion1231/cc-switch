@@ -636,6 +636,10 @@
         "enabledDescription": "cc-switch.log를 제어합니다. 요청 사용 기록과 crash.log는 영향을 받지 않습니다.",
         "openLog": "로그 열기",
         "openLogFailed": "로그 위치를 열지 못했습니다: {{error}}",
+        "copyQuotaDiagnostics": "할당량 진단 정보 복사",
+        "quotaDiagnosticsCopied": "할당량 진단 정보를 복사했습니다 (스냅샷 {{count}}개)",
+        "quotaDiagnosticsFailed": "할당량 진단 정보를 복사하지 못했습니다: {{error}}",
+        "quotaDiagnosticsHint": "트레이와 메인 창에 표시되는 할당량이 다를 때 복사해서 개발자에게 전달하세요. 각 할당량 스냅샷의 출처, 시각, 실패 유형만 포함하며 계정 ID와 공급자 ID는 가려집니다",
         "level": "로그 수준",
         "levelDescription": "출력할 최소 로그 수준을 설정합니다",
         "levels": {
@@ -5543,6 +5547,12 @@
     "autoQuota": {
       "title": "할당량 자동 조회",
       "description": "이 옵션을 끄면 새로고침을 클릭할 때만 공식 계정의 할당량을 조회합니다. 인증 센터를 열거나 카드가 정기적으로 새로고침되거나 트레이 아이콘에 마우스 포인터를 올려도 자동으로 조회하지 않습니다."
+    },
+    "quotaInterval": {
+      "title": "할당량 자동 조회 간격",
+      "description": "카드에 간격을 따로 설정하지 않은 할당량을 자동으로 조회하는 간격입니다. 비워 두면 각각의 기본 간격(보통 5분)을 사용합니다. 카드, 인증 센터, 트레이가 이 간격을 함께 사용하며 수동 새로 고침은 제한되지 않습니다.",
+      "placeholder": "기본값",
+      "unit": "분"
     }
   },
   "kimi": {

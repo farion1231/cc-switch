@@ -1,10 +1,12 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import UsageFooter from "@/components/UsageFooter";
+import { ProviderQuotaFooter } from "@/components/quota/ProviderQuotaFooter";
 import { usageKeys } from "@/lib/query/usage";
 import type { Provider, UsageResult } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { quotaSource } from "../utils/quotaSource";
+import { quotaViewOfRaw } from "../utils/quotaRawCases";
 
 function renderFooter(result: UsageResult) {
   const provider: Provider = {
@@ -23,20 +25,28 @@ function renderFooter(result: UsageResult) {
     },
   };
   const queryClient = createTestQueryClient();
-  queryClient.setQueryData(usageKeys.script(provider.id, "claude"), result);
+  // 缓存里是后端替这份脚本结果算出的展示模型；卡片展开后的额度条按 Coding Plan 模板画
+  queryClient.setQueryData(
+    usageKeys.script(provider.id, "claude"),
+    quotaViewOfRaw("script", result),
+  );
   return render(
     <QueryClientProvider client={queryClient}>
-      <UsageFooter
-        provider={provider}
-        providerId={provider.id}
+      <ProviderQuotaFooter
         appId="claude"
-        usageEnabled={true}
+        provider={provider}
+        source={quotaSource(
+          { kind: "script", multiPlan: false, tiered: true },
+          0,
+          { kind: "provider", app: "claude", providerId: provider.id },
+        )}
+        expanded
       />
     </QueryClientProvider>,
   );
 }
 
-describe("UsageFooter token plan", () => {
+describe("token plan quota footer", () => {
   // 智谱按量账户没有 Coding Plan 时，后端回落成账户余额（#8465）
   it("shows a balance when the token plan query falls back to the account balance", () => {
     renderFooter({

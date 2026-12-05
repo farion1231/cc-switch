@@ -86,8 +86,9 @@ export function resolveCodexOfficialIdentity(
 }
 
 /**
- * 官方账号卡（对应后端 `codex_direct::is_official`）：Codex 早期绑定托管账号的官方卡
- * 没有 category，按身份认。
+ * 官方账号卡（路由、切换的口径，对应后端 `provider_identity::is_official_account`）：
+ * Codex 早期绑定托管账号的官方卡没有 category，按身份认。卡片上「是不是官方卡」是另一个
+ * 口径，由后端随卡片身份下发（`CardIdentity.official`），这里不判断。
  */
 export function isOfficialAccount(
   appId: AppId,

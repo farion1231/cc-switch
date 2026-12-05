@@ -56,6 +56,7 @@ mod pi_config;
 mod prompt;
 mod prompt_files;
 mod provider;
+mod provider_identity;
 mod provider_kind;
 mod proxy;
 mod qoder_accounts;
@@ -809,7 +810,9 @@ pub fn run() {
                 }
             }
 
-            let app_state = AppState::new(db);
+            // 额度仓库读回上次存的（应用配置目录下，跟着开发版 / 覆盖目录走），之后的变更写回去
+            let app_state =
+                AppState::with_saved_quota(db, &crate::config::get_app_config_dir());
 
             // 设置 AppHandle 用于代理故障转移时的 UI 更新
             app_state.proxy_service.set_app_handle(app.handle().clone());
@@ -1668,14 +1671,14 @@ pub fn run() {
             commands::clear_claude_onboarding_skip,
             // Claude MCP management
             // usage query
-            commands::queryProviderUsage,
+            commands::get_provider_cards,
             commands::testUsageScript,
             // subscription quota
-            commands::get_subscription_quota,
-            commands::get_codex_oauth_quota,
+            commands::quota_store_snapshot,
+            commands::get_quota_view,
+            commands::get_source_quota_view,
             commands::get_codex_oauth_models,
             commands::get_xai_oauth_models,
-            commands::get_xai_oauth_quota,
             commands::get_coding_plan_quota,
             commands::get_balance,
             // New MCP via config.json (SSOT)
@@ -1954,7 +1957,6 @@ pub fn run() {
             commands::auth_remove_account,
             commands::auth_set_default_account,
             commands::auth_logout,
-            commands::agy_account_quota,
             commands::agy_account_last_quota,
             commands::agy_account_import_current,
             commands::agy_account_open_login_terminal,
@@ -1965,14 +1967,11 @@ pub fn run() {
             commands::workbuddy_account_import_current,
             commands::workbuddy_account_prepare_new_login,
             commands::workbuddy_account_open_app,
-            commands::workbuddy_account_quota,
             commands::codebuddy_account_live,
             commands::codebuddy_account_import_current,
             commands::codebuddy_account_open_login_terminal,
-            commands::codebuddy_account_quota,
             commands::codebuddy_account_switch_provider,
             commands::claude_account_submit_paste,
-            commands::get_claude_account_quota,
             commands::get_claude_default_plan,
             commands::get_claude_login_switch,
             commands::kimi_oauth_status,
@@ -1985,15 +1984,11 @@ pub fn run() {
             commands::kimi_oauth_poll,
             commands::kimi_oauth_cancel,
             commands::kimi_oauth_remove,
-            commands::kimi_oauth_quota,
             commands::kimi_oauth_use_account,
             commands::kimi_oauth_models,
             // Copilot OAuth commands (multi-account support)
             commands::copilot_get_models,
             commands::copilot_get_models_for_account,
-            commands::copilot_get_usage,
-            commands::copilot_get_usage_for_account,
-            commands::copilot_cli_signed_in_account,
             // Copilot CLI model sync to VS Code
             commands::get_copilot_vscode_targets,
             commands::get_copilot_vscode_sync_status,
@@ -2133,6 +2128,9 @@ pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
             crate::services::provider::claude_direct::finish_tombstones_before_exit,
         )
         .await;
+        // 额度仓库里还没写下去的变更现在写（平时是变更后稍等一下由后台线程写）
+        let quota_store = std::sync::Arc::clone(&state.quota_store);
+        let _ = tokio::task::spawn_blocking(move || quota_store.flush()).await;
         if let Err(error) = state.db.run_blocking(|db| db.checkpoint_wal()).await {
             log::warn!("退出时 WAL checkpoint 失败: {error}");
         }
