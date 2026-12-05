@@ -98,6 +98,7 @@ jobs:
               - "src-tauri/src/commands/tool_*.rs"
               - "src-tauri/src/commands/tool_discovery/**"
               - "src-tauri/src/commands/workbuddy_account.rs"
+              - "src-tauri/src/host_open.rs"
               - "src-tauri/src/lib.rs"
               - "src-tauri/src/lightweight.rs"
               - "src-tauri/src/macos_tray_window.rs"

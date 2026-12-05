@@ -1715,11 +1715,7 @@ pub fn run() {
             commands::delete_pi_prompt_template,
             // Pi native provider and session views
             commands::get_pi_current_state,
-            commands::get_qoder_models,
-            commands::save_qoder_provider,
-            commands::delete_qoder_provider,
-            commands::set_qoder_model,
-            commands::save_qoder_usage_script,
+            commands::set_qoder_default_model,
             commands::get_qoder_auth_status,
             commands::start_qoder_login,
             commands::poll_qoder_login,

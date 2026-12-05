@@ -85,8 +85,15 @@ const CODEX_WEB_SEARCH_REJECT_HOSTS: &[&str] = &[
 /// against the model id's last `/`-segment so aggregator ids like
 /// `MiniMaxAI/MiniMax-M3` are caught. Exact brand names (not a fuzzy heuristic),
 /// so a supporting gateway is never wrongly matched.
+///
+/// `gemini`: Google ships no native `/responses` endpoint, so a Gemini model on a
+/// native Responses provider is always a relay translating to Gemini, and those
+/// relays reject Codex's hosted `web_search` ("only client-executed
+/// functionDeclarations are supported" #10230, "Gemini native tool google_search
+/// requires a native upstream" #10173). Gemini over Chat Completions (the
+/// official preset) is ProxyChat and never consults this list.
 const CODEX_WEB_SEARCH_REJECT_MODEL_PREFIXES: &[&str] =
-    &["mimo", "longcat", "minimax", "qwen3-coder", "glm"];
+    &["mimo", "longcat", "minimax", "qwen3-coder", "glm", "gemini"];
 
 /// The URL without its `scheme://`, or the whole input when it has none. Only a
 /// real scheme (a letter, then letters, digits, `+`, `-`, `.`) counts, so a

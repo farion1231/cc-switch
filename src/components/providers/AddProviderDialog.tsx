@@ -74,6 +74,7 @@ export function AddProviderDialog({
     appId !== "mcode" &&
     appId !== "dsh" &&
     appId !== "kimi" &&
+    appId !== "qoder" &&
     appId !== "copilot" &&
     appId !== "workbuddy" &&
     appId !== "codebuddy" &&

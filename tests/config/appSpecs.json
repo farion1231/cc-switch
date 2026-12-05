@@ -127,7 +127,7 @@
   },
   {
     "id": "qoder",
-    "additive": false,
+    "additive": true,
     "localProxy": false,
     "routeMode": false,
     "stack": false

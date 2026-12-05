@@ -55,7 +55,7 @@
     "title": "CC Switch へようこそ",
     "bodyDefault": "CC Switch は Claude Code、Codex、Gemini CLI などの AI コーディングツールのプロバイダーをワンクリックで切り替え、MCP・Skills・プラグイン・セッションをまとめて管理できるツールです。",
     "bodyBackup": "すでにこれらのツールを設定済みの場合、CC Switch は現在の設定を「default」という名前のプロバイダーとして自動的に保存しているため、既存の設定は失われません。",
-    "bodyOfficial": "「Official（公式）」プリセットも用意されており、いつでも公式設定に戻せます。切り替える前に現在の設定は自動で default にバックアップされるため、安心して行き来できます。"
+    "bodyOfficial": "「Official（公式）」プリセットも用意されており、いつでも公式設定に戻せます。切り替え時に変更されるのはエンドポイント・キー・モデルだけで、設定ファイル内のほかの設定はそのまま残るため、安心して行き来できます。"
   },
   "tutorial": {
     "open": "チュートリアル",
@@ -71,8 +71,8 @@
     },
     "providers": {
       "title": "プロバイダーの切り替えと管理",
-      "body": "カード 1 枚が 1 つのプロバイダーです。カード右側の操作アイコン（「切り替え ▶」や「有効化」など）をクリックすると設定ファイルに書き込まれます。トレイメニューからもすばやく切り替えられます。",
-      "empty": "このアプリにはまだプロバイダーがありません。下の「現在の設定をインポート」または「プロバイダーを追加」から最初のカードを作成すると、カード右側のボタンから切り替え・有効化できるようになります。"
+      "body": "カード 1 枚が 1 つのプロバイダーです。カード右側の「切り替え」をクリックすると、そのアプリの設定ファイルに書き込まれます。複数のプロバイダーを同時に使えるアプリ（OpenCode など）では「追加」「削除」ボタンになります。トレイメニューからもすばやく切り替えられます。",
+      "empty": "このアプリにはまだプロバイダーがありません。下の「現在の設定をインポート」または「プロバイダーを追加」から最初のカードを作成し、カード右側の「切り替え」または「追加」で使い始めましょう。"
     },
     "add": {
       "title": "プロバイダーを追加",
@@ -5765,11 +5765,8 @@
     "accountCount": "保存済みアカウント: {{count}}",
     "accountManagedByQoder": "認証センターでこのアカウントを管理または削除してください。",
     "addAccount": "アカウントを追加",
-    "addModel": "モデルを追加",
     "apiKeyHint": "Leave empty for local services without authentication. Environment references such as ${ENV_NAME} are supported.",
     "authType": "認証方式",
-    "autoModel": "自動選択（Qoder 内蔵）",
-    "baseUrl": "API エンドポイント",
     "chinaEdition": "中国版",
     "collectAccount": "CC Switch に追加",
     "contextWindow": "コンテキスト長",
@@ -5778,15 +5775,10 @@
     "deleteAccountConfirm": "「{{name}}」を CC Switch から削除しますか？CC Switch が保存したログイン情報だけを削除し、Qoder からはログアウトしません。他のアカウントとプロバイダー設定は残ります。",
     "deleteAccountTitle": "Qoder アカウントを削除",
     "deleteCurrentAccountConfirm": "現在のアカウント「{{name}}」を CC Switch から削除しますか？CC Switch が保存したログイン情報だけを削除し、Qoder はこのアカウントでログインしたままです。他のアカウントとプロバイダー設定は残ります。",
-    "deleteProviderDescription": "Delete “{{name}}” and its models. If it is currently selected, the default model will return to automatic selection.",
-    "deleteProviderTitle": "Delete provider",
     "deleteSessionHint": "セッションの状態と履歴を整合させるため、Qoder CLI でセッションを削除してください。",
-    "duplicateProvider": "This provider ID already exists",
     "edition": "Qoder のエディション",
     "editionHint": "{{edition}}のアカウントを管理しています。エディションは「アプリ」ページで切り替えます。",
-    "editProviderTitle": "プロバイダーを編集",
     "globalEdition": "国際版",
-    "imported": "Qoder の現在のカスタムプロバイダーを読み込みました",
     "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
     "loggedInAs": "ログイン中：{{name}}",
     "loginBrowserFailed": "ブラウザーを開けませんでした。下のボタンで再試行してください。",
@@ -5798,22 +5790,10 @@
     "loginWithBrowser": "Qoder にログイン",
     "manageAccounts": "アカウントを管理",
     "maxOutputTokens": "最大出力トークン",
-    "modelId": "モデル ID",
-    "modelName": "表示名",
-    "modelNumber": "Model {{number}}",
-    "models": "モデル一覧",
-    "nothingToImport": "取り込めるカスタムプロバイダーがありません。「プロバイダーを追加」で作成してください。",
     "officialAccount": "Qoder アカウント",
     "officialAccountCn": "Qoder CN アカウント",
-    "protocol": "API プロトコル",
     "providerDefaultModel": "Provider default model",
-    "providerId": "プロバイダー ID",
-    "providerName": "プロバイダー名",
     "refreshAccounts": "Qoder アカウントを更新",
-    "removeModel": "Remove model {{number}}",
-    "saved": "Qoder のモデル設定を保存しました",
-    "selectModelAction": "既定のモデルを選択",
-    "selectModelPlaceholder": "Select a model",
     "signedIn": "ログイン済み",
     "signedOut": "未ログイン",
     "signInAgain": "再ログイン",
@@ -5826,8 +5806,23 @@
     "uncollectedLogin": "Qoder は {{name}} でログイン中ですが、CC Switch には保存されていません",
     "uncollectedLoginHint": "CC Switch は Qoder のログインを自動では保存しません。追加すると、ここでアカウントを切り替えられます。",
     "useAccount": "このアカウントを使用",
-    "useAfterSave": "Use this provider’s default model after saving",
-    "vision": "画像入力"
+    "vision": "画像入力",
+    "configJsonSchema": "設定は JSON オブジェクトである必要があります",
+    "modelSelectionHint": "これらのモデルは Qoder の /model 一覧に表示されます。Qoder の既定モデルは「その他」メニューの「既定に設定」で選びます。",
+    "officialCardManaged": "このカードは認証センターの Qoder アカウントに対応します。ログインとアカウントの削除は認証センターで行います。",
+    "providerDefaultModelHint": "「その他」でこのプロバイダーを既定に設定し、モデルを選ばなかったときに使われます。",
+    "empty": {
+      "title": "Qoder のプロバイダーはまだありません",
+      "description": "追加したプロバイダーは現在の Qoder エディションの settings.json に書き込まれます。公式アカウントは認証センターでログインするとここに表示されます。"
+    },
+    "official": {
+      "accountMissing": "このアカウントは認証センターにありません",
+      "added": "{{name}} を追加しました。Qoder はこのアカウントに切り替わりました",
+      "adding": "追加中…",
+      "collectFirst": "Qoder は未登録の {{name}} でログイン中です。切り替えるとこのログインが上書きされるため、先に認証センターで登録してください。",
+      "removeHint": "Qoder は同時に 1 つのアカウントにしかログインできません。別の公式カードを追加すると切り替わります",
+      "statusLoading": "アカウントを読み込み中…"
+    }
   },
   "stepcode": {
     "empty": {

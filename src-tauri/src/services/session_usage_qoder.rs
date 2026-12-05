@@ -39,8 +39,8 @@ pub fn sync_qoder_usage(
         if !root.is_dir() {
             continue;
         }
-        let providers = match crate::qoder_models::get(edition) {
-            Ok(models) => models.providers,
+        let providers = match crate::qoder_models::providers(edition) {
+            Ok(providers) => providers.into_iter().collect::<serde_json::Map<_, _>>(),
             Err(error) => {
                 result
                     .errors

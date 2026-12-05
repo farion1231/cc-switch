@@ -93,7 +93,7 @@ mod switching {
     use crate::app_config::AppType;
     use crate::database::Database;
     use crate::provider::{AuthBinding, AuthBindingSource, Provider, ProviderMeta};
-    use crate::services::provider::agy_direct::save_from_editor;
+    use crate::services::provider::agy_direct::{save_from_editor, switch_account};
     use crate::store::AppState;
     use crate::test_support::TestHome;
     use serial_test::serial;
@@ -142,6 +142,42 @@ mod switching {
         card.meta = None;
         save_from_editor(&state, &manager, card, None).unwrap();
         assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+    }
+
+    #[test]
+    #[serial]
+    fn switching_accounts_enables_the_matching_direct_provider() {
+        let _home = TestHome::new();
+        let (_dir, login, manager) = manager();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        set_live(&login, &credential("alice", "a1"));
+        tauri::async_runtime::block_on(manager.import_current()).unwrap();
+        tauri::async_runtime::block_on(add(&manager, "bob"));
+        tauri::async_runtime::block_on(add(&manager, "carol"));
+
+        let alice = official_card("alice");
+        save_from_editor(&state, &manager, alice.clone(), None).unwrap();
+        let mut bob = official_card("bob");
+        bob.id = "official-bob".into();
+        state.db.save_provider(&AppType::Agy, &bob).unwrap();
+
+        assert!(switch_account(&state, &manager, "bob").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("bob"));
+        let current_provider = || {
+            crate::mode::current::direct_provider(&state.db, &AppType::Agy)
+                .unwrap()
+                .unwrap()
+                .id
+        };
+        assert_eq!(current_provider(), bob.id);
+
+        assert!(!switch_account(&state, &manager, "carol").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("carol"));
+        assert_eq!(current_provider(), bob.id);
+
+        assert!(switch_account(&state, &manager, "alice").unwrap());
+        assert_eq!(live_sub(&login).as_deref(), Some("alice"));
+        assert_eq!(current_provider(), alice.id);
     }
 
     #[test]

@@ -284,6 +284,7 @@ pub async fn use_qoder_account(
 #[tauri::command]
 pub async fn delete_qoder_account(
     state: State<'_, QoderAuthState>,
+    app_state: State<'_, crate::store::AppState>,
     account_id: String,
 ) -> Result<QoderAuthStatus, String> {
     let app = qoder_config::current_edition();
@@ -296,6 +297,8 @@ pub async fn delete_qoder_account(
     let mut store = AccountStore::load()?;
     store.remove(&scope, &account_id)?;
     store.save()?;
+    // 供应商列表里这个号的官方卡跟着删
+    crate::services::provider::qoder::forget_official_card(&app_state, &account_id);
     account_status(app).await
 }
 

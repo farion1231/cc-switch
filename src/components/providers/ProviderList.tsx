@@ -54,6 +54,7 @@ import { cn } from "@/lib/utils";
 import { isTextEditableTarget } from "@/utils/domUtils";
 import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { usePiCurrentState } from "@/lib/query/pi";
+import { useQoderOfficialCards } from "@/lib/query/qoder";
 import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
 import { useStepcodeOfficialCards } from "@/lib/query/stepcode";
 import { resolveManagedAccountId } from "@/lib/authBinding";
@@ -203,6 +204,14 @@ export function ProviderList({
     );
   const { state: codebuddyAccounts, switchAccount: switchCodebuddyAccount } =
     useCodebuddyOfficialCards(hasCodebuddyOfficial);
+  // Qoder 官方账号卡：绑定的号是不是 Qoder 现在登着的号（决定「已添加 / 可添加」）、卡片上的「添加」
+  const hasQoderOfficial =
+    appId === "qoder" &&
+    Object.values(providers).some(
+      (provider) => provider.category === "official",
+    );
+  const { state: qoderAccounts, switchAccount: switchQoderAccount } =
+    useQoderOfficialCards(hasQoderOfficial);
   // Step Code 官方 Step Plan 卡：绑定的账号是否是当前激活账号
   const hasStepcodeOfficial =
     appId === "stepcode" &&
@@ -227,6 +236,7 @@ export function ProviderList({
     (provider: Provider): boolean => {
       switch (appId) {
         case "kimi":
+        case "qoder":
         case "dsh":
         case "mcode":
         case "codebuddy":
@@ -503,6 +513,8 @@ export function ProviderList({
       codebuddyAccounts,
       stepcodeAccounts,
       copilotDefaultId: appId === "copilot" ? currentProviderId : null,
+      qoderCurrentId: appId === "qoder" ? currentProviderId : null,
+      qoderAccounts,
       extraAdded: showDshAccountCard ? 1 : 0,
       actions: {
         add: onSwitch,
@@ -520,7 +532,9 @@ export function ProviderList({
             ? switchCodebuddyAccount(provider)
             : appId === "stepcode"
               ? switchStepcodeAccount(provider)
-              : void switchWorkBuddyAccount(provider),
+              : appId === "qoder"
+                ? switchQoderAccount(provider)
+                : void switchWorkBuddyAccount(provider),
         openTerminal: (provider) => onOpenTerminal?.(provider),
       },
     });
@@ -546,6 +560,8 @@ export function ProviderList({
     currentProviderId,
     codebuddyAccounts,
     switchCodebuddyAccount,
+    qoderAccounts,
+    switchQoderAccount,
     stepcodeAccounts,
     switchStepcodeAccount,
     showDshAccountCard,
@@ -643,6 +659,7 @@ export function ProviderList({
             appHas(appId, "piFamily") ||
             appId === "mcode" ||
             appId === "kimi" ||
+            appId === "qoder" ||
             appId === "dsh" ||
             appId === "workbuddy" ||
             appId === "codebuddy"

@@ -193,6 +193,7 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
+        "qoder": false,
         "stepcode": false
       }
     },
@@ -225,6 +226,7 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
+        "qoder": false,
         "stepcode": false
       }
     },
@@ -257,6 +259,7 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
+        "qoder": false,
         "stepcode": false
       }
     },
@@ -289,6 +292,7 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
+        "qoder": false,
         "stepcode": false
       }
     },
@@ -321,6 +325,7 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
+        "qoder": false,
         "stepcode": false
       }
     },
@@ -356,6 +361,7 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
+        "qoder": false,
         "stepcode": false
       }
     },
@@ -391,6 +397,7 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
+        "qoder": false,
         "stepcode": false
       }
     },
@@ -423,6 +430,7 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
+        "qoder": false,
         "stepcode": false
       }
     },
@@ -456,6 +464,7 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
+        "qoder": false,
         "stepcode": false
       }
     }
