@@ -1572,12 +1572,15 @@ fn launch_macos_warp(script_file: &std::path::Path) -> Result<(), String> {
 }
 
 /// Linux: 根据用户首选终端启动
+///
+/// 每项后面跟的是“其余参数整段当 argv 执行”的标志：调用方在后面接 `sh <脚本>`。
+/// xfce4-terminal 的 `-e` 只吃一个字符串，`-e sh <脚本>` 会丢掉脚本路径，要用 `-x`（#3907）。
 #[cfg(target_os = "linux")]
 fn linux_terminal_candidates(preferred: Option<&str>) -> Vec<(String, Vec<&'static str>)> {
     let default_terminals = [
         ("gnome-terminal", vec!["--"]),
         ("konsole", vec!["-e"]),
-        ("xfce4-terminal", vec!["-e"]),
+        ("xfce4-terminal", vec!["-x"]),
         ("mate-terminal", vec!["--"]),
         ("lxterminal", vec!["-e"]),
         ("alacritty", vec!["-e"]),
@@ -3025,6 +3028,10 @@ mod tests {
         assert!(candidates
             .iter()
             .any(|(name, args)| { name == "x-terminal-emulator" && args == &["-e"] }));
+        // xfce4-terminal 的 -e 只接一个字符串，`-e sh <脚本>` 会丢掉脚本路径（#3907）
+        assert!(candidates
+            .iter()
+            .any(|(name, args)| { name == "xfce4-terminal" && args == &["-x"] }));
         assert!(candidates
             .iter()
             .any(|(name, args)| { name == "xdg-terminal-exec" && args == &["--"] }));
