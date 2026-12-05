@@ -1,3 +1,4 @@
+use crate::app_config::AppType;
 use crate::services::kimi_oauth::{
     KimiLoginPoll, KimiLoginStart, KimiOAuthManager, KimiOAuthStatus, KimiRegion,
 };
@@ -7,9 +8,10 @@ use tauri::State;
 
 #[tauri::command]
 pub async fn kimi_oauth_status(
+    identify: bool,
     state: State<'_, KimiOAuthManager>,
 ) -> Result<KimiOAuthStatus, String> {
-    state.status().await
+    state.status(identify).await
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -49,7 +51,7 @@ pub async fn kimi_oauth_remove(
     let _guard = app_state.proxy_service.lock_switch_for_app("kimi").await;
     state
         .remove(&account_id, || {
-            app_state.db.delete_provider("kimi", &account_id)?;
+            app_state.db.delete_provider(&AppType::Kimi, &account_id)?;
             Ok(())
         })
         .await

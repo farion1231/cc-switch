@@ -2,9 +2,20 @@
 // 统一规则：只补空着的字段，用户填过的值一律不动；布尔和模态只往「支持」方向补。
 
 import type { KnownModelMetadata } from "@/lib/modelMetadata";
-import type { CodexCatalogModel, OpenClawModel, OpenCodeModel } from "@/types";
+import type {
+  CodexCatalogModel,
+  OpenClawModel,
+  OpenCodeModel,
+  ZCodeModel,
+} from "@/types";
 import type { HermesModel } from "@/config/hermesProviderPresets";
+import {
+  workbuddyThinkingFields,
+  type WorkBuddyModel,
+} from "@/config/workbuddyProviderPresets";
+import type { CodebuddyModelConfig } from "@/config/codebuddyProviderPresets";
 import type { KimiProviderConfig } from "@/config/kimiProviderPresets";
+import type { QoderModel } from "@/lib/api/qoder";
 import {
   PI_THINKING_LEVELS,
   type PiThinkingLevelMap,
@@ -81,6 +92,45 @@ export function fillOpenClawModel(
   return next;
 }
 
+/**
+ * WorkBuddy models.json 条目：数字只补空的，推理和图片输入只往「支持」补
+ * （新建的行默认 `supportsImages: false`，模型支持图片就改成 true）。
+ */
+export function fillWorkBuddyModel(
+  model: WorkBuddyModel,
+  metadata: KnownModelMetadata,
+  baseUrl: string,
+): WorkBuddyModel {
+  let next = { ...model };
+  if (isBlank(model.maxInputTokens) && metadata.contextWindow) {
+    next.maxInputTokens = metadata.contextWindow;
+  }
+  if (isBlank(model.maxOutputTokens) && metadata.maxOutputTokens) {
+    next.maxOutputTokens = metadata.maxOutputTokens;
+  }
+  if (metadata.reasoning === true) next.supportsReasoning = true;
+  if (metadata.inputModalities?.includes("image")) next.supportsImages = true;
+  // 思考强度：WorkBuddy CLI 内置 pi-ai，档位映射与 Pi 同规则补，只是不往条目里补
+  // compat（预设映射要靠 compat 才成立时跳过）。用户已有映射或强度的不动。
+  if (next.supportsReasoning && !model.reasoning && !model.thinkingLevelMap) {
+    const effective: PiProviderProtocol = {
+      api: "openai-completions",
+      baseUrl,
+      providerId: "",
+      compat: {},
+    };
+    const preset = piPresetThinkingFor(metadata.piThinking, effective);
+    const map =
+      preset && Object.keys(preset.missingCompat).length === 0
+        ? preset.map
+        : piSendsReasoningEffort(effective)
+          ? piThinkingLevelMapFromEfforts(metadata.reasoningEfforts)
+          : undefined;
+    if (map) next = { ...next, ...workbuddyThinkingFields(map) };
+  }
+  return next;
+}
+
 export function fillHermesModel(
   model: HermesModel,
   metadata: KnownModelMetadata,
@@ -126,6 +176,36 @@ export function fillOpenCodeModel(
   return next;
 }
 
+/**
+ * ZCode 的模型结构与 OpenCode 同形（limit/modalities），reasoning 是带
+ * `enabled` 的对象。规则同全局：只补空字段；reasoning 只往「支持」方向补，
+ * 用户明确写的 false 不动。
+ */
+export function fillZCodeModel(
+  model: ZCodeModel,
+  metadata: KnownModelMetadata,
+): ZCodeModel {
+  const next = { ...model };
+  const limit = { ...(model.limit ?? {}) };
+  if (isBlank(limit.context) && metadata.contextWindow) {
+    limit.context = metadata.contextWindow;
+  }
+  if (isBlank(limit.output) && metadata.maxOutputTokens) {
+    limit.output = metadata.maxOutputTokens;
+  }
+  if (Object.keys(limit).length > 0) next.limit = limit;
+  if (model.modalities === undefined && metadata.inputModalities) {
+    next.modalities = {
+      input: metadata.inputModalities,
+      output: metadata.outputModalities ?? ["text"],
+    };
+  }
+  if (model.reasoning === undefined && metadata.reasoning === true) {
+    next.reasoning = { enabled: true };
+  }
+  return next;
+}
+
 type KimiModel = KimiProviderConfig["models"][string];
 
 /**
@@ -149,6 +229,50 @@ export function fillKimiModel(
   if (capabilities.size > (model.capabilities?.length ?? 0)) {
     next.capabilities = [...capabilities];
   }
+  return next;
+}
+
+/**
+ * Qoder settings.json 里的一条模型：空着的上下文窗口和最大输出才补；图片输入只往
+ * 「支持」方向补。思考模式要按协议选（预算 / 自适应），不自动开。
+ */
+export function fillQoderModel(
+  model: QoderModel,
+  metadata: KnownModelMetadata,
+): QoderModel {
+  const next = { ...model };
+  if (isBlank(model.contextWindow) && metadata.contextWindow) {
+    next.contextWindow = metadata.contextWindow;
+  }
+  if (isBlank(model.maxOutputTokens) && metadata.maxOutputTokens) {
+    next.maxOutputTokens = metadata.maxOutputTokens;
+  }
+  if (
+    metadata.inputModalities?.includes("image") &&
+    !model.capabilities?.vision
+  ) {
+    next.capabilities = { ...model.capabilities, vision: true };
+  }
+  return next;
+}
+
+/**
+ * CodeBuddy models.json 的一条模型：上下文窗口当作最大输入，空着的 token 上限才补；
+ * 图片输入和推理只往「支持」方向补。
+ */
+export function fillCodebuddyModel(
+  model: CodebuddyModelConfig,
+  metadata: KnownModelMetadata,
+): CodebuddyModelConfig {
+  const next = { ...model };
+  if (isBlank(model.maxInputTokens) && metadata.contextWindow) {
+    next.maxInputTokens = metadata.contextWindow;
+  }
+  if (isBlank(model.maxOutputTokens) && metadata.maxOutputTokens) {
+    next.maxOutputTokens = metadata.maxOutputTokens;
+  }
+  if (metadata.inputModalities?.includes("image")) next.supportsImages = true;
+  if (metadata.reasoning === true) next.supportsReasoning = true;
   return next;
 }
 
@@ -236,12 +360,14 @@ function piCompletionsThinking({
 
 /**
  * Pi 会不会把档位原样作为 `reasoning_effort` 发给上游。Pi 官方只在这种协议下用
- * effort 档位生成映射（`supportsDirectReasoningEffort`）：Responses 总是；Chat
- * Completions 看 `piCompletionsThinking`。Anthropic 等协议还需要额外的 compat，
+ * effort 档位生成映射（`supportsDirectReasoningEffort`）：Responses 和 Mistral
+ * 总是；Chat Completions 看 `piCompletionsThinking`。Anthropic 等协议还需要额外的 compat，
  * 不生成。
  */
 export function piSendsReasoningEffort(protocol: PiProviderProtocol): boolean {
   if (protocol.api === "openai-responses") return true;
+  // Pi 的 Mistral 协议把映射值原样作为 reasoning_effort 发出
+  if (protocol.api === "mistral-conversations") return true;
   if (protocol.api !== "openai-completions") return false;
   const { format, effort } = piCompletionsThinking(protocol);
   return format === "openai" && effort;
@@ -282,4 +408,45 @@ export function piPresetThinkingFor(
     }
   }
   return { map: { ...piThinking.thinkingLevelMap }, missingCompat };
+}
+
+/** Antigravity 网关模型行里能补的字段（表单里数字是输入框的字符串）。 */
+interface AgyFillableModel {
+  maxTokens?: string;
+  maxOutputTokens?: string;
+  effortVariants?: string[];
+  supportsImages?: boolean;
+}
+
+/**
+ * agy 的上下文至少要是输出上限的 2 倍（否则每次对话都报错，见后端 `agy_direct`），
+ * 查到的输出上限超过一半时按一半补。思考等级和 Codex 一样按 `knownLevels` 的顺序补、
+ * 丢掉 agy 不认的档位（minimal、none）；当前协议用不到的档位照存，后端发布时跳过。
+ */
+export function fillAgyModel<T extends AgyFillableModel>(
+  row: T,
+  metadata: KnownModelMetadata,
+  knownLevels: readonly string[],
+): T {
+  const next = { ...row };
+  if (!row.effortVariants?.length && metadata.reasoningEfforts) {
+    const levels = knownLevels.filter((level) =>
+      metadata.reasoningEfforts?.includes(level),
+    );
+    if (levels.length > 0) next.effortVariants = levels;
+  }
+  const context = isBlank(row.maxTokens)
+    ? metadata.contextWindow
+    : Number(row.maxTokens);
+  if (isBlank(row.maxTokens) && metadata.contextWindow) {
+    next.maxTokens = String(metadata.contextWindow);
+  }
+  if (isBlank(row.maxOutputTokens) && metadata.maxOutputTokens && context) {
+    next.maxOutputTokens = String(
+      Math.min(metadata.maxOutputTokens, Math.floor(context / 2)),
+    );
+  }
+  // 图片输入只往「支持」补；openai 协议下后端不投影，照存不影响
+  if (metadata.inputModalities?.includes("image")) next.supportsImages = true;
+  return next;
 }

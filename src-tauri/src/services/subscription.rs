@@ -78,7 +78,7 @@ pub struct SubscriptionQuota {
     /// ChatGPT 订阅买的 Codex Credits 余额（额度用完后才扣）；没有、不限量或为 0 时为 None
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credits_balance: Option<f64>,
-    /// 套餐显示名（「Pro 200」「Google AI Pro」「SuperGrok Heavy」…），授权中心的账号行显示；
+    /// 套餐显示名（「Pro 200」「AI Pro」「SuperGrok Heavy」…），授权中心的账号行显示；
     /// 只有能顺带查到套餐的服务填，认不出或查不到时为 None
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_name: Option<String>,
@@ -414,9 +414,13 @@ pub const TIER_SEVEN_DAY_SONNET: &str = "seven_day_sonnet";
 pub const TIER_WEEKLY_LIMIT: &str = "weekly_limit";
 
 /// 月窗口 tier 名。火山方舟 Agent Plan / Coding Plan 有 5h / 周 / 月 三个展示
-/// 窗口（Kimi / MiniMax 只有 5h + 周），月窗口共用此标识；前端 `TIER_I18N_KEYS`
+/// 窗口，月窗口共用此标识；前端 `TIER_I18N_KEYS`
 /// 映射到 `subscription.monthly`。
 pub const TIER_MONTHLY: &str = "monthly";
+
+/// Kimi 新套餐的月总额度与月编程额度，分别展示，不能合并或当作周额度。
+pub const TIER_KIMI_MONTHLY_TOTAL: &str = "kimi_monthly_total";
+pub const TIER_KIMI_MONTHLY_CODE: &str = "kimi_monthly_code";
 
 /// Codex 免费方案的 30 天（月）滚动窗口 tier 名。付费方案的次要窗口是 7 天
 /// (`seven_day`)，免费方案则是 30 天。由 `window_seconds_to_tier_name` 产出、
@@ -1625,7 +1629,7 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
         extra_usage: None,
         reset_credits: None,
         credits_balance: None,
-        plan_name: crate::services::agy_account::quota::code_assist_plan(&load_raw),
+        plan_name: crate::services::code_assist_plan::code_assist_plan(&load_raw),
         error: None,
         queried_at: Some(now_millis()),
     })
@@ -1743,7 +1747,9 @@ async fn get_local_claude_quota() -> Result<SubscriptionQuota, String> {
 
     let direct = claude_quota_from(read_claude_credentials()).await?;
     // 改了配置目录时登录不一定在 ~/.claude，在那里跑会拿到别的号的额度
-    if !needs_cli_usage(&direct) || crate::settings::get_claude_override_dir().is_some() {
+    if !needs_cli_usage(&direct)
+        || crate::settings::get_override_dir(&crate::app_config::AppType::Claude).is_some()
+    {
         return Ok(direct);
     }
     let cached = tokio::task::spawn_blocking(|| {

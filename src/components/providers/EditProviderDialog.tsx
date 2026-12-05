@@ -26,7 +26,7 @@ import type {
 } from "@/lib/api/providers";
 import { useLiveEditConflict } from "@/components/providers/LiveEditConflictDialog";
 import { toastEditorViewFailed } from "@/components/providers/forms/hooks/useDraftEditorProjection";
-import { isPiFamilyApp, usesEditorView } from "@/config/appConfig";
+import { appHas } from "@/config/appSpecs";
 
 interface EditProviderDialogProps {
   open: boolean;
@@ -75,9 +75,6 @@ export function EditProviderDialog({
   modeView,
 }: EditProviderDialogProps) {
   const { t } = useTranslation();
-  const [isFormSubmitting, setIsFormSubmitting] = useState(false);
-  // 表单用了聚合的简化布局：页头应用名后标「聚合模式」
-  const [stackLayout, setStackLayout] = useState(false);
   const [authSettingsTarget, setAuthSettingsTarget] =
     useState<AuthCenterTarget | null>(null);
 
@@ -85,41 +82,87 @@ export function EditProviderDialog({
     setAuthSettingsTarget(null);
   }, [appId, open, provider?.id]);
 
-  const formReadyToken = useMemo(
-    () => Symbol("provider-form-ready"),
+  const formSessionSequence = useRef(0);
+  const formSessionToken = useMemo(
+    () => ++formSessionSequence.current,
     [appId, open, provider?.id],
   );
-  const currentFormReadyToken = useRef(formReadyToken);
-  currentFormReadyToken.current = formReadyToken;
-  const [formReadyState, setFormReadyState] = useState({
-    token: formReadyToken,
-    ready: !isPiFamilyApp(appId),
+  const currentFormSessionToken = useRef(formSessionToken);
+  currentFormSessionToken.current = formSessionToken;
+  // 表单用了聚合的简化布局：页头应用名后标「聚合模式」
+  const [stackLayoutState, setStackLayoutState] = useState({
+    token: formSessionToken,
+    stackLayout: false,
   });
-  const isFormReady =
-    formReadyState.token === formReadyToken
-      ? formReadyState.ready
-      : !isPiFamilyApp(appId);
-  const handleSubmitReadyChange = useCallback(
-    (ready: boolean) => {
-      if (currentFormReadyToken.current === formReadyToken) {
-        setFormReadyState({ token: formReadyToken, ready });
+  const stackLayout =
+    stackLayoutState.token === formSessionToken && stackLayoutState.stackLayout;
+  const handleStackLayoutChange = useCallback(
+    (next: boolean) => {
+      if (currentFormSessionToken.current === formSessionToken) {
+        setStackLayoutState({ token: formSessionToken, stackLayout: next });
       }
     },
-    [formReadyToken],
+    [formSessionToken],
+  );
+  // The host stays mounted between edits. A pending save from a closed form
+  // must neither disable the next editor nor clear its own pending submission.
+  const [formSubmittingState, setFormSubmittingState] = useState({
+    token: formSessionToken,
+    submitting: false,
+  });
+  const isFormSubmitting =
+    formSubmittingState.token === formSessionToken &&
+    formSubmittingState.submitting;
+  const handleSubmittingChange = useCallback(
+    (submitting: boolean) => {
+      if (currentFormSessionToken.current === formSessionToken) {
+        setFormSubmittingState({ token: formSessionToken, submitting });
+      }
+    },
+    [formSessionToken],
+  );
+  const [formReadyState, setFormReadyState] = useState({
+    token: formSessionToken,
+    ready: !appHas(appId, "piFamily"),
+  });
+  const isFormReady =
+    formReadyState.token === formSessionToken
+      ? formReadyState.ready
+      : !appHas(appId, "piFamily");
+  const handleSubmitReadyChange = useCallback(
+    (ready: boolean) => {
+      if (currentFormSessionToken.current === formSessionToken) {
+        setFormReadyState({ token: formSessionToken, ready });
+      }
+    },
+    [formSessionToken],
   );
 
   // 默认使用传入的 provider.settingsConfig，若当前编辑对象是"当前生效供应商"，则尝试读取实时配置替换初始值
-  const [liveSettings, setLiveSettings] = useState<Record<
-    string,
-    unknown
-  > | null>(null);
+  // 与 formSessionToken 绑定，避免同窗口切换供应商或应用时残留上一个供应商的 liveSettings / editorView。
+  const [liveState, setLiveState] = useState<{
+    token: number;
+    loaded: boolean;
+    settings: Record<string, unknown> | null;
+    editorView: ProviderEditorView | null;
+  }>({
+    token: formSessionToken,
+    loaded: false,
+    settings: null,
+    editorView: null,
+  });
+  const isCurrentLiveState = liveState.token === formSessionToken;
+  const hasLoadedLive = isCurrentLiveState && liveState.loaded;
+  const liveSettings = isCurrentLiveState ? liveState.settings : null;
+  const editorView = isCurrentLiveState ? liveState.editorView : null;
+  const loadedSessionTokenRef = useRef<number | null>(null);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const isProxyTakeoverRef = useRef(isProxyTakeover);
+  isProxyTakeoverRef.current = isProxyTakeover;
 
-  // 使用 ref 标记是否已经加载过，防止重复读取覆盖用户编辑
-  const [hasLoadedLive, setHasLoadedLive] = useState(false);
-
-  // Claude：底部 JSON 显示「切到这个供应商之后 settings.json 的样子」，保存时拿它做三方比较。
-  const [editorView, setEditorView] = useState<ProviderEditorView | null>(null);
-  const { submitWithConflictRetry, conflictDialog } = useLiveEditConflict();
+  const { submitWithConflictRetry, conflictDialog } =
+    useLiveEditConflict(formSessionToken);
 
   const closeDialog = useCallback(() => {
     setAuthSettingsTarget(null);
@@ -136,22 +179,38 @@ export function EditProviderDialog({
 
   useEffect(() => {
     let cancelled = false;
+    const commitLiveState = (
+      loaded: boolean,
+      settings: Record<string, unknown> | null,
+      view: ProviderEditorView | null,
+    ) => {
+      if (!cancelled && currentFormSessionToken.current === formSessionToken) {
+        if (loaded) {
+          loadedSessionTokenRef.current = formSessionToken;
+        }
+        setLiveState({
+          token: formSessionToken,
+          loaded,
+          settings,
+          editorView: view,
+        });
+      }
+    };
     const load = async () => {
       if (!open || !provider) {
-        setLiveSettings(null);
-        setEditorView(null);
-        setHasLoadedLive(false);
+        loadedSessionTokenRef.current = null;
+        commitLiveState(false, null, null);
         return;
       }
 
-      // 关键修复：只在首次打开时加载一次
-      if (hasLoadedLive) {
+      // 关键修复：同一编辑会话只加载一次，避免编辑期间轮询或重渲染覆盖表单与三方基准
+      if (loadedSessionTokenRef.current === formSessionToken) {
         return;
       }
 
       // 切换式应用：编辑任何供应商都显示切换投影（关键字段、独有字段来自这一行，其余
       // 来自 live），代理模式下也一样，关键字段显示的是这个供应商自己的值。
-      if (usesEditorView(appId)) {
+      if (appHas(appId, "editorView")) {
         try {
           const view = await providersApi.getEditorView(
             appId,
@@ -160,20 +219,15 @@ export function EditProviderDialog({
             provider.id,
             appId === "codex" ? provider.meta : undefined,
           );
-          if (!cancelled) {
-            setEditorView(view);
-            setLiveSettings(view.settings);
-          }
+          commitLiveState(true, view.settings, view);
         } catch (error) {
           // 读不了配置文件（比如手改坏了）：退回显示保存的供应商配置。
-          if (!cancelled) {
-            setEditorView(null);
-            setLiveSettings(null);
-            toastEditorViewFailed(t, error);
-          }
-        } finally {
-          if (!cancelled) {
-            setHasLoadedLive(true);
+          commitLiveState(true, null, null);
+          if (
+            !cancelled &&
+            currentFormSessionToken.current === formSessionToken
+          ) {
+            toastEditorViewFailed(tRef.current, error);
           }
         }
         return;
@@ -181,11 +235,8 @@ export function EditProviderDialog({
 
       // 代理接管模式：Live 配置已被代理改写，读取 live 会导致编辑界面展示代理地址/占位符等内容
       // 因此直接回退到 SSOT（数据库）配置，避免用户困惑与误保存
-      if (isProxyTakeover) {
-        if (!cancelled) {
-          setLiveSettings(null);
-          setHasLoadedLive(true);
-        }
+      if (isProxyTakeoverRef.current) {
+        commitLiveState(true, null, null);
         return;
       }
 
@@ -197,32 +248,28 @@ export function EditProviderDialog({
         appId === "pi" ||
         appId === "mcode" ||
         appId === "kimi" ||
+        appId === "qoder" ||
         appId === "dsh" ||
-        appId === "omp"
+        appId === "omp" ||
+        appId === "copilot" ||
+        appId === "workbuddy" ||
+        appId === "codebuddy" ||
+        appId === "zcode"
       ) {
-        if (!cancelled) {
-          setLiveSettings(null);
-          setHasLoadedLive(true);
-        }
+        commitLiveState(true, null, null);
         return;
       }
 
       if (appId === "openclaw") {
         try {
           const live = await openclawApi.getLiveProvider(provider.id);
-          if (!cancelled && live && typeof live === "object") {
-            setLiveSettings(live);
-          } else if (!cancelled) {
-            setLiveSettings(null);
-          }
+          commitLiveState(
+            true,
+            live && typeof live === "object" ? live : null,
+            null,
+          );
         } catch {
-          if (!cancelled) {
-            setLiveSettings(null);
-          }
-        } finally {
-          if (!cancelled) {
-            setHasLoadedLive(true);
-          }
+          commitLiveState(true, null, null);
         }
         return;
       }
@@ -234,32 +281,27 @@ export function EditProviderDialog({
             const live = (await vscodeApi.getLiveProviderSettings(
               appId,
             )) as Record<string, unknown>;
-            if (!cancelled && live && typeof live === "object") {
-              setLiveSettings(live);
-              setHasLoadedLive(true);
-            }
+            commitLiveState(
+              true,
+              live && typeof live === "object" ? live : null,
+              null,
+            );
           } catch {
             // 读取实时配置失败则回退到 SSOT（不打断编辑流程）
-            if (!cancelled) {
-              setLiveSettings(null);
-              setHasLoadedLive(true);
-            }
+            commitLiveState(true, null, null);
           }
         } else {
-          if (!cancelled) {
-            setLiveSettings(null);
-            setHasLoadedLive(true);
-          }
+          commitLiveState(true, null, null);
         }
-      } finally {
-        // no-op
+      } catch {
+        commitLiveState(true, null, null);
       }
     };
     void load();
     return () => {
       cancelled = true;
     };
-  }, [open, provider?.id, appId, hasLoadedLive, isProxyTakeover]); // 只依赖 provider.id，不依赖整个 provider 对象
+  }, [open, provider?.id, appId, formSessionToken]);
 
   const initialSettingsConfig = useMemo(
     () => liveSettings ?? asRecord(provider?.settingsConfig) ?? {},
@@ -324,7 +366,7 @@ export function EditProviderDialog({
             ? { editorSave: { base: editorView.settings, onConflict } }
             : {}),
         });
-        closeDialog();
+        if (currentFormSessionToken.current === formSessionToken) closeDialog();
       };
       await submitWithConflictRetry(submit);
     },
@@ -335,6 +377,7 @@ export function EditProviderDialog({
       provider,
       editorView,
       submitWithConflictRetry,
+      formSessionToken,
     ],
   );
 
@@ -342,7 +385,7 @@ export function EditProviderDialog({
     return null;
   }
 
-  const waitingForEditorView = usesEditorView(appId) && !hasLoadedLive;
+  const waitingForEditorView = appHas(appId, "editorView") && !hasLoadedLive;
 
   const liveFile = !isProxyTakeover ? LIVE_FILE[appId] : undefined;
   const currentNotice =
@@ -411,20 +454,21 @@ export function EditProviderDialog({
         </div>
       ) : (
         <ProviderForm
+          key={formSessionToken}
           appId={appId}
           providerId={provider.id}
           submitLabel={t("common.save")}
           onSubmit={handleSubmit}
           onCancel={closeDialog}
           onManageAuthAccounts={setAuthSettingsTarget}
-          onSubmittingChange={setIsFormSubmitting}
+          onSubmittingChange={handleSubmittingChange}
           onSubmitReadyChange={handleSubmitReadyChange}
           initialData={initialData}
           showButtons={false}
           isProxyTakeover={isProxyTakeover}
           inactiveFields={editorView?.inactive}
           modeView={modeView}
-          onStackLayoutChange={setStackLayout}
+          onStackLayoutChange={handleStackLayoutChange}
         />
       )}
       {conflictDialog}
