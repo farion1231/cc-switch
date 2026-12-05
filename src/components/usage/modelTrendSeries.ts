@@ -10,12 +10,12 @@ export const modelTrendMetric = {
 } as const;
 
 const MODEL_PALETTE = [
-  "var(--heat-app-omp)",
+  "var(--chart-model-amber)",
   "var(--chart-2)",
   "var(--agent-gemini)",
   "var(--agent-pi)",
   "var(--agent-claude)",
-  "var(--heat-app-grokbuild)",
+  "var(--chart-model-green)",
   "var(--agent-opencode)",
   "var(--chart-usage)",
 ];

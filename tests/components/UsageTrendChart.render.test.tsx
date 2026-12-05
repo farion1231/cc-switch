@@ -7,6 +7,7 @@ import {
 } from "../utils/testQueryClient";
 import { describe, expect, it, vi } from "vitest";
 import { UsageTrendChart } from "@/components/usage/UsageTrendChart";
+import { runtimeColor } from "@/components/usage/runtimePalette";
 
 vi.mock("recharts", async (importOriginal) => {
   const recharts = await importOriginal<typeof import("recharts")>();
@@ -164,7 +165,7 @@ describe("UsageTrendChart styles", () => {
       const legend = screen.getByTestId("usage-trend-legend");
       expect(legend).toHaveTextContent("Claude Code");
       expect(legend).toHaveTextContent("DeepSeek Harness");
-      const colors = ["var(--agent-claude)", "var(--heat-app-dsh)"];
+      const colors = [runtimeColor("claude"), runtimeColor("dsh")];
       const bars = colors.map(
         (color) =>
           container.querySelector(`.recharts-rectangle[fill="${color}"]`)!,
@@ -186,10 +187,10 @@ describe("UsageTrendChart styles", () => {
     try {
       const { container } = renderWithChartType(undefined, "hitRate");
       const claude = container.querySelector(
-        '.recharts-rectangle[fill="var(--agent-claude)"]',
+        `.recharts-rectangle[fill="${runtimeColor("claude")}"]`,
       )!;
       const dsh = container.querySelector(
-        '.recharts-rectangle[fill="var(--heat-app-dsh)"]',
+        `.recharts-rectangle[fill="${runtimeColor("dsh")}"]`,
       )!;
       // Keep dense groups adjacent while sharing the same baseline.
       const claudeX = Number(claude.getAttribute("x"));

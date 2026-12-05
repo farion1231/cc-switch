@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { formatHitRatePercent, formatTokensShort } from "./format";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { cn } from "@/lib/utils";
+import { UsageAppLabel } from "./UsageAppLegend";
 
 interface UsageTooltipCardProps {
   heading: string;
@@ -11,7 +12,7 @@ interface UsageTooltipCardProps {
   cost: number | null;
   /** 传了才多显示一行缓存命中率（0–1）；null 表示没有输入、无从算起 */
   hitRate?: number | null;
-  breakdown?: { label: string; color: string; value: string }[];
+  breakdown?: { app?: string; label: string; color: string; value: string }[];
 }
 
 /** 热力图格子、趋势柱的悬停卡片：同一时间段的 Token、请求数和费用一起看。 */
@@ -71,14 +72,19 @@ export function UsageTooltipCard({
             breakdown.length > 8 && "grid-cols-2",
           )}
         >
-          {breakdown.map(({ label, color, value }) => (
-            <li key={label} className="flex items-center gap-2 tabular-nums">
+          {breakdown.map(({ app, label, color, value }) => (
+            <li
+              key={app ?? label}
+              className="flex items-center gap-2 tabular-nums"
+            >
               <span
                 aria-hidden="true"
                 className="h-2 w-2 shrink-0 rounded-[2px]"
                 style={{ background: color }}
               />
-              <span className="whitespace-nowrap text-fg-2">{label}</span>
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-fg-2">
+                {app === undefined ? label : <UsageAppLabel app={app} />}
+              </span>
               <span className="ms-auto whitespace-nowrap ps-3 text-fg-1">
                 {value}
               </span>

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UsageHeatmap } from "@/components/usage/UsageHeatmap";
+import { runtimeColor } from "@/components/usage/runtimePalette";
 import type { DailyStats } from "@/types/usage";
 
 const trends = vi.hoisted(() => vi.fn());
@@ -78,18 +79,28 @@ describe("UsageHeatmap runtime colors", () => {
       <UsageHeatmap metric="requests" refreshIntervalMs={0} />,
     );
     expect(fills(screen.getByRole("button", { name: /Claude Code$/ }))).toEqual(
-      [expect.stringContaining("var(--agent-claude) var(--heat-strength-1)")],
+      [
+        expect.stringContaining(
+          `${runtimeColor("claude")} var(--heat-strength-1)`,
+        ),
+      ],
     );
     const mixed = screen.getByRole("button", { name: /Claude Code.*Codex/ });
     expect(fills(mixed)).toEqual([
-      expect.stringContaining("var(--agent-claude) var(--heat-strength-4)"),
+      expect.stringContaining(
+        `${runtimeColor("claude")} var(--heat-strength-4)`,
+      ),
     ]);
     expect(screen.getByText("DeepSeek Harness")).toBeInTheDocument();
     expect(fills(screen.getByRole("button", { name: /ZCode$/ }))).toEqual([
-      expect.stringContaining("var(--heat-app-zcode) var(--heat-strength-1)"),
+      expect.stringContaining(
+        `${runtimeColor("zcode")} var(--heat-strength-1)`,
+      ),
     ]);
     expect(fills(screen.getByRole("button", { name: /Qoder CLI$/ }))).toEqual([
-      expect.stringContaining("var(--heat-app-qoder) var(--heat-strength-1)"),
+      expect.stringContaining(
+        `${runtimeColor("qoder")} var(--heat-strength-1)`,
+      ),
     ]);
     const scale = Array.from(
       container.querySelectorAll<HTMLElement>('[style*="--text-2"]'),
@@ -127,7 +138,9 @@ describe("UsageHeatmap runtime colors", () => {
     render(<UsageHeatmap metric="cost" refreshIntervalMs={0} />);
     const mixed = screen.getByRole("button", { name: /Claude Code.*Codex/ });
     expect(fills(mixed)).toEqual([
-      expect.stringContaining("var(--agent-codex) var(--heat-strength-1)"),
+      expect.stringContaining(
+        `${runtimeColor("codex")} var(--heat-strength-1)`,
+      ),
     ]);
     expect(screen.getByText("Gemini CLI")).toBeInTheDocument();
     fireEvent.mouseEnter(mixed);
@@ -199,7 +212,7 @@ describe("UsageHeatmap runtime colors", () => {
     fireEvent.click(screen.getByRole("button", { name: "usage.trend.byApp" }));
     expect(
       fills(screen.getByRole("button", { name: /Claude Code.*Codex/ })),
-    ).toEqual([expect.stringContaining("var(--agent-claude)")]);
+    ).toEqual([expect.stringContaining(runtimeColor("claude"))]);
   });
 
   it("keeps the selected runtime, provider and model filters on the trend query", () => {
@@ -223,7 +236,9 @@ describe("UsageHeatmap runtime colors", () => {
       expect.anything(),
     );
     expect(fills(screen.getByRole("button", { name: /Codex$/ }))).toEqual([
-      expect.stringContaining("var(--agent-codex) var(--heat-strength-1)"),
+      expect.stringContaining(
+        `${runtimeColor("codex")} var(--heat-strength-1)`,
+      ),
     ]);
   });
 });

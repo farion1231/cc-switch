@@ -36,6 +36,7 @@ import { UsageTooltipCard } from "./UsageTooltipCard";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import type { UsageMetric } from "./rememberedChoice";
 import { runtimeColor, runtimeName } from "./runtimePalette";
+import { UsageAppLegend } from "./UsageAppLegend";
 import { buildModelTrendSeries, modelTrendMetric } from "./modelTrendSeries";
 import {
   UsageBreakdownControl,
@@ -45,7 +46,12 @@ import {
 type HeatModel = ReturnType<typeof buildModelTrendSeries>[number] & {
   label: string;
 };
-type BreakdownRow = { label: string; color: string; value: number | null };
+type BreakdownRow = {
+  app?: string;
+  label: string;
+  color: string;
+  value: number | null;
+};
 
 const WEEKS = 53;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -724,14 +730,6 @@ export function UsageHeatmap({
       ),
     ),
   ).sort();
-  const legend =
-    mode === "model"
-      ? heat.models
-      : visibleApps.map((app) => ({
-          key: app,
-          label: runtimeName(app),
-          color: runtimeColor(app),
-        }));
   const shortDayFormatter = useMemo(
     () =>
       new Intl.DateTimeFormat(locale, {
@@ -826,15 +824,17 @@ export function UsageHeatmap({
       ? 4
       : 2;
 
-  const rows =
+  const rows: BreakdownRow[] | undefined =
     mode === "model"
       ? activeCell?.models
       : activeCell?.runtimeStats.map((runtime) => ({
+          app: runtime.appType,
           label: runtimeName(runtime.appType),
           color: runtimeColor(runtime.appType),
           value: trendMetricsOf(runtime)[metric],
         }));
-  const breakdown = rows?.map(({ label, color, value }) => ({
+  const breakdown = rows?.map(({ app, label, color, value }) => ({
+    app,
     label,
     color,
     value:
@@ -878,9 +878,12 @@ export function UsageHeatmap({
       <p className="m-0 select-none text-caption text-fg-3">
         {t("usage.heatmap.rangeHint")}
       </p>
-      {!isLoading && legend.length > 0 && (
+      {!isLoading && mode === "app" && (
+        <UsageAppLegend apps={visibleApps} />
+      )}
+      {!isLoading && mode === "model" && heat.models.length > 0 && (
         <ul className="mb-0 mt-1 flex flex-wrap gap-x-3 gap-y-1 p-0 text-badge text-fg-3">
-          {legend.map(({ key, label, color }) => (
+          {heat.models.map(({ key, label, color }) => (
             <li key={key} className="flex min-w-0 items-center gap-1.5">
               <span
                 aria-hidden="true"

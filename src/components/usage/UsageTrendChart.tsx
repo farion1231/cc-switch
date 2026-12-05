@@ -35,9 +35,10 @@ import type {
   UsageRangeSelection,
 } from "@/types/usage";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
-import { useSettingsQuery } from "@/lib/query";
+import { useSettingsQuery } from "@/lib/query/settings";
 import type { UsageMetric } from "./rememberedChoice";
 import { runtimeColor, runtimeName } from "./runtimePalette";
+import { UsageAppLabel, UsageAppLegend } from "./UsageAppLegend";
 import { buildModelTrendSeries, modelTrendMetric } from "./modelTrendSeries";
 import {
   UsageBreakdownControl,
@@ -517,6 +518,7 @@ export function UsageTrendChart({
     label: string,
     value: unknown,
     color?: string,
+    app?: string,
   ) => (
     <div key={key} className="flex items-center gap-2 tabular-nums">
       {color && (
@@ -526,7 +528,9 @@ export function UsageTrendChart({
           style={{ background: color }}
         />
       )}
-      <span className="min-w-0 break-words text-fg-2">{label}</span>
+      <span className="inline-flex min-w-0 items-center gap-1.5 break-words text-fg-2">
+        {app === undefined ? label : <UsageAppLabel app={app} />}
+      </span>
       <span className="ms-auto ps-3">{formatMetric(value)}</span>
     </div>
   );
@@ -551,7 +555,13 @@ export function UsageTrendChart({
           const amount = value(point);
           return amount === undefined || (mode === "model" && amount === 0)
             ? null
-            : renderValueRow(key, name, amount, color);
+            : renderValueRow(
+                key,
+                name,
+                amount,
+                color,
+                mode === "app" ? key : undefined,
+              );
         })}
       </TrendTooltip>
     );
@@ -583,7 +593,10 @@ export function UsageTrendChart({
         />
       </div>
 
-      {hasBreakdown && (
+      {mode === "app" && (
+        <UsageAppLegend apps={runtimes} testId="usage-trend-legend" />
+      )}
+      {mode === "model" && hasBreakdown && (
         <ul
           data-testid="usage-trend-legend"
           className="m-0 flex flex-wrap gap-x-4 gap-y-1 p-0 text-caption text-fg-2"

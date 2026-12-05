@@ -134,19 +134,10 @@
     --heat-2: color-mix(in srgb, var(--chart-usage) 62%, transparent);
     --heat-3: var(--chart-usage);
     --heat-4: #0e7490;
-    --heat-app-agy: #c22966;
-    --heat-app-codebuddy: #077a98;
-    --heat-app-copilot: #5848a8;
-    --heat-app-dsh: #1e40af;
-    --heat-app-grokbuild: #487021;
-    --heat-app-kimi: #783c83;
-    --heat-app-mcode: #be3036;
-    --heat-app-omp: #97650c;
-    --heat-app-qoder: #15803d;
-    --heat-app-workbuddy: #335d54;
-    --heat-app-zcode: #581c87;
-    --usage-runtime-openclaw: #9e344d;
-    --usage-runtime-hermes: #506773;
+    --usage-app-lightness: 55%;
+    --usage-app-chroma: 0.095;
+    --chart-model-amber: #97650c;
+    --chart-model-green: #487021;
     --chart-2: #db2777;
     --chart-grid: #ececf0;
 
@@ -235,19 +226,10 @@
     --heat-2: color-mix(in srgb, var(--chart-usage) 50%, transparent);
     --heat-3: color-mix(in srgb, var(--chart-usage) 75%, transparent);
     --heat-4: var(--chart-usage);
-    --heat-app-agy: #f472b6;
-    --heat-app-codebuddy: #67e8f9;
-    --heat-app-copilot: #a5b4fc;
-    --heat-app-dsh: #5a80ff;
-    --heat-app-grokbuild: #a3e635;
-    --heat-app-kimi: #e879f9;
-    --heat-app-mcode: #f87171;
-    --heat-app-omp: #facc15;
-    --heat-app-qoder: #22c55e;
-    --heat-app-workbuddy: #86efac;
-    --heat-app-zcode: #a855f7;
-    --usage-runtime-openclaw: #ff8caa;
-    --usage-runtime-hermes: #96b3c2;
+    --usage-app-lightness: 75%;
+    --usage-app-chroma: 0.12;
+    --chart-model-amber: #facc15;
+    --chart-model-green: #a3e635;
     --chart-2: #f472b6;
     --chart-grid: #2c2c31;
 
