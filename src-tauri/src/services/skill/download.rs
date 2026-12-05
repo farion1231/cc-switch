@@ -678,6 +678,83 @@ impl SkillService {
         Ok(())
     }
 
+    /// 定位归档里的技能作用域，并统计这些作用域内的条目数。
+    ///
+    /// #10109：`stablyai/orca` 整仓 41_408 条目录项，全量解压会撞上 30_000 条上限，
+    /// 但它需要用的只是 12 个技能目录。先扫中央目录（只读文件名、不解压）按 `SKILL.md`
+    /// 反推技能目录，后续只解压这些目录的子树。
+    ///
+    /// 返回空作用域表示整仓没有任何 `SKILL.md`，此时保留旧行为：全量解压、
+    /// 条目上限按整仓计算，压缩炸弹防护不变。
+    pub(super) fn select_skill_scopes<R: std::io::Read + std::io::Seek>(
+        archive: &mut zip::ZipArchive<R>,
+        root_name: &str,
+    ) -> (Vec<PathBuf>, usize) {
+        let mut skill_scopes: Vec<PathBuf> = Vec::new();
+        for index in 0..archive.len() {
+            let Ok(file) = archive.by_index(index) else {
+                continue;
+            };
+            let Some(relative_path) = Self::scoped_archive_path(&file, root_name) else {
+                continue;
+            };
+            if relative_path
+                .file_name()
+                .is_none_or(|name| name != "SKILL.md")
+            {
+                continue;
+            }
+            let scope = relative_path
+                .parent()
+                .map_or_else(PathBuf::new, Path::to_path_buf);
+            if !skill_scopes.contains(&scope) {
+                skill_scopes.push(scope);
+            }
+        }
+
+        if skill_scopes.is_empty() {
+            return (skill_scopes, archive.len());
+        }
+
+        let mut selected = 0usize;
+        for index in 0..archive.len() {
+            let Ok(file) = archive.by_index(index) else {
+                continue;
+            };
+            let Some(relative_path) = Self::scoped_archive_path(&file, root_name) else {
+                continue;
+            };
+            if Self::archive_path_in_skill_scopes(&relative_path, &skill_scopes) {
+                selected += 1;
+            }
+        }
+
+        (skill_scopes, selected)
+    }
+
+    /// 归档条目相对仓库根的安全路径：拒绝绝对路径、盘符和越界条目。
+    fn scoped_archive_path<R: std::io::Read>(
+        file: &zip::read::ZipFile<'_, R>,
+        root_name: &str,
+    ) -> Option<PathBuf> {
+        let safe_path = file.enclosed_name()?;
+        let relative_path = safe_path.strip_prefix(root_name).ok()?;
+        if relative_path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+        {
+            return None;
+        }
+        Some(relative_path.to_path_buf())
+    }
+
+    /// 条目是否落在某个技能目录子树内。空作用域（仓库根即技能）匹配全部。
+    pub(super) fn archive_path_in_skill_scopes(path: &Path, scopes: &[PathBuf]) -> bool {
+        scopes
+            .iter()
+            .any(|scope| scope.as_os_str().is_empty() || path.starts_with(scope))
+    }
+
     /// 把 GitHub 仓库归档解压到 `dest`（剥掉归档自带的一层根目录）。
     ///
     /// 与 `download_and_extract` 分离，使 zip-slip 防护可在不联网的情况下被单测覆盖。
@@ -700,8 +777,10 @@ impl SkillService {
         // 归档字节完全由第三方控制（仓库可经 deeplink 添加），所以解压必须限量，
         // 否则一个几 MB 的压缩炸弹就能塞满磁盘。webdav_sync/archive.rs 早有同款
         // 双重上限，这条下载路径一直没有。
-        if archive.len() > MAX_ARCHIVE_ENTRIES {
-            let count = archive.len().to_string();
+        // 上限按**实际要解压的条目**计算而非整仓条目数（#10109）。
+        let (skill_scopes, selected_entries) = Self::select_skill_scopes(&mut archive, &root_name);
+        if selected_entries > MAX_ARCHIVE_ENTRIES {
+            let count = selected_entries.to_string();
             let limit = MAX_ARCHIVE_ENTRIES.to_string();
             return Err(anyhow::anyhow!(format_skill_error(
                 "ARCHIVE_TOO_MANY_ENTRIES",
@@ -743,6 +822,14 @@ impl SkillService {
             }
 
             if relative_path.as_os_str().is_empty() {
+                continue;
+            }
+
+            // 只解压技能目录的子树；技能之外的条目（文档、历史、模板整仓）既不参与
+            // 发现也不该落盘（#10109）。`skill_scopes` 为空表示整仓没有技能，沿用旧语义。
+            if !skill_scopes.is_empty()
+                && !Self::archive_path_in_skill_scopes(relative_path, &skill_scopes)
+            {
                 continue;
             }
 

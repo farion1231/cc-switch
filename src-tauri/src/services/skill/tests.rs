@@ -1119,6 +1119,49 @@ fn extract_repo_archive_rejects_too_many_entries() {
 }
 
 #[test]
+fn extract_repo_archive_selects_only_skill_subtrees() {
+    // #10109：stablyai/orca 整仓 41_408 条目录项，旧实现按整仓条目数判限直接拒绝，
+    // 但真正需要的只是 12 个技能目录。解压应只落技能子树，其余条目磁盘上不出现。
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    const FILLER: usize = 31_000;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        zip.start_file("orca-main/skills/find-skills/SKILL.md", opts)
+            .unwrap();
+        zip.write_all(b"---\nname: find-skills\n---\n").unwrap();
+        zip.start_file("orca-main/skills/find-skills/scripts/run.sh", opts)
+            .unwrap();
+        zip.write_all(b"#!/bin/sh\n").unwrap();
+        for i in 0..FILLER {
+            zip.start_file(format!("orca-main/docs/d{i}.md"), opts)
+                .unwrap();
+            zip.write_all(b"x").unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    let temp = tempdir().expect("tempdir");
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(buf)).expect("archive parses");
+    SkillService::extract_repo_archive(archive, temp.path())
+        .expect("a repo over the entry limit must extract when only skills are needed");
+
+    assert!(temp.path().join("skills/find-skills/SKILL.md").is_file());
+    assert!(temp
+        .path()
+        .join("skills/find-skills/scripts/run.sh")
+        .is_file());
+    assert!(
+        !temp.path().join("docs").exists(),
+        "non-skill entries must not be extracted"
+    );
+}
+
+#[test]
 fn extract_repo_archive_accepts_real_world_sized_skill_repos() {
     // #7475：hugohe3/ppt-master 整仓归档 13_248 条目，旧上限 10_000 把它当成
     // 压缩炸弹拒掉。下载的是整个仓库而非单个技能目录，上限必须容得下这种规模。
