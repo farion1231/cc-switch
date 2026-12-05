@@ -337,9 +337,12 @@ mod anchored_upgrade {
 
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn labels_kimi_installer_and_hermes_nix_installations() {
-        let home = dirs::home_dir().unwrap();
-        let kimi = kimi_install_dir(Some(&home)).unwrap().join("bin/kimi");
+        let home = crate::test_support::TempUserHome::new();
+        let _env = crate::test_support::EnvVars::new().remove("KIMI_INSTALL_DIR");
+        let home = home.path();
+        let kimi = kimi_install_dir(Some(home)).unwrap().join("bin/kimi");
         assert_eq!(
             infer_install_source_for_install("kimi", &kimi, &kimi),
             "curl"
