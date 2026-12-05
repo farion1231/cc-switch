@@ -1864,14 +1864,13 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
             }),
             None,
         );
-        db.save_provider("claude", &provider)
+        db.save_provider(&AppType::Claude, &provider)
             .expect("save claude provider");
-        db.set_current_provider("claude", &provider.id)
+        db.set_current_provider(&AppType::Claude, &provider.id)
             .expect("select claude provider");
         let proxy = ProxyServer::new(
             ProxyConfig {
                 listen_port: 0,
-                non_streaming_timeout: 10,
                 ..ProxyConfig::default()
             },
             db.clone(),
