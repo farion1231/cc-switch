@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 
 /** 协议名是技术字面量，各语言原样显示 */
-const FORMAT_LABEL: Record<ProviderCopyFormat, string> = {
+export const FORMAT_LABEL: Record<ProviderCopyFormat, string> = {
   anthropic: "Anthropic Messages",
   openai_chat: "OpenAI Chat Completions",
   openai_responses: "OpenAI Responses",

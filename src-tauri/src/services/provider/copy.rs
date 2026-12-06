@@ -427,6 +427,21 @@ mod tests {
         }
     }
 
+    /// 添加页「从已有供应商」里选当前应用的卡：源和目标是同一个应用
+    #[test]
+    fn every_app_copies_within_itself() {
+        for app in AppType::all() {
+            let source = draft_for(&AppType::Claude, &app, &claude())
+                .unwrap_or_else(|e| panic!("Claude → {app:?}: {e}"));
+            let draft = super::draft(&app, &app, &source)
+                .unwrap_or_else(|e| panic!("{app:?} → {app:?}: {e}"));
+            assert_eq!(draft.provider.name, "Gateway", "{app:?}");
+            assert!(draft.fallback.is_none(), "{app:?}");
+            let fields = read(&app, &draft.provider).unwrap();
+            assert_eq!(fields.endpoint, "https://gateway.example/v1", "{app:?}");
+            assert_eq!(fields.key, "sample-key", "{app:?}");
+        }
+    }
     #[test]
     fn keeps_endpoint_key_and_model() {
         let draft = draft_for(&AppType::Claude, &AppType::OpenCode, &claude()).unwrap();

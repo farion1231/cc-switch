@@ -2043,6 +2043,9 @@ function App() {
             draft={copyDraft?.draft}
             onSubmit={copyDraft ? addCopiedProvider : addProvider}
             modeView={formModeView}
+            onPrefillFromExisting={(draft) =>
+              setCopyDraft({ app: activeApp, draft })
+            }
           />
         )}
 

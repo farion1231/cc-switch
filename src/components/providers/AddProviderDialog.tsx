@@ -23,6 +23,7 @@ import {
   type ProviderFormValues,
 } from "@/components/providers/forms/ProviderForm";
 import { AuthSettingsPanel } from "@/components/providers/AuthSettingsPanel";
+import { ExistingProviderPickerDialog } from "@/components/providers/ExistingProviderPickerDialog";
 import { UniversalProviderFormModal } from "@/components/universal/UniversalProviderFormModal";
 import { UniversalProviderPanel } from "@/components/universal";
 import { providerPresets } from "@/config/claudeProviderPresets";
@@ -55,6 +56,8 @@ interface AddProviderDialogProps {
   ) => Promise<void> | void;
   /** 从供应商页哪一格打开的，见 ProviderForm 的同名参数 */
   modeView?: AppMode;
+  /** 第 1 步选了「从已有供应商」里的一张卡：由外面带着预填内容重开新增页 */
+  onPrefillFromExisting?: (draft: ProviderCopyDraft) => void;
 }
 
 export function AddProviderDialog({
@@ -64,6 +67,7 @@ export function AddProviderDialog({
   draft,
   onSubmit,
   modeView,
+  onPrefillFromExisting,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
   // OpenCode and OpenClaw don't support universal providers
@@ -102,9 +106,25 @@ export function AddProviderDialog({
       selectorCount.current -= 1;
     };
   }, []);
+  const [existingPickerOpen, setExistingPickerOpen] = useState(false);
+  const openExistingPicker = useCallback(() => setExistingPickerOpen(true), []);
   const stepState = useMemo<PresetStepState>(
-    () => ({ appId, step, setStep, host: pickerHost, registerSelector }),
-    [appId, step, pickerHost, registerSelector],
+    () => ({
+      appId,
+      step,
+      setStep,
+      host: pickerHost,
+      registerSelector,
+      onPickExisting: onPrefillFromExisting ? openExistingPicker : undefined,
+    }),
+    [
+      appId,
+      step,
+      pickerHost,
+      registerSelector,
+      onPrefillFromExisting,
+      openExistingPicker,
+    ],
   );
   const [universalFormOpen, setUniversalFormOpen] = useState(false);
   const [selectedUniversalPreset, setSelectedUniversalPreset] =
@@ -684,6 +704,16 @@ export function AddProviderDialog({
         target={authSettingsTarget}
         onClose={() => setAuthSettingsTarget(null)}
       />
+      {existingPickerOpen && onPrefillFromExisting && (
+        <ExistingProviderPickerDialog
+          app={appId}
+          onOpenDraft={(picked) => {
+            setExistingPickerOpen(false);
+            onPrefillFromExisting(picked);
+          }}
+          onClose={() => setExistingPickerOpen(false)}
+        />
+      )}
       {conflictDialog}
     </FullScreenPanel>
   );
