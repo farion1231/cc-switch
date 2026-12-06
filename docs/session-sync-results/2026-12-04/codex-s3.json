@@ -1,0 +1,98 @@
+{
+  "startedAt": "2026-12-04T09:08:49.814Z",
+  "model": "gpt-6.2-sol",
+  "mode": "real-model",
+  "provider": "codex",
+  "backend": "s3",
+  "rounds": [
+    {
+      "round": 0,
+      "device": 0,
+      "nativeMs": 16371,
+      "bytes": 118363,
+      "toolCalls": 3,
+      "checksPassed": true,
+      "uploadMs": 1729
+    },
+    {
+      "round": 1,
+      "device": 1,
+      "listMs": 840,
+      "restoreMs": 869,
+      "nativeMs": 15066,
+      "bytes": 144467,
+      "toolCalls": 3,
+      "checksPassed": true,
+      "uploadMs": 2554
+    },
+    {
+      "round": 2,
+      "device": 0,
+      "listMs": 1694,
+      "restoreMs": 889,
+      "nativeMs": 15291,
+      "bytes": 182518,
+      "toolCalls": 3,
+      "checksPassed": true,
+      "uploadMs": 2557
+    },
+    {
+      "round": 3,
+      "device": 1,
+      "listMs": 1708,
+      "restoreMs": 851,
+      "nativeMs": 14080,
+      "bytes": 209121,
+      "toolCalls": 3,
+      "checksPassed": true,
+      "uploadMs": 2524
+    },
+    {
+      "round": 4,
+      "device": 0,
+      "listMs": 1684,
+      "restoreMs": 977,
+      "nativeMs": 13659,
+      "bytes": 242169,
+      "toolCalls": 3,
+      "checksPassed": true,
+      "uploadMs": 2553
+    },
+    {
+      "round": 5,
+      "device": 1,
+      "listMs": 1674,
+      "restoreMs": 865,
+      "nativeMs": 15800,
+      "bytes": 269015,
+      "toolCalls": 3,
+      "checksPassed": true,
+      "uploadMs": 2536
+    },
+    {
+      "round": 6,
+      "device": 0,
+      "listMs": 1705,
+      "restoreMs": 930,
+      "nativeMs": 35223,
+      "bytes": 302830,
+      "toolCalls": 3,
+      "checksPassed": true,
+      "uploadMs": 2555
+    }
+  ],
+  "devices": [
+    {
+      "initialized": true,
+      "platform": "darwin",
+      "arch": "arm64"
+    },
+    {
+      "initialized": true,
+      "platform": "linux",
+      "arch": "x64"
+    }
+  ],
+  "completedAt": "2026-12-04T09:11:42.939Z",
+  "passedHandoffs": 6
+}

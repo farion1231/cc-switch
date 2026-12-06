@@ -890,6 +890,8 @@
     "s3Sync": {
       "presets": {
         "label": "服务商",
+        "gcs": "Google Cloud Storage",
+        "gcsHint": "使用互操作性 HMAC 密钥，地址 storage.googleapis.com，区域 auto。",
         "awsS3": "AWS S3",
         "awsS3Hint": "使用 IAM Access Key，需要 s3:PutObject/GetObject/HeadObject 权限。Region 示例：us-east-1, ap-northeast-1",
         "minio": "MinIO",
@@ -5811,5 +5813,25 @@
       "removeHint": "Qoder 同时只能登录一个账号，添加另一张官方卡即可切换",
       "statusLoading": "正在读取账号…"
     }
+  },
+  "sessionCloud": {
+    "title": "会话云同步",
+    "description": "在另一台电脑上查看并续接 Codex 和 Claude Code 会话。",
+    "setup": "使用设置中保存的 WebDAV 或 S3 连接与云数据加密密钥。会话可能含代码和密钥；工程文件与登录凭据不随会话传输。",
+    "enable": "启用会话同步",
+    "storage": "存储",
+    "autoUpload": "自动上传会话新版本",
+    "autoHelp": "每分钟检查一次已完成的会话。关闭后停止后台扫描和上传。",
+    "localSession": "选择本机会话",
+    "upload": "上传",
+    "refresh": "刷新云端会话",
+    "empty": "点击刷新，查看已上传的会话。",
+    "view": "查看",
+    "restore": "恢复",
+    "chooseProject": "选择本机工程目录",
+    "uploaded": "已上传，在另一台设备刷新即可看到。",
+    "restored": "已恢复为新会话，在会话列表中打开即可继续。",
+    "working": "处理中…",
+    "conflict": "存在多个版本，均已保留。"
   }
 }

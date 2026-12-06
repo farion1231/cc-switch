@@ -890,6 +890,8 @@
     "s3Sync": {
       "presets": {
         "label": "Sağlayıcı",
+        "gcs": "Google Cloud Storage",
+        "gcsHint": "Birlikte çalışabilirlik HMAC anahtarlarını, storage.googleapis.com adresini ve auto bölgesini kullanın.",
         "awsS3": "AWS S3",
         "awsS3Hint": "IAM Erişim Anahtarını s3:PutObject/GetObject/HeadObject izinleriyle kullanın. Bölge: us-east-1, ap-northeast-1 vb.",
         "minio": "MinIO",
@@ -5811,5 +5813,25 @@
       "removeHint": "Qoder aynı anda yalnızca bir hesapta oturum açabilir. Geçmek için başka bir resmi kart ekleyin",
       "statusLoading": "Hesaplar yükleniyor…"
     }
+  },
+  "sessionCloud": {
+    "title": "Oturum bulut eşitleme",
+    "description": "Codex ve Claude Code oturumlarını başka bir bilgisayarda görüntüleyin ve sürdürün.",
+    "setup": "Kayıtlı WebDAV veya S3 ayarlarını ve bulut şifreleme anahtarını kullanır. Oturumlar kod ve gizli bilgiler içerebilir. Proje dosyaları ve giriş bilgileri aktarılmaz.",
+    "enable": "Oturum eşitlemeyi etkinleştir",
+    "storage": "Depolama",
+    "autoUpload": "Yeni oturum sürümlerini otomatik yükle",
+    "autoHelp": "Tamamlanmış oturumları dakikada bir denetler. Kapatmak arka plan taramasını ve yüklemeleri durdurur.",
+    "localSession": "Yerel oturum seç",
+    "upload": "Yükle",
+    "refresh": "Bulut oturumlarını yenile",
+    "empty": "Kayıtlı oturumları görmek için yenileyin.",
+    "view": "Görüntüle",
+    "restore": "Geri yükle",
+    "chooseProject": "Yerel proje klasörünü seç",
+    "uploaded": "Yüklendi. Diğer cihazda yenileyin.",
+    "restored": "Yeni oturum olarak geri yüklendi. Devam etmek için oturum listesinden açın.",
+    "working": "İşleniyor…",
+    "conflict": "Birden fazla sürüm var; tümü korundu."
   }
 }

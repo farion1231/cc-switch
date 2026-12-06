@@ -565,6 +565,8 @@ pub struct AppSettings {
     /// 会话页搜索消息正文（默认关闭，开启后在本地建 `session-index.db` 索引）；关闭时删除索引
     #[serde(default = "default_session_content_search_enabled")]
     pub session_content_search_enabled: bool,
+    #[serde(default)]
+    pub session_cloud_sync: crate::services::session_sync::SyncOptions,
     /// Whether to show the failover toggle independently on the main page
     #[serde(default)]
     pub enable_failover_toggle: bool,
@@ -839,6 +841,7 @@ impl Default for AppSettings {
             usage_dashboard_refresh_interval_ms: None,
             usage_display: None,
             session_auto_sync_enabled: true,
+            session_cloud_sync: Default::default(),
             session_content_search_enabled: false,
             enable_failover_toggle: false,
             show_profile_switcher: false,
@@ -1683,6 +1686,13 @@ pub fn update_s3_sync_status(status: WebDavSyncStatus) -> Result<(), AppError> {
             s3.status = status;
         }
     })
+}
+
+/// Session publishing has its own opt-in settings, independent of usage scanning.
+pub fn set_session_cloud_sync(
+    options: crate::services::session_sync::SyncOptions,
+) -> Result<(), AppError> {
+    mutate_settings(|settings| settings.session_cloud_sync = options)
 }
 
 #[cfg(test)]

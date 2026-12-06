@@ -1,0 +1,98 @@
+{
+  "startedAt": "2026-12-04T09:04:13.257Z",
+  "model": "claude-sonnet-4-6",
+  "mode": "mock-model-text-only",
+  "provider": "claude",
+  "backend": "webdav",
+  "rounds": [
+    {
+      "round": 0,
+      "device": 0,
+      "nativeMs": 134,
+      "bytes": 1523,
+      "toolCalls": 0,
+      "checksPassed": false,
+      "uploadMs": 1894
+    },
+    {
+      "round": 1,
+      "device": 1,
+      "listMs": 837,
+      "restoreMs": 825,
+      "nativeMs": 309,
+      "bytes": 7128,
+      "toolCalls": 0,
+      "checksPassed": false,
+      "uploadMs": 2654
+    },
+    {
+      "round": 2,
+      "device": 0,
+      "listMs": 1740,
+      "restoreMs": 873,
+      "nativeMs": 139,
+      "bytes": 9467,
+      "toolCalls": 0,
+      "checksPassed": false,
+      "uploadMs": 2647
+    },
+    {
+      "round": 3,
+      "device": 1,
+      "listMs": 1673,
+      "restoreMs": 857,
+      "nativeMs": 202,
+      "bytes": 13689,
+      "toolCalls": 0,
+      "checksPassed": false,
+      "uploadMs": 2569
+    },
+    {
+      "round": 4,
+      "device": 0,
+      "listMs": 1725,
+      "restoreMs": 923,
+      "nativeMs": 155,
+      "bytes": 16140,
+      "toolCalls": 0,
+      "checksPassed": false,
+      "uploadMs": 2971
+    },
+    {
+      "round": 5,
+      "device": 1,
+      "listMs": 1674,
+      "restoreMs": 827,
+      "nativeMs": 181,
+      "bytes": 20516,
+      "toolCalls": 0,
+      "checksPassed": false,
+      "uploadMs": 2536
+    },
+    {
+      "round": 6,
+      "device": 0,
+      "listMs": 1687,
+      "restoreMs": 868,
+      "nativeMs": 154,
+      "bytes": 23079,
+      "toolCalls": 0,
+      "checksPassed": false,
+      "uploadMs": 2655
+    }
+  ],
+  "devices": [
+    {
+      "initialized": true,
+      "platform": "darwin",
+      "arch": "arm64"
+    },
+    {
+      "initialized": true,
+      "platform": "linux",
+      "arch": "x64"
+    }
+  ],
+  "completedAt": "2026-12-04T09:05:00.500Z",
+  "passedHandoffs": 6
+}
