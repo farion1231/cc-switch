@@ -1545,6 +1545,17 @@ async fn handle_codex_standalone_passthrough(
     let extensions = parts.extensions;
     let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
     let body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
+    if canonical_endpoint.starts_with("/images/") {
+        return super::image_route::handle(
+            &state,
+            method,
+            &endpoint_with_query(&uri, canonical_endpoint),
+            headers,
+            extensions,
+            body_bytes,
+        )
+        .await;
+    }
     let mut body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?;
 

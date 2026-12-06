@@ -89,6 +89,7 @@ jobs:
             # 同时下面还会扫描 PR diff 中新增/修改的 target_os = "macos" / objc2，兜底新文件。
             # 未命中时，普通 PR 在 macOS 上仅跑 cargo check --all-targets 守住编译，main/定时/手动或打 full-ci/test:macos 标签时跑全量。
             macos_full:
+              - "src-tauri/src/proxy/image_route/**"
               - "src-tauri/src/agy_config.rs"
               - "src-tauri/src/auto_launch.rs"
               - "src-tauri/src/claude_desktop_config.rs"

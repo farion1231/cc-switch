@@ -90,7 +90,6 @@ pub use claude::{
     ClaudeAdapter,
 };
 pub(crate) use codex::has_explicit_codex_third_party_upstream;
-pub use codex::CodexAdapter;
 pub use codex::{
     apply_codex_chat_upstream_model, apply_codex_upstream_model, codex_provider_upstream_model,
     codex_stack_upstream_rejects_web_search, inject_codex_chat_prompt_cache_key,
@@ -100,6 +99,7 @@ pub use codex::{
     should_convert_codex_responses_to_anthropic, should_convert_codex_responses_to_chat,
     strip_codex_hosted_web_search, strip_codex_openai_only_request_fields,
 };
+pub use codex::{codex_provider_uses_anthropic, CodexAdapter};
 pub use gemini::GeminiAdapter;
 
 /// 供应商类型枚举
