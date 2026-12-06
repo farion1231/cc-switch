@@ -358,7 +358,8 @@ async fn content_addressed_publish_and_restore_work_without_conditional_put() {
         .await
         .unwrap();
     let remote = download(&storage, &meta).await.unwrap();
-    let project = temp.path().join("project");
+    // Exercise JSON path escaping on Unix as well as Windows.
+    let project = temp.path().join(r"project\workspace");
     std::fs::create_dir_all(&project).unwrap();
     let restored = archive::restore_into(
         remote,
@@ -368,9 +369,16 @@ async fn content_addressed_publish_and_restore_work_without_conditional_put() {
     )
     .unwrap();
     let text = std::fs::read_to_string(restored).unwrap();
-    assert!(text.contains("Remember this task"));
-    assert!(text.contains("destination"));
-    assert!(text.contains(project.to_str().unwrap()));
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(records[0]["payload"]["cwd"], project.to_str().unwrap());
+    assert_eq!(records[0]["payload"]["model_provider"], "destination");
+    assert_eq!(
+        records[1]["payload"]["content"][0]["text"],
+        "Remember this task"
+    );
     assert_ne!(text, original);
     let writes = writes.lock().await;
     assert!(writes[0].contains("objects/codex/"));
