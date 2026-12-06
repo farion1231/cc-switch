@@ -15,19 +15,14 @@ pub(crate) struct OmoNativeStateService;
 
 impl OmoNativeStateService {
     pub(crate) fn current(state: &AppState) -> Result<OmoNativeCurrentState, AppError> {
-        let _guard = futures::executor::block_on(
-            state
-                .proxy_service
-                .lock_switch_for_app("omo-native"),
-        );
+        let _guard =
+            futures::executor::block_on(state.proxy_service.lock_switch_for_app("omo-native"));
         let native = crate::omo_native_config::read_omo_native_providers()?;
         let enabled_provider_ids = native.keys().cloned().collect();
         let default_provider_id = match crate::omo_native_config::read_omo_native_defaults() {
             Ok(defaults) => defaults.default_provider,
             Err(error) => {
-                log::warn!(
-                    "Failed to read OmO Native default provider for advisory UI: {error}"
-                );
+                log::warn!("Failed to read OmO Native default provider for advisory UI: {error}");
                 None
             }
         };

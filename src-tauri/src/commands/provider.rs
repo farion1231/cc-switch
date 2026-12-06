@@ -270,9 +270,7 @@ pub async fn switch_provider(
 
 fn import_default_config_internal(state: &AppState, app_type: AppType) -> Result<bool, AppError> {
     if app_type == AppType::OmoNative {
-        return Ok(
-            crate::services::provider::import_omo_native_providers_from_live(state)? > 0,
-        );
+        return Ok(crate::services::provider::import_omo_native_providers_from_live(state)? > 0);
     }
 
     if matches!(app_type, AppType::GrokBuild) {

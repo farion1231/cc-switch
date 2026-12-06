@@ -274,15 +274,30 @@ impl ApiFormat {
             (AppType::OpenCode, OpenAiResponses) => Some("@ai-sdk/openai"),
             (AppType::OpenCode, GeminiNative) => Some("@ai-sdk/google"),
             (
-                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::OmoNative | AppType::Mcode | AppType::Dsh,
+                AppType::OpenClaw
+                | AppType::Pi
+                | AppType::Omp
+                | AppType::OmoNative
+                | AppType::Mcode
+                | AppType::Dsh,
                 Anthropic,
             ) => Some("anthropic-messages"),
             (
-                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::OmoNative | AppType::Mcode | AppType::Dsh,
+                AppType::OpenClaw
+                | AppType::Pi
+                | AppType::Omp
+                | AppType::OmoNative
+                | AppType::Mcode
+                | AppType::Dsh,
                 OpenAiChat,
             ) => Some("openai-completions"),
             (
-                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::OmoNative | AppType::Mcode | AppType::Dsh,
+                AppType::OpenClaw
+                | AppType::Pi
+                | AppType::Omp
+                | AppType::OmoNative
+                | AppType::Mcode
+                | AppType::Dsh,
                 OpenAiResponses,
             ) => Some("openai-responses"),
             (AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::OmoNative, GeminiNative) => {

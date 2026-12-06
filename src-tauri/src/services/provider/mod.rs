@@ -23,8 +23,8 @@ pub(crate) mod grok_direct;
 mod grok_editor;
 pub(crate) mod icon;
 mod live;
-mod omp;
 mod omo_native;
+mod omp;
 #[cfg(test)]
 mod opencode_tests;
 mod pi;

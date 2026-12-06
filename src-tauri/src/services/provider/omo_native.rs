@@ -9,11 +9,8 @@ use serde_json::Value;
 const OMO_NATIVE_APP: &str = "omo-native";
 
 pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppError> {
-    let _guard = futures::executor::block_on(
-        state
-            .proxy_service
-            .lock_switch_for_app(OMO_NATIVE_APP),
-    );
+    let _guard =
+        futures::executor::block_on(state.proxy_service.lock_switch_for_app(OMO_NATIVE_APP));
     match crate::omo_native_config::read_omo_native_providers() {
         Ok(native) => {
             if let Err(error) = sync_native_locked(state, &native) {
@@ -28,11 +25,8 @@ pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppEr
 }
 
 pub(super) fn import_from_live(state: &AppState) -> Result<usize, AppError> {
-    let _guard = futures::executor::block_on(
-        state
-            .proxy_service
-            .lock_switch_for_app(OMO_NATIVE_APP),
-    );
+    let _guard =
+        futures::executor::block_on(state.proxy_service.lock_switch_for_app(OMO_NATIVE_APP));
     let native = crate::omo_native_config::read_omo_native_providers()?;
     sync_native_locked(state, &native)
 }
@@ -43,11 +37,8 @@ pub(super) fn add(
     add_to_live: bool,
 ) -> Result<bool, AppError> {
     let app_type = AppType::OmoNative;
-    let _guard = futures::executor::block_on(
-        state
-            .proxy_service
-            .lock_switch_for_app(app_type.as_str()),
-    );
+    let _guard =
+        futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
     prepare(&mut provider)?;
     if state
         .db
@@ -96,11 +87,8 @@ pub(super) fn update(
     mut provider: Provider,
 ) -> Result<bool, AppError> {
     let app_type = AppType::OmoNative;
-    let _guard = futures::executor::block_on(
-        state
-            .proxy_service
-            .lock_switch_for_app(app_type.as_str()),
-    );
+    let _guard =
+        futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
     let original_id = original_id.unwrap_or(&provider.id).to_string();
     if original_id != provider.id {
         return Err(AppError::InvalidInput(
@@ -144,11 +132,8 @@ pub(super) fn update(
 
 pub(super) fn delete(state: &AppState, id: &str) -> Result<(), AppError> {
     let app_type = AppType::OmoNative;
-    let _guard = futures::executor::block_on(
-        state
-            .proxy_service
-            .lock_switch_for_app(app_type.as_str()),
-    );
+    let _guard =
+        futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
     if state.db.get_provider_by_id(id, &app_type)?.is_none() {
         return Ok(());
     }
@@ -170,11 +155,8 @@ pub(super) fn delete(state: &AppState, id: &str) -> Result<(), AppError> {
 
 pub(super) fn remove(state: &AppState, id: &str) -> Result<(), AppError> {
     let app_type = AppType::OmoNative;
-    let _guard = futures::executor::block_on(
-        state
-            .proxy_service
-            .lock_switch_for_app(app_type.as_str()),
-    );
+    let _guard =
+        futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
     let provider = state
         .db
         .get_provider_by_id(id, &app_type)?
@@ -199,11 +181,8 @@ pub(super) fn remove(state: &AppState, id: &str) -> Result<(), AppError> {
 
 pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppError> {
     let app_type = AppType::OmoNative;
-    let _guard = futures::executor::block_on(
-        state
-            .proxy_service
-            .lock_switch_for_app(app_type.as_str()),
-    );
+    let _guard =
+        futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
     let provider = state
         .db
         .get_provider_by_id(id, &app_type)?
@@ -239,7 +218,8 @@ fn sync_native_locked(
         let previous_name = provider.name.clone();
         let previous_config = provider.settings_config.clone();
         merge_native_config(&mut provider, config.clone());
-        if !is_new && provider.name == previous_name && provider.settings_config == previous_config {
+        if !is_new && provider.name == previous_name && provider.settings_config == previous_config
+        {
             continue;
         }
         state.db.save_provider(&app_type, &provider)?;
@@ -294,6 +274,9 @@ fn preserve_api_key(previous: &Value, replacement: &mut Value) {
         return;
     };
     if let Some(replacement) = replacement.as_object_mut() {
-        replacement.insert("apiKey".to_string(), Value::String(previous_key.to_string()));
+        replacement.insert(
+            "apiKey".to_string(),
+            Value::String(previous_key.to_string()),
+        );
     }
 }

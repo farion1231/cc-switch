@@ -155,7 +155,8 @@ pub(crate) fn insert_omo_native_provider(
     let _guard = lock_native_files();
     let models_path = get_omo_native_models_path()?;
     let auth_path = get_omo_native_auth_path()?;
-    let (mut models, models_revision) = read_document_with_revision(&models_path, "OmO Native models")?;
+    let (mut models, models_revision) =
+        read_document_with_revision(&models_path, "OmO Native models")?;
     let (mut auth, auth_revision, auth_original) =
         read_document_with_raw(&auth_path, "OmO Native auth")?;
     auth_entries(&auth, &auth_path)?;
@@ -201,7 +202,8 @@ pub(crate) fn replace_omo_native_provider(
     let _guard = lock_native_files();
     let models_path = get_omo_native_models_path()?;
     let auth_path = get_omo_native_auth_path()?;
-    let (mut models, models_revision) = read_document_with_revision(&models_path, "OmO Native models")?;
+    let (mut models, models_revision) =
+        read_document_with_revision(&models_path, "OmO Native models")?;
     let (mut auth, auth_revision, auth_original) =
         read_document_with_raw(&auth_path, "OmO Native auth")?;
     auth_entries(&auth, &auth_path)?;
@@ -225,8 +227,7 @@ pub(crate) fn replace_omo_native_provider(
 
     let mut clean_replacement = replacement.clone();
     let key = take_api_key(&mut clean_replacement)?;
-    providers_mut(&mut models, &models_path)?
-        .insert(provider_id.to_string(), clean_replacement);
+    providers_mut(&mut models, &models_path)?.insert(provider_id.to_string(), clean_replacement);
     let auth_changed = set_api_key(&mut auth, &auth_path, provider_id, key.as_deref())?;
     write_documents(
         &models_path,
@@ -248,7 +249,8 @@ fn remove_omo_native_provider_inner(
     let _guard = lock_native_files();
     let models_path = get_omo_native_models_path()?;
     let auth_path = get_omo_native_auth_path()?;
-    let (mut models, models_revision) = read_document_with_revision(&models_path, "OmO Native models")?;
+    let (mut models, models_revision) =
+        read_document_with_revision(&models_path, "OmO Native models")?;
     let (mut auth, auth_revision, auth_original) =
         read_document_with_raw(&auth_path, "OmO Native auth")?;
     let Some(current_native) = providers(&models, &models_path)?.get(provider_id).cloned() else {
@@ -277,9 +279,7 @@ fn remove_omo_native_provider_inner(
     Ok(Some(removed))
 }
 
-pub(crate) fn remove_omo_native_provider(
-    provider_id: &str,
-) -> Result<Option<Value>, AppError> {
+pub(crate) fn remove_omo_native_provider(provider_id: &str) -> Result<Option<Value>, AppError> {
     remove_omo_native_provider_inner(provider_id, None)
 }
 
@@ -298,15 +298,13 @@ pub(crate) fn restore_omo_native_provider_if_missing(
     let _guard = lock_native_files();
     let models_path = get_omo_native_models_path()?;
     let auth_path = get_omo_native_auth_path()?;
-    let (mut models, models_revision) = read_document_with_revision(&models_path, "OmO Native models")?;
+    let (mut models, models_revision) =
+        read_document_with_revision(&models_path, "OmO Native models")?;
     let (mut auth, auth_revision, auth_original) =
         read_document_with_raw(&auth_path, "OmO Native auth")?;
     let auth_map = auth_entries(&auth, &auth_path)?;
     if let Some(current) = providers(&models, &models_path)?.get(provider_id) {
-        let current = add_api_key(
-            current.clone(),
-            api_key(auth_map.get(provider_id)),
-        );
+        let current = add_api_key(current.clone(), api_key(auth_map.get(provider_id)));
         return if &current == config {
             Ok(())
         } else {
@@ -348,7 +346,10 @@ pub(crate) fn validate_provider_node(provider_id: &str, config: &Value) -> Resul
     let object = config.as_object().ok_or_else(|| {
         AppError::InvalidInput("OmO Native provider configuration must be an object".to_string())
     })?;
-    if object.get("apiKey").is_some_and(|key| !key.is_string() && !key.is_null()) {
+    if object
+        .get("apiKey")
+        .is_some_and(|key| !key.is_string() && !key.is_null())
+    {
         return Err(AppError::InvalidInput(
             "OmO Native provider apiKey must be a string".to_string(),
         ));
@@ -591,7 +592,8 @@ fn read_file(path: &Path, label: &str) -> std::io::Result<Vec<u8>> {
         ));
     }
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(MAX_NATIVE_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    file.take(MAX_NATIVE_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_NATIVE_FILE_BYTES {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -608,7 +610,9 @@ fn write_documents(
     auth: Option<(&Path, &Value, &str, Option<&[u8]>)>,
 ) -> Result<(), AppError> {
     let models_bytes = serialize_document(models)?;
-    let auth_bytes = auth.map(|(_, document, _, _)| serialize_document(document)).transpose()?;
+    let auth_bytes = auth
+        .map(|(_, document, _, _)| serialize_document(document))
+        .transpose()?;
     ensure_private_parent(models_path)?;
     if let Some((auth_path, _, expected_auth_revision, _)) = auth {
         ensure_revision(auth_path, expected_auth_revision, "OmO Native auth")?;
@@ -625,11 +629,9 @@ fn write_documents(
         let auth_revision_after_write = revision(auth_bytes);
         if let Err(models_error) = atomic_write_private(models_path, &models_bytes) {
             if revision(auth_bytes) != expected_auth_revision {
-                if let Err(rollback_error) = rollback_auth(
-                    auth_path,
-                    auth_original,
-                    &auth_revision_after_write,
-                ) {
+                if let Err(rollback_error) =
+                    rollback_auth(auth_path, auth_original, &auth_revision_after_write)
+                {
                     return Err(AppError::Config(format!(
                         "failed to write OmO Native models: {models_error}; auth rollback failed: {rollback_error}"
                     )));
@@ -640,12 +642,13 @@ fn write_documents(
         return Ok(());
     }
 
-    atomic_write_private(models_path, &models_bytes).map_err(|error| AppError::io(models_path, error))
+    atomic_write_private(models_path, &models_bytes)
+        .map_err(|error| AppError::io(models_path, error))
 }
 
 fn serialize_document(document: &Value) -> Result<Vec<u8>, AppError> {
-    let mut bytes = serde_json::to_vec_pretty(document)
-        .map_err(|source| AppError::JsonSerialize { source })?;
+    let mut bytes =
+        serde_json::to_vec_pretty(document).map_err(|source| AppError::JsonSerialize { source })?;
     bytes.push(b'\n');
     Ok(bytes)
 }
@@ -742,7 +745,9 @@ pub(crate) mod test_support {
                 "cc-switch-omo-native-test-{}",
                 uuid::Uuid::new_v4()
             ));
-            let mut slot = TEST_AGENT_DIR.lock().expect("lock OmO Native test directory");
+            let mut slot = TEST_AGENT_DIR
+                .lock()
+                .expect("lock OmO Native test directory");
             let previous = slot.replace(path.clone());
             std::fs::create_dir_all(&path).expect("create OmO Native test directory");
             Self { previous }
@@ -751,7 +756,9 @@ pub(crate) mod test_support {
 
     impl Drop for TestAgentDir {
         fn drop(&mut self) {
-            let mut slot = TEST_AGENT_DIR.lock().expect("lock OmO Native test directory");
+            let mut slot = TEST_AGENT_DIR
+                .lock()
+                .expect("lock OmO Native test directory");
             if let Some(path) = slot.as_ref() {
                 let _ = std::fs::remove_dir_all(path);
             }
@@ -785,8 +792,7 @@ mod tests {
             br#"{"oauth-account":{"type":"oauth","access":"keep-me"}}"#,
         )
         .unwrap();
-        let settings_bytes: &[u8] =
-            br#"{ // OmO Native settings remain user-managed.
+        let settings_bytes: &[u8] = br#"{ // OmO Native settings remain user-managed.
               "defaultProvider":"gateway",
               "defaultModel":"gateway/model-a"
             }"#;
@@ -815,7 +821,10 @@ mod tests {
         assert_eq!(auth["gateway"]["type"], "api_key");
         assert_eq!(auth["gateway"]["key"], "secret-key");
         assert_eq!(
-            read_omo_native_defaults().unwrap().default_provider.as_deref(),
+            read_omo_native_defaults()
+                .unwrap()
+                .default_provider
+                .as_deref(),
             Some("gateway")
         );
         assert_eq!(
@@ -823,7 +832,10 @@ mod tests {
             Some(provider.clone())
         );
 
-        assert_eq!(remove_omo_native_provider("gateway").unwrap(), Some(provider));
+        assert_eq!(
+            remove_omo_native_provider("gateway").unwrap(),
+            Some(provider)
+        );
         let auth: Value = json5::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
         assert_eq!(auth["oauth-account"]["access"], "keep-me");
         assert!(auth.get("gateway").is_none());

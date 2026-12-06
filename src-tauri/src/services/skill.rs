@@ -849,7 +849,9 @@ impl SkillService {
             AppType::Hermes => crate::hermes_config::get_hermes_dir().join("skills"),
             AppType::Pi => crate::pi_config::get_pi_agent_dir()?.join("skills"),
             AppType::Omp => crate::omp_config::get_omp_agent_dir()?.join("skills"),
-            AppType::OmoNative => crate::omo_native_config::get_omo_native_agent_dir()?.join("skills"),
+            AppType::OmoNative => {
+                crate::omo_native_config::get_omo_native_agent_dir()?.join("skills")
+            },
             AppType::Agy => crate::agy_config::customizations_dir().join("skills"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),
         })
