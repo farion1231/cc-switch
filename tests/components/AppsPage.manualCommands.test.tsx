@@ -19,6 +19,13 @@ const mocks = vi.hoisted(() => ({
     exists: true,
     path: "/home/me/.workbuddy",
   })),
+  getAgyDesktopStatus: vi.fn(async () => ({
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+    dataDirExists: false,
+  })),
   probeToolInstallations: vi.fn(),
   listToolInstallations: vi.fn(),
   runToolLifecycleAction: vi.fn(),
@@ -28,11 +35,21 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
-  settings: {} as { visibleApps?: undefined; appOrder?: string[] },
+  settings: {} as {
+    visibleApps?: Record<string, boolean>;
+    appOrder?: string[];
+  },
   updateSettings: vi.fn(),
   autoSaveSettings: vi.fn(async () => null),
   dragEndHandlers: [] as ((event: DragEndEvent) => void)[],
   desktopStatus: { supported: true, installed: true, configured: true },
+  agyDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+    dataDirExists: false,
+  },
 }));
 
 vi.mock("@/lib/api", () => ({ settingsApi: mocks }));
@@ -250,9 +267,13 @@ describe("AppsPage manual install and uninstall commands", () => {
         screen.queryByRole("option", { name: "Homebrew (formula)" }),
       ).not.toBeInTheDocument();
       await user.click(await screen.findByRole("option", { name: "pnpm" }));
-      expect(dialog.getAllByRole("listitem")).toHaveLength(2);
+      expect(dialog.getAllByRole("listitem")).toHaveLength(3);
       expect(
         dialog.getByText("pnpm remove -g opencode-ai"),
+      ).toBeInTheDocument();
+      // OpenCode 2 is a separate package.
+      expect(
+        dialog.getByText("pnpm remove -g @opencode/cli"),
       ).toBeInTheDocument();
       expect(dialog.getByText("pnpm remove -g openclaw")).toBeInTheDocument();
       expect(dialog.queryByText("Codex")).not.toBeInTheDocument();
@@ -264,6 +285,9 @@ describe("AppsPage manual install and uninstall commands", () => {
       ).toBeInTheDocument();
       expect(
         dialog.queryByText("bun remove -g opencode-ai"),
+      ).not.toBeInTheDocument();
+      expect(
+        dialog.queryByText("bun remove -g @opencode/cli"),
       ).not.toBeInTheDocument();
       expect(
         dialog.getByText("settings.manualUninstallOpenClawHint"),

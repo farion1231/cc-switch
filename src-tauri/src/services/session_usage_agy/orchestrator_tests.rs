@@ -78,7 +78,7 @@ fn hydrogen_orchestrator_native_display_is_priced_without_losing_provenance() {
         import_records(&db, "session", &rows, Some(&source)).unwrap(),
         (2, 0)
     );
-    assert_price(&db, 1, "gemini-4-carbon", mode, "3.1");
+    assert_price(&db, 1, "gemini-4-carbon", mode, "6.2");
     assert_price(&db, 3, "gemini-4-hydrogen-orchestrator", mode, "2.325");
     assert_eq!(
         import_records(&db, "session", &rows, Some(&source)).unwrap(),
@@ -122,9 +122,9 @@ fn orchestrator_splits_native_generations_and_preserves_request_mode() {
             import_records(&db, "session", &rows, Some(&source)).unwrap(),
             (3, 0)
         );
-        assert_price(&db, 1, expected, mode, "3.1");
+        assert_price(&db, 1, expected, mode, "6.2");
         assert_price(&db, 3, "gemini-4-hydrogen", mode, "2.325");
-        assert_price(&db, 5, "gemini-4-carbon-high", "gemini-4-carbon-high", "2");
+        assert_price(&db, 5, "gemini-4-carbon-high", "gemini-4-carbon-high", "4");
         assert_eq!(
             import_records(&db, "session", &rows, Some(&source)).unwrap(),
             (0, 3)
@@ -171,7 +171,7 @@ fn orchestrator_requires_native_evidence_and_keeps_recovered_models_on_read_fail
         import_records(&db, "session", &rows, Some(&source)).unwrap(),
         (2, 0)
     );
-    assert_price(&db, 1, "gemini-4-carbon", mode, "3.1");
+    assert_price(&db, 1, "gemini-4-carbon", mode, "6.2");
     assert_price(&db, 3, "gemini-4-hydrogen", mode, "2.325");
 
     native.execute_batch("DROP TABLE gen_metadata").unwrap();
@@ -182,7 +182,7 @@ fn orchestrator_requires_native_evidence_and_keeps_recovered_models_on_read_fail
         import_records(&db, "session", &rows, Some(&source)).unwrap(),
         (1, 1)
     );
-    assert_price(&db, 1, "gemini-4-carbon", mode, "5.1");
+    assert_price(&db, 1, "gemini-4-carbon", mode, "10.2");
     assert_price(&db, 3, "gemini-4-hydrogen", mode, "2.325");
     db.conn
         .lock()
@@ -242,7 +242,7 @@ fn orchestrator_backfills_timed_history_after_parser_upgrade_once() {
     }
     let result = sync_agy_usage_from_files(&db, files()).unwrap();
     assert_eq!((result.imported, result.skipped), (2, 0));
-    assert_price(&db, 1, "gemini-4-carbon", mode, "3.1");
+    assert_price(&db, 1, "gemini-4-carbon", mode, "6.2");
     assert_price(&db, 3, "gemini-4-hydrogen", mode, "2.325");
     let result = sync_agy_usage_from_files(&db, files()).unwrap();
     assert_eq!((result.imported, result.skipped), (0, 0));
@@ -340,7 +340,7 @@ fn cli_orchestrator_worker_alias_attributes_to_hydrogen_with_or_without_native_d
         import_records(&db, "session", &rows, Some(&source)).unwrap(),
         (3, 0)
     );
-    assert_price(&db, 1, "gemini-4-carbon", "gemini-pro-orchestrator", "3.1");
+    assert_price(&db, 1, "gemini-4-carbon", "gemini-pro-orchestrator", "6.2");
     assert_price(
         &db,
         3,
@@ -441,7 +441,7 @@ fn cli_orchestrator_worker_history_reattributes_after_v2_cursor_upgrade_once() {
 
     let result = sync_agy_usage_from_files(&db, files()).unwrap();
     assert_eq!((result.imported, result.skipped), (1, 1));
-    assert_price(&db, 1, "gemini-4-carbon", "gemini-pro-orchestrator", "3.1");
+    assert_price(&db, 1, "gemini-4-carbon", "gemini-pro-orchestrator", "6.2");
     assert_price(
         &db,
         3,
@@ -570,7 +570,7 @@ fn cli_worker_does_not_inherit_stale_direct_hydrogen_selection_across_rewind() {
         import_records(&db_mixed, "session", &rows(mode), Some(&source)).unwrap(),
         (2, 0)
     );
-    assert_price(&db_mixed, 1, "gemini-4-carbon", mode, "3.1");
+    assert_price(&db_mixed, 1, "gemini-4-carbon", mode, "6.2");
     assert_price(
         &db_mixed,
         3,
@@ -628,13 +628,13 @@ fn orchestrator_neon_and_g1_pro_aliases_attribute_and_reparse_after_v3_cursor() 
             "Orchestrator (Argon)",
             "gemini-pro-orchestrator-g1-pro",
             "gemini-4-argon",
-            "3.1",
+            "6.2",
         ),
         (
             "gemini-pro-orchestrator-g1-pro",
             "gemini-pro-orchestrator-g1-pro",
             "gemini-4-argon",
-            "3.1",
+            "6.2",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();

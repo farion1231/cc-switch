@@ -1554,6 +1554,10 @@ fn is_supported_platform() -> bool {
 
 #[allow(clippy::needless_return)]
 fn current_platform_paths() -> Result<ClaudeDesktopPaths, AppError> {
+    if let Some(override_dir) = crate::settings::get_override_dir(&AppType::ClaudeDesktop) {
+        return Ok(paths_from_override(&override_dir));
+    }
+
     #[cfg(target_os = "macos")]
     {
         return Ok(macos_paths_from_home(&get_home_dir()));
@@ -1580,11 +1584,11 @@ fn current_platform_paths() -> Result<ClaudeDesktopPaths, AppError> {
 /// installed natively uses the host's ~/.config by default, which must be
 /// exposed through the Flatpak filesystem permissions.
 ///
-/// This is intentionally the host *default* configuration directory. We do
-/// not expose a directory override or attempt to recover a host-custom
+/// For the default path, we do not attempt to recover a host-custom
 /// XDG_CONFIG_HOME: Flatpak replaces that variable with its private path, so
 /// its original host value is not available reliably from the sandbox. Users
-/// with a custom host XDG_CONFIG_HOME should run the native CC Switch package.
+/// with a custom host XDG_CONFIG_HOME can set `claudeDesktopConfigDir` in
+/// Settings → App Config or run the native CC Switch package.
 #[cfg(target_os = "linux")]
 fn linux_config_dir() -> PathBuf {
     let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
@@ -1679,6 +1683,57 @@ fn paths_from_dirs(normal_dir: PathBuf, threep_dir: PathBuf) -> ClaudeDesktopPat
         meta_path,
         device: DeviceStore::for_device(),
     }
+}
+
+/// 根据用户在设置里指定的目录推导 Claude Desktop 的 normal / 3p 目录：
+/// - 指向 `.../Claude-3p/configLibrary`（或任意 `.../configLibrary`）：`threep_dir` 为其父目录
+/// - 指向 `.../Claude-3p`（末尾含 `-3p`）：`threep_dir` 为该目录本身
+/// - 指向 `.../Claude...`（末级目录名以 `Claude` 开头）：`normal_dir` 为该目录，`threep_dir` 为同级 `<name>-3p`
+/// - 其他路径（如 `~/.config` 或自定义根目录）：视为上级目录，拼接 `Claude` 与 `Claude-3p`
+fn paths_from_override(override_dir: &Path) -> ClaudeDesktopPaths {
+    let file_name = override_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+
+    let normal_from_threep = |threep_dir: &Path| -> PathBuf {
+        let threep_name = threep_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let normal_name = threep_name
+            .strip_suffix("-3p")
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Claude");
+        match threep_dir.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(normal_name),
+            _ => PathBuf::from(normal_name),
+        }
+    };
+
+    let (normal_dir, threep_dir) = if file_name == CONFIG_LIBRARY_DIR {
+        if let Some(threep_dir) = override_dir
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            (normal_from_threep(threep_dir), threep_dir.to_path_buf())
+        } else {
+            (override_dir.join("Claude"), override_dir.join("Claude-3p"))
+        }
+    } else if file_name.ends_with("-3p") {
+        (normal_from_threep(override_dir), override_dir.to_path_buf())
+    } else if file_name.starts_with("Claude") {
+        let threep_name = format!("{file_name}-3p");
+        let threep_dir = match override_dir.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(&threep_name),
+            _ => PathBuf::from(&threep_name),
+        };
+        (override_dir.to_path_buf(), threep_dir)
+    } else {
+        (override_dir.join("Claude"), override_dir.join("Claude-3p"))
+    };
+
+    paths_from_dirs(normal_dir, threep_dir)
 }
 
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
@@ -3229,5 +3284,89 @@ mod tests {
             None,
         );
         assert!(!is_compatible_direct_provider(&missing_bearer));
+    }
+
+    #[test]
+    fn paths_from_override_handles_config_library_threep_claude_and_parent_dirs() {
+        let base = PathBuf::from("/custom/base");
+
+        let from_library = paths_from_override(&base.join("Claude-3p").join("configLibrary"));
+        assert_eq!(
+            from_library.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_library.threep_config_path,
+            base.join("Claude-3p").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_library.config_library_path,
+            base.join("Claude-3p").join(CONFIG_LIBRARY_DIR)
+        );
+
+        let from_library_non_3p =
+            paths_from_override(&base.join("CustomApp").join("configLibrary"));
+        assert_eq!(
+            from_library_non_3p.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_library_non_3p.threep_config_path,
+            base.join("CustomApp").join(CONFIG_FILE)
+        );
+
+        let from_threep = paths_from_override(&base.join("Claude-3p"));
+        assert_eq!(
+            from_threep.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_threep.threep_config_path,
+            base.join("Claude-3p").join(CONFIG_FILE)
+        );
+
+        let from_claude = paths_from_override(&base.join("Claude-dev"));
+        assert_eq!(
+            from_claude.normal_config_path,
+            base.join("Claude-dev").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_claude.threep_config_path,
+            base.join("Claude-dev-3p").join(CONFIG_FILE)
+        );
+
+        let from_parent = paths_from_override(&base);
+        assert_eq!(
+            from_parent.normal_config_path,
+            base.join("Claude").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_parent.threep_config_path,
+            base.join("Claude-3p").join(CONFIG_FILE)
+        );
+        assert_eq!(
+            from_parent.config_library_path,
+            base.join("Claude-3p").join(CONFIG_LIBRARY_DIR)
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn get_config_library_path_honors_override_dir() {
+        let dir = TempDir::new().expect("tempdir");
+        let _home = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+        let custom_root = dir.path().join("custom-desktop");
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.claude_desktop_config_dir = Some(custom_root.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).expect("save override");
+
+        let resolved = get_config_library_path().expect("resolved path");
+        assert_eq!(
+            resolved,
+            custom_root.join("Claude-3p").join(CONFIG_LIBRARY_DIR)
+        );
+
+        crate::settings::update_settings(prev).expect("restore settings");
     }
 }
