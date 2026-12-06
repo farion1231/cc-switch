@@ -110,8 +110,8 @@ Kimi K3.1 Pro — самая мощная на сегодня открытая �
 </tr>
 
 <tr>
-<td width="180"><a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
-<td>Благодарим SudoCode за спонсорство этого проекта! SudoCode даёт Claude Code и Codex единую точку доступа к API — один ключ работает в обоих инструментах. В консоли видны расход токенов и стоимость каждого запроса с разбивкой по моделям, так что все траты всегда на виду. SudoCode предлагает пользователям CC Switch особый бонус: зарегистрируйтесь по <a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch">этой ссылке</a> и вступите в QQ-группу 1030742788, чтобы получить дневной пропуск стоимостью 10 CNY (¥10)!</td>
+<td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
+<td>Благодарим SudoCode за спонсорство этого проекта! SudoCode даёт Claude Code и Codex единую точку доступа к API — один ключ работает в обоих инструментах. В консоли видны расход токенов и стоимость каждого запроса с разбивкой по моделям, так что все траты всегда на виду. SudoCode предлагает пользователям CC Switch особый бонус: зарегистрируйтесь по <a href="https://links.sudocode.chat/cc-switch-web">этой ссылке</a> и вступите в QQ-группу 1030742788, чтобы получить дневной пропуск стоимостью 10 CNY (¥10)!</td>
 </tr>
 
 <tr>
