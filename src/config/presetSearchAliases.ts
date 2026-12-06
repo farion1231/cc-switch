@@ -3,6 +3,8 @@
  * 不参与显示。新增预设时，名字里搜不到的常用叫法加在这里。
  */
 export const PRESET_SEARCH_ALIASES: Record<string, string> = {
+  "Astron Coding Plan": "讯飞 星火 spark xfyun iflytek",
+  "Astron MaaS": "讯飞 星火 星辰 spark xfyun iflytek",
   "AWS Bedrock (AKSK)": "amazon 亚马逊",
   "AWS Bedrock (API Key)": "amazon 亚马逊",
   "Azure OpenAI": "microsoft 微软 foundry",
@@ -14,6 +16,7 @@ export const PRESET_SEARCH_ALIASES: Record<string, string> = {
   DeepInfra: "deep infra",
   DeepSeek: "深度求索",
   DigitalOcean: "gradient do digital ocean",
+  Gemini: "google 谷歌",
   "Gemini Native": "google 谷歌",
   "GitHub Copilot": "copilot",
   "Hugging Face": "hf huggingface 抱抱脸",
@@ -27,9 +30,10 @@ export const PRESET_SEARCH_ALIASES: Record<string, string> = {
   "Microsoft Foundry": "azure 微软 ai foundry claude",
   MiniMax: "海螺",
   "MiniMax en": "海螺",
-  "Mistral AI": "codestral la plateforme 法国",
+  "Mistral AI": "codestral la plateforme le chat vibe 法国",
   ModelScope: "魔搭",
   "Nebius Token Factory": "ai studio nbis",
+  "OpenAI API": "chatgpt gpt platform",
   QwenCloud: "通义 阿里 qwen",
   "QwenCloud For Coding": "通义 阿里 qwen",
   "QwenCloud Token Plan": "通义 阿里 qwen",
@@ -40,6 +44,7 @@ export const PRESET_SEARCH_ALIASES: Record<string, string> = {
   "StepFun en": "阶跃星辰",
   StreamLake: "快手 万擎 vanchin kat-coder kwaikat",
   "StreamLake en": "快手 万擎 vanchin kat-coder kwaikat",
+  XingChenAGI: "TeleAI 天翼 中国电信 星辰 xing telechat",
   "Tencent Token Plan": "腾讯 混元 hunyuan",
   "Tencent Token Plan (Intl)": "腾讯 混元 hunyuan",
   "Tencent Token Plan Enterprise Lite": "腾讯 混元 hunyuan",

@@ -87,8 +87,9 @@ export function countdownStr(
   if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-  if (hours > 24) return `${Math.floor(hours / 24)}d${hours % 24}h`;
-  if (hours > 0) return `${hours}h${minutes}m`;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 24) return `${Math.floor(hours / 24)}d${pad(hours % 24)}h`;
+  if (hours > 0) return `${hours}h${pad(minutes)}m`;
   return `${minutes}m`;
 }
 
@@ -104,9 +105,12 @@ const TIER_WINDOW_ORDER: Record<string, number> = {
   seven_day_fable: 2,
   seven_day_opus: 2,
   seven_day_sonnet: 2,
+  agy_gemini_argon_weekly: 2,
   weekly_limit: 2,
   "30_day": 3,
   monthly: 3,
+  kimi_monthly_total: 3,
+  kimi_monthly_code: 3,
   credits: 3,
   premium: 3,
 };
@@ -120,7 +124,11 @@ export function tierLine(
   t: TFunction,
   tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt">,
   label: string,
-  { short, display = "left" }: { short?: string; display?: QuotaDisplay } = {},
+  {
+    short,
+    display = "left",
+    compact = false,
+  }: { short?: string; display?: QuotaDisplay; compact?: boolean } = {},
 ): QuotaLine {
   const left = Math.max(0, Math.round(100 - (tier.utilization ?? 0)));
   const used = display === "used";
@@ -135,10 +143,12 @@ export function tierLine(
     text:
       left <= 0
         ? t("quota.tierUsedUp", params)
-        : t(used ? "quota.tierUsed" : "quota.tierLeft", {
-            ...params,
-            value: shown,
-          }),
+        : compact
+          ? t("quota.tierShort", { label, value: shown })
+          : t(used ? "quota.tierUsed" : "quota.tierLeft", {
+              ...params,
+              value: shown,
+            }),
     value:
       left <= 0
         ? t("quota.usedUp")
@@ -185,7 +195,8 @@ export const RESET_EXPIRING_SOON_MS = 3 * 24 * 60 * 60 * 1000;
 /** 排在所有档位之后：卡片合并时跟在每周那档后面（「每周 64% · 重置 1 次」） */
 const RESET_CREDITS_WINDOW = UNKNOWN_WINDOW + 1;
 
-function shortDate(iso: string, locale: string): string {
+/** 「11月30日」；不是今年时带年份 */
+export function shortDate(iso: string, locale: string): string {
   const date = new Date(iso);
   const sameYear = date.getFullYear() === new Date().getFullYear();
   try {

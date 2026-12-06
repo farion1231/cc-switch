@@ -36,18 +36,22 @@ import {
   Copy,
   Download,
   GripVertical,
+  Info,
   LayoutGrid,
   Loader2,
   MoreHorizontal,
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import type { AppId } from "@/lib/api";
+import { settingsApi, type AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
-import type { ToolInstallationReport } from "@/lib/api/settings";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import type { ToolInstallationOverview } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { useSettings } from "@/hooks/useSettings";
+import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { isUpdateAvailable } from "@/lib/version";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -75,7 +79,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
-import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
+import {
+  APP_DISPLAY_NAME,
+  AppGlyph,
+  type AppGlyphBadge,
+} from "@/components/shell/AppGlyph";
 import { ToolUpgradeConfirmDialog } from "@/components/settings/ToolUpgradeConfirmDialog";
 import { ToolInstallRow } from "@/components/settings/ToolInstallRow";
 import { ToolErrorMessage } from "@/components/settings/ToolErrorMessage";
@@ -83,7 +91,8 @@ import { ToolUninstallConfirmDialog } from "./ToolUninstallConfirmDialog";
 import { ManualUninstallDialog } from "./ManualUninstallDialog";
 import {
   ENV_BADGE_CONFIG,
-  ONE_CLICK_INSTALL_COMMANDS,
+  installCommandsFor,
+  isDesktopManagedTool,
   TOOL_APP_IDS,
   TOOL_NAMES,
   toolDisplayName,
@@ -105,19 +114,37 @@ const SOURCE_LABEL: Record<string, string> = {
   pnpm: "pnpm",
   scoop: "Scoop",
   pip: "pip",
+  desktop: "OpenCode Desktop",
 };
 
-type Row = { kind: "tool"; tool: ToolName } | { kind: "desktop" };
+// WorkBuddy 是桌面应用、自己负责更新，这里和 Claude Desktop 一样只管侧栏显示
+type Row =
+  | { kind: "tool"; tool: ToolName }
+  | { kind: "desktop" }
+  | { kind: "workbuddy" }
+  | { kind: "zcode" };
 
 const ROW_BY_APP = Object.fromEntries([
   ["claude-desktop", { kind: "desktop" }],
+  ["workbuddy", { kind: "workbuddy" }],
+  ["zcode", { kind: "zcode" }],
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
 
-type RowSection = { key: string; title: string; rows: Row[] };
+type RowSection = {
+  key: "all" | "installed" | "notInstalled";
+  title: string;
+  rows: Row[];
+};
 
 const rowKey = (row: Row): AppId =>
-  row.kind === "desktop" ? "claude-desktop" : TOOL_APP_IDS[row.tool];
+  row.kind === "desktop"
+    ? "claude-desktop"
+    : row.kind === "workbuddy"
+      ? "workbuddy"
+      : row.kind === "zcode"
+        ? "zcode"
+        : TOOL_APP_IDS[row.tool];
 
 // 只上下拖，且停在本组的列表框里：列表框裁掉超出的部分，拖出去整行会看不见
 const verticalDragModifiers: Modifier[] = [
@@ -142,13 +169,15 @@ type DragHandle = {
 /** 可拖动的行把拖动把手交给里面的 `AppRow`（ToolRow 自己渲染 AppRow，不必逐层传参）。 */
 const DragHandleContext = createContext<DragHandle | null>(null);
 
-/** 本机有这个命令行应用：探到了版本、装了但跑不起来，或探测报告里有安装位置（和「卸载」出现的条件一致）。 */
+/** 本机有这个命令行应用：探到了版本、装了但跑不起来，或安装清单里有安装位置（和「卸载」出现的条件一致）。 */
 function isToolPresent(
   info: { version?: string | null; installed_but_broken?: boolean } | undefined,
-  report: ToolInstallationReport | undefined,
+  report: ToolInstallationOverview | undefined,
 ): boolean {
   return Boolean(
-    info?.version || info?.installed_but_broken || report?.installs.length,
+    info?.version ||
+      info?.installed_but_broken ||
+      (report?.installs?.length ?? 0) > 0,
   );
 }
 
@@ -174,12 +203,75 @@ function formatCheckedAt(timestamp: number, locale: string): string {
  */
 export function AppsPage() {
   const { t, i18n } = useTranslation();
-  const tools = useToolManagement();
-  const { settings, updateSettings, autoSaveSettings } = useSettings();
+  const { settings, updateSettings, autoSaveSettings } = useSettings({
+    loadDirectories: false,
+    loadMetadata: false,
+  });
+  // Qoder CLI 的国际版 / 国内版是同一个应用，这里只显示设置里选的那个版本
+  const edition = qoderEdition(settings, i18n.language);
+  const qoderTool = qoderToolId(edition);
+  const tools = useToolManagement(qoderTool);
+  const [savingEdition, setSavingEdition] = useState(false);
+  const changeQoderEdition = async (next: QoderEdition) => {
+    if (!settings || savingEdition || next === edition) return;
+    const previous = settings.qoderEdition;
+    setSavingEdition(true);
+    updateSettings({ qoderEdition: next });
+    try {
+      await autoSaveSettings({ qoderEdition: next });
+    } catch {
+      updateSettings({ qoderEdition: previous });
+    } finally {
+      setSavingEdition(false);
+    }
+  };
+  const qoderEditionSubRow = (
+    <div className="ms-9 mt-2">
+      <SegmentedControl
+        size="sm"
+        aria-label={t("qoder.edition")}
+        className="w-[260px] max-w-full [&>button]:flex-1"
+        value={edition}
+        onValueChange={(next) => void changeQoderEdition(next)}
+        items={(["global", "cn"] as const).map((value) => ({
+          value,
+          label: t(
+            value === "cn" ? "qoder.chinaEdition" : "qoder.globalEdition",
+          ),
+          disabled:
+            !settings ||
+            savingEdition ||
+            tools.busyTools.has("qoder") ||
+            tools.busyTools.has("qodercn"),
+        }))}
+      />
+    </div>
+  );
   const tableRef = useRef<HTMLDivElement>(null);
   const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
-    queryKey: ["claude-desktop-status"],
+    queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
     queryFn: () => providersApi.getClaudeDesktopStatus(),
+    staleTime: 30_000,
+  });
+  const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
+    useQuery({
+      queryKey: ["config-status", "workbuddy"],
+      queryFn: () => settingsApi.getConfigStatus("workbuddy"),
+      staleTime: 30_000,
+    });
+  // ZCode 是桌面应用，自己负责更新；用配置目录在不在判断「装没装」
+  const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
+    queryKey: ["config-status", "zcode"],
+    queryFn: () => settingsApi.getConfigStatus("zcode"),
+    staleTime: 30_000,
+  });
+  const {
+    data: agyDesktopStatus,
+    isPending: isAgyDesktopStatusPending,
+    refetch: refetchAgyDesktopStatus,
+  } = useQuery({
+    queryKey: ["agy-desktop-status"],
+    queryFn: () => settingsApi.getAgyDesktopStatus(),
     staleTime: 30_000,
   });
 
@@ -189,13 +281,42 @@ export function AppsPage() {
     if (row.kind === "desktop") {
       return isDesktopStatusPending ? null : Boolean(desktopStatus?.installed);
     }
+    // WorkBuddy 同样没有命令可探，按配置目录（~/.workbuddy）在不在判断
+    if (row.kind === "workbuddy") {
+      return isWorkbuddyStatusPending ? null : Boolean(workbuddyStatus?.exists);
+    }
+    if (row.kind === "zcode") {
+      return isZcodeStatusPending ? null : Boolean(zcodeStatus?.exists);
+    }
     const info = tools.toolVersionByName.get(row.tool);
-    if (!info && tools.isLoadingTools) return null;
-    return isToolPresent(info, tools.installReports?.[row.tool]);
+    const report = tools.installReports?.[row.tool];
+    // 安装清单（本机定位、不跑命令，比版本探测快得多）先定分组：有安装 → 已安装；
+    // 清单为空 → 未安装（清单含登录 shell 解析到的默认入口，和版本探测看到的是同一处），
+    // 版本探到「装了但跑不起来」时再归回已安装。跑在 WSL 里的工具本机清单说明不了什么，
+    // 照旧等版本探测。
+    let cliInstalled: boolean | null;
+    if (report && !report.is_wsl) {
+      cliInstalled = report.installs.length > 0 || isToolPresent(info, report);
+    } else if (!info && tools.isLoadingTools) {
+      // 清单未回（或 WSL）：首次探测还没出结果时先不分组
+      cliInstalled = null;
+    } else {
+      cliInstalled = isToolPresent(info, report);
+    }
+    // Antigravity Desktop 挂在 Antigravity CLI 下方共用一行：只要任一端已安装就归入「已安装」
+    if (row.tool === "agy") {
+      if (cliInstalled === true) return true;
+      if (isAgyDesktopStatusPending || cliInstalled === null) return null;
+      return Boolean(agyDesktopStatus?.installed);
+    }
+    return cliInstalled;
   };
   // 两组共用一份顺序（拖动后写进设置，侧栏也按它排），每组只是按装没装过滤
   const appOrder = orderAppIds(settings?.appOrder);
-  const orderedRows = appOrder.map((app) => ROW_BY_APP[app]);
+  const orderedRows = appOrder.map(
+    (app): Row =>
+      app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app],
+  );
   const rowStates = orderedRows.map((row) => ({
     row,
     installed: rowInstalled(row),
@@ -335,8 +456,101 @@ export function AppsPage() {
     );
   };
 
-  const renderRow = (row: Row) =>
-    row.kind === "desktop" ? (
+  const agyDesktopSubRow = (
+    <div
+      data-agy-desktop-subrow
+      className={cn(
+        APP_ROW_GRID,
+        "mt-2.5 min-h-10 border-t border-border/60 pt-2.5",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-4">
+        <AppGlyph
+          app="agy"
+          size={20}
+          badge="desktop"
+          badgeClassName="bg-surface"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
+            <span className="truncate">Antigravity Desktop</span>
+          </div>
+          {agyDesktopStatus?.installPath && (
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+              <span
+                className="min-w-0 truncate font-mono"
+                title={agyDesktopStatus.installPath}
+              >
+                {agyDesktopStatus.installPath}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="text-end">
+        <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+          {isAgyDesktopStatusPending ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
+          ) : agyDesktopStatus?.supported === false ? (
+            t("appsPage.desktopUnsupported")
+          ) : agyDesktopStatus?.installed ? (
+            agyDesktopStatus.version ? (
+              <span className="font-mono text-body font-medium tabular-nums text-fg-1">
+                {agyDesktopStatus.version}
+              </span>
+            ) : (
+              t("appsPage.desktopConnected")
+            )
+          ) : (
+            t("common.notInstalled")
+          )}
+          <HelpTip title="Antigravity Desktop" align="end">
+            {t("appsPage.agyDesktopHelp")}
+          </HelpTip>
+        </span>
+      </div>
+      <div />
+      <div />
+      <div />
+    </div>
+  );
+
+  const renderRow = (row: Row, section: RowSection["key"]) =>
+    row.kind === "zcode" ? (
+      <AppRow
+        key="zcode"
+        app="zcode"
+        name={<span className="truncate">{APP_DISPLAY_NAME.zcode}</span>}
+        version={
+          <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+            {zcodeStatus?.exists
+              ? t("appsPage.desktopConnected")
+              : t("appsPage.desktopNotConnected")}
+            <HelpTip title={APP_DISPLAY_NAME.zcode} align="end">
+              {t("appsPage.zcodeHelp")}
+            </HelpTip>
+          </span>
+        }
+        visibility={visibilitySwitch("zcode")}
+      />
+    ) : row.kind === "workbuddy" ? (
+      <AppRow
+        key="workbuddy"
+        app="workbuddy"
+        name={<span className="truncate">{APP_DISPLAY_NAME.workbuddy}</span>}
+        version={
+          <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+            {workbuddyStatus?.exists
+              ? t("appsPage.desktopConnected")
+              : t("appsPage.desktopNotConnected")}
+            <HelpTip title={APP_DISPLAY_NAME.workbuddy} align="end">
+              {t("appsPage.workbuddyHelp")}
+            </HelpTip>
+          </span>
+        }
+        visibility={visibilitySwitch("workbuddy")}
+      />
+    ) : row.kind === "desktop" ? (
       <AppRow
         key="claude-desktop"
         app="claude-desktop"
@@ -359,7 +573,7 @@ export function AppsPage() {
       />
     ) : (
       <ToolRow
-        key={row.tool}
+        key={rowKey(row)}
         tool={row.tool}
         tools={tools}
         onUninstall={() => setPendingUninstall(row.tool)}
@@ -371,6 +585,14 @@ export function AppsPage() {
           }))
         }
         visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
+        subRow={
+          row.tool === qoderTool
+            ? qoderEditionSubRow
+            : row.tool === "agy" &&
+                (section !== "installed" || agyDesktopStatus?.installed)
+              ? agyDesktopSubRow
+              : undefined
+        }
       />
     );
 
@@ -385,7 +607,7 @@ export function AppsPage() {
           </HelpTip>
         }
         actions={
-          <>
+          <div data-tour="apps-actions" className="flex items-center gap-2">
             <span className="whitespace-nowrap text-caption text-fg-3">
               {lastChecked}
             </span>
@@ -415,7 +637,10 @@ export function AppsPage() {
               variant="neutral"
               size="regular"
               disabled={tools.isLoadingTools || tools.isAnyBusy}
-              onClick={() => void tools.checkForUpdates()}
+              onClick={() => {
+                void tools.checkForUpdates();
+                void refetchAgyDesktopStatus();
+              }}
             >
               <RefreshCw
                 className={cn(
@@ -474,7 +699,7 @@ export function AppsPage() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          </>
+          </div>
         }
       />
 
@@ -538,7 +763,7 @@ export function AppsPage() {
                     <div className="divide-y divide-border overflow-hidden rounded-panel border border-border bg-surface">
                       {section.rows.map((row) => (
                         <SortableAppRow key={rowKey(row)} id={rowKey(row)}>
-                          {renderRow(row)}
+                          {renderRow(row, section.key)}
                         </SortableAppRow>
                       ))}
                     </div>
@@ -546,7 +771,7 @@ export function AppsPage() {
                 </DndContext>
               ) : (
                 <div className="divide-y divide-border overflow-hidden rounded-panel border border-border bg-surface">
-                  {section.rows.map(renderRow)}
+                  {section.rows.map((row) => renderRow(row, section.key))}
                 </div>
               )}
             </section>
@@ -564,7 +789,7 @@ export function AppsPage() {
               {t("settings.oneClickInstallHint")}
             </p>
             <pre className="max-h-[50vh] overflow-auto rounded-control border border-border bg-subtle px-3 py-2.5 font-mono text-caption">
-              {ONE_CLICK_INSTALL_COMMANDS}
+              {installCommandsFor(qoderTool)}
             </pre>
           </div>
           <DialogFooter>
@@ -591,6 +816,7 @@ export function AppsPage() {
         open={showUninstallCommands}
         onOpenChange={setShowUninstallCommands}
         toolVersionByName={tools.toolVersionByName}
+        qoderTool={qoderTool}
       />
 
       {pendingUninstall && (
@@ -624,6 +850,7 @@ export function AppsPage() {
 
 function AppRow({
   app,
+  badge,
   name,
   meta,
   version,
@@ -631,8 +858,10 @@ function AppRow({
   visibility,
   menu,
   footer,
+  subRow,
 }: {
   app: AppId;
+  badge?: AppGlyphBadge;
   name: React.ReactNode;
   meta?: React.ReactNode;
   version?: React.ReactNode;
@@ -640,11 +869,16 @@ function AppRow({
   visibility: React.ReactNode;
   menu?: React.ReactNode;
   footer?: React.ReactNode;
+  subRow?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const dragHandle = useContext(DragHandleContext);
   return (
-    <div data-tool-row={app} className="group relative px-4 py-3">
+    <div
+      data-tool-row={app}
+      data-tour="apps-row"
+      className="group relative px-4 py-3"
+    >
       {dragHandle && (
         // 放在行首的内边距里，不占列宽，表头和各列照旧对齐
         <button
@@ -662,7 +896,12 @@ function AppRow({
       )}
       <div className={cn(APP_ROW_GRID, "min-h-10")}>
         <div className="flex min-w-0 items-center gap-4">
-          <AppGlyph app={app} size={20} badgeClassName="bg-surface" />
+          <AppGlyph
+            app={app}
+            size={20}
+            badge={badge}
+            badgeClassName="bg-surface"
+          />
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
               {name}
@@ -685,6 +924,7 @@ function AppRow({
         <div className="flex justify-end">{menu}</div>
       </div>
       {footer && <div className="ms-9 mt-2">{footer}</div>}
+      {subRow}
     </div>
   );
 }
@@ -704,6 +944,7 @@ function ToolRow({
   expanded,
   onToggleExpanded,
   visibility,
+  subRow,
 }: {
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
@@ -711,10 +952,11 @@ function ToolRow({
   expanded: boolean;
   onToggleExpanded: () => void;
   visibility: React.ReactNode;
+  subRow?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const info = tools.toolVersionByName.get(tool);
-  const report: ToolInstallationReport | undefined =
+  const report: ToolInstallationOverview | undefined =
     tools.installReports?.[tool];
   const defaultInstall =
     report?.installs.find((install) => install.is_path_default) ??
@@ -728,6 +970,8 @@ function ToolRow({
     (tools.isLoadingTools && !tools.toolVersionByName.has(tool));
   const isOutdated = isUpdateAvailable(info?.version, info?.latest_version);
   const nodeGap = isOutdated ? info?.update_blocked_by_node : null;
+  // OpenCode Desktop 自带的命令行随 Desktop 更新，这里不给升级，只说明一句
+  const desktopManaged = isDesktopManagedTool(tool, tools.installReports);
   const broken = Boolean(info?.installed_but_broken);
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
@@ -738,7 +982,7 @@ function ToolRow({
       ? null
       : !info?.version
         ? "install"
-        : isOutdated && !nodeGap
+        : isOutdated && !nodeGap && !desktopManaged
           ? "update"
           : null);
   const sourceLabel = defaultInstall
@@ -799,7 +1043,24 @@ function ToolRow({
   ) : null;
 
   const installHint = t(`appsPage.installHint.${tool}`, { defaultValue: "" });
-  const meta = defaultInstall ? (
+  // 执行期间副行换成进度：排队中，或已用时间 + 命令最新一行输出
+  const progress = isBusy ? tools.toolProgress.get(tool) : undefined;
+  const progressMeta =
+    progress?.stage === "queued" ? (
+      <span className="truncate">{t("appsPage.toolQueued")}</span>
+    ) : progress?.stage === "running" ? (
+      <>
+        <ElapsedTime since={progress.startedAt} />
+        {progress.line && (
+          <span className="min-w-0 truncate font-mono" title={progress.line}>
+            {progress.line}
+          </span>
+        )}
+      </>
+    ) : null;
+  const meta = progressMeta ? (
+    progressMeta
+  ) : defaultInstall ? (
     <>
       <span className="min-w-0 truncate font-mono" title={defaultInstall.path}>
         {defaultInstall.path}
@@ -828,7 +1089,7 @@ function ToolRow({
   ) : null;
 
   const wslControls =
-    info?.env_type === "wsl" ? (
+    info?.env_type === "wsl" || report?.is_wsl === true ? (
       <div className="flex items-center gap-2 text-caption text-fg-2">
         <span>Shell</span>
         <Select
@@ -890,6 +1151,14 @@ function ToolRow({
       </p>
     ) : null;
 
+  const desktopLine =
+    !isVersionLoading && isOutdated && desktopManaged ? (
+      <p className="flex items-start gap-1 text-caption text-fg-2">
+        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        {t("settings.toolUpgradeDesktopManagedDetail")}
+      </p>
+    ) : null;
+
   const conflictList =
     expanded && installs && installs.length > 1 ? (
       <div className="space-y-1.5 rounded-control bg-warning-soft p-2.5">
@@ -907,10 +1176,11 @@ function ToolRow({
     ) : null;
 
   const footer =
-    wslControls || errorLine || nodeLine || conflictList ? (
+    wslControls || errorLine || nodeLine || desktopLine || conflictList ? (
       <div className="space-y-2">
         {errorLine}
         {nodeLine}
+        {desktopLine}
         {wslControls}
         {conflictList}
       </div>
@@ -919,6 +1189,7 @@ function ToolRow({
   return (
     <AppRow
       app={TOOL_APP_IDS[tool]}
+      badge={tool === "agy" ? "terminal" : undefined}
       name={
         <>
           <span className="truncate">{toolDisplayName(tool)}</span>
@@ -965,7 +1236,32 @@ function ToolRow({
         )
       }
       footer={footer}
+      subRow={subRow}
     />
+  );
+}
+
+function formatElapsed(ms: number) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
+    : `${minutes}:${seconds}`;
+}
+
+function ElapsedTime({ since }: { since: number }) {
+  const { t } = useTranslation();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <span className="shrink-0 tabular-nums">
+      {t("appsPage.toolElapsed", { time: formatElapsed(now - since) })}
+    </span>
   );
 }
 

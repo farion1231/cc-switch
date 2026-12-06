@@ -17,12 +17,13 @@ use super::transform_codex_anthropic::{
     decode_anthropic_thinking_block, ANTHROPIC_THINKING_ENCRYPTED_PREFIX,
 };
 use super::transform_codex_chat::{
+    is_actionable_response_item, response_message_item_id_indexed,
     response_tool_call_item_from_chat_name, response_tool_call_item_id_from_chat_name,
     CodexToolContext,
 };
 use super::transform_responses::sanitize_anthropic_tool_use_input_json;
 use crate::proxy::json_canonical::canonicalize_tool_arguments_str;
-use crate::proxy::sse::{strip_sse_field, take_sse_block};
+use crate::proxy::sse::{strip_sse_field, SseBuffer};
 use bytes::Bytes;
 use futures::stream::{Stream, StreamExt};
 use serde_json::{json, Map, Value};
@@ -177,7 +178,7 @@ impl AnthropicToResponsesState {
         match block_type {
             "text" => {
                 let output_index = self.next_output_index();
-                let item_id = format!("{}_msg_{output_index}", self.response_id);
+                let item_id = response_message_item_id_indexed(&self.response_id, output_index);
                 events.push(sse::message_item_added(output_index, &item_id));
                 events.push(sse::message_content_part_added(output_index, &item_id));
                 self.blocks.insert(
@@ -446,11 +447,14 @@ impl AnthropicToResponsesState {
     /// started tool call). Used to distinguish a truncated-with-output stream (report
     /// incomplete) from one that produced nothing (report failed).
     fn has_substantive_output(&self) -> bool {
-        !self.output_items.is_empty()
+        self.output_items
+            .iter()
+            .any(|(_, item)| is_actionable_response_item(item))
             || self.blocks.values().any(|b| {
-                !b.accum.trim().is_empty()
-                    || !b.call_id.trim().is_empty()
-                    || !b.name.trim().is_empty()
+                b.kind != BlockKind::Thinking
+                    && (!b.accum.trim().is_empty()
+                        || !b.call_id.trim().is_empty()
+                        || !b.name.trim().is_empty())
             })
     }
 
@@ -481,10 +485,16 @@ impl AnthropicToResponsesState {
         let mut output = self.output_items.clone();
         output.sort_by_key(|(output_index, _)| *output_index);
         let output: Vec<Value> = output.into_iter().map(|(_, item)| item).collect();
+        let has_actionable_output = output.iter().any(is_actionable_response_item);
 
         let mut response = self.base_response(status, output);
         if let Some(reason) = incomplete_reason {
             response["incomplete_details"] = json!({ "reason": reason });
+            if !has_actionable_output {
+                events.push(sse::response_incomplete(&response));
+                self.completed = true;
+                return events;
+            }
         }
 
         events.push(sse::response_completed(&response));
@@ -713,14 +723,6 @@ pub(crate) fn responses_sse_events_from_anthropic_message(
     events
 }
 
-/// Convert the upstream Anthropic Messages SSE into the Responses SSE that Codex expects.
-#[allow(dead_code)]
-pub fn create_responses_sse_stream_from_anthropic<E: std::error::Error + Send + 'static>(
-    stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
-) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
-    create_responses_sse_stream_from_anthropic_with_context(stream, CodexToolContext::default())
-}
-
 pub(crate) fn create_responses_sse_stream_from_anthropic_with_context<
     E: std::error::Error + Send + 'static,
 >(
@@ -728,8 +730,7 @@ pub(crate) fn create_responses_sse_stream_from_anthropic_with_context<
     tool_context: CodexToolContext,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     async_stream::stream! {
-        let mut buffer = String::new();
-        let mut utf8_remainder: Vec<u8> = Vec::new();
+        let mut sse = SseBuffer::new();
         let mut state = AnthropicToResponsesState::with_tool_context(tool_context);
         let mut stream_failed = false;
 
@@ -738,14 +739,26 @@ pub(crate) fn create_responses_sse_stream_from_anthropic_with_context<
         while let Some(chunk) = stream.next().await {
             match chunk {
                 Ok(bytes) => {
-                    crate::proxy::sse::append_utf8_safe(&mut buffer, &mut utf8_remainder, &bytes);
+                    let result = sse.try_push_bytes(&bytes).and_then(|()| {
+                        if json_document_candidate(sse.pending()).is_some() {
+                            sse.check_pending_document_size()
+                        } else {
+                            Ok(())
+                        }
+                    });
+                    if let Err(error) = result {
+                        if let Some(event) = state.failed_event(error.to_string(), Some("stream_error".to_string())) {
+                            yield Ok(event);
+                        }
+                        return;
+                    }
 
                     // A few compatible gateways ignore stream:true and return one
                     // JSON document. Hold that body intact (including pretty-printed
                     // blank lines) until EOF instead of discarding it as SSE blocks.
-                    if json_document_candidate(&buffer).is_none() {
-                        while let Some(block) = take_sse_block(&mut buffer) {
-                            let (events, failed) = process_anthropic_sse_block(&mut state, &block);
+                    if json_document_candidate(sse.pending()).is_none() {
+                        while let Some(block) = sse.next_block() {
+                            let (events, failed) = process_anthropic_sse_block(&mut state, block);
                             for event in events {
                                 yield Ok(event);
                             }
@@ -776,9 +789,9 @@ pub(crate) fn create_responses_sse_stream_from_anthropic_with_context<
         // Process a final event even when the upstream omitted the trailing blank
         // line. This is common with buffering reverse proxies and must not discard
         // the last delta or terminal message_stop.
-        if !stream_failed && !buffer.trim().is_empty() {
+        if !stream_failed && !sse.pending().trim().is_empty() {
             if !state.response_started {
-                if let Some(candidate) = json_document_candidate(&buffer) {
+                if let Some(candidate) = json_document_candidate(sse.pending()) {
                     if let Ok(body) = serde_json::from_str::<Value>(candidate) {
                         for event in responses_sse_events_from_anthropic_message(
                             &body,
@@ -791,7 +804,7 @@ pub(crate) fn create_responses_sse_stream_from_anthropic_with_context<
                 }
             }
             if !state.completed {
-                let (events, failed) = process_anthropic_sse_block(&mut state, &buffer);
+                let (events, failed) = process_anthropic_sse_block(&mut state, sse.pending());
                 for event in events {
                     yield Ok(event);
                 }
@@ -837,7 +850,10 @@ mod tests {
         let upstream = stream::iter(vec![Ok::<_, std::io::Error>(Bytes::from(
             input.as_bytes().to_vec(),
         ))]);
-        let converted = create_responses_sse_stream_from_anthropic(upstream);
+        let converted = create_responses_sse_stream_from_anthropic_with_context(
+            upstream,
+            CodexToolContext::default(),
+        );
         let chunks: Vec<_> = converted.collect().await;
         chunks
             .into_iter()
@@ -1129,6 +1145,20 @@ mod tests {
         let block = decode_anthropic_thinking_block(encoded).unwrap();
         assert_eq!(block["signature"], "sig_abc");
         assert_eq!(block["thinking"], "hmm");
+    }
+
+    #[test]
+    fn empty_text_block_after_thinking_still_reports_max_tokens() {
+        let output = render_message_events(&json!({
+            "id": "msg_capped", "type": "message", "stop_reason": "max_tokens",
+            "content": [
+                {"type": "thinking", "thinking": "thinking", "signature": "sig"},
+                {"type": "text", "text": ""}
+            ]
+        }));
+        assert!(output.contains("event: response.incomplete"));
+        assert!(output.contains("max_output_tokens"));
+        assert!(!output.contains("event: response.completed"));
     }
 
     #[tokio::test]

@@ -8,11 +8,18 @@ import {
 import type { ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TrayPanel, formatResetIn } from "@/tray-panel/TrayPanel";
 import {
+  TrayPanel,
+  formatResetCompact,
+  formatResetIn,
+} from "@/tray-panel/TrayPanel";
+import {
+  CHANGED_EVENT,
+  GLASS_EVENT,
   SHOW_EVENT,
   trayPanelApi,
   type PanelPlacement,
+  type PanelTexts,
   type TrayPanelState,
 } from "@/tray-panel/api";
 import { emitTauriEvent } from "../msw/tauriMocks";
@@ -30,26 +37,27 @@ vi.mock("@/tray-panel/api", async (importOriginal) => ({
 }));
 vi.mock("@/tray-panel/UsageTab", () => ({ UsageTab: () => <div>Usage</div> }));
 
+const texts: PanelTexts = {
+  switchProvider: "Switch provider",
+  searchPlaceholder: "Search providers",
+  inUse: "In use",
+  noMatch: "No match",
+  openMain: "Open main window",
+  quit: "Quit",
+  settings: "Settings",
+  lightweightMode: "Lightweight mode",
+  openPanel: "Open panel",
+  configTab: "Configuration",
+  usageTab: "Usage",
+  resetsIn: "Resets in {when}",
+  durationDays: "{n}d",
+  durationHours: "{n}h",
+  durationMinutes: "{n}m",
+  durationSep: " ",
+  resetCredits: "{count} resets",
+};
+
 const state: TrayPanelState = {
-  texts: {
-    switchProvider: "Switch provider",
-    searchPlaceholder: "Search providers",
-    inUse: "In use",
-    noMatch: "No match",
-    openMain: "Open main window",
-    quit: "Quit",
-    settings: "Settings",
-    lightweightMode: "Lightweight mode",
-    openPanel: "Open panel",
-    configTab: "Configuration",
-    usageTab: "Usage",
-    resetsIn: "Resets in {when}",
-    durationDays: "{n}d",
-    durationHours: "{n}h",
-    durationMinutes: "{n}m",
-    durationSep: " ",
-    resetCredits: "{count} resets",
-  },
   problems: [],
   feedback: null,
   apps: [
@@ -60,6 +68,7 @@ const state: TrayPanelState = {
       mode: "Direct",
       modeKind: "direct",
       header: null,
+      checkedText: null,
       attention: null,
       quota: null,
       addId: null,
@@ -94,6 +103,7 @@ const windows: PanelPlacement = {
   radius: 8,
   layout: "joined",
   glass: "frosted",
+  texts,
 };
 
 const frames = new Map<number, FrameRequestCallback>();
@@ -163,6 +173,26 @@ describe("TrayPanel window layout", () => {
     delete document.documentElement.dataset.layout;
   });
 
+  it("updates Wayland glass in place when compositor blur is withdrawn and restored", async () => {
+    const linux: PanelPlacement = { ...windows, platform: "linux" };
+    await openPanel(linux);
+    const glass = () => document.documentElement.dataset.glass;
+    expect(glass()).toBe("frosted");
+
+    const loads = vi.mocked(trayPanelApi.state).mock.calls.length;
+    for (const mode of ["wayland-blur", "frosted", "wayland-blur"] as const) {
+      await act(async () => {
+        emitTauriEvent(GLASS_EVENT, { seq: linux.seq, glass: mode });
+      });
+      expect(glass()).toBe(mode);
+    }
+    await act(async () => {
+      emitTauriEvent(GLASS_EVENT, { seq: linux.seq - 1, glass: "frosted" });
+    });
+    expect(glass()).toBe("wayland-blur");
+    expect(trayPanelApi.state).toHaveBeenCalledTimes(loads);
+  });
+
   it("colors only the balance amount green, like the provider card", async () => {
     vi.mocked(trayPanelApi.state).mockResolvedValue({
       ...state,
@@ -202,6 +232,155 @@ describe("TrayPanel window layout", () => {
     expect(screen.getByText("Balance -24.96 CNY")).toHaveClass(
       "text-amber-500",
     );
+  });
+
+  it("shows the frame with Open main window and Quit before the panel data arrives", async () => {
+    let resolveState: (value: TrayPanelState) => void = () => {};
+    vi.mocked(trayPanelApi.state).mockReturnValue(
+      new Promise((resolve) => {
+        resolveState = resolve;
+      }),
+    );
+    // 主卡片的高度跟着内容走：应用行还没来时矮一截。
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.querySelector("[data-app-row]") ? 320 : 180;
+      },
+    );
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+
+    const quit = await screen.findByRole("button", { name: "Quit" });
+    expect(
+      screen.getByRole("button", { name: "Open main window" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Claude Code/ })).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(trayPanelApi.layout).toHaveBeenCalledTimes(1);
+    expect(trayPanelApi.layout).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        seq: 1,
+        width: 620,
+        height: 760,
+        cards: [{ x: 300, y: 580, width: 320, height: 180 }],
+      }),
+    );
+    fireEvent.click(quit);
+    expect(trayPanelApi.action).toHaveBeenCalledWith("quit");
+
+    await act(async () => resolveState(state));
+    await screen.findByRole("button", { name: "Claude Code default · Direct" });
+    expect(screen.getByRole("switch")).toBeVisible();
+    // 数据那次回报走 rAF：先画到固定画布，再扩原生可见区域
+    expect(trayPanelApi.layout).toHaveBeenCalledTimes(1);
+    await paint();
+    expect(trayPanelApi.layout).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        seq: 1,
+        width: 620,
+        height: 760,
+        cards: [{ x: 300, y: 440, width: 320, height: 320 }],
+      }),
+    );
+  });
+
+  it("ignores a mount-time placement that is older than a show event already handled", async () => {
+    let resolvePlacement: (value: PanelPlacement) => void = () => {};
+    vi.mocked(trayPanelApi.placement).mockReturnValue(
+      new Promise((resolve) => {
+        resolvePlacement = resolve;
+      }),
+    );
+    renderPanel();
+    // 监听挂上之后、挂载时的方位回包之前，又弹出了一次（seq 更新）
+    await act(async () => {});
+    await act(async () => {
+      emitTauriEvent(SHOW_EVENT, { ...windows, seq: 2 });
+    });
+    await screen.findByRole("button", { name: "Claude Code default · Direct" });
+    await act(async () => resolvePlacement(windows));
+    await paint();
+    const seqs = vi
+      .mocked(trayPanelApi.layout)
+      .mock.calls.map(([layout]) => layout.seq);
+    expect(seqs).toContain(2);
+    expect(seqs).not.toContain(1);
+    expect(trayPanelApi.state).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits briefly for the data on a cold open so the first frame is already complete", async () => {
+    vi.mocked(trayPanelApi.state).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          window.setTimeout(() => resolve(state), 30);
+        }),
+    );
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.querySelector("[data-app-row]") ? 320 : 180;
+      },
+    );
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+    await screen.findByRole("button", { name: "Claude Code default · Direct" });
+    expect(trayPanelApi.layout).toHaveBeenCalledTimes(1);
+    expect(trayPanelApi.layout).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        cards: [{ x: 300, y: 440, width: 320, height: 320 }],
+      }),
+    );
+  });
+
+  it("shows the previous content at once when it pops up again and the data is slow", async () => {
+    await openPanel(windows);
+    vi.mocked(trayPanelApi.state).mockReturnValue(new Promise(() => {}));
+    const calls = vi.mocked(trayPanelApi.layout).mock.calls.length;
+    await act(async () => {
+      emitTauriEvent(SHOW_EVENT, { ...windows, seq: 2 });
+    });
+    expect(
+      screen.getByRole("button", { name: "Claude Code default · Direct" }),
+    ).toBeVisible();
+    expect(screen.getByRole("switch")).toBeVisible();
+    expect(trayPanelApi.layout).toHaveBeenCalledTimes(calls + 1);
+    expect(trayPanelApi.layout).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        seq: 2,
+        cards: [{ x: 300, y: 440, width: 320, height: 320 }],
+      }),
+    );
+  });
+
+  it("drops the one-off feedback line when it pops up again with the previous content", async () => {
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      feedback: "Codex switched to X. Restart Codex to apply",
+    });
+    await openPanel(windows);
+    expect(screen.getByText(/Restart Codex/)).toBeVisible();
+    vi.mocked(trayPanelApi.state).mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      emitTauriEvent(SHOW_EVENT, { ...windows, seq: 2 });
+    });
+    expect(screen.queryByText(/Restart Codex/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Claude Code default · Direct" }),
+    ).toBeVisible();
+  });
+
+  it("keeps a feedback line that arrived while the panel was hidden", async () => {
+    await openPanel(windows);
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      feedback: "Codex switched to X. Restart Codex to apply",
+    });
+    await act(async () => {
+      emitTauriEvent(CHANGED_EVENT, null);
+    });
+    await act(async () => {
+      emitTauriEvent(SHOW_EVENT, { ...windows, seq: 2 });
+    });
+    expect(await screen.findByText(/Restart Codex/)).toBeVisible();
   });
 
   it("clips the first Windows frame without waiting for animation frames in a hidden window", async () => {
@@ -395,6 +574,70 @@ describe("TrayPanel window layout", () => {
     );
   });
 
+  it.each([
+    { scaleFactor: 1, dpr: 1.5, side: "left" as const },
+    { scaleFactor: 1, dpr: 1.5, side: "right" as const },
+    { scaleFactor: 2, dpr: 2, side: "left" as const },
+    { scaleFactor: 2, dpr: 2, side: "right" as const },
+    { scaleFactor: 2, dpr: 3, side: "left" as const },
+    { scaleFactor: 2, dpr: 3, side: "right" as const },
+  ])(
+    "fits Linux cards inside native bounds at $scaleFactor scale / $dpr DPR opening $side",
+    async ({ scaleFactor, dpr, side }) => {
+      const ratio = vi.spyOn(window, "devicePixelRatio", "get");
+      ratio.mockReturnValue(dpr);
+      const factor = dpr / scaleFactor;
+      const { container } = await openPanel({
+        ...windows,
+        platform: "linux",
+        scaleFactor,
+        side,
+      });
+      const main = container.querySelector<HTMLElement>(".tp-card")!;
+      expect(Number.parseFloat(main.style.width)).toBeCloseTo(320 / factor);
+      expect(Number.parseFloat(main.style.maxHeight)).toBeCloseTo(760 / factor);
+      const collapsed = vi.mocked(trayPanelApi.layout).mock.lastCall![0];
+      expect(collapsed.width).toBeCloseTo(320);
+      expect(collapsed.height).toBeCloseTo(320 * factor);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Claude Code default · Direct" }),
+      );
+      await paint();
+      const sub = container.querySelector<HTMLElement>(".tp-sub")!;
+      expect(Number.parseFloat(sub.style.width)).toBeCloseTo(300 / factor);
+      const expanded = vi.mocked(trayPanelApi.layout).mock.lastCall![0];
+      expect(expanded.width).toBeCloseTo(620);
+      expect(expanded.height).toBeCloseTo(collapsed.height);
+      for (const [index, card] of [main, sub].entries()) {
+        const bounds = expanded.cards[index];
+        expect(Number.parseFloat(card.style.left) * factor).toBeCloseTo(
+          bounds.x,
+        );
+        expect(Number.parseFloat(card.style.width) * factor).toBeCloseTo(
+          bounds.width,
+        );
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(expanded.width);
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(expanded.height);
+      }
+
+      ratio.mockReturnValue(scaleFactor);
+      fireEvent.resize(window);
+      await paint();
+      expect(main).toHaveStyle({ width: "320px", maxHeight: "760px" });
+      expect(sub).toHaveStyle({ width: "300px", height: "320px" });
+      fireEvent.keyDown(window, { key: "Escape" });
+      await paint();
+      expect(trayPanelApi.layout).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          width: 320,
+          height: 320,
+          cards: [{ x: 0, y: 0, width: 320, height: 320 }],
+        }),
+      );
+    },
+  );
+
   it.each([1, 1.25, 1.5, 2])(
     "keeps native bounds consistent at %s display scaling with larger WebView text",
     async (scaleFactor) => {
@@ -403,7 +646,7 @@ describe("TrayPanel window layout", () => {
       const { container } = await openPanel({ ...windows, scaleFactor });
       const main = container.querySelector<HTMLElement>(".tp-card")!;
       expect(Number.parseFloat(main.style.width)).toBeCloseTo(320 / 1.1);
-      expect(Number.parseFloat(main.style.maxHeight)).toBeCloseTo(620 / 1.1);
+      expect(Number.parseFloat(main.style.maxHeight)).toBeCloseTo(760 / 1.1);
       const scaled = vi.mocked(trayPanelApi.layout).mock.lastCall![0];
       expect(scaled.width).toBeCloseTo(620);
       expect(scaled.height).toBe(760);
@@ -424,7 +667,7 @@ describe("TrayPanel window layout", () => {
       ratio.mockReturnValue(scaleFactor);
       fireEvent.resize(window);
       await paint();
-      expect(main).toHaveStyle({ width: "320px", maxHeight: "620px" });
+      expect(main).toHaveStyle({ width: "320px", maxHeight: "760px" });
       expect(trayPanelApi.layout).toHaveBeenLastCalledWith(
         expect.objectContaining({
           cards: [
@@ -483,7 +726,7 @@ describe("TrayPanel window layout", () => {
         });
         await paint();
 
-        expect(main).toHaveStyle({ width: "320px", maxHeight: "620px" });
+        expect(main).toHaveStyle({ width: "320px", maxHeight: "760px" });
         expect(trayPanelApi.layout).toHaveBeenCalledTimes(calls + 1);
         expect(trayPanelApi.layout).toHaveBeenLastCalledWith(
           expect.objectContaining({
@@ -529,6 +772,59 @@ describe("TrayPanel window layout", () => {
       expect(screen.getByText(mode)).toHaveClass(className);
     },
   );
+
+  it("shows only the provider name when an app has no mode label", async () => {
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [{ ...state.apps[0], mode: "", modeKind: "direct" }],
+    });
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+    await screen.findByRole("button", { name: "Claude Code default" });
+  });
+
+  it("labels the checked row of an additive app as added, not in use", async () => {
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          app: "opencode",
+          name: "OpenCode",
+          current: null,
+          mode: "1 added",
+          checkedText: "Added",
+          rows: [
+            {
+              kind: "provider",
+              id: "prov:opencode:a",
+              text: "Alpha",
+              enabled: true,
+              checked: true,
+              provider: {
+                name: "Alpha",
+                hint: null,
+                icon: null,
+                iconColor: null,
+                quota: null,
+              },
+            },
+          ],
+        },
+      ],
+    });
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+    const row = await screen.findByRole("button", {
+      name: "OpenCode 1 added",
+    });
+
+    fireEvent.click(row);
+    await paint();
+
+    expect(screen.getByText("Added")).toBeVisible();
+    expect(screen.queryByText("In use")).not.toBeInTheDocument();
+  });
 
   it("opens Windows top/left taskbars toward the opposite edges", async () => {
     const { container } = await openPanel(windows);
@@ -743,24 +1039,194 @@ describe("formatResetIn", () => {
   const MIN = 60_000;
 
   it("keeps at most two units and drops a zero second unit", () => {
-    expect(formatResetIn(at((47 * 60 + 30) * MIN), now, state.texts)).toBe(
+    expect(formatResetIn(at((47 * 60 + 30) * MIN), now, texts)).toBe(
       "Resets in 1d 23h",
     );
-    expect(formatResetIn(at(2 * 1440 * MIN), now, state.texts)).toBe(
-      "Resets in 2d",
-    );
-    expect(formatResetIn(at((4 * 60 + 5) * MIN), now, state.texts)).toBe(
+    expect(formatResetIn(at(2 * 1440 * MIN), now, texts)).toBe("Resets in 2d");
+    expect(formatResetIn(at((4 * 60 + 5) * MIN), now, texts)).toBe(
       "Resets in 4h 5m",
     );
-    expect(formatResetIn(at(3 * 60 * MIN), now, state.texts)).toBe(
-      "Resets in 3h",
-    );
-    expect(formatResetIn(at(12 * MIN), now, state.texts)).toBe("Resets in 12m");
+    expect(formatResetIn(at(3 * 60 * MIN), now, texts)).toBe("Resets in 3h");
+    expect(formatResetIn(at(12 * MIN), now, texts)).toBe("Resets in 12m");
   });
 
   it("rounds sub-minute waits up and hides past or invalid times", () => {
-    expect(formatResetIn(at(20_000), now, state.texts)).toBe("Resets in 1m");
-    expect(formatResetIn(at(-MIN), now, state.texts)).toBeNull();
-    expect(formatResetIn("not a date", now, state.texts)).toBeNull();
+    expect(formatResetIn(at(20_000), now, texts)).toBe("Resets in 1m");
+    expect(formatResetIn(at(-MIN), now, texts)).toBeNull();
+    expect(formatResetIn("not a date", now, texts)).toBeNull();
+  });
+
+  it("formats compact reset countdowns without spaces", () => {
+    expect(formatResetCompact(at((47 * 60 + 30) * MIN), now)).toBe("1d23h");
+    expect(formatResetCompact(at(2 * 1440 * MIN), now)).toBe("2d");
+    expect(formatResetCompact(at((4 * 60 + 5) * MIN), now)).toBe("4h5m");
+    expect(formatResetCompact(at(3 * 60 * MIN), now)).toBe("3h");
+    expect(formatResetCompact(at(12 * MIN), now)).toBe("12m");
+    expect(formatResetCompact(at(20_000), now)).toBe("1m");
+    expect(formatResetCompact(at(-MIN), now)).toBeNull();
+    expect(formatResetCompact("not a date", now)).toBeNull();
+  });
+});
+
+describe("TrayPanel compact quota presentation", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.removeItem("cc-switch-tray-tab");
+  });
+
+  it("renders compact short labels, percentages, inline balance, inline reset credits, and aligns bars across reset/no-reset blocks", async () => {
+    vi.mocked(trayPanelApi.layout).mockResolvedValue(undefined);
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          quota: {
+            lines: [
+              {
+                text: "余额 4.20 CNY",
+                left: null,
+                warn: false,
+                resetsAt: null,
+                emphasis: "4.20 CNY",
+              },
+            ],
+            note: null,
+            resetCredits: null,
+          },
+        },
+        {
+          ...state.apps[0],
+          app: "codex",
+          name: "Codex",
+          current: "OpenAI Official",
+          quota: {
+            lines: [
+              {
+                text: "5 小时剩余 100%",
+                shortLabel: "5h",
+                left: 100,
+                warn: false,
+                resetsAt: null,
+                emphasis: null,
+              },
+              {
+                text: "每周剩余 82%",
+                shortLabel: "7d",
+                left: 82,
+                warn: false,
+                resetsAt: new Date(Date.now() + 31 * 3600_000).toISOString(),
+                emphasis: null,
+              },
+            ],
+            note: null,
+            resetCredits: 2,
+          },
+        },
+        {
+          ...state.apps[0],
+          app: "gemini",
+          name: "Gemini CLI",
+          current: "Google",
+          quota: {
+            lines: [
+              {
+                text: "Pro 剩余 90%",
+                shortLabel: "Pro",
+                left: 90,
+                warn: false,
+                resetsAt: null,
+                emphasis: null,
+              },
+              {
+                text: "Flash 剩余 75%",
+                shortLabel: "Flash",
+                left: 75,
+                warn: false,
+                resetsAt: null,
+                emphasis: null,
+              },
+            ],
+            note: null,
+            resetCredits: null,
+          },
+        },
+      ],
+    });
+
+    const { container } = renderPanel();
+
+    // 单行余额纵向居中内联展示，完整文案保留在 title
+    const balance = await screen.findByText("4.20 CNY");
+    expect(balance).toHaveAttribute("title", "余额 4.20 CNY");
+    expect(balance).toHaveClass("text-green-600");
+
+    // 紧凑四列短标签 + 百分比 + ↻×2 内联徽章
+    expect(screen.getByText("5h")).toHaveAttribute("title", "5 小时剩余 100%");
+    expect(screen.getByText("100%")).toBeVisible();
+    expect(screen.getByText("7d")).toBeVisible();
+    expect(screen.getByText("82%")).toBeVisible();
+    expect(screen.getByText("↻×2")).toHaveAttribute("title", "2 resets");
+    expect(screen.getByText(/^↻1d/)).toBeVisible();
+
+    // 无重置时间的块（Gemini CLI）与带重置时间的块共用四列网格，进度条对齐
+    const grids = container.querySelectorAll("[data-quota-grid]");
+    expect(grids).toHaveLength(2);
+    grids.forEach((grid) => {
+      expect(grid).toHaveAttribute("data-quota-grid", "4col");
+    });
+  });
+
+  it("shows every Antigravity window, widens the label column for long short labels, and draws used-mode bars as used", async () => {
+    const line = (shortLabel: string, left: number) => ({
+      text: `${shortLabel} ${100 - left}%`,
+      shortLabel,
+      left,
+      warn: false,
+      resetsAt: new Date(Date.now() + 5 * 3600_000).toISOString(),
+      emphasis: null,
+    });
+    vi.mocked(trayPanelApi.layout).mockResolvedValue(undefined);
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          app: "agy",
+          name: "Antigravity",
+          current: "Google Official",
+          quota: {
+            lines: [
+              line("Gemini 5h", 91),
+              line("Gemini 7d", 98),
+              line("Claude 5h", 100),
+              line("Claude 7d", 0),
+              line("Argon 7d", 60),
+            ],
+            note: null,
+            resetCredits: null,
+            showsUsed: true,
+          },
+        },
+      ],
+    });
+
+    const { container } = renderPanel();
+
+    // 五档都在，周限不再被截掉
+    expect(await screen.findByText("Claude 7d")).toBeVisible();
+    expect(screen.getByText("Argon 7d")).toBeVisible();
+
+    // 列宽按最长的短名（9 个字符）放宽，至少 50px
+    const grid = container.querySelector("[data-quota-grid]") as HTMLElement;
+    expect(grid.style.gridTemplateColumns).toContain("max(50px, 10ch)");
+
+    // 「已用」显示：数字是已用，进度条也画已用的部分
+    expect(screen.getByText("9%")).toBeVisible();
+    const bars = grid.querySelectorAll<HTMLElement>(".rounded-full > span");
+    expect(bars[0].style.width).toBe("9%");
+    expect(bars[3].style.width).toBe("100%");
   });
 });

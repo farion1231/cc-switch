@@ -2,7 +2,7 @@ import { render, screen, act, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { McpHoverCard } from "@/components/mcp/McpHoverCard";
 import type { McpServer } from "@/types";
-import type { McpAppId } from "@/config/appConfig";
+import type { AppIdWith } from "@/config/appSpecs";
 
 describe("McpHoverCard", () => {
   beforeEach(() => {
@@ -13,7 +13,7 @@ describe("McpHoverCard", () => {
     vi.restoreAllMocks();
   });
 
-  const appIds: McpAppId[] = ["claude", "codex", "gemini"];
+  const appIds: AppIdWith<"mcp">[] = ["claude", "codex", "gemini"];
 
   const serverStdio: McpServer = {
     id: "postgres",

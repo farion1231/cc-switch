@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { Globe, BookOpen, ExternalLink } from "lucide-react";
 import type { McpServer } from "@/types";
-import { type McpAppId, MCP_APP_IDS } from "@/config/appConfig";
+import { APP_IDS_WITH, type AppIdWith } from "@/config/appSpecs";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { mcpPresets } from "@/config/mcpPresets";
 import { NeutralBadge } from "./AppMatrix";
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 export interface McpHoverCardProps {
   id: string;
   server: McpServer;
-  appIds: readonly McpAppId[];
+  appIds: readonly AppIdWith<"mcp">[];
   onOpenDocs?: () => void;
   onOpenHomepage?: (url: string) => void;
   children: React.ReactNode;
@@ -57,7 +57,7 @@ export function McpHoverCard({
     server.name?.trim() && server.name.trim() !== id,
   );
   const transport = transportOf(server.server);
-  const enabled = MCP_APP_IDS.some((app) => server.apps[app]);
+  const enabled = APP_IDS_WITH.mcp.some((app) => server.apps[app]);
   const enabledCount = appIds.filter((app) => server.apps[app]).length;
 
   const preset = mcpPresets.find((item) => item.id === id);
