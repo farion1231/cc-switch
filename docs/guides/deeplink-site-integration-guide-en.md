@@ -127,6 +127,31 @@ Write the endpoint following the convention of the chosen format: for the Anthro
 
 `configUrl` (remote config) is not implemented yet. Links that carry this parameter are rejected outright.
 
+### Model capabilities
+
+Several clients treat a model without capability metadata as text-only and without reasoning: Kimi Code only sends images to a model with `image_in`, OpenCode replaces images for a model without `modalities.input: image`, and OpenClaw / Pi default `input` to text. If the `model` you link supports images or reasoning, say so with these optional parameters; CC Switch writes them into the app's own model fields.
+
+| Parameter | Value |
+|------|------|
+| `contextWindow` | Context window in tokens, a positive whole number |
+| `maxOutputTokens` | Maximum output tokens, a positive whole number |
+| `inputModalities` | `text,image` when the model accepts images. Only `text` and `image` are allowed; text-only is accepted but nothing is written |
+| `reasoning` | `true` when the model can reason. `false` is accepted but nothing is written |
+
+Values only ever turn support on, so a link never switches off what the client would detect by itself. Links without these parameters import exactly as before.
+
+| `app` | Fields written for the linked model |
+|------|------|
+| `opencode`, `mcode`, `dsh` | `limit.context` / `limit.output`, `modalities: { input: [text, image], output: [text] }`, `reasoning: true` |
+| `zcode` | same as OpenCode, with `reasoning: { enabled: true }` |
+| `openclaw`, `pi`, `omp` | `contextWindow`, `maxTokens`, `input: [text, image]`, `reasoning: true` |
+| `hermes` | `context_length`, `supports_vision: true` |
+| `workbuddy` | `maxInputTokens`, `maxOutputTokens`, `supportsImages: true`, `supportsReasoning: true` |
+| `kimi` | `max_context_size` (128K when missing), `capabilities` gains `image_in` / `thinking` |
+| `copilot` | `maxContextWindowTokens`, `maxOutputTokens` |
+
+The other apps ignore these parameters: Claude Code, Codex and Grok Build send images by default, and Codex / Grok Build take reasoning settings through `config` (see below).
+
 ### Adding your own icon: iconUrl
 
 If CC Switch has no built-in icon for your brand, give an image URL with `iconUrl`. As soon as the confirmation dialog opens, CC Switch downloads the image and shows it at the top. After import it becomes the card icon, with nothing more for the user to click.
@@ -240,6 +265,9 @@ Links whose table contains `auth_provider`, `env_http_headers` or `mtls_cert_dir
 | The app doesn't support that `apiFormat` | `is not supported for app` |
 | Pi without a model | `Pi providers need a model` |
 | The name, endpoint, key or model for OpenCode / OpenClaw / Hermes / Pi contains syntax the client would expand (see below) | `uses syntax that … would expand` |
+| `contextWindow` / `maxOutputTokens` is not a positive whole number | `must be a positive whole number` |
+| `inputModalities` contains something other than `text` / `image` | `Unsupported inputModalities value` |
+| `reasoning` is not `true` / `false` | `'reasoning' must be true or false` |
 | `configUrl` is present | `'configUrl' is not supported yet` |
 | Base64 can't be decoded | `config 参数 Base64 解码失败` (Base64 decoding of the config parameter failed) |
 | Codex / Grok gives the key only through `env_key` | `supplies its API key indirectly` |
