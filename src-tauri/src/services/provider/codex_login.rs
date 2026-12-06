@@ -25,6 +25,7 @@ use crate::codex_config::{
     codex_auth_has_openai_account_material, codex_live_auth_is_stale_third_party_residue,
     extract_codex_auth_api_key, extract_codex_auth_user_identity,
 };
+use crate::live::engine::digest;
 
 pub(crate) const STASH_FILENAME: &str = "codex-login-stash.json";
 
@@ -120,13 +121,13 @@ impl LoginStash {
         }
     }
 
-    fn put(&mut self, auth: &Value) {
+    pub(crate) fn put(&mut self, auth: &Value) {
         let id = identity(auth);
         self.logins.insert(id.clone(), auth.clone());
         self.last = Some(id);
     }
 
-    fn take(&mut self, id: &str) -> Option<Value> {
+    pub(crate) fn take(&mut self, id: &str) -> Option<Value> {
         let auth = self.logins.remove(id)?;
         if self.last.as_deref() == Some(id) {
             self.last = None;
@@ -137,7 +138,7 @@ impl LoginStash {
 
 /// 登录的身份：id_token 里的用户加 ChatGPT workspace，缺一个就用另一个；API Key 登录共用
 /// 一个位置。同一个人的 Plus 和 Team 是两个登录（codex-rs `same_owner` 也按用户加 workspace 认）。
-fn identity(auth: &Value) -> String {
+pub(crate) fn identity(auth: &Value) -> String {
     let user = extract_codex_auth_user_identity(auth);
     let account = auth
         .pointer("/tokens/account_id")
@@ -156,6 +157,83 @@ fn identity(auth: &Value) -> String {
 /// 行里存的是 OAuth 登录（不是 API Key）时，它的身份。
 fn oauth_identity(auth: &Value) -> Option<String> {
     codex_auth_has_credential_login_material(auth).then(|| identity(auth))
+}
+
+/// 这次写入为什么把纯 Key 放进 `auth.json`。只看 Key 摘要分不清「接管期临时顶掉登录」
+/// 和「这张官方卡本来就声明了一个 API Key」（review #8929 的 P2-2），所以写入侧把意图
+/// 也记下来，退出 / 分离时按意图决定是还原登录还是保留卡里的 Key。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TakeoverIntent {
+    /// 进入路由 / 接上代理 / 退出时的分离：临时接管，退出时把被顶掉的登录还回去。
+    Takeover,
+    /// 切到一张声明了 API Key 的官方卡：这是卡自己声明的凭据，退出时保留。
+    OfficialApiKey,
+}
+
+/// CC Switch 把纯 Key 写进 `auth.json` 时留下的归属证明（#8390）。
+///
+/// 只看「行里声明的 Key 对得上 live」分不清接管期占位和用户自己配置的 Key（review
+/// #8929 的 P2-1）：两种情况下 live 都是同一份纯 Key。写入侧因此在这里记下写进去的 Key
+/// 的摘要、**意图**、声明它的行，以及它换下去的那个原生登录；退出路由 / 回到直连时只有
+/// 摘要和行都对得上、而且意图是临时接管，才把暂存里的登录还回去。
+///
+/// 用户自己 `codex login --api-key` 写的 Key 没有这份证明，永远按原生登录处理。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct TakeoverRecord {
+    pub version: u32,
+    /// 写进 `auth.json` 的那个 Key 的 SHA-256（十六进制）：live 里的 Key 对得上才是它写的。
+    pub key_sha256: String,
+    /// 为什么写：临时接管（要还原登录）还是官方卡自己声明的 Key（要保留）。
+    pub intent: TakeoverIntent,
+    /// 声明这个 Key 的供应商行：目标卡换了人，这份证明就不作数。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    /// 写这份 Key 时 `auth.json` 里被换下去的原生登录身份（还在暂存里就还原它）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub displaced: Option<String>,
+}
+
+impl TakeoverRecord {
+    /// 2：加入 `intent`（1 版没有意图，无法区分两种写入，一律不认——保守）。
+    pub(crate) const VERSION: u32 = 2;
+
+    /// 这份证明认不认 live 里的这个 Key：版本对得上、摘要对得上。
+    ///
+    /// **不比对供应商行**：Key 是设备级的，证明跟着 Key 走。接管期用户完全可能切到另一张
+    /// 卡（甚至同一份 Key 被多张卡共用），那时如果还要求行相等，退出时就认不出占位、不会
+    /// 还原登录（review 指出的跨卡场景）。「这是卡自己声明的 Key」由 `intent` 区分，不靠行。
+    pub(crate) fn owns(&self, key: &str) -> bool {
+        self.version == Self::VERSION
+            && digest(Some(key.as_bytes())).is_some_and(|digest| digest == self.key_sha256)
+    }
+}
+
+/// live 里的纯 Key 是不是 CC Switch 写的**接管期占位**：形状上是残留（只有
+/// `OPENAI_API_KEY`、没有任何登录材料），证明对得上，而且意图是临时接管。官方卡自己声明
+/// 的 Key（`OfficialApiKey`）不是占位，退出时保留。没有证明的纯 Key 只可能是用户自己的。
+fn is_taken_over(auth: &Value, takeover: Option<&TakeoverRecord>) -> bool {
+    codex_live_auth_is_stale_third_party_residue(auth)
+        && extract_codex_auth_api_key(auth).is_some_and(|key| {
+            takeover.is_some_and(|record| {
+                record.intent == TakeoverIntent::Takeover && record.owns(&key)
+            })
+        })
+}
+
+/// 把证明里记下的那份原生登录从暂存里取回来。access_token 已经过期的不还：那是很久没
+/// 用的旧登录，还回去 Codex 会拿它刷新、失败后卡在登录页（#8573 的理由同样适用）。
+fn take_displaced(
+    stash: &mut LoginStash,
+    takeover: Option<&TakeoverRecord>,
+    now: i64,
+) -> Option<Value> {
+    let id = takeover?.displaced.as_deref()?;
+    let saved = stash.logins.get(id)?;
+    if access_token_expired(saved, now) {
+        return None;
+    }
+    stash.take(id)
 }
 
 /// 官方卡要 `auth.json` 里是谁：行里 OAuth 登录的身份，或 API Key 的摘要；行里没存登录
@@ -219,6 +297,12 @@ pub(crate) struct AuthInput<'a> {
     pub live_is_managed: bool,
     /// 第三方供应商行里的 Key，用来认出旧版留下的残留。
     pub third_party_keys: &'a [String],
+    /// CC Switch 写纯 Key 时留下的归属证明（#8390）：live 里的 Key 对得上它，这份文件就是
+    /// 接管期占位，不是原生登录。
+    ///
+    /// 证明只按 Key 摘要认（见 [`TakeoverRecord::owns`]），不看目标卡：接管期用户可能切到
+    /// 另一张卡，那时仍要认得出这是占位。
+    pub takeover: Option<&'a TakeoverRecord>,
     /// 切走的是没绑托管账号的官方卡（它的行 `auth`）：live 里没有登录，说明用户在
     /// Codex 里登出了，暂存里对应的登录也作废，免得切回来又登上。
     pub leaving_official: Option<&'a Value>,
@@ -246,14 +330,18 @@ pub(crate) fn plan(input: AuthInput<'_>) -> AuthPlan {
     let residue = input
         .live
         .is_some_and(|auth| !managed && is_residue(auth, input.third_party_keys));
+    // CC Switch 写的纯 Key 占位：不是用户的登录，暂存里的原生登录还原回来（#8390）。
+    let taken_over = input
+        .live
+        .is_some_and(|auth| !managed && is_taken_over(auth, input.takeover));
     let native = input
         .live
-        .filter(|auth| !managed && !residue && codex_auth_has_login_material(auth));
+        .filter(|auth| !managed && !residue && !taken_over && codex_auth_has_login_material(auth));
 
     if let Some(row_auth) = input.leaving_official {
-        // 已确认的第三方 API Key 残留不代表用户主动登出，
+        // 已确认的第三方 API Key 残留、CC Switch 自己写的占位，都不代表用户主动登出，
         // 不能因此使暂存的原生 OAuth 登录失效。
-        if native.is_none() && !managed && !residue {
+        if native.is_none() && !managed && !residue && !taken_over {
             match oauth_identity(row_auth) {
                 Some(id) => {
                     stash.take(&id);
@@ -273,8 +361,16 @@ pub(crate) fn plan(input: AuthInput<'_>) -> AuthPlan {
             if let Some(live) = native.filter(|_| !preserve) {
                 stash.put(live);
             }
-            // 保留登录关闭时第三方路由旁边不留任何 auth.json（写 `{}` 不等于登出）。
-            (managed || residue || (!preserve && input.live.is_some())).then_some(None)
+            // 占位不是用户的登录：接管期换下去的登录还回去，没有可还原的就不留任何
+            // auth.json（写 `{}` 不等于登出）。
+            let restored = taken_over
+                .then(|| take_displaced(&mut stash, input.takeover, input.now))
+                .flatten();
+            match restored {
+                Some(restored) => Some(Some(restored)),
+                None => (managed || residue || taken_over || (!preserve && input.live.is_some()))
+                    .then_some(None),
+            }
         }
         AuthTarget::ProxyThirdParty { restore_last } => {
             let restored = (restore_last && !managed && native.is_none())
@@ -298,9 +394,15 @@ pub(crate) fn plan(input: AuthInput<'_>) -> AuthPlan {
             }
             Some(Some(auth.clone()))
         }
-        AuthTarget::Official { row_auth } => {
-            official(row_auth, native, managed || residue, &mut stash)
-        }
+        AuthTarget::Official { row_auth } => official(
+            row_auth,
+            native,
+            managed || residue || taken_over,
+            taken_over,
+            input.takeover,
+            &mut stash,
+            input.now,
+        ),
     };
 
     // 只算 Codex 会拿来登录的东西（OAuth token、API Key 等），Bedrock 凭据和元数据不算。
@@ -321,13 +423,26 @@ pub(crate) fn plan(input: AuthInput<'_>) -> AuthPlan {
 }
 
 /// 切到没绑托管账号的官方卡。`clearable` 表示 live 里是要清掉的东西（托管账号的登录、
-/// 旧版的第三方 Key 残留）。
+/// 旧版的第三方 Key 残留、CC Switch 写的纯 Key 占位）。`taken_over` 为真时 live 里的纯
+/// Key 能证明是 CC Switch 写的，那就把接管期换下去的原生登录还回去（#8390）。
+#[allow(clippy::too_many_arguments)]
 fn official(
     row_auth: &Value,
     native: Option<&Value>,
     clearable: bool,
+    taken_over: bool,
+    takeover: Option<&TakeoverRecord>,
     stash: &mut LoginStash,
+    now: i64,
 ) -> Option<Option<Value>> {
+    if taken_over {
+        // 接管期占位：被换下去的原生登录还在暂存里就还回去。还原之后行里声明的 Key 仍留
+        // 在行里，切回这张卡时照常写回来。
+        if let Some(restored) = take_displaced(stash, takeover, now) {
+            return Some(Some(restored));
+        }
+        // 没有可还原的登录：按行里的 Key 处理（和没有登录时一样，不动是现状）。
+    }
     if is_api_key_credential(row_auth) {
         if let Some(live) = native.filter(|live| *live != row_auth) {
             stash.put(live);
@@ -392,6 +507,7 @@ mod tests {
             live,
             live_is_managed: false,
             third_party_keys: &[],
+            takeover: None,
             leaving_official: None,
             target,
             stash,
@@ -745,6 +861,260 @@ mod tests {
             )
         });
         assert_eq!(kept.auth, None, "the user's own API key login stays");
+    }
+
+    /// 拼一份证明：key 的摘要 + 意图 + 声明它的行 + 被换下去的登录。
+    fn record_of(
+        written: &Value,
+        intent: TakeoverIntent,
+        provider: &str,
+        displaced: Option<String>,
+    ) -> TakeoverRecord {
+        let key = extract_codex_auth_api_key(written).expect("a key-only payload");
+        TakeoverRecord {
+            version: TakeoverRecord::VERSION,
+            key_sha256: digest(Some(key.as_bytes())).expect("digest"),
+            intent,
+            provider_id: Some(provider.to_string()),
+            displaced,
+        }
+    }
+
+    /// CC Switch 写接管期占位时留下的证明：key 的摘要 + 被换下去的登录。
+    fn takeover_of(written: &Value, displaced: &Value) -> TakeoverRecord {
+        record_of(
+            written,
+            TakeoverIntent::Takeover,
+            "codex-official",
+            Some(identity(displaced)),
+        )
+    }
+
+    /// #8390：接管期把原生登录换成占位 Key，退出 / 回到直连时把登录还回去。
+    #[test]
+    fn a_taken_over_placeholder_is_not_a_native_login() {
+        let alice = login("alice");
+        // 官方卡行里声明的是那个占位 Key（旧版写脏的行）。
+        let row = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        // 进入路由时 CC Switch 写下的占位：只有 Key，没有登录材料。
+        let placeholder = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let record = takeover_of(&placeholder, &alice);
+        let mut stash = ready();
+        stash.put(&alice);
+
+        for target in [
+            AuthTarget::Official { row_auth: &row },
+            AuthTarget::ThirdParty { preserve: true },
+        ] {
+            let back = plan(AuthInput {
+                takeover: Some(&record),
+                ..input(Some(&placeholder), target, stash.clone())
+            });
+            assert_eq!(
+                back.auth,
+                Some(Some(alice.clone())),
+                "{target:?}: the displaced login comes back"
+            );
+            assert!(
+                back.stash.expect("stash emptied").logins.is_empty(),
+                "{target:?}: the login is taken, not copied"
+            );
+            assert!(back.login_on_disk, "{target:?}");
+        }
+    }
+
+    /// 没有归属证明的纯 Key 是用户自己的登录（`codex login --api-key`）：按原生登录处理，
+    /// 行里的 Key 照写，登录进暂存（review #8929 的 P2-1）。
+    #[test]
+    fn a_key_only_live_without_proof_stays_native() {
+        let own = json!({ "OPENAI_API_KEY": "sk-my-own" });
+        let row = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let record = takeover_of(&row, &workspace_login("someone", "ws-other"));
+        // 摘要对不上的证明也不算。
+        let back = plan(AuthInput {
+            takeover: Some(&record),
+            ..input(Some(&own), AuthTarget::Official { row_auth: &row }, ready())
+        });
+        assert_eq!(
+            back.auth,
+            Some(Some(row)),
+            "the card's own key is what a direct detach writes"
+        );
+        let stash = back.stash.expect("the user's own login is stashed");
+        assert!(stash.logins.contains_key("api-key"), "stashed, not lost");
+    }
+
+    /// 证明只能证明「这份 Key 是 CC Switch 写的」；占位本身不是登出，离开官方卡时不能
+    /// 因此作废暂存里的登录（报告者实测的 `logins 1 → 0`）。
+    #[test]
+    fn a_taken_over_placeholder_does_not_invalidate_the_stash() {
+        let alice = login("alice");
+        let row = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let placeholder = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let record = takeover_of(&placeholder, &alice);
+        let mut stash = ready();
+        stash.put(&alice);
+
+        let away = plan(AuthInput {
+            takeover: Some(&record),
+            leaving_official: Some(&row),
+            ..input(
+                Some(&placeholder),
+                AuthTarget::ThirdParty { preserve: true },
+                stash,
+            )
+        });
+        assert_eq!(away.auth, Some(Some(alice.clone())));
+        assert!(away.stash.expect("stash written").logins.is_empty());
+    }
+
+    /// 暂存里没有可还原的登录时照旧按行里的 Key 处理，不会写出一份空 auth.json。
+    #[test]
+    fn a_taken_over_placeholder_without_a_stashed_login_keeps_the_row_key() {
+        let row = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let placeholder = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let record = record_of(
+            &placeholder,
+            TakeoverIntent::Takeover,
+            "codex-official",
+            None,
+        );
+
+        let back = plan(AuthInput {
+            takeover: Some(&record),
+            ..input(
+                Some(&placeholder),
+                AuthTarget::Official { row_auth: &row },
+                ready(),
+            )
+        });
+        assert_eq!(back.auth, Some(Some(row)));
+        assert_eq!(back.stash, None);
+    }
+
+    /// 暂存里的登录已经过期：不还回去（#8573 的理由），留在暂存里等切回官方卡。
+    #[test]
+    fn an_expired_displaced_login_is_not_restored() {
+        let stale = with_access_exp(login("alice"), NOW - 60);
+        let row = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let placeholder = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let record = takeover_of(&placeholder, &stale);
+        let mut stash = ready();
+        stash.put(&stale);
+
+        let back = plan(AuthInput {
+            takeover: Some(&record),
+            ..input(
+                Some(&placeholder),
+                AuthTarget::Official { row_auth: &row },
+                stash.clone(),
+            )
+        });
+        assert_eq!(back.auth, Some(Some(row)), "the row key stays");
+        assert_eq!(back.stash, None, "the stale login stays stashed");
+    }
+
+    /// 证明的版本认不出：不认它是 CC Switch 写的。
+    #[test]
+    fn a_record_from_another_version_does_not_own_the_key() {
+        let placeholder = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let mut record = takeover_of(&placeholder, &login("alice"));
+        record.version += 1;
+        assert!(!record.owns("wbk-placeholder"));
+    }
+
+    /// review #8390 第 2 条：官方 API Key 卡自己声明的 Key 与「接管期占位」是两种意图。
+    /// 意图是 `OfficialApiKey` 时退出不还原登录——卡里的 Key 是用户配置的凭据。
+    #[test]
+    fn an_official_api_key_record_keeps_the_card_key() {
+        let alice = login("alice");
+        let row = json!({ "OPENAI_API_KEY": "sk-official" });
+        let record = record_of(
+            &row,
+            TakeoverIntent::OfficialApiKey,
+            "codex-official",
+            Some(identity(&alice)),
+        );
+        let mut stash = ready();
+        stash.put(&alice);
+
+        let back = plan(AuthInput {
+            takeover: Some(&record),
+            ..input(Some(&row), AuthTarget::Official { row_auth: &row }, stash)
+        });
+        assert_eq!(
+            back.auth,
+            Some(Some(row.clone())),
+            "the card's own key is what the target card declares"
+        );
+        assert_eq!(back.stash, None, "the stashed login is untouched");
+    }
+
+    /// review #8390 第 3 条：**证明跟着 Key 走，不跟着卡走**。接管期用户切到另一张卡
+    /// （两张卡共用同一份 Key）时，退出仍要认得出这是占位、把被顶掉的登录还回来；否则
+    /// 客户端会停在「直连地址 + 占位 Key」上继续 401。
+    #[test]
+    fn a_record_follows_the_key_across_cards() {
+        let alice = login("alice");
+        let row = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let record = takeover_of(&row, &alice);
+        assert_eq!(record.provider_id.as_deref(), Some("codex-official"));
+        assert!(
+            record.owns("wbk-placeholder"),
+            "the proof is bound to the key, not to the card"
+        );
+
+        let mut stash = ready();
+        stash.put(&alice);
+        let back = plan(AuthInput {
+            takeover: Some(&record),
+            ..input(Some(&row), AuthTarget::Official { row_auth: &row }, stash)
+        });
+        assert_eq!(
+            back.auth,
+            Some(Some(alice)),
+            "switching to another card still restores the displaced login"
+        );
+    }
+
+    /// review #8390 第 2 条：恢复把当前 Key 放进共享槽之后，**从恢复回到一次切卡**要真的
+    /// 能用上它。`official()` 在行里没有登录（跟随 Codex 登录）时取 `stash.last`，所以
+    /// 共享槽必须能被 `last` 指到、并被写回 `auth.json`。
+    #[test]
+    fn the_shared_api_key_slot_is_written_back_when_the_card_follows_codex() {
+        let key = json!({ "OPENAI_API_KEY": "sk-restored" });
+        let empty_row = json!({});
+        let mut stash = ready();
+        stash.logins.insert("api-key".to_string(), key.clone());
+        stash.last = Some("api-key".to_string());
+
+        let back = plan(input(
+            None,
+            AuthTarget::Official {
+                row_auth: &empty_row,
+            },
+            stash,
+        ));
+        assert_eq!(
+            back.auth,
+            Some(Some(key)),
+            "the saved key comes back when the card follows Codex's login"
+        );
+    }
+
+    /// 取走一条登录时必须顺带清掉指向它的 `last`，否则后续「跟随 Codex 登录」的卡会拿着
+    /// 一个不存在的身份去取，谁也还原不了。
+    #[test]
+    fn taking_a_login_clears_the_matching_last_pointer() {
+        let alice = login("alice");
+        let mut stash = ready();
+        stash.put(&alice);
+        let id = identity(&alice);
+        assert_eq!(stash.last.as_deref(), Some(id.as_str()));
+
+        assert!(stash.take(&id).is_some());
+        assert_eq!(stash.last, None, "last no longer points at a removed login");
+        assert!(stash.logins.is_empty());
     }
 
     #[test]

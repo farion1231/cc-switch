@@ -1,5 +1,11 @@
 {
-  "app": {
+  "codexTakeover": {
+    "title": "Codex is signed in with a placeholder API key",
+    "titleDeclared": "Codex is using the API key declared by the current card",
+    "titleCandidate": "Codex is signed in with an API key",
+    "recoverable": "This device holds a ChatGPT login that can be restored ({{stash}} in the login stash, {{managed}} managed accounts). Restoring writes it back to Codex; without it, Codex will likely keep failing while signed in with the current API key.",
+    "signInAgain": "This device has no login that can be restored automatically. Sign in again in Codex, or sign in with an official account and switch back."
+  },  "app": {
     "title": "CC Switch",
     "description": "All-in-One Assistant for Claude Code, Codex & Gemini CLI"
   },

@@ -20,5 +20,6 @@ mod claude_key_fields;
 mod codex_red_lines;
 mod file_modes;
 mod import_rows;
+mod issue_8390_recovery;
 mod mcp_bytes;
 mod util;
