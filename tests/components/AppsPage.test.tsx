@@ -698,6 +698,7 @@ describe("AppsPage visibility column", () => {
           "dsh",
           "agy",
           "omp",
+          "omo-native",
           "copilot",
           "workbuddy",
           "zcode",
