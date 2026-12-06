@@ -18,6 +18,8 @@ const apiMocks = vi.hoisted(() => ({
 let mockFormReady = true;
 let mockCodexManagedAccountSelected = false;
 let submitReadyCallbacks: Array<(isReady: boolean) => void> = [];
+let accountLoginCallbacks: Array<(active: boolean) => void> = [];
+let stackLayoutCallbacks: Array<(active: boolean) => void> = [];
 
 vi.mock("@/lib/api", () => ({
   providersApi: {
@@ -37,13 +39,21 @@ vi.mock("@/components/common/FullScreenPanel", () => ({
     isOpen,
     children,
     footer,
+    subtitle,
+    trackUnsavedChanges,
   }: {
     isOpen: boolean;
     children: React.ReactNode;
     footer?: React.ReactNode;
+    subtitle?: React.ReactNode;
+    trackUnsavedChanges?: boolean;
   }) =>
     isOpen ? (
-      <div>
+      <div
+        data-testid="edit-provider-panel"
+        data-track-unsaved={trackUnsavedChanges}
+      >
+        <output data-testid="edit-provider-subtitle">{subtitle}</output>
         <div>{children}</div>
         <div>{footer}</div>
       </div>
@@ -57,6 +67,8 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
     onSubmitReadyChange,
     onManageAuthAccounts,
     isProxyTakeover,
+    onAccountLoginChange,
+    onStackLayoutChange,
   }: {
     initialData: {
       name?: string;
@@ -80,6 +92,8 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
     onManageAuthAccounts?: (target: "codex_oauth") => void;
     isProxyTakeover?: boolean;
     appId?: string;
+    onAccountLoginChange?: (active: boolean) => void;
+    onStackLayoutChange?: (active: boolean) => void;
   }) => {
     useEffect(() => {
       if (onSubmitReadyChange) {
@@ -87,6 +101,11 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
         onSubmitReadyChange(mockFormReady);
       }
     }, [onSubmitReadyChange]);
+    useEffect(() => {
+      if (onAccountLoginChange)
+        accountLoginCallbacks.push(onAccountLoginChange);
+      if (onStackLayoutChange) stackLayoutCallbacks.push(onStackLayoutChange);
+    }, [onAccountLoginChange, onStackLayoutChange]);
     return (
       <form
         id="provider-form"
@@ -145,6 +164,8 @@ describe("EditProviderDialog", () => {
     mockFormReady = true;
     mockCodexManagedAccountSelected = false;
     submitReadyCallbacks = [];
+    accountLoginCallbacks = [];
+    stackLayoutCallbacks = [];
     apiMocks.getCurrent.mockReset();
     apiMocks.getEditorView.mockReset();
     apiMocks.getEditorView.mockImplementation(
@@ -155,6 +176,76 @@ describe("EditProviderDialog", () => {
     );
     apiMocks.getLiveProviderSettings.mockReset();
     apiMocks.getOpenClawLiveProvider.mockReset();
+  });
+
+  it("keeps login and stack layout independent and ignores callbacks from a previous app", async () => {
+    const props = {
+      provider: { id: "dsh-account", name: "DSH", settingsConfig: {} },
+      onOpenChange: vi.fn(),
+      onSubmit: vi.fn(),
+    };
+    const view = render(<EditProviderDialog open appId="dsh" {...props} />);
+    expect(
+      await screen.findByRole("button", { name: "common.save" }),
+    ).toBeEnabled();
+    const login = accountLoginCallbacks.at(-1)!;
+    const stack = stackLayoutCallbacks.at(-1)!;
+    expect(login).toBeTypeOf("function");
+    expect(stack).toBeTypeOf("function");
+
+    act(() => stack(true));
+    expect(screen.getByTestId("edit-provider-subtitle")).toHaveTextContent(
+      "DeepSeek Harness（聚合模式）",
+    );
+    act(() => login(true));
+    expect(screen.queryByRole("button", { name: "common.save" })).toBeNull();
+    expect(screen.getByTestId("edit-provider-panel")).toHaveAttribute(
+      "data-track-unsaved",
+      "false",
+    );
+    expect(screen.getByTestId("edit-provider-subtitle")).toHaveTextContent(
+      "DeepSeek Harness（聚合模式）",
+    );
+    act(() => login(false));
+    expect(screen.getByRole("button", { name: "common.save" })).toBeEnabled();
+
+    view.rerender(<EditProviderDialog open appId="codex" {...props} />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "common.save" })).toBeEnabled(),
+    );
+    act(() => {
+      login(true);
+      stack(true);
+    });
+    expect(screen.getByRole("button", { name: "common.save" })).toBeEnabled();
+    expect(screen.getByTestId("edit-provider-panel")).toHaveAttribute(
+      "data-track-unsaved",
+      "true",
+    );
+    expect(screen.getByTestId("edit-provider-subtitle")).toHaveTextContent(
+      "Codex",
+    );
+    expect(screen.getByTestId("edit-provider-subtitle")).not.toHaveTextContent(
+      "聚合模式",
+    );
+    const currentLogin = accountLoginCallbacks.at(-1)!;
+    const currentStack = stackLayoutCallbacks.at(-1)!;
+    act(() => {
+      currentLogin(true);
+      currentStack(true);
+    });
+    act(() => {
+      login(false);
+      stack(false);
+    });
+    expect(screen.queryByRole("button", { name: "common.save" })).toBeNull();
+    expect(screen.getByTestId("edit-provider-panel")).toHaveAttribute(
+      "data-track-unsaved",
+      "false",
+    );
+    expect(screen.getByTestId("edit-provider-subtitle")).toHaveTextContent(
+      "Codex（聚合模式）",
+    );
   });
 
   it.each(["claude", "codex", "gemini", "grokbuild"] as const)(

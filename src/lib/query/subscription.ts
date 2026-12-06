@@ -35,6 +35,13 @@ export const subscriptionKeys = {
   quota: (appId: AppId) => [...subscriptionKeys.all, "quota", appId] as const,
 };
 
+export const codexOauthQuotaKey = (accountId: string | null, useDsh = false) =>
+  [
+    useDsh ? "dsh_codex_oauth" : "codex_oauth",
+    "quota",
+    accountId ?? "default",
+  ] as const;
+
 /**
  * Antigravity 的登录状态。agy 的登录可能在外部终端被 `/logout`、`/login` 换掉，
  * 窗口重新聚焦时跳过 30s staleTime 重读钥匙串，及时同步「agy 在用」徽标。
@@ -235,10 +242,16 @@ export async function invalidateManagedAuthQuotaCaches(
 
   if (authProvider === "codex_oauth") {
     quotaKeys.push(["codex_oauth", "quota", "default"]);
+    if (allAccounts || accountId) {
+      statusKeys.push(["dsh-codex-account"], ["providers", "dsh"]);
+    }
     if (allAccounts) {
-      quotaKeys.push(["codex_oauth", "quota"]);
+      quotaKeys.push(["codex_oauth", "quota"], ["dsh_codex_oauth", "quota"]);
     } else if (accountId) {
-      quotaKeys.push(["codex_oauth", "quota", accountId]);
+      quotaKeys.push(
+        ["codex_oauth", "quota", accountId],
+        ["dsh_codex_oauth", "quota", accountId],
+      );
     }
   } else if (authProvider === "github_copilot") {
     quotaKeys.push(["copilot", "quota", "default"]);
@@ -406,6 +419,7 @@ export function useSubscriptionQuota(
 
 export interface UseCodexOauthQuotaOptions {
   enabled?: boolean;
+  useDsh?: boolean;
   /** 是否启用自动轮询与窗口 focus 重取 */
   autoQuery?: boolean;
   autoQueryIntervalMinutes?: number;
@@ -425,15 +439,20 @@ export function useCodexOauthQuotaByAccountId(
 ) {
   const {
     enabled = true,
+    useDsh = false,
     autoQuery = false,
     autoQueryIntervalMinutes = 5,
   } = options;
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
+  const queryKey = codexOauthQuotaKey(accountId, useDsh);
   const query = useQuery({
-    queryKey: ["codex_oauth", "quota", accountId ?? "default"],
-    queryFn: () => subscriptionApi.getCodexOauthQuota(accountId),
-    enabled: autoAllowed && enabled,
+    queryKey,
+    queryFn: () =>
+      useDsh
+        ? subscriptionApi.getDshCodexQuota(accountId ?? "")
+        : subscriptionApi.getCodexOauthQuota(accountId),
+    enabled: autoAllowed && enabled && (!useDsh || Boolean(accountId)),
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime:
       autoQueryIntervalMinutes > 0
@@ -442,7 +461,7 @@ export function useCodexOauthQuotaByAccountId(
     retry: 1,
   });
 
-  return useQuotaKeepLastGood(query, accountId ?? "default", policy);
+  return useQuotaKeepLastGood(query, JSON.stringify(queryKey), policy);
 }
 
 /**
