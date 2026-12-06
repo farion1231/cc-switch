@@ -109,6 +109,11 @@ fn extend_existing_child_search_paths(
 fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathBuf>, home: &Path) {
     push_env_single_dir(paths, std::env::var_os("PNPM_HOME"));
     push_env_child_dir(paths, std::env::var_os("VOLTA_HOME"), "bin");
+    push_env_child_dir(
+        paths,
+        std::env::var_os("BUN_INSTALL").filter(|value| !value.is_empty()),
+        "bin",
+    );
     push_env_single_dir(paths, std::env::var_os("NVM_SYMLINK"));
     push_env_child_dir(paths, std::env::var_os("SCOOP"), "shims");
     push_env_child_dir(paths, std::env::var_os("SCOOP_GLOBAL"), "shims");
@@ -127,6 +132,7 @@ fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathB
 
     if !home.as_os_str().is_empty() {
         push_unique_path(paths, home.join("scoop").join("shims"));
+        push_unique_path(paths, home.join(".bun").join("bin"));
     }
 
     if let Some(local_data) = dirs::data_local_dir() {
@@ -550,6 +556,12 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         push_unique_path(&mut search_paths, home.join("n/bin"));
         push_unique_path(&mut search_paths, home.join(".volta/bin"));
         extend_mise_node_search_paths(&mut search_paths, &home);
+    }
+    if let Some(bun_install) = std::env::var_os("BUN_INSTALL").filter(|value| !value.is_empty()) {
+        push_unique_path(&mut search_paths, PathBuf::from(bun_install).join("bin"));
+    }
+    if !home.as_os_str().is_empty() {
+        push_unique_path(&mut search_paths, home.join(".bun").join("bin"));
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -1190,8 +1202,8 @@ fn parse_login_shell_env_output(raw: &str) -> Option<LoginShellEnv> {
         }
         match key {
             "PATH" => env.path = Some(value.to_owned()),
-            "VP_HOME" | "VP_BIN_DIR" | "VP_DATA_DIR" | "VP_CACHE_DIR" | "XDG_DATA_HOME"
-            | "XDG_CONFIG_HOME" | "XDG_CACHE_HOME" | "XDG_STATE_HOME" => {
+            "PNPM_HOME" | "VP_HOME" | "VP_BIN_DIR" | "VP_DATA_DIR" | "VP_CACHE_DIR"
+            | "XDG_DATA_HOME" | "XDG_CONFIG_HOME" | "XDG_CACHE_HOME" | "XDG_STATE_HOME" => {
                 env.vars.push((key.to_owned(), value.to_owned()));
             }
             _ => {}
