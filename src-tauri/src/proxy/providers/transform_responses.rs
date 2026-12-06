@@ -1848,7 +1848,12 @@ pub fn anthropic_to_responses(
     // Map Anthropic thinking → OpenAI Responses reasoning.effort
     if let Some(model_name) = body.get("model").and_then(|m| m.as_str()) {
         if super::transform::supports_reasoning_effort(model_name) {
-            if let Some(effort) = super::transform::resolve_reasoning_effort(&body) {
+            let effort = if is_codex_oauth {
+                super::transform::resolve_reasoning_effort_for_codex_oauth(&body)
+            } else {
+                super::transform::resolve_reasoning_effort(&body)
+            };
+            if let Some(effort) = effort {
                 result["reasoning"] = json!({ "effort": effort });
             }
         }
