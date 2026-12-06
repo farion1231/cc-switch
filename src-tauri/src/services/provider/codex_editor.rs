@@ -504,13 +504,13 @@ pub(crate) enum KeyFields<'a> {
     },
 }
 
-/// 把编辑器保存的改动写进 live。没有要写的就什么都不做。
+/// 把编辑器保存的改动写进 live。没有要写的就什么都不做。返回值表示是否实际改动了本地文件。
 pub(crate) fn write_live(
     db: &Database,
     manager: &Arc<CodexOAuthManager>,
     edits: &TomlEdits,
     key_fields: KeyFields<'_>,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     match key_fields {
         KeyFields::Direct {
             prev,
@@ -521,7 +521,7 @@ pub(crate) fn write_live(
             let spec = Target::Direct(Some(target));
             let prepared = codex_direct::prepare(manager, &owner, &spec)?;
             let planned = codex_direct::plan(db, &owner, &spec, &prepared)?;
-            codex_direct::run_with_edits(
+            let report = codex_direct::run_with_edits(
                 db,
                 if set_pointer { op::SWITCH } else { op::APPLY },
                 planned,
@@ -529,13 +529,13 @@ pub(crate) fn write_live(
                 PendingTarget::pointer(set_pointer.then(|| target.id.clone())),
                 Some(edits),
             )?;
-            Ok(())
+            Ok(!report.changed.is_empty())
         }
         KeyFields::None => {
             if edits.is_empty() {
-                return Ok(());
+                return Ok(false);
             }
-            AppWrite::begin(db, app())?.run(
+            let report = AppWrite::begin(db, app())?.run(
                 op::APPLY,
                 &[FileChange {
                     file: LiveFile::private(get_codex_config_path()),
@@ -543,7 +543,7 @@ pub(crate) fn write_live(
                 }],
                 PendingTarget::default(),
             )?;
-            Ok(())
+            Ok(!report.changed.is_empty())
         }
     }
 }

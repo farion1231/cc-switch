@@ -202,13 +202,14 @@ fn store_into_row(
 /// 把编辑器保存的改动写进 live。`key_fields` 有值时（直连模式下编辑当前供应商）模型表和
 /// Grok CLI 的登录（官方卡改绑、解绑账号）在同一次写入里换成它的；`prev` 是编辑前的行，没有
 /// 写入记录时用来推断旧表。`set_pointer` 为新增第一个供应商，指针随操作落定。
+/// 返回值表示是否实际改动了本地文件。
 pub(crate) fn write_live(
     db: &Database,
     manager: &grok_direct::XaiManager,
     edits: &TomlEdits,
     key_fields: Option<(Option<&Provider>, &Provider)>,
     set_pointer: bool,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     let (prev, projection, login) = match key_fields {
         Some((prev, target)) => (
             prev,
@@ -218,12 +219,12 @@ pub(crate) fn write_live(
         None => (None, None, None),
     };
     if projection.is_none() && edits.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let pointer = key_fields
         .filter(|_| set_pointer)
         .map(|(_, target)| target.id.clone());
-    grok_direct::run(
+    let report = grok_direct::run(
         db,
         if pointer.is_some() {
             op::SWITCH
@@ -236,7 +237,7 @@ pub(crate) fn write_live(
         Some(edits),
         login.as_ref(),
     )?;
-    Ok(())
+    Ok(!report.changed.is_empty())
 }
 
 #[cfg(test)]

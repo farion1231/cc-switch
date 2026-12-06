@@ -355,16 +355,17 @@ pub fn sync_single_server_to_codex(id: &str, server_spec: &Value) -> Result<(), 
     // 读取现有的 config.toml
     let config_path = crate::codex_config::get_codex_config_path();
 
-    let mut doc = if config_path.exists() {
+    let (mut doc, old_content) = if config_path.exists() {
         let content =
             std::fs::read_to_string(&config_path).map_err(|e| AppError::io(&config_path, e))?;
         // 解析失败必须报错而不是用空文档顶替：写回空文档会把用户
         // config.toml 里的其它段落（model/model_providers/注释等）整体清空
-        content
+        let parsed = content
             .parse::<toml_edit::DocumentMut>()
-            .map_err(|e| AppError::McpValidation(format!("解析 config.toml 失败: {e}")))?
+            .map_err(|e| AppError::McpValidation(format!("解析 config.toml 失败: {e}")))?;
+        (parsed, Some(content))
     } else {
-        toml_edit::DocumentMut::new()
+        (toml_edit::DocumentMut::new(), None)
     };
 
     // 清理可能存在的错误格式 [mcp.servers]
@@ -383,6 +384,14 @@ pub fn sync_single_server_to_codex(id: &str, server_spec: &Value) -> Result<(), 
 
     // 写回文件
     let new_text = doc.to_string();
+    if old_content.as_deref().is_some_and(|old| old != new_text) {
+        if let Err(err) = crate::services::config_backup::backup_before_edit(
+            &crate::app_config::AppType::Codex,
+            Some("mcp_sync"),
+        ) {
+            log::warn!("Failed to back up Codex config before MCP write: {err}");
+        }
+    }
     crate::config::write_text_file(&config_path, &new_text)?;
 
     Ok(())
@@ -416,6 +425,14 @@ pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
 
     // 写回文件
     let new_text = doc.to_string();
+    if config_path.exists() && new_text != content {
+        if let Err(err) = crate::services::config_backup::backup_before_edit(
+            &crate::app_config::AppType::Codex,
+            Some("mcp_sync"),
+        ) {
+            log::warn!("Failed to back up Codex config before MCP write: {err}");
+        }
+    }
     crate::config::write_text_file(&config_path, &new_text)?;
 
     Ok(())
