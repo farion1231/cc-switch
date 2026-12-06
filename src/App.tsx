@@ -418,7 +418,10 @@ function App() {
   const { data, isLoading, refetch } = useProvidersQuery(activeApp, {
     isProxyRunning: currentAppUsesProxy && isProxyRunning,
   });
-  const { data: piCurrentState } = usePiCurrentState(activeApp === "pi");
+  const { data: piCurrentState } = usePiCurrentState(
+    activeApp === "pi" || activeApp === "omp" || activeApp === "omo-native",
+    activeApp === "omo-native" ? "omo-native" : activeApp === "omp" ? "omp" : "pi",
+  );
   const providers = useMemo(() => data?.providers ?? {}, [data]);
   const currentProviderId = data?.currentProviderId ?? "";
   const isOpenClawView = activeApp === "openclaw" && isAppPage(currentView);
@@ -1290,7 +1293,11 @@ function App() {
                         queryKey: [activeApp, "currentState"],
                         queryFn: () =>
                           piApi.getCurrentState(
-                            activeApp === "omp" ? "omp" : "pi",
+                            activeApp === "omo-native"
+                              ? "omo-native"
+                              : activeApp === "omp"
+                                ? "omp"
+                                : "pi",
                           ),
                       })
                     ).enabledProviderIds;
@@ -1411,11 +1418,15 @@ function App() {
             name: confirmAction.provider.name,
           });
     const isPiGlobalDefault =
-      activeApp === "pi" &&
+      (activeApp === "pi" || activeApp === "omo-native") &&
       piCurrentState?.defaultProviderId === confirmAction.provider.id;
 
     return isPiGlobalDefault
-      ? `${message}\n\n${t("confirm.piDefaultProviderWarning")}`
+      ? `${message}\n\n${t(
+          activeApp === "omo-native"
+            ? "confirm.omoNativeDefaultProviderWarning"
+            : "confirm.piDefaultProviderWarning",
+        )}`
       : message;
   }, [activeApp, confirmAction, piCurrentState?.defaultProviderId, t]);
 

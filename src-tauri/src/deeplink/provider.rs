@@ -115,6 +115,7 @@ pub fn import_provider_from_deeplink(
             | AppType::Kimi
             | AppType::Dsh
             | AppType::Omp
+            | AppType::OmoNative
             | AppType::ZCode
             | AppType::Qoder
     ) {
@@ -250,7 +251,7 @@ impl ApiFormat {
     /// 这个格式在应用里对应的值；应用不支持这种接口时为 `None`。
     ///
     /// Claude Code、Codex、Grok Build 写进 `meta.apiFormat`（非原生格式由本地路由转换）；
-    /// 其余应用写进各自配置里选择协议的字段：OpenCode 的 `npm`、OpenClaw / Pi 的 `api`、
+    /// 其余应用写进各自配置里选择协议的字段：OpenCode 的 `npm`、OpenClaw / Pi / OmO Native 的 `api`、
     /// Hermes 的 `api_mode`。Gemini CLI 只有原生接口。WorkBuddy 的自定义模型只走
     /// Chat Completions，卡片不写协议字段，这里只用来放行这一种格式。
     fn native_value(self, app_type: &AppType) -> Option<&'static str> {
@@ -273,18 +274,18 @@ impl ApiFormat {
             (AppType::OpenCode, OpenAiResponses) => Some("@ai-sdk/openai"),
             (AppType::OpenCode, GeminiNative) => Some("@ai-sdk/google"),
             (
-                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::Mcode | AppType::Dsh,
+                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::OmoNative | AppType::Mcode | AppType::Dsh,
                 Anthropic,
             ) => Some("anthropic-messages"),
             (
-                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::Mcode | AppType::Dsh,
+                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::OmoNative | AppType::Mcode | AppType::Dsh,
                 OpenAiChat,
             ) => Some("openai-completions"),
             (
-                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::Mcode | AppType::Dsh,
+                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::OmoNative | AppType::Mcode | AppType::Dsh,
                 OpenAiResponses,
             ) => Some("openai-responses"),
-            (AppType::OpenClaw | AppType::Pi | AppType::Omp, GeminiNative) => {
+            (AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::OmoNative, GeminiNative) => {
                 Some("google-generative-ai")
             }
             (AppType::Qoder, Anthropic) => Some("anthropic"),
@@ -1195,6 +1196,36 @@ fn build_pi_settings(
     config.insert(
         "api".to_string(),
         json!(native_protocol(&AppType::Pi, api_format)),
+    );
+    config.insert(
+        "models".to_string(),
+        json!([{ "id": model, "name": model }]),
+    );
+    Ok(json!(config))
+}
+
+/// OmO Native's provider entries use the same model fields and `api` identifiers as Pi,
+/// while the OmO adapter stores the API key separately in `auth.json`.
+fn build_omo_native_settings(
+    request: &DeepLinkImportRequest,
+    api_format: Option<ApiFormat>,
+) -> Result<serde_json::Value, AppError> {
+    let model = required_link_model(&AppType::OmoNative, request)?;
+
+    let mut config = serde_json::Map::new();
+    if let Some(name) = request.name.as_deref().filter(|name| !name.is_empty()) {
+        config.insert("name".to_string(), json!(name));
+    }
+    let endpoint = get_primary_endpoint(request);
+    if !endpoint.is_empty() {
+        config.insert("baseUrl".to_string(), json!(endpoint));
+    }
+    if let Some(api_key) = &request.api_key {
+        config.insert("apiKey".to_string(), json!(api_key));
+    }
+    config.insert(
+        "api".to_string(),
+        json!(native_protocol(&AppType::OmoNative, api_format)),
     );
     config.insert(
         "models".to_string(),

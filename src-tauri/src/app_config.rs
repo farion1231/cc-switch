@@ -90,7 +90,7 @@ macro_rules! app_flags {
                     AppType::Codebuddy => Some(&mut self.codebuddy),
                     AppType::ZCode => Some(&mut self.zcode),
                     AppType::Qoder => Some(&mut self.qoder),
-                    AppType::OpenClaw | AppType::ClaudeDesktop => None,
+                    AppType::OpenClaw | AppType::ClaudeDesktop | AppType::OmoNative => None,
                 }
             }
 
@@ -336,6 +336,7 @@ pub enum AppType {
     Dsh,
     Agy,
     Omp,
+    OmoNative,
     Copilot,
     WorkBuddy,
     Codebuddy,
@@ -467,6 +468,13 @@ impl AppType {
                 route_mode: false,
                 stack: false,
             },
+            AppType::OmoNative => AppSpec {
+                id: "omo-native",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
             AppType::Copilot => AppSpec {
                 id: "copilot",
                 additive: true,
@@ -530,6 +538,7 @@ impl AppType {
             AppType::WorkBuddy => "WorkBuddy",
             AppType::Agy => "Antigravity",
             AppType::Omp => "Oh My Pi",
+            AppType::OmoNative => "OmO Native",
             AppType::Copilot => "Copilot CLI",
             AppType::Codebuddy => "CodeBuddy",
             AppType::ZCode => "ZCode",
@@ -538,7 +547,7 @@ impl AppType {
     }
 
     /// 所有应用，按默认顺序
-    pub const ALL: [AppType; 19] = [
+    pub const ALL: [AppType; 20] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -553,6 +562,7 @@ impl AppType {
         AppType::Dsh,
         AppType::Agy,
         AppType::Omp,
+        AppType::OmoNative,
         AppType::Copilot,
         AppType::WorkBuddy,
         AppType::Codebuddy,
@@ -617,6 +627,9 @@ impl FromStr for AppType {
             "dsh" | "deepseek-harness" => Ok(AppType::Dsh),
             "agy" | "antigravity" | "antigravity-cli" => Ok(AppType::Agy),
             "omp" | "oh-my-pi" | "oh_my_pi" | "ohmypi" => Ok(AppType::Omp),
+            "omo-native" | "omo_native" | "omonative" | "oh-my-openagent" => {
+                Ok(AppType::OmoNative)
+            }
             "copilot" | "copilot-cli" | "github-copilot" | "github-copilot-cli" => {
                 Ok(AppType::Copilot)
             }
@@ -626,8 +639,8 @@ impl FromStr for AppType {
             "qoder" | "qoder-cli" | "qodercli" => Ok(AppType::Qoder),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, omo-native, copilot, workbuddy, codebuddy, zcode, qoder。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, omo-native, copilot, workbuddy, codebuddy, zcode, qoder."),
             )),
         }
     }
@@ -986,6 +999,7 @@ impl MultiAppConfig {
             | AppType::Qoder
             | AppType::Agy
             | AppType::Omp
+            | AppType::OmoNative
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => return Ok(false),
@@ -1040,6 +1054,7 @@ impl MultiAppConfig {
                 | AppType::Qoder
                 | AppType::Agy
                 | AppType::Omp
+                | AppType::OmoNative
                 | AppType::Copilot
                 | AppType::WorkBuddy
                 | AppType::Codebuddy => continue, // Pi didn't exist in v3.6.x, skip

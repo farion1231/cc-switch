@@ -462,6 +462,9 @@ impl McpService {
             AppType::Pi => mcp::pi::sync(&server.id, Some(&server.server))?,
             AppType::Agy => mcp::agy::sync(&server.id, Some(&server.server))?,
             AppType::Omp => mcp::sync_single_server_to_omp(&server.id, &server.server)?,
+            AppType::OmoNative => {
+                log::debug!("OmO Native MCP management is not supported yet, skipping sync");
+            }
             AppType::WorkBuddy => mcp::workbuddy::sync(&server.id, Some(&server.server))?,
             AppType::Codebuddy => mcp::codebuddy::sync(&server.id, Some(&server.server))?,
             AppType::ZCode => mcp::sync_single_server_to_zcode(&server.id, &server.server)?,
@@ -513,6 +516,9 @@ impl McpService {
             AppType::Pi => mcp::pi::sync(id, None)?,
             AppType::Agy => mcp::agy::sync(id, None)?,
             AppType::Omp => mcp::remove_server_from_omp(id)?,
+            AppType::OmoNative => {
+                log::debug!("OmO Native MCP management is not supported yet, skipping remove");
+            }
             AppType::WorkBuddy => mcp::workbuddy::sync(id, None)?,
             AppType::Codebuddy => mcp::codebuddy::sync(id, None)?,
             AppType::ZCode => mcp::remove_server_from_zcode(id)?,
@@ -674,6 +680,7 @@ impl McpService {
             AppType::Copilot => return mcp::copilot::import(state),
             AppType::Codebuddy => return mcp::codebuddy::import(state),
             AppType::Qoder => return mcp::qoder::import(state),
+            AppType::OmoNative => return Ok(0),
             AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(0),
         };
 

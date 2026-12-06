@@ -122,6 +122,16 @@ pub async fn get_config_status(
                 path,
             })
         }
+        AppType::OmoNative => {
+            let config_path = crate::omo_native_config::get_omo_native_models_path()?;
+            let path = crate::omo_native_config::get_omo_native_agent_dir()?
+                .to_string_lossy()
+                .to_string();
+            Ok(ConfigStatus {
+                exists: config_path.exists(),
+                path,
+            })
+        }
         AppType::Copilot => {
             let dir = crate::copilot_config::copilot_dir();
             Ok(ConfigStatus {
@@ -198,6 +208,7 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
         AppType::Dsh => crate::dsh_config::data_dir(),
         AppType::Kimi => crate::kimi_config::data_dir(),
         AppType::Omp => crate::omp_config::get_omp_agent_dir()?,
+        AppType::OmoNative => crate::omo_native_config::get_omo_native_agent_dir()?,
         AppType::Mcode => crate::mcode_config::config_path()
             .parent()
             .unwrap()

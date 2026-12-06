@@ -493,6 +493,7 @@
     "removeProvider": "プロバイダーを解除",
     "removeProviderMessage": "プロバイダー「{{name}}」を設定から解除してもよろしいですか？\n\n解除後、このプロバイダーは無効になりますが、設定データは CC Switch に保持されます。いつでも再追加できます。",
     "piDefaultProviderWarning": "Pi のグローバルデフォルトは現在このプロバイダーを参照しています。続行すると、Pi は別の利用可能なモデルを試します。/model で再選択するか、/login で別のプロバイダーにログインできます。",
+    "omoNativeDefaultProviderWarning": "OmO Native のデフォルトプロバイダーは現在この項目を参照しています。削除後、OmO Native で新しいデフォルトを選択してください。",
     "proxy": {
       "title": "ローカルルーティングの有効化",
       "message": "ローカルルーティングは上級機能です。有効にする前に、その仕組みを理解していることをご確認ください。\n\n適切な設定方法については、関連ドキュメントまたはプロバイダーにご相談ください。",
@@ -1117,6 +1118,7 @@
     "browsePlaceholderMcode": "例: /home/<your-username>/.minimax",
     "browsePlaceholderKimi": "例: /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "例: /home/<your-username>/.omp/agent",
+    "browsePlaceholderOmoNative": "例: /home/<your-username>/.omo/agent",
     "browsePlaceholderDsh": "例: /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "例: /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "例: /home/<your-username>/.copilot",

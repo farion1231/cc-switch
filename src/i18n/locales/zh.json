@@ -493,6 +493,7 @@
     "removeProvider": "移除供应商",
     "removeProviderMessage": "确定要从配置中移除供应商 \"{{name}}\" 吗？\n\n移除后该供应商将不再生效，但配置数据会保留在 CC Switch 中，您可以随时重新添加。",
     "piDefaultProviderWarning": "Pi 的全局默认项当前指向此供应商。继续后，Pi 会尝试其他可用模型；你可以在 Pi 中使用 /model 重新选择，或使用 /login 登录其他供应商。",
+    "omoNativeDefaultProviderWarning": "OmO Native 的默认供应商当前指向此项。删除后，请在 OmO Native 中重新选择默认供应商。",
     "proxy": {
       "title": "启用本地路由服务",
       "message": "本地路由是一项高级功能，启用前请确保您已了解其工作原理。\n\n建议先查阅相关文档或咨询您的供应商，以获取正确的配置方式。",
@@ -1117,6 +1118,7 @@
     "browsePlaceholderMcode": "例如：/home/<你的用户名>/.minimax",
     "browsePlaceholderKimi": "例如：/home/<你的用户名>/.kimi-code",
     "browsePlaceholderOmp": "例如：/home/<你的用户名>/.omp/agent",
+    "browsePlaceholderOmoNative": "例如：/home/<你的用户名>/.omo/agent",
     "browsePlaceholderDsh": "例如：/home/<你的用户名>/.dsh",
     "browsePlaceholderAgy": "例如：/home/<你的用户名>/.gemini",
     "browsePlaceholderCopilot": "例如：/home/<你的用户名>/.copilot",

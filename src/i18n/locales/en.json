@@ -493,6 +493,7 @@
     "removeProvider": "Remove Provider",
     "removeProviderMessage": "Are you sure you want to remove provider \"{{name}}\" from the configuration?\n\nAfter removal, this provider will no longer be active, but the configuration data will be retained in CC Switch. You can re-add it at any time.",
     "piDefaultProviderWarning": "Pi's global default currently points to this provider. If you continue, Pi will try another available model; use /model to choose one or /login to sign in to another provider.",
+    "omoNativeDefaultProviderWarning": "OmO Native's default provider currently points to this entry. After deleting it, choose a new default provider in OmO Native.",
     "proxy": {
       "title": "Enable Local Routing",
       "message": "Local routing is an advanced feature. Please make sure you understand how it works before enabling.\n\nWe recommend consulting the relevant documentation or your provider for proper configuration.",
@@ -1117,6 +1118,7 @@
     "browsePlaceholderMcode": "e.g., /home/<your-username>/.minimax",
     "browsePlaceholderKimi": "e.g., /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "e.g., /home/<your-username>/.omp/agent",
+    "browsePlaceholderOmoNative": "e.g., /home/<your-username>/.omo/agent",
     "browsePlaceholderDsh": "e.g., /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "e.g., /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "e.g., /home/<your-username>/.copilot",

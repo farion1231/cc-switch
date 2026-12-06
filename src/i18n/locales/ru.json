@@ -493,6 +493,7 @@
     "removeProvider": "Удалить провайдера",
     "removeProviderMessage": "Вы уверены, что хотите удалить провайдера «{{name}}» из конфигурации?\n\nПосле удаления он больше не будет активен, но данные конфигурации останутся в CC Switch. Его можно будет добавить снова в любой момент.",
     "piDefaultProviderWarning": "Глобальный провайдер по умолчанию в Pi указывает на этого провайдера. Если продолжить, Pi попробует другую доступную модель; используйте /model для выбора или /login для входа в другого провайдера.",
+    "omoNativeDefaultProviderWarning": "Провайдер OmO Native по умолчанию ссылается на эту запись. После удаления выберите нового провайдера по умолчанию в OmO Native.",
     "proxy": {
       "title": "Включить локальную маршрутизацию",
       "message": "Локальная маршрутизация — это расширенная функция. Перед включением убедитесь, что вы понимаете, как она работает.\n\nРекомендуем заранее ознакомиться с документацией или рекомендациями вашего провайдера.",
@@ -1117,6 +1118,7 @@
     "browsePlaceholderMcode": "например, /home/<your-username>/.minimax",
     "browsePlaceholderKimi": "например, /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "например, /home/<your-username>/.omp/agent",
+    "browsePlaceholderOmoNative": "например, /home/<your-username>/.omo/agent",
     "browsePlaceholderDsh": "например, /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "например, /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "например, /home/<your-username>/.copilot",
