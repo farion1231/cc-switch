@@ -1399,6 +1399,37 @@ fn invalid_client_history_is_not_retryable() {
 }
 
 #[test]
+fn upstream_400_model_unavailable_is_retryable() {
+    let forwarder = test_forwarder(Duration::ZERO, Duration::ZERO);
+    let provider = test_provider_with_type(None);
+    let error = ProxyError::UpstreamError {
+        status: 400,
+        body: Some(
+            r#"{"error":{"type":"server_error","message":"Error from provider (Console): Upstream request failed: Model is unavailable."}}"#
+                .to_string(),
+        ),
+    };
+    assert_eq!(
+        forwarder.categorize_proxy_error(&error, &provider),
+        ErrorCategory::Retryable
+    );
+}
+
+#[test]
+fn generic_upstream_400_stays_non_retryable() {
+    let forwarder = test_forwarder(Duration::ZERO, Duration::ZERO);
+    let provider = test_provider_with_type(None);
+    let error = ProxyError::UpstreamError {
+        status: 400,
+        body: Some(r#"{"error":{"message":"invalid json schema"}}"#.to_string()),
+    };
+    assert_eq!(
+        forwarder.categorize_proxy_error(&error, &provider),
+        ErrorCategory::NonRetryable
+    );
+}
+
+#[test]
 fn official_codex_failures_are_not_retryable() {
     let forwarder = test_forwarder(Duration::ZERO, Duration::ZERO);
     let mut provider = test_provider_with_type(None);
@@ -1418,6 +1449,10 @@ fn official_codex_failures_are_not_retryable() {
         ProxyError::UpstreamError {
             status: 429,
             body: None,
+        },
+        ProxyError::UpstreamError {
+            status: 400,
+            body: Some(r#"{"error":{"message":"Model is unavailable."}}"#.to_string()),
         },
         ProxyError::Timeout("timeout".to_string()),
     ] {
