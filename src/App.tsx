@@ -420,7 +420,11 @@ function App() {
   });
   const { data: piCurrentState } = usePiCurrentState(
     activeApp === "pi" || activeApp === "omp" || activeApp === "omo-native",
-    activeApp === "omo-native" ? "omo-native" : activeApp === "omp" ? "omp" : "pi",
+    activeApp === "omo-native"
+      ? "omo-native"
+      : activeApp === "omp"
+        ? "omp"
+        : "pi",
   );
   const providers = useMemo(() => data?.providers ?? {}, [data]);
   const currentProviderId = data?.currentProviderId ?? "";
@@ -1263,7 +1267,8 @@ function App() {
       activeApp === "hermes" ||
       activeApp === "zcode" ||
       activeApp === "pi" ||
-      activeApp === "omp"
+      activeApp === "omp" ||
+      activeApp === "omo-native"
     ) {
       let liveProviderIds: string[] = [];
       try {

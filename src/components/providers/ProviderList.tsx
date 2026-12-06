@@ -185,11 +185,7 @@ export function ProviderList({
     error: piCurrentStateError,
   } = usePiCurrentState(
     appHas(appId, "piFamily"),
-    appId === "omo-native"
-      ? "omo-native"
-      : appId === "omp"
-        ? "omp"
-        : "pi",
+    appId === "omo-native" ? "omo-native" : appId === "omp" ? "omp" : "pi",
   );
   const isPiStateReady = !appHas(appId, "piFamily") || isPiCurrentStateSuccess;
   // WorkBuddy 官方登录卡：有这种卡时才去读账号和运行状态

@@ -396,6 +396,7 @@ describe("UsageDashboard", () => {
         dsh: false,
         agy: false,
         omp: false,
+        "omo-native": false,
         copilot: false,
         workbuddy: false,
         codebuddy: false,

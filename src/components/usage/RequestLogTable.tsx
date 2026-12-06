@@ -125,6 +125,7 @@ const APP_SHORT_NAME: Record<AppId, string> = {
   qoder: "Qoder CLI",
   agy: "Antigravity",
   omp: "omp",
+  "omo-native": "OmO Native",
   copilot: "Copilot",
   workbuddy: "WorkBuddy",
   codebuddy: "CodeBuddy",
