@@ -178,6 +178,21 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["genesis", "matrixorigin", "taas", "token"],
     defaultColor: "currentColor",
   },
+  splitsignal: {
+    name: "splitsignal",
+    displayName: "SplitSignal",
+    category: "ai-provider",
+    keywords: [
+      "splitsignal",
+      "split signal",
+      "aggregator",
+      "gateway",
+      "byok",
+      "claude",
+      "codex",
+    ],
+    defaultColor: "#FF5A1F",
+  },
   soshow: {
     name: "soshow",
     displayName: "Soshow",

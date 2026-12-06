@@ -5180,4 +5180,37 @@ requires_openai_auth = true`,
       },
     ],
   },
+  {
+    name: "SplitSignal",
+    websiteUrl: "https://consumer.splitsignal.ai",
+    apiKeyUrl: "https://consumer.splitsignal.ai/#/keys",
+    category: "aggregator",
+    icon: "splitsignal",
+    iconColor: "#FF5A1F",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "splitsignal",
+      "https://consumer.splitsignal.ai/v1",
+      "splitsignal-auto",
+    ),
+    apiFormat: "openai_chat",
+    modelCatalog: [
+      {
+        model: "splitsignal-auto",
+        displayName: "SplitSignal Auto",
+      },
+      {
+        model: "splitsignal-light",
+        displayName: "SplitSignal Light",
+      },
+      {
+        model: "splitsignal-medium",
+        displayName: "SplitSignal Medium",
+      },
+      {
+        model: "splitsignal-heavy",
+        displayName: "SplitSignal Heavy",
+      },
+    ],
+  },
 ];
