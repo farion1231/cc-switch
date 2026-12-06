@@ -1100,7 +1100,7 @@ impl AgyAccountManager {
         };
         let content = serde_json::to_vec_pretty(&snapshot)
             .map_err(|source| AppError::JsonSerialize { source })?;
-        crate::config::atomic_write_private(&self.data_dir.join(STORE_FILENAME), &content)?;
+        crate::config::atomic_write_private_durable(&self.data_dir.join(STORE_FILENAME), &content)?;
         remember(store, None);
         Ok(())
     }
