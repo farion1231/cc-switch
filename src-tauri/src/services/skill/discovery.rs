@@ -99,17 +99,89 @@ impl SkillService {
         Ok(SkillDiscoveryResult { skills, failures })
     }
 
+    pub async fn discover_saved_repo(
+        &self,
+        mut repo: SkillRepo,
+        include_disabled: bool,
+        branch: Option<String>,
+        force_refresh: bool,
+    ) -> Result<SkillDiscoveryResult> {
+        repo.enabled |= include_disabled;
+        if let Some(branch) = branch {
+            repo.branch = branch;
+        }
+        self.discover_available_inner(vec![repo], force_refresh, None)
+            .await
+    }
+
+    pub(crate) async fn discover_saved_repo_for_db(
+        &self,
+        db: &Database,
+        mut repo: SkillRepo,
+        include_disabled: bool,
+        branch: Option<String>,
+        force_refresh: bool,
+    ) -> Result<SkillDiscoveryResult> {
+        // A preview of another branch must never rewrite the saved source.
+        let persist = branch.as_ref().is_none_or(|branch| branch == &repo.branch);
+        repo.enabled |= include_disabled;
+        if let Some(branch) = branch {
+            repo.branch = branch;
+        }
+        self.discover_available_inner(vec![repo], force_refresh, persist.then_some(db))
+            .await
+    }
+
+    pub async fn discover_and_add_repo(
+        &self,
+        db: &Database,
+        mut repo: SkillRepo,
+    ) -> Result<(String, SkillDiscoveryResult)> {
+        repo.host = repo.host.trim().to_ascii_lowercase();
+        repo.enabled = true;
+        Self::validate_repo(&repo)?;
+        let requested_key = Self::discovery_cache_key(&repo);
+        let epoch = self.credential_epoch.load(Ordering::SeqCst);
+        let (mut skills, branch, _) = self.fetch_repo_skills_cached(&repo, true).await?;
+        repo.branch = branch;
+        Self::deduplicate_discoverable_skills(&mut skills);
+        skills.sort_by_key(|skill| skill.name.to_lowercase());
+        db.insert_skill_repo(&repo)?;
+        if requested_key != Self::discovery_cache_key(&repo) {
+            let cached = self
+                .discovery_cache
+                .lock_recover()
+                .get(&requested_key)
+                .cloned();
+            if let Some(entry) = cached.filter(|entry| entry.resolved_branch == repo.branch) {
+                #[cfg(test)]
+                let persist = self.repo_fixture.is_none();
+                #[cfg(not(test))]
+                let persist = true;
+                self.store_discovery_cache(
+                    &repo,
+                    entry.fetched_at.unwrap_or_else(Instant::now),
+                    epoch,
+                    entry.commit_sha,
+                    entry.resolved_branch,
+                    entry.skills,
+                    persist,
+                    false,
+                );
+            }
+        }
+        Ok((
+            repo.branch,
+            SkillDiscoveryResult {
+                skills,
+                failures: Vec::new(),
+            },
+        ))
+    }
+
     /// 只发现一个仓库（添加、重新启用仓库时用），不碰其它仓库。
     pub async fn discover_repo(&self, repo: &SkillRepo) -> SkillDiscoveryResult {
         self.discover_repo_inner(repo, None).await
-    }
-
-    pub(crate) async fn discover_repo_for_db(
-        &self,
-        db: &Database,
-        repo: &SkillRepo,
-    ) -> SkillDiscoveryResult {
-        self.discover_repo_inner(repo, Some(db)).await
     }
 
     async fn discover_repo_inner(
@@ -390,11 +462,15 @@ impl SkillService {
 
         let mut resolved_repo = repo.clone();
         resolved_repo.branch = resolved_branch.clone();
-        let skills = tokio::task::spawn_blocking(move || {
+        let mut skills = tokio::task::spawn_blocking(move || {
             Self::scan_skills_from_archive(archive_file, &resolved_repo, platform)
         })
         .await
         .map_err(|e| anyhow!("扫描仓库归档任务异常中止: {e}"))??;
+
+        for skill in &mut skills {
+            skill.repo_commit.clone_from(&verified_sha);
+        }
 
         self.store_discovery_cache(
             repo,
@@ -898,6 +974,7 @@ impl SkillService {
             repo_owner: repo.owner.clone(),
             repo_name: repo.name.clone(),
             repo_branch: repo.branch.clone(),
+            repo_commit: None,
         }
     }
 
