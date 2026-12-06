@@ -1985,9 +1985,13 @@ exit 2
         }
 
         async fn wait_pid(pid_file: &Path) -> i32 {
-            for _ in 0..40 {
-                if pid_file.exists() {
-                    break;
+            for _ in 0..80 {
+                if let Some(pid) = std::fs::read_to_string(pid_file)
+                    .ok()
+                    .filter(|content| content.ends_with('\n'))
+                    .and_then(|content| content.trim().parse::<i32>().ok())
+                {
+                    return pid;
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
