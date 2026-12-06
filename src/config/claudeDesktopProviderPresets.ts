@@ -211,11 +211,13 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "anthropic",
     // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
-    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文）
+    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文，supports1m 必开，
+    // 否则 Desktop 按 200K 攒上下文）
     modelRoutes: brandedRoutes(
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
+      true,
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
@@ -234,11 +236,13 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "anthropic",
     // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
-    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文）
+    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文，supports1m 必开，
+    // 否则 Desktop 按 200K 攒上下文）
     modelRoutes: brandedRoutes(
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
+      true,
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
@@ -864,6 +868,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       "doubao-seed-2-1-pro-260915",
       "doubao-seed-2-1-pro-260915",
       "doubao-seed-2-1-pro-260915",
+      true,
     ),
     isPartner: true,
     partnerPromotionKey: "doubaoseed",
@@ -1249,9 +1254,10 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "gemini_native",
     modelRoutes: brandedRoutes(
-      "gemini-3.8-flash",
-      "gemini-3.8-flash",
-      "gemini-3.8-flash",
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      true,
     ),
     endpointCandidates: ["https://generativelanguage.googleapis.com"],
     icon: "gemini",
@@ -1504,7 +1510,9 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://open.bigmodel.cn/api/anthropic",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes("glm-5.3", "glm-5.3", "glm-5.3", true),
+    // 2026-12-06 盘点：主/Sonnet/Opus 切 GLM-5.4（1M 上下文），
+    // Haiku 档按官方指南用 glm-5.3-flash 降本省配额
+    modelRoutes: brandedRoutes("glm-5.4", "glm-5.4", "glm-5.3-flash", true),
     icon: "zhipu",
     iconColor: "#0F62FE",
   },
@@ -1518,7 +1526,9 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.z.ai/api/anthropic",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes("glm-5.3", "glm-5.3", "glm-5.3", true),
+    // 2026-12-06 盘点：主/Sonnet/Opus 切 GLM-5.4（1M 上下文），
+    // Haiku 档按官方指南用 glm-5.3-flash 降本省配额
+    modelRoutes: brandedRoutes("glm-5.4", "glm-5.4", "glm-5.3-flash", true),
     icon: "zhipu",
     iconColor: "#0F62FE",
   },
@@ -1718,11 +1728,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.stepfun.com/step_plan",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes(
-      "step-5-preview",
-      "step-5-preview",
-      "step-5-preview",
-    ),
+    modelRoutes: brandedRoutes("step-5", "step-5", "step-5", true),
     endpointCandidates: ["https://api.stepfun.com/step_plan"],
     icon: "stepfun",
     iconColor: "#16D6D2",
@@ -1737,11 +1743,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.stepfun.ai/step_plan",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes(
-      "step-3.5-flash-2603",
-      "step-3.5-flash-2603",
-      "step-3.5-flash-2603",
-    ),
+    modelRoutes: brandedRoutes("step-5", "step-5", "step-5", true),
     endpointCandidates: ["https://api.stepfun.ai/step_plan"],
     icon: "stepfun",
     iconColor: "#16D6D2",
@@ -1975,6 +1977,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       "zai-org/glm-5.3",
       "zai-org/glm-5.3",
       "zai-org/glm-5.3-flash",
+      true,
     ),
     endpointCandidates: ["https://api.novita.ai/anthropic"],
     icon: "novita",
