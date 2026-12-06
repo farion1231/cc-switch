@@ -588,7 +588,7 @@ CC_SWITCH_GDK_BACKEND=wayland ./CC-Switch-*.AppImage
 <details>
 <summary><strong>Linux：WebView をソフトウェアレンダリングに切り替える</strong></summary>
 
-WebKitGTK 2.44 以降で GPU レンダリングデバイスが使える場合、CC Switch は WebView のアクセラレーションを有効にし、共有メモリで画面を転送します。画面が真っ白になる、描画が乱れる、ウィンドウのリサイズでクラッシュするといった場合は、CC Switch を終了して `CC_SWITCH_DISABLE_GPU=1` を付けて起動し直してください。
+WebKitGTK 2.54.4 以降で GPU レンダリングデバイスが使える場合、CC Switch は WebView のアクセラレーションを有効にし、共有メモリで画面を転送します。画面が真っ白になる、描画が乱れる、ウィンドウのリサイズでクラッシュするといった場合は、CC Switch を終了して `CC_SWITCH_DISABLE_GPU=1` を付けて起動し直してください。
 
 ```bash
 CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage

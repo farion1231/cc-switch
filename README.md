@@ -588,7 +588,7 @@ If you launch from a desktop icon, add it to the `.desktop` `Exec=` line (e.g. `
 <details>
 <summary><strong>Linux: switch WebView to software rendering</strong></summary>
 
-On WebKitGTK 2.44 or newer with accessible GPU render devices, CC Switch enables WebView acceleration and uses shared memory to transfer frames. If you see a blank window, drawing artifacts, or crashes when resizing, quit CC Switch and relaunch with `CC_SWITCH_DISABLE_GPU=1`.
+On WebKitGTK 2.54.4 or newer with accessible GPU render devices, CC Switch enables WebView acceleration and uses shared memory to transfer frames. If you see a blank window, drawing artifacts, or crashes when resizing, quit CC Switch and relaunch with `CC_SWITCH_DISABLE_GPU=1`.
 
 ```bash
 CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage

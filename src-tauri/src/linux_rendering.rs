@@ -10,7 +10,14 @@ use webkit2gtk::{HardwareAccelerationPolicy, Settings, SettingsExt, WebViewExt};
 const DISABLE_DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
 const DISABLE_COMPOSITING: &str = "WEBKIT_DISABLE_COMPOSITING_MODE";
 const FORCE_SHM: &str = "WEBKIT_DMABUF_RENDERER_FORCE_SHM";
-const FORCE_DMABUF: &str = "WEBKIT_FORCE_DMABUF_RENDERER";
+
+/// WebKitGTK 2.54.4 works around the GL/EGL fence fd leak in NVIDIA 580
+/// drivers (WebKit #81392). With older builds the web process runs out of
+/// its 1024 fds after hours of accelerated compositing and the window hangs
+/// (#10333). Requiring 2.54 also covers the SHM override (2.44) and the
+/// Debian/Ubuntu NVIDIA check fixed in Debian #1142771, so no
+/// WEBKIT_FORCE_DMABUF_RENDERER workaround is needed.
+const MIN_ACCELERATED_VERSION: (u32, u32, u32) = (2, 54, 4);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rendering {
@@ -27,14 +34,14 @@ enum RenderDeviceStatus {
 }
 
 fn rendering_mode(
-    version: (u32, u32),
+    version: (u32, u32, u32),
     disable_gpu: bool,
     disable_dmabuf: Option<&OsStr>,
     disable_compositing: Option<&OsStr>,
     render_device_status: impl FnOnce() -> RenderDeviceStatus,
 ) -> Rendering {
     let disabled = |value: Option<&OsStr>| value.is_some_and(|value| value != "0");
-    if disable_gpu || disabled(disable_dmabuf) || version < (2, 44) {
+    if disable_gpu || disabled(disable_dmabuf) || version < MIN_ACCELERATED_VERSION {
         return Rendering::Software;
     }
 
@@ -54,6 +61,7 @@ pub(crate) fn configure_environment() -> Rendering {
         (
             webkit2gtk::ffi::webkit_get_major_version(),
             webkit2gtk::ffi::webkit_get_minor_version(),
+            webkit2gtk::ffi::webkit_get_micro_version(),
         )
     };
     let rendering = rendering_mode(
@@ -74,22 +82,11 @@ pub(crate) fn configure_environment() -> Rendering {
             env::set_var(DISABLE_COMPOSITING, "1");
         }
         Rendering::Accelerated | Rendering::CompositingDisabled => {
-            // WebKitGTK 2.44 added the SHM override. Keep the shared-memory
-            // transport while avoiding GBM export, GTK's DMA-BUF import and the
-            // associated NVIDIA/Wayland failures (Tauri #9394, WebKit #324551).
-            let force_shm = env::var_os(FORCE_SHM);
-            if force_shm.is_none() {
+            // Keep the shared-memory transport while avoiding GBM export, GTK's
+            // DMA-BUF import and the associated NVIDIA/Wayland failures
+            // (Tauri #9394, WebKit #324551).
+            if env::var_os(FORCE_SHM).is_none() {
                 env::set_var(FORCE_SHM, "1");
-            }
-            // TODO: Drop this when the affected Debian/Ubuntu builds are no
-            // longer supported. Before Debian #1142771, their NVIDIA check
-            // could return before registering SHM. This override skips that
-            // check only when SHM transport is already forced.
-            if version < (2, 54)
-                && force_shm.as_deref() != Some(OsStr::new("0"))
-                && env::var_os(FORCE_DMABUF).is_none()
-            {
-                env::set_var(FORCE_DMABUF, "1");
             }
         }
     }
@@ -212,23 +209,26 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[test]
-    fn requires_shm_support_and_working_render_devices() {
+    fn requires_fence_leak_fix_and_working_render_devices() {
+        // 2.50.4 is what Ubuntu 22.04 ships; it predates the NVIDIA fd-leak fix.
+        for version in [(2, 42, 0), (2, 50, 4), (2, 54, 3)] {
+            assert_eq!(
+                rendering_mode(version, false, None, None, || unreachable!()),
+                Rendering::Software
+            );
+        }
         assert_eq!(
-            rendering_mode((2, 42), false, None, None, || unreachable!()),
-            Rendering::Software
-        );
-        assert_eq!(
-            rendering_mode((2, 44), false, None, None, || {
+            rendering_mode((2, 54, 4), false, None, None, || {
                 RenderDeviceStatus::Unavailable
             }),
             Rendering::Software
         );
         assert_eq!(
-            rendering_mode((2, 44), false, None, None, || RenderDeviceStatus::Ready),
+            rendering_mode((2, 54, 4), false, None, None, || RenderDeviceStatus::Ready),
             Rendering::Accelerated
         );
         assert_eq!(
-            rendering_mode((2, 44), false, None, None, || RenderDeviceStatus::Vmware),
+            rendering_mode((2, 54, 4), false, None, None, || RenderDeviceStatus::Vmware),
             Rendering::CompositingDisabled
         );
     }
@@ -238,19 +238,19 @@ mod tests {
         let zero = Some(OsStr::new("0"));
         let one = Some(OsStr::new("1"));
         assert_eq!(
-            rendering_mode((2, 54), true, zero, zero, || unreachable!()),
+            rendering_mode((2, 54, 4), true, zero, zero, || unreachable!()),
             Rendering::Software
         );
         assert_eq!(
-            rendering_mode((2, 54), false, one, zero, || unreachable!()),
+            rendering_mode((2, 54, 4), false, one, zero, || unreachable!()),
             Rendering::Software
         );
         assert_eq!(
-            rendering_mode((2, 54), false, zero, one, || RenderDeviceStatus::Ready),
+            rendering_mode((2, 54, 4), false, zero, one, || RenderDeviceStatus::Ready),
             Rendering::CompositingDisabled
         );
         assert_eq!(
-            rendering_mode((2, 54), false, zero, zero, || RenderDeviceStatus::Ready),
+            rendering_mode((2, 54, 4), false, zero, zero, || RenderDeviceStatus::Ready),
             Rendering::Accelerated
         );
     }
