@@ -3681,7 +3681,7 @@ async fn stack_models_join_the_claude_contract_and_leave_with_it() {
         ])
     );
     let env = settings()["env"].clone();
-    assert!(env.get(CLAUDE_MAX_CONTEXT_ENV).is_none(), "{env}");
+    assert_eq!(env[CLAUDE_MAX_CONTEXT_ENV], "200000");
 
     // 只剩默认那家：客户端文件和契约回到刚进入时的样子，登记簿保留。
     set_member(&state, "zhipu", false).await;
@@ -3697,6 +3697,127 @@ async fn stack_models_join_the_claude_contract_and_leave_with_it() {
 
     exit(&state, &AppType::Claude).await.expect("exit");
     assert_back_to_user_settings();
+}
+
+/// Claude Code 在 `/model` 里选模型时把选择存进 `settings.json` 的 `model`。
+fn pick_model(model: Option<&str>) {
+    let mut doc = settings();
+    match model {
+        Some(model) => doc["model"] = json!(model),
+        None => {
+            doc.as_object_mut().unwrap().remove("model");
+        }
+    }
+    fs::write(settings_path(), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+}
+
+fn max_context() -> Option<String> {
+    settings()["env"]
+        .get(CLAUDE_MAX_CONTEXT_ENV)
+        .map(|value| value.as_str().expect("string").to_string())
+}
+
+/// 用户级选择不能提高共享 MAX；重写名单时保留有效选择，并规范化 1M 标记。
+#[tokio::test]
+#[serial]
+async fn the_stack_max_window_is_safe_for_sessions_with_different_models() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let [a, kimi, zhipu] = stack_rows();
+    let wide = claude(
+        "wide",
+        "https://wide.example",
+        json!({
+            "ANTHROPIC_MODEL": "wide-m",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "400000"
+        }),
+    );
+    let state = state_with(AppType::Claude, &[a, kimi, zhipu, wide], "a").await;
+    enter(&state, &AppType::Claude, true).await.expect("enter");
+    assert_eq!(max_context().as_deref(), Some("200000"));
+    set_member(&state, "kimi", true).await;
+    set_member(&state, "wide", true).await;
+    assert_eq!(max_context().as_deref(), Some("128000"));
+
+    // 选中 400K 模型也不能提高用 --model、项目配置等单独选中 kimi 的会话的 MAX。
+    pick_model(Some("ccs-claude-wide--wide-m"));
+    set_member(&state, "zhipu", true).await;
+    assert_eq!(settings()["model"], "ccs-claude-wide--wide-m");
+    assert_eq!(max_context().as_deref(), Some("128000"));
+
+    // 选 1M 后重写，选择按当前发布的 id 规范化，MAX 仍然保护其它会话。
+    pick_model(Some("ccs-claude-zhipu--glm-5.2[1M]"));
+    set_member(&state, "wide", false).await;
+    assert_eq!(settings()["model"], "ccs-claude-zhipu--glm-5.2[1m]");
+    assert_eq!(max_context().as_deref(), Some("128000"));
+
+    // 档位别名的窗口由默认那家的映射决定，去掉旧的显式 1M 后缀。
+    pick_model(Some("sonnet[1m]"));
+    set_member(&state, "wide", true).await;
+    assert_eq!(settings()["model"], "sonnet");
+    assert_eq!(max_context().as_deref(), Some("128000"));
+
+    // Default 没有顶层 model；移除小窗口成员后显式恢复 200K，覆盖进程内的旧 MAX。
+    pick_model(None);
+    set_member(&state, "kimi", false).await;
+    assert!(settings().get("model").is_none());
+    assert_eq!(max_context().as_deref(), Some("200000"));
+
+    // 已移除成员的选择不能保留。
+    pick_model(Some("ccs-claude-wide--wide-m"));
+    set_member(&state, "wide", false).await;
+    assert!(settings().get("model").is_none());
+    assert_eq!(max_context().as_deref(), Some("200000"));
+
+    exit(&state, &AppType::Claude).await.expect("exit");
+    assert_back_to_user_settings();
+}
+
+#[tokio::test]
+#[serial]
+async fn editing_a_stack_window_updates_the_saved_one_m_marker_and_resets_max() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let route = claude(
+        "a",
+        "https://a.example",
+        json!({ "ANTHROPIC_MODEL": "wide-m", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "400000" }),
+    );
+    let state = state_with(AppType::Claude, &[route], "a").await;
+    enter(&state, &AppType::Claude, true).await.expect("enter");
+    assert_eq!(max_context().as_deref(), Some("400000"));
+    pick_model(Some("ccs-claude-a--wide-m"));
+
+    let mut route = state
+        .db
+        .get_provider_by_id("a", &AppType::Claude)
+        .unwrap()
+        .unwrap();
+    for (window, selected, max) in [
+        (1_000_000, "ccs-claude-a--wide-m[1m]", "200000"),
+        (128_000, "ccs-claude-a--wide-m", "128000"),
+        (200_000, "ccs-claude-a--wide-m", "200000"),
+        (400_000, "ccs-claude-a--wide-m", "400000"),
+        (200_000, "ccs-claude-a--wide-m", "200000"),
+    ] {
+        route.meta.get_or_insert_with(Default::default).stack_models =
+            serde_json::from_value(json!([{ "model": "wide-m", "contextWindow": window }]))
+                .unwrap();
+        ProviderService::update(&state, AppType::Claude, None, route.clone()).expect("update");
+        assert_eq!(settings()["model"], selected, "window {window}");
+        assert_eq!(picker(), Some(vec![selected.to_string()]));
+        assert_eq!(max_context().as_deref(), Some(max), "window {window}");
+        assert_eq!(
+            mode(&AppType::Claude).contract.unwrap().exclusive[CLAUDE_MAX_CONTEXT_ENV],
+            max
+        );
+    }
+
+    exit(&state, &AppType::Claude).await.expect("exit");
+    // 退出后恢复供应商自己的直连配置，Stack 自定义窗口只用于聚合。
+    assert_eq!(settings()["env"]["ANTHROPIC_MODEL"], "wide-m");
+    assert_eq!(max_context().as_deref(), Some("400000"));
+    assert!(settings().get("model").is_none());
 }
 
 #[tokio::test]
@@ -3751,8 +3872,7 @@ async fn stack_models_leave_the_client_file_on_exit_and_come_back_on_enter() {
     assert!(stack_state().is_member("kimi"));
 
     enter(&state, &AppType::Claude, true).await.expect("enter");
-    assert!(picker().is_some());
-    assert_eq!(settings()["env"][CLAUDE_MAX_CONTEXT_ENV], "128000");
+    assert_eq!(max_context().as_deref(), Some("128000"));
 
     exit(&state, &AppType::Claude).await.expect("exit");
     assert_back_to_user_settings();
@@ -4732,6 +4852,9 @@ async fn editing_or_deleting_an_stacked_provider_rewrites_the_contract() {
     let state = state_with(AppType::Claude, &stack_rows(), "a").await;
     enter(&state, &AppType::Claude, true).await.expect("enter");
     set_member(&state, "kimi", true).await;
+    // 编辑和删除成员时，保留有效选择，清掉已移除成员的选择。
+    pick_model(Some("ccs-claude-kimi--kimi-k3"));
+    assert_eq!(max_context().as_deref(), Some("128000"));
 
     let mut kimi = state
         .db
@@ -4741,15 +4864,20 @@ async fn editing_or_deleting_an_stacked_provider_rewrites_the_contract() {
     kimi.settings_config["env"][CLAUDE_MAX_CONTEXT_ENV] = json!("64000");
     ProviderService::update(&state, AppType::Claude, None, kimi).expect("update kimi");
     assert_eq!(settings()["env"][CLAUDE_MAX_CONTEXT_ENV], "64000");
+    assert_eq!(settings()["model"], "ccs-claude-kimi--kimi-k3");
 
     ProviderService::delete(&state, AppType::Claude, "kimi").expect("delete kimi");
     let env = settings()["env"].clone();
+    assert!(
+        settings().get("model").is_none(),
+        "a removed member's id goes"
+    );
     assert_eq!(
         picker(),
         Some(vec!["ccs-claude-a--claude-sonnet-4-6".to_string()]),
         "a still publishes"
     );
-    assert!(env.get(CLAUDE_MAX_CONTEXT_ENV).is_none(), "{env}");
+    assert_eq!(env[CLAUDE_MAX_CONTEXT_ENV], "200000");
     assert!(state
         .db
         .get_provider_by_id("kimi", &AppType::Claude)
