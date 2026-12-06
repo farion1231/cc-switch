@@ -530,6 +530,12 @@ function ProviderFormFull({
     );
     setPromptCacheRouting(initialData?.meta?.promptCacheRouting ?? "auto");
     setCustomUserAgent(initialData?.meta?.customUserAgent ?? "");
+    setOutboundProxyMode(initialData?.meta?.outboundProxy?.mode ?? "inherit");
+    setOutboundProxyUrl(
+      initialData?.meta?.outboundProxy?.mode === "custom"
+        ? initialData.meta.outboundProxy.url
+        : "",
+    );
     setBillingMultiplier(initialData?.meta?.billingMultiplier ?? "");
     setLocalProxyHeadersOverride(
       formatRequestOverrideObject(
@@ -791,6 +797,14 @@ function ProviderFormFull({
     useState<PromptCacheRoutingMode>(
       () => initialData?.meta?.promptCacheRouting ?? "auto",
     );
+  const [outboundProxyMode, setOutboundProxyMode] = useState<
+    "inherit" | "direct" | "custom"
+  >(() => initialData?.meta?.outboundProxy?.mode ?? "inherit");
+  const [outboundProxyUrl, setOutboundProxyUrl] = useState(() =>
+    initialData?.meta?.outboundProxy?.mode === "custom"
+      ? initialData.meta.outboundProxy.url
+      : "",
+  );
   const [customUserAgent, setCustomUserAgent] = useState<string>(
     () => initialData?.meta?.customUserAgent ?? "",
   );
@@ -1987,6 +2001,12 @@ function ProviderFormFull({
       return;
     }
 
+    const proxyUrl = outboundProxyUrl.trim();
+    if (appId === "codex" && outboundProxyMode === "custom" && !proxyUrl) {
+      toast.error(t("providerForm.outboundProxyUrlRequired"));
+      return;
+    }
+
     let settingsConfig: string;
 
     if (appId === "codex") {
@@ -2318,6 +2338,14 @@ function ProviderFormFull({
         claudeReasoningEffort !== "auto"
           ? claudeReasoningEffort
           : undefined,
+      outboundProxy:
+        appId !== "codex"
+          ? baseMeta?.outboundProxy
+          : outboundProxyMode === "custom"
+            ? { mode: "custom", url: proxyUrl }
+            : outboundProxyMode === "direct"
+              ? { mode: "direct" }
+              : undefined,
       customUserAgent:
         (appId === "claude" || appId === "codex") && category !== "official"
           ? customUserAgent.trim() || undefined
@@ -3152,6 +3180,49 @@ function ProviderFormFull({
             />
           )}
 
+          {appId === "codex" && (
+            <div className="space-y-2">
+              <Label htmlFor="codex-outbound-proxy">
+                {t("providerForm.outboundProxy")}
+              </Label>
+              <select
+                id="codex-outbound-proxy"
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                value={outboundProxyMode}
+                onChange={(event) => {
+                  const mode = event.target.value;
+                  if (
+                    mode === "inherit" ||
+                    mode === "direct" ||
+                    mode === "custom"
+                  ) {
+                    setOutboundProxyMode(mode);
+                  }
+                }}
+              >
+                <option value="inherit">
+                  {t("providerForm.outboundProxyInherit")}
+                </option>
+                <option value="direct">
+                  {t("providerForm.outboundProxyDirect")}
+                </option>
+                <option value="custom">
+                  {t("providerForm.outboundProxyCustom")}
+                </option>
+              </select>
+              {outboundProxyMode === "custom" && (
+                <ImeSafeInput
+                  aria-label={t("providerForm.outboundProxyUrl")}
+                  placeholder="http://127.0.0.1:7890"
+                  value={outboundProxyUrl}
+                  onValueChange={setOutboundProxyUrl}
+                />
+              )}
+              <p className="text-xs text-muted-foreground">
+                {t("providerForm.outboundProxyHint")}
+              </p>
+            </div>
+          )}
           {appId === "codex" && (
             <CodexFormFields
               providerId={providerId}
