@@ -25,7 +25,7 @@ use super::fetch::{
 };
 use super::interval::{SourceIntervals, FAILURE_MAX_AGE};
 use super::key::{QuotaAccountService, QuotaSourceKey};
-use super::source::{QuotaRuntime, QuotaSource};
+use super::source::QuotaSource;
 use super::store::{QuotaEntry, QuotaRaw, QuotaShape, QuotaStore};
 use super::view::{view_for_key, QuotaPresentation};
 use crate::app_config::AppType;
@@ -446,11 +446,7 @@ async fn intervals_for(
         return None;
     }
     let db = Arc::clone(&app.try_state::<AppState>()?.db);
-    tauri::async_runtime::spawn_blocking(move || {
-        Arc::new(SourceIntervals::load(&db, &QuotaRuntime::load()))
-    })
-    .await
-    .ok()
+    SourceIntervals::shared(db).await
 }
 
 /// 这次刷新对这个来源用多长的时效：用户点的刷新、点名要重查的为零（一定取数）；自动发起
