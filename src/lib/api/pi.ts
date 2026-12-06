@@ -7,6 +7,8 @@ export interface PiCurrentState {
   defaultProviderId: string | null;
 }
 
+export type PiCurrentStateAppId = AppIdWith<"piFamily"> | "omo-native";
+
 export type PiSessionDiscovery =
   | {
       status: "available";
@@ -22,7 +24,7 @@ export type PiSessionDiscovery =
 
 export const piApi = {
   async getCurrentState(
-    app: AppIdWith<"piFamily"> = "pi",
+    app: PiCurrentStateAppId = "pi",
   ): Promise<PiCurrentState> {
     const command = {
       pi: "get_pi_current_state",

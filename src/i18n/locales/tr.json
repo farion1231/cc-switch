@@ -4511,7 +4511,10 @@
     },
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.workbuddy/models.json) üzerinden bağlanır.",
     "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır.",
-    "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır."
+    "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
+    "omoNativeHelp": "OmO Native bağımsız bir CLI'dır. CC Switch, ~/.omo/agent/models.json içindeki sağlayıcıları ve auth.json içindeki API anahtarlarını yönetir; varsayılan sağlayıcıyı OmO Native belirler.",
+    "omoNativeConfigFound": "Yapılandırma bulundu",
+    "omoNativeConfigMissing": "Yapılandırma bulunamadı"
   },
   "appPage": {
     "moreActions": "{{name}} için diğer işlemler",

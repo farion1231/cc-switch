@@ -72,13 +72,6 @@ export const DIRECTORY_APPS = [
     syncsLive: false,
   },
   {
-    app: "omo-native",
-    field: "omoNativeConfigDir",
-    defaultFolder: ".omo/agent",
-    placeholderKey: "settings.browsePlaceholderOmoNative",
-    syncsLive: false,
-  },
-  {
     app: "mcode",
     field: "mcodeConfigDir",
     defaultFolder: ".minimax",
@@ -111,6 +104,13 @@ export const DIRECTORY_APPS = [
     field: "ompConfigDir",
     defaultFolder: ".omp/agent",
     placeholderKey: "settings.browsePlaceholderOmp",
+    syncsLive: false,
+  },
+  {
+    app: "omo-native",
+    field: "omoNativeConfigDir",
+    defaultFolder: ".omo/agent",
+    placeholderKey: "settings.browsePlaceholderOmoNative",
     syncsLive: false,
   },
   {

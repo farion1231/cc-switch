@@ -637,13 +637,12 @@ fn write_documents(
                     )));
                 }
             }
-            return Err(AppError::io(models_path, models_error));
+            return Err(models_error);
         }
         return Ok(());
     }
 
     atomic_write_private(models_path, &models_bytes)
-        .map_err(|error| AppError::io(models_path, error))
 }
 
 fn serialize_document(document: &Value) -> Result<Vec<u8>, AppError> {
@@ -656,7 +655,7 @@ fn serialize_document(document: &Value) -> Result<Vec<u8>, AppError> {
 fn rollback_auth(path: &Path, old: Option<&[u8]>, our_revision: &str) -> Result<(), AppError> {
     ensure_revision(path, our_revision, "OmO Native auth rollback")?;
     match old {
-        Some(bytes) => atomic_write_private(path, bytes).map_err(|error| AppError::io(path, error)),
+        Some(bytes) => atomic_write_private(path, bytes),
         None => match fs::remove_file(crate::config::resolve_symlink_target(path)) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -688,6 +687,7 @@ fn ensure_private_parent(path: &Path) -> Result<(), AppError> {
             path.display()
         ))
     })?;
+    #[cfg(unix)]
     let created = !parent.exists();
     fs::create_dir_all(parent).map_err(|source| AppError::io(parent, source))?;
 

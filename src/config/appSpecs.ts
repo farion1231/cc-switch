@@ -254,7 +254,7 @@ export const APP_SPECS = {
     prompts: false,
     plugins: false,
     managedAccount: false,
-    piFamily: true,
+    piFamily: false,
     editorView: false,
     officialSubscription: false,
   },

@@ -444,7 +444,7 @@ function App() {
   );
   const handleEnablePiProvider = async (
     provider: Provider,
-    app: AppIdWith<"piFamily">,
+    app: AppIdWith<"piFamily"> | "omo-native",
   ) => {
     try {
       await providersApi.switch(provider.id, app);
@@ -456,20 +456,33 @@ function App() {
         );
       });
       toast.success(
-        t(`${app}.provider.enabled`, {
-          defaultValue: "已在 Pi 中启用",
-        }),
+        app === "omo-native"
+          ? t("notifications.addToConfigSuccess", {
+              defaultValue: "已添加到配置",
+            })
+          : t(`${app}.provider.enabled`, {
+              defaultValue: "已在 Pi 中启用",
+            }),
         { closeButton: true },
       );
     } catch (error) {
       const detail = extractErrorMessage(error);
       toast.error(
-        t(`${app}.provider.enableFailed`, {
-          defaultValue: "无法在 Pi 中启用此供应商",
-        }),
+        app === "omo-native"
+          ? t("notifications.addFailed", {
+              error: detail || t("common.unknown"),
+              defaultValue: "添加到 OMO 配置失败",
+            })
+          : t(`${app}.provider.enableFailed`, {
+              defaultValue: "无法在 Pi 中启用此供应商",
+            }),
         {
           description:
-            translatePiProviderMutationError(detail, t) || detail || undefined,
+            app === "omo-native"
+              ? undefined
+              : translatePiProviderMutationError(detail, t) ||
+                detail ||
+                undefined,
           closeButton: true,
         },
       );
@@ -1152,7 +1165,7 @@ function App() {
       } catch (error) {
         const detail = extractErrorMessage(error);
         const description =
-          (appHas(activeApp, "piFamily")
+          (appHas(activeApp, "piFamily") || activeApp === "omo-native"
             ? translatePiProviderMutationError(detail, t)
             : activeApp === "kimi"
               ? translateKimiProviderMutationError(detail, t)
@@ -1730,7 +1743,7 @@ function App() {
             appId={activeApp}
             isLoading={isLoading}
             onSwitch={(provider) =>
-              void (appHas(activeApp, "piFamily")
+              void (appHas(activeApp, "piFamily") || activeApp === "omo-native"
                 ? handleEnablePiProvider(provider, activeApp)
                 : activeApp === "kimi" ||
                     activeApp === "copilot" ||

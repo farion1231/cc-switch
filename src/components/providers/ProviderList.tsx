@@ -177,6 +177,8 @@ export function ProviderList({
   const isOpenCode = appId === "opencode";
   const { data: currentOmoId } = useCurrentOmoProviderId(isOpenCode);
   const { data: currentOmoSlimId } = useCurrentOmoSlimProviderId(isOpenCode);
+  const hasNativeProviderState =
+    appHas(appId, "piFamily") || appId === "omo-native";
   const {
     data: piCurrentState,
     isSuccess: isPiCurrentStateSuccess,
@@ -184,10 +186,10 @@ export function ProviderList({
     isError: isPiCurrentStateError,
     error: piCurrentStateError,
   } = usePiCurrentState(
-    appHas(appId, "piFamily"),
+    hasNativeProviderState,
     appId === "omo-native" ? "omo-native" : appId === "omp" ? "omp" : "pi",
   );
-  const isPiStateReady = !appHas(appId, "piFamily") || isPiCurrentStateSuccess;
+  const isPiStateReady = !hasNativeProviderState || isPiCurrentStateSuccess;
   // WorkBuddy 官方登录卡：有这种卡时才去读账号和运行状态
   const hasWorkBuddyOfficial =
     appId === "workbuddy" &&
@@ -218,7 +220,7 @@ export function ProviderList({
     (appId === "openclaw" && isOpenclawLiveIdsPending) ||
     (appId === "hermes" && isHermesLiveIdsPending) ||
     (appId === "zcode" && isZcodeLiveIdsPending) ||
-    (appHas(appId, "piFamily") && isPiCurrentStatePending);
+    (hasNativeProviderState && isPiCurrentStatePending);
 
   const isInConfig = useCallback(
     (provider: Provider): boolean => {
@@ -291,6 +293,11 @@ export function ProviderList({
     onSuccess: (imported) => {
       if (imported) {
         queryClient.invalidateQueries({ queryKey: ["providers", appId] });
+        if (appId === "omo-native") {
+          queryClient.invalidateQueries({
+            queryKey: ["omo-native", "currentState"],
+          });
+        }
         if (appId === "claude-desktop") {
           queryClient.invalidateQueries({
             queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
@@ -488,7 +495,7 @@ export function ProviderList({
         (!hermesLiveIds ||
           !!hermesLiveIdsError ||
           hermesLiveIds.includes(provider.id)),
-      piStateUnavailable: appHas(appId, "piFamily") && !isPiStateReady,
+      piStateUnavailable: hasNativeProviderState && !isPiStateReady,
       kimiCurrentId: currentProviderId,
       workbuddyOfficial,
       codebuddyAccounts,
@@ -549,20 +556,31 @@ export function ProviderList({
   ]);
 
   const piStateRawError =
-    appHas(appId, "piFamily") && isPiCurrentStateError
+    hasNativeProviderState && isPiCurrentStateError
       ? extractErrorMessage(piCurrentStateError)
       : "";
   const piStateError =
     translatePiProviderMutationError(piStateRawError, t) || piStateRawError;
   const piStateErrorNotice =
-    appHas(appId, "piFamily") && isPiCurrentStateError ? (
+    hasNativeProviderState && isPiCurrentStateError ? (
       <Notice
         tone="warning"
-        title={t(`${appId}.current.readFailed`, {
-          defaultValue: "无法读取 Pi 当前配置",
-        })}
+        title={
+          appId === "omo-native"
+            ? t("provider.liveConfigReadFailed", {
+                app: "OmO Native",
+                defaultValue: "无法读取 {{app}} 配置",
+              })
+            : t(`${appId}.current.readFailed`, {
+                defaultValue: "无法读取 Pi 当前配置",
+              })
+        }
       >
-        {t(`${appId}.current.stateUnavailableHint`)}
+        {appId === "omo-native"
+          ? t("provider.liveConfigReadFailedHint", {
+              defaultValue: "修复配置前，供应商变更可能失败。",
+            })
+          : t(`${appId}.current.stateUnavailableHint`)}
         {piStateError ? ` ${piStateError}` : ""}
       </Notice>
     ) : null;
@@ -649,6 +667,8 @@ export function ProviderList({
   // Copilot CLI 没有「启用」，只有官方卡有额度，额度一律照常显示
   const isCurrentFor = (provider: Provider) => {
     if (appHas(appId, "piFamily")) return false;
+    if (appId === "omo-native")
+      return provider.id === piCurrentState?.defaultProviderId;
     if (appId === "copilot") return true;
     if (provider.category === "omo") return provider.id === currentOmoId;
     if (provider.category === "omo-slim")

@@ -14,7 +14,7 @@ export async function refreshAdditiveLiveState(
   queryClient: QueryClient,
   app: AppId,
 ): Promise<void> {
-  if (appHas(app, "piFamily")) {
+  if (appHas(app, "piFamily") || app === "omo-native") {
     await invalidatePiProviderCaches(queryClient, app);
   } else if (app === "opencode") {
     await Promise.all([

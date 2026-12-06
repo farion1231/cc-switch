@@ -357,6 +357,7 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::OpenClaw
         | AppType::Hermes
         | AppType::Pi
+        | AppType::OmoNative
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh

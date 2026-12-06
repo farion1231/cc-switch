@@ -122,12 +122,14 @@ type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "desktop" }
   | { kind: "workbuddy" }
-  | { kind: "zcode" };
+  | { kind: "zcode" }
+  | { kind: "omo-native" };
 
 const ROW_BY_APP = Object.fromEntries([
   ["claude-desktop", { kind: "desktop" }],
   ["workbuddy", { kind: "workbuddy" }],
   ["zcode", { kind: "zcode" }],
+  ["omo-native", { kind: "omo-native" }],
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
 
@@ -144,7 +146,9 @@ const rowKey = (row: Row): AppId =>
       ? "workbuddy"
       : row.kind === "zcode"
         ? "zcode"
-        : TOOL_APP_IDS[row.tool];
+        : row.kind === "omo-native"
+          ? "omo-native"
+          : TOOL_APP_IDS[row.tool];
 
 // 只上下拖，且停在本组的列表框里：列表框裁掉超出的部分，拖出去整行会看不见
 const verticalDragModifiers: Modifier[] = [
@@ -265,6 +269,12 @@ export function AppsPage() {
     queryFn: () => settingsApi.getConfigStatus("zcode"),
     staleTime: 30_000,
   });
+  const { data: omoNativeStatus, isPending: isOmoNativeStatusPending } =
+    useQuery({
+      queryKey: ["config-status", "omo-native"],
+      queryFn: () => settingsApi.getConfigStatus("omo-native"),
+      staleTime: 30_000,
+    });
   const {
     data: agyDesktopStatus,
     isPending: isAgyDesktopStatusPending,
@@ -287,6 +297,9 @@ export function AppsPage() {
     }
     if (row.kind === "zcode") {
       return isZcodeStatusPending ? null : Boolean(zcodeStatus?.exists);
+    }
+    if (row.kind === "omo-native") {
+      return isOmoNativeStatusPending ? null : Boolean(omoNativeStatus?.exists);
     }
     const info = tools.toolVersionByName.get(row.tool);
     const report = tools.installReports?.[row.tool];
@@ -549,6 +562,27 @@ export function AppsPage() {
           </span>
         }
         visibility={visibilitySwitch("workbuddy")}
+      />
+    ) : row.kind === "omo-native" ? (
+      <AppRow
+        key="omo-native"
+        app="omo-native"
+        name={
+          <span className="truncate">{APP_DISPLAY_NAME["omo-native"]}</span>
+        }
+        version={
+          <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+            {isOmoNativeStatusPending
+              ? t("appsPage.checking")
+              : omoNativeStatus?.exists
+                ? t("appsPage.omoNativeConfigFound")
+                : t("appsPage.omoNativeConfigMissing")}
+            <HelpTip title={APP_DISPLAY_NAME["omo-native"]} align="end">
+              {t("appsPage.omoNativeHelp")}
+            </HelpTip>
+          </span>
+        }
+        visibility={visibilitySwitch("omo-native")}
       />
     ) : row.kind === "desktop" ? (
       <AppRow
