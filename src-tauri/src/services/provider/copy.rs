@@ -215,6 +215,13 @@ fn read(app: &AppType, card: &Provider) -> Result<Fields, AppError> {
             out.key = f(&["/options/apiKey"]);
             f(&["/api"])
         }
+        Qoder => {
+            // 结构同深链的 `build_qoder_settings`；没有 `model` 时由下面的 `first_model` 从 `models` 里取
+            out.endpoint = f(&["/baseUrl"]);
+            out.key = f(&["/apiKey"]);
+            out.model = f(&["/model"]);
+            f(&["/protocol"])
+        }
         Hermes => {
             out.endpoint = f(&["/base_url"]);
             out.key = f(&["/api_key"]);
@@ -430,6 +437,15 @@ mod tests {
         assert_eq!(fields.format, Some(ApiFormat::Anthropic));
     }
 
+    #[test]
+    fn qoder_keeps_endpoint_key_model_and_protocol() {
+        let draft = draft_for(&AppType::Claude, &AppType::Qoder, &claude()).unwrap();
+        let fields = read(&AppType::Qoder, &draft).unwrap();
+        assert_eq!(fields.endpoint, "https://gateway.example/v1");
+        assert_eq!(fields.key, "sample-key");
+        assert_eq!(fields.model, "main");
+        assert_eq!(fields.format, Some(ApiFormat::Anthropic));
+    }
     #[test]
     fn unsupported_protocol_falls_back_to_the_target_default() {
         let draft = draft(&AppType::Claude, &AppType::WorkBuddy, &claude()).unwrap();
