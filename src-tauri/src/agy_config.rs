@@ -1091,7 +1091,7 @@ fn shell_word(value: &str) -> String {
     if plain {
         value.to_string()
     } else {
-        format!("'{}'", value.replace('\'', r"'\''"))
+        crate::session_manager::terminal::shell_escape(value)
     }
 }
 
@@ -1479,6 +1479,16 @@ mod legacy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn resume_command_quotes_an_apostrophe_in_the_profile_path() {
+        let profile = Path::new("C:/Users/Taylor's profile");
+        assert_eq!(
+            resume_command(Some(profile), "session-1"),
+            "agy '--gemini_dir=C:/Users/Taylor''s profile' --conversation=session-1"
+        );
+    }
 
     #[test]
     fn windows_dirs_include_desktop_installer_bin_after_install_script_dir() {

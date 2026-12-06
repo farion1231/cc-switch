@@ -1830,6 +1830,65 @@ fn build_windows_cwd_command_str(path: &str) -> (String, Option<String>) {
     (command, env_value)
 }
 
+/// Launch a session through PowerShell so Unicode paths and provider assignments share one syntax.
+#[cfg(target_os = "windows")]
+pub(crate) fn launch_windows_session_command(
+    command_line: &str,
+    cwd: Option<&str>,
+    terminal: &str,
+) -> Result<(), String> {
+    use base64::Engine;
+    let cwd = resolve_launch_cwd(cwd.map(str::to_owned))?;
+    let prefix = cwd
+        .map(|path| {
+            format!(
+                "Set-Location -LiteralPath '{}'; if (-not $?) {{ exit 1 }}; ",
+                path.to_string_lossy().replace('\'', "''")
+            )
+        })
+        .unwrap_or_default();
+    let script = format!("{prefix}{command_line}");
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let program = windows_powershell_program(&effective_path_string());
+    let args = [program, "-NoExit", "-EncodedCommand", encoded.as_str()];
+    launch_preferred_windows_terminal(terminal, |target| match target {
+        "wt" => run_windows_start_command(
+            &[
+                "wt",
+                program,
+                "-NoExit",
+                "-EncodedCommand",
+                encoded.as_str(),
+            ],
+            "Windows Terminal",
+        ),
+        "powershell" => run_windows_start_command(&args, "PowerShell"),
+        _ => {
+            let command = format!("{program} -NoExit -EncodedCommand {encoded}");
+            run_windows_start_command(&["cmd", "/K", &command], "cmd")
+        }
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn launch_preferred_windows_terminal(
+    terminal: &str,
+    mut launch: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let terminal = match terminal {
+        "wt" | "powershell" => terminal,
+        _ => "cmd",
+    };
+    match launch(terminal) {
+        Err(error) if terminal != "cmd" => {
+            log::warn!("首选终端 {terminal} 启动失败，回退到 cmd: {error}");
+            launch("cmd")
+        }
+        result => result,
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn build_windows_cwd_command(cwd: Option<&Path>) -> (String, Option<String>) {
     cwd.map(|dir| build_windows_cwd_command_str(&dir.to_string_lossy()))
@@ -2236,7 +2295,7 @@ fn launch_windows_terminal_command(
         run_terminal_command(command, terminal_name, env_removals)
     };
 
-    let result = match terminal {
+    launch_preferred_windows_terminal(terminal, |target| match target {
         "powershell" => {
             let command = powershell_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "PowerShell")
@@ -2249,17 +2308,7 @@ fn launch_windows_terminal_command(
             let command = cmd_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "cmd")
         }
-    };
-
-    if result.is_err() && terminal != "cmd" {
-        log::warn!(
-            "首选终端 {terminal} 启动失败，回退到 cmd: {:?}",
-            result.as_ref().err()
-        );
-        let command = cmd_terminal_command(&program_str, args, exit_pipe_name);
-        return run(command, "cmd");
-    }
-    result
+    })
 }
 
 /// 在 Windows 首选终端里直接执行程序，并经本地命名管道监听程序退出码或终端关闭，
@@ -2542,8 +2591,27 @@ fn launch_terminal_with_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[cfg(target_os = "windows")]
     use crate::commands::misc::{decode_command_output, merge_path_segments_win};
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn falls_back_to_cmd_when_the_preferred_terminal_fails() {
+        for terminal in ["wt", "powershell"] {
+            let mut attempted = Vec::new();
+            let result = launch_preferred_windows_terminal(terminal, |target| {
+                attempted.push(target.to_owned());
+                if target == "cmd" {
+                    Ok(())
+                } else {
+                    Err("terminal launch failed".to_string())
+                }
+            });
+            assert_eq!(result, Ok(()));
+            assert_eq!(attempted, [terminal, "cmd"]);
+        }
+    }
 
     #[cfg(target_os = "windows")]
     #[test]
