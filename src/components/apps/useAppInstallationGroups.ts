@@ -3,10 +3,12 @@ import { useTranslation } from "react-i18next";
 import { settingsApi, type AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import type { ToolInstallationOverview } from "@/lib/api/settings";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { orderAppIds } from "@/config/appConfig";
 import {
   TOOL_APP_IDS,
   TOOL_NAMES,
+  type QoderTool,
   type ToolName,
   type useToolManagement,
 } from "./useToolManagement";
@@ -26,7 +28,11 @@ const ROW_BY_APP = Object.fromEntries([
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
 
-type RowSection = { key: string; title: string; rows: Row[] };
+export type RowSection = {
+  key: "all" | "installed" | "notInstalled";
+  title: string;
+  rows: Row[];
+};
 
 export const rowAppId = (row: Row): AppId =>
   row.kind === "desktop"
@@ -52,15 +58,17 @@ export function isToolPresent(
 /**
  * 应用按「已安装 / 未安装」分组，应用页和复制供应商的目标列表共用。
  * `exclude` 从结果里去掉一个应用（复制时的源应用）。
+ * `qoderTool`：设置里选的 Qoder CLI 版本，Qoder 这一行按它探测。
  */
 export function useAppInstallationGroups(
   tools: ReturnType<typeof useToolManagement>,
   appOrderSetting: string[] | undefined,
   exclude?: AppId,
+  qoderTool: QoderTool = "qoder",
 ) {
   const { t } = useTranslation();
   const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
-    queryKey: ["claude-desktop-status"],
+    queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
     queryFn: () => providersApi.getClaudeDesktopStatus(),
     staleTime: 30_000,
   });
@@ -126,7 +134,10 @@ export function useAppInstallationGroups(
   const appOrder = orderAppIds(appOrderSetting).filter(
     (app) => app !== exclude,
   );
-  const orderedRows = appOrder.map((app) => ROW_BY_APP[app]);
+  const orderedRows = appOrder.map(
+    (app): Row =>
+      app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app],
+  );
   const rowStates = orderedRows.map((row) => ({
     row,
     installed: rowInstalled(row),

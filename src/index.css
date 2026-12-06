@@ -404,6 +404,8 @@
   --h-card: 58px;
   --card-py: 10px;
   --w-sidebar-rail-item: 36px;
+  --w-quota-text: 136px;
+  --w-quota-reset: 52px;
 }
 
 html[data-density="comfortable"] {
@@ -428,6 +430,8 @@ html[data-density="comfortable"] {
   --h-control-sm: 32px;
   --h-nav-row: 34px;
   --h-card: 68px;
+  --w-quota-text: 148px;
+  --w-quota-reset: 56px;
   --card-py: 14px;
   --w-sidebar-rail-item: 40px;
 }
@@ -544,7 +548,11 @@ html[data-window-active="false"] .status-heartbeat {
   background-color: var(--border-strong);
 }
 
-::-webkit-scrollbar-thumb:hover {
+/* 悬停或拖动时滑块从 4px 加粗到 6px，提示可以抓取；只改透明边框，
+   滚动条本身仍占 8px，不会让内容跟着挪位（#10292） */
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  border-width: 1px;
   background-color: var(--text-3);
 }
 
@@ -737,4 +745,32 @@ html[data-density="comfortable"] .auth-quota-refresh {
   html[data-density="comfortable"] .auth-quota-refresh {
     min-width: 0;
   }
+}
+
+/*
+ * Desktop app convention: UI text is not selectable by default. Dragging on
+ * cards, labels or buttons should not paint a selection, and the WebView's
+ * system context menu (macOS: Look Up / Share / Services) should not appear
+ * on app chrome. Editable fields and content meant to be copied opt back in
+ * via the selector list below — keep it in sync with the guard in
+ * src/lib/disableContextMenu.ts.
+ */
+body {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+input,
+textarea,
+select,
+[contenteditable="true"],
+[contenteditable=""],
+.cm-editor,
+pre,
+code,
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
 }

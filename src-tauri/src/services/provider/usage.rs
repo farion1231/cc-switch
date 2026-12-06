@@ -120,7 +120,37 @@ fn resolve_script_credentials(
         .map(|value| value.trim_end_matches('/').to_owned())
         .unwrap_or(provider_base_url);
 
+    // Qoder 的 Key 可以写成 `${VAR}` 引用环境变量，脚本里显式填的也按同样规则解析。
+    let api_key = if matches!(app_type, AppType::Qoder) {
+        crate::qoder_config::resolve_credential(&api_key)
+    } else {
+        api_key
+    };
     (api_key, base_url)
+}
+
+fn load_usage_provider(
+    state: &AppState,
+    app_type: &AppType,
+    provider_id: &str,
+) -> Result<Option<crate::provider::Provider>, AppError> {
+    let mut provider = state
+        .db
+        .get_provider_rows(app_type)?
+        .get(provider_id)?
+        .cloned();
+    // Qoder 的地址和 Key 以 settings.json 为准：在 Qoder 里改过之后，不等刷新列表也按新的查。
+    if matches!(app_type, AppType::Qoder) {
+        if let Some(provider) = provider.as_mut() {
+            if let Some(native) =
+                crate::qoder_models::providers(crate::qoder_config::current_edition())?
+                    .shift_remove(provider_id)
+            {
+                provider.settings_config = native;
+            }
+        }
+    }
+    Ok(provider)
 }
 
 /// Query provider usage (using saved script configuration)
@@ -130,8 +160,8 @@ pub async fn query_usage(
     provider_id: &str,
 ) -> Result<UsageResult, AppError> {
     let (script_code, timeout, api_key, base_url, access_token, user_id, template_type) = {
-        let providers = state.db.get_provider_rows(&app_type)?;
-        let provider = providers.get(provider_id)?.ok_or_else(|| {
+        let provider = load_usage_provider(state, &app_type, provider_id)?;
+        let provider = provider.as_ref().ok_or_else(|| {
             AppError::localized(
                 "provider.not_found",
                 format!("供应商不存在: {provider_id}"),
@@ -203,8 +233,8 @@ pub async fn test_usage_script(
     user_id: Option<&str>,
     template_type: Option<&str>,
 ) -> Result<UsageResult, AppError> {
-    let providers = state.db.get_provider_rows(&app_type)?;
-    let provider = providers.get(provider_id)?.ok_or_else(|| {
+    let provider = load_usage_provider(state, &app_type, provider_id)?;
+    let provider = provider.as_ref().ok_or_else(|| {
         AppError::localized(
             "provider.not_found",
             format!("供应商不存在: {provider_id}"),

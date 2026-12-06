@@ -30,6 +30,8 @@ mod profile;
 mod prompt;
 mod provider;
 mod proxy;
+mod qoder;
+mod qoder_auth;
 mod session_manager;
 mod settings;
 pub mod skill;
@@ -83,6 +85,8 @@ pub use profile::*;
 pub use prompt::*;
 pub use provider::*;
 pub use proxy::*;
+pub use qoder::*;
+pub use qoder_auth::*;
 pub use session_manager::*;
 pub use settings::*;
 pub use skill::*;
@@ -121,6 +125,6 @@ where
 pub(crate) use misc::tool_discovery::{cached_login_shell_path, merge_path_segments};
 pub(crate) use misc::tool_process::{
     detected_tool_command, is_safe_tool_command_arg, locate_detected_tool,
-    run_detected_tool_command_with_timeout, terminate_child_tree,
+    run_detected_tool_command_with_timeout, terminate_child_tree, AGY_CONFIG_DIR_ENV,
 };
 pub(crate) use misc::tool_version::local_tool_version;

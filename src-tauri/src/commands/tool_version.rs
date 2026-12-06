@@ -80,11 +80,15 @@ pub(super) async fn get_single_tool_version_impl(
                 wsl_shell.as_deref(),
                 wsl_shell_flag.as_deref(),
             );
-            (env_type, wsl_distro, probe)
+            // 读文件、找默认安装都会阻塞，和本地探测放在同一个线程里
+            let update_channel = (tool_owned == "claude")
+                .then(|| claude_effective_update_channel(wsl_distro.is_some()))
+                .flatten();
+            (env_type, wsl_distro, probe, update_channel)
         })
     };
     let (local_probe, prefetched) = tokio::join!(local_probe, prefetch_latest(&client, tool));
-    let (env_type, wsl_distro, probe) = match local_probe {
+    let (env_type, wsl_distro, probe, update_channel) = match local_probe {
         Ok(result) => result,
         Err(e) => {
             let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(tool);
@@ -92,6 +96,7 @@ pub(super) async fn get_single_tool_version_impl(
                 env_type,
                 wsl_distro,
                 ShellProbe::NotFound(format!("version probe task failed: {e}")),
+                None,
             )
         }
     };
@@ -108,7 +113,8 @@ pub(super) async fn get_single_tool_version_impl(
     // 2. 远程最新版本：网络部分已与本地探测并发拉回，这里只按本地版本做挑选 / 兜底
     //    （npm 工具在本地领先 latest 时按预发布通道补选，见 ToolSpec::npm_prerelease_tags）
     let local = local_version.as_deref();
-    let latest_version = resolve_latest(&client, tool, prefetched, local).await;
+    let latest_version =
+        resolve_latest(&client, tool, prefetched, local, update_channel.as_deref()).await;
 
     // 3. 有新版本时，看新版本要求的 Node 与这处安装用的对不对得上
     let update_blocked_by_node = match (local, latest_version.as_deref()) {
@@ -320,13 +326,17 @@ async fn prefetch_latest(client: &reqwest::Client, tool: &str) -> PrefetchedLate
 /// 自 0.19.0（2026-07-20）起停更，上游只在 GitHub Releases 发版
 /// （#6475 / #6618 / #7033：「最新版本」长期停在 0.19.0、比当前还旧、升级按钮不出现）。
 /// 仅当 GitHub 不可达或被限流时才退到 PyPI，且该值已被本地超过时不展示，宁可显示未知。
+/// Claude Code 另按用户选的更新通道挑（见 `pick_claude_latest_version`）。
 async fn resolve_latest(
     client: &reqwest::Client,
     tool: &str,
     prefetched: PrefetchedLatest,
     local_version: Option<&str>,
+    update_channel: Option<&str>,
 ) -> Option<String> {
     match prefetched {
+        PrefetchedLatest::Npm(dist_tags) if tool == "claude" => dist_tags
+            .and_then(|tags| pick_claude_latest_version(&tags, update_channel, local_version)),
         PrefetchedLatest::Npm(dist_tags) => dist_tags.and_then(|tags| {
             pick_latest_version(&tags, tool_spec(tool).npm_prerelease_tags, local_version)
         }),
@@ -346,6 +356,63 @@ async fn resolve_latest(
         ),
         PrefetchedLatest::Resolved(version) => version,
     }
+}
+
+/// Claude Code 在 `settings.json` 里选的自动更新通道（`autoUpdatesChannel`）。
+fn claude_update_channel() -> Option<String> {
+    let text = std::fs::read_to_string(crate::config::get_claude_settings_path()).ok()?;
+    let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
+    settings
+        .get("autoUpdatesChannel")?
+        .as_str()
+        .map(|channel| channel.trim().to_ascii_lowercase())
+}
+
+/// 升级时真正起作用的 Claude 更新通道。Homebrew 装的升级走 `brew upgrade`，不看通道，
+/// 返回 `None` 让它仍按 latest 比。WSL 里的那处不归本机 Homebrew 管，不查。
+fn claude_effective_update_channel(in_wsl: bool) -> Option<String> {
+    let channel = claude_update_channel()?;
+    if channel == "stable" && !in_wsl && claude_is_brew_managed() {
+        return None;
+    }
+    Some(channel)
+}
+
+/// 命令行里默认那个 `claude` 是不是 Homebrew 装的。Windows 没有 Homebrew。
+#[cfg(target_os = "windows")]
+fn claude_is_brew_managed() -> bool {
+    false
+}
+
+/// 命令行里默认那个 `claude` 是不是 Homebrew 装的。
+#[cfg(not(target_os = "windows"))]
+fn claude_is_brew_managed() -> bool {
+    locate_default_tool(
+        "claude",
+        CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+    )
+    .ok()
+    .map(|path| std::fs::canonicalize(&path).unwrap_or(path))
+    .is_some_and(|real| is_brew_managed_path(&real.to_string_lossy()))
+}
+
+/// Claude Code 要展示的最新版。用户选了 stable 通道时，`claude update` 只装 `stable`
+/// 那个 tag；拿 `latest` 比会一直提示「可更新」，点了却不变（#7102）。
+fn pick_claude_latest_version(
+    dist_tags: &serde_json::Map<String, serde_json::Value>,
+    channel: Option<&str>,
+    local_version: Option<&str>,
+) -> Option<String> {
+    if channel == Some("stable") {
+        if let Some(stable) = dist_tags.get("stable").and_then(|v| v.as_str()) {
+            return Some(stable.to_string());
+        }
+    }
+    pick_latest_version(
+        dist_tags,
+        tool_spec("claude").npm_prerelease_tags,
+        local_version,
+    )
 }
 
 /// OpenCode 的「最新版本」跟着本地那条线走：装的是 2.x 看 `@opencode/cli`，否则（含没装、
@@ -567,6 +634,7 @@ pub(super) enum ShellProbe {
 #[cfg(not(target_os = "windows"))]
 fn try_get_version(tool: &str) -> ShellProbe {
     use std::process::{Command, Stdio};
+    let tool = super::tool_executable(tool);
 
     let output = {
         let shell = std::env::var("SHELL")
@@ -853,6 +921,31 @@ mod tests {
         assert_eq!(
             drop_latest_behind_local(pypi(), Some("unknown")).as_deref(),
             Some("0.19.0")
+        );
+    }
+
+    #[test]
+    fn claude_latest_follows_stable_channel() {
+        use serde_json::json;
+        let tags = json!({ "latest": "2.1.259", "stable": "2.1.236", "next": "2.1.260" });
+        let map = tags.as_object().unwrap();
+        assert_eq!(
+            pick_claude_latest_version(map, Some("stable"), Some("2.1.236")),
+            Some("2.1.236".to_string())
+        );
+        assert_eq!(
+            pick_claude_latest_version(map, None, Some("2.1.236")),
+            Some("2.1.259".to_string())
+        );
+        assert_eq!(
+            pick_claude_latest_version(map, Some("latest"), Some("2.1.236")),
+            Some("2.1.259".to_string())
+        );
+        // 没有 stable tag 时回到原规则
+        let no_stable = json!({ "latest": "2.1.259" });
+        assert_eq!(
+            pick_claude_latest_version(no_stable.as_object().unwrap(), Some("stable"), None),
+            Some("2.1.259".to_string())
         );
     }
 

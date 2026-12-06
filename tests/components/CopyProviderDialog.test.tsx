@@ -14,6 +14,7 @@ import type { ProviderCopyDraft } from "@/lib/api/providerCopy";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api";
 import { toast } from "@/lib/toast";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 vi.mock("@/components/apps/useToolManagement", async (importOriginal) => ({
@@ -41,7 +42,7 @@ const draft: ProviderCopyDraft = {
 };
 function setup() {
   const client = createTestQueryClient();
-  client.setQueryData(["claude-desktop-status"], { installed: true });
+  client.setQueryData(CLAUDE_DESKTOP_STATUS_QUERY_KEY, { installed: true });
   client.setQueryData(["config-status", "workbuddy"], { exists: true });
   client.setQueryData(["config-status", "zcode"], { exists: false });
   client.setQueryData(["agy-desktop-status"], { installed: true });

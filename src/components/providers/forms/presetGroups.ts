@@ -9,6 +9,7 @@ import {
   type PresetRegionKey,
 } from "@/config/presetFamilies";
 import { PRESET_SEARCH_ALIASES } from "@/config/presetSearchAliases";
+import { PRESET_SORT_WEIGHTS } from "@/config/presetSortOrder";
 import { providerNeedsRouting } from "@/utils/providerCapabilities";
 import type { AnyPreset, PresetEntry } from "./ProviderPresetSelector";
 
@@ -401,25 +402,46 @@ function sortKey(name: string): string {
   return `${letter}${name}`;
 }
 
-function sortByName<T>(items: T[], nameOf: (item: T) => string): T[] {
+function sortByName<T>(
+  items: T[],
+  nameOf: (item: T) => string,
+  weightOf: (item: T) => number,
+): T[] {
   return items
-    .map((item) => ({ item, key: sortKey(nameOf(item)) }))
-    .sort((a, b) => collator.compare(a.key, b.key))
+    .map((item) => ({
+      item,
+      weight: weightOf(item),
+      key: sortKey(nameOf(item)),
+    }))
+    .sort((a, b) => a.weight - b.weight || collator.compare(a.key, b.key))
     .map(({ item }) => item);
+}
+
+/** 排序权重见 `PRESET_SORT_WEIGHTS`；分段在排序之后，所以权重在各自分类里生效 */
+function presetSortWeight(preset: AnyPreset): number {
+  return PRESET_SORT_WEIGHTS[preset.name] ?? 0;
 }
 
 export function sortPresetsByName(
   entries: PresetEntry[],
   t: Translate,
 ): PresetEntry[] {
-  return sortByName(entries, (entry) => presetDisplayName(entry.preset, t));
+  return sortByName(
+    entries,
+    (entry) => presetDisplayName(entry.preset, t),
+    (entry) => presetSortWeight(entry.preset),
+  );
 }
 
 export function sortPresetRowsByName<T extends { row: PresetRowItem }>(
   items: T[],
   t: Translate,
 ): T[] {
-  return sortByName(items, (item) => presetRowName(item.row, t));
+  return sortByName(
+    items,
+    (item) => presetRowName(item.row, t),
+    (item) => presetSortWeight(item.row.versions[0].preset),
+  );
 }
 
 /** 预设需要经过路由才能用（托管 OAuth、要转换格式的） */
@@ -482,6 +504,8 @@ export function loginAccountKey(
       return "workbuddy";
     case "codebuddy":
       return "codebuddy";
+    case "qoder":
+      return "qoder";
     default:
       return "claude";
   }

@@ -265,7 +265,7 @@ impl ToolSpec {
 static UNKNOWN_TOOL: ToolSpec = ToolSpec::not_on_npm("", "Unknown");
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 15] = [
+static TOOLS: [ToolSpec; 17] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -301,7 +301,21 @@ static TOOLS: [ToolSpec; 15] = [
     // 依赖没有 install 脚本，npm 12 不需要 `--allow-scripts`。
     ToolSpec::npm("codebuddy", "CodeBuddy", "@tencent-ai/codebuddy-code")
         .official_update("update"),
+    // Qoder CLI 国际版 / 国内版是两个不同的 CLI（`qodercli` / `qoderclicn`），同一个应用按
+    // `qoderEdition` 只管其中一个。新装走官方原生 installer；旧的 npm 安装照常锚定升级。
+    ToolSpec::npm("qoder", "Qoder CLI", "@qoder-ai/qodercli").official_update("update"),
+    ToolSpec::npm("qodercn", "Qoder CLI CN", "@qodercn-ai/qoderclicn").official_update("update"),
 ];
+
+/// 工具 ID 对应的可执行文件名。Qoder 的 `qoder` / `qodercn` 是和 IDE 共用的分发器，
+/// 探测版本、定位、升级都看 CLI 本体，免得把只装了 IDE 当成装了 CLI。
+pub(super) fn tool_executable(tool: &str) -> &str {
+    match tool {
+        "qoder" => "qodercli",
+        "qodercn" => "qoderclicn",
+        _ => tool,
+    }
+}
 
 fn known_tool(id: &str) -> Option<&'static ToolSpec> {
     TOOLS.iter().find(|tool| tool.id == id)
@@ -1109,11 +1123,18 @@ pub(crate) fn tool_runs_in_wsl(tool: &str) -> bool {
 
 #[cfg(target_os = "windows")]
 pub(super) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
-    let app = known_tool(tool)?
-        .id
-        .parse::<crate::app_config::AppType>()
-        .ok()?;
-    let override_dir = crate::settings::get_override_dir(&app)?;
+    let override_dir = match known_tool(tool)?.id {
+        "qoder" => {
+            crate::settings::get_qoder_override_dir(crate::qoder_config::QoderEdition::Global)?
+        }
+        "qodercn" => {
+            crate::settings::get_qoder_override_dir(crate::qoder_config::QoderEdition::Cn)?
+        }
+        id => {
+            let app = id.parse::<crate::app_config::AppType>().ok()?;
+            crate::settings::get_override_dir(&app)?
+        }
+    };
 
     wsl_distro_from_path(&override_dir)
 }

@@ -37,6 +37,8 @@ pub fn session_roots() -> Vec<PathBuf> {
 enum ResumeMode {
     /// Default CLI conversation resumed with `agy --conversation=<id>`.
     Default,
+    /// Overridden CLI root resumed with `agy --gemini_dir=<root> --conversation=<id>`.
+    CustomRoot(PathBuf),
     /// CC Switch API-key private profile resumed with `agy --gemini_dir=<dir> --conversation=<id>`.
     PrivateProfile(PathBuf),
     /// Desktop app (`antigravity`), standalone IDE (`antigravity-ide`), or external ACP-managed
@@ -49,10 +51,9 @@ impl ResumeMode {
     fn command(&self, conversation_id: &str) -> Option<String> {
         match self {
             Self::Default => Some(crate::agy_config::resume_command(None, conversation_id)),
-            Self::PrivateProfile(dir) => Some(crate::agy_config::resume_command(
-                Some(dir.as_path()),
-                conversation_id,
-            )),
+            Self::CustomRoot(dir) | Self::PrivateProfile(dir) => Some(
+                crate::agy_config::resume_command(Some(dir.as_path()), conversation_id),
+            ),
             Self::Unsupported => None,
         }
     }
@@ -122,6 +123,7 @@ fn sorted_subdirs(dir: &Path) -> Vec<PathBuf> {
 fn session_sources() -> Vec<SessionSource> {
     session_sources_for(
         crate::agy_config::agy_dir(),
+        crate::agy_config::override_root_dir(),
         &crate::agy_config::key_profiles_root(),
         &t3_code_homes(),
     )
@@ -129,16 +131,21 @@ fn session_sources() -> Vec<SessionSource> {
 
 fn session_sources_for(
     cli: PathBuf,
+    override_root: Option<PathBuf>,
     key_profiles_root: &Path,
     t3_homes: &[PathBuf],
 ) -> Vec<SessionSource> {
     let desktop = cli.with_file_name("antigravity");
     let ide = cli.with_file_name("antigravity-ide");
     let acp = cli.with_file_name("antigravity-acp");
+    let cli_resume = match override_root {
+        Some(root) => ResumeMode::CustomRoot(root),
+        None => ResumeMode::Default,
+    };
     let mut sources = vec![
         SessionSource {
             root: cli.join("brain"),
-            resume: ResumeMode::Default,
+            resume: cli_resume,
         },
         SessionSource {
             root: desktop.join("brain"),
@@ -209,6 +216,34 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
 /// the session list.
 pub(crate) fn transcript_files() -> Vec<(String, PathBuf)> {
     transcript_files_in_roots(&session_roots())
+}
+
+/// Session usage can survive in a conversation database after the transcript is absent.
+pub(crate) fn native_usage_files() -> Vec<(String, PathBuf)> {
+    let mut files = Vec::new();
+    for root in session_roots() {
+        let Some(base) = root.parent().and_then(|base| base.canonicalize().ok()) else {
+            continue;
+        };
+        let conversations = base.join("conversations");
+        for entry in fs::read_dir(&conversations).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "db") {
+                continue;
+            }
+            let Some(id) = path
+                .file_stem()
+                .and_then(|id| id.to_str())
+                .filter(|id| valid_session_id(id))
+            else {
+                continue;
+            };
+            if let Some(path) = db_file(&conversations, Some(&base), id) {
+                files.push((id.to_owned(), path));
+            }
+        }
+    }
+    files
 }
 
 pub(crate) fn transcript_files_in_roots(roots: &[PathBuf]) -> Vec<(String, PathBuf)> {
@@ -419,7 +454,7 @@ fn has_nonempty_wal(path: &Path) -> bool {
         .is_some_and(|canonical| wal_nonempty(&canonical))
 }
 
-fn open_db(path: &Path) -> Option<rusqlite::Connection> {
+pub(crate) fn open_db(path: &Path) -> Option<rusqlite::Connection> {
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
     match rusqlite::Connection::open_with_flags(path, flags) {
@@ -3588,7 +3623,7 @@ mod tests {
         assert_eq!(t3_homes, vec![custom_t3.clone(), default_t3.clone()]);
 
         let cli = home.path().join(".gemini/antigravity-cli");
-        let sources = session_sources_for(cli.clone(), &key_profiles, &t3_homes);
+        let sources = session_sources_for(cli.clone(), None, &key_profiles, &t3_homes);
         assert_eq!(
             sources,
             vec![
@@ -3761,5 +3796,53 @@ mod tests {
         .unwrap_err();
         assert!(delete_err.contains("Delete this session in Antigravity"));
         assert!(titled_file.is_file());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn custom_agy_override_root_includes_gemini_dir_in_resume_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+
+        let prev = crate::settings::get_settings();
+        for (label, suffix) in [("config-sub", "config"), ("root-dir", "")] {
+            let custom_root = dir.path().join(format!("custom-agy-{label}"));
+            let override_setting = if suffix.is_empty() {
+                custom_root.clone()
+            } else {
+                custom_root.join(suffix)
+            };
+
+            let mut next = prev.clone();
+            next.agy_config_dir = Some(override_setting.to_string_lossy().into_owned());
+            crate::settings::update_settings(next).unwrap();
+
+            let conv_id = format!("conv-{label}");
+            let transcript = custom_root
+                .join("antigravity-cli/brain")
+                .join(&conv_id)
+                .join(".system_generated/logs/transcript_full.jsonl");
+            fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+            fs::write(
+                &transcript,
+                "{\"step_index\":0,\"type\":\"USER_INPUT\",\"content\":\"resume check\"}\n",
+            )
+            .unwrap();
+
+            let sessions = scan_sessions();
+            let found = sessions
+                .iter()
+                .find(|session| session.session_id == conv_id)
+                .expect("custom root session scanned");
+            assert_eq!(
+                found.resume_command,
+                Some(crate::agy_config::resume_command(
+                    Some(&custom_root),
+                    &conv_id
+                ))
+            );
+        }
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

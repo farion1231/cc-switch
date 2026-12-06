@@ -16,7 +16,10 @@ import type {
   OpenClawDefaultModel,
 } from "@/types";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
-import type { OpenClawSuggestedDefaults } from "@/config/openclawProviderPresets";
+import {
+  savedOpenClawModelIds,
+  type OpenClawSuggestedDefaults,
+} from "@/config/openclawProviderPresets";
 import type { ProviderEditorSave } from "@/lib/api/providers";
 import { injectCodingPlanUsageScript } from "@/config/codingPlanProviders";
 import {
@@ -29,6 +32,7 @@ import { usageKeys } from "@/lib/query/usage";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
+import { qoderApi } from "@/lib/api/qoder";
 import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
 import { getRoutingReason } from "@/utils/routingReason";
 import { logFrontendInfo } from "@/lib/frontendLogger";
@@ -161,6 +165,32 @@ export function useProviderActions(
         editorSave,
       });
 
+      // OpenClaw: 编辑时新加的模型也登记到 /model 列表。只写进配置的供应商才登记，
+      // 目录未设置时不新建，已有条目（别名、手加的字段）原样保留
+      if (activeApp === "openclaw") {
+        try {
+          const live = await openclawApi.getLiveProvider(provider.id);
+          const catalog = live && (await openclawApi.getModelCatalog());
+          const added = catalog
+            ? savedOpenClawModelIds(JSON.stringify(live))
+                .map((id) => `${provider.id}/${id}`)
+                .filter((ref) => !(ref in catalog))
+            : [];
+          if (catalog && added.length > 0) {
+            await openclawApi.setModelCatalog({
+              ...catalog,
+              ...Object.fromEntries(added.map((ref) => [ref, {}])),
+            });
+            await queryClient.invalidateQueries({ queryKey: openclawKeys.all });
+          }
+        } catch (error) {
+          console.warn(
+            "[OpenClaw] Failed to register edited models to allowlist:",
+            error,
+          );
+        }
+      }
+
       // 更新托盘菜单（失败不影响主操作）
       try {
         await providersApi.updateTrayMenu();
@@ -171,7 +201,7 @@ export function useProviderActions(
         );
       }
     },
-    [updateProviderMutation],
+    [updateProviderMutation, activeApp, queryClient],
   );
 
   // 切换供应商
@@ -426,11 +456,36 @@ export function useProviderActions(
     [queryClient, t],
   );
 
-  // Set provider as default model (OpenClaw / OpenCode)
+  // Set provider as default model (OpenClaw / OpenCode / Qoder)
   const setAsDefaultModel = useCallback(
     async (provider: Provider, modelId?: string) => {
       if (activeApp === "opencode") {
         await setOpenCodeDefaultModel(provider, modelId);
+        return;
+      }
+      if (activeApp === "qoder") {
+        // 自定义卡把 model.name 指到它的模型（没选就用它自己的默认模型），官方卡改成 auto
+        try {
+          await qoderApi.setDefaultModel(provider.id, modelId);
+          toast.success(
+            t("notifications.openclawDefaultModelSet", {
+              defaultValue: "已设为默认模型",
+            }),
+            { closeButton: true },
+          );
+        } catch (error) {
+          toast.error(
+            extractErrorMessage(error) ||
+              t("notifications.openclawDefaultModelSetFailed", {
+                defaultValue: "设置默认模型失败",
+              }),
+          );
+        } finally {
+          await queryClient.invalidateQueries({
+            queryKey: ["providers", "qoder"],
+          });
+          await providersApi.updateTrayMenu().catch(() => {});
+        }
         return;
       }
       const config = provider.settingsConfig as OpenClawProviderConfig;

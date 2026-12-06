@@ -4856,3 +4856,20 @@ fn junction_fallback_is_treated_as_a_managed_link() {
     write_skill(&percent_source, "percent");
     assert!(SkillService::create_junction(&percent_source, &app_dir.join("%PATH%")).is_err());
 }
+
+#[test]
+#[serial_test::serial]
+fn agy_skills_dir_honors_override_dir() {
+    let dir = tempdir().expect("tempdir");
+    let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+    let custom_root = dir.path().join("custom-gemini");
+    let prev = crate::settings::get_settings();
+    let mut next = prev.clone();
+    next.agy_config_dir = Some(custom_root.to_string_lossy().into_owned());
+    crate::settings::update_settings(next).expect("save override");
+
+    let resolved = SkillService::get_app_skills_dir(&AppType::Agy).expect("resolve agy skills dir");
+    assert_eq!(resolved, custom_root.join("config").join("skills"));
+
+    crate::settings::update_settings(prev).expect("restore settings");
+}

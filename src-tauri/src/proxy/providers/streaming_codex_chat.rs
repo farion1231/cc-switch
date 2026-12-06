@@ -9,10 +9,11 @@ use super::{
     codex_compaction,
     inline_think::InlineThinkSplitter,
     transform_codex_chat::{
-        chat_error_to_response_error, chat_reasoning_item_id, chat_usage_to_responses_usage,
-        custom_tool_input_from_chat_arguments, response_id_from_chat_id, response_message_item_id,
-        response_status_from_finish_reason, response_tool_call_item_from_chat_name,
-        response_tool_call_item_id_from_chat_name, CodexToolContext,
+        chat_error_to_response_error, chat_reasoning_item_id, chat_response_status,
+        chat_usage_to_responses_usage, custom_tool_input_from_chat_arguments,
+        is_actionable_response_item, response_id_from_chat_id, response_message_item_id,
+        response_tool_call_item_from_chat_name, response_tool_call_item_id_from_chat_name,
+        CodexToolContext,
     },
 };
 use crate::proxy::json_canonical::canonicalize_tool_arguments_str;
@@ -449,16 +450,20 @@ impl ChatToResponsesState {
 
     fn has_substantive_output(&self) -> bool {
         !self.text.text.trim().is_empty()
-            || !self.reasoning.text.trim().is_empty()
             || self.inline_think.has_pending_content()
-            || !self.output_items.is_empty()
-            || self.tools.values().any(|state| {
-                state.added
-                    || !state.call_id.trim().is_empty()
-                    || !state.name.trim().is_empty()
-                    || !state.arguments.trim().is_empty()
-                    || !state.reasoning_content.trim().is_empty()
-            })
+            || self.has_actionable_output()
+            || self
+                .tools
+                .values()
+                .any(|state| !state.name.trim().is_empty())
+    }
+
+    /// Whether finalized output contains at least one user-visible assistant
+    /// message or usable tool call (as opposed to reasoning-only output).
+    fn has_actionable_output(&self) -> bool {
+        self.output_items
+            .iter()
+            .any(|(_, item)| is_actionable_response_item(item))
     }
 
     /// 本回合最终产出里是否至少有一个可被 Codex 识别的工具调用 item。
@@ -486,7 +491,7 @@ impl ChatToResponsesState {
             return self.finish_compaction(events);
         }
 
-        let status = response_status_from_finish_reason(self.finish_reason.as_deref());
+        let (status, incomplete_reason) = chat_response_status(self.finish_reason.as_deref());
 
         // 丢弃过工具调用、且最终一个工具调用都没剩下时，Codex 会收到一个
         // "status=completed 但 output 里没有任何工具调用" 的回合，agent loop 必然
@@ -508,9 +513,27 @@ impl ChatToResponsesState {
             return events;
         }
 
-        let mut response = self.base_response(status, self.completed_output_items());
-        if status == "incomplete" {
-            response["incomplete_details"] = json!({ "reason": "max_output_tokens" });
+        let has_actionable_output = self.has_actionable_output();
+        let output = self.completed_output_items();
+        if status == "completed" && self.reasoning.added && !has_actionable_output {
+            events.push(
+                self.failed_event(
+                    "Upstream returned reasoning without any assistant message or tool call"
+                        .to_string(),
+                    Some("upstream_reasoning_only_turn".to_string()),
+                ),
+            );
+            return events;
+        }
+
+        let mut response = self.base_response(status, output);
+        if let Some(reason) = incomplete_reason {
+            response["incomplete_details"] = json!({ "reason": reason });
+            if reason == "content_filter" || !has_actionable_output {
+                events.push(sse::response_incomplete(&response));
+                self.completed = true;
+                return events;
+            }
         }
 
         events.push(sse::response_completed(&response));
@@ -992,6 +1015,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn converts_copilot_reasoning_text_chat_sse_to_responses_reasoning_events() {
+        // #10242：GitHub Copilot 的思考流在 delta.reasoning_text，签名另走 reasoning_opaque。
+        let output = collect(vec![
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"role\":\"assistant\",\"reasoning_text\":\"Check the config. \"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"reasoning_opaque\":\"opaque-signature\"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"content\":\"Done\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ])
+        .await;
+
+        assert!(output.contains("event: response.reasoning_summary_text.delta"));
+        assert!(output.contains("Check the config. "));
+        assert!(!output.contains("opaque-signature"));
+        let reasoning_pos = output.find("\"type\":\"reasoning\"").unwrap();
+        let message_pos = output.find("\"type\":\"message\"").unwrap();
+        assert!(reasoning_pos < message_pos);
+    }
+
+    #[tokio::test]
     async fn reasoning_item_id_is_never_a_bare_hex_official_lookup_shape() {
         // #9054：有的上游回复 id 是 32 位十六进制，旧格式 `rs_resp_<32hex>` 在直连切回
         // 官方时会被按 id 回查 404。带序号后不再被回查；added、done、completed 三处要一致，
@@ -1413,6 +1455,122 @@ mod tests {
                 assert!(!output.contains(text), "{case}: unexpected {text}");
             }
         }
+    }
+
+    /// `finish_reason=length`（token 截断）时工具调用往往只到一半就没了 name。
+    /// 这不是"上游发了畸形数据"，而是截断——归因必须是 incomplete，不能报成
+    /// tool_call_dropped，否则诊断信息本身就是错的。
+    #[tokio::test]
+    async fn truncated_turn_stays_incomplete_instead_of_failed() {
+        let output = collect(vec![
+            "data: {\"id\":\"chatcmpl_trunc\",\"model\":\"kimi-k3\",\"choices\":[{\"delta\":{\"content\":\"我来看看\"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_trunc\",\"model\":\"kimi-k3\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_cut\",\"type\":\"function\",\"function\":{\"arguments\":\"{\\\"pa\"}}]},\"finish_reason\":\"length\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ])
+        .await;
+
+        assert!(output.contains("event: response.completed"));
+        assert!(output.contains("\"status\":\"incomplete\""));
+        assert!(!output.contains("event: response.failed"));
+    }
+
+    #[tokio::test]
+    async fn reasoning_only_length_truncated_turn_emits_response_incomplete() {
+        let output = collect(vec![
+            "data: {\"id\":\"chatcmpl_think_cap\",\"model\":\"gemini-4-argon\",\"choices\":[{\"delta\":{\"reasoning_content\":\"looping thought\"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_think_cap\",\"model\":\"gemini-4-argon\",\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":65536,\"total_tokens\":65636,\"completion_tokens_details\":{\"reasoning_tokens\":65533}}}\n\n",
+            "data: [DONE]\n\n",
+        ])
+        .await;
+        let events = parse_sse_events(&output);
+        let last = events.last().unwrap();
+
+        assert!(output.contains("event: response.incomplete"));
+        assert!(!output.contains("event: response.completed"));
+        assert!(!output.contains("event: response.failed"));
+        assert_eq!(last["type"], "response.incomplete");
+        assert_eq!(last["response"]["status"], "incomplete");
+        assert_eq!(
+            last["response"]["incomplete_details"]["reason"],
+            "max_output_tokens"
+        );
+        assert_eq!(last["response"]["usage"]["output_tokens"], 65536);
+    }
+
+    #[tokio::test]
+    async fn truncated_and_filtered_turns_preserve_reason_and_text() {
+        for (finish_reason, text, terminal_type, reason) in [
+            ("length", "\n", "response.incomplete", "max_output_tokens"),
+            (
+                "length",
+                " partial ",
+                "response.completed",
+                "max_output_tokens",
+            ),
+            (
+                "content_filter",
+                "",
+                "response.incomplete",
+                "content_filter",
+            ),
+            (
+                "content_filter",
+                " partial ",
+                "response.incomplete",
+                "content_filter",
+            ),
+        ] {
+            let chunk = json!({"choices":[{"delta":{"reasoning_content":"thinking","content":text},
+                "finish_reason":finish_reason}]});
+            let frame = format!("data: {chunk}\n\n");
+            let output = collect(vec![&frame, "data: [DONE]\n\n"]).await;
+            let events = parse_sse_events(&output);
+            let last = events.last().unwrap();
+            assert_eq!(last["type"], terminal_type);
+            assert_eq!(last["response"]["incomplete_details"]["reason"], reason);
+            if !text.is_empty() {
+                assert_eq!(last["response"]["output"][1]["content"][0]["text"], text);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn reasoning_only_completed_turn_emits_failed_instead_of_silent_complete() {
+        let output = collect(vec![
+            "data: {\"id\":\"chatcmpl_think_stop\",\"model\":\"gemini-4-argon\",\"choices\":[{\"delta\":{\"reasoning_content\":\"only thinking\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ])
+        .await;
+
+        assert!(output.contains("event: response.failed"));
+        assert!(output.contains("upstream_reasoning_only_turn"));
+        assert!(!output.contains("event: response.completed"));
+    }
+
+    #[tokio::test]
+    async fn stream_end_with_reasoning_only_without_finish_reason_emits_failed() {
+        let output = collect(vec![
+            "data: {\"id\":\"chatcmpl_think_eof\",\"model\":\"gemini-4-argon\",\"choices\":[{\"delta\":{\"reasoning_content\":\"partial thought\"}}]}\n\n",
+        ])
+        .await;
+
+        assert!(output.contains("event: response.failed"));
+        assert!(output.contains("stream_truncated"));
+        assert!(!output.contains("event: response.completed"));
+    }
+    /// 纯空白函数名对应不到任何已发布工具，必须与空名同等对待，
+    /// 否则它会伪装成"本回合还有工具调用"而绕过判据。
+    #[tokio::test]
+    async fn whitespace_only_tool_name_is_dropped() {
+        let output = collect(vec![
+            "data: {\"id\":\"chatcmpl_ws\",\"model\":\"kimi-k3\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_ws\",\"type\":\"function\",\"function\":{\"name\":\"   \",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n",
+        ])
+        .await;
+
+        assert!(output.contains("event: response.failed"));
+        assert!(output.contains("upstream_tool_call_dropped"));
+        assert!(!output.contains("event: response.completed"));
     }
 
     /// 纯文本回合（从未出现过工具调用增量）不受判据影响。

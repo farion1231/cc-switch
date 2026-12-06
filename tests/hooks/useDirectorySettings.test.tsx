@@ -67,15 +67,23 @@ describe("useDirectorySettings", () => {
     getAppConfigDirOverrideMock.mockResolvedValue(null);
     getConfigDirMock.mockImplementation(async (app: string) => {
       if (app === "claude") return "/remote/claude";
+      if (app === "claude-desktop") return "/remote/claude-desktop";
       if (app === "codex") return "/remote/codex";
       if (app === "gemini") return "/remote/gemini";
       if (app === "grokbuild") return "/remote/grok";
       if (app === "opencode") return "/remote/opencode";
       if (app === "openclaw") return "/remote/openclaw";
       if (app === "pi") return "/remote/pi";
+      if (app === "mcode") return "/remote/mcode";
+      if (app === "kimi") return "/remote/kimi";
       if (app === "omp") return "/remote/omp";
       if (app === "dsh") return "/remote/dsh";
+      if (app === "agy") return "/remote/agy";
+      if (app === "copilot") return "/remote/copilot";
+      if (app === "workbuddy") return "/remote/workbuddy";
+      if (app === "codebuddy") return "/remote/codebuddy";
       if (app === "zcode") return "/remote/zcode";
+      if (app === "qoder") return "/remote/qoder";
       return "/remote/hermes";
     });
     selectConfigDirectoryMock.mockReset();
@@ -94,6 +102,7 @@ describe("useDirectorySettings", () => {
     expect(result.current.resolvedDirs).toEqual({
       appConfig: "/override/app",
       claude: "/remote/claude",
+      "claude-desktop": "/remote/claude-desktop",
       codex: "/remote/codex",
       gemini: "/remote/gemini",
       grokbuild: "/remote/grok",
@@ -101,14 +110,22 @@ describe("useDirectorySettings", () => {
       openclaw: "/remote/openclaw",
       hermes: "/remote/hermes",
       pi: "/remote/pi",
+      mcode: "/remote/mcode",
+      kimi: "/remote/kimi",
       omp: "/remote/omp",
       dsh: "/remote/dsh",
+      agy: "/remote/agy",
+      copilot: "/remote/copilot",
+      workbuddy: "/remote/workbuddy",
+      codebuddy: "/remote/codebuddy",
       zcode: "/remote/zcode",
+      qoder: "/remote/qoder",
     });
   });
 
   it.each([
     ["claude", "claudeConfigDir"],
+    ["claude-desktop", "claudeDesktopConfigDir"],
     ["codex", "codexConfigDir"],
     ["gemini", "geminiConfigDir"],
     ["grokbuild", "grokConfigDir"],
@@ -116,7 +133,16 @@ describe("useDirectorySettings", () => {
     ["openclaw", "openclawConfigDir"],
     ["hermes", "hermesConfigDir"],
     ["pi", "piConfigDir"],
+    ["mcode", "mcodeConfigDir"],
+    ["kimi", "kimiConfigDir"],
     ["dsh", "dshConfigDir"],
+    ["agy", "agyConfigDir"],
+    ["omp", "ompConfigDir"],
+    ["copilot", "copilotConfigDir"],
+    ["workbuddy", "workbuddyConfigDir"],
+    ["codebuddy", "codebuddyConfigDir"],
+    ["zcode", "zcodeConfigDir"],
+    ["qoder", "qoderCnConfigDir"],
   ] as const)(
     "syncs the %s display when form drafts are discarded",
     async (app, field) => {
@@ -355,6 +381,11 @@ describe("useDirectorySettings", () => {
 
   it.each([
     ["claude", "claudeConfigDir", "/home/mock/.claude"],
+    [
+      "claude-desktop",
+      "claudeDesktopConfigDir",
+      "/home/mock/.config/Claude-3p/configLibrary",
+    ],
     ["codex", "codexConfigDir", "/home/mock/.codex"],
     ["gemini", "geminiConfigDir", "/home/mock/.gemini"],
     ["grokbuild", "grokConfigDir", "/home/mock/.grok"],
@@ -362,8 +393,16 @@ describe("useDirectorySettings", () => {
     ["openclaw", "openclawConfigDir", "/home/mock/.openclaw"],
     ["hermes", "hermesConfigDir", "/home/mock/.hermes"],
     ["pi", "piConfigDir", "/home/mock/.pi/agent"],
-    ["omp", "ompConfigDir", "/home/mock/.omp/agent"],
+    ["mcode", "mcodeConfigDir", "/home/mock/.minimax"],
+    ["kimi", "kimiConfigDir", "/home/mock/.kimi-code"],
     ["dsh", "dshConfigDir", "/home/mock/.dsh"],
+    ["agy", "agyConfigDir", "/home/mock/.gemini"],
+    ["omp", "ompConfigDir", "/home/mock/.omp/agent"],
+    ["copilot", "copilotConfigDir", "/home/mock/.copilot"],
+    ["workbuddy", "workbuddyConfigDir", "/home/mock/.workbuddy"],
+    ["codebuddy", "codebuddyConfigDir", "/home/mock/.codebuddy"],
+    ["zcode", "zcodeConfigDir", "/home/mock/.zcode"],
+    ["qoder", "qoderCnConfigDir", "/home/mock/.qoder-cn"],
   ] as const)(
     "resets the %s directory to its default under home",
     async (app, field, expected) => {
@@ -383,6 +422,154 @@ describe("useDirectorySettings", () => {
       expect(result.current.resolvedDirs[app]).toBe(expected);
     },
   );
+
+  it("isolates Qoder overrides per edition across edition switches and resets", async () => {
+    getConfigDirMock.mockImplementation(async (app: string) => {
+      if (app === "qoder") return "/remote/qoder-global";
+      return `/remote/${app}`;
+    });
+    const initialSettings = createSettings({
+      qoderEdition: "global",
+      qoderConfigDir: "/custom/qoder-global",
+      qoderCnConfigDir: undefined,
+    });
+    const { result, rerender } = renderHook(
+      ({ settings }) => useDirectorySettings({ settings, onUpdateSettings }),
+      { initialProps: { settings: initialSettings } },
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.resolvedDirs.qoder).toBe("/remote/qoder-global");
+
+    getConfigDirMock.mockImplementation(async (app: string) => {
+      if (app === "qoder") return "/remote/qoder-cn";
+      return `/remote/${app}`;
+    });
+    rerender({
+      settings: { ...initialSettings, qoderEdition: "cn" },
+    });
+    await waitFor(() =>
+      expect(result.current.resolvedDirs.qoder).toBe("/remote/qoder-cn"),
+    );
+
+    act(() => {
+      result.current.updateDirectory("qoder", "/custom/qoder-cn");
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      qoderCnConfigDir: "/custom/qoder-cn",
+    });
+
+    rerender({
+      settings: {
+        ...initialSettings,
+        qoderEdition: "global",
+        qoderConfigDir: "/custom/qoder-global",
+        qoderCnConfigDir: "/custom/qoder-cn",
+      },
+    });
+    await waitFor(() =>
+      expect(result.current.resolvedDirs.qoder).toBe("/custom/qoder-global"),
+    );
+
+    await act(async () => {
+      await result.current.resetDirectory("qoder");
+    });
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      qoderConfigDir: undefined,
+    });
+    expect(result.current.resolvedDirs.qoder).toBe("/home/mock/.qoder");
+  });
+
+  it.each(["edition", "language"] as const)(
+    "resolves the selected Qoder directory before a %s change is saved",
+    async (change) => {
+      // The backend still has the international edition selected while save_settings
+      // is pending. Only an explicit edition can resolve the new directory.
+      getConfigDirMock.mockImplementation(
+        async (app: string, edition?: "global" | "cn") =>
+          app === "qoder"
+            ? edition === "cn"
+              ? "/native/qoder-cn"
+              : "/native/qoder-global"
+            : `/remote/${app}`,
+      );
+      const initial = createSettings({
+        language: "en",
+        qoderEdition: change === "edition" ? "global" : undefined,
+      });
+      const { result, rerender } = renderHook(
+        ({ settings }) => useDirectorySettings({ settings, onUpdateSettings }),
+        { initialProps: { settings: initial } },
+      );
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      expect(result.current.resolvedDirs.qoder).toBe("/native/qoder-global");
+
+      rerender({
+        settings: {
+          ...initial,
+          ...(change === "edition"
+            ? { qoderEdition: "cn" as const }
+            : { language: "zh" as const }),
+        },
+      });
+      await waitFor(() =>
+        expect(result.current.resolvedDirs.qoder).toBe("/native/qoder-cn"),
+      );
+      await act(async () => result.current.browseDirectory("qoder"));
+      expect(selectConfigDirectoryMock).toHaveBeenCalledWith(
+        "/native/qoder-cn",
+      );
+    },
+  );
+
+  it("edits and resets only the selected Qoder edition and rejects stale directory reads", async () => {
+    const initial = createSettings({
+      qoderEdition: "global",
+      qoderConfigDir: "/custom/global",
+      qoderCnConfigDir: "/custom/cn",
+    });
+    const { result, rerender } = renderHook(
+      ({ settings }) => useDirectorySettings({ settings, onUpdateSettings }),
+      { initialProps: { settings: initial } },
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    rerender({ settings: { ...initial, qoderEdition: "cn" } });
+    await waitFor(() =>
+      expect(result.current.resolvedDirs.qoder).toBe("/custom/cn"),
+    );
+    act(() => result.current.updateDirectory("qoder", "/edited/cn"));
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      qoderCnConfigDir: "/edited/cn",
+    });
+    await act(async () => result.current.resetDirectory("qoder"));
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      qoderCnConfigDir: undefined,
+    });
+    expect(result.current.resolvedDirs.qoder).toBe("/home/mock/.qoder-cn");
+    rerender({ settings: initial });
+    await waitFor(() =>
+      expect(result.current.resolvedDirs.qoder).toBe("/custom/global"),
+    );
+
+    let resolveCn!: (path: string) => void;
+    getConfigDirMock.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveCn = resolve;
+        }),
+    );
+    rerender({
+      settings: { ...initial, qoderEdition: "cn", qoderCnConfigDir: undefined },
+    });
+    await waitFor(() =>
+      expect(getConfigDirMock).toHaveBeenLastCalledWith("qoder", "cn"),
+    );
+    rerender({ settings: initial });
+    await waitFor(() =>
+      expect(result.current.resolvedDirs.qoder).toBe("/custom/global"),
+    );
+    await act(async () => resolveCn("/env/cn"));
+    expect(result.current.resolvedDirs.qoder).toBe("/custom/global");
+  });
 
   it("resets the app config directory to its default under home", async () => {
     const { result } = renderHook(() =>

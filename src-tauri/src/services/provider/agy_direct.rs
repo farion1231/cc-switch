@@ -229,6 +229,37 @@ pub(crate) fn switch_with_login(
     switch(state, Some(accounts), id)
 }
 
+/// 授权中心切号时，若当前直连官方卡绑了另一个号，就启用目标账号对应的官方卡。
+pub(crate) fn switch_account(
+    state: &AppState,
+    accounts: &AgyAccountManager,
+    account_id: &str,
+) -> Result<bool, AppError> {
+    let app = AppType::Agy;
+    let _guard = lock_native_provider_operations(state, &app);
+    crate::mode::controller::settle_locked(state, &app)?;
+    if !crate::mode::current::is_proxy(&app) {
+        let current_binding = crate::mode::current::direct_provider(&state.db, &app)?
+            .as_ref()
+            .and_then(bound_account_id);
+        if current_binding.is_some_and(|id| id != account_id) {
+            let providers = state
+                .db
+                .get_provider_rows(&app)?
+                .into_readable("切换 Antigravity 登录");
+            if let Some(target) = providers
+                .values()
+                .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
+            {
+                switch(state, Some(accounts), &target.id)?;
+                return Ok(true);
+            }
+        }
+    }
+    tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+    Ok(false)
+}
+
 /// 这张卡能不能当路由目标：官方登录、没填 Key、用了自定义 CA 证书的都只能直连（代理连上游
 /// 不带用户的 CA；拒绝的原因见 `mode::controller::agy_contract`）。托盘据此把卡置灰。
 pub(crate) fn can_route(provider: &Provider) -> bool {
@@ -580,6 +611,16 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
                 ))
             }
         }
+        match options.get("supportsImages") {
+            None | Some(Value::Null) | Some(Value::Bool(_)) => {}
+            Some(_) => {
+                return Err(invalid(
+                    model,
+                    "图片输入开关格式不对",
+                    "supportsImages must be a boolean",
+                ))
+            }
+        }
         // 推理强度变体只在路由模式下发布；genai 协议用不到的档位（xhigh、max）发布时跳过，
         // 不在这里拦，换协议不会让已存的卡存不进去。
         let levels_ok = match options.get("effortVariants") {
@@ -615,7 +656,7 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
 pub(crate) fn terminal_launch(provider: &Provider) -> Result<agy_config::AgyLaunch, AppError> {
     let settings = live_settings(provider)?;
     let launch = agy_config::prepare_launch(&provider.id, &settings)?;
-    if launch.gemini_dir.is_none() && agy_config::live_gateway_enabled() {
+    if !launch.key_mode && agy_config::live_gateway_enabled() {
         return Err(AppError::localized(
             "agy.terminal.gateway_active",
             format!(
@@ -741,6 +782,8 @@ mod tests {
         assert!(!check(json!({"maxTokens": "200000"})));
         assert!(!check(json!({"displayName": "a\nb"})));
         assert!(!check(json!({"supportsThinking": "yes"})));
+        assert!(check(json!({"supportsImages": true})));
+        assert!(!check(json!({"supportsImages": "yes"})));
         assert!(check(json!({"effortVariants": ["low", "max"]})));
         assert!(!check(json!({"effortVariants": ["ultra"]})));
         assert!(check(

@@ -282,6 +282,15 @@ export const piModelCatalog = {
       maxTokens: 128_000,
     },
   },
+  "minimax/minimax-m4": {
+    capabilities: {
+      name: "MiniMax-M4",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1_000_000,
+      maxTokens: 131_072,
+    },
+  },
   // 2026-11-08 按 Pi 1.5.0 内置 mistral 目录（@earendil-works/pi-ai
   // providers/data/mistral.json）核对窗口与最大输出
   "mistral/mistral-large-4": {
@@ -649,7 +658,7 @@ export const piModelCatalog = {
       maxTokens: 16_384,
     },
   },
-  "teleai/xing4.1-preview": {
+  "xingchenagi/xing4.1-preview": {
     capabilities: {
       name: "Xing4.1-Preview",
       reasoning: true,

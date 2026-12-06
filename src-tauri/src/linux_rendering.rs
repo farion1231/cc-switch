@@ -1,0 +1,236 @@
+use std::env;
+use std::ffi::OsStr;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::fd::AsRawFd;
+use std::path::Path;
+
+use webkit2gtk::{HardwareAccelerationPolicy, Settings, SettingsExt, WebViewExt};
+
+const DISABLE_DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+const DISABLE_COMPOSITING: &str = "WEBKIT_DISABLE_COMPOSITING_MODE";
+const FORCE_SHM: &str = "WEBKIT_DMABUF_RENDERER_FORCE_SHM";
+const FORCE_DMABUF: &str = "WEBKIT_FORCE_DMABUF_RENDERER";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rendering {
+    Software,
+    Accelerated,
+}
+
+fn rendering_mode(
+    version: (u32, u32),
+    disable_gpu: bool,
+    disable_dmabuf: Option<&OsStr>,
+    disable_compositing: Option<&OsStr>,
+    render_devices_ready: impl FnOnce() -> bool,
+) -> Rendering {
+    let disabled = |value: Option<&OsStr>| value.is_some_and(|value| value != "0");
+    if disable_gpu
+        || disabled(disable_dmabuf)
+        || disabled(disable_compositing)
+        || version < (2, 44)
+        || !render_devices_ready()
+    {
+        Rendering::Software
+    } else {
+        Rendering::Accelerated
+    }
+}
+
+pub(crate) fn configure_environment() -> Rendering {
+    // SAFETY: These functions report the linked WebKitGTK version without initializing GTK.
+    let version = unsafe {
+        (
+            webkit2gtk::ffi::webkit_get_major_version(),
+            webkit2gtk::ffi::webkit_get_minor_version(),
+        )
+    };
+    let rendering = rendering_mode(
+        version,
+        env::var_os("CC_SWITCH_DISABLE_GPU").as_deref() == Some(OsStr::new("1")),
+        env::var_os(DISABLE_DMABUF).as_deref(),
+        env::var_os(DISABLE_COMPOSITING).as_deref(),
+        || render_devices_ready(Path::new("/dev/dri"), Path::new("/sys/class/drm")),
+    );
+    match rendering {
+        Rendering::Software => {
+            // Keep the backing store and the per-view policy in agreement.
+            env::set_var(DISABLE_DMABUF, "1");
+            env::set_var(DISABLE_COMPOSITING, "1");
+        }
+        Rendering::Accelerated => {
+            // WebKitGTK 2.44 added the SHM override. Keep accelerated compositing
+            // while avoiding GBM buffer export, GTK's DMA-BUF import and the
+            // associated NVIDIA/Wayland failures (Tauri #9394, WebKit #324551).
+            let force_shm = env::var_os(FORCE_SHM);
+            if force_shm.is_none() {
+                env::set_var(FORCE_SHM, "1");
+            }
+            // TODO: Drop this when the affected Debian/Ubuntu builds are no
+            // longer supported. Before Debian #1142771, their NVIDIA check
+            // could return before registering SHM. This override skips that
+            // check only when SHM transport is already forced.
+            if version < (2, 54)
+                && force_shm.as_deref() != Some(OsStr::new("0"))
+                && env::var_os(FORCE_DMABUF).is_none()
+            {
+                env::set_var(FORCE_DMABUF, "1");
+            }
+        }
+    }
+    rendering
+}
+
+impl Rendering {
+    pub(crate) fn supports_transparent_windows(self) -> bool {
+        if self != Self::Accelerated || env::var_os(FORCE_SHM).is_none_or(|value| value == "0") {
+            return false;
+        }
+        // WebKit checks the shared backing-store transport and GTK GL support
+        // before accepting Always. Probe before building a transparent window,
+        // including in lightweight mode when there is no main WebView.
+        let settings = Settings::new();
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
+        settings.hardware_acceleration_policy() == HardwareAccelerationPolicy::Always
+    }
+
+    pub(crate) fn configure_webview(self, view: &tauri::Webview) {
+        let label = view.label().to_owned();
+        if let Err(error) = view.with_webview(move |webview| {
+            if let Some(settings) = WebViewExt::settings(&webview.inner()) {
+                let policy = match self {
+                    Self::Software => HardwareAccelerationPolicy::Never,
+                    Self::Accelerated => HardwareAccelerationPolicy::Always,
+                };
+                settings.set_hardware_acceleration_policy(policy);
+                let effective = settings.hardware_acceleration_policy();
+                log::info!("Linux: WebKitGTK acceleration policy for {label}: {effective:?} (requested {policy:?})");
+            } else {
+                log::warn!("Linux: WebKitGTK settings unavailable for {label}");
+            }
+        }) {
+            log::warn!("Linux: failed to configure WebView {}: {error}", view.label());
+        }
+    }
+}
+
+fn render_devices_ready(dri: &Path, sysfs: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dri) else {
+        return false;
+    };
+
+    let mut found_render_node = false;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let name = entry.file_name();
+        if !name.as_encoded_bytes().starts_with(b"renderD") {
+            continue;
+        }
+        let Ok(device) = OpenOptions::new().read(true).write(true).open(entry.path()) else {
+            return false;
+        };
+        let Ok(driver) = fs::read_link(sysfs.join(&name).join("device/driver")) else {
+            return false;
+        };
+        // WebKit can choose either GPU on a hybrid system. Retain the fallback
+        // if any candidate fails the same query that broke EGL in #986.
+        if driver.file_name() == Some(OsStr::new("amdgpu")) && !amd_acceleration_ready(&device) {
+            return false;
+        }
+        found_render_node = true;
+    }
+    found_render_node
+}
+
+fn amd_acceleration_ready(device: &File) -> bool {
+    // Linux UAPI: struct drm_amdgpu_info with its unused union zeroed.
+    #[repr(C)]
+    struct AmdGpuInfo {
+        return_pointer: u64,
+        return_size: u32,
+        query: u32,
+        query_data: [u32; 4],
+    }
+
+    const DRM_IOCTL_AMDGPU_INFO: libc::Ioctl = libc::_IOW::<AmdGpuInfo>(b'd' as u32, 0x45);
+    const AMDGPU_INFO_ACCEL_WORKING: u32 = 0;
+    let mut working = 0_u32;
+    let info = AmdGpuInfo {
+        return_pointer: std::ptr::from_mut(&mut working) as usize as u64,
+        return_size: size_of::<u32>() as u32,
+        query: AMDGPU_INFO_ACCEL_WORKING,
+        query_data: [0; 4],
+    };
+
+    loop {
+        // SAFETY: The fd stays open and both the ABI request and its output pointer
+        // are valid for the duration of this synchronous, read-only driver query.
+        let result = unsafe { libc::ioctl(device.as_raw_fd(), DRM_IOCTL_AMDGPU_INFO, &info) };
+        if result == 0 {
+            return working != 0;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn requires_shm_support_and_working_render_devices() {
+        assert_eq!(
+            rendering_mode((2, 42), false, None, None, || unreachable!()),
+            Rendering::Software
+        );
+        assert_eq!(
+            rendering_mode((2, 44), false, None, None, || false),
+            Rendering::Software
+        );
+        assert_eq!(
+            rendering_mode((2, 44), false, None, None, || true),
+            Rendering::Accelerated
+        );
+    }
+
+    #[test]
+    fn software_overrides_take_precedence() {
+        let zero = Some(OsStr::new("0"));
+        let one = Some(OsStr::new("1"));
+        assert_eq!(
+            rendering_mode((2, 54), true, zero, zero, || unreachable!()),
+            Rendering::Software
+        );
+        assert_eq!(
+            rendering_mode((2, 54), false, one, zero, || unreachable!()),
+            Rendering::Software
+        );
+        assert_eq!(
+            rendering_mode((2, 54), false, zero, one, || unreachable!()),
+            Rendering::Software
+        );
+        assert_eq!(
+            rendering_mode((2, 54), false, zero, zero, || true),
+            Rendering::Accelerated
+        );
+    }
+
+    #[test]
+    fn rejects_an_openable_amd_node_when_the_acceleration_query_fails() {
+        let dri = tempfile::tempdir().unwrap();
+        let sysfs = tempfile::tempdir().unwrap();
+        symlink("/dev/null", dri.path().join("renderD128")).unwrap();
+        let amdgpu = sysfs.path().join("renderD128/device");
+        fs::create_dir_all(&amdgpu).unwrap();
+        symlink("/sys/bus/pci/drivers/amdgpu", amdgpu.join("driver")).unwrap();
+
+        // The device opens successfully, but /dev/null rejects the AMD ioctl.
+        assert!(!render_devices_ready(dri.path(), sysfs.path()));
+    }
+}
