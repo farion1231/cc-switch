@@ -41,6 +41,7 @@ import { useZcodeLiveProviderIds } from "@/hooks/useZcode";
 import { useStreamCheck } from "@/hooks/useStreamCheck";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import { ProviderEmptyState } from "@/components/providers/ProviderEmptyState";
+import { CodexTakeoverNotice } from "@/components/providers/CodexTakeoverNotice";
 import { UnreadableEntriesNotice } from "@/components/common/UnreadableEntriesNotice";
 import {
   useCurrentOmoProviderId,
@@ -761,11 +762,16 @@ export function ProviderList({
     !hostedSearch && (Boolean(leadSection?.title) || isSearchOpen);
 
   // 卡片列表铺满主区域，和页头同宽
+  // #8390：Codex 登录态被占位 API Key 覆盖时，在列表顶部给一条可见提示 + 恢复入口。
+  const codexTakeoverNotice =
+    appId === "codex" ? <CodexTakeoverNotice /> : null;
+
   return (
     <div className="space-y-4">
       {piStateErrorNotice}
       {liveConfigErrorNotice}
       {unreadableNotice}
+      {codexTakeoverNotice}
       {searchSlot && createPortal(searchField, searchSlot)}
       {showListHeader && (
         <div
