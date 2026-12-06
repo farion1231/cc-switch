@@ -191,6 +191,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const [fails, setFails] = useState<Record<string, WriteFailure>>({});
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [excludeBundledHermes, setExcludeBundledHermes] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [storageOpen, setStorageOpen] = useState(false);
   const [repoManagerOpen, setRepoManagerOpen] = useState(false);
@@ -235,7 +236,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   // 进入页面时静默扫描一次「本机已有但未管理」的 Skill
   const { data: unmanagedSkills, refetch: scanUnmanaged } =
     useScanUnmanagedSkills({ enabled: true });
-  const importMutation = useImportSkillsFromApps();
+  const importMutation = useImportSkillsFromApps(excludeBundledHermes);
   const installFromZipMutation = useInstallSkillsFromZip();
   const {
     data: updateCheck,
@@ -726,6 +727,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
         toast.success(t("skills.noUnmanagedFound"), { closeButton: true });
         return;
       }
+      setExcludeBundledHermes(false);
       setImportOpen(true);
     } catch (error) {
       toast.error(t("common.error"), { description: String(error) });
@@ -1839,6 +1841,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       {importOpen && unmanagedSkills && (
         <SkillImportDialog
           skills={unmanagedSkills}
+          excludeBundledHermes={excludeBundledHermes}
+          onExcludeBundledHermesChange={setExcludeBundledHermes}
           visibleAppIds={appIds}
           isImporting={importMutation.isPending}
           onImport={(imports) => void handleImport(imports)}

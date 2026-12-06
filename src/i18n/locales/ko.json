@@ -5230,6 +5230,8 @@
       "selectNone": "모두 선택 해제",
       "foundIn": "발견 위치: {{places}}",
       "foundCcSwitch": "CC Switch 폴더",
+      "excludeBundledHermes": "Hermes 기본 제공 스킬 제외",
+      "noUnbundledSkills": "Hermes 기본 제공 스킬을 제외하면 가져올 스킬이 없습니다.",
       "appsTitle": "가져온 후 다음 앱에서 활성화",
       "appsHelpTitle": "기본으로 선택되는 앱",
       "appsHelp": "“발견 위치”에 있는 앱은 기본으로 선택되며 그 위치에서 발견한 스킬만 활성화합니다. 추가로 선택한 앱에서는 가져온 모든 스킬을 활성화합니다. Pi는 폴더로 판단하므로 목록에 표시되지 않습니다.",
