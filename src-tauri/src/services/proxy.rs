@@ -258,38 +258,38 @@ impl ProxyService {
     /// 客户端文件里有没有接管占位符 `PROXY_MANAGED`（旧版接管的遗留物，或新版接上代理
     /// 时写的契约）。Codex 的官方路由不带占位符，按指向本地代理的地址认。
     pub(crate) fn live_has_proxy_placeholder(&self, app_type: &AppType) -> bool {
+        self.probe_live_placeholder(app_type).unwrap_or(false)
+    }
+
+    /// 同 [`Self::live_has_proxy_placeholder`]，但分得清「读到了、没有占位符」和「读不到」
+    /// （文件不存在或解析不了，返回 `Err`）。
+    pub(crate) fn probe_live_placeholder(&self, app_type: &AppType) -> Result<bool, String> {
         match app_type {
-            AppType::Claude => match self.read_claude_live() {
-                Ok(config) => Self::is_claude_live_taken_over(&config),
-                Err(_) => false,
-            },
-            AppType::Codex => {
-                match self.read_codex_live() {
-                    Ok(config) => Self::is_codex_live_taken_over(&config)
-                        || config
-                            .get("config")
-                            .and_then(|v| v.as_str())
-                            .is_some_and(|text| {
-                                crate::services::provider::codex_direct::routes_official_to_proxy(
-                                    &self.db, text,
-                                )
-                            }),
-                    Err(_) => false,
-                }
-            }
-            AppType::Gemini => match self.read_gemini_live() {
-                Ok(config) => Self::is_gemini_live_taken_over(&config),
-                Err(_) => false,
-            },
-            AppType::GrokBuild => match self.read_grok_live() {
-                Ok(config) => Self::is_grok_live_taken_over(&config),
-                Err(_) => false,
-            },
-            AppType::Agy => Self::read_agy_live().is_some_and(|config| {
+            AppType::Claude => self
+                .read_claude_live()
+                .map(|config| Self::is_claude_live_taken_over(&config)),
+            AppType::Codex => self.read_codex_live().map(|config| {
+                Self::is_codex_live_taken_over(&config)
+                    || config
+                        .get("config")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|text| {
+                            crate::services::provider::codex_direct::routes_official_to_proxy(
+                                &self.db, text,
+                            )
+                        })
+            }),
+            AppType::Gemini => self
+                .read_gemini_live()
+                .map(|config| Self::is_gemini_live_taken_over(&config)),
+            AppType::GrokBuild => self
+                .read_grok_live()
+                .map(|config| Self::is_grok_live_taken_over(&config)),
+            AppType::Agy => Self::read_agy_live().map(|config| {
                 config.pointer("/gateway/apiKey").and_then(Value::as_str)
                     == Some(PROXY_TOKEN_PLACEHOLDER)
             }),
-            _ => false,
+            _ => Ok(false),
         }
     }
 
@@ -421,10 +421,11 @@ impl ProxyService {
         Ok(env_to_json(&env_map))
     }
 
-    /// `~/.gemini/config/config.json`；没有或读不出来都当作没有。
-    fn read_agy_live() -> Option<Value> {
-        let text = std::fs::read_to_string(crate::agy_config::gateway_config_path()).ok()?;
-        serde_json::from_str(&text).ok()
+    /// 读取 `~/.gemini/config/config.json`；不存在或解析失败返回 `Err` 以区分 `Unreadable` 与 `Drift`。
+    fn read_agy_live() -> Result<Value, String> {
+        let text = std::fs::read_to_string(crate::agy_config::gateway_config_path())
+            .map_err(|e| format!("读取 Antigravity 配置失败: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("解析 Antigravity 配置失败: {e}"))
     }
 
     fn read_grok_live(&self) -> Result<Value, String> {

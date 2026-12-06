@@ -39,6 +39,7 @@ function normalizeSettings(
     useAppWindowControls: data.useAppWindowControls ?? false,
     enableClaudePluginIntegration: data.enableClaudePluginIntegration ?? false,
     silentStartup: data.silentStartup ?? false,
+    restoreClientsOnExit: data.restoreClientsOnExit ?? true,
     skipClaudeOnboarding: data.skipClaudeOnboarding ?? false,
     preserveCodexOfficialAuthOnSwitch:
       data.preserveCodexOfficialAuthOnSwitch ?? false,
@@ -118,6 +119,7 @@ export function useSettingsForm(): UseSettingsFormResult {
             minimizeToTrayOnClose: true,
             useAppWindowControls: false,
             enableClaudePluginIntegration: false,
+            restoreClientsOnExit: true,
             skipClaudeOnboarding: false,
             preserveCodexOfficialAuthOnSwitch: false,
             unifyCodexSessionHistory: false,
