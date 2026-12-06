@@ -14,6 +14,7 @@ mod codex_login;
 pub(crate) mod codex_official_models;
 pub(crate) mod codex_terminal;
 pub(crate) mod copilot_direct;
+pub(crate) mod copy;
 mod editor_toml;
 mod endpoints;
 mod gemini_auth;

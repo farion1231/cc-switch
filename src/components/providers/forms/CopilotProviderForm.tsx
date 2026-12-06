@@ -292,10 +292,10 @@ export function CopilotProviderForm({
   onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
-  const isEdit = Boolean(initialData);
+  const isEdit = Boolean(initialData) && initialData?.providerKey === undefined;
   const initialConfig = initialData?.settingsConfig;
   const [presetId, setPresetId] = useState(
-    isEdit ? "custom" : COPILOT_OFFICIAL_PRESET_ID,
+    initialData ? "custom" : COPILOT_OFFICIAL_PRESET_ID,
   );
   const [category, setCategory] = useState<ProviderCategory>(
     initialData?.category ?? (isEdit ? "custom" : "official"),
@@ -314,7 +314,7 @@ export function CopilotProviderForm({
     reasoningEffortOf(initialConfig),
   );
   const [connection, setConnection] = useState<Connection>(() => {
-    const { reasoningEffort: _effort, ...rest } = isEdit
+    const { reasoningEffort: _effort, ...rest } = initialData
       ? copilotByokConfigOf(initialConfig)
       : emptyCopilotByokConfig();
     return rest;
@@ -332,7 +332,9 @@ export function CopilotProviderForm({
     connection.models.map(() => newRowKey()),
   );
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const [cardId, setCardId] = useState(providerId ?? "");
+  const [cardId, setCardId] = useState(
+    providerId ?? initialData?.providerKey ?? "",
+  );
   const textId = (isEdit ? providerId : cardId) || "custom";
   const [text, setText] = useState(() => toNativeText(connection, textId));
   const [textError, setTextError] = useState<NativeError | null>(null);
@@ -350,12 +352,13 @@ export function CopilotProviderForm({
 
   const form = useForm<ProviderFormData>({
     defaultValues: {
-      name: initialData?.name ?? (isEdit ? "" : copilotOfficialPreset.name),
+      name:
+        initialData?.name ?? (initialData ? "" : copilotOfficialPreset.name),
       notes: initialData?.notes ?? "",
       websiteUrl:
         initialData?.websiteUrl ??
-        (isEdit ? "" : copilotOfficialPreset.websiteUrl),
-      icon: initialData?.icon ?? (isEdit ? "" : "githubcopilot"),
+        (initialData ? "" : copilotOfficialPreset.websiteUrl),
+      icon: initialData?.icon ?? (initialData ? "" : "githubcopilot"),
       iconColor: initialData?.iconColor ?? "",
       settingsConfig: "",
     },

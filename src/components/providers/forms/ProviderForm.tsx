@@ -346,6 +346,11 @@ export interface ProviderFormProps {
   /** Native account login supplies its own actions instead of the provider-save footer. */
   onAccountLoginChange?: (accountLogin: boolean) => void;
   initialData?: {
+    /**
+     * 只有新增表单的预填内容（复制到其他应用）带这个字段：带了就按新增处理，标识初值取它。
+     * 编辑时不带，标识来自 `providerId`。
+     */
+    providerKey?: string;
     name?: string;
     websiteUrl?: string;
     notes?: string;
@@ -437,7 +442,8 @@ function ProviderFormFull({
   }
 
   const { t } = useTranslation();
-  const isEditMode = Boolean(initialData);
+  const isEditMode =
+    Boolean(initialData) && initialData?.providerKey === undefined;
   const initialCodexOfficialIdentity =
     appId === "codex" && initialData
       ? resolveCodexOfficialIdentity(appId, {

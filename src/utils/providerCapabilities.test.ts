@@ -7,11 +7,49 @@ import {
   supportsOfficialProxyTakeover,
   supportsConnectivityCheck,
   isOfficialAccount,
+  usesManagedAccountAuth,
 } from "@/utils/providerCapabilities";
 
 function mkProvider(overrides: Partial<Provider> = {}): Provider {
   return { id: "p1", name: "Test", settingsConfig: {}, ...overrides };
 }
+
+describe("usesManagedAccountAuth", () => {
+  it.each(["codex_oauth", "xai_oauth", "github_copilot"])(
+    "recognizes a third-party card declared as %s",
+    (providerType) => {
+      const provider = mkProvider({
+        category: "third_party",
+        meta: { providerType },
+      });
+      expect(usesManagedAccountAuth(provider)).toBe(true);
+    },
+  );
+
+  it.each([
+    "https://api.githubcopilot.com",
+    "https://chatgpt.com/backend-api/codex",
+  ])("recognizes legacy cards without providerType by %s", (url) => {
+    const provider = mkProvider({
+      category: "third_party",
+      settingsConfig: { env: { ANTHROPIC_BASE_URL: url } },
+    });
+    expect(usesManagedAccountAuth(provider)).toBe(true);
+  });
+
+  it("ignores ordinary API key cards", () => {
+    const provider = mkProvider({
+      category: "third_party",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://api.example.com",
+          ANTHROPIC_AUTH_TOKEN: "sk-test",
+        },
+      },
+    });
+    expect(usesManagedAccountAuth(provider)).toBe(false);
+  });
+});
 
 describe("Kimi official account identity", () => {
   it.each([

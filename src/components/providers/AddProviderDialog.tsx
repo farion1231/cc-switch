@@ -23,6 +23,7 @@ import {
   type ProviderFormValues,
 } from "@/components/providers/forms/ProviderForm";
 import { AuthSettingsPanel } from "@/components/providers/AuthSettingsPanel";
+import { ExistingProviderPickerDialog } from "@/components/providers/ExistingProviderPickerDialog";
 import { UniversalProviderFormModal } from "@/components/universal/UniversalProviderFormModal";
 import { UniversalProviderPanel } from "@/components/universal";
 import { providerPresets } from "@/config/claudeProviderPresets";
@@ -37,11 +38,13 @@ import type { UniversalProviderPreset } from "@/config/universalProviderPresets"
 import type { AuthCenterTarget } from "@/lib/api";
 import type { AppMode } from "@/types/proxy";
 import { appHas } from "@/config/appSpecs";
+import type { ProviderCopyDraft } from "@/lib/api/providerCopy";
 
 interface AddProviderDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   appId: AppId;
+  draft?: ProviderCopyDraft;
   onSubmit: (
     provider: Omit<Provider, "id"> & {
       providerKey?: string;
@@ -53,14 +56,18 @@ interface AddProviderDialogProps {
   ) => Promise<void> | void;
   /** 从供应商页哪一格打开的，见 ProviderForm 的同名参数 */
   modeView?: AppMode;
+  /** 第 1 步选了「从已有供应商」里的一张卡：由外面带着预填内容重开新增页 */
+  onPrefillFromExisting?: (draft: ProviderCopyDraft) => void;
 }
 
 export function AddProviderDialog({
   open,
   onOpenChange,
   appId,
+  draft,
   onSubmit,
   modeView,
+  onPrefillFromExisting,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
   // OpenCode and OpenClaw don't support universal providers
@@ -81,12 +88,17 @@ export function AddProviderDialog({
     appId !== "grokbuild" &&
     appId !== "claude-desktop";
   // 两步：先选预设，再填写（每次打开都从第 1 步开始）
-  const [step, setStep] = useState<"pick" | "form">("pick");
+  const [step, setStep] = useState<"pick" | "form">(draft ? "form" : "pick");
+  const initialData = useMemo(
+    () =>
+      draft ? { ...draft.provider, providerKey: draft.provider.id } : undefined,
+    [draft],
+  );
   const [pickerHost, setPickerHost] = useState<HTMLDivElement | null>(null);
   const [manageUniversalOpen, setManageUniversalOpen] = useState(false);
   useEffect(() => {
-    if (open) setStep("pick");
-  }, [open, appId]);
+    if (open) setStep(draft ? "form" : "pick");
+  }, [open, appId, draft]);
   const selectorCount = useRef(0);
   const registerSelector = useCallback(() => {
     selectorCount.current += 1;
@@ -94,9 +106,25 @@ export function AddProviderDialog({
       selectorCount.current -= 1;
     };
   }, []);
+  const [existingPickerOpen, setExistingPickerOpen] = useState(false);
+  const openExistingPicker = useCallback(() => setExistingPickerOpen(true), []);
   const stepState = useMemo<PresetStepState>(
-    () => ({ appId, step, setStep, host: pickerHost, registerSelector }),
-    [appId, step, pickerHost, registerSelector],
+    () => ({
+      appId,
+      step,
+      setStep,
+      host: pickerHost,
+      registerSelector,
+      onPickExisting: onPrefillFromExisting ? openExistingPicker : undefined,
+    }),
+    [
+      appId,
+      step,
+      pickerHost,
+      registerSelector,
+      onPrefillFromExisting,
+      openExistingPicker,
+    ],
   );
   const [universalFormOpen, setUniversalFormOpen] = useState(false);
   const [selectedUniversalPreset, setSelectedUniversalPreset] =
@@ -196,12 +224,13 @@ export function AddProviderDialog({
     [formSessionToken],
   );
   // 新增时表单自己把预设投影到配置文件上的应用（Claude Code 在对话框里取底，见上）。
-  const projectsDraft = appId !== "claude" && appHas(appId, "editorView");
+  const projectsDraft =
+    !draft && appId !== "claude" && appHas(appId, "editorView");
   const { submitWithConflictRetry, conflictDialog } =
     useLiveEditConflict(formSessionToken);
 
   useEffect(() => {
-    if (!open || appId !== "claude") {
+    if (!open || appId !== "claude" || draft) {
       setClaudeLiveBase(null);
       setClaudeBaseLoaded(false);
       return;
@@ -225,7 +254,7 @@ export function AddProviderDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, appId, t]);
+  }, [open, appId, draft, t]);
 
   const closeDialog = useCallback(() => {
     setAuthSettingsTarget(null);
@@ -240,12 +269,12 @@ export function AddProviderDialog({
       return;
     }
     // 第 2 步的返回回到选预设
-    if (step === "form") {
+    if (step === "form" && !draft) {
       setStep("pick");
       return;
     }
     closeDialog();
-  }, [authSettingsTarget, closeDialog, step]);
+  }, [authSettingsTarget, closeDialog, step, draft]);
   const [formReadyState, setFormReadyState] = useState({
     token: formSessionToken,
     ready: !appHas(appId, "piFamily"),
@@ -333,7 +362,11 @@ export function AddProviderDialog({
         settingsConfig: parsedConfig,
         icon: values.icon?.trim() || undefined,
         iconColor: values.iconColor?.trim() || undefined,
-        ...(values.presetCategory ? { category: values.presetCategory } : {}),
+        ...(values.presetCategory
+          ? { category: values.presetCategory }
+          : draft?.provider.category
+            ? { category: draft.provider.category }
+            : {}),
         ...(values.meta ? { meta: values.meta } : {}),
       };
       if (appId === "claude-desktop" && values.presetId) {
@@ -532,11 +565,13 @@ export function AddProviderDialog({
       projectsDraft,
       draftEditorBase,
       submitWithConflictRetry,
+      draft,
       formSessionToken,
     ],
   );
 
-  const waitingForClaudeBase = appId === "claude" && !claudeBaseLoaded;
+  const waitingForClaudeBase =
+    !draft && appId === "claude" && !claudeBaseLoaded;
 
   // 表单已经挂上、却没有预设选择器（没有预设可选的表单）：直接进第 2 步。
   // 子组件的 effect 先于这里执行，选择器在同一次提交里已经登记过了。
@@ -574,6 +609,7 @@ export function AddProviderDialog({
     <ProviderForm
       key={formSessionToken}
       appId={appId}
+      initialData={initialData}
       submitLabel={t("common.add")}
       modeView={modeView}
       onStackLayoutChange={handleStackLayoutChange}
@@ -616,7 +652,7 @@ export function AddProviderDialog({
           : APP_DISPLAY_NAME[appId]
       }
       backLabel={
-        step === "form"
+        step === "form" && !draft
           ? t("providerPreset.backToPick")
           : t("provider.backToList")
       }
@@ -668,6 +704,16 @@ export function AddProviderDialog({
         target={authSettingsTarget}
         onClose={() => setAuthSettingsTarget(null)}
       />
+      {existingPickerOpen && onPrefillFromExisting && (
+        <ExistingProviderPickerDialog
+          app={appId}
+          onOpenDraft={(picked) => {
+            setExistingPickerOpen(false);
+            onPrefillFromExisting(picked);
+          }}
+          onClose={() => setExistingPickerOpen(false)}
+        />
+      )}
       {conflictDialog}
     </FullScreenPanel>
   );

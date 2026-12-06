@@ -42,6 +42,7 @@ import {
   checkEnvConflicts,
 } from "@/lib/api/env";
 import { useProviderActions } from "@/hooks/useProviderActions";
+import type { ProviderCopyDraft } from "@/lib/api/providerCopy";
 import { useCopilotVscodeSyncNotifications } from "@/hooks/useCopilotVscodeSyncStatus";
 import { openclawKeys, useOpenClawHealth } from "@/hooks/useOpenClaw";
 import { hermesKeys, useOpenHermesWebUI } from "@/hooks/useHermes";
@@ -69,7 +70,10 @@ import {
 import { isTextEditableTarget } from "@/utils/domUtils";
 import { setZoom, stepZoom } from "@/lib/interfacePrefs";
 import { deepClone } from "@/utils/deepClone";
-import { isOfficialAccount } from "@/utils/providerCapabilities";
+import {
+  isOfficialAccount,
+  usesManagedAccountAuth,
+} from "@/utils/providerCapabilities";
 import {
   COPILOT_PROVIDER_ID_MAX,
   normalizeCopilotProviderId,
@@ -151,6 +155,11 @@ import {
 // and secondary pages are loaded when the user first opens them.
 const loadAddProviderDialog = () =>
   import("@/components/providers/AddProviderDialog");
+const CopyProviderDialog = lazy(() =>
+  import("@/components/providers/CopyProviderDialog").then(
+    ({ CopyProviderDialog }) => ({ default: CopyProviderDialog }),
+  ),
+);
 const AddProviderDialog = lazy(() =>
   loadAddProviderDialog().then((m) => ({
     default: m.AddProviderDialog,
@@ -366,6 +375,15 @@ function App() {
   // 新增页和编辑页共用的表单很大，启动后空闲时先拉好（编辑页在 EditProviderHost 里预取）
   useEffect(() => preloadOnIdle(loadAddProviderDialog), []);
   const [usageProvider, setUsageProvider] = useState<Provider | null>(null);
+  const [copyProvider, setCopyProvider] = useState<Provider | null>(null);
+  const [copyDraft, setCopyDraft] = useState<{
+    app: AppId;
+    draft: ProviderCopyDraft;
+  } | null>(null);
+  // 复制到其他应用：按目标应用走原有的新增流程
+  const { addProvider: addCopiedProvider } = useProviderActions(
+    copyDraft?.app ?? activeApp,
+  );
   const [usageModalSession, setUsageModalSession] = useState(0);
   const openUsageScriptModal = useCallback((provider: Provider) => {
     setUsageModalSession((n) => n + 1);
@@ -406,7 +424,11 @@ function App() {
   // 换了应用、新面板还没报上来时为 undefined：表单按应用实际生效的模式
   const currentModeView =
     providerModeView?.app === activeApp ? providerModeView.view : undefined;
-  const openAddProvider = (modeView: AppMode | undefined) => {
+  const openAddProvider = (
+    modeView: AppMode | undefined,
+    prefill: typeof copyDraft = null,
+  ) => {
+    setCopyDraft(prefill);
     setFormModeView(modeView);
     setIsAddOpen(true);
   };
@@ -958,6 +980,8 @@ function App() {
   // 添加 / 编辑 / 用量脚本面板只盖住内容区，侧栏还能点。离开当前页就把它们关掉：
   // 面板的 appId 跟着 activeApp 走，开着切应用会把 A 应用的供应商保存进 B 应用
   const closeProviderPanels = () => {
+    setCopyProvider(null);
+    setCopyDraft(null);
     setIsAddOpen(false);
     editProviderStore.close();
     setUsageProvider(null);
@@ -1208,7 +1232,7 @@ function App() {
     // CodeBuddy's provider key is the model id sent upstream and is locked in
     // the editor, so a "-copy" key would be an unusable model. Cards hide the
     // action; this guards any other caller.
-    if (activeApp === "codebuddy") return;
+    if (activeApp === "codebuddy") return false;
     if (
       activeApp === "opencode" &&
       provider.category !== "omo" &&
@@ -1233,7 +1257,7 @@ function App() {
               : "opencode.duplicateRequiresDefinition",
           ),
         );
-        return;
+        return false;
       }
     }
 
@@ -1305,7 +1329,7 @@ function App() {
             defaultValue: "读取配置中的供应商标识失败，请先修复配置后再试",
           }) + (errorMessage ? `: ${errorMessage}` : ""),
         );
-        return;
+        return false;
       }
       const existingKeys = Array.from(
         new Set([...Object.keys(providers), ...liveProviderIds]),
@@ -1391,12 +1415,13 @@ function App() {
               defaultValue: "排序更新失败",
             }),
           );
-          return; // 如果排序更新失败，不继续添加
+          return false;
         }
       }
     }
 
     await addProvider(duplicatedProvider);
+    return true;
   };
 
   const confirmActionMessage = useMemo(() => {
@@ -1652,7 +1677,11 @@ function App() {
       editProviderStore.open(provider, currentModeView),
     onDelete: (provider: Provider) =>
       setConfirmAction({ provider, action: "delete" }),
-    onDuplicate: handleDuplicateProvider,
+    // 官方登录卡及托管 OAuth 订阅卡只能在当前应用里复制（原有行为），不提供复制到其他应用
+    onDuplicate: (provider: Provider) =>
+      isOfficialAccount(activeApp, provider) || usesManagedAccountAuth(provider)
+        ? void handleDuplicateProvider(provider)
+        : setCopyProvider(provider),
     onConfigureUsage: openUsageScriptModal,
     onOpenWebsite: handleOpenWebsite,
     onOpenTerminal:
@@ -2000,14 +2029,40 @@ function App() {
       <Suspense fallback={null}>
         {(isAddOpen || hasOpenedAdd) && (
           <AddProviderDialog
+            key={
+              copyDraft
+                ? `copy/${copyDraft.app}/${copyDraft.draft.provider.id}`
+                : undefined
+            }
             open={isAddOpen}
-            onOpenChange={setIsAddOpen}
-            appId={activeApp}
-            onSubmit={addProvider}
+            onOpenChange={(open) => {
+              setIsAddOpen(open);
+              if (!open) setCopyDraft(null);
+            }}
+            appId={copyDraft?.app ?? activeApp}
+            draft={copyDraft?.draft}
+            onSubmit={copyDraft ? addCopiedProvider : addProvider}
             modeView={formModeView}
+            onPrefillFromExisting={(draft) =>
+              setCopyDraft({ app: activeApp, draft })
+            }
           />
         )}
 
+        {copyProvider && (
+          <CopyProviderDialog
+            key={activeApp + "/" + copyProvider.id}
+            app={activeApp}
+            appOrder={settingsData?.appOrder}
+            provider={copyProvider}
+            onDuplicateHere={handleDuplicateProvider}
+            onOpenDraft={(app, draft) => {
+              setCopyProvider(null);
+              openAddProvider(undefined, { app, draft });
+            }}
+            onClose={() => setCopyProvider(null)}
+          />
+        )}
         <EditProviderHost
           store={editProviderStore}
           appId={activeApp}

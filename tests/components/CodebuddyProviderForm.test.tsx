@@ -61,6 +61,35 @@ beforeAll(() => {
 });
 
 describe("CodebuddyProviderForm", () => {
+  it("allows changing the model ID of a prefilled new provider", async () => {
+    const save = vi.fn();
+    render(
+      <CodebuddyProviderForm
+        appId="codebuddy"
+        initialData={{
+          name: "Copied gateway",
+          providerKey: "upstream-model",
+          category: "custom",
+          settingsConfig: {
+            vendor: "Gateway",
+            url: "https://gateway.example/v1/chat/completions",
+            apiKey: "sample-key",
+            supportsToolCall: true,
+          },
+        }}
+        onCancel={vi.fn()}
+        onSubmit={save}
+        submitLabel="Add copy"
+      />,
+    );
+    const key = screen.getByLabelText("opencode.modelId");
+    expect(key).toHaveValue("upstream-model");
+    expect(key).toBeEnabled();
+    fireEvent.change(key, { target: { value: "another-model" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add copy" }));
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][0].providerKey).toBe("another-model");
+  });
   it("edits native fields while preserving unknown model settings", async () => {
     const submit = vi.fn();
     render(

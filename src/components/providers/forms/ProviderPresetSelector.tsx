@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Search, SlidersHorizontal, X, Zap } from "lucide-react";
+import { Copy, Search, SlidersHorizontal, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ClaudeIcon, CodexIcon, GeminiIcon } from "@/components/BrandIcons";
@@ -174,6 +174,7 @@ export function ProviderPresetSelector({
         appId={step.appId}
         entries={presetEntries}
         onPick={pick}
+        onPickExisting={step.onPickExisting}
         onUniversalPresetSelect={onUniversalPresetSelect}
         onManageUniversalProviders={onManageUniversalProviders}
       />,
@@ -545,6 +546,7 @@ interface PresetPickerProps {
   entries: PresetEntry[];
   selectedPresetId?: string | null;
   onPick: (id: string) => void;
+  onPickExisting?: () => void;
   onUniversalPresetSelect?: (preset: UniversalProviderPreset) => void;
   onManageUniversalProviders?: () => void;
 }
@@ -554,6 +556,7 @@ function PresetPicker({
   entries,
   selectedPresetId,
   onPick,
+  onPickExisting,
   onUniversalPresetSelect,
   onManageUniversalProviders,
 }: PresetPickerProps) {
@@ -631,6 +634,22 @@ function PresetPicker({
       detail={t("providerPreset.customDetail")}
       selected={selectedPresetId === "custom"}
       onClick={() => onPick("custom")}
+    />
+  );
+  // 「从已有供应商」紧跟在自定义配置右边
+  const existingRow = onPickExisting && (
+    <PresetRow
+      icon={
+        <span
+          aria-hidden="true"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-border bg-surface"
+        >
+          <Copy className="h-4 w-4 text-fg-2" strokeWidth={1.5} />
+        </span>
+      }
+      name={t("providerPreset.fromExisting")}
+      detail={t("providerPreset.fromExistingDetail")}
+      onClick={onPickExisting}
     />
   );
   const renderRow = ({ row, hits }: VisiblePresetRow) => {
@@ -782,7 +801,10 @@ function PresetPicker({
           ) : category === "all" ? (
             // 「全部」按左侧分类分段，段内按名称；自定义配置固定在最上面
             <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-2 gap-2">{customRow}</div>
+              <div className="grid grid-cols-2 gap-2">
+                {customRow}
+                {existingRow}
+              </div>
               {sectionPresetRows(shown).map((section) => (
                 <section
                   key={section.group}
@@ -804,6 +826,7 @@ function PresetPicker({
           ) : (
             <div className="grid grid-cols-2 gap-2">
               {customRow}
+              {existingRow}
               {shown.map(renderRow)}
             </div>
           )}

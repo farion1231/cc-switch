@@ -8,7 +8,6 @@ import {
   type CSSProperties,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
 import {
   closestCenter,
   DndContext,
@@ -43,12 +42,10 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { settingsApi, type AppId } from "@/lib/api";
-import { providersApi } from "@/lib/api/providers";
-import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import type { AppId } from "@/lib/api";
 import type { ToolInstallationOverview } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
 import { useSettings } from "@/hooks/useSettings";
 import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -87,6 +84,13 @@ import {
 import { ToolUpgradeConfirmDialog } from "@/components/settings/ToolUpgradeConfirmDialog";
 import { ToolInstallRow } from "@/components/settings/ToolInstallRow";
 import { ToolErrorMessage } from "@/components/settings/ToolErrorMessage";
+import {
+  isToolPresent,
+  rowAppId as rowKey,
+  useAppInstallationGroups,
+  type AppInstallationRow as Row,
+  type RowSection,
+} from "./useAppInstallationGroups";
 import { ToolUninstallConfirmDialog } from "./ToolUninstallConfirmDialog";
 import { ManualUninstallDialog } from "./ManualUninstallDialog";
 import {
@@ -94,7 +98,6 @@ import {
   installCommandsFor,
   isDesktopManagedTool,
   TOOL_APP_IDS,
-  TOOL_NAMES,
   toolDisplayName,
   useToolManagement,
   WSL_SHELL_FLAG_OPTIONS,
@@ -116,35 +119,6 @@ const SOURCE_LABEL: Record<string, string> = {
   pip: "pip",
   desktop: "OpenCode Desktop",
 };
-
-// WorkBuddy 是桌面应用、自己负责更新，这里和 Claude Desktop 一样只管侧栏显示
-type Row =
-  | { kind: "tool"; tool: ToolName }
-  | { kind: "desktop" }
-  | { kind: "workbuddy" }
-  | { kind: "zcode" };
-
-const ROW_BY_APP = Object.fromEntries([
-  ["claude-desktop", { kind: "desktop" }],
-  ["workbuddy", { kind: "workbuddy" }],
-  ["zcode", { kind: "zcode" }],
-  ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
-]) as Record<AppId, Row>;
-
-type RowSection = {
-  key: "all" | "installed" | "notInstalled";
-  title: string;
-  rows: Row[];
-};
-
-const rowKey = (row: Row): AppId =>
-  row.kind === "desktop"
-    ? "claude-desktop"
-    : row.kind === "workbuddy"
-      ? "workbuddy"
-      : row.kind === "zcode"
-        ? "zcode"
-        : TOOL_APP_IDS[row.tool];
 
 // 只上下拖，且停在本组的列表框里：列表框裁掉超出的部分，拖出去整行会看不见
 const verticalDragModifiers: Modifier[] = [
@@ -168,18 +142,6 @@ type DragHandle = {
 
 /** 可拖动的行把拖动把手交给里面的 `AppRow`（ToolRow 自己渲染 AppRow，不必逐层传参）。 */
 const DragHandleContext = createContext<DragHandle | null>(null);
-
-/** 本机有这个命令行应用：探到了版本、装了但跑不起来，或安装清单里有安装位置（和「卸载」出现的条件一致）。 */
-function isToolPresent(
-  info: { version?: string | null; installed_but_broken?: boolean } | undefined,
-  report: ToolInstallationOverview | undefined,
-): boolean {
-  return Boolean(
-    info?.version ||
-      info?.installed_but_broken ||
-      (report?.installs?.length ?? 0) > 0,
-  );
-}
 
 // 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值，最后一列是行尾的「⋯」菜单。
 const APP_ROW_GRID =
@@ -248,103 +210,16 @@ export function AppsPage() {
     </div>
   );
   const tableRef = useRef<HTMLDivElement>(null);
-  const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
-    queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
-    queryFn: () => providersApi.getClaudeDesktopStatus(),
-    staleTime: 30_000,
-  });
-  const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
-    useQuery({
-      queryKey: ["config-status", "workbuddy"],
-      queryFn: () => settingsApi.getConfigStatus("workbuddy"),
-      staleTime: 30_000,
-    });
-  // ZCode 是桌面应用，自己负责更新；用配置目录在不在判断「装没装」
-  const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
-    queryKey: ["config-status", "zcode"],
-    queryFn: () => settingsApi.getConfigStatus("zcode"),
-    staleTime: 30_000,
-  });
   const {
-    data: agyDesktopStatus,
-    isPending: isAgyDesktopStatusPending,
-    refetch: refetchAgyDesktopStatus,
-  } = useQuery({
-    queryKey: ["agy-desktop-status"],
-    queryFn: () => settingsApi.getAgyDesktopStatus(),
-    staleTime: 30_000,
-  });
-
-  // 按「已安装 / 未安装」分两组。Claude Desktop 没有命令可探，用后端按数据目录 / 应用包推断的结果。
-  // 首次探测还没出结果时不分组，免得各行探完一个跳一个；之后重新检查时沿用上次结果，位置不动。
-  const rowInstalled = (row: Row): boolean | null => {
-    if (row.kind === "desktop") {
-      return isDesktopStatusPending ? null : Boolean(desktopStatus?.installed);
-    }
-    // WorkBuddy 同样没有命令可探，按配置目录（~/.workbuddy）在不在判断
-    if (row.kind === "workbuddy") {
-      return isWorkbuddyStatusPending ? null : Boolean(workbuddyStatus?.exists);
-    }
-    if (row.kind === "zcode") {
-      return isZcodeStatusPending ? null : Boolean(zcodeStatus?.exists);
-    }
-    const info = tools.toolVersionByName.get(row.tool);
-    const report = tools.installReports?.[row.tool];
-    // 安装清单（本机定位、不跑命令，比版本探测快得多）先定分组：有安装 → 已安装；
-    // 清单为空 → 未安装（清单含登录 shell 解析到的默认入口，和版本探测看到的是同一处），
-    // 版本探到「装了但跑不起来」时再归回已安装。跑在 WSL 里的工具本机清单说明不了什么，
-    // 照旧等版本探测。
-    let cliInstalled: boolean | null;
-    if (report && !report.is_wsl) {
-      cliInstalled = report.installs.length > 0 || isToolPresent(info, report);
-    } else if (!info && tools.isLoadingTools) {
-      // 清单未回（或 WSL）：首次探测还没出结果时先不分组
-      cliInstalled = null;
-    } else {
-      cliInstalled = isToolPresent(info, report);
-    }
-    // Antigravity Desktop 挂在 Antigravity CLI 下方共用一行：只要任一端已安装就归入「已安装」
-    if (row.tool === "agy") {
-      if (cliInstalled === true) return true;
-      if (isAgyDesktopStatusPending || cliInstalled === null) return null;
-      return Boolean(agyDesktopStatus?.installed);
-    }
-    return cliInstalled;
-  };
-  // 两组共用一份顺序（拖动后写进设置，侧栏也按它排），每组只是按装没装过滤
-  const appOrder = orderAppIds(settings?.appOrder);
-  const orderedRows = appOrder.map(
-    (app): Row =>
-      app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app],
-  );
-  const rowStates = orderedRows.map((row) => ({
-    row,
-    installed: rowInstalled(row),
-  }));
-  const sections: RowSection[] = rowStates.some((s) => s.installed === null)
-    ? [{ key: "all", title: t("appsPage.columnApp"), rows: orderedRows }]
-    : (
-        [
-          { key: "installed", installed: true },
-          { key: "notInstalled", installed: false },
-        ] as const
-      )
-        .map(({ key, installed }) => {
-          const rows = rowStates
-            .filter((s) => s.installed === installed)
-            .map((s) => s.row);
-          return {
-            key,
-            title: t(
-              installed
-                ? "appsPage.sectionInstalled"
-                : "appsPage.sectionNotInstalled",
-              { count: rows.length },
-            ),
-            rows,
-          };
-        })
-        .filter((section) => section.rows.length > 0);
+    appOrder,
+    sections,
+    desktopStatus,
+    workbuddyStatus,
+    zcodeStatus,
+    agyDesktopStatus,
+    isAgyDesktopStatusPending,
+    refetchAgyDesktopStatus,
+  } = useAppInstallationGroups(tools, settings?.appOrder, undefined, qoderTool);
   // 行换组会重新挂载，操作列的量宽要跟着重新观察新节点
   const sectionLayoutKey = sections
     .map((section) => `${section.key}:${section.rows.map(rowKey).join(",")}`)

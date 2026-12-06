@@ -1,4 +1,12 @@
 {
+  "copyProvider": {
+    "title": "Copy “{{name}}”",
+    "here": "Current app ({{app}})",
+    "other": "Copy to another app",
+    "target": "Destination app",
+    "confirm": "Copy",
+    "protocolFallback": "{{app}} does not support {{from}}, so {{to}} is used instead. Make sure the upstream supports it before saving."
+  },
   "app": {
     "title": "CC Switch",
     "description": "All-in-One Assistant for Claude Code, Codex & Gemini CLI"
@@ -2490,6 +2498,11 @@
     "useCustom": "Add with a custom config",
     "customDetail": "Fill in the request URL and API key yourself",
     "customBar": "Custom config · fill in every field yourself",
+    "fromExisting": "From existing provider",
+    "fromExistingDetail": "Copy the settings of an existing provider",
+    "fromExistingTitle": "Add from an existing provider",
+    "fromExistingAppsLabel": "Choose an app",
+    "fromExistingEmpty": "{{app}} has no providers that can be copied yet",
     "change": "Change",
     "backToPick": "Back to presets",
     "universalDetail": "Synced to Claude Code, Codex, Gemini CLI",

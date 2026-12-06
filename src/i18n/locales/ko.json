@@ -1,4 +1,12 @@
 {
+  "copyProvider": {
+    "title": "‘{{name}}’ 복사",
+    "here": "현재 앱({{app}})",
+    "other": "다른 앱에 복사",
+    "target": "대상 앱",
+    "confirm": "복사",
+    "protocolFallback": "{{app}}은(는) {{from}}을(를) 지원하지 않아 {{to}}(으)로 바꿨습니다. 저장하기 전에 업스트림이 이 프로토콜을 지원하는지 확인하세요."
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code / Codex / Gemini CLI용 종합 지원 도구"
@@ -2490,6 +2498,11 @@
     "useCustom": "사용자 지정 설정으로 추가",
     "customDetail": "요청 URL과 API 키를 직접 입력하세요.",
     "customBar": "사용자 지정 설정 · 모든 필드를 직접 입력",
+    "fromExisting": "기존 공급자에서",
+    "fromExistingDetail": "기존 공급자의 설정 복사",
+    "fromExistingTitle": "기존 공급자에서 추가",
+    "fromExistingAppsLabel": "앱 선택",
+    "fromExistingEmpty": "{{app}}에 아직 복사할 수 있는 공급자가 없습니다",
     "change": "변경",
     "backToPick": "프리셋 선택으로 돌아가기",
     "universalDetail": "Claude Code, Codex, Gemini CLI에 동기화됨",

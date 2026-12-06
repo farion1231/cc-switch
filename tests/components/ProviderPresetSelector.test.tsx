@@ -432,10 +432,12 @@ function TwoSteps({
   onPresetChange,
   presetEntries = entries,
   appId = "claude",
+  onPickExisting,
 }: {
   onPresetChange: (id: string) => void;
   presetEntries?: PresetEntry[];
   appId?: AppId;
+  onPickExisting?: () => void;
 }) {
   const [step, setStep] = useState<"pick" | "form">("pick");
   const [host, setHost] = useState<HTMLDivElement | null>(null);
@@ -448,6 +450,7 @@ function TwoSteps({
     setStep,
     host,
     registerSelector: () => () => undefined,
+    onPickExisting,
   };
   return (
     <PresetStepContext.Provider value={state}>
@@ -859,5 +862,29 @@ describe("ProviderPresetSelector", () => {
       within(host).getByRole("button", { name: "providerPreset.useCustom" }),
     );
     await waitFor(() => expect(onPresetChange).toHaveBeenCalledWith("custom"));
+  });
+
+  it("puts 'from existing provider' right after the custom config", async () => {
+    const user = userEvent.setup();
+    const onPickExisting = vi.fn();
+    const { unmount } = render(
+      <TwoSteps onPresetChange={vi.fn()} onPickExisting={onPickExisting} />,
+    );
+    const host = await screen.findByTestId("host");
+    const rows = within(host)
+      .getAllByRole("button")
+      .filter((button) => !button.hasAttribute("aria-pressed"));
+    expect(rows[0]).toHaveTextContent("providerPreset.custom");
+    expect(rows[1]).toHaveTextContent("providerPreset.fromExisting");
+    await user.click(rows[1]);
+    expect(onPickExisting).toHaveBeenCalledOnce();
+    unmount();
+
+    render(<TwoSteps onPresetChange={vi.fn()} />);
+    expect(
+      within(await screen.findByTestId("host")).queryByRole("button", {
+        name: "providerPreset.fromExisting",
+      }),
+    ).toBeNull();
   });
 });

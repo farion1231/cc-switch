@@ -1,4 +1,12 @@
 {
+  "copyProvider": {
+    "title": "“{{name}}” sağlayıcısını kopyala",
+    "here": "Geçerli uygulama ({{app}})",
+    "other": "Başka uygulamaya kopyala",
+    "target": "Hedef uygulama",
+    "confirm": "Kopyala",
+    "protocolFallback": "{{app}}, {{from}} desteklemediği için {{to}} kullanılıyor. Kaydetmeden önce üst sunucunun bunu desteklediğinden emin olun."
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code, Codex ve Gemini CLI için Hepsi Bir Arada Asistan"
@@ -2419,6 +2427,11 @@
     "useCustom": "Özel bir yapılandırmayla ekle",
     "customDetail": "İstek URL'sini ve API anahtarını kendiniz doldurun",
     "customBar": "Özel yapılandırma · her alanı kendiniz doldurun",
+    "fromExisting": "Mevcut sağlayıcıdan",
+    "fromExistingDetail": "Mevcut bir sağlayıcının ayarlarını kopyala",
+    "fromExistingTitle": "Mevcut bir sağlayıcıdan ekle",
+    "fromExistingAppsLabel": "Uygulama seçin",
+    "fromExistingEmpty": "{{app}} içinde henüz kopyalanabilecek sağlayıcı yok",
     "change": "Değiştir",
     "backToPick": "Ön ayarlara geri dön",
     "universalDetail": "Claude Code, Codex, Gemini CLI ile eşitle edildi",

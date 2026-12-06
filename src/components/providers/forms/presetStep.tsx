@@ -13,6 +13,8 @@ export interface PresetStepState {
   host: HTMLElement | null;
   /** 预设选择器挂上时登记；表单里没有选择器时外壳直接进第 2 步 */
   registerSelector: () => () => void;
+  /** 第 1 步「从已有供应商」：打开选择已有供应商的弹窗；不传就不显示这一格 */
+  onPickExisting?: () => void;
 }
 
 export const PresetStepContext = createContext<PresetStepState | null>(null);

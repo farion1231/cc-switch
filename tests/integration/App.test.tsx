@@ -11,6 +11,7 @@ import {
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { providersApi } from "@/lib/api/providers";
+import * as copyApi from "@/lib/api/providerCopy";
 import {
   resetProviderState,
   setCurrentProviderId,
@@ -95,14 +96,15 @@ vi.mock("@/components/providers/ProviderList", () => ({
 }));
 
 vi.mock("@/components/providers/AddProviderDialog", () => ({
-  AddProviderDialog: ({ open, onOpenChange, onSubmit, appId }: any) =>
+  AddProviderDialog: ({ open, onOpenChange, onSubmit, appId, draft }: any) =>
     open ? (
-      <div data-testid="add-provider-dialog">
+      <div data-testid="add-provider-dialog" data-app={appId}>
+        {draft?.provider.name}
         <button
           onClick={() =>
             onSubmit({
               name: `New ${appId} Provider`,
-              settingsConfig: {},
+              settingsConfig: draft?.provider.settingsConfig ?? {},
               category: "custom",
               sortIndex: 99,
             })
@@ -228,7 +230,73 @@ const renderApp = (AppComponent: ComponentType) => {
   return { ...result, client };
 };
 
+async function confirmDuplicate() {
+  fireEvent.click(screen.getByText("duplicate"));
+  const confirm = await screen.findByRole("button", {
+    name: "copyProvider.confirm",
+  });
+  await act(async () => {
+    fireEvent.click(confirm);
+  });
+}
+
 describe("App integration with MSW", () => {
+  it("opens the target add panel without switching apps and saves through the target's ordinary add", async () => {
+    server.use(
+      http.post("http://tauri.local/get_tool_versions", () =>
+        HttpResponse.json([]),
+      ),
+      http.post("http://tauri.local/list_tool_installations", () =>
+        HttpResponse.json([]),
+      ),
+      http.post("http://tauri.local/get_config_status", () =>
+        HttpResponse.json({ exists: false, path: "" }),
+      ),
+    );
+    const copy = vi.spyOn(copyApi, "prepareProviderCopy").mockResolvedValue({
+      provider: {
+        id: "fresh",
+        name: "Prefilled copy",
+        settingsConfig: { gateway: { wireProtocol: "openai" } },
+      },
+    });
+    const add = vi.spyOn(providersApi, "add").mockResolvedValue(true);
+    // claude-1 is an official card, which is only duplicated in place.
+    setCurrentProviderId("claude", "claude-2");
+    try {
+      const { default: App } = await import("@/App");
+      renderApp(App);
+      await waitFor(() =>
+        expect(screen.getByTestId("provider-list")).toHaveTextContent(
+          "claude-1",
+        ),
+      );
+      fireEvent.click(screen.getByText("duplicate"));
+      fireEvent.click(await screen.findByLabelText("copyProvider.other"));
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Antigravity",
+        }),
+      );
+      const panel = await screen.findByTestId("add-provider-dialog");
+      expect(panel).toHaveAttribute("data-app", "agy");
+      expect(panel).toHaveTextContent("Prefilled copy");
+      expect(add).not.toHaveBeenCalled();
+      expect(screen.getByTestId("provider-list")).toHaveTextContent("claude-1");
+      fireEvent.click(within(panel).getByText("confirm-add"));
+      await waitFor(() =>
+        expect(add).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "New agy Provider" }),
+          "agy",
+          undefined,
+          undefined,
+        ),
+      );
+    } finally {
+      copy.mockRestore();
+      add.mockRestore();
+    }
+  }, 15000);
   beforeEach(() => {
     resetProviderState();
     setSettings({
@@ -743,7 +811,7 @@ describe("App integration with MSW", () => {
       ),
     );
 
-    fireEvent.click(screen.getByText("duplicate"));
+    await confirmDuplicate();
 
     await waitFor(() => {
       const providerList = screen.getByTestId("provider-list").textContent;
@@ -785,7 +853,7 @@ describe("App integration with MSW", () => {
             "opencode-go",
           ),
         );
-        fireEvent.click(screen.getByText("duplicate"));
+        await confirmDuplicate();
         await waitFor(() =>
           expect(toastErrorMock).toHaveBeenCalledWith(
             "opencode.duplicateRequiresDefinition",
@@ -825,7 +893,7 @@ describe("App integration with MSW", () => {
         "custom",
       ),
     );
-    fireEvent.click(screen.getByText("duplicate"));
+    await confirmDuplicate();
     await waitFor(() =>
       expect(screen.getByTestId("provider-list").textContent).toContain(
         "custom-copy-2",
@@ -864,7 +932,7 @@ describe("App integration with MSW", () => {
             "native",
           ),
         );
-        fireEvent.click(screen.getByText("duplicate"));
+        await confirmDuplicate();
         await waitFor(() =>
           expect(toastErrorMock).toHaveBeenCalledWith(
             "opencode.duplicateRequiresNativeDefinition",
@@ -900,7 +968,7 @@ describe("App integration with MSW", () => {
         "native",
       ),
     );
-    fireEvent.click(screen.getByText("duplicate"));
+    await confirmDuplicate();
     await waitFor(() =>
       expect(screen.getByTestId("provider-list").textContent).toContain(
         "native-copy-2",
@@ -933,7 +1001,7 @@ describe("App integration with MSW", () => {
         "kimi-copy",
       ),
     );
-    fireEvent.click(screen.getByText("duplicate"));
+    await confirmDuplicate();
 
     await waitFor(() =>
       expect(screen.getByTestId("provider-list").textContent).toContain(
@@ -1146,7 +1214,7 @@ describe("App integration with MSW", () => {
       ),
     );
 
-    fireEvent.click(screen.getByText("duplicate"));
+    await confirmDuplicate();
 
     await waitFor(() => {
       expect(toastErrorMock).toHaveBeenCalledWith(

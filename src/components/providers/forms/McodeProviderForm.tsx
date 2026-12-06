@@ -121,7 +121,7 @@ export function McodeProviderForm({
       ? yamlNodeToText(MCODE_SECTION, placeholderKey(key), next)
       : JSON.stringify(next, null, 2);
   const [jsonText, setJsonText] = useState(() =>
-    renderText(config, providerId ?? ""),
+    renderText(config, providerId ?? initialData?.providerKey ?? ""),
   );
   const [jsonValid, setJsonValid] = useState(true);
   const [nativeError, setNativeError] = useState<
@@ -147,8 +147,10 @@ export function McodeProviderForm({
   const [error, setError] = useState("");
   // The key becomes `custom_provider.<key>` and MCode's default-model
   // references embed it, so it is fixed once the provider exists.
-  const isEdit = Boolean(initialData);
-  const [providerKey, setProviderKey] = useState(providerId ?? "");
+  const isEdit = Boolean(initialData) && initialData?.providerKey === undefined;
+  const [providerKey, setProviderKey] = useState(
+    providerId ?? initialData?.providerKey ?? "",
+  );
   const { data: existing } = useProvidersQuery(appId);
   const keyTaken =
     !isEdit &&

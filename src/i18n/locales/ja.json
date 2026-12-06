@@ -1,4 +1,12 @@
 {
+  "copyProvider": {
+    "title": "「{{name}}」をコピー",
+    "here": "現在のアプリ（{{app}}）",
+    "other": "別のアプリにコピー",
+    "target": "コピー先",
+    "confirm": "コピー",
+    "protocolFallback": "{{app}} は {{from}} に対応していないため、{{to}} を使用します。保存する前に、上流がこのプロトコルに対応しているか確認してください。"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code・Codex・Gemini CLI のためのオールインワンアシスタント"
@@ -2490,6 +2498,11 @@
     "useCustom": "カスタム設定で追加",
     "customDetail": "リクエスト URL と API Key を手動で入力",
     "customBar": "カスタム設定 · すべての項目を手動で入力",
+    "fromExisting": "既存のプロバイダーから",
+    "fromExistingDetail": "既存のプロバイダーの設定をコピー",
+    "fromExistingTitle": "既存のプロバイダーから追加",
+    "fromExistingAppsLabel": "アプリを選択",
+    "fromExistingEmpty": "{{app}} にはまだコピーできるプロバイダーがありません",
     "change": "変更",
     "backToPick": "プリセットの選択に戻る",
     "universalDetail": "Claude Code・Codex・Gemini CLI に同期",

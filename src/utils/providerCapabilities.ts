@@ -108,6 +108,26 @@ export function isOfficialAccount(
 }
 
 /**
+ * 托管账号卡（对应后端 `Provider::uses_managed_account_auth`）：凭据来自托管 OAuth
+ * 账号，卡里没有可复制的 endpoint / apiKey。旧数据可能没有 providerType，按 Claude
+ * 的 `env.ANTHROPIC_BASE_URL` 兜底识别。
+ */
+export function usesManagedAccountAuth(
+  provider: Pick<Provider, "meta" | "settingsConfig">,
+): boolean {
+  if (isOAuthProviderType(provider.meta?.providerType)) return true;
+  const env = provider.settingsConfig?.env as
+    | Record<string, unknown>
+    | undefined;
+  const baseUrl = env?.ANTHROPIC_BASE_URL;
+  return (
+    typeof baseUrl === "string" &&
+    (baseUrl.includes("githubcopilot.com") ||
+      baseUrl.includes("chatgpt.com/backend-api/codex"))
+  );
+}
+
+/**
  * 能进故障转移队列（对应后端 `provider_router::provider_supports_failover`）：
  * Codex 官方账号卡靠客户端自己的登录走路由，不能和别家轮换。
  */
