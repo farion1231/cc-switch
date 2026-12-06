@@ -1836,6 +1836,7 @@ fn provider_opens_app(app: &AppType, provider: &Provider) -> bool {
         AppType::Codebuddy => crate::codebuddy_config::is_official_provider(provider),
         // Qoder 官方账号卡：换号要经授权中心，点了跳到应用页
         AppType::Qoder => crate::services::provider::qoder::is_official(provider),
+        AppType::StepCode => crate::stepcode_config::is_official_provider(provider),
         _ => false,
     }
 }
@@ -1877,6 +1878,8 @@ fn added_provider_ids(
         AppType::Omp => {
             crate::omp_config::get_providers().map(|providers| providers.keys().cloned().collect())
         }
+        AppType::StepCode => crate::stepcode_config::get_providers()
+            .map(|providers| providers.keys().cloned().collect()),
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.keys().cloned().collect()),
         // 两个版本共用卡片，按当前版本的 settings.json 现算

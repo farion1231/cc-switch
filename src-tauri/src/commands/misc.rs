@@ -265,7 +265,7 @@ impl ToolSpec {
 static UNKNOWN_TOOL: ToolSpec = ToolSpec::not_on_npm("", "Unknown");
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 17] = [
+static TOOLS: [ToolSpec; 18] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -305,6 +305,7 @@ static TOOLS: [ToolSpec; 17] = [
     // `qoderEdition` 只管其中一个。新装走官方原生 installer；旧的 npm 安装照常锚定升级。
     ToolSpec::npm("qoder", "Qoder CLI", "@qoder-ai/qodercli").official_update("update"),
     ToolSpec::npm("qodercn", "Qoder CLI CN", "@qodercn-ai/qoderclicn").official_update("update"),
+    ToolSpec::not_on_npm("step", "Step Code").official_update("update"),
 ];
 
 /// 工具 ID 对应的可执行文件名。Qoder 的 `qoder` / `qodercn` 是和 IDE 共用的分发器，
@@ -1106,6 +1107,11 @@ pub async fn list_tool_installations(
         .into_iter()
         .map(|result| result.map_err(|e| format!("installation listing task join error: {e}")))
         .collect()
+}
+
+/// 解析并校验本机已安装的 Step Code 可执行文件（排除同名的 Smallstep CLI）。
+pub(crate) fn resolve_verified_step_binary() -> Option<PathBuf> {
+    tool_discovery::locate_verified_step_binary()
 }
 
 /// 这个工具的配置目录是不是指向 WSL（只有 Windows 上会是）。

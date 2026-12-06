@@ -82,6 +82,8 @@ pub struct VisibleApps {
     pub zcode: bool,
     #[serde(default = "default_true")]
     pub qoder: bool,
+    #[serde(default = "default_true")]
+    pub stepcode: bool,
 }
 
 impl Default for VisibleApps {
@@ -106,6 +108,7 @@ impl Default for VisibleApps {
             codebuddy: true,
             zcode: true,
             qoder: true,
+            stepcode: true,
         }
     }
 }
@@ -133,6 +136,7 @@ impl VisibleApps {
             AppType::Codebuddy => self.codebuddy,
             AppType::ZCode => self.zcode,
             AppType::Qoder => self.qoder,
+            AppType::StepCode => self.stepcode,
         }
     }
 }
@@ -1430,6 +1434,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
+        AppType::StepCode => return None,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1521,7 +1526,8 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::Qoder => None,
+        | AppType::Qoder
+        | AppType::StepCode => None,
     }
 }
 
@@ -1550,7 +1556,8 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::Omp
         | AppType::WorkBuddy
         | AppType::Codebuddy
-        | AppType::Qoder => {}
+        | AppType::Qoder
+        | AppType::StepCode => {}
     })
 }
 

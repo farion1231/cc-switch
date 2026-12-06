@@ -6,6 +6,7 @@ import { XaiOAuthSection } from "@/components/providers/forms/XaiOAuthSection";
 import { AgyOAuthSection } from "@/components/providers/forms/AgyOAuthSection";
 import { ClaudeOfficialSection } from "@/components/providers/forms/ClaudeOfficialSection";
 import { CodebuddyAccountSection } from "@/components/providers/forms/CodebuddyAccountSection";
+import { StepcodeAccountSection } from "@/components/providers/forms/StepcodeAccountSection";
 import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
 import { DshAccountLogin } from "@/components/providers/DshAccount";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
@@ -133,6 +134,11 @@ const AUTH_CARDS: readonly AuthCard[] = [
     target: "qoder_oauth",
     apps: ["qoder"],
     render: () => <QoderAuthSection />,
+  },
+  {
+    target: "stepcode_oauth",
+    apps: ["stepcode"],
+    render: (helpSide) => <StepcodeAccountSection helpSide={helpSide} />,
   },
 ];
 

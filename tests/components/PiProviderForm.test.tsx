@@ -788,4 +788,47 @@ describe("PiProviderForm", () => {
     // Normalization still applies once, to the committed value.
     expect(providerKeyInput).toHaveValue("-key");
   });
+
+  it("supports Step Code presets, JSON editor, and rejects reserved 'step' provider key", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <PiProviderForm
+        appId="stepcode"
+        submitLabel="Save Step Code provider"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByText("OpenAI API", { selector: "span" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
+    const jsonEditor = screen.getByLabelText(
+      "provider.configJson",
+    ) as HTMLTextAreaElement;
+    expect(jsonEditor).toBeInTheDocument();
+    expect(() => JSON.parse(jsonEditor.value)).not.toThrow();
+
+    fireEvent.change(screen.getByPlaceholderText("my-provider"), {
+      target: { value: "step" },
+    });
+    expect(
+      screen.getByText("stepcode.errors.reservedStepKey"),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText("provider.namePlaceholder"), {
+      target: { value: "Custom Step" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save Step Code provider" }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("stepcode.errors.reservedStepKey");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
 });

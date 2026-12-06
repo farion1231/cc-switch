@@ -242,6 +242,7 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
                             omp: false,
                             zcode: false,
                             qoder: false,
+                            stepcode: false,
                         },
                         description: None,
                         homepage: None,

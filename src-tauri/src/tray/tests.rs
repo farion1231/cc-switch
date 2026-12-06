@@ -151,6 +151,7 @@ fn tray_lists_every_app_in_sidebar_order() {
             "CodeBuddy",
             "ZCode",
             "Qoder CLI",
+            "Step Code",
         ]
     );
     // 新应用接进来时别再漏掉托盘。
@@ -2669,6 +2670,43 @@ fn official_cards_in_additive_apps_open_the_app_and_are_not_counted_as_models() 
     ));
 }
 
+#[test]
+#[serial_test::serial]
+fn stepcode_official_card_opens_app_instead_of_adding_a_model() {
+    let _agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    let state = AppState::new(std::sync::Arc::new(
+        crate::database::Database::memory().unwrap(),
+    ));
+    let mut official = provider(serde_json::json!({}), serde_json::json!({}));
+    official.id = "step-login".into();
+    official.name = "Step Plan".into();
+    official.category = Some("official".into());
+    let app = AppType::StepCode;
+    state.db.save_provider(&app, &official).unwrap();
+
+    let mut snapshot = snapshot(
+        app.clone(),
+        TrayMode::Additive,
+        vec![provider_entry(
+            &app,
+            &official,
+            &TrayAccountLabels::default(),
+        )],
+    );
+    snapshot.added = Some(vec![]);
+    assert_eq!(
+        provider_rows(&en(), &snapshot),
+        vec![TrayEntry::item(
+            "nav:app:stepcode:card:step-login",
+            "Step Plan"
+        )]
+    );
+    assert!(matches!(
+        add_provider_from_tray(&state, &app, &official.id).unwrap(),
+        ClickOutcome::Unchanged
+    ));
+}
+
 struct AdditiveTrayFixture {
     previous_settings: crate::settings::AppSettings,
     _env: crate::test_support::EnvVars,
@@ -3104,6 +3142,7 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
             AppType::Codebuddy,
             AppType::ZCode,
             AppType::Qoder,
+            AppType::StepCode,
             AppType::Codex,
             AppType::Gemini,
             AppType::GrokBuild,

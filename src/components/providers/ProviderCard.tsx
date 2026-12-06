@@ -60,6 +60,8 @@ import {
   CodebuddyOfficialQuota,
   CodexOauthAccountLine,
   CopilotAccountSubtitle,
+  StepcodeOfficialAccountLine,
+  StepcodeOfficialQuota,
   XaiAccountSubtitle,
 } from "./ProviderCardAccountLines";
 import { ProviderCardActions } from "./ProviderCardActions";
@@ -149,6 +151,12 @@ function HealthChip({
 /** 判断是否为官方供应商（无自定义 base URL / API key，直连官方 API） */
 function isOfficialProvider(provider: Provider, appId: AppId): boolean {
   if (appId === "kimi") return isOfficialAccount(appId, provider);
+  if (
+    appId === "stepcode" &&
+    provider.meta?.authBinding?.authProvider === "stepcode_oauth"
+  ) {
+    return true;
+  }
   if (provider.category === "official") {
     return true;
   }
@@ -242,6 +250,14 @@ export function ProviderCard({
     appId === "codebuddy" && provider.category === "official";
   const codebuddyAccountId = isCodebuddyOfficial
     ? resolveManagedAccountId(provider.meta, "codebuddy_oauth")?.trim() || null
+    : null;
+  // Step Code 官方 Step Plan 卡：第二行写绑定的账号，右侧写这个号的 Step Plan 额度
+  const isStepcodeOfficial =
+    appId === "stepcode" &&
+    (provider.category === "official" ||
+      provider.meta?.authBinding?.authProvider === "stepcode_oauth");
+  const stepcodeAccountId = isStepcodeOfficial
+    ? resolveManagedAccountId(provider.meta, "stepcode_oauth")?.trim() || null
     : null;
   const manualNote = provider.notes?.trim() || undefined;
 
@@ -393,11 +409,13 @@ export function ProviderCard({
           : null
         : appId === "kimi" && isOfficial
           ? ["kimi_oauth", "quota", provider.id]
-          : isOfficial && officialSubscriptionEnabled && appId !== "claude"
-            ? agyBoundAccountId
-              ? ["agy_oauth", "quota", agyBoundAccountId]
-              : subscriptionKeys.quota(appId)
-            : null;
+          : isStepcodeOfficial && stepcodeAccountId
+            ? ["stepcodeAccountQuota", stepcodeAccountId]
+            : isOfficial && officialSubscriptionEnabled && appId !== "claude"
+              ? agyBoundAccountId
+                ? ["agy_oauth", "quota", agyBoundAccountId]
+                : subscriptionKeys.quota(appId)
+              : null;
   const quotaPlan = useQuotaPlan(
     quotaPlanKey,
     isCopilot ? copilotPlan : undefined,
@@ -575,6 +593,14 @@ export function ProviderCard({
               manualNote={manualNote}
               onEdit={onEdit}
             />
+          ) : isStepcodeOfficial ? (
+            <StepcodeOfficialAccountLine
+              provider={provider}
+              accountId={stepcodeAccountId}
+              manualNote={manualNote}
+              planSuffix={planSuffix()}
+              onEdit={onEdit}
+            />
           ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
             <WorkBuddyOfficialAccountLine provider={provider} onEdit={onEdit} />
           ) : codexOfficialIdentity === "native_login" ? (
@@ -673,6 +699,11 @@ export function ProviderCard({
                 <WorkBuddyQuotaFooter provider={provider} />
               ) : isCodebuddyOfficial ? (
                 <CodebuddyOfficialQuota accountId={codebuddyAccountId} />
+              ) : isStepcodeOfficial ? (
+                <StepcodeOfficialQuota
+                  accountId={stepcodeAccountId}
+                  isCurrent={isCurrent}
+                />
               ) : appId === "kimi" && isOfficial ? (
                 // 每张 Kimi 官方卡就是授权中心里的一个账号，额度按卡上那个号查
                 <KimiAccountQuotaFooter
@@ -761,6 +792,7 @@ export function ProviderCard({
               // 不存在的 id 且编辑时改不了；官方登录卡另建即可，所以 CodeBuddy 不提供复制
               onDuplicate &&
               !((appId === "kimi" || appId === "qoder") && isOfficial) &&
+              !isStepcodeOfficial &&
               appId !== "codebuddy"
                 ? () => onDuplicate(provider)
                 : undefined

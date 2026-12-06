@@ -20,6 +20,10 @@ pub(super) async fn update_node_gap(
     tool: &str,
     target: &str,
 ) -> Option<NodeRequirementGap> {
+    // Step Code distributes standalone compiled Bun binaries (Node 20+ is only optional for StepPage MCP).
+    if tool == "step" {
+        return None;
+    }
     // OpenCode 2.x 是另一个包；目标版本决定查哪个包的 `engines.node`。
     let package = npm_package_for_version(tool, Some(target))?.name;
     // MiniMax Code 的官方 installer 在系统 Node 不达标时会自带一份 Node。
@@ -43,6 +47,9 @@ pub(super) async fn update_node_gap(
 
 /// 执行升级前的检查：目标是 `latest`（`npm i -g <pkg>@latest` 与各家 self-update 的稳定通道）。
 pub(super) async fn ensure_update_node(tool: &str) -> Result<(), String> {
+    if tool == "step" {
+        return Ok(());
+    }
     let Some(package) = tool_spec(tool).npm_package else {
         return Ok(());
     };
@@ -303,5 +310,12 @@ mod tests {
         // 一侧认不出、另一侧满足时仍算满足。
         assert_eq!(node_range_satisfied("lts/* || >=18", "20.0.0"), Some(true));
         assert_eq!(node_range_satisfied(">=20", "not-a-version"), None);
+    }
+
+    #[tokio::test]
+    async fn step_skips_node_requirement_gate() {
+        assert!(ensure_update_node("step").await.is_ok());
+        let client = reqwest::Client::new();
+        assert_eq!(update_node_gap(&client, "step", "1.0.0").await, None);
     }
 }

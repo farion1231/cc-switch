@@ -667,6 +667,44 @@ describe("EditProviderDialog", () => {
     });
   });
 
+  it("keeps Step Code's edit baseline when the provider list refreshes", async () => {
+    const settingsConfig = {
+      baseUrl: "https://example.test/v1",
+      apiKey: "original-key",
+    };
+    const provider: Provider = { id: "relay", name: "Relay", settingsConfig };
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const props = {
+      appId: "stepcode" as const,
+      open: true,
+      onSubmit,
+      onOpenChange: vi.fn(),
+    };
+    const { rerender } = render(
+      <EditProviderDialog {...props} provider={provider} />,
+    );
+    await screen.findByTestId("settings-config");
+    rerender(
+      <EditProviderDialog
+        {...props}
+        provider={{
+          ...provider,
+          settingsConfig: { ...settingsConfig, apiKey: "rotated-key" },
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: expect.objectContaining({ settingsConfig }),
+          editorSave: { base: settingsConfig, onConflict: "refuse" },
+        }),
+      ),
+    );
+  });
+
   it("编辑 Pi 供应商时保留通用元数据", async () => {
     const provider: Provider = {
       id: "pi-provider",

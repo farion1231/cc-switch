@@ -492,7 +492,7 @@
     "deleteProviderMessage": "\"{{name}}\" 공급자를 삭제하시겠습니까? 이 작업은 취소할 수 없습니다.",
     "removeProvider": "공급자 제거",
     "removeProviderMessage": "설정에서 \"{{name}}\" 공급자를 제거하시겠습니까?\n\n제거 후에는 이 공급자가 더 이상 활성화되지 않지만 설정 데이터는 CC Switch에 유지됩니다. 언제든지 다시 추가할 수 있습니다.",
-    "piDefaultProviderWarning": "Pi의 전역 기본값은 현재 이 공급자를 가리킵니다. 계속하면 Pi는 사용 가능한 다른 모델을 시도합니다. /model을 사용하여 하나를 선택하거나 /login을 사용하여 다른 공급자에 로그인하세요.",
+    "piDefaultProviderWarning": "{{app}}의 전역 기본값은 현재 이 공급자를 가리킵니다. 계속하면 {{app}}는 사용 가능한 다른 모델을 시도합니다. /model을 사용하여 하나를 선택하거나 /login을 사용하여 다른 공급자에 로그인하세요.",
     "proxy": {
       "title": "로컬 라우팅 활성화",
       "message": "로컬 라우팅은 고급 기능입니다. 활성화하기 전에 작동 방식을 이해했는지 확인하세요.\n\n적절한 설정을 위해 관련 문서나 공급자에 문의하는 것이 좋습니다.",
@@ -1325,7 +1325,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -2504,7 +2505,8 @@
       "github": "GitHub 계정으로 로그인",
       "xai": "xAI 계정으로 로그인",
       "google": "Google 계정으로 로그인",
-      "qoder": "Qoder 계정으로 로그인"
+      "qoder": "Qoder 계정으로 로그인",
+      "stepcode": "StepFun Step Plan 계정으로 로그인"
     },
     "versionCount": "{{domain}} · {{n}}개 버전",
     "matchedVersion": "일치 항목: {{name}}",
@@ -4579,7 +4581,8 @@
       "mcode": "공식 스크립트로 설치하며, 실패하면 npm을 사용합니다",
       "agy": "공식 스크립트로 설치",
       "copilot": "npm으로 설치",
-      "omp": "공식 스크립트로 설치"
+      "omp": "공식 스크립트로 설치",
+      "step": "공식 스크립트로 설치"
     }
   },
   "appPage": {
@@ -5364,7 +5367,8 @@
       "workbuddyHelp": "WorkBuddy 데스크톱 앱의 공식 로그인입니다. CC Switch는 사용자를 대신해 WorkBuddy에 로그인할 수 없으며, 현재 로그인된 계정의 로그인 파일 전체를 스냅샷으로 저장합니다. 계정을 전환하려면 계정의 ‘…’ 메뉴에서 ‘WorkBuddy에서 이 계정 사용’을 선택하거나, 공급자 목록에서 해당 계정에 연결된 ‘WorkBuddy 공식 로그인’ 카드의 ‘추가’를 클릭하세요. ‘추가됨’ 상태인 공식 카드는 동시에 하나만 유지됩니다. 스냅샷은 이 컴퓨터에서만 사용할 수 있으며 클라우드로 동기화되지 않습니다.",
       "claudeHelpTerminal": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. 설정에서 Claude 설정 디렉터리를 별도로 지정한 경우, 카드를 전환해도 Claude Code의 로그인 계정은 바뀌지 않습니다. Claude 공식 공급자 카드에서 계정을 선택한 다음, 해당 카드의 ‘터미널 열기’를 이용하세요.",
       "claudeHelpWsl": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 설정 디렉터리가 WSL에 있는 경우는 아직 지원하지 않습니다. 추후 지원할 예정입니다.",
-      "claudeHelp": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 공식 공급자 카드에서 계정을 선택하고 해당 카드로 전환하면 Claude Code의 로그인 계정이 즉시 해당 계정으로 바뀝니다. 여러 계정을 동시에 사용하려면 각 카드의 ‘터미널 열기’를 이용하세요. 로그인 토큰은 이 컴퓨터에만 보관되며 업로드되거나 갱신되지 않고, 계정도 로그아웃되지 않습니다. 처음 전환할 때 Claude Code에 현재 로그인된 계정이 자동으로 추가됩니다. 계정을 전환하면 Remote Control 연결이 끊기며 프롬프트 캐시를 다시 생성해야 합니다."
+      "claudeHelp": "Claude Code 공식 구독 계정(Pro / Max / Team)입니다. Claude 공식 공급자 카드에서 계정을 선택하고 해당 카드로 전환하면 Claude Code의 로그인 계정이 즉시 해당 계정으로 바뀝니다. 여러 계정을 동시에 사용하려면 각 카드의 ‘터미널 열기’를 이용하세요. 로그인 토큰은 이 컴퓨터에만 보관되며 업로드되거나 갱신되지 않고, 계정도 로그아웃되지 않습니다. 처음 전환할 때 Claude Code에 현재 로그인된 계정이 자동으로 추가됩니다. 계정을 전환하면 Remote Control 연결이 끊기며 프롬프트 캐시를 다시 생성해야 합니다.",
+      "stepcodeHelp": "Step Code 공식 Step Plan 로그인(중국 및 글로벌 사이트). 계정을 전환하려면 계정의 … 메뉴에서 \"Step Code를 이 계정으로 전환\"을 선택하거나 공급자 목록에서 \"Step Plan (공식 계정)\" 카드를 활성화하세요. \"계정 추가\"를 누르면 브라우저에서 OAuth 로그인을 완료한 뒤 자동으로 추가됩니다."
     },
     "addAccount": "계정 추가",
     "accountMenu": "{{login}}의 추가 작업",
@@ -5522,6 +5526,23 @@
     "autoQuota": {
       "title": "할당량 자동 조회",
       "description": "끄면 새로고침을 클릭할 때만 공식 계정 할당량을 조회합니다. 인증 센터 열기, 카드 예약 새로고침 및 트레이 아이콘 마우스오버 시에는 조회하지 않습니다."
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan 리전",
+      "regionCn": "Step Plan (중국)",
+      "regionOversea": "Step Plan (글로벌)",
+      "expiredNote": "로그인이 만료되었습니다. 다시 로그인하세요",
+      "imported": "{{login}}을(를) 추가했습니다.",
+      "uncollected": "Step Code가 {{login}}(으)로 로그인되어 있지만 아직 이 목록에 없습니다.",
+      "importCurrent": "현재 계정 추가",
+      "platformSignIn": "Step Code가 Step Platform 또는 API 키로 로그인되어 있습니다. 저장된 Step Plan 계정으로 전환하기 전에 Step Code에서 로그아웃하세요.",
+      "invalid": "CC Switch에서 Step Code의 로그인 정보를 읽거나 인식하지 못했습니다. 계정을 전환하기 전에 Step Code에서 로그인 상태를 확인하세요.",
+      "statusLoadFailed": "Step Code 계정을 읽을 수 없습니다. 다시 시도하세요.",
+      "empty": "아직 Step Code 계정이 없습니다. 계정 추가를 클릭해 로그인하거나 현재 로그인된 계정을 추가하세요.",
+      "login": "새 계정으로 로그인",
+      "current": "Step Code에서 사용 중",
+      "removeNote": "CC Switch에 저장된 사본만 제거합니다. Step Code 로그인은 유지됩니다.",
+      "localOnly": "계정 사본은 이 컴퓨터에만 저장되며 동기화되지 않습니다. 다른 컴퓨터에서는 다시 추가하세요."
     }
   },
   "kimi": {
@@ -5810,6 +5831,49 @@
       "collectFirst": "Qoder가 아직 저장되지 않은 {{name}}(으)로 로그인되어 있습니다. 전환하면 이 로그인이 덮어써지므로 먼저 인증 센터에서 저장하세요.",
       "removeHint": "Qoder는 한 번에 한 계정만 로그인할 수 있습니다. 다른 공식 카드를 추가하면 전환됩니다",
       "statusLoading": "계정을 불러오는 중…"
+    }
+  },
+  "stepcode": {
+    "empty": {
+      "title": "아직 API 키 공급자가 없습니다.",
+      "description": "프리셋 또는 사용자 지정 공급자를 추가하려면 오른쪽 상단에 있는 + 버튼을 사용하세요."
+    },
+    "provider": {
+      "enabled": "Step Code에서 활성화됨",
+      "enableFailed": "Step Code에서 이 공급자를 활성화할 수 없습니다.",
+      "removed": "Step Code에서 제거됨"
+    },
+    "current": {
+      "readFailed": "Step Code의 공급자 설정을 읽을 수 없습니다.",
+      "stateUnavailableHint": "CC Switch가 Step Code의 공급자 설정을 읽을 수 있을 때까지 공급자 변경은 비활성화됩니다."
+    },
+    "errors": {
+      "fileTooLarge": "Step Code 설정이 크기 제한인 1 MiB를 초과합니다.",
+      "externalChange": "다른 프로그램에서 Step Code 설정을 변경했습니다. 새로 고침한 후 다시 시도하세요.",
+      "invalidMcp": "Step Code MCP TOML 형식이 올바르지 않습니다. ~/.stepcode/config.toml의 [mcp_servers]를 확인하세요.",
+      "invalidJson": "Step Code models.json 형식이 올바르지 않습니다. 루트와 providers는 JSON 객체여야 합니다.",
+      "invalidProvider": "Step Code 공급자 설정이 올바르지 않습니다. 필수 필드, API 형식 및 필드 유형을 확인하세요.",
+      "duplicateProvider": "이 Step Code 공급자 키가 이미 존재합니다.",
+      "reservedStepKey": "\"step\"은 Step Code 기본 제공 공급자용 예약 키입니다. 다른 공급자 키를 사용하세요.",
+      "renameProvider": "Step Code 공급자 키는 변경할 수 없습니다.",
+      "providerMissing": "이 Step Code 공급자는 더 이상 저장된 목록에 없습니다."
+    },
+    "official": {
+      "presetName": "Step Plan (공식 계정)",
+      "account": "계정",
+      "accountHint": "이 카드에서 사용할 Step Code 계정을 선택하세요. 카드를 활성화하면 Step Code가 해당 계정으로 전환되고 기본 제공 Step Plan이 기본값으로 설정됩니다.",
+      "accountDeleted": "계정이 제거되었습니다. 다른 계정을 선택하세요.",
+      "accountDeletedChip": "계정 제거됨",
+      "unbound": "선택된 계정이 없습니다. 카드를 편집해 계정을 선택하세요.",
+      "statusLoading": "계정 불러오는 중…",
+      "expired": "이 계정의 로그인이 만료되었습니다. 인증 센터에서 다시 로그인한 후 활성화하세요.",
+      "importCurrent": "현재 로그인 추가 ({{login}})",
+      "manageAccounts": "계정 관리…",
+      "switching": "전환 중…",
+      "switched": "Step Code가 {{name}}(으)로 전환되었습니다.",
+      "switchFailed": "전환 실패: {{error}}",
+      "removeHint": "Step Code는 한 번에 하나의 Step Plan 계정만 사용할 수 있습니다. 다른 카드로 전환하여 변경하세요.",
+      "noSubscription": "사용 가능한 Step Plan 할당량이 없습니다"
     }
   }
 }
