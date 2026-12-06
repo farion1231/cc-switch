@@ -5,6 +5,11 @@ import { toast } from "@/lib/toast";
 import { authApi } from "@/lib/api";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { WORKBUDDY_ACCOUNT_AUTH_PROVIDER } from "@/config/workbuddyOfficialMeta";
+import {
+  workbuddyEditionFromDomain,
+  type WorkBuddyEdition,
+} from "@/config/workbuddy";
+import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import type { Provider } from "@/types";
 import {
   WORKBUDDY_LIVE_KEY,
@@ -14,8 +19,8 @@ import {
 } from "./workbuddyOfficial";
 import { WORKBUDDY_QUOTA_KEY } from "./workbuddyQuota";
 
-export const openWorkBuddyApp = () =>
-  authApi.workbuddyAccountOpenApp().catch((error) => {
+export const openWorkBuddyApp = (edition?: WorkBuddyEdition) =>
+  authApi.workbuddyAccountOpenApp(edition).catch((error) => {
     toast.error(extractErrorMessage(error) || String(error));
   });
 
@@ -49,10 +54,14 @@ export function useWorkBuddySwitch() {
 
   /** `name` 是成功提示里的名字：官方卡用卡名，授权中心用账号名 */
   const switchToAccount = useCallback(
-    async (accountId: string, name: string) => {
+    async (accountId: string, name: string, edition?: WorkBuddyEdition) => {
       if (busy.current) return;
       busy.current = true;
-      const state = await authApi.workbuddyAccountLiveState().catch(() => null);
+      const state = await (
+        edition
+          ? authApi.workbuddyAccountLiveState(edition)
+          : authApi.workbuddyAccountLiveState()
+      ).catch(() => null);
       if (state?.running) {
         toast.error(t("workbuddy.official.quitFirst"), {
           description: t("workbuddy.official.quitFirstBody"),
@@ -69,7 +78,7 @@ export function useWorkBuddySwitch() {
           closeButton: true,
           action: {
             label: t("authCenter.workbuddy.openApp"),
-            onClick: () => void openWorkBuddyApp(),
+            onClick: () => void openWorkBuddyApp(edition),
           },
         });
       } catch (error) {
@@ -91,28 +100,39 @@ export function useWorkBuddySwitch() {
 /** 供应商列表上的官方卡：读账号与运行状态，「添加」= 切到卡上绑定的账号。 */
 export function useWorkBuddyOfficial(enabled: boolean) {
   const queryClient = useQueryClient();
+  const preferredEdition = useWorkBuddyEdition();
   // 读状态时后端会顺手收录 WorkBuddy 当前登录的号，轮询让「当前在用」跟得上
-  const { data: status } = useQuery({
+  const statusQuery = useQuery({
     queryKey: WORKBUDDY_STATUS_KEY,
     queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
     enabled,
     staleTime: 30_000,
     refetchInterval: enabled ? 5_000 : false,
   });
-  const { data: live } = useQuery({
-    queryKey: WORKBUDDY_LIVE_KEY,
-    queryFn: authApi.workbuddyAccountLiveState,
-    enabled,
-    refetchInterval: enabled ? 5_000 : false,
+  const liveEnabled = enabled && Boolean(preferredEdition);
+  const liveQuery = useQuery({
+    queryKey: preferredEdition
+      ? [...WORKBUDDY_LIVE_KEY, preferredEdition]
+      : WORKBUDDY_LIVE_KEY,
+    queryFn: () => authApi.workbuddyAccountLiveState(preferredEdition),
+    enabled: liveEnabled,
+    refetchInterval: liveEnabled ? 5_000 : false,
   });
+  const status = enabled ? statusQuery.data : undefined;
+  const live = liveEnabled ? liveQuery.data : undefined;
   const { switchToAccount, switching } = useWorkBuddySwitch();
 
   const switchTo = useCallback(
     async (provider: Provider) => {
       const accountId = boundWorkBuddyAccountId(provider);
-      if (accountId) await switchToAccount(accountId, provider.name);
+      if (!accountId) return;
+      const account = status?.accounts.find((item) => item.id === accountId);
+      const edition = account
+        ? workbuddyEditionFromDomain(account.github_domain)
+        : preferredEdition;
+      await switchToAccount(accountId, provider.name, edition);
     },
-    [switchToAccount],
+    [status?.accounts, preferredEdition, switchToAccount],
   );
 
   const running = live?.running ?? false;

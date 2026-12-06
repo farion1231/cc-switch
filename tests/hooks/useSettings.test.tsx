@@ -481,6 +481,37 @@ describe("useSettings hook", () => {
     );
   });
 
+  it("invalidates WorkBuddy caches when workbuddyGlobalConfigDir changes", async () => {
+    invalidateQueriesMock.mockClear();
+    settingsFormMock = createSettingsFormMock({
+      settings: {
+        ...serverSettings,
+        workbuddyGlobalConfigDir: "/custom/workbuddy-ai",
+      },
+    });
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.saveSettings(undefined, { silent: true });
+    });
+
+    const invalidatedKeys = invalidateQueriesMock.mock.calls.map(
+      ([arg]) => (arg as { queryKey: unknown[] }).queryKey,
+    );
+    expect(invalidatedKeys).toEqual(
+      expect.arrayContaining([
+        ["providers", "workbuddy"],
+        ["config-status", "workbuddy"],
+        ["managed-auth-status", "workbuddy_account"],
+        ["workbuddy-account-live"],
+        ["workbuddy-account-quota"],
+        ["skills", "installed"],
+        ["sessions"],
+      ]),
+    );
+  });
+
   it("sanitizes the Pi directory without projecting providers", async () => {
     settingsFormMock = createSettingsFormMock({
       settings: {

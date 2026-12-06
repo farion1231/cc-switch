@@ -559,7 +559,7 @@
     "tabAdvanced": "進階",
     "tabProxy": "路由",
     "authCenter": {
-      "description": "把 GitHub Copilot、ChatGPT、xAI 訂閱當作供應商用。憑證由路由服務注入，相關供應商要在路由模式下使用（Codex 官方登入綁定除外）。Antigravity 帳號用來切換 agy 的官方登入。Qoder 帳號用來切換 Qoder CLI 的官方登入，管理的是「應用」頁所選的版本。",
+      "description": "集中管理本機已安裝應用的官方帳號登入與切換。GitHub Copilot、ChatGPT、xAI 訂閱憑證由路由服務注入，相關供應商需在路由模式下使用（Codex 官方登入綁定除外）。",
       "beta": "Beta"
     },
     "advanced": {
@@ -5418,7 +5418,7 @@
       "reauthNote": "登入憑證已失效，無法切換過去",
       "addedOn": "{{date}}新增",
       "statusLoadFailed": "無法讀取 Antigravity 帳號，請重試。",
-      "empty": "還沒有 Antigravity 帳號。點「新增帳號」在終端機的 agy 裡登入，或收錄 Antigravity 目前登入的帳號。",
+      "empty": "還沒有 Antigravity 帳號。點「新增帳號」登入，或收錄 Antigravity 目前登入的帳號。",
       "uncollected": "Antigravity 目前登著 {{login}}，還沒收錄到這裡。",
       "importCurrent": "收錄目前帳號",
       "imported": "已收錄 {{login}}。",
@@ -5484,7 +5484,7 @@
         "personal": "個人版",
         "_raw": "{{plan}}"
       },
-      "importNow": "收錄",
+      "importNow": "收錄目前帳號",
       "removeNote": "只刪除 CC Switch 裡的快照，不會讓 WorkBuddy 登出。",
       "localOnly": "快照只在這台電腦上有效（登入憑證綁定本機），不會隨雲端同步，換電腦後需要重新收錄。",
       "runningTitle": "WorkBuddy 正在執行",
@@ -5493,12 +5493,16 @@
       "unrecognizedBody": "登入檔案的格式可能變了，暫時無法收錄。在供應商列表切換到別的帳號前會把它原樣暫存。",
       "notImportedTitle": "WorkBuddy 目前登著 {{login}}，還沒收錄到這裡。",
       "alreadyTitle": "目前登入的帳號已在清單中（副本已更新）",
-      "alreadyBody": "要新增另一個帳號：先完全結束 WorkBuddy，點「登入另一個帳號」（CC Switch 只在本機讓 WorkBuddy 停在登入頁，不會在伺服器端登出目前帳號），在 WorkBuddy 裡登入另一個帳號，再回來點「新增帳號」。",
+      "alreadyBody": "要新增另一個帳號：先完全結束 WorkBuddy，點「登入另一個帳號」（CC Switch 只在本機讓 WorkBuddy 停在登入頁，不會在伺服器端登出目前帳號），在 WorkBuddy 裡登入另一個帳號後，它會自動出現在帳號列表裡。",
       "signedOutTitle": "WorkBuddy 目前沒有登入",
       "signedOutBody": "在 WorkBuddy 裡登入後，回到這裡點「新增帳號」收錄。",
       "prepareNewLogin": "登入另一個帳號",
       "preparedNewLogin": "已收錄目前帳號，WorkBuddy 開啟後會停在登入頁。登入另一個帳號後，它會自動出現在帳號列表裡。",
-      "openApp": "開啟 WorkBuddy"
+      "openApp": "開啟 WorkBuddy",
+      "edition": "WorkBuddy 版本",
+      "globalEdition": "國際版",
+      "chinaEdition": "國內版",
+      "openAppNamed": "開啟 {{app}}"
     },
     "claude": {
       "pasteSubmitted": "已送出，正在完成登入…",
@@ -5522,7 +5526,8 @@
     "autoQuota": {
       "title": "自動查詢額度",
       "description": "關掉後，官方帳號的額度只在你點重新整理時查詢，開啟授權中心、卡片定時重新整理和懸停系統匣都不會自動去查。"
-    }
+    },
+    "noInstalledApps": "目前沒有已安裝的支援帳號管理應用。"
   },
   "kimi": {
     "oauth": {
@@ -5765,13 +5770,12 @@
     "deleteCurrentAccountConfirm": "確定從 CC Switch 移除目前帳號「{{name}}」？只刪除 CC Switch 儲存的登入資訊，Qoder 仍保持此帳號登入，其他帳號和供應商設定保留。",
     "deleteSessionHint": "請在 Qoder CLI 中刪除工作階段，以同時更新工作階段狀態和歷史。",
     "edition": "Qoder 版本",
-    "editionHint": "目前管理{{edition}}帳號，可在「應用」頁切換版本。",
+    "editionHint": "目前版本：{{edition}}",
     "globalEdition": "國際版",
     "invalidProviderId": "以字母或数字开头，只能包含字母、数字、点、下划线和连字符，不能使用保留名称。",
     "loggedInAs": "已登入：{{name}}",
     "loginBrowserFailed": "無法開啟瀏覽器，請點擊下方按鈕重試。",
     "loginDescription": "可在 CC Switch 中儲存多個 Qoder 官方帳號，各自保留登入憑證；選擇帳號即可切換 Qoder CLI 的登入。",
-    "loginInstallRequired": "請先在「應用」頁安裝此版本的 Qoder CLI，再重新整理登入狀態。",
     "loginNotConfirmed": "尚未確認 Qoder 登入狀態，請重試。",
     "loginOpenBrowser": "開啟登入頁面",
     "loginWaiting": "等待瀏覽器授權…",

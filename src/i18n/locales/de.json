@@ -559,7 +559,7 @@
     "tabAdvanced": "Erweitert",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Nutzen Sie GitHub-Copilot-, ChatGPT- und xAI-Abonnements als Anbieter. Der Routing-Dienst fügt deren Zugangsdaten ein, daher laufen diese Anbieter im Routing-Modus (außer bei der Bindung an die offizielle Codex-Anmeldung). Antigravity-Konten wechseln die offizielle Anmeldung von agy. Qoder-Konten wechseln die offizielle Anmeldung von Qoder CLI für die auf der Seite „Apps“ gewählte Edition.",
+      "description": "Verwalten Sie offizielle Anmeldungen und Kontowechsel für installierte Apps. Zugangsdaten für GitHub-Copilot-, ChatGPT- und xAI-Abonnements werden vom Routing-Dienst eingefügt, sodass diese Anbieter im Routing-Modus laufen (außer bei der Bindung an die offizielle Codex-Anmeldung).",
       "beta": "Beta"
     },
     "advanced": {
@@ -5418,7 +5418,7 @@
       "reauthNote": "Anmeldung abgelaufen, Wechsel dorthin nicht möglich",
       "addedOn": "Hinzugefügt am {{date}}",
       "statusLoadFailed": "Antigravity-Konten konnten nicht gelesen werden. Versuchen Sie es erneut.",
-      "empty": "Noch keine Antigravity-Konten. Klicken Sie auf „Konto hinzufügen“, um sich in agy anzumelden, oder importieren Sie das aktuell in Antigravity angemeldete Konto.",
+      "empty": "Noch keine Antigravity-Konten. Klicken Sie auf „Konto hinzufügen“, um sich anzumelden, oder importieren Sie das aktuell in Antigravity angemeldete Konto.",
       "uncollected": "Antigravity ist derzeit mit {{login}} angemeldet; dieses Konto wurde noch nicht hier importiert.",
       "importCurrent": "Aktuelles Konto importieren",
       "imported": "{{login}} importiert.",
@@ -5484,7 +5484,7 @@
         "personal": "Personal",
         "_raw": "{{plan}}"
       },
-      "importNow": "Hinzufügen",
+      "importNow": "Aktuelles Konto hinzufügen",
       "removeNote": "Löscht nur den Snapshot in CC Switch; WorkBuddy bleibt angemeldet.",
       "localOnly": "Snapshots funktionieren nur auf diesem Computer (die Anmeldung ist an dieses Gerät gebunden) und werden nicht synchronisiert. Fügen Sie die Konten auf einem anderen Computer erneut hinzu.",
       "runningTitle": "WorkBuddy läuft",
@@ -5493,12 +5493,16 @@
       "unrecognizedBody": "Das Format der Anmeldedatei hat sich möglicherweise geändert, daher kann es noch nicht hinzugefügt werden. Es wird unverändert zwischengespeichert, bevor Sie über die Anbieterliste zu einem anderen Konto wechseln.",
       "notImportedTitle": "WorkBuddy ist derzeit mit {{login}} angemeldet; dieses Konto wurde noch nicht hier hinzugefügt.",
       "alreadyTitle": "Das aktuelle Konto ist bereits in der Liste (Snapshot aktualisiert)",
-      "alreadyBody": "So fügen Sie ein weiteres Konto hinzu: Beenden Sie WorkBuddy vollständig, klicken Sie auf „Mit anderem Konto anmelden“ (CC Switch lässt WorkBuddy nur auf diesem Computer auf der Anmeldeseite öffnen; das aktuelle Konto wird auf dem Server nicht abgemeldet), melden Sie sich in WorkBuddy mit dem anderen Konto an und klicken Sie danach hier auf „Konto hinzufügen“.",
+      "alreadyBody": "So fügen Sie ein weiteres Konto hinzu: Beenden Sie WorkBuddy vollständig und klicken Sie auf „Mit anderem Konto anmelden“ (CC Switch lässt WorkBuddy nur auf diesem Computer auf der Anmeldeseite öffnen; das aktuelle Konto wird auf dem Server nicht abgemeldet). Sobald Sie sich in WorkBuddy mit dem anderen Konto anmelden, erscheint es automatisch in der Kontoliste.",
       "signedOutTitle": "WorkBuddy ist nicht angemeldet",
       "signedOutBody": "Melden Sie sich in WorkBuddy an und klicken Sie danach hier auf „Konto hinzufügen“.",
       "prepareNewLogin": "Mit anderem Konto anmelden",
       "preparedNewLogin": "Aktuelles Konto gespeichert. WorkBuddy öffnet sich auf der Anmeldeseite; nachdem Sie sich mit einem anderen Konto angemeldet haben, erscheint es automatisch in der Kontoliste.",
-      "openApp": "WorkBuddy öffnen"
+      "openApp": "WorkBuddy öffnen",
+      "edition": "WorkBuddy-Edition",
+      "globalEdition": "Global",
+      "chinaEdition": "China",
+      "openAppNamed": "{{app}} öffnen"
     },
     "claude": {
       "pasteSubmitted": "Gesendet. Anmeldung wird abgeschlossen …",
@@ -5522,7 +5526,8 @@
     "autoQuota": {
       "title": "Kontingent automatisch abfragen",
       "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab."
-    }
+    },
+    "noInstalledApps": "Keine installierten Apps mit Kontoverwaltung erkannt."
   },
   "kimi": {
     "oauth": {
@@ -5765,13 +5770,12 @@
     "deleteCurrentAccountConfirm": "Das aktuelle Konto „{{name}}“ aus CC Switch entfernen? Gelöscht wird nur die von CC Switch gespeicherte Anmeldung; Qoder bleibt mit diesem Konto angemeldet. Andere Konten und Anbieterkonfigurationen bleiben erhalten.",
     "deleteSessionHint": "Löschen Sie Sitzungen in Qoder CLI, damit Sitzungsstatus und Verlauf übereinstimmen.",
     "edition": "Qoder-Edition",
-    "editionHint": "Verwaltet wird die Edition {{edition}}. Die Edition wechseln Sie auf der Seite „Apps“.",
+    "editionHint": "Edition: {{edition}}",
     "globalEdition": "International",
     "invalidProviderId": "Mit einem Buchstaben oder einer Ziffer beginnen und nur Buchstaben, Ziffern, Punkte, Unterstriche und Bindestriche verwenden. Reservierte Namen sind nicht erlaubt.",
     "loggedInAs": "Angemeldet als {{name}}",
     "loginBrowserFailed": "Der Browser konnte nicht geöffnet werden. Versuchen Sie es mit der Schaltfläche unten erneut.",
     "loginDescription": "Speichern Sie mehrere offizielle Qoder-Konten mit jeweils eigener Anmeldung in CC Switch und wählen Sie eines aus, um die Anmeldung von Qoder CLI zu wechseln.",
-    "loginInstallRequired": "Installieren Sie diese Edition von Qoder CLI auf der Seite „Apps“ und aktualisieren Sie dann den Kontostatus.",
     "loginNotConfirmed": "Die Qoder-Anmeldung konnte nicht bestätigt werden. Bitte erneut versuchen.",
     "loginOpenBrowser": "Anmeldeseite öffnen",
     "loginWaiting": "Warte auf Autorisierung im Browser…",

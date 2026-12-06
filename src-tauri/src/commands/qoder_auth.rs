@@ -216,11 +216,16 @@ async fn account_status(app: QoderEdition) -> Result<QoderAuthStatus, String> {
     Ok(status)
 }
 
+fn resolve_edition(edition: Option<QoderEdition>) -> QoderEdition {
+    edition.unwrap_or_else(qoder_config::current_edition)
+}
+
 #[tauri::command]
 pub async fn get_qoder_auth_status(
     state: State<'_, QoderAuthState>,
+    edition: Option<QoderEdition>,
 ) -> Result<QoderAuthStatus, String> {
-    let app = qoder_config::current_edition();
+    let app = resolve_edition(edition);
     let _guard = state.accounts.lock().await;
     account_status(app).await
 }
@@ -229,8 +234,9 @@ pub async fn get_qoder_auth_status(
 pub async fn use_qoder_account(
     state: State<'_, QoderAuthState>,
     account_id: String,
+    edition: Option<QoderEdition>,
 ) -> Result<QoderAuthStatus, String> {
-    let app = qoder_config::current_edition();
+    let app = resolve_edition(edition);
     let _guard = state.accounts.lock().await;
     // Preserve the latest native login, including refreshed credentials, before switching.
     let live = account_status(app).await?;
@@ -286,8 +292,9 @@ pub async fn delete_qoder_account(
     state: State<'_, QoderAuthState>,
     app_state: State<'_, crate::store::AppState>,
     account_id: String,
+    edition: Option<QoderEdition>,
 ) -> Result<QoderAuthStatus, String> {
-    let app = qoder_config::current_edition();
+    let app = resolve_edition(edition);
     let _guard = state.accounts.lock().await;
     account_status(app).await?;
     let root = qoder_accounts::absolute_root(app)?;
@@ -457,8 +464,9 @@ async fn monitor_login(
 pub async fn start_qoder_login(
     state: State<'_, QoderAuthState>,
     account_id: Option<String>,
+    edition: Option<QoderEdition>,
 ) -> Result<String, String> {
-    let app = qoder_config::current_edition();
+    let app = resolve_edition(edition);
     let mut flows = state.flows.lock().await;
     flows.retain(|_, flow| {
         let keep = flow.expires_at > Instant::now();
@@ -561,8 +569,9 @@ pub async fn cancel_qoder_login(
 #[tauri::command]
 pub async fn import_current_qoder_account(
     state: State<'_, QoderAuthState>,
+    edition: Option<QoderEdition>,
 ) -> Result<QoderAuthStatus, String> {
-    let app = qoder_config::current_edition();
+    let app = resolve_edition(edition);
     let _guard = state.accounts.lock().await;
     let root = qoder_accounts::absolute_root(app)?;
     let status = native_status(app, &root, false).await?;
@@ -714,5 +723,15 @@ mod tests {
         assert!(!source.contains("access_token"));
         assert!(!parse_status(br#"{"logged_in":false}"#).unwrap().logged_in);
         assert!(parse_status(b"invalid output").is_err());
+    }
+
+    #[test]
+    fn explicit_qoder_edition_overrides_settings_default() {
+        assert_eq!(
+            resolve_edition(Some(QoderEdition::Global)),
+            QoderEdition::Global
+        );
+        assert_eq!(resolve_edition(Some(QoderEdition::Cn)), QoderEdition::Cn);
+        assert_eq!(resolve_edition(None), qoder_config::current_edition());
     }
 }

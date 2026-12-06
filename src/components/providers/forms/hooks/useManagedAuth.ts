@@ -16,6 +16,7 @@ import {
   syncAgyLoginOnWindowFocus,
 } from "@/lib/query/subscription";
 import { subscribeWindowFocus } from "@/lib/windowActivity";
+import type { WorkBuddyEdition } from "@/config/workbuddy";
 import type {
   ManagedAuthAccount,
   ManagedAuthProvider,
@@ -38,6 +39,8 @@ export interface CompletedManagedLogin {
 export interface ManagedAuthOptions {
   /** 登录完成、账号已收录（状态已刷新）后回调，参数是这次登上的账号 */
   onLoginComplete?: (account: ManagedAuthAccount) => void;
+  /** 按版本隔离账号状态（例如 WorkBuddy 国内版 / 国际版） */
+  edition?: WorkBuddyEdition;
 }
 
 export function useManagedAuth(
@@ -48,7 +51,11 @@ export function useManagedAuth(
 ) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
-  const queryKey = ["managed-auth-status", authProvider];
+  const edition = options?.edition;
+  const baseQueryKey = ["managed-auth-status", authProvider] as const;
+  const queryKey = edition
+    ? (["managed-auth-status", authProvider, edition] as const)
+    : baseQueryKey;
 
   const [pollingState, setPollingState] = useState<PollingState>("idle");
   const [deviceCode, setDeviceCode] =
@@ -76,7 +83,7 @@ export function useManagedAuth(
     refetch: refetchStatus,
   } = useQuery<ManagedAuthStatus>({
     queryKey,
-    queryFn: () => authApi.authGetStatus(authProvider),
+    queryFn: () => authApi.authGetStatus(authProvider, edition),
     staleTime: 30000,
     // agy 的登录可能在外部终端被 /logout、/login 换掉：回到窗口时重读钥匙串同步「agy 在用」徽标。
     ...(authProvider === "agy_oauth"
@@ -344,7 +351,7 @@ export function useManagedAuth(
         default_account_id: null,
         accounts: [],
       });
-      await queryClient.invalidateQueries({ queryKey });
+      await queryClient.invalidateQueries({ queryKey: baseQueryKey });
     },
     onError: async (e) => {
       console.error("[ManagedAuth] Failed to logout:", e);
@@ -391,7 +398,7 @@ export function useManagedAuth(
         }),
       );
       await refetchStatus();
-      await queryClient.invalidateQueries({ queryKey });
+      await queryClient.invalidateQueries({ queryKey: baseQueryKey });
     },
     onError: async (e) => {
       console.error("[ManagedAuth] Failed to remove account:", e);
@@ -431,7 +438,7 @@ export function useManagedAuth(
         return;
       }
       await refetchStatus();
-      await queryClient.invalidateQueries({ queryKey });
+      await queryClient.invalidateQueries({ queryKey: baseQueryKey });
     },
     onError: (e) => {
       console.error("[ManagedAuth] Failed to set default account:", e);

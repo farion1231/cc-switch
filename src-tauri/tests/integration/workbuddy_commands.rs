@@ -1,10 +1,19 @@
 use cc_switch_lib::{
-    AppType, McpServer, McpService, Prompt, PromptService, Provider, ProviderService,
+    update_settings, AppSettings, AppType, McpServer, McpService, Prompt, PromptService, Provider,
+    ProviderService, WorkBuddyEdition,
 };
 use serde_json::{json, Value};
 use std::fs;
 
 use crate::support::{create_test_state, ensure_test_home, reset_test_fs, test_mutex};
+
+fn select_edition(edition: WorkBuddyEdition) {
+    update_settings(AppSettings {
+        workbuddy_edition: Some(edition),
+        ..AppSettings::default()
+    })
+    .unwrap();
+}
 
 fn provider(id: &str, model: &str) -> Provider {
     Provider::with_id(
@@ -29,6 +38,7 @@ fn read_models() -> Value {
 fn workbuddy_providers_are_written_to_models_json_and_removed_cleanly() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let dir = ensure_test_home().join(".workbuddy");
     fs::create_dir_all(&dir).unwrap();
@@ -131,6 +141,7 @@ fn official_card(id: &str, account_id: &str) -> Provider {
 fn workbuddy_official_cards_never_touch_models_json() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let path = ensure_test_home().join(".workbuddy/models.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -215,6 +226,7 @@ fn workbuddy_official_cards_never_touch_models_json() {
 fn workbuddy_official_card_without_live_flag_is_skipped_by_sync() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let path = ensure_test_home().join(".workbuddy/models.json");
     // 旧数据 / 云同步来的行可能没有 live 标记、甚至带着模型配置：全量同步也不能把它写进 models.json
@@ -235,6 +247,7 @@ fn workbuddy_official_card_without_live_flag_is_skipped_by_sync() {
 fn workbuddy_refuses_to_take_over_a_model_id_it_does_not_own() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let path = ensure_test_home().join(".workbuddy/models.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -283,6 +296,7 @@ fn workbuddy_refuses_to_take_over_a_model_id_it_does_not_own() {
 fn workbuddy_prompts_project_to_user_memory_md() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let prompt: Prompt = serde_json::from_value(json!({
         "id": "p", "name": "Rules", "content": "be brief", "enabled": true
@@ -303,6 +317,7 @@ fn read_mcp() -> Value {
 fn workbuddy_mcp_projects_managed_servers_and_keeps_user_entries() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
     let state = create_test_state().unwrap();
     let dir = ensure_test_home().join(".workbuddy");
     fs::create_dir_all(&dir).unwrap();
@@ -363,4 +378,27 @@ fn workbuddy_mcp_projects_managed_servers_and_keeps_user_entries() {
     assert!(doc["mcpServers"].get("fetch").is_none());
     assert!(doc["mcpServers"].get("mine").is_some());
     assert!(doc["mcpServers"].get("paused").is_some());
+}
+
+#[test]
+fn workbuddy_global_edition_writes_to_workbuddy_ai_directory() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    select_edition(WorkBuddyEdition::Global);
+    let state = create_test_state().unwrap();
+
+    ProviderService::add(
+        &state,
+        AppType::WorkBuddy,
+        provider("ds", "deepseek-chat"),
+        true,
+    )
+    .unwrap();
+
+    let ai_models = ensure_test_home().join(".workbuddy-ai/models.json");
+    let cn_models = ensure_test_home().join(".workbuddy/models.json");
+    assert!(ai_models.exists());
+    assert!(!cn_models.exists());
+    let doc: Value = serde_json::from_str(&fs::read_to_string(ai_models).unwrap()).unwrap();
+    assert_eq!(doc["models"][0]["id"], "deepseek-chat");
 }

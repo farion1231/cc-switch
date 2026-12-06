@@ -1108,6 +1108,35 @@ pub async fn list_tool_installations(
         .collect()
 }
 
+/// 轻量判断指定命令行工具是否安装在本机（或配置的 WSL 发行版里），只看可执行文件是否存在，不联网查最新版本。
+pub(crate) fn is_tool_installed_locally(tool: &str) -> bool {
+    if known_tool(tool).is_none() {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(distro) = wsl_distro_for_tool(tool) {
+        if !is_valid_wsl_distro_name(&distro) {
+            return false;
+        }
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let payload = format!("command -v {} >/dev/null 2>&1", tool_executable(tool));
+        let shell_cmd = wsl_auto_shell_command(&payload, None);
+        let mut cmd = Command::new("wsl.exe");
+        cmd.args(["-d", &distro, "--", "sh", "-c", &shell_cmd])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let Ok(child) = cmd.spawn() else {
+            return false;
+        };
+        let deadline = CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5)));
+        return wait_child_output(child, deadline).is_ok_and(|output| output.status.success());
+    }
+    !tool_discovery::list_tool_install_locations(tool).is_empty()
+}
+
 /// 这个工具的配置目录是不是指向 WSL（只有 Windows 上会是）。
 pub(crate) fn tool_runs_in_wsl(tool: &str) -> bool {
     #[cfg(target_os = "windows")]

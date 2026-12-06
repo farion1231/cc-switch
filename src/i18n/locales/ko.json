@@ -559,7 +559,7 @@
     "tabAdvanced": "고급",
     "tabProxy": "라우팅",
     "authCenter": {
-      "description": "GitHub Copilot, ChatGPT 및 xAI 구독을 공급자로 사용할 수 있습니다. 자격 증명은 라우팅 서비스가 주입하므로 관련 공급자는 라우팅 모드에서 사용해야 합니다(Codex 공식 로그인 연결 제외). Antigravity 계정은 agy의 공식 로그인을 전환하는 데 사용합니다. Qoder 계정은 앱 페이지에서 선택한 에디션의 Qoder CLI 공식 로그인을 전환합니다.",
+      "description": "설치된 앱의 공식 로그인과 계정 전환을 한곳에서 관리합니다. GitHub Copilot, ChatGPT, xAI 구독 자격 증명은 라우팅 서비스가 주입하므로 해당 공급자는 라우팅 모드에서 사용해야 합니다(Codex 공식 로그인 연결 제외).",
       "beta": "베타"
     },
     "advanced": {
@@ -5418,7 +5418,7 @@
       "reauthNote": "로그인이 만료되어 전환할 수 없습니다",
       "addedOn": "{{date}}에 추가됨",
       "statusLoadFailed": "Antigravity 계정을 읽을 수 없습니다. 다시 시도하세요.",
-      "empty": "Antigravity 계정이 아직 없습니다. '계정 추가'를 눌러 agy에서 로그인하거나, Antigravity에 로그인된 계정을 가져올 수 있습니다.",
+      "empty": "Antigravity 계정이 아직 없습니다. '계정 추가'를 눌러 로그인하거나 Antigravity에 현재 로그인된 계정을 가져오세요.",
       "uncollected": "Antigravity가 현재 {{login}}(으)로 로그인되어 있으며, 아직 여기에 가져오지 않았습니다.",
       "importCurrent": "현재 계정 가져오기",
       "imported": "{{login}}을(를) 가져왔습니다.",
@@ -5484,7 +5484,7 @@
         "personal": "개인",
         "_raw": "{{plan}}"
       },
-      "importNow": "추가",
+      "importNow": "현재 계정 추가",
       "removeNote": "CC Switch의 스냅샷만 삭제하며 WorkBuddy는 로그인 상태로 유지됩니다.",
       "localOnly": "로그인 정보가 이 기기에 연결되어 있으므로 스냅샷은 이 컴퓨터에서만 사용할 수 있으며 클라우드로 동기화되지 않습니다. 다른 컴퓨터에서는 계정을 다시 추가해야 합니다.",
       "runningTitle": "WorkBuddy가 실행 중입니다",
@@ -5493,12 +5493,16 @@
       "unrecognizedBody": "로그인 파일 형식이 변경되었을 수 있어 현재 계정을 아직 추가할 수 없습니다. 공급자 목록에서 다른 계정으로 전환하기 전에 현재 로그인 파일을 원본 그대로 임시 보관합니다.",
       "notImportedTitle": "WorkBuddy가 현재 {{login}}(으)로 로그인되어 있으며, 아직 여기에 추가되지 않았습니다.",
       "alreadyTitle": "현재 계정은 이미 목록에 있습니다(스냅샷 업데이트됨)",
-      "alreadyBody": "다른 계정을 추가하려면 WorkBuddy를 완전히 종료한 다음 ‘다른 계정으로 로그인’을 클릭하세요. CC Switch는 이 컴퓨터에서 WorkBuddy의 로그인 화면을 표시하도록 준비하며, 서버에서는 현재 계정의 로그인 상태를 유지합니다. WorkBuddy에서 다른 계정으로 로그인한 다음 이곳으로 돌아와 ‘계정 추가’를 클릭하세요.",
+      "alreadyBody": "다른 계정을 추가하려면 WorkBuddy를 완전히 종료한 다음 ‘다른 계정으로 로그인’을 클릭하세요(CC Switch는 이 컴퓨터에서 WorkBuddy의 로그인 화면만 열며 서버에서는 현재 계정을 로그아웃하지 않습니다). WorkBuddy에서 다른 계정으로 로그인하면 계정 목록에 자동으로 나타납니다.",
       "signedOutTitle": "WorkBuddy에 로그인되어 있지 않습니다",
       "signedOutBody": "WorkBuddy에서 로그인한 다음 돌아와 ‘계정 추가’를 클릭하세요.",
       "prepareNewLogin": "다른 계정으로 로그인",
       "preparedNewLogin": "현재 계정을 저장했습니다. WorkBuddy가 실행되면 로그인 화면이 표시됩니다. 다른 계정으로 로그인하면 해당 계정이 목록에 자동으로 추가됩니다.",
-      "openApp": "WorkBuddy 열기"
+      "openApp": "WorkBuddy 열기",
+      "edition": "WorkBuddy 에디션",
+      "globalEdition": "글로벌",
+      "chinaEdition": "중국",
+      "openAppNamed": "{{app}} 열기"
     },
     "claude": {
       "pasteSubmitted": "제출되었습니다. 로그인을 완료하는 중…",
@@ -5522,7 +5526,8 @@
     "autoQuota": {
       "title": "할당량 자동 조회",
       "description": "끄면 새로고침을 클릭할 때만 공식 계정 할당량을 조회합니다. 인증 센터 열기, 카드 예약 새로고침 및 트레이 아이콘 마우스오버 시에는 조회하지 않습니다."
-    }
+    },
+    "noInstalledApps": "계정 관리를 지원하는 설치된 앱이 없습니다."
   },
   "kimi": {
     "oauth": {
@@ -5765,13 +5770,12 @@
     "deleteCurrentAccountConfirm": "현재 계정 “{{name}}”을(를) CC Switch에서 제거할까요? CC Switch가 저장한 로그인 정보만 삭제되며 Qoder는 이 계정으로 로그인된 상태를 유지합니다. 다른 계정과 공급자 구성은 유지됩니다.",
     "deleteSessionHint": "세션 상태와 기록을 일치시키려면 Qoder CLI에서 세션을 삭제하세요.",
     "edition": "Qoder 에디션",
-    "editionHint": "{{edition}} 계정을 관리하는 중입니다. 에디션은 앱 페이지에서 전환하세요.",
+    "editionHint": "에디션: {{edition}}",
     "globalEdition": "글로벌판",
     "invalidProviderId": "영문자나 숫자로 시작하고 영문자, 숫자, 점, 밑줄, 하이픈만 사용하세요. 예약된 이름은 사용할 수 없습니다.",
     "loggedInAs": "{{name}}(으)로 로그인됨",
     "loginBrowserFailed": "브라우저를 열지 못했습니다. 아래 버튼으로 다시 시도하세요.",
     "loginDescription": "Qoder 공식 계정을 각자의 로그인 정보와 함께 CC Switch에 여러 개 저장하고, 계정을 선택해 Qoder CLI 로그인을 전환하세요.",
-    "loginInstallRequired": "앱 페이지에서 이 에디션의 Qoder CLI를 설치한 뒤 계정 상태를 새로 고치세요.",
     "loginNotConfirmed": "Qoder 로그인을 확인하지 못했습니다. 다시 시도하세요.",
     "loginOpenBrowser": "로그인 페이지 열기",
     "loginWaiting": "브라우저 인증을 기다리는 중…",

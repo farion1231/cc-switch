@@ -51,6 +51,7 @@ import type { VisibleApps } from "@/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { useSettings } from "@/hooks/useSettings";
 import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
+import { workbuddyEdition, type WorkBuddyEdition } from "@/config/workbuddy";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { isUpdateAvailable } from "@/lib/version";
 import { cn } from "@/lib/utils";
@@ -247,6 +248,42 @@ export function AppsPage() {
       />
     </div>
   );
+  // WorkBuddy 的国内版 / 国际版也是同一个应用入口，这里按设置选的那个版本
+  const wbEdition = workbuddyEdition(settings, i18n.language);
+  const [savingWorkbuddyEdition, setSavingWorkbuddyEdition] = useState(false);
+  const changeWorkbuddyEdition = async (next: WorkBuddyEdition) => {
+    if (!settings || savingWorkbuddyEdition || next === wbEdition) return;
+    const previous = settings.workbuddyEdition;
+    setSavingWorkbuddyEdition(true);
+    updateSettings({ workbuddyEdition: next });
+    try {
+      await autoSaveSettings({ workbuddyEdition: next });
+    } catch {
+      updateSettings({ workbuddyEdition: previous });
+    } finally {
+      setSavingWorkbuddyEdition(false);
+    }
+  };
+  const workbuddyEditionSubRow = (
+    <div className="ms-9 mt-2">
+      <SegmentedControl
+        size="sm"
+        aria-label={t("authCenter.workbuddy.edition")}
+        className="w-[260px] max-w-full [&>button]:flex-1"
+        value={wbEdition}
+        onValueChange={(next) => void changeWorkbuddyEdition(next)}
+        items={(["global", "cn"] as const).map((value) => ({
+          value,
+          label: t(
+            value === "cn"
+              ? "authCenter.workbuddy.chinaEdition"
+              : "authCenter.workbuddy.globalEdition",
+          ),
+          disabled: !settings || savingWorkbuddyEdition,
+        }))}
+      />
+    </div>
+  );
   const tableRef = useRef<HTMLDivElement>(null);
   const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
     queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
@@ -255,7 +292,7 @@ export function AppsPage() {
   });
   const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
     useQuery({
-      queryKey: ["config-status", "workbuddy"],
+      queryKey: ["config-status", "workbuddy", wbEdition],
       queryFn: () => settingsApi.getConfigStatus("workbuddy"),
       staleTime: 30_000,
     });
@@ -549,6 +586,7 @@ export function AppsPage() {
           </span>
         }
         visibility={visibilitySwitch("workbuddy")}
+        subRow={workbuddyEditionSubRow}
       />
     ) : row.kind === "desktop" ? (
       <AppRow
