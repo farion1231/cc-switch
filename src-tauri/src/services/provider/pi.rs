@@ -89,9 +89,9 @@ pub(super) fn update_usage_script(
     id: &str,
     script: UsageScript,
 ) -> Result<bool, AppError> {
-    if !matches!(app_type, AppType::Pi | AppType::Omp) {
+    if !matches!(app_type, AppType::Pi | AppType::Omp | AppType::OmoNative) {
         return Err(AppError::InvalidInput(
-            "Usage metadata updates only support Pi and Omp".into(),
+            "Usage metadata updates only support Pi-family apps".into(),
         ));
     }
     let _guard =

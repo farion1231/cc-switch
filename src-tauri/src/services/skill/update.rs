@@ -607,6 +607,7 @@ impl SkillService {
                     | AppType::Kimi
                     | AppType::Dsh
                     | AppType::Omp
+                    | AppType::OmoNative
                     | AppType::Copilot
                     | AppType::WorkBuddy
                     | AppType::Codebuddy

@@ -239,6 +239,11 @@ pub async fn open_provider_terminal(
                 }
             }
         }
+        AppType::OmoNative => {
+            return Err(
+                "OmO Native providers are managed by their native files. Run `omo` in your terminal to start the CLI.".to_string(),
+            );
+        }
         _ => {
             let env_vars = extract_env_vars_from_config(&provider.settings_config, &app_type);
             claude_terminal_launch(&env_vars, &providerId, &provider.name, &Default::default())?

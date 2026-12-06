@@ -23,6 +23,7 @@ pub(crate) mod grok_direct;
 mod grok_editor;
 pub(crate) mod icon;
 mod live;
+mod omo_native;
 mod omp;
 #[cfg(test)]
 mod opencode_tests;
@@ -55,6 +56,10 @@ pub fn import_pi_providers_from_live(state: &AppState) -> Result<usize, AppError
 
 pub fn import_omp_providers_from_live(state: &AppState) -> Result<usize, AppError> {
     omp::import_from_live(state)
+}
+
+pub fn import_omo_native_providers_from_live(state: &AppState) -> Result<usize, AppError> {
+    omo_native::import_from_live(state)
 }
 
 pub(crate) use claude_editor::{switch_drops as claude_switch_drops, SwitchDrops};
@@ -6046,6 +6051,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::list(state);
         }
+        if app_type == AppType::OmoNative {
+            return omo_native::list(state);
+        }
         if app_type == AppType::Copilot {
             return Self::list_copilot(state);
         }
@@ -6347,6 +6355,9 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::add(state, provider, add_to_live);
+        }
+        if app_type == AppType::OmoNative {
+            return omo_native::add(state, provider, add_to_live);
         }
 
         let mut provider = provider;
@@ -6976,6 +6987,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::update(state, original_id, provider);
         }
+        if app_type == AppType::OmoNative {
+            return omo_native::update(state, original_id, provider);
+        }
 
         if app_type == AppType::Qoder {
             return qoder::update(state, original_id, provider);
@@ -7342,6 +7356,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::delete(state, id);
         }
+        if app_type == AppType::OmoNative {
+            return omo_native::delete(state, id);
+        }
         if app_type == AppType::Qoder {
             return qoder::delete(state, id);
         }
@@ -7555,6 +7572,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::remove(state, id);
         }
+        if app_type == AppType::OmoNative {
+            return omo_native::remove(state, id);
+        }
         if app_type == AppType::Qoder {
             return qoder::remove(state, id);
         }
@@ -7706,6 +7726,9 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::enable(state, id);
+        }
+        if app_type == AppType::OmoNative {
+            return omo_native::enable(state, id);
         }
         if app_type == AppType::Qoder {
             return qoder::switch(state, id);
@@ -8209,6 +8232,7 @@ impl ProviderService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Omp
+            | AppType::OmoNative
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
@@ -8236,6 +8260,7 @@ impl ProviderService {
             | AppType::Dsh
             | AppType::Agy
             | AppType::Omp
+            | AppType::OmoNative
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
@@ -9042,6 +9067,12 @@ impl ProviderService {
             }
             AppType::Omp => {
                 crate::omp_config::validate_provider(&provider.id, &provider.settings_config)?;
+            }
+            AppType::OmoNative => {
+                crate::omo_native_config::validate_provider_node(
+                    &provider.id,
+                    &provider.settings_config,
+                )?;
             }
             AppType::ZCode => {
                 if !provider.settings_config.is_object() {

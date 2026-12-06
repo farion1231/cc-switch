@@ -30,6 +30,7 @@ pub(crate) fn provider_exists_in_live_config(
         AppType::Hermes => crate::hermes_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
         AppType::Pi => crate::pi_config::pi_provider_exists(provider_id),
+        AppType::OmoNative => crate::omo_native_config::omo_native_provider_exists(provider_id),
         AppType::Dsh => {
             crate::dsh_config::get_providers().map(|providers| providers.contains_key(provider_id))
         }
@@ -79,6 +80,7 @@ pub(crate) fn remove_provider_from_live(
         | AppType::Gemini
         | AppType::GrokBuild
         | AppType::Pi
+        | AppType::OmoNative
         | AppType::Kimi
         | AppType::Dsh
         | AppType::Agy
@@ -355,6 +357,7 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::OpenClaw
         | AppType::Hermes
         | AppType::Pi
+        | AppType::OmoNative
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh
@@ -446,6 +449,7 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::ClaudeDesktop
         | AppType::Agy
         | AppType::Omp
+        | AppType::OmoNative
         | AppType::Copilot
         | AppType::WorkBuddy
         | AppType::Codebuddy
@@ -834,6 +838,11 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
                 "Pi providers use the Pi provider service".to_string(),
             ));
         }
+        AppType::OmoNative => {
+            return Err(AppError::InvalidInput(
+                "OmO Native providers use the OmO Native provider service".to_string(),
+            ));
+        }
         AppType::Agy => {
             return Err(AppError::Config(
                 "Antigravity configuration requires the provider switch flow".into(),
@@ -899,6 +908,14 @@ pub(crate) fn sync_additive_app_to_live(
     state: &AppState,
     app_type: &AppType,
 ) -> Result<(), AppError> {
+    if *app_type == AppType::OmoNative {
+        // OmO Native is source-of-truth for its provider catalog. Refresh the
+        // CC Switch catalog from models.json/auth.json instead of trying to
+        // write a generic additive snapshot back to OmO's files.
+        crate::services::provider::import_omo_native_providers_from_live(state)?;
+        return Ok(());
+    }
+
     let providers = sync_all_providers_to_live(state, app_type);
 
     // 本函数语义是"把这个应用同步到 live"，MCP 重投影也只针对该应用；
@@ -1044,6 +1061,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
         if matches!(
             app_type,
             AppType::Pi
+                | AppType::OmoNative
                 | AppType::Mcode
                 | AppType::Kimi
                 | AppType::Dsh
@@ -1218,6 +1236,9 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
         AppType::Pi => Err(AppError::InvalidInput(
             "Pi providers are read from Pi's native models file".to_string(),
         )),
+        AppType::OmoNative => Err(AppError::InvalidInput(
+            "OmO Native providers are read from OmO Native's models.json file".to_string(),
+        )),
         AppType::Agy => crate::agy_config::read_live_settings(),
         AppType::Omp => Err(AppError::InvalidInput(
             "Oh My Pi providers are read from Oh My Pi's native models file".to_string(),
@@ -1362,6 +1383,7 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         | AppType::OpenClaw
         | AppType::Hermes
         | AppType::Pi
+        | AppType::OmoNative
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh
