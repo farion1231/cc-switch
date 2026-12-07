@@ -753,11 +753,41 @@ fn read_gateway_settings() -> Result<Option<Value>, AppError> {
 
 /// `config.json` 现在开着网关（启用的是第三方卡）：这时直接跑 `agy` 走的是网关，不是官方登录。
 pub(crate) fn live_gateway_enabled() -> bool {
-    fs::read(gateway_config_path())
+    gateway_enabled_in(&gateway_config_path())
+}
+
+/// 文件里开着网关；没有文件、读不了或解析不了都算没开。
+fn gateway_enabled_in(path: &Path) -> bool {
+    fs::read(path)
         .ok()
         .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
         .and_then(|doc| doc.pointer("/gateway/enabled").and_then(Value::as_bool))
         .unwrap_or(false)
+}
+
+/// 管理员下发的系统级配置，普通用户改不了。Antigravity 逐字段合并几处设置，这个文件优先级最高：
+/// <https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/deploy-enterprise-gateway>
+fn admin_settings_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/Library/Application Support/Antigravity/admin_settings.json")
+    } else if cfg!(windows) {
+        std::env::var_os("ProgramData")
+            .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)
+            .join("Antigravity")
+            .join("admin_settings.json")
+    } else {
+        PathBuf::from("/etc/antigravity/admin_settings.json")
+    }
+}
+
+/// 系统级配置开着网关时返回它的路径：这时切换供应商、换回 Google 登录都会被它压过。只读，
+/// 只给界面提示用。配置目录在 WSL 里时 agy 读的是 WSL 那边的系统级文件，本机这份不相干。
+pub fn admin_gateway_path() -> Option<PathBuf> {
+    if crate::config::is_wsl_path(&agy_root_dir()) {
+        return None;
+    }
+    let path = admin_settings_path();
+    gateway_enabled_in(&path).then_some(path)
 }
 
 /// 行里有 Key：第三方网关卡（从 live 导入时据此定分类）。
@@ -1520,6 +1550,34 @@ mod tests {
                 PathBuf::from("/home/me/.gemini/bin")
             ]
         );
+    }
+
+    #[test]
+    fn only_a_readable_enabled_gateway_counts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("admin_settings.json");
+        assert!(!gateway_enabled_in(&path));
+        for (content, enabled) in [
+            (
+                r#"{"gateway":{"enabled":true,"url":"https://a.example"}}"#,
+                true,
+            ),
+            (r#"{"gateway":{"enabled":true}}"#, true),
+            (
+                r#"{"gateway":{"enabled":false,"url":"https://a.example"}}"#,
+                false,
+            ),
+            (r#"{"gateway":{"url":"https://a.example"}}"#, false),
+            (r#"{"gateway":{"enabled":"true"}}"#, false),
+            (r#"{"models":{"list":[]}}"#, false),
+            (r#"{"gateway":{"enabled":true}"#, false),
+            ("", false),
+        ] {
+            fs::write(&path, content).unwrap();
+            assert_eq!(gateway_enabled_in(&path), enabled, "{content}");
+        }
+        // 读不了（这里是目录）也不报错。
+        assert!(!gateway_enabled_in(tmp.path()));
     }
 
     fn patched(patch: &JsonPatch, before: &str) -> Value {

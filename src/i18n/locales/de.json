@@ -4658,7 +4658,9 @@
       "officialLoginPaused": "Offizielle Codex-Anmeldung pausiert",
       "officialLoginPausedBody": "Offizielle Modelle können nicht verwendet werden, und Ihre vorhandenen Threads unter „Projekte“ in der Codex-Seitenleiste sind vorerst ausgeblendet. Sobald das offizielle Kontingent wieder verfügbar ist, klicken Sie auf „Offizielle Anmeldung fortsetzen“ und beenden Sie Codex vollständig und öffnen es neu.",
       "resumeOfficialLogin": "Offizielle Anmeldung fortsetzen",
-      "attachFailed": "{{mode}} konnte sich beim letzten Mal nicht wieder verbinden, daher ist {{app}} auf Direkt zurückgegangen."
+      "attachFailed": "{{mode}} konnte sich beim letzten Mal nicht wieder verbinden, daher ist {{app}} auf Direkt zurückgegangen.",
+      "agyAdminGateway": "Eine systemweite Antigravity-Konfiguration überschreibt die Einstellungen von CC Switch.",
+      "agyAdminGatewayBody": "In {{path}} ist ein Gateway aktiviert. Antigravity verwendet vorrangig die URL, den API-Schlüssel, die Modelle und weitere Einstellungen aus dieser Datei. Ein Anbieterwechsel hier oder die Rückkehr zur Google-Anmeldung bleibt daher möglicherweise wirkungslos. CC Switch ändert die Datei nicht. Wurde sie von Ihrem Unternehmen bereitgestellt, wenden Sie sich an Ihren Administrator. Haben Sie sie selbst angelegt, benennen Sie sie um oder löschen Sie sie (Administratorrechte erforderlich) und starten Sie Antigravity neu."
     },
     "toast": {
       "enteredRoute": "{{app}} läuft jetzt über Routing → {{provider}}.",

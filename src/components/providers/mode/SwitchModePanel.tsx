@@ -4,7 +4,7 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { cn } from "@/lib/utils";
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import type { Provider } from "@/types";
 import type { AppMode, StartupAttachFailure } from "@/types/proxy";
@@ -151,6 +151,12 @@ export function SwitchModePanel({
   const adoptCatalog = useAdoptCodexStackCatalog();
   const modeActions = useModeActions(app);
   const desktopMessages = useDesktopConfigMessages(app === "claude-desktop");
+  const { data: agyAdminGatewayPath } = useQuery({
+    queryKey: ["agyAdminGatewayPath"],
+    queryFn: () => settingsApi.getAgyAdminGatewayPath(),
+    refetchInterval: 5000,
+    enabled: app === "agy",
+  });
 
   const [dialog, setDialog] = useState<ModeDialogState | null>(null);
   const [routeSettingsOpen, setRouteSettingsOpen] = useState(false);
@@ -417,6 +423,20 @@ export function SwitchModePanel({
             {message}
           </span>
         ))}
+      </Notice>,
+    );
+  }
+  // 管理员下发的系统级配置优先于 CC Switch 写的文件，直连、路由、聚合和 Google 登录都受影响
+  if (app === "agy" && agyAdminGatewayPath) {
+    notices.push(
+      <Notice
+        key="agyAdminGateway"
+        tone="warning"
+        title={t("mode.notice.agyAdminGateway")}
+      >
+        <span className="block break-words">
+          {t("mode.notice.agyAdminGatewayBody", { path: agyAdminGatewayPath })}
+        </span>
       </Notice>,
     );
   }

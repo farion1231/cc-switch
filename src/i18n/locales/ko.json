@@ -4658,7 +4658,9 @@
       "officialLoginPaused": "Codex 공식 로그인 사용이 일시 중지되었습니다",
       "officialLoginPausedBody": "공식 모델을 사용할 수 없으며, Codex 사이드바의 ‘프로젝트’에 있던 기존 대화가 일시적으로 숨겨져 있습니다. 공식 할당량이 복구되면 ‘공식 로그인 사용 재개’를 누른 다음 Codex를 완전히 종료하고 다시 실행하세요.",
       "resumeOfficialLogin": "공식 로그인 사용 재개",
-      "attachFailed": "이전에 {{mode}} 모드에 다시 연결하지 못하여 {{app}}을(를) 직접 연결로 되돌렸습니다."
+      "attachFailed": "이전에 {{mode}} 모드에 다시 연결하지 못하여 {{app}}을(를) 직접 연결로 되돌렸습니다.",
+      "agyAdminGateway": "시스템 전체에 적용되는 Antigravity 설정이 CC Switch 설정을 덮어씁니다.",
+      "agyAdminGatewayBody": "{{path}}에 게이트웨이가 켜져 있습니다. Antigravity는 이 파일의 URL, 키, 모델 등의 설정을 우선 사용하므로 여기서 공급자를 전환하거나 Google 로그인으로 되돌려도 적용되지 않을 수 있습니다. CC Switch는 이 파일을 변경하지 않습니다. 회사에서 배포한 파일이라면 관리자에게 문의하세요. 직접 추가한 파일이라면 이름을 바꾸거나 삭제한 다음(관리자 권한 필요) Antigravity를 다시 시작하세요."
     },
     "toast": {
       "enteredRoute": "{{app}}에서 라우팅을 시작했습니다 → {{provider}}",

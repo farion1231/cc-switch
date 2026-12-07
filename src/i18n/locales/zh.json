@@ -4658,7 +4658,9 @@
       "officialLoginPaused": "Codex 已暂停使用官方登录",
       "officialLoginPausedBody": "官方模型发不出去，Codex 侧栏「项目」里原来的会话暂时看不到。官方额度恢复后点「恢复官方登录」，再彻底退出并重新打开 Codex。",
       "resumeOfficialLogin": "恢复官方登录",
-      "attachFailed": "上次的{{mode}}模式没能接上，{{app}} 已回到直连。"
+      "attachFailed": "上次的{{mode}}模式没能接上，{{app}} 已回到直连。",
+      "agyAdminGateway": "系统里另有一份 Antigravity 配置，会覆盖 CC Switch 的设置。",
+      "agyAdminGatewayBody": "{{path}} 里启用了网关。Antigravity 优先使用这个文件里的地址、Key 和模型等设置，在这里切换供应商或换回 Google 登录可能不生效。CC Switch 不会改动它：如果是公司下发的，请联系管理员；如果是你自己添加的，把它改名或删除（需要管理员权限），再重启 Antigravity。"
     },
     "toast": {
       "enteredRoute": "{{app}} 已开始路由 → {{provider}}。",

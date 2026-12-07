@@ -4658,7 +4658,9 @@
       "officialLoginPaused": "Codex official login is paused",
       "officialLoginPausedBody": "Official models can't be used, and your existing threads under Projects in the Codex sidebar are hidden for now. Once the official quota is back, click “Resume official login”, then fully quit and reopen Codex.",
       "resumeOfficialLogin": "Resume official login",
-      "attachFailed": "{{mode}} couldn't reconnect last time, so {{app}} went back to direct."
+      "attachFailed": "{{mode}} couldn't reconnect last time, so {{app}} went back to direct.",
+      "agyAdminGateway": "A system-wide Antigravity config overrides CC Switch's settings.",
+      "agyAdminGatewayBody": "{{path}} has a gateway turned on. Antigravity uses the URL, key, models and other settings in that file first, so switching providers here or going back to Google sign-in may have no effect. CC Switch won't change the file. If your company deployed it, contact your administrator. If you added it yourself, rename or delete it (requires administrator rights), then restart Antigravity."
     },
     "toast": {
       "enteredRoute": "{{app}} is now routing → {{provider}}.",
