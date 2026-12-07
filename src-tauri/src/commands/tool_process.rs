@@ -226,7 +226,7 @@ pub(crate) fn run_detected_tool_command_with_timeout(
     // enumeration runs `--version` for every candidate and belongs to diagnostics.
     #[cfg(target_os = "windows")]
     {
-        let tool_path = locate_default_tool(tool, deadline)?;
+        let tool_path = locate_tool_to_run(tool, deadline)?;
         let dir = tool_path
             .parent()
             .ok_or_else(|| format!("Invalid {tool} executable path"))?;
@@ -272,7 +272,30 @@ pub(crate) fn locate_detected_tool(tool: &str, timeout: std::time::Duration) -> 
     if wsl_distro_for_tool(tool).is_some() {
         return Ok(());
     }
-    locate_default_tool(tool, CommandDeadline::from_timeout(Some(timeout))).map(|_| ())
+    let deadline = CommandDeadline::from_timeout(Some(timeout));
+    #[cfg(target_os = "windows")]
+    let located = locate_tool_to_run(tool, deadline);
+    #[cfg(not(target_os = "windows"))]
+    let located = locate_default_tool(tool, deadline);
+    located.map(|_| ())
+}
+
+/// 同 [`locate_default_tool`]，只是 Claude Code 没有独立安装时退到 Claude 桌面版自带的
+/// `claude.exe`（#10352）。`claude` 走到这里的只有插件页，插件在 `~/.claude` 里，桌面版和
+/// 独立 CLI 共用。不放进 `locate_default_tool`：账号登录、查额度也用它，那些不该拿桌面版的
+/// 文件去跑；应用页的检测、升级、卸载同样只管独立安装的 CLI（#8468）。
+#[cfg(target_os = "windows")]
+fn locate_tool_to_run(
+    tool: &str,
+    deadline: Option<CommandDeadline>,
+) -> Result<std::path::PathBuf, String> {
+    locate_default_tool(tool, deadline).or_else(|error| {
+        if tool == "claude" && error == "claude is not installed" {
+            crate::claude_desktop_config::bundled_claude_code_cli().ok_or(error)
+        } else {
+            Err(error)
+        }
+    })
 }
 
 /// 构造运行本机工具默认入口的命令（定位规则和 PATH 补全同 [`run_detected_tool_command_with_timeout`]），
