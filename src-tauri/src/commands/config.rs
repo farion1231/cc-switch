@@ -161,6 +161,19 @@ pub async fn get_config_status(
     }
 }
 
+/// 本机有没有装这个桌面应用（只查应用本体，不看配置文件）。
+#[tauri::command]
+pub async fn is_desktop_app_installed(app: String) -> Result<bool, String> {
+    let product_name = match AppType::from_str(&app)? {
+        AppType::WorkBuddy => "WorkBuddy",
+        AppType::ZCode => "ZCode",
+        other => return Err(format!("{} 不支持桌面应用检测", other.as_str())),
+    };
+    tokio::task::spawn_blocking(move || crate::desktop_app::is_installed(product_name))
+        .await
+        .map_err(|e| format!("检测 {product_name} 失败: {e}"))
+}
+
 #[tauri::command]
 pub async fn get_agy_desktop_status() -> Result<crate::agy_config::AgyDesktopStatus, String> {
     tokio::task::spawn_blocking(crate::agy_config::desktop_status)

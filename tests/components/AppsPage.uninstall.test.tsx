@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
     exists: true,
     path: "/home/me/.workbuddy",
   })),
+  isDesktopAppInstalled: vi.fn(async () => true),
   getAgyDesktopStatus: vi.fn(async () => ({
     supported: true,
     installed: false,

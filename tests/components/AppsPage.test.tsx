@@ -25,10 +25,11 @@ import {
 
 const mocks = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
-  getConfigStatus: vi.fn(async () => ({
+  getConfigStatus: vi.fn(async (_app?: string) => ({
     exists: true,
     path: "/home/me/.workbuddy",
   })),
+  isDesktopAppInstalled: vi.fn(async () => true),
   getAgyDesktopStatus: vi.fn(async () => ({
     supported: true,
     installed: false,
@@ -196,6 +197,37 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     await renderApps();
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["claude-desktop"]);
   });
+
+  it.each([
+    ["zcode", "ZCode"],
+    ["workbuddy", "WorkBuddy"],
+  ])(
+    "groups %s as installed when the app is there but was never opened",
+    async (app, name) => {
+      mocks.getConfigStatus.mockImplementation(async (id?: string) => ({
+        exists: id !== app,
+        path: "",
+      }));
+      await renderApps();
+      expect(rowApps("appsPage.sectionInstalled")).toContain(app);
+      expect(
+        card(name).getByText("appsPage.desktopNotConnected"),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each(["zcode", "workbuddy"])(
+    "puts %s under not installed only when neither the app nor its config is found",
+    async (app) => {
+      mocks.isDesktopAppInstalled.mockResolvedValue(false);
+      mocks.getConfigStatus.mockImplementation(async (id?: string) => ({
+        exists: id !== app,
+        path: "",
+      }));
+      await renderApps();
+      expect(rowApps("appsPage.sectionNotInstalled")).toEqual([app]);
+    },
+  );
 
   it("orders rows by the saved app order within each section", async () => {
     missing.add("codex").add("hermes");

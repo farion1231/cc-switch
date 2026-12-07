@@ -19,6 +19,7 @@ mod copilot_config;
 mod copilot_vscode;
 mod database;
 mod deeplink;
+mod desktop_app;
 mod dsh_config;
 mod error;
 #[cfg(test)]
@@ -1616,6 +1617,7 @@ pub fn run() {
             commands::ensure_claude_desktop_official_provider,
             commands::ensure_grokbuild_official_provider,
             commands::get_config_status,
+            commands::is_desktop_app_installed,
             commands::get_config_dir,
             commands::open_config_folder,
             commands::pick_directory,
