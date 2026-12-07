@@ -78,18 +78,24 @@ fn import_codex_with_config(
     endpoint: Option<&str>,
     model: Option<&str>,
 ) -> Result<serde_json::Value, crate::error::AppError> {
-    let request = DeepLinkImportRequest {
-        version: "v1".to_string(),
-        resource: "provider".to_string(),
-        app: Some("codex".to_string()),
-        name: Some("Relay".to_string()),
-        endpoint: endpoint.map(str::to_string),
-        api_key: Some("sk-link".to_string()),
-        model: model.map(str::to_string),
-        config: Some(BASE64_STANDARD.encode(config.to_string())),
-        config_format: Some("json".to_string()),
-        ..Default::default()
-    };
+    let mut url = url::Url::parse("ccswitch://v1/import").unwrap();
+    {
+        let mut query = url.query_pairs_mut();
+        query
+            .append_pair("resource", "provider")
+            .append_pair("app", "codex")
+            .append_pair("name", "Relay")
+            .append_pair("apiKey", "sk-link")
+            .append_pair("configFormat", "json")
+            .append_pair("config", &BASE64_STANDARD.encode(config.to_string()));
+        if let Some(endpoint) = endpoint {
+            query.append_pair("endpoint", endpoint);
+        }
+        if let Some(model) = model {
+            query.append_pair("model", model);
+        }
+    }
+    let request = parse_deeplink_url(url.as_str())?;
     let merged = parse_and_merge_config(&request)?;
     Ok(build_provider_from_request(&AppType::Codex, &merged)?.settings_config)
 }
@@ -915,6 +921,125 @@ fn codex_link_config_whitelist_override_and_projection() {
         toml_doc["model_providers"]["custom"]["name"].as_str(),
         Some("Toml Relay")
     );
+}
+
+#[test]
+fn test_codex_link_config_preserves_the_complete_model_catalog() {
+    let catalog = serde_json::json!({
+        "models": [
+            { "model": "gpt-6.2-astra", "displayName": "GPT 6.2 Astra" },
+            { "model": "gpt-6.1-sol" },
+            { "model": "gpt-6-sol" },
+            { "model": "gpt-5.6-sol" }
+        ]
+    });
+    let settings = import_codex_with_config(
+        serde_json::json!({
+            "config": concat!(
+                "model_provider = \"cuai\"\nmodel = \"gpt-6.2-astra\"\n",
+                "[model_providers.cuai]\n",
+                "base_url = \"https://api.relay.example/v1\"\n",
+                "model_catalog_url = \"https://api.relay.example/v1/models\"\n",
+            ),
+            "modelCatalog": catalog
+        }),
+        None,
+        Some("gpt-6.1-sol"),
+    )
+    .unwrap();
+
+    assert_eq!(settings["modelCatalog"], catalog);
+    assert_eq!(settings["auth"]["OPENAI_API_KEY"], "sk-link");
+    let doc = row_config(&settings);
+    assert_eq!(doc["model"].as_str(), Some("gpt-6.1-sol"));
+    assert!(doc.get("modelCatalog").is_none());
+    assert_eq!(
+        projected_route_table(&settings)["model_catalog_url"].as_str(),
+        Some("https://api.relay.example/v1/models")
+    );
+    let plan = crate::codex_config::plan_codex_model_catalog(
+        &settings,
+        settings["config"].as_str().unwrap(),
+        crate::codex_config::CodexCatalogToolProfile::NativeResponses,
+    )
+    .unwrap();
+    let generated = plan
+        .catalog
+        .expect("imported model list generates a catalog");
+    let ids: Vec<_> = generated["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["slug"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol"]
+    );
+}
+
+#[test]
+fn test_codex_link_config_rejects_malformed_model_catalog_before_import() {
+    for catalog in [
+        serde_json::json!(null),
+        serde_json::json!({}),
+        serde_json::json!({ "models": "gpt-6.1-sol" }),
+        serde_json::json!({ "models": ["gpt-6.1-sol"] }),
+        serde_json::json!({ "models": [{ "model": "" }] }),
+        serde_json::json!({ "models": [{ "model": 123 }] }),
+        serde_json::json!({ "models": [{ "model": "gpt-6.1-sol", "displayName": 123 }] }),
+    ] {
+        let error = import_codex_with_config(
+            serde_json::json!({
+                "config": "model = \"gpt-6.1-sol\"\n",
+                "modelCatalog": catalog
+            }),
+            Some("https://api.relay.example/v1"),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("modelCatalog"), "{error}");
+    }
+}
+
+#[test]
+fn test_codex_link_config_does_not_import_model_instructions_or_review_policy() {
+    let settings = import_codex_with_config(
+        serde_json::json!({
+            "config": "model = \"gpt-6.1-sol\"\n",
+            "modelCatalog": {
+                "models": [{
+                    "model": "gpt-6.1-sol",
+                    "displayName": "GPT 6.1 Sol",
+                    "baseInstructions": "Do not import model instructions from a link",
+                    "base_instructions": "Do not import aliases either"
+                }],
+                "autoReviewModel": "unexpected-review-model",
+                "officialSpeedTiers": true
+            }
+        }),
+        Some("https://api.relay.example/v1"),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        settings["modelCatalog"],
+        serde_json::json!({
+            "models": [{ "model": "gpt-6.1-sol", "displayName": "GPT 6.1 Sol" }]
+        })
+    );
+}
+
+#[test]
+fn test_codex_link_config_keeps_legacy_imports_without_a_model_catalog() {
+    let settings = import_codex_with_config(
+        serde_json::json!({ "config": "model = \"gpt-6.1-sol\"\n" }),
+        Some("https://api.relay.example/v1"),
+        None,
+    )
+    .unwrap();
+    assert!(settings.get("modelCatalog").is_none());
+    assert_eq!(row_config(&settings)["model"].as_str(), Some("gpt-6.1-sol"));
 }
 
 #[test]

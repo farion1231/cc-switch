@@ -62,6 +62,47 @@ pub(super) fn config_text(config: &serde_json::Value) -> Result<Option<String>, 
         .map_err(|e| AppError::InvalidInput(format!("Invalid Codex config: {e}")))
 }
 
+/// 本地模型表只从链接导入模型身份和名称，不收模型指令、审批策略或速度档。
+pub(super) fn model_catalog(
+    config: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, AppError> {
+    let Some(catalog) = config.get("modelCatalog") else {
+        return Ok(None);
+    };
+    let models = catalog
+        .get("models")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| {
+            AppError::InvalidInput("Codex modelCatalog.models must be an array".to_string())
+        })?;
+    let mut imported = Vec::with_capacity(models.len());
+    for (index, entry) in models.iter().enumerate() {
+        let model = entry
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .filter(|model| !model.trim().is_empty())
+            .ok_or_else(|| {
+                AppError::InvalidInput(format!(
+                    "Codex modelCatalog.models[{index}].model must be a non-empty string"
+                ))
+            })?;
+        let mut imported_model = serde_json::json!({ "model": model });
+        if let Some(name) = entry.get("displayName") {
+            let name = name
+                .as_str()
+                .filter(|name| !name.trim().is_empty())
+                .ok_or_else(|| {
+                    AppError::InvalidInput(format!(
+                        "Codex modelCatalog.models[{index}].displayName must be a non-empty string"
+                    ))
+                })?;
+            imported_model["displayName"] = name.into();
+        }
+        imported.push(imported_model);
+    }
+    Ok(Some(serde_json::json!({ "models": imported })))
+}
+
 /// 链接里的 Codex 配置，已按白名单过滤。
 pub(super) struct CodexLinkConfig {
     /// 链接选中的供应商表。

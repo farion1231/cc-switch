@@ -860,10 +860,17 @@ fn build_codex_settings(request: &DeepLinkImportRequest) -> Result<serde_json::V
         .trim_end_matches('/')
         .to_string();
 
-    let link_config = match decode_link_config(request)? {
-        Some(config) => codex_link::config_text(&config)?,
-        None => None,
-    };
+    let decoded_config = decode_link_config(request)?;
+    let model_catalog = decoded_config
+        .as_ref()
+        .map(codex_link::model_catalog)
+        .transpose()?
+        .flatten();
+    let link_config = decoded_config
+        .as_ref()
+        .map(codex_link::config_text)
+        .transpose()?
+        .flatten();
     if let Some(text) = link_config {
         let config = CodexLinkConfig::parse(&text)?.render(
             &provider_display_name,
@@ -871,12 +878,16 @@ fn build_codex_settings(request: &DeepLinkImportRequest) -> Result<serde_json::V
             &model_name,
             request.api_key.as_deref().unwrap_or_default(),
         )?;
-        return Ok(json!({
+        let mut settings = json!({
             "auth": {
                 "OPENAI_API_KEY": request.api_key,
             },
             "config": config
-        }));
+        });
+        if let Some(catalog) = model_catalog {
+            settings["modelCatalog"] = catalog;
+        }
+        return Ok(settings);
     }
 
     let provider_display_name = toml_edit::Value::from(provider_display_name.as_str()).to_string();
@@ -897,12 +908,16 @@ requires_openai_auth = true
 "#
     );
 
-    Ok(json!({
+    let mut settings = json!({
         "auth": {
             "OPENAI_API_KEY": request.api_key,
         },
         "config": config_toml
-    }))
+    });
+    if let Some(catalog) = model_catalog {
+        settings["modelCatalog"] = catalog;
+    }
+    Ok(settings)
 }
 
 /// Copilot CLI 自带模型卡：链接指定首选模型，保留内嵌配置中的其他模型。
@@ -1519,6 +1534,8 @@ fn merge_codex_config(
     request: &mut DeepLinkImportRequest,
     config: &serde_json::Value,
 ) -> Result<(), AppError> {
+    // 与 config.toml 一样在确认框之前验证，不能显示成功后才丢弃模型表。
+    codex_link::model_catalog(config)?;
     let config_text = codex_link::config_text(config)?;
     // 先过白名单：拒绝的键在确认框打开时就报出来，而不是点了导入才失败
     let link = config_text
