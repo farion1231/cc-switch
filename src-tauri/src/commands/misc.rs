@@ -824,7 +824,10 @@ fn windows_manager_batch(command: &str, manager: &str, launcher: &Path) -> Resul
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn windows_terminal_method_allowed(method: InstallMethod, preferred_terminal: Option<&str>) -> bool {
+fn windows_terminal_method_allowed(
+    method: InstallMethod,
+    preferred_terminal: Option<&str>,
+) -> bool {
     let terminal = preferred_terminal
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -2770,20 +2773,50 @@ mod tests {
 
     #[test]
     fn windows_terminal_install_method_follows_preferred_terminal() {
-        assert!(!windows_terminal_method_allowed(InstallMethod::Powershell, None));
-        assert!(!windows_terminal_method_allowed(InstallMethod::Powershell, Some("")));
-        assert!(!windows_terminal_method_allowed(InstallMethod::Powershell, Some("cmd")));
-        assert!(windows_terminal_method_allowed(InstallMethod::Powershell, Some("powershell")));
-        assert!(!windows_terminal_method_allowed(InstallMethod::Powershell, Some("wt")));
+        assert!(!windows_terminal_method_allowed(
+            InstallMethod::Powershell,
+            None
+        ));
+        assert!(!windows_terminal_method_allowed(
+            InstallMethod::Powershell,
+            Some("")
+        ));
+        assert!(!windows_terminal_method_allowed(
+            InstallMethod::Powershell,
+            Some("cmd")
+        ));
+        assert!(windows_terminal_method_allowed(
+            InstallMethod::Powershell,
+            Some("powershell")
+        ));
+        assert!(!windows_terminal_method_allowed(
+            InstallMethod::Powershell,
+            Some("wt")
+        ));
 
         assert!(windows_terminal_method_allowed(InstallMethod::Cmd, None));
-        assert!(windows_terminal_method_allowed(InstallMethod::Cmd, Some("")));
-        assert!(windows_terminal_method_allowed(InstallMethod::Cmd, Some("cmd")));
-        assert!(!windows_terminal_method_allowed(InstallMethod::Cmd, Some("powershell")));
-        assert!(!windows_terminal_method_allowed(InstallMethod::Cmd, Some("wt")));
+        assert!(windows_terminal_method_allowed(
+            InstallMethod::Cmd,
+            Some("")
+        ));
+        assert!(windows_terminal_method_allowed(
+            InstallMethod::Cmd,
+            Some("cmd")
+        ));
+        assert!(!windows_terminal_method_allowed(
+            InstallMethod::Cmd,
+            Some("powershell")
+        ));
+        assert!(!windows_terminal_method_allowed(
+            InstallMethod::Cmd,
+            Some("wt")
+        ));
 
         for terminal in [None, Some(""), Some("cmd"), Some("powershell"), Some("wt")] {
-            assert!(windows_terminal_method_allowed(InstallMethod::Npm, terminal));
+            assert!(windows_terminal_method_allowed(
+                InstallMethod::Npm,
+                terminal
+            ));
         }
     }
 
@@ -2792,11 +2825,7 @@ mod tests {
         use base64::{engine::general_purpose::STANDARD, Engine as _};
 
         let decode_ps_script = |batch: &str| {
-            let encoded = batch
-                .trim_end()
-                .rsplit_once(" -EncodedCommand ")
-                .unwrap()
-                .1;
+            let encoded = batch.trim_end().rsplit_once(" -EncodedCommand ").unwrap().1;
             let bytes = STANDARD.decode(encoded).unwrap();
             let units: Vec<u16> = bytes
                 .chunks_exact(2)
@@ -2824,13 +2853,27 @@ mod tests {
             let cmd = app_install_command(app, InstallMethod::Powershell, "windows").unwrap();
             let batch = windows_powershell_batch(cmd, ps_launcher).unwrap();
             assert!(!batch.contains(r"\\?\"), "{batch}");
-            assert!(batch.contains(r#""C:\Users\o'brien%%20\powershell.exe""#), "{batch}");
-            assert!(batch.contains("-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "), "{batch}");
+            assert!(
+                batch.contains(r#""C:\Users\o'brien%%20\powershell.exe""#),
+                "{batch}"
+            );
+            assert!(
+                batch.contains(
+                    "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
+                ),
+                "{batch}"
+            );
             assert!(!batch.contains("call "), "{batch}");
             let script = decode_ps_script(&batch);
             assert!(!script.contains("$ErrorActionPreference"), "{script}");
-            assert!(script.contains("Invoke-RestMethod -Uri 'https://"), "{script}");
-            assert!(script.contains("' -ErrorAction Stop; Invoke-Expression $__cc_switch_script"), "{script}");
+            assert!(
+                script.contains("Invoke-RestMethod -Uri 'https://"),
+                "{script}"
+            );
+            assert!(
+                script.contains("' -ErrorAction Stop; Invoke-Expression $__cc_switch_script"),
+                "{script}"
+            );
         }
 
         for bad in [
@@ -2847,8 +2890,14 @@ mod tests {
             let cmd = app_install_command(app, InstallMethod::Cmd, "windows").unwrap();
             let batch = windows_cmd_batch(cmd, curl_launcher).unwrap();
             assert!(!batch.contains(r"\\?\"), "{batch}");
-            assert!(batch.contains(r#"cd /d "%~dp0" || exit /b %errorlevel%"#), "{batch}");
-            assert!(batch.contains(r#""C:\Windows\System32\curl%%1.exe" -fsSL "https://"#), "{batch}");
+            assert!(
+                batch.contains(r#"cd /d "%~dp0" || exit /b %errorlevel%"#),
+                "{batch}"
+            );
+            assert!(
+                batch.contains(r#""C:\Windows\System32\curl%%1.exe" -fsSL "https://"#),
+                "{batch}"
+            );
             assert!(batch.contains(r#"-o "%~dp0install.cmd""#), "{batch}");
             assert!(batch.ends_with("\"%~dp0install.cmd\"\r\n"), "{batch}");
             assert!(!batch.contains("call "), "{batch}");
@@ -2861,7 +2910,10 @@ mod tests {
         )
         .unwrap();
         assert!(shim_batch.contains(r#"call "C:\tools\bin%%%%1\curl.cmd" -fsSL "https://claude.ai/install.cmd" -o "%~dp0install.cmd""#), "{shim_batch}");
-        assert!(shim_batch.ends_with("\"%~dp0install.cmd\"\r\n"), "{shim_batch}");
+        assert!(
+            shim_batch.ends_with("\"%~dp0install.cmd\"\r\n"),
+            "{shim_batch}"
+        );
 
         for bad in [
             "curl -fsSL http://insecure.example/install.cmd -o install.cmd && install.cmd",
