@@ -7,6 +7,7 @@ use tauri::Manager;
 
 use crate::app_config::AppType;
 use crate::database::Database;
+use crate::mode::current::{provider_for, Purpose};
 use crate::provider::{Provider, UniversalProvider};
 use crate::services::model_pricing::ModelPricingInfo;
 use crate::store::AppState;
@@ -33,6 +34,7 @@ impl TestHome {
 }
 
 /// Hold the same connection mutex as session sync, then poll the actual command.
+/// Start with cold reads so the command really needs the database connection.
 /// It must yield before the lock is released, including on a single-thread runtime.
 /// The watchdog only prevents a regression from hanging the test process.
 fn while_connection_locked<F: Future>(db: &Arc<Database>, name: &str, command: F) -> F::Output {
@@ -40,7 +42,10 @@ fn while_connection_locked<F: Future>(db: &Arc<Database>, name: &str, command: F
     let (release_tx, release_rx) = mpsc::channel();
     let db = db.clone();
     let holder = std::thread::spawn(move || {
-        let _guard = db.conn.lock().unwrap();
+        let conn = db.conn.lock().unwrap();
+        // Use the real rollback hook to invalidate reads warmed by earlier queries.
+        // The empty transaction leaves the fixture's rows unchanged.
+        conn.execute_batch("BEGIN; ROLLBACK;").unwrap();
         locked_tx.send(()).unwrap();
         release_rx.recv_timeout(Duration::from_secs(5)).is_ok()
     });
@@ -66,6 +71,32 @@ fn while_connection_locked<F: Future>(db: &Arc<Database>, name: &str, command: F
             .await
             .unwrap_or_else(|_| panic!("{name} did not complete after releasing the database"))
     })
+}
+
+#[test]
+#[serial_test::serial]
+fn connection_contention_probe_starts_with_a_cold_read_cache() {
+    let _home = TestHome::new();
+    let db = Arc::new(Database::memory().unwrap());
+    assert!(provider_for(&db, &AppType::Claude, Purpose::Direct)
+        .unwrap()
+        .is_none());
+    assert_eq!(db.read_cache.current_provider.get("claude"), Some(None));
+
+    let read_db = db.clone();
+    let current = while_connection_locked(&db, "cached current provider", async move {
+        assert!(
+            read_db.read_cache.current_provider.get("claude").is_none(),
+            "a warm cache must not bypass the database contention being tested"
+        );
+        tauri::async_runtime::spawn_blocking(move || {
+            provider_for(&read_db, &AppType::Claude, Purpose::Direct)
+        })
+        .await
+        .unwrap()
+    })
+    .unwrap();
+    assert!(current.is_none());
 }
 
 #[test]

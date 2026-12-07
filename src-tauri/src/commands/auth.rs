@@ -377,6 +377,7 @@ pub async fn auth_start_login(
                         login_surface: Some(crate::commands::agy_account::LOGIN_SURFACE_DESKTOP.into()),
                     })
                 }
+                LoginSurface::Unavailable(error) => Err(error),
                 LoginSurface::Missing => Err(AppError::localized(
                     "agy.account.login_surface_missing",
                     "未找到 Antigravity CLI（agy），也没有检测到 Antigravity 桌面端。请先安装其中一个，再点「添加账号」。",
