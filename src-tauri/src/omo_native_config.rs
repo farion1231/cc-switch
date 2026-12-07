@@ -249,8 +249,8 @@ fn remove_omo_native_provider_inner(
     let Some(current_native) = providers(&models, &models_path)?.get(provider_id).cloned() else {
         return Ok(None);
     };
-    let auth_key = api_key(auth_entries(&auth, &auth_path)?.get(provider_id));
-    let removed = add_api_key(current_native, auth_key);
+    let auth_entry = auth_entries(&auth, &auth_path)?.get(provider_id);
+    let removed = provider_config_with_auth(current_native, auth_entry);
     if expected.is_some_and(|expected| expected != &removed) {
         return Err(AppError::Conflict(format!(
             "OmO Native provider '{provider_id}' changed outside CC Switch"
@@ -297,7 +297,7 @@ pub(crate) fn restore_omo_native_provider_if_missing(
         read_document_with_raw(&auth_path, "OmO Native auth")?;
     let auth_map = auth_entries(&auth, &auth_path)?;
     if let Some(current) = providers(&models, &models_path)?.get(provider_id) {
-        let current = add_api_key(current.clone(), api_key(auth_map.get(provider_id)));
+        let current = provider_config_with_auth(current.clone(), auth_map.get(provider_id));
         return if &current == config {
             Ok(())
         } else {
@@ -367,13 +367,6 @@ pub(crate) fn provider_base_url(config: &Value) -> Result<String, AppError> {
         })
         .map(str::to_string)
         .ok_or_else(|| AppError::InvalidInput("OmO Native provider has no request URL".into()))
-}
-
-fn add_api_key(mut provider: Value, key: Option<&str>) -> Value {
-    if let (Some(provider), Some(key)) = (provider.as_object_mut(), key) {
-        provider.insert("apiKey".to_string(), Value::String(key.to_string()));
-    }
-    provider
 }
 
 fn take_api_key(provider: &mut Value) -> Result<Option<String>, AppError> {
@@ -881,6 +874,38 @@ mod tests {
         let models: Value = json5::from_str(&fs::read_to_string(&models_path).unwrap()).unwrap();
         assert_eq!(models["providers"]["gateway"]["name"], "Updated Gateway");
         assert!(models["providers"]["gateway"].get("apiKey").is_none());
+        let auth: Value = json5::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
+        assert_eq!(auth["gateway"], oauth["gateway"]);
+    }
+
+    #[test]
+    fn removing_legacy_api_key_provider_keeps_its_oauth_auth_entry() {
+        let _agent_dir = test_support::TestAgentDir::new();
+        let models_path = get_omo_native_models_path().unwrap();
+        let auth_path = get_omo_native_auth_path().unwrap();
+        let native = json!({
+            "name": "Legacy Gateway",
+            "baseUrl": "https://gateway.example/v1",
+            "api": "openai-completions",
+            "apiKey": "stale-legacy-key",
+            "models": [{ "id": "model-a", "name": "Model A" }]
+        });
+        fs::write(
+            &models_path,
+            json!({ "providers": { "gateway": native } }).to_string(),
+        )
+        .unwrap();
+        let oauth = json!({ "gateway": { "type": "oauth", "access": "keep-me" } });
+        fs::write(&auth_path, oauth.to_string()).unwrap();
+
+        let current = read_omo_native_provider("gateway")
+            .unwrap()
+            .expect("provider");
+        assert!(current.get("apiKey").is_none());
+        assert!(remove_omo_native_provider_if_matches("gateway", &current).unwrap());
+
+        let models: Value = json5::from_str(&fs::read_to_string(&models_path).unwrap()).unwrap();
+        assert!(models["providers"].get("gateway").is_none());
         let auth: Value = json5::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
         assert_eq!(auth["gateway"], oauth["gateway"]);
     }
