@@ -621,7 +621,7 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
                 ))
             }
         }
-        // 推理强度变体只在路由模式下发布；genai 协议用不到的档位（xhigh、max）发布时跳过，
+        // 推理强度变体只在路由模式下发布；genai 协议用不到的档位（max）发布时跳过，
         // 不在这里拦，换协议不会让已存的卡存不进去。
         let levels_ok = match options.get("effortVariants") {
             None | Some(Value::Null) => true,

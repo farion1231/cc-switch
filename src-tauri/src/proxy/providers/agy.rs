@@ -145,11 +145,12 @@ pub fn session_usage_id(path: &str, body: &Value) -> Option<String> {
     Some(format!("agy:{session}:{}", last.checked_add(1)?))
 }
 
-/// genai 的 `thinkingLevel` 只有 LOW / MEDIUM / HIGH；更高的档不发布，手写的也压到 HIGH。
+/// genai 的 `thinkingLevel` 支持 LOW / MEDIUM / HIGH / XHIGH；`max` 不发布，手写的压到 HIGH。
 fn set_thinking_level(body: &mut Value, level: &str) {
     let level = match level {
         "low" => "LOW",
         "medium" => "MEDIUM",
+        "xhigh" => "XHIGH",
         _ => "HIGH",
     };
     let Some(object) = body.as_object_mut() else {
@@ -329,12 +330,30 @@ mod tests {
         );
         assert_eq!(body["contents"], original_contents, "对话内容不动");
 
-        // 没有 generationConfig 时补上；countTokens 只去标记。
+        // 没有 generationConfig 时补上；xhigh 发 XHIGH，未发布的 max 压到 HIGH；countTokens 只去标记。
         let mut bare = json!({});
         rewrite_effort_variant("/v1beta/models/m@low:generateContent", &mut bare).unwrap();
         assert_eq!(
             bare,
             json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": "LOW"}}})
+        );
+        let mut xhigh = json!({});
+        let (path, level) = rewrite_effort_variant(
+            "/v1beta/models/gemini-4-neon@xhigh:streamGenerateContent",
+            &mut xhigh,
+        )
+        .unwrap();
+        assert_eq!(path, "/v1beta/models/gemini-4-neon:streamGenerateContent");
+        assert_eq!(level, "xhigh");
+        assert_eq!(
+            xhigh,
+            json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": "XHIGH"}}})
+        );
+        let mut max = json!({});
+        rewrite_effort_variant("/v1beta/models/m@max:generateContent", &mut max).unwrap();
+        assert_eq!(
+            max,
+            json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": "HIGH"}}})
         );
         let mut count = json!({"contents": []});
         let (path, _) =

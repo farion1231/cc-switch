@@ -42,9 +42,10 @@ pub const GOOG_API_KEY_HEADER: &str = "x-goog-api-key";
 pub const PROXY_PREFIX: &str = "/agy";
 
 /// 推理强度变体能用的档位，按强弱排。openai 协议原样写进 `reasoning_effort`（DeepSeek 实测
-/// 都认）；genai 只有前三档（`thinkingLevel` 没有更高的）。agy 自己的 `--effort` 只到 high。
+/// 都认）；genai 的 `thinkingLevel` 最高到 `XHIGH`（Gemini 4 Hydrogen / Neon），没有 `max`。
+/// agy 自己的 `--effort` 只到 high。
 pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-const GENAI_EFFORT_LEVELS: [&str; 3] = ["low", "medium", "high"];
+const GENAI_EFFORT_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 
 /// 变体模型 ID 里档位前的分隔符：`<模型>@<档位>`。`@` 段是 CC Switch 保留的，不会和中转
 /// 自己认的 `-high` 后缀真名冲突；genai 路径里 `:` 后面是方法名，所以不用 `:`。
@@ -743,7 +744,7 @@ mod tests {
                 {"modelId": "b"},
             ])
         );
-        // genai：thinkingLevel 只有三档，xhigh / max 不发布；默认模型和它的变体排最前。
+        // genai：thinkingLevel 支持到 xhigh，max 不发布；默认模型和它的变体排最前。
         let mut genai = row(WIRE_GENAI);
         genai["gateway"]["defaultModel"] = json!("a");
         genai["gateway"]["models"] = json!(["b", "a"]);
@@ -753,7 +754,7 @@ mod tests {
             .iter()
             .map(|model| model["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names, ["models/a@low", "models/b"]);
+        assert_eq!(names, ["models/a@low", "models/a@xhigh", "models/b"]);
     }
 
     #[test]
