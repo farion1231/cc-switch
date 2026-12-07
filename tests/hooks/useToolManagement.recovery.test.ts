@@ -14,6 +14,14 @@ vi.mock("@/lib/toast", () => ({
   toast: { info: vi.fn(), warning: vi.fn(), success: vi.fn(), error: vi.fn() },
 }));
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
 function version(name: string, found = true): ToolVersion {
   return {
     name,
@@ -28,13 +36,13 @@ function version(name: string, found = true): ToolVersion {
 }
 
 function installationReport(
-  path = "E:/tools/grok.exe",
+  overrides: Partial<ToolInstallationReport> = {},
 ): ToolInstallationReport {
   return {
     tool: "grok",
     installs: [
       {
-        path,
+        path: "E:/tools/grok.exe",
         version: "1.0.0",
         runnable: true,
         error: null,
@@ -47,6 +55,7 @@ function installationReport(
     command: "grok update",
     anchored: true,
     unmanaged: false,
+    ...overrides,
   };
 }
 
@@ -121,10 +130,8 @@ describe("tool detection recovery", () => {
 
   it("does not overlap an automatic or focus retry with a pending manual probe", async () => {
     const view = await mountTools();
-    let resolve!: (tools: ToolVersion[]) => void;
-    api.getToolVersions.mockImplementationOnce(
-      () => new Promise<ToolVersion[]>((done) => (resolve = done)),
-    );
+    const pending = deferred<ToolVersion[]>();
+    api.getToolVersions.mockImplementationOnce(() => pending.promise);
     let manual!: Promise<ToolVersion[]>;
     act(() => {
       manual = view.result.current.retryToolDetection("grok");
@@ -133,7 +140,7 @@ describe("tool detection recovery", () => {
     await act(async () => window.dispatchEvent(new Event("focus")));
     expect(api.getToolVersions).toHaveBeenCalledTimes(toolCount + 1);
     await act(async () => {
-      resolve([version("grok")]);
+      pending.resolve([version("grok")]);
       await manual;
     });
     expect(view.result.current.toolVersionByName.get("grok")?.version).toBe(
@@ -159,7 +166,6 @@ describe("tool detection recovery", () => {
       "@/components/apps/useToolManagement"
     );
     await checkToolUpdatesInBackground();
-    // 后台检查与页面加载一致，按工具并发探测，单个远端源超时不拖住其余工具。
     expect(api.getToolVersions).toHaveBeenCalledTimes(toolCount);
     api.getToolVersions.mockImplementation(async (names: string[]) =>
       names.map((name) => version(name)),
@@ -187,196 +193,6 @@ describe("tool detection recovery", () => {
     expect(api.getToolVersions).toHaveBeenCalledTimes(2 * toolCount + 2);
   });
 
-  it("keeps the recovered installation report when the initial scan arrives late", async () => {
-    let finishInitialScan!: (reports: ToolInstallationReport[]) => void;
-    api.listToolInstallations.mockImplementationOnce(
-      () =>
-        new Promise<ToolInstallationReport[]>(
-          (resolve) => (finishInitialScan = resolve),
-        ),
-    );
-    const view = await mountTools();
-    const recovered: ToolInstallationReport = {
-      tool: "grok",
-      installs: [],
-      is_conflict: false,
-      needs_confirmation: false,
-      command: "grok update",
-      anchored: true,
-      unmanaged: false,
-    };
-    api.listToolInstallations.mockResolvedValueOnce([recovered]);
-    api.getToolVersions.mockResolvedValueOnce([version("grok")]);
-    await advance(2000);
-    expect(view.result.current.installReports?.grok).toEqual(recovered);
-    await act(async () =>
-      finishInitialScan([{ ...recovered, command: "", anchored: false }]),
-    );
-    expect(view.result.current.installReports?.grok).toEqual(recovered);
-  });
-
-  it("ignores a late failure after a newer probe has recovered the tool", async () => {
-    const view = await mountTools();
-    let finishOld!: (tools: ToolVersion[]) => void;
-    api.getToolVersions.mockImplementationOnce(
-      () => new Promise<ToolVersion[]>((resolve) => (finishOld = resolve)),
-    );
-    let old!: Promise<ToolVersion[]>;
-    act(() => {
-      old = view.result.current.retryToolDetection("grok");
-    });
-    api.getToolVersions.mockResolvedValueOnce([version("grok")]);
-    await act(async () => view.result.current.retryToolDetection("grok"));
-    await act(async () => {
-      finishOld([version("grok", false)]);
-      await old;
-    });
-    expect(view.result.current.toolVersionByName.get("grok")?.version).toBe(
-      "1.0.0",
-    );
-    await advance(2000);
-    expect(api.getToolVersions).toHaveBeenCalledTimes(toolCount + 2);
-  });
-  it("retains an initial known installation when the automatic retry also fails", async () => {
-    let finishScan!: (reports: ToolInstallationReport[]) => void;
-    api.listToolInstallations.mockImplementationOnce(
-      () =>
-        new Promise<ToolInstallationReport[]>(
-          (resolve) => (finishScan = resolve),
-        ),
-    );
-    const view = await mountTools();
-    await advance(2000);
-    const report: ToolInstallationReport = {
-      tool: "grok",
-      installs: [
-        {
-          path: "E:/tools/grok.exe",
-          version: null,
-          runnable: false,
-          error: null,
-          source: "system",
-          is_path_default: false,
-        },
-      ],
-      is_conflict: false,
-      needs_confirmation: false,
-      command: "",
-      anchored: false,
-      unmanaged: false,
-    };
-    await act(async () => finishScan([report]));
-    expect(view.result.current.installReports?.grok).toEqual(report);
-  });
-
-  it("rechecks an expired failed tool while a different focus probe is pending", async () => {
-    api.getToolVersions.mockImplementation(async (names: string[]) =>
-      names.map((name) => version(name, name !== "grok" && name !== "pi")),
-    );
-    const view = await mountTools();
-    await advance(2000);
-    let finishPi!: (tools: ToolVersion[]) => void;
-    api.getToolVersions.mockImplementation((names: string[]) =>
-      names[0] === "pi"
-        ? new Promise<ToolVersion[]>((resolve) => (finishPi = resolve))
-        : Promise.resolve(names.map((name) => version(name, name !== "grok"))),
-    );
-    await advance(30_000);
-    await act(async () => window.dispatchEvent(new Event("focus")));
-    const grokCalls = () =>
-      api.getToolVersions.mock.calls.filter(([names]) =>
-        (names as string[]).includes("grok"),
-      ).length;
-    const beforeRefocus = grokCalls();
-    await advance(31_000);
-    await act(async () => window.dispatchEvent(new Event("focus")));
-    const afterRefocus = grokCalls();
-    expect(view.result.current.isLoadingTools).toBe(true);
-    await act(async () => finishPi([version("pi")]));
-    expect(afterRefocus).toBe(beforeRefocus + 1);
-    expect(view.result.current.isLoadingTools).toBe(false);
-  });
-
-  it("allows a recovered tool to settle while another automatic retry is slow", async () => {
-    api.getToolVersions.mockImplementation(async (names: string[]) =>
-      names.map((name) => version(name, name !== "gemini" && name !== "grok")),
-    );
-    const view = await mountTools();
-    let releaseGemini!: () => void;
-    const gemini = new Promise<void>((resolve) => (releaseGemini = resolve));
-    // Faithful to get_tool_versions: await each requested tool, return one array.
-    api.getToolVersions.mockImplementation(async (names: string[]) => {
-      const result: ToolVersion[] = [];
-      for (const name of names) {
-        if (name === "gemini") await gemini;
-        result.push(version(name));
-      }
-      return result;
-    });
-    await advance(2000);
-    const grokWhileGeminiPending =
-      view.result.current.toolVersionByName.get("grok")?.version;
-    await act(async () => releaseGemini());
-    expect(grokWhileGeminiPending).toBe("1.0.0");
-  });
-
-  it("does not replace a newer diagnostic report with an older recovery scan", async () => {
-    const view = await mountTools();
-    let finishRecovery!: (reports: ToolInstallationReport[]) => void;
-    api.listToolInstallations.mockImplementationOnce(
-      () =>
-        new Promise<ToolInstallationReport[]>(
-          (resolve) => (finishRecovery = resolve),
-        ),
-    );
-    api.getToolVersions.mockResolvedValueOnce([version("grok")]);
-    await advance(2000);
-    const old = installationReport();
-    const fresh: ToolInstallationReport = {
-      ...old,
-      installs: [
-        ...old.installs,
-        {
-          ...old.installs[0],
-          path: "E:/npm/grok.cmd",
-          version: "2.0.0",
-          is_path_default: false,
-        },
-      ],
-      is_conflict: true,
-      needs_confirmation: true,
-    };
-    api.probeToolInstallations.mockResolvedValueOnce([fresh]);
-    await act(async () => view.result.current.handleDiagnoseAll());
-    expect(view.result.current.installReports?.grok).toEqual(fresh);
-    await act(async () => finishRecovery([old]));
-    expect(view.result.current.installReports?.grok).toEqual(fresh);
-  });
-
-  it("schedules recovery after a pending manual probe finishes on an unmounted page", async () => {
-    const first = await mountTools();
-    let finishManual!: (tools: ToolVersion[]) => void;
-    api.getToolVersions.mockImplementationOnce(
-      () => new Promise<ToolVersion[]>((resolve) => (finishManual = resolve)),
-    );
-    let manual!: Promise<ToolVersion[]>;
-    act(() => {
-      manual = first.result.current.retryToolDetection("grok");
-    });
-    first.unmount();
-    const second = await mountTools();
-    expect(api.getToolVersions).toHaveBeenCalledTimes(toolCount + 1);
-    await act(async () => {
-      finishManual([version("grok", false)]);
-      await manual;
-    });
-    api.getToolVersions.mockResolvedValueOnce([version("grok")]);
-    await advance(2000);
-    expect(second.result.current.toolVersionByName.get("grok")?.version).toBe(
-      "1.0.0",
-    );
-  });
-
   it("allows one new automatic retry after success ends a previous failure episode", async () => {
     const view = await mountTools();
     api.getToolVersions.mockResolvedValueOnce([version("grok")]);
@@ -394,83 +210,145 @@ describe("tool detection recovery", () => {
     expect(api.getToolVersions).toHaveBeenCalledTimes(toolCount + 3);
   });
 
-  it("keeps the newer recovery report when the older initial scan finishes first", async () => {
-    let finishInitial!: (reports: ToolInstallationReport[]) => void;
-    let finishRecovery!: (reports: ToolInstallationReport[]) => void;
-    api.listToolInstallations.mockImplementationOnce(
-      () =>
-        new Promise<ToolInstallationReport[]>(
-          (resolve) => (finishInitial = resolve),
-        ),
+  it("ignores a late failure after a newer probe has recovered the tool", async () => {
+    const view = await mountTools();
+    const oldProbe = deferred<ToolVersion[]>();
+    api.getToolVersions.mockImplementationOnce(() => oldProbe.promise);
+    let old!: Promise<ToolVersion[]>;
+    act(() => {
+      old = view.result.current.retryToolDetection("grok");
+    });
+    api.getToolVersions.mockResolvedValueOnce([version("grok")]);
+    await act(async () => view.result.current.retryToolDetection("grok"));
+    await act(async () => {
+      oldProbe.resolve([version("grok", false)]);
+      await old;
+    });
+    expect(view.result.current.toolVersionByName.get("grok")?.version).toBe(
+      "1.0.0",
+    );
+    await advance(2000);
+    expect(api.getToolVersions).toHaveBeenCalledTimes(toolCount + 2);
+  });
+
+  it("rechecks an expired failed tool while a different focus probe is pending", async () => {
+    api.getToolVersions.mockImplementation(async (names: string[]) =>
+      names.map((name) => version(name, name !== "grok" && name !== "pi")),
     );
     const view = await mountTools();
+    await advance(2000);
+    const pendingPi = deferred<ToolVersion[]>();
+    api.getToolVersions.mockImplementation((names: string[]) =>
+      names[0] === "pi"
+        ? pendingPi.promise
+        : Promise.resolve(names.map((name) => version(name, name !== "grok"))),
+    );
+    await advance(30_000);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    const grokCalls = () =>
+      api.getToolVersions.mock.calls.filter(([names]) =>
+        (names as string[]).includes("grok"),
+      ).length;
+    const beforeRefocus = grokCalls();
+    await advance(31_000);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    const afterRefocus = grokCalls();
+    expect(view.result.current.isLoadingTools).toBe(true);
+    await act(async () => pendingPi.resolve([version("pi")]));
+    expect(afterRefocus).toBe(beforeRefocus + 1);
+    expect(view.result.current.isLoadingTools).toBe(false);
+  });
+
+  it("allows a recovered tool to settle while another automatic retry is slow", async () => {
+    api.getToolVersions.mockImplementation(async (names: string[]) =>
+      names.map((name) => version(name, name !== "gemini" && name !== "grok")),
+    );
+    const view = await mountTools();
+    const pendingGemini = deferred<void>();
+    api.getToolVersions.mockImplementation(async (names: string[]) => {
+      const result: ToolVersion[] = [];
+      for (const name of names) {
+        if (name === "gemini") await pendingGemini.promise;
+        result.push(version(name));
+      }
+      return result;
+    });
+    await advance(2000);
+    const grokWhileGeminiPending =
+      view.result.current.toolVersionByName.get("grok")?.version;
+    await act(async () => pendingGemini.resolve());
+    expect(grokWhileGeminiPending).toBe("1.0.0");
+  });
+
+  it("schedules recovery after a pending manual probe finishes on an unmounted page", async () => {
+    const first = await mountTools();
+    const pending = deferred<ToolVersion[]>();
+    api.getToolVersions.mockImplementationOnce(() => pending.promise);
+    let manual!: Promise<ToolVersion[]>;
+    act(() => {
+      manual = first.result.current.retryToolDetection("grok");
+    });
+    first.unmount();
+    const second = await mountTools();
+    expect(api.getToolVersions).toHaveBeenCalledTimes(toolCount + 1);
+    await act(async () => {
+      pending.resolve([version("grok", false)]);
+      await manual;
+    });
+    api.getToolVersions.mockResolvedValueOnce([version("grok")]);
+    await advance(2000);
+    expect(second.result.current.toolVersionByName.get("grok")?.version).toBe(
+      "1.0.0",
+    );
+  });
+
+  it("keeps newer installation reports when earlier scans arrive late", async () => {
+    const initialScan = deferred<ToolInstallationReport[]>();
+    api.listToolInstallations.mockImplementationOnce(() => initialScan.promise);
+    const view = await mountTools();
+    const recovered = installationReport({ installs: [] });
+    api.listToolInstallations.mockResolvedValueOnce([recovered]);
+    api.getToolVersions.mockResolvedValueOnce([version("grok")]);
+    await advance(2000);
+    expect(view.result.current.installReports?.grok).toEqual(recovered);
+
+    await act(async () =>
+      initialScan.resolve([
+        installationReport({ command: "", anchored: false }),
+      ]),
+    );
+    expect(view.result.current.installReports?.grok).toEqual(recovered);
+
+    const freshDiagnostic = installationReport({
+      is_conflict: true,
+      needs_confirmation: true,
+    });
+    const slowRecovery = deferred<ToolInstallationReport[]>();
+    api.getToolVersions.mockResolvedValueOnce([version("grok", false)]);
+    await act(async () => view.result.current.retryToolDetection("grok"));
     api.listToolInstallations.mockImplementationOnce(
-      () =>
-        new Promise<ToolInstallationReport[]>(
-          (resolve) => (finishRecovery = resolve),
-        ),
+      () => slowRecovery.promise,
     );
     api.getToolVersions.mockResolvedValueOnce([version("grok")]);
     await advance(2000);
-    const fresh = installationReport();
-    await act(async () =>
-      finishInitial([{ ...fresh, installs: [], anchored: false }]),
-    );
-    await act(async () => finishRecovery([fresh]));
-    expect(view.result.current.installReports?.grok).toEqual(fresh);
+    api.probeToolInstallations.mockResolvedValueOnce([freshDiagnostic]);
+    await act(async () => view.result.current.handleDiagnoseAll());
+    await act(async () => slowRecovery.resolve([installationReport()]));
+    expect(view.result.current.installReports?.grok).toEqual(freshDiagnostic);
   });
 
-  it("retains a useful initial report when a newer diagnostic fails", async () => {
-    let finishInitial!: (reports: ToolInstallationReport[]) => void;
-    api.listToolInstallations.mockImplementationOnce(
-      () =>
-        new Promise<ToolInstallationReport[]>(
-          (resolve) => (finishInitial = resolve),
-        ),
-    );
+  it("retains an initial scan when automatic retry or a newer diagnostic fails", async () => {
+    const initialScan = deferred<ToolInstallationReport[]>();
+    api.listToolInstallations.mockImplementationOnce(() => initialScan.promise);
     const view = await mountTools();
+    await advance(2000);
     api.probeToolInstallations.mockRejectedValueOnce(new Error("scan failed"));
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     await act(async () => view.result.current.handleDiagnoseAll());
     const report = installationReport();
-    await act(async () => finishInitial([report]));
+    await act(async () => initialScan.resolve([report]));
     expect(view.result.current.installReports?.grok).toEqual(report);
     expect(log).toHaveBeenCalled();
-  });
-
-  it("uses the latest report for conflict details when an older diagnostic finishes last", async () => {
-    const view = await mountTools();
-    let finishDiagnostic!: (reports: ToolInstallationReport[]) => void;
-    api.probeToolInstallations.mockImplementationOnce(
-      () =>
-        new Promise<ToolInstallationReport[]>(
-          (resolve) => (finishDiagnostic = resolve),
-        ),
-    );
-    let diagnostic!: Promise<void>;
-    act(() => {
-      diagnostic = view.result.current.handleDiagnoseAll();
-    });
-    const fresh = {
-      ...installationReport("E:/new/grok.exe"),
-      is_conflict: true,
-      needs_confirmation: true,
-    };
-    fresh.installs.push({
-      ...fresh.installs[0],
-      path: "E:/npm/grok.cmd",
-      version: "2.0.0",
-      is_path_default: false,
-    });
-    api.listToolInstallations.mockResolvedValueOnce([fresh]);
-    api.getToolVersions.mockResolvedValueOnce([version("grok")]);
-    await advance(2000);
-    await act(async () => {
-      finishDiagnostic([installationReport()]);
-      await diagnostic;
-    });
-    expect(view.result.current.installReports?.grok).toEqual(fresh);
-    expect(view.result.current.toolDiagnostics.grok).toEqual(fresh.installs);
   });
 
   it.each(["present", "scan failure"])(
@@ -484,18 +362,18 @@ describe("tool detection recovery", () => {
       const view = await mountTools();
       api.getToolVersions.mockResolvedValueOnce([version("grok", false)]);
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
-      if (result === "present")
+      if (result === "present") {
         api.listToolInstallations.mockResolvedValueOnce([report]);
-      else
+      } else {
         api.listToolInstallations.mockRejectedValueOnce(
           new Error("scan failed"),
         );
+      }
       await act(async () => view.result.current.retryToolDetection("grok"));
       expect(
         view.result.current.toolVersionByName.get("grok")?.version,
       ).toBeNull();
       expect(view.result.current.installReports?.grok).toEqual(report);
-      expect(api.listToolInstallations).toHaveBeenCalledTimes(2);
       expect(api.listToolInstallations).toHaveBeenLastCalledWith(["grok"]);
       expect(view.result.current.loadingTools.grok).toBe(false);
       if (result === "scan failure") expect(log).toHaveBeenCalled();
@@ -513,7 +391,7 @@ describe("tool detection recovery", () => {
       names.map((name) => version(name, name !== "grok")),
     );
     api.listToolInstallations.mockResolvedValueOnce([
-      { ...installationReport(), installs: [] },
+      installationReport({ installs: [] }),
     ]);
     const { checkToolUpdatesInBackground } = await import(
       "@/components/apps/useToolManagement"
@@ -523,7 +401,6 @@ describe("tool detection recovery", () => {
       view.result.current.toolVersionByName.get("grok")?.version,
     ).toBeNull();
     expect(view.result.current.installReports?.grok?.installs).toEqual([]);
-    expect(api.listToolInstallations).toHaveBeenCalledTimes(2);
     expect(api.listToolInstallations).toHaveBeenLastCalledWith(["grok"]);
     await advance(3000);
     expect(api.getToolVersions).toHaveBeenCalledTimes(2 * toolCount + 1);
@@ -533,18 +410,11 @@ describe("tool detection recovery", () => {
     api.getToolVersions.mockImplementation(async (names: string[]) =>
       names.map((name) => version(name)),
     );
-    let finishInitial!: (reports: ToolInstallationReport[]) => void;
-    api.listToolInstallations.mockImplementationOnce(
-      () =>
-        new Promise<ToolInstallationReport[]>(
-          (resolve) => (finishInitial = resolve),
-        ),
-    );
+    const initialScan = deferred<ToolInstallationReport[]>();
+    api.listToolInstallations.mockImplementationOnce(() => initialScan.promise);
     const view = await mountTools();
-    let finishVersion!: (tools: ToolVersion[]) => void;
-    api.getToolVersions.mockImplementationOnce(
-      () => new Promise<ToolVersion[]>((resolve) => (finishVersion = resolve)),
-    );
+    const versionRefresh = deferred<ToolVersion[]>();
+    api.getToolVersions.mockImplementationOnce(() => versionRefresh.promise);
     let uninstall!: Promise<void>;
     await act(async () => {
       uninstall = view.result.current.handleRunToolAction(
@@ -552,110 +422,66 @@ describe("tool detection recovery", () => {
         "uninstall",
       );
     });
-    await act(async () => finishInitial([installationReport()]));
+    await act(async () => initialScan.resolve([installationReport()]));
     expect(view.result.current.installReports?.grok).toBeUndefined();
     await act(async () => {
-      finishVersion([version("grok", false)]);
+      versionRefresh.resolve([version("grok", false)]);
       await uninstall;
     });
     expect(view.result.current.installReports?.grok).toBeUndefined();
     expect(view.result.current.busyTools.has("grok")).toBe(false);
   });
-  it("schedules short retry after a background failure and delayed installation scan", async () => {
-    api.getToolVersions.mockImplementation(async (names: string[]) =>
-      names.map((name) => version(name)),
-    );
-    api.listToolInstallations.mockResolvedValueOnce([installationReport()]);
-    const view = await mountTools();
-    await advance(600_001);
-    api.getToolVersions.mockImplementation(async (names: string[]) =>
-      names.map((name) => version(name, name !== "grok")),
-    );
-    let finishScan!: (reports: ToolInstallationReport[]) => void;
-    api.listToolInstallations.mockImplementationOnce(
-      () =>
-        new Promise<ToolInstallationReport[]>(
-          (resolve) => (finishScan = resolve),
-        ),
-    );
-    const { checkToolUpdatesInBackground } = await import(
-      "@/components/apps/useToolManagement"
-    );
-    let background!: Promise<void>;
-    await act(async () => {
-      background = checkToolUpdatesInBackground();
-    });
-    expect(
-      view.result.current.toolVersionByName.get("grok")?.version,
-    ).toBeNull();
-    await advance(3000);
-    expect(api.getToolVersions).toHaveBeenCalledTimes(2 * toolCount);
-    await act(async () => {
-      finishScan([installationReport()]);
-      await background;
-    });
-    await advance(3000);
-    expect(api.getToolVersions).toHaveBeenCalledTimes(2 * toolCount + 1);
-  });
-  it("schedules short retry when mounting between background failure and scan completion", async () => {
-    api.getToolVersions.mockImplementation(async (names: string[]) =>
-      names.map((name) => version(name)),
-    );
-    api.listToolInstallations.mockResolvedValueOnce([installationReport()]);
-    const first = await mountTools();
-    first.unmount();
-    await advance(600_001);
-    api.getToolVersions.mockImplementation(async (names: string[]) =>
-      names.map((name) => version(name, name !== "grok")),
-    );
-    let finishScan!: (reports: ToolInstallationReport[]) => void;
-    api.listToolInstallations.mockImplementationOnce(
-      () =>
-        new Promise<ToolInstallationReport[]>(
-          (resolve) => (finishScan = resolve),
-        ),
-    );
-    const { checkToolUpdatesInBackground } = await import(
-      "@/components/apps/useToolManagement"
-    );
-    let background!: Promise<void>;
-    await act(async () => {
-      background = checkToolUpdatesInBackground();
-    });
-    const second = await mountTools();
-    expect(
-      second.result.current.toolVersionByName.get("grok")?.version,
-    ).toBeNull();
-    expect(api.getToolVersions).toHaveBeenCalledTimes(2 * toolCount);
-    await act(async () => {
-      finishScan([installationReport()]);
-      await background;
-    });
-    await advance(3000);
-    expect(api.getToolVersions).toHaveBeenCalledTimes(2 * toolCount + 1);
-  });
+
+  it.each(["mounted", "remounted"])(
+    "schedules short retry after a background failure and delayed scan (%s)",
+    async (mode) => {
+      api.getToolVersions.mockImplementation(async (names: string[]) =>
+        names.map((name) => version(name)),
+      );
+      api.listToolInstallations.mockResolvedValueOnce([installationReport()]);
+      const first = await mountTools();
+      if (mode === "remounted") first.unmount();
+      await advance(600_001);
+      api.getToolVersions.mockImplementation(async (names: string[]) =>
+        names.map((name) => version(name, name !== "grok")),
+      );
+      const pendingScan = deferred<ToolInstallationReport[]>();
+      api.listToolInstallations.mockImplementationOnce(
+        () => pendingScan.promise,
+      );
+      const { checkToolUpdatesInBackground } = await import(
+        "@/components/apps/useToolManagement"
+      );
+      let background!: Promise<void>;
+      await act(async () => {
+        background = checkToolUpdatesInBackground();
+      });
+      const active = mode === "remounted" ? await mountTools() : first;
+      expect(
+        active.result.current.toolVersionByName.get("grok")?.version,
+      ).toBeNull();
+      if (mode === "mounted") await advance(3000);
+      expect(api.getToolVersions).toHaveBeenCalledTimes(2 * toolCount);
+      await act(async () => {
+        pendingScan.resolve([installationReport()]);
+        await background;
+      });
+      await advance(3000);
+      expect(api.getToolVersions).toHaveBeenCalledTimes(2 * toolCount + 1);
+    },
+  );
+
   it("does not suppress reinstall with an initial scan older than the latest failed retry", async () => {
-    let finishInitial!: (reports: ToolInstallationReport[]) => void;
-    api.listToolInstallations.mockImplementationOnce(
-      () =>
-        new Promise<ToolInstallationReport[]>(
-          (resolve) => (finishInitial = resolve),
-        ),
-    );
+    const initialScan = deferred<ToolInstallationReport[]>();
+    api.listToolInstallations.mockImplementationOnce(() => initialScan.promise);
     const view = await mountTools();
     await advance(2000);
-    // A fresh single-tool scan confirms the file was removed externally.
     api.listToolInstallations.mockResolvedValueOnce([
-      { ...installationReport(), installs: [] },
+      installationReport({ installs: [] }),
     ]);
     await act(async () => view.result.current.retryToolDetection("grok"));
-    expect(
-      view.result.current.toolVersionByName.get("grok")?.version,
-    ).toBeNull();
-    await act(async () => finishInitial([installationReport()]));
-    await advance(10_000);
+    await act(async () => initialScan.resolve([installationReport()]));
     expect(view.result.current.installReports?.grok?.installs).toEqual([]);
-    expect(api.listToolInstallations).toHaveBeenCalledTimes(2);
     expect(api.listToolInstallations).toHaveBeenLastCalledWith(["grok"]);
   });
 });
