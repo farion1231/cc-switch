@@ -14,6 +14,11 @@ export interface FetchedModel {
   billing?: { auto_discount?: number };
   /** Marker for the Copilot virtual Auto entry; it is not an upstream model. */
   isCopilotAuto?: boolean;
+  /**
+   * 供应商在列表条目里附带的参数，原样保留（常见形态是 `info.meta`，
+   * 含 models.dev 的窗口、价格、模态等）。用 `metadataFromGateway` 解析。
+   */
+  metadata?: unknown;
 }
 
 export interface ModelFetchOptions {
