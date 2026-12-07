@@ -13,7 +13,9 @@ describe("workbuddyProviderPresets", () => {
     expect(workbuddyProviderPresets.length).toBeGreaterThan(0);
     for (const preset of workbuddyProviderPresets) {
       const pi = piProviderPresets.find((p) => p.name === preset.name)!;
-      expect(pi.settingsConfig.api).toBe("openai-completions");
+      // FastAIToken 在 Pi 里走 Responses，同一地址也支持 Chat Completions
+      if (preset.name !== "FastAIToken")
+        expect(pi.settingsConfig.api).toBe("openai-completions");
       expect(preset.settingsConfig).not.toHaveProperty("api");
       expect(preset.settingsConfig.apiKey).toBe("");
       expect(preset.settingsConfig.models.map((model) => model.id)).toEqual(
@@ -32,6 +34,19 @@ describe("workbuddyProviderPresets", () => {
         /^https?:\/\/.+\/chat\/completions$/,
       );
     }
+  });
+
+  it("offers FastAIToken over Chat Completions", () => {
+    const preset = workbuddyProviderPresets.find(
+      (p) => p.name === "FastAIToken",
+    )!;
+    expect(preset.settingsConfig.url).toBe(
+      "https://www.fastaitoken.com/v1/chat/completions",
+    );
+    expect(preset.settingsConfig.models.map((model) => model.id)).toEqual([
+      "gpt-6.1-sol",
+    ]);
+    expect(preset.partnerPromotionKey).toBe("fastaitoken");
   });
 
   it("turns Pi thinking maps into WorkBuddy effort choices", () => {
