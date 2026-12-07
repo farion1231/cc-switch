@@ -300,7 +300,7 @@ describe("SettingsPage", () => {
       'section[id^="app-config-"]',
     );
     expect(Array.from(appSections).map((el) => el.id)).toEqual(
-      APP_IDS.map((id) => `app-config-${id}`),
+      APP_IDS.filter((id) => id !== "stepcode").map((id) => `app-config-${id}`),
     );
     const copilotSection = container.querySelector("#app-config-copilot");
     expect(copilotSection).not.toBeNull();

@@ -801,6 +801,7 @@ command = "say"
                 codebuddy: false,
                 zcode: false,
                 qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,

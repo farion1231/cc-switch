@@ -492,7 +492,7 @@
     "deleteProviderMessage": "\"{{name}}\" sağlayıcısını silmek istediğinizden emin misiniz? Bu eylem geri alınamaz.",
     "removeProvider": "Sağlayıcıyı Kaldır",
     "removeProviderMessage": "\"{{name}}\" sağlayıcısını yapılandırmadan kaldırmak istediğinizden emin misiniz?\n\nKaldırma işleminden sonra bu sağlayıcı artık etkin olmayacak ancak yapılandırma verileri CC Switch’te saklanacak. İstediğiniz zaman yeniden ekleyebilirsiniz.",
-    "piDefaultProviderWarning": "Pi'nin genel varsayılanı şu anda bu sağlayıcıyı işaret ediyor. Devam ederseniz Pi mevcut başka bir modeli deneyecektir; Bir sağlayıcıyı seçmek için /model'i veya başka bir sağlayıcıda oturum açmak için /login'i kullanın.",
+    "piDefaultProviderWarning": "{{app}} genel varsayılanı şu anda bu sağlayıcıyı işaret ediyor. Devam ederseniz {{app}} mevcut başka bir modeli deneyecektir; bir sağlayıcıyı seçmek için /model'i veya başka bir sağlayıcıda oturum açmak için /login'i kullanın.",
     "proxy": {
       "title": "Yerel Yönlendirmeyi Etkinleştir",
       "message": "Yerel yönlendirme gelişmiş bir özelliktir. Lütfen etkinleştirmeden önce nasıl çalıştığını anladığınızdan emin olun.\n\nDoğru yapılandırma için ilgili belgelere veya sağlayıcınıza danışmanızı öneririz.",
@@ -1330,7 +1330,8 @@
     "agy": "Antigravity",
     "omp": "Oh My Pi",
     "copilot": "Copilot CLI",
-    "workbuddy": "WorkBuddy"
+    "workbuddy": "WorkBuddy",
+    "stepcode": "Step Code"
   },
   "mcode": {
     "empty": {
@@ -2441,7 +2442,8 @@
       "github": "GitHub hesabıyla oturum açın",
       "xai": "Bir xAI hesabıyla oturum açın",
       "google": "Google hesabıyla oturum açın",
-      "qoder": "Qoder hesabıyla oturum açın"
+      "qoder": "Qoder hesabıyla oturum açın",
+      "stepcode": "StepFun Step Plan hesabıyla oturum aç"
     },
     "versionCount": "{{domain}} · {{n}} versiyonları",
     "matchedVersion": "{{name}} ile eşleşir",
@@ -4514,7 +4516,8 @@
       "mcode": "Resmi komut dosyasıyla yüklenir, npm'ye geri döner",
       "agy": "Resmî kurulum betiğiyle yüklenir",
       "omp": "Resmi komut dosyasıyla yüklenir",
-      "copilot": "npm ile kurulur"
+      "copilot": "npm ile kurulur",
+      "step": "Resmi komut dosyasıyla yüklenir"
     },
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.workbuddy/models.json) üzerinden bağlanır.",
     "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır.",
@@ -5304,7 +5307,8 @@
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
       "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache.",
-      "workbuddyHelp": "WorkBuddy masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize WorkBuddy'de oturum açamaz; yalnızca WorkBuddy'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “WorkBuddy için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez."
+      "workbuddyHelp": "WorkBuddy masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize WorkBuddy'de oturum açamaz; yalnızca WorkBuddy'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “WorkBuddy için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez.",
+      "stepcodeHelp": "Step Code için resmi Step Plan oturum açmaları (Çin ve Global siteleri). Hesap değiştirmek için hesabın … menüsünden \"Step Code'u bu hesaba geçir\"i seçin veya sağlayıcı listesinde bir \"Step Plan (Resmi Hesap)\" kartını etkinleştirin. \"Hesap ekle\", OAuth girişi için tarayıcıyı açar ve tamamladığınızda hesabı buraya ekler."
     },
     "addAccount": "Hesap ekle",
     "accountMenu": "{{login}} için daha fazla eylem",
@@ -5462,6 +5466,23 @@
     "autoQuota": {
       "title": "Kotayı otomatik sorgula",
       "description": "Kapalıyken resmi hesap kotaları yalnızca yenile düğmesine tıkladığınızda sorgulanır: Yetkilendirme Merkezi’ni açmak, kartların zamanlanmış yenilemeleri ve tepsi simgesinin üzerine gelmek kotaları sorgulamaz."
+    },
+    "stepcode": {
+      "regionLabel": "Step Plan bölgesi",
+      "regionCn": "Step Plan (Çin)",
+      "regionOversea": "Step Plan (Global)",
+      "expiredNote": "Oturum süresi doldu, yeniden oturum açın",
+      "imported": "{{login}} eklendi.",
+      "uncollected": "Step Code, {{login}} olarak oturum açmış ancak bu listede henüz yok.",
+      "importCurrent": "Mevcut hesabı ekle",
+      "platformSignIn": "Step Code, Step Platform veya API anahtarıyla oturum açmış. Kayıtlı bir Step Plan hesabına geçmeden önce Step Code'dan çıkış yapın.",
+      "invalid": "CC Switch, Step Code oturumunu okuyamadı veya tanıyamadı. Hesap değiştirmeden önce Step Code'daki oturumu kontrol edin.",
+      "statusLoadFailed": "Step Code hesapları okunamadı. Tekrar deneyin.",
+      "empty": "Henüz Step Code hesabı yok. Oturum açmak için Hesap ekle'ye tıklayın veya Step Code'un oturum açtığı hesabı ekleyin.",
+      "login": "Yeni hesapla oturum aç",
+      "current": "Step Code tarafından kullanılıyor",
+      "removeNote": "Yalnızca CC Switch kopyasını kaldırır. Step Code oturumu açık kalır.",
+      "localOnly": "Hesap kopyaları yalnızca bu bilgisayarda tutulur ve senkronize edilmez. Başka bir bilgisayarda hesapları tekrar ekleyin."
     }
   },
   "kimi": {
@@ -5821,6 +5842,49 @@
       "collectFirst": "Qoder henüz kaydedilmemiş {{name}} ile oturum açmış. Geçiş bu oturumun üzerine yazar; önce Yetkilendirme Merkezi'nde kaydedin.",
       "removeHint": "Qoder aynı anda yalnızca bir hesapta oturum açabilir. Geçmek için başka bir resmi kart ekleyin",
       "statusLoading": "Hesaplar yükleniyor…"
+    }
+  },
+  "stepcode": {
+    "empty": {
+      "title": "Henüz API anahtarı sağlayıcısı yok",
+      "description": "Ön ayar veya özel sağlayıcı eklemek için sağ üstteki + düğmesini kullanın."
+    },
+    "provider": {
+      "enabled": "Step Code içinde etkinleştirildi",
+      "enableFailed": "Sağlayıcı Step Code içinde etkinleştirilemedi",
+      "removed": "Step Code içinden kaldırıldı"
+    },
+    "current": {
+      "readFailed": "Step Code sağlayıcı yapılandırması okunamadı",
+      "stateUnavailableHint": "Step Code yapılandırması okunana kadar sağlayıcı değişiklikleri devre dışıdır."
+    },
+    "errors": {
+      "fileTooLarge": "Step Code yapılandırması 1 MiB sınırını aşıyor.",
+      "externalChange": "Step Code yapılandırması dışarıdan değiştirildi. Yenileyip tekrar deneyin.",
+      "invalidMcp": "Step Code MCP TOML geçersiz. ~/.stepcode/config.toml içindeki [mcp_servers] bölümünü kontrol edin.",
+      "invalidJson": "Geçersiz Step Code models.json. Kök ve providers birer JSON nesnesi olmalıdır.",
+      "invalidProvider": "Geçersiz Step Code sağlayıcısı. Gerekli alanları, API biçimini ve alan türlerini kontrol edin.",
+      "duplicateProvider": "Bu Step Code sağlayıcı anahtarı zaten var.",
+      "reservedStepKey": "\"step\" Step Code'un yerleşik sağlayıcısı için ayrılmıştır. Başka bir sağlayıcı anahtarı kullanın.",
+      "renameProvider": "Step Code sağlayıcı anahtarları yeniden adlandırılamaz.",
+      "providerMissing": "Bu Step Code sağlayıcısı artık kayıtlı değil."
+    },
+    "official": {
+      "presetName": "Step Plan (Resmi Hesap)",
+      "account": "Hesap",
+      "accountHint": "Bu kartın kullanacağı Step Code hesabını seçin. Bu kartı etkinleştirmek Step Code'u bu hesaba geçirir ve yerleşik Step Plan sağlayıcısını varsayılan yapar.",
+      "accountDeleted": "Hesap kaldırıldı. Başka bir hesap seçin.",
+      "accountDeletedChip": "Hesap kaldırıldı",
+      "unbound": "Henüz hesap seçilmedi. Seçmek için kartı düzenleyin.",
+      "statusLoading": "Hesaplar yükleniyor…",
+      "expired": "Bu hesabın oturumu sona erdi. Etkinleştirmeden önce Yetkilendirme Merkezi'nde yeniden oturum açın.",
+      "importCurrent": "Mevcut oturumu ekle ({{login}})",
+      "manageAccounts": "Hesapları yönet…",
+      "switching": "Değiştiriliyor…",
+      "switched": "Step Code artık {{name}} hesabıyla oturum açtı.",
+      "switchFailed": "Geçiş yapılamadı: {{error}}",
+      "removeHint": "Step Code aynı anda yalnızca bir aktif Step Plan hesabı kullanır. Değiştirmek için başka bir karta geçin.",
+      "noSubscription": "Kullanılabilir Step Plan kotası yok"
     }
   }
 }

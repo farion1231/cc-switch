@@ -117,6 +117,7 @@ pub fn import_provider_from_deeplink(
             | AppType::Omp
             | AppType::ZCode
             | AppType::Qoder
+            | AppType::StepCode
     ) {
         // Display names may be Unicode, but these apps' native keys must pass their slug rules
         // (DeepSeek Harness only takes lowercase hyphenated ids, MCode ASCII letters and digits,
@@ -275,15 +276,30 @@ impl ApiFormat {
             (AppType::OpenCode, OpenAiResponses) => Some("@ai-sdk/openai"),
             (AppType::OpenCode, GeminiNative) => Some("@ai-sdk/google"),
             (
-                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::Mcode | AppType::Dsh,
+                AppType::OpenClaw
+                | AppType::Pi
+                | AppType::Omp
+                | AppType::Mcode
+                | AppType::Dsh
+                | AppType::StepCode,
                 Anthropic,
             ) => Some("anthropic-messages"),
             (
-                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::Mcode | AppType::Dsh,
+                AppType::OpenClaw
+                | AppType::Pi
+                | AppType::Omp
+                | AppType::Mcode
+                | AppType::Dsh
+                | AppType::StepCode,
                 OpenAiChat,
             ) => Some("openai-completions"),
             (
-                AppType::OpenClaw | AppType::Pi | AppType::Omp | AppType::Mcode | AppType::Dsh,
+                AppType::OpenClaw
+                | AppType::Pi
+                | AppType::Omp
+                | AppType::Mcode
+                | AppType::Dsh
+                | AppType::StepCode,
                 OpenAiResponses,
             ) => Some("openai-responses"),
             (AppType::OpenClaw | AppType::Pi | AppType::Omp, GeminiNative) => {
@@ -376,7 +392,7 @@ pub(super) fn check_link_values(
     if !app_type.spec().additive {
         return Ok(());
     }
-    let is_pi = matches!(app_type, AppType::Pi);
+    let is_pi = matches!(app_type, AppType::Pi | AppType::StepCode);
     let fields = [
         ("name", request.name.as_deref()),
         ("endpoint", request.endpoint.as_deref()),
@@ -463,6 +479,7 @@ pub(crate) fn build_provider_from_request(
         }
         AppType::Agy => build_agy_settings(request, api_format)?,
         AppType::Omp => build_omp_settings(request, api_format)?,
+        AppType::StepCode => build_stepcode_settings(request, api_format)?,
     };
 
     // Build usage script configuration if provided
@@ -1455,6 +1472,20 @@ fn build_omp_settings(
     }))
 }
 
+/// Step Code 的 `models.json` 供应商节点：和 Oh My Pi 相同形状，不含显示名字段。
+fn build_stepcode_settings(
+    request: &DeepLinkImportRequest,
+    api_format: Option<ApiFormat>,
+) -> Result<serde_json::Value, AppError> {
+    let model = required_link_model(&AppType::StepCode, request)?;
+    Ok(json!({
+        "baseUrl": get_primary_endpoint(request),
+        "apiKey": request.api_key.clone().unwrap_or_default(),
+        "api": native_protocol(&AppType::StepCode, api_format),
+        "models": [{ "id": model, "name": model }],
+    }))
+}
+
 // =============================================================================
 // Config Merge Logic
 // =============================================================================
@@ -1521,7 +1552,7 @@ pub fn parse_and_merge_config(
         "grokbuild" => merge_grokbuild_config(&mut merged, &config_value)?,
         // Additive mode apps use JSON config directly; pass through as-is
         "openclaw" | "opencode" | "hermes" | "pi" | "mcode" | "kimi" | "dsh" | "omp"
-        | "workbuddy" => {
+        | "workbuddy" | "stepcode" => {
             merge_additive_config(&mut merged, &config_value)?;
             // 从 config 里补来的地址和 Key 同样要查，让确认框当场报错
             if let Ok(app_type) = AppType::from_str(request.app.as_deref().unwrap_or("")) {

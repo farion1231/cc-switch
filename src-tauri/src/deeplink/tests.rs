@@ -230,7 +230,16 @@ fn parse_rejects_malformed_and_unsupported_deeplinks() {
 
 #[test]
 fn parse_provider_deeplink_requires_model_for_model_mandatory_apps() {
-    for app in ["pi", "mcode", "kimi", "dsh", "omp", "workbuddy", "zcode"] {
+    for app in [
+        "pi",
+        "mcode",
+        "kimi",
+        "dsh",
+        "omp",
+        "workbuddy",
+        "zcode",
+        "stepcode",
+    ] {
         let request = parse_deeplink_url(&provider_link(app, None))
             .unwrap_or_else(|err| panic!("{app} link should parse: {err}"));
         assert_eq!(request.app.as_deref(), Some(app));
@@ -319,6 +328,7 @@ fn parse_prompt_deeplink_parses_fields_and_supported_apps() {
         "pi",
         "mcode",
         "copilot",
+        "stepcode",
     ] {
         let request = parse_deeplink_url(&format!(
             "ccswitch://v1/import?resource=prompt&app={app}&name=Rules&content={content_b64}"
@@ -1123,6 +1133,14 @@ fn api_format_maps_explicit_and_default_protocols_per_app() {
         ("zcode", "kind", Some("openai_chat"), "openai-compatible"),
         ("zcode", "kind", Some("openai_responses"), "openai"),
         ("zcode", "kind", None, "openai-compatible"),
+        ("stepcode", "api", Some("anthropic"), "anthropic-messages"),
+        (
+            "stepcode",
+            "api",
+            Some("openai_responses"),
+            "openai-responses",
+        ),
+        ("stepcode", "api", None, "openai-completions"),
     ] {
         let provider = build_from_link(app, format);
         assert_eq!(
@@ -1167,6 +1185,7 @@ fn test_api_format_rejects_unknown_values_and_unsupported_apps() {
         ("dsh", "gemini_native"),
         ("workbuddy", "anthropic"),
         ("workbuddy", "openai_responses"),
+        ("stepcode", "gemini_native"),
     ] {
         let err = parse_deeplink_url(&provider_link(app, Some(format)))
             .expect_err("unsupported apiFormat must be rejected while parsing");
@@ -1820,6 +1839,15 @@ fn additive_links_build_each_apps_minimal_card() {
             "models": [{"id": "example-model", "name": "example-model"}],
         })
     );
+    assert_eq!(
+        build_from_link("stepcode", Some("anthropic")).settings_config,
+        json!({
+            "baseUrl": "https://api.example.com/v1",
+            "apiKey": "sk-test",
+            "api": "anthropic-messages",
+            "models": [{"id": "example-model", "name": "example-model"}],
+        })
+    );
     for (format, expected) in [
         (None, "openai"),
         (Some("anthropic"), "anthropic"),
@@ -1863,6 +1891,7 @@ fn pi_family_links_generate_slug_ids_and_write_native_configs() {
         .set("DSH_HOME", &dsh_home)
         .set("KIMI_CODE_HOME", home.path().join("kimi"));
     let _omp_agent = crate::omp_config::test_support::TestAgentDir::new();
+    let _stepcode_agent = crate::stepcode_config::test_support::TestAgentDir::new();
     std::fs::create_dir_all(home.path().join(".zcode")).unwrap();
 
     // 名字带中文和下划线，检验 id 满足各家的 ASCII slug key 规则
@@ -1947,6 +1976,39 @@ fn pi_family_links_generate_slug_ids_and_write_native_configs() {
     let node = &crate::omp_config::get_providers().unwrap()[&id];
     assert_eq!(node["api"], "openai-responses");
     assert_eq!(node["models"][0]["id"], "example-model");
+
+    // Step Code
+    let (state, id) = import("stepcode", Some("openai_responses"));
+    assert!(state
+        .db
+        .get_provider_by_id(&id, &AppType::StepCode)
+        .unwrap()
+        .is_some());
+    let node = &crate::stepcode_config::get_providers().unwrap()[&id];
+    assert_eq!(node["api"], "openai-responses");
+    assert_eq!(node["baseUrl"], "https://api.example.com/v1");
+    assert_eq!(node["models"][0]["id"], "example-model");
+}
+
+#[test]
+#[serial_test::serial]
+fn stepcode_provider_deeplink_allows_step_display_name_with_slug_uuid_id() {
+    let _home = TempUserHome::new();
+    let _stepcode_agent = crate::stepcode_config::test_support::TestAgentDir::new();
+    for display_name in ["step", "STEP", "Step"] {
+        let url = provider_link("stepcode", None)
+            .replace("name=Example", &format!("name={display_name}"));
+        let request = parse_deeplink_url(&url)
+            .unwrap_or_else(|err| panic!("display name '{display_name}' should parse: {err}"));
+        let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
+        let id = super::import_provider_from_deeplink(&state, request)
+            .unwrap_or_else(|err| panic!("display name '{display_name}' should import: {err}"));
+        assert!(id.starts_with("step-"), "{display_name}: {id}");
+        assert_ne!(id, "step", "{display_name}: {id}");
+        assert!(crate::stepcode_config::get_providers()
+            .unwrap()
+            .contains_key(&id));
+    }
 }
 
 #[test]

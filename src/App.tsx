@@ -419,7 +419,10 @@ function App() {
   const { data, isLoading, refetch } = useProvidersQuery(activeApp, {
     isProxyRunning: currentAppUsesProxy && isProxyRunning,
   });
-  const { data: piCurrentState } = usePiCurrentState(activeApp === "pi");
+  const { data: piCurrentState } = usePiCurrentState(
+    appHas(activeApp, "piFamily"),
+    appHas(activeApp, "piFamily") ? activeApp : "pi",
+  );
   const providers = useMemo(() => data?.providers ?? {}, [data]);
   const currentProviderId = data?.currentProviderId ?? "";
   const isOpenClawView = activeApp === "openclaw" && isAppPage(currentView);
@@ -1263,8 +1266,7 @@ function App() {
       activeApp === "openclaw" ||
       activeApp === "hermes" ||
       activeApp === "zcode" ||
-      activeApp === "pi" ||
-      activeApp === "omp"
+      appHas(activeApp, "piFamily")
     ) {
       let liveProviderIds: string[] = [];
       try {
@@ -1292,10 +1294,7 @@ function App() {
                   : (
                       await queryClient.ensureQueryData({
                         queryKey: [activeApp, "currentState"],
-                        queryFn: () =>
-                          piApi.getCurrentState(
-                            activeApp === "omp" ? "omp" : "pi",
-                          ),
+                        queryFn: () => piApi.getCurrentState(activeApp),
                       })
                     ).enabledProviderIds;
       } catch (error) {
@@ -1401,11 +1400,13 @@ function App() {
             name: confirmAction.provider.name,
           });
     const isPiGlobalDefault =
-      activeApp === "pi" &&
+      appHas(activeApp, "piFamily") &&
       piCurrentState?.defaultProviderId === confirmAction.provider.id;
 
     return isPiGlobalDefault
-      ? `${message}\n\n${t("confirm.piDefaultProviderWarning")}`
+      ? `${message}\n\n${t("confirm.piDefaultProviderWarning", {
+          app: APP_DISPLAY_NAME[activeApp],
+        })}`
       : message;
   }, [activeApp, confirmAction, piCurrentState?.defaultProviderId, t]);
 
@@ -1489,7 +1490,13 @@ function App() {
             {t("appPage.viewUsage")}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem onSelect={() => openSettings("appConfig", activeApp)}>
+        <DropdownMenuItem
+          onSelect={() =>
+            activeApp === "stepcode"
+              ? void settingsApi.openConfigFolder(activeApp)
+              : openSettings("appConfig", activeApp)
+          }
+        >
           {t("appPage.configDirectory")}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openPage("apps")}>
@@ -1726,7 +1733,8 @@ function App() {
             onSetAsDefault={
               activeApp === "openclaw" ||
               activeApp === "opencode" ||
-              activeApp === "qoder"
+              activeApp === "qoder" ||
+              activeApp === "stepcode"
                 ? (provider, modelId) =>
                     void setAsDefaultModel(provider, modelId)
                 : activeApp === "hermes" || activeApp === "kimi"

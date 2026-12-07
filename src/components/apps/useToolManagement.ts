@@ -60,6 +60,7 @@ export const TOOL_NAMES = [
   // Qoder CLI 的国际版 / 国内版：应用页只显示设置里选的那一个
   "qoder",
   "qodercn",
+  "step",
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 export type ToolLifecycleAction = "install" | "update" | "uninstall";
@@ -152,6 +153,10 @@ const AGY_WINDOWS_INSTALL_COMMAND = `powershell -NoProfile -ExecutionPolicy Bypa
   "irm https://antigravity.google/cli/install.ps1 | iex",
 )}`;
 
+const STEP_WINDOWS_INSTALL_COMMAND = `powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${powershellEncodedCommand(
+  "irm https://static-openapi.stepfun.com/stepcode/install.ps1 | iex",
+)}`;
+
 // 与后端 npm_install_command_for("claude") 保持一致：原生依赖和 postinstall 缺一不可，
 // 否则 bin/claude.exe 会保留文本占位文件，在 Windows 上报兼容性错误。
 const CLAUDE_NPM_INSTALL_COMMAND =
@@ -201,7 +206,9 @@ bun install -g @oh-my-pi/pi-coding-agent@latest
 # GitHub Copilot CLI
 npm i -g @github/copilot@latest
 # CodeBuddy
-npm i -g @tencent-ai/codebuddy-code@latest`;
+npm i -g @tencent-ai/codebuddy-code@latest
+# Step Code
+${posixScriptInstallCommand("https://static-openapi.stepfun.com/stepcode/install.sh")}`;
 
 const WINDOWS_ONE_CLICK_INSTALL_COMMANDS = `# Claude Code
 ${CLAUDE_NPM_INSTALL_COMMAND}
@@ -232,7 +239,9 @@ bun install -g @oh-my-pi/pi-coding-agent@latest
 # GitHub Copilot CLI
 npm i -g @github/copilot@latest
 # CodeBuddy
-npm i -g @tencent-ai/codebuddy-code@latest`;
+npm i -g @tencent-ai/codebuddy-code@latest
+# Step Code
+${STEP_WINDOWS_INSTALL_COMMAND}`;
 
 /** 一键安装命令：Qoder CLI 只装设置里选的那个版本（和后端 `qoder_install_url` 一致）。 */
 export function installCommandsFor(qoderTool: QoderTool): string {
@@ -276,6 +285,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   codebuddy: "CodeBuddy",
   qoder: "Qoder CLI",
   qodercn: "Qoder CLI CN",
+  step: "Step Code",
 };
 
 // 后端返回的 tool 是 string；这里收敛唯一的 ToolName 断言与兜底，供升级确认
@@ -302,6 +312,7 @@ export const TOOL_APP_IDS: Record<ToolName, AppId> = {
   codebuddy: "codebuddy",
   qoder: "qoder",
   qodercn: "qoder",
+  step: "stepcode",
 };
 
 // 工具版本探测代价高：每个工具一次 `--version` 子进程 + 一次 npm/github/pypi 网络请求。

@@ -70,6 +70,15 @@ import {
   type OmpProviderPreset,
 } from "@/config/ompProviderPresets";
 import {
+  STEPCODE_API_FORMATS,
+  STEPCODE_OFFICIAL_AUTH_PROVIDER,
+  STEPCODE_OFFICIAL_ID_PREFIX,
+  stepcodeProviderPresets,
+} from "@/config/stepcodeProviderPresets";
+import { resolveManagedAccountId } from "@/lib/authBinding";
+import { generateUUID } from "@/utils/uuid";
+import { StepcodeOfficialAccountField } from "./StepcodeOfficialAccountField";
+import {
   piProviderPresets,
   type PiApiFormat,
   type PiProviderPreset,
@@ -514,6 +523,7 @@ export function PiProviderForm({
   submitLabel,
   onSubmit,
   onCancel,
+  onManageAuthAccounts,
   onSubmittingChange,
   onSubmitReadyChange,
   initialData,
@@ -521,10 +531,15 @@ export function PiProviderForm({
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const isOmp = appId === "omp";
+  const isStepCode = appId === "stepcode";
   const rootControlledKeys = isOmp
     ? OMP_ROOT_CONTROLLED_KEYS
     : ROOT_CONTROLLED_KEYS;
-  const presets = isOmp ? ompProviderPresets : piProviderPresets;
+  const presets = isOmp
+    ? ompProviderPresets
+    : isStepCode
+      ? stepcodeProviderPresets
+      : piProviderPresets;
   const modelPreview = (model: PiModelDraft) => {
     const value = piModelPreview(model);
     if (isOmp) delete value.thinkingLevelMap;
@@ -577,16 +592,32 @@ export function PiProviderForm({
   const [category, setCategory] = useState<ProviderCategory>(
     initialData?.category ?? "custom",
   );
+  const isStepcodeOfficial =
+    isStepCode &&
+    (category === "official" ||
+      initialData?.meta?.authBinding?.authProvider ===
+        STEPCODE_OFFICIAL_AUTH_PROVIDER);
+  const [officialAccountId, setOfficialAccountId] = useState<string | null>(
+    () =>
+      resolveManagedAccountId(
+        initialData?.meta,
+        STEPCODE_OFFICIAL_AUTH_PROVIDER,
+      ),
+  );
+  const autoOfficialNameRef = useRef<string | null>(null);
   const [providerKey, setProviderKey] = useState(providerId ?? "");
-  // Pi 和 omp 的供应商各管各的，查重只看当前应用。
-  const { data: existingProviders } = useProvidersQuery(isOmp ? "omp" : "pi");
+  // Pi / omp / Step Code 的供应商各管各的，查重只看当前应用。
+  const { data: existingProviders } = useProvidersQuery(appId);
+  const trimmedProviderKey = providerKey.trim();
   // 预设自带标识；同一家加第二次时会撞上已有的卡，在字段下直接提示。
   const isDuplicateProviderKey =
     !isEdit &&
     Object.prototype.hasOwnProperty.call(
       existingProviders?.providers ?? {},
-      providerKey.trim(),
+      trimmedProviderKey,
     );
+  const isReservedStepKey =
+    !isEdit && isStepCode && trimmedProviderKey.toLowerCase() === "step";
   const [baseUrl, setBaseUrl] = useState(optionalText(initialConfig.baseUrl));
   const [api, setApi] = useState(
     () => optionalText(initialConfig.api) || "openai-completions",
@@ -684,8 +715,21 @@ export function PiProviderForm({
   const settingsConfigText = form.watch("settingsConfig");
   const isSettingsConfigValid = parseJsonObject(settingsConfigText) !== null;
   const displayName = form.watch("name");
+  const chooseOfficialAccount = useCallback(
+    (accountId: string, login: string) => {
+      setOfficialAccountId(accountId);
+      const current = form.getValues("name").trim();
+      if (!current || current === autoOfficialNameRef.current) {
+        autoOfficialNameRef.current = login;
+        form.setValue("name", login, { shouldDirty: true });
+      }
+    },
+    [form],
+  );
   const hasConfigurationSelection = isEdit || selectedPresetId !== null;
-  const isSubmitReady = hasConfigurationSelection;
+  const isSubmitReady = isStepcodeOfficial
+    ? Boolean(displayName.trim() && officialAccountId)
+    : hasConfigurationSelection;
 
   const replaceModelsState = useCallback((nextModels: PiModelDraft[]) => {
     modelsRef.current = nextModels;
@@ -967,6 +1011,8 @@ export function PiProviderForm({
   const selectPreset = (id: string) => {
     setFormError(null);
     setSelectedPresetId(id);
+    setOfficialAccountId(null);
+    autoOfficialNameRef.current = null;
     invalidateFetchedModels();
     if (id === "custom") {
       setSelectedPreset(null);
@@ -995,6 +1041,36 @@ export function PiProviderForm({
     const entry = presetEntries.find((candidate) => candidate.id === id);
     if (!entry) return;
     const preset = entry.preset;
+    if (isStepCode && preset.category === "official") {
+      setSelectedPreset(preset);
+      setCategory("official");
+      setProviderKey("");
+      setNativeNameFollowsDisplay(false);
+      setNativeNameOverride(undefined);
+      displayNameBaselineRef.current = "";
+      lastValidSettingsConfigRef.current = {};
+      form.reset({
+        name: "",
+        websiteUrl: preset.websiteUrl,
+        notes: "",
+        settingsConfig: "{}",
+        icon: preset.icon ?? "stepfun",
+        iconColor: preset.iconColor ?? "",
+      });
+      setBaseUrl("");
+      setApi("openai-completions");
+      setIncludeApi(false);
+      includeModelsRef.current = false;
+      setApiKey("");
+      setProviderHeaders({});
+      setProviderCompat({});
+      includeCompatRef.current = false;
+      setProviderPassthrough({});
+      replaceModelsState([]);
+      setExpandedModelKeys(new Set());
+      setExpandedThinkingMapKeys(new Set());
+      return;
+    }
     const presetConfig = asObject(preset.settingsConfig);
     const nextModels = preset.settingsConfig.models.map((model) =>
       modelDraft(model),
@@ -1366,6 +1442,40 @@ export function PiProviderForm({
       if (!isEdit && selectedPresetId === null) {
         throw new PiFormValidationError(t("pi.form.selectPresetRequired"));
       }
+      if (isStepcodeOfficial) {
+        const trimmedName = identity.name.trim();
+        if (!trimmedName) {
+          throw new PiFormValidationError(
+            t("pi.form.nameRequired"),
+            'input[name="name"]',
+          );
+        }
+        if (!officialAccountId) {
+          throw new PiFormValidationError(t("stepcode.official.unbound"));
+        }
+        await onSubmit({
+          name: trimmedName,
+          websiteUrl: identity.websiteUrl?.trim() ?? "",
+          notes: identity.notes?.trim() ?? "",
+          settingsConfig: "{}",
+          icon: identity.icon || "stepfun",
+          iconColor: identity.iconColor || "",
+          providerKey: isEdit
+            ? providerId
+            : `${STEPCODE_OFFICIAL_ID_PREFIX}${generateUUID()}`,
+          presetId: selectedPresetId ?? undefined,
+          presetCategory: "official",
+          meta: {
+            ...initialData?.meta,
+            authBinding: {
+              source: "managed_account",
+              authProvider: STEPCODE_OFFICIAL_AUTH_PROVIDER,
+              accountId: officialAccountId,
+            },
+          },
+        });
+        return;
+      }
       if (!parseJsonObject(identity.settingsConfig)) {
         throw new PiFormValidationError(
           t("jsonEditor.mustBeObject"),
@@ -1387,6 +1497,12 @@ export function PiProviderForm({
       if (!isEdit && !trimmedKey) {
         throw new PiFormValidationError(
           t("pi.form.providerKeyRequired"),
+          "#pi-provider-key",
+        );
+      }
+      if (isReservedStepKey) {
+        throw new PiFormValidationError(
+          t("stepcode.errors.reservedStepKey"),
           "#pi-provider-key",
         );
       }
@@ -1610,7 +1726,11 @@ export function PiProviderForm({
   );
   const apiFormats = isOmp
     ? PI_API_FORMATS.filter((format) => OMP_API_FORMATS.includes(format.value))
-    : PI_API_FORMATS;
+    : isStepCode
+      ? PI_API_FORMATS.filter((format) =>
+          STEPCODE_API_FORMATS.includes(format.value),
+        )
+      : PI_API_FORMATS;
   const isKnownApiFormat = apiFormats.some((format) => format.value === api);
 
   return (
@@ -1644,20 +1764,38 @@ export function PiProviderForm({
           </div>
         )}
 
-        {hasConfigurationSelection && !isSettingsConfigValid && (
-          <p
-            role="status"
-            className="rounded-lg border border-transparent bg-warning-soft px-4 py-3 text-sm text-warning-text"
-          >
-            {t("pi.form.fixJsonFirst")}
-          </p>
+        {hasConfigurationSelection &&
+          !isStepcodeOfficial &&
+          !isSettingsConfigValid && (
+            <p
+              role="status"
+              className="rounded-lg border border-transparent bg-warning-soft px-4 py-3 text-sm text-warning-text"
+            >
+              {t("pi.form.fixJsonFirst")}
+            </p>
+          )}
+
+        {hasConfigurationSelection && isStepcodeOfficial && (
+          <fieldset className="min-w-0 space-y-6 border-0 p-0">
+            <BasicFormFields form={form} />
+            <StepcodeOfficialAccountField
+              accountId={officialAccountId}
+              onAccountChange={chooseOfficialAccount}
+              onManageAccounts={
+                onManageAuthAccounts
+                  ? () => onManageAuthAccounts("stepcode_oauth")
+                  : undefined
+              }
+              preselectCurrent={!isEdit}
+            />
+          </fieldset>
         )}
 
         {/* The JSON editor below stays outside this fieldset so an unparseable
             draft remains repairable. Disabling everything else is what keeps
             the structured controls and the draft from disagreeing: no field
             can commit while updateSettingsConfig would reject the write. */}
-        {hasConfigurationSelection && (
+        {hasConfigurationSelection && !isStepcodeOfficial && (
           <fieldset
             disabled={!isSettingsConfigValid || Boolean(ompError)}
             className="min-w-0 space-y-6 border-0 p-0 disabled:opacity-50"
@@ -1680,22 +1818,24 @@ export function PiProviderForm({
                   />
                   <p
                     className={
-                      isDuplicateProviderKey
+                      isReservedStepKey || isDuplicateProviderKey
                         ? "text-xs text-destructive"
                         : "text-xs text-fg-2"
                     }
                   >
-                    {isDuplicateProviderKey
-                      ? t("pi.form.providerKeyDuplicate")
-                      : isEdit
-                        ? t("opencode.providerKeyLockedHint", {
-                            defaultValue:
-                              "该供应商已添加到应用配置中，供应商标识不可修改",
-                          })
-                        : t("opencode.providerKeyHint", {
-                            defaultValue:
-                              "配置文件中的唯一标识符，只能使用小写字母、数字和连字符",
-                          })}
+                    {isReservedStepKey
+                      ? t("stepcode.errors.reservedStepKey")
+                      : isDuplicateProviderKey
+                        ? t("pi.form.providerKeyDuplicate")
+                        : isEdit
+                          ? t("opencode.providerKeyLockedHint", {
+                              defaultValue:
+                                "该供应商已添加到应用配置中，供应商标识不可修改",
+                            })
+                          : t("opencode.providerKeyHint", {
+                              defaultValue:
+                                "配置文件中的唯一标识符，只能使用小写字母、数字和连字符",
+                            })}
                   </p>
                 </div>
               }
@@ -2306,7 +2446,7 @@ export function PiProviderForm({
           </fieldset>
         )}
 
-        {hasConfigurationSelection && isOmp && (
+        {hasConfigurationSelection && !isStepcodeOfficial && isOmp && (
           <NativeConfigEditor
             appId="omp"
             file="models.yml"
@@ -2316,7 +2456,7 @@ export function PiProviderForm({
             error={ompErrorMessage}
           />
         )}
-        {hasConfigurationSelection && !isOmp && (
+        {hasConfigurationSelection && !isStepcodeOfficial && !isOmp && (
           <FormField
             control={form.control}
             name="settingsConfig"
