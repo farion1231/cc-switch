@@ -305,7 +305,7 @@
         "maxOutputTokens": "Max output",
         "limitsHelp": "agy only knows the context window of Gemini, GPT and Claude models. Other models (such as DeepSeek, Kimi or Qwen) need a context window, or every agy turn fails; with a context window alone they get 4096 output tokens. Set the context window together with the output limit, at least twice as large. Picking a model from the list fills these from models.dev.",
         "effortVariants": "Reasoning Levels",
-        "effortVariantsHelp": "The levels you pick become thinking options you can switch between in agy's model menu. They only take effect in Routing or Aggregation mode, not yet when connecting directly. Picking a model from the list fills them in.",
+        "effortVariantsHelp": "The levels you pick become thinking options you can switch between in agy's model menu. They take effect in Routing and Aggregation mode. When connecting directly, only Gemini 4 (Argon, Carbon, Hydrogen, Neon) supports them: xhigh only for Hydrogen and Neon on the Gemini native protocol, and max not at all. Picking a model from the list fills them in.",
         "imageInput": "Supports image input",
         "imageInputHelp": "agy only lets models whose ID contains gemini, claude or gpt read images; other models fail with \"not supported by the current model\". Turn this on if the upstream model can see images. It is turned on from models.dev when you pick a model from the list.",
         "imageInputGenaiOnly": "With the OpenAI-compatible protocol agy does not send images upstream, so this switch only works with the Gemini native protocol.",
