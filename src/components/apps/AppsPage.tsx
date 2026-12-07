@@ -1872,20 +1872,23 @@ function ToolRow({
       version={version}
       action={
         <>
-          {!info?.version && !desktopManaged && !isBusy && (
-            // 只放图标：整列都要给它留宽，带文字时窄窗口里应用名称只剩一个字母
-            <HoverTip content={t("common.retry")}>
-              <Button
-                variant="neutral"
-                size="icon-compact"
-                onClick={() => void tools.retryToolDetection(tool)}
-                disabled={isVersionLoading}
-                aria-label={t("common.retry")}
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </Button>
-            </HoverTip>
-          )}
+          {(broken || hasLocalInstall) &&
+            !info?.version &&
+            !desktopManaged &&
+            !isBusy && (
+              // 只放图标：整列都要给它留宽，带文字时窄窗口里应用名称只剩一个字母
+              <HoverTip content={t("common.retry")}>
+                <Button
+                  variant="neutral"
+                  size="icon-compact"
+                  onClick={() => void tools.retryToolDetection(tool)}
+                  disabled={isVersionLoading}
+                  aria-label={t("common.retry")}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </Button>
+              </HoverTip>
+            )}
           {repairPlan && !actionButton ? (
             <Button
               size="compact"

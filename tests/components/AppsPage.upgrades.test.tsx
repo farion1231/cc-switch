@@ -1337,18 +1337,16 @@ describe("AppsPage concurrent CLI upgrades", () => {
     }
   });
 
-  it("offers a targeted detection retry instead of treating a missing version as proof of no installation", async () => {
-    const { TOOL_NAMES } = await import("@/components/apps/useToolManagement");
+  it("hides the retry button for tools that are not installed", async () => {
     missing.add("grok");
     await renderApps();
     expect(card("Grok Build").getByText("appsPage.notDetected")).toBeVisible();
-    missing.delete("grok");
-    fireEvent.click(
-      card("Grok Build").getByRole("button", { name: "common.retry" }),
-    );
-    await waitFor(() => expect(isReady("Grok Build")).toBe(true));
-    expect(mocks.getToolVersions).toHaveBeenCalledTimes(TOOL_NAMES.length + 1);
-    expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+    expect(
+      card("Grok Build").getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeEnabled();
+    expect(
+      card("Grok Build").queryByRole("button", { name: "common.retry" }),
+    ).toBeNull();
   });
 
   it("does not offer another installation when a failed version probe still has an installation path", async () => {
