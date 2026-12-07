@@ -152,8 +152,8 @@ TeamoRouter 也提供集中計費、團隊管理、BYOK、智慧路由、用量�
 </tr>
 
 <tr>
-<td width="180"><a href="https://88api.ai/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
-<td>感謝 88API Token 聚合平台贊助本專案！88API 是一家香港公司營運的一站式多模型 API 平台，主要面向開發者、創作者與 AI 應用使用者。透過統一介面即可存取文字、圖像、語音與影片模型，涵蓋 AI 程式開發、智慧翻譯、內容創作、配音、圖像生成與影片生成等常見工作流程。你可以直接在 CC Switch 中將它新增為供應商並切換使用。88API 支援主流國際支付方式，可開立發票，並提供企業級穩定服務。透過<a href="https://88api.ai/sign-up?aff=HSGY">此連結</a>註冊即可獲得專屬贈送額度！</td>
+<td width="180"><a href="https://88api.net/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
+<td>感謝 88API Token 聚合平台贊助本專案！88API 是一家香港公司營運的一站式多模型 API 平台，主要面向開發者、創作者與 AI 應用使用者。透過統一介面即可存取文字、圖像、語音與影片模型，涵蓋 AI 程式開發、智慧翻譯、內容創作、配音、圖像生成與影片生成等常見工作流程。你可以直接在 CC Switch 中將它新增為供應商並切換使用。88API 支援主流國際支付方式，可開立發票，並提供企業級穩定服務。透過<a href="https://88api.net/sign-up?aff=HSGY">此連結</a>註冊即可獲得專屬贈送額度！</td>
 </tr>
 
 <tr>

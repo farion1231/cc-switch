@@ -1504,13 +1504,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "88API",
       options: {
-        baseURL: "https://api.88api.ai/v1",
+        baseURL: "https://api.88api.net/v1",
         apiKey: "",
         setCacheKey: true,
       },

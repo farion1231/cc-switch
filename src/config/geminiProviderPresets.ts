@@ -452,22 +452,22 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       env: {
-        GOOGLE_GEMINI_BASE_URL: "https://api.88api.ai",
+        GOOGLE_GEMINI_BASE_URL: "https://api.88api.net",
         GEMINI_API_KEY: "",
         GEMINI_MODEL: "gemini-3.8-flash",
       },
     },
-    baseURL: "https://api.88api.ai",
+    baseURL: "https://api.88api.net",
     model: "gemini-3.8-flash",
     description: "88API",
     category: "aggregator",
     isPartner: true,
     partnerPromotionKey: "88api",
-    endpointCandidates: ["https://api.88api.ai", "https://88api.ai"],
+    endpointCandidates: ["https://api.88api.net", "https://88api.net"],
     icon: "88api",
   },
   {

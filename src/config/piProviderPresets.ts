@@ -854,11 +854,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "88API",
     providerKey: "cc-switch-88api",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       name: "88API",
-      baseUrl: "https://api.88api.ai",
+      baseUrl: "https://api.88api.net",
       api: "anthropic-messages",
       apiKey: "",
       models: openModelModels(),

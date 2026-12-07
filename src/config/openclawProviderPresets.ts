@@ -1776,10 +1776,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
-      baseUrl: "https://api.88api.ai",
+      baseUrl: "https://api.88api.net",
       apiKey: "",
       api: "anthropic-messages",
       models: api88Models(),

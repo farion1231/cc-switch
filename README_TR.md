@@ -152,8 +152,8 @@ TeamoRouter ayrıca merkezi faturalandırma, ekip yönetimi, BYOK, akıllı yön
 </tr>
 
 <tr>
-<td width="180"><a href="https://88api.ai/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için 88API Token Toplama Platformu'na teşekkürler! 88API, Hong Kong merkezli bir şirket tarafından işletilen, esas olarak geliştiriciler, içerik üreticileri ve yapay zeka uygulaması kullanıcıları için tasarlanmış tek durak bir çoklu model API platformudur. Birleşik bir arayüz; metin, görsel, ses ve video modellerine erişim sağlar ve yapay zeka ile kodlama, akıllı çeviri, içerik üretimi, seslendirme, görsel üretimi ve video üretimi gibi yaygın iş akışlarını kapsar. CC Switch içinde sağlayıcı olarak ekleyip hemen ona geçebilirsiniz. 88API başlıca uluslararası ödeme yöntemlerini destekler, fatura kesebilir ve kurumsal düzeyde kararlı hizmet sunar. <a href="https://88api.ai/sign-up?aff=HSGY">Bu bağlantıdan</a> kayıt olarak özel bonus kredilerinizi alın!</td>
+<td width="180"><a href="https://88api.net/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için 88API Token Toplama Platformu'na teşekkürler! 88API, Hong Kong merkezli bir şirket tarafından işletilen, esas olarak geliştiriciler, içerik üreticileri ve yapay zeka uygulaması kullanıcıları için tasarlanmış tek durak bir çoklu model API platformudur. Birleşik bir arayüz; metin, görsel, ses ve video modellerine erişim sağlar ve yapay zeka ile kodlama, akıllı çeviri, içerik üretimi, seslendirme, görsel üretimi ve video üretimi gibi yaygın iş akışlarını kapsar. CC Switch içinde sağlayıcı olarak ekleyip hemen ona geçebilirsiniz. 88API başlıca uluslararası ödeme yöntemlerini destekler, fatura kesebilir ve kurumsal düzeyde kararlı hizmet sunar. <a href="https://88api.net/sign-up?aff=HSGY">Bu bağlantıdan</a> kayıt olarak özel bonus kredilerinizi alın!</td>
 </tr>
 
 <tr>
