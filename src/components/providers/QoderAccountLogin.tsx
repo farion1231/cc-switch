@@ -21,6 +21,7 @@ interface QoderAccountLoginProps {
   edition: QoderEdition;
   availableEditions?: readonly QoderEdition[];
   onSelectEdition?: (edition: QoderEdition) => void;
+  editionSwitchPending?: boolean;
   helpSide?: "top" | "bottom";
 }
 
@@ -32,6 +33,7 @@ export function QoderAccountLogin({
   edition,
   availableEditions,
   onSelectEdition,
+  editionSwitchPending = false,
   helpSide,
 }: QoderAccountLoginProps) {
   const { t } = useTranslation();
@@ -267,7 +269,7 @@ export function QoderAccountLogin({
               label: t(
                 value === "cn" ? "qoder.chinaEdition" : "qoder.globalEdition",
               ),
-              disabled: working || removing,
+              disabled: working || removing || editionSwitchPending,
             }))}
           />
         ) : (

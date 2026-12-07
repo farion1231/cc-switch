@@ -402,3 +402,68 @@ fn workbuddy_global_edition_writes_to_workbuddy_ai_directory() {
     let doc: Value = serde_json::from_str(&fs::read_to_string(ai_models).unwrap()).unwrap();
     assert_eq!(doc["models"][0]["id"], "deepseek-chat");
 }
+
+#[test]
+fn workbuddy_membership_and_resync_follow_each_editions_models_file() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    select_edition(WorkBuddyEdition::Cn);
+    let state = create_test_state().unwrap();
+    let added = |id: &str| {
+        ProviderService::list(&state, AppType::WorkBuddy).unwrap()[id]
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.live_config_managed)
+            == Some(true)
+    };
+    ProviderService::add(
+        &state,
+        AppType::WorkBuddy,
+        provider("ds", "deepseek-chat"),
+        true,
+    )
+    .unwrap();
+    let cn_models = ensure_test_home().join(".workbuddy/models.json");
+    let cn_before = fs::read(&cn_models).unwrap();
+    assert!(added("ds"));
+
+    select_edition(WorkBuddyEdition::Global);
+    assert!(!added("ds"));
+    ProviderService::sync_current_provider_for_app(&state, AppType::WorkBuddy).unwrap();
+    let global_models = ensure_test_home().join(".workbuddy-ai/models.json");
+    assert!(
+        !global_models.exists(),
+        "resync must not add the other edition's models"
+    );
+    assert_eq!(fs::read(&cn_models).unwrap(), cn_before);
+
+    ProviderService::switch(&state, AppType::WorkBuddy, "ds").unwrap();
+    assert!(added("ds"));
+    ProviderService::remove_from_live_config(&state, AppType::WorkBuddy, "ds").unwrap();
+    assert!(!added("ds"));
+
+    // Removing Global clears the shared DB flag, but CN still owns its model.
+    select_edition(WorkBuddyEdition::Cn);
+    assert!(added("ds"));
+    assert_eq!(fs::read(&cn_models).unwrap(), cn_before);
+    let mut edited = provider("ds", "deepseek-reasoner");
+    edited.meta = state
+        .db
+        .get_provider_by_id("ds", &AppType::WorkBuddy)
+        .unwrap()
+        .unwrap()
+        .meta;
+    state
+        .db
+        .save_provider(&AppType::WorkBuddy, &edited)
+        .unwrap();
+    ProviderService::sync_current_provider_for_app(&state, AppType::WorkBuddy).unwrap();
+    assert_eq!(read_models()["models"][0]["id"], "deepseek-reasoner");
+    select_edition(WorkBuddyEdition::Global);
+    assert!(!added("ds"));
+    fs::write(&global_models, "invalid JSON").unwrap();
+    assert!(ProviderService::list(&state, AppType::WorkBuddy)
+        .unwrap()
+        .contains_key("ds"));
+    assert_eq!(fs::read_to_string(&global_models).unwrap(), "invalid JSON");
+}

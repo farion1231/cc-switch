@@ -1376,6 +1376,13 @@ fn uninstalled_workbuddy_ignores_leftover_credential_files() {
 
 #[test]
 fn workbuddy_display_name_matching_excludes_workbuddy_ai() {
+    // Uninstall entries include unrelated applications with non-ASCII display names.
+    // A valid outer prefix boundary does not make the shorter inner boundary valid.
+    for name in ["360安全卫士", "360安全浏览器", "腾讯会议", "普通应用"] {
+        for edition in [WorkBuddyEdition::Cn, WorkBuddyEdition::Global] {
+            assert!(!is_workbuddy_display_name_for(name, edition));
+        }
+    }
     assert!(is_workbuddy_desktop_display_name("WorkBuddy"));
     assert!(is_workbuddy_desktop_display_name("workbuddy"));
     assert!(is_workbuddy_desktop_display_name("WorkBuddy 1.4.2"));

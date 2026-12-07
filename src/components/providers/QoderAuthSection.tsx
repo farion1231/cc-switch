@@ -1,9 +1,7 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import type { QoderEdition } from "@/config/qoder";
 import { useQoderEdition } from "@/hooks/useQoderEdition";
 import { useSaveSettingsMutation, useSettingsQuery } from "@/lib/query";
-import type { Settings } from "@/types";
 import { QoderAccountLogin } from "./QoderAccountLogin";
 
 interface QoderAuthSectionProps {
@@ -19,7 +17,6 @@ export function QoderAuthSection({
   installedEditions,
   helpSide,
 }: QoderAuthSectionProps) {
-  const queryClient = useQueryClient();
   const { data: settings } = useSettingsQuery();
   const saveSettings = useSaveSettingsMutation();
   const preferredEdition = useQoderEdition();
@@ -44,17 +41,20 @@ export function QoderAuthSection({
           : availableEditions[0];
 
   const handleSelectEdition = (next: QoderEdition) => {
-    if (next === activeEdition || availableEditions.length <= 1) return;
+    if (
+      next === activeEdition ||
+      availableEditions.length <= 1 ||
+      saveSettings.isPending
+    )
+      return;
     if (!settings) {
       setFallbackEdition(next);
       return;
     }
-    const previous = settings;
-    const updated: Settings = { ...settings, qoderEdition: next };
-    queryClient.setQueryData<Settings>(["settings"], updated);
-    void saveSettings.mutateAsync(updated).catch(() => {
-      queryClient.setQueryData<Settings>(["settings"], previous);
-    });
+    // 保存 mutation 要从缓存读取旧版本，成功后会刷新设置及供应商状态。
+    void saveSettings
+      .mutateAsync({ ...settings, qoderEdition: next })
+      .catch(() => {});
   };
 
   return (
@@ -63,6 +63,7 @@ export function QoderAuthSection({
       edition={activeEdition}
       availableEditions={availableEditions}
       onSelectEdition={handleSelectEdition}
+      editionSwitchPending={saveSettings.isPending}
       helpSide={helpSide}
     />
   );

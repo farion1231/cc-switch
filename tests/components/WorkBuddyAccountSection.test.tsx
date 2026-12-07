@@ -48,21 +48,18 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
-const renderWithClient = (ui: ReactElement) =>
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({
-          defaultOptions: {
-            queries: { retry: false },
-            mutations: { retry: false },
-          },
-        })
-      }
-    >
-      {ui}
-    </QueryClientProvider>,
-  );
+const renderWithClient = (ui: ReactElement) => {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  return {
+    client,
+    ...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>),
+  };
+};
 
 const baseAuth = () => ({
   accounts: [] as unknown[],
@@ -550,9 +547,10 @@ describe("WorkBuddyAccountSection", () => {
       const auth = baseAuth();
       mocks.useManagedAuth.mockReturnValue(auth);
 
-      renderWithClient(
+      const { client } = renderWithClient(
         <WorkBuddyAccountSection installedEditions={["global", "cn"]} />,
       );
+      const invalidate = vi.spyOn(client, "invalidateQueries");
 
       await waitFor(() => {
         const switcher = screen.getByRole("group", {
@@ -577,6 +575,17 @@ describe("WorkBuddyAccountSection", () => {
       await waitFor(() =>
         expect(mocks.liveState).toHaveBeenCalledWith("global"),
       );
+      for (const queryKey of [
+        ["providers", "workbuddy"],
+        ["config-status", "workbuddy"],
+        ["managed-auth-status", "workbuddy_account"],
+        ["workbuddy-account-live"],
+        ["workbuddy-account-quota"],
+      ]) {
+        await waitFor(() =>
+          expect(invalidate).toHaveBeenCalledWith({ queryKey }),
+        );
+      }
     });
   });
 });

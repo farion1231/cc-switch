@@ -28,7 +28,9 @@ export function boundWorkBuddyAccountId(provider: Provider): string | null {
 export interface WorkBuddyOfficialState {
   /** 已收录账号的 id；还没读到时为 null */
   accountIds: ReadonlySet<string> | null;
-  currentAccountId: string | null;
-  running: boolean;
+  /** 两个客户端可以各自登录一个账号。 */
+  currentAccountIds: ReadonlySet<string>;
+  /** 这些账号所属的客户端正在运行，不能切换该客户端的登录。 */
+  runningAccountIds: ReadonlySet<string>;
   switching: boolean;
 }

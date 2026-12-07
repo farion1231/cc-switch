@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { authApi } from "@/lib/api";
@@ -9,7 +14,6 @@ import {
   workbuddyEditionFromDomain,
   type WorkBuddyEdition,
 } from "@/config/workbuddy";
-import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import type { Provider } from "@/types";
 import {
   WORKBUDDY_LIVE_KEY,
@@ -100,8 +104,7 @@ export function useWorkBuddySwitch() {
 /** 供应商列表上的官方卡：读账号与运行状态，「添加」= 切到卡上绑定的账号。 */
 export function useWorkBuddyOfficial(enabled: boolean) {
   const queryClient = useQueryClient();
-  const preferredEdition = useWorkBuddyEdition();
-  // 读状态时后端会顺手收录 WorkBuddy 当前登录的号，轮询让「当前在用」跟得上
+  // 两版的卡共用一个列表；后端为每版各自的当前账号设置 is_default。
   const statusQuery = useQuery({
     queryKey: WORKBUDDY_STATUS_KEY,
     queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
@@ -109,17 +112,26 @@ export function useWorkBuddyOfficial(enabled: boolean) {
     staleTime: 30_000,
     refetchInterval: enabled ? 5_000 : false,
   });
-  const liveEnabled = enabled && Boolean(preferredEdition);
-  const liveQuery = useQuery({
-    queryKey: preferredEdition
-      ? [...WORKBUDDY_LIVE_KEY, preferredEdition]
-      : WORKBUDDY_LIVE_KEY,
-    queryFn: () => authApi.workbuddyAccountLiveState(preferredEdition),
-    enabled: liveEnabled,
-    refetchInterval: liveEnabled ? 5_000 : false,
-  });
   const status = enabled ? statusQuery.data : undefined;
-  const live = liveEnabled ? liveQuery.data : undefined;
+  const editions = ["cn", "global"] as const;
+  const hasAccounts = editions.map((edition) =>
+    Boolean(
+      status?.accounts.some(
+        (account) =>
+          workbuddyEditionFromDomain(account.github_domain) === edition,
+      ),
+    ),
+  );
+  const liveQueries = useQueries({
+    queries: editions.map((edition, index) => ({
+      queryKey: [...WORKBUDDY_LIVE_KEY, edition],
+      queryFn: () => authApi.workbuddyAccountLiveState(edition),
+      enabled: hasAccounts[index],
+      refetchInterval: hasAccounts[index] ? 5_000 : false,
+    })),
+  });
+  const cnRunning = hasAccounts[0] && liveQueries[0].data?.running === true;
+  const globalRunning = hasAccounts[1] && liveQueries[1].data?.running === true;
   const { switchToAccount, switching } = useWorkBuddySwitch();
 
   const switchTo = useCallback(
@@ -127,33 +139,46 @@ export function useWorkBuddyOfficial(enabled: boolean) {
       const accountId = boundWorkBuddyAccountId(provider);
       if (!accountId) return;
       const account = status?.accounts.find((item) => item.id === accountId);
-      const edition = account
-        ? workbuddyEditionFromDomain(account.github_domain)
-        : preferredEdition;
+      if (!account) return;
+      const edition = workbuddyEditionFromDomain(account.github_domain);
       await switchToAccount(accountId, provider.name, edition);
     },
-    [status?.accounts, preferredEdition, switchToAccount],
+    [status?.accounts, switchToAccount],
   );
 
-  const running = live?.running ?? false;
   // WorkBuddy 刚打开时当前账号的额度就查得到了：别等 5 分钟的轮询
-  const wasRunning = useRef(running);
+  const wasRunning = useRef({ cn: cnRunning, global: globalRunning });
   useEffect(() => {
-    if (running && !wasRunning.current) {
+    if (
+      (cnRunning && !wasRunning.current.cn) ||
+      (globalRunning && !wasRunning.current.global)
+    ) {
       void queryClient.invalidateQueries({ queryKey: WORKBUDDY_QUOTA_KEY });
     }
-    wasRunning.current = running;
-  }, [running, queryClient]);
+    wasRunning.current = { cn: cnRunning, global: globalRunning };
+  }, [cnRunning, globalRunning, queryClient]);
   const state = useMemo<WorkBuddyOfficialState>(
     () => ({
       accountIds: status
         ? new Set(status.accounts.map((account) => account.id))
         : null,
-      currentAccountId: status?.default_account_id ?? null,
-      running,
+      currentAccountIds: new Set(
+        status?.accounts
+          .filter((account) => account.is_default)
+          .map((account) => account.id),
+      ),
+      runningAccountIds: new Set(
+        status?.accounts
+          .filter((account) =>
+            workbuddyEditionFromDomain(account.github_domain) === "cn"
+              ? cnRunning
+              : globalRunning,
+          )
+          .map((account) => account.id),
+      ),
       switching,
     }),
-    [status, running, switching],
+    [status, cnRunning, globalRunning, switching],
   );
   return { state, switchTo };
 }

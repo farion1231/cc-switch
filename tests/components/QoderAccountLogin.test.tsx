@@ -853,7 +853,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       ],
     };
     const user = userEvent.setup();
-    mount("cn", ["global", "cn"]);
+    const { invalidate } = mount("cn", ["global", "cn"]);
     expect(await screen.findByText("Existing account")).toBeInTheDocument();
     expect(screen.queryByText("Global account")).not.toBeInTheDocument();
 
@@ -866,6 +866,9 @@ describe("Qoder accounts in the Authorization Center", () => {
       expect(mocks.invoke).toHaveBeenCalledWith("save_settings", {
         settings: expect.objectContaining({ qoderEdition: "global" }),
       }),
+    );
+    await waitFor(() =>
+      expect(invalidatedProviderCards(invalidate)).toBe(true),
     );
   });
 

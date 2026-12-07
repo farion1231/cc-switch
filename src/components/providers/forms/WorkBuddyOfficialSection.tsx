@@ -17,7 +17,10 @@ import {
 } from "@/components/ui/select";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { WORKBUDDY_ACCOUNT_AUTH_PROVIDER } from "@/config/workbuddyOfficialMeta";
-import { workbuddyAppName } from "@/config/workbuddy";
+import {
+  workbuddyAppName,
+  workbuddyEditionFromDomain,
+} from "@/config/workbuddy";
 import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import {
   WORKBUDDY_LIVE_KEY,
@@ -44,34 +47,41 @@ export function WorkBuddyOfficialSection({
 }: WorkBuddyOfficialSectionProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const edition = useWorkBuddyEdition();
-  const editionReady = Boolean(edition);
-  const appName = workbuddyAppName(edition);
+  const preferredEdition = useWorkBuddyEdition();
   // 读状态不收录没见过的号；点过「登录另一个账号」后新登录的号会被收录，轮询让它出现在下拉里
   const statusQuery = useQuery({
-    queryKey: edition
-      ? [...WORKBUDDY_STATUS_KEY, edition]
-      : WORKBUDDY_STATUS_KEY,
-    queryFn: () =>
-      authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER, edition),
-    enabled: editionReady,
+    queryKey: WORKBUDDY_STATUS_KEY,
+    queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
     staleTime: 30_000,
     refetchInterval: 5_000,
   });
+  const selected =
+    statusQuery.data?.accounts.find((account) => account.id === value) ?? null;
+  // 已有绑定跟随账号所属版本；新卡（或绑定已删除）才使用设置中的默认版本。
+  // 账号仍在加载时不猜版本，以免把另一客户端的状态缓存或用来发起登录。
+  const edition = selected
+    ? workbuddyEditionFromDomain(selected.github_domain)
+    : value === null || statusQuery.isSuccess
+      ? preferredEdition
+      : undefined;
+  const editionReady = Boolean(edition);
+  const appName = workbuddyAppName(edition);
   const liveQuery = useQuery({
     queryKey: edition ? [...WORKBUDDY_LIVE_KEY, edition] : WORKBUDDY_LIVE_KEY,
     queryFn: () => authApi.workbuddyAccountLiveState(edition),
     enabled: editionReady,
     refetchInterval: 5_000,
   });
-  const status = editionReady ? statusQuery.data : undefined;
   const isSuccess = editionReady && statusQuery.isSuccess;
   const live = editionReady ? liveQuery.data : undefined;
-  const accounts = status?.accounts ?? [];
-  const currentId = status?.default_account_id ?? null;
+  const accounts =
+    statusQuery.data?.accounts.filter(
+      (account) =>
+        workbuddyEditionFromDomain(account.github_domain) === edition,
+    ) ?? [];
+  const currentId = accounts.find((account) => account.is_default)?.id ?? null;
   const missing =
     value !== null && isSuccess && !accounts.some((a) => a.id === value);
-  const selected = accounts.find((account) => account.id === value) ?? null;
 
   // 新卡还没选账号时默认选 WorkBuddy 现在登着的号（没有就选第一个能用的）
   useEffect(() => {
@@ -161,7 +171,7 @@ export function WorkBuddyOfficialSection({
               >
                 {accountLabel(account)}
                 {account.id === currentId
-                  ? ` (${t("authCenter.inUseBy", { app: "WorkBuddy" })})`
+                  ? ` (${t("authCenter.inUseBy", { app: appName })})`
                   : ""}
               </SelectItem>
             ))}
@@ -229,7 +239,9 @@ export function WorkBuddyOfficialSection({
               type="button"
               variant="neutral"
               size="compact"
-              disabled={prepare.isPending || live?.running === true}
+              disabled={
+                !editionReady || prepare.isPending || live?.running === true
+              }
               onClick={() => prepare.mutate()}
             >
               {t("authCenter.workbuddy.prepareNewLogin")}
@@ -239,6 +251,7 @@ export function WorkBuddyOfficialSection({
               variant="quiet"
               size="compact"
               className="gap-1"
+              disabled={!editionReady}
               onClick={() => void openWorkBuddyApp(edition)}
             >
               <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />

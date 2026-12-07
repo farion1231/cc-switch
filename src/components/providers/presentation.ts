@@ -1100,9 +1100,9 @@ function qoderItem(
 }
 
 /**
- * WorkBuddy 官方登录卡：和模型卡一样分进「已添加 / 可添加」，但同一时间只有一张在「已添加」——
- * 绑定的账号就是 WorkBuddy 现在登着的号。「添加」= 把 WorkBuddy 的登录切到这张卡的账号（要先退出
- * WorkBuddy），原来那张自动回到「可添加」。WorkBuddy 只能登一个号，在用的那张不能单独「移除」
+ * WorkBuddy 官方登录卡：和模型卡一样分进「已添加 / 可添加」，每个版本各有一个当前账号。
+ * 「添加」= 把对应版本的登录切到这张卡的账号（要先退出该版本），原来那张自动回到「可添加」。
+ * 每个客户端只能登一个号，在用的那张不能单独「移除」
  * （不登出、不改凭据），按钮禁用并说明添加另一张即可切换。官方卡从不写进 models.json。
  */
 function workbuddyOfficialCard(
@@ -1114,7 +1114,8 @@ function workbuddyOfficialCard(
   const bound = boundWorkBuddyAccountId(p);
   const missing =
     !bound || (state?.accountIds != null && !state.accountIds.has(bound));
-  const current = !missing && bound === state?.currentAccountId;
+  const current =
+    !missing && bound !== null && state?.currentAccountIds.has(bound);
   const chips: CardChip[] = [
     {
       key: "official",
@@ -1160,7 +1161,7 @@ function workbuddyOfficialCard(
             ? bound
               ? t("workbuddy.official.accountDeleted")
               : t("workbuddy.official.accountUnset")
-            : state?.running
+            : bound !== null && state?.runningAccountIds.has(bound)
               ? t("workbuddy.official.quitFirst")
               : state?.switching
                 ? t("workbuddy.official.switching")

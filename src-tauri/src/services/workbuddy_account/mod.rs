@@ -1429,7 +1429,7 @@ pub(crate) fn is_workbuddy_display_name_for(name: &str, edition: WorkBuddyEditio
                 if let Some(rest) = trimmed
                     .get(..prefix_len)
                     .filter(|prefix| {
-                        prefix[..exact.len()].eq_ignore_ascii_case(exact)
+                        prefix.as_bytes()[..exact.len()].eq_ignore_ascii_case(exact.as_bytes())
                             && prefix.as_bytes()[exact.len()] == b' '
                     })
                     .map(|_| &trimmed[prefix_len..])

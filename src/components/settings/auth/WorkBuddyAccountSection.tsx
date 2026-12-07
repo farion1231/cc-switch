@@ -7,7 +7,6 @@ import { authApi } from "@/lib/api";
 import { workbuddyAppName, type WorkBuddyEdition } from "@/config/workbuddy";
 import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import { useSaveSettingsMutation, useSettingsQuery } from "@/lib/query";
-import type { Settings } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -51,6 +50,7 @@ interface WorkBuddyEditionAccountSectionProps {
   activeEdition?: WorkBuddyEdition;
   availableEditions: readonly WorkBuddyEdition[];
   onSelectEdition?: (edition: WorkBuddyEdition) => void;
+  editionSwitchPending?: boolean;
   helpSide?: "top" | "bottom";
 }
 
@@ -72,7 +72,6 @@ export function WorkBuddyAccountSection({
   installedEditions,
   helpSide,
 }: WorkBuddyAccountSectionProps) {
-  const queryClient = useQueryClient();
   const { data: settings } = useSettingsQuery();
   const saveSettings = useSaveSettingsMutation();
   const preferredEdition = useWorkBuddyEdition();
@@ -95,7 +94,8 @@ export function WorkBuddyAccountSection({
     if (
       !activeEdition ||
       next === activeEdition ||
-      availableEditions.length <= 1
+      availableEditions.length <= 1 ||
+      saveSettings.isPending
     ) {
       return;
     }
@@ -103,12 +103,10 @@ export function WorkBuddyAccountSection({
       setFallbackEdition(next);
       return;
     }
-    const previous = settings;
-    const updated: Settings = { ...settings, workbuddyEdition: next };
-    queryClient.setQueryData<Settings>(["settings"], updated);
-    void saveSettings.mutateAsync(updated).catch(() => {
-      queryClient.setQueryData<Settings>(["settings"], previous);
-    });
+    // 保留缓存中的旧版本，让保存 mutation 能正确失效两版相关的查询。
+    void saveSettings
+      .mutateAsync({ ...settings, workbuddyEdition: next })
+      .catch(() => {});
   };
 
   return (
@@ -117,6 +115,7 @@ export function WorkBuddyAccountSection({
       activeEdition={activeEdition}
       availableEditions={availableEditions}
       onSelectEdition={handleSelectEdition}
+      editionSwitchPending={saveSettings.isPending}
       helpSide={helpSide}
     />
   );
@@ -126,6 +125,7 @@ function WorkBuddyEditionAccountSection({
   activeEdition,
   availableEditions,
   onSelectEdition,
+  editionSwitchPending = false,
   helpSide,
 }: WorkBuddyEditionAccountSectionProps) {
   const { t, i18n } = useTranslation();
@@ -499,7 +499,7 @@ function WorkBuddyEditionAccountSection({
               : "authCenter.workbuddy.globalEdition",
             { defaultValue: value === "cn" ? "国内版" : "国际版" },
           ),
-          disabled: switching || isRemovingAccount,
+          disabled: switching || isRemovingAccount || editionSwitchPending,
         }))}
       />
     ) : availableEditions.length === 1 && activeEdition ? (
