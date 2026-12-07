@@ -299,14 +299,42 @@ fn infer_install_source_classifies_channels() {
         ("/Users/me/.volta/bin/codex", "volta"),
         (r"C:\Users\me\AppData\Local\Volta\bin\codex.exe", "volta"),
         (r"C:\Users\me\AppData\Local\pnpm\codex.cmd", "pnpm"),
-        (
-            r"C:\Users\me\AppData\Roaming\nvm\v22.0.0\codex.cmd",
-            "system",
-        ),
+        (r"C:\Users\me\AppData\Roaming\nvm\v22.0.0\codex.cmd", "nvm"),
+        ("/project/nvm/vendor/bin/codex", "system"),
         (r"C:\Users\me\scoop\shims\codex.cmd", "scoop"),
+        (
+            r"C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\Anthropic.ClaudeCode_123\claude.exe",
+            "winget",
+        ),
+        (
+            r"C:\Users\me\AppData\Local\Microsoft\WinGet\Links\copilot.exe",
+            "winget",
+        ),
     ] {
         assert_eq!(infer_install_source(Path::new(path)), expected, "{path}");
     }
+
+    let script_source = if cfg!(target_os = "windows") {
+        "powershell"
+    } else {
+        "curl"
+    };
+    assert_eq!(
+        infer_install_source_for_install(
+            "hermes",
+            Path::new("/Users/me/.hermes/hermes-agent/venv/bin/hermes"),
+            Path::new("/Users/me/.hermes/hermes-agent/venv/bin/hermes"),
+        ),
+        script_source
+    );
+    assert_eq!(
+        infer_install_source_for_install(
+            "hermes",
+            Path::new("/Users/me/other/bin/hermes"),
+            Path::new("/Users/me/other/bin/hermes"),
+        ),
+        "system"
+    );
 
     // Intel Cask 的 PATH 入口在 `/usr/local/bin`，须按真身归入 homebrew；
     // nvm shim 仍按 launcher 归类，不能被真身路径抢走。
@@ -327,6 +355,133 @@ fn infer_install_source_classifies_channels() {
             ),
         ),
         "nvm"
+    );
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[serial_test::serial]
+fn windows_native_script_installers_report_powershell() {
+    let home = crate::test_support::TempUserHome::new();
+    let home = home.path();
+
+    // Standalone Codex executable
+    let codex_real =
+        home.join(r"AppData\Local\OpenAI\Codex\packages\standalone\releases\0.1.0\codex.exe");
+    assert_eq!(
+        infer_install_source_for_install(
+            "codex",
+            &home.join(r"AppData\Local\Programs\OpenAI\Codex\bin\codex.exe"),
+            &codex_real,
+        ),
+        "powershell"
+    );
+
+    // MiniMax Code with install.json receipt and node_modules
+    let mcode_root = home.join(".minimax-code");
+    std::fs::create_dir_all(mcode_root.join("node_modules/@minimax-ai/code")).unwrap();
+    let mcode_cmd = mcode_root.join("mcode.cmd");
+    let mcode_entry = mcode_root.join("node_modules/@minimax-ai/code/cli.js");
+    std::fs::write(&mcode_cmd, "@echo off\r\n").unwrap();
+    std::fs::write(&mcode_entry, "// cli").unwrap();
+    std::fs::write(
+        mcode_root.join("node_modules/@minimax-ai/code/package.json"),
+        r#"{"name":"@minimax-ai/code","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let mcode_canonical = mcode_root.canonicalize().unwrap();
+    let mcode_prefix = mcode_canonical
+        .to_string_lossy()
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&mcode_canonical.to_string_lossy())
+        .to_string();
+    std::fs::write(
+        mcode_root.join("install.json"),
+        serde_json::json!({
+            "product": "minimax-code",
+            "updateOwner": "npm-prefix",
+            "prefix": mcode_prefix,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        infer_install_source_for_install("mcode", &mcode_cmd, &mcode_entry.canonicalize().unwrap(),),
+        "powershell"
+    );
+
+    // Claude native PE binary under ~/.local/bin/claude.exe
+    let claude_bin = home.join(r".local\bin\claude.exe");
+    std::fs::create_dir_all(claude_bin.parent().unwrap()).unwrap();
+    std::fs::write(&claude_bin, b"MZ\x90\x00").unwrap();
+    assert_eq!(
+        infer_install_source_for_install(
+            "claude",
+            &claude_bin,
+            &claude_bin.canonicalize().unwrap(),
+        ),
+        "powershell"
+    );
+}
+
+#[test]
+#[serial_test::serial]
+fn kimi_v2_npm_and_agy_desktop_cli_sources_are_recognized() {
+    let home = crate::test_support::TempUserHome::new();
+    let home = home.path();
+
+    // Kimi v2 npm package (@moonshot-ai/kimi)
+    let prefix = home.join("npm-global");
+    let pkg = if cfg!(target_os = "windows") {
+        prefix.join("node_modules/@moonshot-ai/kimi")
+    } else {
+        prefix.join("lib/node_modules/@moonshot-ai/kimi")
+    };
+    std::fs::create_dir_all(&pkg).unwrap();
+    let entry = pkg.join("bin/kimi.js");
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::fs::write(&entry, "// kimi").unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"@moonshot-ai/kimi","version":"2.0.0"}"#,
+    )
+    .unwrap();
+    let launcher = if cfg!(target_os = "windows") {
+        let cmd = prefix.join("kimi.cmd");
+        std::fs::write(
+            &cmd,
+            r#"@echo off\r\nnode "%~dp0\node_modules\@moonshot-ai\kimi\bin\kimi.js" %*"#,
+        )
+        .unwrap();
+        cmd
+    } else {
+        let bin = prefix.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let link = bin.join("kimi");
+        std::fs::write(&link, "// launcher").unwrap();
+        link
+    };
+    let real = entry.canonicalize().unwrap();
+    assert!(npm_global_package("kimi", &launcher, &real, cfg!(target_os = "windows")).is_some());
+    assert_eq!(
+        infer_install_source_for_install("kimi", &launcher, &real),
+        "npm"
+    );
+
+    // Antigravity Desktop bundled CLI (~/.gemini/bin/agy[.exe])
+    let agy_bin = home
+        .join(".gemini")
+        .join("bin")
+        .join(if cfg!(target_os = "windows") {
+            "agy.exe"
+        } else {
+            "agy"
+        });
+    std::fs::create_dir_all(agy_bin.parent().unwrap()).unwrap();
+    std::fs::write(&agy_bin, b"MZ\x90\x00").unwrap();
+    assert_eq!(
+        infer_install_source_for_install("agy", &agy_bin, &agy_bin.canonicalize().unwrap(),),
+        "desktop"
     );
 }
 

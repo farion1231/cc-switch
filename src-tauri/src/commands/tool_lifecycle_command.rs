@@ -136,8 +136,8 @@ const OMP_INSTALL_WINDOWS_SCRIPT: &str = "irm https://omp.sh/install.ps1 | iex";
 /// 所以同一条命令既能新装，也能给 `qodercli update` 失败时兜底。
 fn qoder_install_url(tool: &str, windows: bool) -> &'static str {
     match (tool, windows) {
-        ("qodercn", true) => "https://static.qoder.com.cn/qoder-cli-cn/install.ps1",
-        ("qodercn", false) => "https://static.qoder.com.cn/qoder-cli-cn/install.sh",
+        ("qodercn", true) => "https://qoder.cn/install.ps1",
+        ("qodercn", false) => "https://qoder.cn/install",
         (_, true) => "https://qoder.com/install.ps1",
         (_, false) => "https://qoder.com/install",
     }
@@ -340,21 +340,47 @@ pub(super) fn is_standalone_codex(launcher: &Path, real: &Path) -> bool {
 }
 
 /// These native updaters write to a fixed location in the current user's home.
-#[cfg(not(target_os = "windows"))]
 pub(super) fn is_standard_curl_install(tool: &str, real: &Path) -> bool {
-    let Some(home) = dirs::home_dir() else {
-        return false;
-    };
+    let home = crate::config::get_home_dir();
     match tool {
-        "claude" => real.parent().is_some_and(|dir| {
-            home.join(".local/share/claude/versions")
+        "claude" => {
+            let in_versions = real.parent().is_some_and(|dir| {
+                home.join(".local/share/claude/versions")
+                    .canonicalize()
+                    .is_ok_and(|versions| versions == dir)
+            });
+            #[cfg(target_os = "windows")]
+            {
+                in_versions
+                    || (is_native_executable(real)
+                        && (home
+                            .join(".local/bin/claude.exe")
+                            .canonicalize()
+                            .ok()
+                            .as_deref()
+                            == Some(real)
+                            || dirs::data_local_dir()
+                                .map(|d| d.join("Programs/claude/claude.exe"))
+                                .and_then(|p| p.canonicalize().ok())
+                                .as_deref()
+                                == Some(real)))
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                in_versions
+            }
+        }
+        "opencode" => {
+            let bin_name = if cfg!(target_os = "windows") {
+                "opencode.exe"
+            } else {
+                "opencode"
+            };
+            home.join(".opencode/bin")
+                .join(bin_name)
                 .canonicalize()
-                .is_ok_and(|versions| versions == dir)
-        }),
-        "opencode" => home
-            .join(".opencode/bin/opencode")
-            .canonicalize()
-            .is_ok_and(|entry| entry == real),
+                .is_ok_and(|entry| entry == real)
+        }
         _ => false,
     }
 }
@@ -2109,6 +2135,7 @@ pub(super) fn npm_prerelease_requires_manual_update(
 fn installation_update_is_manual(tool: &str, install: &ToolInstallation) -> bool {
     (tool == "opencode" && install.source == "desktop")
         || desktop_managed_codex_cli(tool, &install.real)
+        || desktop_managed_agy_cli(tool, Path::new(&install.path), &install.real)
         || npm_prerelease_requires_manual_update(
             tool,
             Path::new(&install.path),
@@ -3629,6 +3656,34 @@ mod tests {
         };
         assert!(command.contains(bin.to_str().unwrap()));
         assert!(!command.contains("opencode-cli.exe"));
+
+        let home = crate::test_support::TempUserHome::new();
+        let agy_bin = home
+            .path()
+            .join(".gemini")
+            .join("bin")
+            .join(if cfg!(windows) { "agy.exe" } else { "agy" });
+        std::fs::create_dir_all(agy_bin.parent().unwrap()).unwrap();
+        std::fs::write(&agy_bin, b"MZ\x90\x00").unwrap();
+        assert!(plan_selected_tool_update(
+            "agy",
+            &install(agy_bin.to_str().unwrap(), "desktop", true)
+        )
+        .is_none());
+
+        let home = crate::test_support::TempUserHome::new();
+        let agy_bin = home
+            .path()
+            .join(".gemini")
+            .join("bin")
+            .join(if cfg!(windows) { "agy.exe" } else { "agy" });
+        std::fs::create_dir_all(agy_bin.parent().unwrap()).unwrap();
+        std::fs::write(&agy_bin, b"MZ\x90\x00").unwrap();
+        assert!(plan_selected_tool_update(
+            "agy",
+            &install(agy_bin.to_str().unwrap(), "desktop", true)
+        )
+        .is_none());
     }
 
     #[test]

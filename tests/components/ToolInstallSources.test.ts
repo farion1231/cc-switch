@@ -36,6 +36,7 @@ describe("global package sources", () => {
       ["homebrew", "Homebrew"],
       ["yarn", "Yarn"],
       ["vite", "Vite+"],
+      ["winget", "WinGet"],
     ]) {
       expect(getToolInstallSourceLabel(source)).toBe(label);
     }

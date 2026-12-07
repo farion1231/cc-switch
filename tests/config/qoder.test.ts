@@ -30,22 +30,24 @@ describe("Qoder edition selection", () => {
   });
 
   it.each(["qoder", "qodercn"] as const)(
-    "uses native PowerShell modules in the %s Windows install instructions",
+    "uses official PowerShell and CMD scripts in the %s Windows install instructions",
     (tool) => {
-      const command =
-        getInstallChannels(tool, "windows").find(
-          (channel) => channel.name === "PowerShell",
-        )?.command ?? "";
-      const encoded = command.match(/-EncodedCommand (\S+)/)?.[1];
-      expect(encoded).toBeTruthy();
-      const script = Buffer.from(encoded!, "base64").toString("utf16le");
-      expect(script).toContain(
-        '$env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath";',
-      );
-      expect(script).toContain(
+      const channels = getInstallChannels(tool, "windows");
+      const psCommand =
+        channels.find((channel) => channel.name === "PowerShell")?.command ??
+        "";
+      const cmdCommand =
+        channels.find((channel) => channel.name === "Command Prompt (CMD)")
+          ?.command ?? "";
+      expect(psCommand).toBe(
         tool === "qoder"
           ? "irm https://qoder.com/install.ps1 | iex"
-          : "irm https://static.qoder.com.cn/qoder-cli-cn/install.ps1 | iex",
+          : "irm https://qoder.cn/install.ps1 | iex",
+      );
+      expect(cmdCommand).toBe(
+        tool === "qoder"
+          ? "curl -fsSL https://qoder.com/install.cmd -o install.cmd && install.cmd"
+          : "curl -fsSL https://qoder.cn/install.cmd -o install.cmd && install.cmd",
       );
     },
   );
@@ -69,18 +71,13 @@ describe("Qoder edition selection", () => {
       expect(uninstall[0].command).toContain(
         tool === "qoder" ? "@qoder-ai/qodercli" : "@qodercn-ai/qoderclicn",
       );
-      // Windows instructions carry UTF-16 PowerShell; verify the decoded script too.
-      const encoded = install.match(/-EncodedCommand (\S+)/)?.[1];
-      const script = encoded
-        ? Buffer.from(encoded, "base64").toString("utf16le")
-        : install;
-      expect(script).toContain(
+      expect(install).toContain(
         tool === "qoder"
           ? "https://qoder.com/install"
-          : "https://static.qoder.com.cn/qoder-cli-cn/install",
+          : "https://qoder.cn/install",
       );
-      expect(script).not.toContain(
-        tool === "qoder" ? "qoder.com.cn" : "https://qoder.com/install",
+      expect(install).not.toContain(
+        tool === "qoder" ? "qoder.cn" : "https://qoder.com/install",
       );
     },
   );

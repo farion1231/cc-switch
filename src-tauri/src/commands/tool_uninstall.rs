@@ -85,7 +85,9 @@ fn plan_and_removals(
     tool: &str,
     inst: &ToolInstallation,
 ) -> Result<(ToolUninstallPlan, Vec<PathBuf>), String> {
-    if desktop_managed_codex_cli(tool, &inst.real) {
+    if desktop_managed_codex_cli(tool, &inst.real)
+        || desktop_managed_agy_cli(tool, Path::new(&inst.path), &inst.real)
+    {
         return Err("This CLI is managed by the desktop application.".to_string());
     }
     let mut removals = Vec::new();
@@ -2188,5 +2190,20 @@ mod tests {
                 assert!(!removed.exists());
             }
         }
+    }
+
+    #[test]
+    fn rejects_uninstall_of_agy_desktop_bundled_cli() {
+        let home = crate::test_support::TempUserHome::new();
+        let agy_bin = home
+            .path()
+            .join(".gemini")
+            .join("bin")
+            .join(if cfg!(windows) { "agy.exe" } else { "agy" });
+        std::fs::create_dir_all(agy_bin.parent().unwrap()).unwrap();
+        std::fs::write(&agy_bin, b"MZfixture").unwrap();
+        let inst = installation(&agy_bin);
+        let error = plan_for_install("agy", &inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
     }
 }

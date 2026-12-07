@@ -524,10 +524,17 @@ describe("AppsPage uninstall flows", () => {
     const app = card("Codex");
     const user = userEvent.setup();
     await user.click(
-      await app.findByRole("button", { name: "appsPage.manageInstallations" }),
+      await app.findByRole("button", { name: "appPage.moreActions" }),
     );
     await user.click(
-      await app.findByRole("button", { name: "settings.toolUninstall" }),
+      await screen.findByRole("menuitem", {
+        name: "appsPage.manageInstallations",
+      }),
+    );
+    await user.click(
+      await within(
+        app.getByRole("region", { name: "appsPage.inspectInstallations" }),
+      ).findByRole("button", { name: "settings.toolUninstall" }),
     );
     const dialog = within(await screen.findByRole("dialog"));
     expect(await dialog.findByText(npm.path)).toBeVisible();
@@ -579,21 +586,30 @@ describe("AppsPage uninstall flows", () => {
       ),
     );
     expect(
-      card("Claude Code").queryByText("C:/remaining/claude.exe"),
+      card("Claude Code").getByText("C:/remaining/claude.exe"),
+    ).toBeInTheDocument();
+    expect(
+      card("Claude Code").queryByText("appsPage.installSourceUnknown"),
     ).toBeNull();
-    fireEvent.click(
-      await card("Claude Code").findByRole("button", {
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const user = userEvent.setup();
+    await user.click(
+      card("Claude Code").getByRole("button", { name: "appPage.moreActions" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", {
         name: "appsPage.manageInstallations",
       }),
     );
-    expect(
-      await card("Claude Code").findByRole("button", {
-        name: "settings.toolUninstall",
+    const details = within(
+      await card("Claude Code").findByRole("region", {
+        name: "appsPage.inspectInstallations",
       }),
-    ).toBeEnabled();
+    );
     expect(
-      card("Claude Code").getByText("C:/remaining/claude.exe"),
-    ).toBeInTheDocument();
+      await details.findByRole("button", { name: "settings.toolUninstall" }),
+    ).toBeEnabled();
+    expect(details.getByText("C:/remaining/claude.exe")).toBeInTheDocument();
     expect(mocks.warning).not.toHaveBeenCalled();
   });
 });

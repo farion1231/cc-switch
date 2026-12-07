@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Download, ExternalLink, Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,7 @@ import {
   getInstallChannels,
   isDesktopInstallApp,
   OFFICIAL_INSTALL_PAGES,
+  OPENCODE_V2_MIGRATION_URL,
   type InstallApp,
 } from "./installCommands";
 import {
@@ -38,8 +39,17 @@ const PLATFORM_LABELS = { macos: "macOS", windows: "Windows", linux: "Linux" };
 
 const installAppId = (app: InstallApp) =>
   isDesktopInstallApp(app) ? app : TOOL_APP_IDS[app];
+const isOpenCodeV2Version = (version?: string | null) =>
+  Boolean(version && /^v?([2-9]|\d{2,})(?:\.|$)/i.test(version.trim()));
+const isQoderApp = (app: InstallApp) => app === "qoder" || app === "qodercn";
+const matchesInstallApp = (left: InstallApp, right: InstallApp) =>
+  left === right || (isQoderApp(left) && isQoderApp(right));
 const installAppName = (app: InstallApp) =>
-  isDesktopInstallApp(app) ? APP_DISPLAY_NAME[app] : toolDisplayName(app);
+  isQoderApp(app)
+    ? APP_DISPLAY_NAME.qoder
+    : isDesktopInstallApp(app)
+      ? APP_DISPLAY_NAME[app]
+      : toolDisplayName(app);
 const INSTALL_APPS: InstallApp[] = [
   ...TOOL_NAMES,
   "workbuddy",
@@ -84,6 +94,35 @@ export function InstallCommandsDialog({
   const { t } = useTranslation();
   const [availability, setAvailability] = useState<Record<string, boolean>>();
   const [tool, setTool] = useState(initialTool);
+  const toolButtonRefs = useRef<
+    Partial<Record<InstallApp, HTMLButtonElement | null>>
+  >({});
+  const scrolledInitialToolRef = useRef<InstallApp | null>(null);
+  const scrollInitialTool = (
+    target: InstallApp,
+    node: HTMLButtonElement | null,
+  ) => {
+    if (
+      !node ||
+      !matchesInstallApp(target, initialTool) ||
+      scrolledInitialToolRef.current === initialTool
+    ) {
+      return;
+    }
+    scrolledInitialToolRef.current = initialTool;
+    node.scrollIntoView?.({ block: "center" });
+  };
+  useEffect(() => {
+    setTool(initialTool);
+    scrolledInitialToolRef.current = null;
+    scrollInitialTool(
+      initialTool,
+      toolButtonRefs.current[initialTool] ??
+        (isQoderApp(initialTool)
+          ? (toolButtonRefs.current[qoderTool] ?? null)
+          : null),
+    );
+  }, [initialTool]);
   const [installation, setInstallation] = useState<{
     app: InstallApp;
     method: InstallMethod;
@@ -151,13 +190,32 @@ export function InstallCommandsDialog({
   const report = isDesktopInstallApp(tool)
     ? undefined
     : installationReports?.[tool];
+  const desktopCliEnabled =
+    Boolean(environment?.desktop_installation) &&
+    detectedInSelectedEnvironment &&
+    !report;
   const desktopCliReport = useDesktopCliInstallations(
     tool,
     lastCheckedAt,
-    Boolean(environment?.desktop_installation) &&
-      detectedInSelectedEnvironment &&
-      !report,
+    desktopCliEnabled,
   );
+  const desktopCliInstalls = desktopCliEnabled
+    ? desktopCliReport.data?.installs
+    : undefined;
+  const hasOpenCodeV2 =
+    tool === "opencode" &&
+    detectedInSelectedEnvironment &&
+    (isOpenCodeV2Version(environment?.version) ||
+      isOpenCodeV2Version(environment?.desktop_installation?.version) ||
+      (!isWsl &&
+        (report?.installs ?? desktopCliInstalls ?? []).some(
+          (copy) => copy.runnable && isOpenCodeV2Version(copy.version),
+        )));
+  const showOpenCodeV2Notice =
+    tool === "opencode" &&
+    !waitingForEnvironment &&
+    !prereleaseUpdate &&
+    !hasOpenCodeV2;
   const officialClient = Boolean(
     environment?.desktop_installation ||
       (tool === "claude-desktop" && officialClaudeDesktop) ||
@@ -165,18 +223,19 @@ export function InstallCommandsDialog({
   );
   const installedChannels = installed
     ? [
-        ...new Set([
-          ...(officialClient ? ["Official"] : []),
-          ...(report?.installs ?? desktopCliReport.data?.installs ?? []).map(
-            ({ source }) =>
-              source === "desktop"
-                ? officialClient
-                  ? "Official"
-                  : t("appsPage.desktopInstallation")
-                : (getToolInstallSourceLabel(source) ??
-                  t("appsPage.installSourceUnknown")),
-          ),
-        ]),
+        ...new Set(
+          [
+            ...(officialClient ? ["Official"] : []),
+            ...(report?.installs ?? desktopCliInstalls ?? []).map(
+              ({ source }) =>
+                source === "desktop"
+                  ? officialClient
+                    ? "Official"
+                    : t("appsPage.desktopInstallation")
+                  : getToolInstallSourceLabel(source),
+            ),
+          ].filter((channel): channel is string => Boolean(channel)),
+        ),
       ]
     : [];
   const channels = prereleaseUpdate ? [] : getInstallChannels(tool, platform);
@@ -234,19 +293,19 @@ export function InstallCommandsDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="h-[min(600px,82vh)] max-w-3xl overflow-hidden">
         <DialogHeader>
           <DialogTitle>{t("appsPage.manualCommands")}</DialogTitle>
           <DialogDescription>
             {t("settings.oneClickInstallHint")}
           </DialogDescription>
         </DialogHeader>
-        <div className="grid min-h-0 gap-4 px-6 sm:grid-cols-[12rem_minmax(0,1fr)]">
-          <div className="min-w-0 overflow-hidden rounded-panel border border-border">
-            <label className="flex items-center gap-2 border-b border-border px-3 py-2 text-fg-2 focus-within:bg-subtle focus-within:text-fg">
-              <Search className="size-4 shrink-0" aria-hidden="true" />
+        <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden px-6 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)]">
+          <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-panel border border-border bg-sidebar">
+            <label className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-2 text-fg-3 focus-within:text-fg-1">
+              <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <input
-                className="w-full min-w-0 bg-transparent text-body placeholder:text-fg-3 focus-visible:outline-none"
+                className="w-full min-w-0 bg-transparent text-body text-fg-1 placeholder:text-fg-3 focus-visible:outline-none"
                 type="search"
                 aria-label={t("appsPage.installCommandApp")}
                 placeholder={t("appsPage.installCommandApp")}
@@ -256,29 +315,44 @@ export function InstallCommandsDialog({
             </label>
             <ul
               aria-label={t("appsPage.manualCommands")}
-              className="max-h-28 space-y-1 overflow-y-auto p-1.5 sm:max-h-[48vh]"
+              className="max-h-36 min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5 sm:max-h-none"
             >
-              {visibleTools.map((name) => (
-                <li key={name}>
-                  <button
-                    type="button"
-                    aria-pressed={name === tool}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-control px-2 py-2 text-left text-body outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      name === tool
-                        ? "bg-accent font-medium text-fg"
-                        : "text-fg-2 hover:bg-subtle hover:text-fg",
-                    )}
-                    onClick={() => {
-                      if (tool !== name) setManualEnvironment(null);
-                      setTool(name);
-                    }}
-                  >
-                    <AppGlyph app={installAppId(name)} size={16} />
-                    <span className="min-w-0">{installAppName(name)}</span>
-                  </button>
-                </li>
-              ))}
+              {visibleTools.map((name) => {
+                const selected =
+                  name === tool || (isQoderApp(name) && isQoderApp(tool));
+                return (
+                  <li key={name}>
+                    <button
+                      ref={(node) => {
+                        toolButtonRefs.current[name] = node;
+                        scrollInitialTool(name, node);
+                      }}
+                      type="button"
+                      aria-pressed={selected}
+                      className={cn(
+                        "flex h-nav-row w-full items-center gap-2 rounded-control px-2 text-left text-body outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        selected
+                          ? "bg-selected font-medium text-fg-1"
+                          : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+                      )}
+                      onClick={() => {
+                        if (selected) return;
+                        setManualEnvironment(null);
+                        setTool(name);
+                      }}
+                    >
+                      <AppGlyph
+                        app={installAppId(name)}
+                        size={16}
+                        badgeClassName={selected ? "bg-selected" : "bg-sidebar"}
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {installAppName(name)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
               {visibleTools.length === 0 && (
                 <li role="status" className="p-2 text-caption text-fg-2">
                   {t("appsPage.installAppNotFound")}
@@ -286,8 +360,11 @@ export function InstallCommandsDialog({
               )}
             </ul>
           </div>
-          <section aria-labelledby="install-selected-app" className="min-w-0">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <section
+            aria-labelledby="install-selected-app"
+            className="flex min-h-0 min-w-0 flex-col"
+          >
+            <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <h3
                   id="install-selected-app"
@@ -313,33 +390,75 @@ export function InstallCommandsDialog({
                 ))}
               </div>
             </div>
-            {canSelectEnvironment && (
-              <div className="mb-3 flex flex-wrap gap-2">
-                {(["windows", "wsl"] as const).map((target) => {
-                  const selected =
-                    !waitingForEnvironment &&
-                    (isWsl ? "wsl" : "windows") === target;
-                  return (
-                    <Button
-                      key={target}
-                      variant={selected ? "solid" : "neutral"}
-                      size="compact"
-                      aria-pressed={selected}
-                      onClick={() => setManualEnvironment(target)}
-                    >
-                      {target === "windows" ? "Windows" : "WSL"}
-                    </Button>
-                  );
-                })}
+            {(canSelectEnvironment || isQoderApp(tool)) && (
+              <div className="mb-3 flex shrink-0 flex-wrap items-center gap-3">
+                {canSelectEnvironment && (
+                  <div className="flex flex-wrap gap-2">
+                    {(["windows", "wsl"] as const).map((target) => {
+                      const selected =
+                        !waitingForEnvironment &&
+                        (isWsl ? "wsl" : "windows") === target;
+                      return (
+                        <Button
+                          key={target}
+                          variant={selected ? "solid" : "neutral"}
+                          size="compact"
+                          aria-pressed={selected}
+                          onClick={() => setManualEnvironment(target)}
+                        >
+                          {target === "windows" ? "Windows" : "WSL"}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                )}
+                {isQoderApp(tool) && (
+                  <div
+                    className={cn(
+                      "flex flex-wrap gap-2",
+                      canSelectEnvironment && "border-s border-border ps-3",
+                    )}
+                  >
+                    {(
+                      [
+                        ["qoder", t("qoder.globalEdition")],
+                        ["qodercn", t("qoder.chinaEdition")],
+                      ] as const
+                    ).map(([editionTool, label]) => {
+                      const selected = tool === editionTool;
+                      return (
+                        <Button
+                          key={editionTool}
+                          variant={selected ? "solid" : "neutral"}
+                          size="compact"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            if (tool === editionTool) return;
+                            if (
+                              canSelectEnvironment &&
+                              !manualEnvironment &&
+                              !toolVersionByName.get(editionTool)
+                            ) {
+                              setManualEnvironment(isWsl ? "wsl" : "windows");
+                            }
+                            setTool(editionTool);
+                          }}
+                        >
+                          {label}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
             {wslSetupRequired && (
-              <p className="mb-3 text-caption text-fg-2">
+              <p className="mb-3 shrink-0 text-caption text-fg-2">
                 {t("appsPage.installWslDetectionHint")}
               </p>
             )}
             {manualUpdate && (
-              <p className="mb-3 rounded-panel border border-border bg-subtle p-3 text-body text-fg-2">
+              <p className="mb-3 shrink-0 rounded-panel border border-border bg-subtle p-3 text-body text-fg-2">
                 {t(
                   prereleaseUpdate
                     ? "appsPage.installPrereleaseUpdate"
@@ -348,7 +467,7 @@ export function InstallCommandsDialog({
               </p>
             )}
             {installed && !waitingForEnvironment && (
-              <div className="mb-3 flex flex-wrap items-center gap-2 text-caption text-fg-2">
+              <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2 text-caption text-fg-2">
                 <span>{t("appsPage.installAlreadyInstalled")}</span>
                 {installedChannels.map((channel) => (
                   <span
@@ -362,6 +481,22 @@ export function InstallCommandsDialog({
                 ))}
               </div>
             )}
+            {showOpenCodeV2Notice && (
+              <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-panel border border-border bg-subtle p-3">
+                <p className="min-w-0 flex-1 text-caption text-fg-2">
+                  {t("appsPage.opencodeV2Notice")}
+                </p>
+                <Button
+                  variant="neutral"
+                  size="compact"
+                  className="shrink-0"
+                  onClick={() => openInstallPage(OPENCODE_V2_MIGRATION_URL)}
+                >
+                  <ExternalLink className="size-3.5" />
+                  {t("appsPage.opencodeV2MigrationGuide")}
+                </Button>
+              </div>
+            )}
             {waitingForEnvironment ? (
               <p
                 role="status"
@@ -370,7 +505,7 @@ export function InstallCommandsDialog({
                 {t("appsPage.installEnvironmentPending")}
               </p>
             ) : channels.length ? (
-              <ul className="max-h-[30vh] divide-y divide-border overflow-y-auto rounded-panel border border-border sm:max-h-[42vh]">
+              <ul className="min-h-0 shrink divide-y divide-border overflow-y-auto rounded-panel border border-border">
                 {channels.map((channel) => {
                   if (channel.command === undefined) {
                     const { guide, name } = channel;
@@ -401,11 +536,7 @@ export function InstallCommandsDialog({
                   const alreadyInstalled = Boolean(
                     source &&
                       installed &&
-                      (
-                        report?.installs ??
-                        desktopCliReport.data?.installs ??
-                        []
-                      ).some(
+                      (report?.installs ?? desktopCliInstalls ?? []).some(
                         (copy) =>
                           copy.runnable &&
                           copy.source === source &&

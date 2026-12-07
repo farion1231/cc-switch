@@ -17,6 +17,7 @@ const INSTALL_SOURCE_LABELS: Record<string, string> = {
   yarn: "Yarn",
   vite: "Vite+",
   scoop: "Scoop",
+  winget: "WinGet",
   pip: "pip",
   wsl: "WSL",
 };

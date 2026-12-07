@@ -269,6 +269,7 @@ impl ToolSpec {
 static UNKNOWN_TOOL: ToolSpec = ToolSpec::not_on_npm("", "Unknown");
 
 const OPENCODE_V2_NPM_PACKAGE: &str = "@opencode/cli";
+const KIMI_V2_NPM_PACKAGE: &str = "@moonshot-ai/kimi";
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
 static TOOLS: [ToolSpec; 17] = [
@@ -2037,8 +2038,24 @@ pub async fn get_tool_installation_reports(
     tool_installation_reports(tools, true, false, None, false).await
 }
 
+fn tool_uses_cli_preference(tool: &str) -> bool {
+    matches!(
+        tool,
+        "claude"
+            | "codex"
+            | "grok"
+            | "opencode"
+            | "openclaw"
+            | "pi"
+            | "mcode"
+            | "agy"
+            | "qoder"
+            | "qodercn"
+    )
+}
+
 fn supports_cli_preference(tool: &str) -> bool {
-    let supported = known_tool(tool).is_some();
+    let supported = tool_uses_cli_preference(tool);
     #[cfg(target_os = "windows")]
     return supported && wsl_distro_for_tool(tool).is_none();
     #[cfg(not(target_os = "windows"))]
@@ -2396,7 +2413,7 @@ mod tests {
     #[tokio::test]
     async fn preferred_cli_rejects_launchers_outside_discovery() {
         let dir = tempfile::tempdir().unwrap();
-        for tool in ["codex", "dsh"] {
+        for tool in ["codex", "claude"] {
             assert!(supports_cli_preference(tool));
             let launcher = dir.path().join(tool);
             std::fs::write(&launcher, b"unsupported launcher").unwrap();
@@ -2409,6 +2426,27 @@ mod tests {
             .unwrap_err();
             assert_eq!(error, "The selected CLI is no longer available.");
         }
+        for tool in [
+            "gemini",
+            "hermes",
+            "kimi",
+            "dsh",
+            "omp",
+            "copilot",
+            "codebuddy",
+        ] {
+            assert!(!supports_cli_preference(tool), "{tool}");
+        }
+        let launcher = dir.path().join("dsh");
+        std::fs::write(&launcher, b"unsupported launcher").unwrap();
+        let error = set_preferred_tool_installation(
+            "dsh".into(),
+            Some(launcher.to_str().unwrap().into()),
+            Some(false),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, "This environment does not support a CLI preference.");
     }
 
     #[test]
@@ -2459,7 +2497,7 @@ mod tests {
             ("qoder", "https://qoder.com/install", "@qoder-ai/qodercli"),
             (
                 "qodercn",
-                "https://static.qoder.com.cn/qoder-cli-cn/install.sh",
+                "https://qoder.cn/install",
                 "@qodercn-ai/qoderclicn",
             ),
         ] {

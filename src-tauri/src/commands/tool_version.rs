@@ -212,9 +212,9 @@ pub(super) async fn get_single_tool_version_impl(
     } else {
         None
     };
-    let desktop_managed = location
-        .as_ref()
-        .is_some_and(|(_, real)| desktop_managed_codex_cli(tool, real));
+    let desktop_managed = location.as_ref().is_some_and(|(launcher, real)| {
+        desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real)
+    });
     let local = local_version.as_deref();
     let manual_update_only = location.as_ref().is_some_and(|(launcher, real)| {
         npm_prerelease_requires_manual_update(tool, launcher, real, local)
@@ -308,7 +308,7 @@ pub(super) async fn latest_version_for_installation(
     real: &Path,
     local: Option<&str>,
 ) -> Option<String> {
-    if desktop_managed_codex_cli(tool, real) {
+    if desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real) {
         return None;
     }
     if verified_volta_manager(launcher).is_some() {

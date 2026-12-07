@@ -40,17 +40,6 @@ const installersByApp: Partial<
 > = installers;
 
 const powershell = (url: string) => command("PowerShell", `irm ${url} | iex`);
-const qoderPowerShell = (url: string) => {
-  const script = `$ErrorActionPreference = 'Stop'; $env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; irm ${url} | iex`;
-  const bytes = Array.from(script, (char) => {
-    const code = char.charCodeAt(0);
-    return String.fromCharCode(code & 0xff, code >> 8);
-  }).join("");
-  return command(
-    "PowerShell",
-    `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${btoa(bytes)}`,
-  );
-};
 
 const packageChannel = (
   app: InstallApp,
@@ -61,6 +50,8 @@ const packageChannel = (
   method,
   command: installersByApp[app]![method]!.command,
 });
+
+export const OPENCODE_V2_MIGRATION_URL = "https://opencode.ai/docs/migrate-v1/";
 
 export const OFFICIAL_INSTALL_PAGES: Record<
   InstallApp,
@@ -101,12 +92,22 @@ export const OFFICIAL_INSTALL_PAGES: Record<
 const channels: Record<InstallApp, PlatformChannels> = {
   qoder: {
     all: [packageChannel("qoder", "npm", "npm")],
-    windows: [qoderPowerShell("https://qoder.com/install.ps1")],
+    windows: [
+      powershell("https://qoder.com/install.ps1"),
+      command(
+        "Command Prompt (CMD)",
+        "curl -fsSL https://qoder.com/install.cmd -o install.cmd && install.cmd",
+      ),
+    ],
   },
   qodercn: {
     all: [packageChannel("qodercn", "npm", "npm")],
     windows: [
-      qoderPowerShell("https://static.qoder.com.cn/qoder-cli-cn/install.ps1"),
+      powershell("https://qoder.cn/install.ps1"),
+      command(
+        "Command Prompt (CMD)",
+        "curl -fsSL https://qoder.cn/install.cmd -o install.cmd && install.cmd",
+      ),
     ],
   },
   codebuddy: {
@@ -156,7 +157,10 @@ const channels: Record<InstallApp, PlatformChannels> = {
   },
   grok: {
     all: [packageChannel("grok", "npm", "npm")],
-    windows: [powershell("https://x.ai/cli/install.ps1")],
+    windows: [
+      powershell("https://x.ai/cli/install.ps1"),
+      command("WinGet", "winget install --id xAI.GrokBuild --exact"),
+    ],
   },
   // OpenCode 2 uses a different npm package and Homebrew formula from OpenCode 1.
   opencode: {
@@ -245,6 +249,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
     ],
   },
   agy: {
+    all: [guide("Antigravity Desktop", "https://antigravity.google/download")],
     windows: [powershell("https://antigravity.google/cli/install.ps1")],
   },
   omp: {

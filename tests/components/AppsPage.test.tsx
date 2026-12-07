@@ -256,9 +256,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     });
     await renderApps();
     expect(
-      await card("Claude Desktop").findByText("Official"),
+      await card("Claude Desktop").findByText("1.2.3"),
     ).toBeInTheDocument();
-    expect(card("Claude Desktop").getByText("1.2.3")).toBeInTheDocument();
     expect(
       card("Claude Desktop").getByText("/Applications/Claude.app"),
     ).toBeInTheDocument();
@@ -281,7 +280,6 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     });
     await renderApps();
     expect(await card("WorkBuddy").findByText("5.11.3")).toBeInTheDocument();
-    expect(card("WorkBuddy").getByText("Official")).toBeInTheDocument();
     expect(
       card("WorkBuddy").queryByRole("button", { name: "settings.toolInstall" }),
     ).toBeNull();
@@ -398,11 +396,11 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "zcode",
   ];
 
-  it("sorts each installation section by app name by default", async () => {
+  it("orders each installation section by APP_IDS by default", async () => {
     missing.add("opencode").add("codex");
     await renderApps();
     expect(rowApps("appsPage.sectionInstalled")).toEqual(
-      alphabeticalOrder.filter((app) => !missing.has(app)),
+      APP_IDS.filter((app) => !missing.has(app)),
     );
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual([
       "codex",
@@ -410,7 +408,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     ]);
   });
 
-  it("lets users apply alphabetical order to a saved app order", async () => {
+  it("lets users apply alphabetical order via the header menu", async () => {
     mocks.settings = {
       appOrder: ["workbuddy", ...APP_IDS.filter((app) => app !== "workbuddy")],
     };
@@ -419,12 +417,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     await user.click(
       screen.getByRole("button", { name: "appsPage.moreActions" }),
     );
-    expect(
-      screen.queryByRole("menuitem", { name: "appsPage.sortByName" }),
-    ).toBeNull();
-    await user.keyboard("{Escape}");
     await user.click(
-      screen.getByRole("button", { name: "appsPage.sortByName" }),
+      await screen.findByRole("menuitem", { name: "appsPage.sortByName" }),
     );
     expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
       appOrder: alphabeticalOrder,
@@ -437,6 +431,9 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       installed: false,
       configured: false,
     };
+    mocks.isDesktopAppInstalled.mockImplementation(
+      async (app?: string) => app !== "workbuddy",
+    );
     mocks.getConfigStatus.mockResolvedValueOnce({
       exists: false,
       path: "/home/me/.workbuddy",
@@ -451,6 +448,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       installed: true,
       configured: false,
     };
+    mocks.isDesktopAppInstalled.mockResolvedValue(true);
     fireEvent.click(
       screen.getByRole("button", { name: "appsPage.checkUpdates" }),
     );
@@ -551,12 +549,10 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       } as unknown as DragEndEvent);
     });
     const next = [
-      "agy",
       "claude-desktop",
-      "codebuddy",
       "codex",
       "claude",
-      ...alphabeticalOrder.slice(alphabeticalOrder.indexOf("codex") + 1),
+      ...APP_IDS.slice(APP_IDS.indexOf("codex") + 1),
     ];
     expect(mocks.updateSettings).toHaveBeenCalledWith({ appOrder: next });
     expect(mocks.autoSaveSettings).toHaveBeenCalledWith({ appOrder: next });
@@ -695,7 +691,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     ).toBeInTheDocument();
     expect(
       card("Claude Code").getByRole("button", {
-        name: "appsPage.manageInstallations",
+        name: "appsPage.otherInstalls",
       }),
     ).toHaveAttribute("aria-expanded", "true");
     expect(mocks.warning).toHaveBeenCalledWith(
@@ -703,6 +699,35 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       expect.anything(),
     );
     expect(mocks.info).not.toHaveBeenCalled();
+  });
+
+  it("does not render installSourceUnknown on the main row when source is system", async () => {
+    mocks.getToolInstallationReports.mockImplementation(
+      async (tools: string[]) =>
+        tools.map((tool) =>
+          report(
+            tool,
+            tool === "claude"
+              ? {
+                  installs: [
+                    {
+                      path: "C:/custom/claude.exe",
+                      version: "1.0.0",
+                      runnable: true,
+                      error: null,
+                      source: "system",
+                      is_path_default: true,
+                    },
+                  ],
+                }
+              : {},
+          ),
+        ),
+    );
+    await renderApps();
+    const claude = card("Claude Code");
+    expect(await claude.findByText("C:/custom/claude.exe")).toBeInTheDocument();
+    expect(claude.queryByText("appsPage.installSourceUnknown")).toBeNull();
   });
   it("reuses an in-flight background tool check without duplicate probes and renders completed cards immediately", async () => {
     const getVersions = mocks.getToolVersions.getMockImplementation()!;

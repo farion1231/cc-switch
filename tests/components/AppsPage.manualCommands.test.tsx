@@ -23,6 +23,9 @@ describe("AppsPage install commands", () => {
         .spyOn(navigator, "userAgent", "get")
         .mockReturnValue(userAgent);
       try {
+        mocks.isDesktopAppInstalled.mockImplementation(
+          async (app?: string) => app !== "zcode",
+        );
         mocks.getConfigStatus.mockImplementation(async (app?: string) => ({
           exists: app !== "zcode",
           path: `/home/me/.${app}`,
@@ -77,8 +80,11 @@ describe("AppsPage install commands", () => {
     const user = userEvent.setup();
     await renderApps();
     expect(
-      card("ZCode").getByRole("button", { name: "settings.toolInstall" }),
-    ).toBeEnabled();
+      card("ZCode").getByText("appsPage.desktopConnected"),
+    ).toBeInTheDocument();
+    expect(
+      card("ZCode").queryByRole("button", { name: "settings.toolInstall" }),
+    ).toBeNull();
     await openInstallCommands(user);
     const dialog = within(screen.getByRole("dialog"));
     await user.type(dialog.getByRole("searchbox"), "zCoDe");
@@ -96,6 +102,196 @@ describe("AppsPage install commands", () => {
       expect(tools).not.toContain("zcode");
     }
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+  });
+
+  it("does not show installSourceUnknown badge in InstallCommandsDialog for system installs", async () => {
+    mockToolInstallations("claude", [
+      candidate(null, { source: "system", path: "C:/custom/claude.exe" }),
+    ]);
+    const user = userEvent.setup();
+    await renderApps();
+    await openInstallCommands(user);
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("appsPage.installAlreadyInstalled")).toBeVisible();
+    expect(dialog.queryByText("appsPage.installSourceUnknown")).toBeNull();
+  });
+
+  it("scrolls the left app menu to the target app when opening from an app row", async () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollIntoView",
+    );
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scrollIntoView,
+    });
+    try {
+      mocks.isDesktopAppInstalled.mockImplementation(
+        async (app?: string) => app !== "zcode",
+      );
+      mocks.getConfigStatus.mockImplementation(async (app?: string) => ({
+        exists: app !== "zcode",
+        path: `/home/me/.${app}`,
+      }));
+      const user = userEvent.setup();
+      await renderApps();
+      await user.click(
+        card("ZCode").getByRole("button", { name: "settings.toolInstall" }),
+      );
+      const dialog = within(screen.getByRole("dialog"));
+      const appList = within(
+        dialog.getByRole("list", { name: "appsPage.manualCommands" }),
+      );
+      const zcodeButton = appList.getByRole("button", { name: "ZCode" });
+      expect(zcodeButton).toHaveAttribute("aria-pressed", "true");
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+      expect(scrollIntoView.mock.instances).toContain(zcodeButton);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollIntoView",
+          originalDescriptor,
+        );
+      } else {
+        delete (HTMLElement.prototype as { scrollIntoView?: unknown })
+          .scrollIntoView;
+      }
+    }
+  });
+
+  it("links Antigravity CLI to Antigravity Desktop and shows OpenCode v2 migration only when v2 is absent", async () => {
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Macintosh; Intel Mac OS X");
+    try {
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        (await getVersions(tools)).map((result: ToolVersions[number]) =>
+          result.name === "opencode"
+            ? {
+                ...result,
+                env_type: "macos",
+                version: "1.19.6",
+                latest_version: "1.20.0",
+              }
+            : {
+                ...result,
+                env_type: "macos",
+              },
+        ),
+      );
+      const user = userEvent.setup();
+      await renderApps();
+      await openInstallCommands(user);
+      const dialog = within(screen.getByRole("dialog"));
+
+      await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
+      await user.click(
+        dialog.getByRole("button", {
+          name: "appsPage.installDownload Antigravity Desktop",
+        }),
+      );
+      expect(mocks.openExternal).toHaveBeenLastCalledWith(
+        "https://antigravity.google/download",
+      );
+
+      await user.click(dialog.getByRole("button", { name: "OpenCode" }));
+      expect(dialog.getByText("appsPage.opencodeV2Notice")).toBeVisible();
+      await user.click(
+        dialog.getByRole("button", {
+          name: "appsPage.opencodeV2MigrationGuide",
+        }),
+      );
+      expect(mocks.openExternal).toHaveBeenLastCalledWith(
+        "https://opencode.ai/docs/migrate-v1/",
+      );
+      await user.click(dialog.getByRole("button", { name: "common.close" }));
+
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        (await getVersions(tools)).map((result: ToolVersions[number]) =>
+          result.name === "opencode"
+            ? {
+                ...result,
+                env_type: "macos",
+                version: "2.3.2",
+                latest_version: "2.3.2",
+              }
+            : {
+                ...result,
+                env_type: "macos",
+              },
+        ),
+      );
+      await user.click(
+        screen.getByRole("button", { name: "appsPage.checkUpdates" }),
+      );
+      await openInstallCommands(user);
+      const reopened = within(screen.getByRole("dialog"));
+      await user.click(reopened.getByRole("button", { name: "OpenCode" }));
+      expect(reopened.queryByText("appsPage.opencodeV2Notice")).toBeNull();
+      expect(
+        reopened.queryByRole("button", {
+          name: "appsPage.opencodeV2MigrationGuide",
+        }),
+      ).toBeNull();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("switches Qoder install commands between global and China editions on Windows and WSL", async () => {
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Windows NT 10.0");
+    try {
+      const user = userEvent.setup();
+      await renderApps();
+      await openInstallCommands(user);
+      const dialog = within(screen.getByRole("dialog"));
+
+      expect(dialog.queryByRole("button", { name: "Qoder CLI CN" })).toBeNull();
+      await user.click(dialog.getByRole("button", { name: "Qoder CLI" }));
+      expect(
+        dialog.getByText("irm https://qoder.cn/install.ps1 | iex"),
+      ).toBeVisible();
+      expect(
+        dialog.getByText(
+          "curl -fsSL https://qoder.cn/install.cmd -o install.cmd && install.cmd",
+        ),
+      ).toBeVisible();
+
+      await user.click(
+        dialog.getByRole("button", { name: "qoder.globalEdition" }),
+      );
+      expect(
+        dialog.queryByText("appsPage.installEnvironmentPending"),
+      ).toBeNull();
+      expect(
+        dialog.getByText("irm https://qoder.com/install.ps1 | iex"),
+      ).toBeVisible();
+      expect(
+        dialog.getByText(
+          "curl -fsSL https://qoder.com/install.cmd -o install.cmd && install.cmd",
+        ),
+      ).toBeVisible();
+
+      await user.click(dialog.getByRole("button", { name: "WSL" }));
+      expect(
+        dialog.getByText((text) => text.includes("https://qoder.com/install")),
+      ).toBeVisible();
+
+      await user.click(
+        dialog.getByRole("button", { name: "qoder.chinaEdition" }),
+      );
+      expect(
+        dialog.getByText((text) => text.includes("https://qoder.cn/install")),
+      ).toBeVisible();
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("copies only the selected application's manual command and switches installation methods", async () => {
@@ -320,6 +516,38 @@ describe("AppsPage install commands", () => {
     }
   });
 
+  it("hides the update guide when Windows OpenCode is already on the latest version", async () => {
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Windows NT 10.0");
+    try {
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        (await getVersions(tools)).map((result: ToolVersions[number]) =>
+          result.name === "opencode"
+            ? {
+                ...result,
+                env_type: "windows",
+                version: "2.3.2",
+                latest_version: "2.3.2",
+                manual_update_only: true,
+              }
+            : result,
+        ),
+      );
+      await renderApps();
+      const row = card("OpenCode");
+      expect(
+        row.queryByRole("button", { name: "appsPage.manualUpdateGuide" }),
+      ).toBeNull();
+      expect(
+        row.queryByRole("button", { name: "settings.toolUpdate" }),
+      ).toBeNull();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("keeps the OpenCode catalog visible while directing manual WSL updates to the original installer", async () => {
     const platform = vi
       .spyOn(navigator, "userAgent", "get")
@@ -404,11 +632,17 @@ describe("AppsPage install commands", () => {
       await renderApps();
       const user = userEvent.setup();
       const row = card("DeepSeek Harness");
-      const versions = within(
-        await row.findByRole("list", { name: "appsPage.columnVersion" }),
+      expect(await row.findByText("0.2.2-rc.5")).toBeVisible();
+      await user.click(
+        row.getByRole("button", { name: "appsPage.otherInstalls" }),
       );
-      expect(versions.getByText("0.2.2-rc.5")).toBeVisible();
-      expect(versions.getByText("0.2.1")).toBeVisible();
+      const details = within(
+        await row.findByRole("region", {
+          name: "appsPage.inspectInstallations",
+        }),
+      );
+      expect(details.getByText("0.2.2-rc.5")).toBeVisible();
+      expect(details.getByText("0.2.1")).toBeVisible();
       expect(
         row.queryByRole("button", { name: "appsPage.manualCommands" }),
       ).toBeNull();

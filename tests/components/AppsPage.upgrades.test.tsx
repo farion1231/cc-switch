@@ -1123,17 +1123,19 @@ describe("AppsPage concurrent CLI upgrades", () => {
           expect.anything(),
         );
         fireEvent.click(dialog.getByRole("button", { name: "common.close" }));
-        if (withDesktop && !card("Codex").queryByText(newPath)) {
+        if (withDesktop) {
           fireEvent.click(
             card("Codex").getByRole("button", {
-              name: "appsPage.manageInstallations",
+              name: "appsPage.otherInstalls",
             }),
           );
         }
-        expect(await card("Codex").findByText(newPath)).toBeInTheDocument();
+        expect(
+          (await card("Codex").findAllByText(newPath)).length,
+        ).toBeGreaterThan(0);
         expect(
           card("Codex").getByRole("button", {
-            name: "appsPage.manageInstallations",
+            name: "appPage.moreActions",
           }),
         ).toBeInTheDocument();
         expect(
@@ -1351,20 +1353,20 @@ describe("AppsPage concurrent CLI upgrades", () => {
 
   it("does not offer another installation when a failed version probe still has an installation path", async () => {
     missing.add("grok");
-    mocks.listToolInstallations.mockResolvedValueOnce([
-      report("grok", {
-        installs: [
-          {
-            path: "C:/tools/grok.exe",
-            version: null,
-            runnable: false,
-            error: null,
-            source: "system",
-            is_path_default: true,
-          },
-        ],
-      }),
-    ]);
+    const grokReport = report("grok", {
+      installs: [
+        {
+          path: "C:/tools/grok.exe",
+          version: null,
+          runnable: false,
+          error: null,
+          source: "system",
+          is_path_default: true,
+        },
+      ],
+    });
+    mocks.listToolInstallations.mockResolvedValueOnce([grokReport]);
+    mocks.getToolInstallationReports.mockResolvedValueOnce([grokReport]);
     await renderApps();
     expect(card("Grok Build").getByText("C:/tools/grok.exe")).toBeVisible();
     expect(
@@ -1400,9 +1402,11 @@ describe("AppsPage concurrent CLI upgrades", () => {
   it.each(["focus", "remount"])(
     "restores installation after an external uninstall on %s",
     async (trigger) => {
-      mocks.listToolInstallations.mockResolvedValueOnce([
-        report("grok", { installs: [candidate(uninstallPlan("grok"))] }),
-      ]);
+      const initialReport = report("grok", {
+        installs: [candidate(uninstallPlan("grok"))],
+      });
+      mocks.listToolInstallations.mockResolvedValueOnce([initialReport]);
+      mocks.getToolInstallationReports.mockResolvedValueOnce([initialReport]);
       const view = await renderApps();
       expect(
         card("Grok Build").getByText(uninstallPlan("grok").path),
@@ -1437,9 +1441,11 @@ describe("AppsPage concurrent CLI upgrades", () => {
 
   it("rechecks a cached path on manual retry when the tool is still not detected", async () => {
     missing.add("grok");
-    mocks.listToolInstallations.mockResolvedValueOnce([
-      report("grok", { installs: [candidate(uninstallPlan("grok"))] }),
-    ]);
+    const initialReport = report("grok", {
+      installs: [candidate(uninstallPlan("grok"))],
+    });
+    mocks.listToolInstallations.mockResolvedValueOnce([initialReport]);
+    mocks.getToolInstallationReports.mockResolvedValueOnce([initialReport]);
     await renderApps();
     mocks.listToolInstallations.mockResolvedValueOnce([report("grok")]);
     fireEvent.click(

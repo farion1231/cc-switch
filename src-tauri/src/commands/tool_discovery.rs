@@ -1238,12 +1238,17 @@ fn same_bounded_shim_contents(launcher: &Path, shim: &Path) -> bool {
     compare().unwrap_or(false)
 }
 
+fn has_nvm_version_segment(path: &str) -> bool {
+    path.match_indices("/nvm/v")
+        .any(|(idx, _)| path.as_bytes().get(idx + 6).is_some_and(u8::is_ascii_digit))
+}
+
 pub(super) fn infer_install_source(path: &Path) -> &'static str {
     let s = path
         .to_string_lossy()
         .replace('\\', "/")
         .to_ascii_lowercase();
-    if s.contains("/.nvm/") {
+    if s.contains("/.nvm/") || s.contains("/appdata/roaming/nvm/") || has_nvm_version_segment(&s) {
         "nvm"
     } else if s.contains("/homebrew/") || s.contains("/cellar/") || s.contains("/caskroom/") {
         "homebrew"
@@ -1263,6 +1268,8 @@ pub(super) fn infer_install_source(path: &Path) -> &'static str {
         "pnpm"
     } else if s.contains("/scoop/") {
         "scoop"
+    } else if s.contains("/microsoft/winget/packages/") || s.contains("/microsoft/winget/links/") {
+        "winget"
     } else if s.contains("/library/python")
         || s.contains("/scripts/")
         || s.contains("/site-packages/")
@@ -1278,6 +1285,7 @@ pub(super) fn npm_package_candidates(tool: &str) -> impl Iterator<Item = &'stati
         .npm_package
         .into_iter()
         .chain((tool == "opencode").then_some(OPENCODE_V2_NPM_PACKAGE))
+        .chain((tool == "kimi").then_some(KIMI_V2_NPM_PACKAGE))
 }
 
 /// Verify global npm ownership against the expected package manifest and target.
@@ -1377,6 +1385,23 @@ pub(super) fn desktop_managed_codex_cli(tool: &str, real: &Path) -> bool {
         let _ = real;
         false
     }
+}
+
+pub(super) fn desktop_managed_agy_cli(tool: &str, launcher: &Path, real: &Path) -> bool {
+    if tool != "agy" {
+        return false;
+    }
+    let bin_name = if cfg!(target_os = "windows") {
+        "agy.exe"
+    } else {
+        "agy"
+    };
+    let expected = crate::config::get_home_dir()
+        .join(".gemini")
+        .join("bin")
+        .join(bin_name);
+    let expected_real = std::fs::canonicalize(&expected).unwrap_or_else(|_| expected.clone());
+    launcher == expected || real == expected_real || real == expected
 }
 
 /// Read installer metadata without letting a damaged receipt allocate arbitrary memory.
@@ -1650,33 +1675,63 @@ pub(super) fn alternate_global_manifest(
     None
 }
 
-#[cfg(not(target_os = "windows"))]
 pub(super) fn additional_script_install(tool: &str, launcher: &Path, real: &Path) -> bool {
     additional_script_install_at(tool, launcher, real, &crate::config::get_home_dir())
 }
 
-#[cfg(not(target_os = "windows"))]
 fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: &Path) -> bool {
     if tool == "mcode" {
         return mcode_receipt_install_root(&launcher.to_string_lossy(), McodeLayout::NATIVE)
+            .is_some()
+            || mcode_script_install_root(
+                &launcher.to_string_lossy(),
+                &real.to_string_lossy(),
+                McodeLayout::NATIVE,
+            )
             .is_some();
     }
     if tool == "pi" {
         return is_pi_managed_install(&launcher.to_string_lossy());
+    }
+    if tool == "hermes" {
+        return [launcher, real].iter().any(|path| {
+            path.to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase()
+                .contains("/.hermes/")
+        });
+    }
+    if tool == "openclaw" {
+        return real
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+            .contains("/.openclaw/");
     }
     if !is_native_executable(real) {
         return false;
     }
     match tool {
         "grok" => {
-            launcher.file_name().is_some_and(|name| name == "grok")
-                && launcher.canonicalize().ok().as_deref() == Some(real)
-                && home
-                    .join(".grok/downloads")
-                    .canonicalize()
-                    .ok()
-                    .is_some_and(|root| real.starts_with(root))
-                && is_grok_native_install(&launcher.to_string_lossy(), &real.to_string_lossy())
+            #[cfg(not(target_os = "windows"))]
+            {
+                launcher.file_name().is_some_and(|name| name == "grok")
+                    && launcher.canonicalize().ok().as_deref() == Some(real)
+                    && home
+                        .join(".grok/downloads")
+                        .canonicalize()
+                        .ok()
+                        .is_some_and(|root| real.starts_with(root))
+                    && is_grok_native_install(&launcher.to_string_lossy(), &real.to_string_lossy())
+            }
+            #[cfg(target_os = "windows")]
+            {
+                let _ = home;
+                launcher
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("grok.exe"))
+                    && is_grok_native_install(&launcher.to_string_lossy(), &real.to_string_lossy())
+            }
         }
         "codebuddy" => home
             .join(".local/share/codebuddy/versions")
@@ -1685,28 +1740,45 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
             .and_then(|root| real.strip_prefix(root).ok().map(Path::to_path_buf))
             .is_some_and(|relative| {
                 relative.components().count() == 2
-                    && relative.file_name().is_some_and(|name| name == "codebuddy")
+                    && relative
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| {
+                            name == "codebuddy"
+                                || (cfg!(target_os = "windows")
+                                    && name.eq_ignore_ascii_case("codebuddy.exe"))
+                        })
             }),
         "omp" => is_omp_standalone_install(launcher, real),
-        "agy" | "copilot" => {
-            if home
-                .join(".local/bin")
-                .join(tool)
-                .canonicalize()
-                .ok()
-                .as_deref()
-                != Some(real)
-            {
-                return false;
-            }
+        "agy" => {
             #[cfg(target_os = "macos")]
             {
-                let (identifier, team) = if tool == "agy" {
-                    ("cli", "EQHXZ8M8AV")
-                } else {
-                    ("copilot", "VEKTX9H2N7")
-                };
-                crate::config::macos_has_developer_signature(real, identifier, team)
+                home.join(".local/bin/agy").canonicalize().ok().as_deref() == Some(real)
+                    && crate::config::macos_has_developer_signature(real, "cli", "EQHXZ8M8AV")
+            }
+            #[cfg(target_os = "windows")]
+            {
+                let _ = home;
+                dirs::data_local_dir()
+                    .map(|dir| dir.join("agy").join("bin").join("agy.exe"))
+                    .and_then(|path| path.canonicalize().ok())
+                    .as_deref()
+                    == Some(real)
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            {
+                false
+            }
+        }
+        "copilot" => {
+            #[cfg(target_os = "macos")]
+            {
+                home.join(".local/bin/copilot")
+                    .canonicalize()
+                    .ok()
+                    .as_deref()
+                    == Some(real)
+                    && crate::config::macos_has_developer_signature(real, "copilot", "VEKTX9H2N7")
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -1728,7 +1800,15 @@ pub(super) fn infer_install_source_for_install(
         .to_string_lossy()
         .replace('\\', "/")
         .to_ascii_lowercase();
+    let script_source = if cfg!(target_os = "windows") {
+        "powershell"
+    } else {
+        "curl"
+    };
     if desktop_managed_codex_cli(tool, real) {
+        return "desktop";
+    }
+    if desktop_managed_agy_cli(tool, launcher, real) {
         return "desktop";
     }
     // A Homebrew-installed Volta template owns the shim, not its npm app.
@@ -1744,18 +1824,18 @@ pub(super) fn infer_install_source_for_install(
     if super::tool_uninstall::qoder_native_bin_dir(tool, real).is_some()
         && is_native_executable(real)
     {
-        return if cfg!(target_os = "windows") {
-            "powershell"
-        } else {
-            "curl"
-        };
+        return script_source;
     }
     if tool == "codex" && is_standalone_codex(launcher, real) {
-        return "curl";
+        return script_source;
     }
-    #[cfg(not(target_os = "windows"))]
     if is_standard_curl_install(tool, real) {
-        return "curl";
+        return script_source;
+    }
+    if tool == "mcode"
+        && mcode_receipt_install_root(&launcher.to_string_lossy(), McodeLayout::NATIVE).is_some()
+    {
+        return script_source;
     }
     let launcher_source = infer_install_source(launcher);
     if matches!(
@@ -1765,19 +1845,14 @@ pub(super) fn infer_install_source_for_install(
     {
         return "npm";
     }
-    #[cfg(not(target_os = "windows"))]
     if additional_script_install(tool, launcher, real) {
-        return "curl";
+        return script_source;
     }
     if tool == "kimi"
-        && kimi_install_dir(dirs::home_dir().as_deref())
+        && kimi_install_dir(Some(&crate::config::get_home_dir()))
             .is_some_and(|root| is_kimi_script_install(launcher, real, &root))
     {
-        return if cfg!(target_os = "windows") {
-            "powershell"
-        } else {
-            "curl"
-        };
+        return script_source;
     }
     #[cfg(not(target_os = "windows"))]
     if real.starts_with("/nix/store")
