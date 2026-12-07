@@ -49,6 +49,11 @@ import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import type { ToolInstallationOverview } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import {
+  getDesktopAppStatus,
+  isToolPresent,
+  writeInstalledAppsCache,
+} from "@/hooks/useAppDisplayOrder";
 import { useSettings } from "@/hooks/useSettings";
 import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -102,18 +107,6 @@ import {
   type ToolLifecycleAction,
   type ToolName,
 } from "./useToolManagement";
-
-/**
- * WorkBuddy、ZCode 没有命令可探。「接入」看配置文件在不在；「装没装」认应用本体或配置文件：
- * 装了没打开过时还没有配置文件，装在别处（或 Linux 上）时查不到应用本体。
- */
-async function getDesktopAppStatus(app: "workbuddy" | "zcode") {
-  const [config, appFound] = await Promise.all([
-    settingsApi.getConfigStatus(app),
-    settingsApi.isDesktopAppInstalled(app),
-  ]);
-  return { connected: config.exists, installed: config.exists || appFound };
-}
 
 /** 安装来源的显示名：只标认得出的，认不出（system）就不标，免得标错。 */
 const SOURCE_LABEL: Record<string, string> = {
@@ -180,18 +173,6 @@ type DragHandle = {
 
 /** 可拖动的行把拖动把手交给里面的 `AppRow`（ToolRow 自己渲染 AppRow，不必逐层传参）。 */
 const DragHandleContext = createContext<DragHandle | null>(null);
-
-/** 本机有这个命令行应用：探到了版本、装了但跑不起来，或安装清单里有安装位置（和「卸载」出现的条件一致）。 */
-function isToolPresent(
-  info: { version?: string | null; installed_but_broken?: boolean } | undefined,
-  report: ToolInstallationOverview | undefined,
-): boolean {
-  return Boolean(
-    info?.version ||
-      info?.installed_but_broken ||
-      (report?.installs?.length ?? 0) > 0,
-  );
-}
 
 // 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值，最后一列是行尾的「⋯」菜单。
 const APP_ROW_GRID =
@@ -333,6 +314,18 @@ export function AppsPage() {
     row,
     installed: rowInstalled(row),
   }));
+  const resolvedInstallCacheKey = rowStates.some((s) => s.installed === null)
+    ? null
+    : rowStates.map((s) => `${rowKey(s.row)}:${s.installed ? 1 : 0}`).join(",");
+  useEffect(() => {
+    if (!resolvedInstallCacheKey) return;
+    const cached: Partial<Record<AppId, boolean>> = {};
+    for (const s of rowStates) {
+      cached[rowKey(s.row)] = s.installed === true;
+    }
+    writeInstalledAppsCache(cached);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvedInstallCacheKey]);
   const sections: RowSection[] = rowStates.some((s) => s.installed === null)
     ? [{ key: "all", title: t("appsPage.columnApp"), rows: orderedRows }]
     : (

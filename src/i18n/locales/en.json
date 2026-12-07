@@ -1265,7 +1265,11 @@
       "about": "About"
     },
     "appConfig": {
-      "configDir": "Config directory"
+      "configDir": "Config directory",
+      "quickJump": "Quick jump",
+      "unsavedChanges": "Unsaved changes",
+      "scrollUp": "Scroll apps up",
+      "scrollDown": "Scroll apps down"
     },
     "routing": {
       "service": "Service"

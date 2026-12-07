@@ -1265,7 +1265,11 @@
       "about": "Hakkında"
     },
     "appConfig": {
-      "configDir": "Yapılandırma dizini"
+      "configDir": "Yapılandırma dizini",
+      "quickJump": "Hızlı geçiş",
+      "unsavedChanges": "Kaydedilmemiş değişiklikler",
+      "scrollUp": "Uygulama listesini yukarı kaydır",
+      "scrollDown": "Uygulama listesini aşağı kaydır"
     },
     "routing": {
       "service": "Hizmet"

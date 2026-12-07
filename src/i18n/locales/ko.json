@@ -1265,7 +1265,11 @@
       "about": "정보"
     },
     "appConfig": {
-      "configDir": "설정 디렉터리"
+      "configDir": "설정 디렉터리",
+      "quickJump": "빠른 이동",
+      "unsavedChanges": "저장되지 않은 변경 사항",
+      "scrollUp": "앱 목록 위로 스크롤",
+      "scrollDown": "앱 목록 아래로 스크롤"
     },
     "routing": {
       "service": "서비스"
