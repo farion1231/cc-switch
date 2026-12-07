@@ -1986,16 +1986,32 @@ exit 2
 
         async fn wait_pid(pid_file: &Path) -> i32 {
             for _ in 0..40 {
-                if pid_file.exists() {
-                    break;
+                // Shell redirection creates the file before echo writes the PID.
+                let pid = std::fs::read_to_string(pid_file)
+                    .ok()
+                    .filter(|contents| contents.ends_with('\n'))
+                    .and_then(|contents| contents.trim().parse::<i32>().ok())
+                    .filter(|pid| *pid > 0);
+                if let Some(pid) = pid {
+                    return pid;
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
-            std::fs::read_to_string(pid_file)
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap()
+            panic!(
+                "{} did not contain a complete positive PID",
+                pid_file.display()
+            );
+        }
+
+        #[tokio::test]
+        async fn wait_pid_waits_for_the_file_contents() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("child.pid");
+            std::fs::write(&pid_file, "").unwrap();
+            let mut waiting = std::pin::pin!(wait_pid(&pid_file));
+            assert!(futures::poll!(waiting.as_mut()).is_pending());
+            std::fs::write(&pid_file, "123\n").unwrap();
+            assert_eq!(waiting.await, 123);
         }
 
         async fn assert_process_exited(pid: i32, context: &str) {
