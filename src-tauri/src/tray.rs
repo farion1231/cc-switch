@@ -3684,6 +3684,9 @@ fn navigate(app: &tauri::AppHandle, navigation: TrayNavigation) {
 }
 
 pub(crate) fn hide_main_to_tray(window: &tauri::Window) -> bool {
+    // 隐藏后读到的几何不可信（macOS 会报 1×1），退出时也不再保存隐藏的主窗口，
+    // 所以趁还可见先落盘一次（#7562）。
+    crate::save_window_state_before_exit(window.app_handle());
     if let Err(err) = window.hide() {
         log::warn!("主窗口隐藏失败: {err}");
         return false;

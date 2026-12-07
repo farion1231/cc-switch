@@ -74,6 +74,8 @@ fn anthropic_document_to_responses_part(block: &Value) -> Option<Value> {
         .and_then(Value::as_str)
         .unwrap_or("document.pdf");
     match source.get("type").and_then(Value::as_str) {
+        Some("text") => super::transform::anthropic_text_document_as_text(block)
+            .map(|text| json!({"type":"input_text","text":text})),
         Some("url") => source
             .get("url")
             .and_then(Value::as_str)

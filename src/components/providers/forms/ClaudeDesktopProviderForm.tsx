@@ -726,7 +726,7 @@ export function ClaudeDesktopProviderForm({
         undefined,
         undefined,
         undefined,
-        { apiFormat: claudeModelFetchApiFormat(apiFormat) },
+        { apiFormat: claudeModelFetchApiFormat(apiFormat, apiKeyField) },
       );
       setFetchedModels(models);
       toast.success(

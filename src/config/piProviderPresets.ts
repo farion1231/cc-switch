@@ -695,8 +695,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     family: "sudocode",
     providerKey: "cc-switch-sudo-code-chat",
     websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
     settingsConfig: {
       name: "SudoCode.chat",
       baseUrl: "https://api.sudocode.chat/v1",
@@ -3346,3 +3345,12 @@ function materializeVerifiedThinkingProfiles(
 export const piProviderPresets = piProviderPresetDefinitions.map(
   materializeVerifiedThinkingProfiles,
 );
+
+/**
+ * Pi 预设键带 `cc-switch-`，是为了不遮蔽 pi-ai 的内置供应商（`groq`、`mistral`…）。
+ * 自定义供应商和内置供应商不共用命名空间的客户端（MiniMax Code、Kimi Code、Qoder、
+ * Copilot）用这个去掉前缀，选择器里显示得短一些；Oh My Pi、DSH 底层也是 pi-ai，保留前缀。
+ */
+export function withoutPiKeyPrefix(providerKey: string): string {
+  return providerKey.replace(/^cc-switch-/, "");
+}

@@ -4873,3 +4873,31 @@ fn agy_skills_dir_honors_override_dir() {
 
     crate::settings::update_settings(prev).expect("restore settings");
 }
+
+#[cfg(unix)]
+#[test]
+fn update_skips_external_pi_symlink_instead_of_failing() {
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("source");
+    let external = temp.path().join("agents-skills").join("test-skill");
+    let destination = temp.path().join("pi-skills").join("test-skill");
+    write_skill(&source, "managed");
+    write_skill(&external, "external");
+    fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&external, &destination).unwrap();
+
+    let pi =
+        SkillService::inspect_update_destination(&AppType::Pi, &source, &destination, "test-skill")
+            .expect("Pi conflict is skipped, not fatal");
+    assert!(pi.is_none());
+    // 外部软链原样保留
+    assert_eq!(fs::read_link(&destination).unwrap(), external);
+
+    assert!(SkillService::inspect_update_destination(
+        &AppType::Mcode,
+        &source,
+        &destination,
+        "test-skill",
+    )
+    .is_err());
+}

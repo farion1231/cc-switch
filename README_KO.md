@@ -110,8 +110,8 @@ Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공�
 </tr>
 
 <tr>
-<td width="180"><a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 SudoCode에 감사드립니다! SudoCode는 Claude Code와 Codex가 하나의 API 엔드포인트를 함께 쓰도록 해 주어, 키 하나로 두 도구를 모두 사용할 수 있습니다. 콘솔에서는 요청마다 토큰 사용량과 비용을 모델별로 확인할 수 있어 지출이 한눈에 보입니다. CC Switch 사용자 전용 혜택: <a href="https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch">이 링크</a>로 가입한 뒤 QQ 그룹 1030742788에 참여하면 10위안 상당의 1일 이용권을 받을 수 있습니다!</td>
+<td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 SudoCode에 감사드립니다! SudoCode는 Claude Code와 Codex가 하나의 API 엔드포인트를 함께 쓰도록 해 주어, 키 하나로 두 도구를 모두 사용할 수 있습니다. 콘솔에서는 요청마다 토큰 사용량과 비용을 모델별로 확인할 수 있어 지출이 한눈에 보입니다. CC Switch 사용자 전용 혜택: <a href="https://links.sudocode.chat/cc-switch-web">이 링크</a>로 가입한 뒤 QQ 그룹 1030742788에 참여하면 10위안 상당의 1일 이용권을 받을 수 있습니다!</td>
 </tr>
 
 <tr>
@@ -588,7 +588,7 @@ CC_SWITCH_GDK_BACKEND=wayland ./CC-Switch-*.AppImage
 <details>
 <summary><strong>Linux: WebView를 소프트웨어 렌더링으로 전환</strong></summary>
 
-WebKitGTK 2.44 이상에서 GPU 렌더링 장치를 사용할 수 있으면 CC Switch는 WebView 가속을 켜고 공유 메모리로 화면을 전송합니다. 창이 하얗게 비거나, 화면이 깨지거나, 창 크기를 조절할 때 충돌하면 CC Switch를 종료한 뒤 `CC_SWITCH_DISABLE_GPU=1`로 다시 실행하세요.
+WebKitGTK 2.54.4 이상에서 GPU 렌더링 장치를 사용할 수 있으면 CC Switch는 WebView 가속을 켜고 공유 메모리로 화면을 전송합니다. 창이 하얗게 비거나, 화면이 깨지거나, 창 크기를 조절할 때 충돌하면 CC Switch를 종료한 뒤 `CC_SWITCH_DISABLE_GPU=1`로 다시 실행하세요.
 
 ```bash
 CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
