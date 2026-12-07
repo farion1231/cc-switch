@@ -363,6 +363,26 @@ mod anchored_upgrade {
                 "/Users/me/.nvm/versions/node/v22/lib/node_modules/opencode-ai/bin/opencode.exe",
                 Some("npm_config_allow_scripts=opencode-ai npm_config_ignore_scripts=false npm_config_include=optional /Users/me/.nvm/versions/node/v22/bin/opencode upgrade || PATH='/Users/me/.nvm/versions/node/v22/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22/bin/npm i -g opencode-ai@latest --ignore-scripts=false --include=optional --allow-scripts=opencode-ai"),
             ),
+            // OpenCode 2 是另一个包（@opencode/cli）：兜底装 opencode-ai 会和它抢 `opencode`
+            // 命令（npm 报 EEXIST，pnpm / bun 静默顶掉 2.x 的入口）。
+            (
+                "opencode",
+                "/Users/me/.nvm/versions/node/v22/bin/opencode",
+                "/Users/me/.nvm/versions/node/v22/lib/node_modules/@opencode/cli/bin/opencode.exe",
+                Some("npm_config_allow_scripts=@opencode/cli npm_config_ignore_scripts=false npm_config_include=optional /Users/me/.nvm/versions/node/v22/bin/opencode upgrade || PATH='/Users/me/.nvm/versions/node/v22/bin':\"$PATH\" /Users/me/.nvm/versions/node/v22/bin/npm i -g @opencode/cli@latest --ignore-scripts=false --include=optional --allow-scripts=@opencode/cli"),
+            ),
+            (
+                "opencode",
+                "/Users/me/.bun/bin/opencode",
+                "/Users/me/.bun/install/global/node_modules/@opencode/cli/bin/opencode.exe",
+                Some("/Users/me/.bun/bin/opencode upgrade || /Users/me/.bun/bin/bun add -g @opencode/cli@latest"),
+            ),
+            (
+                "opencode",
+                "/opt/homebrew/bin/opencode",
+                "/opt/homebrew/Cellar/opencode-v2/2.4.2/bin/opencode",
+                Some("/opt/homebrew/bin/brew upgrade opencode-v2"),
+            ),
             // omp special rules: bun fallback only, no npm fallback, Nix unmanaged (None)
             (
                 "omp",
@@ -715,6 +735,21 @@ mod anchored_upgrade {
             "/Users/me/.nvm/versions/node/v22/bin:/usr/bin:/bin:/usr/sbin"
         );
         assert_eq!(merge_path_segments("/usr/bin::/bin", ""), "/usr/bin:/bin");
+    }
+
+    #[test]
+    fn pi_search_paths_include_managed_install_bin() {
+        let home = crate::config::get_home_dir();
+        let paths = build_tool_search_paths("pi");
+        assert!(paths.contains(&home.join(".pi").join("agent").join("bin")));
+    }
+
+    #[test]
+    fn agy_search_paths_include_desktop_app_bin() {
+        // 只装了 Antigravity 桌面版时 agy 在 ~/.gemini/bin（#10105 / #10162）。
+        let home = crate::config::get_home_dir();
+        let paths = build_tool_search_paths("agy");
+        assert!(paths.contains(&home.join(".gemini").join("bin")));
     }
 
     #[cfg(target_os = "macos")]
@@ -1090,6 +1125,56 @@ fn foreign_shims_are_rejected() {
         "codex",
         Path::new(r"D:\x\copilot-shim\codex.exe")
     ));
+}
+
+/// Linux VS Code links `/usr/bin/copilot` to its `copilot-shim` placeholder, which exits
+/// 127 with "GitHub Copilot CLI was not found"; it must read as not installed (#10228).
+#[cfg(unix)]
+#[test]
+fn symlinked_vscode_copilot_shim_is_not_an_install() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let shim = dir.path().join("share/code/bin/copilot-shim/copilot");
+    std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+    std::fs::write(
+        &shim,
+        "#!/bin/sh\necho 'GitHub Copilot CLI was not found.'\nexit 127\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(&shim, bin.join("copilot")).unwrap();
+
+    assert!(tool_executable_candidates("copilot", &bin).is_empty());
+    assert!(tool_executable_candidates("copilot", shim.parent().unwrap()).is_empty());
+    assert!(matches!(
+        scan_cli_version_in("copilot", std::slice::from_ref(&bin)),
+        ShellProbe::NotFound(_)
+    ));
+
+    // A real CLI elsewhere is still found, and other tools are not affected.
+    let real_bin = dir.path().join("npm/bin");
+    std::fs::create_dir_all(&real_bin).unwrap();
+    std::fs::write(real_bin.join("copilot"), "#!/bin/sh\necho 1.0.0\n").unwrap();
+    std::fs::set_permissions(
+        real_bin.join("copilot"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    assert_eq!(
+        tool_executable_candidates("copilot", &real_bin),
+        vec![real_bin.join("copilot")]
+    );
+    assert!(matches!(
+        scan_cli_version_in("copilot", &[bin.clone(), real_bin]),
+        ShellProbe::Found(version) if version == "1.0.0"
+    ));
+    assert_eq!(
+        tool_executable_candidates("codex", &bin),
+        vec![bin.join("codex")]
+    );
 }
 
 #[cfg(target_os = "windows")]

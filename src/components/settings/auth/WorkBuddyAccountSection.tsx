@@ -291,14 +291,12 @@ export function WorkBuddyAccountSection({
           "登录文件的格式可能变了，暂时不能收录。在供应商列表切换到别的账号前会把它原样暂存。",
       })}
     </Notice>
-  ) : live?.signedIn &&
-    live.recognized &&
-    !live.imported &&
-    accounts.length > 0 ? (
+  ) : live?.signedIn && live.recognized && !live.imported ? (
     <Notice
       tone="neutral"
       title={t("authCenter.workbuddy.notImportedTitle", {
-        defaultValue: "WorkBuddy 当前登录的账号还没收录",
+        defaultValue: "WorkBuddy 当前登着 {{login}}，还没收录到这里。",
+        login: live.uncollectedLogin ?? "WorkBuddy",
       })}
       actions={
         <Button

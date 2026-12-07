@@ -44,6 +44,9 @@ const withJson = async <T>(request: Request): Promise<T> => {
 const success = <T>(payload: T) => HttpResponse.json(payload as any);
 
 export const handlers = [
+  http.post("http://tauri.local/get_qoder_auth_status", () =>
+    HttpResponse.json({ installed: true, loggedIn: false }),
+  ),
   http.post(`${TAURI_ENDPOINT}/fetch_models_dev`, () =>
     success(JSON.stringify({})),
   ),
@@ -553,6 +556,15 @@ export const handlers = [
       gatewayTokenConfigured: false,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_agy_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+      dataDirExists: false,
+    }),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_hermes_memory`, async ({ request }) => {
     const { kind } = await withJson<{ kind: string }>(request);
     return success(kind === "user" ? "user profile" : "agent notes");
@@ -629,6 +641,7 @@ export const handlers = [
       signedIn: false,
       expired: false,
       issuer: null,
+      grantFingerprint: null,
       profile: null,
       wallets: [],
       bonusWallets: [],
@@ -653,6 +666,7 @@ export const handlers = [
       error: null,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/agy_account_last_quota`, () => success(null)),
   // 授权中心的 CodeBuddy 分区一打开就读本机登录状态：默认没装 / 没登录
   http.post(`${TAURI_ENDPOINT}/codebuddy_account_live`, () =>
     success({

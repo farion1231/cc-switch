@@ -7,6 +7,7 @@ import type {
 } from "@/types";
 import type { AppId } from "./types";
 import type { AutoUpdateStatus, ReadyUpdate } from "@/lib/updater";
+import type { QoderEdition } from "@/config/qoder";
 
 export interface ConfigTransferResult {
   success: boolean;
@@ -30,6 +31,14 @@ export interface CodexUnifyHistoryRestoreResult {
 
 export interface WebDavSyncResult {
   status: string;
+}
+
+export interface AgyDesktopStatus {
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  installPath: string | null;
+  dataDirExists: boolean;
 }
 
 export const settingsApi = {
@@ -100,14 +109,24 @@ export const settingsApi = {
     return await invoke("is_portable_mode");
   },
 
-  async getConfigDir(appId: AppId): Promise<string> {
-    return await invoke("get_config_dir", { app: appId });
+  async getConfigDir(
+    appId: AppId,
+    qoderEdition?: QoderEdition,
+  ): Promise<string> {
+    return await invoke("get_config_dir", {
+      app: appId,
+      ...(qoderEdition === undefined ? {} : { qoderEdition }),
+    });
   },
 
   async getConfigStatus(
     appId: AppId,
   ): Promise<{ exists: boolean; path: string }> {
     return await invoke("get_config_status", { app: appId });
+  },
+
+  async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
+    return await invoke("get_agy_desktop_status");
   },
 
   async openConfigFolder(appId: AppId): Promise<void> {
@@ -181,8 +200,10 @@ export const settingsApi = {
     });
   },
 
-  async webdavSyncUpload(): Promise<WebDavSyncResult> {
-    return await invoke("webdav_sync_upload");
+  async webdavSyncUpload(
+    allowPlaintextOverwrite = false,
+  ): Promise<WebDavSyncResult> {
+    return await invoke("webdav_sync_upload", { allowPlaintextOverwrite });
   },
 
   async webdavSyncDownload(): Promise<WebDavSyncResult> {
@@ -221,8 +242,10 @@ export const settingsApi = {
     });
   },
 
-  async s3SyncUpload(): Promise<WebDavSyncResult> {
-    return await invoke("s3_sync_upload");
+  async s3SyncUpload(
+    allowPlaintextOverwrite = false,
+  ): Promise<WebDavSyncResult> {
+    return await invoke("s3_sync_upload", { allowPlaintextOverwrite });
   },
 
   async s3SyncDownload(): Promise<WebDavSyncResult> {

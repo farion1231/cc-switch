@@ -478,9 +478,9 @@ impl SkillService {
                 let destination =
                     Self::get_distinct_app_skills_dir(&ssot_dir, &app)?.join(&skill.directory);
                 if let Some(deployment) =
-                    Self::inspect_pi_skill_destination(&dest, &destination, &skill.directory)?
+                    Self::inspect_update_destination(&app, &dest, &destination, &skill.directory)?
                 {
-                    deployments.push((destination, deployment));
+                    deployments.push((destination, deployment, app));
                 }
             }
         }
@@ -583,12 +583,13 @@ impl SkillService {
                 },
             )?
         } else {
-            for (destination, deployment) in deployments {
+            for (destination, deployment, app) in deployments {
                 Self::refresh_pi_skill_destination(
                     &dest,
                     &destination,
                     &updated_metadata.directory,
                     &deployment,
+                    &app,
                 )?;
             }
             Self::persist_updated_skill_metadata(db, &updated_metadata)?
@@ -619,6 +620,29 @@ impl SkillService {
 
         log::info!("Skill {} 更新成功", updated_skill.name);
         Ok(updated_skill)
+    }
+
+    /// 更新时检查一个应用目录里的同名条目。Pi / Omp 的技能目录常由 Pi 自己管理，同名
+    /// 条目可能是指向别处（如 `~/.agents/skills/`）的软链或用户自己的目录：这类条目不归
+    /// CC Switch，跳过不刷新，其余应用照常更新，而不是让整个更新失败（#6675）。其他应用
+    /// 仍按原规则拒绝。
+    pub(super) fn inspect_update_destination(
+        app: &AppType,
+        source: &Path,
+        destination: &Path,
+        directory: &str,
+    ) -> Result<Option<PiSkillDeployment>> {
+        match Self::inspect_pi_skill_destination(source, destination, directory, app) {
+            Err(error) if matches!(app, AppType::Pi | AppType::Omp) => {
+                log::warn!(
+                    "跳过更新 {:?} 中不受 CC Switch 管理的同名 Skill {}: {error}",
+                    app,
+                    destination.display()
+                );
+                Ok(None)
+            }
+            other => other,
+        }
     }
 
     /// Copy `source` into a sibling staging directory first and only then swap it
@@ -669,7 +693,7 @@ impl SkillService {
         source: &Path,
         ssot: &Path,
         directory: &str,
-        deployments: &[(PathBuf, PiSkillDeployment)],
+        deployments: &[(PathBuf, PiSkillDeployment, AppType)],
         commit: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         Self::update_managed_skill_files(
@@ -686,14 +710,14 @@ impl SkillService {
         source: &Path,
         ssot: &Path,
         directory: &str,
-        deployments: &[(PathBuf, PiSkillDeployment)],
+        deployments: &[(PathBuf, PiSkillDeployment, AppType)],
         native_targets: &[PathBuf],
         commit: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         Self::validate_sync_source_dir(source, directory)?;
         let mut targets = vec![(ssot.to_path_buf(), false)];
-        for (destination, deployment) in deployments {
-            Self::ensure_pi_skill_destination_matches(ssot, destination, directory)?;
+        for (destination, deployment, app) in deployments {
+            Self::ensure_pi_skill_destination_matches(ssot, destination, directory, app)?;
             targets.push((
                 destination.clone(),
                 matches!(deployment, PiSkillDeployment::Symlink { .. }),

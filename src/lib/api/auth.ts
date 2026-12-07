@@ -19,7 +19,8 @@ export type ManagedLoginMethod = CodexLoginMethod | "copy_link";
 export type AuthCenterTarget =
   | ManagedAuthProvider
   | "kimi_oauth"
-  | "dsh_account";
+  | "dsh_account"
+  | "qoder_oauth";
 
 export const CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR =
   "codex_oauth_duplicate_account";
@@ -52,6 +53,8 @@ export interface ManagedAuthStatus {
   default_account_id: string | null;
   migration_error?: string | null;
   accounts: ManagedAuthAccount[];
+  /** agy-only：钥匙串里现在的登录还没收录进账号表，这里给出它的显示名，界面凭它提示用户点「收录当前账号」 */
+  uncollected_login?: string | null;
 }
 
 export interface ManagedAuthDeviceCodeResponse {
@@ -63,6 +66,8 @@ export interface ManagedAuthDeviceCodeResponse {
   interval: number;
   /** 后端已经把登录页交给系统浏览器了（Claude 官方账号在 Windows 上由 Claude Code 自己打开），前端不要再开一次 */
   browser_opened?: boolean;
+  /** agy 专用：这次登录的入口——acp（应用内 agy acp --login）、terminal（终端里跑 agy）或 desktop（Antigravity 桌面端登录），前端按它切换提示与操作按钮 */
+  login_surface?: "acp" | "terminal" | "desktop" | null;
 }
 
 export async function authStartLogin(
@@ -137,9 +142,27 @@ export async function authLogout(
   });
 }
 
-/** 有没有正在运行的 agy：在跑的 agy 还用切换前的账号，续期时可能把旧登录写回去。 */
-export async function agyAccountIsRunning(): Promise<boolean> {
-  return invoke<boolean>("agy_account_is_running");
+/** 「添加账号」等待中再开一个跑 `agy` 的终端（不重置这次登录）。 */
+export async function agyAccountOpenLoginTerminal(): Promise<void> {
+  return invoke("agy_account_open_login_terminal");
+}
+
+/** 「添加账号」桌面端登录等待中打开 Antigravity 桌面端（不重置这次登录）。 */
+export async function agyAccountOpenDesktop(): Promise<void> {
+  return invoke("agy_account_open_desktop");
+}
+
+/** Antigravity ACP 登录：把用户粘贴的授权码或回调地址交给正在等待的 `agy acp --login`。 */
+export async function agyAccountSubmitPaste(
+  flowId: string,
+  value: string,
+): Promise<void> {
+  return invoke("agy_account_submit_paste", { flowId, value });
+}
+
+/** 收录 Antigravity 当前登录的账号（已收录的就更新副本）。 */
+export async function agyAccountImportCurrent(): Promise<ManagedAuthAccount> {
+  return invoke<ManagedAuthAccount>("agy_account_import_current");
 }
 
 /** WorkBuddy 桌面端这边的登录情况：在不在运行、有没有登录、认不认得出、收录过没有。 */
@@ -148,6 +171,8 @@ export interface WorkBuddyLiveState {
   signedIn: boolean;
   recognized: boolean;
   imported: boolean;
+  /** 当前登录还没收录时给出它的显示名；状态读取不自动收录，界面凭它提示用户点「收录」 */
+  uncollectedLogin?: string | null;
   /** 最近一次「重新登录」的结果（后端会留一会儿，按 id 只提示一次） */
   reauth?: WorkBuddyReauthOutcome | null;
 }

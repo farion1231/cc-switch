@@ -9,18 +9,44 @@ import {
 import { deliverLoginLink } from "@/lib/authLoginLink";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { toast } from "@/lib/toast";
+import { useQuotaPolicy } from "@/lib/query/quotaPolicy";
 
 export const KIMI_OAUTH_STATUS_KEY = ["kimi-oauth-status"];
 const STATUS_KEY = KIMI_OAUTH_STATUS_KEY;
 
+/**
+ * 账号列表和昵称。只手动查询时不联网查昵称；把自动查询重新打开时补一次，
+ * 否则 5 分钟 staleTime（卡片）或下一次 30 秒轮询（授权中心）到来前都还是旧结果。
+ */
+export function useKimiOAuthStatus(options?: {
+  staleTime?: number;
+  refetchInterval?: number;
+}) {
+  const { autoAllowed, manualOnly } = useQuotaPolicy();
+  const identified = useRef(false);
+  const query = useQuery({
+    queryKey: STATUS_KEY,
+    queryFn: () => {
+      identified.current = autoAllowed;
+      return kimiOAuthApi.status(autoAllowed);
+    },
+    staleTime: options?.staleTime,
+    refetchInterval: options?.refetchInterval,
+    enabled: autoAllowed || manualOnly,
+  });
+  useEffect(() => {
+    if (autoAllowed && query.isSuccess && !identified.current) {
+      void query.refetch();
+    }
+  }, [autoAllowed, query.isSuccess, query.refetch]);
+  return query;
+}
+
 export function useKimiOAuth() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const status = useQuery({
-    queryKey: STATUS_KEY,
-    queryFn: kimiOAuthApi.status,
-    refetchInterval: 30_000,
-  });
+  // 账号昵称要联网问 Kimi；只手动查询时只列本机保存的账号
+  const status = useKimiOAuthStatus({ refetchInterval: 30_000 });
   const [flow, setFlow] = useState<KimiLoginStart | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
