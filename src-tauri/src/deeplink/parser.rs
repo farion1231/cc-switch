@@ -106,6 +106,7 @@ fn parse_provider_deeplink(
             | "kimi"
             | "dsh"
             | "omp"
+            | "omo-native"
             | "workbuddy"
             | "zcode"
     ) {
@@ -146,7 +147,7 @@ fn parse_provider_deeplink(
     // WorkBuddy 的卡至少要一个模型才能保存，ZCode 的自定义地址没有内置模型可回落
     if matches!(
         app.as_str(),
-        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy" | "zcode"
+        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "omo-native" | "workbuddy" | "zcode"
     ) && model.as_deref().is_none_or(|model| model.trim().is_empty())
     {
         return Err(AppError::InvalidInput(format!(
@@ -507,5 +508,36 @@ mod tests {
 
         let valid = "ccswitch://v1/import?resource=provider&app=claude&name=Test&endpoint=https%3A%2F%2Fapi.example.com&apiKey=sk-1&usageBaseUrl=https%3A%2F%2Fusage.example.com";
         assert!(parse_deeplink_url(valid).is_ok());
+    }
+
+    #[test]
+    fn omo_native_provider_deeplink_requires_a_model_and_accepts_one() {
+        let missing_model = Url::parse_with_params(
+            "ccswitch://v1/import",
+            &[
+                ("resource", "provider"),
+                ("app", "omo-native"),
+                ("name", "Test"),
+                ("endpoint", "https://api.example.com/v1"),
+            ],
+        )
+        .unwrap()
+        .to_string();
+        let error = parse_deeplink_url(&missing_model).unwrap_err();
+        assert!(format!("{error:?}").contains("omo-native providers need a model"));
+
+        let with_model = Url::parse_with_params(
+            "ccswitch://v1/import",
+            &[
+                ("resource", "provider"),
+                ("app", "omo-native"),
+                ("name", "Test"),
+                ("endpoint", "https://api.example.com/v1"),
+                ("model", "model-a"),
+            ],
+        )
+        .unwrap()
+        .to_string();
+        assert!(parse_deeplink_url(&with_model).is_ok());
     }
 }

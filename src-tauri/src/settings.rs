@@ -64,7 +64,12 @@ pub struct VisibleApps {
     pub pi: bool,
     #[serde(default = "default_true")]
     pub omp: bool,
-    #[serde(default = "default_true")]
+    #[serde(
+        rename = "omo-native",
+        alias = "omoNative",
+        alias = "omo_native",
+        default = "default_true"
+    )]
     pub omo_native: bool,
     #[serde(default = "default_true")]
     pub mcode: bool,
@@ -1701,6 +1706,26 @@ pub fn update_s3_sync_status(status: WebDavSyncStatus) -> Result<(), AppError> {
 mod tests {
     use super::*;
     use crate::app_config::AppType;
+
+    #[test]
+    fn visible_apps_omo_native_uses_the_frontend_app_id_and_reads_legacy_aliases() {
+        let visible: VisibleApps =
+            serde_json::from_value(serde_json::json!({ "omo-native": false }))
+                .expect("canonical app id");
+        assert!(!visible.omo_native);
+        let saved = serde_json::to_value(&visible).expect("serialize visible apps");
+        assert_eq!(saved["omo-native"], false);
+        assert!(saved.get("omoNative").is_none());
+
+        let camel: VisibleApps =
+            serde_json::from_value(serde_json::json!({ "omoNative": false }))
+                .expect("camelCase compatibility alias");
+        assert!(!camel.omo_native);
+        let snake: VisibleApps =
+            serde_json::from_value(serde_json::json!({ "omo_native": false }))
+                .expect("snake_case compatibility alias");
+        assert!(!snake.omo_native);
+    }
 
     #[test]
     #[serial_test::serial]

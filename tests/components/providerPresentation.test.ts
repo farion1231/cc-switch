@@ -1211,6 +1211,31 @@ describe("buildAdditiveSections", () => {
     );
   });
 
+  it("highlights OmO Native's external default and blocks changes when its config is unreadable", () => {
+    const current = provider("current");
+    const available = provider("available");
+    const sections = buildAdditiveSections({
+      app: "omo-native",
+      t,
+      providers: [current, available],
+      isInConfig: (p) => p.id === "current",
+      nativeDefaultProviderId: "current",
+      piStateUnavailable: true,
+      actions: additiveActions(),
+    });
+
+    expect(item(sections, "current")).toMatchObject({
+      tone: "direct",
+      status: { label: "providerCard.status.default", dot: "direct" },
+    });
+    expect(button(sections, "current", "remove").disabledReason).toBe(
+      "omo-native.current.stateUnavailableHint",
+    );
+    expect(button(sections, "available", "add").disabledReason).toBe(
+      "omo-native.current.stateUnavailableHint",
+    );
+  });
+
   it("blocks every Oh My Pi change while its current state is unavailable", () => {
     const sections = buildAdditiveSections({
       app: "omp",

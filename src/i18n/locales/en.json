@@ -1332,7 +1332,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "omo-native": "OmO Native"
   },
   "mcode": {
     "empty": {
@@ -5824,5 +5825,11 @@
       "removeHint": "Qoder can sign in to one account at a time. Add another official card to switch",
       "statusLoading": "Loading accounts…"
     }
+  },
+  "omo-native": {
+    "current": {
+      "stateUnavailableHint": "Provider changes are disabled until CC Switch can read OmO Native's configuration."
+    }
   }
+
 }

@@ -1331,6 +1331,7 @@
     "mcode": "MiniMax Code",
     "agy": "Antigravity",
     "omp": "Oh My Pi",
+    "omo-native": "OmO Native",
     "copilot": "Copilot CLI",
     "workbuddy": "WorkBuddy"
   },
@@ -5824,5 +5825,11 @@
       "removeHint": "Qoder aynı anda yalnızca bir hesapta oturum açabilir. Geçmek için başka bir resmi kart ekleyin",
       "statusLoading": "Hesaplar yükleniyor…"
     }
+  },
+  "omo-native": {
+    "current": {
+      "stateUnavailableHint": "CC Switch, OmO Native yapılandırmasını okuyana kadar sağlayıcı değişiklikleri devre dışı."
+    }
   }
+
 }

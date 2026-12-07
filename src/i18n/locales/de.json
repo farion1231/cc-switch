@@ -1332,7 +1332,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "omo-native": "OmO Native"
   },
   "mcode": {
     "empty": {
@@ -5824,5 +5825,11 @@
       "removeHint": "Qoder kann jeweils nur bei einem Konto angemeldet sein. Füge eine andere offizielle Karte hinzu, um zu wechseln",
       "statusLoading": "Konten werden geladen…"
     }
+  },
+  "omo-native": {
+    "current": {
+      "stateUnavailableHint": "Anbieteränderungen sind deaktiviert, bis CC Switch die OmO Native-Konfiguration lesen kann."
+    }
   }
+
 }

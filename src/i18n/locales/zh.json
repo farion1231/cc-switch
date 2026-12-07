@@ -1332,7 +1332,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "omo-native": "OmO Native"
   },
   "mcode": {
     "empty": {
@@ -5824,5 +5825,11 @@
       "removeHint": "Qoder 同时只能登录一个账号，添加另一张官方卡即可切换",
       "statusLoading": "正在读取账号…"
     }
+  },
+  "omo-native": {
+    "current": {
+      "stateUnavailableHint": "CC Switch 读取到 OmO Native 配置前，供应商变更已暂时禁用."
+    }
   }
+
 }

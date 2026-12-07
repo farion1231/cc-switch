@@ -774,8 +774,10 @@ export interface AdditiveInput {
   /** Hermes：model.provider 指向的那家 */
   hermesCurrentId?: string | null;
   isHermesManaged?: (provider: Provider) => boolean;
-  /** Pi / Oh My Pi：读不到当前配置时一律不能改 */
+  /** Pi-compatible apps：读不到当前配置时一律不能改 */
   piStateUnavailable?: boolean;
+  /** OmO Native：settings.json 中当前默认供应商，仅用于展示。 */
+  nativeDefaultProviderId?: string | null;
   /** Kimi：原生 default_model 别名所属的供应商。 */
   kimiCurrentId?: string | null;
   /** WorkBuddy 官方登录卡：已收录账号、当前登录、是否在运行 */
@@ -1452,6 +1454,11 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
           disabledReason: readOnlyReason,
         });
       }
+    }
+
+    if (app === "omo-native" && input.nativeDefaultProviderId === p.id) {
+      isDefault = true;
+      status = { label: t("providerCard.status.default"), dot: "direct" };
     }
 
     buttons.push({

@@ -1332,7 +1332,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "omo-native": "OmO Native"
   },
   "mcode": {
     "empty": {
@@ -5824,5 +5825,11 @@
       "removeHint": "Qoder는 한 번에 한 계정만 로그인할 수 있습니다. 다른 공식 카드를 추가하면 전환됩니다",
       "statusLoading": "계정을 불러오는 중…"
     }
+  },
+  "omo-native": {
+    "current": {
+      "stateUnavailableHint": "CC Switch가 OmO Native 설정을 읽을 수 있을 때까지 공급자 변경이 비활성화됩니다."
+    }
   }
+
 }

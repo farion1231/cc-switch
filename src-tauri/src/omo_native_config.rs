@@ -45,13 +45,9 @@ pub(crate) fn get_omo_native_agent_dir() -> Result<PathBuf, AppError> {
 }
 
 fn omo_native_agent_dir_env() -> Option<std::ffi::OsString> {
-    [
-        "OMO_CODING_AGENT_DIR",
-        "SENPI_CODING_AGENT_DIR",
-        "PI_CODING_AGENT_DIR",
-    ]
-    .into_iter()
-    .find_map(|name| std::env::var_os(name).filter(|value| !value.is_empty()))
+    // Never infer OmO's directory from Pi/Senpi variables: that could make
+    // OmO Native operations read or write another application's config.
+    std::env::var_os("OMO_CODING_AGENT_DIR").filter(|value| !value.is_empty())
 }
 
 fn resolve_agent_dir(
@@ -125,13 +121,10 @@ pub(crate) fn read_omo_native_providers() -> Result<IndexMap<String, Value>, App
     Ok(native_providers
         .iter()
         .map(|(provider_id, config)| {
-            let mut config = config.clone();
-            if let Some(key) = api_key(auth_map.get(provider_id)) {
-                if let Some(config) = config.as_object_mut() {
-                    config.insert("apiKey".to_string(), Value::String(key.to_string()));
-                }
-            }
-            (provider_id.clone(), config)
+            (
+                provider_id.clone(),
+                provider_config_with_auth(config.clone(), auth_map.get(provider_id)),
+            )
         })
         .collect())
 }
@@ -215,9 +208,9 @@ pub(crate) fn replace_omo_native_provider(
                 "OmO Native provider '{provider_id}' is no longer present in models.json"
             ))
         })?;
-    let current = add_api_key(
+    let current = provider_config_with_auth(
         current_native,
-        api_key(auth_entries(&auth, &auth_path)?.get(provider_id)),
+        auth_entries(&auth, &auth_path)?.get(provider_id),
     );
     if &current != expected {
         return Err(AppError::Conflict(format!(
@@ -406,6 +399,22 @@ fn api_key(auth_entry: Option<&Value>) -> Option<&str> {
         .flatten()
 }
 
+/// Return the same provider view to the database and editor that OmO resolves:
+/// API-key auth lives in auth.json, and takes precedence over legacy models.json
+/// keys. A non-API-key auth entry must never expose a stale legacy apiKey.
+fn provider_config_with_auth(mut provider: Value, auth_entry: Option<&Value>) -> Value {
+    if let Some(key) = api_key(auth_entry) {
+        if let Some(object) = provider.as_object_mut() {
+            object.insert("apiKey".to_string(), Value::String(key.to_string()));
+        }
+    } else if auth_entry.is_some() {
+        if let Some(object) = provider.as_object_mut() {
+            object.remove("apiKey");
+        }
+    }
+    provider
+}
+
 /// Set only OmO's `api_key` auth entry. OAuth or future auth entries are never replaced.
 fn set_api_key(
     auth: &mut Value,
@@ -414,7 +423,7 @@ fn set_api_key(
     key: Option<&str>,
 ) -> Result<bool, AppError> {
     let Some(key) = key else {
-        return Ok(false);
+        return remove_api_key_entry(auth, path, provider_id);
     };
     let entries = auth_entries_mut(auth, path)?;
     match entries.get_mut(provider_id) {
@@ -840,5 +849,80 @@ mod tests {
         assert_eq!(auth["oauth-account"]["access"], "keep-me");
         assert!(auth.get("gateway").is_none());
         assert_eq!(fs::read(&settings_path).unwrap().as_slice(), settings_bytes);
+    }
+    #[test]
+    fn legacy_models_api_key_is_ignored_when_oauth_owns_the_provider() {
+        let _agent_dir = test_support::TestAgentDir::new();
+        let models_path = get_omo_native_models_path().unwrap();
+        let auth_path = get_omo_native_auth_path().unwrap();
+        let native = json!({
+            "name": "Legacy Gateway",
+            "baseUrl": "https://gateway.example/v1",
+            "api": "openai-completions",
+            "apiKey": "stale-legacy-key",
+            "models": [{ "id": "model-a", "name": "Model A" }]
+        });
+        fs::write(
+            &models_path,
+            json!({ "providers": { "gateway": native } }).to_string(),
+        )
+        .unwrap();
+        let oauth = json!({ "gateway": { "type": "oauth", "access": "keep-me" } });
+        fs::write(&auth_path, oauth.to_string()).unwrap();
+
+        let current = read_omo_native_provider("gateway")
+            .unwrap()
+            .expect("provider");
+        assert!(current.get("apiKey").is_none());
+        let mut replacement = current.clone();
+        replacement["name"] = json!("Updated Gateway");
+        replace_omo_native_provider("gateway", &current, &replacement).unwrap();
+
+        let models: Value = json5::from_str(&fs::read_to_string(&models_path).unwrap()).unwrap();
+        assert_eq!(models["providers"]["gateway"]["name"], "Updated Gateway");
+        assert!(models["providers"]["gateway"].get("apiKey").is_none());
+        let auth: Value = json5::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
+        assert_eq!(auth["gateway"], oauth["gateway"]);
+    }
+
+    #[test]
+    fn omitting_api_key_from_an_edit_clears_api_key_auth_but_preserves_other_entries() {
+        let _agent_dir = test_support::TestAgentDir::new();
+        let models_path = get_omo_native_models_path().unwrap();
+        let auth_path = get_omo_native_auth_path().unwrap();
+        let native = json!({
+            "name": "Gateway",
+            "baseUrl": "https://gateway.example/v1",
+            "api": "openai-completions",
+            "models": [{ "id": "model-a", "name": "Model A" }]
+        });
+        fs::write(
+            &models_path,
+            json!({ "providers": { "gateway": native } }).to_string(),
+        )
+        .unwrap();
+        let auth = json!({
+            "gateway": { "type": "api_key", "key": "clear-me" },
+            "oauth-account": { "type": "oauth", "access": "keep-me" }
+        });
+        fs::write(&auth_path, auth.to_string()).unwrap();
+
+        let current = read_omo_native_provider("gateway")
+            .unwrap()
+            .expect("provider");
+        assert_eq!(current["apiKey"], "clear-me");
+        let mut replacement = current.clone();
+        replacement.as_object_mut().unwrap().remove("apiKey");
+        replace_omo_native_provider("gateway", &current, &replacement).unwrap();
+
+        let updated_auth: Value =
+            json5::from_str(&fs::read_to_string(&auth_path).unwrap()).unwrap();
+        assert!(updated_auth.get("gateway").is_none());
+        assert_eq!(updated_auth["oauth-account"]["access"], "keep-me");
+        assert!(read_omo_native_provider("gateway")
+            .unwrap()
+            .unwrap()
+            .get("apiKey")
+            .is_none());
     }
 }

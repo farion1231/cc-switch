@@ -103,7 +103,6 @@ pub(super) fn update(
             AppError::InvalidInput(format!("OmO Native provider '{original_id}' not found"))
         })?;
     prepare(&mut provider)?;
-    preserve_api_key(&existing.settings_config, &mut provider.settings_config);
 
     let previous_native = crate::omo_native_config::read_omo_native_provider(&original_id)?;
     if let Some(previous_native) = previous_native.as_ref() {
@@ -262,21 +261,3 @@ fn prepare(provider: &mut Provider) -> Result<(), AppError> {
     Ok(())
 }
 
-fn preserve_api_key(previous: &Value, replacement: &mut Value) {
-    let has_replacement_key = replacement
-        .get("apiKey")
-        .and_then(Value::as_str)
-        .is_some_and(|key| !key.trim().is_empty());
-    if has_replacement_key {
-        return;
-    }
-    let Some(previous_key) = previous.get("apiKey").and_then(Value::as_str) else {
-        return;
-    };
-    if let Some(replacement) = replacement.as_object_mut() {
-        replacement.insert(
-            "apiKey".to_string(),
-            Value::String(previous_key.to_string()),
-        );
-    }
-}
