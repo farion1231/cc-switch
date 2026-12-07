@@ -19,6 +19,12 @@ mod copilot_config;
 mod copilot_vscode;
 mod database;
 mod deeplink;
+#[cfg(target_os = "macos")]
+mod desktop_data;
+#[cfg(target_os = "macos")]
+mod desktop_history;
+#[cfg(target_os = "macos")]
+mod desktop_session_data;
 mod dsh_config;
 mod error;
 #[cfg(test)]
@@ -1610,6 +1616,8 @@ pub fn run() {
             commands::switch_provider,
             commands::import_default_config,
             commands::get_claude_desktop_status,
+            commands::list_desktop_history,
+            commands::open_desktop_history_transcript,
             commands::get_agy_desktop_status,
             commands::get_claude_desktop_default_routes,
             commands::import_claude_desktop_providers_from_claude,
