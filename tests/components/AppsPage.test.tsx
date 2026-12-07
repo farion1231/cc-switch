@@ -888,7 +888,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       expect(rowApps("appsPage.sectionInstalled")).toContain("claude");
       expect(rowApps("appsPage.sectionNotInstalled")).toContain("codex");
     });
-    expect(card("Codex").queryByText("appsPage.notDetected")).toBeNull();
+    expect(card("Codex").queryByText("common.notInstalled")).toBeNull();
     await act(async () => {
       pending.resolve();
     });

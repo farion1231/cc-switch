@@ -1340,7 +1340,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
   it("hides the retry button for tools that are not installed", async () => {
     missing.add("grok");
     await renderApps();
-    expect(card("Grok Build").getByText("appsPage.notDetected")).toBeVisible();
+    expect(card("Grok Build").getByText("common.notInstalled")).toBeVisible();
     expect(
       card("Grok Build").getByRole("button", { name: "settings.toolInstall" }),
     ).toBeEnabled();

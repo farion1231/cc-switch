@@ -1493,7 +1493,7 @@ function ToolRow({
       {t("appsPage.detectedInstalled")}
     </span>
   ) : (
-    <span className="text-caption text-fg-2">{t("appsPage.notDetected")}</span>
+    <span className="text-caption text-fg-2">{t("common.notInstalled")}</span>
   );
   const repairPlan = rows
     .filter(

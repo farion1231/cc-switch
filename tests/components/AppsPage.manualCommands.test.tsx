@@ -105,15 +105,24 @@ describe("AppsPage install commands", () => {
   });
 
   it("does not show installSourceUnknown badge in InstallCommandsDialog for system installs", async () => {
-    mockToolInstallations("claude", [
-      candidate(null, { source: "system", path: "C:/custom/claude.exe" }),
-    ]);
-    const user = userEvent.setup();
-    await renderApps();
-    await openInstallCommands(user);
-    const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByText("appsPage.installAlreadyInstalled")).toBeVisible();
-    expect(dialog.queryByText("appsPage.installSourceUnknown")).toBeNull();
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Windows NT 10.0");
+    try {
+      mockToolInstallations("claude", [
+        candidate(null, { source: "system", path: "C:/custom/claude.exe" }),
+      ]);
+      const user = userEvent.setup();
+      await renderApps();
+      await openInstallCommands(user);
+      const dialog = within(screen.getByRole("dialog"));
+      expect(
+        dialog.getByText("appsPage.installAlreadyInstalled"),
+      ).toBeVisible();
+      expect(dialog.queryByText("appsPage.installSourceUnknown")).toBeNull();
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("scrolls the left app menu to the target app when opening from an app row", async () => {

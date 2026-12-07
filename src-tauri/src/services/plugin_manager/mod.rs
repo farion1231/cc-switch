@@ -2067,6 +2067,10 @@ enabled = false
             std::fs::write(
                 &agy,
                 r##"#!/bin/sh
+if [ "$1" = "--version" ]; then
+    echo "agy 1.0.0"
+    exit 0
+fi
 case "$1" in
     --gemini_dir=*) root=${1#--gemini_dir=} ;;
     *) exit 11 ;;
