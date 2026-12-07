@@ -260,4 +260,3 @@ fn prepare(provider: &mut Provider) -> Result<(), AppError> {
     ProviderService::normalize_usage_script_credential_overrides(&AppType::OmoNative, provider);
     Ok(())
 }
-

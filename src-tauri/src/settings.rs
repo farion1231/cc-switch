@@ -1717,13 +1717,11 @@ mod tests {
         assert_eq!(saved["omo-native"], false);
         assert!(saved.get("omoNative").is_none());
 
-        let camel: VisibleApps =
-            serde_json::from_value(serde_json::json!({ "omoNative": false }))
-                .expect("camelCase compatibility alias");
+        let camel: VisibleApps = serde_json::from_value(serde_json::json!({ "omoNative": false }))
+            .expect("camelCase compatibility alias");
         assert!(!camel.omo_native);
-        let snake: VisibleApps =
-            serde_json::from_value(serde_json::json!({ "omo_native": false }))
-                .expect("snake_case compatibility alias");
+        let snake: VisibleApps = serde_json::from_value(serde_json::json!({ "omo_native": false }))
+            .expect("snake_case compatibility alias");
         assert!(!snake.omo_native);
     }
 
