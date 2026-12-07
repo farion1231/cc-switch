@@ -6831,3 +6831,271 @@ async fn codex_adding_a_keyless_first_provider_is_refused() {
         .is_none());
     assert_eq!(codex_text(), before);
 }
+
+/// 模拟 Claude Code 自己改 `settings.json`（`/model`、手写菜单）。
+fn edit_settings(change: impl FnOnce(&mut Value)) {
+    let mut live = settings();
+    change(&mut live);
+    seed_settings(&serde_json::to_string_pretty(&live).unwrap());
+}
+
+/// 代理模式下 `/model` 选的档位别名：换路由重写契约时留下；退出 CC Switch 分离写回直连
+/// 会换成直连那家的，下次启动接上时还原。
+#[tokio::test]
+#[serial]
+async fn the_proxy_model_choice_survives_route_rewrites_and_a_restart() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[
+            claude("a", "https://a.example", json!({})),
+            claude(
+                "b",
+                "https://b.example",
+                json!({ "ANTHROPIC_MODEL": "claude-opus-4-7" }),
+            ),
+        ],
+        "a",
+    )
+    .await;
+    enter(&state, &AppType::Claude, false).await.expect("enter");
+    edit_settings(|live| live["model"] = json!("opus[1m]"));
+
+    let result = set_route(&state, &AppType::Claude, "b").await.unwrap();
+    assert!(result.client_config_changed, "b has another contract");
+    assert_eq!(settings()["model"], "opus[1m]");
+
+    detach_all(&state).await;
+    assert!(
+        settings().get("model").is_none(),
+        "direct a has no /model choice"
+    );
+    startup(&state).await;
+    assert!(mode(&AppType::Claude).attached);
+    assert_eq!(settings()["model"], "opus[1m]");
+
+    // 接上后 live 里没有暂存值以外的选择时，契约重写照样留下 live 里的。
+    let unchanged = fs::read(settings_path()).unwrap();
+    startup(&state).await;
+    assert_eq!(fs::read(settings_path()).unwrap(), unchanged);
+    exit(&state, &AppType::Claude).await.expect("exit");
+}
+
+/// 编辑器里给当前供应商配的菜单存进了行、由 CC Switch 写进 live：切到别家时照旧清掉，
+/// 不能因为写入记录没跟上被当成用户的留下。
+#[tokio::test]
+#[serial]
+async fn a_model_picker_saved_from_the_editor_still_leaves_with_its_provider() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[
+            claude("a", "https://a.example", json!({})),
+            claude("b", "https://b.example", json!({})),
+        ],
+        "a",
+    )
+    .await;
+    ProviderService::switch(&state, AppType::Claude, "b").expect("switch");
+    ProviderService::switch(&state, AppType::Claude, "a").expect("switch back");
+
+    let mut row = state
+        .db
+        .get_provider_by_id("a", &AppType::Claude)
+        .unwrap()
+        .unwrap();
+    let base = ProviderService::editor_view(&state, AppType::Claude, &row.settings_config, None)
+        .expect("view")
+        .settings;
+    let mut edited = base.clone();
+    let rows_picker = json!({ "options": [{ "model": "a-only" }] });
+    edited[CLAUDE_MODEL_PICKER] = rows_picker.clone();
+    row.settings_config = edited;
+    ProviderService::update_from_editor(
+        &state,
+        AppType::Claude,
+        None,
+        row,
+        Some(crate::services::provider::EditorSave {
+            base,
+            draft: None,
+            on_conflict: Default::default(),
+        }),
+    )
+    .expect("save from the editor");
+    assert_eq!(settings()[CLAUDE_MODEL_PICKER], rows_picker);
+
+    ProviderService::switch(&state, AppType::Claude, "b").expect("switch away");
+    assert!(settings().get(CLAUDE_MODEL_PICKER).is_none());
+    ProviderService::switch(&state, AppType::Claude, "a").expect("switch back again");
+    assert_eq!(settings()[CLAUDE_MODEL_PICKER], rows_picker);
+}
+
+/// 上次退出没分离（不恢复设置、被杀）：CC Switch 关着时用户把 Claude Code 改回了别处，
+/// 启动时不覆盖，退回直连并提示；占位符还在（只是 `/model` 之类变了）照常接上。
+#[tokio::test]
+#[serial]
+async fn a_client_changed_while_closed_is_not_overwritten_on_startup() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[
+            claude("a", "https://a.example", json!({})),
+            claude("b", "https://b.example", json!({})),
+        ],
+        "a",
+    )
+    .await;
+    enter(&state, &AppType::Claude, false).await.expect("enter");
+    set_route(&state, &AppType::Claude, "b").await.unwrap();
+    take_startup_attach_failures();
+
+    // 占位符还在：照常接上，没有提示。
+    edit_settings(|live| live["model"] = json!("haiku"));
+    startup(&state).await;
+    assert!(mode(&AppType::Claude).attached);
+    assert!(take_startup_attach_failures().is_empty());
+
+    edit_settings(|live| {
+        live["env"]["ANTHROPIC_BASE_URL"] = json!("https://elsewhere.example");
+        live["env"]["ANTHROPIC_AUTH_TOKEN"] = json!("sk-mine");
+    });
+    let edited = fs::read(settings_path()).unwrap();
+    startup(&state).await;
+    assert_eq!(fs::read(settings_path()).unwrap(), edited);
+    let after = mode(&AppType::Claude);
+    assert!(!after.is_proxy());
+    assert!(!after.attached);
+    assert_eq!(after.proxy_route.as_deref(), Some("b"), "route is kept");
+    let failures = take_startup_attach_failures();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].reason, StartupAttachReason::Drift);
+
+    // 再启动一次也不碰：已经是直连。
+    startup(&state).await;
+    assert_eq!(fs::read(settings_path()).unwrap(), edited);
+    assert!(take_startup_attach_failures().is_empty());
+}
+
+/// 「退出时恢复客户端」关闭：退出只停代理，客户端仍是契约；下次启动接上时内容没变，
+/// 一个字节都不写。默认开启时照旧分离。
+#[tokio::test]
+#[serial]
+async fn exit_leaves_clients_attached_when_restoring_is_off() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[claude("a", "https://a.example", json!({}))],
+        "a",
+    )
+    .await;
+    enter(&state, &AppType::Claude, false).await.expect("enter");
+    edit_settings(|live| live["model"] = json!("sonnet"));
+
+    crate::settings::update_settings(crate::settings::AppSettings {
+        restore_clients_on_exit: false,
+        ..crate::settings::get_settings()
+    })
+    .expect("save settings");
+    let attached = fs::read(settings_path()).unwrap();
+    detach_on_exit(&state).await;
+    assert!(!state.proxy_service.is_running().await);
+    assert!(mode(&AppType::Claude).attached);
+    assert_eq!(fs::read(settings_path()).unwrap(), attached);
+
+    startup(&state).await;
+    assert!(mode(&AppType::Claude).attached);
+    assert_eq!(fs::read(settings_path()).unwrap(), attached);
+    assert!(take_startup_attach_failures().is_empty());
+
+    crate::settings::update_settings(crate::settings::AppSettings {
+        restore_clients_on_exit: true,
+        ..crate::settings::get_settings()
+    })
+    .expect("save settings");
+    detach_on_exit(&state).await;
+    assert!(!mode(&AppType::Claude).attached);
+    assert_eq!(settings()["env"]["ANTHROPIC_BASE_URL"], "https://a.example");
+}
+
+/// 上次退出没分离、现在客户端配置读不到（写坏了）：同样不接上、不写文件，但提示的原因
+/// 是读不到，不是被改过。
+#[tokio::test]
+#[serial]
+async fn an_unreadable_client_config_is_reported_as_such_on_startup() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[claude("a", "https://a.example", json!({}))],
+        "a",
+    )
+    .await;
+    enter(&state, &AppType::Claude, false).await.expect("enter");
+    take_startup_attach_failures();
+
+    seed_settings("{ not json");
+    startup(&state).await;
+    assert_eq!(fs::read_to_string(settings_path()).unwrap(), "{ not json");
+    assert!(!mode(&AppType::Claude).is_proxy());
+    let failures = take_startup_attach_failures();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].reason, StartupAttachReason::Unreadable);
+    assert!(!failures[0].error.is_empty());
+}
+
+/// 直连那家专属的模型 id 到了代理会被原样转发给路由那家，进入代理时照旧清掉。
+#[tokio::test]
+#[serial]
+async fn a_model_only_the_direct_provider_knows_is_cleared_in_proxy_mode() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(
+        AppType::Claude,
+        &[claude("a", "https://a.example", json!({}))],
+        "a",
+    )
+    .await;
+    edit_settings(|live| live["model"] = json!("deepseek-chat"));
+    enter(&state, &AppType::Claude, false).await.expect("enter");
+    assert!(settings().get("model").is_none());
+
+    // 契约发布的别名（`/model` 里选了路由那档）留下。
+    let alias = settings()["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"].clone();
+    edit_settings(|live| live["model"] = alias.clone());
+    detach_all(&state).await;
+    startup(&state).await;
+    assert_eq!(settings()["model"], alias);
+    exit(&state, &AppType::Claude).await.expect("exit");
+}
+
+/// 用户自己写的 `modelPicker`（和 CC Switch 的写入记录对不上）：直连切换、进出路由模式都
+/// 留下；聚合模式要列 Stack 模型，照旧换掉，退出聚合时清掉 CC Switch 写的那份。
+#[tokio::test]
+#[serial]
+async fn a_users_own_model_picker_survives_switches_but_gives_way_to_stack_mode() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(AppType::Claude, &stack_rows(), "a").await;
+    // 新版写过一次，才有写入记录（升级前的菜单按旧规矩当成 CC Switch 的）。
+    ProviderService::switch(&state, AppType::Claude, "kimi").expect("switch");
+    let mine = json!({ "options": [{ "model": "mine" }] });
+    edit_settings(|live| live[CLAUDE_MODEL_PICKER] = mine.clone());
+
+    ProviderService::switch(&state, AppType::Claude, "a").expect("switch back");
+    assert_eq!(settings()[CLAUDE_MODEL_PICKER], mine);
+    enter(&state, &AppType::Claude, false).await.expect("route");
+    assert_eq!(settings()[CLAUDE_MODEL_PICKER], mine);
+    exit(&state, &AppType::Claude).await.expect("exit route");
+    assert_eq!(settings()[CLAUDE_MODEL_PICKER], mine);
+
+    enter(&state, &AppType::Claude, true).await.expect("stack");
+    assert_ne!(settings()[CLAUDE_MODEL_PICKER], mine);
+    assert!(picker().is_some());
+    exit(&state, &AppType::Claude).await.expect("exit stack");
+    assert!(settings().get(CLAUDE_MODEL_PICKER).is_none());
+}
