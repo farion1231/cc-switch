@@ -4,8 +4,13 @@ import {
   agyGatewayIssue,
   agyGatewayToSettings,
 } from "@/components/providers/forms/AgyGatewayFields";
-import { agyPresetSettings } from "@/config/agyPresetModels";
+import {
+  agyPresetSettings,
+  type AgyPresetModel,
+} from "@/config/agyPresetModels";
 import { geminiProviderPresets } from "@/config/geminiProviderPresets";
+
+import backendOptions from "./agyGemini4Models.json";
 
 const withModels = geminiProviderPresets.filter((preset) => preset.agyModels);
 
@@ -29,6 +34,15 @@ describe("Antigravity preset models", () => {
     });
     // Gemini CLI 用的设置里不能混进网关
     expect(packy.settingsConfig).not.toHaveProperty("gateway");
+  });
+
+  // agyGemini4Models.json 由后端测试 gemini_4_options_match_shared_fixture 生成
+  it("uses the same options the backend fills in for deep links", () => {
+    const { gateway } = agyPresetSettings({
+      settingsConfig: {},
+      agyModels: Object.keys(backendOptions) as AgyPresetModel[],
+    }) as { gateway: { modelOptions: unknown } };
+    expect(gateway.modelOptions).toEqual(backendOptions);
   });
 
   it("leaves presets without a verified list to agy's own discovery", () => {

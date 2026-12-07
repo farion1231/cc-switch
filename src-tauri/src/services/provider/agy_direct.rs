@@ -467,7 +467,10 @@ fn live_settings_of(row: &Value, official: bool) -> Result<Value, AppError> {
 /// 行里 `gateway` 选项的形状：都是单行字符串（模型是字符串数组，请求头是字符串到字符串的
 /// 对象）。agy 只认 `genai` / `openai`；OpenAI 协议必须填地址，Google 的默认地址不是
 /// Chat Completions。
-fn validate_gateway_options(options: Option<&Value>, has_endpoint: bool) -> Result<(), AppError> {
+pub(crate) fn validate_gateway_options(
+    options: Option<&Value>,
+    has_endpoint: bool,
+) -> Result<(), AppError> {
     let invalid = |what: &str| {
         AppError::localized(
             "agy.gateway.invalid",

@@ -75,6 +75,23 @@ fn direct_effort_levels(id: &str, openai: bool) -> &'static [&'static str] {
     }
 }
 
+/// [`DIRECT_EFFORT_MODELS`] 的模型选项，深链接导入时自动补上；其他模型返回 `None`。和前端选预设
+/// 时用的 `src/config/agyPresetModels.ts` 是同一份数据（`tests/config/agyGemini4Models.json`
+/// 比对）。
+pub fn gemini_4_model_options(id: &str) -> Option<Value> {
+    let max_output = match id {
+        "gemini-4-hydrogen" | "gemini-4-neon" => 65536,
+        _ if DIRECT_EFFORT_MODELS.contains(&id) => 32768,
+        _ => return None,
+    };
+    Some(json!({
+        "maxTokens": 1048576,
+        "maxOutputTokens": max_output,
+        "effortVariants": direct_effort_levels(id, false),
+        "supportsImages": true,
+    }))
+}
+
 /// 一个供应商在 `config.json` 里拥有的键。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgyProjection {
@@ -865,6 +882,25 @@ mod tests {
             json!([{"modelId": "gemini-4-argon-low"}, {"modelId": "gemini-4-argon-high"}])
         );
         assert_eq!(models["defaultModelId"], "gemini-4-argon-high");
+    }
+
+    /// 前端预设（`agyPresetModels.ts`）和这份选项必须一致，由 `agyPresetModels.test.ts` 比对同一个
+    /// 文件。改数据时用 `CC_SWITCH_UPDATE_GOLDEN=1 cargo test gemini_4_options_match_shared_fixture`
+    /// 重新生成。
+    #[test]
+    fn gemini_4_options_match_shared_fixture() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/config/agyGemini4Models.json");
+        let all: Map<String, Value> = DIRECT_EFFORT_MODELS
+            .iter()
+            .map(|id| (id.to_string(), gemini_4_model_options(id).unwrap()))
+            .collect();
+        let expected = serde_json::to_string_pretty(&all).unwrap() + "\n";
+        if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {
+            std::fs::write(&path, &expected).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        assert!(gemini_4_model_options("gemini-4-neon-high").is_none());
     }
 
     #[test]
