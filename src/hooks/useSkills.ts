@@ -619,7 +619,53 @@ export function useInsecureSkillHttpSettings() {
         insecureSkillHttpHosts: [...hosts],
       });
     },
-    onSuccess: async () => {
+    onSuccess: async (_result, patch) => {
+      // 放行/移除主机会改变这台主机的下载结果：下一次发现必须绕过本地缓存和后端
+      // TTL，否则用户刚放行完仍会看到之前那条“读不到仓库”的失败记录。
+      discoverNeedsRefresh = true;
+      discoverForceNext = true;
+      discoverGeneration += 1;
+      await queryClient.cancelQueries({
+        queryKey: DISCOVERABLE_QUERY_KEY,
+        exact: true,
+      });
+
+      const host = (patch.addHost ?? patch.removeHost)?.trim().toLowerCase();
+      if (host) {
+        const repos =
+          queryClient.getQueryData<SkillRepo[]>(["skills", "repos"]) ?? [];
+        const affected = repos.filter(
+          (repo) => (repo.host || DEFAULT_REPO_HOST).toLowerCase() === host,
+        );
+        if (affected.length > 0) {
+          const dropFailures = (
+            result: SkillDiscoveryResult,
+          ): SkillDiscoveryResult => ({
+            ...result,
+            failures: result.failures.filter(
+              (failure) =>
+                !affected.some(
+                  (repo) =>
+                    repo.owner === failure.owner && repo.name === failure.name,
+                ),
+            ),
+          });
+          const current = queryClient.setQueryData<SkillDiscoveryResult>(
+            DISCOVERABLE_QUERY_KEY,
+            (old) => (old ? dropFailures(old) : old),
+          );
+          if (current) {
+            writeLocalCache(DISCOVER_CACHE_KEY, current);
+          } else {
+            const stored =
+              readLocalCache<SkillDiscoveryResult>(DISCOVER_CACHE_KEY);
+            if (stored) {
+              writeLocalCache(DISCOVER_CACHE_KEY, dropFailures(stored));
+            }
+          }
+        }
+      }
+
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       await queryClient.invalidateQueries({
         queryKey: DISCOVERABLE_QUERY_KEY,

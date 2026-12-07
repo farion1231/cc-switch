@@ -397,7 +397,7 @@ impl SkillService {
     pub(super) async fn probe_platform(host: &str, token: Option<&str>) -> Option<RepoPlatform> {
         let scheme = RepoUrlPolicy::from_settings().scheme_for(host, token.is_some());
         let url = format!("{scheme}://{host}/api/v1/version");
-        let mut request = Self::http_client(token.is_some())
+        let mut request = Self::http_client_for_url(&url, token.is_some())
             .inspect_err(|e| log::warn!("探测 {host} 的平台失败，按 GitLab 处理: {e}"))
             .ok()?
             .get(&url)
@@ -704,12 +704,51 @@ impl SkillService {
         Self::build_archive_url(repo, platform, commit_sha, authenticated)
     }
 
+    /// 放行明文 HTTP 的主机不能同时带访问令牌：`Authorization` 一旦发到明文连接上，
+    /// 同一网络里任何人都能直接拿走。发现、安装、更新都必须在发请求前过这一关。
+    pub(super) fn ensure_no_plaintext_token(host: &str, token: Option<&str>) -> Result<()> {
+        Self::ensure_no_plaintext_token_with_policy(host, token, &RepoUrlPolicy::from_settings())
+    }
+
+    /// 与 [`Self::ensure_no_plaintext_token`] 相同，但策略由调用方给出，便于单测。
+    pub(super) fn ensure_no_plaintext_token_with_policy(
+        host: &str,
+        token: Option<&str>,
+        policy: &RepoUrlPolicy,
+    ) -> Result<()> {
+        if token.is_some() && policy.is_host_allowed(host) {
+            return Err(anyhow!(format_skill_error(
+                "INSECURE_HTTP_WITH_TOKEN",
+                &[("host", host)],
+                Some("removeHttpAllowlistOrToken")
+            )));
+        }
+        Ok(())
+    }
+
     /// 构造 Git Smart HTTP `info/refs?service=git-upload-pack` 地址并做出口断言。
-    pub(super) fn build_git_info_refs_url(repo: &SkillRepo) -> Result<String> {
+    ///
+    /// `authenticated`：这次请求带访问令牌。带令牌时 `scheme_for` 永远给 https，
+    /// 与归档下载共用同一套明文 HTTP 授权规则。
+    pub(super) fn build_git_info_refs_url(repo: &SkillRepo, authenticated: bool) -> Result<String> {
+        Self::build_git_info_refs_url_with_policy(
+            repo,
+            authenticated,
+            &RepoUrlPolicy::from_settings(),
+        )
+    }
+
+    /// 与 [`Self::build_git_info_refs_url`] 相同，但策略由调用方给出，便于不碰设置文件地单测。
+    pub(super) fn build_git_info_refs_url_with_policy(
+        repo: &SkillRepo,
+        authenticated: bool,
+        policy: &RepoUrlPolicy,
+    ) -> Result<String> {
         Self::validate_repo(repo)?;
         let expected_path = format!("/{}/{}.git/info/refs", repo.owner, repo.name);
+        let scheme = policy.scheme_for(&repo.host, authenticated);
         let url = format!(
-            "https://{}{}?service=git-upload-pack",
+            "{scheme}://{}{}?service=git-upload-pack",
             repo.host, expected_path
         );
         let parsed = url::Url::parse(&url).map_err(|e| anyhow!("Invalid git refs URL: {e}"))?;
@@ -717,7 +756,7 @@ impl SkillService {
             Some(port) => format!("{}:{port}", parsed.host_str().unwrap_or_default()),
             None => parsed.host_str().unwrap_or_default().to_string(),
         };
-        if parsed.scheme() != "https"
+        if parsed.scheme() != scheme
             || parsed_host != repo.host
             || !parsed.username().is_empty()
             || parsed.password().is_some()
@@ -867,15 +906,22 @@ impl SkillService {
         GitRefParseOutcome::Complete(main.or(master))
     }
 
-    /// 下载、探测用的客户端。带令牌时换成只走 https 的：reqwest 只在换主机或端口时
-    /// 去掉 `Authorization`，同主机非默认端口从 https 跳到 http 会把令牌明文发出去。
-    /// 匿名请求仍用共享客户端，行为不变。
-    pub(super) fn http_client(authenticated: bool) -> Result<reqwest::Client> {
+    /// 下载、探测用的客户端。
+    ///
+    /// - 带令牌：只走 https 的客户端。reqwest 只在换主机或端口时去掉 `Authorization`，
+    ///   同主机非默认端口从 https 跳到 http 会把令牌明文发出去。
+    /// - 明文 http：不跟随重定向。否则局域网源或中间人回一个
+    ///   `302 Location: http://127.0.0.1:...`，就会绕过主机放行清单。
+    ///   这些请求本来就不带令牌，`302` 会被当成失败，由调用方回退或报错。
+    /// - 其余 https 匿名请求：共享客户端，行为不变。
+    pub(super) fn http_client_for_url(url: &str, authenticated: bool) -> Result<reqwest::Client> {
         if authenticated {
-            crate::proxy::http_client::https_only().map_err(|e| anyhow!(e))
-        } else {
-            Ok(crate::proxy::http_client::get())
+            return crate::proxy::http_client::https_only().map_err(|e| anyhow!(e));
         }
+        if url::Url::parse(url).is_ok_and(|parsed| parsed.scheme() == "http") {
+            return crate::proxy::http_client::no_redirect().map_err(|e| anyhow!(e));
+        }
+        Ok(crate::proxy::http_client::get())
     }
 }
 
