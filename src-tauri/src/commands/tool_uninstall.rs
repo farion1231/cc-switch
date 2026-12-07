@@ -223,6 +223,7 @@ fn brew_uninstall_command(tool: &str, real: &str) -> Result<Option<String>, Stri
                     ("/Caskroom/", "claude-code@latest"),
                 ],
                 "codex" => &[("/Caskroom/", "codex")],
+                "qoder" => &[("/Caskroom/", "qodercli")],
                 "gemini" => &[("/Cellar/", "gemini-cli")],
                 "opencode" => &[("/Cellar/", "opencode"), ("/Cellar/", "opencode-v2")],
                 "agy" => &[("/Caskroom/", "antigravity-cli")],
@@ -1951,6 +1952,7 @@ mod tests {
             ("codex", "/opt/homebrew/Cellar/codex/1/bin/codex"),
             ("codex", "/opt/homebrew/Caskroom/unrelated/1/bin/codex"),
             ("gemini", "/opt/homebrew/Caskroom/gemini-cli/1/gemini"),
+            ("qodercn", "/opt/homebrew/Caskroom/qodercli/1/qodercli"),
         ] {
             let inst = ToolInstallation {
                 path: format!("/Users/me/.local/share/mise/shims/{tool}"),
@@ -1975,6 +1977,7 @@ mod tests {
             ("claude", "Caskroom", "claude-code", "--cask"),
             ("claude", "Caskroom", "claude-code@latest", "--cask"),
             ("codex", "Caskroom", "codex", "--cask"),
+            ("qoder", "Caskroom", "qodercli", "--cask"),
             ("gemini", "Cellar", "gemini-cli", "--formula"),
             ("opencode", "Cellar", "opencode", "--formula"),
             ("opencode", "Cellar", "opencode-v2", "--formula"),

@@ -256,6 +256,7 @@ describe("AppsPage install commands", () => {
       .spyOn(navigator, "userAgent", "get")
       .mockReturnValue("Windows NT 10.0");
     try {
+      missing.add("qoder");
       const user = userEvent.setup();
       await renderApps();
       await openInstallCommands(user);
@@ -263,6 +264,9 @@ describe("AppsPage install commands", () => {
 
       expect(dialog.queryByRole("button", { name: "Qoder CLI CN" })).toBeNull();
       await user.click(dialog.getByRole("button", { name: "Qoder CLI" }));
+      expect(
+        dialog.getByText("appsPage.installAlreadyInstalled"),
+      ).toBeVisible();
       expect(
         dialog.getByText("irm https://qoder.cn/install.ps1 | iex"),
       ).toBeVisible();
@@ -287,6 +291,8 @@ describe("AppsPage install commands", () => {
         ),
       ).toBeVisible();
 
+      expect(dialog.queryByText("appsPage.installAlreadyInstalled")).toBeNull();
+      expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
       await user.click(dialog.getByRole("button", { name: "WSL" }));
       expect(
         dialog.getByText((text) => text.includes("https://qoder.com/install")),

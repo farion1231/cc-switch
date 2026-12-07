@@ -208,6 +208,10 @@
     }
   },
   "qoder": {
+    "homebrew": {
+      "platforms": ["macos", "linux"],
+      "command": "brew install --cask qoderai/qoder/qodercli"
+    },
     "curl": {
       "platforms": ["macos", "linux"],
       "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://qoder.com/install\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"

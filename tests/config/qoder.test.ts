@@ -4,7 +4,10 @@ import { getInstallChannels } from "@/components/apps/installCommands";
 import { uninstallCommandsFor } from "@/components/apps/toolUninstallCommands";
 
 describe("Qoder edition selection", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
 
   it.each(["zh", "zh-CN", "zh-TW", "zh-Hant"])(
     "defaults %s to China",
@@ -27,6 +30,29 @@ describe("Qoder edition selection", () => {
   it("maps each edition to its CLI tool", () => {
     expect(qoderToolId("global")).toBe("qoder");
     expect(qoderToolId("cn")).toBe("qodercn");
+  });
+
+  it("offers the international cask only on supported platforms and only for its edition", () => {
+    for (const platform of ["linux", "macos"] as const) {
+      expect(getInstallChannels("qoder", platform)).toContainEqual({
+        name: "Homebrew",
+        method: "homebrew",
+        command: "brew install --cask qoderai/qoder/qodercli",
+      });
+      expect(
+        getInstallChannels("qodercn", platform).some(
+          (c) => c.method === "homebrew",
+        ),
+      ).toBe(false);
+    }
+    vi.stubEnv("TAURI_ENV_ARCH", "aarch64");
+    for (const tool of ["qoder", "qodercn"] as const) {
+      expect(getInstallChannels(tool, "windows")).toHaveLength(1);
+      expect(getInstallChannels(tool, "windows")[0].guide).toBeTruthy();
+      expect(
+        getInstallChannels(tool, "linux").some((c) => c.method === "curl"),
+      ).toBe(true);
+    }
   });
 
   it.each(["qoder", "qodercn"] as const)(

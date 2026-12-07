@@ -1348,7 +1348,7 @@ describe("AppsPage installation channels", () => {
     } as const;
     const expected = {
       claude: [3, 3, 4],
-      codex: [3, 2, 2],
+      codex: [4, 3, 3],
       gemini: [4, 3, 2],
       grok: [2, 2, 3],
       opencode: [12, 14, 4],
@@ -1362,14 +1362,16 @@ describe("AppsPage installation channels", () => {
       omp: [5, 5, 2],
       codebuddy: [6, 6, 5],
       copilot: [4, 4, 3],
-      qoder: [2, 2, 3],
+      qoder: [3, 3, 3],
       qodercn: [2, 2, 3],
       workbuddy: [0, 0, 0],
       "claude-desktop": [1, 0, 0],
+      zcode: [1, 1, 1],
     };
     try {
       for (const app of [
         ...TOOL_NAMES,
+        "zcode",
         "workbuddy",
         "claude-desktop",
       ] as const) {
@@ -1626,10 +1628,17 @@ describe("AppsPage installation channels", () => {
           name: "appsPage.inspectInstallations",
         }),
       );
-      expect(management.getByText(platforms[tool].path)).toBeInTheDocument();
+      const expectedCopies = tool === "qodercn" ? ["qodercn", "qoder"] : [tool];
       expect(
-        management.getByRole("button", { name: "settings.toolUninstall" }),
-      ).toBeInTheDocument();
+        management.getAllByRole("button", { name: "settings.toolUninstall" }),
+      ).toHaveLength(expectedCopies.length);
+      for (const owner of expectedCopies) {
+        const copy = management.getByText(platforms[owner].path).closest("li");
+        expect(copy).not.toBeNull();
+        expect(
+          within(copy!).getByRole("button", { name: "settings.toolUninstall" }),
+        ).toBeEnabled();
+      }
       expect(
         management.queryByRole("switch", { name: /^appsPage\.cliEnable/ }),
       ).toBeNull();

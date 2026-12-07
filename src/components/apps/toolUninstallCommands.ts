@@ -132,6 +132,11 @@ const COMMANDS: Record<UninstallMethod, UninstallCommand[]> = {
   ],
   "brew-cask": [
     {
+      tool: "qoder",
+      command: "brew uninstall --cask qoderai/qoder/qodercli",
+      environments: ["macos", "linux"],
+    },
+    {
       tool: "claude",
       command: "brew uninstall --cask claude-code",
       environments: ["macos"],

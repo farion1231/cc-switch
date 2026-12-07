@@ -775,9 +775,9 @@ export function useToolManagement(
             checkIndependentUpdates,
           ),
         enabled:
-          !isOtherQoderEdition(tool, qoderTool) &&
           !usesWsl &&
-          (Boolean(expanded[tool]) || checkIndependentUpdates),
+          (Boolean(expanded[tool]) ||
+            (!isOtherQoderEdition(tool, qoderTool) && checkIndependentUpdates)),
         staleTime: 30_000,
         retry: false,
       }),

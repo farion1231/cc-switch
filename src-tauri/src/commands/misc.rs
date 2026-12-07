@@ -1195,6 +1195,11 @@ pub async fn run_tool_lifecycle_action(
                 .next()
                 .ok_or("Unsupported installation target.")?
         };
+        if cfg!(all(target_os = "windows", target_arch = "aarch64"))
+            && matches!(app_id, "qoder" | "qodercn")
+        {
+            return Err("Qoder CLI does not support native Windows ARM64.".into());
+        }
         let command = app_install_command(app_id, method, std::env::consts::OS)?.to_owned();
         let requested = vec![app_id];
         let progress = ToolLifecycleProgress::from_app(app, &requested);
@@ -2493,6 +2498,13 @@ mod tests {
         assert!(!pnpm_supports_allow_build("10.3.0"));
         assert!(pnpm_supports_allow_build("10.4.0"));
         assert!(app_install_command("workbuddy", InstallMethod::Homebrew, "macos").is_err());
+        for platform in ["macos", "linux"] {
+            assert_eq!(
+                app_install_command("qoder", InstallMethod::Homebrew, platform),
+                Ok("brew install --cask qoderai/qoder/qodercli")
+            );
+            assert!(app_install_command("qodercn", InstallMethod::Homebrew, platform).is_err());
+        }
         for (tool, url, package) in [
             ("qoder", "https://qoder.com/install", "@qoder-ai/qodercli"),
             (

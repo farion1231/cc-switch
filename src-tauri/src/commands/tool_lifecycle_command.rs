@@ -1881,6 +1881,7 @@ pub(super) fn anchored_command_from_paths(
     }
     // Qoder 原生安装（不在 node_modules 里）用 CLI 自己的 update；npm 安装照常锚定到那处 npm
     if matches!(tool, "qoder" | "qodercn")
+        && !is_brew_managed_path(real_target)
         && !real_target.replace('\\', "/").contains("/node_modules/")
         && is_native_executable(Path::new(real_target))
     {

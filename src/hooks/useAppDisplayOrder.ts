@@ -186,6 +186,14 @@ function resolveAppInstalledStatus(
     app === "qoder" ? ctx.qoderTool : CLI_TOOL_BY_APP[app];
   if (!tool) return null;
 
+  if (app === "qoder") {
+    const otherQoderTool: ToolName =
+      ctx.qoderTool === "qoder" ? "qodercn" : "qoder";
+    if (resolveCliInstalledStatus(otherQoderTool, ctx) === true) {
+      return true;
+    }
+  }
+
   const cliInstalled = resolveCliInstalledStatus(tool, ctx);
 
   if (tool === "agy") {

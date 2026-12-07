@@ -166,6 +166,59 @@ describe("AppsPage uninstall flows", () => {
     );
   });
 
+  it("uninstalls only the selected international copy while the China edition remains active", async () => {
+    const globalPlan = uninstallPlan("qoder");
+    const chinaPlan = uninstallPlan("qodercn");
+    mocks.getToolInstallationReports.mockImplementation(
+      async (names: string[]) =>
+        names.map((tool) =>
+          report(tool, {
+            installs:
+              tool === "qoder" || tool === "qodercn"
+                ? [candidate(tool === "qoder" ? globalPlan : chinaPlan)]
+                : [],
+          }),
+        ),
+    );
+    const user = userEvent.setup();
+    await renderApps();
+    await user.click(rowMenu("Qoder CLI CN"));
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "appsPage.manageInstallations",
+      }),
+    );
+    const details = within(
+      await card("Qoder CLI CN").findByRole("region", {
+        name: "appsPage.inspectInstallations",
+      }),
+    );
+    expect(details.getByText(chinaPlan.path)).toBeVisible();
+    const globalCopy = within(
+      details.getByText(globalPlan.path).closest("li")!,
+    );
+    await user.click(
+      globalCopy.getByRole("button", { name: "settings.toolUninstall" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText(globalPlan.path)).toBeVisible();
+    expect(dialog.queryByText(chinaPlan.path)).toBeNull();
+    await user.click(
+      dialog.getByRole("button", { name: "settings.toolUninstall" }),
+    );
+    await waitFor(() =>
+      expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
+        ["qoder"],
+        "uninstall",
+        {},
+        globalPlan,
+      ),
+    );
+    expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(1);
+    expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+    expect(details.getByText(chinaPlan.path)).toBeVisible();
+  });
+
   it("discards a cancelled preview instead of showing it for another tool", async () => {
     const first = deferred<ToolUninstallCandidate[]>();
     mocks.prepareToolUninstall.mockReturnValueOnce(first.promise);
@@ -592,10 +645,10 @@ describe("AppsPage uninstall flows", () => {
       card("Claude Code").queryByText("appsPage.installSourceUnknown"),
     ).toBeNull();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitForOverlayTransition();
+    await waitFor(() => expect(rowMenu("Claude Code")).toBeEnabled());
     const user = userEvent.setup();
-    await user.click(
-      card("Claude Code").getByRole("button", { name: "appPage.moreActions" }),
-    );
+    await user.click(rowMenu("Claude Code"));
     await user.click(
       await screen.findByRole("menuitem", {
         name: "appsPage.manageInstallations",

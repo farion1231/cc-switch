@@ -142,7 +142,10 @@ const channels: Record<InstallApp, PlatformChannels> = {
     ],
   },
   codex: {
-    all: [packageChannel("codex", "npm", "npm")],
+    all: [
+      packageChannel("codex", "npm", "npm"),
+      guide("ChatGPT Desktop", "https://chatgpt.com/download/"),
+    ],
     windows: [powershell("https://chatgpt.com/codex/install.ps1")],
   },
   gemini: {
@@ -278,6 +281,20 @@ export function getInstallChannels(
   tool: InstallApp,
   platform: InstallPlatform,
 ) {
+  if (
+    (tool === "qoder" || tool === "qodercn") &&
+    platform === "windows" &&
+    import.meta.env.TAURI_ENV_ARCH === "aarch64"
+  ) {
+    return [
+      guide(
+        "Windows ARM64",
+        tool === "qoder"
+          ? "https://docs.qoder.com/cli/installation"
+          : "https://docs.qoder.cn/cli/installation",
+      ),
+    ];
+  }
   const entry = channels[tool];
   const direct = installersByApp[tool];
   const nativeChannels = (["curl", "homebrew"] as const).flatMap(

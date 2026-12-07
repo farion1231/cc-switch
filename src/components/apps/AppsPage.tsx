@@ -208,6 +208,7 @@ export function AppsPage() {
   // Qoder CLI 的国际版 / 国内版是同一个应用，这里只显示设置里选的那个版本
   const edition = qoderEdition(settings, i18n.language);
   const qoderTool = qoderToolId(edition);
+  const otherQoderTool = qoderTool === "qoder" ? "qodercn" : "qoder";
   const tools = useToolManagement(expanded, qoderTool);
   const [savingEdition, setSavingEdition] = useState(false);
   const changeQoderEdition = async (next: QoderEdition) => {
@@ -396,6 +397,7 @@ export function AppsPage() {
     manualUpdate?: boolean;
   } | null>(null);
   const [showUninstallCommands, setShowUninstallCommands] = useState(false);
+  const [manualQoderTool, setManualQoderTool] = useState<"qoder" | "qodercn">();
   const [pendingUninstall, setPendingUninstall] = useState<{
     tool: ToolName;
     path?: string;
@@ -655,12 +657,15 @@ export function AppsPage() {
         onInstall={(manualUpdate) =>
           setInstallCommandsFor({ tool: row.tool, manualUpdate })
         }
-        onUninstall={(path) => setPendingUninstall({ tool: row.tool, path })}
+        onUninstall={(tool, path) => setPendingUninstall({ tool, path })}
         expanded={expanded[row.tool] ?? false}
         onToggleExpanded={() =>
           setExpanded((prev) => ({
             ...prev,
             [row.tool]: !prev[row.tool],
+            ...(row.tool === qoderTool && {
+              [otherQoderTool]: !prev[row.tool],
+            }),
           }))
         }
         visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
@@ -794,7 +799,10 @@ export function AppsPage() {
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   className="text-red-500 focus:text-red-500 dark:text-red-400 dark:focus:text-red-400"
-                  onSelect={() => setShowUninstallCommands(true)}
+                  onSelect={() => {
+                    setManualQoderTool(undefined);
+                    setShowUninstallCommands(true);
+                  }}
                 >
                   {t("settings.manualUninstallCommands")}
                 </DropdownMenuItem>
@@ -926,7 +934,7 @@ export function AppsPage() {
         open={showUninstallCommands}
         onOpenChange={setShowUninstallCommands}
         toolVersionByName={tools.toolVersionByName}
-        qoderTool={qoderTool}
+        qoderTool={manualQoderTool ?? qoderTool}
       />
 
       {pendingUninstall && (
@@ -946,6 +954,12 @@ export function AppsPage() {
           }}
           onCancel={() => setPendingUninstall(null)}
           onManualUninstall={() => {
+            setManualQoderTool(
+              pendingUninstall.tool === "qoder" ||
+                pendingUninstall.tool === "qodercn"
+                ? pendingUninstall.tool
+                : undefined,
+            );
             setPendingUninstall(null);
             setShowUninstallCommands(true);
           }}
@@ -1065,7 +1079,7 @@ function ToolRow({
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
   onInstall: (manualUpdate: boolean) => void;
-  onUninstall: (path?: string) => void;
+  onUninstall: (tool: ToolName, path?: string) => void;
   expanded: boolean;
   onToggleExpanded: () => void;
   visibility: React.ReactNode;
@@ -1130,7 +1144,15 @@ function ToolRow({
   const installs = desktop
     ? inspected.filter((install) => install.source !== "desktop")
     : inspected;
-  const canInspect = Boolean(desktop || installs.length > 0);
+  const otherEdition =
+    tool === "qoder" ? "qodercn" : tool === "qodercn" ? "qoder" : undefined;
+  const otherGroup = otherEdition && tools.installationsByTool[otherEdition];
+  const otherCopies = otherGroup?.usesWsl
+    ? []
+    : otherGroup?.updates.data?.length
+      ? otherGroup.updates.data.map(({ installation }) => installation)
+      : (otherGroup?.detectedInstalls ?? []);
+  const canInspect = Boolean(desktop || installs.length || otherCopies.length);
 
   const isVersionLoading =
     Boolean(tools.loadingTools[tool]) ||
@@ -1677,6 +1699,27 @@ function ToolRow({
     </span>
   ) : null;
 
+  const installationGroups = [
+    {
+      owner: tool,
+      copies: rows,
+      details: detailsByPath,
+      independent: checkIndependentUpdates,
+    },
+  ];
+  if (otherEdition && otherGroup && otherCopies.length) {
+    installationGroups.push({
+      owner: otherEdition,
+      copies: otherCopies,
+      details: new Map(
+        otherGroup.updates.data?.map((entry) => [
+          entry.installation.path,
+          entry,
+        ]),
+      ),
+      independent: otherGroup.checkIndependentUpdates,
+    });
+  }
   const installationList =
     expanded && canInspect ? (
       <section
@@ -1691,7 +1734,9 @@ function ToolRow({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-2">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
               <span className="font-medium text-fg-1">
-                {t("appsPage.installsFound", { count: rows.length })}
+                {t("appsPage.installsFound", {
+                  count: rows.length + otherCopies.length,
+                })}
               </span>
               {selectionMessage && (
                 <span role="status" className="text-fg-2">
@@ -1713,129 +1758,150 @@ function ToolRow({
             </div>
           </div>
         )}
-        <ul className="divide-y divide-border bg-surface">
-          {rows.map((install) => {
-            const detail = detailsByPath.get(install.path);
-            const disabled = isCliDisabled(install);
-            const updatePlan = checkIndependentUpdates
-              ? availableInstallationUpdate(detail)
-              : undefined;
-            const copyVersion = install.version ?? detail?.package_version;
-            const isPreferred =
-              explicitSelection &&
-              (usingBundled
-                ? install.source === "official"
-                : selectedCopy?.path === install.path);
-            const managedDesktop =
-              install.source === "official" || install.source === "desktop";
-            return (
-              <li
-                key={install.path}
-                className="flex flex-wrap items-start gap-x-4 gap-y-1.5 px-3 py-2"
-              >
-                <div className="min-w-0 flex-1 basis-52">
-                  <div className="flex min-h-7 min-w-0 items-center gap-2 whitespace-nowrap [&>div]:shrink-0">
-                    <ToolInstallRow
-                      inst={install}
-                      packageVersion={detail?.package_version}
-                      hidePath
-                    />
-                    {install.source === "official" &&
-                      desktop?.bundled_cli_version && (
-                        <span className="shrink-0 text-caption text-fg-2">
-                          {t("appsPage.bundledCliVersion", {
-                            version: desktop.bundled_cli_version,
-                          })}
-                        </span>
-                      )}
-                    {managedDesktop && (
-                      <span
-                        className="truncate text-caption text-fg-2"
-                        title={t("appsPage.desktopSelfUpdates")}
-                      >
-                        {t("appsPage.desktopSelfUpdates")}
-                      </span>
-                    )}
-                    {isPreferred && (
-                      <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-primary/30 bg-primary/10 px-1.5 text-badge font-medium text-primary">
-                        {t("appsPage.cliPreferred")}
-                      </span>
-                    )}
-                    {disabled && <Pill>{t("appsPage.cliDisabled")}</Pill>}
-                  </div>
-                  <p className="break-all whitespace-normal font-mono text-caption text-fg-2">
-                    {install.path}
-                  </p>
-                  {checkIndependentUpdates &&
-                    detail?.latest_version &&
-                    isUpdateAvailable(copyVersion, detail.latest_version) && (
-                      <p className="text-caption text-fg-2">
-                        {t("appsPage.newVersion", {
-                          version: detail.latest_version,
-                        })}
-                      </p>
-                    )}
-                  {install.error && !install.runnable && (
-                    <ToolErrorMessage message={install.error} />
+        {installationGroups
+          .filter(({ copies }) => copies.length)
+          .map(({ owner, copies, details, independent }) => (
+            <div key={owner}>
+              {otherEdition && (
+                <h4 className="px-3 pt-2 text-caption font-medium text-fg-2">
+                  {t(
+                    owner === "qoder"
+                      ? "qoder.globalEdition"
+                      : "qoder.chinaEdition",
                   )}
-                  {detail?.update_blocked_by_node && (
-                    <p className="text-caption text-warning-text">
-                      {t("appsPage.updateNeedsNode", {
-                        version: detail.latest_version,
-                        required: detail.update_blocked_by_node.required,
-                        current: detail.update_blocked_by_node.current,
-                      })}
-                    </p>
-                  )}
-                </div>
-                {!managedDesktop && (
-                  <div className="ms-auto flex min-h-7 shrink-0 items-center gap-1">
-                    {updatePlan && (
-                      <Button
-                        size="compact"
-                        variant="quiet"
-                        disabled={isBusy}
-                        onClick={() =>
-                          tools.handleSelectInstallUpdate(
-                            tool,
-                            rows,
-                            updatePlan,
-                          )
-                        }
-                      >
-                        {t("settings.toolUpdate")}
-                      </Button>
-                    )}
-                    {policy?.supported && disabled && (
-                      <Button
-                        size="compact"
-                        variant="quiet"
-                        disabled={isBusy || selectPreferred.isPending}
-                        onClick={() =>
-                          selectPreferred.mutate({
-                            path: install.path,
-                            enabled: true,
-                          })
-                        }
-                      >
-                        {t("appsPage.cliEnable")}
-                      </Button>
-                    )}
-                    <Button
-                      size="compact"
-                      variant="quiet"
-                      disabled={isBusy}
-                      className="text-danger-text"
-                      onClick={() => onUninstall(install.path)}
+                </h4>
+              )}
+              <ul className="divide-y divide-border bg-surface">
+                {copies.map((install) => {
+                  const detail = details.get(install.path);
+                  const disabled = owner === tool && isCliDisabled(install);
+                  const updatePlan = independent
+                    ? availableInstallationUpdate(detail)
+                    : undefined;
+                  const copyVersion =
+                    install.version ?? detail?.package_version;
+                  const isPreferred =
+                    owner === tool &&
+                    explicitSelection &&
+                    (usingBundled
+                      ? install.source === "official"
+                      : selectedCopy?.path === install.path);
+                  const managedDesktop =
+                    install.source === "official" ||
+                    install.source === "desktop";
+                  return (
+                    <li
+                      key={install.path}
+                      className="flex flex-wrap items-start gap-x-4 gap-y-1.5 px-3 py-2"
                     >
-                      {t("settings.toolUninstall")}
-                    </Button>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                      <div className="min-w-0 flex-1 basis-52">
+                        <div className="flex min-h-7 min-w-0 items-center gap-2 whitespace-nowrap [&>div]:shrink-0">
+                          <ToolInstallRow
+                            inst={install}
+                            packageVersion={detail?.package_version}
+                            hidePath
+                          />
+                          {install.source === "official" &&
+                            desktop?.bundled_cli_version && (
+                              <span className="shrink-0 text-caption text-fg-2">
+                                {t("appsPage.bundledCliVersion", {
+                                  version: desktop.bundled_cli_version,
+                                })}
+                              </span>
+                            )}
+                          {managedDesktop && (
+                            <span
+                              className="truncate text-caption text-fg-2"
+                              title={t("appsPage.desktopSelfUpdates")}
+                            >
+                              {t("appsPage.desktopSelfUpdates")}
+                            </span>
+                          )}
+                          {isPreferred && (
+                            <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-primary/30 bg-primary/10 px-1.5 text-badge font-medium text-primary">
+                              {t("appsPage.cliPreferred")}
+                            </span>
+                          )}
+                          {disabled && <Pill>{t("appsPage.cliDisabled")}</Pill>}
+                        </div>
+                        <p className="break-all whitespace-normal font-mono text-caption text-fg-2">
+                          {install.path}
+                        </p>
+                        {independent &&
+                          detail?.latest_version &&
+                          isUpdateAvailable(
+                            copyVersion,
+                            detail.latest_version,
+                          ) && (
+                            <p className="text-caption text-fg-2">
+                              {t("appsPage.newVersion", {
+                                version: detail.latest_version,
+                              })}
+                            </p>
+                          )}
+                        {install.error && !install.runnable && (
+                          <ToolErrorMessage message={install.error} />
+                        )}
+                        {detail?.update_blocked_by_node && (
+                          <p className="text-caption text-warning-text">
+                            {t("appsPage.updateNeedsNode", {
+                              version: detail.latest_version,
+                              required: detail.update_blocked_by_node.required,
+                              current: detail.update_blocked_by_node.current,
+                            })}
+                          </p>
+                        )}
+                      </div>
+                      {!managedDesktop && (
+                        <div className="ms-auto flex min-h-7 shrink-0 items-center gap-1">
+                          {updatePlan && (
+                            <Button
+                              size="compact"
+                              variant="quiet"
+                              disabled={tools.busyTools.has(owner)}
+                              onClick={() =>
+                                tools.handleSelectInstallUpdate(
+                                  owner,
+                                  copies,
+                                  updatePlan,
+                                )
+                              }
+                            >
+                              {t("settings.toolUpdate")}
+                            </Button>
+                          )}
+                          {policy?.supported && disabled && (
+                            <Button
+                              size="compact"
+                              variant="quiet"
+                              disabled={isBusy || selectPreferred.isPending}
+                              onClick={() =>
+                                selectPreferred.mutate({
+                                  path: install.path,
+                                  enabled: true,
+                                })
+                              }
+                            >
+                              {t("appsPage.cliEnable")}
+                            </Button>
+                          )}
+                          <Button
+                            size="compact"
+                            variant="quiet"
+                            disabled={tools.busyTools.has(owner)}
+                            className="text-danger-text"
+                            onClick={() => onUninstall(owner, install.path)}
+                          >
+                            {t("settings.toolUninstall")}
+                          </Button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
       </section>
     ) : null;
 
@@ -1938,7 +2004,7 @@ function ToolRow({
               )}
               {(canUninstall || busyAction === "uninstall") && (
                 <DropdownMenuItem
-                  onSelect={() => onUninstall()}
+                  onSelect={() => onUninstall(tool)}
                   className="text-danger-text focus:text-danger-text"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
