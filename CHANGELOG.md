@@ -5,6 +5,43 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.50] - 2026-12-07
+
+Antigravity gets adjustable thinking levels in more places: Gemini 4 Argon, Carbon, Hydrogen and Neon keep their levels when connecting directly to a third-party gateway, the CLI's `/effort` switches levels in routing and aggregation, 34 presets fill in the Gemini 4 models with their levels, and deep links can carry a model table. WorkBuddy gains 73 provider presets. Fixes cover the renamed WorkBuddy process on Windows, failed tool detection cached as "not installed", model lists from New API relays on the Gemini protocol, forked Claude Code sessions without a project, DeepSeek Harness compaction usage, WebDAV uploads on closed connections, and more.
+
+**Stats**: 20 commits | 97 files changed | +4535 insertions | -733 deletions
+
+### Added
+
+- **Gemini 4 Thinking Levels on Direct Antigravity Connections** (759ceebec): agy has no field for effort levels on gateway models, but its built-in catalog knows `gemini-4-{argon,carbon,hydrogen,neon}-<level>`, strips the suffix before sending and sets the real thinking level. Direct connections now publish those models as `<model>-<level>` entries for the levels picked in the form: low, medium and high, plus xhigh for Hydrogen and Neon on the genai protocol. Other models keep their plain entry, since agy would send the suffixed name upstream as is.
+- **`/effort` in Antigravity Routing and Aggregation** (9c4e17517): Level variants are published as `<model>@effort-<level>` (aggregation members as `ccs-<key>--<model>@effort-<level>`) instead of `<model>@<level>`, because the agy CLI groups gateway models for `/effort` only when their ids end in `-<level>`. The proxy and the session usage import still accept the old ids. Continuing an old CLI conversation falls back to the default level.
+- **Antigravity Presets with Gemini 4 Models** (2bd5e0beb): 34 of the presets shared with Gemini CLI list their Gemini 4 models in `agyModels`; picking one in Antigravity fills in the gateway model table with context, output limit and levels. The other 17 keep the upstream list. Gemini CLI ignores the field.
+- **Antigravity Model Tables in Deep Links** (0dab2c559): A link that names Gemini 4 Argon, Carbon, Hydrogen or Neon imports with context window, output limit and thinking levels filled in. A link's `config` may carry `gateway.models`, `gateway.defaultModel` and `gateway.modelOptions` (display name, limits, levels, image support), validated like the form; the protocol still comes from `apiFormat`, and custom headers and CA paths are ignored. The confirmation dialog lists every model with its levels, and the link generator has an example and a template.
+- **WorkBuddy Presets** (2bb8fc00a, 365f7749a): FastAIToken and 72 more providers that serve Chat Completions, 143 in total.
+- **System-wide Antigravity Gateway Warning** (06ff9e444, refs #10362): Antigravity gives precedence to an administrator-owned `admin_settings.json` (`/Library/Application Support/Antigravity`, `/etc/antigravity`, `%ProgramData%\Antigravity`). When that file turns a gateway on, the Antigravity page shows a warning with its path and what to do. The check is read-only, the file is never changed, and it is skipped when the config directory is inside WSL.
+
+### Changed
+
+- **Tool Detection Retries on the Apps Page** (#8396, refs #8362): A failed version probe is no longer cached for 10 minutes like a successful one. A failed tool is retried once after about 2 seconds, and again when the page is reopened or the window regains focus more than 30 seconds after the last failure. Tools without a version read "Not detected" and have a Retry button, and Windows install paths no longer hide the install button for a tool missing in WSL.
+- **Preset Updates** (d8e69af27, c981ef3a6): Relay and aggregator presets for Codex, Hermes, OpenClaw, OpenCode, Pi and the apps derived from Pi use `gpt-6.2-sol` as their main GPT model, and 88API moved to `88api.net`. Existing providers are unchanged.
+
+### Fixed
+
+- **Renamed WorkBuddy Process on Windows** (cf77d52fb, refs #10353): WorkBuddy 5.12.1 runs as `WorkBuddy-app.exe`. Only `WorkBuddy.exe` was matched, so credits were never refreshed and switching accounts was not blocked while it was running. Both names match now.
+- **ZCode and WorkBuddy before Their First Launch** (922faa600): The Apps page also looks for the app itself (the `.app` bundle on macOS, the uninstall registry entries on Windows) instead of only the config file. Linux still relies on the config file, and the connected label follows the config file only.
+- **xhigh on Antigravity's genai Protocol** (#10355, fixes #10351): xhigh was missing from the level picker, skipped when publishing the model list and sent as `HIGH`. It is now offered, published and sent as `XHIGH`; max stays unavailable on genai.
+- **Typing Slashes in the Gemini and Antigravity Base URL** (#10336, fixes #10335): The field stripped trailing slashes on every keystroke, so `/` could only be pasted.
+- **New API Model Lists on the Gemini Protocol** (e10cda45e): New API's `GET /v1beta/models` returns `name` as the bare model ID, while only Google's `models/<id>` form was accepted, so fetching reported no models. Other protocols still skip a bare `name`.
+- **Plugins Page with Only the Claude Desktop App on Windows** (7ada0cc6b, refs #10352): When no standalone `claude` is found, plugin commands run the desktop app's bundled CLI with the highest version. Account login, quota checks and the Apps page still require a standalone CLI.
+- **Project of Forked Claude Code Sessions** (#10341, fixes #10293): Forked or resumed transcripts can start with many file-history snapshots, which pushed the first `cwd` out of the ten lines read. The scan now continues for up to 200 lines or 512 KiB, and custom and AI titles at the start of the file are read too.
+- **DeepSeek Harness Compaction Usage** (874110d9f, refs #10361): `/compact` and automatic compaction record their usage on `compaction/summary` events, which the importer ignored. They are keyed by `compactionId`, so forks and rereads do not count twice. Compactions already behind the import cursor are not backfilled.
+- **WebDAV Uploads on Closed Connections** (#10320, fixes #9559): A PUT is retried once, with the same bytes, when the connection closes before a complete HTTP response arrives. HTTP error statuses are handled as before.
+- **OpenCode Provider Updates** (#7829, fixes #7826): When writing `opencode.json` fails, the provider row is restored to its previous content instead of keeping the edit, unless another update has changed it in the meantime.
+
+### Upgrade notes
+
+- No database migration. Preset changes apply to newly added providers only.
+
 ## [4.0.49] - 2026-12-06
 
 Settings → App config now has a configuration directory for every managed app: Claude Desktop, MiniMax Code, Kimi Code, Antigravity, GitHub Copilot CLI, WorkBuddy, CodeBuddy and Qoder CLI join the eleven that had one. Codex Chat Completions providers can choose which request field turns thinking on, Linux adds Ptyxis, GNOME Console, Terminator, WezTerm and foot to the terminal list, and Antigravity deep links import OpenAI-compatible gateways. Linux WebView acceleration, on by default since 4.0.48, now needs WebKitGTK 2.54.4 or newer, because older versions leak file descriptors on NVIDIA and the window hung after hours of use. Other fixes cover text file attachments dropped by format conversion, GPT-6.2 prompt caching through OpenAI Responses providers, tool calls reported as `end_turn` when upstreams send an empty `finish_reason`, Grok Build crashing on replies without `annotations`, the Azure OpenAI Codex preset ignoring the entered key, WSL installs not finding npm from nvm / mise, the global proxy not reloading after sync or import, Codex quota protection staying blocked after a refresh, and more.
