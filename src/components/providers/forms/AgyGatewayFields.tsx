@@ -70,7 +70,7 @@ export interface AgyModelRow {
   /** `maxOutputTokens`：输出上限；agy 不认识的模型族不填只有 4096 */
   maxOutputTokens?: string;
   /**
-   * `effortVariants`：路由模式下发布成 `<模型>@<档位>` 的档位（有档位时不再发布原模型），
+   * `effortVariants`：路由模式下发布成 `<模型>@effort-<档位>` 的档位（有档位时不再发布原模型），
    * 代理去掉标记、覆盖强度。直连只有 Gemini 4 生效，后端写成 `<模型>-<档位>`。
    * 换成 genai 后用不到的 max 照旧保留（后端发布时跳过），换回 openai 还在。
    */

@@ -47,9 +47,10 @@ pub const PROXY_PREFIX: &str = "/agy";
 pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const GENAI_EFFORT_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 
-/// 变体模型 ID 里档位前的分隔符：`<模型>@<档位>`。`@` 段是 CC Switch 保留的，不会和中转
-/// 自己认的 `-high` 后缀真名冲突；genai 路径里 `:` 后面是方法名，所以不用 `:`。
-pub const EFFORT_MARKER: char = '@';
+/// 变体模型 ID 里档位前的标记：`<模型>@effort-<档位>`。`@` 段是 CC Switch 保留的，不会和中转
+/// 自己认的 `-high` 后缀真名冲突；genai 路径里 `:` 后面是方法名，所以不用 `:`。结尾必须是
+/// `-<档位>`：agy CLI 的 `/effort` 只把这样的 ID 归成一组（实测 1.5.25，不看显示名）。
+const EFFORT_MARKER: &str = "@effort-";
 
 /// 直连也能分档的模型：agy 内置目录里有它们的 `<模型>-<档位>`，发请求时自己去掉后缀、换成
 /// 真正的强度（CLI 1.5.25 两种协议逐档实测，桌面版 2.36.0 抽测过）。其他模型的后缀会原样发给
@@ -81,7 +82,7 @@ pub struct AgyProjection {
     pub top: Map<String, Value>,
     /// 顶层独有字段（`caCertPath`）。
     pub exclusive: Map<String, Value>,
-    /// 当路由时发布的模型表：选了档位的模型换成 `<模型>@<档位>` 变体，由代理去掉标记、覆盖
+    /// 当路由时发布的模型表：选了档位的模型换成 `<模型>@effort-<档位>` 变体，由代理去掉标记、覆盖
     /// 强度。直连不写它（上游不认带 `@` 的名字），只有 [`DIRECT_EFFORT_MODELS`] 换成 agy 自己
     /// 认的 `<模型>-<档位>`，其他模型照写原模型。
     pub route_models: Option<Value>,
@@ -314,7 +315,7 @@ fn models_block(options: Option<&Map<String, Value>>, route: bool) -> Option<Val
         }
         // 有变体就不发原模型：桌面版只把 `<主干> (<档位>)` 收进一行，原模型名不带档位，
         // 会单独多出一行。默认模型改指它的默认档位。
-        let marker = if route { EFFORT_MARKER } else { '-' };
+        let marker = if route { EFFORT_MARKER } else { "-" };
         if *id == default {
             let level = default_effort(own, &chosen);
             default_id = format!("{id}{marker}{level}");
@@ -350,7 +351,7 @@ fn default_effort<'a>(own: Option<&Value>, chosen: &[&'a str]) -> &'a str {
 /// High / XHigh / Max）的模型收成一行，档位放进「Thinking effort」子菜单，同一主干至少两个
 /// 才收。所以主干去掉原名末尾的档位（原名写成 `Gemini 4 Argon (Medium)` 也能收进去）；
 /// 原模型不和变体一起发布（见 [`models_block`]）。
-fn variant_entry(base: &Value, id: &str, marker: char, level: &str) -> Value {
+fn variant_entry(base: &Value, id: &str, marker: &str, level: &str) -> Value {
     let mut entry = base.as_object().cloned().unwrap_or_default();
     let name = entry
         .get("displayName")
@@ -396,10 +397,13 @@ pub fn split_effort_label(name: &str) -> (&str, &str) {
     }
 }
 
-/// 拆开变体模型 ID：`deepseek-v4@high` → (`deepseek-v4`, `high`)。不是 CC Switch 档位的
-/// `@` 段原样保留，比如 Vertex 的 `claude-sonnet-4@20250514`。
+/// 拆开变体模型 ID：`deepseek-v4@effort-high` → (`deepseek-v4`, `high`)。v4.0.46～v4.0.49 发布的
+/// 是 `deepseek-v4@high`，没重启的桌面版和旧会话日志里还有，照样认。不是 CC Switch 档位的 `@` 段
+/// 原样保留，比如 Vertex 的 `claude-sonnet-4@20250514`。
 pub fn split_effort_marker(model: &str) -> Option<(&str, &'static str)> {
-    let (base, level) = model.rsplit_once(EFFORT_MARKER)?;
+    let (base, level) = model
+        .rsplit_once(EFFORT_MARKER)
+        .or_else(|| model.rsplit_once('@'))?;
     let level = EFFORT_LEVELS.into_iter().find(|known| *known == level)?;
     (!base.is_empty()).then_some((base, level))
 }
@@ -767,13 +771,13 @@ mod tests {
         // openai：契约只带变体、不带原模型，按档位强弱排；默认模型指向它的默认档位（没选
         // medium、high 时取第一个）。
         let contract = AgyProjection::proxy_contract(&direct, "http://127.0.0.1:1", "T");
-        assert_eq!(contract.top["models"]["defaultModelId"], "a@low");
+        assert_eq!(contract.top["models"]["defaultModelId"], "a@effort-low");
         assert_eq!(
             contract.top["models"]["list"],
             json!([
-                {"modelId": "a@low", "displayName": "A (Low)", "maxTokens": 128000},
-                {"modelId": "a@xhigh", "displayName": "A (XHigh)", "maxTokens": 128000},
-                {"modelId": "a@max", "displayName": "A (Max)", "maxTokens": 128000},
+                {"modelId": "a@effort-low", "displayName": "A (Low)", "maxTokens": 128000},
+                {"modelId": "a@effort-xhigh", "displayName": "A (XHigh)", "maxTokens": 128000},
+                {"modelId": "a@effort-max", "displayName": "A (Max)", "maxTokens": 128000},
                 {"modelId": "b"},
             ])
         );
@@ -787,7 +791,10 @@ mod tests {
             .iter()
             .map(|model| model["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names, ["models/a@low", "models/a@xhigh", "models/b"]);
+        assert_eq!(
+            names,
+            ["models/a@effort-low", "models/a@effort-xhigh", "models/b"]
+        );
     }
 
     #[test]
@@ -882,16 +889,16 @@ mod tests {
             default_of(
                 json!({"effortVariants": ["low", "medium", "high"], "defaultEffort": "high"})
             ),
-            "a@high"
+            "a@effort-high"
         );
         // 没选、或选的不在发布的档位里：medium，其次 high
         assert_eq!(
             default_of(json!({"effortVariants": ["low", "medium", "high"]})),
-            "a@medium"
+            "a@effort-medium"
         );
         assert_eq!(
             default_of(json!({"effortVariants": ["low", "high", "max"], "defaultEffort": "xhigh"})),
-            "a@high"
+            "a@effort-high"
         );
         // 没变体的照旧指原模型
         assert_eq!(default_of(json!({})), "a");
@@ -935,10 +942,13 @@ mod tests {
 
     #[test]
     fn effort_markers_only_match_known_levels() {
-        assert_eq!(
-            split_effort_marker("deepseek-v4@high"),
-            Some(("deepseek-v4", "high"))
-        );
+        // 后一个是旧版发布的写法
+        for id in ["deepseek-v4@effort-high", "deepseek-v4@high"] {
+            assert_eq!(split_effort_marker(id), Some(("deepseek-v4", "high")));
+        }
+        assert_eq!(split_effort_marker("deepseek-v4@effort-none"), None);
+        assert_eq!(split_effort_marker("deepseek-v4-high"), None);
+        assert_eq!(split_effort_marker("@effort-high"), None);
         assert_eq!(split_effort_marker("claude-sonnet-4@20250514"), None);
         assert_eq!(split_effort_marker("@high"), None);
         assert_eq!(split_effort_marker("plain"), None);

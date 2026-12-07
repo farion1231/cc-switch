@@ -408,7 +408,7 @@ fn import_records_with_cursor(
         } else {
             &display
         };
-        // 路由下选的推理强度变体（`gemini-3.5-flash@high`），agy 记的是带标记的 ID：`model`
+        // 路由下选的推理强度变体（`gemini-3.5-flash@effort-high`，旧版是 `@high`），agy 记的是带标记的 ID：`model`
         // 存去掉标记的（和代理记的、定价表对得上），`request_model` 留着标记，看得出选了哪档。
         //
         // 聚合模式的模型（`ccs-<key>--<模型>`）同理：`model` 存上游名，供应商按 key 记成那家
@@ -1153,7 +1153,7 @@ mod tests {
         .unwrap();
         let db = Database::memory().unwrap();
         let rows = vec![
-            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"ccs-ds--deepseek-flash@max","input_tokens":1000,"output_tokens":7}),
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"ccs-ds--deepseek-flash@effort-max","input_tokens":1000,"output_tokens":7}),
             json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","model":"ccs-gone--m","input_tokens":1000,"output_tokens":7}),
         ];
         assert_eq!(import_records(&db, "s", &rows, None).unwrap(), (2, 0));
@@ -1171,7 +1171,7 @@ mod tests {
                 (
                     "deepseek-row".to_string(),
                     "deepseek-flash".to_string(),
-                    "ccs-ds--deepseek-flash@max".to_string()
+                    "ccs-ds--deepseek-flash@effort-max".to_string()
                 ),
                 (
                     "_agy_session".to_string(),
