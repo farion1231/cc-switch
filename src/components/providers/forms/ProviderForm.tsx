@@ -1251,10 +1251,7 @@ function ProviderFormFull({
   const handleGeminiBaseUrlChange = useCallback(
     (url: string) => {
       originalHandleGeminiBaseUrlChange(url);
-      updateGeminiEnvField(
-        "GOOGLE_GEMINI_BASE_URL",
-        url.trim().replace(/\/+$/, ""),
-      );
+      updateGeminiEnvField("GOOGLE_GEMINI_BASE_URL", url.trim());
     },
     [originalHandleGeminiBaseUrlChange, updateGeminiEnvField],
   );
