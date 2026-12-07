@@ -96,7 +96,7 @@ pub(super) fn update(
         ));
     }
 
-    let existing = state
+    let _existing = state
         .db
         .get_provider_by_id(&original_id, &app_type)?
         .ok_or_else(|| {
