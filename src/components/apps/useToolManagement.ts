@@ -57,6 +57,9 @@ export const TOOL_NAMES = [
   "omp",
   "copilot",
   "codebuddy",
+  // Qoder CLI 的国际版 / 国内版：应用页只显示设置里选的那一个
+  "qoder",
+  "qodercn",
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 export type ToolLifecycleAction = "install" | "update" | "uninstall";
@@ -197,7 +200,7 @@ ${posixScriptInstallCommand("https://antigravity.google/cli/install.sh")}
 bun install -g @oh-my-pi/pi-coding-agent@latest
 # GitHub Copilot CLI
 npm i -g @github/copilot@latest
-# CodeBuddy Code
+# CodeBuddy
 npm i -g @tencent-ai/codebuddy-code@latest`;
 
 const WINDOWS_ONE_CLICK_INSTALL_COMMANDS = `# Claude Code
@@ -228,12 +231,32 @@ ${AGY_WINDOWS_INSTALL_COMMAND}
 bun install -g @oh-my-pi/pi-coding-agent@latest
 # GitHub Copilot CLI
 npm i -g @github/copilot@latest
-# CodeBuddy Code
+# CodeBuddy
 npm i -g @tencent-ai/codebuddy-code@latest`;
 
-export const ONE_CLICK_INSTALL_COMMANDS = isWindows()
-  ? WINDOWS_ONE_CLICK_INSTALL_COMMANDS
-  : POSIX_ONE_CLICK_INSTALL_COMMANDS;
+/** 一键安装命令：Qoder CLI 只装设置里选的那个版本（和后端 `qoder_install_url` 一致）。 */
+export function installCommandsFor(qoderTool: QoderTool): string {
+  const base = isWindows()
+    ? WINDOWS_ONE_CLICK_INSTALL_COMMANDS
+    : POSIX_ONE_CLICK_INSTALL_COMMANDS;
+  const url =
+    qoderTool === "qodercn"
+      ? "https://static.qoder.com.cn/qoder-cli-cn/install"
+      : "https://qoder.com/install";
+  const command = isWindows()
+    ? `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${powershellEncodedCommand(
+        `$ErrorActionPreference = 'Stop'; $env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; irm ${url}.ps1 | iex`,
+      )}`
+    : posixScriptInstallCommand(qoderTool === "qodercn" ? `${url}.sh` : url);
+  return `${base}\n# ${TOOL_DISPLAY_NAMES[qoderTool]}\n${command}`;
+}
+
+/** 国际版 qoder、国内版 qodercn */
+export type QoderTool = "qoder" | "qodercn";
+
+/** 没选中的那个 Qoder 版本 */
+const isOtherQoderEdition = (tool: ToolName, qoderTool: QoderTool) =>
+  (tool === "qoder" || tool === "qodercn") && tool !== qoderTool;
 
 export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   claude: "Claude Code",
@@ -250,7 +273,9 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   agy: "Antigravity CLI",
   omp: "Oh My Pi",
   copilot: "GitHub Copilot CLI",
-  codebuddy: "CodeBuddy Code",
+  codebuddy: "CodeBuddy",
+  qoder: "Qoder CLI",
+  qodercn: "Qoder CLI CN",
 };
 
 // 后端返回的 tool 是 string；这里收敛唯一的 ToolName 断言与兜底，供升级确认
@@ -275,6 +300,8 @@ export const TOOL_APP_IDS: Record<ToolName, AppId> = {
   omp: "omp",
   copilot: "copilot",
   codebuddy: "codebuddy",
+  qoder: "qoder",
+  qodercn: "qoder",
 };
 
 // 工具版本探测代价高：每个工具一次 `--version` 子进程 + 一次 npm/github/pypi 网络请求。
@@ -540,8 +567,9 @@ export function isDesktopManagedTool(
   return defaultInstall?.source === "desktop";
 }
 
-// 进行中的后台检查：此时打开「应用」页直接等它，不再重复起一轮全量探测。
+// 进行中的后台检查或全量探测：同时或快速重挂打开「应用」页直接复用，不再重复起全量探测。
 let backgroundToolCheck: Promise<void> | null = null;
+let inflightToolVersionsLoad: Promise<void> | null = null;
 /**
  * 设置里打开了「启动时检查应用更新」时，启动后在后台查一次（结果进同一个模块缓存）。
  * 不弹任何提示，只让侧栏「应用」上出现圆点。
@@ -621,7 +649,11 @@ export function useToolUpdatesAvailable(): boolean {
   );
 }
 
-export function useToolManagement() {
+/**
+ * `qoderTool`：设置里选的 Qoder 版本对应的工具。另一个版本不在应用页显示，
+ * 批量升级和一键安装也不算它。
+ */
+export function useToolManagement(qoderTool: QoderTool = "qoder") {
   const { t } = useTranslation();
   const {
     toolVersionsCache,
@@ -684,6 +716,7 @@ export function useToolManagement() {
   const updatableToolNames = useMemo(
     () =>
       TOOL_NAMES.filter((toolName) => {
+        if (isOtherQoderEdition(toolName, qoderTool)) return false;
         const tool = toolVersionByName.get(toolName);
         return (
           !busyTools.has(toolName) &&
@@ -693,7 +726,7 @@ export function useToolManagement() {
           isUpdateAvailable(tool?.version, tool?.latest_version)
         );
       }),
-    [toolVersionByName, busyTools, loadingTools, installReports],
+    [toolVersionByName, busyTools, loadingTools, installReports, qoderTool],
   );
 
   const refreshToolVersions = useCallback(
@@ -753,17 +786,23 @@ export function useToolManagement() {
   const loadAllToolVersions = useCallback(
     async (options?: { force?: boolean; skipPending?: boolean }) => {
       const force = options?.force ?? false;
-      // 启动时的后台检查还在跑：直接等它，不再重复起一轮全量探测。
       if (!force && backgroundToolCheck) {
         setIsLoadingTools(true);
         await backgroundToolCheck;
       }
+      if (!force && inflightToolVersionsLoad) {
+        setIsLoadingTools(true);
+        await inflightToolVersionsLoad;
+        setIsLoadingTools(false);
+        return;
+      }
+
       const cache = toolManagementState.toolVersionsCache;
       const refreshCacheTime =
-        options?.force ||
+        force ||
         !cache ||
         Date.now() - cache.at >= TOOL_VERSIONS_CACHE_TTL_MS;
-      const names = staleToolNames(options?.force).filter(
+      const names = staleToolNames(force).filter(
         (name) =>
           !options?.skipPending ||
           !toolManagementState.pendingToolVersionRequests.has(name),
@@ -772,25 +811,37 @@ export function useToolManagement() {
         if (pendingVersionLoads.current === 0) setIsLoadingTools(false);
         return;
       }
+
       pendingVersionLoads.current += 1;
       setIsLoadingTools(true);
-      try {
-        // 逐工具并发刷新过期项，各行独立显示结果。忙碌工具由自身生命周期结束后刷新。
-        await Promise.all(
-          names.map((toolName) =>
-            refreshToolVersions([toolName], wslShellByTool),
-          ),
-        );
-      } finally {
-        // 仅全量探测重置成功缓存 TTL，失败项恢复不应延长其它工具的缓存。
-        const latestCache = toolManagementState.toolVersionsCache;
-        if (latestCache && refreshCacheTime) {
-          updateToolManagementState({
-            toolVersionsCache: { ...latestCache, at: Date.now() },
-          });
+
+      let load!: Promise<void>;
+      load = (async () => {
+        try {
+          await Promise.all(
+            names.map((toolName) =>
+              refreshToolVersions([toolName], wslShellByTool),
+            ),
+          );
+        } finally {
+          const latestCache = toolManagementState.toolVersionsCache;
+          if (latestCache && refreshCacheTime) {
+            updateToolManagementState({
+              toolVersionsCache: { ...latestCache, at: Date.now() },
+            });
+          }
+          pendingVersionLoads.current -= 1;
+          setIsLoadingTools(pendingVersionLoads.current > 0);
         }
-        pendingVersionLoads.current -= 1;
-        setIsLoadingTools(pendingVersionLoads.current > 0);
+      })();
+
+      inflightToolVersionsLoad = load;
+      try {
+        await load;
+      } finally {
+        if (inflightToolVersionsLoad === load) {
+          inflightToolVersionsLoad = null;
+        }
       }
     },
     [wslShellByTool, refreshToolVersions],
@@ -942,7 +993,7 @@ export function useToolManagement() {
 
   const handleCopyInstallCommands = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(ONE_CLICK_INSTALL_COMMANDS);
+      await navigator.clipboard.writeText(installCommandsFor(qoderTool));
       toast.success(t("settings.installCommandsCopied"), { closeButton: true });
     } catch (error) {
       console.error(
@@ -951,7 +1002,7 @@ export function useToolManagement() {
       );
       toast.error(t("settings.installCommandsCopyFailed"));
     }
-  }, [t]);
+  }, [t, qoderTool]);
 
   // 升级后自动补诊单个工具：静默后台执行。有冲突写入结果；无冲突则清掉该工具可能残留
   // 的过期冲突展示（外部卸载/修复后冲突可能已消失，不清会一直显示旧列表）。不弹 toast、

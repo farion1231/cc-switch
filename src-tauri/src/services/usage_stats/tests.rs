@@ -492,6 +492,153 @@ fn test_matching_proxy_log_matches_codex_request_model_alias() -> Result<(), App
 }
 
 #[test]
+fn test_matching_proxy_log_matches_claude_request_model_after_response_rewrite(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    insert_usage_log(
+        &conn,
+        "claude-proxy-rewritten",
+        "claude",
+        "provider-cpa",
+        "grok-4.5-build-free",
+        "proxy",
+        1_000,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.02",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["claude-fable-5", "claude-proxy-rewritten"],
+    )?;
+
+    let key = DedupKey {
+        app_type: "claude",
+        data_source: "session_log",
+        model: "claude-fable-5",
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_read_tokens: 10,
+        cache_creation_tokens: 5,
+        created_at: 1_005,
+    };
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+    assert!(should_skip_session_insert(
+        &conn,
+        "session:msg_rewritten",
+        &key
+    )?);
+
+    // 无效 request_model（空或 unknown）不能放宽匹配
+    for invalid_request_model in [
+        None,
+        Some(""),
+        Some("  "),
+        Some("unknown"),
+        Some(" UNKNOWN "),
+    ] {
+        conn.execute(
+            "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+            params![invalid_request_model, "claude-proxy-rewritten"],
+        )?;
+        assert!(!has_matching_proxy_usage_log(&conn, &key)?);
+    }
+
+    // 恢复后验证读路径去重过滤（effective_usage_log_filter）也同样命中
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["claude-fable-5", "claude-proxy-rewritten"],
+    )?;
+    insert_usage_log(
+        &conn,
+        "session:msg_rewritten",
+        "claude",
+        "session_log",
+        "claude-fable-5",
+        "session_log",
+        1_005,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.05",
+    )?;
+    let filter = effective_usage_log_filter("l");
+    let visible_count: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM proxy_request_logs l WHERE {filter}"),
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(visible_count, 1);
+
+    // 若代理行自身已携带 session:{message_id} 主键，则不同 message_id 的独立直连请求不应被别名启发式误去重
+    conn.execute("DELETE FROM proxy_request_logs", [])?;
+    insert_usage_log(
+        &conn,
+        "session:msg_proxied",
+        "claude",
+        "provider-cpa",
+        "grok-4.5-build-free",
+        "proxy",
+        2_000,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.02",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET request_model = ?1 WHERE request_id = ?2",
+        params!["claude-fable-5", "session:msg_proxied"],
+    )?;
+    let distinct_native = DedupKey {
+        created_at: 2_005,
+        ..key
+    };
+    assert!(!has_matching_proxy_usage_log(&conn, &distinct_native)?);
+    assert!(should_skip_session_insert(
+        &conn,
+        "session:msg_proxied",
+        &distinct_native
+    )?);
+    assert!(!should_skip_session_insert(
+        &conn,
+        "session:msg_native",
+        &distinct_native
+    )?);
+
+    insert_usage_log(
+        &conn,
+        "session:msg_native",
+        "claude",
+        "session_log",
+        "claude-fable-5",
+        "session_log",
+        2_005,
+        100,
+        20,
+        10,
+        5,
+        200,
+        "0.05",
+    )?;
+    let distinct_visible: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM proxy_request_logs l WHERE {filter}"),
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(distinct_visible, 2);
+
+    Ok(())
+}
+
+#[test]
 fn test_matching_proxy_log_matches_codex_prefix_model() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);
@@ -2769,8 +2916,8 @@ fn test_stats_first_token_median_only_counts_successful_proxy_streams() -> Resul
     let p1 = providers.iter().find(|s| s.provider_id == "p1").unwrap();
     // 会话日志两条：50 和 3000
     assert_eq!(p1.est_first_token_median_ms, Some(1_525));
-    // 会话日志推出来的首字不算精确速度：进速度的只有路由的 a、b、c、err 四条
-    assert_eq!(p1.speed_output_tokens, 2_000);
+    // 会话日志推出来的首字与失败请求（err, status 500）都不算精确速度：只计 a、b、c 三条
+    assert_eq!(p1.speed_output_tokens, 1_500);
 
     let models = db.get_model_stats(None, None, None, None, None)?;
     let median_of = |m: &str| {
@@ -2948,6 +3095,149 @@ fn test_get_provider_stats_speed_sums_only_eligible_requests() -> Result<(), App
     // 路由服务的行没有首字（非流式）也不算估算速度
     assert_eq!(stats[0].est_speed_output_tokens, 0);
     assert_eq!(stats[0].est_speed_duration_ms, 0);
+
+    Ok(())
+}
+
+#[test]
+fn test_speed_sums_skip_failed_requests_and_bursts() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        let insert = |id: &str,
+                      provider: &str,
+                      model: &str,
+                      output: i64,
+                      latency: i64,
+                      first: Option<i64>,
+                      status: i64,
+                      source: &str| {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, total_cost_usd,
+                        latency_ms, first_token_ms, status_code, created_at, data_source
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params![
+                    id, provider, "claude", model, 10, output, "0", latency, first, status, 1000,
+                    source
+                ],
+            )
+        };
+        // Included: 3 normal ~100 tok/s proxy streams + 1 slow 120s stream (2 tok/s)
+        insert("norm-1", "p1", "m1", 200, 2_500, Some(500), 200, "proxy")?;
+        insert("norm-2", "p1", "m1", 200, 2_500, Some(500), 200, "proxy")?;
+        insert("norm-3", "p1", "m1", 200, 2_500, Some(500), 200, "proxy")?;
+        insert(
+            "stalled",
+            "p1",
+            "m1",
+            240,
+            121_000,
+            Some(1_000),
+            200,
+            "proxy",
+        )?;
+        // Excluded: failed status_code = 500
+        insert("err-500", "p1", "m1", 500, 6_000, Some(1_000), 500, "proxy")?;
+        // Excluded: exceeds SPEED_MAX_TPS (10_000 tok/s): 2000 tokens in 150ms = 13_333 tok/s
+        insert(
+            "super-burst",
+            "p1",
+            "m1",
+            2_000,
+            350,
+            Some(200),
+            200,
+            "proxy",
+        )?;
+        // Included: genuine fast short reply (e.g. Haiku tool call: ttft = 2500ms, gen = 600ms, 200 tok = 333 tok/s)
+        insert(
+            "fast-short-ok",
+            "p1",
+            "m1",
+            200,
+            3_100,
+            Some(2_500),
+            200,
+            "proxy",
+        )?;
+
+        // Session logs for p2 / m2:
+        // Included: 2 normal (80, 120 tok/s) + 1 slow (2 tok/s)
+        insert(
+            "s-1",
+            "_session",
+            "m2",
+            800,
+            10_000,
+            None,
+            200,
+            "session_log",
+        )?;
+        insert(
+            "s-2",
+            "_session",
+            "m2",
+            1_200,
+            10_000,
+            None,
+            200,
+            "session_log",
+        )?;
+        insert(
+            "s-stall",
+            "_session",
+            "m2",
+            240,
+            120_000,
+            None,
+            200,
+            "session_log",
+        )?;
+        // Excluded session rows: non-2xx (499 aborted) & >10_000 tok/s burst
+        insert(
+            "s-err",
+            "_session",
+            "m2",
+            1_000,
+            10_000,
+            None,
+            499,
+            "session_log",
+        )?;
+        insert(
+            "s-burst",
+            "_session",
+            "m2",
+            20_000,
+            1_500,
+            None,
+            200,
+            "session_log",
+        )?;
+    }
+
+    let providers = db.get_provider_stats(None, None, None, None, None)?;
+    let p1 = providers.iter().find(|s| s.provider_id == "p1").unwrap();
+    assert_eq!(p1.speed_output_tokens, 1_040);
+    assert_eq!(p1.speed_generation_ms, 126_600);
+
+    let p2 = providers
+        .iter()
+        .find(|s| s.provider_id == "_session")
+        .unwrap();
+    assert_eq!(p2.est_speed_output_tokens, 2_240);
+    assert_eq!(p2.est_speed_duration_ms, 140_000);
+
+    let models = db.get_model_stats(None, None, None, None, None)?;
+    let m1 = models.iter().find(|s| s.model == "m1").unwrap();
+    assert_eq!(m1.speed_output_tokens, 1_040);
+    assert_eq!(m1.speed_generation_ms, 126_600);
+    let m2 = models.iter().find(|s| s.model == "m2").unwrap();
+    assert_eq!(m2.est_speed_output_tokens, 2_240);
+    assert_eq!(m2.est_speed_duration_ms, 140_000);
 
     Ok(())
 }
@@ -3201,6 +3491,55 @@ fn test_get_provider_stats_excludes_partial_rollup_boundary_days() -> Result<(),
     assert_eq!(stats[0].cacheable_input_tokens, 800);
     assert_eq!(stats[0].cache_read_tokens, 0);
 
+    Ok(())
+}
+
+#[test]
+fn hourly_trends_keep_last_hour_usage_when_a_request_lands_at_the_inclusive_end(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let start = local_ts(2026, 6, 15, 10, 0, 0);
+    let end = start + 7200;
+    {
+        let conn = lock_conn!(db.conn);
+        for (offset, tokens, cost) in [
+            (0, 10, "0.10"),
+            (3600, 20, "0.20"),
+            (7199, 30, "0.30"),
+            (7200, 40, "0.40"),
+            (7201, 80, "0.80"),
+        ] {
+            insert_usage_log(
+                &conn,
+                &format!("boundary-{offset}"),
+                "claude",
+                "p1",
+                "example",
+                "proxy",
+                start + offset,
+                tokens,
+                tokens,
+                0,
+                0,
+                200,
+                cost,
+            )?;
+        }
+    }
+    let summary = db.get_usage_summary(Some(start), Some(end), Some("claude"), None, None)?;
+    let trend = db.get_daily_trends(Some(start), Some(end), Some("claude"), None, None)?;
+    assert_eq!(summary.total_requests, 4);
+    assert_eq!(
+        trend
+            .iter()
+            .map(|point| point.request_count)
+            .collect::<Vec<_>>(),
+        [1, 3]
+    );
+    assert_eq!(trend[1].total_input_tokens, 90);
+    assert_eq!(trend[1].total_output_tokens, 90);
+    assert_eq!(trend[1].total_cost, "0.900000");
+    assert_eq!(summary.total_cost, "1.000000");
     Ok(())
 }
 

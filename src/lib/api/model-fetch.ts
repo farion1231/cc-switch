@@ -11,11 +11,16 @@ const GENESIS_CHAT_MODELS_URL = `${GENESIS_ORIGIN}/v1/models?type=chat`;
 export interface FetchedModel {
   id: string;
   ownedBy: string | null;
+  billing?: { auto_discount?: number };
+  /** Marker for the Copilot virtual Auto entry; it is not an upstream model. */
+  isCopilotAuto?: boolean;
 }
 
 export interface ModelFetchOptions {
   apiFormat?: string;
   requestHeaders?: Record<string, string>;
+  /** 保留中转标成图片 / 视频 / 向量的模型（默认滤掉，见 #10026）。 */
+  includeNonChatModels?: boolean;
 }
 
 /**
@@ -91,6 +96,7 @@ export async function fetchModelsForConfig(
     customUserAgent,
     apiFormat: options?.apiFormat,
     requestHeaders: options?.requestHeaders,
+    includeNonChatModels: options?.includeNonChatModels,
   });
 }
 

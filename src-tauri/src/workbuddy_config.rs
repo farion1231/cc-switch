@@ -1,6 +1,6 @@
 //! WorkBuddy（腾讯）的自定义模型配置：`~/.workbuddy/models.json`。
 //!
-//! WorkBuddy 桌面端内置 CodeBuddy Code 引擎，启动引擎时把 `CODEBUDDY_CONFIG_DIR` 指到
+//! WorkBuddy 桌面端内置 CodeBuddy 引擎，启动引擎时把 `CODEBUDDY_CONFIG_DIR` 指到
 //! 自己的数据目录（默认 `~/.workbuddy`，可用 `WORKBUDDY_CONFIG_DIR` 覆盖），所以它和
 //! CodeBuddy 的 `~/.codebuddy` 互不共享。文件格式：
 //!
@@ -40,6 +40,9 @@ pub(crate) fn is_official_provider(provider: &crate::provider::Provider) -> bool
 }
 
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::WorkBuddy) {
+        return dir;
+    }
     explicit_data_dir(std::env::var("WORKBUDDY_CONFIG_DIR").ok().as_deref())
         .unwrap_or_else(|| get_home_dir().join(".workbuddy"))
 }
@@ -558,5 +561,25 @@ mod tests {
         let providers = providers_at(&path).unwrap();
         assert_eq!(providers.len(), 1);
         assert_eq!(providers["ds"], provider());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_var() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("WORKBUDDY_CONFIG_DIR", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.workbuddy_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

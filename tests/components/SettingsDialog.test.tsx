@@ -4,6 +4,7 @@ import "@testing-library/jest-dom";
 import type { ComponentProps } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { SettingsPage } from "@/components/settings/SettingsPage";
+import { APP_IDS } from "@/config/appSpecs";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const toastSuccessMock = vi.fn();
@@ -291,7 +292,22 @@ describe("SettingsPage", () => {
   });
 
   it("drives per-app directories and saves only after a change", async () => {
-    const { rerenderWith } = renderSettingsPage({ section: "appConfig" });
+    const { container, rerenderWith } = renderSettingsPage({
+      section: "appConfig",
+    });
+
+    const appSections = container.querySelectorAll(
+      'section[id^="app-config-"]',
+    );
+    expect(Array.from(appSections).map((el) => el.id)).toEqual(
+      APP_IDS.map((id) => `app-config-${id}`),
+    );
+    const copilotSection = container.querySelector("#app-config-copilot");
+    expect(copilotSection).not.toBeNull();
+    expect(
+      copilotSection?.querySelector('[role="switch"]'),
+    ).toBeInTheDocument();
+    expect(copilotSection?.querySelector("input")).toBeInTheDocument();
 
     expect(screen.getByText("codex-auth-settings")).toBeInTheDocument();
     // 没改过目录：没有保存按钮
@@ -305,6 +321,10 @@ describe("SettingsPage", () => {
     expect(settingsMock.browseDirectory).toHaveBeenCalledWith("claude");
     fireEvent.click(
       screen.getAllByRole("button", { name: "settings.resetDefault" })[1],
+    );
+    expect(settingsMock.resetDirectory).toHaveBeenCalledWith("claude-desktop");
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "settings.resetDefault" })[2],
     );
     expect(settingsMock.resetDirectory).toHaveBeenCalledWith("codex");
 

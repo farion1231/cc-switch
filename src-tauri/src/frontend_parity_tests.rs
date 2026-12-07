@@ -11,6 +11,12 @@ use serde_json::{json, Map, Value};
 const CODING_PLAN_URLS: &[&str] = &[
     "https://api.kimi.com/coding/",
     "HTTPS://API.KIMI.COM/CODING/v1",
+    // 海外/Global 变体（api.kimi.ai）：Kimi For Coding Global 预设，形态同国内
+    "https://api.kimi.ai/coding",
+    "https://api.kimi.ai/coding/",
+    "HTTPS://API.KIMI.AI/CODING/v1",
+    // 近似 host 出现在路径或子域里不算数（前端 regex 同样不命中）
+    "https://api.kimi.ai.evil.example/coding",
     "https://open.bigmodel.cn/api/anthropic",
     "https://api.z.ai/api/anthropic",
     "https://api.minimaxi.com/anthropic",
@@ -142,6 +148,21 @@ fn routing_cards() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// Saved `appOrder` values whose resolved order both sides must agree on.
+const APP_ORDER_SAMPLES: &[&[&str]] = &[
+    &[],
+    &["codex", "claude", "agy", "grokbuild"],
+    &["zcode", "gemini"],
+    // 重复的、不认识的、别名（claude_desktop 不是应用 ID）都忽略
+    &[
+        "agy",
+        "agy",
+        "future-app",
+        "claude_desktop",
+        "claude-desktop",
+    ],
+];
+
 #[test]
 fn backend_constants_match_shared_fixture() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -187,6 +208,17 @@ fn backend_constants_match_shared_fixture() {
             json!({"name": name, "provider": card, "needsRouting": by_app})
         })
         .collect();
+    let app_order: Vec<Value> = APP_ORDER_SAMPLES
+        .iter()
+        .map(|saved| {
+            let saved: Vec<String> = saved.iter().map(|id| id.to_string()).collect();
+            let ordered: Vec<String> = AppType::ordered(Some(&saved))
+                .iter()
+                .map(|app| app.as_str().to_string())
+                .collect();
+            json!({"saved": saved, "ordered": ordered})
+        })
+        .collect();
     let constants = json!({
         "copilotReasoningEfforts": crate::copilot_config::REASONING_EFFORTS,
         "codexReservedModelProviderIds": crate::codex_config::CODEX_RESERVED_MODEL_PROVIDER_IDS,
@@ -201,6 +233,10 @@ fn backend_constants_match_shared_fixture() {
         },
         "codingPlanProviderByUrl": coding_plan,
         "balanceProviderByUrl": balance,
+        "kimiMonthlyTiers": [
+            crate::services::subscription::TIER_KIMI_MONTHLY_TOTAL,
+            crate::services::subscription::TIER_KIMI_MONTHLY_CODE,
+        ],
         "quotaWarnBelowPercent": crate::tray::WARN_BELOW_PERCENT,
         "exchangeRateCurrencies": crate::services::exchange_rates::TARGET_CURRENCIES,
         "customIcon": {
@@ -211,6 +247,7 @@ fn backend_constants_match_shared_fixture() {
         "profileScopeByApp": profile_scope,
         "userAgentValid": user_agent,
         "providerNeedsRouting": routing,
+        "appOrder": app_order,
     });
     let expected = serde_json::to_string_pretty(&constants).unwrap() + "\n";
     if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {

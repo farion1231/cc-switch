@@ -1,4 +1,4 @@
-//! CodeBuddy Code (Tencent) user-level custom models: `~/.codebuddy/models.json`.
+//! CodeBuddy (Tencent) user-level custom models: `~/.codebuddy/models.json`.
 //!
 //! Each CC Switch provider owns exactly one entry of the native `models` array; the
 //! provider key is the model `id`. Every other entry, `availableModels` and any unknown
@@ -21,11 +21,14 @@ use std::{
 /// Serializes CC Switch's own read-modify-write cycles on `models.json`.
 static MODELS_LOCK: Mutex<()> = Mutex::new(());
 
-/// Prefix CodeBuddy Code shows for models.json entries (e.g. in `--help` and `/model`).
+/// Prefix CodeBuddy shows for models.json entries (e.g. in `--help` and `/model`).
 const CUSTOM_MODEL_PREFIX: &str = "custom-local:";
 
-/// `CODEBUDDY_CONFIG_DIR` relocates CodeBuddy Code's configuration and data files.
+/// CodeBuddy 配置目录：优先使用设置里的 `codebuddy_config_dir`，其次 `CODEBUDDY_CONFIG_DIR`，默认 `~/.codebuddy`。
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Codebuddy) {
+        return dir;
+    }
     explicit_data_dir(std::env::var("CODEBUDDY_CONFIG_DIR").ok().as_deref())
         .unwrap_or_else(|| get_home_dir().join(".codebuddy"))
 }
@@ -60,7 +63,7 @@ fn read_document(path: &Path) -> Result<JsoncDocument, AppError> {
     if source.trim().is_empty() {
         return JsoncDocument::parse("{}");
     }
-    // CodeBuddy Code parses models.json as strict JSON and ignores the whole file
+    // CodeBuddy parses models.json as strict JSON and ignores the whole file
     // otherwise (verified with 2.164: one `//` comment hides every custom model).
     serde_json::from_str::<Value>(source).map_err(|_| {
         AppError::Config(
@@ -516,5 +519,25 @@ mod tests {
         )
         .is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"models":{"a":1}}"#);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_var() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("CODEBUDDY_CONFIG_DIR", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.codebuddy_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }
