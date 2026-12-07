@@ -1556,13 +1556,16 @@ export function useToolManagement(
                   ? "npm"
                   : installMethod === "pnpm-build"
                     ? "pnpm"
-                    : installMethod;
+                    : installMethod === "cmd"
+                      ? "powershell"
+                      : installMethod;
                 const verifiedCopies = runnableCopies?.filter(
                   (copy) =>
                     !source ||
                     copy.source === source ||
                     (toolName === "openclaw" &&
-                      installMethod === "curl" &&
+                      (installMethod === "curl" ||
+                        installMethod === "powershell") &&
                       copy.source === "npm"),
                 );
                 const changedCopy =

@@ -746,6 +746,8 @@ fn checked_tool_update_command(tool: &str, confirmed: &ToolUpdatePlan) -> Result
 pub enum InstallMethod {
     Curl,
     Homebrew,
+    Powershell,
+    Cmd,
     Npm,
     NpmLegacy,
     NpmModern,
@@ -774,6 +776,8 @@ fn app_install_command(
     let method = match method {
         InstallMethod::Curl => "curl",
         InstallMethod::Homebrew => "homebrew",
+        InstallMethod::Powershell => "powershell",
+        InstallMethod::Cmd => "cmd",
         InstallMethod::Npm => "npm",
         InstallMethod::NpmLegacy => "npm-legacy",
         InstallMethod::NpmModern => "npm-modern",
@@ -817,6 +821,175 @@ fn windows_manager_batch(command: &str, manager: &str, launcher: &Path) -> Resul
     // A .cmd manager tail-chains the batch; a native manager returns its exit
     // code at EOF. Neither needs CALL (which corrupts quoted caret paths).
     Ok(format!("@echo off\r\n@chcp 65001>nul\r\n{bound}\r\n"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_terminal_method_allowed(method: InstallMethod, preferred_terminal: Option<&str>) -> bool {
+    let terminal = preferred_terminal
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("cmd");
+    match method {
+        InstallMethod::Powershell => terminal == "powershell",
+        InstallMethod::Cmd => terminal == "cmd",
+        _ => true,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_system32_dir() -> PathBuf {
+    PathBuf::from(
+        std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows")),
+    )
+    .join("System32")
+}
+
+#[cfg(target_os = "windows")]
+fn windows_cmd_exe() -> PathBuf {
+    windows_system32_dir().join("cmd.exe")
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_windows_powershell() -> Option<PathBuf> {
+    if let Ok(Some(resolved)) = resolve_path_default_entry(
+        "powershell",
+        CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+    ) {
+        return Some(resolved.launcher);
+    }
+    let system_powershell = windows_system32_dir()
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    if system_powershell.is_file() {
+        return Some(system_powershell);
+    }
+    resolve_path_default_entry(
+        "pwsh",
+        CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+    )
+    .ok()
+    .flatten()
+    .map(|resolved| resolved.launcher)
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_windows_curl() -> Option<PathBuf> {
+    let path_curl = resolve_path_default_entry(
+        "curl",
+        CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+    )
+    .ok()
+    .flatten()
+    .map(|resolved| resolved.launcher);
+    if let Some(launcher) = path_curl.as_ref().filter(|path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    }) {
+        return Some(launcher.clone());
+    }
+    let system_curl = windows_system32_dir().join("curl.exe");
+    if system_curl.is_file() {
+        return Some(system_curl);
+    }
+    path_curl
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn extract_windows_powershell_installer_url(command: &str) -> Result<&str, String> {
+    let trimmed = command.trim();
+    let url = if let Some(url) = trimmed
+        .strip_prefix("irm ")
+        .and_then(|rest| rest.strip_suffix(" | iex"))
+    {
+        url
+    } else if let Some(url) = trimmed
+        .strip_prefix("iex (irm ")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        url
+    } else {
+        return Err("Unsupported Windows PowerShell installer command.".into());
+    };
+    if !url.starts_with("https://")
+        || url.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        || url.contains('\'')
+        || url.contains('"')
+        || url.contains('`')
+        || url.contains('$')
+        || url.contains(';')
+        || url.contains('|')
+        || url.contains('&')
+    {
+        return Err("Unsupported Windows PowerShell installer URL.".into());
+    }
+    Ok(url)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_powershell_batch(command: &str, launcher: &Path) -> Result<String, String> {
+    let url = extract_windows_powershell_installer_url(command)?;
+    let launcher = windows_shell_compatible_path(launcher);
+    let executable = win_double_quote(&launcher.to_string_lossy().replace('%', "%%"));
+    // Scope ErrorAction Stop to the download so upstream install.ps1 non-terminating
+    // errors keep their default behavior while network failures abort before iex.
+    let script = format!(
+        "$env:PSModulePath = \"$PSHOME\\Modules;$env:PSModulePath\"; $__cc_switch_script = Invoke-RestMethod -Uri '{url}' -ErrorAction Stop; Invoke-Expression $__cc_switch_script"
+    );
+    let encoded = tool_lifecycle_command::powershell_encoded_command(&script);
+    Ok(format!(
+        "@echo off\r\n@chcp 65001>nul\r\n{executable} -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}\r\n"
+    ))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn extract_windows_cmd_installer_url(command: &str) -> Result<&str, String> {
+    let rest = command
+        .trim()
+        .strip_prefix("curl -fsSL ")
+        .ok_or_else(|| "Unsupported Windows CMD installer command.".to_string())?;
+    let (url, tail) = rest
+        .split_once(" -o install.cmd && install.cmd")
+        .ok_or_else(|| "Unsupported Windows CMD installer command.".to_string())?;
+    if !matches!(tail, "" | " && del install.cmd")
+        || !url.starts_with("https://")
+        || url.chars().any(char::is_whitespace)
+        || url.contains('"')
+        || url.contains('%')
+        || url.contains('&')
+        || url.contains('|')
+    {
+        return Err("Unsupported Windows CMD installer URL.".into());
+    }
+    Ok(url)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_cmd_batch(command: &str, curl_launcher: &Path) -> Result<String, String> {
+    let url = extract_windows_cmd_installer_url(command)?;
+    let curl_launcher = windows_shell_compatible_path(curl_launcher);
+    let is_batch_shim = curl_launcher
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+    // `call` runs a second percent-expansion pass on batch wrappers, so double again.
+    let escaped_path = if is_batch_shim {
+        curl_launcher.to_string_lossy().replace('%', "%%%%")
+    } else {
+        curl_launcher.to_string_lossy().replace('%', "%%")
+    };
+    let executable = win_double_quote(&escaped_path);
+    let curl_invocation = if is_batch_shim {
+        format!("call {executable}")
+    } else {
+        executable
+    };
+    // Run inside the auto-cleaned temp script directory (%~dp0) rather than
+    // System32, and tail-chain install.cmd without CALL.
+    Ok(format!(
+        "@echo off\r\n@chcp 65001>nul\r\ncd /d \"%~dp0\" || exit /b %errorlevel%\r\n{curl_invocation} -fsSL \"{url}\" -o \"%~dp0install.cmd\"\r\nif errorlevel 1 exit /b %errorlevel%\r\n\"%~dp0install.cmd\"\r\n"
+    ))
 }
 
 /// Check only known package managers in the same PATH used by the installer.
@@ -910,6 +1083,20 @@ fn install_manager_availability(methods: &[InstallMethod], passive: bool) -> Has
             && manager_query(&path, vars, "pnpm-version", passive)
                 .map_or(passive, |version| pnpm_supports_allow_build(&version));
         result.insert("pnpm-build".into(), available);
+    }
+    if methods.contains(&InstallMethod::Powershell) {
+        #[cfg(target_os = "windows")]
+        let available = resolve_windows_powershell().is_some();
+        #[cfg(not(target_os = "windows"))]
+        let available = false;
+        result.insert("powershell".into(), available);
+    }
+    if methods.contains(&InstallMethod::Cmd) {
+        #[cfg(target_os = "windows")]
+        let available = windows_cmd_exe().is_file() && resolve_windows_curl().is_some();
+        #[cfg(not(target_os = "windows"))]
+        let available = false;
+        result.insert("cmd".into(), available);
     }
     result
 }
@@ -1201,6 +1388,13 @@ pub async fn run_tool_lifecycle_action(
             return Err("Qoder CLI does not support native Windows ARM64.".into());
         }
         let command = app_install_command(app_id, method, std::env::consts::OS)?.to_owned();
+        #[cfg(target_os = "windows")]
+        if !windows_terminal_method_allowed(
+            method,
+            crate::settings::get_preferred_terminal().as_deref(),
+        ) {
+            return Err("This terminal installation method is disabled because it does not match your preferred terminal.".into());
+        }
         let requested = vec![app_id];
         let progress = ToolLifecycleProgress::from_app(app, &requested);
         let queued = progress.clone();
@@ -1220,12 +1414,18 @@ pub async fn run_tool_lifecycle_action(
                         InstallMethod::Bun => "bun",
                         InstallMethod::Curl => "curl",
                         InstallMethod::Homebrew => "homebrew",
+                        InstallMethod::Powershell => "powershell",
+                        InstallMethod::Cmd => "cmd",
                     };
                     if !available.get(manager).copied().unwrap_or(false) {
                         return Err(if manager == "yarn" {
                             "Yarn Classic (1.x) is required for global installs.".into()
                         } else if manager == "pnpm" {
                             "pnpm global bin directory is unavailable. Run pnpm setup in your terminal and restart CC Switch.".into()
+                        } else if manager == "powershell" {
+                            "PowerShell is not available.".into()
+                        } else if manager == "cmd" {
+                            "Command Prompt (CMD) or curl is not available in PATH.".into()
                         } else {
                             format!("{manager} is not available in PATH.")
                         });
@@ -1243,13 +1443,25 @@ pub async fn run_tool_lifecycle_action(
                         return Err("This installation requires pnpm 10.4 or newer.".into());
                     }
                     #[cfg(target_os = "windows")]
-                    let command = {
-                        let resolved = resolve_path_default_entry(
-                            manager,
-                            CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
-                        )?
-                        .ok_or_else(|| format!("{manager} is no longer available in PATH."))?;
-                        windows_manager_batch(&command, manager, &resolved.launcher)?
+                    let command = match method {
+                        InstallMethod::Powershell => {
+                            let launcher = resolve_windows_powershell()
+                                .ok_or_else(|| "PowerShell is no longer available.".to_string())?;
+                            windows_powershell_batch(&command, &launcher)?
+                        }
+                        InstallMethod::Cmd => {
+                            let launcher = resolve_windows_curl()
+                                .ok_or_else(|| "curl is no longer available in PATH.".to_string())?;
+                            windows_cmd_batch(&command, &launcher)?
+                        }
+                        _ => {
+                            let resolved = resolve_path_default_entry(
+                                manager,
+                                CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+                            )?
+                            .ok_or_else(|| format!("{manager} is no longer available in PATH."))?;
+                            windows_manager_batch(&command, manager, &resolved.launcher)?
+                        }
                     };
                     run_tool_lifecycle_silently(&command, "tool_install", &progress)
                 },
@@ -1658,7 +1870,7 @@ fn decode_windows_command_output(bytes: &[u8]) -> String {
 /// `win_quote_path_for_batch`(给锚定路径用)都基于它,避免两份 quoter 各自演化、
 /// 未来对同一路径产生不一致引用形态。镜像 POSIX 侧 `shell_single_quote` 与
 /// `quote_path_if_spaced` 的"重量基础 + 轻量条件包装"两层结构。
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn win_double_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\\\""))
 }
@@ -1803,7 +2015,7 @@ pub(super) fn merge_path_segments_win(parts: &[&str]) -> String {
 /// those verbatim paths and reports "The system cannot find the path
 /// specified." Direct Win32 executable launches accept the prefix; batch
 /// scripts do not.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 pub(super) fn windows_shell_compatible_path(path: &Path) -> std::path::PathBuf {
     let raw = path.to_string_lossy();
     if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
@@ -1877,7 +2089,11 @@ async fn tool_installation_reports(
     let mut reports: Vec<ToolInstallationReport> = tokio::task::spawn_blocking(move || {
         if install_method.is_some() || apps_listing {
             refresh_manager_bins(
-                if install_method == Some(InstallMethod::Curl) && requested.contains(&"openclaw") {
+                if matches!(
+                    install_method,
+                    Some(InstallMethod::Curl | InstallMethod::Powershell)
+                ) && requested.contains(&"openclaw")
+                {
                     Some(InstallMethod::Npm)
                 } else {
                     install_method
@@ -2523,6 +2739,137 @@ mod tests {
                 app_install_command(tool, InstallMethod::Npm, "windows").unwrap(),
                 format!("npm install -g {package}@latest")
             );
+        }
+        for app in [
+            "claude",
+            "codebuddy",
+            "codex",
+            "grok",
+            "openclaw",
+            "hermes",
+            "pi",
+            "mcode",
+            "kimi",
+            "agy",
+            "omp",
+            "qoder",
+            "qodercn",
+        ] {
+            let cmd = app_install_command(app, InstallMethod::Powershell, "windows").unwrap();
+            assert!(!cmd.is_empty(), "{app}");
+            assert!(app_install_command(app, InstallMethod::Powershell, "macos").is_err());
+            assert!(app_install_command(app, InstallMethod::Powershell, "linux").is_err());
+        }
+        for app in ["claude", "qoder", "qodercn"] {
+            let cmd = app_install_command(app, InstallMethod::Cmd, "windows").unwrap();
+            assert!(cmd.contains("install.cmd"), "{app}");
+            assert!(app_install_command(app, InstallMethod::Cmd, "macos").is_err());
+            assert!(app_install_command(app, InstallMethod::Cmd, "linux").is_err());
+        }
+    }
+
+    #[test]
+    fn windows_terminal_install_method_follows_preferred_terminal() {
+        assert!(!windows_terminal_method_allowed(InstallMethod::Powershell, None));
+        assert!(!windows_terminal_method_allowed(InstallMethod::Powershell, Some("")));
+        assert!(!windows_terminal_method_allowed(InstallMethod::Powershell, Some("cmd")));
+        assert!(windows_terminal_method_allowed(InstallMethod::Powershell, Some("powershell")));
+        assert!(!windows_terminal_method_allowed(InstallMethod::Powershell, Some("wt")));
+
+        assert!(windows_terminal_method_allowed(InstallMethod::Cmd, None));
+        assert!(windows_terminal_method_allowed(InstallMethod::Cmd, Some("")));
+        assert!(windows_terminal_method_allowed(InstallMethod::Cmd, Some("cmd")));
+        assert!(!windows_terminal_method_allowed(InstallMethod::Cmd, Some("powershell")));
+        assert!(!windows_terminal_method_allowed(InstallMethod::Cmd, Some("wt")));
+
+        for terminal in [None, Some(""), Some("cmd"), Some("powershell"), Some("wt")] {
+            assert!(windows_terminal_method_allowed(InstallMethod::Npm, terminal));
+        }
+    }
+
+    #[test]
+    fn windows_terminal_install_batches_handle_paths_and_urls() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+        let decode_ps_script = |batch: &str| {
+            let encoded = batch
+                .trim_end()
+                .rsplit_once(" -EncodedCommand ")
+                .unwrap()
+                .1;
+            let bytes = STANDARD.decode(encoded).unwrap();
+            let units: Vec<u16> = bytes
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            String::from_utf16(&units).unwrap()
+        };
+
+        let ps_launcher = Path::new(r"\\?\C:\Users\o'brien%20\powershell.exe");
+        for app in [
+            "claude",
+            "codebuddy",
+            "codex",
+            "grok",
+            "openclaw",
+            "hermes",
+            "pi",
+            "mcode",
+            "kimi",
+            "agy",
+            "omp",
+            "qoder",
+            "qodercn",
+        ] {
+            let cmd = app_install_command(app, InstallMethod::Powershell, "windows").unwrap();
+            let batch = windows_powershell_batch(cmd, ps_launcher).unwrap();
+            assert!(!batch.contains(r"\\?\"), "{batch}");
+            assert!(batch.contains(r#""C:\Users\o'brien%%20\powershell.exe""#), "{batch}");
+            assert!(batch.contains("-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "), "{batch}");
+            assert!(!batch.contains("call "), "{batch}");
+            let script = decode_ps_script(&batch);
+            assert!(!script.contains("$ErrorActionPreference"), "{script}");
+            assert!(script.contains("Invoke-RestMethod -Uri 'https://"), "{script}");
+            assert!(script.contains("' -ErrorAction Stop; Invoke-Expression $__cc_switch_script"), "{script}");
+        }
+
+        for bad in [
+            "irm http://insecure.example/install.ps1 | iex",
+            "irm https://example.com/a'b.ps1 | iex",
+            "irm https://example.com/a.ps1; calc | iex",
+            "curl -fsSL https://example.com/install.sh | bash",
+        ] {
+            assert!(windows_powershell_batch(bad, ps_launcher).is_err(), "{bad}");
+        }
+
+        let curl_launcher = Path::new(r"\\?\C:\Windows\System32\curl%1.exe");
+        for app in ["claude", "qoder", "qodercn"] {
+            let cmd = app_install_command(app, InstallMethod::Cmd, "windows").unwrap();
+            let batch = windows_cmd_batch(cmd, curl_launcher).unwrap();
+            assert!(!batch.contains(r"\\?\"), "{batch}");
+            assert!(batch.contains(r#"cd /d "%~dp0" || exit /b %errorlevel%"#), "{batch}");
+            assert!(batch.contains(r#""C:\Windows\System32\curl%%1.exe" -fsSL "https://"#), "{batch}");
+            assert!(batch.contains(r#"-o "%~dp0install.cmd""#), "{batch}");
+            assert!(batch.ends_with("\"%~dp0install.cmd\"\r\n"), "{batch}");
+            assert!(!batch.contains("call "), "{batch}");
+        }
+
+        let curl_shim = Path::new(r"\\?\C:\tools\bin%1\curl.cmd");
+        let shim_batch = windows_cmd_batch(
+            app_install_command("claude", InstallMethod::Cmd, "windows").unwrap(),
+            curl_shim,
+        )
+        .unwrap();
+        assert!(shim_batch.contains(r#"call "C:\tools\bin%%%%1\curl.cmd" -fsSL "https://claude.ai/install.cmd" -o "%~dp0install.cmd""#), "{shim_batch}");
+        assert!(shim_batch.ends_with("\"%~dp0install.cmd\"\r\n"), "{shim_batch}");
+
+        for bad in [
+            "curl -fsSL http://insecure.example/install.cmd -o install.cmd && install.cmd",
+            "curl -fsSL https://example.com/a&b.cmd -o install.cmd && install.cmd",
+            "curl -fsSL https://example.com/a%20b.cmd -o install.cmd && install.cmd",
+            "powershell -c irm https://example.com/install.ps1",
+        ] {
+            assert!(windows_cmd_batch(bad, curl_launcher).is_err(), "{bad}");
         }
     }
 

@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
   settings: {} as {
     visibleApps?: Record<string, boolean>;
     appOrder?: string[];
+    preferredTerminal?: string;
   },
   updateSettings: vi.fn(),
   autoSaveSettings: vi.fn(async () => null),

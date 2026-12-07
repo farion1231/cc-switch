@@ -42,6 +42,10 @@ const installAppId = (app: InstallApp) =>
 const isOpenCodeV2Version = (version?: string | null) =>
   Boolean(version && /^v?([2-9]|\d{2,})(?:\.|$)/i.test(version.trim()));
 const isQoderApp = (app: InstallApp) => app === "qoder" || app === "qodercn";
+const isTerminalInstallMethod = (
+  method: InstallMethod | undefined,
+): method is "powershell" | "cmd" =>
+  method === "powershell" || method === "cmd";
 const matchesInstallApp = (left: InstallApp, right: InstallApp) =>
   left === right || (isQoderApp(left) && isQoderApp(right));
 const installAppName = (app: InstallApp) =>
@@ -64,6 +68,7 @@ export function InstallCommandsDialog({
   initialTool,
   qoderTool = "qoder",
   manualUpdateRequested = false,
+  preferredTerminal = "cmd",
   onClose,
   toolVersionByName,
   installationReports,
@@ -78,6 +83,7 @@ export function InstallCommandsDialog({
   initialTool: InstallApp;
   qoderTool?: "qoder" | "qodercn";
   manualUpdateRequested?: boolean;
+  preferredTerminal?: string | null;
   onClose: () => void;
   toolVersionByName: ReadonlyMap<string, ToolVersion>;
   installationReports?: Partial<
@@ -239,11 +245,19 @@ export function InstallCommandsDialog({
       ]
     : [];
   const channels = prereleaseUpdate ? [] : getInstallChannels(tool, platform);
+  const activeTerminal = preferredTerminal?.trim() || null;
+  const canInstallMethod = (method: InstallMethod | undefined) => {
+    if (!method) return false;
+    if (!isTerminalInstallMethod(method)) return true;
+    return platform === "windows" && activeTerminal === method;
+  };
   useEffect(() => {
     let cancelled = false;
     setAvailability(undefined);
     const methods = getInstallChannels(tool, platform).flatMap((channel) =>
-      channel.method ? [channel.method] : [],
+      channel.method && canInstallMethod(channel.method)
+        ? [channel.method]
+        : [],
     );
     if (isWsl || !methods.length) return;
     void settingsApi
@@ -257,7 +271,7 @@ export function InstallCommandsDialog({
     return () => {
       cancelled = true;
     };
-  }, [tool, platform, isWsl]);
+  }, [tool, platform, isWsl, activeTerminal]);
   const pages =
     tool === "claude-desktop" && platform === "linux"
       ? "https://code.claude.com/docs/en/desktop-linux#install"
@@ -528,18 +542,28 @@ export function InstallCommandsDialog({
                     );
                   }
                   const { command, method } = channel;
-                  const source = method?.startsWith("npm-")
+                  const executableMethod = canInstallMethod(method)
+                    ? method
+                    : undefined;
+                  const availabilityKey = executableMethod?.startsWith("npm-")
+                    ? "npm"
+                    : executableMethod === "pnpm-build"
+                      ? "pnpm"
+                      : executableMethod;
+                  const detectedSource = method?.startsWith("npm-")
                     ? "npm"
                     : method === "pnpm-build"
                       ? "pnpm"
-                      : method;
+                      : method === "cmd"
+                        ? "powershell"
+                        : method;
                   const alreadyInstalled = Boolean(
-                    source &&
+                    detectedSource &&
                       installed &&
                       (report?.installs ?? desktopCliInstalls ?? []).some(
                         (copy) =>
                           copy.runnable &&
-                          copy.source === source &&
+                          copy.source === detectedSource &&
                           (tool !== "opencode" ||
                             !method ||
                             (method === "npm"
@@ -548,14 +572,17 @@ export function InstallCommandsDialog({
                       ),
                   );
                   const missing =
-                    source &&
+                    availabilityKey &&
                     availability &&
-                    (availability[source] === false ||
-                      (method && availability[method] === false) ||
-                      (source === "npm" && availability.node === false));
+                    (availability[availabilityKey] === false ||
+                      (executableMethod &&
+                        availability[executableMethod] === false) ||
+                      (availabilityKey === "npm" &&
+                        availability.node === false));
                   const installing =
+                    Boolean(executableMethod) &&
                     installation?.app === tool &&
-                    installation.method === method;
+                    installation.method === executableMethod;
                   return (
                     <li
                       key={channel.name}
@@ -582,8 +609,11 @@ export function InstallCommandsDialog({
                             </span>
                           )}
                           {(!alreadyInstalled ||
-                            (method !== "curl" && method !== "homebrew")) &&
-                            method &&
+                            (executableMethod !== "curl" &&
+                              executableMethod !== "homebrew" &&
+                              executableMethod !== "powershell" &&
+                              executableMethod !== "cmd")) &&
+                            executableMethod &&
                             !requiresManualUpdate &&
                             !isWsl && (
                               <Button
@@ -600,14 +630,14 @@ export function InstallCommandsDialog({
                                         defaultValue:
                                           "{{manager}} or its runtime is unavailable in PATH",
                                         manager:
-                                          method === "yarn"
+                                          executableMethod === "yarn"
                                             ? "Yarn Classic (1.x)"
                                             : channel.name,
                                       })
                                     : undefined
                                 }
                                 aria-label={`${t("settings.toolInstall")} ${channel.name}`}
-                                onClick={() => void install(method)}
+                                onClick={() => void install(executableMethod)}
                               >
                                 {installing ? (
                                   <Loader2 className="size-3.5 motion-safe:animate-spin" />

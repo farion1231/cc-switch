@@ -39,8 +39,6 @@ const installersByApp: Partial<
   >
 > = installers;
 
-const powershell = (url: string) => command("PowerShell", `irm ${url} | iex`);
-
 const packageChannel = (
   app: InstallApp,
   method: InstallMethod,
@@ -93,21 +91,15 @@ const channels: Record<InstallApp, PlatformChannels> = {
   qoder: {
     all: [packageChannel("qoder", "npm", "npm")],
     windows: [
-      powershell("https://qoder.com/install.ps1"),
-      command(
-        "Command Prompt (CMD)",
-        "curl -fsSL https://qoder.com/install.cmd -o install.cmd && install.cmd",
-      ),
+      packageChannel("qoder", "powershell", "PowerShell"),
+      packageChannel("qoder", "cmd", "Command Prompt (CMD)"),
     ],
   },
   qodercn: {
     all: [packageChannel("qodercn", "npm", "npm")],
     windows: [
-      powershell("https://qoder.cn/install.ps1"),
-      command(
-        "Command Prompt (CMD)",
-        "curl -fsSL https://qoder.cn/install.cmd -o install.cmd && install.cmd",
-      ),
+      packageChannel("qodercn", "powershell", "PowerShell"),
+      packageChannel("qodercn", "cmd", "Command Prompt (CMD)"),
     ],
   },
   codebuddy: {
@@ -117,7 +109,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("codebuddy", "yarn", "Yarn"),
       packageChannel("codebuddy", "bun", "Bun"),
     ],
-    windows: [powershell("https://www.codebuddy.cn/cli/install.ps1")],
+    windows: [packageChannel("codebuddy", "powershell", "PowerShell")],
   },
   workbuddy: {},
   "claude-desktop": {},
@@ -133,11 +125,8 @@ const channels: Record<InstallApp, PlatformChannels> = {
       ),
     ],
     windows: [
-      powershell("https://claude.ai/install.ps1"),
-      command(
-        "Command Prompt (CMD)",
-        "curl -fsSL https://claude.ai/install.cmd -o install.cmd && install.cmd && del install.cmd",
-      ),
+      packageChannel("claude", "powershell", "PowerShell"),
+      packageChannel("claude", "cmd", "Command Prompt (CMD)"),
       command("WinGet", "winget install --id Anthropic.ClaudeCode --exact"),
     ],
   },
@@ -146,7 +135,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("codex", "npm", "npm"),
       guide("ChatGPT Desktop", "https://chatgpt.com/download/"),
     ],
-    windows: [powershell("https://chatgpt.com/codex/install.ps1")],
+    windows: [packageChannel("codex", "powershell", "PowerShell")],
   },
   gemini: {
     all: [
@@ -161,7 +150,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
   grok: {
     all: [packageChannel("grok", "npm", "npm")],
     windows: [
-      powershell("https://x.ai/cli/install.ps1"),
+      packageChannel("grok", "powershell", "PowerShell"),
       command("WinGet", "winget install --id xAI.GrokBuild --exact"),
     ],
   },
@@ -203,7 +192,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
       guide("Podman", "https://docs.openclaw.ai/install/podman"),
       guide("Ansible", "https://docs.openclaw.ai/install/ansible"),
     ],
-    windows: [powershell("https://openclaw.ai/install.ps1")],
+    windows: [packageChannel("openclaw", "powershell", "PowerShell")],
   },
   hermes: {
     all: [
@@ -223,23 +212,20 @@ const channels: Record<InstallApp, PlatformChannels> = {
         "Desktop (MSIX)",
         "https://hermes-agent.nousresearch.com/docs/getting-started/installation#desktop-packages-on-macos-or-windows",
       ),
-      command(
-        "PowerShell",
-        "iex (irm https://hermes-agent.nousresearch.com/install.ps1)",
-      ),
+      packageChannel("hermes", "powershell", "PowerShell"),
     ],
   },
   pi: {
     all: [packageChannel("pi", "npm", "npm")],
-    windows: [powershell("https://pi.dev/install.ps1")],
+    windows: [packageChannel("pi", "powershell", "PowerShell")],
   },
   mcode: {
     all: [packageChannel("mcode", "npm", "npm")],
-    windows: [powershell("https://filecdn.minimax.chat/public/install.ps1")],
+    windows: [packageChannel("mcode", "powershell", "PowerShell")],
   },
   kimi: {
     all: [packageChannel("kimi", "npm", "npm")],
-    windows: [powershell("https://code.kimi.com/kimi-code/install.ps1")],
+    windows: [packageChannel("kimi", "powershell", "PowerShell")],
   },
   dsh: {
     all: [
@@ -253,10 +239,10 @@ const channels: Record<InstallApp, PlatformChannels> = {
   },
   agy: {
     all: [guide("Antigravity Desktop", "https://antigravity.google/download")],
-    windows: [powershell("https://antigravity.google/cli/install.ps1")],
+    windows: [packageChannel("agy", "powershell", "PowerShell")],
   },
   omp: {
-    windows: [powershell("https://omp.sh/install.ps1")],
+    windows: [packageChannel("omp", "powershell", "PowerShell")],
     all: [packageChannel("omp", "bun", "Bun")],
     unix: [
       command("Homebrew", "brew install can1357/tap/omp"),

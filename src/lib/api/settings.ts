@@ -36,6 +36,8 @@ export interface WebDavSyncResult {
 export type InstallMethod =
   | "curl"
   | "homebrew"
+  | "powershell"
+  | "cmd"
   | "npm"
   | "npm-legacy"
   | "npm-modern"

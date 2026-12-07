@@ -1402,7 +1402,7 @@ describe("AppsPage installation channels", () => {
           if (app === "codebuddy") {
             expect(channels.flatMap((channel) => channel.method ?? [])).toEqual(
               platform === "windows"
-                ? ["npm", "pnpm", "yarn", "bun"]
+                ? ["powershell", "npm", "pnpm", "yarn", "bun"]
                 : ["curl", "homebrew", "npm", "pnpm", "yarn", "bun"],
             );
           }
@@ -1468,13 +1468,25 @@ describe("AppsPage installation channels", () => {
                 channel.guide,
               );
             }
+            const activeTerminal = "cmd";
+            const executableChannels = channels.filter(
+              (
+                channel,
+              ): channel is typeof channel & {
+                method: NonNullable<typeof channel.method>;
+              } =>
+                Boolean(channel.method) &&
+                ((channel.method !== "powershell" &&
+                  channel.method !== "cmd") ||
+                  (platform === "windows" &&
+                    channel.method === activeTerminal)),
+            );
             expect(
               dialog.queryAllByRole("button", {
                 name: /^settings.toolInstall /,
               }),
-            ).toHaveLength(channels.filter((channel) => channel.method).length);
-            for (const channel of channels) {
-              if (!channel.method) continue;
+            ).toHaveLength(executableChannels.length);
+            for (const channel of executableChannels) {
               await act(async () => {
                 fireEvent.click(
                   dialog.getByRole("button", {

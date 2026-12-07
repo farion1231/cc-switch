@@ -900,6 +900,9 @@ export function AppsPage() {
           initialTool={installCommandsFor.tool}
           qoderTool={qoderTool}
           manualUpdateRequested={installCommandsFor.manualUpdate}
+          preferredTerminal={
+            settings ? settings.preferredTerminal?.trim() || "cmd" : null
+          }
           onClose={() => setInstallCommandsFor(null)}
           toolVersionByName={tools.toolVersionByName}
           installationReports={tools.installReports}
