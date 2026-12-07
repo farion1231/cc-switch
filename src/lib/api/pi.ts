@@ -7,7 +7,7 @@ export interface PiCurrentState {
   defaultProviderId: string | null;
 }
 
-export type PiCurrentStateAppId = AppIdWith<"piFamily"> | "omo-native";
+export type PiCurrentStateAppId = AppIdWith<"piFamily">;
 
 export type PiSessionDiscovery =
   | {

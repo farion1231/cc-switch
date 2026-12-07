@@ -177,8 +177,7 @@ export function ProviderList({
   const isOpenCode = appId === "opencode";
   const { data: currentOmoId } = useCurrentOmoProviderId(isOpenCode);
   const { data: currentOmoSlimId } = useCurrentOmoSlimProviderId(isOpenCode);
-  const hasNativeProviderState =
-    appHas(appId, "piFamily") || appId === "omo-native";
+  const hasNativeProviderState = appHas(appId, "piFamily");
   const {
     data: piCurrentState,
     isSuccess: isPiCurrentStateSuccess,

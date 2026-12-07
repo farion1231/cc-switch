@@ -445,7 +445,7 @@ function App() {
   );
   const handleEnablePiProvider = async (
     provider: Provider,
-    app: AppIdWith<"piFamily"> | "omo-native",
+    app: AppIdWith<"piFamily">,
   ) => {
     try {
       await providersApi.switch(provider.id, app);
@@ -1166,7 +1166,7 @@ function App() {
       } catch (error) {
         const detail = extractErrorMessage(error);
         const description =
-          (appHas(activeApp, "piFamily") || activeApp === "omo-native"
+          (appHas(activeApp, "piFamily")
             ? translatePiProviderMutationError(detail, t)
             : activeApp === "kimi"
               ? translateKimiProviderMutationError(detail, t)
@@ -1733,7 +1733,7 @@ function App() {
             appId={activeApp}
             isLoading={isLoading}
             onSwitch={(provider) =>
-              void (appHas(activeApp, "piFamily") || activeApp === "omo-native"
+              void (appHas(activeApp, "piFamily")
                 ? handleEnablePiProvider(provider, activeApp)
                 : activeApp === "kimi" ||
                     activeApp === "copilot" ||
