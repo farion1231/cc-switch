@@ -507,8 +507,23 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
                 base_url: route.base_url,
             });
         }
-        if let Some(key) = auth.and_then(extract_codex_auth_api_key) {
-            facts.third_party_keys.push(key);
+        // 只收真的指向第三方上游的行的 Key（路由表，或旧版顶层的 `openai_base_url`）。首启从
+        // `codex login --with-api-key` 导入的 default 行也是非官方，但它的 config 没有路由，
+        // Key 就是用户自己的登录：收进来会把 live 里这份登录认成残留，切到第三方时删掉、不进
+        // 暂存，切回官方也还不回来（#10195）。
+        let routes_elsewhere =
+            crate::proxy::providers::has_explicit_codex_third_party_upstream(provider)
+                || provider
+                    .settings_config
+                    .get("config")
+                    .and_then(Value::as_str)
+                    .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+                    .and_then(|doc| doc.get("openai_base_url")?.as_str().map(str::to_string))
+                    .is_some_and(|url| !url.trim().is_empty());
+        if routes_elsewhere {
+            if let Some(key) = auth.and_then(extract_codex_auth_api_key) {
+                facts.third_party_keys.push(key);
+            }
         }
         let Some(doc) = provider
             .settings_config
@@ -1454,6 +1469,48 @@ mod tests {
         assert!(written(Some("ccs-gone/v4"), Some("high")).is_empty());
         assert!(written(Some("ccs-ds/off"), None).is_empty());
         assert!(written(None, Some("high")).is_empty());
+    }
+
+    #[test]
+    fn imported_api_key_login_is_kept_while_legacy_route_evidence_is_collected() {
+        let _home = crate::test_support::TestHome::new();
+        let db = crate::database::Database::memory().unwrap();
+        let own = crate::provider::Provider::with_id(
+            "default".into(),
+            "Imported login".into(),
+            json!({"auth":{"OPENAI_API_KEY":"synthetic-user-login"},"config":"model = \"test-model\"\n"}),
+            None,
+        );
+        assert!(!super::is_official(&own));
+        db.save_provider(&crate::app_config::AppType::Codex, &own)
+            .unwrap();
+        let evidence = crate::codex_history_migration::LegacyCodexRoute {
+            id: "retired-relay".into(),
+            base_url: "https://retired.example/v1".into(),
+        };
+        let relay = crate::provider::Provider::with_id(
+            "relay-row".into(),
+            "Relay".into(),
+            json!({
+                "auth":{"OPENAI_API_KEY":"synthetic-relay-key"},
+                "config":"model_provider = \"custom\"\n[model_providers.custom]\nname = \"Relay\"\nbase_url = \"https://relay.example/v1\"\n",
+                "ccSwitchLegacyRoutes":[serde_json::to_value(evidence).unwrap()],
+            }),
+            None,
+        );
+        db.save_provider(&crate::app_config::AppType::Codex, &relay)
+            .unwrap();
+        let facts = super::row_facts(&db).unwrap();
+        assert_eq!(facts.third_party_keys, vec!["synthetic-relay-key"]);
+        assert!(facts
+            .unverified_retired
+            .iter()
+            .any(|id| id == "retired-relay"));
+        assert!(facts
+            .retired
+            .iter()
+            .any(|route| route.id == "retired-relay"
+                && route.base_url == "https://retired.example/v1"));
     }
 
     #[test]

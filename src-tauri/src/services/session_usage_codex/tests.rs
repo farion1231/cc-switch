@@ -2326,14 +2326,14 @@ fn test_cache_write_tokens_are_billed_as_cache_creation() -> Result<(), AppError
         },
     )?;
     assert_eq!((fresh, cache_read, cache_creation), (100, 300, 600));
-    // gpt-5.6-sol: $4 input, $20 output, $0.40 cache read, $5 cache write per MTok.
+    // gpt-5.6-sol: $5 input, $30 output, $0.50 cache read, $6.25 cache write per MTok.
     assert_eq!(
         cache_creation_cost.parse::<Decimal>().unwrap(),
-        "0.003".parse().unwrap()
+        "0.00375".parse().unwrap()
     );
     assert_eq!(
         total_cost.parse::<Decimal>().unwrap(),
-        "0.00452".parse().unwrap()
+        "0.0059".parse().unwrap()
     );
     Ok(())
 }

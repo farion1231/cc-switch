@@ -1,8 +1,8 @@
 //! Small, versioned caches for reads on the proxy hot path. Never cache errors.
-//! SQLite update hooks invalidate only the affected tables; usage/health writes
-//! do not evict configuration. Backup API replacement explicitly invalidates all.
+//! SQLite update hooks invalidate affected tables, and the backup API invalidates
+//! hook-backed caches. The disk-backed failover reader checks SQLite commits directly.
 
-use super::Database;
+use super::{dao::failover::FailoverReader, Database};
 use crate::{
     error::AppError,
     provider::Provider,
@@ -12,7 +12,7 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicU64, Ordering},
-        RwLock,
+        Mutex, RwLock,
     },
 };
 
@@ -79,6 +79,7 @@ pub(crate) struct ProxyReadCache {
     pub provider_exists: ReadCache<bool>,
     pub current_provider: ReadCache<Option<String>>,
     pub failover: ReadCache<Vec<Provider>>,
+    pub(super) failover_reader: Option<Mutex<FailoverReader>>,
 }
 
 impl ProxyReadCache {
@@ -159,8 +160,14 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial]
     async fn warm_proxy_reads_do_not_wait_for_the_database_mutex() {
-        let db = Arc::new(Database::memory().unwrap());
+        let _home = crate::test_support::TestHome::new();
+        let db = Arc::new(if crate::config::sqlite_unsupported_in_temp_dir() {
+            Database::memory().unwrap()
+        } else {
+            Database::init().unwrap()
+        });
         let provider = Provider::with_id(
             "cached".into(),
             "Cached".into(),

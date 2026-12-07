@@ -304,8 +304,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
   {
     name: "SudoCode.chat",
     websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
     // /v1beta 用假 Key 探测为 401、乱写路径 404（2026-10-31）；模型列表要登录才能看，模型 ID 按官方最新填写，未用真 Key 验证
     settingsConfig: {
       env: {
@@ -453,22 +452,22 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       env: {
-        GOOGLE_GEMINI_BASE_URL: "https://api.88api.ai",
+        GOOGLE_GEMINI_BASE_URL: "https://api.88api.net",
         GEMINI_API_KEY: "",
         GEMINI_MODEL: "gemini-3.8-flash",
       },
     },
-    baseURL: "https://api.88api.ai",
+    baseURL: "https://api.88api.net",
     model: "gemini-3.8-flash",
     description: "88API",
     category: "aggregator",
     isPartner: true,
     partnerPromotionKey: "88api",
-    endpointCandidates: ["https://api.88api.ai", "https://88api.ai"],
+    endpointCandidates: ["https://api.88api.net", "https://88api.net"],
     icon: "88api",
   },
   {

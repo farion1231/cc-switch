@@ -293,6 +293,41 @@ describe("buildSwitchSections — route", () => {
     expect(input.actions.queueAdd).toHaveBeenCalledWith(backup);
   });
 
+  it("keeps Antigravity's queue to the route's protocol", () => {
+    // 后端 same_wire_protocol：agy 一个网关一种协议，代理不转格式
+    const key = { GEMINI_API_KEY: "k" };
+    const packy = provider("packy", { settingsConfig: { env: key } });
+    const rc = provider("rc", { settingsConfig: { env: key } });
+    const deepseek = provider("deepseek", {
+      settingsConfig: { env: key, gateway: { wireProtocol: "openai" } },
+    });
+    const kimi = provider("kimi", {
+      settingsConfig: { env: key, gateway: { wireProtocol: "openai" } },
+    });
+    const { sections } = build({
+      app: "agy",
+      active: "route",
+      view: "route",
+      routeId: "packy",
+      failoverOn: true,
+      // kimi 是路由换协议之前加进来的
+      queue: ["packy", "kimi"],
+      // 搜索把路由那家过滤掉了，也照样按它的协议判断
+      providers: [rc, deepseek, kimi],
+      routeProvider: packy,
+    });
+
+    expect(button(sections, "deepseek", "blocked").disabledReason).toBe(
+      "providerCard.reason.noFailoverProtocol",
+    );
+    expect(button(sections, "rc", "queueAdd")).toBeDefined();
+    expect(item(sections, "kimi").chips.map((chip) => chip.key)).toEqual([
+      "priority",
+      "otherProtocol",
+    ]);
+    expect(button(sections, "kimi", "queueRemove")).toBeDefined();
+  });
+
   it("offers no row action while previewing route from direct", () => {
     const { sections } = build({
       active: "direct",
@@ -473,6 +508,53 @@ describe("buildSwitchSections — stack", () => {
   });
 });
 
+describe("buildSwitchSections — Antigravity stack", () => {
+  it("only takes members that speak the default's protocol", () => {
+    // 后端 stack::agy_unpublished_reason / check_stack_member：一个网关一种协议
+    const key = { GEMINI_API_KEY: "k" };
+    const packy = provider("packy", { settingsConfig: { env: key } });
+    const rc = provider("rc", { settingsConfig: { env: key } });
+    const deepseek = provider("deepseek", {
+      settingsConfig: { env: key, gateway: { wireProtocol: "openai" } },
+    });
+    const kimi = provider("kimi", {
+      settingsConfig: { env: key, gateway: { wireProtocol: "openai" } },
+    });
+    const keyless = provider("keyless", { settingsConfig: { env: {} } });
+    const { sections } = build({
+      app: "agy",
+      active: "stack",
+      view: "stack",
+      routeId: "packy",
+      // kimi 是默认那家换协议之前加进来的
+      stackMembers: new Map([
+        ["packy", 0],
+        ["kimi", 0],
+      ]),
+      // 搜索把默认那家过滤掉了，也照样按它的协议判断
+      providers: [rc, deepseek, kimi, keyless],
+      routeProvider: packy,
+    });
+
+    expect(button(sections, "rc", "add")).toBeDefined();
+    expect(button(sections, "deepseek", "blocked").disabledReason).toBe(
+      "providerCard.reason.noStackProtocol",
+    );
+    expect(button(sections, "keyless", "blocked").disabledReason).toBe(
+      "providerCard.reason.noRouteNoKey",
+    );
+    expect(item(sections, "kimi")).toMatchObject({ section: "members" });
+    expect(item(sections, "kimi").chips[0]).toMatchObject({
+      key: "otherProtocol",
+      title: "providerCard.reason.stackProtocolUnpublished",
+    });
+    expect(button(sections, "kimi", "remove")).toBeDefined();
+    expect(
+      sections.find((section) => section.key === "default")?.help?.body,
+    ).toBe("providerCard.section.stackDefaultHelpAgy");
+  });
+});
+
 describe("buildAdditiveSections", () => {
   const additiveActions = () => ({
     add: vi.fn(),
@@ -602,6 +684,139 @@ describe("buildAdditiveSections", () => {
       "added",
       "available",
     ]);
+  });
+
+  it("lists Qoder model cards like Kimi and official account cards like CodeBuddy", () => {
+    const account = (id: string, accountId: string) =>
+      provider(id, {
+        category: "official",
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "qoder_oauth",
+            accountId,
+          },
+        },
+      });
+    const alice = account("qoder-official-alice", "alice");
+    const bob = account("qoder-official-bob", "bob");
+    const gone = account("qoder-official-gone", "gone");
+    const relay = provider("relay", {
+      settingsConfig: {
+        models: [{ model: "fast", displayName: "Fast" }, { model: "smart" }],
+      },
+    });
+    const single = provider("single", {
+      settingsConfig: { models: [{ model: "only" }] },
+    });
+    const spare = provider("spare");
+    const actions = { ...additiveActions(), switchAccount: vi.fn() };
+    const build = (
+      currentId: string | null,
+      accounts: Partial<
+        NonNullable<
+          Parameters<typeof buildAdditiveSections>[0]["qoderAccounts"]
+        >
+      > = {},
+    ) =>
+      buildAdditiveSections({
+        app: "qoder",
+        t,
+        providers: [relay, single, spare, alice, bob, gone],
+        isInConfig: (p) => p.id !== "spare",
+        qoderCurrentId: currentId,
+        qoderAccounts: {
+          status: "ready",
+          currentAccountId: "alice",
+          accountIds: ["alice", "bob"],
+          uncollectedLogin: null,
+          ...accounts,
+        },
+        actions,
+      });
+    const ids = (sections: ReturnType<typeof build>, key: string) =>
+      sections
+        .find((section) => section.key === key)!
+        .items.map((entry) => entry.provider.id);
+
+    // 默认是某个模型卡：它不能移除、不能删；Qoder 登着的官方卡在「已添加」
+    let sections = build("relay");
+    expect(ids(sections, "added")).toEqual([
+      "relay",
+      "single",
+      "qoder-official-alice",
+    ]);
+    expect(ids(sections, "available")).toEqual([
+      "spare",
+      "qoder-official-bob",
+      "qoder-official-gone",
+    ]);
+    expect(item(sections, "relay").status?.label).toBe(
+      "providerCard.status.default",
+    );
+    expect(button(sections, "relay", "remove").disabledReason).toBe(
+      "providerCard.reason.defaultCannotRemove",
+    );
+    expect(item(sections, "relay").deleteDisabledReason).toBe(
+      "providerCard.reason.inUseCannotDelete",
+    );
+    expect(item(sections, "relay").menuItems).toBeUndefined();
+
+    // 其他模型卡：「设为默认」在「更多」里，多个模型时展开子菜单
+    const singleDefault = item(sections, "single").menuItems![0];
+    expect(singleDefault.submenu).toBeUndefined();
+    singleDefault.onSelect();
+    expect(actions.setDefault).toHaveBeenCalledWith(single, "only");
+    button(sections, "single", "remove").onClick();
+    expect(actions.remove).toHaveBeenCalledWith(single);
+    button(sections, "spare", "add").onClick();
+    expect(actions.add).toHaveBeenCalledWith(spare);
+
+    // 登着的官方卡：不能移除（不替 Qoder 登出）、不能删；不是默认时可以设为默认（auto）
+    expect(
+      button(sections, "qoder-official-alice", "remove").disabledReason,
+    ).toBe("qoder.official.removeHint");
+    expect(item(sections, "qoder-official-alice").deleteDisabledReason).toBe(
+      "qoder.accountManagedByQoder",
+    );
+    item(sections, "qoder-official-alice").menuItems![0].onSelect();
+    expect(actions.setDefault).toHaveBeenLastCalledWith(alice);
+
+    // 别的号：「添加」就是切号；已不在授权中心的号不能加
+    button(sections, "qoder-official-bob", "add").onClick();
+    expect(actions.switchAccount).toHaveBeenCalledWith(bob);
+    expect(button(sections, "qoder-official-gone", "add").disabledReason).toBe(
+      "qoder.official.accountMissing",
+    );
+
+    // 默认是 auto（官方卡）：模型卡都可以移除，官方卡显示「默认」、子菜单列出模型
+    sections = build("qoder-official-alice");
+    expect(item(sections, "qoder-official-alice").status?.label).toBe(
+      "providerCard.status.default",
+    );
+    expect(item(sections, "qoder-official-alice").menuItems).toBeUndefined();
+    expect(button(sections, "relay", "remove").disabledReason).toBeUndefined();
+    const submenu = item(sections, "relay").menuItems![0].submenu!;
+    expect(submenu.options.map((option) => option.label)).toEqual([
+      "Fast",
+      "smart",
+    ]);
+    submenu.options[1].onSelect();
+    expect(actions.setDefault).toHaveBeenLastCalledWith(relay, "smart");
+
+    // Qoder 登着还没收录的号：先收录才能切
+    sections = build(null, {
+      currentAccountId: null,
+      uncollectedLogin: "carol",
+    });
+    expect(ids(sections, "added")).not.toContain("qoder-official-alice");
+    expect(button(sections, "qoder-official-bob", "add").disabledReason).toBe(
+      "qoder.official.collectFirst",
+    );
+    sections = build(null, { status: "loading" });
+    expect(button(sections, "qoder-official-alice", "add").disabledReason).toBe(
+      "qoder.official.statusLoading",
+    );
   });
 
   it("splits added and available providers and keeps OMO to one at a time", () => {

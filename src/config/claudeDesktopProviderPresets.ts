@@ -527,8 +527,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     name: "SudoCode.chat",
     family: "sudocode",
     websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
     category: "third_party",
     baseUrl: "https://api.sudocode.chat",
     mode: "direct",
@@ -658,10 +657,10 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     category: "aggregator",
-    baseUrl: "https://api.88api.ai",
+    baseUrl: "https://api.88api.net",
     mode: "direct",
     apiFormat: "anthropic",
     modelRoutes: mappedRoutes(
@@ -670,7 +669,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       "claude-haiku-5-5",
       true,
     ),
-    endpointCandidates: ["https://api.88api.ai", "https://88api.ai"],
+    endpointCandidates: ["https://api.88api.net", "https://88api.net"],
     isPartner: true,
     partnerPromotionKey: "88api",
     icon: "88api",
@@ -1778,12 +1777,12 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     iconColor: "#29E154",
   },
   {
-    name: "TeleAI",
+    name: "XingChenAGI",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
     baseUrl: "https://api-maas.teleai.com.cn",
     mode: "proxy",
     apiFormat: "anthropic",
@@ -1804,21 +1803,12 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.minimax.cn/anthropic",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: [
-      ...brandedRoutes(
-        "MiniMax-M3.1-Flash",
-        "MiniMax-M3.1-Flash",
-        "MiniMax-M3.1-Flash",
-        true,
-      ),
-      // extra route (fable slot) so M3 stays selectable; defaults stay on M3.1
-      {
-        routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.fable,
-        upstreamModel: "MiniMax-M3",
-        labelOverride: "MiniMax-M3",
-        supports1m: true,
-      },
-    ],
+    modelRoutes: brandedRoutes(
+      "MiniMax-M4",
+      "MiniMax-M4",
+      "MiniMax-M3.1-Flash",
+      true,
+    ),
     theme: {
       backgroundColor: "#f64551",
       textColor: "#FFFFFF",
@@ -1836,21 +1826,12 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.minimax.io/anthropic",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: [
-      ...brandedRoutes(
-        "MiniMax-M3.1-Flash",
-        "MiniMax-M3.1-Flash",
-        "MiniMax-M3.1-Flash",
-        true,
-      ),
-      // extra route (fable slot) so M3 stays selectable; defaults stay on M3.1
-      {
-        routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.fable,
-        upstreamModel: "MiniMax-M3",
-        labelOverride: "MiniMax-M3",
-        supports1m: true,
-      },
-    ],
+    modelRoutes: brandedRoutes(
+      "MiniMax-M4",
+      "MiniMax-M4",
+      "MiniMax-M3.1-Flash",
+      true,
+    ),
     theme: {
       backgroundColor: "#f64551",
       textColor: "#FFFFFF",

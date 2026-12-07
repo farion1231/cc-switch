@@ -1881,6 +1881,34 @@ fn chat_response_to_responses_extracts_reasoning_details() {
 }
 
 #[test]
+fn chat_response_to_responses_extracts_copilot_reasoning_text() {
+    // #10242：GitHub Copilot `/chat/completions` 把思考放在 message.reasoning_text。
+    let input = json!({
+        "id": "chatcmpl_copilot",
+        "model": "gemini-4-neon",
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "reasoning_text": "Check the config first.",
+                "reasoning_opaque": "opaque-signature",
+                "content": "Done"
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let result =
+        chat_completion_to_response_with_context(input, &CodexToolContext::default()).unwrap();
+
+    assert_eq!(result["output"][0]["type"], "reasoning");
+    assert_eq!(
+        result["output"][0]["summary"][0]["text"],
+        "Check the config first."
+    );
+    assert_eq!(result["output"][1]["content"][0]["text"], "Done");
+}
+
+#[test]
 fn chat_completion_reasoning_item_id_avoids_official_lookup_shape() {
     // #9054：`rs_resp_<32 位十六进制>` 会被官方 store:false 下按 id 回查 404，带序号就不会。
     let input = json!({
@@ -5452,4 +5480,40 @@ fn duplicate_exact_tool_identity_is_idempotent_without_panic() {
     );
     assert_eq!(tools[1]["function"]["name"], "shell");
     assert_eq!(tools[1]["function"]["description"], "First shell.");
+}
+#[test]
+fn chat_response_reasoning_only_completed_turn_is_an_error() {
+    let chat = json!({
+        "id": "chatcmpl_reason_only",
+        "object": "chat.completion",
+        "created": 123,
+        "model": "gemini-4-argon",
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "reasoning_content": "only thinking",
+                "content": ""
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let err =
+        chat_completion_to_response_with_context(chat, &CodexToolContext::default()).unwrap_err();
+    assert!(matches!(err, ProxyError::TransformError(_)));
+    assert!(err
+        .to_string()
+        .contains("reasoning without any assistant message"));
+}
+
+#[test]
+fn filtered_reasoning_preserves_content_filter_in_json() {
+    let chat = json!({"choices": [{
+        "message": {"role":"assistant", "reasoning_content":"thinking"},
+        "finish_reason":"content_filter"
+    }]});
+    let response =
+        chat_completion_to_response_with_context(chat, &CodexToolContext::default()).unwrap();
+    assert_eq!(response["status"], "incomplete");
+    assert_eq!(response["incomplete_details"]["reason"], "content_filter");
 }

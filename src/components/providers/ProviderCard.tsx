@@ -69,7 +69,6 @@ import {
   terminalNeedsRoute,
 } from "./OpenTerminalDialog";
 import type { CardChip, CardPresentation, CardTone } from "./presentation";
-import { agyGatewayFromSettings, agyModelIds } from "./forms/AgyGatewayFields";
 import { appHas } from "@/config/appSpecs";
 
 const copilotPlan = (data: unknown) => (data as CopilotQuota).plan;
@@ -89,7 +88,7 @@ interface ProviderCardProps {
   isCurrent: boolean;
   onEdit: (provider: Provider) => void;
   onDelete: (provider: Provider) => void;
-  onConfigureUsage: (provider: Provider) => void;
+  onConfigureUsage?: (provider: Provider) => void;
   onOpenWebsite: (url: string) => void;
   onDuplicate?: (provider: Provider) => void;
   onTest?: (provider: Provider) => void;
@@ -200,31 +199,6 @@ function extractCopilotSummary(provider: Provider): string | null {
   return model || baseUrl || null;
 }
 
-/**
- * Antigravity 卡片直接显示模型，省得进编辑才知道。Key 卡写的是网关：显示网关的默认模型
- * （多个时带 +N），没填模型 ID 时 agy 向地址取列表，返回 null 让副标题回落成地址。旧卡
- * `config.model.name` / `GEMINI_MODEL` 里的显示名网关不认，只对官方登录卡有意义。
- */
-function extractAgyModel(provider: Provider): string | null {
-  const config = provider.settingsConfig as Record<string, any>;
-  const apiKey = config?.env?.GEMINI_API_KEY;
-  if (
-    !isOfficialProvider(provider, "agy") &&
-    typeof apiKey === "string" &&
-    apiKey.trim()
-  ) {
-    const ids = agyModelIds(agyGatewayFromSettings(config));
-    if (ids.length === 0) return null;
-    return ids.length > 1 ? `${ids[0]} +${ids.length - 1}` : ids[0];
-  }
-  const model = config?.config?.model?.name;
-  if (typeof model === "string" && model.trim()) return model.trim();
-  const envModel = config?.env?.GEMINI_MODEL;
-  return typeof envModel === "string" && envModel.trim()
-    ? envModel.trim()
-    : null;
-}
-
 const extractApiUrl = (provider: Provider, fallbackText: string) => {
   if (provider.notes?.trim()) {
     return provider.notes.trim();
@@ -285,13 +259,8 @@ export function ProviderCard({
     return extractApiUrl(provider, fallbackUrlText);
   }, [provider, fallbackUrlText]);
 
-  const agyModel = useMemo(
-    () =>
-      appId === "agy"
-        ? extractAgyModel(provider)
-        : appId === "copilot"
-          ? extractCopilotSummary(provider)
-          : null,
+  const copilotSummary = useMemo(
+    () => (appId === "copilot" ? extractCopilotSummary(provider) : null),
     [appId, provider],
   );
 
@@ -320,17 +289,22 @@ export function ProviderCard({
           PROVIDER_TYPES.XAI_OAUTH,
         )?.trim() || null
       : null;
+  // Antigravity 官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度（同托盘）
+  const agyOfficialDefaultsOn =
+    appId === "agy" && isOfficial && !provider.meta?.usage_script;
   // 绑了账号的官方卡（Codex / Claude / Grok）默认查额度，和 Kimi、agy 的账号卡一样（同托盘）
   const usageEnabled =
     provider.meta?.usage_script?.enabled ??
     (isBoundCodexOfficial ||
       Boolean(claudeBoundAccountId) ||
-      Boolean(grokBoundAccountId));
+      Boolean(grokBoundAccountId) ||
+      agyOfficialDefaultsOn);
   const supportsOfficialSubscription =
     isOfficial && appHas(appId, "officialSubscription");
   const isOfficialSubscriptionUsage =
+    agyOfficialDefaultsOn ||
     provider.meta?.usage_script?.templateType ===
-    TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
+      TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
   const officialSubscriptionEnabled =
     supportsOfficialSubscription && usageEnabled && isOfficialSubscriptionUsage;
   // 没绑账号的 Claude 官方卡用 Claude Code 的默认登录：开了额度查询时，地址后面跟默认登录的套餐
@@ -532,6 +506,7 @@ export function ProviderCard({
   );
   return (
     <div
+      data-tour="provider-card"
       className={cn(
         "group relative rounded-panel border transition-[border-color,box-shadow,background-color] duration-150",
         presentation.tone
@@ -637,14 +612,13 @@ export function ProviderCard({
           ) : canShowAgyAccount ? (
             <AgyOfficialSubtitle
               boundAccountId={agyBoundAccountId}
-              agyModel={agyModel}
               planSuffix={planSuffix("-ms-0.5")}
               fallback={oauthSubtitle}
             />
-          ) : agyModel ? (
+          ) : copilotSummary ? (
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
-              <span className="min-w-0 truncate" title={agyModel}>
-                {agyModel}
+              <span className="min-w-0 truncate" title={copilotSummary}>
+                {copilotSummary}
               </span>
               {planSuffix("-ms-0.5")}
             </div>
@@ -654,8 +628,8 @@ export function ProviderCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-3">
-          {/* 额度列 136 宽，带重置倒计时时 194 宽（见 QuotaLines） */}
-          <div className="max-w-[208px] text-end">
+          {/* 额度列宽度随密度变化（见 QuotaLines 与 --w-quota-*） */}
+          <div className="max-w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+20px)] text-end">
             <div className="flex items-center justify-end gap-1">
               {copilotCliQuotaEnabled ? (
                 <CopilotCliQuotaFooter
@@ -786,7 +760,7 @@ export function ProviderCard({
               // CodeBuddy 的卡片 ID 就是 models.json 里的模型 id（发给上游的模型名），副本只能换一个
               // 不存在的 id 且编辑时改不了；官方登录卡另建即可，所以 CodeBuddy 不提供复制
               onDuplicate &&
-              !(appId === "kimi" && isOfficial) &&
+              !((appId === "kimi" || appId === "qoder") && isOfficial) &&
               appId !== "codebuddy"
                 ? () => onDuplicate(provider)
                 : undefined
@@ -805,7 +779,9 @@ export function ProviderCard({
               (isCodexOauth && !isBoundCodexOfficial) ||
               (isXaiOauth && !grokBoundAccountId)
                 ? undefined
-                : () => onConfigureUsage(provider)
+                : onConfigureUsage
+                  ? () => onConfigureUsage(provider)
+                  : undefined
             }
             onOpenTerminal={
               onOpenTerminal && terminalAvailable(provider, appId, isCurrent)

@@ -55,19 +55,20 @@ export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
 > = {
   "@ai-sdk/openai-compatible": [
     {
-      id: "MiniMax-M3.1-Flash",
-      name: "MiniMax M3.1 Flash",
+      id: "MiniMax-M4",
+      name: "MiniMax M4",
       contextLimit: 1000000,
       outputLimit: 131072,
       modalities: { input: ["text", "image"], output: ["text"] },
       variants: MINIMAX_M31_VARIANTS,
     },
     {
-      id: "MiniMax-M3",
-      name: "MiniMax M3",
+      id: "MiniMax-M3.1-Flash",
+      name: "MiniMax M3.1 Flash",
       contextLimit: 1000000,
       outputLimit: 131072,
       modalities: { input: ["text", "image"], output: ["text"] },
+      variants: MINIMAX_M31_VARIANTS,
     },
     {
       id: "glm-5.1",
@@ -620,18 +621,19 @@ const streamLakeModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const miniMaxModels = (): OpenCodeProviderConfig["models"] => ({
+  "MiniMax-M4": {
+    name: "MiniMax M4",
+    reasoning: true,
+    limit: { context: 1000000, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+    variants: MINIMAX_M31_VARIANTS,
+  },
   "MiniMax-M3.1-Flash": {
     name: "MiniMax M3.1 Flash",
     reasoning: true,
     limit: { context: 1000000, output: 131072 },
     modalities: { input: ["text", "image"], output: ["text"] },
     variants: MINIMAX_M31_VARIANTS,
-  },
-  "MiniMax-M3": {
-    name: "MiniMax M3",
-    reasoning: true,
-    limit: { context: 1000000, output: 131072 },
-    modalities: { input: ["text", "image"], output: ["text"] },
   },
 });
 
@@ -1213,8 +1215,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     name: "SudoCode.chat",
     family: "sudocode",
     websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
     settingsConfig: {
       npm: "@ai-sdk/openai",
       name: "SudoCode.chat",
@@ -1503,13 +1504,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "88API",
       options: {
-        baseURL: "https://api.88api.ai/v1",
+        baseURL: "https://api.88api.net/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -3320,13 +3321,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    name: "TeleAI",
+    name: "XingChenAGI",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
-      name: "TeleAI",
+      name: "XingChenAGI",
       options: {
         baseURL: "https://api-maas.teleai.com.cn/v1",
         apiKey: "",
@@ -3340,7 +3341,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
     templateValues: {
       baseURL: {
         label: "Base URL",

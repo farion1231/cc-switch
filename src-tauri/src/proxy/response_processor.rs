@@ -768,6 +768,7 @@ pub(crate) fn create_usage_collector(
     let stream_parser = parser_config.stream_parser;
     let model_extractor = parser_config.model_extractor;
     let session_id = ctx.session_id.clone();
+    let usage_request_id = ctx.usage_request_id.clone();
 
     Some(SseUsageCollector::new(
         start_time,
@@ -782,6 +783,7 @@ pub(crate) fn create_usage_collector(
                 let session_id = session_id.clone();
                 let request_model = request_model.clone();
                 let outbound_model = fallback_model.clone();
+                let usage_request_id = usage_request_id.clone();
 
                 tokio::spawn(async move {
                     log_usage_internal(
@@ -798,6 +800,7 @@ pub(crate) fn create_usage_collector(
                         true, // is_streaming
                         status_code,
                         Some(session_id),
+                        usage_request_id,
                     )
                     .await;
                 });
@@ -809,6 +812,7 @@ pub(crate) fn create_usage_collector(
                 let session_id = session_id.clone();
                 let request_model = request_model.clone();
                 let outbound_model = fallback_model.clone();
+                let usage_request_id = usage_request_id.clone();
 
                 tokio::spawn(async move {
                     log_usage_internal(
@@ -825,6 +829,7 @@ pub(crate) fn create_usage_collector(
                         true, // is_streaming
                         status_code,
                         Some(session_id),
+                        usage_request_id,
                     )
                     .await;
                 });
@@ -864,6 +869,7 @@ fn spawn_log_usage(
         .unwrap_or_else(|| ctx.request_model.clone());
     let latency_ms = ctx.latency_ms();
     let session_id = ctx.session_id.clone();
+    let usage_request_id = ctx.usage_request_id.clone();
 
     tokio::spawn(async move {
         log_usage_internal(
@@ -880,6 +886,7 @@ fn spawn_log_usage(
             is_streaming,
             status_code,
             Some(session_id),
+            usage_request_id,
         )
         .await;
     });
@@ -914,11 +921,23 @@ async fn log_usage_internal(
     is_streaming: bool,
     status_code: u16,
     session_id: Option<String>,
+    request_id: Option<String>,
 ) {
     use super::usage::logger::UsageLogger;
 
-    let dedup_scope = super::usage::parser::dedup_scope_for_app(app_type, provider_id);
-    let request_id = usage.dedup_request_id(dedup_scope);
+    // Antigravity 的会话日志导入也记这些请求（`agy:<会话>:<步骤>`）。代理这一份只在能用同一个
+    // ID 时记（genai 请求的 `labels`，见 `handle_agy`）：同 ID 的两份以代理为准，后到的一方
+    // 跳过或替换。openai 请求没有会话标识，对不上，记了就是两遍，成功请求留给会话导入。没有
+    // Token 的也不记：记下这个 ID，会话导入就会跳过这一步，把会话里的用量丢掉。
+    let request_id = if app_type == crate::app_config::AppType::Agy.as_str() {
+        match request_id {
+            Some(id) if usage.has_billable_tokens() => id,
+            _ => return,
+        }
+    } else {
+        let dedup_scope = super::usage::parser::dedup_scope_for_app(app_type, provider_id);
+        request_id.unwrap_or_else(|| usage.dedup_request_id(dedup_scope))
+    };
 
     log::debug!(
         "[{app_type}] 记录请求日志: id={request_id}, provider={provider_id}, model={model}, streaming={is_streaming}, status={status_code}, latency_ms={latency_ms}, first_token_ms={first_token_ms:?}, session={}, input={}, output={}, cache_read={}, cache_creation={}",
@@ -1632,6 +1651,7 @@ mod tests {
                 index == 1,
                 200,
                 None,
+                None,
             )
             .await;
         }
@@ -2328,6 +2348,7 @@ mod tests {
             false,
             200,
             None,
+            None,
         )
         .await;
 
@@ -2347,6 +2368,52 @@ mod tests {
             Decimal::from_str(&total_cost).unwrap(),
             Decimal::from_str("1").unwrap()
         );
+        Ok(())
+    }
+
+    /// Antigravity 只记能和会话日志对上 ID 的成功请求（genai 的 `labels`），而且要有 Token；
+    /// 别的留给会话导入，免得记两遍或把会话里的那一步挡掉。
+    #[tokio::test]
+    async fn agy_usage_is_logged_only_under_the_session_log_id() -> Result<(), AppError> {
+        let db = Arc::new(Database::memory()?);
+        let state = build_state(db.clone());
+        let usage = TokenUsage {
+            input_tokens: 10,
+            output_tokens: 2,
+            ..Default::default()
+        };
+        for (id, usage) in [
+            (None, usage.clone()),
+            (Some("agy:s:2"), TokenUsage::default()),
+            (Some("agy:s:4"), usage),
+        ] {
+            log_usage_internal(
+                &state,
+                "packy",
+                rust_decimal::Decimal::ONE,
+                "agy",
+                "gemini-4-argon",
+                "gemini-4-argon",
+                "gemini-4-argon",
+                usage,
+                10,
+                None,
+                true,
+                200,
+                Some("session".into()),
+                id.map(str::to_string),
+            )
+            .await;
+        }
+        let conn = crate::database::lock_conn!(db.conn);
+        let ids: Vec<String> = conn
+            .prepare("SELECT request_id FROM proxy_request_logs")
+            .and_then(|mut stmt| {
+                stmt.query_map([], |row| row.get(0))?
+                    .collect::<Result<_, _>>()
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        assert_eq!(ids, ["agy:s:4"]);
         Ok(())
     }
 
@@ -2396,6 +2463,7 @@ mod tests {
             None,
             false,
             200,
+            None,
             None,
         )
         .await;
@@ -2493,6 +2561,7 @@ mod tests {
                 None,
                 false,
                 200,
+                None,
                 None,
             )
             .await;

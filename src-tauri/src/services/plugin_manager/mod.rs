@@ -324,7 +324,15 @@ fn cli_context(app: PluginApp) -> (Vec<(&'static str, String)>, PathBuf) {
             let env = vec![("PI_CODING_AGENT_DIR", dir.to_string_lossy().into_owned())];
             (dir, env)
         }
-        PluginApp::Agy => (crate::agy_config::agy_dir(), Vec::new()),
+        PluginApp::Agy => {
+            // 目录单独交给启动器转换为 --gemini_dir，不经过插件参数的安全字面量校验。
+            let root = crate::agy_config::agy_root_dir();
+            let env = vec![(
+                crate::commands::AGY_CONFIG_DIR_ENV,
+                root.to_string_lossy().into_owned(),
+            )];
+            (crate::agy_config::agy_dir(), env)
+        }
     };
     // CC Switch 启动时给自己设了 RUST_BACKTRACE=1（panic_hook），子进程会继承：Codex 这类
     // Rust 写的 CLI 一报错就把整段堆栈打进 stderr，进而塞满失败提示。这里显式关掉。
@@ -2013,6 +2021,79 @@ enabled = false
                     "{app:?} must set {key}=0"
                 );
             }
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn agy_plugin_command_uses_the_configured_root() {
+        let home = HomeGuard::new();
+        let root = home.0.path().join("custom 'gemini' root");
+        let mut settings = crate::settings::get_settings();
+        settings.agy_config_dir = Some(root.join("antigravity-cli").to_string_lossy().into_owned());
+        crate::settings::update_settings(settings).unwrap();
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::write(root.join("config/plugins.json"), "fixture-plugins").unwrap();
+        // CLI 数据目录可能被链接到别处，不能从其 cwd 的 `..` 推导配置根目录。
+        #[cfg(unix)]
+        {
+            let external = home.0.path().join("external-cli-data");
+            std::fs::create_dir_all(&external).unwrap();
+            std::os::unix::fs::symlink(external, root.join("antigravity-cli")).unwrap();
+        }
+
+        let (env, _) = cli_context(PluginApp::Agy);
+        let directory = env
+            .iter()
+            .find(|(key, _)| *key == crate::commands::AGY_CONFIG_DIR_ENV)
+            .expect("plugin CLI must receive the same root as configuration writes")
+            .1
+            .as_str();
+        assert_eq!(Path::new(directory), root);
+        assert_eq!(
+            std::fs::read_to_string(Path::new(directory).join("config/plugins.json")).unwrap(),
+            "fixture-plugins"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let bin = home.0.path().join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            let agy = bin.join("agy");
+            // Exercise discovery and the real process runner without using the
+            // installed CLI or touching the user's plugin registry.
+            std::fs::write(
+                &agy,
+                r##"#!/bin/sh
+case "$1" in
+    --gemini_dir=*) root=${1#--gemini_dir=} ;;
+    *) exit 11 ;;
+esac
+shift
+[ "$#" = 3 ] && [ "$1" = plugin ] && [ "$2" = list ] && [ "$3" = --json ] || exit 12
+exec /bin/cat "$root/config/plugins.json"
+"##,
+            )
+            .unwrap();
+            std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            )))
+            .unwrap();
+            let _env = crate::test_support::EnvVars::new()
+                .set("SHELL", "/bin/sh")
+                .set("PATH", path);
+
+            let out = run_cli(
+                PluginApp::Agy,
+                &["plugin", "list", "--json"],
+                Duration::from_secs(10),
+            )
+            .unwrap();
+            assert!(out.success, "{}", out.stderr);
+            assert_eq!(out.stdout, "fixture-plugins");
         }
     }
 

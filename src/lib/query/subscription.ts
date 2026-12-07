@@ -12,10 +12,11 @@ import { authApi } from "@/lib/api";
 import type { AppId } from "@/lib/api/types";
 import type { ProviderMeta } from "@/types";
 import type {
+  AgyAccountQuota,
   ClaudeAccountPlan,
   SubscriptionQuota,
 } from "@/types/subscription";
-import type { ManagedAuthStatus } from "@/lib/api/auth";
+import type { ManagedAuthProvider, ManagedAuthStatus } from "@/lib/api/auth";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { PROVIDER_TYPES } from "@/config/constants";
 import { appHas } from "@/config/appSpecs";
@@ -92,8 +93,14 @@ export async function invalidateAgyQuotaCaches(
  * Refresh the actual agy login and every Antigravity quota: only the account agy is
  * signed in with can be queried, so a switch changes which one shows live numbers.
  */
-export async function invalidateAgyLoginCaches(queryClient: QueryClient) {
-  await resetAgyNotFoundQuotas(queryClient);
+export async function invalidateAgyLoginCaches(
+  queryClient: QueryClient,
+  options?: { awaitQuota?: boolean },
+) {
+  const awaitQuota = options?.awaitQuota ?? true;
+  if (awaitQuota) {
+    await resetAgyNotFoundQuotas(queryClient);
+  }
   // 先刷新当前登录号，再按最新的当前号失效额度缓存。
   await queryClient.invalidateQueries({
     queryKey: agyAuthStatusQuery.queryKey,
@@ -105,35 +112,172 @@ export async function invalidateAgyLoginCaches(queryClient: QueryClient) {
     statusState && !statusState.isInvalidated
       ? (statusState.data?.default_account_id ?? null)
       : undefined;
-  await invalidateAgyQuotaCaches(queryClient, currentAccountId);
+  const quotaInvalidation = invalidateAgyQuotaCaches(
+    queryClient,
+    currentAccountId,
+  );
+  if (awaitQuota) {
+    await quotaInvalidation;
+  } else {
+    void quotaInvalidation.catch(() => undefined);
+  }
+}
+
+const inFlightAgyFocusStatusSync = new WeakMap<QueryClient, Promise<void>>();
+
+/**
+ * 窗口重新聚焦时同步 Antigravity 登录状态；同一 QueryClient 并发聚焦（如多张绑号卡各自订阅）
+ * 共享本次状态检查并在检查完成后立即释放锁，避免卡在后续 7–30 秒额度重查期间而吞掉下一次聚焦切换。
+ * 若用户在外部终端换了号，同步清理旧的 not_found 并失效额度缓存。
+ */
+export async function syncAgyLoginOnWindowFocus(queryClient: QueryClient) {
+  const inFlight = inFlightAgyFocusStatusSync.get(queryClient);
+  if (inFlight) {
+    await inFlight;
+    return;
+  }
+
+  let shouldInvalidateQuotas = false;
+  let nextAccountId: string | null = null;
+  const statusSync = (async () => {
+    const previous = queryClient.getQueryData<ManagedAuthStatus>(
+      agyAuthStatusQuery.queryKey,
+    );
+    await queryClient.invalidateQueries({
+      queryKey: agyAuthStatusQuery.queryKey,
+    });
+    const nextState = queryClient.getQueryState<ManagedAuthStatus>(
+      agyAuthStatusQuery.queryKey,
+    );
+    if (
+      previous !== undefined &&
+      nextState &&
+      !nextState.isInvalidated &&
+      nextState.data !== undefined &&
+      previous.default_account_id !== nextState.data.default_account_id
+    ) {
+      shouldInvalidateQuotas = true;
+      nextAccountId = nextState.data.default_account_id ?? null;
+    }
+  })().finally(() => {
+    if (inFlightAgyFocusStatusSync.get(queryClient) === statusSync) {
+      inFlightAgyFocusStatusSync.delete(queryClient);
+    }
+  });
+
+  inFlightAgyFocusStatusSync.set(queryClient, statusSync);
+  await statusSync;
+
+  if (shouldInvalidateQuotas) {
+    await invalidateAgyQuotaCaches(queryClient, nextAccountId);
+  }
+}
+
+/** Refresh Claude official auth accounts, default plan, and Claude quota caches. */
+export async function invalidateClaudeOfficialLoginCaches(
+  queryClient: QueryClient,
+) {
+  void queryClient
+    .invalidateQueries({
+      queryKey: subscriptionKeys.quota("claude"),
+    })
+    .catch(() => undefined);
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: managedAuthStatusQueryKey("claude_official"),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: ["claude_official", "default_plan"],
+    }),
+  ]);
 }
 
 /**
- * 窗口重新聚焦时同步 Antigravity 登录状态；若用户在外部终端换了号，
- * 同步清理旧的 not_found 并失效额度缓存。
+ * Refresh shared quota / default-plan caches when an Auth Center account is
+ * removed, logged out, or switched as default.
  */
-export async function syncAgyLoginOnWindowFocus(queryClient: QueryClient) {
-  const previous = queryClient.getQueryData<ManagedAuthStatus>(
-    agyAuthStatusQuery.queryKey,
-  );
-  await queryClient.invalidateQueries({
-    queryKey: agyAuthStatusQuery.queryKey,
-  });
-  const nextState = queryClient.getQueryState<ManagedAuthStatus>(
-    agyAuthStatusQuery.queryKey,
-  );
-  if (
-    previous !== undefined &&
-    nextState &&
-    !nextState.isInvalidated &&
-    nextState.data !== undefined &&
-    previous.default_account_id !== nextState.data.default_account_id
-  ) {
-    await invalidateAgyQuotaCaches(
-      queryClient,
-      nextState.data.default_account_id ?? null,
+export async function invalidateManagedAuthQuotaCaches(
+  queryClient: QueryClient,
+  authProvider: ManagedAuthProvider,
+  options?: { accountId?: string; allAccounts?: boolean },
+) {
+  const statusKeys: Array<readonly unknown[]> = [];
+  const quotaKeys: Array<readonly unknown[]> = [];
+  const accountId = options?.accountId?.trim();
+  const allAccounts = options?.allAccounts === true;
+
+  if (authProvider === "agy_oauth") {
+    const resetKeys: Array<readonly unknown[]> = [
+      subscriptionKeys.quota("agy"),
+    ];
+    if (allAccounts) {
+      resetKeys.push(["agy_oauth", "quota"], ["agy_oauth", "last_quota"]);
+    } else if (accountId) {
+      resetKeys.push(
+        ["agy_oauth", "quota", accountId],
+        ["agy_oauth", "last_quota", accountId],
+      );
+    }
+    void Promise.all(
+      resetKeys.map((queryKey) =>
+        queryClient.resetQueries({ queryKey }).catch(() => undefined),
+      ),
     );
+    if (allAccounts) {
+      await queryClient.invalidateQueries({
+        queryKey: agyAuthStatusQuery.queryKey,
+      });
+    } else {
+      await invalidateAgyLoginCaches(queryClient);
+    }
+    return;
   }
+
+  if (authProvider === "codex_oauth") {
+    quotaKeys.push(["codex_oauth", "quota", "default"]);
+    if (allAccounts) {
+      quotaKeys.push(["codex_oauth", "quota"]);
+    } else if (accountId) {
+      quotaKeys.push(["codex_oauth", "quota", accountId]);
+    }
+  } else if (authProvider === "github_copilot") {
+    quotaKeys.push(["copilot", "quota", "default"]);
+    if (allAccounts) {
+      quotaKeys.push(["copilot", "quota"]);
+    } else if (accountId) {
+      quotaKeys.push(["copilot", "quota", accountId]);
+    }
+  } else if (authProvider === "xai_oauth") {
+    quotaKeys.push(["xai_oauth", "quota", "default"]);
+    if (allAccounts) {
+      quotaKeys.push(["xai_oauth", "quota"]);
+    } else if (accountId) {
+      quotaKeys.push(["xai_oauth", "quota", accountId]);
+    }
+  } else if (authProvider === "claude_official") {
+    statusKeys.push(["claude_official", "default_plan"]);
+    quotaKeys.push(subscriptionKeys.quota("claude"));
+    if (allAccounts) {
+      quotaKeys.push(["claude_official", "quota"]);
+    } else if (accountId) {
+      quotaKeys.push(["claude_official", "quota", accountId]);
+    }
+  } else if (authProvider === "codebuddy_oauth") {
+    if (allAccounts) {
+      quotaKeys.push(["codebuddy_oauth", "quota"]);
+    } else if (accountId) {
+      quotaKeys.push(["codebuddy_oauth", "quota", accountId]);
+    }
+  }
+
+  void Promise.all(
+    quotaKeys.map((queryKey) =>
+      queryClient.resetQueries({ queryKey }).catch(() => undefined),
+    ),
+  );
+  await Promise.all(
+    statusKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+  );
 }
 
 /**
@@ -179,17 +323,20 @@ const QUERY_REJECTED_PLACEHOLDER: SubscriptionQuota = {
  * `scopeKey` 标识查询身份（appId / 绑定的账号 id）：身份变化时丢弃旧快照，
  * 避免用上一个账号的额度掩盖新账号的瞬时失败。
  */
-function useQuotaKeepLastGood(
-  query: UseQueryResult<SubscriptionQuota>,
+function useQuotaKeepLastGood<T extends SubscriptionQuota>(
+  query: UseQueryResult<T>,
   scopeKey: string,
   policy: QuotaPolicy,
 ) {
   const lastGoodRef = useRef<{
     key: string;
-    snap: LastGoodSnapshot<SubscriptionQuota> | null;
+    snap: LastGoodSnapshot<T> | null;
   }>({ key: scopeKey, snap: null });
   if (lastGoodRef.current.key !== scopeKey) {
     lastGoodRef.current = { key: scopeKey, snap: null };
+  }
+  if (query.data === undefined && query.dataUpdatedAt === 0 && !query.isError) {
+    lastGoodRef.current.snap = null;
   }
   const { data, lastGood } = resolveDisplayUsage(
     query.data,
@@ -206,10 +353,10 @@ function useQuotaKeepLastGood(
     data:
       data ??
       (query.isError
-        ? {
+        ? ({
             ...QUERY_REJECTED_PLACEHOLDER,
             error: extractErrorMessage(query.error) || null,
-          }
+          } as T)
         : undefined),
   };
 }
@@ -358,6 +505,13 @@ export function useXaiOauthQuotaByAccountId(
   return useQuotaKeepLastGood(query, accountId ?? "default", policy);
 }
 
+let agyForceRefreshEpoch = 0;
+
+/** 授权中心「全部刷新」时调用：让下一次 Antigravity 额度重查跳过后端短时缓存。 */
+export function markAgyQuotaForceRefresh() {
+  agyForceRefreshEpoch += 1;
+}
+
 /**
  * Antigravity 账号的剩余额度（按账号 ID）。agy 当前登着的号问 agy 的 `/usage`，
  * 别的号返回切走前最后一次查到的（没有时为 not_found）。
@@ -372,11 +526,19 @@ export function useAgyAccountQuota(
     autoQuery = false,
     autoQueryIntervalMinutes = 5,
   } = options;
+  const force = useRef(false);
+  const seenForceEpoch = useRef(agyForceRefreshEpoch);
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
-  const query = useQuery({
+  const query = useQuery<AgyAccountQuota>({
     queryKey: ["agy_oauth", "quota", accountId],
-    queryFn: () => subscriptionApi.getAgyAccountQuota(accountId),
+    queryFn: () => {
+      const skipCache =
+        force.current || seenForceEpoch.current !== agyForceRefreshEpoch;
+      force.current = false;
+      seenForceEpoch.current = agyForceRefreshEpoch;
+      return subscriptionApi.getAgyAccountQuota(accountId, skipCache);
+    },
     enabled: autoAllowed && enabled,
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     // 缓存里如果是之前作为非当前号拿到的 not_found，成为当前号重新挂载时立刻重查，不等 5 分钟。
@@ -388,7 +550,16 @@ export function useAgyAccountQuota(
     retry: false,
   });
 
-  return useQuotaKeepLastGood(query, accountId, policy);
+  const keepLastGood = useQuotaKeepLastGood(query, accountId, policy);
+  const refetch: typeof query.refetch = (refetchOptions) => {
+    force.current = true;
+    return query.refetch(refetchOptions);
+  };
+
+  return {
+    ...keepLastGood,
+    refetch,
+  };
 }
 
 /**

@@ -19,37 +19,27 @@ function useResolvedAgyAccount(boundAccountId: string | null) {
   return { account };
 }
 
-/** Antigravity 官方卡副标题（账号邮箱 + 当前模型 + 套餐），未查到账号且无模型时回落默认副标题。 */
+/** Antigravity 官方卡副标题（账号邮箱 + 套餐），和 Claude / Codex 的绑号卡一样；未查到账号时回落默认副标题。 */
 export function AgyOfficialSubtitle({
   boundAccountId,
-  agyModel,
   planSuffix,
   fallback,
 }: {
   boundAccountId: string | null;
-  agyModel: string | null;
   planSuffix: ReactNode;
   fallback: ReactNode;
 }) {
   const { account } = useResolvedAgyAccount(boundAccountId);
 
-  if (!account && !agyModel) {
+  if (!account) {
     return fallback;
   }
 
   return (
     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
-      {account && (
-        <span className="min-w-0 truncate" title={account.login}>
-          {account.login}
-        </span>
-      )}
-      {account && agyModel && <span aria-hidden="true">·</span>}
-      {agyModel && (
-        <span className="min-w-0 truncate" title={agyModel}>
-          {agyModel}
-        </span>
-      )}
+      <span className="min-w-0 truncate" title={account.login}>
+        {account.login}
+      </span>
       {planSuffix}
     </div>
   );

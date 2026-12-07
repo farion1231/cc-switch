@@ -242,12 +242,12 @@ const qwenAiPlatformModels = (): HermesModel[] => [
 ];
 
 const miniMaxModels = (): HermesModel[] => [
+  { id: "MiniMax-M4", name: "MiniMax M4", supports_vision: true },
   {
     id: "MiniMax-M3.1-Flash",
     name: "MiniMax M3.1 Flash",
     supports_vision: true,
   },
-  { id: "MiniMax-M3", name: "MiniMax M3" },
 ];
 
 export const hermesProviderPresets: HermesProviderPreset[] = [
@@ -668,8 +668,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     name: "SudoCode.chat",
     family: "sudocode",
     websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
     settingsConfig: {
       name: "sudocode",
       base_url: "https://api.sudocode.chat/v1",
@@ -846,11 +845,11 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       name: "88api",
-      base_url: "https://api.88api.ai",
+      base_url: "https://api.88api.net",
       api_key: "",
       api_mode: "anthropic_messages",
       models: packyCodeModels(),
@@ -2358,12 +2357,12 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
   },
   {
-    name: "TeleAI",
+    name: "XingChenAGI",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
     settingsConfig: {
-      name: "teleai",
+      name: "xingchenagi",
       base_url: "https://api-maas.teleai.com.cn/v1",
       api_key: "",
       api_mode: "chat_completions",
@@ -2376,9 +2375,9 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       ],
     },
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
     suggestedDefaults: {
-      model: { default: "Xing4.1-Preview", provider: "teleai" },
+      model: { default: "Xing4.1-Preview", provider: "xingchenagi" },
     },
   },
   {
@@ -2395,15 +2394,15 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: miniMaxModels(),
-      // M3.1 can't disable thinking; Hermes' title request sends reasoning_effort:none
-      title_generation_model: "MiniMax-M3",
+      // Title generation uses the small model
+      title_generation_model: "MiniMax-M3.1-Flash",
     },
     category: "cn_official",
     theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },
     icon: "minimax",
     iconColor: "#FF6B6B",
     suggestedDefaults: {
-      model: { default: "MiniMax-M3.1-Flash", provider: "cc-switch-minimax" },
+      model: { default: "MiniMax-M4", provider: "cc-switch-minimax" },
     },
   },
   {
@@ -2419,8 +2418,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: miniMaxModels(),
-      // M3.1 can't disable thinking; Hermes' title request sends reasoning_effort:none
-      title_generation_model: "MiniMax-M3",
+      // Title generation uses the small model
+      title_generation_model: "MiniMax-M3.1-Flash",
     },
     category: "cn_official",
     theme: { backgroundColor: "#f64551", textColor: "#FFFFFF" },
@@ -2428,7 +2427,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     iconColor: "#FF6B6B",
     suggestedDefaults: {
       model: {
-        default: "MiniMax-M3.1-Flash",
+        default: "MiniMax-M4",
         provider: "cc-switch-minimax-en",
       },
     },

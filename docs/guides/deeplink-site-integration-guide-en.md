@@ -92,7 +92,7 @@ The only required items are `app`, `name`, the endpoint and the key (the last tw
 | `claude` | Claude Code | `anthropic` | All four | `{"env": {...}}`, all variables in `env` are kept |
 | `codex` | Codex | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic` | All or part of a `config.toml`, see below |
 | `gemini` | Gemini CLI | `gemini_native` | Only `gemini_native` | The three keys `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` and `GEMINI_MODEL`; anything else is ignored |
-| `agy` | Antigravity CLI | `gemini_native` | Only `gemini_native` | Flat Gemini environment keys or `{env, config:{model:{name}}}`; URL parameters take precedence, then `config.model.name` over `GEMINI_MODEL`; other native options are ignored |
+| `agy` | Antigravity CLI | `gemini_native` | `gemini_native`, `openai_chat` (needs an endpoint) | Flat Gemini environment keys or `{env, config:{model:{name}}}`; URL parameters take precedence, then `config.model.name` over `GEMINI_MODEL`; other native options are ignored |
 | `grokbuild` | Grok Build | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic` | One `[model."<name>"]` table, see below |
 | `opencode` | OpenCode | `openai_chat` | All four | Only the endpoint and key |
 | `openclaw` | OpenClaw | `openai_chat` | All four | Only the endpoint and key |
@@ -105,6 +105,7 @@ Deep link import of providers is not yet supported for Claude Desktop or MiniMax
 
 - **Claude Code, Codex, Grok Build**: these three clients only speak their own native format (Anthropic for Claude Code, Responses for the other two). With a non-native format, the imported card carries a "Needs routing" tag, and when the user switches to it, local routing has to be on so CC Switch can convert the request format.
 - **OpenCode, OpenClaw, Hermes, Pi**: these clients support several formats themselves. CC Switch maps `apiFormat` to the protocol field in their config (`npm` for OpenCode, `api` for OpenClaw / Pi, `api_mode` for Hermes), and the client calls your API in that format directly, without local routing.
+- **Antigravity CLI**: `apiFormat` sets the protocol of its Enterprise Gateway: `gemini_native` is the native Gemini API, `openai_chat` is Chat Completions, and agy calls your API in that format directly. `model` goes into the gateway's model list as agy's default model. The endpoint may include `/v1` or `/v1beta` or not; CC Switch strips it when writing.
 
 Write the endpoint following the convention of the chosen format: for the Anthropic format in Claude Code, leave out `/v1` (e.g. `https://api.example.com`); the two OpenAI formats usually include `/v1`. For OpenCode, OpenClaw, Hermes and Pi, the endpoint is the base URL of each one's SDK, and they don't build paths the same way: for the same Anthropic format, the OpenCode endpoint in CC Switch's built-in presets includes `/v1`, while Hermes and Pi don't. Generate a separate link for each app, and use the endpoint form you have actually tested to work in that app.
 

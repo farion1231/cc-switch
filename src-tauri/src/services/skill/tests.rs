@@ -4856,3 +4856,48 @@ fn junction_fallback_is_treated_as_a_managed_link() {
     write_skill(&percent_source, "percent");
     assert!(SkillService::create_junction(&percent_source, &app_dir.join("%PATH%")).is_err());
 }
+
+#[test]
+#[serial_test::serial]
+fn agy_skills_dir_honors_override_dir() {
+    let dir = tempdir().expect("tempdir");
+    let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+    let custom_root = dir.path().join("custom-gemini");
+    let prev = crate::settings::get_settings();
+    let mut next = prev.clone();
+    next.agy_config_dir = Some(custom_root.to_string_lossy().into_owned());
+    crate::settings::update_settings(next).expect("save override");
+
+    let resolved = SkillService::get_app_skills_dir(&AppType::Agy).expect("resolve agy skills dir");
+    assert_eq!(resolved, custom_root.join("config").join("skills"));
+
+    crate::settings::update_settings(prev).expect("restore settings");
+}
+
+#[cfg(unix)]
+#[test]
+fn update_skips_external_pi_symlink_instead_of_failing() {
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("source");
+    let external = temp.path().join("agents-skills").join("test-skill");
+    let destination = temp.path().join("pi-skills").join("test-skill");
+    write_skill(&source, "managed");
+    write_skill(&external, "external");
+    fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&external, &destination).unwrap();
+
+    let pi =
+        SkillService::inspect_update_destination(&AppType::Pi, &source, &destination, "test-skill")
+            .expect("Pi conflict is skipped, not fatal");
+    assert!(pi.is_none());
+    // 外部软链原样保留
+    assert_eq!(fs::read_link(&destination).unwrap(), external);
+
+    assert!(SkillService::inspect_update_destination(
+        &AppType::Mcode,
+        &source,
+        &destination,
+        "test-skill",
+    )
+    .is_err());
+}

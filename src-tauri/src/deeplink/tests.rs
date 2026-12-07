@@ -1444,15 +1444,17 @@ fn agy_deeplink_provider_config_precedence_and_validation() {
     assert_eq!(merged.model.as_deref(), Some("native-model"));
     assert_eq!(merged.api_key.as_deref(), Some("fixture"));
     let provider = build_provider_from_request(&AppType::Agy, &merged).unwrap();
+    // 模型写进网关选项（表单保存的形状），不写官方卡才用的 config.model.name
     assert_eq!(
-        provider.settings_config["config"]["model"]["name"],
-        "native-model"
+        provider.settings_config["gateway"],
+        json!({"models": ["native-model"], "defaultModel": "native-model"})
     );
+    assert!(provider.settings_config.get("config").is_none());
     assert!(provider.settings_config["env"]
         .get("NODE_OPTIONS")
         .is_none());
-    assert!(provider.settings_config["config"]
-        .get("unrelated")
+    assert!(provider.settings_config["env"]
+        .get("GEMINI_MODEL")
         .is_none());
 
     let explicit = parse_deeplink_url(&format!(
@@ -1464,12 +1466,31 @@ fn agy_deeplink_provider_config_precedence_and_validation() {
     assert_eq!(merged.api_key.as_deref(), Some("url-key"));
     assert_eq!(merged.endpoint.as_deref(), Some("https://explicit.example"));
 
-    for format in ["anthropic", "openai_chat", "openai_responses"] {
+    for format in ["anthropic", "openai_responses"] {
         assert!(parse_deeplink_url(&format!(
             "ccswitch://v1/import?resource=provider&app=agy&name=Test&apiFormat={format}"
         ))
         .is_err());
     }
+
+    // openai_chat → OpenAI 协议的网关；必须带地址（Google 的默认地址不是 Chat Completions）
+    let openai = parse_deeplink_url(
+        "ccswitch://v1/import?resource=provider&app=agy&name=Test&endpoint=https://relay.example/v1&apiKey=fixture&model=deepseek-chat&apiFormat=openai_chat",
+    )
+    .unwrap();
+    let provider = build_provider_from_request(&AppType::Agy, &openai).unwrap();
+    assert_eq!(
+        provider.settings_config["gateway"],
+        json!({"wireProtocol": "openai", "models": ["deepseek-chat"], "defaultModel": "deepseek-chat"})
+    );
+    let projection = crate::live::project::agy::AgyProjection::of(&provider.settings_config, false);
+    assert_eq!(projection.wire_protocol(), Some("openai"));
+    assert_eq!(projection.top["gateway"]["url"], "https://relay.example");
+    let no_endpoint = parse_deeplink_url(
+        "ccswitch://v1/import?resource=provider&app=agy&name=Test&apiKey=fixture&apiFormat=openai_chat",
+    )
+    .unwrap();
+    assert!(build_provider_from_request(&AppType::Agy, &no_endpoint).is_err());
 
     // 扁平 env 允许；非对象 env 拒绝
     for (cfg, valid) in [
@@ -1569,6 +1590,7 @@ fn agy_deeplink_enabled_key_provider_becomes_the_gateway() {
             .unwrap();
     assert_eq!(live["gateway"]["url"], "https://relay.example");
     assert_eq!(live["gateway"]["apiKey"], "fixture");
+    assert_eq!(live["models"]["defaultModelId"], "link-model");
     assert!(!crate::agy_config::settings_path().exists());
     assert!(!crate::config::get_home_dir().join(".gemini/.env").exists());
     let row = state

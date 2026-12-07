@@ -142,6 +142,13 @@ pub async fn get_config_status(
                 .to_string_lossy()
                 .into_owned(),
         }),
+        AppType::Qoder => {
+            let directory = crate::qoder_config::data_dir(crate::qoder_config::current_edition());
+            Ok(ConfigStatus {
+                exists: directory.join("settings.json").exists(),
+                path: directory.to_string_lossy().into_owned(),
+            })
+        }
         AppType::ZCode => {
             let provider_config = crate::zcode_config::get_zcode_provider_config_path();
             Ok(ConfigStatus {
@@ -162,7 +169,17 @@ pub async fn get_agy_desktop_status() -> Result<crate::agy_config::AgyDesktopSta
 }
 
 #[tauri::command]
-pub async fn get_config_dir(app: String) -> Result<String, String> {
+pub async fn get_config_dir(
+    app: String,
+    qoder_edition: Option<crate::qoder_config::QoderEdition>,
+) -> Result<String, String> {
+    if app == "qoder" {
+        if let Some(edition) = qoder_edition {
+            return Ok(crate::qoder_config::data_dir(edition)
+                .to_string_lossy()
+                .into_owned());
+        }
+    }
     Ok(app_config_dir(&app)?.to_string_lossy().to_string())
 }
 
@@ -190,6 +207,7 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
         AppType::WorkBuddy => crate::workbuddy_config::data_dir(),
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
+        AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
     };
 
     Ok(dir)
@@ -270,4 +288,51 @@ pub async fn reveal_app_log_file() -> Result<bool, String> {
     tauri_plugin_opener::reveal_item_in_dir(&target).map_err(|e| format!("打开文件夹失败: {e}"))?;
 
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::get_config_dir;
+    use crate::{qoder_config::QoderEdition, test_support::TestHome};
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn qoder_directory_query_can_target_an_unsaved_edition() {
+        let home = TestHome::new();
+        let global = home
+            .path()
+            .join("qoder-global")
+            .to_string_lossy()
+            .into_owned();
+        let cn = home.path().join("qoder-cn").to_string_lossy().into_owned();
+        let mut settings = crate::settings::get_settings();
+        settings.qoder_edition = Some(QoderEdition::Global);
+        settings.qoder_config_dir = Some(global.clone());
+        settings.qoder_cn_config_dir = Some(cn.clone());
+        crate::settings::update_settings(settings).unwrap();
+
+        for (requested, expected) in [
+            (Some(QoderEdition::Cn), &cn),
+            (Some(QoderEdition::Global), &global),
+            (None, &global),
+        ] {
+            assert_eq!(
+                get_config_dir("qoder".into(), requested).await.unwrap(),
+                *expected
+            );
+        }
+        assert_eq!(crate::qoder_config::current_edition(), QoderEdition::Global);
+
+        let mut settings = crate::settings::get_settings();
+        settings.qoder_edition = Some(QoderEdition::Cn);
+        crate::settings::update_settings(settings).unwrap();
+        assert_eq!(get_config_dir("qoder".into(), None).await.unwrap(), cn);
+        assert_eq!(
+            get_config_dir("qoder".into(), Some(QoderEdition::Global))
+                .await
+                .unwrap(),
+            global
+        );
+        assert_eq!(crate::qoder_config::current_edition(), QoderEdition::Cn);
+    }
 }

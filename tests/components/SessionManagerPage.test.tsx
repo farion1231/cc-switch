@@ -607,8 +607,8 @@ describe("SessionManagerPage", () => {
     await openAppMenu();
     const menu = await screen.findByRole("menu");
     const items = within(menu).getAllByRole("menuitemradio");
-    // 全部应用 + 17 个来源，按会话数从多到少
-    expect(items).toHaveLength(18);
+    // 全部应用 + 18 个来源，按会话数从多到少
+    expect(items).toHaveLength(19);
     expect(items[0]).toHaveTextContent("全部应用5");
     expect(items[1]).toHaveTextContent("Codex3");
     expect(items[items.length - 1]).toHaveTextContent("无会话");
@@ -647,6 +647,7 @@ describe("SessionManagerPage", () => {
         workbuddy: false,
         codebuddy: false,
         zcode: false,
+        qoder: false,
       },
     });
     renderPage("codex");
@@ -907,6 +908,65 @@ describe("SessionManagerPage", () => {
       screen.getByRole("button", { name: "删除 3 个会话…" }),
     ).toBeEnabled();
     deleteMany.mockRestore();
+  });
+
+  it("scopes search, selection and delete confirmation to the Codex archive status", async () => {
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView ??= vi.fn();
+    const bodyHit = vi.spyOn(sessionsApi, "searchContent").mockResolvedValue({
+      hits: [
+        {
+          providerId: "codex",
+          sourcePath: "/mock/codex/session-1.jsonl",
+          matchCount: 1,
+          snippets: [
+            { messageIndex: 0, text: "archived_sessions", highlights: [] },
+          ],
+        },
+      ],
+      status: { running: false, processed: 3, total: 3 },
+    });
+    try {
+      renderPage("codex");
+      await screen.findByText("Alpha Session");
+      fireEvent.click(
+        screen.getAllByRole("checkbox", { name: "选择 Alpha Session" })[0],
+      );
+      const filter = screen.getByRole("combobox", { name: "归档状态" });
+      await userEvent.click(filter);
+      await userEvent.click(
+        await screen.findByRole("option", { name: "未归档" }),
+      );
+      expect(screen.queryByText("Gamma Session")).not.toBeInTheDocument();
+      expect(screen.getByText("已选 1 个会话")).toBeInTheDocument();
+      await userEvent.click(filter);
+      await userEvent.click(
+        await screen.findByRole("option", { name: "已归档" }),
+      );
+      expect(screen.getByText("还没有选择会话")).toBeInTheDocument();
+      fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+        target: { value: "archived_sessions" },
+      });
+      await waitFor(() => expect(bodyHit).toHaveBeenCalled());
+      await screen.findByText("匹配 1 个会话");
+      expect(
+        within(sessionList()).queryByText("Alpha Session"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(sessionList()).getByText("Gamma Session"),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "全选匹配结果" }));
+      fireEvent.click(screen.getByRole("button", { name: "删除 1 个会话…" }));
+      const dialog = within(await screen.findByRole("alertdialog"));
+      expect(
+        dialog.getByText("archived_sessions").parentElement,
+      ).toHaveTextContent("已归档 · archived_sessions · 已选 1 个会话");
+      expect(dialog.getByRole("heading")).toHaveTextContent("Gamma Session");
+    } finally {
+      bodyHit.mockRestore();
+      if (!scrollIntoView)
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
   });
 
   it("drops hidden selections from the count and keeps search usable while selecting", async () => {
