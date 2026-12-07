@@ -1,4 +1,25 @@
 {
+  "codexTakeover": {
+    "title": "Codex oturumu yer tutucu bir API anahtarıyla ezildi",
+    "titleDeclared": "Codex, kartta tanımlı API anahtarını kullanıyor",
+    "titleCandidate": "Codex bir API anahtarıyla oturum açmış",
+    "recoverable": "Bu cihazda geri yüklenebilecek bir ChatGPT oturumu var (oturum deposunda {{stash}}, yönetilen hesap {{managed}}). Geri yükleme onu Codex'e geri yazar; yapılmazsa mevcut API anahtarıyla istekler büyük olasılıkla başarısız olmaya devam eder.",
+    "signInAgain": "Bu cihazda otomatik geri yüklenebilecek bir oturum yok. Codex'te yeniden oturum açın veya bir kez resmi hesapla oturum açıp geri dönün."
+  },
+  "codexRestore": {
+    "open": "Kaydedilmiş ChatGPT oturumunu geri yükle",
+    "title": "Kaydedilmiş ChatGPT oturumunu geri yükle",
+    "description": "Kaydedilmiş bir hesap seçin. Geri yükleme, mevcut API anahtarı oturumunu değiştirir ve o anahtarı bu cihazda saklar.",
+    "managedWarning": "Yönetilen bir hesap, geri yükleme tamamlanmasa bile kimlik doğrulama hizmetine bağlanıp refresh token'ını güncelleyebilir.",
+    "loading": "İşleniyor…",
+    "success": "Oturum geri yüklendi. Hesabın süresi dolduysa Codex yine de yeniden oturum açmanızı isteyebilir.",
+    "empty": "Kaydedilmiş ChatGPT oturumu yok.",
+    "unavailable": "Süresi dolmuş veya süresi bilinmiyor; yeniden oturum açın",
+    "managedSource": "CC Switch hesabı",
+    "reauth": "Bu hesabı kullanmak için yeniden oturum açın",
+    "close": "Kapat",
+    "confirm": "Seçili oturumu geri yükle"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code, Codex ve Gemini CLI için Hepsi Bir Arada Asistan"

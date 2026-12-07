@@ -95,6 +95,7 @@ pub use prompt::Prompt;
 pub use provider::{Provider, ProviderMeta};
 #[doc(hidden)]
 pub use services::provider::claude_direct::settle_claude_tombstones;
+pub use services::provider::codex_recovery;
 pub use services::{
     profile::{ProfilePayload, ProfileScope, ProfileService, NO_ACTIVE_PROMPT},
     provider::{
@@ -1668,6 +1669,10 @@ pub fn run() {
             commands::get_subscription_quota,
             commands::get_codex_oauth_quota,
             commands::get_codex_oauth_models,
+            commands::codex_takeover_status,
+            commands::preview_codex_login_restore,
+            commands::restore_codex_login,
+            commands::restore_codex_managed_login,
             commands::get_xai_oauth_models,
             commands::get_xai_oauth_quota,
             commands::get_coding_plan_quota,

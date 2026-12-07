@@ -1,4 +1,25 @@
 {
+  "codexTakeover": {
+    "title": "Codex 的登录态被占位 API Key 覆盖了",
+    "titleDeclared": "Codex 当前用的是卡片里声明的 API Key",
+    "titleCandidate": "Codex 当前是 API Key 登录",
+    "recoverable": "本机存有可还原的 ChatGPT 登录（登录暂存 {{stash}} 个 / 托管账号 {{managed}} 个）。恢复会把登录写回 Codex；不恢复的话，Codex 用当前的 API Key 请求很可能继续失败。",
+    "signInAgain": "本机没有可自动还原的登录。请在 Codex 里重新登录，或先用官方账号登录一次再切回来。"
+  },
+  "codexRestore": {
+    "open": "恢复已保存的 ChatGPT 登录",
+    "title": "恢复已保存的 ChatGPT 登录",
+    "description": "选择一个已保存的账号。恢复会替换当前的 API Key 登录，并把那份 Key 保存在本机。",
+    "managedWarning": "托管账号可能联系认证服务并更新它的 refresh token，即使恢复最终没有完成。",
+    "loading": "处理中…",
+    "success": "登录已恢复。如果账号已过期，Codex 可能仍会要求你重新登录。",
+    "empty": "没有可用的已保存 ChatGPT 登录。",
+    "unavailable": "已过期或无法判断有效期，请重新登录",
+    "managedSource": "CC Switch 账号",
+    "reauth": "请重新登录后再使用该账号",
+    "close": "关闭",
+    "confirm": "恢复选中的登录"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code / Codex / Gemini CLI 全方位辅助工具"

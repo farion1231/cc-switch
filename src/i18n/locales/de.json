@@ -1,4 +1,25 @@
 {
+  "codexTakeover": {
+    "title": "Die Codex-Anmeldung wurde durch einen Platzhalter-API-Key überschrieben",
+    "titleDeclared": "Codex verwendet den in der Karte deklarierten API-Key",
+    "titleCandidate": "Codex ist mit einem API-Key angemeldet",
+    "recoverable": "Auf diesem Gerät liegt eine wiederherstellbare ChatGPT-Anmeldung ({{stash}} im Anmelde-Zwischenspeicher, {{managed}} verwaltete Konten). Die Wiederherstellung schreibt sie zurück nach Codex; ohne sie schlagen Anfragen mit dem aktuellen API-Key wahrscheinlich weiter fehl.",
+    "signInAgain": "Auf diesem Gerät gibt es keine automatisch wiederherstellbare Anmeldung. Melde dich in Codex erneut an oder melde dich einmal mit einem offiziellen Konto an und wechsle zurück."
+  },
+  "codexRestore": {
+    "open": "Gespeicherte ChatGPT-Anmeldung wiederherstellen",
+    "title": "Gespeicherte ChatGPT-Anmeldung wiederherstellen",
+    "description": "Wähle ein gespeichertes Konto. Die Wiederherstellung ersetzt die aktuelle API-Key-Anmeldung und speichert diesen Schlüssel auf diesem Gerät.",
+    "managedWarning": "Ein verwaltetes Konto kann den Authentifizierungsdienst kontaktieren und sein Refresh-Token aktualisieren, auch wenn die Wiederherstellung nicht abgeschlossen wird.",
+    "loading": "Wird verarbeitet…",
+    "success": "Anmeldung wiederhergestellt. Falls das Konto abgelaufen ist, kann Codex trotzdem eine erneute Anmeldung verlangen.",
+    "empty": "Keine gespeicherten ChatGPT-Anmeldungen verfügbar.",
+    "unavailable": "Abgelaufen oder Ablauf unbekannt; bitte erneut anmelden",
+    "managedSource": "CC-Switch-Konto",
+    "reauth": "Erneut anmelden, um dieses Konto zu verwenden",
+    "close": "Schließen",
+    "confirm": "Ausgewählte Anmeldung wiederherstellen"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Der All-in-One-Assistent für Claude Code, Codex & Gemini CLI"
