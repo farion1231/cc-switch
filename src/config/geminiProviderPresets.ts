@@ -1,4 +1,5 @@
 import type { ProviderCategory } from "@/types";
+import type { AgyPresetModel } from "./agyPresetModels";
 import type { PresetFamilyFields } from "./presetFamilies";
 
 /**
@@ -27,6 +28,12 @@ export interface GeminiProviderPreset extends PresetFamilyFields {
   primePartner?: boolean; // 旧版的置顶合作伙伴标记；v7 起界面不再读取，新预设不写
   partnerPromotionKey?: string;
   endpointCandidates?: string[];
+  /**
+   * Antigravity 专用的模型表（Gemini CLI 不读），第一个是默认模型。写了以后 agy 只显示这几个，
+   * 不再向上游取列表，所以只填这家公开资料里有、走 Gemini 原生协议、并且同一个 Key 分组
+   * 都能用的型号（2026-12-07 逐家核对，没写出处的取自 `/api/pricing` 或模型广场）；只有一个型号或 ID 带 `google/` 前缀的不填。
+   */
+  agyModels?: AgyPresetModel[];
   theme?: GeminiPresetTheme;
   // 图标配置
   icon?: string; // 图标名称
@@ -65,6 +72,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://www.packyapi.ai",
     model: "gemini-3.8-flash",
+    // gemini 分组有这三个；Argon 只在 gemini-slb 分组（2026-12-07 定价接口）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "PackyCode",
     category: "third_party",
     isPartner: true,
@@ -90,6 +99,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://apinebula.ai",
     model: "gemini-3.8-flash",
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "APINebula",
     category: "third_party",
     isPartner: true,
@@ -215,6 +225,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://runapi.host",
     model: "gemini-3.8-flash",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "RunAPI",
     category: "aggregator",
     isPartner: true,
@@ -234,6 +250,13 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.openmodel.ai",
     model: "gemini-4-argon",
+    // api.openmodel.ai/web/v1/models（2026-12-07）
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "OpenModel",
     category: "aggregator",
     isPartner: true,
@@ -254,6 +277,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://grooroute.pro",
     model: "gemini-3.8-flash",
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "GrooRoute Pro",
     category: "aggregator",
     isPartner: true,
@@ -276,6 +300,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.buytoken.work",
     model: "gemini-3.8-flash",
+    // 官网价目：Hydrogen、Neon 在同一个分组，Carbon 要单独分组的 Key（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon"],
     description: "BuyToken",
     category: "aggregator",
     isPartner: true,
@@ -338,6 +364,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://sudocode.us",
     model: "gemini-3.8-flash",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "SudoCode.us",
     category: "third_party",
     isPartner: true,
@@ -356,6 +388,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.aigocode.dev",
     model: "gemini-3.8-flash",
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "AIGoCode",
     category: "third_party",
     isPartner: true,
@@ -402,6 +435,13 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.aicoding.inc",
     model: "gemini-3.8-flash",
+    // aicoding.inc/api/v1/models（2026-12-07）
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "AICoding",
     category: "third_party",
     isPartner: true,
@@ -422,6 +462,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://subrouter.ai/v1beta",
     model: "gemini-3.8-flash",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "SubRouter",
     category: "aggregator",
     isPartner: true,
@@ -433,8 +479,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     name: "OspreyAI",
     websiteUrl: "https://open.ospreyai.cn",
     apiKeyUrl: "https://open.ospreyai.cn",
-    // open.ospreyai.cn/api/pricing（2026-10-31）：只有 gemini-4-argon 带 gemini 端点类型，
-    // gemini-3.5-flash / 3.1-pro-preview 只标 openai，走不了原生 /v1beta
+    // open.ospreyai.cn/api/pricing（2026-12-07）：在售的 Gemini 型号都带 gemini 端点类型
     settingsConfig: {
       env: {
         GOOGLE_GEMINI_BASE_URL: "https://open.ospreyai.cn",
@@ -444,6 +489,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://open.ospreyai.cn",
     model: "gemini-4-argon",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "OspreyAI",
     category: "aggregator",
     isPartner: true,
@@ -463,6 +514,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.88api.net",
     model: "gemini-3.8-flash",
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "88API",
     category: "aggregator",
     isPartner: true,
@@ -483,6 +535,13 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.apikey.fan",
     model: "gemini-3.8-flash",
+    // apikey.fan/api/v1/pricing/groups：特价渠道分组四个都有，企业版分组没有 Argon（2026-12-07）
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "APIKEY.FUN",
     category: "third_party",
     isPartner: true,
@@ -507,6 +566,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://9527.codes",
     model: "gemini-3.8-flash",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "9527CODE",
     category: "aggregator",
     isPartner: true,
@@ -534,6 +599,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.teamorouter.com",
     model: "gemini-3.8-flash",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "TeamoRouter",
     category: "aggregator",
     isPartner: true,
@@ -656,6 +727,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://soleapi.com",
     model: "gemini-3.8-flash",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "SoleAPI",
     category: "aggregator",
     isPartner: true,
@@ -677,6 +754,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://www.micuapi.ai",
     model: "gemini-3.8-flash",
+    // docs.micuapi.ai/ai/antigravity-macos.md：vip_3_anti 分组，教程就用这三个型号（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "Micu",
     category: "aggregator",
     isPartner: true,
@@ -697,6 +776,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.cubence.com",
     model: "gemini-3.8-flash",
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "Cubence",
     category: "third_party",
     isPartner: true,
@@ -722,6 +802,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://cn.crazyrouter.com",
     model: "gemini-3.8-flash",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "CrazyRouter",
     category: "third_party",
     isPartner: true,
@@ -764,6 +850,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://apicdn.xycai.us",
     model: "gemini-3.8-flash",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "XycAi",
     category: "aggregator",
     isPartner: true,
@@ -788,6 +880,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://modelflare.dev",
     model: "gemini-3.8-flash",
+    // Neon 只标了 openai 端点，走不了原生协议（2026-12-07 定价接口）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"],
     description: "Modelflare",
     category: "aggregator",
     isPartner: true,
@@ -809,6 +903,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://alltokens.cc",
     model: "gemini-3.8-flash",
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "AllTokens",
     category: "aggregator",
     isPartner: true,
@@ -832,6 +927,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://alltokens.si",
     model: "gemini-3.8-flash-high",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "AllTokens SI",
     category: "aggregator",
     isPartner: true,
@@ -853,6 +954,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.apione.ai",
     model: "gemini-3.8-flash",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "APIONE",
     category: "aggregator",
     isPartner: true,
@@ -874,6 +981,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://www.fastaitoken.com",
     model: "gemini-3.8-flash",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "FastAIToken",
     category: "aggregator",
     isPartner: true,
@@ -895,6 +1008,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.tu-zi.com",
     model: "gemini-3.8-flash",
+    // Hydrogen 只标了 OpenAI 端点，走不了原生协议（2026-12-07 定价接口）
+    agyModels: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-argon"],
     description: "Tu-zi",
     category: "aggregator",
     endpointCandidates: [
@@ -934,6 +1049,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://e-flowcode.cc",
     model: "gemini-3.8-flash",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "E-FlowCode",
     category: "third_party",
     endpointCandidates: ["https://e-flowcode.cc"],
@@ -1004,6 +1125,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.aicodewith.ai/gemini_cli",
     model: "gemini-4-argon",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "AICodeWith",
     category: "aggregator",
     endpointCandidates: ["https://api.aicodewith.ai/gemini_cli"],
@@ -1022,6 +1149,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://ai.soruxgpt.com",
     model: "gemini-4-argon",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "SoruxGPT",
     category: "aggregator",
     endpointCandidates: [
@@ -1045,6 +1178,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.ikuncode.ai",
     model: "gemini-4-argon",
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "IKunCode",
     category: "aggregator",
     endpointCandidates: ["https://api.ikuncode.ai", "https://api.ikuncode.cc"],
@@ -1062,6 +1201,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://www.runtoken.ai",
     model: "gemini-4-argon",
+    // 模型列表要登录，型号取自 /api/status 的上线公告，没提 Argon（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "RunToken",
     category: "aggregator",
     endpointCandidates: ["https://www.runtoken.ai", "https://fast.runtoken.ai"],
@@ -1080,6 +1221,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://app.yylx.io",
     model: "gemini-3.8-flash",
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "YYLX",
     category: "aggregator",
     endpointCandidates: [
@@ -1101,6 +1243,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://tokenflux.com",
     model: "gemini-3.8-flash",
+    // tokenflux.com/api/v1/marketplace/models（2026-12-07）
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "TokenFlux",
     category: "aggregator",
     endpointCandidates: ["https://tokenflux.com", "https://tokenflux.dev"],
@@ -1118,6 +1262,13 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://api.aicoming.top",
     model: "gemini-4-argon",
+    // aicoming.top/api/v1/models（2026-12-07）
+    agyModels: [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-argon",
+    ],
     description: "AIComing",
     category: "aggregator",
     icon: "aicoming",
