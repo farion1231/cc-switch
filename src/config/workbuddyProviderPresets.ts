@@ -181,7 +181,7 @@ export function chatCompletionsUrl(baseUrl: string): string {
 }
 
 // Pi 里走 Responses、但同一地址也支持 Chat Completions 的预设，按预设名登记：
-// - FastAIToken：docs.fastaitoken.com/docs/api-manual 的 Chat Completions 示例就是 gpt-6.1-sol
+// - FastAIToken：GPT 走 Chat Completions 见 docs.fastaitoken.com/docs/api-manual 的示例
 const CHAT_COMPLETIONS_CAPABLE_PRESETS = new Set(["FastAIToken"]);
 
 // 复用 Pi 预设的端点与模型元数据。只取 OpenAI Chat Completions 协议的预设和上面登记的，其余跳过；

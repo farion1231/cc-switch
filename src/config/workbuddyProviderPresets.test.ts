@@ -44,7 +44,7 @@ describe("workbuddyProviderPresets", () => {
       "https://www.fastaitoken.com/v1/chat/completions",
     );
     expect(preset.settingsConfig.models.map((model) => model.id)).toEqual([
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ]);
     expect(preset.partnerPromotionKey).toBe("fastaitoken");
   });
