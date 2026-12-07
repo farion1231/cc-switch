@@ -1064,6 +1064,13 @@
       "showProviderSearchDescription": "공급자 페이지 상단에 검색 버튼을 표시합니다. 이름, 메모, 웹사이트 또는 API 주소로 검색할 수 있습니다. 꺼도 ⌘F / Ctrl+F로 검색을 열 수 있습니다."
     },
     "terminal": {
+      "notDetected": "감지되지 않음",
+      "unknown": "미확인",
+      "showAll": "지원하는 모든 터미널 표시",
+      "refresh": "다시 검색",
+      "detecting": "터미널 검색 중…",
+      "preferredMissing": "이 터미널을 찾을 수 없습니다. 다른 터미널을 선택하거나 다시 검색하세요.",
+      "detectionFailed": "설치된 터미널을 확인할 수 없습니다. 다시 시도하거나 직접 선택하세요.",
       "title": "선호하는 터미널",
       "description": "터미널 버튼을 클릭할 때 사용할 터미널 앱을 선택하세요",
       "options": {

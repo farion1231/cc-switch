@@ -1371,7 +1371,7 @@ fn find_macos_otty_cli() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_otty_cli_candidates() -> Vec<std::path::PathBuf> {
+pub(super) fn macos_otty_cli_candidates() -> Vec<std::path::PathBuf> {
     let mut candidates = vec![std::path::PathBuf::from(
         "/Applications/Otty.app/Contents/MacOS/otty-cli",
     )];

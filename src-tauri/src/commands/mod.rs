@@ -38,6 +38,7 @@ pub mod skill;
 mod stream_check;
 mod subscription;
 mod sync_support;
+mod terminal_detection;
 mod terminal_launch;
 mod xai_oauth;
 
@@ -92,6 +93,7 @@ pub use settings::*;
 pub use skill::*;
 pub use stream_check::*;
 pub use subscription::*;
+pub use terminal_detection::*;
 pub use terminal_launch::*;
 pub use xai_oauth::*;
 

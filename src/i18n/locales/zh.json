@@ -1064,6 +1064,13 @@
       "showProviderSearchDescription": "在供应商页顶部显示搜索按钮，可按名称、备注、官网和请求地址查找。关掉后仍可用 ⌘F / Ctrl+F 打开搜索"
     },
     "terminal": {
+      "notDetected": "未检测到",
+      "unknown": "未确认",
+      "showAll": "显示全部支持的终端",
+      "refresh": "刷新检测",
+      "detecting": "正在检测终端…",
+      "preferredMissing": "未检测到该终端，请选择其他终端或刷新检测",
+      "detectionFailed": "无法检测已安装的终端，请重试或手动选择",
       "title": "首选终端",
       "description": "选择点击终端按钮时使用的终端应用",
       "options": {

@@ -1064,6 +1064,13 @@
       "showProviderSearchDescription": "Show a search button at the top of the provider page to find providers by name, notes, website, or API address. When hidden, ⌘F / Ctrl+F still opens search"
     },
     "terminal": {
+      "notDetected": "Not detected",
+      "unknown": "Unverified",
+      "showAll": "Show all supported terminals",
+      "refresh": "Refresh detection",
+      "detecting": "Detecting terminals…",
+      "preferredMissing": "This terminal was not detected. Choose another or refresh.",
+      "detectionFailed": "Could not check installed terminals. You can refresh or choose a terminal manually.",
       "title": "Preferred Terminal",
       "description": "Choose which terminal app to use when clicking the terminal button",
       "options": {

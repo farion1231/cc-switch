@@ -1064,6 +1064,13 @@
       "showProviderSearchDescription": "在供應商頁頂部顯示搜尋按鈕，可依名稱、備註、官網和請求位址查找。關閉後仍可用 ⌘F / Ctrl+F 開啟搜尋"
     },
     "terminal": {
+      "notDetected": "未偵測到",
+      "unknown": "未確認",
+      "showAll": "顯示所有支援的終端機",
+      "refresh": "重新偵測",
+      "detecting": "正在偵測終端機…",
+      "preferredMissing": "未偵測到此終端機，請選擇其他終端機或重新偵測",
+      "detectionFailed": "無法偵測已安裝的終端機，請重試或手動選擇",
       "title": "首選終端機",
       "description": "選擇點擊終端機按鈕時使用的終端機應用程式",
       "options": {

@@ -1892,6 +1892,7 @@ pub fn run() {
             commands::list_tool_installations,
             // Provider terminal
             commands::open_provider_terminal,
+            commands::detect_available_terminals,
             // Universal Provider management
             commands::get_universal_providers,
             commands::upsert_universal_provider,

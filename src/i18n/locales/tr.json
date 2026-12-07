@@ -1064,6 +1064,13 @@
       "showProviderSearchDescription": "Sağlayıcıları ada, notlara, web sitesine veya API adresine göre bulmak için sağlayıcı sayfasının üst kısmında bir arama düğmesi gösterin. Gizlendiğinde, ⌘F / Ctrl+F yine de aramayı açar"
     },
     "terminal": {
+      "notDetected": "Algılanmadı",
+      "unknown": "Doğrulanmadı",
+      "showAll": "Desteklenen tüm terminalleri göster",
+      "refresh": "Yeniden algıla",
+      "detecting": "Terminaller algılanıyor…",
+      "preferredMissing": "Bu terminal algılanmadı. Başka bir terminal seçin veya yeniden algılayın.",
+      "detectionFailed": "Yüklü terminaller denetlenemedi. Yeniden deneyin veya elle seçin.",
       "title": "Tercih edilen terminal",
       "description": "Terminal düğmesine tıklandığında hangi terminal uygulamasının kullanılacağını seçin",
       "options": {

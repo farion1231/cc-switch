@@ -1064,6 +1064,13 @@
       "showProviderSearchDescription": "プロバイダー画面の上部に検索ボタンを表示し、名前・メモ・公式サイト・API アドレスで検索できます。非表示にしても ⌘F / Ctrl+F で検索を開けます"
     },
     "terminal": {
+      "notDetected": "未検出",
+      "unknown": "未確認",
+      "showAll": "対応するすべてのターミナルを表示",
+      "refresh": "再検出",
+      "detecting": "ターミナルを検出中…",
+      "preferredMissing": "このターミナルは見つかりません。別のものを選ぶか、再検出してください。",
+      "detectionFailed": "インストール済みターミナルを確認できません。再試行するか、手動で選択してください。",
       "title": "優先ターミナル",
       "description": "ターミナルボタンをクリックした時に使用するターミナルアプリを選択",
       "options": {

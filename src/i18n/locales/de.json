@@ -1064,6 +1064,13 @@
       "showProviderSearchDescription": "Zeigt oben auf der Anbieterseite eine Suchschaltfläche, um Anbieter nach Name, Notizen, Website oder API-Adresse zu finden. Wenn ausgeblendet, öffnet ⌘F / Strg+F weiterhin die Suche"
     },
     "terminal": {
+      "notDetected": "Nicht erkannt",
+      "unknown": "Ungeprüft",
+      "showAll": "Alle unterstützten Terminals anzeigen",
+      "refresh": "Erneut erkennen",
+      "detecting": "Terminals werden erkannt…",
+      "preferredMissing": "Dieses Terminal wurde nicht erkannt. Wählen Sie ein anderes oder starten Sie die Erkennung erneut.",
+      "detectionFailed": "Installierte Terminals konnten nicht geprüft werden. Versuchen Sie es erneut oder wählen Sie manuell.",
       "title": "Bevorzugtes Terminal",
       "description": "Wählen Sie, welche Terminal-App beim Klick auf die Terminal-Schaltfläche verwendet wird",
       "options": {
