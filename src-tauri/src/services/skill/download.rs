@@ -8,6 +8,8 @@ pub(super) struct RepoArchive {
     downloaded_bytes: u64,
 }
 
+pub(super) type ArchiveSymlinks = Vec<(PathBuf, String)>;
+
 impl RepoArchive {
     pub(super) async fn open(file: fs::File) -> Result<Self> {
         tokio::task::spawn_blocking(move || {
@@ -30,22 +32,21 @@ impl RepoArchive {
             })
     }
 
-    pub(super) async fn extract(self) -> Result<(tempfile::TempDir, SubmoduleBudget)> {
-        tokio::task::spawn_blocking(move || {
-            let snapshot = tempfile::tempdir()?;
-            let budget = SubmoduleBudget::default();
-            anyhow::ensure!(
-                budget.charge_download(self.downloaded_bytes),
-                "Archive download budget exceeded"
-            );
-            SkillService::extract_repo_archive_with_budget(
-                self.zip,
-                snapshot.path(),
-                &mut budget.expanded.lock_recover(),
-            )?;
-            Ok((snapshot, budget))
-        })
-        .await?
+    pub(super) fn extract(
+        self,
+        budget: &SubmoduleBudget,
+    ) -> Result<(tempfile::TempDir, ArchiveSymlinks)> {
+        let snapshot = tempfile::tempdir()?;
+        anyhow::ensure!(
+            budget.charge_download(self.downloaded_bytes),
+            "Archive download budget exceeded"
+        );
+        let links = SkillService::extract_repo_entries_with_budget(
+            self.zip,
+            snapshot.path(),
+            &mut budget.expanded.lock_recover(),
+        )?;
+        Ok((snapshot, links))
     }
 }
 
@@ -339,7 +340,18 @@ impl SkillService {
             self.unpack_with_submodules(&resolved, platform, token, archive, revision.as_deref())
                 .await?
         } else {
-            (archive.extract().await?.0, Vec::new())
+            let snapshot = tokio::task::spawn_blocking(move || {
+                let budget = SubmoduleBudget::default();
+                let (snapshot, links) = archive.extract(&budget)?;
+                Self::resolve_symlinks_in_dir(
+                    snapshot.path(),
+                    &links,
+                    &mut budget.expanded.lock_recover(),
+                )?;
+                Ok::<_, anyhow::Error>(snapshot)
+            })
+            .await??;
+            (snapshot, Vec::new())
         };
         Ok((snapshot, branch, mounts))
     }
@@ -855,14 +867,16 @@ impl SkillService {
         archive: zip::ZipArchive<R>,
         dest: &Path,
     ) -> Result<()> {
-        Self::extract_repo_archive_with_budget(archive, dest, &mut 0)
+        let mut bytes = 0;
+        let links = Self::extract_repo_entries_with_budget(archive, dest, &mut bytes)?;
+        Self::resolve_symlinks_in_dir(dest, &links, &mut bytes)
     }
 
-    pub(super) fn extract_repo_archive_with_budget<R: std::io::Read + std::io::Seek>(
+    pub(super) fn extract_repo_entries_with_budget<R: std::io::Read + std::io::Seek>(
         mut archive: zip::ZipArchive<R>,
         dest: &Path,
         total_bytes: &mut u64,
-    ) -> Result<()> {
+    ) -> Result<ArchiveSymlinks> {
         let root_name = if !archive.is_empty() {
             let first_file = archive.by_index(0)?;
             let name = first_file.name();
@@ -929,6 +943,14 @@ impl SkillService {
                     log::warn!("跳过目标不合法的 symlink 条目: {}", file.name());
                     continue;
                 };
+                if let Some(parent) = outpath.parent() {
+                    Self::create_dir_all_within_budget(parent, total_bytes)?;
+                }
+                // Pending paths can span several archives until nested mounts are ready.
+                Self::charge_archive_budget(
+                    total_bytes,
+                    (outpath.as_os_str().len() + std::mem::size_of::<(PathBuf, String)>()) as u64,
+                )?;
                 symlinks.push((outpath, target));
             } else if file.is_dir() {
                 Self::create_dir_all_within_budget(&outpath, total_bytes)?;
@@ -942,10 +964,7 @@ impl SkillService {
             }
         }
 
-        // 第二遍：解析 symlink，将目标内容复制到 symlink 位置
-        Self::resolve_symlinks_in_dir(dest, &symlinks, total_bytes)?;
-
-        Ok(())
+        Ok(symlinks)
     }
 
     /// 与 `copy_dir_recursive` 同语义，但把写出的字节计入归档总预算。

@@ -1,6 +1,6 @@
 //! Materialize Git submodules at the commits recorded by the parent repository.
 
-use super::download::RepoArchive;
+use super::download::{ArchiveSymlinks, RepoArchive};
 use super::submodule_config::ModuleConfig;
 use super::*;
 use futures::{stream, StreamExt, TryStreamExt};
@@ -73,10 +73,13 @@ impl SkillService {
                 (RepoArchive::open(file).await?, revision)
             }
         };
-        let (snapshot, budget) = archive.extract().await?;
+        let budget = Arc::new(SubmoduleBudget::default());
+        let extract_budget = Arc::clone(&budget);
+        let (snapshot, links) =
+            tokio::task::spawn_blocking(move || archive.extract(&extract_budget)).await??;
         let snapshot = Arc::new(snapshot);
         let mounts = self
-            .materialize_submodules(repo, &revision, &snapshot, Arc::new(budget))
+            .materialize_submodules(repo, &revision, &snapshot, budget, links)
             .await?;
         let snapshot = Arc::try_unwrap(snapshot)
             .map_err(|_| anyhow!("Submodule extraction is still active"))?;
@@ -89,24 +92,30 @@ impl SkillService {
         revision: &str,
         snapshot: &Arc<tempfile::TempDir>,
         budget: Arc<SubmoduleBudget>,
+        root_links: ArchiveSymlinks,
     ) -> Result<Vec<SubmoduleMount>> {
         let configured_hosts: HashSet<String> = self
             .repo_token_list()
             .map(|tokens| tokens.hosts.into_iter().collect())
             .unwrap_or_default();
-        let mut pending = vec![PendingRepo {
-            repo: repo.clone(),
-            revision: revision.to_owned(),
-            root: snapshot.path().to_path_buf(),
-            depth: 0,
-            ancestors: vec![Self::module_identity(repo, revision)],
-        }];
+        let mut pending = vec![(
+            PendingRepo {
+                repo: repo.clone(),
+                revision: revision.to_owned(),
+                root: snapshot.path().to_path_buf(),
+                depth: 0,
+                ancestors: vec![Self::module_identity(repo, revision)],
+            },
+            root_links,
+        )];
+        let mut deferred = Vec::new();
         let mut total_modules = 0;
         let mut mounts = Vec::new();
 
-        while let Some(parent) = pending.pop() {
+        while let Some((parent, symlinks)) = pending.pop() {
             let modules_file = parent.root.join(".gitmodules");
             if !modules_file.is_file() {
+                deferred.push((parent.root, symlinks));
                 continue;
             }
             if parent.depth >= MAX_SUBMODULE_DEPTH {
@@ -135,8 +144,27 @@ impl SkillService {
                 return Err(anyhow!("Repository exceeds the Git submodule limit"));
             }
 
+            // A parent archive may link *to* a mount, but its link destinations
+            // must not write over the gitlink or any of its pinned contents.
+            let link_paths: Vec<PathBuf> = symlinks
+                .iter()
+                .map(|(path, _)| {
+                    Ok(PathBuf::from(
+                        path.strip_prefix(&parent.root)?
+                            .to_string_lossy()
+                            .to_lowercase(),
+                    ))
+                })
+                .collect::<Result<_>>()?;
             let mut children = Vec::with_capacity(plans.len());
             for (path, child_repo, child_revision) in plans {
+                let mount = PathBuf::from(path.to_string_lossy().to_lowercase());
+                if link_paths
+                    .iter()
+                    .any(|link| link.starts_with(&mount) || mount.starts_with(link))
+                {
+                    return Err(anyhow!("Git submodule path overlaps an archive symlink"));
+                }
                 let identity = Self::module_identity(&child_repo, &child_revision);
                 if parent.ancestors.contains(&identity) {
                     return Err(anyhow!("Git submodule cycle detected"));
@@ -153,7 +181,8 @@ impl SkillService {
                 });
             }
 
-            let downloaded: Vec<PendingRepo> = stream::iter(children)
+            deferred.push((parent.root, symlinks));
+            let downloaded: Vec<_> = stream::iter(children)
                 .map(|child| {
                     let budget = Arc::clone(&budget);
                     async move {
@@ -174,31 +203,45 @@ impl SkillService {
                         // Keep the parent alive if the async download is cancelled during extraction.
                         let snapshot = Arc::clone(snapshot);
                         let dest = child.root.clone();
-                        tokio::task::spawn_blocking(move || {
+                        let links = tokio::task::spawn_blocking(move || {
                             let _snapshot = snapshot;
-                            Self::extract_repo_archive_with_budget(
+                            Self::extract_repo_entries_with_budget(
                                 Self::open_downloaded_archive(file)?,
                                 &dest,
                                 &mut budget.expanded.lock_recover(),
                             )
                         })
                         .await??;
-                        Ok::<_, anyhow::Error>(child)
+                        Ok::<_, anyhow::Error>((child, links))
                     }
                 })
                 .buffer_unordered(SUBMODULE_DOWNLOAD_CONCURRENCY)
                 .try_collect()
                 .await?;
-            for child in downloaded {
+            for (child, links) in downloaded {
                 mounts.push(SubmoduleMount {
                     root: child.root.clone(),
                     repo: child.repo.clone(),
                     revision: child.revision.clone(),
                     platform: self.known_platform(&child.repo.host),
                 });
-                pending.push(child);
+                pending.push((child, links));
             }
         }
+        // Parents enter the queue before their descendants. Finish child links first
+        // so a parent copying a directory also sees its fully materialized contents.
+        let snapshot = Arc::clone(snapshot);
+        tokio::task::spawn_blocking(move || {
+            let _snapshot = snapshot;
+            let mut expanded = budget.expanded.lock_recover();
+            for (root, links) in deferred.into_iter().rev() {
+                if !links.is_empty() {
+                    Self::resolve_symlinks_in_dir(&root, &links, &mut expanded)?;
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
         Ok(mounts)
     }
 
@@ -649,6 +692,14 @@ mod tests {
     }
 
     fn archive(files: &[(&str, &str)], dirs: &[&str]) -> Vec<u8> {
+        archive_with_links(files, dirs, &[])
+    }
+
+    fn archive_with_links(
+        files: &[(&str, &str)],
+        dirs: &[&str],
+        links: &[(&str, &str)],
+    ) -> Vec<u8> {
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default();
         for dir in dirs {
@@ -658,6 +709,9 @@ mod tests {
             writer.start_file(*name, options).unwrap();
             writer.write_all(content.as_bytes()).unwrap();
         }
+        for (path, target) in links {
+            writer.add_symlink(*path, *target, options).unwrap();
+        }
         writer.finish().unwrap().into_inner()
     }
 
@@ -666,26 +720,33 @@ mod tests {
     async fn submodule_discovery_materializes_the_pinned_skill() {
         let test_home = crate::test_support::TestHome::new();
         let modules = "[submodule \"skills/child\"]\n path = skills/child\n url = ../child.git\n";
-        let parent = archive(
-            &[
-                ("catalog/.gitmodules", modules),
-                ("catalog/skills/local/SKILL.md", "---\nname: local\n---\n"),
-            ],
+        let parent = archive_with_links(
+            &[("catalog/.gitmodules", modules)],
             &["catalog/skills/child/"],
+            &[
+                ("catalog/skills/local/SKILL.md", "../child/local.md"),
+                (
+                    "catalog/skills/local/scripts/helper.txt",
+                    "../../child/scripts/helper.txt",
+                ),
+                ("catalog/skills/local/tools", "../child/scripts"),
+            ],
         );
-        let child = archive(
+        let child = archive_with_links(
             &[
                 (
                     "child/SKILL.md",
                     "---\nname: child\ndescription: pinned\n---\n",
                 ),
                 ("child/scripts/check.txt", "pinned child content"),
+                ("child/local.md", "---\nname: local\n---\n"),
                 (
                     "child/.gitmodules",
                     "[submodule \"shared\"]\n path = scripts/shared\n url = https://gitlab.com/example/helper.git\n",
                 ),
             ],
             &["child/scripts/shared/"],
+            &[("child/scripts/helper.txt", "shared/tool.txt")],
         );
         let helper = archive(&[("helper/tool.txt", "nested submodule content")], &[]);
         let tree = serde_json::json!({"truncated": false, "tree": [
@@ -795,6 +856,16 @@ mod tests {
         );
 
         let db = Arc::new(Database::memory().unwrap());
+        let local = result.skills.iter().find(|s| s.name == "local").unwrap();
+        let local_install = service.install(&db, local, &AppType::Claude).await.unwrap();
+        let local_dir = SkillService::get_installed_skill_dir(&local_install.directory).unwrap();
+        for path in ["scripts/helper.txt", "tools/helper.txt"] {
+            assert_eq!(
+                fs::read_to_string(local_dir.join(path)).unwrap(),
+                "nested submodule content"
+            );
+        }
+        SkillService::uninstall(&db, &local_install.id).unwrap();
         let installed = service
             .install(&db, child_skill, &AppType::Claude)
             .await
@@ -976,6 +1047,52 @@ mod tests {
             SkillService::resolve_discoverable_skill_source_dir(root.path(), &skill),
             Some(root.path().to_path_buf())
         );
+    }
+
+    #[tokio::test]
+    async fn parent_symlink_destinations_cannot_overlap_a_pinned_mount() {
+        let home = tempfile::tempdir().unwrap();
+        let (store, _) = crate::services::skill_repo_tokens::tests::memory_store(home.path());
+        let mut service = SkillService::new().with_repo_tokens(store);
+        let tree_url = format!(
+            "https://api.github.com/repos/example/catalog/git/trees/{PARENT_SHA}?recursive=1"
+        );
+        let tree = serde_json::to_vec(&serde_json::json!({"truncated": false, "tree": [
+            {"path":"tools/child", "mode":"160000", "type":"commit", "sha": CHILD_SHA}
+        ]}))
+        .unwrap();
+        let modules = "[submodule \"child\"]\npath = tools/child\nurl = ../child.git\n";
+        for path in [
+            "catalog/tools",
+            "catalog/tools/child",
+            "catalog/tools/child/script",
+        ] {
+            let parent = archive_with_links(
+                &[("catalog/.gitmodules", modules)],
+                &[],
+                &[(path, ".gitmodules")],
+            );
+            service.submodule_http_fixture = Some(Arc::new(HashMap::from([
+                (
+                    SkillService::build_git_info_refs_url(&repo()).unwrap(),
+                    advertised_main(PARENT_SHA),
+                ),
+                (
+                    format!("https://github.com/example/catalog/archive/{PARENT_SHA}.zip"),
+                    parent,
+                ),
+                (tree_url.clone(), tree.clone()),
+            ])));
+            let error = service
+                .download_repo_bounded(&repo())
+                .await
+                .err()
+                .expect("overlapping symlink destination");
+            assert!(
+                error.to_string().contains("overlaps an archive symlink"),
+                "{path}: {error}"
+            );
+        }
     }
 
     #[tokio::test]
