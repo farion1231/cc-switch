@@ -2171,7 +2171,22 @@ impl RequestForwarder {
                 adapter.transform_request(mapped_body, provider)?
             }
         } else {
-            mapped_body
+            let mut passthrough = mapped_body;
+            // Anthropic 原生格式不做格式转换，但上游只接受 user / assistant：
+            // Claude Code / Desktop 每轮追加的中途 `role: system` 会被严格校验的
+            // 上游直接拒绝（Invalid discriminator value at messages.N.role）。
+            // 这里在透传前补上与原转换分支相同的归一化（#8103）。
+            if adapter.name() == "Claude" {
+                let api_format = resolved_claude_api_format
+                    .as_deref()
+                    .unwrap_or_else(|| super::providers::get_claude_api_format(provider));
+                if !super::providers::claude_api_format_needs_transform(api_format) {
+                    super::providers::transform::demote_mid_conversation_system_messages(
+                        &mut passthrough,
+                    );
+                }
+            }
+            passthrough
         };
 
         // Codex 远程压缩，以及同一线程里别家回合留下的状态（见 `codex_compaction`）。
