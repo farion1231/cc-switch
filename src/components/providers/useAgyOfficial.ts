@@ -50,7 +50,7 @@ export function useAgyAccountSwitch() {
         if (attemptedSwitch) {
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["providers", "agy"] }),
-            invalidateAgyLoginCaches(queryClient),
+            invalidateAgyLoginCaches(queryClient, { awaitQuota: false }),
           ]);
         }
       }

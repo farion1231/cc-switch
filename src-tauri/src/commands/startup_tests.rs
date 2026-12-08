@@ -36,6 +36,10 @@ impl TestHome {
 /// It must yield before the lock is released, including on a single-thread runtime.
 /// The watchdog only prevents a regression from hanging the test process.
 fn while_connection_locked<F: Future>(db: &Arc<Database>, name: &str, command: F) -> F::Output {
+    // Clear the in-memory read cache so consecutive queries (e.g. get_current_provider
+    // followed by get_app_mode) must hit SQLite and block on `db.conn` rather than
+    // racing to completion on a cache hit before the first poll returns.
+    db.read_cache.invalidate_all();
     let (locked_tx, locked_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let db = db.clone();

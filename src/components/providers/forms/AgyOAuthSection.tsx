@@ -174,8 +174,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
           login: account.login,
         }),
       );
-      await refetchStatus();
-      await invalidateAgyLoginCaches(queryClient);
+      await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
     },
     onError: (e) => {
       toast.error(extractErrorMessage(e) || String(e));
