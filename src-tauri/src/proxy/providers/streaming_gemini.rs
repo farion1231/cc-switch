@@ -32,7 +32,7 @@ fn map_finish_reason(reason: Option<&str>, has_tool_use: bool, blocked: bool) ->
     }
 }
 
-fn extract_visible_text(parts: &[Value]) -> String {
+pub(crate) fn extract_visible_text(parts: &[Value]) -> String {
     parts
         .iter()
         .filter(|part| part.get("thought").and_then(|value| value.as_bool()) != Some(true))
@@ -40,7 +40,7 @@ fn extract_visible_text(parts: &[Value]) -> String {
         .collect::<String>()
 }
 
-fn extract_tool_calls(
+pub(crate) fn extract_tool_calls(
     parts: &[Value],
     tool_schema_hints: Option<&AnthropicToolSchemaHints>,
 ) -> Vec<GeminiToolCallMeta> {
@@ -80,7 +80,7 @@ fn extract_tool_calls(
         .collect()
 }
 
-fn extract_text_thought_signature(parts: &[Value]) -> Option<String> {
+pub(crate) fn extract_text_thought_signature(parts: &[Value]) -> Option<String> {
     parts
         .iter()
         .filter(|part| part.get("text").is_some() && part.get("functionCall").is_none())
@@ -93,7 +93,7 @@ fn extract_text_thought_signature(parts: &[Value]) -> Option<String> {
         .map(ToString::to_string)
 }
 
-fn merge_tool_call_snapshots(
+pub(crate) fn merge_tool_call_snapshots(
     tool_call_snapshots: &mut Vec<GeminiToolCallMeta>,
     incoming: Vec<GeminiToolCallMeta>,
 ) {
@@ -191,7 +191,7 @@ fn merge_tool_call_snapshots(
     }
 }
 
-fn build_shadow_assistant_parts(
+pub(crate) fn build_shadow_assistant_parts(
     text: Option<&str>,
     text_thought_signature: Option<&str>,
     tool_calls: &[GeminiToolCallMeta],

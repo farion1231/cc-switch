@@ -2938,7 +2938,11 @@ pub fn chat_error_to_response_error(body: Option<&Value>) -> Value {
         });
     };
 
-    let source = value.get("error").unwrap_or(value);
+    let unwrapped = value
+        .as_array()
+        .and_then(|arr| arr.first())
+        .unwrap_or(value);
+    let source = unwrapped.get("error").unwrap_or(unwrapped);
 
     let message = source
         .get("message")
@@ -2955,6 +2959,7 @@ pub fn chat_error_to_response_error(body: Option<&Value>) -> Value {
 
     let error_type = source
         .get("type")
+        .or_else(|| source.get("status"))
         .and_then(|v| v.as_str())
         .map(ToString::to_string)
         .unwrap_or_else(|| "upstream_error".to_string());
