@@ -180,7 +180,31 @@ impl SkillService {
         if Self::is_repo_root_skill(skill) && root.join("SKILL.md").is_file() {
             return Some(root.to_path_buf());
         }
-        Self::resolve_skill_source_dir(root, &skill.directory)
+        let source = Self::resolve_skill_source_dir(root, &skill.directory)?;
+        // skills.sh supplies a skill ID and the repository homepage, so a matching
+        // directory name alone can identify the wrong skill in a submodule catalog.
+        if source != root
+            && skill.repo_host == GITHUB_HOST
+            && Self::sanitize_install_name(&skill.directory).is_some()
+            && skill.readme_url.as_deref()
+                == Some(Self::skills_sh_repo_homepage(&skill.repo_owner, &skill.repo_name).as_str())
+        {
+            let matches_search_result = |dir: &Path| {
+                Self::read_bounded_skill_metadata(&dir.join("SKILL.md"), &mut 0)
+                    .ok()
+                    .and_then(|metadata| metadata.name)
+                    .is_some_and(|name| {
+                        let name = name.trim();
+                        !name.is_empty()
+                            && (name.eq_ignore_ascii_case(skill.name.trim())
+                                || name.eq_ignore_ascii_case(skill.directory.trim()))
+                    })
+            };
+            if matches_search_result(root) && !matches_search_result(&source) {
+                return Some(root.to_path_buf());
+            }
+        }
+        Some(source)
     }
 
     /// 将 discoverable skill 的目录信息重新解析为解压目录中的真实源目录。

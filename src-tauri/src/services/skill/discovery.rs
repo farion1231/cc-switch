@@ -390,12 +390,7 @@ impl SkillService {
                     platform,
                     &mut skills,
                     |path, directory| {
-                        let content = Self::read_limited_utf8(
-                            &mut fs::File::open(path)?,
-                            MAX_SKILL_MD_BYTES,
-                            &mut scan_bytes,
-                        )?;
-                        let meta = Self::parse_skill_metadata_str(&content);
+                        let meta = Self::read_bounded_skill_metadata(path, &mut scan_bytes)?;
                         Self::charge_metadata_budget(&mut metadata_bytes, &meta, directory)?;
                         Ok(Some(meta))
                     },
@@ -712,6 +707,15 @@ impl SkillService {
         Ok(String::from_utf8(raw)
             .ok()
             .map(|target| target.trim().to_string()))
+    }
+
+    pub(super) fn read_bounded_skill_metadata(
+        path: &Path,
+        scan_bytes: &mut u64,
+    ) -> Result<SkillMetadata> {
+        let content =
+            Self::read_limited_utf8(&mut fs::File::open(path)?, MAX_SKILL_MD_BYTES, scan_bytes)?;
+        Ok(Self::parse_skill_metadata_str(&content))
     }
 
     fn read_limited_utf8<R: std::io::Read>(
