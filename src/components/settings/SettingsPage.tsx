@@ -708,7 +708,7 @@ export function SettingsPage({
       />
       <div
         className={cn(
-          "relative flex min-h-0 flex-1 overflow-hidden",
+          "relative flex min-h-0 flex-1 overflow-clip",
           showAppConfigNav && "app-config-shell",
         )}
       >
