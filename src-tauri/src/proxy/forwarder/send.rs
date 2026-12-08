@@ -76,7 +76,6 @@ impl RequestForwarder {
             // 成功才替换全局客户端；重试也被拒说明与系统代理无关，别的上游的连接池不受影响。
             // 重试用的是候选客户端时，记下它新建时看到的全局代际，成功后据此判断能否替换全局客户端。
             let mut candidate_generation = None;
-            let mut last_error = None;
             let proxy_candidates = if has_explicit_proxy_candidates {
                 upstream_proxy_urls
                     .iter()
@@ -124,10 +123,10 @@ impl RequestForwarder {
                     Err(SendError::Transport(error)) => {
                         let retryable_proxy_failure = error.is_connect();
                         let retry_system_proxy = is_stale_system_proxy_refusal(&error, url);
-                        last_error = Some(map_reqwest_send_error(error));
+                        let mapped_error = map_reqwest_send_error(error);
                         if has_explicit_proxy_candidates {
                             if !retryable_proxy_failure {
-                                break Err(last_error.take().expect("transport error is recorded"));
+                                break Err(mapped_error);
                             }
                             candidate_index += 1;
                             if let Some(Some(next_proxy)) = proxy_candidates.get(candidate_index) {
@@ -135,7 +134,7 @@ impl RequestForwarder {
                                     .map_err(ProxyError::ForwardFailed)?;
                                 continue;
                             }
-                            break Err(last_error.take().expect("transport error is recorded"));
+                            break Err(mapped_error);
                         }
                         // 截止时间已过就不再重试，保留原始连接错误
                         let deadline_passed =
@@ -153,9 +152,7 @@ impl RequestForwarder {
                                 client = fresh;
                                 candidate_generation = Some(seen_generation);
                             }
-                            None => {
-                                break Err(last_error.take().expect("transport error is recorded"))
-                            }
+                            None => break Err(mapped_error),
                         }
                     }
                 }
@@ -179,7 +176,6 @@ impl RequestForwarder {
             } else {
                 vec![None]
             };
-            let mut last_error = None;
             let mut candidate_index = 0usize;
             let result = loop {
                 let Some(proxy_url) = candidates.get(candidate_index) else {
@@ -210,14 +206,13 @@ impl RequestForwarder {
                 match result {
                     Ok(response) => break Ok(response),
                     Err(error) => {
-                        if !is_retryable_proxy_connect_error(&error) {
+                        if is_retryable_proxy_connect_error(&error)
+                            && candidate_index + 1 < candidates.len()
+                        {
+                            candidate_index += 1;
+                        } else {
                             break Err(error);
                         }
-                        last_error = Some(error);
-                        if candidates.len() == 1 {
-                            break Err(last_error.take().expect("proxy error is recorded"));
-                        }
-                        candidate_index += 1;
                     }
                 }
             };
@@ -235,34 +230,6 @@ fn is_retryable_proxy_connect_error(error: &ProxyError) -> bool {
                 || message.contains("proxy connect rejected")
         }
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod proxy_connect_fallback_tests {
-    use super::is_retryable_proxy_connect_error;
-    use crate::proxy::ProxyError;
-
-    #[test]
-    fn retries_only_errors_from_connecting_to_the_explicit_proxy() {
-        for message in [
-            "Proxy TCP connect failed: connection refused",
-            "Proxy TLS handshake failed: invalid certificate",
-            "Proxy CONNECT rejected: HTTP/1.1 403 Forbidden",
-        ] {
-            assert!(is_retryable_proxy_connect_error(
-                &ProxyError::ForwardFailed(message.into())
-            ));
-        }
-
-        for error in [
-            ProxyError::ForwardFailed("TLS handshake failed with upstream".into()),
-            ProxyError::ForwardFailed("Failed to read response body".into()),
-            ProxyError::Timeout("upstream request timed out".into()),
-            ProxyError::AuthError("Proxy authentication required".into()),
-        ] {
-            assert!(!is_retryable_proxy_connect_error(&error));
-        }
     }
 }
 
@@ -298,4 +265,32 @@ pub(super) fn is_stale_system_proxy_refusal(error: &reqwest::Error, url: &str) -
 
     classify_reqwest_error(error) == NetworkErrorKind::Refused
         && !crate::proxy::http_client::is_loopback_url(url)
+}
+
+#[cfg(test)]
+mod proxy_connect_fallback_tests {
+    use super::is_retryable_proxy_connect_error;
+    use crate::proxy::ProxyError;
+
+    #[test]
+    fn retries_only_errors_from_connecting_to_the_explicit_proxy() {
+        for message in [
+            "Proxy TCP connect failed: connection refused",
+            "Proxy TLS handshake failed: invalid certificate",
+            "Proxy CONNECT rejected: HTTP/1.1 403 Forbidden",
+        ] {
+            assert!(is_retryable_proxy_connect_error(
+                &ProxyError::ForwardFailed(message.into())
+            ));
+        }
+
+        for error in [
+            ProxyError::ForwardFailed("TLS handshake failed with upstream".into()),
+            ProxyError::ForwardFailed("Failed to read response body".into()),
+            ProxyError::Timeout("upstream request timed out".into()),
+            ProxyError::AuthError("Proxy authentication required".into()),
+        ] {
+            assert!(!is_retryable_proxy_connect_error(&error));
+        }
+    }
 }

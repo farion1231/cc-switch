@@ -40,7 +40,7 @@ describe("GlobalProxySettings", () => {
     render(<GlobalProxySettings />);
 
     const urlInput = screen.getByPlaceholderText(
-      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+      "http://127.0.0.1:7890; socks5://127.0.0.1:1080",
     );
     // URL 对象会在末尾添加斜杠
     await waitFor(() => expect(urlInput).toHaveValue("http://127.0.0.1:7890/"));
@@ -50,7 +50,7 @@ describe("GlobalProxySettings", () => {
     render(<GlobalProxySettings />);
 
     const urlInput = screen.getByPlaceholderText(
-      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+      "http://127.0.0.1:7890; socks5://127.0.0.1:1080",
     );
 
     fireEvent.change(urlInput, { target: { value: "http://localhost:8080" } });
@@ -67,7 +67,7 @@ describe("GlobalProxySettings", () => {
     render(<GlobalProxySettings />);
 
     const urlInput = screen.getByPlaceholderText(
-      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+      "http://127.0.0.1:7890; socks5://127.0.0.1:1080",
     );
 
     // Wait for initial value to load

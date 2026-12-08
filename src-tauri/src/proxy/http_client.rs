@@ -248,12 +248,6 @@ pub fn get_for_url(url: &str) -> Client {
     }
 }
 
-/// 从同一份配置读取转发所需的代理 URL 和客户端。本机地址使用直连客户端。
-pub(crate) fn upstream_for_url(url: &str) -> (Option<String>, Client) {
-    let (proxy_urls, client) = upstream_candidates_for_url(url);
-    (proxy_urls.into_iter().next(), client)
-}
-
 /// Return all configured explicit proxy candidates in their configured order.
 pub(crate) fn upstream_candidates_for_url(url: &str) -> (Vec<String>, Client) {
     if is_loopback_url(url) {
@@ -304,22 +298,20 @@ fn host_is_loopback(host: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 获取当前代理 URL
-///
-/// 返回当前配置的代理 URL，None 表示直连。
-pub fn get_current_proxy_url() -> Option<String> {
-    PROXY_STATE
-        .read()
-        .ok()
-        .and_then(|state| state.proxy_url.clone())
-}
-
 /// Return the first proxy candidate for child processes that accept one URL.
 pub fn get_current_proxy_candidate() -> Option<String> {
     PROXY_STATE
         .read()
         .ok()
         .and_then(|state| state.proxy_urls.first().cloned())
+}
+
+#[cfg(test)]
+pub fn get_current_proxy_url() -> Option<String> {
+    PROXY_STATE
+        .read()
+        .ok()
+        .and_then(|state| state.proxy_url.clone())
 }
 
 pub(crate) fn client_for_proxy(proxy_url: &str) -> Result<Client, String> {
@@ -798,8 +790,8 @@ mod tests {
             .is_err());
         // 本机地址选到的直连客户端不受代理影响
         assert!(is_loopback_url(&url));
-        let (proxy_url, client) = upstream_for_url(&url);
-        assert!(proxy_url.is_none());
+        let (proxy_urls, client) = upstream_candidates_for_url(&url);
+        assert!(proxy_urls.is_empty());
         let resp = client
             .get(&url)
             .timeout(Duration::from_secs(5))
