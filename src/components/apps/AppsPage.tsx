@@ -456,7 +456,7 @@ export function AppsPage() {
               t("appsPage.desktopConnected")
             )
           ) : (
-            t("common.notInstalled")
+            t("appsPage.notDetected")
           )}
           <HelpTip title="Antigravity Desktop" align="end">
             {t("appsPage.agyDesktopHelp")}
