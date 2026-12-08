@@ -22,6 +22,7 @@ describe("Genesis model discovery", () => {
       customUserAgent: undefined,
       apiFormat: undefined,
       requestHeaders: undefined,
+      includeNonChatModels: undefined,
     });
   });
 
@@ -37,6 +38,23 @@ describe("Genesis model discovery", () => {
       expect.objectContaining({
         modelsUrl: "https://example.com/custom-models",
       }),
+    );
+  });
+});
+
+describe("non-chat model filtering", () => {
+  it("passes includeNonChatModels through to the backend", async () => {
+    await fetchModelsForConfig(
+      "https://example.com/v1",
+      "test-key",
+      undefined,
+      undefined,
+      undefined,
+      { includeNonChatModels: true },
+    );
+    expect(invoke).toHaveBeenLastCalledWith(
+      "fetch_models_for_config",
+      expect.objectContaining({ includeNonChatModels: true }),
     );
   });
 });

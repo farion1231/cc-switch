@@ -12,5 +12,8 @@
   "dsh": "DeepSeek Harness",
   "agy": "Antigravity CLI",
   "omp": "Oh My Pi",
-  "copilot": "GitHub Copilot CLI"
+  "copilot": "GitHub Copilot CLI",
+  "codebuddy": "CodeBuddy",
+  "qoder": "Qoder CLI",
+  "qodercn": "Qoder CLI CN"
 }

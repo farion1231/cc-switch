@@ -198,7 +198,7 @@ exports[`ProviderForm 预设新增行金标 > codex > E-FlowCode 1`] = `
         "OPENAI_API_KEY": "sk-golden-test",
       },
       "config": "model_provider = "custom"
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 
 [model_providers.custom]

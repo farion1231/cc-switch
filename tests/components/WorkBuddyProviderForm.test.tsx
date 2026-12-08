@@ -522,7 +522,7 @@ describe("WorkBuddyProviderForm", () => {
         undefined,
         undefined,
         undefined,
-        { apiFormat: "openai-completions" },
+        { apiFormat: "openai-completions", includeNonChatModels: true },
       ),
     );
   });
@@ -550,7 +550,8 @@ describe("WorkBuddyProviderForm", () => {
     await waitFor(() =>
       expect(client.getQueryData(["workbuddy", "modelOwners"])).toBeDefined(),
     );
-    fireEvent.click(screen.getByText("OpenCode Go"));
+    // OpenCode 的 Go 和 Zen 合成一行，默认选 Go；图标的 <title> 也叫 OpenCode，排除掉
+    fireEvent.click(screen.getByText("OpenCode", { ignore: "title" }));
 
     expect(
       await screen.findByText("workbuddy.form.presetModelsSkipped"),
