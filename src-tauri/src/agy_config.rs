@@ -640,8 +640,10 @@ pub fn read_live_settings() -> Result<Value, AppError> {
 }
 
 /// `config.json` 里开着的网关读回成行；没有文件、没开网关或没有 Key 时为 `None`。
-/// 投影时自动补的 `x-goog-api-key`（值就是 Key）不读回，下次投影会再补上。
+/// 投影时自动补的 `x-goog-api-key`（值就是 Key）不读回，下次投影会再补上。直连 Google 的 Key 只在
+/// 这个头里（`apiKey` 为空），从头里取。
 fn read_gateway_settings() -> Result<Option<Value>, AppError> {
+    use crate::live::project::agy as project;
     let path = gateway_config_path();
     let raw = match fs::read(&path) {
         Ok(raw) => raw,
@@ -660,7 +662,20 @@ fn read_gateway_settings() -> Result<Option<Value>, AppError> {
             .filter(|text| !text.is_empty())
             .map(str::to_string)
     };
-    let Some(key) = text(gateway.get("apiKey")) else {
+    let url = text(gateway.get("url"));
+    let protocol = text(gateway.get("wireProtocol"));
+    let custom_headers = gateway.get("customHeaders").and_then(Value::as_object);
+    let key = text(gateway.get("apiKey")).or_else(|| {
+        let protocol = protocol.as_deref().unwrap_or(project::WIRE_GENAI);
+        if !project::key_only_in_goog_header(protocol, url.as_deref()?) {
+            return None;
+        }
+        custom_headers?
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(project::GOOG_API_KEY_HEADER))
+            .and_then(|(_, value)| text(Some(value)))
+    });
+    let Some(key) = key else {
         return Ok(None);
     };
     if gateway.get("enabled").and_then(Value::as_bool) != Some(true) {
@@ -668,26 +683,23 @@ fn read_gateway_settings() -> Result<Option<Value>, AppError> {
     }
     let mut env = serde_json::Map::new();
     env.insert("GEMINI_API_KEY".into(), json!(key));
-    if let Some(url) = text(gateway.get("url")) {
+    if let Some(url) = url {
         env.insert("GOOGLE_GEMINI_BASE_URL".into(), json!(url));
     }
     let mut options = serde_json::Map::new();
-    let protocol = text(gateway.get("wireProtocol"));
     // 投影只在 genai 协议下自动补 x-goog-api-key，所以也只在 genai 下不读回它。
     let auto_goog_header = protocol
         .as_deref()
-        .is_none_or(|protocol| protocol == crate::live::project::agy::WIRE_GENAI);
+        .is_none_or(|protocol| protocol == project::WIRE_GENAI);
     if let Some(protocol) = protocol {
         options.insert("wireProtocol".into(), json!(protocol));
     }
-    let headers: serde_json::Map<String, Value> = gateway
-        .get("customHeaders")
-        .and_then(Value::as_object)
+    let headers: serde_json::Map<String, Value> = custom_headers
         .into_iter()
         .flatten()
         .filter(|(name, value)| {
             !(auto_goog_header
-                && name.eq_ignore_ascii_case("x-goog-api-key")
+                && name.eq_ignore_ascii_case(project::GOOG_API_KEY_HEADER)
                 && value.as_str() == Some(&key))
         })
         .map(|(name, value)| (name.clone(), value.clone()))
@@ -2197,6 +2209,34 @@ mod integration_tests {
             read_json(&gateway_config_path()),
             serde_json::from_slice::<Value>(&before).unwrap()
         );
+    }
+
+    /// 直连 Google 的网关 Key 只在 `x-goog-api-key` 头里（#10365），照样读得回来。
+    #[test]
+    #[serial]
+    fn google_gateway_key_is_read_back_from_the_goog_header() {
+        let _home = HomeGuard::new();
+        fs::create_dir_all(customizations_dir()).unwrap();
+        let settings = json!({
+            "env": {
+                "GEMINI_API_KEY": "fixture",
+                "GOOGLE_GEMINI_BASE_URL": "https://generativelanguage.googleapis.com",
+            },
+            "config": {},
+            "gateway": {"wireProtocol": "genai", "customHeaders": {"X-Team": "dev"}},
+        });
+        let top = crate::live::project::agy::AgyProjection::of(&settings, false).top;
+        assert_eq!(top["gateway"]["apiKey"], "");
+        fs::write(gateway_config_path(), Value::Object(top).to_string()).unwrap();
+        assert_eq!(read_live_settings().unwrap(), settings);
+
+        // 别家地址没有 Key 时不从请求头里猜。
+        fs::write(
+            gateway_config_path(),
+            r#"{"gateway":{"enabled":true,"url":"https://relay.test","apiKey":"","customHeaders":{"x-goog-api-key":"fixture"}}}"#,
+        )
+        .unwrap();
+        assert!(read_gateway_settings().unwrap().is_none());
     }
 
     #[test]
