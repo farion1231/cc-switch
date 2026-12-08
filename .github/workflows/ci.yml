@@ -76,6 +76,7 @@ jobs:
               - "rust-toolchain.toml"
               - ".github/workflows/ci.yml"
             wsl:
+              - "src-tauri/src/commands/tool_process.rs"
               - "src-tauri/src/config.rs"
               - "src-tauri/src/error.rs"
               - "src-tauri/src/hermes_config.rs"
@@ -583,6 +584,19 @@ jobs:
           $testList = & $env:CC_SWITCH_TEST_EXE --list --ignored
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($testList -notcontains "${testName}: test") { throw "Hermes WSL test not discovered" }
+          & $env:CC_SWITCH_TEST_EXE $testName --ignored --exact --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run tool CLIs inside WSL2
+        if: runner.os == 'Windows' && needs.changes.outputs.wsl == 'true'
+        env:
+          CC_SWITCH_WSL_DISTRO: Ubuntu-24.04
+        shell: pwsh
+        run: |
+          $testName = "commands::misc::tool_process::tests::wsl2_runs_tool_through_login_shell"
+          $testList = & $env:CC_SWITCH_TEST_EXE --list --ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($testList -notcontains "${testName}: test") { throw "Tool CLI WSL test not discovered" }
           & $env:CC_SWITCH_TEST_EXE $testName --ignored --exact --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
