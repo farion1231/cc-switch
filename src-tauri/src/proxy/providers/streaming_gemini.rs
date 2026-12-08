@@ -93,7 +93,7 @@ pub(crate) fn extract_text_thought_signature(parts: &[Value]) -> Option<String> 
         .map(ToString::to_string)
 }
 
-pub(crate) fn merge_tool_call_snapshots(
+fn merge_tool_call_snapshots(
     tool_call_snapshots: &mut Vec<GeminiToolCallMeta>,
     incoming: Vec<GeminiToolCallMeta>,
 ) {

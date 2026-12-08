@@ -300,6 +300,10 @@ impl CodexToolContext {
         self.compaction_request
     }
 
+    pub(crate) fn mark_compaction_request(&mut self) {
+        self.compaction_request = true;
+    }
+
     pub(crate) fn lookup_chat_name(&self, chat_name: &str) -> Option<&CodexToolSpec> {
         self.chat_name_to_spec.get(chat_name)
     }

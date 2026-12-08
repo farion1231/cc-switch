@@ -2,15 +2,13 @@
 //! streaming converter for Codex / Grok Build providers.
 //!
 //! Reuses `codex_responses_sse` for the outbound Responses SSE envelope and
-//! `streaming_gemini` + `gemini_shadow` for cumulative snapshot merging and
-//! `thoughtSignature` recording.
+//! `gemini_shadow` for `thoughtSignature` replay.
 
 use super::codex_compaction;
 use super::codex_responses_sse as sse;
 use super::gemini_shadow::{GeminiShadowStore, GeminiToolCallMeta};
 use super::streaming_gemini::{
-    build_shadow_assistant_parts, extract_text_thought_signature, extract_tool_calls,
-    extract_visible_text, merge_tool_call_snapshots,
+    build_shadow_assistant_parts, extract_text_thought_signature, extract_visible_text,
 };
 use super::transform_codex_chat::{
     chat_reasoning_item_id, response_id_from_chat_id, response_message_item_id_indexed,
@@ -18,9 +16,9 @@ use super::transform_codex_chat::{
     CodexToolContext,
 };
 use super::transform_codex_gemini::{
-    build_responses_envelope, extract_thought_text, gemini_response_to_responses_with_shadow,
-    gemini_usage_to_responses_usage, map_gemini_finish_reason_to_responses_status,
-    merge_stream_text,
+    append_stream_tool_calls, build_responses_envelope, extract_thought_text,
+    gemini_response_error, gemini_response_status, gemini_response_to_responses_with_shadow,
+    gemini_usage_to_responses_usage,
 };
 use crate::proxy::sse::{strip_sse_field, SseBuffer};
 use bytes::Bytes;
@@ -43,7 +41,6 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
         let mut response_id: Option<String> = None;
         let mut model: Option<String> = None;
         let mut started = false;
-        let mut saw_any_chunk = false;
 
         let mut next_output_index: u32 = 0;
         let mut reasoning_slot: Option<(u32, String)> = None;
@@ -51,17 +48,18 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
         let mut message_slot: Option<(u32, String)> = None;
         let mut accumulated_text = String::new();
         let mut text_thought_signature: Option<String> = None;
-        let mut tool_call_snapshots: Vec<GeminiToolCallMeta> = Vec::new();
+        let mut tool_calls: Vec<GeminiToolCallMeta> = Vec::new();
         let mut output_items: Vec<Value> = Vec::new();
 
         let mut latest_usage: Option<Value> = None;
         let mut latest_finish_reason: Option<String> = None;
         let mut blocked_text: Option<String> = None;
+        let mut upstream_error = None;
         let is_compaction = tool_context.is_compaction_request();
 
         tokio::pin!(stream);
 
-        while let Some(chunk) = stream.next().await {
+        'upstream: while let Some(chunk) = stream.next().await {
             let bytes = match chunk {
                 Ok(b) => b,
                 Err(error) => {
@@ -90,13 +88,12 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
                 }
                 let data = data_lines.join("\n");
                 if data.trim() == "[DONE]" {
-                    break;
+                    break 'upstream;
                 }
                 let chunk_json: Value = match serde_json::from_str(&data) {
                     Ok(v) => v,
                     Err(_) => continue,
                 };
-                saw_any_chunk = true;
 
                 if response_id.is_none() {
                     response_id = chunk_json
@@ -142,6 +139,11 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
                     yield Ok(sse::response_in_progress(&initial));
                 }
 
+                if let Some(error) = chunk_json.get("error").filter(|error| !error.is_null()) {
+                    upstream_error = Some(gemini_response_error(error));
+                    break 'upstream;
+                }
+
                 if let Some(reason) = chunk_json
                     .pointer("/promptFeedback/blockReason")
                     .and_then(Value::as_str)
@@ -156,7 +158,9 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
                     .and_then(Value::as_array)
                     .and_then(|arr| arr.first())
                 {
-                    if let Some(reason) = candidate.get("finishReason").and_then(Value::as_str) {
+                    if let Some(reason) = candidate.get("finishReason").and_then(Value::as_str)
+                        .filter(|reason| !reason.is_empty() && *reason != "FINISH_REASON_UNSPECIFIED")
+                    {
                         latest_finish_reason = Some(reason.to_string());
                     }
 
@@ -167,16 +171,12 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
                         if let Some(sig) = extract_text_thought_signature(parts) {
                             text_thought_signature = Some(sig);
                         }
-                        merge_tool_call_snapshots(
-                            &mut tool_call_snapshots,
-                            extract_tool_calls(parts, None),
-                        );
+                        append_stream_tool_calls(&mut tool_calls, parts);
 
                         if !is_compaction {
-                            let thought_text = extract_thought_text(parts);
-                            let thought_delta =
-                                merge_stream_text(&mut accumulated_reasoning, &thought_text);
+                            let thought_delta = extract_thought_text(parts);
                             if !thought_delta.is_empty() {
+                                accumulated_reasoning.push_str(&thought_delta);
                                 let (idx, item_id) = match &reasoning_slot {
                                     Some(slot) => slot.clone(),
                                     None => {
@@ -197,8 +197,8 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
                             }
                         }
 
-                        let visible_text = extract_visible_text(parts);
-                        let text_delta = merge_stream_text(&mut accumulated_text, &visible_text);
+                        let text_delta = extract_visible_text(parts);
+                        accumulated_text.push_str(&text_delta);
                         if !is_compaction && !text_delta.is_empty() {
                             if let Some((r_idx, r_id)) = reasoning_slot.take() {
                                 let (events, item) =
@@ -234,34 +234,37 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
             .unwrap_or_default();
         let usage = gemini_usage_to_responses_usage(latest_usage.as_ref());
 
-        if !saw_any_chunk {
-            let failed = json!({
-                "id": resolved_id,
-                "object": "response",
-                "status": "failed",
-                "model": resolved_model,
-                "error": {
-                    "code": "stream_truncated",
-                    "message": "Upstream Gemini stream ended without emitting any response chunks"
-                },
-                "output": [],
-                "usage": usage
-            });
-            yield Ok(sse::response_failed(&failed));
+        let (status, reason) = gemini_response_status(
+            latest_finish_reason.as_deref(),
+            blocked_text.is_some(),
+        );
+        if status == "failed" || upstream_error.is_some() {
+            let mut response = build_responses_envelope(
+                &resolved_id, &resolved_model, "failed", reason, Vec::new(), usage,
+            );
+            if let Some(error) = upstream_error {
+                response["error"] = error;
+            }
+            yield Ok(sse::response_failed(&response));
             return;
         }
 
-        if !started {
-            let initial = build_responses_envelope(
-                &resolved_id,
-                &resolved_model,
-                "in_progress",
-                None,
-                Vec::new(),
-                usage.clone(),
+        if is_compaction {
+            let (status, reason, output) = if status != "completed" {
+                (status, reason, Vec::new())
+            } else if accumulated_text.trim().is_empty() {
+                ("failed", Some("empty_compaction"), Vec::new())
+            } else {
+                let compact_item = codex_compaction::compaction_output_item(&accumulated_text);
+                yield Ok(sse::output_item_added(0, &compact_item));
+                yield Ok(sse::output_item_done(0, &compact_item));
+                (status, reason, vec![compact_item])
+            };
+            let response = build_responses_envelope(
+                &resolved_id, &resolved_model, status, reason, output, usage,
             );
-            yield Ok(sse::response_created(&initial));
-            yield Ok(sse::response_in_progress(&initial));
+            yield Ok(terminal_event(&response));
+            return;
         }
 
         if let Some((r_idx, r_id)) = reasoning_slot.take() {
@@ -272,7 +275,7 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
             }
         }
 
-        if !is_compaction && accumulated_text.is_empty() {
+        if accumulated_text.is_empty() {
             if let Some(ref blocked) = blocked_text {
                 let idx = next_output_index;
                 next_output_index += 1;
@@ -297,7 +300,7 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
         }
 
         if let (Some(store), Some(pid), Some(sid)) = (
-            shadow_store.as_ref(),
+            shadow_store.as_ref().filter(|_| status == "completed"),
             provider_id.as_deref(),
             session_id.as_deref(),
         ) {
@@ -309,43 +312,19 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
             let shadow_parts = build_shadow_assistant_parts(
                 shadow_text,
                 text_thought_signature.as_deref(),
-                &tool_call_snapshots,
+                &tool_calls,
             );
             if !shadow_parts.is_empty() {
                 store.record_assistant_turn(
                     pid,
                     sid,
                     json!({ "parts": shadow_parts }),
-                    tool_call_snapshots.clone(),
+                    tool_calls.clone(),
                 );
             }
         }
 
-        if is_compaction {
-            let compact_item = codex_compaction::compaction_output_item(&accumulated_text);
-            yield Ok(sse::output_item_added(0, &compact_item));
-            yield Ok(sse::output_item_done(0, &compact_item));
-            let (status, incomplete_reason) = map_gemini_finish_reason_to_responses_status(
-                latest_finish_reason.as_deref(),
-                blocked_text.is_some(),
-            );
-            let final_resp = build_responses_envelope(
-                &resolved_id,
-                &resolved_model,
-                status,
-                incomplete_reason,
-                vec![compact_item],
-                usage,
-            );
-            if status == "incomplete" {
-                yield Ok(sse::response_incomplete(&final_resp));
-            } else {
-                yield Ok(sse::response_completed(&final_resp));
-            }
-            return;
-        }
-
-        for tool_call in &tool_call_snapshots {
+        for tool_call in tool_calls.iter().filter(|_| status == "completed") {
             let idx = next_output_index;
             next_output_index += 1;
             let call_id = tool_call.id.clone().unwrap_or_default();
@@ -390,23 +369,18 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
             output_items.push(done_item);
         }
 
-        let (status, incomplete_reason) = map_gemini_finish_reason_to_responses_status(
-            latest_finish_reason.as_deref(),
-            blocked_text.is_some(),
+        let response = build_responses_envelope(
+            &resolved_id, &resolved_model, status, reason, output_items, usage,
         );
-        let final_resp = build_responses_envelope(
-            &resolved_id,
-            &resolved_model,
-            status,
-            incomplete_reason,
-            output_items,
-            usage,
-        );
-        if status == "incomplete" {
-            yield Ok(sse::response_incomplete(&final_resp));
-        } else {
-            yield Ok(sse::response_completed(&final_resp));
-        }
+        yield Ok(terminal_event(&response));
+    }
+}
+
+fn terminal_event(response: &Value) -> Bytes {
+    match response.get("status").and_then(Value::as_str) {
+        Some("incomplete") => sse::response_incomplete(response),
+        Some("failed") => sse::response_failed(response),
+        _ => sse::response_completed(response),
     }
 }
 
@@ -435,10 +409,6 @@ pub fn responses_sse_events_from_gemini_response(
         .and_then(Value::as_str)
         .unwrap_or("resp_ccswitch");
     let model = responses.get("model").and_then(Value::as_str).unwrap_or("");
-    let status = responses
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or("completed");
     let usage = responses.get("usage").cloned().unwrap_or_else(|| json!({}));
 
     let mut events = Vec::new();
@@ -531,11 +501,7 @@ pub fn responses_sse_events_from_gemini_response(
         }
     }
 
-    if status == "incomplete" {
-        events.push(sse::response_incomplete(&responses));
-    } else {
-        events.push(sse::response_completed(&responses));
-    }
+    events.push(terminal_event(&responses));
     Ok(events)
 }
 
@@ -577,6 +543,92 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn keeps_native_text_deltas_and_idless_parallel_calls_in_separate_frames() {
+        let chunks = vec![
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"foo\"}]}}]}\n\n",
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"foobar\"}]}}]}\n\n",
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"a.txt\"}},\"thoughtSignature\":\"sig-a\"}]}}]}\n\n",
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"b.txt\"}}}]},\"finishReason\":\"STOP\"}]}\n\n",
+        ];
+        let store = Arc::new(GeminiShadowStore::new());
+        let context = CodexToolContext::default();
+        let events = collect_sse_events(chunks.clone(), context.clone(), Some(store.clone())).await;
+        let streamed = &events.last().unwrap()["response"]["output"];
+        let buffered =
+            super::super::transform_codex_gemini::gemini_sse_to_response_value(&chunks.concat())
+                .unwrap();
+        let buffered =
+            gemini_response_to_responses_with_shadow(buffered, &context, None, None, None, None)
+                .unwrap();
+        for output in [streamed, &buffered["output"]] {
+            assert_eq!(output[0]["content"][0]["text"], "foofoobar");
+            assert_eq!(output[1]["arguments"], r#"{"path":"a.txt"}"#);
+            assert_eq!(output[2]["arguments"], r#"{"path":"b.txt"}"#);
+            assert_ne!(output[1]["call_id"], output[2]["call_id"]);
+        }
+        let calls = store.latest_tool_calls("prov-1", "codex_sess_1").unwrap();
+        assert_eq!(calls[0].thought_signature.as_deref(), Some("sig-a"));
+        assert_eq!(calls[1].thought_signature, None);
+    }
+
+    #[tokio::test]
+    async fn never_publishes_tools_or_records_shadow_without_a_successful_terminal() {
+        let cases = [
+            ("", "response.failed", "stream_truncated"),
+            (
+                "data: {\"candidates\":[{\"finishReason\":\"MALFORMED_FUNCTION_CALL\"}]}\n\n",
+                "response.failed",
+                "MALFORMED_FUNCTION_CALL",
+            ),
+            (
+                "data: {\"candidates\":[{\"finishReason\":\"CONTINUATION\"}]}\n\n",
+                "response.incomplete",
+                "max_output_tokens",
+            ),
+            (
+                "event: error\ndata: {\"error\":{\"code\":503,\"message\":\"upstream unavailable\"}}\n\n",
+                "response.failed",
+                "503",
+            ),
+        ];
+
+        for (last, event_type, reason) in cases {
+            let calls = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"a.txt\"}}}]}}]}\n\n";
+            let store = Arc::new(GeminiShadowStore::new());
+            let events = collect_sse_events(
+                vec![calls, last],
+                CodexToolContext::default(),
+                Some(store.clone()),
+            )
+            .await;
+            let terminal = events.last().unwrap();
+            assert_eq!(terminal["type"], event_type);
+            let buffered = super::super::transform_codex_gemini::gemini_sse_to_response_value(
+                &format!("{calls}{last}"),
+            )
+            .unwrap();
+            let buffered = gemini_response_to_responses_with_shadow(
+                buffered,
+                &CodexToolContext::default(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            for response in [&terminal["response"], &buffered] {
+                if event_type == "response.failed" {
+                    assert_eq!(response["error"]["code"], reason);
+                } else {
+                    assert_eq!(response["incomplete_details"]["reason"], reason);
+                }
+                assert_eq!(response["output"], json!([]));
+            }
+            assert!(store.latest_tool_calls("prov-1", "codex_sess_1").is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn streams_text_thought_tool_call_and_terminal_usage_cached_tokens() {
         let store = Arc::new(GeminiShadowStore::new());
         let tool_ctx = build_codex_tool_context_from_request(&json!({
@@ -588,7 +640,7 @@ mod tests {
         }));
 
         let chunks = vec![
-            "data: {\"responseId\":\"g1\",\"modelVersion\":\"gemini-4-pro\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"Thinking...\"}]}}]}\n\n",
+            "data: {\"responseId\":\"g1\",\"modelVersion\":\"gemini-4-pro\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"Thinking...\"}]}}],\"usageMetadata\":{\"promptTokenCount\":120000,\"totalTokenCount\":120001}}\n\n",
             "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Checking file.\"}]}}]}\n\n",
             "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"Cargo.toml\"}},\"thoughtSignature\":\"sig-stream-1\"}]},\"finishReason\":\"STOP\"}]}\n\n",
             // Usage-only terminal frame with cachedContentTokenCount (#9464)
