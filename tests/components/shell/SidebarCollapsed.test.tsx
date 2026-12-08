@@ -52,11 +52,8 @@ const renderSidebar = () => {
         activeApp="claude"
         view="providers"
         visibleApps={{ claude: true } as VisibleApps}
-        settingsSection="general"
         onSelectApp={vi.fn()}
         onSelectPage={vi.fn()}
-        onSelectSettingsSection={vi.fn()}
-        onExitSettings={vi.fn()}
       />
     </QueryClientProvider>,
   );
