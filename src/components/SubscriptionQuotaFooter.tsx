@@ -5,6 +5,7 @@ import type { AppId } from "@/lib/api";
 import { useSubscriptionQuota } from "@/lib/query/subscription";
 import type { QuotaTier, SubscriptionQuota } from "@/types/subscription";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
+import { quotaLinePace } from "@/components/quota/quotaPace";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import {
   creditsBreakdownItem,
@@ -169,6 +170,7 @@ export function tierBreakdown(
         hint: resetText(t, line) ?? undefined,
         value: line.value ?? line.text,
         tone: line.tone,
+        pace: quotaLinePace(line),
       };
     }),
   };

@@ -4813,7 +4813,13 @@
     "pace": {
       "behind": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} altında)",
       "ahead": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde)",
-      "onPace": "Sürenin %{{elapsed}}'i geçti (tempoda)"
+      "onPace": "Sürenin %{{elapsed}}'i geçti (tempoda)",
+      "badgeBehind": "Alt",
+      "badgeAhead": "Üst",
+      "badgeOnPace": "Denge",
+      "diffBehind": "%{{diff}} alt",
+      "diffAhead": "%{{diff}} üst",
+      "diffOnPace": "Tempoda"
     }
   },
   "appMatrix": {

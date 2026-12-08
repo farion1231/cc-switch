@@ -4884,7 +4884,13 @@
     "pace": {
       "behind": "{{elapsed}}% elapsed ({{diff}}% under pace)",
       "ahead": "{{elapsed}}% elapsed ({{diff}}% over pace)",
-      "onPace": "{{elapsed}}% elapsed (on pace)"
+      "onPace": "{{elapsed}}% elapsed (on pace)",
+      "badgeBehind": "Under",
+      "badgeAhead": "Over",
+      "badgeOnPace": "Pace",
+      "diffBehind": "{{diff}}% under",
+      "diffAhead": "{{diff}}% over",
+      "diffOnPace": "On pace"
     }
   },
   "appMatrix": {

@@ -4884,7 +4884,13 @@
     "pace": {
       "behind": "時間経過 {{elapsed}}%（ペースより {{diff}}% 余裕）",
       "ahead": "時間経過 {{elapsed}}%（ペースより {{diff}}% 超過）",
-      "onPace": "時間経過 {{elapsed}}%（ペース通り）"
+      "onPace": "時間経過 {{elapsed}}%（ペース通り）",
+      "badgeBehind": "余裕",
+      "badgeAhead": "超過",
+      "badgeOnPace": "適正",
+      "diffBehind": "余裕 {{diff}}%",
+      "diffAhead": "超過 {{diff}}%",
+      "diffOnPace": "ペース通り"
     }
   },
   "appMatrix": {

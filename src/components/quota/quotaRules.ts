@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import type { QuotaTier, ResetCredits } from "@/types/subscription";
+import type { QuotaPace } from "./quotaPace";
 
 /**
  * 额度的文字和颜色（v7 QuotaSpec）：按档的百分比默认写「剩余」，设置里可改成「已用」（见 QuotaDisplay）；
@@ -61,6 +62,8 @@ export interface QuotaBreakdownItem {
   /** 「2 次」 */
   value: string;
   tone: QuotaTone;
+  /** 相对周期时间进度的节奏状态（各档额度明细展示高低标签用） */
+  pace?: QuotaPace | null;
 }
 
 export const WARN_BELOW_PERCENT = 20;

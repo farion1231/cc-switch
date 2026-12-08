@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import {
   Popover,
@@ -7,6 +8,8 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { TONE_TEXT } from "./QuotaLines";
+import { QuotaPaceBadge } from "./QuotaPaceBadge";
+import { formatQuotaPaceHint } from "./quotaPace";
 import type {
   QuotaBreakdown,
   QuotaBreakdownItem,
@@ -54,7 +57,7 @@ export function QuotaBreakdownRow({
         align={align}
         sideOffset={6}
         aria-label={breakdown.title}
-        className="w-max min-w-[236px] max-w-[320px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
+        className="w-max min-w-[236px] max-w-[400px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
       >
         <div className="mb-2 flex items-baseline justify-between gap-3 text-caption">
           <span className="font-medium text-fg-1">{breakdown.title}</span>
@@ -94,17 +97,26 @@ function BreakdownItems({
   items: QuotaBreakdownItem[];
   className?: string;
 }) {
+  const { t } = useTranslation();
+  const hasPace = items.some((item) => Boolean(item.pace));
   return (
     <ul
       className={cn(
-        "grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-caption",
+        "grid gap-x-3 gap-y-1 text-caption",
+        hasPace
+          ? "grid-cols-[auto_minmax(0,1fr)_auto_auto]"
+          : "grid-cols-[auto_minmax(0,1fr)_auto]",
         className,
       )}
     >
       {items.map((item) => (
         <li
           key={item.key}
-          className="col-span-3 grid grid-cols-subgrid items-center"
+          title={formatQuotaPaceHint(t, item.pace ?? null) ?? undefined}
+          className={cn(
+            "grid grid-cols-subgrid items-center",
+            hasPace ? "col-span-4" : "col-span-3",
+          )}
         >
           <span
             className={cn(
@@ -120,6 +132,11 @@ function BreakdownItems({
           <span className="whitespace-nowrap text-end tabular-nums text-fg-2">
             {item.value}
           </span>
+          {hasPace && (
+            <span className="flex justify-end">
+              <QuotaPaceBadge pace={item.pace} showDiff />
+            </span>
+          )}
         </li>
       ))}
     </ul>

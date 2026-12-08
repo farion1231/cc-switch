@@ -4884,7 +4884,13 @@
     "pace": {
       "behind": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 여유)",
       "ahead": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 초과)",
-      "onPace": "시간 경과 {{elapsed}}% (페이스와 일치)"
+      "onPace": "시간 경과 {{elapsed}}% (페이스와 일치)",
+      "badgeBehind": "여유",
+      "badgeAhead": "초과",
+      "badgeOnPace": "적정",
+      "diffBehind": "여유 {{diff}}%",
+      "diffAhead": "초과 {{diff}}%",
+      "diffOnPace": "페이스 일치"
     }
   },
   "appMatrix": {

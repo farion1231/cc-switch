@@ -2,6 +2,7 @@ import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
 import { QuotaMeter } from "@/components/quota/QuotaMeter";
+import { QuotaPaceBadge } from "@/components/quota/QuotaPaceBadge";
 import {
   calendarMonthWindowMs,
   computeQuotaPace,
@@ -230,5 +231,39 @@ describe("QuotaMeter", () => {
       <QuotaMeter percent={50} fillClassName="bg-chart-1" pace={null} />,
     );
     expect(container.querySelector("[data-pace-marker]")).toBeNull();
+  });
+});
+
+describe("QuotaPaceBadge", () => {
+  it("renders compact and diff pace badges for card rows and breakdown popovers", () => {
+    const behindPace = {
+      markerPercent: 30,
+      elapsedPercent: 30,
+      elapsedRounded: 30,
+      deltaPercent: -23,
+      status: "behind" as const,
+    };
+    const aheadPace = {
+      markerPercent: 30,
+      elapsedPercent: 30,
+      elapsedRounded: 30,
+      deltaPercent: 25,
+      status: "ahead" as const,
+    };
+
+    const { container, rerender } = render(
+      <QuotaPaceBadge pace={behindPace} />,
+    );
+    const compact = container.querySelector<HTMLElement>("[data-pace-badge]");
+    expect(compact).toHaveAttribute("data-pace-badge", "behind");
+    expect(compact?.textContent).toBeTruthy();
+
+    rerender(<QuotaPaceBadge pace={aheadPace} showDiff />);
+    const diff = container.querySelector<HTMLElement>("[data-pace-badge]");
+    expect(diff).toHaveAttribute("data-pace-badge", "ahead");
+    expect(diff?.className).toContain("amber");
+
+    rerender(<QuotaPaceBadge pace={null} />);
+    expect(container.querySelector("[data-pace-badge]")).toBeNull();
   });
 });
