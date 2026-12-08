@@ -664,6 +664,7 @@ mod tests {
             key: key.to_string(),
             route,
             model_ids,
+            unpublished: None,
         }
     }
 
