@@ -240,8 +240,52 @@ fn open_block_stop_events(
     events
 }
 
+/// Sends each `content_block_stop` frame together with the next frame of a
+/// converted Anthropic SSE stream instead of on its own.
+///
+/// OpenAI-style upstreams report usage only when the response completes, so a
+/// converted stream opens with a zero-usage `message_start` and carries the
+/// real usage on its terminal `message_delta`. Claude Code records a content
+/// block in its transcript when the block's stop arrives and copies the
+/// `message_delta` usage only onto records it has not written yet. Because
+/// upstreams can take a while to send their terminal event after the last
+/// item, the last block was usually recorded with zero usage. Native Anthropic
+/// streams send `message_delta` right after the last stop; holding stops until
+/// the next frame restores that. Earlier stops go out as soon as the next
+/// block starts. No frame is dropped or reordered.
+pub(crate) fn hold_block_stops_until_next_event(
+    stream: impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
+) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
+    async_stream::stream! {
+        tokio::pin!(stream);
+        let mut held_stops: Vec<Bytes> = Vec::new();
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(frame) if frame.starts_with(b"event: content_block_stop\n") => {
+                    held_stops.push(frame);
+                }
+                item => {
+                    for stop in held_stops.drain(..) {
+                        yield Ok(stop);
+                    }
+                    yield item;
+                }
+            }
+        }
+        for stop in held_stops {
+            yield Ok(stop);
+        }
+    }
+}
+
 /// 创建 Anthropic SSE 流
 pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
+    stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
+) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
+    hold_block_stops_until_next_event(convert_openai_sse_stream(stream))
+}
+
+fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
     stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     async_stream::stream! {
@@ -634,7 +678,13 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                         // 注意：OpenRouter 某些 provider 会发送多个带 finish_reason 的 chunk
                                         // （第一个 usage 为 null，后续才补全）。此处只做缓存，不立即发送，
                                         // 等到 [DONE] 或流末尾再统一发出，确保 usage 完整且只发一次。
-                                        if let Some(finish_reason) = &choice.finish_reason {
+                                        // 有的上游每个 chunk 都带 `"finish_reason": ""`（#5087），
+                                        // 空串不是结束信号，当成没有。
+                                        if let Some(finish_reason) = choice
+                                            .finish_reason
+                                            .as_deref()
+                                            .filter(|reason| !reason.is_empty())
+                                        {
                                             let stop_reason = map_stop_reason(Some(finish_reason));
                                             let usage_json =
                                                 chunk_usage_json.clone().or_else(|| latest_usage.clone());
@@ -904,6 +954,7 @@ fn map_stop_reason(finish_reason: Option<&str>) -> Option<String> {
 mod tests {
     use super::*;
     use futures::stream;
+    use futures::FutureExt;
     use futures::StreamExt;
     use serde_json::Value;
     use std::collections::HashMap;
@@ -994,6 +1045,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn empty_finish_reason_does_not_end_the_message() {
+        // 上游在每个 chunk 都带空串 finish_reason，第一个 chunk 不能被当成结束（#5087）
+        let input = concat!(
+            "data: {\"id\":\"chatcmpl_empty\",\"model\":\"test-model\",\"choices\":[{\"delta\":{\"content\":\"checking\"},\"finish_reason\":\"\"}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_0\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"\"}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let events = collect_events(vec![input.to_string()]).await;
+        assert!(events.iter().any(|event| {
+            event_type(event) == Some("content_block_start")
+                && event["content_block"]["type"] == "tool_use"
+                && event["content_block"]["name"] == "read_file"
+        }));
+        let stop_reasons: Vec<_> = events
+            .iter()
+            .filter(|event| event_type(event) == Some("message_delta"))
+            .map(|event| event["delta"]["stop_reason"].clone())
+            .collect();
+        assert_eq!(stop_reasons, vec![json!("tool_use")]);
     }
 
     #[test]
@@ -2203,5 +2277,119 @@ mod tests {
         )
         .await
         .expect("a terminal response must not await another upstream chunk");
+    }
+
+    /// Converts `before`, reads every event the client can already get while
+    /// the upstream holds back `after`, then releases `after` and reads the rest.
+    async fn events_around_upstream_pause(
+        before: Vec<String>,
+        after: Vec<String>,
+    ) -> (Vec<Value>, Vec<Value>) {
+        let (release, released) = futures::channel::oneshot::channel::<()>();
+        let upstream = async_stream::stream! {
+            for chunk in before {
+                yield Ok::<_, std::io::Error>(Bytes::from(chunk));
+            }
+            let _ = released.await;
+            for chunk in after {
+                yield Ok(Bytes::from(chunk));
+            }
+        };
+        let converted = create_anthropic_sse_stream(upstream);
+        tokio::pin!(converted);
+        let mut sent_before_release = Vec::new();
+        while let Some(Some(chunk)) = converted.next().now_or_never() {
+            sent_before_release.push(parse_event(&chunk.unwrap()));
+        }
+        release.send(()).unwrap();
+        let sent_after_release = converted
+            .map(|chunk| parse_event(&chunk.unwrap()))
+            .collect()
+            .await;
+        (sent_before_release, sent_after_release)
+    }
+
+    #[tokio::test]
+    async fn test_last_block_stop_is_sent_with_the_usage_message_delta() {
+        // OpenAI upstreams send usage in a chunk after finish_reason. Claude Code
+        // records a block when its stop arrives, so a stop sent ahead of the
+        // usage left that record with the zero usage of message_start.
+        let usage = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":900}}}\n\n";
+        for (delta, finish_reason, stop_reason) in [
+            (
+                r#"{"tool_calls":[{"index":0,"id":"call_0","type":"function","function":{"name":"get_time","arguments":"{}"}}]}"#,
+                "tool_calls",
+                "tool_use",
+            ),
+            (r#"{"content":"It is noon."}"#, "stop", "end_turn"),
+        ] {
+            let (before, after) = events_around_upstream_pause(
+                vec![
+                    format!("data: {{\"id\":\"chatcmpl_u\",\"model\":\"gpt-4o\",\"choices\":[{{\"delta\":{delta}}}]}}\n\n"),
+                    format!("data: {{\"id\":\"chatcmpl_u\",\"model\":\"gpt-4o\",\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"{finish_reason}\"}}]}}\n\n"),
+                ],
+                vec![usage.to_string(), "data: [DONE]\n\n".to_string()],
+            )
+            .await;
+
+            assert!(
+                before
+                    .iter()
+                    .any(|event| event_type(event) == Some("content_block_delta")),
+                "{finish_reason}: content must stream before the usage arrives"
+            );
+            assert!(
+                !before
+                    .iter()
+                    .any(|event| event_type(event) == Some("content_block_stop")),
+                "{finish_reason}: the last block must stay open until the usage arrives"
+            );
+            let after_types: Vec<_> = after.iter().filter_map(event_type).collect();
+            assert_eq!(
+                after_types,
+                ["content_block_stop", "message_delta", "message_stop"],
+                "{finish_reason}"
+            );
+            assert_eq!(after[1]["delta"]["stop_reason"], stop_reason);
+            assert_eq!(
+                after[1]["usage"],
+                json!({"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 900})
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_held_block_stops_are_never_dropped_or_reordered() {
+        let frame = |name: &str| {
+            Ok::<_, std::io::Error>(Bytes::from(format!(
+                "event: {name}\ndata: {{\"type\":\"{name}\"}}\n\n"
+            )))
+        };
+        let input = vec![
+            frame("content_block_start"),
+            frame("content_block_stop"),
+            frame("content_block_stop"),
+            Err(std::io::Error::other("reset")),
+            frame("error"),
+            frame("content_block_stop"),
+        ];
+        let output: Vec<String> = hold_block_stops_until_next_event(futures::stream::iter(input))
+            .map(|item| match item {
+                Ok(frame) => event_type(&parse_event(&frame)).unwrap().to_string(),
+                Err(error) => format!("Err({error})"),
+            })
+            .collect()
+            .await;
+        assert_eq!(
+            output,
+            [
+                "content_block_start",
+                "content_block_stop",
+                "content_block_stop",
+                "Err(reset)",
+                "error",
+                "content_block_stop",
+            ]
+        );
     }
 }

@@ -441,3 +441,98 @@ fn workbuddy_edition_switch_isolates_models_and_reprojects_mcp_and_prompts() {
     assert!(cn_dir.join("mcp.json").exists());
     assert!(cn_dir.join("MEMORY.md").exists());
 }
+
+#[test]
+fn workbuddy_list_computes_added_state_per_edition_and_delete_cleans_both_editions() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let state = create_test_state().unwrap();
+    let home = ensure_test_home();
+    let cn_models = home.join(".workbuddy/models.json");
+    let ai_models = home.join(".workbuddy-ai/models.json");
+
+    // 官方登录卡不走 models.json，list 不能把它当模型卡改掉标记
+    let mut official = Provider::with_id(
+        "wb-official".into(),
+        "WorkBuddy Official".into(),
+        json!({}),
+        None,
+    );
+    official.category = Some("official".into());
+    ProviderService::add(&state, AppType::WorkBuddy, official, false).unwrap();
+
+    // 1. 在国内版添加自定义卡：国内版 list 显示已添加，~/.workbuddy-ai/models.json 不存在
+    select_edition(WorkBuddyEdition::Cn);
+    ProviderService::add(
+        &state,
+        AppType::WorkBuddy,
+        provider("ds-shared", "deepseek-chat"),
+        true,
+    )
+    .unwrap();
+    let cn_list = ProviderService::list(&state, AppType::WorkBuddy).unwrap();
+    assert_eq!(
+        cn_list["ds-shared"]
+            .meta
+            .as_ref()
+            .and_then(|m| m.live_config_managed),
+        Some(true)
+    );
+    assert!(cn_models.exists());
+    assert!(!ai_models.exists());
+
+    // 2. 切到国际版：卡片在国际版未写入，list 按当前版本 models.json 现算为未添加，且不改动官方卡
+    select_edition(WorkBuddyEdition::Global);
+    let ai_list = ProviderService::list(&state, AppType::WorkBuddy).unwrap();
+    assert_eq!(
+        ai_list["ds-shared"]
+            .meta
+            .as_ref()
+            .and_then(|m| m.live_config_managed),
+        Some(false)
+    );
+    assert_eq!(
+        ai_list["wb-official"]
+            .meta
+            .as_ref()
+            .and_then(|m| m.live_config_managed),
+        Some(false)
+    );
+    assert!(!ai_models.exists());
+
+    // 3. 在国际版删除这张卡：原国内版 models.json 里的条目与 API Key 也被一并清除
+    ProviderService::delete(&state, AppType::WorkBuddy, "ds-shared").unwrap();
+    assert!(state
+        .db
+        .get_provider_by_id("ds-shared", &AppType::WorkBuddy)
+        .unwrap()
+        .is_none());
+    let cn_doc: Value = serde_json::from_str(&fs::read_to_string(&cn_models).unwrap()).unwrap();
+    assert!(cn_doc["models"].as_array().unwrap().is_empty());
+
+    // 4. 两版都添加同一张卡后在任一版本删除：两边 models.json 都被清理
+    select_edition(WorkBuddyEdition::Cn);
+    ProviderService::add(
+        &state,
+        AppType::WorkBuddy,
+        provider("ds-both", "deepseek-chat"),
+        true,
+    )
+    .unwrap();
+    select_edition(WorkBuddyEdition::Global);
+    ProviderService::switch(&state, AppType::WorkBuddy, "ds-both").unwrap();
+    let ai_list_after = ProviderService::list(&state, AppType::WorkBuddy).unwrap();
+    assert_eq!(
+        ai_list_after["ds-both"]
+            .meta
+            .as_ref()
+            .and_then(|m| m.live_config_managed),
+        Some(true)
+    );
+    select_edition(WorkBuddyEdition::Cn);
+    ProviderService::delete(&state, AppType::WorkBuddy, "ds-both").unwrap();
+    let cn_doc: Value = serde_json::from_str(&fs::read_to_string(&cn_models).unwrap()).unwrap();
+    let ai_doc: Value = serde_json::from_str(&fs::read_to_string(&ai_models).unwrap()).unwrap();
+    assert!(cn_doc["models"].as_array().unwrap().is_empty());
+    assert!(ai_doc["models"].as_array().unwrap().is_empty());
+}

@@ -433,11 +433,10 @@ pub fn transform_claude_request_for_api_format(
     };
     match api_format {
         "openai_responses" => {
-            log::debug!(
-                "[Cache] OpenAI Responses prompt_cache_key source={cache_key_source}, provider={}, codex_oauth={is_codex_oauth}, has_key={}",
-                provider.id,
-                cache_key.is_some()
-            );
+            let targets_xai = claude_responses_targets_xai(provider);
+            let targets_copilot = is_copilot || ClaudeAdapter::new().is_github_copilot(provider);
+            let body_has_previous_response_id =
+                super::transform_responses::has_non_empty_previous_response_id(&body);
             // Codex OAuth (ChatGPT Plus/Pro 反代) 需要在请求体里强制 store: false
             // + include: ["reasoning.encrypted_content"]，由 transform 层统一处理。
             let codex_fast_mode = provider.codex_fast_mode_enabled();
@@ -447,9 +446,31 @@ pub fn transform_claude_request_for_api_format(
                 is_codex_oauth,
                 codex_fast_mode,
             )?;
+            // 标准 openai_responses 路由上的 GPT-6.2：未显式配置 prompt_cache_key
+            // 时，按 model + tools + developer 前缀哈希生成稳定 key，避免每次新会话 /
+            // Subagent 传入随机 session_id 导致首轮命中冷分片。
+            let mut effective_cache_key_source = cache_key_source;
+            if explicit_cache_key.is_none()
+                && !is_codex_oauth
+                && !targets_copilot
+                && !targets_xai
+                && !body_has_previous_response_id
+            {
+                if let Some(stable_key) =
+                    super::transform_responses::derive_stable_responses_prompt_cache_key(&result)
+                {
+                    result["prompt_cache_key"] = json!(stable_key);
+                    effective_cache_key_source = "prefix_hash";
+                }
+            }
+            log::debug!(
+                "[Cache] OpenAI Responses prompt_cache_key source={effective_cache_key_source}, provider={}, codex_oauth={is_codex_oauth}, has_key={}",
+                provider.id,
+                result.get("prompt_cache_key").is_some()
+            );
             // xAI 不认 Responses 的托管搜索选择器。只改发往 xAI 的请求，
             // OpenAI 自己的 `{"type":"web_search"}` 保持不动。
-            if claude_responses_targets_xai(provider) {
+            if targets_xai {
                 super::transform_responses::rewrite_xai_hosted_web_search_tool_choice(&mut result);
             }
             if provider.is_xai_oauth() {

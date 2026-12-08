@@ -23,6 +23,7 @@ pub(crate) const LOGIN_SURFACE_DESKTOP: &str = "desktop";
 /// 「添加账号」的登录入口：找到 agy 就在终端里跑（现有方式）；没找到但装了 Antigravity
 /// 桌面端就交给桌面端登录（桌面端 Sign in 与 CLI 共用同一把系统钥匙串，CC Switch 只观察
 /// 收录，不用 agy 的 OAuth 客户端）。都没有时返回 `Missing`。
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LoginSurface {
     /// agy 可执行文件的路径
     Terminal(PathBuf),
@@ -34,18 +35,37 @@ pub(crate) enum LoginSurface {
 }
 
 /// 探测「添加账号」的登录入口（文件系统探测，放阻塞线程里跑）。
+/// 若登录 shell 缓存此前记录的是未命中（`None`），绕过 miss TTL 现场重探一次；
+/// 已缓存的真实可执行文件仍直接复用，不额外起 shell。
 pub(crate) async fn resolve_login_surface() -> LoginSurface {
     tokio::task::spawn_blocking(|| {
-        if let Some(bin) = crate::agy_config::real_agy_bin() {
-            return LoginSurface::Terminal(bin);
-        }
-        if !crate::agy_config::desktop_status().installed {
-            return LoginSurface::Missing;
-        }
-        LoginSurface::Desktop(crate::agy_config::desktop_launch_target())
+        resolve_login_surface_with(
+            crate::agy_config::real_agy_bin_reprobe_miss,
+            || crate::agy_config::desktop_status().installed,
+            crate::agy_config::desktop_launch_target,
+        )
     })
     .await
     .unwrap_or(LoginSurface::Missing)
+}
+
+fn resolve_login_surface_with<F, D, L>(
+    find_bin: F,
+    desktop_installed: D,
+    desktop_target: L,
+) -> LoginSurface
+where
+    F: FnOnce() -> Option<PathBuf>,
+    D: FnOnce() -> bool,
+    L: FnOnce() -> Option<PathBuf>,
+{
+    if let Some(bin) = find_bin() {
+        return LoginSurface::Terminal(bin);
+    }
+    if !desktop_installed() {
+        return LoginSurface::Missing;
+    }
+    LoginSurface::Desktop(desktop_target())
 }
 
 /// 界面上的额度查询在这么短的时间里重复时，直接用上一次 `/usage` 的结果，免得同时起好几个 agy。
@@ -342,7 +362,7 @@ fn login_proxy_vars() -> Vec<(&'static str, String)> {
 /// 打开用户首选终端运行 `agy`，让用户在 agy 自己的界面里登录要添加的账号。
 /// 「重新打开终端」也走这里：现场重新定位 agy（等待期间用户可能刚装好）。
 pub(crate) async fn open_agy_login_terminal(exit_file: Option<PathBuf>) -> Result<(), String> {
-    let bin = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin)
+    let bin = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin_fresh)
         .await
         .map_err(|e| format!("launch task join error: {e}"))?;
     open_terminal_with_bin(bin, exit_file).await
@@ -756,6 +776,111 @@ mod tests {
         assert!(snapshot_only(true, None, Some("a")));
         assert!(snapshot_only(true, Some("a"), Some("a")));
         assert!(snapshot_only(true, None, None));
+    }
+
+    #[test]
+    fn resolve_login_surface_bypasses_cached_miss_while_reusing_valid_hit() {
+        use std::sync::Mutex as StdMutex;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let agy = tmp.path().join("agy");
+        std::fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let desktop = tmp.path().join("Antigravity.app");
+        let cache: StdMutex<Option<crate::agy_config::LoginShellCacheEntry>> = StdMutex::new(None);
+        let probes = AtomicUsize::new(0);
+        let t0 = Instant::now();
+
+        // 1. 后台查询未找到 agy，在 60s 内缓存 None miss；期间回退到桌面端或 Missing
+        let bg_miss =
+            crate::agy_config::cached_login_shell_agy_with(&cache, "/bin/zsh", t0, false, |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                None
+            });
+        assert_eq!(bg_miss, None);
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        let desktop_fallback = resolve_login_surface_with(
+            || {
+                crate::agy_config::cached_login_shell_agy_with(
+                    &cache,
+                    "/bin/zsh",
+                    t0 + Duration::from_secs(5),
+                    true,
+                    |_| {
+                        probes.fetch_add(1, Ordering::SeqCst);
+                        None
+                    },
+                )
+            },
+            || true,
+            || Some(desktop.clone()),
+        );
+        assert_eq!(desktop_fallback, LoginSurface::Desktop(Some(desktop)));
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+
+        let missing_fallback = resolve_login_surface_with(
+            || {
+                crate::agy_config::cached_login_shell_agy_with(
+                    &cache,
+                    "/bin/zsh",
+                    t0 + Duration::from_secs(6),
+                    true,
+                    |_| {
+                        probes.fetch_add(1, Ordering::SeqCst);
+                        None
+                    },
+                )
+            },
+            || false,
+            || None,
+        );
+        assert_eq!(missing_fallback, LoginSurface::Missing);
+        assert_eq!(probes.load(Ordering::SeqCst), 3);
+
+        // 2. 用户随后安装好 agy 并点击「添加账号」：即使仍在 60s miss TTL 内，仍绕过 miss 缓存重探并命中
+        let added = resolve_login_surface_with(
+            || {
+                crate::agy_config::cached_login_shell_agy_with(
+                    &cache,
+                    "/bin/zsh",
+                    t0 + Duration::from_secs(10),
+                    true,
+                    |_| {
+                        probes.fetch_add(1, Ordering::SeqCst);
+                        Some(agy.clone())
+                    },
+                )
+            },
+            || panic!("desktop status should not be checked once agy is found"),
+            || panic!("desktop target should not be checked once agy is found"),
+        );
+        assert_eq!(added, LoginSurface::Terminal(agy.clone()));
+        assert_eq!(probes.load(Ordering::SeqCst), 4);
+
+        // 3. 已缓存有效路径时，再次点击「添加账号」直接零成本复用，不再触发 shell 探测
+        let reused = resolve_login_surface_with(
+            || {
+                crate::agy_config::cached_login_shell_agy_with(
+                    &cache,
+                    "/bin/zsh",
+                    t0 + Duration::from_secs(15),
+                    true,
+                    |_| {
+                        probes.fetch_add(1, Ordering::SeqCst);
+                        None
+                    },
+                )
+            },
+            || false,
+            || None,
+        );
+        assert_eq!(reused, LoginSurface::Terminal(agy));
+        assert_eq!(probes.load(Ordering::SeqCst), 4);
     }
 
     #[test]

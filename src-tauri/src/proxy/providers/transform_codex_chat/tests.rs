@@ -1881,6 +1881,34 @@ fn chat_response_to_responses_extracts_reasoning_details() {
 }
 
 #[test]
+fn chat_response_to_responses_extracts_copilot_reasoning_text() {
+    // #10242：GitHub Copilot `/chat/completions` 把思考放在 message.reasoning_text。
+    let input = json!({
+        "id": "chatcmpl_copilot",
+        "model": "gemini-4-neon",
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "reasoning_text": "Check the config first.",
+                "reasoning_opaque": "opaque-signature",
+                "content": "Done"
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let result =
+        chat_completion_to_response_with_context(input, &CodexToolContext::default()).unwrap();
+
+    assert_eq!(result["output"][0]["type"], "reasoning");
+    assert_eq!(
+        result["output"][0]["summary"][0]["text"],
+        "Check the config first."
+    );
+    assert_eq!(result["output"][1]["content"][0]["text"], "Done");
+}
+
+#[test]
 fn chat_completion_reasoning_item_id_avoids_official_lookup_shape() {
     // #9054：`rs_resp_<32 位十六进制>` 会被官方 store:false 下按 id 回查 404，带序号就不会。
     let input = json!({

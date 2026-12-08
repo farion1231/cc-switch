@@ -556,6 +556,10 @@ export const handlers = [
       gatewayTokenConfigured: false,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_agy_admin_gateway_path`, () =>
+    success(null),
+  ),
+
   http.post(`${TAURI_ENDPOINT}/get_agy_desktop_status`, () =>
     success({
       supported: true,
@@ -641,6 +645,7 @@ export const handlers = [
       signedIn: false,
       expired: false,
       issuer: null,
+      grantFingerprint: null,
       profile: null,
       wallets: [],
       bonusWallets: [],

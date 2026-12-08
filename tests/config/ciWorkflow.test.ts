@@ -117,6 +117,8 @@ function commandsFor(scope: Record<string, boolean>, os: string) {
   return runStep(commandStep, {
     RUNNER_OS: os,
     MACOS_FULL: String(scope.macos_full),
+    MACOS_CLIPPY: String(scope.macos_clippy),
+    MACOS_INTEGRATION: String(scope.macos_integration),
   });
 }
 
@@ -124,6 +126,8 @@ const ordinaryBackend = ["src-tauri/src/proxy/thinking_optimizer.rs"];
 const fullScope = {
   backend: true,
   macos_full: true,
+  macos_clippy: true,
+  macos_integration: true,
   wsl: true,
 };
 
@@ -148,21 +152,29 @@ describe("CI backend scope", () => {
     expect(scope).toEqual({
       backend: true,
       macos_full: false,
+      macos_clippy: false,
+      macos_integration: false,
       wsl: false,
     });
     expect(commandsFor(scope, "Linux")).toEqual({
       run_clippy: true,
       run_tests: true,
+      run_lib_tests: false,
+      run_integration_tests: false,
       run_check_only: false,
     });
     expect(commandsFor(scope, "Windows")).toEqual({
       run_clippy: true,
       run_tests: true,
+      run_lib_tests: false,
+      run_integration_tests: false,
       run_check_only: false,
     });
     expect(commandsFor(scope, "macOS")).toEqual({
       run_clippy: false,
       run_tests: false,
+      run_lib_tests: false,
+      run_integration_tests: false,
       run_check_only: true,
     });
   });
@@ -171,29 +183,62 @@ describe("CI backend scope", () => {
     "src-tauri/src/lib.rs",
     "src-tauri/src/claude_desktop_config.rs",
     "src-tauri/src/services/dsh_account.rs",
-    "src-tauri/tests/integration/profile_roundtrip.rs",
-    "src-tauri/.config/nextest.toml",
     "src-tauri/Cargo.toml",
     "src-tauri/Cargo.lock",
     "src-tauri/build.rs",
     "rust-toolchain.toml",
-    ".github/workflows/ci.yml",
-  ])("upgrades platform checks for %s", (file) => {
-    const scope = scopeFor([file]);
-    expect(scope.backend).toBe(true);
-    for (const os of ["macOS", "Windows"]) {
-      expect(commandsFor(scope, os), os).toEqual({
+  ])(
+    "runs macOS lib tests (skipping redundant clippy/integration) for PR %s",
+    (file) => {
+      const scope = scopeFor([file]);
+      expect(scope.backend).toBe(true);
+      expect(commandsFor(scope, "Windows")).toEqual({
         run_clippy: true,
         run_tests: true,
+        run_lib_tests: false,
+        run_integration_tests: false,
         run_check_only: false,
       });
-    }
+      expect(commandsFor(scope, "macOS")).toEqual({
+        run_clippy: false,
+        run_tests: false,
+        run_lib_tests: true,
+        run_integration_tests: false,
+        run_check_only: false,
+      });
+    },
+  );
+
+  it.each([
+    "src-tauri/tests/integration/profile_roundtrip.rs",
+    "tests/fixtures/mcp_connectivity_server.rs",
+    "src-tauri/.config/nextest.toml",
+    ".github/workflows/ci.yml",
+  ])("also runs macOS integration tests for PR %s", (file) => {
+    const scope = scopeFor([file]);
+    expect(scope.backend).toBe(true);
+    expect(scope.macos_full).toBe(true);
+    expect(commandsFor(scope, "macOS")).toEqual({
+      run_clippy: false,
+      run_tests: false,
+      run_lib_tests: true,
+      run_integration_tests: true,
+      run_check_only: false,
+    });
   });
 
   it.each([ordinaryBackend, ["src/App.tsx"], ["README.md"]])(
-    "full-ci overrides path filtering for %j, including WSL",
+    "full-ci overrides path filtering for %j, including macOS clippy/integration and WSL",
     (...files) => {
-      expect(scopeFor(files, ["full-ci"])).toEqual(fullScope);
+      const scope = scopeFor(files, ["full-ci"]);
+      expect(scope).toEqual(fullScope);
+      expect(commandsFor(scope, "macOS")).toEqual({
+        run_clippy: true,
+        run_tests: false,
+        run_lib_tests: true,
+        run_integration_tests: true,
+        run_check_only: false,
+      });
     },
   );
 
@@ -206,6 +251,8 @@ describe("CI backend scope", () => {
       expect(scopeFor(["src/App.tsx"], [label])).toEqual({
         backend: true,
         macos_full: macos,
+        macos_clippy: false,
+        macos_integration: false,
         wsl,
       });
     },
@@ -216,15 +263,25 @@ describe("CI backend scope", () => {
     expect(scopeFor(["src/App.tsx"])).toEqual({
       backend: false,
       macos_full: false,
+      macos_clippy: false,
+      macos_integration: false,
       wsl: false,
     });
     expect(scopeFor(ordinaryBackend, ["bug,full-ci"]).macos_full).toBe(false);
   });
 
   it.each(["push", "schedule", "workflow_dispatch"])(
-    "%s runs all backend platform checks",
+    "%s runs all backend platform checks including macOS clippy and integration tests",
     (event) => {
-      expect(scopeFor(ordinaryBackend, [], event)).toEqual(fullScope);
+      const scope = scopeFor(ordinaryBackend, [], event);
+      expect(scope).toEqual(fullScope);
+      expect(commandsFor(scope, "macOS")).toEqual({
+        run_clippy: true,
+        run_tests: false,
+        run_lib_tests: true,
+        run_integration_tests: true,
+        run_check_only: false,
+      });
     },
   );
 
@@ -232,7 +289,7 @@ describe("CI backend scope", () => {
     expect(scopeFor(["README.md"], [], "push").backend).toBe(false);
   });
 
-  it("uses the resolved scope for the backend job and every WSL step", () => {
+  it("uses the resolved scope for the backend job, macOS split tests, and every WSL step", () => {
     for (const area of Object.keys(fullScope)) {
       expect(workflow.jobs.changes.outputs[area]).toBe(
         `\${{ steps.scope.outputs.${area} }}`,
@@ -241,6 +298,31 @@ describe("CI backend scope", () => {
     expect(workflow.jobs.backend.if).toBe(
       "needs.changes.outputs.backend == 'true'",
     );
+    const installNextest = workflow.jobs.backend.steps.find(
+      (s) => s.name === "Install cargo-nextest",
+    )!;
+    expect(installNextest.if).toBe(
+      "steps.scope.outputs.run_tests == 'true' || steps.scope.outputs.run_lib_tests == 'true'",
+    );
+    expect(
+      workflow.jobs.backend.steps.some((s) => s.name.includes("Prebuild")),
+    ).toBe(false);
+    const macosLibTests = workflow.jobs.backend.steps.find(
+      (s) => s.name === "Run macOS lib tests",
+    )!;
+    expect(macosLibTests.if).toBe(
+      "steps.scope.outputs.run_lib_tests == 'true'",
+    );
+    expect(String(macosLibTests.env?.CARGO_INCREMENTAL)).toBe("1");
+    expect(macosLibTests.run).toContain("--lib");
+    const macosIntTests = workflow.jobs.backend.steps.find(
+      (s) => s.name === "Run macOS integration tests",
+    )!;
+    expect(macosIntTests.if).toBe(
+      "steps.scope.outputs.run_integration_tests == 'true'",
+    );
+    expect(String(macosIntTests.env?.CARGO_INCREMENTAL)).toBe("1");
+    expect(macosIntTests.run).toContain("--test '*'");
     const wslSteps = workflow.jobs.backend.steps.filter((s) =>
       s.name.includes("WSL2"),
     );
@@ -263,7 +345,7 @@ describe("live PR metadata and macOS diff guard", () => {
       "pull_request",
       metadata.patch_touches_macos === "true",
     );
-    expect(commandsFor(scope, "macOS").run_tests).toBe(true);
+    expect(commandsFor(scope, "macOS").run_lib_tests).toBe(true);
   });
 
   it("consumes a large diff without a grep SIGPIPE false negative", () => {

@@ -490,6 +490,9 @@ export interface Settings {
   failoverConfirmed?: boolean;
   // User has confirmed the first-run welcome notice
   firstRunNoticeConfirmed?: boolean;
+  // User has finished or skipped the onboarding tour (shown once to every user,
+  // including those who dismissed the old welcome dialog)
+  onboardingTourSeen?: boolean;
   // User has confirmed the one-time "new layout" dialog shown to upgrading users
   newLayoutNoticeConfirmed?: boolean;
   // Highest app version whose "what's new" summary the user has seen on this device
@@ -517,6 +520,8 @@ export interface Settings {
   // ===== 设备级目录覆盖 =====
   // 覆盖 Claude Code 配置目录（可选）
   claudeConfigDir?: string;
+  // 覆盖 Claude Desktop 配置目录（可选）
+  claudeDesktopConfigDir?: string;
   // 覆盖 Codex 配置目录（可选）
   codexConfigDir?: string;
   // 覆盖 Gemini 配置目录（可选）
@@ -531,12 +536,30 @@ export interface Settings {
   hermesConfigDir?: string;
   // 覆盖 Pi agent 配置目录（可选）
   piConfigDir?: string;
+  // 覆盖 MiniMax Code 数据目录（可选）
+  mcodeConfigDir?: string;
+  // 覆盖 Kimi Code 主目录（可选）
+  kimiConfigDir?: string;
   // 覆盖 Oh My Pi agent 配置目录（可选）
   ompConfigDir?: string;
-  // 覆盖 ZCode 配置目录（可选）
-  zcodeConfigDir?: string;
   // 覆盖 DeepSeek Harness 主目录（相当于 DSH_HOME，可选）
   dshConfigDir?: string;
+  // 覆盖 Antigravity 配置根目录（可选）
+  agyConfigDir?: string;
+  // 覆盖 GitHub Copilot CLI 配置目录（可选）
+  copilotConfigDir?: string;
+  // 覆盖 WorkBuddy（国内版）数据目录（可选）
+  workbuddyConfigDir?: string;
+  // 覆盖 WorkBuddy AI（国际版）数据目录（可选）
+  workbuddyAiConfigDir?: string;
+  // 覆盖 CodeBuddy 配置目录（可选）
+  codebuddyConfigDir?: string;
+  // 覆盖 ZCode 配置目录（可选）
+  zcodeConfigDir?: string;
+  // 覆盖 Qoder CLI（国际版）配置目录（可选）
+  qoderConfigDir?: string;
+  // 覆盖 Qoder CLI（国内版）配置目录（可选）
+  qoderCnConfigDir?: string;
 
   // ===== 当前供应商 ID（设备级）=====
   // 当前 Claude 供应商 ID（优先于数据库 is_current）
@@ -572,7 +595,7 @@ export interface Settings {
   // 首选终端应用（可选，默认使用系统默认终端）
   // macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "wezterm" | "kaku"
   // Windows: "cmd" | "powershell" | "wt"
-  // Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty"
+  // Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty" | "ptyxis" | "kgx" | "terminator" | "wezterm" | "foot"
   preferredTerminal?: string;
 
   // ===== 本机自动迁移状态 =====
@@ -1029,6 +1052,7 @@ export interface OpenClawDefaultModel {
 // OpenClaw 模型目录条目（agents.defaults.models 中的值）
 export interface OpenClawModelCatalogEntry {
   alias?: string;
+  params?: { thinking?: string };
 }
 
 export interface OpenClawHealthWarning {

@@ -55,7 +55,7 @@
     "title": "CC Switch에 오신 것을 환영합니다",
     "bodyDefault": "CC Switch를 사용하면 Claude Code, Codex, Gemini CLI 등 AI 코딩 도구의 공급자를 클릭 한 번으로 전환하고 MCP, 스킬, 플러그인, 세션을 한곳에서 관리할 수 있습니다.",
     "bodyBackup": "이러한 도구를 이미 설정해 두셨다면 CC Switch가 기존 구성을 ‘default’라는 공급자로 자동 저장해 두었으므로 기존 설정을 잃을 걱정 없이 안심하고 사용해 보세요.",
-    "bodyOfficial": "‘공식(Official)’ 프리셋도 함께 제공되므로 언제든지 공식 기본 설정으로 돌아갈 수 있습니다. 전환할 때마다 현재 설정을 ‘default’에 자동 백업하므로 자유롭게 오갈 수 있습니다."
+    "bodyOfficial": "‘공식(Official)’ 프리셋도 함께 제공되므로 언제든지 공식 기본 설정으로 돌아갈 수 있습니다. 전환할 때는 엔드포인트, 키, 모델만 바뀌고 설정 파일의 나머지 설정은 그대로 유지되므로 자유롭게 오갈 수 있습니다."
   },
   "tutorial": {
     "open": "사용 튜토리얼",
@@ -71,8 +71,8 @@
     },
     "providers": {
       "title": "공급자 전환 및 관리",
-      "body": "각 카드가 하나의 공급자입니다. 카드 오른쪽의 작업 아이콘(‘전환 ▶’ 또는 ‘활성화’ 등)을 누르면 해당 앱의 설정 파일에 반영됩니다. 트레이 메뉴에서도 빠르게 전환할 수 있습니다.",
-      "empty": "이 앱에는 아직 공급자가 없습니다. 아래의 ‘현재 설정 가져오기’ 또는 ‘공급자 추가’를 눌러 첫 카드를 만든 뒤, 카드 오른쪽 작업 아이콘으로 전환하거나 활성화할 수 있습니다."
+      "body": "각 카드가 하나의 공급자입니다. 카드 오른쪽의 ‘전환’을 누르면 해당 앱의 설정 파일에 반영됩니다. 여러 공급자를 동시에 쓸 수 있는 앱(OpenCode 등)에서는 ‘추가’와 ‘제거’ 버튼이 표시됩니다. 트레이 메뉴에서도 빠르게 전환할 수 있습니다.",
+      "empty": "이 앱에는 아직 공급자가 없습니다. 아래의 ‘현재 설정 가져오기’ 또는 ‘공급자 추가’를 눌러 첫 카드를 만든 뒤, 카드 오른쪽의 ‘전환’ 또는 ‘추가’를 눌러 사용하세요."
     },
     "add": {
       "title": "공급자 추가",
@@ -303,7 +303,7 @@
         "maxOutputTokens": "최대 출력",
         "limitsHelp": "agy는 Gemini, GPT, Claude 계열 모델의 컨텍스트만 알고 있습니다. 그 밖의 모델(DeepSeek, Kimi, Qwen 등)은 컨텍스트 창을 설정해야 하며, 그렇지 않으면 대화할 때마다 오류가 납니다. 컨텍스트만 설정하면 출력은 4096 토큰입니다. 출력 상한은 컨텍스트 창과 함께 설정하고, 컨텍스트는 출력의 2배 이상이어야 합니다. 목록에서 모델을 고르면 models.dev 값으로 자동 입력됩니다.",
         "effortVariants": "추론 수준",
-        "effortVariantsHelp": "고른 단계가 agy 모델 메뉴에서 전환할 수 있는 추론 수준이 됩니다. 라우팅 또는 통합 모드에서만 적용되며, 직접 연결에서는 아직 적용되지 않습니다. 목록에서 모델을 고르면 자동으로 채워집니다.",
+        "effortVariantsHelp": "고른 단계가 agy 모델 메뉴에서 전환할 수 있는 추론 수준이 됩니다. 라우팅과 통합 모드에서 적용됩니다. 직접 연결에서는 Gemini 4(Argon, Carbon, Hydrogen, Neon)에만 적용되며, xhigh는 Gemini 네이티브 프로토콜의 Hydrogen과 Neon에서만 쓸 수 있고 max는 쓸 수 없습니다. 목록에서 모델을 고르면 자동으로 채워집니다.",
         "imageInput": "이미지 입력 지원",
         "imageInputHelp": "agy는 모델 ID에 gemini, claude, gpt가 들어간 모델만 이미지를 읽게 하고, 나머지 모델은 \"not supported by the current model\" 오류가 납니다. 업스트림 모델이 이미지를 볼 수 있으면 켜세요. 목록에서 모델을 고르면 models.dev 기준으로 자동으로 켜집니다.",
         "imageInputGenaiOnly": "OpenAI 호환 프로토콜에서는 agy가 이미지를 업스트림으로 보내지 않으므로, 이 스위치는 Gemini 네이티브 프로토콜에서만 적용됩니다.",
@@ -1089,7 +1089,12 @@
           "xfce4Terminal": "Xfce4 Terminal",
           "alacritty": "Alacritty",
           "kitty": "Kitty",
-          "ghostty": "Ghostty"
+          "ghostty": "Ghostty",
+          "ptyxis": "Ptyxis",
+          "gnomeConsole": "GNOME Console",
+          "terminator": "Terminator",
+          "wezterm": "WezTerm",
+          "foot": "foot"
         }
       }
     },
@@ -1106,6 +1111,7 @@
     "hermesConfigDirDescription": "Hermes 설정 디렉터리(config.yaml)를 재정의합니다.",
     "piConfigDirDescription": "Pi 설정 디렉터리(models.json, 지침 파일, 프롬프트, 스킬 및 세션)를 변경합니다.",
     "browsePlaceholderClaude": "예: /home/<사용자 이름>/.claude",
+    "browsePlaceholderClaudeDesktop": "예: /home/<사용자 이름>/.config/Claude-3p/configLibrary",
     "browsePlaceholderCodex": "예: /home/<사용자 이름>/.codex",
     "browsePlaceholderGemini": "예: /home/<사용자 이름>/.gemini",
     "browsePlaceholderGrok": "예: /home/<사용자 이름>/.grok",
@@ -1113,9 +1119,16 @@
     "browsePlaceholderOpenclaw": "예: /home/<사용자 이름>/.openclaw",
     "browsePlaceholderHermes": "예: /home/<사용자 이름>/.hermes",
     "browsePlaceholderPi": "예: /home/<사용자 이름>/.pi/agent",
+    "browsePlaceholderMcode": "예: /home/<사용자 이름>/.minimax",
+    "browsePlaceholderKimi": "예: /home/<사용자 이름>/.kimi-code",
     "browsePlaceholderOmp": "예: /home/<사용자 이름>/.omp/agent",
     "browsePlaceholderDsh": "예: /home/<사용자 이름>/.dsh",
+    "browsePlaceholderAgy": "예: /home/<사용자 이름>/.gemini",
+    "browsePlaceholderCopilot": "예: /home/<사용자 이름>/.copilot",
+    "browsePlaceholderWorkbuddy": "예: /home/<사용자 이름>/.workbuddy",
+    "browsePlaceholderCodebuddy": "예: /home/<사용자 이름>/.codebuddy",
     "browsePlaceholderZcode": "예: /home/<사용자 이름>/.zcode",
+    "browsePlaceholderQoder": "예: /home/<사용자 이름>/.qoder",
     "browseDirectory": "디렉터리 찾아보기",
     "resetDefault": "기본 디렉터리로 재설정(저장 후 적용)",
     "checkForUpdates": "업데이트 확인",
@@ -1662,6 +1675,10 @@
     "bucketEarlier": "이전",
     "lastPrefix": "마지막: {{text}}",
     "archived": "보관됨",
+    "archiveStatus": "보관 상태",
+    "allArchiveStates": "모든 상태",
+    "unarchived": "보관되지 않음",
+    "noArchiveMatches": "이 보관 상태에 해당하는 세션이 없습니다.",
     "rowTimes": "최근 활동 {{last}} · 생성 {{created}}",
     "resumeIn": "{{terminal}}에서 이어가기",
     "resumeInFor": "{{terminal}}에서 {{title}} 이어가기",
@@ -2387,6 +2404,9 @@
     "reasoningModeHint": "업스트림 Chat API에서 thinking을 켜고 끌 수 있을 때 활성화하세요. Kimi, GLM, Qwen 등이 일반적으로 해당합니다.",
     "reasoningEffortToggle": "추론 수준 조절 지원",
     "reasoningEffortHint": "업스트림이 low/high/max 같은 추론 수준을 지원할 때 켜세요. 추론 모드도 함께 켜고 Codex의 reasoning.effort를 업스트림 Chat 매개변수로 변환합니다.",
+    "thinkingParamLabel": "thinking 전환 필드",
+    "thinkingParamHint": "업스트림에 thinking을 켜거나 끄라고 알리는 요청 필드입니다. 업스트림이 reasoning_effort만 받고 thinking 필드를 거부하면 \"보내지 않음\"을 선택하세요.",
+    "thinkingParamNone": "보내지 않음",
     "reasoningGroupTitle": "추론 능력",
     "keyFieldsHint": "엔드포인트, API 키, 모델, 추론 수준, 컨텍스트 창 및 호환성 옵션은 공급자를 전환하면 함께 바뀝니다. 나머지는 Codex 전역 설정이며 저장하면 모든 공급자에 적용됩니다.",
     "inactiveFieldsHint": "이전 버전에서 이 공급자에 저장한 설정으로, 이제 공급자를 전환해도 적용되지 않습니다. 항목을 선택하여 TOML을 복사한 뒤 필요한 경우 위에 붙여 넣으세요.",
@@ -4484,12 +4504,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5시간",
     "agyGeminiWeekly": "Gemini 주간",
     "agyGeminiArgonWeekly": "Argon 주간",
-    "agyThirdPartyFiveHour": "Claude/GPT 5시간",
-    "agyThirdPartyWeekly": "Claude/GPT 주간",
+    "agyThirdPartyFiveHour": "Claude 5시간",
+    "agyThirdPartyWeekly": "Claude 주간",
     "weeklyLimit": "주간",
     "monthly": "월간",
     "kimiMonthlyTotal": "월간 총 사용량",
@@ -4562,6 +4582,7 @@
     "desktopConnected": "연결됨",
     "desktopNotConnected": "연결되지 않음",
     "newVersion": "새 버전 {{version}} 사용 가능",
+    "notDetected": "감지되지 않음",
     "notRunnable": "실행할 수 없습니다",
     "updateNeedsNode": "새 버전 {{version}}에는 Node {{required}}가 필요하지만 이 설치는 Node {{current}}을(를) 사용합니다. 먼저 Node를 업그레이드하세요.",
     "otherInstalls": "추가 설치 {{count}}개",
@@ -4651,7 +4672,9 @@
       "officialLoginPaused": "Codex 공식 로그인 사용이 일시 중지되었습니다",
       "officialLoginPausedBody": "공식 모델을 사용할 수 없으며, Codex 사이드바의 ‘프로젝트’에 있던 기존 대화가 일시적으로 숨겨져 있습니다. 공식 할당량이 복구되면 ‘공식 로그인 사용 재개’를 누른 다음 Codex를 완전히 종료하고 다시 실행하세요.",
       "resumeOfficialLogin": "공식 로그인 사용 재개",
-      "attachFailed": "이전에 {{mode}} 모드에 다시 연결하지 못하여 {{app}}을(를) 직접 연결로 되돌렸습니다."
+      "attachFailed": "이전에 {{mode}} 모드에 다시 연결하지 못하여 {{app}}을(를) 직접 연결로 되돌렸습니다.",
+      "agyAdminGateway": "시스템 전체에 적용되는 Antigravity 설정이 CC Switch 설정을 덮어씁니다.",
+      "agyAdminGatewayBody": "{{path}}에 게이트웨이가 켜져 있습니다. Antigravity는 이 파일의 URL, 키, 모델 등의 설정을 우선 사용하므로 여기서 공급자를 전환하거나 Google 로그인으로 되돌려도 적용되지 않을 수 있습니다. CC Switch는 이 파일을 변경하지 않습니다. 회사에서 배포한 파일이라면 관리자에게 문의하세요. 직접 추가한 파일이라면 이름을 바꾸거나 삭제한 다음(관리자 권한 필요) Antigravity를 다시 시작하세요."
     },
     "toast": {
       "enteredRoute": "{{app}}에서 라우팅을 시작했습니다 → {{provider}}",
@@ -5534,7 +5557,7 @@
     },
     "autoQuota": {
       "title": "할당량 자동 조회",
-      "description": "끄면 새로고침을 클릭할 때만 공식 계정 할당량을 조회합니다. 인증 센터 열기, 카드 예약 새로고침 및 트레이 아이콘 마우스오버 시에는 조회하지 않습니다. DeepSeek 계정 잔액은 로그인 상태와 함께 표시되므로 이 스위치의 영향을 받지 않습니다."
+      "description": "끄면 새로고침을 클릭할 때만 공식 계정 할당량을 조회합니다. 인증 센터 열기, 카드 예약 새로고침 및 트레이 아이콘 마우스오버 시에는 조회하지 않습니다."
     }
   },
   "kimi": {
@@ -5766,11 +5789,8 @@
     "accountCount": "저장된 계정: {{count}}개",
     "accountManagedByQoder": "인증 센터에서 이 계정을 관리하거나 제거하세요.",
     "addAccount": "계정 추가",
-    "addModel": "모델 추가",
     "apiKeyHint": "인증이 없는 로컬 서비스는 비워 두세요. ${ENV_NAME} 같은 환경 변수 참조를 지원합니다.",
     "authType": "인증 방식",
-    "autoModel": "자동(Qoder 내장)",
-    "baseUrl": "API 엔드포인트",
     "chinaEdition": "중국판",
     "collectAccount": "CC Switch에 추가",
     "contextWindow": "컨텍스트 길이",
@@ -5779,15 +5799,10 @@
     "deleteAccountConfirm": "CC Switch에서 “{{name}}”을(를) 제거할까요? CC Switch가 저장한 로그인 정보만 삭제되며 Qoder에서 로그아웃되지 않습니다. 다른 계정과 공급자 구성은 유지됩니다.",
     "deleteAccountTitle": "Qoder 계정 제거",
     "deleteCurrentAccountConfirm": "현재 계정 “{{name}}”을(를) CC Switch에서 제거할까요? CC Switch가 저장한 로그인 정보만 삭제되며 Qoder는 이 계정으로 로그인된 상태를 유지합니다. 다른 계정과 공급자 구성은 유지됩니다.",
-    "deleteProviderDescription": "“{{name}}”과 해당 모델을 삭제합니다. 현재 선택된 공급자라면 기본 모델이 자동 선택으로 돌아갑니다.",
-    "deleteProviderTitle": "공급자 삭제",
     "deleteSessionHint": "세션 상태와 기록을 일치시키려면 Qoder CLI에서 세션을 삭제하세요.",
-    "duplicateProvider": "이미 존재하는 공급자 ID입니다",
     "edition": "Qoder 에디션",
     "editionHint": "{{edition}} 계정을 관리하는 중입니다. 에디션은 앱 페이지에서 전환하세요.",
-    "editProviderTitle": "공급자 편집",
     "globalEdition": "글로벌판",
-    "imported": "현재 Qoder 사용자 지정 공급자를 불러왔습니다",
     "invalidProviderId": "영문자나 숫자로 시작하고 영문자, 숫자, 점, 밑줄, 하이픈만 사용하세요. 예약된 이름은 사용할 수 없습니다.",
     "loggedInAs": "{{name}}(으)로 로그인됨",
     "loginBrowserFailed": "브라우저를 열지 못했습니다. 아래 버튼으로 다시 시도하세요.",
@@ -5799,22 +5814,10 @@
     "loginWithBrowser": "Qoder 로그인",
     "manageAccounts": "계정 관리",
     "maxOutputTokens": "최대 출력 토큰",
-    "modelId": "모델 ID",
-    "modelName": "표시 이름",
-    "modelNumber": "모델 {{number}}",
-    "models": "모델",
-    "nothingToImport": "구성된 사용자 지정 공급자가 없습니다. 공급자 추가로 새로 만드세요.",
     "officialAccount": "Qoder 계정",
     "officialAccountCn": "Qoder CN 계정",
-    "protocol": "API 프로토콜",
     "providerDefaultModel": "공급자 기본 모델",
-    "providerId": "공급자 ID",
-    "providerName": "공급자 이름",
     "refreshAccounts": "Qoder 계정 새로 고침",
-    "removeModel": "모델 {{number}} 제거",
-    "saved": "Qoder 모델 구성을 저장했습니다",
-    "selectModelAction": "기본 모델 선택",
-    "selectModelPlaceholder": "모델 선택",
     "signedIn": "로그인됨",
     "signedOut": "로그아웃됨",
     "signInAgain": "다시 로그인",
@@ -5827,7 +5830,22 @@
     "uncollectedLogin": "Qoder에 {{name}}(으)로 로그인되어 있지만 CC Switch에 저장되지 않았습니다",
     "uncollectedLoginHint": "CC Switch는 Qoder 로그인을 자동으로 저장하지 않습니다. 추가하면 여기서 계정을 전환할 수 있습니다.",
     "useAccount": "이 계정 사용",
-    "useAfterSave": "저장 후 이 공급자의 기본 모델 사용",
-    "vision": "이미지 입력"
+    "vision": "이미지 입력",
+    "configJsonSchema": "설정은 JSON 객체여야 합니다",
+    "modelSelectionHint": "이 모델들은 Qoder의 /model 목록에 표시됩니다. Qoder의 기본 모델은 「더 보기」 메뉴의 「기본값으로 설정」에서 고릅니다.",
+    "officialCardManaged": "이 카드는 인증 센터의 Qoder 계정 하나에 해당합니다. 로그인과 계정 삭제는 인증 센터에서 합니다.",
+    "providerDefaultModelHint": "「더 보기」에서 이 제공업체를 기본값으로 설정하면서 모델을 고르지 않았을 때 사용됩니다.",
+    "empty": {
+      "title": "아직 Qoder 제공업체가 없습니다",
+      "description": "추가한 제공업체는 현재 Qoder 에디션의 settings.json에 기록됩니다. 공식 계정은 인증 센터에서 로그인하면 여기에 표시됩니다."
+    },
+    "official": {
+      "accountMissing": "이 계정은 더 이상 인증 센터에 없습니다",
+      "added": "{{name}}을(를) 추가했습니다. Qoder가 이 계정으로 전환되었습니다",
+      "adding": "추가하는 중…",
+      "collectFirst": "Qoder가 아직 저장되지 않은 {{name}}(으)로 로그인되어 있습니다. 전환하면 이 로그인이 덮어써지므로 먼저 인증 센터에서 저장하세요.",
+      "removeHint": "Qoder는 한 번에 한 계정만 로그인할 수 있습니다. 다른 공식 카드를 추가하면 전환됩니다",
+      "statusLoading": "계정을 불러오는 중…"
+    }
   }
 }

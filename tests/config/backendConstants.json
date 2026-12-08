@@ -183,7 +183,8 @@
         "copilot": false,
         "workbuddy": false,
         "codebuddy": false,
-        "zcode": false
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -214,7 +215,8 @@
         "copilot": false,
         "workbuddy": false,
         "codebuddy": false,
-        "zcode": false
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -245,7 +247,8 @@
         "copilot": false,
         "workbuddy": false,
         "codebuddy": false,
-        "zcode": false
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -276,7 +279,8 @@
         "copilot": false,
         "workbuddy": false,
         "codebuddy": false,
-        "zcode": false
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -307,7 +311,8 @@
         "copilot": false,
         "workbuddy": false,
         "codebuddy": false,
-        "zcode": false
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -341,7 +346,8 @@
         "copilot": false,
         "workbuddy": false,
         "codebuddy": false,
-        "zcode": false
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -375,7 +381,8 @@
         "copilot": false,
         "workbuddy": false,
         "codebuddy": false,
-        "zcode": false
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -406,7 +413,8 @@
         "copilot": false,
         "workbuddy": false,
         "codebuddy": false,
-        "zcode": false
+        "zcode": false,
+        "qoder": false
       }
     },
     {
@@ -438,7 +446,8 @@
         "copilot": false,
         "workbuddy": false,
         "codebuddy": false,
-        "zcode": false
+        "zcode": false,
+        "qoder": false
       }
     }
   ],

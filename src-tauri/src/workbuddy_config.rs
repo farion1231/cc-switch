@@ -243,6 +243,9 @@ fn system_shared_data_dir() -> PathBuf {
 }
 
 pub(crate) fn data_dir_for(edition: WorkBuddyEdition) -> PathBuf {
+    if let Some(dir) = crate::settings::get_workbuddy_override_dir(edition) {
+        return dir;
+    }
     resolve_data_dir(
         &get_home_dir(),
         edition,
@@ -299,6 +302,60 @@ pub(crate) fn data_dir() -> PathBuf {
     data_dir_for(current_edition())
 }
 
+/// 仅当用户尚未手动选择版本且本机明确只装了其中一版时返回该版本，避免非中文界面的老用户升级后
+/// 因默认语言规则被误切到另一版。两版都装或都未装时返回 `None`，继续由界面语言决定。
+fn detect_sole_installed_edition_with(
+    cn_app: bool,
+    global_app: bool,
+    cn_data: bool,
+    global_data: bool,
+) -> Option<WorkBuddyEdition> {
+    match (cn_app, global_app) {
+        (true, false) => Some(WorkBuddyEdition::Cn),
+        (false, true) => Some(WorkBuddyEdition::Global),
+        (true, true) => None,
+        (false, false) => match (cn_data, global_data) {
+            (true, false) => Some(WorkBuddyEdition::Cn),
+            (false, true) => Some(WorkBuddyEdition::Global),
+            _ => None,
+        },
+    }
+}
+
+fn init_edition_with(
+    app_installed: impl Fn(WorkBuddyEdition) -> bool,
+    has_data: impl Fn(WorkBuddyEdition) -> bool,
+) -> Option<WorkBuddyEdition> {
+    let mut settings = crate::settings::get_settings();
+    if settings.workbuddy_edition.is_some() {
+        return None;
+    }
+    let cn_app = app_installed(WorkBuddyEdition::Cn);
+    let global_app = app_installed(WorkBuddyEdition::Global);
+    let (cn_data, global_data) = if !cn_app && !global_app {
+        (
+            has_data(WorkBuddyEdition::Cn),
+            has_data(WorkBuddyEdition::Global),
+        )
+    } else {
+        (false, false)
+    };
+    let detected = detect_sole_installed_edition_with(cn_app, global_app, cn_data, global_data)?;
+    settings.workbuddy_edition = Some(detected);
+    if let Err(error) = crate::settings::update_settings(settings) {
+        log::warn!("保存检测到的 WorkBuddy 版本失败: {error}");
+        return None;
+    }
+    Some(detected)
+}
+
+/// 启动时若尚未选定 WorkBuddy 版本且本机只安装了其中一版，则将其写入设置固定下来。
+pub fn init_edition_from_installed() -> Option<WorkBuddyEdition> {
+    init_edition_with(is_app_installed, |edition| {
+        dir_has_workbuddy_data(&data_dir_for(edition))
+    })
+}
+
 /// 本机已存在的所有 WorkBuddy 数据目录（国内版与国际版并存时两个都返回，供会话与用量扫描）。
 pub(crate) fn all_existing_data_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -317,8 +374,15 @@ pub(crate) fn is_app_installed(edition: WorkBuddyEdition) -> bool {
     {
         let home = get_home_dir();
         edition.mac_app_bundle_names().iter().any(|bundle| {
-            Path::new("/Applications").join(bundle).is_dir()
-                || home.join("Applications").join(bundle).is_dir()
+            Path::new("/Applications")
+                .join(bundle)
+                .join("Contents/Info.plist")
+                .is_file()
+                || home
+                    .join("Applications")
+                    .join(bundle)
+                    .join("Contents/Info.plist")
+                    .is_file()
         })
     }
     #[cfg(windows)]
@@ -645,8 +709,12 @@ fn explicit_data_dir(value: Option<&str>) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+pub(crate) fn config_path_for(edition: WorkBuddyEdition) -> PathBuf {
+    data_dir_for(edition).join("models.json")
+}
+
 pub(crate) fn config_path() -> PathBuf {
-    data_dir().join("models.json")
+    config_path_for(current_edition())
 }
 
 /// 读出整个文件；不存在或为空（WorkBuddy 首启会建一个 0 字节文件）都当作空对象。
@@ -854,6 +922,7 @@ fn is_blank(value: &Value) -> bool {
 fn update(path: &Path, id: &str, config: Option<&Value>) -> Result<(), AppError> {
     let mut document = read(path)?;
     let existing = models_of(&document)?.to_vec();
+    let existing_len = existing.len();
     let removed_ids: Vec<String> = existing
         .iter()
         .filter(|model| owner_of(model) == Some(id))
@@ -871,7 +940,7 @@ fn update(path: &Path, id: &str, config: Option<&Value>) -> Result<(), AppError>
         .filter_map(|model| model_id(model).map(str::to_string))
         .collect();
 
-    if config.is_none() && removed_ids.is_empty() {
+    if config.is_none() && kept.len() == existing_len {
         return Ok(());
     }
 
@@ -958,6 +1027,25 @@ pub(crate) fn remove_provider(id: &str) -> Result<(), AppError> {
         return Ok(());
     }
     update(&path, id, None)
+}
+
+/// 删除供应商时清理两个版本的 models.json（跨版本共用卡片，切到另一版再删也要清掉原版里的 Key）。
+pub(crate) fn remove_provider_from_all_editions(id: &str) -> Result<(), AppError> {
+    let mut paths = Vec::new();
+    for edition in WorkBuddyEdition::ALL {
+        let path = config_path_for(edition);
+        if path.exists() && !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    // 先校验所有文件可读可解析，再写入，避免删完一个才发现另一个损坏导致半删。
+    for path in &paths {
+        let _ = models_of(&read(path)?)?;
+    }
+    for path in &paths {
+        update(path, id, None)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1399,5 +1487,114 @@ mod tests {
             .is_observation_name("workbuddy-desktop-ai.info.4e3ccffb96908f46.observation.json"));
         assert!(!WorkBuddyEdition::Global
             .is_observation_name("workbuddy-desktop.info.5d63bdd69323e571.observation.json"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_var_per_edition() {
+        let dir = tempfile::tempdir().unwrap();
+        let cn_env_dir = dir.path().join("cn-from-env");
+        let ai_env_dir = dir.path().join("ai-from-env");
+        let cn_override_dir = dir.path().join("cn-from-settings");
+        let ai_override_dir = dir.path().join("ai-from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("WORKBUDDY_CONFIG_DIR", &cn_env_dir)
+            .set("WORKBUDDY_AI_CONFIG_DIR", &ai_env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.workbuddy_edition = Some(WorkBuddyEdition::Cn);
+        next.workbuddy_config_dir = Some(cn_override_dir.to_string_lossy().into_owned());
+        next.workbuddy_ai_config_dir = None;
+        crate::settings::update_settings(next.clone()).unwrap();
+
+        assert_eq!(data_dir_for(WorkBuddyEdition::Cn), cn_override_dir);
+        assert_eq!(data_dir_for(WorkBuddyEdition::Global), ai_env_dir);
+        assert_eq!(data_dir(), cn_override_dir);
+
+        next.workbuddy_edition = Some(WorkBuddyEdition::Global);
+        next.workbuddy_ai_config_dir = Some(ai_override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir_for(WorkBuddyEdition::Cn), cn_override_dir);
+        assert_eq!(data_dir_for(WorkBuddyEdition::Global), ai_override_dir);
+        assert_eq!(data_dir(), ai_override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn init_edition_from_installed_persists_only_when_unselected_and_single() {
+        let _home = crate::test_support::TestHome::new();
+        let prev = crate::settings::get_settings();
+
+        let reset = || {
+            let s = crate::settings::AppSettings {
+                language: Some("en".into()),
+                ..Default::default()
+            };
+            crate::settings::update_settings(s).unwrap();
+        };
+
+        // 英文界面 + 仅安装国内版 -> 自动固定为 Cn
+        reset();
+        let detected = init_edition_with(|ed| ed == WorkBuddyEdition::Cn, |_| false);
+        assert_eq!(detected, Some(WorkBuddyEdition::Cn));
+        assert_eq!(
+            crate::settings::get_settings().workbuddy_edition,
+            Some(WorkBuddyEdition::Cn)
+        );
+
+        // 已经选过版本时不覆盖
+        let mut explicit = crate::settings::get_settings();
+        explicit.workbuddy_edition = Some(WorkBuddyEdition::Global);
+        crate::settings::update_settings(explicit).unwrap();
+        assert_eq!(
+            init_edition_with(|ed| ed == WorkBuddyEdition::Cn, |_| false),
+            None
+        );
+        assert_eq!(
+            crate::settings::get_settings().workbuddy_edition,
+            Some(WorkBuddyEdition::Global)
+        );
+
+        // 中文界面 + 仅安装国际版（即使残留国内版数据目录）-> 固定为 Global
+        let zh = crate::settings::AppSettings {
+            language: Some("zh".into()),
+            ..Default::default()
+        };
+        crate::settings::update_settings(zh).unwrap();
+        assert_eq!(
+            init_edition_with(
+                |ed| ed == WorkBuddyEdition::Global,
+                |ed| ed == WorkBuddyEdition::Cn
+            ),
+            Some(WorkBuddyEdition::Global)
+        );
+        assert_eq!(
+            crate::settings::get_settings().workbuddy_edition,
+            Some(WorkBuddyEdition::Global)
+        );
+
+        // 两版都装 -> 不写死，由语言决定
+        reset();
+        assert_eq!(init_edition_with(|_| true, |_| true), None);
+        assert_eq!(crate::settings::get_settings().workbuddy_edition, None);
+        assert_eq!(current_edition(), WorkBuddyEdition::Global);
+
+        // 都没探测到应用本体但只有国内版数据目录（如 Linux / 自定义安装）-> 固定为 Cn
+        reset();
+        assert_eq!(
+            init_edition_with(|_| false, |ed| ed == WorkBuddyEdition::Cn),
+            Some(WorkBuddyEdition::Cn)
+        );
+        assert_eq!(
+            crate::settings::get_settings().workbuddy_edition,
+            Some(WorkBuddyEdition::Cn)
+        );
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

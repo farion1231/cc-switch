@@ -395,9 +395,23 @@ enum LiveLogin {
 pub type RunningCheck = Arc<dyn Fn(WorkBuddyEdition) -> bool + Send + Sync>;
 pub type InstalledCheck = Arc<dyn Fn(WorkBuddyEdition) -> bool + Send + Sync>;
 
+enum PathsSource {
+    System,
+    Fixed(Box<WorkBuddyPaths>),
+}
+
+impl PathsSource {
+    fn resolve(&self) -> WorkBuddyPaths {
+        match self {
+            Self::System => WorkBuddyPaths::system(),
+            Self::Fixed(paths) => (**paths).clone(),
+        }
+    }
+}
+
 pub struct WorkBuddyAccountManager {
     data_dir: PathBuf,
-    paths: WorkBuddyPaths,
+    paths: PathsSource,
     running: RunningCheck,
     installed: InstalledCheck,
     /// 账号表；同时充当所有改动（含写 WorkBuddy 的文件）的互斥锁
@@ -412,9 +426,9 @@ pub struct WorkBuddyAccountManager {
 
 impl WorkBuddyAccountManager {
     pub fn new(data_dir: PathBuf) -> Self {
-        Self::with_checks(
+        Self::with_source(
             data_dir,
-            WorkBuddyPaths::system(),
+            PathsSource::System,
             Arc::new(workbuddy_running_edition),
             Arc::new(crate::workbuddy_config::is_app_installed),
         )
@@ -427,6 +441,20 @@ impl WorkBuddyAccountManager {
     pub fn with_checks(
         data_dir: PathBuf,
         paths: WorkBuddyPaths,
+        running: RunningCheck,
+        installed: InstalledCheck,
+    ) -> Self {
+        Self::with_source(
+            data_dir,
+            PathsSource::Fixed(Box::new(paths)),
+            running,
+            installed,
+        )
+    }
+
+    fn with_source(
+        data_dir: PathBuf,
+        paths: PathsSource,
         running: RunningCheck,
         installed: InstalledCheck,
     ) -> Self {
@@ -613,9 +641,10 @@ impl WorkBuddyAccountManager {
                 ))
             }
             LiveLogin::None => {
+                let paths_set = self.paths.resolve();
                 log::info!(
                     "[WorkBuddyAccount] 未检测到 {name} 已登录账号（已检查 {}）",
-                    self.paths.for_edition(edition).info().display(),
+                    paths_set.for_edition(edition).info().display(),
                 );
                 Err(AppError::localized(
                     "workbuddy.account.not_signed_in",
@@ -816,8 +845,9 @@ impl WorkBuddyAccountManager {
         let marker = chrono::Utc::now()
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             .into_bytes();
+        let paths_set = self.paths.resolve();
         crate::config::atomic_write_private(
-            &self.paths.for_edition(edition).logout_marker(),
+            &paths_set.for_edition(edition).logout_marker(),
             &marker,
         )?;
         Ok(captured)
@@ -866,7 +896,8 @@ impl WorkBuddyAccountManager {
                 .clone()
         };
         let current = status.current_account_id.as_deref() == Some(account_id);
-        let paths = self.paths.for_edition(edition);
+        let paths_set = self.paths.resolve();
+        let paths = paths_set.for_edition(edition);
         // 企业号（`.info` 带 `enterpriseId`）的额度走企业接口（同 WorkBuddy `billing()`）
         let enterprise = current
             && live_account(paths)
@@ -1011,7 +1042,8 @@ impl WorkBuddyAccountManager {
                 ),
             ));
         }
-        let paths = self.paths.for_edition(edition);
+        let paths_set = self.paths.resolve();
+        let paths = paths_set.for_edition(edition);
         let fresh_lock = std::fs::metadata(paths.lock_dir())
             .and_then(|meta| meta.modified())
             .ok()
@@ -1028,8 +1060,9 @@ impl WorkBuddyAccountManager {
     }
 
     fn read_live_for(&self, edition: WorkBuddyEdition) -> Result<LiveLogin, AppError> {
-        self.paths.ensure_isolated()?;
-        let paths = self.paths.for_edition(edition);
+        let paths_set = self.paths.resolve();
+        paths_set.ensure_isolated()?;
+        let paths = paths_set.for_edition(edition);
         if paths.logout_marker().exists() {
             return Ok(LiveLogin::None);
         }
@@ -1094,8 +1127,9 @@ impl WorkBuddyAccountManager {
 
     /// 把一组文件写回到对应版本：keyblob → 观测文件 → `.info` → 删登出标记。每个文件都是临时文件 + rename。
     fn restore_for(&self, edition: WorkBuddyEdition, bundle: &Bundle) -> Result<(), AppError> {
-        self.paths.ensure_isolated()?;
-        let paths = self.paths.for_edition(edition);
+        let paths_set = self.paths.resolve();
+        paths_set.ensure_isolated()?;
+        let paths = paths_set.for_edition(edition);
         let info = decode(&bundle.info)?;
         let keyblob = bundle.keyblob.as_deref().map(decode).transpose()?;
         let mut observations = Vec::new();
@@ -1132,7 +1166,8 @@ impl WorkBuddyAccountManager {
     }
 
     fn verify_for(&self, edition: WorkBuddyEdition, bundle: &Bundle) -> Result<bool, AppError> {
-        let paths = self.paths.for_edition(edition);
+        let paths_set = self.paths.resolve();
+        let paths = paths_set.for_edition(edition);
         if paths.logout_marker().exists() {
             return Ok(false);
         }
@@ -1397,12 +1432,9 @@ pub fn workbuddy_running_edition(edition: WorkBuddyEdition) -> bool {
         else {
             return false;
         };
-        String::from_utf8_lossy(&output.stdout).lines().any(|line| {
-            line.trim_start_matches('"')
-                .split('"')
-                .next()
-                .is_some_and(|name| is_windows_workbuddy_process(name, edition))
-        })
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|row| is_workbuddy_tasklist_row(row, edition))
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -1417,6 +1449,15 @@ pub fn workbuddy_running() -> bool {
     WorkBuddyEdition::ALL
         .into_iter()
         .any(workbuddy_running_edition)
+}
+
+/// `tasklist /FO CSV` 的一行是不是指定 WorkBuddy 版本的进程：第一列是映像名。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn is_workbuddy_tasklist_row(row: &str, edition: WorkBuddyEdition) -> bool {
+    row.trim_start_matches('"')
+        .split('"')
+        .next()
+        .is_some_and(|name| is_windows_workbuddy_process(name, edition))
 }
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]

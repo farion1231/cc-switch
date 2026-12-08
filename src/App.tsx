@@ -11,7 +11,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { invoke } from "@tauri-apps/api/core";
-import { QoderPanel } from "@/components/providers/QoderPanel";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ExternalLink,
@@ -43,6 +42,7 @@ import {
   checkEnvConflicts,
 } from "@/lib/api/env";
 import { useProviderActions } from "@/hooks/useProviderActions";
+import { planDuplicateSortOrder } from "@/hooks/useDragSort";
 import { useCopilotVscodeSyncNotifications } from "@/hooks/useCopilotVscodeSyncStatus";
 import { openclawKeys, useOpenClawHealth } from "@/hooks/useOpenClaw";
 import { hermesKeys, useOpenHermesWebUI } from "@/hooks/useHermes";
@@ -237,7 +237,7 @@ const getInitialApp = (): AppId => {
 };
 
 function App() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { hasUpdate } = useUpdate();
 
@@ -263,10 +263,6 @@ function App() {
   const [providerSearchOpen, setProviderSearchOpen] = useState(false);
   const [connectionStatusSlot, setConnectionStatusSlot] =
     useState<HTMLDivElement | null>(null);
-  // Qoder 的模型卡在它自己的 settings.json 里，由 QoderPanel 管；页头按钮渲染到这里
-  const [qoderActionSlot, setQoderActionSlot] = useState<HTMLDivElement | null>(
-    null,
-  );
   const isQoder = activeApp === "qoder";
   useEffect(() => {
     setProviderSearchOpen(false);
@@ -412,7 +408,6 @@ function App() {
   const currentModeView =
     providerModeView?.app === activeApp ? providerModeView.view : undefined;
   const openAddProvider = (modeView: AppMode | undefined) => {
-    if (activeApp === "qoder") return;
     setFormModeView(modeView);
     setIsAddOpen(true);
   };
@@ -479,7 +474,7 @@ function App() {
   // Copilot CLI 的自带模型卡同理：「添加」只写进 providers.json，默认模型在 copilot 里用 /model 选
   const handleAddNativeProvider = async (
     provider: Provider,
-    app: "kimi" | "copilot",
+    app: "kimi" | "copilot" | "qoder",
   ) => {
     try {
       await providersApi.addToLiveConfig(provider.id, app);
@@ -1243,8 +1238,11 @@ function App() {
       }
     }
 
-    const newSortIndex =
-      provider.sortIndex !== undefined ? provider.sortIndex + 1 : undefined;
+    const { newSortIndex, updates: sortUpdates } = planDuplicateSortOrder(
+      provider,
+      providers,
+      i18n.language ?? "",
+    );
 
     const duplicatedProvider: Omit<Provider, "id" | "createdAt"> & {
       providerKey?: string;
@@ -1374,31 +1372,17 @@ function App() {
       duplicatedProvider.addToLive = false;
     }
 
-    if (provider.sortIndex !== undefined) {
-      const updates = Object.values(providers)
-        .filter(
-          (p) =>
-            p.sortIndex !== undefined &&
-            p.sortIndex >= newSortIndex! &&
-            p.id !== provider.id,
-        )
-        .map((p) => ({
-          id: p.id,
-          sortIndex: p.sortIndex! + 1,
-        }));
-
-      if (updates.length > 0) {
-        try {
-          await providersApi.updateSortOrder(updates, activeApp);
-        } catch (error) {
-          console.error("[App] Failed to update sort order", error);
-          toast.error(
-            t("provider.sortUpdateFailed", {
-              defaultValue: "排序更新失败",
-            }),
-          );
-          return; // 如果排序更新失败，不继续添加
-        }
+    if (sortUpdates.length > 0) {
+      try {
+        await providersApi.updateSortOrder(sortUpdates, activeApp);
+      } catch (error) {
+        console.error("[App] Failed to update sort order", error);
+        toast.error(
+          t("provider.sortUpdateFailed", {
+            defaultValue: "排序更新失败",
+          }),
+        );
+        return; // 如果排序更新失败，不继续添加
       }
     }
 
@@ -1505,13 +1489,7 @@ function App() {
             {t("appPage.viewUsage")}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem
-          onSelect={() =>
-            isQoder
-              ? void settingsApi.openConfigFolder("qoder")
-              : openSettings("appConfig", activeApp)
-          }
-        >
+        <DropdownMenuItem onSelect={() => openSettings("appConfig", activeApp)}>
           {t("appPage.configDirectory")}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openPage("apps")}>
@@ -1580,7 +1558,6 @@ function App() {
             </Button>
           )}
           {currentView === "providers" &&
-            !isQoder &&
             (settingsData?.showProviderSearch ?? true) && (
               <HoverTip
                 content={t("provider.searchButtonTip", {
@@ -1599,7 +1576,7 @@ function App() {
                 </Button>
               </HoverTip>
             )}
-          {currentView === "providers" && !isQoder && (
+          {currentView === "providers" && (
             <Button
               variant="solid"
               size="regular"
@@ -1609,9 +1586,6 @@ function App() {
               <Plus className="h-4 w-4" />
               {t("provider.addProvider")}
             </Button>
-          )}
-          {currentView === "providers" && isQoder && (
-            <div ref={setQoderActionSlot} className="flex items-center gap-2" />
           )}
           {currentView === "hermesMemory" && (
             <Suspense fallback={null}>
@@ -1685,7 +1659,6 @@ function App() {
   };
 
   const renderProviderList = () => {
-    if (isQoder) return <QoderPanel actionSlot={qoderActionSlot} />;
     if (modeAppId) {
       const startupFailure = startupFailures.find(
         (failure) => failure.appType === modeAppId,
@@ -1733,7 +1706,9 @@ function App() {
             onSwitch={(provider) =>
               void (appHas(activeApp, "piFamily")
                 ? handleEnablePiProvider(provider, activeApp)
-                : activeApp === "kimi" || activeApp === "copilot"
+                : activeApp === "kimi" ||
+                    activeApp === "copilot" ||
+                    activeApp === "qoder"
                   ? handleAddNativeProvider(provider, activeApp)
                   : switchProvider(provider))
             }
@@ -1749,7 +1724,9 @@ function App() {
               activeApp === "opencode" ? handleDisableOmoSlim : undefined
             }
             onSetAsDefault={
-              activeApp === "openclaw" || activeApp === "opencode"
+              activeApp === "openclaw" ||
+              activeApp === "opencode" ||
+              activeApp === "qoder"
                 ? (provider, modelId) =>
                     void setAsDefaultModel(provider, modelId)
                 : activeApp === "hermes" || activeApp === "kimi"

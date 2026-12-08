@@ -55,7 +55,7 @@
     "title": "Willkommen bei CC Switch",
     "bodyDefault": "Mit CC Switch wechseln Sie mit einem Klick zwischen Anbietern für Claude Code, Codex, Gemini CLI und weitere KI-Coding-Tools und verwalten MCP, Skills, Plugins sowie Sitzungen zentral.",
     "bodyBackup": "Wenn Sie diese Tools bereits konfiguriert hatten, hat CC Switch Ihre bestehende Einrichtung automatisch als Anbieter „default“ gespeichert, sodass keine Konfiguration verloren geht.",
-    "bodyOfficial": "Eine Voreinstellung „Official“ ist ebenfalls enthalten, damit Sie jederzeit zu den offiziellen Standardwerten zurückkehren können. Vor jedem Wechsel sichert CC Switch Ihre aktuelle Konfiguration automatisch unter „default“."
+    "bodyOfficial": "Eine Voreinstellung „Official“ ist ebenfalls enthalten, damit Sie jederzeit zu den offiziellen Standardwerten zurückkehren können. Beim Wechseln ändert CC Switch nur Endpunkt, Schlüssel und Modell – Ihre übrigen Einstellungen in der Konfigurationsdatei bleiben erhalten. Sie können also bedenkenlos hin- und herwechseln."
   },
   "tutorial": {
     "open": "Einführung",
@@ -71,8 +71,8 @@
     },
     "providers": {
       "title": "Anbieter wechseln & verwalten",
-      "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf das Aktionssymbol (z. B. „Wechseln ▶“ oder „Aktivieren“), um ihn in die Konfigurationsdatei der App zu schreiben – oder wechseln Sie schnell über das Tray-Menü.",
-      "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und aktivieren Sie sie anschließend über das Aktionssymbol der Karte."
+      "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf „Wechseln“, um ihn in die Konfigurationsdatei der App zu schreiben. Apps, die mehrere Anbieter gleichzeitig nutzen können (z. B. OpenCode), zeigen stattdessen „Hinzufügen“ und „Entfernen“. Über das Tray-Menü können Sie ebenfalls schnell wechseln.",
+      "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und klicken Sie dann rechts auf der Karte auf „Wechseln“ oder „Hinzufügen“."
     },
     "add": {
       "title": "Anbieter hinzufügen",
@@ -305,7 +305,7 @@
         "maxOutputTokens": "Max. Ausgabe",
         "limitsHelp": "agy kennt das Kontextfenster nur bei Gemini-, GPT- und Claude-Modellen. Andere Modelle (etwa DeepSeek, Kimi oder Qwen) brauchen ein Kontextfenster, sonst schlägt jede agy-Runde fehl; mit nur einem Kontextfenster bekommen sie 4096 Ausgabe-Tokens. Gib das Kontextfenster zusammen mit dem Ausgabelimit an, mindestens doppelt so groß. Bei Auswahl aus der Liste werden die Werte aus models.dev ergänzt.",
         "effortVariants": "Reasoning-Stufen",
-        "effortVariantsHelp": "Die gewählten Stufen erscheinen im Modellmenü von agy als umschaltbare Denkstufen. Sie wirken nur im Modus Routing oder Aggregation, bei Direktverbindung vorerst nicht. Bei Auswahl eines Modells aus der Liste werden sie automatisch ausgefüllt.",
+        "effortVariantsHelp": "Die gewählten Stufen erscheinen im Modellmenü von agy als umschaltbare Denkstufen. Sie wirken in den Modi Routing und Aggregation. Bei Direktverbindung gelten sie nur für Gemini 4 (Argon, Carbon, Hydrogen, Neon): xhigh nur für Hydrogen und Neon mit dem nativen Gemini-Protokoll, max gar nicht. Bei Auswahl eines Modells aus der Liste werden sie automatisch ausgefüllt.",
         "imageInput": "Unterstützt Bildeingabe",
         "imageInputHelp": "agy lässt nur Modelle Bilder lesen, deren ID gemini, claude oder gpt enthält; bei anderen Modellen schlägt das mit „not supported by the current model“ fehl. Schalte es ein, wenn das Upstream-Modell Bilder sehen kann. Beim Auswählen eines Modells aus der Liste wird es anhand von models.dev eingeschaltet.",
         "imageInputGenaiOnly": "Mit dem OpenAI-kompatiblen Protokoll sendet agy keine Bilder an den Upstream; dieser Schalter wirkt nur mit dem nativen Gemini-Protokoll.",
@@ -1089,7 +1089,12 @@
           "xfce4Terminal": "Xfce4 Terminal",
           "alacritty": "Alacritty",
           "kitty": "Kitty",
-          "ghostty": "Ghostty"
+          "ghostty": "Ghostty",
+          "ptyxis": "Ptyxis",
+          "gnomeConsole": "GNOME Console",
+          "terminator": "Terminator",
+          "wezterm": "WezTerm",
+          "foot": "foot"
         }
       }
     },
@@ -1106,6 +1111,7 @@
     "hermesConfigDirDescription": "Überschreibt das Hermes-Konfigurationsverzeichnis (config.yaml).",
     "piConfigDirDescription": "Überschreibt das Pi-Konfigurationsverzeichnis (models.json, Anweisungsdateien, Prompts, Skills und Sitzungen).",
     "browsePlaceholderClaude": "z. B. /home/<your-username>/.claude",
+    "browsePlaceholderClaudeDesktop": "z. B. /home/<your-username>/.config/Claude-3p/configLibrary",
     "browsePlaceholderCodex": "z. B. /home/<your-username>/.codex",
     "browsePlaceholderGemini": "z. B. /home/<your-username>/.gemini",
     "browsePlaceholderGrok": "z. B. /home/<your-username>/.grok",
@@ -1113,9 +1119,16 @@
     "browsePlaceholderOpenclaw": "z. B. /home/<your-username>/.openclaw",
     "browsePlaceholderHermes": "z. B. /home/<your-username>/.hermes",
     "browsePlaceholderPi": "z. B. /home/<your-username>/.pi/agent",
+    "browsePlaceholderMcode": "z. B. /home/<your-username>/.minimax",
+    "browsePlaceholderKimi": "z. B. /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "z. B. /home/<your-username>/.omp/agent",
     "browsePlaceholderDsh": "z. B. /home/<your-username>/.dsh",
+    "browsePlaceholderAgy": "z. B. /home/<your-username>/.gemini",
+    "browsePlaceholderCopilot": "z. B. /home/<your-username>/.copilot",
+    "browsePlaceholderWorkbuddy": "z. B. /home/<your-username>/.workbuddy",
+    "browsePlaceholderCodebuddy": "z. B. /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "z. B. /home/<your-username>/.zcode",
+    "browsePlaceholderQoder": "z. B. /home/<your-username>/.qoder",
     "browseDirectory": "Verzeichnis auswählen",
     "resetDefault": "Auf Standardverzeichnis zurücksetzen (wirkt nach dem Speichern)",
     "checkForUpdates": "Nach Updates suchen",
@@ -1663,6 +1676,10 @@
     "bucketEarlier": "Früher",
     "lastPrefix": "Zuletzt: {{text}}",
     "archived": "Archiviert",
+    "archiveStatus": "Archivstatus",
+    "allArchiveStates": "Alle Status",
+    "unarchived": "Nicht archiviert",
+    "noArchiveMatches": "Keine Sitzungen mit diesem Archivstatus.",
     "rowTimes": "Zuletzt aktiv {{last}} · Erstellt {{created}}",
     "resumeIn": "In {{terminal}} fortsetzen",
     "resumeInFor": "{{title}} in {{terminal}} fortsetzen",
@@ -2387,6 +2404,9 @@
     "reasoningModeHint": "Aktivieren, wenn die Upstream-Chat-API das Denken ein- und ausschalten kann. Kimi, GLM und Qwen können das in der Regel.",
     "reasoningEffortToggle": "Unterstützt Reasoning-Aufwand",
     "reasoningEffortHint": "Aktivieren, wenn der Upstream Denktiefe wie low/high/max unterstützt. Aktiviert auch den Denkmodus und ordnet das reasoning.effort von Codex dem Upstream-Chat-Parameter zu.",
+    "thinkingParamLabel": "Feld für den Denkschalter",
+    "thinkingParamHint": "Das Anfragefeld, mit dem dem Upstream mitgeteilt wird, ob das Denken ein- oder ausgeschaltet ist. Wählen Sie „Nicht senden“, wenn der Upstream nur reasoning_effort akzeptiert und ein thinking-Feld ablehnt.",
+    "thinkingParamNone": "Nicht senden",
     "reasoningGroupTitle": "Reasoning-Fähigkeit",
     "keyFieldsHint": "Endpunkt, Schlüssel, Modell, Reasoning-Aufwand, Kontextfenster und Kompatibilitätsschalter folgen dem Anbieter; alles andere ist eine globale Codex-Einstellung, die nach dem Speichern für jeden Anbieter gilt.",
     "inactiveFieldsHint": "Von einer älteren Version in diesem Anbieter gespeichert; beim Wechseln werden sie nicht mehr angewendet. Klicken Sie auf einen Eintrag, um sein TOML zu kopieren und oben einzufügen, falls Sie es brauchen.",
@@ -4484,12 +4504,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5 Stunden",
     "agyGeminiWeekly": "Gemini wöchentlich",
     "agyGeminiArgonWeekly": "Argon wöchentlich",
-    "agyThirdPartyFiveHour": "Claude/GPT 5 Stunden",
-    "agyThirdPartyWeekly": "Claude/GPT wöchentlich",
+    "agyThirdPartyFiveHour": "Claude 5 Stunden",
+    "agyThirdPartyWeekly": "Claude wöchentlich",
     "weeklyLimit": "Woche",
     "monthly": "Monat",
     "kimiMonthlyTotal": "Monat gesamt",
@@ -4562,6 +4582,7 @@
     "desktopConnected": "Verbunden",
     "desktopNotConnected": "Nicht verbunden",
     "newVersion": "{{version}} verfügbar",
+    "notDetected": "Nicht erkannt",
     "notRunnable": "Nicht ausführbar",
     "updateNeedsNode": "{{version}} erfordert Node {{required}}, diese Installation läuft aber mit Node {{current}}. Aktualisieren Sie zuerst Node.",
     "otherInstalls": "{{count}} weitere Installation(en)",
@@ -4651,7 +4672,9 @@
       "officialLoginPaused": "Offizielle Codex-Anmeldung pausiert",
       "officialLoginPausedBody": "Offizielle Modelle können nicht verwendet werden, und Ihre vorhandenen Threads unter „Projekte“ in der Codex-Seitenleiste sind vorerst ausgeblendet. Sobald das offizielle Kontingent wieder verfügbar ist, klicken Sie auf „Offizielle Anmeldung fortsetzen“ und beenden Sie Codex vollständig und öffnen es neu.",
       "resumeOfficialLogin": "Offizielle Anmeldung fortsetzen",
-      "attachFailed": "{{mode}} konnte sich beim letzten Mal nicht wieder verbinden, daher ist {{app}} auf Direkt zurückgegangen."
+      "attachFailed": "{{mode}} konnte sich beim letzten Mal nicht wieder verbinden, daher ist {{app}} auf Direkt zurückgegangen.",
+      "agyAdminGateway": "Eine systemweite Antigravity-Konfiguration überschreibt die Einstellungen von CC Switch.",
+      "agyAdminGatewayBody": "In {{path}} ist ein Gateway aktiviert. Antigravity verwendet vorrangig die URL, den API-Schlüssel, die Modelle und weitere Einstellungen aus dieser Datei. Ein Anbieterwechsel hier oder die Rückkehr zur Google-Anmeldung bleibt daher möglicherweise wirkungslos. CC Switch ändert die Datei nicht. Wurde sie von Ihrem Unternehmen bereitgestellt, wenden Sie sich an Ihren Administrator. Haben Sie sie selbst angelegt, benennen Sie sie um oder löschen Sie sie (Administratorrechte erforderlich) und starten Sie Antigravity neu."
     },
     "toast": {
       "enteredRoute": "{{app}} läuft jetzt über Routing → {{provider}}.",
@@ -5534,7 +5557,7 @@
     },
     "autoQuota": {
       "title": "Kontingent automatisch abfragen",
-      "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab. DeepSeek-Kontoguthaben werden zusammen mit dem Anmeldestatus angezeigt und sind von diesem Schalter nicht betroffen."
+      "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab."
     }
   },
   "kimi": {
@@ -5766,11 +5789,8 @@
     "accountCount": "Gespeicherte Konten: {{count}}",
     "accountManagedByQoder": "Verwalten oder entfernen Sie dieses Konto im Autorisierungscenter.",
     "addAccount": "Konto hinzufügen",
-    "addModel": "Modell hinzufügen",
     "apiKeyHint": "Für lokale Dienste ohne Authentifizierung leer lassen. Umgebungsverweise wie ${ENV_NAME} werden unterstützt.",
     "authType": "Authentifizierung",
-    "autoModel": "Automatisch (in Qoder integriert)",
-    "baseUrl": "API-Endpunkt",
     "chinaEdition": "China",
     "collectAccount": "Zu CC Switch hinzufügen",
     "contextWindow": "Kontextfenster",
@@ -5779,15 +5799,10 @@
     "deleteAccountConfirm": "„{{name}}“ aus CC Switch entfernen? Gelöscht wird nur die von CC Switch gespeicherte Anmeldung; Qoder wird nicht abgemeldet. Andere Konten und Anbieterkonfigurationen bleiben erhalten.",
     "deleteAccountTitle": "Qoder-Konto entfernen",
     "deleteCurrentAccountConfirm": "Das aktuelle Konto „{{name}}“ aus CC Switch entfernen? Gelöscht wird nur die von CC Switch gespeicherte Anmeldung; Qoder bleibt mit diesem Konto angemeldet. Andere Konten und Anbieterkonfigurationen bleiben erhalten.",
-    "deleteProviderDescription": "„{{name}}“ und seine Modelle löschen? Ist er gerade ausgewählt, kehrt das Standardmodell zur automatischen Auswahl zurück.",
-    "deleteProviderTitle": "Anbieter löschen",
     "deleteSessionHint": "Löschen Sie Sitzungen in Qoder CLI, damit Sitzungsstatus und Verlauf übereinstimmen.",
-    "duplicateProvider": "Diese Anbieter-ID existiert bereits",
     "edition": "Qoder-Edition",
     "editionHint": "Verwaltet wird die Edition {{edition}}. Die Edition wechseln Sie auf der Seite „Apps“.",
-    "editProviderTitle": "Anbieter bearbeiten",
     "globalEdition": "International",
-    "imported": "Aktuelle benutzerdefinierte Qoder-Anbieter geladen",
     "invalidProviderId": "Mit einem Buchstaben oder einer Ziffer beginnen und nur Buchstaben, Ziffern, Punkte, Unterstriche und Bindestriche verwenden. Reservierte Namen sind nicht erlaubt.",
     "loggedInAs": "Angemeldet als {{name}}",
     "loginBrowserFailed": "Der Browser konnte nicht geöffnet werden. Versuchen Sie es mit der Schaltfläche unten erneut.",
@@ -5799,22 +5814,10 @@
     "loginWithBrowser": "Bei Qoder anmelden",
     "manageAccounts": "Konten verwalten",
     "maxOutputTokens": "Maximale Ausgabe-Tokens",
-    "modelId": "Modell-ID",
-    "modelName": "Anzeigename",
-    "modelNumber": "Modell {{number}}",
-    "models": "Modelle",
-    "nothingToImport": "Es sind keine benutzerdefinierten Anbieter konfiguriert. Legen Sie über „Anbieter hinzufügen“ einen an.",
     "officialAccount": "Qoder-Konto",
     "officialAccountCn": "Qoder-CN-Konto",
-    "protocol": "API-Protokoll",
     "providerDefaultModel": "Standardmodell des Anbieters",
-    "providerId": "Anbieter-ID",
-    "providerName": "Anbietername",
     "refreshAccounts": "Qoder-Konten aktualisieren",
-    "removeModel": "Modell {{number}} entfernen",
-    "saved": "Qoder-Modellkonfiguration gespeichert",
-    "selectModelAction": "Standardmodell auswählen",
-    "selectModelPlaceholder": "Modell auswählen",
     "signedIn": "Angemeldet",
     "signedOut": "Abgemeldet",
     "signInAgain": "Erneut anmelden",
@@ -5827,7 +5830,22 @@
     "uncollectedLogin": "Qoder ist als {{name}} angemeldet, das Konto ist aber nicht in CC Switch gespeichert",
     "uncollectedLoginHint": "CC Switch speichert Qoder-Anmeldungen nicht von selbst. Fügen Sie diese hinzu, um hier zwischen Konten zu wechseln.",
     "useAccount": "Dieses Konto verwenden",
-    "useAfterSave": "Nach dem Speichern das Standardmodell dieses Anbieters verwenden",
-    "vision": "Bildeingabe"
+    "vision": "Bildeingabe",
+    "configJsonSchema": "Die Konfiguration muss ein JSON-Objekt sein",
+    "modelSelectionHint": "Diese Modelle erscheinen in der /model-Liste von Qoder. Über „Als Standard festlegen“ im Menü „Mehr“ wählst du das Standardmodell von Qoder.",
+    "officialCardManaged": "Diese Karte steht für ein Qoder-Konto im Autorisierungscenter. Anmelden und Konten entfernen erfolgt dort.",
+    "providerDefaultModelHint": "Wird verwendet, wenn du diesen Anbieter im Menü „Mehr“ als Standard festlegst, ohne ein Modell zu wählen.",
+    "empty": {
+      "title": "Noch keine Qoder-Anbieter",
+      "description": "Hinzugefügte Anbieter werden in die settings.json der aktuellen Qoder-Edition geschrieben. Offizielle Konten erscheinen hier, nachdem du dich im Autorisierungscenter angemeldet hast."
+    },
+    "official": {
+      "accountMissing": "Dieses Konto ist nicht mehr im Autorisierungscenter",
+      "added": "{{name}} hinzugefügt. Qoder verwendet jetzt dieses Konto",
+      "adding": "Wird hinzugefügt…",
+      "collectFirst": "Qoder ist als {{name}} angemeldet, das noch nicht gespeichert ist. Ein Wechsel würde diese Anmeldung überschreiben – speichere sie zuerst im Autorisierungscenter.",
+      "removeHint": "Qoder kann jeweils nur bei einem Konto angemeldet sein. Füge eine andere offizielle Karte hinzu, um zu wechseln",
+      "statusLoading": "Konten werden geladen…"
+    }
   }
 }

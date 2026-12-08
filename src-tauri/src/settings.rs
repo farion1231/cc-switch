@@ -651,6 +651,11 @@ pub struct AppSettings {
     /// User has confirmed the first-run welcome notice
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_run_notice_confirmed: Option<bool>,
+    /// User has finished or skipped the onboarding tour. Separate from
+    /// `first_run_notice_confirmed` so users who dismissed the old welcome
+    /// dialog still get the tour once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onboarding_tour_seen: Option<bool>,
     /// User has confirmed the one-time "new layout" dialog shown to upgrading users
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_layout_notice_confirmed: Option<bool>,
@@ -690,6 +695,8 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_desktop_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gemini_config_dir: Option<String>,
@@ -704,13 +711,34 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcode_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kimi_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omp_config_dir: Option<String>,
     /// DeepSeek Harness 主目录（相当于 `DSH_HOME`，优先于环境变量）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agy_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copilot_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbuddy_config_dir: Option<String>,
+    /// 覆盖 WorkBuddy AI（国际版）数据目录（可选）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbuddy_ai_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codebuddy_config_dir: Option<String>,
     /// ZCode 配置根目录（相当于 `~/.zcode`）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zcode_config_dir: Option<String>,
+    /// 覆盖 Qoder CLI（国际版）配置目录（可选）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qoder_config_dir: Option<String>,
+    /// 覆盖 Qoder CLI（国内版）配置目录（可选）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qoder_cn_config_dir: Option<String>,
 
     // ===== 当前供应商 ID（设备级）=====
     /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
@@ -789,7 +817,7 @@ pub struct AppSettings {
     /// 首选终端应用（可选，默认使用系统默认终端）
     /// - macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "wezterm" | "kaku"
     /// - Windows: "cmd" | "powershell" | "wt" (Windows Terminal)
-    /// - Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty"
+    /// - Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty" | "ptyxis" | "kgx" | "terminator" | "wezterm" | "foot"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_terminal: Option<String>,
 
@@ -851,6 +879,7 @@ impl Default for AppSettings {
             codex_stack_auto_review_model: None,
             failover_confirmed: None,
             first_run_notice_confirmed: None,
+            onboarding_tour_seen: None,
             new_layout_notice_confirmed: None,
             whats_new_seen_version: None,
             common_config_confirmed: None,
@@ -862,6 +891,7 @@ impl Default for AppSettings {
             visible_apps: None,
             app_order: None,
             claude_config_dir: None,
+            claude_desktop_config_dir: None,
             codex_config_dir: None,
             gemini_config_dir: None,
             grok_config_dir: None,
@@ -869,9 +899,18 @@ impl Default for AppSettings {
             openclaw_config_dir: None,
             hermes_config_dir: None,
             pi_config_dir: None,
+            mcode_config_dir: None,
+            kimi_config_dir: None,
             omp_config_dir: None,
             dsh_config_dir: None,
+            agy_config_dir: None,
+            copilot_config_dir: None,
+            workbuddy_config_dir: None,
+            workbuddy_ai_config_dir: None,
+            codebuddy_config_dir: None,
             zcode_config_dir: None,
+            qoder_config_dir: None,
+            qoder_cn_config_dir: None,
             current_provider_claude: None,
             current_provider_claude_desktop: None,
             current_provider_codex: None,
@@ -916,6 +955,7 @@ impl AppSettings {
     fn normalize_paths(&mut self) {
         for dir in [
             &mut self.claude_config_dir,
+            &mut self.claude_desktop_config_dir,
             &mut self.codex_config_dir,
             &mut self.gemini_config_dir,
             &mut self.grok_config_dir,
@@ -923,9 +963,18 @@ impl AppSettings {
             &mut self.openclaw_config_dir,
             &mut self.hermes_config_dir,
             &mut self.pi_config_dir,
+            &mut self.mcode_config_dir,
+            &mut self.kimi_config_dir,
             &mut self.omp_config_dir,
             &mut self.dsh_config_dir,
+            &mut self.agy_config_dir,
+            &mut self.copilot_config_dir,
+            &mut self.workbuddy_config_dir,
+            &mut self.workbuddy_ai_config_dir,
+            &mut self.codebuddy_config_dir,
             &mut self.zcode_config_dir,
+            &mut self.qoder_config_dir,
+            &mut self.qoder_cn_config_dir,
         ] {
             *dir = dir
                 .as_deref()
@@ -1380,11 +1429,12 @@ pub fn reload_settings() -> Result<(), AppError> {
     Ok(())
 }
 
-/// 用户在设置里为该应用指定的配置目录。没有目录覆盖项的应用返回 `None`。
+/// 用户在设置里为该应用指定的配置目录。每个应用都在 match 中显式映射，新增应用时漏写会编译不过。
 pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
     let settings = read_settings();
     let dir = match app {
         AppType::Claude => &settings.claude_config_dir,
+        AppType::ClaudeDesktop => &settings.claude_desktop_config_dir,
         AppType::Codex => &settings.codex_config_dir,
         AppType::Gemini => &settings.gemini_config_dir,
         AppType::GrokBuild => &settings.grok_config_dir,
@@ -1392,17 +1442,42 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::OpenClaw => &settings.openclaw_config_dir,
         AppType::Hermes => &settings.hermes_config_dir,
         AppType::Pi => &settings.pi_config_dir,
+        AppType::Mcode => &settings.mcode_config_dir,
+        AppType::Kimi => &settings.kimi_config_dir,
         AppType::Omp => &settings.omp_config_dir,
         AppType::Dsh => &settings.dsh_config_dir,
+        AppType::Agy => &settings.agy_config_dir,
+        AppType::Copilot => &settings.copilot_config_dir,
+        AppType::WorkBuddy => match crate::workbuddy_config::edition_for(&settings) {
+            WorkBuddyEdition::Cn => &settings.workbuddy_config_dir,
+            WorkBuddyEdition::Global => &settings.workbuddy_ai_config_dir,
+        },
+        AppType::Codebuddy => &settings.codebuddy_config_dir,
         AppType::ZCode => &settings.zcode_config_dir,
-        AppType::ClaudeDesktop
-        | AppType::Qoder
-        | AppType::Mcode
-        | AppType::Kimi
-        | AppType::Agy
-        | AppType::Copilot
-        | AppType::Codebuddy
-        | AppType::WorkBuddy => return None,
+        AppType::Qoder => match crate::qoder_config::edition_for(&settings) {
+            QoderEdition::Global => &settings.qoder_config_dir,
+            QoderEdition::Cn => &settings.qoder_cn_config_dir,
+        },
+    };
+    dir.as_deref().map(resolve_override_path)
+}
+
+/// 用户在设置里为指定 WorkBuddy 版本指定的配置目录（国内版 / 国际版彼此独立）。
+pub fn get_workbuddy_override_dir(edition: WorkBuddyEdition) -> Option<PathBuf> {
+    let settings = read_settings();
+    let dir = match edition {
+        WorkBuddyEdition::Cn => &settings.workbuddy_config_dir,
+        WorkBuddyEdition::Global => &settings.workbuddy_ai_config_dir,
+    };
+    dir.as_deref().map(resolve_override_path)
+}
+
+/// 用户在设置里为指定 Qoder 版本指定的配置目录（国际版 / 国内版彼此独立）。
+pub fn get_qoder_override_dir(edition: QoderEdition) -> Option<PathBuf> {
+    let settings = read_settings();
+    let dir = match edition {
+        QoderEdition::Global => &settings.qoder_config_dir,
+        QoderEdition::Cn => &settings.qoder_cn_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1663,6 +1738,7 @@ mod tests {
         }
         let configured = AppSettings {
             claude_config_dir: Some("/custom/claude".into()),
+            claude_desktop_config_dir: Some("/custom/claude-desktop".into()),
             codex_config_dir: Some("/custom/codex".into()),
             gemini_config_dir: Some("/custom/gemini".into()),
             grok_config_dir: Some("/custom/grok".into()),
@@ -1670,8 +1746,20 @@ mod tests {
             openclaw_config_dir: Some("/custom/openclaw".into()),
             hermes_config_dir: Some("/custom/hermes".into()),
             pi_config_dir: Some("/custom/pi".into()),
+            mcode_config_dir: Some("/custom/mcode".into()),
+            kimi_config_dir: Some("/custom/kimi".into()),
             omp_config_dir: Some("/custom/omp".into()),
             dsh_config_dir: Some("/custom/dsh".into()),
+            agy_config_dir: Some("/custom/agy".into()),
+            copilot_config_dir: Some("/custom/copilot".into()),
+            workbuddy_edition: Some(WorkBuddyEdition::Cn),
+            workbuddy_config_dir: Some("/custom/workbuddy".into()),
+            workbuddy_ai_config_dir: Some("/custom/workbuddy-ai".into()),
+            codebuddy_config_dir: Some("/custom/codebuddy".into()),
+            qoder_edition: Some(QoderEdition::Global),
+            zcode_config_dir: Some("/custom/zcode".into()),
+            qoder_config_dir: Some("/custom/qoder".into()),
+            qoder_cn_config_dir: Some("/custom/qoder-cn".into()),
             current_provider_claude: Some("local-provider".into()),
             webdav_sync: Some(WebDavSyncSettings::default()),
             s3_sync: Some(S3SyncSettings::default()),
@@ -1690,6 +1778,7 @@ mod tests {
         };
         for (app, name) in [
             (AppType::Claude, "claude"),
+            (AppType::ClaudeDesktop, "claude-desktop"),
             (AppType::Codex, "codex"),
             (AppType::Gemini, "gemini"),
             (AppType::GrokBuild, "grok"),
@@ -1697,8 +1786,16 @@ mod tests {
             (AppType::OpenClaw, "openclaw"),
             (AppType::Hermes, "hermes"),
             (AppType::Pi, "pi"),
+            (AppType::Mcode, "mcode"),
+            (AppType::Kimi, "kimi"),
             (AppType::Omp, "omp"),
             (AppType::Dsh, "dsh"),
+            (AppType::Agy, "agy"),
+            (AppType::Copilot, "copilot"),
+            (AppType::WorkBuddy, "workbuddy"),
+            (AppType::Codebuddy, "codebuddy"),
+            (AppType::ZCode, "zcode"),
+            (AppType::Qoder, "qoder"),
         ] {
             poison();
             assert_eq!(
@@ -1706,6 +1803,26 @@ mod tests {
                 Some(PathBuf::from(format!("/custom/{name}")))
             );
         }
+        poison();
+        assert_eq!(
+            get_workbuddy_override_dir(WorkBuddyEdition::Cn),
+            Some(PathBuf::from("/custom/workbuddy"))
+        );
+        poison();
+        assert_eq!(
+            get_workbuddy_override_dir(WorkBuddyEdition::Global),
+            Some(PathBuf::from("/custom/workbuddy-ai"))
+        );
+        poison();
+        assert_eq!(
+            get_qoder_override_dir(QoderEdition::Global),
+            Some(PathBuf::from("/custom/qoder"))
+        );
+        poison();
+        assert_eq!(
+            get_qoder_override_dir(QoderEdition::Cn),
+            Some(PathBuf::from("/custom/qoder-cn"))
+        );
         poison();
         assert_eq!(
             get_current_provider(&AppType::Claude).as_deref(),
@@ -1761,6 +1878,7 @@ mod tests {
     fn every_directory_override_is_trimmed_and_a_blank_one_is_cleared() {
         let keys = [
             "claudeConfigDir",
+            "claudeDesktopConfigDir",
             "codexConfigDir",
             "geminiConfigDir",
             "grokConfigDir",
@@ -1768,8 +1886,18 @@ mod tests {
             "openclawConfigDir",
             "hermesConfigDir",
             "piConfigDir",
+            "mcodeConfigDir",
+            "kimiConfigDir",
             "ompConfigDir",
             "dshConfigDir",
+            "agyConfigDir",
+            "copilotConfigDir",
+            "workbuddyConfigDir",
+            "workbuddyAiConfigDir",
+            "codebuddyConfigDir",
+            "zcodeConfigDir",
+            "qoderConfigDir",
+            "qoderCnConfigDir",
         ];
         for key in keys {
             let mut padded: AppSettings =

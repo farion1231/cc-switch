@@ -236,7 +236,6 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
     return {
       id: account.id,
       login: account.login,
-      avatarUrl: account.avatar_url,
       details: account.requires_reauth
         ? [
             t("authCenter.agy.reauthNote", {

@@ -201,6 +201,15 @@ impl StreamCheckService {
                 .ok_or_else(|| {
                     AppError::Message("ZCode provider is missing options.baseURL".into())
                 }),
+            // Qoder 的卡片就是 settings.json 里 providers 的一条（顶层 baseUrl）
+            AppType::Qoder => provider
+                .settings_config
+                .get("baseUrl")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.trim_end_matches('/').to_string())
+                .ok_or_else(|| AppError::Message("Qoder provider is missing baseUrl".into())),
             AppType::ClaudeDesktop => ClaudeAdapter::new()
                 .extract_base_url(provider)
                 .map_err(|e| AppError::Message(format!("Failed to extract base_url: {e}"))),
@@ -730,6 +739,15 @@ mod tests {
         );
         let login = make_provider(serde_json::json!({ "env": { "COPILOT_MODEL": "auto" } }));
         assert!(StreamCheckService::resolve_base_url(&AppType::Copilot, &login).is_err());
+
+        let qoder = make_provider(serde_json::json!({
+            "baseUrl": "https://api.example.com/v1/",
+            "apiKey": "${KEY}"
+        }));
+        assert_eq!(
+            StreamCheckService::resolve_base_url(&AppType::Qoder, &qoder).unwrap(),
+            "https://api.example.com/v1"
+        );
     }
 
     #[tokio::test]

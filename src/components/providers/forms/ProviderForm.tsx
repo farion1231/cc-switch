@@ -53,6 +53,7 @@ import {
   codexProviderPresets,
   type CodexProviderPreset,
 } from "@/config/codexProviderPresets";
+import { agyPresetSettings } from "@/config/agyPresetModels";
 import {
   geminiProviderPresets,
   type GeminiProviderPreset,
@@ -127,6 +128,7 @@ import { GrokBuildProviderForm } from "./GrokBuildProviderForm";
 import { CodexFormFields } from "./CodexFormFields";
 import { GeminiFormFields } from "./GeminiFormFields";
 import { KimiProviderForm } from "./KimiProviderForm";
+import { QoderProviderForm } from "./QoderProviderForm";
 import { CopilotProviderForm } from "./CopilotProviderForm";
 import { AgyAccountSelect } from "./AgyOAuthSection";
 import {
@@ -393,6 +395,7 @@ function CodexConfigEditorWithName({
 
 export function ProviderForm(props: ProviderFormProps) {
   if (props.appId === "kimi") return <KimiProviderForm {...props} />;
+  if (props.appId === "qoder") return <QoderProviderForm {...props} />;
   if (props.appId === "copilot") return <CopilotProviderForm {...props} />;
   if (props.appId === "mcode" || props.appId === "dsh")
     return <McodeProviderForm {...props} />;
@@ -1249,10 +1252,7 @@ function ProviderFormFull({
   const handleGeminiBaseUrlChange = useCallback(
     (url: string) => {
       originalHandleGeminiBaseUrlChange(url);
-      updateGeminiEnvField(
-        "GOOGLE_GEMINI_BASE_URL",
-        url.trim().replace(/\/+$/, ""),
-      );
+      updateGeminiEnvField("GOOGLE_GEMINI_BASE_URL", url.trim());
     },
     [originalHandleGeminiBaseUrlChange, updateGeminiEnvField],
   );
@@ -2613,7 +2613,7 @@ function ProviderFormFull({
       const config = (preset.settingsConfig as any)?.config ?? {};
 
       resetGeminiConfig(env, config);
-      setAgyGateway(agyGatewayFromSettings(preset.settingsConfig));
+      setAgyGateway(agyGatewayFromSettings(agyPresetSettings(preset)));
 
       form.reset({
         name: preset.nameKey ? t(preset.nameKey) : preset.name,

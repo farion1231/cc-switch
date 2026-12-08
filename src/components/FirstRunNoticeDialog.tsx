@@ -5,7 +5,10 @@ import { OnboardingTour, type TourPage } from "@/components/OnboardingTour";
 import { useSettingsQuery } from "@/lib/query";
 import { settingsApi } from "@/lib/api";
 import { markSeen } from "@/lib/whatsNew";
-import { useOnboardingTourRequest } from "@/lib/onboardingTour";
+import {
+  tourReplacesWhatsNew,
+  useOnboardingTourRequest,
+} from "@/lib/onboardingTour";
 
 interface FirstRunNoticeDialogProps {
   /** 手动重看前把界面切到供应商页：要圈的侧栏、按钮、卡片都在这一页上 */
@@ -15,8 +18,9 @@ interface FirstRunNoticeDialogProps {
 }
 
 /**
- * 使用教程的宿主：settings.json 里 firstRunNoticeConfirmed 为空时自动打开，
+ * 使用教程的宿主：settings.json 里 onboardingTourSeen 不是 true 时自动打开，
  * 跳过或看完都写成 true，以后不再自动打开；关于页可以用 startOnboardingTour() 手动重看。
+ * 不沿用 firstRunNoticeConfirmed：关过旧欢迎弹窗的老用户也要看一次教程。
  */
 export function FirstRunNoticeDialog({
   onBeforeOpen,
@@ -29,7 +33,7 @@ export function FirstRunNoticeDialog({
   const [replaying, setReplaying] = useState(false);
 
   const firstRunPending =
-    !closed && settings != null && settings.firstRunNoticeConfirmed !== true;
+    !closed && settings != null && settings.onboardingTourSeen !== true;
   const isOpen = firstRunPending || replaying;
 
   // 手动重看（从设置 → 关于）时先回到供应商页；首次启动本来就停在供应商页，
@@ -44,17 +48,27 @@ export function FirstRunNoticeDialog({
     if (!settings) return;
     try {
       const { webdavSync: _, ...rest } = settings;
-      // 新装用户看的就是新界面、新版本，「界面改版了」弹窗和更新摘要一并记成已看过
-      const version = await getVersion().catch(() => undefined);
+      // 教程讲的就是当前界面，「界面改版了」弹窗一并记成已看过；更新摘要只替新装和
+      // 3.x 升上来的用户记掉，4.x 老用户看完教程接着看摘要。
+      // firstRunNoticeConfirmed 一起写，降级回旧版也不再弹欢迎框。
+      const whatsNew = tourReplacesWhatsNew(settings)
+        ? {
+            whatsNewSeenVersion: markSeen(
+              settings.whatsNewSeenVersion,
+              await getVersion().catch(() => undefined),
+            ),
+          }
+        : {};
       await settingsApi.save({
         ...rest,
+        onboardingTourSeen: true,
         firstRunNoticeConfirmed: true,
         newLayoutNoticeConfirmed: true,
-        whatsNewSeenVersion: markSeen(settings.whatsNewSeenVersion, version),
+        ...whatsNew,
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
     } catch (error) {
-      console.error("Failed to save firstRunNoticeConfirmed:", error);
+      console.error("Failed to save onboardingTourSeen:", error);
     }
   };
 

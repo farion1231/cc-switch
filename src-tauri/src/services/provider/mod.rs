@@ -27,6 +27,7 @@ mod omp;
 #[cfg(test)]
 mod opencode_tests;
 mod pi;
+pub(crate) mod qoder;
 mod usage;
 
 use indexmap::IndexMap;
@@ -6028,9 +6029,8 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<IndexMap<String, Provider>, AppError> {
-        // Qoder 的供应商表只存用量脚本这类附加信息，卡片列表由 Qoder 页从 settings.json 读。
         if app_type == AppType::Qoder {
-            return Ok(IndexMap::new());
+            return qoder::list(state);
         }
         let _native_guard = lock_native_provider_operations(state, &app_type);
         if app_type == AppType::Dsh {
@@ -6096,6 +6096,25 @@ impl ProviderService {
                     );
                 }
                 state.db.save_provider(&app_type, provider)?;
+            }
+            return Ok(saved);
+        }
+        if app_type == AppType::WorkBuddy {
+            let mut saved = state.db.get_provider_rows(&AppType::WorkBuddy)?.readable;
+            match crate::workbuddy_config::get_providers() {
+                Ok(native) => {
+                    for (id, provider) in &mut saved {
+                        if !crate::workbuddy_config::is_official_provider(provider) {
+                            Self::set_provider_live_config_managed(
+                                provider,
+                                native.contains_key(id),
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    log::warn!("Could not read WorkBuddy models.json: {error}");
+                }
             }
             return Ok(saved);
         }
@@ -6179,6 +6198,9 @@ impl ProviderService {
     ///
     /// 对于累加模式应用（OpenCode, OpenClaw），不存在"当前供应商"概念，直接返回空字符串。
     pub fn current(state: &AppState, app_type: AppType) -> Result<String, AppError> {
+        if app_type == AppType::Qoder {
+            return qoder::current();
+        }
         if app_type == AppType::Kimi {
             return crate::kimi_config::current_provider();
         }
@@ -6335,6 +6357,9 @@ impl ProviderService {
         }
         if app_type == AppType::Pi {
             return pi::add(state, provider, add_to_live);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::add(state, provider, add_to_live);
         }
         // CodeBuddy 官方登录卡只绑定账号，永远不写进 models.json
         let add_to_live = add_to_live && !Self::is_codebuddy_official(&app_type, &provider);
@@ -6971,6 +6996,10 @@ impl ProviderService {
             return omp::update(state, original_id, provider);
         }
 
+        if app_type == AppType::Qoder {
+            return qoder::update(state, original_id, provider);
+        }
+
         let original_id = original_id.unwrap_or(provider.id.as_str()).to_string();
         let provider_id_changed = original_id != provider.id;
         // 读旧行、判断谁是当前供应商、存行、写 live 都在切换锁里：进入代理和切换都等这次
@@ -7144,6 +7173,14 @@ impl ProviderService {
                 state.db.save_provider(&app_type, &provider)?;
                 return Ok(true);
             }
+            if app_type == AppType::OpenCode {
+                return Self::update_opencode(
+                    state,
+                    &provider,
+                    existing_provider.as_ref(),
+                    live_config_managed,
+                );
+            }
 
             // Save to database after live-config presence is resolved so parse errors
             // do not report failure after already mutating DB state.
@@ -7263,6 +7300,91 @@ impl ProviderService {
         Ok(true)
     }
 
+    /// Qoder「设为默认」：见 [`qoder::set_default`]。
+    pub fn set_qoder_default(
+        state: &AppState,
+        id: &str,
+        model: Option<&str>,
+    ) -> Result<(), AppError> {
+        qoder::set_default(state, id, model)
+    }
+
+    /// 保存 OpenCode 供应商（additive 模式的普通路径，不含 OMO 变体）。OpenCode 只做 additive
+    /// 写、不进代理发布，没有 pending，失败不会是部分发布。
+    ///
+    /// 注意 OpenCode 不支持代理，没有切换锁（见 [`crate::mode::controller::lock_settled_blocking`]），
+    /// 两条更新命令可以并发交错在「读旧行→存行→写 live」的任意间隙里。
+    ///
+    /// 已托管进 live 的那家先存行、再写 opencode.json；写失败就把行恢复原样（行是本次才建的
+    /// 就删掉），数据库卡片不会和 live 文件失步（同 [`Self::update_codex`] 的失败语义）。其余
+    /// 只存行。
+    fn update_opencode(
+        state: &AppState,
+        provider: &Provider,
+        existing: Option<&Provider>,
+        live_config_managed: bool,
+    ) -> Result<bool, AppError> {
+        let app_type = AppType::OpenCode;
+        state.db.save_provider(&app_type, provider)?;
+        // 记下本次写入后的行：回滚前再读一次，两行不一致就是有并发更新落在我们的写入之后。
+        let written = state.db.get_provider_by_id(&provider.id, &app_type)?;
+        if !live_config_managed {
+            return Ok(true);
+        }
+        if let Err(error) = write_live_for_state(state, &app_type, provider) {
+            match Self::rollback_failed_update_row(state, written.as_ref(), existing, &provider.id)
+            {
+                Ok(true) => {}
+                Ok(false) => log::warn!(
+                    "OpenCode 供应商 '{}' 写 live 失败，但数据库行已被并发更新修改，跳过回滚以保留对方写入",
+                    provider.id
+                ),
+                Err(rollback) => {
+                    return Err(AppError::Message(format!(
+                        "更新 OpenCode 供应商失败: {error}; 恢复供应商数据同时失败: {rollback}"
+                    )));
+                }
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    /// live 写失败后恢复数据库行：只有当前行仍是本次刚写入的行时才回滚（恢复旧快照；行是
+    /// 本次新建的就删掉）。OpenCode 没有切换锁，并发更新可以落在「存行→写 live→回滚」的
+    /// 间隙里：后来者已把自己成功的写入落库时，回滚会把它覆盖掉，此时放弃回滚、保留对方
+    /// 的行，只让调用方返回原始错误。返回是否执行了回滚。
+    fn rollback_failed_update_row(
+        state: &AppState,
+        written: Option<&Provider>,
+        existing: Option<&Provider>,
+        provider_id: &str,
+    ) -> Result<bool, AppError> {
+        let app = &AppType::OpenCode;
+        let unchanged = match (written, state.db.get_provider_by_id(provider_id, app)?) {
+            (Some(written), Some(current)) => Self::provider_row_unchanged(written, &current),
+            // 行不见了或拿不到本次写入的行：都不是「只有我们在动这行」的状态，不回滚。
+            _ => false,
+        };
+        if !unchanged {
+            return Ok(false);
+        }
+        match existing {
+            Some(existing) => state.db.save_provider(app, existing)?,
+            None => state.db.delete_provider(app, provider_id)?,
+        }
+        Ok(true)
+    }
+
+    /// 两行是否等价：两次读都走同一条 DAO 反序列化路径，整行 JSON 比较即可；序列化失败按
+    /// 已变化处理，宁可放弃回滚也不覆盖并发写入。
+    fn provider_row_unchanged(left: &Provider, right: &Provider) -> bool {
+        match (serde_json::to_value(left), serde_json::to_value(right)) {
+            (Ok(left), Ok(right)) => left == right,
+            _ => false,
+        }
+    }
+
     pub(crate) fn update_pi_usage_script(
         state: &AppState,
         app_type: AppType,
@@ -7323,6 +7445,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::delete(state, id);
         }
+        if app_type == AppType::Qoder {
+            return qoder::delete(state, id);
+        }
 
         // Additive mode apps - no current provider concept
         if app_type.spec().additive {
@@ -7376,6 +7501,13 @@ impl ProviderService {
                 && existing
                     .as_ref()
                     .is_some_and(crate::workbuddy_config::is_official_provider);
+            if app_type == AppType::WorkBuddy {
+                if !workbuddy_official {
+                    crate::workbuddy_config::remove_provider_from_all_editions(id)?;
+                }
+                state.db.delete_provider(&app_type, id)?;
+                return Ok(());
+            }
             let codebuddy_official = existing
                 .as_ref()
                 .is_some_and(|provider| Self::is_codebuddy_official(&app_type, provider));
@@ -7433,6 +7565,9 @@ impl ProviderService {
         let _native_guard = lock_native_provider_operations(state, &app_type);
         if app_type == AppType::Copilot {
             return Self::add_copilot_to_live(state, id);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::add_to_live(state, id);
         }
         if app_type != AppType::Kimi {
             return Err(AppError::InvalidInput(format!(
@@ -7529,6 +7664,9 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::remove(state, id);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::remove(state, id);
         }
 
         if app_type == AppType::WorkBuddy {
@@ -7678,6 +7816,9 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::enable(state, id);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::switch(state, id);
         }
 
         // Check if provider exists. 别的行读不出来不拦这次切换（它们在下面只用来找上一家；
@@ -9019,11 +9160,10 @@ impl ProviderService {
                     ));
                 }
             }
-            // Qoder 的模型由 Qoder 页的专用命令写进它自己的 settings.json，不经供应商表。
+            // 官方账号卡只绑定账号，不写进 settings.json
+            AppType::Qoder if qoder::is_official(provider) => {}
             AppType::Qoder => {
-                return Err(AppError::InvalidInput(
-                    "Manage Qoder models on the Qoder page".into(),
-                ));
+                crate::qoder_models::validate_provider(&provider.id, &provider.settings_config)?
             }
         }
 

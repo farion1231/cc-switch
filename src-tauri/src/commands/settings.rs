@@ -94,9 +94,10 @@ fn reproject_workbuddy_edition(state: &crate::store::AppState) {
     ) {
         log::warn!("切换 WorkBuddy 版本后写入 Skills 失败: {err:#}");
     }
-    if let Err(err) =
-        crate::services::PromptService::sync_to_live(state, crate::app_config::AppType::WorkBuddy)
-    {
+    if let Err(err) = crate::services::PromptService::sync_to_live_preserving_existing(
+        state,
+        crate::app_config::AppType::WorkBuddy,
+    ) {
         log::warn!("切换 WorkBuddy 版本后写入提示词失败: {err}");
     }
 }
@@ -133,10 +134,28 @@ pub async fn save_settings(
         merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;
     let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
         != existing.preserve_codex_official_auth_on_switch;
-    let qoder_edition_changed =
-        crate::qoder_config::edition_for(&merged) != crate::qoder_config::edition_for(&existing);
-    let workbuddy_edition_changed = crate::workbuddy_config::edition_for(&merged)
-        != crate::workbuddy_config::edition_for(&existing);
+    let prev_qoder_edition = crate::qoder_config::edition_for(&existing);
+    let next_qoder_edition = crate::qoder_config::edition_for(&merged);
+    let qoder_edition_changed = next_qoder_edition != prev_qoder_edition;
+    let qoder_dir_changed = match next_qoder_edition {
+        crate::qoder_config::QoderEdition::Global => {
+            merged.qoder_config_dir != existing.qoder_config_dir
+        }
+        crate::qoder_config::QoderEdition::Cn => {
+            merged.qoder_cn_config_dir != existing.qoder_cn_config_dir
+        }
+    };
+    let prev_workbuddy_edition = crate::workbuddy_config::edition_for(&existing);
+    let next_workbuddy_edition = crate::workbuddy_config::edition_for(&merged);
+    let workbuddy_edition_changed = next_workbuddy_edition != prev_workbuddy_edition;
+    let workbuddy_dir_changed = match next_workbuddy_edition {
+        crate::workbuddy_config::WorkBuddyEdition::Cn => {
+            merged.workbuddy_config_dir != existing.workbuddy_config_dir
+        }
+        crate::workbuddy_config::WorkBuddyEdition::Global => {
+            merged.workbuddy_ai_config_dir != existing.workbuddy_ai_config_dir
+        }
+    };
     let next_copilot_vscode = merged.copilot_vscode.clone();
     let previous_copilot_vscode = existing.copilot_vscode.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -149,20 +168,26 @@ pub async fn save_settings(
     .await
     .map_err(|error| format!("Settings save task failed: {error}"))??;
 
-    // Qoder / WorkBuddy 只写选中的那个版本：换了版本就把 MCP、Skills、提示词重新写进新版本的目录。
-    if qoder_edition_changed {
+    // Qoder / WorkBuddy 只写选中的那个版本：换了版本或目录就把 MCP、Skills、提示词重新写进目标目录。
+    if qoder_edition_changed || qoder_dir_changed {
         reproject_qoder_edition(state.inner());
     }
-    if workbuddy_edition_changed {
+    if workbuddy_edition_changed || workbuddy_dir_changed {
         reproject_workbuddy_edition(state.inner());
     }
 
     // 原生托盘菜单 / 托盘面板当场切换，不用重启。
     if tray_style_changed {
         crate::tray::apply_tray_style(&app);
-    } else if visible_apps_changed {
+    } else if visible_apps_changed
+        || qoder_edition_changed
+        || qoder_dir_changed
+        || workbuddy_edition_changed
+        || workbuddy_dir_changed
+    {
         // 托盘只列应用页里开着的应用：不管从哪条路径保存（侧栏「从侧栏隐藏」不会再调
-        // update_tray_menu），开关一变就重建托盘。
+        // update_tray_menu），开关一变就重建托盘。Qoder / WorkBuddy 的「已添加」按当前版本的文件现算，
+        // 换了版本或目录也要重建。
         crate::tray::refresh_tray_menu(&app);
     }
 

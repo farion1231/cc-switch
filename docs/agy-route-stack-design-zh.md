@@ -14,7 +14,7 @@ agy 自己只讲两种上游协议（genai、OpenAI Chat），代理里这两条
 | 代理要不要转格式 | 按上游 `apiFormat` 转 | 同 Claude | **不转**：只路由给同协议的上游 |
 | 什么时候读配置 | 每次启动 | 只在启动时 | CLI 每次启动；**桌面版只在启动时** |
 | 官方登录能不能走路由 | Codex 能（带自己的登录） | 不能 | **不能**：按用户协议，官方订阅不能加入路由和聚合；agy 的官方登录也走 Google 内部接口，CC Switch 不冒充客户端（红线） |
-| 运行中改推理强度 | 能 | 能 | **不能**：网关模型 `/effort` 一律报不可调；路由下改用推理强度变体（见下） |
+| 运行中改推理强度 | 能 | 能 | 单个网关模型不能，`/effort` 报不可调；路由和聚合下靠推理强度变体切（见下）；直连只有 Gemini 4 能切，见「直连的思考档位」 |
 | 退出 CC Switch | 分离 | 不分离 | **分离**（理由见下） |
 
 ## 路由模式
@@ -148,7 +148,7 @@ agy 一个网关只有一种 `wireProtocol`，所以：
 - `AppType::spec().stack` 置 true；id 编解码在 `mode::stack` 的 `encode` / `decode` 加 agy 分支（`ccs-` 开头且含 `--`）。默认那家照 Codex 不带前缀发布（它的模型表就是路由模式那张），其余成员发布 `agy_models`：成员路由时的模型表（含推理强度变体），id 加前缀、显示名加供应商名。
 - 成员资格：官方卡、只能直连的卡（没 Key、自定义 CA）、和默认那家协议不同的卡都加不进来（`controller::check_stack_member`、`set_stack_member_locked`）。已经在名单里的成员，默认那家换了协议后留在名单里、不发布（`stack::agy_unpublished_reason`：`cannotRoute`、`wireProtocol`、`noModels`），换回同协议的默认后恢复；客户端还带着旧 id 时报错不回落（`StackMiss::WireProtocol`）。没在模型里列出模型的成员没有可发布的，前端标「没有模型」。
 - 契约：openai 把成员的模型接在路由那家的模型表后面写进 `config.json`（`AgyProjection::append_stack_models`），增删成员会改写文件；genai 契约不变，代理代答 `GET /v1beta/models` 时把成员的模型接在后面。路由那家没限定模型时照常向上游取列表，再接上成员的（`agy_upstream_model_list_with`），上游失败原样返回。
-- 代理：`handle_agy` 先解聚合模型（`resolve_agy_stack_target`），genai 改路径里的模型段、openai 改请求体的 `model`，之后再处理推理强度变体，所以 `ccs-<成员>--<模型>@<档位>` 两步都认。聚合请求只发往那个成员，不读不写路由状态，沿用 `RequestContext` 的 Stack 目标。genai 的用量 `model` 记上游模型名，`request_model` 留客户端选的 `ccs-` id。
+- 代理：`handle_agy` 先解聚合模型（`resolve_agy_stack_target`），genai 改路径里的模型段、openai 改请求体的 `model`，之后再处理推理强度变体，所以 `ccs-<成员>--<模型>@effort-<档位>` 两步都认。聚合请求只发往那个成员，不读不写路由状态，沿用 `RequestContext` 的 Stack 目标。genai 的用量 `model` 记上游模型名，`request_model` 留客户端选的 `ccs-` id。
 - 会话导入：`ccs-<key>--<模型>` 的步骤 `model` 存上游名，供应商按 key 登记簿记成那个成员（key 永不改指向），openai 的聚合请求只靠导入，这样也看得出是哪家。
 - 前端：聚合页「可添加」里协议不同的卡灰掉（`reason.noStackProtocol`），只能直连的卡按原因灰掉；已添加的协议不同成员标「协议不同」；切换确认框按协议分开列出会发布和不发布的成员，并提示要重启；进入聚合的提示同 Claude Desktop（重启后才看得到）。
 - 端到端（2026-11-30，agy CLI 1.5.20，`--gemini_dir` 沙箱，上游四个本地桩，不花真 Token）：
@@ -157,19 +157,19 @@ agy 一个网关只有一种 `wireProtocol`，所以：
 
 ## 推理强度锁定（路由 / 聚合专属）
 
-上次的结论：直连下没法锁，agy 不解析 id 后缀，网关模型运行中也不能调。经过代理就可以：
+上次的结论：直连下没法锁，agy 不解析 id 后缀，网关模型运行中也不能调（Gemini 4 除外，见「直连的思考档位」）。经过代理就可以：
 
-- 模型选项里加“推理强度”档位，选了就发布成变体，比如 `gemini-4-argon@high`（聚合下是 `ccs-packy--gemini-4-argon@high`），显示名 `Gemini 4 Argon (High)`。`@` 段是 CC Switch 保留的，不会和中转自己认的 `-high` 后缀真名冲突；也不用 `:`，genai 路径里 `:` 后面是方法名。
-- 代理收到带 `@<档位>` 的模型：去掉标记得到上游模型名，再按协议**覆盖**强度：
+- 模型选项里加“推理强度”档位，选了就发布成变体，比如 `gemini-4-argon@effort-high`（聚合下是 `ccs-packy--gemini-4-argon@effort-high`），显示名 `Gemini 4 Argon (High)`。`@` 段是 CC Switch 保留的，不会和中转自己认的 `-high` 后缀真名冲突；也不用 `:`，genai 路径里 `:` 后面是方法名。2026-12-07 前发布的是 `@high`，agy CLI 的 `/effort` 不认，所以改成以 `-<档位>` 结尾；代理和用量导入仍认旧写法。下文 11 月的实测记录里是旧写法。
+- 代理收到带 `@effort-<档位>` 的模型：去掉标记得到上游模型名，再按协议**覆盖**强度：
   - openai：`reasoning_effort = <档位>`。DeepSeek 实测认 low / medium / high / xhigh / max，所以变体可以用到 xhigh、max（agy 的 `--effort` 只能到 high）。
-  - genai：`generationConfig.thinkingConfig.thinkingLevel = LOW|MEDIUM|HIGH`，同时删掉 agy 默认带的 `thinkingBudget`。实测 agy 对 gemini 默认发 `thinkingBudget: 4000`，模型标了思考时发 `1024`。两个字段同时发，PackyCode 直接回 400（“only set one of thinking budget and thinking level”），所以删掉 budget 是必须的。genai 不给 xhigh / max。
+  - genai：`generationConfig.thinkingConfig.thinkingLevel = LOW|MEDIUM|HIGH|XHIGH`，同时删掉 agy 默认带的 `thinkingBudget`。实测 agy 对 gemini 默认发 `thinkingBudget: 4000`，模型标了思考时发 `1024`。两个字段同时发，PackyCode 直接回 400（“only set one of thinking budget and thinking level”），所以删掉 budget 是必须的。genai 不给 max（xhigh 自 #10355 起放开）。
 - 和红线的关系：“正常路径不改请求”。这里只对用户主动选的变体模型生效，只动一个生成参数，输出确定（之后照常经 `json_canonical` 排序），不碰 `messages` / `contents`，不影响缓存前缀。没选变体的请求一个字节都不改。
-- 变体的强度压过 agy 自己的 `--effort`：锁死本来就是这个意思。
+- 变体的强度压过 agy 随请求带的思考参数。同一个模型选了两档以上，CLI 的 `/effort` 就能在变体之间切（实测 1.5.25，两种协议、聚合成员、第三方模型都行），启动时带 `--effort=high` 也行。2026-12-07 经真实代理加本地桩核过：CLI 同一会话里切 `/effort`、桌面版 2.38.0 在子菜单里切，上游收到的模型名都去掉了标记，强度跟着变。
 
 实现（第四期）：
 
-- 行的字段是 `gateway.modelOptions.<模型>.effortVariants`，值是档位数组。保存时只校验档位在 low / medium / high / xhigh / max 里，不按协议拦；genai 用不到的 xhigh、max 发布时跳过，换协议不会让已存的卡存不进去。表单在模型的选项里叫「思考等级」，和 Codex 模型列表用同一个多选下拉（`shared/ReasoningLevelsPicker`），按当前协议列出档位；从拉取列表选模型或改完模型名时，和上下文、输出上限一起按 models.dev 的 effort 档位自动补（只补空着的，丢掉 agy 不认的 minimal / none）。
-- 只在路由时发布：`AgyProjection::route_models` 是直连模型表，选了档位的模型换成它的变体（不再发布原模型，按强弱排；默认模型指向模型选项 `defaultEffort` 的那一档，没选按 medium、high、第一档取），没选档位的照发原模型，显示名是「主干 (High)」：主干是原显示名去掉末尾的档位（没填显示名用模型 ID），xhigh 写 `XHigh`。聚合成员是「主干（供应商） (High)」，档位总在最后。这样写是为了桌面版的分组，见「真机实测（2026-11-30）」。genai 由代理代答的模型表带上；openai 写进契约，所以改档位会改写 `config.json`。直连的 `models` 不带变体。
+- 行的字段是 `gateway.modelOptions.<模型>.effortVariants`，值是档位数组。保存时只校验档位在 low / medium / high / xhigh / max 里，不按协议拦；genai 用不到的 max 发布时跳过，换协议不会让已存的卡存不进去。表单在模型的选项里叫「思考等级」，和 Codex 模型列表用同一个多选下拉（`shared/ReasoningLevelsPicker`），按当前协议列出档位；从拉取列表选模型或改完模型名时，和上下文、输出上限一起按 models.dev 的 effort 档位自动补（只补空着的，丢掉 agy 不认的 minimal / none）。
+- 只在路由时发布：`AgyProjection::route_models` 是直连模型表，选了档位的模型换成它的变体（不再发布原模型，按强弱排；默认模型指向模型选项 `defaultEffort` 的那一档，没选按 medium、high、第一档取），没选档位的照发原模型，显示名是「主干 (High)」：主干是原显示名去掉末尾的档位（没填显示名用模型 ID），xhigh 写 `XHigh`。聚合成员是「主干（供应商） (High)」，档位总在最后。这样写是为了桌面版的分组，见「真机实测（2026-11-30）」。genai 由代理代答的模型表带上；openai 写进契约，所以改档位会改写 `config.json`。直连的 `models` 不带 `@` 变体。
 - 代理在 `handle_agy` 一开始调 `proxy::providers::agy::rewrite_effort_variant`：只认档位名的 `@` 段（Vertex 的 `claude-sonnet-4@20250514` 不算），路径里的 `%40` 也认；genai 只有生成请求才写 `thinkingLevel`，`countTokens` 和取模型信息只去标记。改过才重新序列化请求体（重试按字节重放），没选变体的请求字节不变。
 
 ## 实测结果（2026-11-29，agy CLI 1.5.20 / 桌面版 2.36.0）
@@ -196,6 +196,20 @@ CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open`
 - **桌面版的强度分组**：显示名同为 `<主干> (<档位>)`、档位是 Low / Medium / High / XHigh / Max（不分大小写，XHigh 显示成 Extra）的模型收成一行，档位进「Thinking effort」子菜单，同一主干至少两个才收。不认 Default、Auto、Extra High、Very High、Minimal、None；不带档位的原模型单独一行。agy 自己给认得的模型起名（查内置表，不是规则：`gemini-4-argon` → `Gemini 4 Argon (Medium)`，`gemini-3.5-flash` → `Gemini 3.5 Flash`，其余原样），CC Switch 猜不到，所以变体主干取原显示名去掉档位：原模型显示名写成 `Gemini 4 Argon (Medium)` 时三档合成一行，不写时原模型单独一行。所以 2026-11-30 起选了档位的模型路由时只发变体：原模型在桌面版里多占一行，而网关模型在 agy 里本来调不了强度，它只代表「用上游默认」；代理仍接受不带档位的原模型请求。
 - **用量的 `request_model`**：路由那家的 genai 变体请求原先记去掉标记的名字，看不出选了哪档，代理行又会替换会话导入那行（导入留着标记），已改成记客户端选的（`gemini-4-argon@high`），和聚合成员、会话导入一致。
 - 看到但没改的：PackyCode 偶尔一分钟不回数据，agy 约 64 秒重试一次，放弃的那次没有用量；桌面版生成标题的请求没有 `labels`，按设计不记、导入里也没有。
+
+## 直连的思考档位（2026-12-07，agy CLI 1.5.25 / 桌面版 2.36.0）
+
+沙箱加本地桩实测（桌面版用独立的 HOME 和用户数据目录起，没碰真实配置）：
+
+- `models.list[]` 没有档位字段，也没有「上游模型名」字段；和思考有关的只有 `supportsThinking`、`thinkingBudget`。单独一条模型 `/effort` 一律不可调。
+- 同一模型的几档会归成一组：CLI 的 `/effort` 按 ID 结尾的 `-<档位>` 归组，不看显示名；桌面版的子菜单按显示名 `<主干> (<档位>)` 归组。
+- 内置目录里的 `gemini-4-{argon,carbon,hydrogen,neon}-{low,medium,high}`：agy 发请求时去掉后缀、发真正的强度（genai `thinkingLevel`，openai `reasoning_effort`），填了自定义显示名、上下文也一样。CLI 逐档测过；桌面版两种协议都测过，Neon 逐档，Argon 测了 genai 的 Low / Medium 和 openai 的 Low / High，Hydrogen 测了 Low 和 xhigh，Carbon 只测了 Low。
+- 真实中转（PackyCode，genai，agy CLI 直连，同一道题的思考 token）：Hydrogen low 3057～3481、medium 3366、high 8195～8428、xhigh 19304；Neon low 2980～3363、medium 6781、high 9258～12504、xhigh 19940；Carbon low 0～3044、medium 3624、high 19232。Argon 当时没有可用渠道，没测。`-xhigh` 只有 Hydrogen / Neon 认，而且只有 genai 发 `XHIGH`，openai 不带强度。
+- 其他模型（DeepSeek、Claude、GPT）的后缀原样发给上游，仍要靠路由。`gemini-3.5-flash-*`、`gemini-3.1-pro-*` 发出去的模型名或强度不对，不能按名字前缀放行。
+
+实现：`models_block` 直连时按 `direct_effort_levels` 发布 `<模型>-<档位>`，没填显示名就不写（agy 用内置的名字）。名单外的模型、直连用不了的档位照写原模型。
+
+预设（2026-12-07）：agy 用 Gemini CLI 的预设，原来不带模型表。实测 agy 自己向上游取到的 `gemini-4-argon` 这类模型 `/effort` 不可调（上游同时列出 `-low`、`-high` 才能在这几档之间切），所以给查得到 Gemini 4 的 34 家中转加了 `agyModels`（`src/config/geminiProviderPresets.ts`），选预设时由 `agyPresetSettings` 转成带档位的 `gateway.models`。型号按各家公开的定价接口、模型广场或文档核对，没有逐家用真 Key 测。没加的：查不到公开资料的、没有 Gemini 4 的、只有一个型号的（写了表会藏掉它的其他模型）、只走 OpenAI 协议的，以及型号带 `google/` 前缀的（agy 不认这种名字的档位）。
 
 ## 分期
 

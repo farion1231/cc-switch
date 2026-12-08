@@ -306,6 +306,41 @@ fn detects_workbuddy_processes_but_not_look_alikes() {
 }
 
 #[test]
+fn detects_workbuddy_in_tasklist_rows_under_both_names() {
+    let row = |name: &str| format!("\"{name}\",\"4321\",\"Console\",\"1\",\"182,340 K\"");
+    assert!(is_workbuddy_tasklist_row(
+        &row("WorkBuddy.exe"),
+        WorkBuddyEdition::Cn
+    ));
+    assert!(is_workbuddy_tasklist_row(
+        &row("WorkBuddy-app.exe"),
+        WorkBuddyEdition::Cn
+    ));
+    assert!(is_workbuddy_tasklist_row(
+        &row("workbuddy-app.exe"),
+        WorkBuddyEdition::Cn
+    ));
+    // 国际版是另一个客户端，用另一套目录
+    assert!(!is_workbuddy_tasklist_row(
+        &row("WorkBuddyAI.exe"),
+        WorkBuddyEdition::Cn
+    ));
+    assert!(is_workbuddy_tasklist_row(
+        &row("WorkBuddyAI.exe"),
+        WorkBuddyEdition::Global
+    ));
+    assert!(!is_workbuddy_tasklist_row(
+        &row("Uninstall WorkBuddy.exe"),
+        WorkBuddyEdition::Cn
+    ));
+    assert!(!is_workbuddy_tasklist_row(
+        &row("CodeBuddy.exe"),
+        WorkBuddyEdition::Cn
+    ));
+    assert!(!is_workbuddy_tasklist_row("", WorkBuddyEdition::Cn));
+}
+
+#[test]
 fn import_requires_a_signed_in_workbuddy() {
     let fixture = Fixture::new();
     let manager = fixture.manager();
@@ -2201,4 +2236,36 @@ fn quota_context_uses_each_editions_own_discovery_and_running_state() {
     assert!(ai_ctx.current);
     assert!(ai_ctx.running);
     assert_eq!(ai_ctx.discovery, fx.ai_paths.wbipc_discovery);
+}
+
+#[test]
+#[serial_test::serial]
+fn system_manager_picks_up_runtime_per_edition_dir_overrides() {
+    let home = crate::test_support::TestHome::new();
+    let app_data = home.path().join(".cc-switch");
+    std::fs::create_dir_all(&app_data).unwrap();
+    let prev = crate::settings::get_settings();
+
+    let cn_dir = home.path().join("custom-wb-cn");
+    let ai_dir = home.path().join("custom-wb-ai");
+    let manager = WorkBuddyAccountManager::new(app_data);
+
+    let mut next = prev.clone();
+    next.workbuddy_config_dir = Some(cn_dir.to_string_lossy().into_owned());
+    next.workbuddy_ai_config_dir = Some(ai_dir.to_string_lossy().into_owned());
+    crate::settings::update_settings(next).unwrap();
+
+    let resolved = manager.paths.resolve();
+    assert_eq!(resolved.cn.keyblob, cn_dir.join("keyblob"));
+    assert_eq!(
+        resolved.cn.wbipc_discovery,
+        cn_dir.join("wbipc/endpoint.json")
+    );
+    assert_eq!(resolved.ai.keyblob, ai_dir.join("keyblob"));
+    assert_eq!(
+        resolved.ai.wbipc_discovery,
+        ai_dir.join("wbipc/endpoint.json")
+    );
+
+    crate::settings::update_settings(prev).unwrap();
 }

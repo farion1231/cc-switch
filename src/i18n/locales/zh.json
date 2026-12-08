@@ -55,7 +55,7 @@
     "title": "欢迎使用 CC Switch",
     "bodyDefault": "CC Switch 可以帮你在 Claude Code、Codex、Gemini CLI 等 AI 编程工具的多个供应商之间一键切换，并统一管理 MCP、Skills、插件与历史会话。",
     "bodyBackup": "如果你之前已经配置过这些工具，CC Switch 已自动把现有设置保存为名为 “default” 的供应商，可以放心试用，原有配置不会丢失。",
-    "bodyOfficial": "列表里还预置了 “官方（Official）” 供应商，随时可切回官方配置；每次切换前 CC Switch 都会先把当前配置自动备份到 default，可以放心来回切。"
+    "bodyOfficial": "列表里还预置了 “官方（Official）” 供应商，随时可切回官方配置。切换时 CC Switch 只改地址、Key、模型这几项，你在配置文件里的其他设置都会保留，可以放心来回切。"
   },
   "tutorial": {
     "open": "使用教程",
@@ -71,8 +71,8 @@
     },
     "providers": {
       "title": "切换与管理供应商",
-      "body": "每张卡片是一个供应商。点击卡片右侧的操作图标（如「切换 ▶」或「启用」）即可写入该应用的配置文件；系统托盘菜单里也能快速切换。",
-      "empty": "这个应用还没有供应商。可以先点击下方的「导入当前配置」或「添加供应商」创建第一张卡片，之后在卡片右侧即可一键切换或启用。"
+      "body": "每张卡片是一个供应商。点卡片右侧的「切换」就会写入该应用的配置文件；能同时用多家供应商的应用（如 OpenCode）按钮是「添加」和「移除」。系统托盘菜单里也能快速切换。",
+      "empty": "这个应用还没有供应商。可以先点击下方的「导入当前配置」或「添加供应商」创建第一张卡片，之后点卡片右侧的「切换」或「添加」即可使用。"
     },
     "add": {
       "title": "添加供应商",
@@ -305,7 +305,7 @@
         "maxOutputTokens": "输出上限",
         "limitsHelp": "agy 只认得 Gemini、GPT、Claude 系列的上下文，其他模型（如 DeepSeek、Kimi、Qwen）必须填上下文窗口，否则一对话就报错；只填上下文时输出只给 4096 tokens。填输出上限要同时填上下文窗口，上下文至少是输出的 2 倍。从列表选模型时会按 models.dev 自动补。",
         "effortVariants": "思考等级",
-        "effortVariantsHelp": "选了哪些档位，agy 的模型菜单里就能切换哪些思考强度。只在路由和聚合模式下生效，直连时暂不生效。从列表选模型时会自动填好。",
+        "effortVariantsHelp": "选了哪些档位，agy 的模型菜单里就能切换哪些思考强度。路由和聚合模式下都生效；直连时只有 Gemini 4（Argon、Carbon、Hydrogen、Neon）生效，其中 xhigh 仅限 Gemini 原生协议下的 Hydrogen 和 Neon，max 不可用。从列表选模型时会自动填好。",
         "imageInput": "支持图片输入",
         "imageInputHelp": "agy 只让模型 ID 里含 gemini、claude、gpt 的模型读图片，其余模型读图会报「当前模型不支持」。上游模型能看图就打开它；从列表选模型时按 models.dev 自动打开。",
         "imageInputGenaiOnly": "OpenAI 兼容协议下 agy 不把图片发给上游，这个开关只在 Gemini 原生协议下生效。",
@@ -1089,7 +1089,12 @@
           "xfce4Terminal": "Xfce4 Terminal",
           "alacritty": "Alacritty",
           "kitty": "Kitty",
-          "ghostty": "Ghostty"
+          "ghostty": "Ghostty",
+          "ptyxis": "Ptyxis",
+          "gnomeConsole": "GNOME Console",
+          "terminator": "Terminator",
+          "wezterm": "WezTerm",
+          "foot": "foot"
         }
       }
     },
@@ -1106,6 +1111,7 @@
     "hermesConfigDirDescription": "覆盖 Hermes 配置目录 (config.yaml)。",
     "piConfigDirDescription": "覆盖 Pi 配置目录（models.json、指令文件、提示词、Skills 与会话）。",
     "browsePlaceholderClaude": "例如：/home/<你的用户名>/.claude",
+    "browsePlaceholderClaudeDesktop": "例如：/home/<你的用户名>/.config/Claude-3p/configLibrary",
     "browsePlaceholderCodex": "例如：/home/<你的用户名>/.codex",
     "browsePlaceholderGemini": "例如：/home/<你的用户名>/.gemini",
     "browsePlaceholderGrok": "例如：/home/<你的用户名>/.grok",
@@ -1113,9 +1119,16 @@
     "browsePlaceholderOpenclaw": "例如：/home/<你的用户名>/.openclaw",
     "browsePlaceholderHermes": "例如：/home/<你的用户名>/.hermes",
     "browsePlaceholderPi": "例如：/home/<你的用户名>/.pi/agent",
+    "browsePlaceholderMcode": "例如：/home/<你的用户名>/.minimax",
+    "browsePlaceholderKimi": "例如：/home/<你的用户名>/.kimi-code",
     "browsePlaceholderOmp": "例如：/home/<你的用户名>/.omp/agent",
     "browsePlaceholderDsh": "例如：/home/<你的用户名>/.dsh",
+    "browsePlaceholderAgy": "例如：/home/<你的用户名>/.gemini",
+    "browsePlaceholderCopilot": "例如：/home/<你的用户名>/.copilot",
+    "browsePlaceholderWorkbuddy": "例如：/home/<你的用户名>/.workbuddy",
+    "browsePlaceholderCodebuddy": "例如：/home/<你的用户名>/.codebuddy",
     "browsePlaceholderZcode": "例如：/home/<你的用户名>/.zcode",
+    "browsePlaceholderQoder": "例如：/home/<你的用户名>/.qoder",
     "browseDirectory": "浏览目录",
     "resetDefault": "恢复默认目录（需保存后生效）",
     "checkForUpdates": "检查更新",
@@ -1663,6 +1676,10 @@
     "bucketEarlier": "更早",
     "lastPrefix": "最后：{{text}}",
     "archived": "已归档",
+    "archiveStatus": "归档状态",
+    "allArchiveStates": "全部状态",
+    "unarchived": "未归档",
+    "noArchiveMatches": "没有符合此归档状态的会话",
     "rowTimes": "最近活跃 {{last}} · 创建 {{created}}",
     "resumeIn": "在 {{terminal}} 中恢复",
     "resumeInFor": "在 {{terminal}} 中恢复 {{title}}",
@@ -2387,6 +2404,9 @@
     "reasoningModeHint": "上游 Chat 接口能开关 thinking 时打开，Kimi、GLM、Qwen 等通常属于这一类。",
     "reasoningEffortToggle": "支持思考等级",
     "reasoningEffortHint": "上游支持 low/high/max 等思考深度时打开。会同时打开思考模式，并把 Codex 的 reasoning.effort 转成上游 Chat 参数。",
+    "thinkingParamLabel": "思考开关字段",
+    "thinkingParamHint": "用哪个请求字段告诉上游开 / 关思考。上游只认 reasoning_effort、不认 thinking 字段时选「不发送」。",
+    "thinkingParamNone": "不发送",
     "reasoningGroupTitle": "思考能力",
     "keyFieldsHint": "地址、Key、模型、推理档位、上下文窗口和兼容开关随供应商切换；其余是 Codex 全局设置，保存后对所有供应商生效。",
     "inactiveFieldsHint": "这些是旧版存进卡里的设置，现在切换不会写出去。点一下复制 TOML，需要时粘贴到上方。",
@@ -4484,12 +4504,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5 小时",
     "agyGeminiWeekly": "Gemini 每周",
     "agyGeminiArgonWeekly": "Argon 每周",
-    "agyThirdPartyFiveHour": "Claude/GPT 5 小时",
-    "agyThirdPartyWeekly": "Claude/GPT 每周",
+    "agyThirdPartyFiveHour": "Claude 5 小时",
+    "agyThirdPartyWeekly": "Claude 每周",
     "weeklyLimit": "每周",
     "monthly": "每月",
     "kimiMonthlyTotal": "月总额度",
@@ -4562,6 +4582,7 @@
     "desktopConnected": "已接入",
     "desktopNotConnected": "未接入",
     "newVersion": "有新版本 {{version}}",
+    "notDetected": "未检测到",
     "notRunnable": "无法运行",
     "updateNeedsNode": "新版本 {{version}} 要求 Node {{required}}，这处安装用的是 Node {{current}}，需要先升级 Node。",
     "otherInstalls": "另有 {{count}} 处安装",
@@ -4651,7 +4672,9 @@
       "officialLoginPaused": "Codex 已暂停使用官方登录",
       "officialLoginPausedBody": "官方模型发不出去，Codex 侧栏「项目」里原来的会话暂时看不到。官方额度恢复后点「恢复官方登录」，再彻底退出并重新打开 Codex。",
       "resumeOfficialLogin": "恢复官方登录",
-      "attachFailed": "上次的{{mode}}模式没能接上，{{app}} 已回到直连。"
+      "attachFailed": "上次的{{mode}}模式没能接上，{{app}} 已回到直连。",
+      "agyAdminGateway": "系统里另有一份 Antigravity 配置，会覆盖 CC Switch 的设置。",
+      "agyAdminGatewayBody": "{{path}} 里启用了网关。Antigravity 优先使用这个文件里的地址、Key 和模型等设置，在这里切换供应商或换回 Google 登录可能不生效。CC Switch 不会改动它：如果是公司下发的，请联系管理员；如果是你自己添加的，把它改名或删除（需要管理员权限），再重启 Antigravity。"
     },
     "toast": {
       "enteredRoute": "{{app}} 已开始路由 → {{provider}}。",
@@ -5534,7 +5557,7 @@
     },
     "autoQuota": {
       "title": "自动查询额度",
-      "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心、卡片定时刷新和悬停托盘都不会自动去查。DeepSeek 账号的余额和登录状态一起显示，不受这个开关影响。"
+      "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心、卡片定时刷新和悬停托盘都不会自动去查。"
     }
   },
   "kimi": {
@@ -5766,11 +5789,8 @@
     "accountCount": "已保存 {{count}} 个账号",
     "accountManagedByQoder": "请在授权中心管理或删除此账号。",
     "addAccount": "添加账号",
-    "addModel": "添加模型",
     "apiKeyHint": "本地免认证服务可留空，也支持 ${ENV_NAME} 环境变量引用。",
     "authType": "认证方式",
-    "autoModel": "自动选择（Qoder 内置）",
-    "baseUrl": "API 地址",
     "chinaEdition": "国内版",
     "collectAccount": "收录到 CC Switch",
     "contextWindow": "上下文长度",
@@ -5779,15 +5799,10 @@
     "deleteAccountConfirm": "确定从 CC Switch 移除账号「{{name}}」？只删除 CC Switch 保存的登录信息，不会退出 Qoder，其他账号和供应商配置保留。",
     "deleteAccountTitle": "移除 Qoder 账号",
     "deleteCurrentAccountConfirm": "确定从 CC Switch 移除当前账号「{{name}}」？只删除 CC Switch 保存的登录信息，Qoder 仍保持此账号登录，其他账号和供应商配置保留。",
-    "deleteProviderDescription": "删除“{{name}}”及其模型。若当前使用此供应商，默认模型将切回自动选择。",
-    "deleteProviderTitle": "删除供应商",
     "deleteSessionHint": "请在 Qoder CLI 中删除会话，以同时更新会话状态和历史。",
-    "duplicateProvider": "该供应商 ID 已存在",
     "edition": "Qoder 版本",
     "editionHint": "当前管理{{edition}}账号，可在「应用」页切换版本。",
-    "editProviderTitle": "编辑供应商",
     "globalEdition": "国际版",
-    "imported": "已读取 Qoder 当前自定义供应商配置",
     "invalidProviderId": "以字母或数字开头，只能包含字母、数字、点、下划线和连字符，不能使用保留名称。",
     "loggedInAs": "已登录：{{name}}",
     "loginBrowserFailed": "未能打开浏览器，请点击下方按钮重试。",
@@ -5799,22 +5814,10 @@
     "loginWithBrowser": "登录 Qoder",
     "manageAccounts": "管理账号",
     "maxOutputTokens": "最大输出 Token",
-    "modelId": "模型 ID",
-    "modelName": "显示名称",
-    "modelNumber": "模型 {{number}}",
-    "models": "模型列表",
-    "nothingToImport": "当前没有可导入的自定义供应商，请点击“添加供应商”。",
     "officialAccount": "Qoder 官方账号",
     "officialAccountCn": "Qoder 国内版官方账号",
-    "protocol": "API 协议",
     "providerDefaultModel": "供应商默认模型",
-    "providerId": "供应商 ID",
-    "providerName": "供应商名称",
     "refreshAccounts": "刷新 Qoder 账号",
-    "removeModel": "移除模型 {{number}}",
-    "saved": "Qoder 模型配置已保存",
-    "selectModelAction": "选择默认模型",
-    "selectModelPlaceholder": "选择模型",
     "signedIn": "已登录",
     "signedOut": "未登录",
     "signInAgain": "重新登录",
@@ -5827,7 +5830,22 @@
     "uncollectedLogin": "Qoder 当前登录的 {{name}} 尚未收录到 CC Switch",
     "uncollectedLoginHint": "CC Switch 不会自动收录 Qoder 的登录。收录后即可在这里切换账号。",
     "useAccount": "使用此账号",
-    "useAfterSave": "保存后将此供应商的默认模型设为当前模型",
-    "vision": "图片输入"
+    "vision": "图片输入",
+    "configJsonSchema": "配置必须是一个 JSON 对象",
+    "modelSelectionHint": "这些模型会出现在 Qoder 的 /model 列表里。在「更多」菜单的「设为默认」里选 Qoder 默认用哪个。",
+    "officialCardManaged": "这张卡对应授权中心里的一个 Qoder 账号，登录和移除账号都在授权中心。",
+    "providerDefaultModelHint": "在「更多」里把这家设为默认、又没选具体模型时用它。",
+    "empty": {
+      "title": "还没有 Qoder 供应商",
+      "description": "添加的模型供应商会写进当前版本 Qoder 的 settings.json；官方账号在授权中心登录后会出现在这里。"
+    },
+    "official": {
+      "accountMissing": "这个账号已不在授权中心",
+      "added": "已添加 {{name}}，Qoder 已切换到这个账号",
+      "adding": "正在添加…",
+      "collectFirst": "Qoder 现在登着还没收录的 {{name}}，切换会覆盖它的登录。请先在授权中心收录。",
+      "removeHint": "Qoder 同时只能登录一个账号，添加另一张官方卡即可切换",
+      "statusLoading": "正在读取账号…"
+    }
   }
 }

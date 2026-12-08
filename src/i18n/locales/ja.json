@@ -55,7 +55,7 @@
     "title": "CC Switch へようこそ",
     "bodyDefault": "CC Switch は Claude Code、Codex、Gemini CLI などの AI コーディングツールのプロバイダーをワンクリックで切り替え、MCP・Skills・プラグイン・セッションをまとめて管理できるツールです。",
     "bodyBackup": "すでにこれらのツールを設定済みの場合、CC Switch は現在の設定を「default」という名前のプロバイダーとして自動的に保存しているため、既存の設定は失われません。",
-    "bodyOfficial": "「Official（公式）」プリセットも用意されており、いつでも公式設定に戻せます。切り替える前に現在の設定は自動で default にバックアップされるため、安心して行き来できます。"
+    "bodyOfficial": "「Official（公式）」プリセットも用意されており、いつでも公式設定に戻せます。切り替え時に変更されるのはエンドポイント・キー・モデルだけで、設定ファイル内のほかの設定はそのまま残るため、安心して行き来できます。"
   },
   "tutorial": {
     "open": "チュートリアル",
@@ -71,8 +71,8 @@
     },
     "providers": {
       "title": "プロバイダーの切り替えと管理",
-      "body": "カード 1 枚が 1 つのプロバイダーです。カード右側の操作アイコン（「切り替え ▶」や「有効化」など）をクリックすると設定ファイルに書き込まれます。トレイメニューからもすばやく切り替えられます。",
-      "empty": "このアプリにはまだプロバイダーがありません。下の「現在の設定をインポート」または「プロバイダーを追加」から最初のカードを作成すると、カード右側のボタンから切り替え・有効化できるようになります。"
+      "body": "カード 1 枚が 1 つのプロバイダーです。カード右側の「切り替え」をクリックすると、そのアプリの設定ファイルに書き込まれます。複数のプロバイダーを同時に使えるアプリ（OpenCode など）では「追加」「削除」ボタンになります。トレイメニューからもすばやく切り替えられます。",
+      "empty": "このアプリにはまだプロバイダーがありません。下の「現在の設定をインポート」または「プロバイダーを追加」から最初のカードを作成し、カード右側の「切り替え」または「追加」で使い始めましょう。"
     },
     "add": {
       "title": "プロバイダーを追加",
@@ -305,7 +305,7 @@
         "maxOutputTokens": "最大出力",
         "limitsHelp": "agy がコンテキストを把握しているのは Gemini・GPT・Claude 系のモデルだけです。それ以外のモデル（DeepSeek、Kimi、Qwen など）はコンテキストウィンドウを設定しないと、会話のたびにエラーになります。コンテキストだけを設定した場合、出力は 4096 トークンです。出力上限はコンテキストウィンドウと一緒に設定し、コンテキストは出力の 2 倍以上にしてください。一覧からモデルを選ぶと models.dev から自動入力されます。",
         "effortVariants": "思考レベル",
-        "effortVariantsHelp": "選んだ段階が、agy のモデルメニューで切り替えられる思考レベルになります。ルーティングまたは集約モードでのみ有効で、直接接続ではまだ反映されません。一覧からモデルを選ぶと自動で入力されます。",
+        "effortVariantsHelp": "選んだ段階が、agy のモデルメニューで切り替えられる思考レベルになります。ルーティングと集約モードで有効です。直接接続では Gemini 4（Argon、Carbon、Hydrogen、Neon）のみ有効で、xhigh は Gemini ネイティブプロトコルの Hydrogen と Neon だけ、max は使えません。一覧からモデルを選ぶと自動で入力されます。",
         "imageInput": "画像入力に対応",
         "imageInputHelp": "agy はモデル ID に gemini・claude・gpt を含むモデルにしか画像を読ませず、それ以外は「not supported by the current model」で失敗します。上流モデルが画像を扱えるならオンにしてください。一覧からモデルを選ぶと models.dev に従って自動でオンになります。",
         "imageInputGenaiOnly": "OpenAI 互換プロトコルでは agy が画像を上流に送らないため、このスイッチは Gemini ネイティブプロトコルでのみ有効です。",
@@ -1089,7 +1089,12 @@
           "xfce4Terminal": "Xfce4 Terminal",
           "alacritty": "Alacritty",
           "kitty": "Kitty",
-          "ghostty": "Ghostty"
+          "ghostty": "Ghostty",
+          "ptyxis": "Ptyxis",
+          "gnomeConsole": "GNOME Console",
+          "terminator": "Terminator",
+          "wezterm": "WezTerm",
+          "foot": "foot"
         }
       }
     },
@@ -1106,6 +1111,7 @@
     "hermesConfigDirDescription": "Hermes の設定ディレクトリ（config.yaml）を上書きします。",
     "piConfigDirDescription": "Pi の設定ディレクトリ（models.json、指示ファイル、プロンプト、Skills、セッション）を上書きします。",
     "browsePlaceholderClaude": "例: /home/<your-username>/.claude",
+    "browsePlaceholderClaudeDesktop": "例: /home/<your-username>/.config/Claude-3p/configLibrary",
     "browsePlaceholderCodex": "例: /home/<your-username>/.codex",
     "browsePlaceholderGemini": "例: /home/<your-username>/.gemini",
     "browsePlaceholderGrok": "例: /home/<your-username>/.grok",
@@ -1113,9 +1119,16 @@
     "browsePlaceholderOpenclaw": "例: /home/<your-username>/.openclaw",
     "browsePlaceholderHermes": "例: /home/<your-username>/.hermes",
     "browsePlaceholderPi": "例: /home/<your-username>/.pi/agent",
+    "browsePlaceholderMcode": "例: /home/<your-username>/.minimax",
+    "browsePlaceholderKimi": "例: /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "例: /home/<your-username>/.omp/agent",
     "browsePlaceholderDsh": "例: /home/<your-username>/.dsh",
+    "browsePlaceholderAgy": "例: /home/<your-username>/.gemini",
+    "browsePlaceholderCopilot": "例: /home/<your-username>/.copilot",
+    "browsePlaceholderWorkbuddy": "例: /home/<your-username>/.workbuddy",
+    "browsePlaceholderCodebuddy": "例: /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "例: /home/<your-username>/.zcode",
+    "browsePlaceholderQoder": "例: /home/<your-username>/.qoder",
     "browseDirectory": "ディレクトリを選択",
     "resetDefault": "デフォルトに戻す（保存後に反映）",
     "checkForUpdates": "アップデートを確認",
@@ -1663,6 +1676,10 @@
     "bucketEarlier": "それ以前",
     "lastPrefix": "最後：{{text}}",
     "archived": "アーカイブ済み",
+    "archiveStatus": "アーカイブ状態",
+    "allArchiveStates": "すべての状態",
+    "unarchived": "未アーカイブ",
+    "noArchiveMatches": "このアーカイブ状態に一致するセッションはありません。",
     "rowTimes": "最終アクティブ {{last}} ・作成 {{created}}",
     "resumeIn": "{{terminal}} で再開",
     "resumeInFor": "{{title}} を {{terminal}} で再開",
@@ -2387,6 +2404,9 @@
     "reasoningModeHint": "上流の Chat API で thinking のオン・オフを切り替えられるときにオンにします。Kimi、GLM、Qwen などが該当します。",
     "reasoningEffortToggle": "思考レベルに対応",
     "reasoningEffortHint": "上流が low/high/max などの思考深度に対応しているときにオンにします。思考モードも同時にオンになり、Codex の reasoning.effort を上流の Chat パラメーターに変換します。",
+    "thinkingParamLabel": "思考の切り替えフィールド",
+    "thinkingParamHint": "上流に思考のオン / オフを伝えるリクエストフィールドです。上流が reasoning_effort だけを受け付け、thinking フィールドを拒否する場合は「送信しない」を選びます。",
+    "thinkingParamNone": "送信しない",
     "reasoningGroupTitle": "思考能力",
     "keyFieldsHint": "エンドポイント、キー、モデル、推論レベル、コンテキストウィンドウ、互換スイッチはプロバイダーに合わせて切り替わります。それ以外は Codex のグローバル設定で、保存するとすべてのプロバイダーに適用されます。",
     "inactiveFieldsHint": "旧バージョンがこのプロバイダーに保存した設定で、切り替えでは反映されなくなりました。クリックすると TOML をコピーできるので、必要なら上に貼り付けてください。",
@@ -4484,12 +4504,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5時間",
     "agyGeminiWeekly": "Gemini 週間",
     "agyGeminiArgonWeekly": "Argon 週間",
-    "agyThirdPartyFiveHour": "Claude/GPT 5時間",
-    "agyThirdPartyWeekly": "Claude/GPT 週間",
+    "agyThirdPartyFiveHour": "Claude 5時間",
+    "agyThirdPartyWeekly": "Claude 週間",
     "weeklyLimit": "週間",
     "monthly": "月間",
     "kimiMonthlyTotal": "月間合計",
@@ -4562,6 +4582,7 @@
     "desktopConnected": "接続済み",
     "desktopNotConnected": "未接続",
     "newVersion": "新しいバージョン {{version}}",
+    "notDetected": "検出されませんでした",
     "notRunnable": "実行できません",
     "updateNeedsNode": "{{version}} には Node {{required}} が必要ですが、このインストールは Node {{current}} で動いています。先に Node を更新してください。",
     "otherInstalls": "ほかに {{count}} 件のインストール",
@@ -4651,7 +4672,9 @@
       "officialLoginPaused": "Codex の公式ログインを一時停止中です",
       "officialLoginPausedBody": "公式モデルは使えず、Codex のサイドバー「プロジェクト」にある既存のセッションは一時的に表示されません。公式クォータが回復したら「公式ログインを再開」をクリックし、Codex を完全に終了して開き直してください。",
       "resumeOfficialLogin": "公式ログインを再開",
-      "attachFailed": "前回の{{mode}}モードに再接続できなかったため、{{app}} は直接接続に戻りました。"
+      "attachFailed": "前回の{{mode}}モードに再接続できなかったため、{{app}} は直接接続に戻りました。",
+      "agyAdminGateway": "システム全体の Antigravity 設定が、CC Switch の設定を上書きします。",
+      "agyAdminGatewayBody": "{{path}} でゲートウェイが有効になっています。Antigravity はこのファイルの URL、キー、モデルなどの設定を優先するため、ここでプロバイダーを切り替えたり Google ログインに戻したりしても反映されないことがあります。CC Switch はこのファイルを変更しません。会社が配布したものであれば管理者に連絡してください。自分で追加したものであれば、名前を変更するか削除し（管理者権限が必要）、Antigravity を再起動してください。"
     },
     "toast": {
       "enteredRoute": "{{app}} のルーティングを開始しました → {{provider}}。",
@@ -5534,7 +5557,7 @@
     },
     "autoQuota": {
       "title": "残量を自動で取得",
-      "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたとき、カードの定期更新、トレイへのホバーでは取得しません。DeepSeek アカウントの残高はログイン状態と一緒に表示されるため、このスイッチの影響を受けません。"
+      "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたとき、カードの定期更新、トレイへのホバーでは取得しません。"
     }
   },
   "kimi": {
@@ -5766,11 +5789,8 @@
     "accountCount": "保存済みアカウント: {{count}}",
     "accountManagedByQoder": "認証センターでこのアカウントを管理または削除してください。",
     "addAccount": "アカウントを追加",
-    "addModel": "モデルを追加",
     "apiKeyHint": "Leave empty for local services without authentication. Environment references such as ${ENV_NAME} are supported.",
     "authType": "認証方式",
-    "autoModel": "自動選択（Qoder 内蔵）",
-    "baseUrl": "API エンドポイント",
     "chinaEdition": "中国版",
     "collectAccount": "CC Switch に追加",
     "contextWindow": "コンテキスト長",
@@ -5779,15 +5799,10 @@
     "deleteAccountConfirm": "「{{name}}」を CC Switch から削除しますか？CC Switch が保存したログイン情報だけを削除し、Qoder からはログアウトしません。他のアカウントとプロバイダー設定は残ります。",
     "deleteAccountTitle": "Qoder アカウントを削除",
     "deleteCurrentAccountConfirm": "現在のアカウント「{{name}}」を CC Switch から削除しますか？CC Switch が保存したログイン情報だけを削除し、Qoder はこのアカウントでログインしたままです。他のアカウントとプロバイダー設定は残ります。",
-    "deleteProviderDescription": "Delete “{{name}}” and its models. If it is currently selected, the default model will return to automatic selection.",
-    "deleteProviderTitle": "Delete provider",
     "deleteSessionHint": "セッションの状態と履歴を整合させるため、Qoder CLI でセッションを削除してください。",
-    "duplicateProvider": "This provider ID already exists",
     "edition": "Qoder のエディション",
     "editionHint": "{{edition}}のアカウントを管理しています。エディションは「アプリ」ページで切り替えます。",
-    "editProviderTitle": "プロバイダーを編集",
     "globalEdition": "国際版",
-    "imported": "Qoder の現在のカスタムプロバイダーを読み込みました",
     "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
     "loggedInAs": "ログイン中：{{name}}",
     "loginBrowserFailed": "ブラウザーを開けませんでした。下のボタンで再試行してください。",
@@ -5799,22 +5814,10 @@
     "loginWithBrowser": "Qoder にログイン",
     "manageAccounts": "アカウントを管理",
     "maxOutputTokens": "最大出力トークン",
-    "modelId": "モデル ID",
-    "modelName": "表示名",
-    "modelNumber": "Model {{number}}",
-    "models": "モデル一覧",
-    "nothingToImport": "取り込めるカスタムプロバイダーがありません。「プロバイダーを追加」で作成してください。",
     "officialAccount": "Qoder アカウント",
     "officialAccountCn": "Qoder CN アカウント",
-    "protocol": "API プロトコル",
     "providerDefaultModel": "Provider default model",
-    "providerId": "プロバイダー ID",
-    "providerName": "プロバイダー名",
     "refreshAccounts": "Qoder アカウントを更新",
-    "removeModel": "Remove model {{number}}",
-    "saved": "Qoder のモデル設定を保存しました",
-    "selectModelAction": "既定のモデルを選択",
-    "selectModelPlaceholder": "Select a model",
     "signedIn": "ログイン済み",
     "signedOut": "未ログイン",
     "signInAgain": "再ログイン",
@@ -5827,7 +5830,22 @@
     "uncollectedLogin": "Qoder は {{name}} でログイン中ですが、CC Switch には保存されていません",
     "uncollectedLoginHint": "CC Switch は Qoder のログインを自動では保存しません。追加すると、ここでアカウントを切り替えられます。",
     "useAccount": "このアカウントを使用",
-    "useAfterSave": "Use this provider’s default model after saving",
-    "vision": "画像入力"
+    "vision": "画像入力",
+    "configJsonSchema": "設定は JSON オブジェクトである必要があります",
+    "modelSelectionHint": "これらのモデルは Qoder の /model 一覧に表示されます。Qoder の既定モデルは「その他」メニューの「既定に設定」で選びます。",
+    "officialCardManaged": "このカードは認証センターの Qoder アカウントに対応します。ログインとアカウントの削除は認証センターで行います。",
+    "providerDefaultModelHint": "「その他」でこのプロバイダーを既定に設定し、モデルを選ばなかったときに使われます。",
+    "empty": {
+      "title": "Qoder のプロバイダーはまだありません",
+      "description": "追加したプロバイダーは現在の Qoder エディションの settings.json に書き込まれます。公式アカウントは認証センターでログインするとここに表示されます。"
+    },
+    "official": {
+      "accountMissing": "このアカウントは認証センターにありません",
+      "added": "{{name}} を追加しました。Qoder はこのアカウントに切り替わりました",
+      "adding": "追加中…",
+      "collectFirst": "Qoder は未登録の {{name}} でログイン中です。切り替えるとこのログインが上書きされるため、先に認証センターで登録してください。",
+      "removeHint": "Qoder は同時に 1 つのアカウントにしかログインできません。別の公式カードを追加すると切り替わります",
+      "statusLoading": "アカウントを読み込み中…"
+    }
   }
 }

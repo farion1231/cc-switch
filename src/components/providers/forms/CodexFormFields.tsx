@@ -110,6 +110,7 @@ import type {
   CodexCopilotApiFormat,
   CodexCatalogModel,
   CodexChatReasoning,
+  CodexChatThinkingParam,
   PromptCacheRoutingMode,
   ProviderCategory,
 } from "@/types";
@@ -1489,6 +1490,47 @@ export function CodexFormFields({
           })}
         />
       </div>
+
+      {supportsThinking ? (
+        <div className="space-y-2">
+          {labelWithHelp(
+            t("codexConfig.thinkingParamLabel", {
+              defaultValue: "思考开关字段",
+            }),
+            t("codexConfig.thinkingParamHint", {
+              defaultValue:
+                "用哪个请求字段告诉上游开 / 关思考。上游只认 reasoning_effort、不认 thinking 字段时选「不发送」。",
+            }),
+          )}
+          <Select
+            value={codexChatReasoning.thinkingParam ?? "thinking"}
+            onValueChange={(value) =>
+              onCodexChatReasoningChange?.({
+                ...codexChatReasoning,
+                thinkingParam: value as CodexChatThinkingParam,
+              })
+            }
+          >
+            <SelectTrigger
+              aria-label={t("codexConfig.thinkingParamLabel", {
+                defaultValue: "思考开关字段",
+              })}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="thinking">thinking</SelectItem>
+              <SelectItem value="enable_thinking">enable_thinking</SelectItem>
+              <SelectItem value="reasoning_split">reasoning_split</SelectItem>
+              <SelectItem value="none">
+                {t("codexConfig.thinkingParamNone", {
+                  defaultValue: "不发送",
+                })}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      ) : null}
 
       <div className="flex items-center justify-between gap-4 border-t border-border pt-3">
         {labelWithHelp(

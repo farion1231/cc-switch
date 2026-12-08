@@ -55,7 +55,7 @@
     "title": "Welcome to CC Switch",
     "bodyDefault": "CC Switch lets you switch providers for Claude Code, Codex, Gemini CLI, and other AI coding tools in one click, while managing shared MCP servers, Skills, plugins, and sessions.",
     "bodyBackup": "If you already had these tools configured, CC Switch has automatically saved your existing setup as a provider named “default” so none of your configuration is lost.",
-    "bodyOfficial": "An “Official” preset is also included so you can jump back to official defaults any time. Before switching, CC Switch backs up your current config to “default”, so feel free to switch back and forth."
+    "bodyOfficial": "An “Official” preset is also included so you can jump back to official defaults any time. Switching only changes the endpoint, key, and model—your other settings in the config file stay as they are—so feel free to switch back and forth."
   },
   "tutorial": {
     "open": "Tutorial",
@@ -71,8 +71,8 @@
     },
     "providers": {
       "title": "Switch & manage providers",
-      "body": "Each card is a provider. Click the action icon on the right of a card (such as Switch ▶ or Enable) to write it into that app's config file, or switch quickly from the tray menu.",
-      "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then activate it from the card's action icon."
+      "body": "Each card is a provider. Click Switch on the right of a card to write it into that app's config file. Apps that can use several providers at once (such as OpenCode) show Add and Remove instead. You can also switch quickly from the tray menu.",
+      "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then click Switch or Add on the right of the card to use it."
     },
     "add": {
       "title": "Add a provider",
@@ -305,7 +305,7 @@
         "maxOutputTokens": "Max output",
         "limitsHelp": "agy only knows the context window of Gemini, GPT and Claude models. Other models (such as DeepSeek, Kimi or Qwen) need a context window, or every agy turn fails; with a context window alone they get 4096 output tokens. Set the context window together with the output limit, at least twice as large. Picking a model from the list fills these from models.dev.",
         "effortVariants": "Reasoning Levels",
-        "effortVariantsHelp": "The levels you pick become thinking options you can switch between in agy's model menu. They only take effect in Routing or Aggregation mode, not yet when connecting directly. Picking a model from the list fills them in.",
+        "effortVariantsHelp": "The levels you pick become thinking options you can switch between in agy's model menu. They take effect in Routing and Aggregation mode. When connecting directly, only Gemini 4 (Argon, Carbon, Hydrogen, Neon) supports them: xhigh only for Hydrogen and Neon on the Gemini native protocol, and max not at all. Picking a model from the list fills them in.",
         "imageInput": "Supports image input",
         "imageInputHelp": "agy only lets models whose ID contains gemini, claude or gpt read images; other models fail with \"not supported by the current model\". Turn this on if the upstream model can see images. It is turned on from models.dev when you pick a model from the list.",
         "imageInputGenaiOnly": "With the OpenAI-compatible protocol agy does not send images upstream, so this switch only works with the Gemini native protocol.",
@@ -1089,7 +1089,12 @@
           "xfce4Terminal": "Xfce4 Terminal",
           "alacritty": "Alacritty",
           "kitty": "Kitty",
-          "ghostty": "Ghostty"
+          "ghostty": "Ghostty",
+          "ptyxis": "Ptyxis",
+          "gnomeConsole": "GNOME Console",
+          "terminator": "Terminator",
+          "wezterm": "WezTerm",
+          "foot": "foot"
         }
       }
     },
@@ -1106,6 +1111,7 @@
     "hermesConfigDirDescription": "Override Hermes configuration directory (config.yaml).",
     "piConfigDirDescription": "Override the Pi configuration directory (models.json, instruction files, prompts, skills, and sessions).",
     "browsePlaceholderClaude": "e.g., /home/<your-username>/.claude",
+    "browsePlaceholderClaudeDesktop": "e.g., /home/<your-username>/.config/Claude-3p/configLibrary",
     "browsePlaceholderCodex": "e.g., /home/<your-username>/.codex",
     "browsePlaceholderGemini": "e.g., /home/<your-username>/.gemini",
     "browsePlaceholderGrok": "e.g., /home/<your-username>/.grok",
@@ -1113,9 +1119,16 @@
     "browsePlaceholderOpenclaw": "e.g., /home/<your-username>/.openclaw",
     "browsePlaceholderHermes": "e.g., /home/<your-username>/.hermes",
     "browsePlaceholderPi": "e.g., /home/<your-username>/.pi/agent",
+    "browsePlaceholderMcode": "e.g., /home/<your-username>/.minimax",
+    "browsePlaceholderKimi": "e.g., /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "e.g., /home/<your-username>/.omp/agent",
     "browsePlaceholderDsh": "e.g., /home/<your-username>/.dsh",
+    "browsePlaceholderAgy": "e.g., /home/<your-username>/.gemini",
+    "browsePlaceholderCopilot": "e.g., /home/<your-username>/.copilot",
+    "browsePlaceholderWorkbuddy": "e.g., /home/<your-username>/.workbuddy",
+    "browsePlaceholderCodebuddy": "e.g., /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "e.g., /home/<your-username>/.zcode",
+    "browsePlaceholderQoder": "e.g., /home/<your-username>/.qoder",
     "browseDirectory": "Browse Directory",
     "resetDefault": "Reset to default directory (takes effect after saving)",
     "checkForUpdates": "Check for Updates",
@@ -1663,6 +1676,10 @@
     "bucketEarlier": "Earlier",
     "lastPrefix": "Last: {{text}}",
     "archived": "Archived",
+    "archiveStatus": "Archive status",
+    "allArchiveStates": "All statuses",
+    "unarchived": "Unarchived",
+    "noArchiveMatches": "No sessions match this archive status.",
     "rowTimes": "Last active {{last}} · Created {{created}}",
     "resumeIn": "Resume in {{terminal}}",
     "resumeInFor": "Resume {{title}} in {{terminal}}",
@@ -2387,6 +2404,9 @@
     "reasoningModeHint": "Turn on when the upstream Chat API can switch thinking on and off. Kimi, GLM and Qwen usually can.",
     "reasoningEffortToggle": "Supports Reasoning Effort",
     "reasoningEffortHint": "Turn on when the upstream supports thinking depth such as low/high/max. Also turns on thinking mode and maps Codex's reasoning.effort to the upstream Chat parameter.",
+    "thinkingParamLabel": "Thinking toggle field",
+    "thinkingParamHint": "The request field that tells the upstream to turn thinking on or off. Choose \"Don't send\" when the upstream only accepts reasoning_effort and rejects a thinking field.",
+    "thinkingParamNone": "Don't send",
     "reasoningGroupTitle": "Reasoning Capability",
     "keyFieldsHint": "The endpoint, key, model, reasoning effort, context window and compatibility switches follow the provider; everything else is a global Codex setting that applies to every provider once saved.",
     "inactiveFieldsHint": "Saved in this provider by an older version; switching no longer applies them. Click one to copy its TOML and paste it above if you need it.",
@@ -4484,12 +4504,12 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5-hour",
     "agyGeminiWeekly": "Gemini weekly",
     "agyGeminiArgonWeekly": "Argon weekly",
-    "agyThirdPartyFiveHour": "Claude/GPT 5-hour",
-    "agyThirdPartyWeekly": "Claude/GPT weekly",
+    "agyThirdPartyFiveHour": "Claude 5-hour",
+    "agyThirdPartyWeekly": "Claude weekly",
     "weeklyLimit": "Weekly",
     "monthly": "Monthly",
     "kimiMonthlyTotal": "Monthly total",
@@ -4562,6 +4582,7 @@
     "desktopConnected": "Connected",
     "desktopNotConnected": "Not connected",
     "newVersion": "{{version}} available",
+    "notDetected": "Not detected",
     "notRunnable": "Can't run",
     "updateNeedsNode": "{{version}} requires Node {{required}}, but this installation runs on Node {{current}}. Upgrade Node first.",
     "otherInstalls": "{{count}} more install(s)",
@@ -4651,7 +4672,9 @@
       "officialLoginPaused": "Codex official login is paused",
       "officialLoginPausedBody": "Official models can't be used, and your existing threads under Projects in the Codex sidebar are hidden for now. Once the official quota is back, click “Resume official login”, then fully quit and reopen Codex.",
       "resumeOfficialLogin": "Resume official login",
-      "attachFailed": "{{mode}} couldn't reconnect last time, so {{app}} went back to direct."
+      "attachFailed": "{{mode}} couldn't reconnect last time, so {{app}} went back to direct.",
+      "agyAdminGateway": "A system-wide Antigravity config overrides CC Switch's settings.",
+      "agyAdminGatewayBody": "{{path}} has a gateway turned on. Antigravity uses the URL, key, models and other settings in that file first, so switching providers here or going back to Google sign-in may have no effect. CC Switch won't change the file. If your company deployed it, contact your administrator. If you added it yourself, rename or delete it (requires administrator rights), then restart Antigravity."
     },
     "toast": {
       "enteredRoute": "{{app}} is now routing → {{provider}}.",
@@ -5534,7 +5557,7 @@
     },
     "autoQuota": {
       "title": "Query quota automatically",
-      "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center, scheduled card refreshes and hovering the tray won't query them. DeepSeek account balances are shown with the sign-in status and aren't affected by this switch."
+      "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center, scheduled card refreshes and hovering the tray won't query them."
     }
   },
   "kimi": {
@@ -5766,11 +5789,8 @@
     "accountCount": "Saved accounts: {{count}}",
     "accountManagedByQoder": "Manage or remove this account in the Authorization Center.",
     "addAccount": "Add account",
-    "addModel": "Add model",
     "apiKeyHint": "Leave empty for local services without authentication. Environment references such as ${ENV_NAME} are supported.",
     "authType": "Authentication",
-    "autoModel": "Automatic (Qoder built-in)",
-    "baseUrl": "API endpoint",
     "chinaEdition": "China",
     "collectAccount": "Add to CC Switch",
     "contextWindow": "Context window",
@@ -5779,15 +5799,10 @@
     "deleteAccountConfirm": "Remove “{{name}}” from CC Switch? Only the sign-in saved by CC Switch is deleted; Qoder is not signed out. Other accounts and provider configurations are kept.",
     "deleteAccountTitle": "Remove Qoder account",
     "deleteCurrentAccountConfirm": "Remove the current account “{{name}}” from CC Switch? Only the sign-in saved by CC Switch is deleted; Qoder stays signed in with this account. Other accounts and provider configurations are kept.",
-    "deleteProviderDescription": "Delete “{{name}}” and its models. If it is currently selected, the default model will return to automatic selection.",
-    "deleteProviderTitle": "Delete provider",
     "deleteSessionHint": "Delete sessions in Qoder CLI to keep session state and history consistent.",
-    "duplicateProvider": "This provider ID already exists",
     "edition": "Qoder edition",
     "editionHint": "Managing the {{edition}} edition. Switch editions on the Apps page.",
-    "editProviderTitle": "Edit provider",
     "globalEdition": "Global",
-    "imported": "Loaded the current Qoder custom providers",
     "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
     "loggedInAs": "Signed in as {{name}}",
     "loginBrowserFailed": "Could not open the browser. Use the button below to try again.",
@@ -5799,22 +5814,10 @@
     "loginWithBrowser": "Sign in to Qoder",
     "manageAccounts": "Manage accounts",
     "maxOutputTokens": "Maximum output tokens",
-    "modelId": "Model ID",
-    "modelName": "Display name",
-    "modelNumber": "Model {{number}}",
-    "models": "Models",
-    "nothingToImport": "No custom providers are configured. Use Add provider to create one.",
     "officialAccount": "Qoder Account",
     "officialAccountCn": "Qoder CN Account",
-    "protocol": "API protocol",
     "providerDefaultModel": "Provider default model",
-    "providerId": "Provider ID",
-    "providerName": "Provider name",
     "refreshAccounts": "Refresh Qoder accounts",
-    "removeModel": "Remove model {{number}}",
-    "saved": "Qoder model configuration saved",
-    "selectModelAction": "Select default model",
-    "selectModelPlaceholder": "Select a model",
     "signedIn": "Signed in",
     "signedOut": "Signed out",
     "signInAgain": "Sign in again",
@@ -5827,7 +5830,22 @@
     "uncollectedLogin": "Qoder is signed in as {{name}}, which is not saved in CC Switch",
     "uncollectedLoginHint": "CC Switch doesn't save Qoder sign-ins on its own. Add this one to switch between accounts here.",
     "useAccount": "Use this account",
-    "useAfterSave": "Use this provider’s default model after saving",
-    "vision": "Image input"
+    "vision": "Image input",
+    "configJsonSchema": "The configuration must be a JSON object",
+    "modelSelectionHint": "These models appear in Qoder's /model list. Use Set as default in the More menu to choose Qoder's default.",
+    "officialCardManaged": "This card stands for a Qoder account in the Authorization Center. Sign in and remove accounts there.",
+    "providerDefaultModelHint": "Used when you set this provider as default from the More menu without picking a model.",
+    "empty": {
+      "title": "No Qoder providers yet",
+      "description": "Providers you add are written to settings.json of the current Qoder edition. Official accounts appear here after you sign in from the Authorization Center."
+    },
+    "official": {
+      "accountMissing": "This account is no longer in the Authorization Center",
+      "added": "Added {{name}}. Qoder now uses this account",
+      "adding": "Adding…",
+      "collectFirst": "Qoder is signed in as {{name}}, which isn't saved yet. Switching would overwrite that sign-in, so save it in the Authorization Center first.",
+      "removeHint": "Qoder can sign in to one account at a time. Add another official card to switch",
+      "statusLoading": "Loading accounts…"
+    }
   }
 }

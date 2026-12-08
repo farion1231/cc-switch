@@ -10,7 +10,7 @@
 //! （[`upstream_headers`]）。
 //!
 //! 唯一会改请求的是推理强度变体（[`rewrite_effort_variant`]）：只对用户主动选的
-//! `<模型>@<档位>` 生效，去掉标记、覆盖一个生成参数，不碰对话内容，没选变体的请求一个
+//! `<模型>@effort-<档位>` 生效，去掉标记、覆盖一个生成参数，不碰对话内容，没选变体的请求一个
 //! 字节都不改。用量记录用的 ID 从请求的 `labels` 里读（[`session_usage_id`]），只读不改。
 
 use serde_json::{json, Value};
@@ -145,11 +145,12 @@ pub fn session_usage_id(path: &str, body: &Value) -> Option<String> {
     Some(format!("agy:{session}:{}", last.checked_add(1)?))
 }
 
-/// genai 的 `thinkingLevel` 只有 LOW / MEDIUM / HIGH；更高的档不发布，手写的也压到 HIGH。
+/// genai 的 `thinkingLevel` 支持 LOW / MEDIUM / HIGH / XHIGH；`max` 不发布，手写的压到 HIGH。
 fn set_thinking_level(body: &mut Value, level: &str) {
     let level = match level {
         "low" => "LOW",
         "medium" => "MEDIUM",
+        "xhigh" => "XHIGH",
         _ => "HIGH",
     };
     let Some(object) = body.as_object_mut() else {
@@ -316,7 +317,7 @@ mod tests {
                 "thinkingConfig": {"thinkingBudget": 4000, "includeThoughts": true}}});
         let original_contents = body["contents"].clone();
         let (path, level) = rewrite_effort_variant(
-            "/v1beta/models/gemini-4-argon%40high:streamGenerateContent",
+            "/v1beta/models/gemini-4-argon%40effort-high:streamGenerateContent",
             &mut body,
         )
         .unwrap();
@@ -329,12 +330,30 @@ mod tests {
         );
         assert_eq!(body["contents"], original_contents, "对话内容不动");
 
-        // 没有 generationConfig 时补上；countTokens 只去标记。
+        // 没有 generationConfig 时补上；xhigh 发 XHIGH，未发布的 max 压到 HIGH；countTokens 只去标记。
         let mut bare = json!({});
         rewrite_effort_variant("/v1beta/models/m@low:generateContent", &mut bare).unwrap();
         assert_eq!(
             bare,
             json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": "LOW"}}})
+        );
+        let mut xhigh = json!({});
+        let (path, level) = rewrite_effort_variant(
+            "/v1beta/models/gemini-4-neon@effort-xhigh:streamGenerateContent",
+            &mut xhigh,
+        )
+        .unwrap();
+        assert_eq!(path, "/v1beta/models/gemini-4-neon:streamGenerateContent");
+        assert_eq!(level, "xhigh");
+        assert_eq!(
+            xhigh,
+            json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": "XHIGH"}}})
+        );
+        let mut max = json!({});
+        rewrite_effort_variant("/v1beta/models/m@effort-max:generateContent", &mut max).unwrap();
+        assert_eq!(
+            max,
+            json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": "HIGH"}}})
         );
         let mut count = json!({"contents": []});
         let (path, _) =
@@ -345,7 +364,7 @@ mod tests {
 
     #[test]
     fn openai_variants_set_reasoning_effort() {
-        let mut body = json!({"model": "deepseek-v4@max", "reasoning_effort": "low",
+        let mut body = json!({"model": "deepseek-v4@effort-max", "reasoning_effort": "low",
             "messages": [{"role": "user", "content": "hi"}]});
         let (path, level) = rewrite_effort_variant("/v1/chat/completions", &mut body).unwrap();
         assert_eq!((path.as_str(), level), ("/v1/chat/completions", "max"));

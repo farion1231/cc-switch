@@ -496,10 +496,10 @@ impl AppType {
                 stack: false,
             },
             // 国际版、国内版是同一个应用，按设备设置 `qoderEdition` 选数据目录和 CLI。
-            // 供应商直接在 Qoder 的 settings.json 里编辑，不进供应商表。
+            // 累加式（同 Kimi）：卡片存库，「添加」写进所选版本 settings.json 的 providers。
             AppType::Qoder => AppSpec {
                 id: "qoder",
-                additive: false,
+                additive: true,
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
