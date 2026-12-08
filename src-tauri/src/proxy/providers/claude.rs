@@ -364,12 +364,6 @@ fn claude_responses_targets_xai(provider: &Provider) -> bool {
     .any(|url| crate::codex_config::codex_url_host_matches_any(url, &["api.x.ai"]))
 }
 
-fn is_gemini_model_in_body(body: &Value) -> bool {
-    body.get("model")
-        .and_then(Value::as_str)
-        .is_some_and(|model| model.to_ascii_lowercase().contains("gemini"))
-}
-
 pub fn transform_claude_request_for_api_format(
     body: serde_json::Value,
     provider: &Provider,
@@ -488,9 +482,11 @@ pub fn transform_claude_request_for_api_format(
                 }
                 result["include"] = json!(include);
             }
-            if is_gemini_model_in_body(&result) {
-                super::transform_responses::demote_mid_conversation_system_messages(&mut result);
-            }
+            // 以前只在模型名含 gemini 时归一化中途 system 消息。OpenAI 兼容网关
+            // （GLM / DeepSeek 等）同样会把中途 system 提进开头，或在严格校验的
+            // 上游直接 400，因此对所有模型统一处理（#8103）。无中途 system 的
+            // 请求会被该函数原样返回。
+            super::transform_responses::demote_mid_conversation_system_messages(&mut result);
             super::claude_reasoning::apply(&mut result, api_format, effort_plan);
             Ok(result)
         }
@@ -527,9 +523,8 @@ pub fn transform_claude_request_for_api_format(
             // 会把所有 system 消息提进开头的 systemInstruction；Claude Code /
             // Desktop 每轮追加的中途 system 消息于是改写请求开头，打穿前缀缓存
             // （#9613 / #10090）。对所有 Gemini 模型把中途 system 原位改成 user。
-            if is_gemini_model_in_body(&result) {
-                super::transform::demote_mid_conversation_system_messages(&mut result);
-            }
+            // 同上：不再限定 Gemini 模型（#8103）。
+            super::transform::demote_mid_conversation_system_messages(&mut result);
             super::claude_reasoning::apply(&mut result, api_format, effort_plan);
             Ok(result)
         }
@@ -539,7 +534,18 @@ pub fn transform_claude_request_for_api_format(
             Some(&provider.id),
             session_id,
         ),
-        _ => Ok(body),
+        _ => {
+            // Anthropic 原生格式此前是原样透传，而 Claude Code / Desktop 每轮追加的
+            // 中途 `role: system` 消息会被上游按 discriminated union 校验拒绝：
+            //   Invalid discriminator value. Expected 'user' | 'assistant' at messages.N.role
+            // 同一份请求在 openai_chat / openai_responses 分支里已有
+            // demote_mid_conversation_system_messages 处理，
+            // 这里补上 anthropic 分支，让 GLM / DeepSeek 等 /v1/messages 上游也拿到
+            // 这层归一化（#8103）。无中途 system 的请求会被该函数原样返回。
+            let mut body = body;
+            super::transform::demote_mid_conversation_system_messages(&mut body);
+            Ok(body)
+        }
     }
 }
 

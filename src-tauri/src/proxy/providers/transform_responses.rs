@@ -1849,7 +1849,18 @@ pub fn anthropic_to_responses(
 
     // Map Anthropic thinking → OpenAI Responses reasoning.effort
     if let Some(model_name) = body.get("model").and_then(|m| m.as_str()) {
-        if super::transform::supports_reasoning_effort(model_name) {
+        // 客户端显式关掉思考时必须真的关掉：推理模型（DeepSeek R 系等）不看这个
+        // 信号时，会把 max_tokens 全烧在 thinking 上，正文为空，客户端就判定
+        // 截断并反复要求「继续」（#8103）。这里对所有模型下发 effort: none，
+        // 不再受 supports_reasoning_effort 白名单限制——白名单只服务「开多少」，
+        // 而「关」需要显式表达，否则上游按默认档位思考。
+        let thinking_disabled = matches!(
+            body.pointer("/thinking/type").and_then(Value::as_str),
+            Some("disabled")
+        );
+        if thinking_disabled {
+            result["reasoning"] = json!({ "effort": "none" });
+        } else if super::transform::supports_reasoning_effort(model_name) {
             if let Some(effort) = super::transform::resolve_reasoning_effort(&body) {
                 result["reasoning"] = json!({ "effort": effort });
             }
