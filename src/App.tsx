@@ -95,6 +95,8 @@ import {
   AppPageHeader,
   WindowControlsContext,
 } from "@/components/shell/AppPageHeader";
+import { AppTargetsIndicator } from "@/components/providers/AppTargetsIndicator";
+import { useAppTargetsEvents } from "@/hooks/useAppTargets";
 import { WindowControls } from "@/components/shell/WindowControls";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { ProfileSwitcher } from "@/components/profiles/ProfileSwitcher";
@@ -667,6 +669,8 @@ function App() {
       );
     },
   );
+
+  useAppTargetsEvents();
 
   // Codex / Grok Build 跟随系统代理发请求：发往本地路由的请求被系统代理接走时客户端只看到
   // 空正文 502，CC Switch 这边没有日志（#9221），进入路由时后端自检一次，没回来就提示。
@@ -1556,6 +1560,15 @@ function App() {
               {t("appPage.webUi")}
               <ExternalLink className="h-3.5 w-3.5" />
             </Button>
+          )}
+          {currentView === "providers" && (
+            <AppTargetsIndicator
+              app={activeApp}
+              providers={providers}
+              currentProviderId={currentProviderId}
+              onOpenConfig={() => openSettings("appConfig", activeApp)}
+              onOpenRouting={() => openSettings("routing")}
+            />
           )}
           {currentView === "providers" &&
             (settingsData?.showProviderSearch ?? true) && (
