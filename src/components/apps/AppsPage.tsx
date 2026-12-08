@@ -469,6 +469,14 @@ export function AppsPage() {
     </div>
   );
 
+  // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
+  const notConnectedLabel = (section: RowSection["key"]) =>
+    t(
+      section === "notInstalled"
+        ? "appsPage.notDetected"
+        : "appsPage.desktopNotConnected",
+    );
+
   const renderRow = (row: Row, section: RowSection["key"]) =>
     row.kind === "zcode" ? (
       <AppRow
@@ -479,7 +487,7 @@ export function AppsPage() {
           <span className="inline-flex items-center gap-1 text-caption text-fg-2">
             {zcodeStatus?.connected
               ? t("appsPage.desktopConnected")
-              : t("appsPage.desktopNotConnected")}
+              : notConnectedLabel(section)}
             <HelpTip title={APP_DISPLAY_NAME.zcode} align="end">
               {t("appsPage.zcodeHelp")}
             </HelpTip>
@@ -496,7 +504,7 @@ export function AppsPage() {
           <span className="inline-flex items-center gap-1 text-caption text-fg-2">
             {workbuddyStatus?.connected
               ? t("appsPage.desktopConnected")
-              : t("appsPage.desktopNotConnected")}
+              : notConnectedLabel(section)}
             <HelpTip title={APP_DISPLAY_NAME.workbuddy} align="end">
               {t("appsPage.workbuddyHelp")}
             </HelpTip>
@@ -517,7 +525,7 @@ export function AppsPage() {
               ? t("appsPage.desktopUnsupported")
               : desktopStatus?.configured
                 ? t("appsPage.desktopConnected")
-                : t("appsPage.desktopNotConnected")}
+                : notConnectedLabel(section)}
             <HelpTip title={APP_DISPLAY_NAME["claude-desktop"]} align="end">
               {t("appsPage.desktopHelp")}
             </HelpTip>

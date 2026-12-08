@@ -282,6 +282,9 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     };
     await renderApps();
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["claude-desktop"]);
+    expect(
+      card("Claude Desktop").getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
   });
 
   it.each([
@@ -302,9 +305,12 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     },
   );
 
-  it.each(["zcode", "workbuddy"])(
+  it.each([
+    ["zcode", "ZCode"],
+    ["workbuddy", "WorkBuddy"],
+  ])(
     "puts %s under not installed only when neither the app nor its config is found",
-    async (app) => {
+    async (app, name) => {
       mocks.isDesktopAppInstalled.mockResolvedValue(false);
       mocks.getConfigStatus.mockImplementation(async (id?: string) => ({
         exists: id !== app,
@@ -312,6 +318,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       }));
       await renderApps();
       expect(rowApps("appsPage.sectionNotInstalled")).toEqual([app]);
+      expect(card(name).getByText("appsPage.notDetected")).toBeInTheDocument();
     },
   );
 
