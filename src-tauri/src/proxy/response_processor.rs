@@ -158,6 +158,17 @@ pub fn is_sse_response(response: &ProxyResponse, request_is_stream: bool) -> boo
             && response.content_type().is_none())
 }
 
+#[inline]
+fn should_repair_anthropic_sse_tail(
+    status: http::StatusCode,
+    app_type: &str,
+    stream_content_encoding: Option<&str>,
+) -> bool {
+    status.is_success()
+        && stream_content_encoding.is_none()
+        && matches!(app_type, "claude" | "claude-desktop")
+}
+
 /// 处理流式响应
 pub async fn handle_streaming(
     response: ProxyResponse,
@@ -179,7 +190,7 @@ pub async fn handle_streaming(
     if let Some(encoding) = stream_content_encoding.as_deref() {
         log::warn!(
             "[{}] 流式响应含 content-encoding={encoding}，SSE 解析可能失败。\
-             上游在 accept-encoding 透传后压缩了 SSE 流；model 回写对该流跳过。",
+             上游在 accept-encoding 透传后压缩了 SSE 流；model 回写与断尾修复对该流跳过。",
             ctx.tag
         );
     }
@@ -187,17 +198,23 @@ pub async fn handle_streaming(
     let mut response_headers = response.headers().clone();
     strip_hop_by_hop_response_headers(&mut response_headers);
 
-    // Claude /v1/messages 透传：把响应 model 回写为客户端请求 model。rewrite 会改变
-    // SSE 字节数，必须剥掉 Content-Length 等实体头，否则下游按旧长度截断/挂起。
-    // 压缩流的字节不是明文 SSE，按 UTF-8 事件边界重写会产出带 content-encoding 的
-    // 损坏文本；此时退回原样透传，而不是重写。
+    // Claude /v1/messages 透传：把响应 model 回写为客户端请求 model，并在需要时补齐
+    // 断尾的 Anthropic tool_use 生命周期事件。两者都会改变 SSE 字节数，必须剥掉
+    // Content-Length 等实体头，否则下游按旧长度截断/挂起。
+    // 压缩流的字节不是明文 SSE，按 UTF-8 事件边界解析/注入会产出带 content-encoding
+    // 的损坏文本；此时退回原样透传。
     let force_response_model = if status.is_success() && stream_content_encoding.is_none() {
         super::model_mapper::force_response_model_for_request(&ctx.app_type, &ctx.request_model)
             .map(str::to_string)
     } else {
         None
     };
-    if force_response_model.is_some() {
+    let repair_anthropic_tail = should_repair_anthropic_sse_tail(
+        status,
+        ctx.app_type_str,
+        stream_content_encoding.as_deref(),
+    );
+    if force_response_model.is_some() || repair_anthropic_tail {
         strip_entity_headers_for_rebuilt_body(&mut response_headers);
     }
 
@@ -208,8 +225,16 @@ pub async fn handle_streaming(
         builder = builder.header(key, value);
     }
 
-    // 创建字节流
+    // Native Anthropic-compatible gateways occasionally end a structurally
+    // complete tool call with a clean EOF before its lifecycle tail. Restrict
+    // repair to direct unencoded Claude passthrough; converted streams own
+    // their terminal events in their respective converters.
     let stream = response.bytes_stream();
+    let stream = if repair_anthropic_tail {
+        super::anthropic_sse_tail::repair_anthropic_sse_tail(stream).boxed()
+    } else {
+        stream.boxed()
+    };
 
     // 创建使用量收集器；关闭 usage logging 时不要在流式热路径上解析每个 SSE event。
     let usage_collector = create_usage_collector(ctx, state, status.as_u16(), parser_config);
@@ -3079,5 +3104,183 @@ mod tests {
         assert!(!emitted.contains("grok-4.5-build-free"));
         assert!(emitted.contains("\"text\":\"中文\""));
         assert!(!emitted.contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn anthropic_tail_repair_is_limited_to_unencoded_successful_claude_passthrough() {
+        assert!(should_repair_anthropic_sse_tail(
+            http::StatusCode::OK,
+            "claude",
+            None
+        ));
+        assert!(should_repair_anthropic_sse_tail(
+            http::StatusCode::OK,
+            "claude-desktop",
+            None
+        ));
+        assert!(!should_repair_anthropic_sse_tail(
+            http::StatusCode::OK,
+            "claude",
+            Some("gzip")
+        ));
+        assert!(!should_repair_anthropic_sse_tail(
+            http::StatusCode::OK,
+            "claude-desktop",
+            Some("br")
+        ));
+        assert!(!should_repair_anthropic_sse_tail(
+            http::StatusCode::OK,
+            "codex",
+            None
+        ));
+        assert!(!should_repair_anthropic_sse_tail(
+            http::StatusCode::BAD_GATEWAY,
+            "claude",
+            None
+        ));
+    }
+
+    #[tokio::test]
+    async fn handle_streaming_repairs_claude_tool_tail_strips_content_length_and_skips_encoded_stream(
+    ) {
+        use crate::app_config::AppType;
+        use crate::database::Database;
+        use crate::mode::stack::StackTarget;
+        use crate::provider::Provider;
+        use crate::proxy::handler_context::RequestContext;
+        use crate::proxy::server::ProxyState;
+        use http_body_util::BodyExt;
+
+        let state = ProxyState::for_test(Arc::new(Database::memory().unwrap()));
+        state.config.write().await.enable_logging = false;
+
+        let truncated_tool_sse = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"model\":\"grok-4.5-build-free\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+            "event: content_block_start\n",
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"ping\",\"input\":{}}}\n\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"value\\\":\\\"ok\\\"}\"}}\n\n",
+        );
+
+        // 1. Even when model rewrite is inactive (request_model = "unknown"), enabling
+        // tail repair must strip Content-Length and append the missing lifecycle tail.
+        let no_rewrite_req = serde_json::json!({ "model": "unknown", "stream": true });
+        let no_rewrite_ctx = RequestContext::new(
+            &state,
+            &no_rewrite_req,
+            &HeaderMap::new(),
+            AppType::ClaudeDesktop,
+            "ClaudeDesktop",
+            "claude-desktop",
+            Some(StackTarget {
+                provider: Provider::with_id("p1".into(), "P1".into(), serde_json::json!({}), None),
+                upstream_model: "grok-4.5-build-free".into(),
+                original_model: "unknown".into(),
+            }),
+        )
+        .await
+        .unwrap();
+
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", "text/event-stream".parse().unwrap());
+        headers.insert(
+            "content-length",
+            truncated_tool_sse.len().to_string().parse().unwrap(),
+        );
+        let resp = handle_streaming(
+            ProxyResponse::buffered(
+                http::StatusCode::OK,
+                headers,
+                Bytes::from(truncated_tool_sse),
+            ),
+            &no_rewrite_ctx,
+            &state,
+            &crate::proxy::handler_config::CLAUDE_PARSER_CONFIG,
+            None,
+        )
+        .await;
+        assert!(resp.headers().get("content-length").is_none());
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(text.starts_with(truncated_tool_sse));
+        assert!(text.contains("event: content_block_stop\n"));
+        assert!(text.contains("\"stop_reason\":\"tool_use\""));
+        assert!(text.ends_with("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"));
+
+        // 2. Model rewrite + tail repair compose cleanly on Claude passthrough.
+        let rewrite_req = serde_json::json!({ "model": "claude-fable-5", "stream": true });
+        let rewrite_ctx = RequestContext::new(
+            &state,
+            &rewrite_req,
+            &HeaderMap::new(),
+            AppType::Claude,
+            "Claude",
+            "claude",
+            Some(StackTarget {
+                provider: Provider::with_id("p1".into(), "P1".into(), serde_json::json!({}), None),
+                upstream_model: "grok-4.5-build-free".into(),
+                original_model: "claude-fable-5".into(),
+            }),
+        )
+        .await
+        .unwrap();
+
+        let mut rewrite_headers = HeaderMap::new();
+        rewrite_headers.insert("content-type", "text/event-stream".parse().unwrap());
+        rewrite_headers.insert(
+            "content-length",
+            truncated_tool_sse.len().to_string().parse().unwrap(),
+        );
+        let rewrite_resp = handle_streaming(
+            ProxyResponse::buffered(
+                http::StatusCode::OK,
+                rewrite_headers,
+                Bytes::from(truncated_tool_sse),
+            ),
+            &rewrite_ctx,
+            &state,
+            &crate::proxy::handler_config::CLAUDE_PARSER_CONFIG,
+            None,
+        )
+        .await;
+        assert!(rewrite_resp.headers().get("content-length").is_none());
+        let rewrite_bytes = rewrite_resp.into_body().collect().await.unwrap().to_bytes();
+        let rewrite_text = String::from_utf8(rewrite_bytes.to_vec()).unwrap();
+        assert!(rewrite_text.contains("\"model\":\"claude-fable-5\""));
+        assert!(!rewrite_text.contains("grok-4.5-build-free"));
+        assert!(rewrite_text.contains("event: content_block_stop\n"));
+        assert!(
+            rewrite_text.ends_with("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+        );
+
+        // 3. Content-encoded SSE stream must skip tail repair (no plaintext injection)
+        // and preserve original headers and bytes.
+        let mut encoded_headers = HeaderMap::new();
+        encoded_headers.insert("content-type", "text/event-stream".parse().unwrap());
+        encoded_headers.insert("content-encoding", "gzip".parse().unwrap());
+        encoded_headers.insert(
+            "content-length",
+            truncated_tool_sse.len().to_string().parse().unwrap(),
+        );
+        let encoded_resp = handle_streaming(
+            ProxyResponse::buffered(
+                http::StatusCode::OK,
+                encoded_headers,
+                Bytes::from(truncated_tool_sse),
+            ),
+            &no_rewrite_ctx,
+            &state,
+            &crate::proxy::handler_config::CLAUDE_PARSER_CONFIG,
+            None,
+        )
+        .await;
+        assert_eq!(encoded_resp.headers()["content-encoding"], "gzip");
+        assert_eq!(
+            encoded_resp.headers()["content-length"],
+            truncated_tool_sse.len().to_string().as_str()
+        );
+        let encoded_bytes = encoded_resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(encoded_bytes.as_ref(), truncated_tool_sse.as_bytes());
     }
 }
