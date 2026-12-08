@@ -252,6 +252,13 @@ export function QuotaLines({
 
   // 有一档带重置时间，每行后面就都留出倒计时那一格（v7 原来只放进悬停说明，看不到）
   const showReset = rows.some((row) => rowCountdown(row, now));
+  // 有单档行带有效时间进度徽标时，为列宽额外预留 --w-quota-pace，避免长档名或非中文截断百分比
+  const showPace = rows.some(
+    (row) =>
+      row.length === 1 &&
+      !row[0].breakdown &&
+      quotaLinePace(row[0], now) !== null,
+  );
   const resetSlot = (row: QuotaLine[]) =>
     showReset ? <ResetSlot countdown={rowCountdown(row, now)} /> : null;
 
@@ -284,16 +291,27 @@ export function QuotaLines({
     );
   });
 
+  // 文字占 --w-quota-text（紧凑 136 / 舒适 148），节奏徽标（--w-quota-pace）、
+  // 倒计时那格（--w-quota-reset + 6px）与整列下拉的 ⌄（14px）按需另加
+  const widthClass = breakdown
+    ? showReset
+      ? showPace
+        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px)+var(--w-quota-reset,52px)+20px)]"
+        : "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+20px)]"
+      : showPace
+        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px)+14px)]"
+        : "w-[calc(var(--w-quota-text,136px)+14px)]"
+    : showReset
+      ? showPace
+        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px)+var(--w-quota-reset,52px)+6px)]"
+        : "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+6px)]"
+      : showPace
+        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px))]"
+        : "w-[var(--w-quota-text,136px)]";
+
   const className = cn(
     "flex shrink-0 flex-col items-end text-caption leading-[18px] tabular-nums whitespace-nowrap",
-    // 文字占 --w-quota-text（紧凑 136 / 舒适 148），倒计时那格（--w-quota-reset + 6px）与整列下拉的 ⌄（14px）另加
-    breakdown
-      ? showReset
-        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+20px)]"
-        : "w-[calc(var(--w-quota-text,136px)+14px)]"
-      : showReset
-        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+6px)]"
-        : "w-[var(--w-quota-text,136px)]",
+    widthClass,
     loading && !spinning && "opacity-60",
   );
 

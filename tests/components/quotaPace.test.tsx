@@ -128,6 +128,14 @@ describe("quotaPace", () => {
     expect(calendarMonthWindowMs(Date.parse("2026-03-31T00:00:00Z"))).toBe(
       31 * 24 * 3600_000,
     );
+    // 带正时区偏移的 RFC3339（2026-03-01T00:00:00+08:00）保留原账单时区日期，得 28 天而非转 UTC 后的 31 天
+    const tzReset = "2026-03-01T00:00:00+08:00";
+    expect(calendarMonthWindowMs(Date.parse(tzReset), tzReset)).toBe(
+      28 * 24 * 3600_000,
+    );
+    expect(tierWindowMs("monthly", Date.parse(tzReset), tzReset)).toBe(
+      28 * 24 * 3600_000,
+    );
     // Copilot 补全与月度窗口都使用自然月
     expect(
       tierWindowMs("completions", Date.parse("2027-01-01T00:00:00Z")),
@@ -172,6 +180,25 @@ describe("quotaPace", () => {
         now,
       }),
     ).toBeNull();
+  });
+
+  it("uses preserved tierName even when callers override React key (UsageFooter Token Plan)", () => {
+    const resetsAt = new Date(now + 4 * 3600_000).toISOString();
+    const base = tierLine(
+      t,
+      { name: "five_hour", utilization: 5, resetsAt },
+      "5 小时",
+      { display: "used" },
+    );
+    // 模拟 UsageFooter 为避免列表 key 冲突覆写 key 为 "0-five_hour"
+    const overridden = { ...base, key: "0-five_hour" };
+    expect(overridden.tierName).toBe("five_hour");
+
+    const pace = quotaLinePace(overridden, now)!;
+    expect(pace).not.toBeNull();
+    expect(pace.elapsedRounded).toBe(20);
+    expect(pace.deltaPercent).toBe(-15);
+    expect(pace.status).toBe("behind");
   });
 });
 
@@ -257,6 +284,8 @@ describe("QuotaPaceBadge", () => {
     const compact = container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(compact).toHaveAttribute("data-pace-badge", "behind");
     expect(compact?.textContent).toBeTruthy();
+    expect(compact?.className).toContain("bg-emerald-500/15");
+    expect(compact?.className).not.toContain("bg-emerald-500/12");
 
     rerender(<QuotaPaceBadge pace={aheadPace} showDiff />);
     const diff = container.querySelector<HTMLElement>("[data-pace-badge]");

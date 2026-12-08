@@ -43,7 +43,7 @@ export function QuotaPaceBadge({
         pace.status === "ahead"
           ? "bg-amber-500/15 text-amber-600 dark:bg-amber-400/15 dark:text-amber-400"
           : pace.status === "behind"
-            ? "bg-emerald-500/12 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-400"
+            ? "bg-emerald-500/15 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-400"
             : "bg-black/[0.06] text-fg-3 dark:bg-white/[0.08]",
         className,
       )}

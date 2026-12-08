@@ -412,6 +412,7 @@
   --card-py: 10px;
   --w-sidebar-rail-item: 36px;
   --w-quota-text: 136px;
+  --w-quota-pace: 56px;
   --w-quota-reset: 52px;
 }
 
@@ -438,6 +439,7 @@ html[data-density="comfortable"] {
   --h-nav-row: 34px;
   --h-card: 68px;
   --w-quota-text: 148px;
+  --w-quota-pace: 60px;
   --w-quota-reset: 56px;
   --card-py: 14px;
   --w-sidebar-rail-item: 40px;

@@ -937,11 +937,9 @@ const DAY_SECS: u64 = 24 * 3600;
 const SEVEN_DAY_SECS: u64 = 7 * DAY_SECS;
 const THIRTY_DAY_SECS: u64 = 30 * DAY_SECS;
 
-/// 根据重置时间倒推上月同日，得到该自然月周期的总秒数（兼容 28–31 天及月末对齐）。
+/// 根据重置时间倒推上月同日，得到该自然月周期的总秒数（保留原 RFC3339 时区偏移，兼容 28–31 天及月末对齐）。
 fn calendar_month_window_seconds(resets_at: &str) -> Option<u64> {
-    let reset = chrono::DateTime::parse_from_rfc3339(resets_at)
-        .ok()?
-        .with_timezone(&chrono::Utc);
+    let reset = chrono::DateTime::parse_from_rfc3339(resets_at).ok()?;
     let start = reset.checked_sub_months(chrono::Months::new(1))?;
     let secs = (reset - start).num_seconds();
     (secs > 0).then_some(secs as u64)

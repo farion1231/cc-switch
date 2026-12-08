@@ -51,9 +51,28 @@ const CALENDAR_MONTH_TIERS = new Set([
   "chat",
 ]);
 
-/** 根据重置时间戳计算所属自然月周期的长度（毫秒） */
-export function calendarMonthWindowMs(resetMs: number): number | null {
+/** 从 RFC3339 / ISO 8601 字符串中提取原时区日期部分（保留账单原时区，避免转 UTC 跨日） */
+const ISO_DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/;
+
+/** 根据重置时间计算所属自然月周期的长度（毫秒）；传入原始 ISO 串时保留原时区日期 */
+export function calendarMonthWindowMs(
+  resetMs: number,
+  resetsAt?: string | null,
+): number | null {
   if (!Number.isFinite(resetMs)) return null;
+  const matched = resetsAt ? ISO_DATE_PREFIX.exec(resetsAt.trim()) : null;
+  if (matched) {
+    const year = Number(matched[1]);
+    const monthIndex = Number(matched[2]) - 1;
+    const day = Number(matched[3]);
+    const prevMonthLastDay = new Date(
+      Date.UTC(year, monthIndex, 0),
+    ).getUTCDate();
+    const diff =
+      Date.UTC(year, monthIndex, day) -
+      Date.UTC(year, monthIndex - 1, Math.min(day, prevMonthLastDay));
+    return Number.isFinite(diff) && diff > 0 ? diff : null;
+  }
   const reset = new Date(resetMs);
   const year = reset.getUTCFullYear();
   const month = reset.getUTCMonth();
@@ -73,12 +92,16 @@ export function calendarMonthWindowMs(resetMs: number): number | null {
 }
 
 /** 根据档位标识推导周期总时长（毫秒）；非周期或未知档位返回 null */
-export function tierWindowMs(tierKey: string, resetMs: number): number | null {
+export function tierWindowMs(
+  tierKey: string,
+  resetMs: number,
+  resetsAt?: string | null,
+): number | null {
   if (tierKey in FIXED_TIER_WINDOW_MS) {
     return FIXED_TIER_WINDOW_MS[tierKey];
   }
   if (CALENDAR_MONTH_TIERS.has(tierKey)) {
-    return calendarMonthWindowMs(resetMs);
+    return calendarMonthWindowMs(resetMs, resetsAt);
   }
   const hourMatch = /^(\d+)_hour$/.exec(tierKey);
   if (hourMatch) {
@@ -157,13 +180,17 @@ export function computeQuotaPace({
 
 /** 从 QuotaLine 直接推算时间进度基准线 */
 export function quotaLinePace(
-  line: Pick<QuotaLine, "key" | "left" | "resetsAt" | "display">,
+  line: Pick<QuotaLine, "key" | "tierName" | "left" | "resetsAt" | "display">,
   now = Date.now(),
 ): QuotaPace | null {
   if (!line.resetsAt) return null;
   const resetMs = Date.parse(line.resetsAt);
   if (!Number.isFinite(resetMs)) return null;
-  const windowMs = tierWindowMs(line.key, resetMs);
+  const windowMs = tierWindowMs(
+    line.tierName ?? line.key,
+    resetMs,
+    line.resetsAt,
+  );
   return computeQuotaPace({
     left: line.left,
     resetsAt: line.resetsAt,

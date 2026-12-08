@@ -16,6 +16,8 @@ export type QuotaTone = "normal" | "warning" | "danger" | "muted" | "plain";
 
 export interface QuotaLine {
   key: string;
+  /** 原始档位标识（调用方覆写 React `key` 时仍保留给时间进度计算使用） */
+  tierName?: string;
   text: string;
   /** 不带档名的值（「剩余 62%」），额度条里档名单独一列 */
   value?: string;
@@ -141,6 +143,7 @@ export function tierLine(
   const params = labelParams(label);
   return {
     key: tier.name,
+    tierName: tier.name,
     left,
     bar: shown,
     display,

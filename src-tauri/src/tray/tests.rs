@@ -3344,6 +3344,18 @@ fn panel_quota_emits_window_seconds_for_periodic_tiers_only() {
     );
     assert_eq!(dec_panel.lines[0].window_seconds, Some(31 * 86_400));
 
+    // 带时区偏移的自然月重置时间保留原时区日期（+08:00 的 3 月 1 日倒推一个月为 28 天而非 31 天）
+    let mut tz_monthly = tier(s::TIER_MONTHLY, 25.0);
+    tz_monthly.resets_at = Some("2026-03-01T00:00:00+08:00".to_string());
+    let tz_quota = make_quota("test", true, vec![tz_monthly]);
+    let tz_panel = panel_quota(
+        &en(),
+        &format_subscription_quota(&en(), &tz_quota).expect("tz monthly"),
+        now,
+        None,
+    );
+    assert_eq!(tz_panel.lines[0].window_seconds, Some(28 * 86_400));
+
     // 无重置时间时自然月不推算 window_seconds，序列化时省略字段
     let no_reset_monthly = make_quota("test", true, vec![tier(s::TIER_MONTHLY, 10.0)]);
     let no_reset_json = serde_json::to_value(panel_quota(
