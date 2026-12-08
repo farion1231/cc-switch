@@ -52,7 +52,7 @@ import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import {
   getDesktopAppStatus,
   isToolPresent,
-  writeInstalledAppsCache,
+  useAppDisplayOrder,
 } from "@/hooks/useAppDisplayOrder";
 import { useSettings } from "@/hooks/useSettings";
 import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
@@ -241,18 +241,17 @@ export function AppsPage() {
     </div>
   );
   const tableRef = useRef<HTMLDivElement>(null);
-  const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
+  const { data: desktopStatus } = useQuery({
     queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
     queryFn: () => providersApi.getClaudeDesktopStatus(),
     staleTime: 30_000,
   });
-  const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
-    useQuery({
-      queryKey: ["config-status", "workbuddy"],
-      queryFn: () => getDesktopAppStatus("workbuddy"),
-      staleTime: 30_000,
-    });
-  const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
+  const { data: workbuddyStatus } = useQuery({
+    queryKey: ["config-status", "workbuddy"],
+    queryFn: () => getDesktopAppStatus("workbuddy"),
+    staleTime: 30_000,
+  });
+  const { data: zcodeStatus } = useQuery({
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
     staleTime: 30_000,
@@ -267,88 +266,37 @@ export function AppsPage() {
     staleTime: 30_000,
   });
 
-  // 按「已安装 / 未安装」分两组。Claude Desktop 没有命令可探，用后端按数据目录 / 应用包推断的结果。
-  // 首次探测还没出结果时不分组，免得各行探完一个跳一个；之后重新检查时沿用上次结果，位置不动。
-  const rowInstalled = (row: Row): boolean | null => {
-    if (row.kind === "desktop") {
-      return isDesktopStatusPending ? null : Boolean(desktopStatus?.installed);
-    }
-    if (row.kind === "workbuddy") {
-      return isWorkbuddyStatusPending
-        ? null
-        : Boolean(workbuddyStatus?.installed);
-    }
-    if (row.kind === "zcode") {
-      return isZcodeStatusPending ? null : Boolean(zcodeStatus?.installed);
-    }
-    const info = tools.toolVersionByName.get(row.tool);
-    const report = tools.installReports?.[row.tool];
-    // 安装清单（本机定位、不跑命令，比版本探测快得多）先定分组：有安装 → 已安装；
-    // 清单为空 → 未安装（清单含登录 shell 解析到的默认入口，和版本探测看到的是同一处），
-    // 版本探到「装了但跑不起来」时再归回已安装。跑在 WSL 里的工具本机清单说明不了什么，
-    // 照旧等版本探测。
-    let cliInstalled: boolean | null;
-    if (report && !report.is_wsl) {
-      cliInstalled = report.installs.length > 0 || isToolPresent(info, report);
-    } else if (!info && tools.isLoadingTools) {
-      // 清单未回（或 WSL）：首次探测还没出结果时先不分组
-      cliInstalled = null;
-    } else {
-      cliInstalled = isToolPresent(info, report);
-    }
-    // Antigravity Desktop 挂在 Antigravity CLI 下方共用一行：只要任一端已安装就归入「已安装」
-    if (row.tool === "agy") {
-      if (cliInstalled === true) return true;
-      if (isAgyDesktopStatusPending || cliInstalled === null) return null;
-      return Boolean(agyDesktopStatus?.installed);
-    }
-    return cliInstalled;
-  };
-  // 两组共用一份顺序（拖动后写进设置，侧栏也按它排），每组只是按装没装过滤
+  // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
+  const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
+    useAppDisplayOrder(settings, i18n.language);
+  // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
-  const orderedRows = appOrder.map(
-    (app): Row =>
-      app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app],
-  );
-  const rowStates = orderedRows.map((row) => ({
-    row,
-    installed: rowInstalled(row),
-  }));
-  const resolvedInstallCacheKey = rowStates.some((s) => s.installed === null)
-    ? null
-    : rowStates.map((s) => `${rowKey(s.row)}:${s.installed ? 1 : 0}`).join(",");
-  useEffect(() => {
-    if (!resolvedInstallCacheKey) return;
-    const cached: Partial<Record<AppId, boolean>> = {};
-    for (const s of rowStates) {
-      cached[rowKey(s.row)] = s.installed === true;
-    }
-    writeInstalledAppsCache(cached);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resolvedInstallCacheKey]);
-  const sections: RowSection[] = rowStates.some((s) => s.installed === null)
-    ? [{ key: "all", title: t("appsPage.columnApp"), rows: orderedRows }]
+  const toRow = (app: AppId): Row =>
+    app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app];
+  const sections: RowSection[] = !hasInstalledGrouping
+    ? [
+        {
+          key: "all",
+          title: t("appsPage.columnApp"),
+          rows: orderedApps.map(toRow),
+        },
+      ]
     : (
         [
-          { key: "installed", installed: true },
-          { key: "notInstalled", installed: false },
+          { key: "installed", apps: installedApps },
+          { key: "notInstalled", apps: notInstalledApps },
         ] as const
       )
-        .map(({ key, installed }) => {
-          const rows = rowStates
-            .filter((s) => s.installed === installed)
-            .map((s) => s.row);
-          return {
-            key,
-            title: t(
-              installed
-                ? "appsPage.sectionInstalled"
-                : "appsPage.sectionNotInstalled",
-              { count: rows.length },
-            ),
-            rows,
-          };
-        })
+        .map(({ key, apps }) => ({
+          key,
+          title: t(
+            key === "installed"
+              ? "appsPage.sectionInstalled"
+              : "appsPage.sectionNotInstalled",
+            { count: apps.length },
+          ),
+          rows: apps.map(toRow),
+        }))
         .filter((section) => section.rows.length > 0);
   // 行换组会重新挂载，操作列的量宽要跟着重新观察新节点
   const sectionLayoutKey = sections

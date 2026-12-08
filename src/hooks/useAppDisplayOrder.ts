@@ -123,7 +123,6 @@ function resolveAppInstalledStatus(
   ctx: {
     toolVersionByName: ReadonlyMap<string, ToolVersion>;
     installReports: Partial<Record<ToolName, ToolInstallationOverview>> | null;
-    isLoadingTools: boolean;
     qoderTool: ToolName;
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
@@ -144,7 +143,9 @@ function resolveAppInstalledStatus(
   let cliInstalled: boolean | null;
   if (report && !report.is_wsl) {
     cliInstalled = report.installs.length > 0 || isToolPresent(info, report);
-  } else if (!info && ctx.isLoadingTools) {
+  } else if (!info) {
+    // 版本结果逐个写入；别的工具先返回不能说明当前工具已完成探测。
+    // 尤其 WSL 不能靠本机安装清单判断，未知时继续沿用缓存。
     cliInstalled = null;
   } else {
     cliInstalled = isToolPresent(info, report);
@@ -267,13 +268,11 @@ export function useAppDisplayOrder(
         : false;
 
   const liveMap = useMemo(() => {
-    const isLoadingTools = toolVersionsCache === null;
     const map: Partial<Record<AppId, boolean | null>> = {};
     for (const app of baseOrder) {
       map[app] = resolveAppInstalledStatus(app, {
         toolVersionByName,
         installReports,
-        isLoadingTools,
         qoderTool,
         desktopInstalled,
         workbuddyInstalled,
@@ -289,7 +288,6 @@ export function useAppDisplayOrder(
     installReports,
     qoderTool,
     toolVersionByName,
-    toolVersionsCache,
     workbuddyInstalled,
     zcodeInstalled,
   ]);

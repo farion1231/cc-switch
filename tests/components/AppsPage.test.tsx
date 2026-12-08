@@ -110,6 +110,92 @@ beforeEach(() => {
 });
 
 describe("AppsPage layout, grouping and diagnostics", () => {
+  it.each([true, false])(
+    "uses the shared cold-start order while probes are pending (cached: %s)",
+    async (cached) => {
+      mocks.settings = { appOrder: ["qoder", "claude", "codex"] };
+      mocks.desktopStatus = {
+        supported: true,
+        installed: false,
+        configured: false,
+      };
+      mocks.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+      mocks.isDesktopAppInstalled.mockResolvedValue(false);
+      const gate = deferred<void>();
+      const [{ TOOL_NAMES }, { writeInstalledAppsCache }, { AppsPage }] =
+        await Promise.all([
+          import("@/components/apps/useToolManagement"),
+          import("@/hooks/useAppDisplayOrder"),
+          import("@/components/apps/AppsPage"),
+        ]);
+      for (const name of TOOL_NAMES) if (name !== "codex") missing.add(name);
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
+        await gate.promise;
+        return getVersions(tools);
+      });
+      mocks.listToolInstallations.mockImplementation(
+        async (tools: string[]) => {
+          await gate.promise;
+          return tools.map((tool) => ({
+            tool,
+            is_wsl: false,
+            installs:
+              tool === "codex"
+                ? [
+                    {
+                      path: "/bin/codex",
+                      source: "system",
+                      is_path_default: true,
+                    },
+                  ]
+                : [],
+          }));
+        },
+      );
+      if (cached)
+        writeInstalledAppsCache(
+          Object.fromEntries(APP_IDS.map((app) => [app, app === "codex"])),
+        );
+      const view = mountApps(AppsPage);
+      await act(async () => {});
+      const pendingIds = Array.from(
+        view.container.querySelectorAll<HTMLElement>("[data-tool-row]"),
+        (row) => row.dataset.toolRow,
+      );
+      const pendingInstalled = screen.queryByRole("region", {
+        name: "appsPage.sectionInstalled",
+      });
+      const pendingInstalledIds = pendingInstalled
+        ? Array.from(
+            pendingInstalled.querySelectorAll<HTMLElement>("[data-tool-row]"),
+            (row) => row.dataset.toolRow,
+          )
+        : null;
+      await act(async () => gate.resolve());
+      await waitFor(() =>
+        expect(screen.getByText("appsPage.checkUpdates")).toHaveAttribute(
+          "aria-hidden",
+          "false",
+        ),
+      );
+
+      if (cached) {
+        expect(pendingIds.slice(0, 3)).toEqual(["codex", "qoder", "claude"]);
+        expect(pendingInstalledIds).toEqual(["codex"]);
+      } else {
+        expect(pendingIds.slice(0, 4)).toEqual([
+          "qoder",
+          "claude",
+          "claude-desktop",
+          "codex",
+        ]);
+        expect(pendingInstalledIds).toBeNull();
+      }
+      expect(rowApps("appsPage.sectionInstalled")).toEqual(["codex"]);
+    },
+  );
+
   it("waits for Codex loading even while the check-updates label is hidden in the DOM", async () => {
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     const codexReady = deferred<void>();
