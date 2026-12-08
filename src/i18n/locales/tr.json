@@ -4813,17 +4813,16 @@
     "pace": {
       "behind": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} altında)",
       "ahead": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde)",
+      "fast": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde, çok hızlı)",
       "onPace": "Sürenin %{{elapsed}}'i geçti (tempoda)",
-      "badgeUnder": "Alt",
-      "badgeOver": "Üst",
-      "badgeAbove": "Üst",
-      "badgeBelow": "Alt",
-      "badgeOnPace": "Denge",
-      "targetUnder": "%{{target}} altı",
-      "targetOver": "%{{target}} üstü",
-      "targetAbove": "%{{target}} üstü",
-      "targetBelow": "%{{target}} altı",
-      "targetAt": "%{{target}} dengeli"
+      "badgeRoomy": "Rahat",
+      "badgeNormal": "Normal",
+      "badgeAhead": "Hızlı",
+      "badgeFast": "Aşırı",
+      "targetRoomy": "Rahat · %{{target}}",
+      "targetNormal": "Normal · %{{target}}",
+      "targetAhead": "Hızlı · %{{target}}",
+      "targetFast": "Aşırı · %{{target}}"
     }
   },
   "appMatrix": {

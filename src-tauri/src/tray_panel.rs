@@ -106,6 +106,7 @@ pub struct PanelTexts {
     /// 额度时间进度对比提示：`{elapsed}` 时间已过百分比，`{diff}` 差值百分点
     pub pace_behind: &'static str,
     pub pace_ahead: &'static str,
+    pub pace_fast: &'static str,
     pub pace_on_pace: &'static str,
 }
 
@@ -132,6 +133,7 @@ impl PanelTexts {
                 reset_credits: "{count} resets available",
                 pace_behind: "{elapsed}% elapsed ({diff}% under pace)",
                 pace_ahead: "{elapsed}% elapsed ({diff}% over pace)",
+                pace_fast: "{elapsed}% elapsed ({diff}% over pace, rapid)",
                 pace_on_pace: "{elapsed}% elapsed (on pace)",
             },
             "tr" => Self {
@@ -154,6 +156,7 @@ impl PanelTexts {
                 reset_credits: "{count} sıfırlama hakkı var",
                 pace_behind: "Sürenin %{elapsed}'i geçti (temponun %{diff} altında)",
                 pace_ahead: "Sürenin %{elapsed}'i geçti (temponun %{diff} üstünde)",
+                pace_fast: "Sürenin %{elapsed}'i geçti (temponun %{diff} üstünde, çok hızlı)",
                 pace_on_pace: "Sürenin %{elapsed}'i geçti (tempoda)",
             },
             "de" => Self {
@@ -176,6 +179,7 @@ impl PanelTexts {
                 reset_credits: "{count} Zurücksetzungen verfügbar",
                 pace_behind: "{elapsed}% der Zeit vergangen ({diff}% unter Tempo)",
                 pace_ahead: "{elapsed}% der Zeit vergangen ({diff}% über Tempo)",
+                pace_fast: "{elapsed}% der Zeit vergangen ({diff}% über Tempo, sehr schnell)",
                 pace_on_pace: "{elapsed}% der Zeit vergangen (im Tempo)",
             },
             "ru" => Self {
@@ -198,6 +202,7 @@ impl PanelTexts {
                 reset_credits: "Доступно сбросов: {count}",
                 pace_behind: "Прошло {elapsed}% времени (ниже темпа на {diff}%)",
                 pace_ahead: "Прошло {elapsed}% времени (выше темпа на {diff}%)",
+                pace_fast: "Прошло {elapsed}% времени (выше темпа на {diff}%, очень быстро)",
                 pace_on_pace: "Прошло {elapsed}% времени (в темпе)",
             },
             "ko" => Self {
@@ -220,6 +225,7 @@ impl PanelTexts {
                 reset_credits: "초기화 {count}회 가능",
                 pace_behind: "시간 경과 {elapsed}% (페이스보다 {diff}% 여유)",
                 pace_ahead: "시간 경과 {elapsed}% (페이스보다 {diff}% 초과)",
+                pace_fast: "시간 경과 {elapsed}% (페이스보다 {diff}% 초과, 과속)",
                 pace_on_pace: "시간 경과 {elapsed}% (페이스와 일치)",
             },
             "ja" => Self {
@@ -242,6 +248,7 @@ impl PanelTexts {
                 reset_credits: "リセット可能 {count} 回",
                 pace_behind: "時間経過 {elapsed}%（ペースより {diff}% 余裕）",
                 pace_ahead: "時間経過 {elapsed}%（ペースより {diff}% 超過）",
+                pace_fast: "時間経過 {elapsed}%（ペースより {diff}% 超過・急消費）",
                 pace_on_pace: "時間経過 {elapsed}%（ペース通り）",
             },
             "zh-TW" => Self {
@@ -264,6 +271,7 @@ impl PanelTexts {
                 reset_credits: "可重置 {count} 次",
                 pace_behind: "時間進度 {elapsed}%（低於進度 {diff}%）",
                 pace_ahead: "時間進度 {elapsed}%（超出進度 {diff}%）",
+                pace_fast: "時間進度 {elapsed}%（超出進度 {diff}%，消耗極快）",
                 pace_on_pace: "時間進度 {elapsed}%（與進度持平）",
             },
             _ => Self {
@@ -286,6 +294,7 @@ impl PanelTexts {
                 reset_credits: "可重置 {count} 次",
                 pace_behind: "时间进度 {elapsed}%（低于进度 {diff}%）",
                 pace_ahead: "时间进度 {elapsed}%（超出进度 {diff}%）",
+                pace_fast: "时间进度 {elapsed}%（超出进度 {diff}%，消耗极快）",
                 pace_on_pace: "时间进度 {elapsed}%（与进度持平）",
             },
         }

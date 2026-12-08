@@ -215,11 +215,13 @@ function formatTrayPaceHint(
 ): string | null {
   if (!pace) return null;
   const template =
-    pace.status === "ahead"
-      ? texts.paceAhead
-      : pace.status === "behind"
-        ? texts.paceBehind
-        : texts.paceOnPace;
+    pace.status === "fast"
+      ? (texts.paceFast ?? texts.paceAhead)
+      : pace.status === "ahead"
+        ? texts.paceAhead
+        : pace.status === "behind"
+          ? texts.paceBehind
+          : texts.paceOnPace;
   if (!template) return null;
   return template
     .replace("{elapsed}", String(pace.elapsedRounded))

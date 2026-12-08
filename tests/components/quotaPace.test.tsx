@@ -21,6 +21,7 @@ const t = ((key: string, options?: Record<string, unknown>) => {
     "quota.used": "已用 {{value}}%",
     "quota.pace.behind": "时间进度 {{elapsed}}%（低于进度 {{diff}}%）",
     "quota.pace.ahead": "时间进度 {{elapsed}}%（超出进度 {{diff}}%）",
+    "quota.pace.fast": "时间进度 {{elapsed}}%（超出进度 {{diff}}%，消耗极快）",
     "quota.pace.onPace": "时间进度 {{elapsed}}%（与进度持平）",
   };
   const template = templates[key] ?? key;
@@ -73,7 +74,7 @@ describe("quotaPace", () => {
   });
 
   it("mirrors marker position in left mode while keeping status consistent", () => {
-    // 5 小时已过 1 小时（20%），剩余时间 80%；实际已用 45%（剩余 55%）→ 超出进度 25%
+    // 5 小时已过 1 小时（20%），剩余时间 80%；实际已用 45%（剩余 55%）→ 超出进度 25%（极快）
     const resetsAt = new Date(now + 4 * 3600_000).toISOString();
     const leftLine = tierLine(
       t,
@@ -97,15 +98,15 @@ describe("quotaPace", () => {
     expect(usedPace.markerPercent).toBeCloseTo(20, 5);
     expect(usedPace.markerRounded).toBe(20);
     expect(usedPace.display).toBe("used");
-    expect(leftPace.status).toBe("ahead");
-    expect(usedPace.status).toBe("ahead");
+    expect(leftPace.status).toBe("fast");
+    expect(usedPace.status).toBe("fast");
     expect(leftPace.deltaPercent).toBe(25);
     expect(formatQuotaPaceHint(t, leftPace)).toBe(
-      "时间进度 20%（超出进度 25%）",
+      "时间进度 20%（超出进度 25%，消耗极快）",
     );
   });
 
-  it("treats differences within ±2% as on_pace and classifies ±3% as ahead or behind", () => {
+  it("classifies ±2% as on_pace, +3%..+19% as ahead, and >=+20% as fast", () => {
     // 5 小时已过 1 小时（20%）
     const resetsAt = new Date(now + 4 * 3600_000).toISOString();
     const atUsed = (used: number) =>
@@ -126,8 +127,16 @@ describe("quotaPace", () => {
     expect(atUsed(22).status).toBe("on_pace");
     expect(atUsed(19).status).toBe("on_pace");
     expect(atUsed(18).status).toBe("on_pace");
-    expect(atUsed(23).status).toBe("ahead");
     expect(atUsed(17).status).toBe("behind");
+    expect(atUsed(23).status).toBe("ahead");
+    expect(atUsed(39).status).toBe("ahead");
+    expect(formatQuotaPaceHint(t, atUsed(39))).toBe(
+      "时间进度 20%（超出进度 19%）",
+    );
+    expect(atUsed(40).status).toBe("fast");
+    expect(formatQuotaPaceHint(t, atUsed(40))).toBe(
+      "时间进度 20%（超出进度 20%，消耗极快）",
+    );
   });
 
   it("anchors elapsed time to queriedAt for stale snapshots while still hiding past resetsAt", () => {
@@ -302,7 +311,35 @@ describe("QuotaMeter", () => {
     expect(fills).toHaveLength(1);
     expect(fills[0].style.width).toBe("5%");
 
-    // 切换为已用超速状态
+    // 切换为已用偏快（橙色）状态
+    rerender(
+      <QuotaMeter
+        percent={35}
+        fillClassName="bg-chart-1"
+        display="used"
+        pace={{
+          markerPercent: 20,
+          markerRounded: 20,
+          display: "used",
+          elapsedPercent: 20,
+          elapsedRounded: 20,
+          deltaPercent: 15,
+          status: "ahead",
+        }}
+      />,
+    );
+    const aheadMarker =
+      container.querySelector<HTMLElement>("[data-pace-marker]");
+    expect(aheadMarker).toHaveAttribute("data-pace-marker", "ahead");
+    expect(aheadMarker?.className).toContain("amber");
+    const aheadFill = container.querySelector<HTMLElement>(
+      ".rounded-full > span",
+    );
+    expect(aheadFill?.style.backgroundImage).toContain(
+      "var(--quota-pace-over)",
+    );
+
+    // 切换为已用极快（红色）状态
     rerender(
       <QuotaMeter
         percent={50}
@@ -315,18 +352,39 @@ describe("QuotaMeter", () => {
           elapsedPercent: 20,
           elapsedRounded: 20,
           deltaPercent: 30,
-          status: "ahead",
+          status: "fast",
         }}
       />,
     );
-    const aheadMarker =
+    const fastMarker =
       container.querySelector<HTMLElement>("[data-pace-marker]");
-    expect(aheadMarker).toHaveAttribute("data-pace-marker", "ahead");
-    const aheadFill = container.querySelector<HTMLElement>(
+    expect(fastMarker).toHaveAttribute("data-pace-marker", "fast");
+    expect(fastMarker?.className).toContain("red");
+    const fastFill = container.querySelector<HTMLElement>(
       ".rounded-full > span",
     );
-    expect(aheadFill?.style.backgroundImage).toContain(
-      "var(--quota-pace-over)",
+    expect(fastFill?.style.backgroundImage).toContain("var(--quota-pace-fast)");
+
+    // 剩余模式极快状态：缺口铺红色底纹
+    rerender(
+      <QuotaMeter
+        percent={50}
+        fillClassName="bg-chart-1"
+        display="left"
+        pace={{
+          markerPercent: 80,
+          markerRounded: 80,
+          display: "left",
+          elapsedPercent: 20,
+          elapsedRounded: 20,
+          deltaPercent: 30,
+          status: "fast",
+        }}
+      />,
+    );
+    const fastTrack = container.querySelector<HTMLElement>(".rounded-full");
+    expect(fastTrack?.style.backgroundImage).toContain(
+      "var(--quota-pace-fast-deficit)",
     );
 
     // pace 为 null 时不渲染闸刀
@@ -338,8 +396,8 @@ describe("QuotaMeter", () => {
 });
 
 describe("QuotaPaceBadge", () => {
-  it("renders target benchmark labels aligned with used and left display modes", () => {
-    const usedBehind = {
+  it("uses emerald styling for safe paces and amber/red speed labels for ahead/fast", () => {
+    const behind = {
       markerPercent: 32,
       markerRounded: 32,
       display: "used" as const,
@@ -348,66 +406,64 @@ describe("QuotaPaceBadge", () => {
       deltaPercent: -7,
       status: "behind" as const,
     };
-    const usedAhead = {
-      markerPercent: 32,
-      markerRounded: 32,
-      display: "used" as const,
-      elapsedPercent: 32,
-      elapsedRounded: 32,
-      deltaPercent: 23,
-      status: "ahead" as const,
-    };
-    const leftBehind = {
+    const onPace = {
       markerPercent: 68,
       markerRounded: 68,
       display: "left" as const,
       elapsedPercent: 32,
       elapsedRounded: 32,
-      deltaPercent: -7,
-      status: "behind" as const,
+      deltaPercent: 1,
+      status: "on_pace" as const,
     };
-    const leftAhead = {
+    const ahead = {
+      markerPercent: 68,
+      markerRounded: 68,
+      display: "left" as const,
+      elapsedPercent: 32,
+      elapsedRounded: 32,
+      deltaPercent: 12,
+      status: "ahead" as const,
+    };
+    const fast = {
       markerPercent: 68,
       markerRounded: 68,
       display: "left" as const,
       elapsedPercent: 32,
       elapsedRounded: 32,
       deltaPercent: 23,
-      status: "ahead" as const,
+      status: "fast" as const,
     };
 
-    const { container, rerender } = render(
-      <QuotaPaceBadge pace={usedBehind} />,
-    );
-    const compact = container.querySelector<HTMLElement>("[data-pace-badge]");
-    expect(compact).toHaveAttribute("data-pace-badge", "behind");
-    expect(compact?.textContent).toBe("quota.pace.badgeUnder");
-    expect(compact?.className).toContain("bg-emerald-500/15");
-    expect(compact?.className).not.toContain("bg-emerald-500/12");
+    const { container, rerender } = render(<QuotaPaceBadge pace={behind} />);
+    const roomy = container.querySelector<HTMLElement>("[data-pace-badge]");
+    expect(roomy).toHaveAttribute("data-pace-badge", "behind");
+    expect(roomy?.textContent).toBe("quota.pace.badgeRoomy");
+    expect(roomy?.className).toContain("bg-emerald-500/15");
+    expect(roomy?.className).not.toContain("bg-emerald-500/12");
 
-    rerender(<QuotaPaceBadge pace={usedBehind} showTarget />);
+    rerender(<QuotaPaceBadge pace={behind} showTarget />);
     expect(
       container.querySelector<HTMLElement>("[data-pace-badge]")?.textContent,
-    ).toBe("quota.pace.targetUnder");
+    ).toBe("quota.pace.targetRoomy");
 
-    rerender(<QuotaPaceBadge pace={usedAhead} showTarget />);
-    const over = container.querySelector<HTMLElement>("[data-pace-badge]");
-    expect(over).toHaveAttribute("data-pace-badge", "ahead");
-    expect(over?.textContent).toBe("quota.pace.targetOver");
-    expect(over?.className).toContain("amber");
+    rerender(<QuotaPaceBadge pace={onPace} />);
+    const normal = container.querySelector<HTMLElement>("[data-pace-badge]");
+    expect(normal).toHaveAttribute("data-pace-badge", "on_pace");
+    expect(normal?.textContent).toBe("quota.pace.badgeNormal");
+    expect(normal?.className).toContain("bg-emerald-500/15");
 
-    // 剩余模式：剩余多于剩余时间 → targetAbove（绿）；剩余少于剩余时间 → targetBelow（橙）
-    rerender(<QuotaPaceBadge pace={leftBehind} showTarget />);
-    const above = container.querySelector<HTMLElement>("[data-pace-badge]");
-    expect(above).toHaveAttribute("data-pace-badge", "behind");
-    expect(above?.textContent).toBe("quota.pace.targetAbove");
-    expect(above?.className).toContain("bg-emerald-500/15");
+    rerender(<QuotaPaceBadge pace={ahead} showTarget />);
+    const aheadBadge =
+      container.querySelector<HTMLElement>("[data-pace-badge]");
+    expect(aheadBadge).toHaveAttribute("data-pace-badge", "ahead");
+    expect(aheadBadge?.textContent).toBe("quota.pace.targetAhead");
+    expect(aheadBadge?.className).toContain("amber");
 
-    rerender(<QuotaPaceBadge pace={leftAhead} showTarget />);
-    const below = container.querySelector<HTMLElement>("[data-pace-badge]");
-    expect(below).toHaveAttribute("data-pace-badge", "ahead");
-    expect(below?.textContent).toBe("quota.pace.targetBelow");
-    expect(below?.className).toContain("amber");
+    rerender(<QuotaPaceBadge pace={fast} showTarget />);
+    const fastBadge = container.querySelector<HTMLElement>("[data-pace-badge]");
+    expect(fastBadge).toHaveAttribute("data-pace-badge", "fast");
+    expect(fastBadge?.textContent).toBe("quota.pace.targetFast");
+    expect(fastBadge?.className).toContain("red");
 
     rerender(<QuotaPaceBadge pace={null} />);
     expect(container.querySelector("[data-pace-badge]")).toBeNull();

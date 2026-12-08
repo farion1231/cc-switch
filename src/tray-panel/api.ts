@@ -27,6 +27,7 @@ export interface PanelTexts {
   /** 额度时间进度对比提示：`{elapsed}` 时间已过百分比，`{diff}` 差值百分点 */
   paceBehind?: string;
   paceAhead?: string;
+  paceFast?: string;
   paceOnPace?: string;
 }
 

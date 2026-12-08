@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 import type { QuotaDisplay, QuotaTone } from "./quotaRules";
-import type { QuotaPace } from "./quotaPace";
+import { isOverPace, type QuotaPace } from "./quotaPace";
 
 export interface QuotaMeterProps {
   /** 填充条宽度百分比（0–100） */
@@ -30,8 +30,8 @@ export interface QuotaMeterProps {
  * 额度进度条 + 时间进度基准线（闸刀）：
  * - 轨道保持 4px 圆角胶囊与唯一子 span（兼容既有结构与测试），外层提供 10px 垂直空间容纳突出刻度线；
  * - 「已用」模式未超速时，在 0%..闸刀 区间铺淡底纹，直观展示距离当前时间线还剩多少可用空间；
- * - 「已用」模式超速时，闸刀标为琥珀橙色，并将超出闸刀的那一段填充条平滑切换为琥珀橙色；
- * - 「剩余」模式超速（剩余条缩至闸刀左侧）时，在缺口区间铺柔和琥珀底纹并点亮琥珀橙色闸刀。
+ * - 「已用」模式超速时，闸刀与超出闸刀的那一段填充条分级着色：偏快标琥珀橙、极快（≥20%）标警戒红；
+ * - 「剩余」模式超速（剩余条缩至闸刀左侧）时，在缺口区间铺柔和琥珀/警戒红底纹并点亮同色闸刀。
  */
 export function QuotaMeter({
   percent,
@@ -50,17 +50,21 @@ export function QuotaMeter({
     : 0;
   // 留出 1% 边距避免 2px 闸刀在极小/极大进度时探出轨道两端
   const markerPos = pace ? Math.max(1, Math.min(99, pace.markerPercent)) : null;
-  const isAhead = pace?.status === "ahead";
+  const overPace = pace ? isOverPace(pace.status) : false;
+  const isFast = pace?.status === "fast";
 
   let trackStyle: CSSProperties | undefined;
   if (markerPos != null) {
-    if (display === "used" && !isAhead) {
+    if (display === "used" && !overPace) {
       trackStyle = {
         backgroundImage: `linear-gradient(to right, var(--quota-pace-track) 0%, var(--quota-pace-track) ${markerPos}%, transparent ${markerPos}%)`,
       };
-    } else if (display === "left" && isAhead) {
+    } else if (display === "left" && overPace) {
+      const deficitVar = isFast
+        ? "var(--quota-pace-fast-deficit)"
+        : "var(--quota-pace-deficit)";
       trackStyle = {
-        backgroundImage: `linear-gradient(to right, var(--quota-pace-deficit) 0%, var(--quota-pace-deficit) ${markerPos}%, transparent ${markerPos}%)`,
+        backgroundImage: `linear-gradient(to right, ${deficitVar} 0%, ${deficitVar} ${markerPos}%, transparent ${markerPos}%)`,
       };
     }
   }
@@ -69,15 +73,18 @@ export function QuotaMeter({
   if (
     markerPos != null &&
     display === "used" &&
-    isAhead &&
+    overPace &&
     tone !== "warning" &&
     tone !== "danger" &&
     clampedPercent > markerPos
   ) {
     const cut = (markerPos / clampedPercent) * 100;
+    const overVar = isFast
+      ? "var(--quota-pace-fast)"
+      : "var(--quota-pace-over)";
     fillStyle = {
       ...fillStyle,
-      backgroundImage: `linear-gradient(to right, transparent ${cut}%, var(--quota-pace-over) ${cut}%)`,
+      backgroundImage: `linear-gradient(to right, transparent ${cut}%, ${overVar} ${cut}%)`,
     };
   }
 
@@ -115,7 +122,11 @@ export function QuotaMeter({
           data-pace-marker={pace.status}
           className={cn(
             "pointer-events-none absolute top-1/2 h-2.5 w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full",
-            isAhead ? "bg-amber-500 dark:bg-amber-400" : "bg-foreground/75",
+            isFast
+              ? "bg-red-500 dark:bg-red-400"
+              : overPace
+                ? "bg-amber-500 dark:bg-amber-400"
+                : "bg-foreground/75",
             variant === "tray"
               ? "shadow-[0_0_0_1px_rgba(246,246,248,0.65)] dark:shadow-[0_0_0_1px_rgba(24,24,27,0.75)]"
               : "shadow-[0_0_0_1px_var(--bg-card)]",

@@ -4884,17 +4884,16 @@
     "pace": {
       "behind": "{{elapsed}}% der Zeit vergangen ({{diff}}% unter Tempo)",
       "ahead": "{{elapsed}}% der Zeit vergangen ({{diff}}% über Tempo)",
+      "fast": "{{elapsed}}% der Zeit vergangen ({{diff}}% über Tempo, sehr schnell)",
       "onPace": "{{elapsed}}% der Zeit vergangen (im Tempo)",
-      "badgeUnder": "Unter",
-      "badgeOver": "Über",
-      "badgeAbove": "Über",
-      "badgeBelow": "Unter",
-      "badgeOnPace": "Takt",
-      "targetUnder": "Unter {{target}}%",
-      "targetOver": "Über {{target}}%",
-      "targetAbove": "Über {{target}}%",
-      "targetBelow": "Unter {{target}}%",
-      "targetAt": "Bei {{target}}%"
+      "badgeRoomy": "Locker",
+      "badgeNormal": "OK",
+      "badgeAhead": "Schnell",
+      "badgeFast": "Rapide",
+      "targetRoomy": "Locker · {{target}}%",
+      "targetNormal": "OK · {{target}}%",
+      "targetAhead": "Schnell · {{target}}%",
+      "targetFast": "Rapide · {{target}}%"
     }
   },
   "appMatrix": {

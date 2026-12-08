@@ -57,6 +57,7 @@ const texts: PanelTexts = {
   resetCredits: "{count} resets",
   paceBehind: "{elapsed}% elapsed ({diff}% under pace)",
   paceAhead: "{elapsed}% elapsed ({diff}% over pace)",
+  paceFast: "{elapsed}% elapsed ({diff}% over pace, rapid)",
   paceOnPace: "{elapsed}% elapsed (on pace)",
 };
 
@@ -1257,11 +1258,23 @@ describe("TrayPanel compact quota presentation", () => {
                 emphasis: null,
               },
               {
-                text: "Gemini 7d used 50%",
+                text: "Gemini 7d used 38%",
                 shortLabel: "Gemini 7d",
-                left: 50,
+                left: 62,
                 warn: false,
-                // 7 天已过 2 天（≈29%），已用 50% → 超出进度
+                // 7 天已过 2 天（≈29%），已用 38% → 偏快（+9%）
+                resetsAt: new Date(
+                  Date.now() + 5 * 24 * 3600_000,
+                ).toISOString(),
+                windowSeconds: 7 * 24 * 3600,
+                emphasis: null,
+              },
+              {
+                text: "Claude 7d used 55%",
+                shortLabel: "Claude 7d",
+                left: 45,
+                warn: false,
+                // 7 天已过 2 天（≈29%），已用 55% → 极快（+26%）
                 resetsAt: new Date(
                   Date.now() + 5 * 24 * 3600_000,
                 ).toISOString(),
@@ -1291,13 +1304,17 @@ describe("TrayPanel compact quota presentation", () => {
 
     const markers =
       container.querySelectorAll<HTMLElement>("[data-pace-marker]");
-    expect(markers).toHaveLength(2);
+    expect(markers).toHaveLength(3);
     expect(markers[0]).toHaveAttribute("data-pace-marker", "behind");
     expect(markers[1]).toHaveAttribute("data-pace-marker", "ahead");
+    expect(markers[2]).toHaveAttribute("data-pace-marker", "fast");
     expect(
       container.querySelector('[title*="under pace"]'),
     ).toBeInTheDocument();
-    expect(container.querySelector('[title*="over pace"]')).toBeInTheDocument();
+    expect(
+      container.querySelector('[title*="over pace)"]'),
+    ).toBeInTheDocument();
+    expect(container.querySelector('[title*="rapid"]')).toBeInTheDocument();
   });
 
   it("anchors tray pace marker to queriedAt and hides it after passing resetsAt while open", async () => {

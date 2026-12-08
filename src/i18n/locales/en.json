@@ -4884,17 +4884,16 @@
     "pace": {
       "behind": "{{elapsed}}% elapsed ({{diff}}% under pace)",
       "ahead": "{{elapsed}}% elapsed ({{diff}}% over pace)",
+      "fast": "{{elapsed}}% elapsed ({{diff}}% over pace, rapid)",
       "onPace": "{{elapsed}}% elapsed (on pace)",
-      "badgeUnder": "Under",
-      "badgeOver": "Over",
-      "badgeAbove": "Above",
-      "badgeBelow": "Below",
-      "badgeOnPace": "Pace",
-      "targetUnder": "Under {{target}}%",
-      "targetOver": "Over {{target}}%",
-      "targetAbove": "Above {{target}}%",
-      "targetBelow": "Below {{target}}%",
-      "targetAt": "At {{target}}%"
+      "badgeRoomy": "Roomy",
+      "badgeNormal": "OK",
+      "badgeAhead": "Fast",
+      "badgeFast": "Rapid",
+      "targetRoomy": "Roomy · {{target}}%",
+      "targetNormal": "OK · {{target}}%",
+      "targetAhead": "Fast · {{target}}%",
+      "targetFast": "Rapid · {{target}}%"
     }
   },
   "appMatrix": {

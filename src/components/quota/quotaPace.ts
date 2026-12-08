@@ -1,14 +1,19 @@
 import type { TFunction } from "i18next";
 import type { QuotaDisplay, QuotaLine } from "./quotaRules";
 
-export type QuotaPaceStatus = "behind" | "on_pace" | "ahead";
+export type QuotaPaceStatus = "behind" | "on_pace" | "ahead" | "fast";
+
+/** 判断消耗节奏是否超出时间线（包含偏快与极快两档） */
+export function isOverPace(status: QuotaPaceStatus): boolean {
+  return status === "ahead" || status === "fast";
+}
 
 export interface QuotaPace {
   /** 进度条上时间基准线（闸刀）的位置（0–100）：已用模式为已过时间比例，剩余模式为剩余时间比例 */
   markerPercent: number;
   /** 基准线取整百分比（0–100）：已用模式 = 已过时间%，剩余模式 = 剩余时间% */
   markerRounded: number;
-  /** 对应的展示口径（剩余或已用），用于让文字徽标方向与左侧百分比一致 */
+  /** 对应的展示口径（剩余或已用） */
   display: QuotaDisplay;
   /** 周期时间已过比例（0–100，浮点数） */
   elapsedPercent: number;
@@ -16,7 +21,7 @@ export interface QuotaPace {
   elapsedRounded: number;
   /** 已用整数百分比减去已过时间整数百分比：>0 超出进度，<0 低于进度，0 持平 */
   deltaPercent: number;
-  /** 消耗节奏状态：低于进度（有余量）/ 持平 / 超出进度（偏快） */
+  /** 消耗节奏状态：宽裕（behind）/ 正常（on_pace）/ 偏快（ahead）/ 极快（fast） */
   status: QuotaPaceStatus;
 }
 
@@ -120,15 +125,17 @@ export function tierWindowMs(
   return null;
 }
 
-/** 用量与时间进度相差在此百分点以内视为持平，避免 5 小时窗口每 3 分钟来回跳色 */
-export const PACE_ON_PACE_TOLERANCE = 2;
+/** 用量与时间进度相差在此百分点以内视为正常/持平，避免 5 小时窗口每 3 分钟来回跳态 */
+const PACE_ON_PACE_TOLERANCE = 2;
+/** 实际已用超出时间进度达到此百分点视为「极快」 */
+const PACE_FAST_THRESHOLD = 20;
 
 /**
  * 计算当前用量相对周期时间进度的基准线（闸刀）：
  * - 周期未开始（无 resetsAt）、已过重置点（按 now 判断）或剩余时间超出周期总长时不显示（返回 null）；
  * - 传入 queriedAt 时，已过时间只算至查询那一刻（min(now, queriedAt)），避免旧快照随时间漂移把「超出」变成「低于」；
  * - 「已用」模式下闸刀位于已过时间比例，「剩余」模式下位于剩余时间比例；
- * - 两种模式下 `status` 一致反映真实消耗速度（ahead=消耗超前，behind=低于进度/有余量，相差 ≤2% 算持平）。
+ * - 两种模式下 `status` 一致反映真实消耗速度（behind=宽裕，±2% 为 on_pace=正常，+3%~+19% 为 ahead=偏快，≥+20% 为 fast=极快）。
  */
 export function computeQuotaPace({
   left,
@@ -183,9 +190,11 @@ export function computeQuotaPace({
   const status: QuotaPaceStatus =
     Math.abs(deltaPercent) <= PACE_ON_PACE_TOLERANCE
       ? "on_pace"
-      : deltaPercent > 0
-        ? "ahead"
-        : "behind";
+      : deltaPercent >= PACE_FAST_THRESHOLD
+        ? "fast"
+        : deltaPercent > 0
+          ? "ahead"
+          : "behind";
   const markerPercent =
     display === "used" ? elapsedPercent : 100 - elapsedPercent;
   const markerRounded =
@@ -237,6 +246,12 @@ export function formatQuotaPaceHint(
   pace: QuotaPace | null,
 ): string | null {
   if (!pace) return null;
+  if (pace.status === "fast") {
+    return t("quota.pace.fast", {
+      elapsed: pace.elapsedRounded,
+      diff: pace.deltaPercent,
+    });
+  }
   if (pace.status === "ahead") {
     return t("quota.pace.ahead", {
       elapsed: pace.elapsedRounded,
