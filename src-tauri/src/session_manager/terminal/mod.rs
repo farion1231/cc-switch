@@ -152,7 +152,7 @@ fn launch_pebrel(command: &str, cwd: Option<&str>) -> Result<(), String> {
     let cwd_path = cwd
         .filter(|value| !value.trim().is_empty())
         .map(std::path::Path::new);
-    crate::commands::terminal_launch::launch_macos_pebrel_session(&full_command, cwd_path)
+    crate::commands::launch_macos_pebrel_session(&full_command, cwd_path)
 }
 
 #[cfg(target_os = "macos")]
