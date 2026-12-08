@@ -147,7 +147,7 @@ agy 一个网关只有一种 `wireProtocol`，所以：
 
 - `AppType::spec().stack` 置 true；id 编解码在 `mode::stack` 的 `encode` / `decode` 加 agy 分支（`ccs-` 开头且含 `--`）。默认那家照 Codex 不带前缀发布（它的模型表就是路由模式那张），其余成员发布 `agy_models`：成员路由时的模型表（含推理强度变体），id 加前缀、显示名加供应商名。
 - 成员资格：官方卡、只能直连的卡（没 Key、自定义 CA）、和默认那家协议不同的卡都加不进来（`controller::check_stack_member`、`set_stack_member_locked`）。已经在名单里的成员，默认那家换了协议后留在名单里、不发布（`stack::agy_unpublished_reason`：`cannotRoute`、`wireProtocol`、`noModels`），换回同协议的默认后恢复；客户端还带着旧 id 时报错不回落（`StackMiss::WireProtocol`）。没在模型里列出模型的成员没有可发布的，前端标「没有模型」。
-- 契约：openai 把成员的模型接在路由那家的模型表后面写进 `config.json`（`AgyProjection::append_stack_models`），增删成员会改写文件；genai 契约不变，代理代答 `GET /v1beta/models` 时把成员的模型接在后面。路由那家没限定模型时照常向上游取列表，再接上成员的（`agy_upstream_model_list_with`），上游失败原样返回。
+- 契约：openai 把成员的模型接在路由那家的模型表后面写进 `config.json`（`AgyProjection::append_stack_models`），增删成员会改写文件；genai 契约不变，代理代答 `GET /v1beta/models` 时把成员的模型接在后面。路由那家没限定模型时向上游取列表，再接上成员的（`agy_upstream_model_list_with`）：和 agy 直连时一样先问 `/v1beta/models`，取不到再问 `/v1/models`，限时 10 秒（agy 总共只等 15 秒）；都取不到时只返回成员的模型，不让它们跟着消失（#10238）。
 - 代理：`handle_agy` 先解聚合模型（`resolve_agy_stack_target`），genai 改路径里的模型段、openai 改请求体的 `model`，之后再处理推理强度变体，所以 `ccs-<成员>--<模型>@effort-<档位>` 两步都认。聚合请求只发往那个成员，不读不写路由状态，沿用 `RequestContext` 的 Stack 目标。genai 的用量 `model` 记上游模型名，`request_model` 留客户端选的 `ccs-` id。
 - 会话导入：`ccs-<key>--<模型>` 的步骤 `model` 存上游名，供应商按 key 登记簿记成那个成员（key 永不改指向），openai 的聚合请求只靠导入，这样也看得出是哪家。
 - 前端：聚合页「可添加」里协议不同的卡灰掉（`reason.noStackProtocol`），只能直连的卡按原因灰掉；已添加的协议不同成员标「协议不同」；切换确认框按协议分开列出会发布和不发布的成员，并提示要重启；进入聚合的提示同 Claude Desktop（重启后才看得到）。
