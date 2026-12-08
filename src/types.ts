@@ -589,9 +589,9 @@ export interface Settings {
 
   // ===== 终端设置 =====
   // 首选终端应用（可选，默认使用系统默认终端）
-  // macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "wezterm" | "kaku"
-  // Windows: "cmd" | "powershell" | "wt"
-  // Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty" | "ptyxis" | "kgx" | "terminator" | "wezterm" | "foot"
+  // macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "pebrel" | "wezterm" | "kaku"
+  // Windows: "cmd" | "powershell" | "wt" | "pebrel"
+  // Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty" | "pebrel" | "ptyxis" | "kgx" | "terminator" | "wezterm" | "foot"
   preferredTerminal?: string;
 
   // ===== 本机自动迁移状态 =====

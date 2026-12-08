@@ -1074,6 +1074,7 @@
           "kitty": "Kitty",
           "ghostty": "Ghostty",
           "otty": "Otty",
+          "pebrel": "Pebrel",
           "wezterm": "WezTerm",
           "kaku": "kaku",
           "warp": "Warp"
@@ -1081,7 +1082,8 @@
         "windows": {
           "cmd": "Komut İstemi",
           "powershell": "PowerShell",
-          "wt": "Windows Terminali"
+          "wt": "Windows Terminali",
+          "pebrel": "Pebrel"
         },
         "linux": {
           "gnomeTerminal": "GNOME Terminali",
@@ -1090,6 +1092,7 @@
           "alacritty": "Alacritty",
           "kitty": "Kitty",
           "ghostty": "Ghostty",
+          "pebrel": "Pebrel",
           "ptyxis": "Ptyxis",
           "gnomeConsole": "GNOME Console",
           "terminator": "Terminator",

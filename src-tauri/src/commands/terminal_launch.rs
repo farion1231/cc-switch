@@ -1362,6 +1362,7 @@ fn launch_macos_terminal(script_file: &std::path::Path) -> Result<(), String> {
         "kitty" => launch_macos_open_app("kitty", &script_file, false),
         "ghostty" => launch_macos_ghostty(&script_file),
         "otty" => launch_macos_otty(&script_file),
+        "pebrel" => launch_unix_pebrel(&script_file),
         "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
         "kaku" => launch_macos_open_app("Kaku", &script_file, true),
         _ => launch_macos_terminal_app(&script_file),
@@ -1527,6 +1528,683 @@ fn macos_otty_cli_candidates() -> Vec<std::path::PathBuf> {
     }
 
     candidates
+}
+
+fn pebrel_ctl_output(pebrel_cli: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    use std::process::{Command, Stdio};
+
+    let mut command = Command::new(pebrel_cli);
+    command
+        .arg("ctl")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        command
+            .env("PATH", effective_path_string())
+            .creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+        .output()
+        .map_err(|e| format!("启动 Pebrel CLI 失败: {e}"))
+}
+
+fn parse_pebrel_target_window(stdout: &str) -> Option<u64> {
+    let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
+    if value.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        return None;
+    }
+    let windows = value.get("result")?.get("windows")?.as_array()?;
+    let focused = windows.iter().find_map(|window| {
+        if window.get("focused").and_then(|v| v.as_bool()) == Some(true) {
+            window.get("id").and_then(|v| v.as_u64())
+        } else {
+            None
+        }
+    });
+    focused.or_else(|| {
+        windows
+            .first()
+            .and_then(|window| window.get("id")?.as_u64())
+    })
+}
+
+fn pebrel_find_existing_window(pebrel_cli: &Path) -> Option<u64> {
+    let output = pebrel_ctl_output(pebrel_cli, &["snapshot", "--timeout-ms", "3000"]).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_pebrel_target_window(&stdout)
+}
+
+fn build_pebrel_new_tab_orchestrate_spec(window_id: u64, cwd: Option<&Path>) -> String {
+    let mut tab_step = serde_json::Map::new();
+    tab_step.insert("id".to_string(), serde_json::json!("tab"));
+    tab_step.insert("op".to_string(), serde_json::json!("new_tab"));
+    tab_step.insert("window_id".to_string(), serde_json::json!(window_id));
+    if let Some(dir) = cwd {
+        tab_step.insert(
+            "cwd".to_string(),
+            serde_json::json!(dir.to_string_lossy().as_ref()),
+        );
+    }
+
+    let focus_step = serde_json::json!({
+        "id": "focus",
+        "op": "focus",
+        "target": { "step": "tab", "field": "pane_id" }
+    });
+
+    serde_json::json!({
+        "steps": [serde_json::Value::Object(tab_step), focus_step],
+        "on_error": "stop"
+    })
+    .to_string()
+}
+
+fn parse_pebrel_new_tab_receipt(
+    stdout: &str,
+    fallback_window_id: u64,
+) -> Result<(u64, u64), String> {
+    let value: serde_json::Value =
+        serde_json::from_str(stdout).map_err(|e| format!("解析 Pebrel 响应失败: {e}"))?;
+    if value.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        let msg = value
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(|m| m.as_str())
+            .unwrap_or("unknown runtime error");
+        return Err(format!("Pebrel 新建标签页失败: {msg}"));
+    }
+    let steps = value
+        .get("result")
+        .and_then(|r| r.get("steps"))
+        .and_then(|s| s.as_array())
+        .ok_or_else(|| "Pebrel 响应缺少 steps 字段".to_string())?;
+    let tab_step = steps
+        .iter()
+        .find(|step| step.get("id").and_then(|v| v.as_str()) == Some("tab"))
+        .ok_or_else(|| "Pebrel 响应缺少 tab 步骤".to_string())?;
+    if tab_step.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        let msg = tab_step
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(|m| m.as_str())
+            .unwrap_or("new_tab failed");
+        return Err(format!("Pebrel 新建标签页失败: {msg}"));
+    }
+    let action = tab_step
+        .get("action")
+        .ok_or_else(|| "Pebrel tab 步骤缺少 action".to_string())?;
+    let pane_id = action
+        .get("pane_id")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| "Pebrel tab 步骤缺少 pane_id".to_string())?;
+    let window_id = action
+        .get("window_id")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(fallback_window_id);
+    Ok((window_id, pane_id))
+}
+
+fn pebrel_open_tab_in_existing_window(
+    pebrel_cli: &Path,
+    window_id: u64,
+    cwd: Option<&Path>,
+) -> Result<(u64, u64), String> {
+    let spec = build_pebrel_new_tab_orchestrate_spec(window_id, cwd);
+    let output = pebrel_ctl_output(
+        pebrel_cli,
+        &["orchestrate", "--spec", &spec, "--timeout-ms", "10000"],
+    )?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = if !stderr.trim().is_empty() {
+            stderr.trim()
+        } else {
+            stdout.trim()
+        };
+        return Err(format!("Pebrel 新建标签页失败: {detail}"));
+    }
+    parse_pebrel_new_tab_receipt(&stdout, window_id)
+}
+
+fn pebrel_wait_for_pane_ready(pebrel_cli: &Path, window_id: u64, pane_id: u64) {
+    let win = window_id.to_string();
+    let pane = pane_id.to_string();
+    for _ in 0..15 {
+        if let Ok(output) = pebrel_ctl_output(
+            pebrel_cli,
+            &[
+                "read",
+                "--window",
+                &win,
+                "--pane",
+                &pane,
+                "--lines",
+                "40",
+                "--timeout-ms",
+                "2000",
+            ],
+        ) {
+            if output.status.success() {
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&output.stdout) {
+                    let result = value.get("result");
+                    let task_state = result
+                        .and_then(|r| r.get("task_state"))
+                        .and_then(|v| v.as_str());
+                    let has_text = result
+                        .and_then(|r| r.get("text"))
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|text| !text.trim().is_empty());
+                    if has_text && matches!(task_state, Some("idle" | "finished")) {
+                        return;
+                    }
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+}
+
+fn pebrel_send_prompt(
+    pebrel_cli: &Path,
+    window_id: u64,
+    pane_id: u64,
+    text: &str,
+) -> Result<(), String> {
+    let win = window_id.to_string();
+    let pane = pane_id.to_string();
+    let output = pebrel_ctl_output(
+        pebrel_cli,
+        &[
+            "prompt",
+            "--window",
+            &win,
+            "--pane",
+            &pane,
+            "--text",
+            text,
+            "--timeout-ms",
+            "10000",
+        ],
+    )?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = if !stderr.trim().is_empty() {
+            stderr.trim()
+        } else {
+            stdout.trim()
+        };
+        return Err(format!("Pebrel 发送启动命令失败: {detail}"));
+    }
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&stdout) {
+        if value.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+            let msg = value
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|m| m.as_str())
+                .unwrap_or("prompt failed");
+            return Err(format!("Pebrel 发送启动命令失败: {msg}"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn unix_pebrel_cli_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(cli) = std::env::var_os("PEBREL_CLI").filter(|v| !v.is_empty()) {
+        candidates.push(PathBuf::from(cli));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from(
+            "/Applications/Pebrel.app/Contents/MacOS/pebrel",
+        ));
+        if let Some(home) = std::env::var_os("HOME") {
+            candidates
+                .push(PathBuf::from(home).join("Applications/Pebrel.app/Contents/MacOS/pebrel"));
+        }
+        candidates.push(PathBuf::from("/opt/homebrew/bin/pebrel"));
+    }
+    candidates.push(PathBuf::from("/usr/local/bin/pebrel"));
+    #[cfg(target_os = "linux")]
+    {
+        candidates.push(PathBuf::from("/usr/bin/pebrel"));
+        if let Some(home) = std::env::var_os("HOME") {
+            candidates.push(PathBuf::from(home).join(".local/bin/pebrel"));
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for directory in std::env::split_paths(&path) {
+            candidates.push(directory.join("pebrel"));
+        }
+    }
+    candidates
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn find_unix_pebrel_cli() -> Option<PathBuf> {
+    unix_pebrel_cli_candidates()
+        .into_iter()
+        .find(|path| path.is_file() && is_executable_file(path))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn launch_unix_pebrel(script_file: &Path) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+
+    let pebrel_cli = find_unix_pebrel_cli()
+        .ok_or_else(|| "未找到 Pebrel，请确认已安装 Pebrel 或将其加入 PATH。".to_string())?;
+
+    if let Some(window_id) = pebrel_find_existing_window(&pebrel_cli) {
+        match pebrel_open_tab_in_existing_window(&pebrel_cli, window_id, None) {
+            Ok((win_id, pane_id)) => {
+                pebrel_wait_for_pane_ready(&pebrel_cli, win_id, pane_id);
+                let prompt = format!(
+                    "exec sh {}",
+                    shell_single_quote(&script_file.to_string_lossy())
+                );
+                return pebrel_send_prompt(&pebrel_cli, win_id, pane_id, &prompt);
+            }
+            Err(err) => {
+                log::debug!("Pebrel 新建标签页失败，改为启动新窗口: {err}");
+            }
+        }
+    }
+
+    Command::new(&pebrel_cli)
+        .args(["-e", "sh"])
+        .arg(script_file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("启动 Pebrel 失败: {e}"))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn launch_macos_pebrel_session(
+    shell_command: &str,
+    cwd: Option<&Path>,
+) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+
+    let pebrel_cli = find_unix_pebrel_cli().ok_or_else(|| {
+        "Pebrel CLI not found. Install Pebrel to /Applications or add it to PATH.".to_string()
+    })?;
+
+    if let Some(window_id) = pebrel_find_existing_window(&pebrel_cli) {
+        match pebrel_open_tab_in_existing_window(&pebrel_cli, window_id, cwd) {
+            Ok((win_id, pane_id)) => {
+                pebrel_wait_for_pane_ready(&pebrel_cli, win_id, pane_id);
+                return pebrel_send_prompt(&pebrel_cli, win_id, pane_id, shell_command);
+            }
+            Err(err) => {
+                log::debug!("Pebrel 新建标签页失败，改为启动新窗口: {err}");
+            }
+        }
+    }
+
+    let shell = get_user_shell();
+    let mut cmd = Command::new(&pebrel_cli);
+    if let Some(dir) = cwd {
+        cmd.arg("--working-directory").arg(dir);
+    }
+    cmd.args(["-e", &shell, "-l", "-c", shell_command])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to launch Pebrel: {e}"))
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PebrelWindowsShell {
+    Cmd,
+    PowerShell,
+    Posix,
+    Wsl,
+}
+
+#[cfg(target_os = "windows")]
+fn classify_pebrel_windows_shell(name: &str) -> PebrelWindowsShell {
+    let lower = name.trim().to_ascii_lowercase();
+    let base = lower
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(&lower)
+        .trim_end_matches(".exe");
+    match base {
+        "pwsh" | "powershell" => PebrelWindowsShell::PowerShell,
+        "cmd" => PebrelWindowsShell::Cmd,
+        "bash" | "sh" | "zsh" | "dash" | "ksh" => PebrelWindowsShell::Posix,
+        "wsl" | "wslhost" => PebrelWindowsShell::Wsl,
+        _ => PebrelWindowsShell::Cmd,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn parse_pebrel_windows_shell_from_procs(stdout: &str) -> Option<PebrelWindowsShell> {
+    let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
+    if value.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        return None;
+    }
+    let processes = value.get("result")?.get("processes")?.as_array()?;
+    let root = processes
+        .iter()
+        .find(|proc_info| proc_info.get("depth").and_then(|v| v.as_u64()) == Some(0))
+        .or_else(|| processes.first())?;
+    let name = root
+        .get("executable")
+        .and_then(|v| v.as_str())
+        .or_else(|| root.get("display_name").and_then(|v| v.as_str()))?;
+    Some(classify_pebrel_windows_shell(name))
+}
+
+#[cfg(target_os = "windows")]
+fn detect_pebrel_windows_shell(
+    pebrel_cli: &Path,
+    window_id: u64,
+    pane_id: u64,
+) -> PebrelWindowsShell {
+    let win = window_id.to_string();
+    let pane = pane_id.to_string();
+    for _ in 0..8 {
+        if let Ok(output) = pebrel_ctl_output(
+            pebrel_cli,
+            &[
+                "procs",
+                "--window",
+                &win,
+                "--pane",
+                &pane,
+                "--timeout-ms",
+                "3000",
+            ],
+        ) {
+            if output.status.success() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                if let Some(shell) = parse_pebrel_windows_shell_from_procs(&stdout) {
+                    return shell;
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    PebrelWindowsShell::Cmd
+}
+
+#[cfg(target_os = "windows")]
+fn ps_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+#[cfg(target_os = "windows")]
+fn build_pebrel_windows_bat_prompt(
+    shell: PebrelWindowsShell,
+    bat_path: &str,
+    launch_env: &[(&str, &str)],
+) -> String {
+    match shell {
+        PebrelWindowsShell::Cmd => {
+            let mut parts: Vec<String> = launch_env
+                .iter()
+                .map(|(k, v)| format!("set \"{k}={v}\""))
+                .collect();
+            parts.push(format!("call \"{bat_path}\""));
+            parts.join(" & ")
+        }
+        PebrelWindowsShell::PowerShell => {
+            let invoke = format!("& {}", ps_single_quote(bat_path));
+            if launch_env.is_empty() {
+                invoke
+            } else {
+                let sets: Vec<String> = launch_env
+                    .iter()
+                    .map(|(k, v)| format!("$env:{k}={}", ps_single_quote(v)))
+                    .collect();
+                let removes: Vec<String> =
+                    launch_env.iter().map(|(k, _)| format!("Env:{k}")).collect();
+                format!(
+                    "{}; try {{ {invoke} }} finally {{ Remove-Item -ErrorAction SilentlyContinue {} }}",
+                    sets.join("; "),
+                    removes.join(",")
+                )
+            }
+        }
+        PebrelWindowsShell::Posix => {
+            let mut prefix = vec!["MSYS_NO_PATHCONV=1".to_string()];
+            for (k, v) in launch_env {
+                prefix.push(format!("{k}={}", shell_single_quote(v)));
+            }
+            format!(
+                "{} cmd.exe /c {}",
+                prefix.join(" "),
+                shell_single_quote(bat_path)
+            )
+        }
+        PebrelWindowsShell::Wsl => {
+            if launch_env.is_empty() {
+                format!("cmd.exe /c {}", shell_single_quote(bat_path))
+            } else {
+                let wslenv: Vec<String> =
+                    launch_env.iter().map(|(k, _)| format!("{k}/u")).collect();
+                let mut prefix = vec![format!("WSLENV={}", shell_single_quote(&wslenv.join(":")))];
+                for (k, v) in launch_env {
+                    prefix.push(format!("{k}={}", shell_single_quote(v)));
+                }
+                format!(
+                    "{} cmd.exe /c {}",
+                    prefix.join(" "),
+                    shell_single_quote(bat_path)
+                )
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_pebrel_cli_candidates(
+    effective_path: &str,
+    pebrel_cli_env: Option<&str>,
+    local_app_data: Option<&str>,
+    program_files: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(cli) = pebrel_cli_env.filter(|v| !v.trim().is_empty()) {
+        candidates.push(PathBuf::from(cli));
+    }
+    for dir in std::env::split_paths(effective_path).filter(|d| !d.as_os_str().is_empty()) {
+        candidates.push(dir.join("pebrel.exe"));
+        candidates.push(dir.join("pebrel.com"));
+    }
+    if let Some(local) = local_app_data.filter(|v| !v.trim().is_empty()) {
+        candidates.push(PathBuf::from(local).join(r"Programs\Pebrel\pebrel.exe"));
+    }
+    if let Some(pf) = program_files.filter(|v| !v.trim().is_empty()) {
+        candidates.push(PathBuf::from(pf).join(r"Pebrel\pebrel.exe"));
+    }
+    candidates
+}
+
+#[cfg(target_os = "windows")]
+fn find_windows_pebrel_cli(effective_path: &str) -> Option<PathBuf> {
+    let env_cli = std::env::var("PEBREL_CLI").ok();
+    let local_app_data = std::env::var("LOCALAPPDATA").ok();
+    let program_files = std::env::var("ProgramFiles").ok();
+    windows_pebrel_cli_candidates(
+        effective_path,
+        env_cli.as_deref(),
+        local_app_data.as_deref(),
+        program_files.as_deref(),
+    )
+    .into_iter()
+    .find(|path| std::fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_dir()))
+}
+
+#[cfg(target_os = "windows")]
+fn launch_windows_pebrel(
+    bat_file: &Path,
+    cwd: Option<&Path>,
+    launch_env: &[(&str, &str)],
+) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+
+    let effective_path = effective_path_string();
+    let pebrel_cli = find_windows_pebrel_cli(&effective_path)
+        .ok_or_else(|| "未找到 Pebrel，请确认已安装 Pebrel 或将其加入 PATH。".to_string())?;
+    let bat_path = bat_file.to_string_lossy();
+
+    if let Some(window_id) = pebrel_find_existing_window(&pebrel_cli) {
+        match pebrel_open_tab_in_existing_window(&pebrel_cli, window_id, cwd) {
+            Ok((win_id, pane_id)) => {
+                pebrel_wait_for_pane_ready(&pebrel_cli, win_id, pane_id);
+                let shell = detect_pebrel_windows_shell(&pebrel_cli, win_id, pane_id);
+                let prompt = build_pebrel_windows_bat_prompt(shell, &bat_path, launch_env);
+                return pebrel_send_prompt(&pebrel_cli, win_id, pane_id, &prompt);
+            }
+            Err(err) => {
+                log::debug!("Pebrel 新建标签页失败，改为启动新窗口: {err}");
+            }
+        }
+    }
+
+    let mut command = Command::new(&pebrel_cli);
+    if let Some(dir) = cwd {
+        command.arg("--working-directory").arg(dir);
+    }
+    command
+        .args(["-e", "cmd", "/K", bat_path.as_ref()])
+        .env("PATH", &effective_path)
+        .envs(launch_env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("启动 Pebrel 失败: {e}"))
+}
+
+#[cfg(target_os = "windows")]
+fn encode_powershell_command(script: &str) -> String {
+    use base64::Engine as _;
+    let utf16_bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    base64::engine::general_purpose::STANDARD.encode(utf16_bytes)
+}
+
+#[cfg(target_os = "windows")]
+fn build_pebrel_windows_direct_prompt(
+    shell: PebrelWindowsShell,
+    program_str: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    env_removals: &[&str],
+    exit_pipe_name: Option<&str>,
+    ps_program: &str,
+) -> String {
+    let mut ps_parts = vec![format!(
+        "$env:{CMD_TERMINAL_PROGRAM_VAR}={}",
+        ps_single_quote(program_str)
+    )];
+    let mut cleanup_vars = vec![format!("Env:{CMD_TERMINAL_PROGRAM_VAR}")];
+    for (k, v) in envs {
+        ps_parts.push(format!("$env:{k}={}", ps_single_quote(v)));
+        cleanup_vars.push(format!("Env:{k}"));
+    }
+    for key in env_removals {
+        ps_parts.push(format!(
+            "Remove-Item -ErrorAction SilentlyContinue Env:{key}"
+        ));
+    }
+    let body = format_powershell_terminal_command(args, exit_pipe_name);
+    let ps_script = format!(
+        "{}; try {{ {body} }} finally {{ Remove-Item -ErrorAction SilentlyContinue {} }}",
+        ps_parts.join("; "),
+        cleanup_vars.join(",")
+    );
+
+    match shell {
+        PebrelWindowsShell::PowerShell => ps_script,
+        PebrelWindowsShell::Cmd | PebrelWindowsShell::Posix => {
+            format!(
+                "{ps_program} -NoProfile -EncodedCommand {}",
+                encode_powershell_command(&ps_script)
+            )
+        }
+        PebrelWindowsShell::Wsl => {
+            format!(
+                "{ps_program}.exe -NoProfile -EncodedCommand {}",
+                encode_powershell_command(&ps_script)
+            )
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn launch_windows_pebrel_command(
+    program_str: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    env_removals: &[&str],
+    exit_pipe_name: Option<&str>,
+) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+
+    let effective_path = effective_path_string();
+    let pebrel_cli = find_windows_pebrel_cli(&effective_path)
+        .ok_or_else(|| "未找到 Pebrel，请确认已安装 Pebrel 或将其加入 PATH。".to_string())?;
+    let ps_program = windows_powershell_program(&effective_path);
+
+    if let Some(window_id) = pebrel_find_existing_window(&pebrel_cli) {
+        match pebrel_open_tab_in_existing_window(&pebrel_cli, window_id, None) {
+            Ok((win_id, pane_id)) => {
+                pebrel_wait_for_pane_ready(&pebrel_cli, win_id, pane_id);
+                let shell = detect_pebrel_windows_shell(&pebrel_cli, win_id, pane_id);
+                let prompt = build_pebrel_windows_direct_prompt(
+                    shell,
+                    program_str,
+                    args,
+                    envs,
+                    env_removals,
+                    exit_pipe_name,
+                    ps_program,
+                );
+                return pebrel_send_prompt(&pebrel_cli, win_id, pane_id, &prompt);
+            }
+            Err(err) => {
+                log::debug!("Pebrel 新建标签页失败，改为启动新窗口: {err}");
+            }
+        }
+    }
+
+    let ps_cmd = format_powershell_terminal_command(args, exit_pipe_name);
+    let mut command = Command::new(&pebrel_cli);
+    command
+        .args(["-e", ps_program, "-NoExit", "-Command", &ps_cmd])
+        .env("PATH", &effective_path)
+        .env(CMD_TERMINAL_PROGRAM_VAR, program_str)
+        .envs(envs.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for key in env_removals {
+        command.env_remove(key);
+    }
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("启动 Pebrel 失败: {e}"))
 }
 
 /// macOS: iTerm2
@@ -1720,6 +2398,7 @@ fn linux_terminal_candidates(preferred: Option<&str>) -> Vec<(String, Vec<&'stat
         ("alacritty", vec!["-e"]),
         ("kitty", vec!["-e"]),
         ("ghostty", vec!["-e"]),
+        ("pebrel", vec!["-e"]),
         // Fedora 41+ / Ubuntu 25.10+ 的默认终端（#2589）
         ("ptyxis", vec!["--"]),
         // GNOME Console
@@ -1759,6 +2438,14 @@ fn launch_linux_terminal(script_file: &std::path::Path) -> Result<(), String> {
     use std::process::Command;
 
     let preferred = crate::settings::get_preferred_terminal();
+    if preferred.as_deref() == Some("pebrel") {
+        match launch_unix_pebrel(script_file) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                log::warn!("首选终端 pebrel 启动失败，回退到其他终端: {err}");
+            }
+        }
+    }
     let terminals_to_try = linux_terminal_candidates(preferred.as_deref());
 
     let mut last_error = String::from("未找到可用的终端");
@@ -1860,6 +2547,7 @@ fn launch_windows_terminal(launch: &ProviderLaunch, cwd: Option<&Path>) -> Resul
             "Windows Terminal",
             &launch_env,
         ),
+        "pebrel" => launch_windows_pebrel(&bat_file, cwd, &launch_env),
         // "cmd" or default
         _ => run_windows_start_command_with_env(&["cmd", "/K", &bat_path], "cmd", &launch_env),
     };
@@ -2390,6 +3078,9 @@ fn launch_windows_terminal_command(
             let command = wt_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "Windows Terminal")
         }
+        "pebrel" => {
+            launch_windows_pebrel_command(&program_str, args, envs, env_removals, exit_pipe_name)
+        }
         _ => {
             let command = cmd_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "cmd")
@@ -2574,6 +3265,7 @@ fn launch_terminal_with_script(
             "kitty" => launch_macos_open_app("kitty", &script_file, false),
             "ghostty" => launch_macos_ghostty(&script_file),
             "otty" => launch_macos_otty(&script_file),
+            "pebrel" => launch_unix_pebrel(&script_file),
             "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
             "kaku" => launch_macos_open_app("Kaku", &script_file, true),
             _ => launch_macos_terminal_app(&script_file),
@@ -2602,6 +3294,14 @@ fn launch_terminal_with_script(
         write_private_script(&script_file, &script_content)?;
 
         let preferred = crate::settings::get_preferred_terminal();
+        if preferred.as_deref() == Some("pebrel") {
+            match launch_unix_pebrel(&script_file) {
+                Ok(()) => return Ok(()),
+                Err(err) => {
+                    log::warn!("首选终端 pebrel 启动失败，回退到其他终端: {err}");
+                }
+            }
+        }
         let terminals_to_try = linux_terminal_candidates(preferred.as_deref());
 
         let mut last_error = String::from("未找到可用的终端");
@@ -2654,6 +3354,7 @@ fn launch_terminal_with_script(
                 "PowerShell",
             ),
             "wt" => run_windows_start_command(&["wt", "cmd", "/K", &bat_path], "Windows Terminal"),
+            "pebrel" => launch_windows_pebrel(&bat_file, None, &[]),
             _ => run_windows_start_command(&["cmd", "/K", &bat_path], "cmd"),
         };
 
@@ -4331,5 +5032,164 @@ mod tests {
         assert!(key_launch.detail.is_some());
 
         crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[test]
+    fn pebrel_target_window_prefers_focused_and_falls_back_to_first() {
+        let with_focused = r#"{
+            "ok": true,
+            "result": {
+                "windows": [
+                    { "id": 1, "focused": false },
+                    { "id": 4, "focused": true }
+                ]
+            }
+        }"#;
+        assert_eq!(parse_pebrel_target_window(with_focused), Some(4));
+
+        let none_focused = r#"{
+            "ok": true,
+            "result": {
+                "windows": [
+                    { "id": 7, "focused": false },
+                    { "id": 9, "focused": false }
+                ]
+            }
+        }"#;
+        assert_eq!(parse_pebrel_target_window(none_focused), Some(7));
+
+        let empty = r#"{"ok": true, "result": {"windows": []}}"#;
+        assert_eq!(parse_pebrel_target_window(empty), None);
+
+        let failed = r#"{"ok": false, "error": {"code": "runtime_unavailable"}}"#;
+        assert_eq!(parse_pebrel_target_window(failed), None);
+        assert_eq!(parse_pebrel_target_window("not json"), None);
+    }
+
+    #[test]
+    fn pebrel_new_tab_orchestrate_spec_and_receipt_roundtrip() {
+        let spec_with_cwd =
+            build_pebrel_new_tab_orchestrate_spec(2, Some(Path::new(r"E:\my project")));
+        let parsed: serde_json::Value = serde_json::from_str(&spec_with_cwd).unwrap();
+        assert_eq!(parsed["on_error"], "stop");
+        assert_eq!(parsed["steps"][0]["id"], "tab");
+        assert_eq!(parsed["steps"][0]["op"], "new_tab");
+        assert_eq!(parsed["steps"][0]["window_id"], 2);
+        assert_eq!(parsed["steps"][0]["cwd"], r"E:\my project");
+        assert_eq!(parsed["steps"][1]["op"], "focus");
+        assert_eq!(parsed["steps"][1]["target"]["step"], "tab");
+        assert_eq!(parsed["steps"][1]["target"]["field"], "pane_id");
+
+        let spec_without_cwd = build_pebrel_new_tab_orchestrate_spec(3, None);
+        let parsed_no_cwd: serde_json::Value = serde_json::from_str(&spec_without_cwd).unwrap();
+        assert!(parsed_no_cwd["steps"][0].get("cwd").is_none());
+
+        let ok_receipt = r#"{
+            "ok": true,
+            "result": {
+                "ok": true,
+                "steps": [
+                    {
+                        "id": "tab",
+                        "op": "new_tab",
+                        "ok": true,
+                        "action": { "window_id": 2, "pane_id": 15, "state_change_seq": 1 }
+                    }
+                ]
+            }
+        }"#;
+        assert_eq!(parse_pebrel_new_tab_receipt(ok_receipt, 99), Ok((2, 15)));
+
+        let err_receipt = r#"{
+            "ok": false,
+            "error": { "code": "target_not_found", "message": "window 2 not found" }
+        }"#;
+        assert!(parse_pebrel_new_tab_receipt(err_receipt, 2).is_err());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn pebrel_windows_shell_classification_and_prompts() {
+        assert_eq!(
+            classify_pebrel_windows_shell("cmd.exe"),
+            PebrelWindowsShell::Cmd
+        );
+        assert_eq!(
+            classify_pebrel_windows_shell(r"C:\Program Files\PowerShell\7\pwsh.exe"),
+            PebrelWindowsShell::PowerShell
+        );
+        assert_eq!(
+            classify_pebrel_windows_shell("powershell.exe"),
+            PebrelWindowsShell::PowerShell
+        );
+        assert_eq!(
+            classify_pebrel_windows_shell("bash.exe"),
+            PebrelWindowsShell::Posix
+        );
+        assert_eq!(
+            classify_pebrel_windows_shell("wsl.exe"),
+            PebrelWindowsShell::Wsl
+        );
+
+        let procs_json = r#"{
+            "ok": true,
+            "result": {
+                "processes": [
+                    { "pid": 100, "executable": "pwsh.exe", "display_name": "pwsh", "depth": 0 },
+                    { "pid": 200, "executable": "claude.exe", "display_name": "claude", "depth": 1 }
+                ]
+            }
+        }"#;
+        assert_eq!(
+            parse_pebrel_windows_shell_from_procs(procs_json),
+            Some(PebrelWindowsShell::PowerShell)
+        );
+
+        let bat = r"C:\Users\o'neil\AppData\Local\Temp\cc_switch_launcher.bat";
+        assert_eq!(
+            build_pebrel_windows_bat_prompt(PebrelWindowsShell::Cmd, bat, &[]),
+            format!("call \"{bat}\"")
+        );
+        assert_eq!(
+            build_pebrel_windows_bat_prompt(
+                PebrelWindowsShell::Cmd,
+                bat,
+                &[("CC_SWITCH_INTERNAL_CWD", r"E:\中文目录")]
+            ),
+            format!("set \"CC_SWITCH_INTERNAL_CWD=E:\\中文目录\" & call \"{bat}\"")
+        );
+        assert_eq!(
+            build_pebrel_windows_bat_prompt(PebrelWindowsShell::PowerShell, bat, &[]),
+            r"& 'C:\Users\o''neil\AppData\Local\Temp\cc_switch_launcher.bat'"
+        );
+        let ps_with_env = build_pebrel_windows_bat_prompt(
+            PebrelWindowsShell::PowerShell,
+            bat,
+            &[("CC_SWITCH_INTERNAL_CWD", r"E:\it's\中文")],
+        );
+        assert!(ps_with_env.contains(r"$env:CC_SWITCH_INTERNAL_CWD='E:\it''s\中文'"));
+        assert!(ps_with_env
+            .contains("Remove-Item -ErrorAction SilentlyContinue Env:CC_SWITCH_INTERNAL_CWD"));
+
+        let posix_prompt = build_pebrel_windows_bat_prompt(PebrelWindowsShell::Posix, bat, &[]);
+        assert!(posix_prompt.starts_with("MSYS_NO_PATHCONV=1 cmd.exe /c "));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn pebrel_windows_cli_candidates_include_env_path_and_default_install_locations() {
+        let candidates = windows_pebrel_cli_candidates(
+            r"C:\Tools;D:\Bin",
+            Some(r"E:\Custom\pebrel.exe"),
+            Some(r"C:\Users\momo\AppData\Local"),
+            Some(r"C:\Program Files"),
+        );
+        assert_eq!(candidates[0], PathBuf::from(r"E:\Custom\pebrel.exe"));
+        assert!(candidates.contains(&PathBuf::from(r"C:\Tools\pebrel.exe")));
+        assert!(candidates.contains(&PathBuf::from(r"C:\Tools\pebrel.com")));
+        assert!(candidates.contains(&PathBuf::from(
+            r"C:\Users\momo\AppData\Local\Programs\Pebrel\pebrel.exe"
+        )));
+        assert!(candidates.contains(&PathBuf::from(r"C:\Program Files\Pebrel\pebrel.exe")));
     }
 }
