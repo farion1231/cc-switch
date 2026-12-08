@@ -19,13 +19,15 @@ function useResolvedAgyAccount(boundAccountId: string | null) {
   return { account };
 }
 
-/** Antigravity 官方卡副标题（账号邮箱 + 套餐），和 Claude / Codex 的绑号卡一样；未查到账号时回落默认副标题。 */
+/** Antigravity 官方卡副标题（优先显示备注，否则账号邮箱，后接套餐），和 Claude / Codex 的绑号卡一样；未查到账号时回落默认副标题。 */
 export function AgyOfficialSubtitle({
   boundAccountId,
+  manualNote,
   planSuffix,
   fallback,
 }: {
   boundAccountId: string | null;
+  manualNote?: string;
   planSuffix: ReactNode;
   fallback: ReactNode;
 }) {
@@ -35,10 +37,12 @@ export function AgyOfficialSubtitle({
     return fallback;
   }
 
+  const label = manualNote ?? account.login;
+
   return (
     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
-      <span className="min-w-0 truncate" title={account.login}>
-        {account.login}
+      <span className="min-w-0 truncate" title={label}>
+        {label}
       </span>
       {planSuffix}
     </div>
