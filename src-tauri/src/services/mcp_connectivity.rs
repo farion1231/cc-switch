@@ -164,7 +164,7 @@ async fn connect(
                     .any(|name| key.eq_ignore_ascii_case(name))
             });
             if !configures_proxy {
-                if let Some(url) = crate::proxy::http_client::get_current_proxy_url() {
+                if let Some(url) = crate::proxy::http_client::get_current_proxy_candidate() {
                     let set_by_config = |key: &str| {
                         std::env::var_os(key).is_some()
                             || spec.env.keys().any(|name| name.eq_ignore_ascii_case(key))

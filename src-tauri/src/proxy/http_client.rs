@@ -12,6 +12,7 @@ use std::time::Duration;
 /// 全局代理 URL、主客户端和辅助客户端缓存共享同一把锁。
 struct ProxyHttpState {
     proxy_url: Option<String>,
+    proxy_urls: Vec<String>,
     client: Option<Client>,
     generation: u64,
     no_redirect: Option<Client>,
@@ -20,6 +21,7 @@ struct ProxyHttpState {
 
 static PROXY_STATE: RwLock<ProxyHttpState> = RwLock::new(ProxyHttpState {
     proxy_url: None,
+    proxy_urls: Vec::new(),
     client: None,
     generation: 0,
     no_redirect: None,
@@ -127,9 +129,8 @@ pub fn init(proxy_url: Option<&str>) -> Result<(), String> {
 /// # Returns
 /// 验证成功返回 Ok(())，失败返回错误信息
 pub fn validate_proxy(proxy_url: Option<&str>) -> Result<(), String> {
-    let effective_url = proxy_url.filter(|s| !s.trim().is_empty());
-    // 只调用 build_client 来验证，但不应用
-    build_client(effective_url)?;
+    let candidates = parse_proxy_urls(proxy_url)?;
+    build_client(candidates.first().map(String::as_str))?;
     Ok(())
 }
 
@@ -141,14 +142,16 @@ pub fn validate_proxy(proxy_url: Option<&str>) -> Result<(), String> {
 /// # Arguments
 /// * `proxy_url` - 代理 URL，None 或空字符串表示直连
 pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
+    let proxy_urls = parse_proxy_urls(proxy_url)?;
     let effective_url = proxy_url.filter(|s| !s.trim().is_empty());
-    let client = build_client(effective_url)?;
+    let client = build_client(proxy_urls.first().map(String::as_str))?;
     let mut state = PROXY_STATE.write().map_err(|e| {
         log::error!("[GlobalProxy] [GP-001] Failed to acquire write lock: {e}");
         "Failed to update proxy: lock poisoned".to_string()
     })?;
     let next = ProxyHttpState {
         proxy_url: effective_url.map(str::to_owned),
+        proxy_urls,
         client: Some(client),
         generation: state.generation.wrapping_add(1),
         no_redirect: None,
@@ -247,14 +250,20 @@ pub fn get_for_url(url: &str) -> Client {
 
 /// 从同一份配置读取转发所需的代理 URL 和客户端。本机地址使用直连客户端。
 pub(crate) fn upstream_for_url(url: &str) -> (Option<String>, Client) {
+    let (proxy_urls, client) = upstream_candidates_for_url(url);
+    (proxy_urls.into_iter().next(), client)
+}
+
+/// Return all configured explicit proxy candidates in their configured order.
+pub(crate) fn upstream_candidates_for_url(url: &str) -> (Vec<String>, Client) {
     if is_loopback_url(url) {
-        return (None, direct_client());
+        return (Vec::new(), direct_client());
     }
     PROXY_STATE
         .read()
         .ok()
-        .and_then(|state| Some((state.proxy_url.clone(), state.client.clone()?)))
-        .unwrap_or_else(|| (None, fallback_client()))
+        .and_then(|state| Some((state.proxy_urls.clone(), state.client.clone()?)))
+        .unwrap_or_else(|| (Vec::new(), fallback_client()))
 }
 
 fn direct_client() -> Client {
@@ -305,6 +314,65 @@ pub fn get_current_proxy_url() -> Option<String> {
         .and_then(|state| state.proxy_url.clone())
 }
 
+/// Return the first proxy candidate for child processes that accept one URL.
+pub fn get_current_proxy_candidate() -> Option<String> {
+    PROXY_STATE
+        .read()
+        .ok()
+        .and_then(|state| state.proxy_urls.first().cloned())
+}
+
+pub(crate) fn client_for_proxy(proxy_url: &str) -> Result<Client, String> {
+    build_client(Some(proxy_url))
+}
+
+/// Split a proxy setting into ordered candidates and validate each URL.
+pub fn parse_proxy_urls(proxy_url: Option<&str>) -> Result<Vec<String>, String> {
+    let Some(value) = proxy_url.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let candidates = value
+        .split(';')
+        .map(str::trim)
+        .filter(|candidate| !candidate.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        return Err("Proxy URL is empty".to_string());
+    }
+    for candidate in &candidates {
+        build_client(Some(candidate))?;
+    }
+    Ok(candidates)
+}
+
+#[cfg(test)]
+mod proxy_url_list_tests {
+    use super::parse_proxy_urls;
+
+    #[test]
+    fn parses_ordered_proxy_urls_and_ignores_empty_entries() {
+        assert_eq!(
+            parse_proxy_urls(Some(" http://127.0.0.1:7890 ; ; socks5://127.0.0.1:1080; ",))
+                .unwrap(),
+            ["http://127.0.0.1:7890", "socks5://127.0.0.1:1080"]
+        );
+    }
+
+    #[test]
+    fn rejects_the_list_when_any_candidate_is_invalid() {
+        assert!(
+            parse_proxy_urls(Some("http://127.0.0.1:7890; invalid://127.0.0.1:1080",)).is_err()
+        );
+    }
+
+    #[test]
+    fn empty_value_stays_direct() {
+        assert!(parse_proxy_urls(None).unwrap().is_empty());
+        assert!(parse_proxy_urls(Some(" ; ; ")).is_err());
+    }
+}
+
 /// 两种客户端共用的参数
 fn base_builder() -> reqwest::ClientBuilder {
     Client::builder()
@@ -350,7 +418,7 @@ fn get_or_init_secondary(slot: SecondarySlot) -> Result<Client, String> {
             if let Some(client) = cached {
                 return Ok(client.clone());
             }
-            (state.generation, state.proxy_url.clone())
+            (state.generation, state.proxy_urls.first().cloned())
         };
 
         let client = match slot {
@@ -423,7 +491,7 @@ pub(crate) fn build_for_url(builder: reqwest::ClientBuilder, url: &str) -> Resul
             .build()
             .map_err(|e| format!("Failed to build HTTP client: {e}"));
     }
-    build_client_from(builder, get_current_proxy_url().as_deref())
+    build_client_from(builder, get_current_proxy_candidate().as_deref())
 }
 
 /// 不跟随重定向、按目标地址选代理的客户端：本机地址直连，其余同 [`no_redirect`]。
@@ -526,6 +594,15 @@ fn proxy_points_to_loopback(value: &str) -> bool {
 
 /// 隐藏 URL 中的敏感信息（用于日志）
 pub fn mask_url(url: &str) -> String {
+    if url.contains(';') {
+        return url
+            .split(';')
+            .map(str::trim)
+            .filter(|candidate| !candidate.is_empty())
+            .map(mask_url)
+            .collect::<Vec<_>>()
+            .join("; ");
+    }
     if let Ok(parsed) = url::Url::parse(url) {
         // 隐藏用户名和密码，保留 scheme、host 和端口
         let host = parsed.host_str().unwrap_or("?");

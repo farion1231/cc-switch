@@ -232,7 +232,7 @@ pub async fn launch_session_terminal(
     }
     let command = with_resume_proxy(
         &command,
-        crate::proxy::http_client::get_current_proxy_url().as_deref(),
+        crate::proxy::http_client::get_current_proxy_candidate().as_deref(),
     );
     let cwd = cwd.clone();
     let custom_config = custom_config.clone();

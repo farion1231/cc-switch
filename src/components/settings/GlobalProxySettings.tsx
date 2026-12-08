@@ -25,6 +25,9 @@ function extractAuth(url: string): {
   password: string;
 } {
   if (!url.trim()) return { baseUrl: "", username: "", password: "" };
+  if (url.includes(";")) {
+    return { baseUrl: url, username: "", password: "" };
+  }
 
   try {
     const parsed = new URL(url);
@@ -47,6 +50,14 @@ function mergeAuth(
 ): string {
   if (!baseUrl.trim()) return "";
   if (!username.trim()) return baseUrl;
+
+  if (baseUrl.includes(";")) {
+    return baseUrl
+      .split(";")
+      .map((candidate) => mergeAuth(candidate.trim(), username, password))
+      .filter(Boolean)
+      .join("; ");
+  }
 
   try {
     const parsed = new URL(baseUrl);
@@ -156,7 +167,7 @@ export function GlobalProxySettings() {
       {/* 代理地址输入框和按钮 */}
       <div className="flex gap-2">
         <Input
-          placeholder="http://127.0.0.1:7890 / socks5://127.0.0.1:1080"
+          placeholder="http://127.0.0.1:7890; socks5://127.0.0.1:1080"
           value={url}
           onChange={(e) => {
             setUrl(e.target.value);

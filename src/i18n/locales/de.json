@@ -1235,7 +1235,7 @@
     "saving": "Wird gespeichert …",
     "globalProxy": {
       "label": "Globaler Proxy",
-      "hint": "Alle Anfragen über den Proxy leiten (API, Skills-Download usw.). Ist das lokale Routing aktiviert, läuft auch der App-Verkehr über diesen Proxy. Leer lassen für eine direkte Verbindung.",
+      "hint": "Mehrere Proxy-URLs mit Semikolons trennen. Über das CC-Switch-Routing weitergeleitete Anfragen versuchen bei einem Verbindungsfehler die nächste URL. Gestartete externe CLIs verwenden nur die erste URL. Leer lassen für eine direkte Verbindung.",
       "username": "Benutzername (optional)",
       "password": "Passwort (optional)",
       "test": "Verbindung testen",

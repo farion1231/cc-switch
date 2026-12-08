@@ -53,14 +53,14 @@ impl RequestForwarder {
             .map(|at| at.saturating_duration_since(started))
             .unwrap_or(timeout);
 
-        // 获取全局代理 URL（上游是本机地址时直连，不送进代理）
-        let (upstream_proxy_url, client) = crate::proxy::http_client::upstream_for_url(url);
-
+        // 获取全局代理候选列表（上游是本机地址时直连，不送进代理）。
+        let (upstream_proxy_urls, configured_client) =
+            crate::proxy::http_client::upstream_candidates_for_url(url);
         // SOCKS5 代理不支持 CONNECT 隧道，需要用 reqwest
-        let is_socks_proxy = upstream_proxy_url
-            .as_deref()
-            .map(|u| u.starts_with("socks5"))
-            .unwrap_or(false);
+        let is_socks_proxy = upstream_proxy_urls
+            .iter()
+            .any(|url| url.starts_with("socks5"));
+        let has_explicit_proxy_candidates = !upstream_proxy_urls.is_empty();
 
         // 发送请求
         Ok(if is_socks_proxy || !preserve_exact_header_case {
@@ -74,9 +74,20 @@ impl RequestForwarder {
             // 构建时解析一次：系统代理在运行期退出或换端口后，全局客户端还往旧端口连、
             // 立刻被拒。连接被拒就换一个按当前系统代理状态新建的候选客户端再试一次，重试
             // 成功才替换全局客户端；重试也被拒说明与系统代理无关，别的上游的连接池不受影响。
-            let mut client = client;
-            // 重试用的是候选客户端时，记下它新建时看到的全局代际，成功后据此判断能否替换全局客户端
+            // 重试用的是候选客户端时，记下它新建时看到的全局代际，成功后据此判断能否替换全局客户端。
             let mut candidate_generation = None;
+            let mut last_error = None;
+            let proxy_candidates = if has_explicit_proxy_candidates {
+                upstream_proxy_urls
+                    .iter()
+                    .cloned()
+                    .map(Some)
+                    .collect::<Vec<_>>()
+            } else {
+                vec![None]
+            };
+            let mut client = configured_client;
+            let mut candidate_index = 0usize;
             let response = loop {
                 let mut request = client.request(method.clone(), url);
                 if request_is_streaming {
@@ -111,12 +122,27 @@ impl RequestForwarder {
                         )));
                     }
                     Err(SendError::Transport(error)) => {
+                        let retryable_proxy_failure = error.is_connect();
+                        let retry_system_proxy = is_stale_system_proxy_refusal(&error, url);
+                        last_error = Some(map_reqwest_send_error(error));
+                        if has_explicit_proxy_candidates {
+                            if !retryable_proxy_failure {
+                                break Err(last_error.take().expect("transport error is recorded"));
+                            }
+                            candidate_index += 1;
+                            if let Some(Some(next_proxy)) = proxy_candidates.get(candidate_index) {
+                                client = crate::proxy::http_client::client_for_proxy(next_proxy)
+                                    .map_err(ProxyError::ForwardFailed)?;
+                                continue;
+                            }
+                            break Err(last_error.take().expect("transport error is recorded"));
+                        }
                         // 截止时间已过就不再重试，保留原始连接错误
                         let deadline_passed =
                             effective_deadline.is_some_and(|at| at <= tokio::time::Instant::now());
                         let candidate = if candidate_generation.is_none()
                             && !deadline_passed
-                            && is_stale_system_proxy_refusal(&error, url)
+                            && retry_system_proxy
                         {
                             crate::proxy::http_client::system_proxy_candidate()
                         } else {
@@ -127,7 +153,9 @@ impl RequestForwarder {
                                 client = fresh;
                                 candidate_generation = Some(seen_generation);
                             }
-                            None => break Err(map_reqwest_send_error(error)),
+                            None => {
+                                break Err(last_error.take().expect("transport error is recorded"))
+                            }
                         }
                     }
                 }
@@ -143,26 +171,98 @@ impl RequestForwarder {
             let uri: http::Uri = url.parse().map_err(|e| {
                 ProxyError::ForwardFailed(format!("Invalid upstream URL ({target_for_log}): {e}"))
             })?;
-            let send = crate::proxy::hyper_client::send_request(
-                uri,
-                target_for_log,
-                method.clone(),
-                headers,
-                extensions.clone(),
-                body_bytes,
-                send_timeout,
-                upstream_proxy_url.as_deref(),
-            );
-            if let Some(deadline) = effective_deadline {
-                tokio::time::timeout_at(deadline, send)
-                    .await
-                    .map_err(|_| {
-                        ProxyError::Timeout("Upstream response header deadline elapsed".into())
-                    })??
+            let candidates = if has_explicit_proxy_candidates {
+                upstream_proxy_urls
+                    .iter()
+                    .map(|url| Some(url.as_str()))
+                    .collect::<Vec<_>>()
             } else {
-                send.await?
-            }
+                vec![None]
+            };
+            let mut last_error = None;
+            let mut candidate_index = 0usize;
+            let result = loop {
+                let Some(proxy_url) = candidates.get(candidate_index) else {
+                    break Err(ProxyError::ForwardFailed(
+                        "No proxy candidate available".into(),
+                    ));
+                };
+                let remaining = effective_deadline
+                    .map(|deadline| deadline.saturating_duration_since(tokio::time::Instant::now()))
+                    .unwrap_or(send_timeout);
+                let send = crate::proxy::hyper_client::send_request(
+                    uri.clone(),
+                    target_for_log,
+                    method.clone(),
+                    headers.clone(),
+                    extensions.clone(),
+                    body_bytes.clone(),
+                    remaining,
+                    *proxy_url,
+                );
+                let result = if let Some(deadline) = effective_deadline {
+                    tokio::time::timeout_at(deadline, send).await.map_err(|_| {
+                        ProxyError::Timeout("Upstream response header deadline elapsed".into())
+                    })?
+                } else {
+                    send.await
+                };
+                match result {
+                    Ok(response) => break Ok(response),
+                    Err(error) => {
+                        if !is_retryable_proxy_connect_error(&error) {
+                            break Err(error);
+                        }
+                        last_error = Some(error);
+                        if candidates.len() == 1 {
+                            break Err(last_error.take().expect("proxy error is recorded"));
+                        }
+                        candidate_index += 1;
+                    }
+                }
+            };
+            result?
         })
+    }
+}
+
+fn is_retryable_proxy_connect_error(error: &ProxyError) -> bool {
+    match error {
+        ProxyError::ForwardFailed(message) => {
+            let message = message.to_ascii_lowercase();
+            message.contains("proxy tcp connect failed")
+                || message.contains("proxy tls handshake failed")
+                || message.contains("proxy connect rejected")
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod proxy_connect_fallback_tests {
+    use super::is_retryable_proxy_connect_error;
+    use crate::proxy::ProxyError;
+
+    #[test]
+    fn retries_only_errors_from_connecting_to_the_explicit_proxy() {
+        for message in [
+            "Proxy TCP connect failed: connection refused",
+            "Proxy TLS handshake failed: invalid certificate",
+            "Proxy CONNECT rejected: HTTP/1.1 403 Forbidden",
+        ] {
+            assert!(is_retryable_proxy_connect_error(
+                &ProxyError::ForwardFailed(message.into())
+            ));
+        }
+
+        for error in [
+            ProxyError::ForwardFailed("TLS handshake failed with upstream".into()),
+            ProxyError::ForwardFailed("Failed to read response body".into()),
+            ProxyError::Timeout("upstream request timed out".into()),
+            ProxyError::AuthError("Proxy authentication required".into()),
+        ] {
+            assert!(!is_retryable_proxy_connect_error(&error));
+        }
     }
 }
 
