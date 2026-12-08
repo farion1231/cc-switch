@@ -250,14 +250,8 @@ pub async fn open_provider_terminal(
 
     let mut launch = match app_type {
         AppType::Agy => {
-            if !(cfg!(target_os = "linux") && agyUseCurrentLogin == Some(true)) {
-                crate::services::provider::agy_direct::switch_to_bound_account(
-                    &agy_accounts.0,
-                    provider,
-                )
-                .await?;
-            }
-            agy_terminal_launch(provider)?
+            let keep_login = cfg!(target_os = "linux") && agyUseCurrentLogin == Some(true);
+            agy_launch_with_login(&agy_accounts.0, provider, keep_login).await?
         }
         AppType::Copilot => {
             let account = copilot_bound_account(&copilot_auth, provider).await?;
@@ -782,6 +776,20 @@ fn agy_terminal_launch(provider: &crate::provider::Provider) -> Result<ProviderL
         cleanup: Vec::new(),
         proxy_env: Vec::new(),
     })
+}
+
+/// 「打开终端」用：先生成启动参数，再把 agy 的全局登录换成卡上绑定的账号。网关在用时
+/// 前一步就报错，登录保持原样。`keep_login` 为真时不换登录。
+async fn agy_launch_with_login(
+    accounts: &crate::services::agy_account::AgyAccountManager,
+    provider: &crate::provider::Provider,
+    keep_login: bool,
+) -> Result<ProviderLaunch, String> {
+    let launch = agy_terminal_launch(provider)?;
+    if !keep_login {
+        crate::services::provider::agy_direct::switch_to_bound_account(accounts, provider).await?;
+    }
+    Ok(launch)
 }
 
 /// 把设置里的全局代理交给终端里启动的这一个客户端（#10119）。
@@ -4331,5 +4339,97 @@ mod tests {
         assert!(key_launch.detail.is_some());
 
         crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn agy_terminal_keeps_the_login_when_the_gateway_is_active() {
+        use crate::error::AppError;
+        use crate::provider::{AuthBinding, AuthBindingSource, ProviderMeta};
+        use crate::services::agy_account::{
+            keychain::{encode, AgyLoginStore},
+            AgyAccountManager,
+        };
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        use std::sync::{Arc, Mutex};
+
+        struct StubLogin(Mutex<Option<String>>);
+        impl AgyLoginStore for StubLogin {
+            fn read(&self) -> Result<Option<String>, AppError> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn write(&self, value: &str) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = Some(value.to_string());
+                Ok(())
+            }
+            fn delete(&self) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = None;
+                Ok(())
+            }
+        }
+        let credential = |sub: &str| {
+            let claims = serde_json::json!({"sub": sub, "email": format!("{sub}@example.com")});
+            let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+            encode(&serde_json::json!({
+                "token": {
+                    "access_token": format!("access-{sub}"),
+                    "token_type": "Bearer",
+                    "refresh_token": format!("refresh-{sub}"),
+                    "expiry": "2099-01-01T00:00:00Z",
+                    "expires_in": 3599
+                },
+                "auth_method": "consumer",
+                "id_token": format!("e30.{payload}.sig")
+            }))
+            .unwrap()
+        };
+
+        let _home = crate::test_support::TestHome::new();
+        let store_dir = tempfile::tempdir().unwrap();
+        let login = Arc::new(StubLogin(Mutex::new(Some(credential("bob")))));
+        let accounts =
+            AgyAccountManager::with_login_store(store_dir.path().to_path_buf(), login.clone());
+        let bob = accounts.import_current().await.unwrap().id;
+        login.write(&credential("alice")).unwrap();
+        let alice = accounts.import_current().await.unwrap().id;
+        let before = login.read().unwrap();
+
+        let mut card = crate::provider::Provider::with_id(
+            "login".into(),
+            "Google".into(),
+            serde_json::json!({"env":{},"config":{}}),
+            None,
+        );
+        card.category = Some("official".into());
+        card.meta = Some(ProviderMeta {
+            auth_binding: Some(AuthBinding {
+                source: AuthBindingSource::ManagedAccount,
+                auth_provider: Some("agy_oauth".into()),
+                account_id: Some(bob.clone()),
+            }),
+            ..Default::default()
+        });
+
+        let gateway = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(gateway.parent().unwrap()).unwrap();
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":true}}"#).unwrap();
+        let expected: String = crate::services::provider::agy_direct::terminal_launch(&card)
+            .unwrap_err()
+            .into();
+        let error = agy_launch_with_login(&accounts, &card, false)
+            .await
+            .err()
+            .expect("an active gateway must block the official card");
+        assert_eq!(error, expected);
+        assert_eq!(login.read().unwrap(), before);
+        assert_eq!(accounts.current_account_id().await, Some(alice.clone()));
+
+        // 网关关掉后照常换登录；选了沿用当前登录则不换。
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":false}}"#).unwrap();
+        assert!(agy_launch_with_login(&accounts, &card, true).await.is_ok());
+        assert_eq!(accounts.current_account_id().await, Some(alice));
+        assert!(agy_launch_with_login(&accounts, &card, false).await.is_ok());
+        assert_eq!(accounts.current_account_id().await, Some(bob));
     }
 }
