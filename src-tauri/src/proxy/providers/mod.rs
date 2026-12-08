@@ -36,6 +36,7 @@ pub(crate) mod responses_late_arguments;
 pub mod streaming;
 pub mod streaming_codex_anthropic;
 pub mod streaming_codex_chat;
+pub mod streaming_codex_gemini;
 pub mod streaming_gemini;
 pub mod streaming_responses;
 pub mod transform;
@@ -43,6 +44,7 @@ pub mod transform_codex_anthropic;
 pub mod transform_codex_chat;
 pub mod transform_codex_chat_gemini_schema;
 pub mod transform_codex_chat_moonshot_schema;
+pub mod transform_codex_gemini;
 pub mod transform_codex_responses_kimi_history;
 pub mod transform_codex_responses_namespace;
 pub mod transform_codex_responses_reorder;
@@ -98,8 +100,8 @@ pub use codex::{
     provider_needs_responses_late_arguments_repair, provider_needs_responses_namespace_flatten,
     provider_needs_xai_responses_sanitize, resolve_codex_catalog_tool_profile,
     resolve_codex_chat_reasoning_config, should_convert_codex_responses_to_anthropic,
-    should_convert_codex_responses_to_chat, strip_codex_hosted_web_search,
-    strip_codex_openai_only_request_fields,
+    should_convert_codex_responses_to_chat, should_convert_codex_responses_to_gemini_native,
+    strip_codex_hosted_web_search, strip_codex_openai_only_request_fields,
 };
 pub use gemini::GeminiAdapter;
 
