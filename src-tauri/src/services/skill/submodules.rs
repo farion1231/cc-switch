@@ -721,9 +721,16 @@ mod tests {
         let test_home = crate::test_support::TestHome::new();
         let modules = "[submodule \"skills/child\"]\n path = skills/child\n url = ../child.git\n";
         let parent = archive_with_links(
-            &[("catalog/.gitmodules", modules)],
+            &[
+                ("catalog/.gitmodules", modules),
+                ("catalog/docs/template.md", "# Shared template"),
+            ],
             &["catalog/skills/child/"],
             &[
+                ("catalog/a/SKILL.md", "../b/SKILL.md"),
+                ("catalog/b/SKILL.md", "../docs/template.md"),
+                ("catalog/cycle-a/SKILL.md", "../cycle-b/SKILL.md"),
+                ("catalog/cycle-b/SKILL.md", "../cycle-a/SKILL.md"),
                 ("catalog/skills/local/SKILL.md", "../child/local.md"),
                 (
                     "catalog/skills/local/scripts/helper.txt",
@@ -812,7 +819,7 @@ mod tests {
             .iter()
             .map(|skill| skill.name.as_str())
             .collect();
-        assert_eq!(names, HashSet::from(["child", "local"]));
+        assert_eq!(names, HashSet::from(["a", "b", "child", "local"]));
         let child_skill = result
             .skills
             .iter()
@@ -843,6 +850,12 @@ mod tests {
 
         let (snapshot, branch, _) = service.download_repo_bounded(&repo()).await.unwrap();
         assert_eq!(branch, "main");
+        assert_eq!(
+            fs::read_to_string(snapshot.path().join("a/SKILL.md")).unwrap(),
+            "# Shared template"
+        );
+        assert!(!snapshot.path().join("cycle-a/SKILL.md").exists());
+        assert!(!snapshot.path().join("cycle-b/SKILL.md").exists());
         let source =
             SkillService::resolve_skill_source_dir(snapshot.path(), &child_skill.directory)
                 .unwrap();

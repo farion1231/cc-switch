@@ -322,76 +322,101 @@ impl SkillService {
             .canonicalize()
             .unwrap_or_else(|_| base_dir.to_path_buf());
 
-        for (link_path, target) in symlinks {
-            // 计算 symlink 的父目录，然后拼接目标的相对路径
-            let parent = link_path.parent().unwrap_or(base_dir);
-            let resolved = parent.join(target);
-
-            // 规范化路径（解析 .. 等）
-            let resolved = match resolved.canonicalize() {
-                Ok(p) => p,
-                Err(_) => {
-                    log::warn!(
-                        "Symlink 目标不存在，跳过: {} -> {}",
-                        link_path.display(),
-                        target
-                    );
-                    continue;
+        // A target may itself be an archive link listed later in the ZIP. Retry
+        // only missing targets. Stop on a cycle or dangling link (no progress),
+        // and bound filesystem work for long chains in reverse order.
+        const MAX_LINK_PASSES: usize = 40;
+        let mut pending: Vec<_> = symlinks.iter().collect();
+        for _ in 0..MAX_LINK_PASSES {
+            let previous_count = pending.len();
+            let mut retry = Vec::new();
+            for link in pending {
+                let (link_path, target) = link;
+                let parent = link_path.parent().unwrap_or(base_dir);
+                match parent.join(target).canonicalize() {
+                    Ok(resolved) => Self::copy_archive_link(
+                        base_dir,
+                        &canonical_base,
+                        link_path,
+                        &resolved,
+                        total_bytes,
+                    )?,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        retry.push(link);
+                    }
+                    Err(err) => log::warn!("Skipping archive link {}: {err}", link_path.display()),
                 }
-            };
-
-            // 安全检查一：确保目标在 base_dir 内（防止路径穿越）
-            if !resolved.starts_with(&canonical_base) {
-                log::warn!(
-                    "Symlink 目标超出仓库范围，跳过: {} -> {}",
-                    link_path.display(),
-                    resolved.display()
-                );
-                continue;
             }
-
-            // 安全检查二：目标不能包含 link 自身。上面那条防的是「跑出 base」，
-            // 防不住「套进自己」——`dir/link -> ..` 解析后正是 base 本身，完全
-            // 合规，随后递归复制会把归档根复制进自己的子目录；每递归一层都重新
-            // 看到刚落盘的副本，目录树逐层膨胀直到 PATH_MAX 才失败。
-            //
-            // 比较必须在**规范形式**上做：`enclosed_name()` 不规范化路径，只保证
-            // 净深度非负，所以 link_path 里可能带着未消解的 `..`（`e/../d/self`）。
-            // 拿它按字面跟 canonicalize 过的 resolved 比组件，第一段就会错开
-            // （`e` vs `d`），检查形同虚设。link_path 自身此刻尚未落盘，但它的父
-            // 目录一定存在——`resolved` 能 canonicalize 成功就蕴含了这一点。
-            let canonical_link = match parent.canonicalize() {
-                Ok(canonical_parent) => match link_path.file_name() {
-                    Some(name) => canonical_parent.join(name),
-                    None => canonical_parent,
-                },
-                // 父目录都不存在时退回字面形式：此时 resolved 多半也解析不出来，
-                // 上面就已经 continue 了；留着只是不让守卫在意外形状上 panic。
-                Err(_) => match link_path.strip_prefix(base_dir) {
-                    Ok(relative) => canonical_base.join(relative),
-                    Err(_) => link_path.clone(),
-                },
-            };
-            if canonical_link.starts_with(&resolved) {
-                log::warn!(
-                    "Symlink 目标包含链接自身，跳过（会导致递归自复制）: {} -> {}",
-                    link_path.display(),
-                    resolved.display()
-                );
-                continue;
+            pending = retry;
+            if pending.is_empty() || pending.len() == previous_count {
+                break;
             }
+        }
+        if !pending.is_empty() {
+            log::warn!("Skipping {} unresolved archive links", pending.len());
+        }
+        Ok(())
+    }
 
-            // 复制目标内容到 symlink 位置。必须与解压循环共用同一个字节预算：
-            // 物化走的是这条独立路径，不计费的话「一个大文件 + N 个指向它的
-            // symlink」能写下 N 倍字节，而 MAX_ARCHIVE_TOTAL_BYTES 全程显示合规。
-            if resolved.is_dir() {
-                Self::copy_dir_within_budget(&resolved, link_path, total_bytes)?;
-            } else if resolved.is_file() {
-                if let Some(parent) = link_path.parent() {
-                    Self::create_dir_all_within_budget(parent, total_bytes)?;
-                }
-                Self::copy_file_within_budget(&resolved, link_path, total_bytes)?;
+    fn copy_archive_link(
+        base_dir: &Path,
+        canonical_base: &Path,
+        link_path: &Path,
+        resolved: &Path,
+        total_bytes: &mut u64,
+    ) -> Result<()> {
+        let parent = link_path.parent().unwrap_or(base_dir);
+        // 安全检查一：确保目标在 base_dir 内（防止路径穿越）
+        if !resolved.starts_with(canonical_base) {
+            log::warn!(
+                "Symlink 目标超出仓库范围，跳过: {} -> {}",
+                link_path.display(),
+                resolved.display()
+            );
+            return Ok(());
+        }
+
+        // 安全检查二：目标不能包含 link 自身。上面那条防的是「跑出 base」，
+        // 防不住「套进自己」——`dir/link -> ..` 解析后正是 base 本身，完全
+        // 合规，随后递归复制会把归档根复制进自己的子目录；每递归一层都重新
+        // 看到刚落盘的副本，目录树逐层膨胀直到 PATH_MAX 才失败。
+        //
+        // 比较必须在**规范形式**上做：`enclosed_name()` 不规范化路径，只保证
+        // 净深度非负，所以 link_path 里可能带着未消解的 `..`（`e/../d/self`）。
+        // 拿它按字面跟 canonicalize 过的 resolved 比组件，第一段就会错开
+        // （`e` vs `d`），检查形同虚设。link_path 自身此刻尚未落盘，但它的父
+        // 目录一定存在——`resolved` 能 canonicalize 成功就蕴含了这一点。
+        let canonical_link = match parent.canonicalize() {
+            Ok(canonical_parent) => match link_path.file_name() {
+                Some(name) => canonical_parent.join(name),
+                None => canonical_parent,
+            },
+            // 父目录都不存在时退回字面形式：此时 resolved 多半也解析不出来，
+            // 上面就已经 continue 了；留着只是不让守卫在意外形状上 panic。
+            Err(_) => match link_path.strip_prefix(base_dir) {
+                Ok(relative) => canonical_base.join(relative),
+                Err(_) => link_path.to_path_buf(),
+            },
+        };
+        if canonical_link.starts_with(resolved) {
+            log::warn!(
+                "Symlink 目标包含链接自身，跳过（会导致递归自复制）: {} -> {}",
+                link_path.display(),
+                resolved.display()
+            );
+            return Ok(());
+        }
+
+        // 复制目标内容到 symlink 位置。必须与解压循环共用同一个字节预算：
+        // 物化走的是这条独立路径，不计费的话「一个大文件 + N 个指向它的
+        // symlink」能写下 N 倍字节，而 MAX_ARCHIVE_TOTAL_BYTES 全程显示合规。
+        if resolved.is_dir() {
+            Self::copy_dir_within_budget(resolved, link_path, total_bytes)?;
+        } else if resolved.is_file() {
+            if let Some(parent) = link_path.parent() {
+                Self::create_dir_all_within_budget(parent, total_bytes)?;
             }
+            Self::copy_file_within_budget(resolved, link_path, total_bytes)?;
         }
         Ok(())
     }
