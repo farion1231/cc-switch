@@ -1585,7 +1585,45 @@ pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) 
     if default_install(installs).is_some_and(is_unmanaged_native_install) {
         return UpdateCommand::Unmanaged;
     }
-    UpdateCommand::Static(static_fallback_command(tool))
+    UpdateCommand::Static(static_update_fallback_command(tool, installs))
+}
+
+/// 静态升级兜底命令：锚定失败时使用（例如 Windows 上 npm 全局 prefix 目录里没有
+/// 同级 `npm.cmd`，`package_manager_anchored_command_from_paths` 会返回 None）。
+///
+/// OpenCode 1.x（`opencode-ai`）与 2.x（`@opencode/cli`）并行发布、共用 `opencode`
+/// 命令名。静态兜底若一律装 1.x，2.x 用户点升级时 npm 会因 bin 冲突直接 EEXIST
+/// 失败（pnpm 则会静默顶掉 2.x 入口）。因此这里按已枚举到的默认安装识别 2.x，
+/// 改用 `@opencode/cli`；其余工具或 1.x 维持原有静态命令，不改变既有行为。
+fn static_update_fallback_command(tool: &str, installs: &[ToolInstallation]) -> String {
+    if tool == "opencode" {
+        if let Some(inst) = default_install(installs) {
+            let real = inst.real.to_string_lossy();
+            let is_v2 = inst.version.as_deref().is_some_and(is_opencode_v2_version)
+                || npm_package_for_install(tool, &inst.path, &real)
+                    .is_some_and(|pkg| pkg.name == OPENCODE_V2_NPM.name);
+            if is_v2 {
+                let npm = format!(
+                    "npm i -g {}@latest{}",
+                    OPENCODE_V2_NPM.name, OPENCODE_V2_NPM.install_args
+                );
+                #[cfg(target_os = "windows")]
+                {
+                    return npm;
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    return match bare_official_update_command(tool) {
+                        Some(update) => {
+                            chain_update_commands(update, npm, LifecycleCommandShell::Posix)
+                        }
+                        None => npm,
+                    };
+                }
+            }
+        }
+    }
+    static_fallback_command(tool)
 }
 
 /// 只认「原生可执行文件 + 真身不在 `node_modules` 里」。npm 全局包的真身都在
@@ -1821,6 +1859,206 @@ mod tests {
                 ]
             ),
             UpdateCommand::Unmanaged
+        );
+    }
+
+    fn opencode_install(
+        path: std::path::PathBuf,
+        real: std::path::PathBuf,
+        version: Option<&str>,
+    ) -> ToolInstallation {
+        ToolInstallation {
+            path: path.to_string_lossy().into_owned(),
+            version: version.map(str::to_string),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "system".to_string(),
+            is_path_default: true,
+            real,
+        }
+    }
+
+    /// 期望的 OpenCode 2.x 静态兜底命令（与平台分支保持一致）。
+    fn expected_opencode_v2_command() -> String {
+        let npm = format!(
+            "npm i -g {}@latest{}",
+            OPENCODE_V2_NPM.name, OPENCODE_V2_NPM.install_args
+        );
+        #[cfg(target_os = "windows")]
+        {
+            npm
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            format!("opencode upgrade || {npm}")
+        }
+    }
+
+    fn write_test_file(path: &std::path::Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+
+    #[test]
+    fn opencode_v2_static_update_fallback_uses_v2_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir
+            .path()
+            .join("node_modules")
+            .join("@opencode")
+            .join("cli")
+            .join("bin")
+            .join("opencode");
+        write_test_file(&real);
+        let inst = opencode_install(dir.path().join("opencode"), real, Some("2.4.5"));
+
+        assert_eq!(
+            static_update_fallback_command("opencode", &[inst]),
+            expected_opencode_v2_command()
+        );
+    }
+
+    #[test]
+    fn opencode_v2_detected_by_version_only() {
+        let dir = tempfile::tempdir().unwrap();
+        // real path 不在 node_modules 里，只有版本号能说明是 2.x。
+        let real = dir.path().join("bin").join("opencode");
+        write_test_file(&real);
+        let inst = opencode_install(dir.path().join("opencode"), real, Some("2.4.5"));
+
+        assert_eq!(
+            static_update_fallback_command("opencode", &[inst]),
+            expected_opencode_v2_command()
+        );
+    }
+
+    #[test]
+    fn opencode_v2_detected_by_real_path_without_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir
+            .path()
+            .join("node_modules")
+            .join("@opencode")
+            .join("cli")
+            .join("bin")
+            .join("opencode");
+        write_test_file(&real);
+        let inst = opencode_install(dir.path().join("opencode"), real, None);
+
+        assert_eq!(
+            static_update_fallback_command("opencode", &[inst]),
+            expected_opencode_v2_command()
+        );
+    }
+
+    #[test]
+    fn opencode_v1_static_update_fallback_keeps_legacy_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir
+            .path()
+            .join("node_modules")
+            .join("opencode-ai")
+            .join("bin")
+            .join("opencode");
+        write_test_file(&real);
+        let inst = opencode_install(dir.path().join("opencode"), real, Some("1.19.6"));
+
+        let command = static_update_fallback_command("opencode", &[inst]);
+        assert_eq!(command, static_fallback_command("opencode"));
+        assert!(
+            command.contains("opencode-ai@latest"),
+            "unexpected command: {command}"
+        );
+        assert!(
+            !command.contains("@opencode/cli"),
+            "v1 fallback must keep the legacy package: {command}"
+        );
+    }
+
+    #[test]
+    fn opencode_unknown_version_defaults_to_legacy_package() {
+        let dir = tempfile::tempdir().unwrap();
+        // 版本未知、路径也认不出 2.x：保守按 1.x 处理，保持旧行为。
+        let real = dir.path().join("bin").join("opencode");
+        write_test_file(&real);
+        let inst = opencode_install(dir.path().join("opencode"), real, None);
+
+        let command = static_update_fallback_command("opencode", &[inst]);
+        assert_eq!(command, static_fallback_command("opencode"));
+        assert!(
+            command.contains("opencode-ai@latest"),
+            "unexpected command: {command}"
+        );
+    }
+
+    #[test]
+    fn non_opencode_tools_keep_their_static_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("bin").join("claude");
+        write_test_file(&real);
+        // 2.x 的 claude 不能被误判成 OpenCode 2.x。
+        let inst = opencode_install(dir.path().join("claude"), real, Some("2.1.0"));
+
+        assert_eq!(
+            static_update_fallback_command("claude", &[inst]),
+            static_fallback_command("claude")
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn opencode_v2_static_update_fallback_detects_cmd_shim_without_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("opencode.cmd");
+        std::fs::write(
+            &shim,
+            "@ECHO off\r\n\"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe\"   %*\r\n",
+        )
+        .unwrap();
+        let inst = ToolInstallation {
+            path: shim.to_string_lossy().into_owned(),
+            version: None,
+            runnable: false,
+            error: None,
+            exited_with_error: false,
+            source: "system".to_string(),
+            is_path_default: true,
+            real: dir.path().join("app").join("opencode.exe"),
+        };
+
+        assert_eq!(
+            static_update_fallback_command("opencode", &[inst]),
+            expected_opencode_v2_command()
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn opencode_v2_update_resolves_to_static_v2_package() {
+        let dir = tempfile::tempdir().unwrap();
+        // 模拟真实场景：npm 全局 prefix 目录里只有 .cmd shim，没有同级 npm.cmd，
+        // 版本探测也失败（version=None），只能靠 shim 内容识别 2.x。
+        let shim = dir.path().join("opencode.cmd");
+        std::fs::write(
+            &shim,
+            "@ECHO off\r\n\"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe\"   %*\r\n",
+        )
+        .unwrap();
+        let inst = ToolInstallation {
+            path: shim.to_string_lossy().into_owned(),
+            version: None,
+            runnable: false,
+            error: None,
+            exited_with_error: false,
+            source: "system".to_string(),
+            is_path_default: true,
+            real: dir.path().join("app").join("opencode.exe"),
+        };
+
+        assert_eq!(
+            resolve_update_command("opencode", &[inst]),
+            UpdateCommand::Static(expected_opencode_v2_command())
         );
     }
 
