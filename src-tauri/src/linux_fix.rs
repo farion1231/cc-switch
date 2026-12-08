@@ -21,11 +21,7 @@
 //!    排队请求不会延迟抢焦点；
 //! 2. 装饰对账：仅在与设置不一致时 `set_decorations`；
 //! 3. 修补 Wayland CSD `EventBox.above_child`（最大化窗口也走这条，不改几何）；
-//! 4. 非最大化窗口再用 `LogicalSize` ±1 逻辑像素刷新 WebKit input region。
-//!    最大化窗口严禁 `set_size`（合成器硬约束，会 drift / 抖动）。
-//!
-//! 并发策略是 queue-latest 而不是中途取消：一旦已经 `set_size(bumped)`，
-//! 必须先 restore 再处理下一轮，避免窗口永久停在 width+1。
+//! 4. 请求 GTK 重新分配 WebView 的布局，刷新输入区而不改变顶层窗口尺寸。
 //!
 //! 所有「让主窗口出现在用户面前」的路径（正常启动、deeplink、
 //! single_instance、托盘 show_main、lightweight 退出/重建）都应在现有
@@ -36,29 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tauri::{LogicalSize, PhysicalSize, WebviewWindow};
-
-/// Apply the existing Linux software-rendering workaround to every newly created
-/// WebView, including the tray panel and the main window recreated after lightweight
-/// mode. WebKit settings belong to a WebView, not to the application (#9216).
-pub(crate) fn configure_webview(view: &tauri::Webview) {
-    let label = view.label().to_owned();
-    if let Err(error) = view.with_webview(move |webview| {
-        use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
-
-        if let Some(settings) = WebViewExt::settings(&webview.inner()) {
-            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
-            log::info!("Linux: disabled WebKitGTK hardware acceleration for {label}");
-        } else {
-            log::warn!("Linux: WebKitGTK settings unavailable for {label}");
-        }
-    }) {
-        log::warn!(
-            "Linux: failed to configure WebView {}: {error}",
-            view.label()
-        );
-    }
-}
+use tauri::WebviewWindow;
 
 static IS_NUDGING: AtomicBool = AtomicBool::new(false);
 
@@ -68,13 +42,6 @@ static PENDING_NUDGE: LatestSlot<PendingNudge> = LatestSlot::new();
 
 /// 在 webview realize 之后的延迟，等 GTK 主循环把 realize 事件处理完。
 const REALIZE_WAIT: Duration = Duration::from_millis(200);
-
-/// 伪 resize 两步之间的间隔。Tao Linux 的尺寸 API 是异步的
-///（`gtk_window_resize` → 合成器 configure），太短会被 coalesce。
-const RESIZE_GAP: Duration = Duration::from_millis(100);
-
-/// 尺寸对账回读前的额外等待，确保合成器处理完 resize 消息队列。
-const RECONCILE_WAIT: Duration = Duration::from_millis(500);
 
 struct PendingNudge {
     window: WebviewWindow,
@@ -116,24 +83,6 @@ fn try_acquire_nudge() -> bool {
         .is_ok()
 }
 
-fn calculate_nudge_sizes(
-    physical: PhysicalSize<u32>,
-    scale_factor: f64,
-) -> (LogicalSize<f64>, LogicalSize<f64>) {
-    let scale = if scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
-    let logical = physical.to_logical::<f64>(scale);
-    let bumped = LogicalSize::new(logical.width + 1.0, logical.height);
-    (logical, bumped)
-}
-
-fn has_size_drift(current: LogicalSize<f64>, expected: LogicalSize<f64>) -> bool {
-    (current.width - expected.width).abs() >= 0.5 || (current.height - expected.height).abs() >= 0.5
-}
-
 fn decorations_need_restore(current: bool, desired: bool) -> bool {
     current != desired
 }
@@ -170,8 +119,7 @@ impl Drop for NudgeGuard {
 /// 调用是 fire-and-forget：内部 spawn 一个异步任务并立即返回，不阻塞 UI。
 /// `reason` 标识触发来源（startup / tray-show-main 等），用于日志排障。
 ///
-/// 同一时刻只跑一条序列。后续请求覆盖排队，当前序列（含任何已发出的
-/// bump→restore）结束后再对最新窗口跑一遍。
+/// 同一时刻只跑一条序列。后续请求覆盖排队，当前序列结束后再处理最新请求。
 pub(crate) fn nudge_main_window(window: WebviewWindow, reason: &'static str) {
     let _ = window.set_focus();
     PENDING_NUDGE.store(PendingNudge { window, reason });
@@ -246,18 +194,16 @@ async fn run_nudge_sequence(
     // 最大化按钮会闪一下，也不是重绑 subsurface 的 API。
     patch_wayland_header_event_box(&window);
 
-    let is_maximized = window.is_maximized().unwrap_or(false);
-
-    // 失效模式 B：仅非最大化窗口做 LogicalSize 微调。
-    // 最大化尺寸受合成器硬约束，set_size 无效且会引发 drift 与抖动。
-    // 一旦 bump 已经发出，后面即使窗口被隐藏也必须 restore。
-    if !is_maximized {
-        pseudo_resize_logical(&window).await;
+    if let Err(error) = window.with_webview(|webview| {
+        use gtk::prelude::WidgetExt;
+        webview.inner().queue_resize();
+    }) {
+        log::warn!("Linux: 无法刷新主 WebView 的输入区: {error}");
     }
 
     if is_window_alive(&window) {
         log::info!(
-            "Linux: 已对主窗口执行 focus + HeaderBar 控制按钮与 surface 重激活 (reason: {reason}, maximized={is_maximized})"
+            "Linux: 已对主窗口执行 focus + HeaderBar 控制按钮与 surface 重激活 (reason: {reason})"
         );
         true
     } else {
@@ -325,66 +271,6 @@ fn apply_wayland_header_event_box_patch(window: &WebviewWindow) {
     }
 }
 
-/// 以 LogicalSize 做 ±1 逻辑像素伪 resize，避免 HiDPI 下 PhysicalSize +1
-/// 被逻辑换算截断成 no-op。
-///
-/// 一旦 `set_size(bumped)` 已经发出，本函数保证随后 `set_size(original)`，
-/// 即使窗口在 RESIZE_GAP 期间被隐藏。这是刻意不做 generation-cancel 的原因。
-async fn pseudo_resize_logical(window: &WebviewWindow) {
-    let (physical, scale) = match (window.inner_size(), window.scale_factor()) {
-        (Ok(physical), Ok(scale)) => (physical, scale),
-        (Err(e), _) => {
-            log::warn!("Linux nudge: 读取 inner_size 失败，跳过伪 resize: {e}");
-            return;
-        }
-        (_, Err(e)) => {
-            log::warn!("Linux nudge: 读取 scale_factor 失败，跳过伪 resize: {e}");
-            return;
-        }
-    };
-
-    let (logical, bumped) = calculate_nudge_sizes(physical, scale);
-    let _ = window.set_size(bumped);
-    tokio::time::sleep(RESIZE_GAP).await;
-    let _ = window.set_size(logical);
-
-    tokio::time::sleep(RECONCILE_WAIT).await;
-    if !is_window_alive(window) {
-        return;
-    }
-
-    match (window.inner_size(), window.scale_factor()) {
-        (Ok(after_physical), Ok(after_scale)) => {
-            let after_scale = if after_scale > 0.0 { after_scale } else { 1.0 };
-            let after_logical = after_physical.to_logical::<f64>(after_scale);
-            if has_size_drift(after_logical, logical) {
-                log::info!(
-                    "Linux nudge 尺寸 drift: expected={:?}, got={:?}，已补偿",
-                    logical,
-                    after_logical
-                );
-                let _ = window.set_size(logical);
-
-                if let (Ok(final_physical), Ok(final_scale)) =
-                    (window.inner_size(), window.scale_factor())
-                {
-                    let final_scale = if final_scale > 0.0 { final_scale } else { 1.0 };
-                    let final_logical = final_physical.to_logical::<f64>(final_scale);
-                    if has_size_drift(final_logical, logical) {
-                        log::warn!(
-                            "Linux nudge 尺寸 drift 补偿后仍不一致: expected={:?}, got={:?}",
-                            logical,
-                            final_logical
-                        );
-                    }
-                }
-            }
-        }
-        (Err(e), _) => log::warn!("Linux nudge: 对账回读 inner_size 失败: {e}"),
-        (_, Err(e)) => log::warn!("Linux nudge: 对账回读 scale_factor 失败: {e}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,37 +284,6 @@ mod tests {
         assert_eq!(slot.take(), Some("replacement-window"));
         assert!(!slot.has());
         assert_eq!(slot.take(), None);
-    }
-
-    #[test]
-    fn calculate_nudge_sizes_various_hidpi_scales() {
-        let (logical, bumped) = calculate_nudge_sizes(PhysicalSize::new(800, 600), 1.0);
-        assert_eq!(logical.width, 800.0);
-        assert_eq!(bumped.width, 801.0);
-        assert_eq!(bumped.height, 600.0);
-
-        let (logical, bumped) = calculate_nudge_sizes(PhysicalSize::new(1000, 750), 1.25);
-        assert_eq!(logical.width, 800.0);
-        assert_eq!(bumped.width, 801.0);
-        assert!((bumped.width - logical.width - 1.0).abs() < 1e-6);
-
-        let (logical, bumped) = calculate_nudge_sizes(PhysicalSize::new(1600, 1200), 2.0);
-        assert_eq!(logical.width, 800.0);
-        assert_eq!(bumped.width, 801.0);
-        assert_eq!(bumped.height, 600.0);
-
-        let (logical, bumped) = calculate_nudge_sizes(PhysicalSize::new(800, 600), 0.0);
-        assert_eq!(logical.width, 800.0);
-        assert_eq!(bumped.width, 801.0);
-    }
-
-    #[test]
-    fn has_size_drift_uses_half_logical_pixel() {
-        let expected = LogicalSize::new(800.0, 600.0);
-        assert!(!has_size_drift(LogicalSize::new(800.0, 600.0), expected));
-        assert!(!has_size_drift(LogicalSize::new(800.3, 600.2), expected));
-        assert!(has_size_drift(LogicalSize::new(801.0, 600.0), expected));
-        assert!(has_size_drift(LogicalSize::new(800.0, 601.0), expected));
     }
 
     #[test]

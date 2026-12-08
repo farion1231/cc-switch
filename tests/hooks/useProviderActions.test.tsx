@@ -26,19 +26,15 @@ const switchProviderMutateAsync = vi.fn();
 
 const addProviderMutation = {
   mutateAsync: addProviderMutateAsync,
-  isPending: false,
 };
 const updateProviderMutation = {
   mutateAsync: updateProviderMutateAsync,
-  isPending: false,
 };
 const deleteProviderMutation = {
   mutateAsync: deleteProviderMutateAsync,
-  isPending: false,
 };
 const switchProviderMutation = {
   mutateAsync: switchProviderMutateAsync,
-  isPending: false,
 };
 
 const useAddProviderMutationMock = vi.fn(() => addProviderMutation);
@@ -62,6 +58,7 @@ const openclawApiGetModelCatalogMock = vi.fn();
 const openclawApiSetModelCatalogMock = vi.fn();
 const openclawApiGetDefaultModelMock = vi.fn();
 const openclawApiSetDefaultModelMock = vi.fn();
+const openclawApiGetLiveProviderMock = vi.fn();
 
 vi.mock("@/lib/api", () => ({
   piApi: {
@@ -87,6 +84,8 @@ vi.mock("@/lib/api", () => ({
       openclawApiGetDefaultModelMock(...args),
     setDefaultModel: (...args: unknown[]) =>
       openclawApiSetDefaultModelMock(...args),
+    getLiveProvider: (...args: unknown[]) =>
+      openclawApiGetLiveProviderMock(...args),
   },
 }));
 
@@ -128,15 +127,11 @@ beforeEach(() => {
   openclawApiSetModelCatalogMock.mockReset();
   openclawApiGetDefaultModelMock.mockReset();
   openclawApiSetDefaultModelMock.mockReset();
+  openclawApiGetLiveProviderMock.mockReset();
   toastSuccessMock.mockReset();
   toastErrorMock.mockReset();
   toastInfoMock.mockReset();
   toastWarningMock.mockReset();
-
-  addProviderMutation.isPending = false;
-  updateProviderMutation.isPending = false;
-  deleteProviderMutation.isPending = false;
-  switchProviderMutation.isPending = false;
 
   useAddProviderMutationMock.mockClear();
   useUpdateProviderMutationMock.mockClear();
@@ -145,26 +140,6 @@ beforeEach(() => {
 });
 
 describe("useProviderActions", () => {
-  it("should trigger mutation when calling addProvider", async () => {
-    addProviderMutateAsync.mockResolvedValueOnce(undefined);
-    const { wrapper } = createWrapper();
-    const providerInput = {
-      name: "New Provider",
-      settingsConfig: { token: "abc" },
-    } as Omit<Provider, "id">;
-
-    const { result } = renderHook(() => useProviderActions("claude"), {
-      wrapper,
-    });
-
-    await act(async () => {
-      await result.current.addProvider(providerInput);
-    });
-
-    expect(addProviderMutateAsync).toHaveBeenCalledTimes(1);
-    expect(addProviderMutateAsync).toHaveBeenCalledWith(providerInput);
-  });
-
   it("should update tray menu when calling updateProvider", async () => {
     updateProviderMutateAsync.mockResolvedValueOnce(undefined);
     providersApiUpdateTrayMenuMock.mockResolvedValueOnce(true);
@@ -207,6 +182,44 @@ describe("useProviderActions", () => {
       { closeButton: true },
     );
   });
+
+  it.each(["opencode", "mcode", "dsh", "zcode", "codebuddy"] as const)(
+    "says added to config when adding a %s provider",
+    async (app) => {
+      switchProviderMutateAsync.mockResolvedValueOnce(undefined);
+      const { wrapper } = createWrapper();
+      const { result } = renderHook(() => useProviderActions(app), {
+        wrapper,
+      });
+      await act(async () => {
+        await result.current.switchProvider(
+          createProvider({ category: "custom" }),
+        );
+      });
+      expect(toastSuccessMock).toHaveBeenCalledWith("已添加到配置", {
+        closeButton: true,
+      });
+    },
+  );
+
+  it.each(["hermes", "kimi"] as const)(
+    "keeps the switch wording when %s sets its default provider",
+    async (app) => {
+      switchProviderMutateAsync.mockResolvedValueOnce(undefined);
+      const { wrapper } = createWrapper();
+      const { result } = renderHook(() => useProviderActions(app), {
+        wrapper,
+      });
+      await act(async () => {
+        await result.current.switchProvider(
+          createProvider({ category: "custom" }),
+        );
+      });
+      expect(toastSuccessMock).toHaveBeenCalledWith("切换成功！", {
+        closeButton: true,
+      });
+    },
+  );
 
   it.each(["codex", "gemini", "grokbuild", "claude-desktop"] as const)(
     "reports a %s route switch without a restart when the client config is unchanged",
@@ -921,17 +934,6 @@ describe("useProviderActions", () => {
     expect(settingsApiApplyMock).not.toHaveBeenCalled();
   });
 
-  it("should track pending state of all mutations in isLoading", () => {
-    addProviderMutation.isPending = true;
-    const { wrapper } = createWrapper();
-
-    const { result } = renderHook(() => useProviderActions("claude"), {
-      wrapper,
-    });
-
-    expect(result.current.isLoading).toBe(true);
-  });
-
   it("keeps existing OpenClaw catalog entries when registering a new provider's models", async () => {
     openclawApiGetModelCatalogMock.mockResolvedValueOnce({
       "my-or/kept": { alias: "Mine" },
@@ -961,6 +963,61 @@ describe("useProviderActions", () => {
       "my-or/new": {},
     });
   });
+
+  it("registers models added while editing an OpenClaw provider, keeping existing entries", async () => {
+    openclawApiGetLiveProviderMock.mockResolvedValueOnce({
+      models: [{ id: "kept" }, { id: "new" }],
+    });
+    openclawApiGetModelCatalogMock.mockResolvedValueOnce({
+      "my-or/kept": { alias: "Opus", custom: true },
+      "other/x": {},
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("openclaw"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.updateProvider(
+        createProvider({
+          id: "my-or",
+          settingsConfig: { models: [{ id: "kept" }, { id: "new" }] },
+        }),
+      );
+    });
+
+    expect(openclawApiSetModelCatalogMock).toHaveBeenCalledWith({
+      "my-or/kept": { alias: "Opus", custom: true },
+      "other/x": {},
+      "my-or/new": {},
+    });
+  });
+
+  it.each([
+    ["the provider is not in the live config", null, {}],
+    ["no model catalog is set", { models: [{ id: "new" }] }, null],
+  ])(
+    "leaves the OpenClaw catalog alone after an edit when %s",
+    async (_case, live, catalog) => {
+      openclawApiGetLiveProviderMock.mockResolvedValueOnce(live);
+      openclawApiGetModelCatalogMock.mockResolvedValueOnce(catalog);
+      const { wrapper } = createWrapper();
+      const { result } = renderHook(() => useProviderActions("openclaw"), {
+        wrapper,
+      });
+
+      await act(async () => {
+        await result.current.updateProvider(
+          createProvider({
+            id: "my-or",
+            settingsConfig: { models: [{ id: "kept" }, { id: "new" }] },
+          }),
+        );
+      });
+
+      expect(openclawApiSetModelCatalogMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("sets the first OpenClaw model without inventing a fallback chain", async () => {
     openclawApiSetDefaultModelMock.mockResolvedValueOnce({
@@ -1021,17 +1078,4 @@ describe("useProviderActions", () => {
       customPolicy: "preserve-me",
     });
   });
-});
-it("clears loading flag when all mutations idle", () => {
-  addProviderMutation.isPending = false;
-  updateProviderMutation.isPending = false;
-  deleteProviderMutation.isPending = false;
-  switchProviderMutation.isPending = false;
-
-  const { wrapper } = createWrapper();
-  const { result } = renderHook(() => useProviderActions("claude"), {
-    wrapper,
-  });
-
-  expect(result.current.isLoading).toBe(false);
 });

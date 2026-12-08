@@ -17,6 +17,7 @@ use super::transform_codex_anthropic::{
     decode_anthropic_thinking_block, ANTHROPIC_THINKING_ENCRYPTED_PREFIX,
 };
 use super::transform_codex_chat::{
+    is_actionable_response_item, response_message_item_id_indexed,
     response_tool_call_item_from_chat_name, response_tool_call_item_id_from_chat_name,
     CodexToolContext,
 };
@@ -177,7 +178,7 @@ impl AnthropicToResponsesState {
         match block_type {
             "text" => {
                 let output_index = self.next_output_index();
-                let item_id = format!("{}_msg_{output_index}", self.response_id);
+                let item_id = response_message_item_id_indexed(&self.response_id, output_index);
                 events.push(sse::message_item_added(output_index, &item_id));
                 events.push(sse::message_content_part_added(output_index, &item_id));
                 self.blocks.insert(
@@ -446,11 +447,14 @@ impl AnthropicToResponsesState {
     /// started tool call). Used to distinguish a truncated-with-output stream (report
     /// incomplete) from one that produced nothing (report failed).
     fn has_substantive_output(&self) -> bool {
-        !self.output_items.is_empty()
+        self.output_items
+            .iter()
+            .any(|(_, item)| is_actionable_response_item(item))
             || self.blocks.values().any(|b| {
-                !b.accum.trim().is_empty()
-                    || !b.call_id.trim().is_empty()
-                    || !b.name.trim().is_empty()
+                b.kind != BlockKind::Thinking
+                    && (!b.accum.trim().is_empty()
+                        || !b.call_id.trim().is_empty()
+                        || !b.name.trim().is_empty())
             })
     }
 
@@ -481,10 +485,16 @@ impl AnthropicToResponsesState {
         let mut output = self.output_items.clone();
         output.sort_by_key(|(output_index, _)| *output_index);
         let output: Vec<Value> = output.into_iter().map(|(_, item)| item).collect();
+        let has_actionable_output = output.iter().any(is_actionable_response_item);
 
         let mut response = self.base_response(status, output);
         if let Some(reason) = incomplete_reason {
             response["incomplete_details"] = json!({ "reason": reason });
+            if !has_actionable_output {
+                events.push(sse::response_incomplete(&response));
+                self.completed = true;
+                return events;
+            }
         }
 
         events.push(sse::response_completed(&response));
@@ -729,7 +739,19 @@ pub(crate) fn create_responses_sse_stream_from_anthropic_with_context<
         while let Some(chunk) = stream.next().await {
             match chunk {
                 Ok(bytes) => {
-                    sse.push_bytes(&bytes);
+                    let result = sse.try_push_bytes(&bytes).and_then(|()| {
+                        if json_document_candidate(sse.pending()).is_some() {
+                            sse.check_pending_document_size()
+                        } else {
+                            Ok(())
+                        }
+                    });
+                    if let Err(error) = result {
+                        if let Some(event) = state.failed_event(error.to_string(), Some("stream_error".to_string())) {
+                            yield Ok(event);
+                        }
+                        return;
+                    }
 
                     // A few compatible gateways ignore stream:true and return one
                     // JSON document. Hold that body intact (including pretty-printed
@@ -1123,6 +1145,20 @@ mod tests {
         let block = decode_anthropic_thinking_block(encoded).unwrap();
         assert_eq!(block["signature"], "sig_abc");
         assert_eq!(block["thinking"], "hmm");
+    }
+
+    #[test]
+    fn empty_text_block_after_thinking_still_reports_max_tokens() {
+        let output = render_message_events(&json!({
+            "id": "msg_capped", "type": "message", "stop_reason": "max_tokens",
+            "content": [
+                {"type": "thinking", "thinking": "thinking", "signature": "sig"},
+                {"type": "text", "text": ""}
+            ]
+        }));
+        assert!(output.contains("event: response.incomplete"));
+        assert!(output.contains("max_output_tokens"));
+        assert!(!output.contains("event: response.completed"));
     }
 
     #[tokio::test]

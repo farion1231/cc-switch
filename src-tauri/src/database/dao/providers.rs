@@ -5,7 +5,7 @@ use crate::error::AppError;
 use crate::provider::{Provider, ProviderMeta};
 use indexmap::IndexMap;
 use rusqlite::{params, OptionalExtension};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::LazyLock};
 
 #[cfg(test)]
 #[path = "providers_tests.rs"]
@@ -175,6 +175,14 @@ impl Database {
     /// 库里有没有这一行，不解析它存的 JSON：只问「在不在」的地方（指针校验、种子、
     /// 起名查重）不该因为这一行读不出来就失败。
     pub fn provider_exists(&self, id: &str, app_type: &AppType) -> Result<bool, AppError> {
+        self.read_cache
+            .provider_exists
+            .get_or_load(&format!("{app_type}:{id}"), || {
+                self.provider_exists_uncached(id, app_type)
+            })
+    }
+
+    fn provider_exists_uncached(&self, id: &str, app_type: &AppType) -> Result<bool, AppError> {
         let conn = lock_conn!(self.conn);
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM providers WHERE id = ?1 AND app_type = ?2)",
@@ -184,6 +192,43 @@ impl Database {
         .map_err(|e| AppError::Database(e.to_string()))
     }
 
+    pub(super) fn routing_current_on_conn(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        proxy_id: Option<&str>,
+        local_id: Option<&str>,
+    ) -> Result<Option<Provider>, AppError> {
+        // Match mode::current's pointer precedence within the routing snapshot.
+        static QUERY: LazyLock<String> = LazyLock::new(|| {
+            format!(
+                "{PROVIDER_SELECT}
+                 WHERE app_type = ?1 AND id = COALESCE(
+                     (SELECT id FROM providers WHERE app_type = ?1 AND id = ?2),
+                     (SELECT id FROM providers WHERE app_type = ?1 AND id = ?3),
+                     (SELECT id FROM providers WHERE app_type = ?1 AND is_current = 1 LIMIT 1)
+                 )"
+            )
+        });
+        let current = conn
+            .prepare_cached(&QUERY)?
+            .query_row(params![app_type, proxy_id, local_id], |row| {
+                super::read_row(row, row_to_provider)
+            })
+            .optional()?;
+        match current {
+            Some(Ok(provider)) => Ok(Some(provider)),
+            Some(Err(entry)) => {
+                log::warn!(
+                    "故障转移: 跳过读不出来的当前供应商 {}: {}",
+                    entry.id,
+                    entry.error
+                );
+                Ok(None)
+            }
+            None => Ok(None),
+        }
+    }
+
     /// 路由只加载故障转移队列；端点一次批量读取，避免每张卡再查一次。
     pub(super) fn load_providers(
         &self,
@@ -191,6 +236,14 @@ impl Database {
         failover_only: bool,
     ) -> Result<Rows<Provider>, AppError> {
         let conn = lock_conn!(self.conn);
+        Self::load_providers_on_conn(&conn, app_type, failover_only)
+    }
+
+    pub(super) fn load_providers_on_conn(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        failover_only: bool,
+    ) -> Result<Rows<Provider>, AppError> {
         let query = if failover_only {
             format!(
                 "{PROVIDER_SELECT} WHERE app_type = ?1 AND in_failover_queue = 1
@@ -280,6 +333,17 @@ impl Database {
     }
 
     pub fn get_current_provider(&self, app_type: &AppType) -> Result<Option<String>, AppError> {
+        self.read_cache
+            .current_provider
+            .get_or_load(app_type.as_str(), || {
+                self.get_current_provider_uncached(app_type)
+            })
+    }
+
+    fn get_current_provider_uncached(
+        &self,
+        app_type: &AppType,
+    ) -> Result<Option<String>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare("SELECT id FROM providers WHERE app_type = ?1 AND is_current = 1 LIMIT 1")
@@ -299,6 +363,18 @@ impl Database {
     }
 
     pub fn get_provider_by_id(
+        &self,
+        id: &str,
+        app_type: &AppType,
+    ) -> Result<Option<Provider>, AppError> {
+        self.read_cache
+            .providers
+            .get_or_load(&format!("{app_type}:{id}"), || {
+                self.get_provider_by_id_uncached(id, app_type)
+            })
+    }
+
+    fn get_provider_by_id_uncached(
         &self,
         id: &str,
         app_type: &AppType,
@@ -638,6 +714,26 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
+    }
+
+    /// 这一类（`omo` / `omo-slim`）当前项的 id。只读 id，不解析各行存的 JSON。
+    pub fn get_current_omo_provider_id(
+        &self,
+        app_type: &AppType,
+        category: &str,
+    ) -> Result<Option<String>, AppError> {
+        let conn = lock_conn!(self.conn);
+        match conn.query_row(
+            "SELECT id FROM providers
+             WHERE app_type = ?1 AND category = ?2 AND is_current = 1
+             LIMIT 1",
+            params![app_type, category],
+            |row| row.get(0),
+        ) {
+            Ok(id) => Ok(Some(id)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(AppError::Database(e.to_string())),
+        }
     }
 
     pub fn get_current_omo_provider(

@@ -1,5 +1,6 @@
 import {
   piProviderPresets,
+  withoutPiKeyPrefix,
   type PiPresetModel,
   type PiProviderPreset,
 } from "./piProviderPresets";
@@ -136,6 +137,9 @@ export const mcodeProviderPresets: McodeProviderPreset[] =
     return [
       {
         ...preset,
+        // MCode 的 custom_provider 和内置的 provider 分开，重名在添加时就被拦下，
+        // 选择器里显示 `custom_provider:deep-seek/<模型>`。
+        providerKey: withoutPiKeyPrefix(preset.providerKey),
         settingsConfig: {
           name: preset.name,
           kind: "custom",

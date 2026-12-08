@@ -327,6 +327,12 @@ describe("SettingsPage integration", () => {
 
   it.each([
     ["claude", "claudeConfigDir", "settings.browsePlaceholderClaude", "/env/c"],
+    [
+      "claude-desktop",
+      "claudeDesktopConfigDir",
+      "settings.browsePlaceholderClaudeDesktop",
+      "/env/claude-desktop",
+    ],
     ["codex", "codexConfigDir", "settings.browsePlaceholderCodex", "/env/x"],
     ["gemini", "geminiConfigDir", "settings.browsePlaceholderGemini", "/env/g"],
     ["grokbuild", "grokConfigDir", "settings.browsePlaceholderGrok", "/env/k"],
@@ -349,8 +355,46 @@ describe("SettingsPage integration", () => {
       "/env/hermes-home",
     ],
     ["pi", "piConfigDir", "settings.browsePlaceholderPi", "/env/pi-agent"],
-    ["omp", "ompConfigDir", "settings.browsePlaceholderOmp", "/env/omp-agent"],
+    [
+      "mcode",
+      "mcodeConfigDir",
+      "settings.browsePlaceholderMcode",
+      "/env/mcode",
+    ],
+    ["kimi", "kimiConfigDir", "settings.browsePlaceholderKimi", "/env/kimi"],
     ["dsh", "dshConfigDir", "settings.browsePlaceholderDsh", "/env/dsh-home"],
+    ["agy", "agyConfigDir", "settings.browsePlaceholderAgy", "/env/agy"],
+    ["omp", "ompConfigDir", "settings.browsePlaceholderOmp", "/env/omp-agent"],
+    [
+      "copilot",
+      "copilotConfigDir",
+      "settings.browsePlaceholderCopilot",
+      "/env/copilot",
+    ],
+    [
+      "workbuddy",
+      "workbuddyConfigDir",
+      "settings.browsePlaceholderWorkbuddy",
+      "/env/workbuddy",
+    ],
+    [
+      "codebuddy",
+      "codebuddyConfigDir",
+      "settings.browsePlaceholderCodebuddy",
+      "/env/codebuddy",
+    ],
+    [
+      "zcode",
+      "zcodeConfigDir",
+      "settings.browsePlaceholderZcode",
+      "/env/zcode",
+    ],
+    [
+      "qoder",
+      "qoderCnConfigDir",
+      "settings.browsePlaceholderQoder",
+      "/env/qoder",
+    ],
   ] as const)(
     "restores backend-resolved %s default after draft discard",
     async (targetApp, field, placeholder, backendDefault) => {
