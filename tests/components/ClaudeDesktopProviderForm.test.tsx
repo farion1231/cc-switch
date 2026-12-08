@@ -119,6 +119,74 @@ describe("ClaudeDesktopProviderForm", () => {
     modelFetchMocks.fetchCodexOauthModels.mockReset();
   });
 
+  it("保留旧 Key，保存新增 Key 后可重新选择原 Key", async () => {
+    const user = userEvent.setup();
+    const initialData = {
+      name: "Example Provider",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://api.example.com",
+          ANTHROPIC_AUTH_TOKEN: "test-original-token",
+        },
+      },
+    };
+    const { onSubmit, unmount } = renderForm(initialData);
+
+    expect(screen.getByLabelText("API Key")).toHaveValue("test-original-token");
+    await user.click(
+      screen.getByRole("button", { name: "claudeDesktop.apiKeys.add" }),
+    );
+    expect(screen.getByLabelText("API Key")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("claudeDesktop.apiKeys.label"), {
+      target: { value: "Backup" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "test-backup-token" },
+    });
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const firstSave = onSubmit.mock.calls[0][0];
+    const keys = firstSave.meta.claudeDesktopApiKeys;
+    expect(keys).toEqual([
+      {
+        id: expect.any(String),
+        name: expect.any(String),
+        key: "test-original-token",
+      },
+      { id: expect.any(String), name: "Backup", key: "test-backup-token" },
+    ]);
+    expect(firstSave.meta.claudeDesktopActiveApiKeyId).toBe(keys[1].id);
+    expect(JSON.parse(firstSave.settingsConfig).env).toEqual({
+      ANTHROPIC_BASE_URL: "https://api.example.com",
+      ANTHROPIC_AUTH_TOKEN: "test-backup-token",
+    });
+
+    unmount();
+    const reopened = renderForm({
+      ...initialData,
+      settingsConfig: JSON.parse(firstSave.settingsConfig),
+      meta: firstSave.meta,
+    });
+
+    const picker = screen.getByRole("combobox", {
+      name: "claudeDesktop.apiKeys.active",
+    });
+    expect(picker).toHaveValue(keys[1].id);
+    expect(screen.getByLabelText("API Key")).toHaveValue("test-backup-token");
+    await user.selectOptions(picker, keys[0].id);
+    expect(screen.getByLabelText("API Key")).toHaveValue("test-original-token");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(reopened.onSubmit).toHaveBeenCalledTimes(1));
+    const secondSave = reopened.onSubmit.mock.calls[0][0];
+    expect(secondSave.meta.claudeDesktopApiKeys).toEqual(keys);
+    expect(secondSave.meta.claudeDesktopActiveApiKeyId).toBe(keys[0].id);
+    expect(JSON.parse(secondSave.settingsConfig).env).toEqual(
+      initialData.settingsConfig.env,
+    );
+  });
+
   it("托管 OAuth 供应商也能获取模型并在映射行里选择（#8426）", async () => {
     modelFetchMocks.fetchCodexOauthModels.mockResolvedValue([
       { id: "gpt-5.6", ownedBy: "openai" },

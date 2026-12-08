@@ -389,6 +389,14 @@
     "accountLoading": "Загрузка аккаунта…"
   },
   "claudeDesktop": {
+    "apiKeys": {
+      "active": "Активный ключ API",
+      "unnamed": "Ключ {{index}}",
+      "remove": "Удалить выбранный ключ API",
+      "label": "Название ключа",
+      "add": "Добавить ключ API",
+      "incomplete": "Введите ключ API для «{{name}}»"
+    },
     "modelConfigTitle": "Конфигурация модели",
     "modelModeLabel": "Режим подключения",
     "modelModeDirect": "Напрямую",

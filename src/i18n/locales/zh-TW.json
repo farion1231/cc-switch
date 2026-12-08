@@ -389,6 +389,14 @@
     "accountLoading": "正在載入帳號…"
   },
   "claudeDesktop": {
+    "apiKeys": {
+      "active": "目前使用的 API Key",
+      "unnamed": "Key {{index}}",
+      "remove": "移除選取的 API Key",
+      "label": "Key 備註",
+      "add": "新增 API Key",
+      "incomplete": "請填寫「{{name}}」的 API Key"
+    },
     "modelConfigTitle": "模型設定",
     "modelModeLabel": "接入方式",
     "modelModeDirect": "直連",
