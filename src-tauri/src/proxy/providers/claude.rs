@@ -364,6 +364,12 @@ fn claude_responses_targets_xai(provider: &Provider) -> bool {
     .any(|url| crate::codex_config::codex_url_host_matches_any(url, &["api.x.ai"]))
 }
 
+fn is_gemini_model_in_body(body: &Value) -> bool {
+    body.get("model")
+        .and_then(Value::as_str)
+        .is_some_and(|model| model.to_ascii_lowercase().contains("gemini"))
+}
+
 pub fn transform_claude_request_for_api_format(
     body: serde_json::Value,
     provider: &Provider,
@@ -427,11 +433,10 @@ pub fn transform_claude_request_for_api_format(
     };
     match api_format {
         "openai_responses" => {
-            log::debug!(
-                "[Cache] OpenAI Responses prompt_cache_key source={cache_key_source}, provider={}, codex_oauth={is_codex_oauth}, has_key={}",
-                provider.id,
-                cache_key.is_some()
-            );
+            let targets_xai = claude_responses_targets_xai(provider);
+            let targets_copilot = is_copilot || ClaudeAdapter::new().is_github_copilot(provider);
+            let body_has_previous_response_id =
+                super::transform_responses::has_non_empty_previous_response_id(&body);
             // Codex OAuth (ChatGPT Plus/Pro 反代) 需要在请求体里强制 store: false
             // + include: ["reasoning.encrypted_content"]，由 transform 层统一处理。
             let codex_fast_mode = provider.codex_fast_mode_enabled();
@@ -441,9 +446,31 @@ pub fn transform_claude_request_for_api_format(
                 is_codex_oauth,
                 codex_fast_mode,
             )?;
+            // 标准 openai_responses 路由上的 GPT-6.2：未显式配置 prompt_cache_key
+            // 时，按 model + tools + developer 前缀哈希生成稳定 key，避免每次新会话 /
+            // Subagent 传入随机 session_id 导致首轮命中冷分片。
+            let mut effective_cache_key_source = cache_key_source;
+            if explicit_cache_key.is_none()
+                && !is_codex_oauth
+                && !targets_copilot
+                && !targets_xai
+                && !body_has_previous_response_id
+            {
+                if let Some(stable_key) =
+                    super::transform_responses::derive_stable_responses_prompt_cache_key(&result)
+                {
+                    result["prompt_cache_key"] = json!(stable_key);
+                    effective_cache_key_source = "prefix_hash";
+                }
+            }
+            log::debug!(
+                "[Cache] OpenAI Responses prompt_cache_key source={effective_cache_key_source}, provider={}, codex_oauth={is_codex_oauth}, has_key={}",
+                provider.id,
+                result.get("prompt_cache_key").is_some()
+            );
             // xAI 不认 Responses 的托管搜索选择器。只改发往 xAI 的请求，
             // OpenAI 自己的 `{"type":"web_search"}` 保持不动。
-            if claude_responses_targets_xai(provider) {
+            if targets_xai {
                 super::transform_responses::rewrite_xai_hosted_web_search_tool_choice(&mut result);
             }
             if provider.is_xai_oauth() {
@@ -460,6 +487,9 @@ pub fn transform_claude_request_for_api_format(
                     include.push(json!(REASONING_MARKER));
                 }
                 result["include"] = json!(include);
+            }
+            if is_gemini_model_in_body(&result) {
+                super::transform_responses::demote_mid_conversation_system_messages(&mut result);
             }
             super::claude_reasoning::apply(&mut result, api_format, effort_plan);
             Ok(result)
@@ -492,17 +522,13 @@ pub fn transform_claude_request_for_api_format(
                 if let Some(obj) = result.as_object_mut() {
                     obj.remove("stop");
                 }
-                // Copilot 的 chat 端点给 Gemini 模型转格式时，把所有 system 消息都提进
-                // 开头的指令；Claude Code 每轮追加的中途 system 消息于是改写请求开头，
-                // 前缀缓存只命中到 system 为止（#9613）。只对 Copilot 的 Gemini 模型
-                // 把中途 system 原位改成 user 发出。
-                let is_gemini = result
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .is_some_and(|model| model.to_ascii_lowercase().contains("gemini"));
-                if is_gemini {
-                    super::transform::demote_mid_conversation_system_messages(&mut result);
-                }
+            }
+            // OpenAI 兼容网关（Copilot、第三方中转站等）给 Gemini 模型转格式时，
+            // 会把所有 system 消息提进开头的 systemInstruction；Claude Code /
+            // Desktop 每轮追加的中途 system 消息于是改写请求开头，打穿前缀缓存
+            // （#9613 / #10090）。对所有 Gemini 模型把中途 system 原位改成 user。
+            if is_gemini_model_in_body(&result) {
+                super::transform::demote_mid_conversation_system_messages(&mut result);
             }
             super::claude_reasoning::apply(&mut result, api_format, effort_plan);
             Ok(result)

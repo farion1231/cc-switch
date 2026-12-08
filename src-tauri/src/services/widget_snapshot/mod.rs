@@ -162,7 +162,7 @@ fn agy_app_row(state: &AppState) -> Option<WidgetApp> {
         .flatten();
     Some(WidgetApp {
         app: AppType::Agy.as_str().to_string(),
-        name: crate::tray::app_display_name(&AppType::Agy).to_string(),
+        name: AppType::Agy.display_name().to_string(),
         current: Some(provider.name),
         mode_kind: "direct".to_string(),
         attention: None,
@@ -424,9 +424,10 @@ mod tests {
             app: app.to_string(),
             name: "Claude Code",
             current: Some("Official".to_string()),
-            mode: "Direct",
+            mode: "Direct".to_string(),
             mode_kind: "direct",
             header: None,
+            checked_text: None,
             attention: None,
             quota,
             add_id: None,
@@ -447,6 +448,7 @@ mod tests {
                     Some(PanelQuota {
                         lines: vec![PanelQuotaLine {
                             text: "5-hour 62% left".to_string(),
+                            short_label: None,
                             left: Some(62.0),
                             warn: false,
                             resets_at: Some("2026-10-28T12:00:00Z".to_string()),
@@ -454,6 +456,7 @@ mod tests {
                         }],
                         note: None,
                         reset_credits: Some(2),
+                        shows_used: false,
                     }),
                 ),
                 panel_app("codex", None),

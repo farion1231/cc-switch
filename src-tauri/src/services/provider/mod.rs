@@ -3,6 +3,7 @@
 //! Handles provider CRUD operations, switching, and configuration management.
 
 pub(crate) mod agy_direct;
+mod agy_editor;
 pub(crate) mod claude_direct;
 mod claude_editor;
 pub(crate) mod claude_official;
@@ -26,6 +27,7 @@ mod omp;
 #[cfg(test)]
 mod opencode_tests;
 mod pi;
+pub(crate) mod qoder;
 mod usage;
 
 use indexmap::IndexMap;
@@ -43,7 +45,7 @@ use crate::store::AppState;
 // Re-export sub-module functions for external access
 pub use live::{
     import_default_config, import_hermes_providers_from_live, import_openclaw_providers_from_live,
-    import_opencode_providers_from_live, read_live_settings,
+    import_opencode_providers_from_live, import_zcode_providers_from_live, read_live_settings,
     should_import_default_config_on_startup, sync_current_to_live,
 };
 
@@ -65,7 +67,7 @@ pub(crate) use live::{
 };
 
 use live::remove_provider_from_live;
-use usage::validate_usage_script;
+pub(crate) use usage::validate_usage_script;
 
 /// Codex official providers are safe to select during takeover: Codex keeps
 /// ownership of the active ChatGPT login and the proxy only forwards the
@@ -179,17 +181,41 @@ pub struct ProviderService;
 /// Native provider lists refresh saved rows as well as reading them. Keep the
 /// entire snapshot/readback under the same per-app lock as provider mutations,
 /// so an in-flight list cannot restore a deleted row or overwrite a newer edit.
+/// Antigravity also uses this lock while a provider save changes its native login.
+fn uses_native_lock(app_type: &AppType) -> bool {
+    matches!(
+        app_type,
+        AppType::Mcode
+            | AppType::Kimi
+            | AppType::Dsh
+            | AppType::Copilot
+            | AppType::WorkBuddy
+            | AppType::Codebuddy
+            | AppType::Agy
+    )
+}
+
 fn lock_native_provider_operations(
     state: &AppState,
     app_type: &AppType,
 ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-    matches!(
-        app_type,
-        AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Copilot | AppType::WorkBuddy
-    )
-    .then(|| {
+    uses_native_lock(app_type).then(|| {
         futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()))
     })
+}
+
+/// 已经拿着 [`lock_native_provider_operations`] 的路径里要拿切换锁时用这个。原生锁和切换锁
+/// 是同一把（`lock_switch_for_app`），对有路由模式的原生锁应用（Antigravity）再拿一次会锁死：
+/// 这时只补完上一次没做完的写入。其余应用照常拿锁（没有路由模式的拿到 `None`）。
+fn lock_settled_holding_native(
+    state: &AppState,
+    app_type: &AppType,
+) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, AppError> {
+    if uses_native_lock(app_type) && app_type.spec().route_mode {
+        crate::mode::controller::settle_locked(state, app_type)?;
+        return Ok(None);
+    }
+    crate::mode::controller::lock_settled_blocking(state, app_type)
 }
 
 /// Copilot 官方卡只用来打开终端，不能添加进 providers.json。
@@ -2854,6 +2880,50 @@ requires_openai_auth = true
         });
     }
 
+    #[test]
+    #[serial]
+    fn switching_omo_keeps_the_previous_current_when_writing_its_config_fails() {
+        with_test_home(|state, home| {
+            for (id, category) in [("omo-a", "omo"), ("omo-b", "omo"), ("slim-a", "omo-slim")] {
+                ProviderService::add(
+                    state,
+                    AppType::OpenCode,
+                    opencode_omo_provider(id, category),
+                    false,
+                )
+                .unwrap();
+            }
+            let is_current = |id: &str, category: &str| {
+                state
+                    .db
+                    .is_omo_provider_current(&AppType::OpenCode, id, category)
+                    .unwrap()
+            };
+
+            ProviderService::switch(state, AppType::OpenCode, "omo-a").unwrap();
+            // 坏掉的 opencode.json 让写 OMO 配置时同步 plugin 失败。
+            let opencode_config = home.join(".config").join("opencode").join("opencode.json");
+            let valid = fs::read_to_string(&opencode_config).unwrap();
+            fs::write(&opencode_config, "{broken").unwrap();
+
+            ProviderService::switch(state, AppType::OpenCode, "omo-b")
+                .expect_err("switch should fail when the OMO config cannot be written");
+            assert!(is_current("omo-a", "omo"));
+            assert!(!is_current("omo-b", "omo"));
+
+            // 从 Slim 切到 OMO 失败：Slim 仍是当前，OMO 一类没有当前项。
+            fs::write(&opencode_config, &valid).unwrap();
+            ProviderService::switch(state, AppType::OpenCode, "slim-a").unwrap();
+            fs::write(&opencode_config, "{broken").unwrap();
+
+            ProviderService::switch(state, AppType::OpenCode, "omo-b")
+                .expect_err("switch should fail when the OMO config cannot be written");
+            assert!(is_current("slim-a", "omo-slim"));
+            assert!(!is_current("omo-a", "omo"));
+            assert!(!is_current("omo-b", "omo"));
+        });
+    }
+
     /// Claude Desktop 直连模式写不进要经本地路由的卡（模型映射 / 托管账号）：切换被拒绝，
     /// 当前供应商不变。
     #[test]
@@ -4962,6 +5032,78 @@ wire_api = "responses"
 
     #[test]
     #[serial]
+    fn deleting_current_omo_provider_keeps_the_row_when_config_removal_fails() {
+        with_test_home(|state, home| {
+            let provider = opencode_omo_provider("omo-current", "omo");
+            state
+                .db
+                .save_provider(&AppType::OpenCode, &provider)
+                .unwrap_or_else(|err| panic!("seed current omo provider: {err}"));
+            state
+                .db
+                .set_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .unwrap_or_else(|err| panic!("set current omo provider: {err}"));
+
+            // 坏掉的 opencode.json 让删除 OMO 配置时同步 plugin 失败。
+            let opencode_dir = home.join(".config").join("opencode");
+            fs::create_dir_all(&opencode_dir).expect("create opencode dir");
+            fs::write(opencode_dir.join("opencode.json"), "{broken").expect("break opencode.json");
+
+            ProviderService::delete(state, AppType::OpenCode, &provider.id)
+                .expect_err("delete should fail when the OMO config cannot be removed");
+
+            assert!(
+                state
+                    .db
+                    .get_provider_by_id(&provider.id, &AppType::OpenCode)
+                    .expect("query omo provider")
+                    .is_some(),
+                "row must survive a failed config removal"
+            );
+            assert!(state
+                .db
+                .is_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .expect("query omo current flag"));
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn removing_or_disabling_current_omo_keeps_it_current_when_config_removal_fails() {
+        with_test_home(|state, home| {
+            let provider = opencode_omo_provider("omo-current", "omo");
+            state
+                .db
+                .save_provider(&AppType::OpenCode, &provider)
+                .unwrap_or_else(|err| panic!("seed current omo provider: {err}"));
+            state
+                .db
+                .set_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .unwrap_or_else(|err| panic!("set current omo provider: {err}"));
+
+            // 坏掉的 opencode.json 让删除 OMO 配置时同步 plugin 失败。
+            let opencode_dir = home.join(".config").join("opencode");
+            fs::create_dir_all(&opencode_dir).expect("create opencode dir");
+            fs::write(opencode_dir.join("opencode.json"), "{broken").expect("break opencode.json");
+
+            ProviderService::remove_from_live_config(state, AppType::OpenCode, &provider.id)
+                .expect_err("remove should fail when the OMO config cannot be removed");
+            assert!(state
+                .db
+                .is_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .expect("query omo current flag"));
+
+            crate::services::OmoService::disable_current(state, &crate::services::omo::STANDARD)
+                .expect_err("disable should fail when the OMO config cannot be removed");
+            assert!(state
+                .db
+                .is_omo_provider_current(&AppType::OpenCode, &provider.id, "omo")
+                .expect("query omo current flag"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn update_current_omo_variant_does_not_persist_database_when_file_write_fails() {
         with_test_home(|state, home| {
             let provider = opencode_omo_provider("omo-current", "omo");
@@ -5887,6 +6029,9 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<IndexMap<String, Provider>, AppError> {
+        if app_type == AppType::Qoder {
+            return qoder::list(state);
+        }
         let _native_guard = lock_native_provider_operations(state, &app_type);
         if app_type == AppType::Dsh {
             // A profile can appear while CC Switch is running. Keep the provider list usable
@@ -5904,13 +6049,15 @@ impl ProviderService {
         if app_type == AppType::Copilot {
             return Self::list_copilot(state);
         }
-        if matches!(app_type, AppType::Mcode | AppType::Kimi | AppType::Dsh) {
-            let native = if matches!(app_type, AppType::Dsh) {
-                crate::dsh_config::get_providers()?
-            } else if app_type == AppType::Kimi {
-                crate::kimi_config::get_providers()?
-            } else {
-                crate::mcode_config::get_providers()?
+        if matches!(
+            app_type,
+            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy
+        ) {
+            let native = match app_type {
+                AppType::Dsh => crate::dsh_config::get_providers()?,
+                AppType::Kimi => crate::kimi_config::get_providers()?,
+                AppType::Codebuddy => crate::codebuddy_config::get_providers()?,
+                _ => crate::mcode_config::get_providers()?,
             };
             let mut saved = match state.db.get_all_providers(&app_type) {
                 Ok(saved) => saved,
@@ -6032,6 +6179,9 @@ impl ProviderService {
     ///
     /// 对于累加模式应用（OpenCode, OpenClaw），不存在"当前供应商"概念，直接返回空字符串。
     pub fn current(state: &AppState, app_type: AppType) -> Result<String, AppError> {
+        if app_type == AppType::Qoder {
+            return qoder::current();
+        }
         if app_type == AppType::Kimi {
             return crate::kimi_config::current_provider();
         }
@@ -6113,19 +6263,25 @@ impl ProviderService {
                 Ok(true)
             };
         }
-        let previous = state.db.get_provider_by_id(&provider.id, &AppType::Mcode)?;
-        state.db.save_provider(&AppType::Mcode, provider)?;
+        let write_live = write_live && !Self::is_codebuddy_official(app_type, provider);
+        let previous = state.db.get_provider_by_id(&provider.id, app_type)?;
+        state.db.save_provider(app_type, provider)?;
         if write_live {
             let config = provider.settings_config.clone();
-            let written = if create {
-                crate::mcode_config::add_provider(&provider.id, config)
-            } else {
-                crate::mcode_config::set_provider(&provider.id, config)
+            let written = match (app_type, create) {
+                (AppType::Codebuddy, true) => {
+                    crate::codebuddy_config::add_provider(&provider.id, config)
+                }
+                (AppType::Codebuddy, false) => {
+                    crate::codebuddy_config::set_provider(&provider.id, config)
+                }
+                (_, true) => crate::mcode_config::add_provider(&provider.id, config),
+                (_, false) => crate::mcode_config::set_provider(&provider.id, config),
             };
             if let Err(error) = written {
                 match previous {
-                    Some(previous) => state.db.save_provider(&AppType::Mcode, &previous)?,
-                    None => state.db.delete_provider(&AppType::Mcode, &provider.id)?,
+                    Some(previous) => state.db.save_provider(app_type, &previous)?,
+                    None => state.db.delete_provider(app_type, &provider.id)?,
                 }
                 return Err(error);
             }
@@ -6183,6 +6339,11 @@ impl ProviderService {
         if app_type == AppType::Pi {
             return pi::add(state, provider, add_to_live);
         }
+        if app_type == AppType::Qoder {
+            return qoder::add(state, provider, add_to_live);
+        }
+        // CodeBuddy 官方登录卡只绑定账号，永远不写进 models.json
+        let add_to_live = add_to_live && !Self::is_codebuddy_official(&app_type, &provider);
 
         if app_type == AppType::Omp {
             return omp::add(state, provider, add_to_live);
@@ -6203,7 +6364,7 @@ impl ProviderService {
 
         if matches!(
             app_type,
-            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Copilot
+            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy | AppType::Copilot
         ) {
             // The key is user-chosen, and saving would overwrite an existing row or live node.
             // The per-app lock also serializes native list refreshes and other mutations;
@@ -6212,14 +6373,14 @@ impl ProviderService {
                 .db
                 .get_provider_by_id(&provider.id, &app_type)?
                 .is_some()
-                || if matches!(app_type, AppType::Dsh) {
-                    crate::dsh_config::provider_key_exists(&provider.id)?
-                } else if app_type == AppType::Kimi {
-                    crate::kimi_config::provider_key_exists(&provider.id)?
-                } else if app_type == AppType::Copilot {
-                    crate::copilot_config::provider_key_exists(&provider.id)?
-                } else {
-                    crate::mcode_config::provider_key_exists(&provider.id)?
+                || match app_type {
+                    AppType::Dsh => crate::dsh_config::provider_key_exists(&provider.id)?,
+                    AppType::Kimi => crate::kimi_config::provider_key_exists(&provider.id)?,
+                    AppType::Codebuddy => {
+                        crate::codebuddy_config::provider_key_exists(&provider.id)?
+                    }
+                    AppType::Copilot => crate::copilot_config::provider_key_exists(&provider.id)?,
+                    _ => crate::mcode_config::provider_key_exists(&provider.id)?,
                 }
             {
                 return Err(AppError::InvalidInput(format!(
@@ -6232,7 +6393,7 @@ impl ProviderService {
         }
 
         // 还没有当前供应商时这一家会被写进 live：和进入代理、切换互斥（同 `update`）。
-        let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
+        let _switch_guard = lock_settled_holding_native(state, &app_type)?;
 
         // WorkBuddy 官方登录卡只存绑定，不进 models.json
         if app_type == AppType::WorkBuddy
@@ -6305,10 +6466,15 @@ impl ProviderService {
                     gemini_direct::switch_to(state.db.as_ref(), &provider)?;
                     return Ok(true);
                 }
-                // Antigravity 的卡只用来打开终端，添加不写任何文件。
-                AppType::Agy => return Ok(true),
+                AppType::Agy => {
+                    // 路由模式下 config.json 归路由那家：只存行（行已在上面存过）。
+                    if !crate::mode::current::is_proxy(&app_type) {
+                        agy_direct::switch_to(state.db.as_ref(), None, &provider)?;
+                    }
+                    return Ok(true);
+                }
                 AppType::GrokBuild => {
-                    grok_direct::switch_to(state.db.as_ref(), None, &provider)?;
+                    grok_direct::switch_to(state, None, &provider)?;
                     return Ok(true);
                 }
                 AppType::ClaudeDesktop => {
@@ -6426,6 +6592,7 @@ impl ProviderService {
             }
             AppType::Gemini => gemini_editor::view(state, settings_config, category),
             AppType::GrokBuild => grok_editor::view(state, settings_config, category),
+            AppType::Agy => agy_editor::view(state, settings_config, category),
             other => Err(AppError::InvalidInput(format!(
                 "{} 的编辑器还不支持按关键字段显示",
                 other.as_str()
@@ -6646,6 +6813,7 @@ impl ProviderService {
             ),
             Edits::Grok(edits) => grok_editor::write_live(
                 state.db.as_ref(),
+                &state.xai_oauth_manager,
                 edits,
                 key_fields.then_some((existing.as_ref(), &provider)),
                 set_pointer,
@@ -6809,12 +6977,16 @@ impl ProviderService {
             return omp::update(state, original_id, provider);
         }
 
+        if app_type == AppType::Qoder {
+            return qoder::update(state, original_id, provider);
+        }
+
         let original_id = original_id.unwrap_or(provider.id.as_str()).to_string();
         let provider_id_changed = original_id != provider.id;
         // 读旧行、判断谁是当前供应商、存行、写 live 都在切换锁里：进入代理和切换都等这次
         // 保存写完，这里也不会在读完模式之后、写 live 之前被它们改掉模式（否则直连的关键
         // 字段会盖掉刚写的代理契约）。Codex 还要在锁里读旧行，看它是不是托管账号的行。
-        let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
+        let _switch_guard = lock_settled_holding_native(state, &app_type)?;
         let existing_provider = state.db.get_provider_by_id(&original_id, &app_type)?;
         // Normalize Claude model keys
         Self::normalize_provider_if_claude(&app_type, &mut provider);
@@ -6942,15 +7114,16 @@ impl ProviderService {
                 state.db.save_provider(&app_type, &provider)?;
                 return Ok(true);
             }
-            let live_config_managed = Self::check_live_config_exists(
-                &app_type,
-                &provider.id,
-                Self::provider_live_config_managed(&provider).or_else(|| {
-                    existing_provider
-                        .as_ref()
-                        .and_then(Self::provider_live_config_managed)
-                }),
-            )?;
+            let live_config_managed = !Self::is_codebuddy_official(&app_type, &provider)
+                && Self::check_live_config_exists(
+                    &app_type,
+                    &provider.id,
+                    Self::provider_live_config_managed(&provider).or_else(|| {
+                        existing_provider
+                            .as_ref()
+                            .and_then(Self::provider_live_config_managed)
+                    }),
+                )?;
             // Copilot 官方卡不在 providers.json 里（同名条目属于别人）。
             let live_config_managed = live_config_managed
                 && !(app_type == AppType::Copilot && copilot_direct::is_official(&provider));
@@ -6958,7 +7131,11 @@ impl ProviderService {
 
             if matches!(
                 app_type,
-                AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Copilot
+                AppType::Mcode
+                    | AppType::Kimi
+                    | AppType::Dsh
+                    | AppType::Codebuddy
+                    | AppType::Copilot
             ) {
                 return Self::save_native_provider(
                     state,
@@ -6976,6 +7153,14 @@ impl ProviderService {
                 write_live_for_state(state, &app_type, &provider)?;
                 state.db.save_provider(&app_type, &provider)?;
                 return Ok(true);
+            }
+            if app_type == AppType::OpenCode {
+                return Self::update_opencode(
+                    state,
+                    &provider,
+                    existing_provider.as_ref(),
+                    live_config_managed,
+                );
             }
 
             // Save to database after live-config presence is resolved so parse errors
@@ -7096,6 +7281,91 @@ impl ProviderService {
         Ok(true)
     }
 
+    /// Qoder「设为默认」：见 [`qoder::set_default`]。
+    pub fn set_qoder_default(
+        state: &AppState,
+        id: &str,
+        model: Option<&str>,
+    ) -> Result<(), AppError> {
+        qoder::set_default(state, id, model)
+    }
+
+    /// 保存 OpenCode 供应商（additive 模式的普通路径，不含 OMO 变体）。OpenCode 只做 additive
+    /// 写、不进代理发布，没有 pending，失败不会是部分发布。
+    ///
+    /// 注意 OpenCode 不支持代理，没有切换锁（见 [`crate::mode::controller::lock_settled_blocking`]），
+    /// 两条更新命令可以并发交错在「读旧行→存行→写 live」的任意间隙里。
+    ///
+    /// 已托管进 live 的那家先存行、再写 opencode.json；写失败就把行恢复原样（行是本次才建的
+    /// 就删掉），数据库卡片不会和 live 文件失步（同 [`Self::update_codex`] 的失败语义）。其余
+    /// 只存行。
+    fn update_opencode(
+        state: &AppState,
+        provider: &Provider,
+        existing: Option<&Provider>,
+        live_config_managed: bool,
+    ) -> Result<bool, AppError> {
+        let app_type = AppType::OpenCode;
+        state.db.save_provider(&app_type, provider)?;
+        // 记下本次写入后的行：回滚前再读一次，两行不一致就是有并发更新落在我们的写入之后。
+        let written = state.db.get_provider_by_id(&provider.id, &app_type)?;
+        if !live_config_managed {
+            return Ok(true);
+        }
+        if let Err(error) = write_live_for_state(state, &app_type, provider) {
+            match Self::rollback_failed_update_row(state, written.as_ref(), existing, &provider.id)
+            {
+                Ok(true) => {}
+                Ok(false) => log::warn!(
+                    "OpenCode 供应商 '{}' 写 live 失败，但数据库行已被并发更新修改，跳过回滚以保留对方写入",
+                    provider.id
+                ),
+                Err(rollback) => {
+                    return Err(AppError::Message(format!(
+                        "更新 OpenCode 供应商失败: {error}; 恢复供应商数据同时失败: {rollback}"
+                    )));
+                }
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    /// live 写失败后恢复数据库行：只有当前行仍是本次刚写入的行时才回滚（恢复旧快照；行是
+    /// 本次新建的就删掉）。OpenCode 没有切换锁，并发更新可以落在「存行→写 live→回滚」的
+    /// 间隙里：后来者已把自己成功的写入落库时，回滚会把它覆盖掉，此时放弃回滚、保留对方
+    /// 的行，只让调用方返回原始错误。返回是否执行了回滚。
+    fn rollback_failed_update_row(
+        state: &AppState,
+        written: Option<&Provider>,
+        existing: Option<&Provider>,
+        provider_id: &str,
+    ) -> Result<bool, AppError> {
+        let app = &AppType::OpenCode;
+        let unchanged = match (written, state.db.get_provider_by_id(provider_id, app)?) {
+            (Some(written), Some(current)) => Self::provider_row_unchanged(written, &current),
+            // 行不见了或拿不到本次写入的行：都不是「只有我们在动这行」的状态，不回滚。
+            _ => false,
+        };
+        if !unchanged {
+            return Ok(false);
+        }
+        match existing {
+            Some(existing) => state.db.save_provider(app, existing)?,
+            None => state.db.delete_provider(app, provider_id)?,
+        }
+        Ok(true)
+    }
+
+    /// 两行是否等价：两次读都走同一条 DAO 反序列化路径，整行 JSON 比较即可；序列化失败按
+    /// 已变化处理，宁可放弃回滚也不覆盖并发写入。
+    fn provider_row_unchanged(left: &Provider, right: &Provider) -> bool {
+        match (serde_json::to_value(left), serde_json::to_value(right)) {
+            (Ok(left), Ok(right)) => left == right,
+            _ => false,
+        }
+    }
+
     pub(crate) fn update_pi_usage_script(
         state: &AppState,
         app_type: AppType,
@@ -7156,6 +7426,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::delete(state, id);
         }
+        if app_type == AppType::Qoder {
+            return qoder::delete(state, id);
+        }
 
         // Additive mode apps - no current provider concept
         if app_type.spec().additive {
@@ -7174,9 +7447,22 @@ impl ProviderService {
                         state
                             .db
                             .is_omo_provider_current(&app_type, id, variant.category)?;
-                    state.db.delete_provider(&app_type, id)?;
+                    // 先删 live（失败时 delete_config_file 自己回滚），再删记录；删记录失败时
+                    // 行还在、仍是当前，按它把配置写回去，两边保持一致。
                     if was_current {
                         crate::services::OmoService::delete_config_file(variant)?;
+                    }
+                    if let Err(err) = state.db.delete_provider(&app_type, id) {
+                        if was_current {
+                            if let Err(restore_err) =
+                                crate::services::OmoService::write_config_to_file(state, variant)
+                            {
+                                log::warn!(
+                                    "删除 OMO 供应商记录失败后写回配置也失败: {restore_err}"
+                                );
+                            }
+                        }
+                        return Err(err);
                     }
                     return Ok(());
                 }
@@ -7196,18 +7482,21 @@ impl ProviderService {
                 && existing
                     .as_ref()
                     .is_some_and(crate::workbuddy_config::is_official_provider);
-            if !workbuddy_official && Self::check_live_config_exists(&app_type, id, live_managed)? {
+            let codebuddy_official = existing
+                .as_ref()
+                .is_some_and(|provider| Self::is_codebuddy_official(&app_type, provider));
+            if !workbuddy_official
+                && !codebuddy_official
+                && Self::check_live_config_exists(&app_type, id, live_managed)?
+            {
                 remove_provider_from_live(&app_type, id)?;
             }
             state.db.delete_provider(&app_type, id)?;
             return Ok(());
         }
 
-        // For other apps: 本地记录、DB、代理路由任何一处指着它都不能删。Antigravity 没有
-        // 「启用」，旧版留下的直连指针不拦删除。
-        if !matches!(app_type, AppType::Agy)
-            && crate::mode::current::is_referenced(&state.db, &app_type, id)?
-        {
+        // For other apps: 本地记录、DB、代理路由任何一处指着它都不能删。
+        if crate::mode::current::is_referenced(&state.db, &app_type, id)? {
             return Err(AppError::Message(
                 "无法删除当前正在使用的供应商".to_string(),
             ));
@@ -7230,7 +7519,6 @@ impl ProviderService {
     /// 正被使用的照样不能删。
     fn delete_unreadable(state: &AppState, app_type: &AppType, id: &str) -> Result<(), AppError> {
         if !app_type.spec().additive
-            && !matches!(app_type, AppType::Agy)
             && crate::mode::current::is_referenced(&state.db, app_type, id)?
         {
             return Err(AppError::Message(
@@ -7251,6 +7539,9 @@ impl ProviderService {
         let _native_guard = lock_native_provider_operations(state, &app_type);
         if app_type == AppType::Copilot {
             return Self::add_copilot_to_live(state, id);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::add_to_live(state, id);
         }
         if app_type != AppType::Kimi {
             return Err(AppError::InvalidInput(format!(
@@ -7300,7 +7591,15 @@ impl ProviderService {
         if app_type == AppType::Pi {
             return pi::remove(state, id);
         }
-        if matches!(app_type, AppType::Dsh) {
+        if app_type == AppType::Codebuddy
+            && state
+                .db
+                .get_provider_by_id(id, &app_type)?
+                .is_some_and(|provider| crate::codebuddy_config::is_official_provider(&provider))
+        {
+            return Err(Self::codebuddy_official_not_a_model());
+        }
+        if app_type == AppType::Dsh {
             return crate::dsh_config::save_and_commit(id, None, false, || {
                 if let Some(mut provider) = state.db.get_provider_by_id(id, &app_type)? {
                     Self::set_provider_live_config_managed(&mut provider, false);
@@ -7340,6 +7639,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::remove(state, id);
         }
+        if app_type == AppType::Qoder {
+            return qoder::remove(state, id);
+        }
 
         if app_type == AppType::WorkBuddy {
             if let Some(mut provider) = state.db.get_provider_by_id(id, &app_type)? {
@@ -7365,14 +7667,26 @@ impl ProviderService {
             None
         };
         if let Some(variant) = omo_variant {
-            state
+            if state
                 .db
-                .clear_omo_provider_current(&app_type, id, variant.category)?;
-            let still_has_current = state
+                .is_omo_provider_current(&app_type, id, variant.category)?
+            {
+                // 先删 live（失败时 delete_config_file 自己回滚），再清指针；清指针失败时
+                // 它仍是当前，按它把配置写回去，两边保持一致。
+                crate::services::OmoService::delete_config_file(variant)?;
+                if let Err(err) =
+                    state
+                        .db
+                        .clear_omo_provider_current(&app_type, id, variant.category)
+                {
+                    crate::services::OmoService::restore_config_after_db_failure(state, variant);
+                    return Err(err);
+                }
+            } else if state
                 .db
                 .get_current_omo_provider(&AppType::OpenCode, variant.category)?
-                .is_some();
-            if still_has_current {
+                .is_some()
+            {
                 crate::services::OmoService::write_config_to_file(state, variant)?;
             } else {
                 crate::services::OmoService::delete_config_file(variant)?;
@@ -7462,13 +7776,10 @@ impl ProviderService {
         if app_type == AppType::Pi {
             return pi::enable(state, id);
         }
-        // Antigravity 的卡只作用于它打开的终端，没有「启用」（见 agy_config 模块说明）。
+        // Antigravity：写 config.json 的网关块（见 agy_direct）。这条路径不换登录，官方卡的
+        // 账号切换由命令层带着授权中心走 `agy_direct::switch_with_login`。
         if app_type == AppType::Agy {
-            return Err(AppError::localized(
-                "agy.switch.unsupported",
-                "Antigravity 的卡片不需要启用，用「打开终端」启动即可",
-                "Antigravity cards are not enabled; use Open terminal to start one",
-            ));
+            return agy_direct::switch(state, None, id);
         }
         // Copilot CLI：官方卡只用来打开终端；自带模型卡的「切换」就是添加进 providers.json，
         // 不改 Copilot 自己的默认模型（见 copilot_config 模块说明）。
@@ -7479,6 +7790,9 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::enable(state, id);
+        }
+        if app_type == AppType::Qoder {
+            return qoder::switch(state, id);
         }
 
         // Check if provider exists. 别的行读不出来不拦这次切换（它们在下面只用来找上一家；
@@ -7499,7 +7813,11 @@ impl ProviderService {
             ));
         }
 
-        if matches!(app_type, AppType::Dsh) {
+        if Self::is_codebuddy_official(&app_type, _provider) {
+            return Err(Self::codebuddy_official_not_a_model());
+        }
+
+        if app_type == AppType::Dsh {
             let mut provider = _provider.clone();
             Self::set_provider_live_config_managed(&mut provider, true);
             crate::dsh_config::save_and_commit(
@@ -7540,7 +7858,7 @@ impl ProviderService {
         // 切换和进入 / 退出代理都会改客户端文件和指针。按应用串行，拿到锁、补完上一次
         // 没做完的写入之后再读模式和指针：刚进入代理的应用不会被一次直连写入覆盖，上次
         // 失败后重试也按补完后的指针删上一家的独有字段。
-        let _switch_guard = crate::mode::controller::lock_settled_blocking(state, &app_type)?;
+        let _switch_guard = lock_settled_holding_native(state, &app_type)?;
 
         if crate::mode::current::is_proxy(&app_type) {
             // 代理模式：只换代理路由，直连指针不变。契约没变时客户端文件不读也不写；
@@ -7633,10 +7951,38 @@ impl ProviderService {
                 _ => None,
             };
             if let Some((enable, disable)) = omo_pair {
+                // 落指针会同时清掉另一个变体的当前项；配置写失败（write_profile_config
+                // 自己回滚文件）时把两类指针还原成切换前的样子，库和 live 保持一致。
+                let previous_enable = state
+                    .db
+                    .get_current_omo_provider_id(&app_type, enable.category)?;
+                let previous_disable = state
+                    .db
+                    .get_current_omo_provider_id(&app_type, disable.category)?;
                 state
                     .db
                     .set_omo_provider_current(&app_type, id, enable.category)?;
-                crate::services::OmoService::write_config_to_file(state, enable)?;
+                if let Err(err) = crate::services::OmoService::write_config_to_file(state, enable) {
+                    let restored = match (&previous_enable, &previous_disable) {
+                        (Some(prev), _) => {
+                            state
+                                .db
+                                .set_omo_provider_current(&app_type, prev, enable.category)
+                        }
+                        (None, Some(prev)) => {
+                            state
+                                .db
+                                .set_omo_provider_current(&app_type, prev, disable.category)
+                        }
+                        (None, None) => state
+                            .db
+                            .clear_omo_category_current(&app_type, enable.category),
+                    };
+                    if let Err(restore_err) = restored {
+                        log::warn!("切到 {id} 写配置失败后还原 OMO 当前项也失败: {restore_err}");
+                    }
+                    return Err(err);
+                }
                 let mut result = SwitchResult::default();
                 if let Err(err) = crate::services::OmoService::delete_config_file(disable) {
                     log::warn!("切到 {id} 后删除另一个 OMO 变体的配置失败: {err}");
@@ -7818,7 +8164,7 @@ impl ProviderService {
         let live_owner = current_id
             .as_deref()
             .and_then(|current_id| providers.get(current_id));
-        grok_direct::switch_to(state.db.as_ref(), live_owner, provider)?;
+        grok_direct::switch_to(state, live_owner, provider)?;
         Ok(SwitchResult::default())
     }
 
@@ -7948,7 +8294,9 @@ impl ProviderService {
             | AppType::Agy
             | AppType::Omp
             | AppType::Copilot
-            | AppType::WorkBuddy => Ok(String::new()),
+            | AppType::WorkBuddy
+            | AppType::Codebuddy => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder => Ok(String::new()),
         }
     }
 
@@ -7973,7 +8321,9 @@ impl ProviderService {
             | AppType::Agy
             | AppType::Omp
             | AppType::Copilot
-            | AppType::WorkBuddy => Ok(String::new()),
+            | AppType::WorkBuddy
+            | AppType::Codebuddy => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder => Ok(String::new()),
         }
     }
 
@@ -8590,6 +8940,19 @@ impl ProviderService {
         .await
     }
 
+    /// CodeBuddy 官方登录卡：绑定一个托管账号，切的是 CodeBuddy 的全局登录，不进 models.json。
+    fn is_codebuddy_official(app_type: &AppType, provider: &Provider) -> bool {
+        *app_type == AppType::Codebuddy && crate::codebuddy_config::is_official_provider(provider)
+    }
+
+    fn codebuddy_official_not_a_model() -> AppError {
+        AppError::localized(
+            "codebuddy.official.not_a_model",
+            "CodeBuddy 官方登录卡不会写进 models.json，请在供应商列表里点这张卡的「添加」切换到它的账号",
+            "CodeBuddy official sign-in cards are not written to models.json; click Add on the card in the provider list to sign in with its account",
+        )
+    }
+
     fn validate_provider_settings(app_type: &AppType, provider: &Provider) -> Result<(), AppError> {
         if let Some(raw) = provider
             .meta
@@ -8753,11 +9116,28 @@ impl ProviderService {
             AppType::WorkBuddy => {
                 crate::workbuddy_config::validate_provider(&provider.settings_config)?
             }
+            // 官方登录卡没有模型配置，只绑定账号
+            AppType::Codebuddy if crate::codebuddy_config::is_official_provider(provider) => {}
+            AppType::Codebuddy => {
+                crate::codebuddy_config::validate_provider(&provider.id, &provider.settings_config)?
+            }
             AppType::Pi => {
                 crate::pi_config::validate_provider_node(&provider.id, &provider.settings_config)?;
             }
             AppType::Omp => {
                 crate::omp_config::validate_provider(&provider.id, &provider.settings_config)?;
+            }
+            AppType::ZCode => {
+                if !provider.settings_config.is_object() {
+                    return Err(AppError::InvalidInput(
+                        "ZCode configuration must be a JSON object".into(),
+                    ));
+                }
+            }
+            // 官方账号卡只绑定账号，不写进 settings.json
+            AppType::Qoder if qoder::is_official(provider) => {}
+            AppType::Qoder => {
+                crate::qoder_models::validate_provider(&provider.id, &provider.settings_config)?
             }
         }
 

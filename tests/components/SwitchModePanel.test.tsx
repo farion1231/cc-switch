@@ -491,6 +491,53 @@ describe("SwitchModePanel — Claude Desktop", () => {
   });
 });
 
+describe("SwitchModePanel — Antigravity system-wide gateway", () => {
+  const mockAdminGateway = (path: string | null) => {
+    let reads = 0;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_agy_admin_gateway_path`, () => {
+        reads += 1;
+        return HttpResponse.json(path);
+      }),
+    );
+    return () => reads;
+  };
+
+  it("warns that the system-wide file wins", async () => {
+    mockMode("direct", null, "a");
+    mockAdminGateway("/etc/antigravity/admin_settings.json");
+    renderPanel("agy", { a: provider("a") });
+
+    expect(
+      await screen.findByText("mode.notice.agyAdminGateway"),
+    ).toBeInTheDocument();
+  });
+
+  it("stays quiet without one", async () => {
+    mockMode("direct", null, "a");
+    const reads = mockAdminGateway(null);
+    renderPanel("agy", { a: provider("a") });
+
+    await waitFor(() => expect(reads()).toBeGreaterThan(0));
+    await screen.findByLabelText("mode.status.directLead a");
+    expect(
+      screen.queryByText("mode.notice.agyAdminGateway"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("is not checked for other apps", async () => {
+    mockMode("direct", null, "a");
+    const reads = mockAdminGateway("/etc/antigravity/admin_settings.json");
+    renderPanel("gemini", { a: provider("a") });
+
+    await screen.findByLabelText("mode.status.directLead a");
+    expect(reads()).toBe(0);
+    expect(
+      screen.queryByText("mode.notice.agyAdminGateway"),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("SwitchModePanel — mode layer", () => {
   function captureTakeover() {
     const calls: unknown[] = [];

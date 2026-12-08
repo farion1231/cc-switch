@@ -53,9 +53,66 @@
   },
   "firstRunNotice": {
     "title": "Welcome to CC Switch",
-    "bodyDefault": "CC Switch lets you switch between multiple Claude Code / Codex / Gemini CLI providers with a single click. If you already had these tools configured, CC Switch has saved your existing setup as a provider named “default” so none of your previous configuration is lost.",
-    "bodyOfficial": "An “Official” preset is also included in the list — click it any time you want to switch back to the official default. CC Switch automatically backs up your current config to “default” before switching, so you can move back and forth freely. That's how CC Switch works 😊",
-    "confirm": "Got it"
+    "bodyDefault": "CC Switch lets you switch providers for Claude Code, Codex, Gemini CLI, and other AI coding tools in one click, while managing shared MCP servers, Skills, plugins, and sessions.",
+    "bodyBackup": "If you already had these tools configured, CC Switch has automatically saved your existing setup as a provider named “default” so none of your configuration is lost.",
+    "bodyOfficial": "An “Official” preset is also included so you can jump back to official defaults any time. Switching only changes the endpoint, key, and model—your other settings in the config file stay as they are—so feel free to switch back and forth."
+  },
+  "tutorial": {
+    "open": "Tutorial",
+    "progress": "Step {{current}} of {{total}}",
+    "stepCounter": "{{current}} / {{total}}",
+    "skip": "Skip",
+    "back": "Back",
+    "next": "Next",
+    "done": "Get started",
+    "apps": {
+      "title": "Pick an app",
+      "body": "This sidebar list shows the apps CC Switch manages (Claude Code, Codex, Gemini CLI, and more). Select one to view its providers on the right. Use “Apps” at the bottom to install tools or choose which apps appear here."
+    },
+    "providers": {
+      "title": "Switch & manage providers",
+      "body": "Each card is a provider. Click Switch on the right of a card to write it into that app's config file. Apps that can use several providers at once (such as OpenCode) show Add and Remove instead. You can also switch quickly from the tray menu.",
+      "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then click Switch or Add on the right of the card to use it."
+    },
+    "add": {
+      "title": "Add a provider",
+      "body": "Click here to add a provider. Presets are ready for common services—pick one and paste your API key, or enter a custom endpoint and models."
+    },
+    "modes": {
+      "title": "Connection modes",
+      "body": "Supported apps let you switch how requests are routed from the top bar:",
+      "directTitle": "Direct",
+      "directDesc": "Default mode. The app connects directly to the active provider without a local proxy.",
+      "routeTitle": "Routing",
+      "routeDesc": "Requests go through CC Switch's local proxy for hot-switching, failover queues, and usage tracking.",
+      "stackTitle": "Aggregation",
+      "stackDesc": "Switch directly to Aggregation in the top tabs for Claude Code, Codex, Antigravity, and Claude Desktop to expose models from multiple providers together.",
+      "unavailable": "The current app doesn't use connection modes. Select Claude Code, Codex, Gemini CLI, Grok Build, Antigravity, or Claude Desktop to see the mode tabs at the top."
+    },
+    "shared": {
+      "title": "MCP, Skills, Plugins, Prompts & Sessions",
+      "body": "The MCP, Skills, and Prompts pages manage shared configurations in one place and sync each item to chosen apps. Use Plugins to install and toggle official CLI plugins per app, and Sessions to browse and resume past conversations."
+    },
+    "more": {
+      "title": "Settings & preferences",
+      "body": "Configure general preferences, app config directories, local proxy routing and failover, network settings, and data backups in Settings.",
+      "replay": "Want to see this again? Reopen the tutorial anytime from Settings → About."
+    },
+    "appsPage": {
+      "title": "Manage apps & sidebar",
+      "body": "Detect, install, and update supported CLI tools here. Use the switches on the right to control sidebar visibility, and drag installed rows to reorder them.",
+      "callout": "Use the top-right actions to check for tool updates, diagnose install conflicts, or copy manual install and uninstall commands."
+    },
+    "usage": {
+      "title": "Usage & request logs",
+      "body": "Filter requests, tokens, cache hit rate, and estimated cost by date range, app, provider, or model, with trend charts, heatmaps, and detailed request logs below.",
+      "callout": "Use the top-right controls to sync session logs immediately, or open the gear drawer to adjust sync intervals, table columns, and model pricing."
+    },
+    "auth": {
+      "title": "Accounts & subscriptions",
+      "body": "Manage sign-ins and subscription quotas for Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek, and more in one place.",
+      "callout": "Turn off auto-open browser to copy login links for separate browser profiles, or use Refresh all in the header to update every account's quota."
+    }
   },
   "apiKeyInput": {
     "placeholder": "Enter API Key",
@@ -73,8 +130,8 @@
     "fullSettingsHint": "Full Claude Code settings.json content",
     "hideAttribution": "Hide AI Attribution",
     "hideAttributionHelp": "Commits and PRs created by Claude Code no longer carry the Co-Authored-By trailer or the session link. Global: applies to every provider.",
-    "enableToolSearch": "Enable Tool Search",
-    "enableToolSearchHelp": "Loads MCP tool definitions on demand to save context. Off by default on third-party endpoints; enable it only if the upstream supports tool_reference. Switches with the provider.",
+    "enableToolSearch": "Explicitly enable Tool Search",
+    "enableToolSearchHelp": "Checking this sets ENABLE_TOOL_SEARCH=\"true\" for this provider so Claude Code can load MCP tools on demand. Unchecking removes the setting and restores the Claude Code default. To turn tool search off, set ENABLE_TOOL_SEARCH to \"false\" in the JSON editor’s env object.",
     "disableAutoUpgrade": "Disable Auto-Upgrade",
     "disableAutoUpgradeHelp": "Keeps Claude Code on its current version instead of updating automatically; run claude update yourself when needed. Global.",
     "disableArtifact": "Disable Artifact Tool",
@@ -192,7 +249,6 @@
       "description": "A terminal opens in the folder you pick and starts {{app}} with \"{{name}}\"'s settings. Usually you'd pick your project folder.",
       "isolationTitle": "This terminal is isolated",
       "isolationBody": "It stays on \"{{name}}\": switching providers in CC Switch later won't affect it, and it won't change the provider CC Switch is currently using.",
-      "isolationBodyAgy": "The key and endpoint of \"{{name}}\" go only to agy in this terminal and are never written to a file; running agy directly in another terminal still uses your Google sign-in.",
       "noDir": "No folder selected",
       "choose": "Choose Folder…",
       "change": "Change…",
@@ -207,7 +263,6 @@
       "agyBindingMissing": "The Antigravity account bound to this card is missing on this computer. Add it in Auth Center or use agy's current sign-in for this launch.",
       "agyUseCurrentLogin": "Use agy's current sign-in for this launch",
       "agySwitchBody": "Before opening, agy's sign-in switches to {{account}}, and agy sessions started afterwards use this account.",
-      "agySwitchRunning": "agy is running: open agy sessions keep the previous account and may write it back. Quit them first if you can.",
       "isolationBodyCopilot": "copilot in this terminal starts with --model set to the first model of \"{{name}}\", for this session only. The endpoint and key come from Copilot's providers.json, so other terminals can pick it with /model too."
     },
     "name": "Name",
@@ -225,17 +280,43 @@
     "geminiConfigHint": "Use .env format to configure Gemini",
     "form": {
       "agy": {
-        "endpointHelp": "Leave empty for Google's default API. Third-party endpoints must support the Gemini API and agy's built-in Gemini models.",
+        "endpointHelp": "Leave empty to use Google's default API. Enter the domain or path prefix only; agy appends /v1beta or /v1 itself.",
         "modelHelp": "Use the display name from the model list (Fetch Models). Applies to that session only.",
-        "keyFieldsHint": "The model, key and endpoint are only used by \"Open Terminal\" and are never written to Antigravity's own settings.",
-        "envFile": "Launcher environment variables",
-        "envFileHint": "When agy is started from the card's \"Open Terminal\", CC Switch passes the API key and endpoint to that one agy process only and never writes them to a file. Other environment variables are not applied.",
-        "configJson": "Model configuration (CC Switch format)",
-        "configJsonHint": "Only model settings are supported here. Change other Antigravity options in agy; manage MCP in the MCP panel.",
+        "keyFieldsHint": "gateway, models and caCertPath come from the options above; edits to them here are not saved. Everything else is agy's global configuration and applies to every card once saved; the desktop app picks it up after a restart.",
+        "configJson": "Config file (config.json)",
+        "configJsonHelp": "~/.gemini/config/config.json as it will look after switching to this card. Both the agy CLI and the Antigravity desktop app read this file; MCP servers are managed in the MCP panel.",
+        "configJsonInvalid": "config.json must be a JSON object",
         "account": "Account",
         "accountFollow": "Follow agy's current sign-in",
         "accountMissing": "An account not on this computer",
-        "accountHelp": "With an account selected, Open Terminal first switches agy's sign-in to it (this applies globally: agy sessions started afterwards use it). Add accounts in the Auth Center."
+        "accountHelp": "Saving a new account binding switches the sign-in for new agy sessions. Opening a terminal from this card also switches to its bound account. Add accounts in the Auth Center.",
+        "protocol": "Protocol",
+        "protocolGenai": "Gemini native (genai)",
+        "protocolOpenai": "OpenAI-compatible (Chat Completions)",
+        "protocolHelp": "The format agy uses to call this endpoint. Choose genai for Google's API and Gemini relays; choose OpenAI-compatible for relays that only support /v1/chat/completions.",
+        "models": "Model IDs",
+        "modelsHelp": "agy's model picker shows only these models; the first row is the default. Leave it empty and agy fetches the model list from this endpoint.",
+        "modelsEmpty": "No models: agy fetches the model list from this endpoint.",
+        "defaultModel": "Default",
+        "setDefaultModel": "Make default",
+        "modelOptions": "More options",
+        "displayName": "Display name",
+        "contextWindow": "Context window",
+        "maxOutputTokens": "Max output",
+        "limitsHelp": "agy only knows the context window of Gemini, GPT and Claude models. Other models (such as DeepSeek, Kimi or Qwen) need a context window, or every agy turn fails; with a context window alone they get 4096 output tokens. Set the context window together with the output limit, at least twice as large. Picking a model from the list fills these from models.dev.",
+        "effortVariants": "Reasoning Levels",
+        "effortVariantsHelp": "The levels you pick become thinking options you can switch between in agy's model menu. They take effect in Routing and Aggregation mode. When connecting directly, only Gemini 4 (Argon, Carbon, Hydrogen, Neon) supports them: xhigh only for Hydrogen and Neon on the Gemini native protocol, and max not at all. Picking a model from the list fills them in.",
+        "imageInput": "Supports image input",
+        "imageInputHelp": "agy only lets models whose ID contains gemini, claude or gpt read images; other models fail with \"not supported by the current model\". Turn this on if the upstream model can see images. It is turned on from models.dev when you pick a model from the list.",
+        "imageInputGenaiOnly": "With the OpenAI-compatible protocol agy does not send images upstream, so this switch only works with the Gemini native protocol.",
+        "limitInvalid": "The context window and output limit must be positive integers",
+        "outputNeedsContext": "Set the context window too; agy fails with an output limit alone",
+        "contextTooSmall": "The context window must be at least twice the output limit, or every agy turn fails",
+        "contextRequired": "agy doesn't recognize this model: set a context window, or every agy turn fails",
+        "modelIssue": "Model {{model}}: {{reason}}",
+        "caCertPath": "CA certificate (optional)",
+        "caCertPathHelp": "If the endpoint uses a self-signed or internal certificate, enter the path to its PEM file.",
+        "caCertDirectOnly": "With a CA certificate set, this card can only connect directly; it can't be the route or join Aggregation."
       },
       "gemini": {
         "model": "Model",
@@ -243,17 +324,19 @@
         "oauthHint": "Google official uses OAuth personal authentication, no need to fill in API Key. The browser will automatically open for login on first use.",
         "apiKeyPlaceholder": "Enter Gemini API Key"
       },
-      "claudeAccount": {
+      "managedAccount": {
         "label": "Sign-in method",
+        "missing": "Account not on this computer",
+        "reauthBadge": "Re-login required"
+      },
+      "claudeAccount": {
         "default": "Follow Claude Code login",
         "defaultDescription": "The account changes with the current Claude Code login",
-        "missing": "Account not on this computer",
         "manage": "Add or manage Claude accounts",
         "helpTerminal": "The Claude config folder is overridden in Settings, so switching to this card doesn't change Claude Code's sign-in. Use Open Terminal on the card to use the selected account.",
         "helpWsl": "The Claude config folder is in WSL, where Claude accounts aren't supported yet. Switching to this card doesn't change Claude Code's sign-in.",
         "help": "Switching to this card changes Claude Code's sign-in to the selected account right away, including sessions already running. To use several accounts at once, use Open Terminal on the card.",
         "claudeAccount": "Claude account",
-        "reauthBadge": "Re-login required",
         "terminalHint": "Use via Open Terminal",
         "wslHint": "Not supported in WSL",
         "plan": {
@@ -265,6 +348,13 @@
           "teamPremium": "Team Premium",
           "enterprise": "Enterprise"
         }
+      },
+      "grokAccount": {
+        "default": "Follow Grok CLI sign-in",
+        "defaultDescription": "Uses whichever account Grok CLI is signed in to",
+        "manage": "Add or manage xAI accounts",
+        "help": "When you switch to this card, Grok CLI's sign-in (~/.grok/auth.json) changes to the selected account. The account signed in before is saved to the auth center first and comes back when you switch to the \"Follow Grok CLI sign-in\" card.",
+        "xaiAccount": "xAI account"
       }
     },
     "duplicateLiveIdsLoadFailed": "Failed to read provider identifiers from config, please fix the config and try again",
@@ -343,6 +433,7 @@
   },
   "notifications": {
     "providerAdded": "Provider added",
+    "officialProviderExists": "This official provider already exists — no need to add it again",
     "switchSuccess": "Switch successful!",
     "codexRestartRequired": "Switched successfully. Restart the client to apply changes.",
     "geminiRestartRequired": "Switched successfully. Restart Gemini CLI to apply changes.",
@@ -393,7 +484,8 @@
       "thirdPartyBucket": "third-party providers",
       "migrationFinished": "Migrated {{count}} old sessions. Restart Codex to continue them.",
       "migrationFailed": "Failed to migrate old sessions: {{error}}. CC Switch will retry on next launch."
-    }
+    },
+    "agyRestartRequired": "Switched. New agy sessions use it right away; restart the Antigravity desktop app for it to take effect there"
   },
   "confirm": {
     "deleteProvider": "Delete Provider",
@@ -469,7 +561,7 @@
     "tabAdvanced": "Advanced",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Use GitHub Copilot, ChatGPT and xAI subscriptions as providers. The routing service injects their credentials, so these providers run in Routing mode (except Codex's official-login binding). Antigravity accounts switch agy's official sign-in.",
+      "description": "Use GitHub Copilot, ChatGPT and xAI subscriptions as providers. The routing service injects their credentials, so these providers run in Routing mode (except Codex's official-login binding). Antigravity accounts switch agy's official sign-in. Qoder accounts switch the Qoder CLI official sign-in for the edition selected on the Apps page.",
       "beta": "Beta"
     },
     "advanced": {
@@ -708,6 +800,12 @@
       "profile": "Sync Profile Name",
       "autoSync": "Auto Sync",
       "autoSyncHint": "When enabled, each database change triggers an automatic WebDAV upload.",
+      "encryptionKey": "Cloud Data Encryption Key",
+      "encryptionKeyHint": "Encrypts synced cloud data; leave empty to disable",
+      "encryptionKeyPlaceholder": "Enter encryption key (optional)",
+      "encryptionKeyMismatch": "This device's Cloud Data Encryption Key does not match the encrypted remote snapshot. Enter the same key used on your other devices.",
+      "encryptionMissingKey": "Remote sync data is encrypted. Enter your Cloud Data Encryption Key first.",
+      "encryptionUnsupported": "Remote sync data uses an unsupported or invalid encryption format. Please upgrade CC Switch and try again.",
       "test": "Test Connection",
       "testing": "Testing...",
       "testSuccess": "Connection successful",
@@ -781,6 +879,8 @@
         "dbCompat": "DB compatibility",
         "warning": "This will overwrite existing sync data on the remote server",
         "legacyNotice": "Legacy remote data was detected. This upload will write to the new v2/db-v6 path and will not overwrite the legacy path.",
+        "plaintextDowngradeWarning": "Remote sync data is currently encrypted, but no encryption key is set on this device. Uploading now will overwrite it with unencrypted plaintext.",
+        "plaintextDowngradeCheckbox": "I understand and want to overwrite the encrypted remote data with plaintext",
         "confirm": "Confirm Upload"
       }
     },
@@ -910,6 +1010,14 @@
     "minimizeToTrayDescription": "When checked, clicking the close button will hide to system tray, otherwise the app will exit directly.",
     "useAppWindowControls": "Enable app-level window controls",
     "useAppWindowControlsDescription": "Use built-in minimize, maximize/restore, and close buttons in the app header.",
+    "copilotVscode": {
+      "enable": "Apply to VS Code Copilot extension",
+      "description": "Automatically apply the CLI's added models and API keys to all detected VS Code profiles. Provider changes sync automatically.",
+      "pending": "VS Code model sync pending",
+      "pendingDescription": "VS Code may still use the previous configuration. Retry to sync the latest changes.",
+      "noTargets": "No VS Code configuration found. Start VS Code once, then try again.",
+      "failed": "Failed to sync VS Code Copilot"
+    },
     "enableClaudePluginIntegration": "Apply to Claude Code extension",
     "enableClaudePluginIntegrationDescription": "When enabled, the VS Code Claude Code extension provider will switch with this app",
     "skipClaudeOnboarding": "Skip Claude Code first-run confirmation",
@@ -983,7 +1091,12 @@
           "xfce4Terminal": "Xfce4 Terminal",
           "alacritty": "Alacritty",
           "kitty": "Kitty",
-          "ghostty": "Ghostty"
+          "ghostty": "Ghostty",
+          "ptyxis": "Ptyxis",
+          "gnomeConsole": "GNOME Console",
+          "terminator": "Terminator",
+          "wezterm": "WezTerm",
+          "foot": "foot"
         }
       }
     },
@@ -1000,6 +1113,7 @@
     "hermesConfigDirDescription": "Override Hermes configuration directory (config.yaml).",
     "piConfigDirDescription": "Override the Pi configuration directory (models.json, instruction files, prompts, skills, and sessions).",
     "browsePlaceholderClaude": "e.g., /home/<your-username>/.claude",
+    "browsePlaceholderClaudeDesktop": "e.g., /home/<your-username>/.config/Claude-3p/configLibrary",
     "browsePlaceholderCodex": "e.g., /home/<your-username>/.codex",
     "browsePlaceholderGemini": "e.g., /home/<your-username>/.gemini",
     "browsePlaceholderGrok": "e.g., /home/<your-username>/.grok",
@@ -1007,8 +1121,16 @@
     "browsePlaceholderOpenclaw": "e.g., /home/<your-username>/.openclaw",
     "browsePlaceholderHermes": "e.g., /home/<your-username>/.hermes",
     "browsePlaceholderPi": "e.g., /home/<your-username>/.pi/agent",
+    "browsePlaceholderMcode": "e.g., /home/<your-username>/.minimax",
+    "browsePlaceholderKimi": "e.g., /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "e.g., /home/<your-username>/.omp/agent",
     "browsePlaceholderDsh": "e.g., /home/<your-username>/.dsh",
+    "browsePlaceholderAgy": "e.g., /home/<your-username>/.gemini",
+    "browsePlaceholderCopilot": "e.g., /home/<your-username>/.copilot",
+    "browsePlaceholderWorkbuddy": "e.g., /home/<your-username>/.workbuddy",
+    "browsePlaceholderCodebuddy": "e.g., /home/<your-username>/.codebuddy",
+    "browsePlaceholderZcode": "e.g., /home/<your-username>/.zcode",
+    "browsePlaceholderQoder": "e.g., /home/<your-username>/.qoder",
     "browseDirectory": "Browse Directory",
     "resetDefault": "Reset to default directory (takes effect after saving)",
     "checkForUpdates": "Check for Updates",
@@ -1093,6 +1215,7 @@
     "toolUpgradeUnanchoredHint": "Can't determine which install your command line uses; will run the default upgrade command (may install to the first npm on PATH).",
     "toolUpgradeUnmanagedTitle": "Skipped upgrading these tools",
     "toolUpgradeUnmanagedDetail": "{{tool}} ({{path}}) wasn't installed by npm or a recognized installer, so CC Switch can't tell how to upgrade it. Upgrade it the way you installed it (e.g. winget, Scoop, or re-running the official install script).",
+    "toolUpgradeDesktopManagedDetail": "This OpenCode CLI is bundled with OpenCode Desktop and is updated with the Desktop app.",
     "envBadge": {
       "wsl": "WSL",
       "windows": "Win",
@@ -1251,7 +1374,7 @@
       "accountDeletedChip": "Account deleted",
       "accountUnsetChip": "No account",
       "emptyTitle": "No WorkBuddy accounts yet",
-      "emptyBody": "Open WorkBuddy and sign in; the account is added here automatically.",
+      "emptyBody": "Click Sign in to another account, then sign in in WorkBuddy; the account is added here automatically.",
       "addAnotherTitle": "Want to use another account?",
       "addAnotherBody": "Quit WorkBuddy completely, click Sign in to another account (WorkBuddy opens at its sign-in page on this computer only; the current account is not signed out on the server), then sign in in WorkBuddy. The account appears in the list automatically.",
       "addAnotherRunning": "WorkBuddy is running. Quit it completely (including the menu bar / tray), then click Sign in to another account.",
@@ -1268,6 +1391,8 @@
       "credits": "Credits",
       "leftOf": "{{remaining}} / {{total}} left",
       "usedOf": "{{used}} / {{total}} used",
+      "unlimited": "Unlimited",
+      "unlimitedUsed": "Unlimited, {{used}} used",
       "usedUp": "Used up (of {{total}})",
       "detail": "{{remaining}} of {{total}} credits left, {{used}} used",
       "staleNotRunning": "WorkBuddy isn't running; showing the last result",
@@ -1530,6 +1655,8 @@
     "selectSessionLabel": "Select {{title}}",
     "agyDeleteHint": "Delete this session in Antigravity to also remove its runtime state",
     "mcodeDeleteHint": "Delete it in MiniMax Code",
+    "codebuddyDeleteHint": "Manage this session in CodeBuddy: background jobs, teammates and file history refer to its transcript",
+    "zcodeDeleteHint": "Delete this session in ZCode so its history and usage records stay consistent",
     "groupMeta": "{{count}} sessions · {{time}}",
     "bucketToday": "Today",
     "bucketYesterday": "Yesterday",
@@ -1537,6 +1664,10 @@
     "bucketEarlier": "Earlier",
     "lastPrefix": "Last: {{text}}",
     "archived": "Archived",
+    "archiveStatus": "Archive status",
+    "allArchiveStates": "All statuses",
+    "unarchived": "Unarchived",
+    "noArchiveMatches": "No sessions match this archive status.",
     "rowTimes": "Last active {{last}} · Created {{created}}",
     "resumeIn": "Resume in {{terminal}}",
     "resumeInFor": "Resume {{title}} in {{terminal}}",
@@ -1572,6 +1703,7 @@
     "codexResumeNote": "Older sessions may not resume after switching providers: Codex keeps history separately per provider.",
     "noResumeOpenclaw": "OpenClaw sessions are managed by its gateway and can’t be resumed in a terminal",
     "noResumeHermes": "Resuming Hermes sessions from the command line isn’t supported yet",
+    "noResumeAgyDesktop": "Continue this session in the Antigravity desktop app",
     "launchedIn": "Ran the resume command in {{terminal}}",
     "launchFailed": "Couldn’t open {{terminal}}: {{error}}. The resume command was copied; paste it into any terminal.",
     "onlyChat": "Chat only",
@@ -1733,7 +1865,6 @@
       "filterChanges": "Changes",
       "filterLabel": "View",
       "exportMarkdown": "Export as Markdown file",
-      "exportShort": "Export",
       "exported": "Exported to {{path}}",
       "exportFailed": "Export failed: {{error}}",
       "conversationRegion": "Conversation content",
@@ -1796,7 +1927,9 @@
       "tokenplus": "TokenPlus makes AI coding more reliable, affordable, and worry-free: access models from multiple providers with one key, maintain stability through intelligent switching, save with optimized pricing and caching, and manage billing, teams, and data security in one place.",
       "kimi": "New Kimi users get 10% of their first successful top-up back as bonus API credit, up to CNY ¥1,000.",
       "a6api": "A6API is a token aggregation platform with a built-in real-time price leaderboard that automatically picks the lowest price on the market. Smooth and stable, simple to operate, and no more tedious price comparisons. Register now to claim free trial credits!",
-      "sudocode": "With one SudoCode key, Claude Code and Claude Desktop use Claude Opus 5, while Codex uses GPT-5.6. Sign up, join QQ group 726213516, and contact the group owner to claim CNY ¥10 in trial credit.",
+      "apione": "APIONE gives you one-click access to Claude, GPT, Gemini, and other leading AI models for cost-effective AI coding. Its web app works out of the box for AI chat, image generation, and video generation. New users get $5 in trial credit on sign-up, and multiple discounted routes help lower your API costs.",
+      "fastaitoken": "FastAIToken offers one-stop access to Claude, GPT, and DeepSeek at as low as 6% of list price, with corporate invoicing. Sign up via the CC Switch invite link to get $10 in credit.",
+      "sudocode": "SudoCode gives Claude Code and Codex one shared API endpoint, and its console breaks down each request's token usage and cost by model. Sign up, then join QQ group 1030742788 to claim a day pass worth CNY ¥10.",
       "packycode": "PackyCode is an official partner of CC Switch. Register using this link and enter \"cc-switch\" promo code during recharge to get 10% off",
       "apikeyfun": "APIKEY.FUN offers a special deal for CC Switch users. Register through the exclusive link to enjoy up to permanent 5% off top-ups.",
       "apinebula": "APINEBULA offers CC Switch users a special discount: register using the link and enter the \"ccswitch\" promo code during your first top-up to get 10% off.",
@@ -1823,6 +1956,7 @@
       "subrouter": "SubRouter is an AI relay aggregator that lets one key access multiple models and providers.",
       "qiniu": "Qiniu Cloud is a multi-protocol AI relay: one key for native Claude, GPT, and Gemini models, with the Anthropic, OpenAI, and Gemini APIs all supported.",
       "haoai": "hao.ai is a fast, stable unified LLM API gateway for developers and teams: one key reaches GPT, Claude, Grok, and other leading models over OpenAI- and Anthropic-compatible APIs, with model routing, failover, and full request logs, at prices as low as 15% of official reference rates. CC Switch users who register via this link get 5% bonus credit on their first order!",
+      "stringai": "StringAI is a cost-effective, fast, and stable model API platform with one-stop access to AI coding, image generation, text-to-speech, and video generation. Exclusive CC Switch offer: register via this link and your first top-up of $3.74 earns an extra $3.74 in bonus credit!",
       "fenno": "Fenno.ai is a stable, efficient API relay giving you access to a wide range of mainstream models. Exclusive CC Switch offer: subscribe via this link to the $1.99 Trial Plan worth $50 in credits, valid for 7 days!",
       "teamorouter": "TeamoRouter gives Claude Code one key for Opus 5.5, Sonnet 5.5 and Fable 5.1, with Opus 5.5 at about 28% of the official price, pay as you go, on the native Anthropic protocol. CC Switch users who sign up through this link get an extra 10% credit on a first top-up of $10, $20 or $50!",
       "ppio": "PPIO is a leading independent Agentic Cloud provider in China, serving every flagship open-source model through a single API key. Register via this link and complete identity verification to receive a ¥10 credit voucher.",
@@ -1837,7 +1971,6 @@
       "openmodel": "OpenModel offers client-specific discounts of up to 90% for Codex and 60% for Claude Code across supported models. CC Switch users who register via this link and use promo code \"cc-switch\" get 10% off their first top-up!",
       "grooroute": "GrooRoute Pro is a reliable AI API relay with access to OpenAI, Claude, DeepSeek, and other mainstream models, offering pay-as-you-go and subscription plans. CC Switch users get ¥5 in free trial credit by registering via this link!",
       "buytoken": "BuyToken offers relay access for Claude Code, Codex, DeepSeek, and more, with enterprise-grade concurrency and fast invoicing, built to be a stable, long-running service. CC Switch users who register via this link get ¥3 in trial credit and 10% off their first top-up!",
-      "vapi": "V-API is a three-year-old brand offering stable, fast, and secure high-quality LLM API services for individuals, developers, and businesses, with formal contracts and official invoices (general / special VAT). CC Switch users who register via this link get ¥2 off and 10% off their first order!",
       "ospreyai": "ACS OspreyAI is a one-stop multi-model API platform for developers and businesses. A single API key gives you access to leading Chinese and international models, including Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek, and Tencent Hunyuan. The platform is compatible with OpenAI, Anthropic, and other mainstream API protocols, and works with popular AI tools such as Claude Code, Codex, OpenCode, Pi, and Hermes. International models cost 20–40% less than official prices, and Chinese models 30–50% less. Unified top-ups, unified billing, usage tracking, and flexible model switching make it a fit for AI app development, content production, and automated workflows. Create an account via this link to get a discount and quickly connect to leading models from China and abroad."
     },
     "presets": {
@@ -2037,6 +2170,7 @@
     "deploymentGitHubCom": "GitHub.com",
     "deploymentEnterprise": "GitHub Enterprise Server",
     "enterpriseDomainPlaceholder": "e.g. company.ghe.com",
+    "autoModelName": "GitHub Copilot Auto",
     "form": {
       "officialTitle": "Uses Copilot CLI's GitHub sign-in",
       "officialHint": "Open Terminal starts copilot with this card's model. Bind an Auth Center account to start it with that account.",
@@ -2227,8 +2361,13 @@
     "autoReviewModelCodexDefault": "Codex default (codex-auto-review)",
     "autoReviewModelMainDefault": "Main model reviews itself (default)",
     "autoReviewModelNoList": "This card has no model list: Codex reviews approvals with the official codex-auto-review, which only some relays that forward to ChatGPT accounts accept; the rest return 404. Add models to the list above to pick one.",
-    "officialSpeedTiersLabel": "Keep official Fast tier",
-    "officialSpeedTiersHint": "Keeps the official Fast speed tier on GPT models in the model list, so choosing Fast in Codex sends service_tier=priority. Only relays that forward to official ChatGPT accounts (such as CPA) accept it, and it uses quota faster; other upstreams may reject it or bill it at a higher price. Once on, a Fast choice you made under the official card takes effect on this provider right away. Not used in aggregation mode. Restart Codex after changing it.",
+    "catalogFastLabel": "Fast",
+    "catalogLiteLabel": "Lite",
+    "catalogFastHint": "When on, Codex lets you pick the Fast speed tier for this model and requests carry service_tier=priority; official GPT models keep the official tiers. Only relays that forward to official ChatGPT accounts (such as CPA) accept it, and it uses quota faster; other upstreams may reject it or bill it at a higher price. The Codex desktop app shows Fast only while it is signed in with ChatGPT: sign in there and turn on \"Keep official login for direct switches\" in Settings (or use routing mode), and requests still go to this card. Without a sign-in only the Codex CLI can use it (/fast). A Fast choice you made under the official card takes effect on this provider right away. Also applies in aggregation mode. Restart Codex after changing it.",
+    "catalogLiteHint": "When on, Codex sends Responses Lite requests for this model: tool definitions go into the input, reasoning from all turns is included, and usage is counted as already including past reasoning, so the context isn't compacted early because of double-counted reasoning. Only relays that forward to official ChatGPT accounts accept this format; other upstreams may drop tools or return errors, so keep the default there. Restart Codex after changing it.",
+    "tierDefaultOff": "Default (off)",
+    "tierEnabled": "Enabled",
+    "tierDisabled": "Disabled",
     "modelListHint": "Restart Codex after changes.",
     "modelListDefaultHelp": "These models appear in Codex's /model menu; the first row is the default model. Rows named after an official GPT model use the official entry, so their display name, window and reasoning levels are ignored.",
     "addCatalogModel": "Add manually",
@@ -2253,6 +2392,9 @@
     "reasoningModeHint": "Turn on when the upstream Chat API can switch thinking on and off. Kimi, GLM and Qwen usually can.",
     "reasoningEffortToggle": "Supports Reasoning Effort",
     "reasoningEffortHint": "Turn on when the upstream supports thinking depth such as low/high/max. Also turns on thinking mode and maps Codex's reasoning.effort to the upstream Chat parameter.",
+    "thinkingParamLabel": "Thinking toggle field",
+    "thinkingParamHint": "The request field that tells the upstream to turn thinking on or off. Choose \"Don't send\" when the upstream only accepts reasoning_effort and rejects a thinking field.",
+    "thinkingParamNone": "Don't send",
     "reasoningGroupTitle": "Reasoning Capability",
     "keyFieldsHint": "The endpoint, key, model, reasoning effort, context window and compatibility switches follow the provider; everything else is a global Codex setting that applies to every provider once saved.",
     "inactiveFieldsHint": "Saved in this provider by an older version; switching no longer applies them. Click one to copy its TOML and paste it above if you need it.",
@@ -2365,12 +2507,14 @@
     "loginWith": {
       "deepseek": "Sign in with a DeepSeek account",
       "workbuddy": "Sign in with a WorkBuddy account",
+      "codebuddy": "Sign in with a CodeBuddy account",
       "kimi": "Sign in with a Kimi account",
       "claude": "Sign in with a Claude account",
       "chatgpt": "Sign in with a ChatGPT account",
       "github": "Sign in with a GitHub account",
       "xai": "Sign in with an xAI account",
-      "google": "Sign in with a Google account"
+      "google": "Sign in with a Google account",
+      "qoder": "Sign in with a Qoder account"
     },
     "versionCount": "{{domain}} · {{n}} versions",
     "matchedVersion": "Matches {{name}}",
@@ -2697,7 +2841,14 @@
       "showMore": "Show more",
       "showLess": "Show less",
       "less": "Less",
-      "more": "More"
+      "more": "More",
+      "rangeHint": "Shift+click to select a range",
+      "dayCount": "{{count}} days",
+      "applyRange": "Apply to filter",
+      "closeDetail": "Close details",
+      "archivedTitle": "Daily rollup only",
+      "archivedBody": "Raw requests older than {{days}} days are rolled up into daily totals, so hourly trends are unavailable. Shift+click another day to inspect multi-day trends.",
+      "cellAriaSingle": "{{date}}: {{tokens}} tokens, {{requests}} requests, {{cost}}"
     },
     "trend": {
       "title": "Usage trend · {{range}}",
@@ -2758,6 +2909,7 @@
       "duration": "Duration",
       "durationEstimated": "Duration (estimated)",
       "speedTooFew": "Under 100 output tokens, so no speed",
+      "speedBurst": "Arrived in a buffered burst, so no speed",
       "speedEstimateTooFew": "Under 200 output tokens, so no estimate",
       "noTimingSession": "Session logs have no timing data",
       "noFirstToken": "No first-token timing, so no speed",
@@ -3689,7 +3841,7 @@
       "syncTitle": "How Skills reach each app",
       "syncAuto": "Automatic: symlink first, copy if that fails (recommended)",
       "syncSymlink": "Symlink only",
-      "syncSymlinkDesc": "Requires Developer Mode on Windows",
+      "syncSymlinkDesc": "On Windows without Developer Mode, a directory junction is used instead (no admin rights needed)",
       "syncCopy": "Copy only",
       "syncCopyDesc": "Uses more disk space; copied again after each update",
       "moveHint": "Switching moves {{count}} Skills to the new location."
@@ -4037,7 +4189,29 @@
     "reachableSlow": "{{providerName}} reachable but slow ({{responseTimeMs}}ms)",
     "unreachable": "{{providerName}} unreachable: {{message}}",
     "unreachableHint": "Could not establish a connection (DNS / connect / TLS / timeout). Check the base_url and your network.",
+    "hint": {
+      "blocked": "The system refused the connection. This usually means a firewall or security software is blocking CC Switch. Allow CC Switch network access in your firewall; local network addresses need it too.",
+      "refused": "The address is reachable, but nothing is listening on that port. Make sure the service is running and the port is correct.",
+      "timeout": "The connection timed out. Check your network and the address; a firewall or security software may also be dropping the connection silently.",
+      "dns": "The domain name could not be resolved. Check the domain in the address for typos, and check your network and DNS.",
+      "tls": "The HTTPS connection failed (certificate or handshake error). Check whether the address should use http or https, and whether the server certificate is valid."
+    },
     "error": "{{providerName}} check error: {{error}}"
+  },
+  "backgroundTask": {
+    "updateCheckFailed": {
+      "title": "Couldn't check for CC Switch updates",
+      "description": "At startup CC Switch contacts dl.ccswitch.io (with github.com as a fallback) to look for a new version, and this time it failed: {{detail}}. Nothing else is affected; if your network or firewall blocks it, you can ignore this."
+    },
+    "modelsDevSyncFailed": {
+      "title": "Couldn't sync model pricing",
+      "description": "CC Switch periodically fetches model prices from models.dev to calculate usage costs, and this time it failed: {{detail}}. Nothing else is affected."
+    },
+    "networkError": "couldn't reach the server",
+    "mute": "Don't show again",
+    "disableModelsDevSync": "Turn off auto sync",
+    "modelsDevSyncDisabled": "Model pricing auto sync is off. You can turn it back on under Usage Statistics → Model Pricing.",
+    "disableFailed": "Couldn't turn it off: {{error}}"
   },
   "proxyConfig": {
     "proxyEnabled": "Routing Master Switch",
@@ -4303,6 +4477,8 @@
       "agyThirdPartyFiveHour": "Claude 5h",
       "agyThirdPartyWeekly": "Claude Wk",
       "monthly": "Mo",
+      "kimiMonthlyTotal": "Mo total",
+      "kimiMonthlyCode": "Mo code",
       "credits": "Credits",
       "copilotPremium": "Credits"
     },
@@ -4316,14 +4492,16 @@
     "geminiFlash": "Flash",
     "geminiFlashLite": "Flash Lite",
     "agyGemini": "Gemini",
-    "agyThirdParty": "Claude/GPT",
+    "agyThirdParty": "Claude",
     "agyGeminiFiveHour": "Gemini 5-hour",
     "agyGeminiWeekly": "Gemini weekly",
     "agyGeminiArgonWeekly": "Argon weekly",
-    "agyThirdPartyFiveHour": "Claude/GPT 5-hour",
-    "agyThirdPartyWeekly": "Claude/GPT weekly",
+    "agyThirdPartyFiveHour": "Claude 5-hour",
+    "agyThirdPartyWeekly": "Claude weekly",
     "weeklyLimit": "Weekly",
     "monthly": "Monthly",
+    "kimiMonthlyTotal": "Monthly total",
+    "kimiMonthlyCode": "Monthly coding",
     "credits": "Credits",
     "copilotPremium": "Credits",
     "copilotCompletions": "Completions",
@@ -4386,10 +4564,13 @@
     "visibleHelp": "When off, the app no longer appears in the sidebar, the tray menu, the MCP / Skills app columns, or the app pickers on Prompts and Sessions. It is only hidden: its providers, MCP servers and other settings stay, and its own config files are left untouched.",
     "desktopHelp": "Claude Desktop is a desktop app and can't be installed or upgraded here; CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.workbuddy/models.json).",
+    "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar.",
+    "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Not supported on this system",
     "desktopConnected": "Connected",
     "desktopNotConnected": "Not connected",
     "newVersion": "{{version}} available",
+    "notDetected": "Not detected",
     "notRunnable": "Can't run",
     "updateNeedsNode": "{{version}} requires Node {{required}}, but this installation runs on Node {{current}}. Upgrade Node first.",
     "otherInstalls": "{{count}} more install(s)",
@@ -4479,7 +4660,9 @@
       "officialLoginPaused": "Codex official login is paused",
       "officialLoginPausedBody": "Official models can't be used, and your existing threads under Projects in the Codex sidebar are hidden for now. Once the official quota is back, click “Resume official login”, then fully quit and reopen Codex.",
       "resumeOfficialLogin": "Resume official login",
-      "attachFailed": "{{mode}} couldn't reconnect last time, so {{app}} went back to direct."
+      "attachFailed": "{{mode}} couldn't reconnect last time, so {{app}} went back to direct.",
+      "agyAdminGateway": "A system-wide Antigravity config overrides CC Switch's settings.",
+      "agyAdminGatewayBody": "{{path}} has a gateway turned on. Antigravity uses the URL, key, models and other settings in that file first, so switching providers here or going back to Google sign-in may have no effect. CC Switch won't change the file. If your company deployed it, contact your administrator. If you added it yourself, rename or delete it (requires administrator rights), then restart Antigravity."
     },
     "toast": {
       "enteredRoute": "{{app}} is now routing → {{provider}}.",
@@ -4492,6 +4675,7 @@
       "routeSwitched": "Route switched to {{provider}}. New requests will use this provider.",
       "stackDefaultChanged": "Aggregation default set to {{provider}}. Selected aggregated models still use their respective providers.",
       "clientConfigChanged": " Client configuration also changed. Restart {{app}} to load the updated configuration.",
+      "agyDesktopModelList": " The Antigravity desktop app needs a restart to show the new model list.",
       "restartHint": " Restart {{app}} to apply.",
       "failed": "Couldn't switch: {{detail}}"
     },
@@ -4507,6 +4691,7 @@
       "stackOfficialNote": "If you use an official subscription, set the official account as the default provider.",
       "routeNoteFile": "Rewrites the address and key in {{file}}. The real key stays in CC Switch; other settings are untouched.",
       "routeNoteSwitch": "Changing providers later on the Routing tab won't rewrite the config file.",
+      "agyRouteNoteSwitch": "Switching later to a provider with the same protocol won't rewrite the config file; the next request goes to the new provider. The Antigravity desktop app needs a restart to show the new model list.",
       "routeNoteKeepRunning": "Keep CC Switch running. Quitting writes the direct config back; it reconnects on the next start.",
       "desktopRouteNoteModels": "Claude Desktop's model list becomes the routed provider's models; switching the routed provider later rewrites the config file.",
       "desktopRouteNoteRestart": "{{app}} only reads its config at launch: restart {{app}} after confirming.",
@@ -4530,7 +4715,10 @@
       "needsRouteTitle": "{{provider}} needs routing",
       "needsRouteLead": "{{provider}}: {{reason}}. If you switch to it directly, {{app}} won't be able to use it.",
       "switchAnyway": "Switch directly anyway",
-      "routeAndUse": "Start routing and use it"
+      "routeAndUse": "Start routing and use it",
+      "agyStackNoteMembers": "{{names}} add {{count}} models, shown in the Antigravity model picker with the ccs- prefix.",
+      "agyStackNoteOtherProtocol": "{{names}} use a different protocol than the default, so their models aren't published; they stay on the list.",
+      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model."
     },
     "help": {
       "title": "How the connection modes differ",
@@ -4573,10 +4761,13 @@
       "noModels": "No models",
       "direct": "Direct",
       "hermesManaged": "Managed by Hermes",
-      "defaultModel": "Default model {{model}}"
+      "defaultModel": "Default model {{model}}",
+      "otherProtocol": "Other protocol"
     },
     "reason": {
       "noRoute": "Official subscriptions don't go through routing; available again in direct mode.",
+      "noRouteNoKey": "Cards without an API key can only connect directly.",
+      "noRouteCaCert": "Cards with a custom CA certificate can only connect directly: routing doesn't use your certificate upstream.",
       "noStack": "Official subscriptions can't be used in Aggregation.",
       "officialStack": "Official accounts can only be the default; they can't join the aggregation.",
       "defaultWhileRouting": "While routing, the default is the provider you route to. You can pick another one when switching to Aggregation.",
@@ -4584,7 +4775,11 @@
       "defaultCannotRemove": "The default can't be removed. Make another provider the default first.",
       "inUseCannotDelete": "The provider in use can't be deleted. Switch to another one first.",
       "directDefaultCannotDelete": "Leaving routing switches back to this provider, so it can't be deleted. On the direct page, choose \"Back to direct and use\" on another provider first.",
-      "noFailover": "Official accounts can't join the failover queue: they use the client's own login and can't rotate with other providers."
+      "noFailover": "Official accounts can't join the failover queue: they use the client's own login and can't rotate with other providers.",
+      "noFailoverProtocol": "Uses a different protocol than the provider being routed to, so it can't join the queue: an Antigravity gateway speaks only one protocol.",
+      "otherProtocolSkipped": "Uses a different protocol than the provider being routed to, so failover skips it: an Antigravity gateway speaks only one protocol.",
+      "noStackProtocol": "Uses a different protocol than the default provider, so it can't join the aggregation: an Antigravity gateway speaks only one protocol.",
+      "stackProtocolUnpublished": "Uses a different protocol than the default provider, so its models aren't published for now. They come back once the default is a provider with the same protocol."
     },
     "section": {
       "queue": "Queue · by priority ({{count}})",
@@ -4602,7 +4797,8 @@
       "addedHelp": "Added providers are all written into {{app}}'s config; pick the model inside {{app}}.",
       "addedEmpty": "No providers added yet.",
       "available": "Available · {{count}}",
-      "stackNoDefault": "No default provider yet. You pick one when switching to Aggregation."
+      "stackNoDefault": "No default provider yet. You pick one when switching to Aggregation.",
+      "stackDefaultHelpAgy": "Models without a prefix go to it; other added providers appear in the Antigravity model picker with the ccs- prefix, and only those with the same protocol are included. Antigravity reads the model list only at launch, so restart it to see added or removed providers."
     }
   },
   "routingSettings": {
@@ -4658,6 +4854,7 @@
     },
     "updatedAt": "Updated {{time}}",
     "clickToRefresh": "Click to check again",
+    "manualIdle": "Click refresh to query quota",
     "resetCredits": {
       "label": "Resets",
       "left": "Resets left: {{count}}",
@@ -4785,8 +4982,10 @@
       "failedTitle": "Some apps couldn't be read",
       "filesTitle": "Which files were read",
       "claudeNote": " (top-level mcpServers)",
+      "codebuddyNote": " (the first existing of .mcp.json, mcp.json, ~/.codebuddy.json)",
       "dshNote": " (written to every initialized profile: web, desktop, headless, acp. The home-level ~/.dsh/cordis.patch.yml is neither read nor written; manage the MCP servers in it there)",
-      "ok": "Got it"
+      "ok": "Got it",
+      "qoderNote": " (top-level mcpServers in settings.json; China edition: ~/.qoder-cn/settings.json)"
     },
     "templateLabels": {
       "sequential-thinking": "Sequential thinking"
@@ -4908,7 +5107,10 @@
     "viewAria": "Skills view",
     "viewInstalled": "Installed",
     "viewInstalledCount": "Installed {{count}}",
-    "viewDiscover": "Discover",
+    "viewRepos": "Repositories",
+    "countOne": "{{count}} Skill",
+    "count": "{{count}} Skills",
+    "countFiltered": "{{shown}} of {{count}}",
     "searchPlaceholder": "Search name, folder, description or repo",
     "lastChecked": "Last checked: {{when}}",
     "justNow": "just now",
@@ -4919,11 +5121,13 @@
       "close": "Dismiss"
     },
     "filter": {
+      "button": "Filter",
+      "statusHeading": "Status",
+      "sourceHeading": "Source",
       "all": "All",
       "updates": "Has updates",
       "none": "Not enabled anywhere",
-      "inApp": "Enabled in {{app}}",
-      "sourceButton": "Source: {{source}}"
+      "inApp": "Enabled in {{app}}"
     },
     "source": {
       "local": "Local"
@@ -4936,9 +5140,9 @@
       "disableAria": "Turn off the {{count}} selected Skills in",
       "uninstall": "Uninstall"
     },
-    "piColumnTitle": "Pi counts a Skill as enabled when its folder exists in ~/.pi/agent/skills",
+    "piColumnTitle": "Pi also reads ~/.agents/skills, so unchecked skills in that path are still directly available",
     "piHelpTitle": "How Pi counts as enabled",
-    "piHelp": "Whether the folder exists in ~/.pi/agent/skills.",
+    "piHelp": "Pi also reads ~/.agents/skills, so unchecked skills in that path are still directly available.",
     "pop": {
       "onlyApp": "Show only ones enabled in {{app}}",
       "showAll": "Show all Skills"
@@ -4999,8 +5203,6 @@
       "skillsShAria": "Search skills.sh",
       "skillsShHint": "Type at least 2 characters above and press Enter to search skills.sh.",
       "skillsShNone": "Nothing found on skills.sh for “{{query}}”",
-      "sourceAria": "Discover source",
-      "sourceRepos": "Repos · {{count}}",
       "reload": "Refresh repos",
       "listLabel": "Skills you can install",
       "installed": "Installed",
@@ -5020,7 +5222,6 @@
       "onlyUninstalled": "Not installed only"
     },
     "repos": {
-      "buttonAll": "Source: all",
       "buttonSome": "Source: {{count}} of {{total}}",
       "popoverAria": "Repositories used by Discover",
       "enableAria": "Use {{repo}} in Discover",
@@ -5062,7 +5263,7 @@
   "pluginsPage": {
     "title": "Plugins",
     "helpTitle": "Plugins",
-    "help": "Install, enable and remove plugins for Claude Code, Codex, Grok Build, MiniMax Code, OpenClaw, Pi and Antigravity. CC Switch runs each app's own CLI, so the result is the same as using its plugin command in a terminal. For Pi, plugins are Pi packages and the catalog comes from npm.",
+    "help": "Install, enable and remove plugins for Claude Code, Codex, Grok Build, MiniMax Code, OpenClaw, Pi and Antigravity CLI. CC Switch runs each app's own CLI, so the result is the same as using its plugin command in a terminal. For Pi, plugins are Pi packages and the catalog comes from npm.",
     "appAria": "App",
     "viewAria": "Plugin views",
     "viewInstalled": "Installed",
@@ -5135,6 +5336,7 @@
       "updated": "Updated {{name}}",
       "upToDate": "{{name}} is already up to date",
       "updateFailed": "Couldn't update {{name}}",
+      "updateNeedsReinstall": "This plugin is in a folder used by older versions of Antigravity, so CC Switch can't update it. Uninstall it, then install it again from Discover to get the latest version.",
       "refreshed": "Marketplaces refreshed",
       "refreshFailed": "Couldn't refresh marketplaces",
       "marketAdded": "Added marketplace {{source}}",
@@ -5167,10 +5369,11 @@
     "helpTitle": "What is Accounts?",
     "group": {
       "helpTitle": "How {{service}} accounts are used",
-      "copilotHelp": "Used by GitHub Copilot presets in Claude Code and Claude Desktop. Providers without a chosen account use the Default one.",
+      "copilotHelp": "Used by GitHub Copilot presets in Claude Code, Claude Desktop and Codex, and by Copilot CLI's official-login binding. Providers without a chosen account use the Default one.",
       "chatgptHelp": "Used by ChatGPT presets in Claude Code and Claude Desktop, and by Codex's official-login binding. Providers without a chosen account use the Default one.",
-      "xaiHelp": "Used by xAI presets in Claude Code, Claude Desktop and Codex. Providers without a chosen account use the Default one.",
-      "agyHelp": "The official sign-in for Antigravity CLI (agy). agy can only be signed in to one account at a time; Switch replaces agy's sign-in with the selected account, and agy sessions started afterwards use it. The account agy was already signed in with is added here automatically, so switching away never loses it.",
+      "xaiHelp": "Used by xAI presets in Claude Code, Claude Desktop and Codex, and by Grok Build's official-login binding. Providers without a chosen account use the Default one.",
+      "agyHelp": "The shared official sign-in for Antigravity Desktop and CLI (agy). Only one account can be signed in at a time. Switch writes the selected account and clears stale desktop scope state so reopening Antigravity uses it. Add account fetches a sign-in link via agy for you to authorize in your browser (older agy versions fall back to a terminal; if agy isn't installed but the Desktop app is, it opens the Desktop for you to sign in there). Quota is queried via agy's own /usage only when manually refreshed, so only the currently signed-in account can be checked; other accounts show the last cached quota.",
+      "codebuddyHelp": "The official sign-in for CodeBuddy (both the China and international sites). To switch accounts, choose \"Switch CodeBuddy to this account\" in the account's … menu, or add the \"CodeBuddy Official Sign-in\" card linked to it in the provider list. \"Add account\" opens a terminal running codebuddy and adds the account here once you finish; if CodeBuddy is already signed in, it's signed out for now and can be restored if you give up. CodeBuddy refreshes its own tokens.",
       "workbuddyHelp": "The official sign-in of the WorkBuddy desktop app. CC Switch can't sign in to WorkBuddy for you; it can only save the account WorkBuddy is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch WorkBuddy to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
@@ -5214,10 +5417,11 @@
     },
     "toast": {
       "added": "{{service}} account added.",
-      "reauthed": "Signed in again as {{login}}."
+      "reauthed": "Signed in again as {{login}}.",
+      "reauthOtherAdded": "You signed in to a different account than {{target}}. {{login}} was added as a new account.",
+      "reauthOtherUpdated": "You signed in to a different account than {{target}}. {{login}} is already in the list; its copy was updated."
     },
     "quota": {
-      "updating": "Updating…",
       "loading": "Checking quota…",
       "refresh": "Refresh quota",
       "refreshAria": "Refresh quota for {{login}}",
@@ -5227,10 +5431,53 @@
       "reauthNote": "Sign-in expired, can't switch to it",
       "addedOn": "Added {{date}}",
       "statusLoadFailed": "Couldn't read Antigravity accounts. Try again.",
-      "empty": "No Antigravity accounts yet. The account agy is signed in with appears here automatically.",
+      "empty": "No Antigravity accounts yet. Click Add account to sign in within agy, or import the account Antigravity is signed in with.",
+      "uncollected": "Antigravity is signed in with {{login}}, which hasn't been imported here.",
+      "importCurrent": "Import current account",
+      "imported": "Imported {{login}}.",
       "removeNote": "agy stays signed in: if agy is using this account, it keeps working after removal.",
-      "switched": "Switched. New agy sessions will use this account.",
-      "switchedWhileRunning": "Switched. agy is running: open agy sessions keep using the previous account and may write it back. Quit agy and open it again."
+      "switched": "Switched. If Antigravity is running, restart it for the change to take effect.",
+      "pendingNote": "agy is open in a terminal (your current sign-in is saved). Follow its prompts to sign in with the account to add; it's added here automatically once done. Cancelling restores your previous sign-in.",
+      "acpBrowserNote": "Google sign-in opened in your browser. Once authorized, paste the code or callback URL below.",
+      "acpLinkNote": "Sign-in link copied. Open it in the browser you want to use, authorize Google, and paste the code or callback URL below.",
+      "pasteHint": "Paste the code shown on the Google sign-in page, or the full callback URL from your browser's address bar.",
+      "pasteLabel": "Authorization code or callback URL",
+      "pasteSubmit": "Submit",
+      "pasteSubmitted": "Submitted, completing sign-in…",
+      "pendingNoteDesktop": "No agy CLI detected — switched to desktop sign-in: sign in with the account to add in the Antigravity desktop app (your current sign-in is unaffected). It will be picked up here automatically. Signing in with the same account does not count as a new one; sign out in the desktop app first.",
+      "reopenTerminal": "Reopen terminal",
+      "openDesktop": "Open Antigravity",
+      "quotaNotCurrent": "Switch to this account to check its quota",
+      "quotaRefreshNotCurrent": "agy can only check the quota of the account it's signed in with. This shows the last quota checked before you switched away. Switch to this account, then refresh.",
+      "quotaRefreshDisabledHint": "Switch to this account to check its latest quota",
+      "quotaNotFound": "agy was not found or the sign-in state changed. Try again."
+    },
+    "codebuddy": {
+      "mainland": "China",
+      "global": "International",
+      "expiredNote": "Sign-in expired, sign in again",
+      "addedOn": "Added {{date}}",
+      "imported": "Added {{login}}.",
+      "uncollected": "CodeBuddy is signed in as {{login}}, which isn't in this list yet.",
+      "importCurrent": "Add current account",
+      "unrecognized": "CodeBuddy's sign-in file is in an unrecognized format",
+      "unrecognizedNote": "It may be encrypted by WorkBuddy. CC Switch leaves it untouched and can't switch accounts.",
+      "statusLoadFailed": "Couldn't read CodeBuddy accounts. Try again.",
+      "empty": "No CodeBuddy accounts yet. Click Add account to sign in, or add the account CodeBuddy is signed in with.",
+      "login": "Sign in to new account",
+      "current": "In use by CodeBuddy",
+      "pendingNote": "Opened codebuddy in a terminal. Follow the prompts to sign in (type /login if no sign-in screen appears); the account is added here once you finish.",
+      "reopenTerminal": "Reopen terminal",
+      "removeNote": "Only removes CC Switch's copy. CodeBuddy stays signed in.",
+      "localOnly": "Account copies are kept only on this computer and are not synced. Add accounts again on another computer.",
+      "quota": {
+        "credits": "Credits",
+        "enterprise": "Enterprise",
+        "unlimited": "Unlimited",
+        "detail": "{{remaining}} of {{total}} credits left, {{used}} used",
+        "usedDetail": "{{used}} credits used this cycle",
+        "refreshPending": "Token awaiting renewal by CodeBuddy. Switch to this account and use it once, then check again."
+      }
     },
     "workbuddy": {
       "addedOn": "Added {{date}}",
@@ -5257,13 +5504,13 @@
       "runningBody": "Quit WorkBuddy completely (including the menu bar / tray) before switching accounts or signing in to another one, or it will write its current sign-in back.",
       "unrecognizedTitle": "Can't recognize WorkBuddy's current account",
       "unrecognizedBody": "The sign-in file format may have changed, so it can't be added yet. It's stashed as-is before you switch to another account from the provider list.",
-      "notImportedTitle": "WorkBuddy's current account hasn't been added",
+      "notImportedTitle": "WorkBuddy is signed in with {{login}}, which hasn't been added here.",
       "alreadyTitle": "The current account is already in the list (snapshot updated)",
       "alreadyBody": "To add another account: quit WorkBuddy completely, click Sign in to another account (CC Switch only makes WorkBuddy open at its sign-in page on this computer; the current account is not signed out on the server), sign in to the other account in WorkBuddy, then come back and click Add account.",
       "signedOutTitle": "WorkBuddy isn't signed in",
       "signedOutBody": "Sign in in WorkBuddy, then come back and click Add account.",
       "prepareNewLogin": "Sign in to another account",
-      "preparedNewLogin": "Current account saved. WorkBuddy will open at its sign-in page; sign in to another account, then come back and click Add account.",
+      "preparedNewLogin": "Current account saved. WorkBuddy will open at its sign-in page; after you sign in to another account, it appears in the account list automatically.",
       "openApp": "Open WorkBuddy"
     },
     "claude": {
@@ -5284,6 +5531,10 @@
     "openBrowser": {
       "title": "Open the browser when signing in",
       "description": "Turn this off to only copy the sign-in link and open it in a browser of your choice — handy when you keep accounts in separate browser profiles."
+    },
+    "autoQuota": {
+      "title": "Query quota automatically",
+      "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center, scheduled card refreshes and hovering the tray won't query them."
     }
   },
   "kimi": {
@@ -5380,6 +5631,49 @@
       "legacyModelsJson": "Oh My Pi still has a legacy models.json, which omp migrates to models.yml on its next start. Run omp once, then add the provider again."
     }
   },
+  "codebuddy": {
+    "empty": {
+      "title": "No custom models yet",
+      "description": "CodeBuddy's official models are managed by CodeBuddy itself. To switch official accounts, create a \"CodeBuddy Official Sign-in\" card for the account and click Add here. Custom models already in ~/.codebuddy/models.json appear here automatically. Use the + button in the top-right corner to add a preset or custom model."
+    },
+    "modelsHint": "The model ID is the id written to models.json and the name you pick in /model, usually the endpoint's model name. It can't be changed once added. The display name is the same value as Name above.",
+    "modelIdDuplicate": "This model ID is already in use",
+    "modelIdInvalid": "The model ID can't start or end with a space.",
+    "vendor": "Vendor label",
+    "urlHint": "Use the full path, usually ending in /chat/completions. ${VAR} environment references work.",
+    "urlInvalid": "Enter a valid http(s) URL.",
+    "apiKeyPlaceholder": "Enter an API key, or reference an environment variable as ${MY_API_KEY}",
+    "maxInputTokens": "Max input tokens",
+    "maxOutputTokens": "Max output tokens",
+    "jsonHint": "One model entry in models.json (its id comes from Model ID above). CodeBuddy reloads the file on its own after you save.",
+    "official": {
+      "presetName": "CodeBuddy Official Sign-in",
+      "account": "Account",
+      "accountHint": "Choose the CodeBuddy account this card uses. CodeBuddy can only be signed in to one account at a time: click Add on this card in the provider list to sign CodeBuddy in to it, and a running CodeBuddy picks it up automatically.",
+      "accountDeleted": "Account removed. Choose another one.",
+      "accountDeletedChip": "Account removed",
+      "unbound": "No account chosen yet. Edit the card to choose one.",
+      "statusLoading": "Loading accounts…",
+      "expired": "This account's sign-in has expired. Sign in again in the Auth Center before adding it.",
+      "importCurrent": "Add current sign-in ({{login}})",
+      "adding": "Adding…",
+      "added": "Added {{name}}. CodeBuddy is now signed in to this account; a running CodeBuddy switches automatically, and new sessions use it too.",
+      "addFailed": "Couldn't add: {{error}}",
+      "switched": "CodeBuddy is now signed in to {{name}}. A running CodeBuddy switches automatically, and new sessions use it too.",
+      "switchFailed": "Couldn't switch: {{error}}",
+      "removeHint": "CodeBuddy can only be signed in to one account at a time. Add another official card to switch."
+    },
+    "login": {
+      "confirmTitle": "Sign in to another CodeBuddy account",
+      "confirmMessage": "CodeBuddy is signed in as {{login}} and can only use one account at a time. Continuing first adds that account to the Auth Center, then signs CodeBuddy out for now (the sign-in is kept and no server is contacted), and opens a terminal to sign in to the new account.\n\nAfter this, running CodeBuddy sessions show as signed out until you finish signing in. If you give up, you can restore the original sign-in with one click.",
+      "confirm": "Continue",
+      "signedInHint": "While CodeBuddy is signed in, signing in to a new account first signs it out of the current one: running CodeBuddy sessions show as signed out until you finish signing in.",
+      "pendingReplacing": "Signed CodeBuddy out of the current account for now and opened codebuddy in a terminal. Follow the prompts to sign in to the new account; it's added here once you finish.",
+      "restore": "Restore original sign-in",
+      "restored": "Restored the original CodeBuddy sign-in.",
+      "restoreFailed": "Couldn't restore the original sign-in (CodeBuddy may be writing its sign-in file). Sign in again from the Auth Center or a terminal."
+    }
+  },
   "dsh": {
     "empty": {
       "title": "Add a DeepSeek Harness provider",
@@ -5430,5 +5724,105 @@
     "hint": "It may have been saved by a newer version of CC Switch. The stored data is kept as is and can't be edited or enabled; upgrading restores it, or you can delete it.",
     "confirmTitle": "Delete unreadable entry",
     "confirmMessage": "Delete “{{name}}”? Only this CC Switch record is removed; the apps' own config files are not changed."
+  },
+  "zcode": {
+    "addModel": "Add Model",
+    "apiKeyRequired": "API Key is required",
+    "baseUrl": "Base URL",
+    "baseUrlHint": "Custom API endpoint URL",
+    "baseUrlRequired": "Base URL is required",
+    "kind": "Provider Kind",
+    "kindHint": "API protocol format used by this provider",
+    "kindPlaceholder": "Select provider kind",
+    "limitContext": "Context",
+    "limitOutput": "Output",
+    "modelId": "Model ID",
+    "modelLimits": "Token Limits",
+    "modelLimitsHint": "Leave blank to use ZCode's recommended values.",
+    "models": "Models",
+    "modelsHint": "Model ID is the model name sent in API requests.",
+    "noModels": "No models configured",
+    "providerKey": "Provider Key",
+    "providerKeyDuplicate": "This key is already in use",
+    "providerKeyHint": "Unique identifier in ~/.zcode/v2/provider_config.json. Use letters, numbers, colons, underscores, and hyphens only.",
+    "providerKeyInvalid": "Invalid format. Use letters, numbers, colons, underscores, and hyphens only.",
+    "providerKeyLockedHint": "The key is the providerId in provider_config.json and can't be changed after creation.",
+    "providerKeyPlaceholder": "my-provider",
+    "providerKeyRequired": "Provider key is required",
+    "providerKeyStatusLoading": "Loading provider key status, please try again later",
+    "providerName": "Provider Name",
+    "providerNameHint": "Display name shown in ZCode",
+    "providerNamePlaceholder": "My Provider",
+    "toggleModelDetails": "Toggle model details",
+    "activationHint": "ZCode keeps all providers live at once: saving adds this provider to ZCode's list, but you must switch to it inside ZCode's provider picker for it to take effect."
+  },
+  "agy": {
+    "official": {
+      "switched": "Switched to \"{{name}}\". If Antigravity is running, restart it for the change to take effect.",
+      "switchFailed": "Couldn't switch the Antigravity account"
+    }
+  },
+  "qoder": {
+    "accountCount": "Saved accounts: {{count}}",
+    "accountManagedByQoder": "Manage or remove this account in the Authorization Center.",
+    "addAccount": "Add account",
+    "apiKeyHint": "Leave empty for local services without authentication. Environment references such as ${ENV_NAME} are supported.",
+    "authType": "Authentication",
+    "chinaEdition": "China",
+    "collectAccount": "Add to CC Switch",
+    "contextWindow": "Context window",
+    "currentAccount": "Signed in",
+    "deleteAccount": "Remove account {{name}}",
+    "deleteAccountConfirm": "Remove “{{name}}” from CC Switch? Only the sign-in saved by CC Switch is deleted; Qoder is not signed out. Other accounts and provider configurations are kept.",
+    "deleteAccountTitle": "Remove Qoder account",
+    "deleteCurrentAccountConfirm": "Remove the current account “{{name}}” from CC Switch? Only the sign-in saved by CC Switch is deleted; Qoder stays signed in with this account. Other accounts and provider configurations are kept.",
+    "deleteSessionHint": "Delete sessions in Qoder CLI to keep session state and history consistent.",
+    "edition": "Qoder edition",
+    "editionHint": "Managing the {{edition}} edition. Switch editions on the Apps page.",
+    "globalEdition": "Global",
+    "invalidProviderId": "Start with a letter or digit and use only letters, digits, dots, underscores and dashes. Reserved names are not allowed.",
+    "loggedInAs": "Signed in as {{name}}",
+    "loginBrowserFailed": "Could not open the browser. Use the button below to try again.",
+    "loginDescription": "Save several Qoder official accounts in CC Switch, each with its own sign-in, then select one to switch the Qoder CLI sign-in.",
+    "loginInstallRequired": "Install this edition of Qoder CLI on the Apps page, then refresh the account status.",
+    "loginNotConfirmed": "Qoder sign-in could not be confirmed. Please retry.",
+    "loginOpenBrowser": "Open sign-in page",
+    "loginWaiting": "Waiting for browser authorization…",
+    "loginWithBrowser": "Sign in to Qoder",
+    "manageAccounts": "Manage accounts",
+    "maxOutputTokens": "Maximum output tokens",
+    "officialAccount": "Qoder Account",
+    "officialAccountCn": "Qoder CN Account",
+    "providerDefaultModel": "Provider default model",
+    "refreshAccounts": "Refresh Qoder accounts",
+    "signedIn": "Signed in",
+    "signedOut": "Signed out",
+    "signInAgain": "Sign in again",
+    "statusFailed": "Cannot read sign-in status",
+    "thinking": "Thinking mode",
+    "thinkingAdaptive": "Adaptive",
+    "thinkingEnabled": "Budgeted",
+    "thinkingOff": "Off",
+    "tools": "Tool calls",
+    "uncollectedLogin": "Qoder is signed in as {{name}}, which is not saved in CC Switch",
+    "uncollectedLoginHint": "CC Switch doesn't save Qoder sign-ins on its own. Add this one to switch between accounts here.",
+    "useAccount": "Use this account",
+    "vision": "Image input",
+    "configJsonSchema": "The configuration must be a JSON object",
+    "modelSelectionHint": "These models appear in Qoder's /model list. Use Set as default in the More menu to choose Qoder's default.",
+    "officialCardManaged": "This card stands for a Qoder account in the Authorization Center. Sign in and remove accounts there.",
+    "providerDefaultModelHint": "Used when you set this provider as default from the More menu without picking a model.",
+    "empty": {
+      "title": "No Qoder providers yet",
+      "description": "Providers you add are written to settings.json of the current Qoder edition. Official accounts appear here after you sign in from the Authorization Center."
+    },
+    "official": {
+      "accountMissing": "This account is no longer in the Authorization Center",
+      "added": "Added {{name}}. Qoder now uses this account",
+      "adding": "Adding…",
+      "collectFirst": "Qoder is signed in as {{name}}, which isn't saved yet. Switching would overwrite that sign-in, so save it in the Authorization Center first.",
+      "removeHint": "Qoder can sign in to one account at a time. Add another official card to switch",
+      "statusLoading": "Loading accounts…"
+    }
   }
 }

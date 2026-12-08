@@ -16,7 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { extractErrorMessage } from "@/utils/errorUtils";
-import { WORKBUDDY_ACCOUNT_AUTH_PROVIDER } from "@/config/workbuddyProviderPresets";
+import { WORKBUDDY_ACCOUNT_AUTH_PROVIDER } from "@/config/workbuddyOfficialMeta";
 import {
   WORKBUDDY_LIVE_KEY,
   WORKBUDDY_STATUS_KEY,
@@ -32,8 +32,9 @@ interface WorkBuddyOfficialSectionProps {
 }
 
 /**
- * 「WorkBuddy 官方登录」卡的账号区：从授权中心已收录的 WorkBuddy 账号里选一个绑定。没有账号
- * 或要加新号时，「登录另一个账号」让 WorkBuddy 下次打开停在登录页，登录后会自动收录进列表。
+ * 「WorkBuddy 官方登录」卡的账号区：从授权中心已收录的 WorkBuddy 账号里选一个绑定。WorkBuddy
+ * 现在登着、但还没收录的号只提示，用户点「收录」才收进来。要加新号时，「登录另一个账号」让
+ * WorkBuddy 下次打开停在登录页，登录后新号会自动收录进列表。
  */
 export function WorkBuddyOfficialSection({
   value,
@@ -41,7 +42,7 @@ export function WorkBuddyOfficialSection({
 }: WorkBuddyOfficialSectionProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  // 读状态时后端会自动收录 WorkBuddy 当前登录的号：轮询让刚登录的号出现在下拉里
+  // 读状态不收录没见过的号；点过「登录另一个账号」后新登录的号会被收录，轮询让它出现在下拉里
   const { data: status, isSuccess } = useQuery({
     queryKey: WORKBUDDY_STATUS_KEY,
     queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
@@ -88,6 +89,25 @@ export function WorkBuddyOfficialSection({
       await refresh();
     },
   });
+
+  const importCurrent = useMutation({
+    mutationFn: authApi.workbuddyAccountImportCurrent,
+    onSuccess: async (result) => {
+      await refresh();
+      // 还没选账号时直接绑上刚收录的号
+      if (value === null && !result.account.requires_reauth) {
+        onChange(result.account);
+      }
+    },
+    onError: async (error) => {
+      toast.error(extractErrorMessage(error) || String(error));
+      await refresh();
+    },
+  });
+  const uncollected =
+    live?.signedIn && live.recognized && !live.imported
+      ? (live.uncollectedLogin ?? "WorkBuddy")
+      : null;
 
   const accountLabel = (account: ManagedAuthAccount) =>
     account.account_kind
@@ -161,6 +181,26 @@ export function WorkBuddyOfficialSection({
           </div>
         )}
       </div>
+
+      {uncollected && (
+        <Notice
+          tone="neutral"
+          title={t("authCenter.workbuddy.notImportedTitle", {
+            login: uncollected,
+          })}
+          actions={
+            <Button
+              type="button"
+              variant="neutral"
+              size="compact"
+              disabled={importCurrent.isPending}
+              onClick={() => importCurrent.mutate()}
+            >
+              {t("authCenter.workbuddy.importNow")}
+            </Button>
+          }
+        />
+      )}
 
       <Notice
         tone="neutral"

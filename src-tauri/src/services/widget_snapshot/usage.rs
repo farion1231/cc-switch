@@ -322,7 +322,7 @@ fn collect_range(
             let name = row
                 .app_type
                 .parse::<crate::app_config::AppType>()
-                .map(|app| crate::tray::app_display_name(&app).to_string())
+                .map(|app| app.display_name().to_string())
                 .unwrap_or_else(|_| row.app_type.clone());
             UsageByApp {
                 app: row.app_type,

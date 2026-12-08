@@ -246,7 +246,9 @@ fn spawn_dsh_query_if_due() -> Option<tauri::async_runtime::JoinHandle<()>> {
     Some(tauri::async_runtime::spawn(async move {
         let _permit = QUERY_SLOTS.clone().acquire_owned().await;
         let started = Instant::now();
-        match tokio::time::timeout(QUERY_HARD_LIMIT, crate::services::dsh_account::status()).await {
+        match tokio::time::timeout(QUERY_HARD_LIMIT, crate::services::dsh_account::status(true))
+            .await
+        {
             Ok(Ok(status)) => {
                 log::info!(
                     "[Widget] DeepSeek 账号查询完成（{} ms）",
@@ -386,7 +388,8 @@ async fn list_accounts(app: &AppHandle) -> Vec<ListedAccount> {
             else {
                 continue;
             };
-            match kimi.status().await {
+            // 只读本地账号，不向 Kimi 发请求
+            match kimi.status(false).await {
                 Ok(status) => {
                     for account in status.accounts {
                         let current =
@@ -421,6 +424,7 @@ async fn list_accounts(app: &AppHandle) -> Vec<ListedAccount> {
         }
         let accounts = crate::commands::auth_get_status(
             auth_provider.to_string(),
+            app.state(),
             app.state(),
             app.state(),
             app.state(),
@@ -552,9 +556,16 @@ async fn query(app: &AppHandle, account: &ListedAccount) -> Result<SubscriptionQ
             crate::commands::get_codex_oauth_quota(app.clone(), app.state(), Some(id), app.state())
                 .await
         }
-        "xai_oauth" => crate::commands::get_xai_oauth_quota(Some(id), app.state()).await,
+        "xai_oauth" => {
+            crate::commands::get_xai_oauth_quota(app.clone(), app.state(), Some(id), app.state())
+                .await
+        }
         "kimi_oauth" => crate::commands::kimi_oauth_quota(id, app.state()).await,
-        "agy_oauth" => crate::commands::agy_account_quota(id, app.state()).await,
+        "agy_oauth" => {
+            crate::commands::agy_account_quota(app.clone(), app.state(), id, None, app.state())
+                .await
+                .map(|q| q.quota)
+        }
         other => Err(format!("unknown auth provider {other}")),
     }
 }
@@ -665,6 +676,10 @@ pub async fn list(app: &AppHandle) {
 /// 正在跑的也不会被中途丢弃——查询里可能在刷新会轮换的登录令牌（ChatGPT、Claude 等），
 /// 中途丢弃可能刷新了却没保存，账号就掉登录了。同一个账号同时只查一份。
 pub async fn query_due(app: &AppHandle) {
+    // 授权中心「官方额度只手动查询」开着时，后台不替用户查：小组件沿用上次查到的结果（#8990）
+    if crate::settings::get_settings().official_quota_manual_only {
+        return;
+    }
     let Some(listed) = lock(&LISTED).clone() else {
         return;
     };

@@ -6,7 +6,9 @@
 //! 插件也会原样恢复异常小的非零尺寸（#9496），不能只依赖系统的最小尺寸限制。
 
 use tauri::utils::config::WindowConfig;
-use tauri::{LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewWindow};
+#[cfg(not(target_os = "linux"))]
+use tauri::WebviewWindow;
+use tauri::{LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, Window};
 
 /// 物理像素下的矩形。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,7 +96,36 @@ fn fit_into(
 }
 
 /// 窗口状态恢复后、首次显示或从托盘唤回时调用。
+#[cfg(not(target_os = "linux"))]
 pub fn fit_to_work_area<R: Runtime>(window: &WebviewWindow<R>) {
+    fit_window_to_work_area(&window.as_ref().window(), None);
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn fit_linux_window<R: Runtime>(
+    window: &Window<R>,
+    gtk_window: &gtk::ApplicationWindow,
+) {
+    use gtk::prelude::{GtkWindowExt, WidgetExt};
+
+    let Some(surface) = gtk_window.window() else {
+        return;
+    };
+    // Tao's cached outer size is initially populated from the window origin.
+    // Read both sizes from the mapped GTK surface before its first configure.
+    let scale = gtk_window.scale_factor() as f64;
+    let (width, height) = gtk_window.size();
+    let frame = surface.frame_extents();
+    let outer =
+        LogicalSize::new(frame.width().max(width), frame.height().max(height)).to_physical(scale);
+    let inner = LogicalSize::new(width, height).to_physical(scale);
+    fit_window_to_work_area(window, Some((outer, inner)));
+}
+
+fn fit_window_to_work_area<R: Runtime>(
+    window: &Window<R>,
+    native_sizes: Option<(PhysicalSize<u32>, PhysicalSize<u32>)>,
+) {
     // 不把最小化的临时尺寸当成损坏；最大化 / 全屏窗口由系统负责。
     if window.is_minimized().unwrap_or(false)
         || window.is_maximized().unwrap_or(false)
@@ -102,8 +133,13 @@ pub fn fit_to_work_area<R: Runtime>(window: &WebviewWindow<R>) {
     {
         return;
     }
-    let (Ok(size), Ok(inner)) = (window.outer_size(), window.inner_size()) else {
-        return;
+    let (size, inner) = if let Some(sizes) = native_sizes {
+        sizes
+    } else {
+        let (Ok(outer), Ok(inner)) = (window.outer_size(), window.inner_size()) else {
+            return;
+        };
+        (outer, inner)
     };
     let Some(monitor) = window
         .current_monitor()
