@@ -4885,12 +4885,16 @@
       "behind": "时间进度 {{elapsed}}%（低于进度 {{diff}}%）",
       "ahead": "时间进度 {{elapsed}}%（超出进度 {{diff}}%）",
       "onPace": "时间进度 {{elapsed}}%（与进度持平）",
-      "badgeBehind": "低于",
-      "badgeAhead": "超出",
+      "badgeUnder": "低于",
+      "badgeOver": "超出",
+      "badgeAbove": "高于",
+      "badgeBelow": "低于",
       "badgeOnPace": "持平",
-      "diffBehind": "低于 {{diff}}%",
-      "diffAhead": "超出 {{diff}}%",
-      "diffOnPace": "进度持平"
+      "targetUnder": "低于 {{target}}%",
+      "targetOver": "超出 {{target}}%",
+      "targetAbove": "高于 {{target}}%",
+      "targetBelow": "低于 {{target}}%",
+      "targetAt": "持平 {{target}}%"
     }
   },
   "appMatrix": {

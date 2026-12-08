@@ -4885,12 +4885,16 @@
       "behind": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 여유)",
       "ahead": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 초과)",
       "onPace": "시간 경과 {{elapsed}}% (페이스와 일치)",
-      "badgeBehind": "여유",
-      "badgeAhead": "초과",
+      "badgeUnder": "미만",
+      "badgeOver": "초과",
+      "badgeAbove": "여유",
+      "badgeBelow": "부족",
       "badgeOnPace": "적정",
-      "diffBehind": "여유 {{diff}}%",
-      "diffAhead": "초과 {{diff}}%",
-      "diffOnPace": "페이스 일치"
+      "targetUnder": "{{target}}% 미만",
+      "targetOver": "{{target}}% 초과",
+      "targetAbove": "{{target}}% 이상",
+      "targetBelow": "{{target}}% 미만",
+      "targetAt": "{{target}}% 일치"
     }
   },
   "appMatrix": {

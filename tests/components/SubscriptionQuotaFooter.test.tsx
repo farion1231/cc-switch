@@ -354,11 +354,11 @@ describe("Antigravity quota groups", () => {
         .map((item) => item.textContent),
     ).toEqual([
       "Gemini 5 小时剩余 90%",
-      "Gemini 每周2d12h后重置剩余 60%低于 24%",
+      "Gemini 每周2d12h后重置剩余 60%高于 36%",
       "Claude 5 小时剩余 5%",
       "Claude 每周剩余 80%",
     ]);
-    expect(within(dialog).getByText("低于 24%")).toHaveAttribute(
+    expect(within(dialog).getByText("高于 36%")).toHaveAttribute(
       "data-pace-badge",
       "behind",
     );

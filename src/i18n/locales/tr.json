@@ -4814,12 +4814,16 @@
       "behind": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} altında)",
       "ahead": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde)",
       "onPace": "Sürenin %{{elapsed}}'i geçti (tempoda)",
-      "badgeBehind": "Alt",
-      "badgeAhead": "Üst",
+      "badgeUnder": "Alt",
+      "badgeOver": "Üst",
+      "badgeAbove": "Üst",
+      "badgeBelow": "Alt",
       "badgeOnPace": "Denge",
-      "diffBehind": "%{{diff}} alt",
-      "diffAhead": "%{{diff}} üst",
-      "diffOnPace": "Tempoda"
+      "targetUnder": "%{{target}} altı",
+      "targetOver": "%{{target}} üstü",
+      "targetAbove": "%{{target}} üstü",
+      "targetBelow": "%{{target}} altı",
+      "targetAt": "%{{target}} dengeli"
     }
   },
   "appMatrix": {

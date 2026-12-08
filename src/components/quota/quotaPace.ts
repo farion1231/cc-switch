@@ -6,6 +6,10 @@ export type QuotaPaceStatus = "behind" | "on_pace" | "ahead";
 export interface QuotaPace {
   /** 进度条上时间基准线（闸刀）的位置（0–100）：已用模式为已过时间比例，剩余模式为剩余时间比例 */
   markerPercent: number;
+  /** 基准线取整百分比（0–100）：已用模式 = 已过时间%，剩余模式 = 剩余时间% */
+  markerRounded: number;
+  /** 对应的展示口径（剩余或已用），用于让文字徽标方向与左侧百分比一致 */
+  display: QuotaDisplay;
   /** 周期时间已过比例（0–100，浮点数） */
   elapsedPercent: number;
   /** 周期时间已过整数百分比（0–100），用于提示文案 */
@@ -168,9 +172,13 @@ export function computeQuotaPace({
     deltaPercent > 0 ? "ahead" : deltaPercent < 0 ? "behind" : "on_pace";
   const markerPercent =
     display === "used" ? elapsedPercent : 100 - elapsedPercent;
+  const markerRounded =
+    display === "used" ? elapsedRounded : 100 - elapsedRounded;
 
   return {
     markerPercent,
+    markerRounded,
+    display,
     elapsedPercent,
     elapsedRounded,
     deltaPercent,

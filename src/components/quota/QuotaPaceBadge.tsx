@@ -4,35 +4,55 @@ import { formatQuotaPaceHint, type QuotaPace } from "./quotaPace";
 
 /**
  * 额度相对时间进度的轻量节奏徽标（用于不画进度条/闸刀的卡片额度列与「各档额度」明细弹窗）：
- * - behind（低于时间进度/有余量）：柔和绿色；
- * - ahead（超出时间进度/消耗偏快）：琥珀橙色；
- * - on_pace（与时间进度持平）：中性浅灰。
+ * - 颜色一律表示消耗节奏：低于时间线（有余量）柔和绿、超出时间线（偏快）琥珀橙、持平中性灰；
+ * - 文案方向跟着展示口径走，确保左侧数值与右侧基准线一眼可读：
+ *   - 「已用」模式：低于 32% / 超出 32% / 持平 32%（卡片简写：低于 / 超出 / 持平）
+ *   - 「剩余」模式：高于 68% / 低于 68% / 持平 68%（卡片简写：高于 / 低于 / 持平）
  */
 export function QuotaPaceBadge({
   pace,
-  showDiff = false,
+  showTarget = false,
   className,
 }: {
   pace: QuotaPace | null | undefined;
-  /** true 时展示具体差值（「低于 23%」/「超出 25%」），用于明细弹窗；false 为紧凑标签（「低于」/「超出」） */
-  showDiff?: boolean;
+  /** true 时展示对应的时间线基准百分比（「低于 32%」/「高于 68%」），用于明细弹窗；false 为紧凑标签 */
+  showTarget?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation();
   if (!pace) return null;
 
-  const diff = Math.abs(pace.deltaPercent);
-  const label = showDiff
-    ? pace.status === "ahead"
-      ? t("quota.pace.diffAhead", { diff })
-      : pace.status === "behind"
-        ? t("quota.pace.diffBehind", { diff })
-        : t("quota.pace.diffOnPace")
-    : pace.status === "ahead"
-      ? t("quota.pace.badgeAhead")
-      : pace.status === "behind"
-        ? t("quota.pace.badgeBehind")
-        : t("quota.pace.badgeOnPace");
+  const isUsed = pace.display === "used";
+  const target = pace.markerRounded;
+  const label = showTarget
+    ? pace.status === "on_pace"
+      ? t("quota.pace.targetAt", { target })
+      : isUsed
+        ? t(
+            pace.status === "ahead"
+              ? "quota.pace.targetOver"
+              : "quota.pace.targetUnder",
+            { target },
+          )
+        : t(
+            pace.status === "ahead"
+              ? "quota.pace.targetBelow"
+              : "quota.pace.targetAbove",
+            { target },
+          )
+    : pace.status === "on_pace"
+      ? t("quota.pace.badgeOnPace")
+      : isUsed
+        ? t(
+            pace.status === "ahead"
+              ? "quota.pace.badgeOver"
+              : "quota.pace.badgeUnder",
+          )
+        : t(
+            pace.status === "ahead"
+              ? "quota.pace.badgeBelow"
+              : "quota.pace.badgeAbove",
+          );
 
   return (
     <span

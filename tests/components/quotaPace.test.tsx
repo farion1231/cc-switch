@@ -92,7 +92,11 @@ describe("quotaPace", () => {
     const usedPace = quotaLinePace(usedLine, now)!;
 
     expect(leftPace.markerPercent).toBeCloseTo(80, 5);
+    expect(leftPace.markerRounded).toBe(80);
+    expect(leftPace.display).toBe("left");
     expect(usedPace.markerPercent).toBeCloseTo(20, 5);
+    expect(usedPace.markerRounded).toBe(20);
+    expect(usedPace.display).toBe("used");
     expect(leftPace.status).toBe("ahead");
     expect(usedPace.status).toBe("ahead");
     expect(leftPace.deltaPercent).toBe(25);
@@ -211,6 +215,8 @@ describe("QuotaMeter", () => {
         display="used"
         pace={{
           markerPercent: 20,
+          markerRounded: 20,
+          display: "used",
           elapsedPercent: 20,
           elapsedRounded: 20,
           deltaPercent: -15,
@@ -236,6 +242,8 @@ describe("QuotaMeter", () => {
         display="used"
         pace={{
           markerPercent: 20,
+          markerRounded: 20,
+          display: "used",
           elapsedPercent: 20,
           elapsedRounded: 20,
           deltaPercent: 30,
@@ -262,35 +270,76 @@ describe("QuotaMeter", () => {
 });
 
 describe("QuotaPaceBadge", () => {
-  it("renders compact and diff pace badges for card rows and breakdown popovers", () => {
-    const behindPace = {
-      markerPercent: 30,
-      elapsedPercent: 30,
-      elapsedRounded: 30,
-      deltaPercent: -23,
+  it("renders target benchmark labels aligned with used and left display modes", () => {
+    const usedBehind = {
+      markerPercent: 32,
+      markerRounded: 32,
+      display: "used" as const,
+      elapsedPercent: 32,
+      elapsedRounded: 32,
+      deltaPercent: -7,
       status: "behind" as const,
     };
-    const aheadPace = {
-      markerPercent: 30,
-      elapsedPercent: 30,
-      elapsedRounded: 30,
-      deltaPercent: 25,
+    const usedAhead = {
+      markerPercent: 32,
+      markerRounded: 32,
+      display: "used" as const,
+      elapsedPercent: 32,
+      elapsedRounded: 32,
+      deltaPercent: 23,
+      status: "ahead" as const,
+    };
+    const leftBehind = {
+      markerPercent: 68,
+      markerRounded: 68,
+      display: "left" as const,
+      elapsedPercent: 32,
+      elapsedRounded: 32,
+      deltaPercent: -7,
+      status: "behind" as const,
+    };
+    const leftAhead = {
+      markerPercent: 68,
+      markerRounded: 68,
+      display: "left" as const,
+      elapsedPercent: 32,
+      elapsedRounded: 32,
+      deltaPercent: 23,
       status: "ahead" as const,
     };
 
     const { container, rerender } = render(
-      <QuotaPaceBadge pace={behindPace} />,
+      <QuotaPaceBadge pace={usedBehind} />,
     );
     const compact = container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(compact).toHaveAttribute("data-pace-badge", "behind");
-    expect(compact?.textContent).toBeTruthy();
+    expect(compact?.textContent).toBe("quota.pace.badgeUnder");
     expect(compact?.className).toContain("bg-emerald-500/15");
     expect(compact?.className).not.toContain("bg-emerald-500/12");
 
-    rerender(<QuotaPaceBadge pace={aheadPace} showDiff />);
-    const diff = container.querySelector<HTMLElement>("[data-pace-badge]");
-    expect(diff).toHaveAttribute("data-pace-badge", "ahead");
-    expect(diff?.className).toContain("amber");
+    rerender(<QuotaPaceBadge pace={usedBehind} showTarget />);
+    expect(
+      container.querySelector<HTMLElement>("[data-pace-badge]")?.textContent,
+    ).toBe("quota.pace.targetUnder");
+
+    rerender(<QuotaPaceBadge pace={usedAhead} showTarget />);
+    const over = container.querySelector<HTMLElement>("[data-pace-badge]");
+    expect(over).toHaveAttribute("data-pace-badge", "ahead");
+    expect(over?.textContent).toBe("quota.pace.targetOver");
+    expect(over?.className).toContain("amber");
+
+    // 剩余模式：剩余多于剩余时间 → targetAbove（绿）；剩余少于剩余时间 → targetBelow（橙）
+    rerender(<QuotaPaceBadge pace={leftBehind} showTarget />);
+    const above = container.querySelector<HTMLElement>("[data-pace-badge]");
+    expect(above).toHaveAttribute("data-pace-badge", "behind");
+    expect(above?.textContent).toBe("quota.pace.targetAbove");
+    expect(above?.className).toContain("bg-emerald-500/15");
+
+    rerender(<QuotaPaceBadge pace={leftAhead} showTarget />);
+    const below = container.querySelector<HTMLElement>("[data-pace-badge]");
+    expect(below).toHaveAttribute("data-pace-badge", "ahead");
+    expect(below?.textContent).toBe("quota.pace.targetBelow");
+    expect(below?.className).toContain("amber");
 
     rerender(<QuotaPaceBadge pace={null} />);
     expect(container.querySelector("[data-pace-badge]")).toBeNull();

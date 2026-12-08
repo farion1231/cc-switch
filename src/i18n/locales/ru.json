@@ -4883,12 +4883,16 @@
       "behind": "Прошло {{elapsed}}% времени (ниже темпа на {{diff}}%)",
       "ahead": "Прошло {{elapsed}}% времени (выше темпа на {{diff}}%)",
       "onPace": "Прошло {{elapsed}}% времени (в темпе)",
-      "badgeBehind": "Ниже",
-      "badgeAhead": "Выше",
+      "badgeUnder": "Ниже",
+      "badgeOver": "Выше",
+      "badgeAbove": "Выше",
+      "badgeBelow": "Ниже",
       "badgeOnPace": "В темпе",
-      "diffBehind": "Ниже {{diff}}%",
-      "diffAhead": "Выше {{diff}}%",
-      "diffOnPace": "В темпе"
+      "targetUnder": "Ниже {{target}}%",
+      "targetOver": "Выше {{target}}%",
+      "targetAbove": "Выше {{target}}%",
+      "targetBelow": "Ниже {{target}}%",
+      "targetAt": "На {{target}}%"
     }
   },
   "appMatrix": {

@@ -4885,12 +4885,16 @@
       "behind": "{{elapsed}}% elapsed ({{diff}}% under pace)",
       "ahead": "{{elapsed}}% elapsed ({{diff}}% over pace)",
       "onPace": "{{elapsed}}% elapsed (on pace)",
-      "badgeBehind": "Under",
-      "badgeAhead": "Over",
+      "badgeUnder": "Under",
+      "badgeOver": "Over",
+      "badgeAbove": "Above",
+      "badgeBelow": "Below",
       "badgeOnPace": "Pace",
-      "diffBehind": "{{diff}}% under",
-      "diffAhead": "{{diff}}% over",
-      "diffOnPace": "On pace"
+      "targetUnder": "Under {{target}}%",
+      "targetOver": "Over {{target}}%",
+      "targetAbove": "Above {{target}}%",
+      "targetBelow": "Below {{target}}%",
+      "targetAt": "At {{target}}%"
     }
   },
   "appMatrix": {
