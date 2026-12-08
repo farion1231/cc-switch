@@ -45,6 +45,10 @@ export interface ManagedAuthAccount {
   plan?: string | null;
   /** Claude official only: `rateLimitTier` (e.g. `default_claude_max_20x`), tells Max 5x from 20x. */
   rate_limit_tier?: string | null;
+  /** Codex OAuth only: persisted/cached access_token expiry timestamp (Unix ms). */
+  token_expires_at?: number | null;
+  /** Codex OAuth only: latest token refresh/acquisition timestamp (Unix ms). */
+  token_updated_at?: number | null;
 }
 
 export interface ManagedAuthStatus {
@@ -361,4 +365,59 @@ export interface ClaudeLoginSwitchStatus {
 
 export async function getClaudeLoginSwitch(): Promise<ClaudeLoginSwitchStatus> {
   return invoke<ClaudeLoginSwitchStatus>("get_claude_login_switch");
+}
+
+export type CodexTokenRefreshStatus =
+  | "refreshed"
+  | "skippedFresh"
+  | "skippedCooldown"
+  | "adoptedFromCli"
+  | "failed";
+
+export interface CodexTokenRefreshOutcome {
+  accountId: string;
+  login: string;
+  status: CodexTokenRefreshStatus;
+  tokenExpiresAt?: number | null;
+  tokenUpdatedAt?: number | null;
+  cooldownRemainingSecs?: number | null;
+  error?: string | null;
+  requiresReauth: boolean;
+}
+
+export interface CodexBatchTokenRefreshResult {
+  total: number;
+  refreshed: number;
+  skipped: number;
+  failed: number;
+  rateLimited: boolean;
+  results: CodexTokenRefreshOutcome[];
+}
+
+export async function refreshCodexOauthToken(
+  accountId: string,
+  options?: { force?: boolean; thresholdHours?: number },
+): Promise<CodexTokenRefreshOutcome> {
+  return invoke<CodexTokenRefreshOutcome>("refresh_codex_oauth_token", {
+    accountId,
+    force: options?.force ?? false,
+    ...(options?.thresholdHours !== undefined
+      ? { thresholdHours: options.thresholdHours }
+      : {}),
+  });
+}
+
+export async function refreshAllCodexOauthTokens(options?: {
+  force?: boolean;
+  thresholdHours?: number;
+}): Promise<CodexBatchTokenRefreshResult> {
+  return invoke<CodexBatchTokenRefreshResult>(
+    "refresh_all_codex_oauth_tokens",
+    {
+      force: options?.force ?? false,
+      ...(options?.thresholdHours !== undefined
+        ? { thresholdHours: options.thresholdHours }
+        : {}),
+    },
+  );
 }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
@@ -11,7 +11,34 @@ const mocks = vi.hoisted(() => ({
   useCodexOauth: vi.fn(),
   renderAccountQuota: vi.fn(),
   accountUsers: vi.fn(),
+  refreshCodexOauthToken: vi.fn(),
+  refreshAllCodexOauthTokens: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastInfo: vi.fn(),
+  toastWarning: vi.fn(),
+  toastError: vi.fn(),
 }));
+
+vi.mock("@/lib/toast", () => ({
+  toast: {
+    success: mocks.toastSuccess,
+    info: mocks.toastInfo,
+    warning: mocks.toastWarning,
+    error: mocks.toastError,
+  },
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    authApi: {
+      ...actual.authApi,
+      refreshCodexOauthToken: mocks.refreshCodexOauthToken,
+      refreshAllCodexOauthTokens: mocks.refreshAllCodexOauthTokens,
+    },
+  };
+});
 
 vi.mock("@/lib/query/accountPlans", () => ({
   useAccountQuotaPlans: () => ({}),
@@ -80,6 +107,26 @@ describe("CodexOAuthSection", () => {
     });
     mocks.accountUsers.mockReset();
     mocks.accountUsers.mockReturnValue([]);
+    mocks.toastSuccess.mockReset();
+    mocks.toastInfo.mockReset();
+    mocks.toastWarning.mockReset();
+    mocks.toastError.mockReset();
+    mocks.refreshCodexOauthToken.mockReset();
+    mocks.refreshCodexOauthToken.mockResolvedValue({
+      accountId: "account-1",
+      login: "user@example.com",
+      status: "refreshed",
+      requiresReauth: false,
+    });
+    mocks.refreshAllCodexOauthTokens.mockReset();
+    mocks.refreshAllCodexOauthTokens.mockResolvedValue({
+      total: 2,
+      refreshed: 1,
+      skipped: 1,
+      failed: 0,
+      rateLimited: false,
+      results: [],
+    });
     mocks.useCodexOauth.mockReturnValue({
       accounts: [
         {
@@ -737,5 +784,233 @@ describe("CodexOAuthSection", () => {
     );
     expect(onAccountSelect).toHaveBeenLastCalledWith("account-2");
     expect(onSelectionConfirmed).toHaveBeenCalledOnce();
+  });
+
+  it("displays token expiry state with appropriate emphasis", () => {
+    const nowMs = Date.now();
+    const authResult = mocks.useCodexOauth();
+    mocks.useCodexOauth.mockReturnValue({
+      ...authResult,
+      accounts: [
+        {
+          ...authResult.accounts[0],
+          id: "acc-days",
+          login: "days@example.com",
+          token_expires_at: nowMs + (5 * 24 + 2) * 3_600_000,
+        },
+        {
+          ...authResult.accounts[1],
+          id: "acc-hours",
+          login: "hours@example.com",
+          token_expires_at: nowMs + 5.5 * 3_600_000,
+        },
+        {
+          ...authResult.accounts[1],
+          id: "acc-expired",
+          login: "expired@example.com",
+          token_expires_at: nowMs - 60_000,
+        },
+      ],
+    });
+
+    render(<CodexOAuthSection />);
+
+    const daysNode = screen.getByText("Token 约 5 天后过期");
+    expect(daysNode).toBeInTheDocument();
+    expect(daysNode).toHaveAttribute("title");
+    expect(daysNode.getAttribute("title")).not.toBe("");
+    const hoursNode = screen.getByText("Token 约 5 小时后过期");
+    expect(hoursNode).toHaveClass("text-warning-text");
+    const expiredNode = screen.getByText("Token 已过期");
+    expect(expiredNode).toHaveClass("text-danger-text");
+  });
+
+  it("supports single-account ensure and force RT refresh from the account menu", async () => {
+    const user = userEvent.setup();
+    const authResult = mocks.useCodexOauth();
+    render(<CodexOAuthSection />);
+
+    await user.click(
+      screen.getByRole("button", { name: "user@example.com 的更多操作" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "检查并续期 Token" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.refreshCodexOauthToken).toHaveBeenCalledWith("account-1", {
+        force: false,
+      }),
+    );
+    expect(authResult.refetchStatus).toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: "second@example.com 的更多操作" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "强制刷新 RT" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.refreshCodexOauthToken).toHaveBeenLastCalledWith(
+        "account-2",
+        { force: true },
+      ),
+    );
+  });
+
+  it("shows distinct toasts for force-refresh cooldown and invalidated credentials", async () => {
+    const user = userEvent.setup();
+    mocks.refreshCodexOauthToken
+      .mockResolvedValueOnce({
+        accountId: "account-1",
+        login: "user@example.com",
+        status: "skippedCooldown",
+        cooldownRemainingSecs: 42,
+        requiresReauth: false,
+      })
+      .mockResolvedValueOnce({
+        accountId: "account-2",
+        login: "second@example.com",
+        status: "failed",
+        error: "Refresh Token 失效或已过期",
+        requiresReauth: true,
+      });
+
+    render(<CodexOAuthSection />);
+
+    await user.click(
+      screen.getByRole("button", { name: "user@example.com 的更多操作" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "强制刷新 RT" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.toastInfo).toHaveBeenCalledWith(
+        "user@example.com 刚刚刷新过，请约 42 秒后再强制刷新。",
+      ),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "second@example.com 的更多操作" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "强制刷新 RT" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "second@example.com 的登录凭据已失效，请重新登录。",
+      ),
+    );
+  });
+
+  it("triggers batch token renewal from the ChatGPT header button and guards synchronous double-clicks", async () => {
+    let resolveBatch!: (value: unknown) => void;
+    mocks.refreshAllCodexOauthTokens.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveBatch = resolve;
+        }),
+    );
+    const authResult = mocks.useCodexOauth();
+    render(<CodexOAuthSection />);
+
+    const renewButton = screen.getByRole("button", { name: "续期 Token" });
+    fireEvent.click(renewButton);
+    fireEvent.click(renewButton);
+
+    await waitFor(() =>
+      expect(mocks.refreshAllCodexOauthTokens).toHaveBeenCalledTimes(1),
+    );
+    expect(mocks.refreshAllCodexOauthTokens).toHaveBeenCalledWith({
+      force: false,
+    });
+
+    resolveBatch({
+      total: 2,
+      refreshed: 1,
+      skipped: 1,
+      failed: 0,
+      rateLimited: false,
+      results: [],
+    });
+
+    await waitFor(() => expect(authResult.refetchStatus).toHaveBeenCalled());
+  });
+
+  it("hides batch renew when all accounts require reauth and reports batch rate limit or failure details", async () => {
+    const user = userEvent.setup();
+    const authResult = mocks.useCodexOauth();
+
+    mocks.useCodexOauth.mockReturnValueOnce({
+      ...authResult,
+      accounts: authResult.accounts.map((account: Record<string, unknown>) => ({
+        ...account,
+        reauth_required: true,
+      })),
+    });
+    const { rerender } = render(<CodexOAuthSection />);
+    expect(
+      screen.queryByRole("button", { name: "续期 Token" }),
+    ).not.toBeInTheDocument();
+
+    mocks.useCodexOauth.mockReturnValue(authResult);
+    rerender(<CodexOAuthSection />);
+
+    mocks.refreshAllCodexOauthTokens
+      .mockResolvedValueOnce({
+        total: 2,
+        refreshed: 0,
+        skipped: 0,
+        failed: 2,
+        rateLimited: true,
+        results: [
+          {
+            accountId: "account-1",
+            login: "user@example.com",
+            status: "failed",
+            error: "429",
+            requiresReauth: false,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        total: 2,
+        refreshed: 1,
+        skipped: 0,
+        failed: 1,
+        rateLimited: false,
+        results: [
+          {
+            accountId: "account-1",
+            login: "user@example.com",
+            status: "refreshed",
+            requiresReauth: false,
+          },
+          {
+            accountId: "account-2",
+            login: "second@example.com",
+            status: "failed",
+            error: "Refresh Token 失效或已过期",
+            requiresReauth: true,
+          },
+        ],
+      });
+
+    await user.click(screen.getByRole("button", { name: "续期 Token" }));
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "触发限流（429），已中止其余账号：成功 0 个，跳过 0 个，失败 2 个。",
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "续期 Token" }));
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "续期完成：成功 1 个，跳过 0 个，失败 1 个（second@example.com：Refresh Token 失效或已过期）。",
+      ),
+    );
   });
 });

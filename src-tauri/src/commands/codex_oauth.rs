@@ -5,7 +5,9 @@
 //! 大部分认证命令通过通用 `auth_*` 命令（参见 `commands::auth`）暴露给前端，
 //! 此处定义 State wrapper 以及 Codex OAuth 专属的订阅额度和模型列表查询命令。
 
-use crate::proxy::providers::codex_oauth_auth::{CodexOAuthError, CodexOAuthManager};
+use crate::proxy::providers::codex_oauth_auth::{
+    CodexBatchTokenRefreshResult, CodexOAuthError, CodexOAuthManager, CodexTokenRefreshOutcome,
+};
 use crate::services::model_fetch::FetchedModel;
 use crate::services::subscription::{query_codex_quota, CredentialStatus, SubscriptionQuota};
 use std::sync::Arc;
@@ -93,6 +95,7 @@ fn is_transient_token_error(error: &CodexOAuthError) -> bool {
         error,
         CodexOAuthError::NetworkError(_)
             | CodexOAuthError::TokenFetchFailed(_)
+            | CodexOAuthError::RateLimited(_)
             | CodexOAuthError::IoError(_)
     )
 }
@@ -130,4 +133,47 @@ pub async fn get_codex_oauth_models(
         .map_err(|e| e.to_string())?;
 
     crate::services::codex_oauth_models::fetch_models_with_token(&token, &chatgpt_account_id).await
+}
+
+fn threshold_hours_to_ms(threshold_hours: Option<u64>) -> Option<i64> {
+    threshold_hours.map(|hours| i64::try_from(hours.saturating_mul(3_600_000)).unwrap_or(i64::MAX))
+}
+
+/// 主动检查或强制刷新单个 Codex OAuth 托管账号的 token（必要时轮换 refresh_token）
+#[tauri::command(rename_all = "camelCase")]
+pub async fn refresh_codex_oauth_token(
+    account_id: String,
+    force: Option<bool>,
+    threshold_hours: Option<u64>,
+    state: State<'_, CodexOAuthState>,
+) -> Result<CodexTokenRefreshOutcome, String> {
+    let trimmed = account_id.trim();
+    if trimmed.is_empty() {
+        return Err("Account ID cannot be empty".to_string());
+    }
+    state
+        .0
+        .refresh_account_token_outcome(
+            trimmed,
+            force.unwrap_or(false),
+            threshold_hours_to_ms(threshold_hours),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 串行错峰检查并续期全部 Codex OAuth 托管账号的 token
+#[tauri::command(rename_all = "camelCase")]
+pub async fn refresh_all_codex_oauth_tokens(
+    force: Option<bool>,
+    threshold_hours: Option<u64>,
+    state: State<'_, CodexOAuthState>,
+) -> Result<CodexBatchTokenRefreshResult, String> {
+    Ok(state
+        .0
+        .refresh_all_account_tokens(
+            force.unwrap_or(false),
+            threshold_hours_to_ms(threshold_hours),
+        )
+        .await)
 }

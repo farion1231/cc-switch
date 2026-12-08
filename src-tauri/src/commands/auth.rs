@@ -54,6 +54,12 @@ pub struct ManagedAuthAccount {
     /// Claude 官方专用：凭据里的 `rateLimitTier`，区分 Max 5x / 20x
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rate_limit_tier: Option<String>,
+    /// Codex OAuth 专用：持久化/缓存的 access_token 过期时间（Unix 毫秒）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_expires_at: Option<i64>,
+    /// Codex OAuth 专用：最近一次刷新/获取 OAuth token 的时间（Unix 毫秒）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_updated_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -111,6 +117,8 @@ fn map_account(
         login_expires_at: None,
         plan: None,
         rate_limit_tier: None,
+        token_expires_at: None,
+        token_updated_at: None,
         id: account.id,
         provider: provider.to_string(),
         login: account.login,
@@ -139,6 +147,8 @@ fn map_xai_account(
         login_expires_at: None,
         plan: None,
         rate_limit_tier: None,
+        token_expires_at: None,
+        token_updated_at: None,
     }
 }
 
@@ -157,6 +167,8 @@ pub(crate) fn map_agy_account(
         login_expires_at: None,
         plan: None,
         rate_limit_tier: None,
+        token_expires_at: None,
+        token_updated_at: None,
         provider: AUTH_PROVIDER_AGY_OAUTH.to_string(),
         id: account.id,
         account_kind: None,
@@ -183,6 +195,8 @@ pub(crate) fn map_workbuddy_account(
         login_expires_at: None,
         plan: None,
         rate_limit_tier: None,
+        token_expires_at: None,
+        token_updated_at: None,
         id: account.id,
     }
 }
@@ -204,6 +218,8 @@ pub(crate) fn map_codebuddy_account(
         login_expires_at: None,
         plan: None,
         rate_limit_tier: None,
+        token_expires_at: None,
+        token_updated_at: None,
         account_kind: None,
         provider: AUTH_PROVIDER_CODEBUDDY_OAUTH.to_string(),
         id: account.id,
@@ -223,6 +239,8 @@ fn map_claude_account(account: ClaudeAccount) -> ManagedAuthAccount {
         login_expires_at: account.login_expires_at,
         plan: account.plan.clone(),
         rate_limit_tier: account.rate_limit_tier.clone(),
+        token_expires_at: None,
+        token_updated_at: None,
         provider: AUTH_PROVIDER_CLAUDE_OFFICIAL.to_string(),
         account_kind: None,
         id: account.id,
@@ -614,6 +632,7 @@ pub async fn auth_get_status(
         AUTH_PROVIDER_CODEX_OAUTH => {
             let auth_manager = &codex_state.0;
             let status = auth_manager.get_status().await;
+            let token_meta = auth_manager.get_token_metadata_map().await;
             let default_account_id = status.default_account_id.clone();
             Ok(ManagedAuthStatus {
                 provider: auth_provider.to_string(),
@@ -625,7 +644,12 @@ pub async fn auth_get_status(
                     .accounts
                     .into_iter()
                     .map(|account| {
-                        map_account(auth_provider, account, default_account_id.as_deref())
+                        let meta = token_meta.get(&account.id).copied().unwrap_or((None, None));
+                        let mut mapped =
+                            map_account(auth_provider, account, default_account_id.as_deref());
+                        mapped.token_expires_at = meta.0;
+                        mapped.token_updated_at = meta.1;
+                        mapped
                     })
                     .collect(),
             })

@@ -33,6 +33,13 @@ import { readAuthOpenBrowser } from "@/lib/authLoginLink";
 import { cn } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ProviderIcon";
 
+export interface GroupAccountMenuItem {
+  id: string;
+  label: string;
+  disabled?: boolean;
+  onSelect: () => void;
+}
+
 export interface GroupAccountRow {
   id: string;
   login: string;
@@ -45,6 +52,8 @@ export interface GroupAccountRow {
   users: ManagedAccountUser[];
   /** 右侧的额度（AccountQuotaColumn）；需要重新登录的账号不传 */
   quota?: React.ReactNode;
+  /** ⋯ 菜单里附加的操作项（排在「重新登录」之前） */
+  extraMenuItems?: GroupAccountMenuItem[];
   /** ⋯ 里删除项的文案（Kimi Code 自己的登录是「移出列表」） */
   removeLabel?: string;
   /** 删除项不能点的原因（Kimi 正在用的号要先切走），照常列出、原因写在下面 */
@@ -822,6 +831,18 @@ function AccountRow({
                 t("authCenter.setDefault", { defaultValue: "设为默认" })}
             </DropdownMenuItem>
           )}
+          {account.extraMenuItems?.map((item) => (
+            <DropdownMenuItem
+              key={item.id}
+              disabled={item.disabled}
+              onSelect={item.onSelect}
+              className="min-h-[30px] flex-col items-start justify-center gap-0 rounded-control px-2.5 text-body data-[disabled]:opacity-100"
+            >
+              <span className={cn(item.disabled && "text-fg-3")}>
+                {item.label}
+              </span>
+            </DropdownMenuItem>
+          ))}
           {canReauth && (
             <DropdownMenuItem
               disabled={busy || Boolean(loginBlockedId)}
