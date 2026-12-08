@@ -1137,4 +1137,82 @@ describe("AgyAccountQuota", () => {
     );
     expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(2, "a", true);
   });
+
+  it("shrinks staleTime for live-cached bound snapshot when card interval is shorter", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    mocks.getAgyAccountQuota.mockResolvedValue(
+      makeQuota({ queriedAt: Date.now() }),
+    );
+
+    const client = newClient();
+    client.setQueryData(agyAuthStatusQuery.queryKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    client.setQueryData(
+      ["agy_oauth", "quota", "a"],
+      makeQuota({ queriedAt: Date.now() - 3 * 60 * 1000 }),
+    );
+
+    render(
+      <AgyAccountQuotaFooter accountId="a" isCurrent autoQueryInterval={1} />,
+      { wrapper: wrapperFor(client) },
+    );
+
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", false, 60),
+    );
+  });
+
+  it("preserves staleTime for historical snapshots on non-current or gatewayInUse bound accounts", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+
+    const client = newClient();
+    client.setQueryData(agyAuthStatusQuery.queryKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    client.setQueryData(["agy_oauth", "quota", "a"], {
+      ...makeQuota(),
+      gatewayInUse: true,
+    });
+    client.setQueryData(
+      ["agy_oauth", "quota", "b"],
+      makeQuota({ queriedAt: Date.now() - 2 * 60 * 1000 }),
+    );
+
+    render(
+      <>
+        <AgyAccountQuotaFooter accountId="a" isCurrent />
+        <AgyAccountQuotaFooter
+          accountId="b"
+          isCurrent={false}
+          autoQueryInterval={1}
+        />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(0);
+  });
 });

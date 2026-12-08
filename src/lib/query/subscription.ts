@@ -392,12 +392,21 @@ function agyQuotaStaleTime(
     data,
     dataUpdatedAt,
   }: { data: SubscriptionQuota | undefined; dataUpdatedAt: number },
+  ignoreOlderThanMs?: number,
 ) {
   const queriedAt = data?.queriedAt;
+  if (!queriedAt || queriedAt >= dataUpdatedAt) {
+    return maxAge;
+  }
+  const ageAtFetch = dataUpdatedAt - queriedAt;
+  // Historical snapshots returned for non-current or gateway-in-use accounts are
+  // older than the backend live-reuse window; shrinking staleTime to 0 would
+  // re-invoke IPC on every remount only to read back the same disk snapshot.
+  if (ignoreOlderThanMs !== undefined && ageAtFetch >= ignoreOlderThanMs) {
+    return maxAge;
+  }
   // IPC can return a cached snapshot whose quota is older than the response.
-  return queriedAt && queriedAt < dataUpdatedAt
-    ? Math.max(0, maxAge - (dataUpdatedAt - queriedAt))
-    : maxAge;
+  return Math.max(0, maxAge - ageAtFetch);
 }
 
 export function useSubscriptionQuota(
@@ -601,10 +610,21 @@ export function useAgyAccountQuota(
     enabled: autoAllowed && enabled,
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     // 缓存里如果是之前作为非当前号拿到的 not_found，成为当前号重新挂载时立刻重查，不等 5 分钟。
-    staleTime: ({ state }) =>
-      state.data?.credentialStatus === "not_found"
-        ? 0
-        : agyQuotaStaleTime(staleMs, state),
+    staleTime: ({ state }) => {
+      if (state.data?.credentialStatus === "not_found") {
+        return 0;
+      }
+      if (state.data?.gatewayInUse) {
+        return staleMs;
+      }
+      const authStatus = queryClient.getQueryData<ManagedAuthStatus>(
+        agyAuthStatusQuery.queryKey,
+      );
+      if (authStatus != null && authStatus.default_account_id !== accountId) {
+        return staleMs;
+      }
+      return agyQuotaStaleTime(staleMs, state, REFETCH_INTERVAL);
+    },
     // 每次查都要冷启动一次 agy（~7–10s，超时 30s），失败/超时不自动重试以免翻倍耗时
     retry: false,
   });
