@@ -209,7 +209,7 @@ CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open`
 
 实现：`models_block` 直连时按 `direct_effort_levels` 发布 `<模型>-<档位>`，没填显示名就不写（agy 用内置的名字）。名单外的模型、直连用不了的档位照写原模型。
 
-预设（2026-12-07）：agy 用 Gemini CLI 的预设，原来不带模型表。实测 agy 自己向上游取到的 `gemini-4-argon` 这类模型 `/effort` 不可调（上游同时列出 `-low`、`-high` 才能在这几档之间切），所以给查得到 Gemini 4 的 34 家中转加了 `agyModels`（`src/config/geminiProviderPresets.ts`），选预设时由 `agyPresetSettings` 转成带档位的 `gateway.models`。型号按各家公开的定价接口、模型广场或文档核对，没有逐家用真 Key 测。没加的：查不到公开资料的、没有 Gemini 4 的、只有一个型号的（写了表会藏掉它的其他模型）、只走 OpenAI 协议的，以及型号带 `google/` 前缀的（agy 不认这种名字的档位）。
+预设（2026-12-07）：agy 用 Gemini CLI 的预设，原来不带模型表。实测 agy 自己向上游取到的 `gemini-4-argon` 这类模型 `/effort` 不可调（上游同时列出 `-low`、`-high` 才能在这几档之间切），所以给查得到 Gemini 4 的 34 家中转加了 `agyModels`（`src/config/geminiProviderPresets.ts`），选预设时由 `agyPresetSettings` 转成带档位的 `gateway.models`。型号按各家公开的定价接口、模型广场或文档核对，没有逐家用真 Key 测。同日又加了九家：七牛按 `api.modelink.ai/v1/models` 填 Hydrogen、Carbon、Argon；AICodeMirror、DMXAPI、PatewayAI、优云智算、hao.ai、SSSAiCode、StringAI、FennoAI 查不到公开列表，按多数中转都有的 Hydrogen、Neon、Carbon 填，没有核对过。七牛和 SSSAiCode 没有 `GET /v1beta/models`，不写表 agy 取不到模型。没加的：没有 Gemini 4 的、只有一个型号的（写了表会藏掉它的其他模型）、只走 OpenAI 协议的，以及型号带 `google/` 前缀的（agy 不认这种名字的档位）。
 
 ## 分期
 
