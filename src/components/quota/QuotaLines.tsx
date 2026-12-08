@@ -238,7 +238,10 @@ export function QuotaLines({
 
   const title = [
     ...lines.map((line) =>
-      [lineHint(t, line, now), formatQuotaPaceHint(t, quotaLinePace(line, now))]
+      [
+        lineHint(t, line, now),
+        formatQuotaPaceHint(t, quotaLinePace(line, { now, queriedAt })),
+      ]
         .filter(Boolean)
         .join(" · "),
     ),
@@ -257,13 +260,14 @@ export function QuotaLines({
     (row) =>
       row.length === 1 &&
       !row[0].breakdown &&
-      quotaLinePace(row[0], now) !== null,
+      quotaLinePace(row[0], { now, queriedAt }) !== null,
   );
   const resetSlot = (row: QuotaLine[]) =>
     showReset ? <ResetSlot countdown={rowCountdown(row, now)} /> : null;
 
   const rowNodes = rows.map((row) => {
-    const singlePace = row.length === 1 ? quotaLinePace(row[0], now) : null;
+    const singlePace =
+      row.length === 1 ? quotaLinePace(row[0], { now, queriedAt }) : null;
     return (
       <span
         key={row.map((line) => line.key).join("+")}
@@ -379,6 +383,7 @@ export function QuotaLines({
       <DropdownQuotaColumn
         rows={rows}
         now={now}
+        queriedAt={queriedAt}
         breakdown={breakdown}
         className={className}
         title={title}
@@ -394,6 +399,7 @@ export function QuotaLines({
       <SplitQuotaColumn
         rows={rows}
         now={now}
+        queriedAt={queriedAt}
         className={className}
         title={title}
         icon={icon}
@@ -441,6 +447,7 @@ interface RefreshProps {
 function DropdownQuotaColumn({
   rows,
   now,
+  queriedAt,
   breakdown,
   className,
   title,
@@ -450,6 +457,7 @@ function DropdownQuotaColumn({
 }: {
   rows: QuotaLine[][];
   now: number;
+  queriedAt?: number | null;
   breakdown: QuotaBreakdown;
   className: string;
   title: string;
@@ -485,7 +493,9 @@ function DropdownQuotaColumn({
         >
           {rows.map((row, rowIndex) => {
             const singlePace =
-              row.length === 1 ? quotaLinePace(row[0], now) : null;
+              row.length === 1
+                ? quotaLinePace(row[0], { now, queriedAt })
+                : null;
             return (
               <span
                 key={row.map((line) => line.key).join("+")}
@@ -527,6 +537,7 @@ function DropdownQuotaColumn({
 function SplitQuotaColumn({
   rows,
   now,
+  queriedAt,
   className,
   title,
   icon,
@@ -536,6 +547,7 @@ function SplitQuotaColumn({
 }: {
   rows: QuotaLine[][];
   now: number;
+  queriedAt?: number | null;
   className: string;
   title: string;
   icon: ReactNode;
@@ -622,7 +634,7 @@ function SplitQuotaColumn({
               const text = part.lines.map(segmentText);
               const singlePace =
                 !merged && part.lines.length === 1
-                  ? quotaLinePace(part.lines[0], now)
+                  ? quotaLinePace(part.lines[0], { now, queriedAt })
                   : null;
               if (!mainPlaced) {
                 mainPlaced = true;
@@ -729,7 +741,7 @@ export function QuotaBars({
       <div className="flex flex-col gap-1">
         {rows.map(({ label, line, note }) => {
           const width = barPercent(line);
-          const pace = quotaLinePace(line, now);
+          const pace = quotaLinePace(line, { now, queriedAt });
           const paceHint = formatQuotaPaceHint(t, pace);
           const rowTitle =
             [line.detail, paceHint].filter(Boolean).join(" · ") || undefined;

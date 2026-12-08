@@ -271,6 +271,17 @@ function EmphasizedText({
   );
 }
 
+/** 托盘面板保持打开时每 30 秒刷新一次当前时刻，跨过重置点后自动隐藏过期倒计时与时间进度线 */
+function usePanelNow(active: boolean): number {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return Date.now();
+}
+
 function QuotaBlock({
   quota,
   texts,
@@ -290,13 +301,14 @@ function QuotaBlock({
   /** 短档名列宽（`shortLabelWidth`），同一面板共用 */
   labelWidth?: string;
 }) {
+  const hasAnyReset = quota.lines.some((line) => Boolean(line.resetsAt));
+  const nowMs = usePanelNow(hasAnyReset);
   const showResetCredits =
     !inlineResetCredits && quota.resetCredits != null && quota.resetCredits > 0;
   if (quota.lines.length === 0 && !quota.note && !showResetCredits) {
     return null;
   }
-  const now = new Date();
-  const nowMs = now.getTime();
+  const now = new Date(nowMs);
   const display = quota.showsUsed ? "used" : "left";
   // 每档都显示，同主界面卡片（Antigravity 有 4–5 档，截断会丢掉周限）；面板超高时滚动
   const lines = quota.lines.map((line) => {
@@ -308,6 +320,7 @@ function QuotaBlock({
           ? line.windowSeconds * 1000
           : null,
       now: nowMs,
+      queriedAt: quota.queriedAt,
       display,
     });
     const when = line.resetsAt

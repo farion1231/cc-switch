@@ -120,23 +120,29 @@ export function tierWindowMs(
   return null;
 }
 
+/** 用量与时间进度相差在此百分点以内视为持平，避免 5 小时窗口每 3 分钟来回跳色 */
+export const PACE_ON_PACE_TOLERANCE = 2;
+
 /**
  * 计算当前用量相对周期时间进度的基准线（闸刀）：
- * - 周期未开始（无 resetsAt）、已过期或剩余时间超出周期总长时不显示（返回 null）；
+ * - 周期未开始（无 resetsAt）、已过重置点（按 now 判断）或剩余时间超出周期总长时不显示（返回 null）；
+ * - 传入 queriedAt 时，已过时间只算至查询那一刻（min(now, queriedAt)），避免旧快照随时间漂移把「超出」变成「低于」；
  * - 「已用」模式下闸刀位于已过时间比例，「剩余」模式下位于剩余时间比例；
- * - 两种模式下 `status` 一致反映真实消耗速度（ahead=消耗超前，behind=低于进度/有余量）。
+ * - 两种模式下 `status` 一致反映真实消耗速度（ahead=消耗超前，behind=低于进度/有余量，相差 ≤2% 算持平）。
  */
 export function computeQuotaPace({
   left,
   resetsAt,
   windowMs,
   now = Date.now(),
+  queriedAt,
   display = "left",
 }: {
   left: number | null | undefined;
   resetsAt: string | null | undefined;
   windowMs: number | null | undefined;
   now?: number;
+  queriedAt?: number | null;
   display?: QuotaDisplay;
 }): QuotaPace | null {
   if (
@@ -152,8 +158,14 @@ export function computeQuotaPace({
   }
   const resetMs = Date.parse(resetsAt);
   if (!Number.isFinite(resetMs)) return null;
+  // 是否过了重置点仍按当前时间 now 判断
+  if (resetMs <= now) return null;
 
-  const remainingMs = resetMs - now;
+  const asOf =
+    typeof queriedAt === "number" && Number.isFinite(queriedAt) && queriedAt > 0
+      ? Math.min(now, queriedAt)
+      : now;
+  const remainingMs = resetMs - asOf;
   if (remainingMs <= 0 || remainingMs >= windowMs) return null;
 
   const elapsedPercent = ((windowMs - remainingMs) / windowMs) * 100;
@@ -169,7 +181,11 @@ export function computeQuotaPace({
   const elapsedRounded = Math.max(0, Math.min(100, Math.round(elapsedPercent)));
   const deltaPercent = usedRounded - elapsedRounded;
   const status: QuotaPaceStatus =
-    deltaPercent > 0 ? "ahead" : deltaPercent < 0 ? "behind" : "on_pace";
+    Math.abs(deltaPercent) <= PACE_ON_PACE_TOLERANCE
+      ? "on_pace"
+      : deltaPercent > 0
+        ? "ahead"
+        : "behind";
   const markerPercent =
     display === "used" ? elapsedPercent : 100 - elapsedPercent;
   const markerRounded =
@@ -188,12 +204,18 @@ export function computeQuotaPace({
 
 /** 从 QuotaLine 直接推算时间进度基准线 */
 export function quotaLinePace(
-  line: Pick<QuotaLine, "key" | "tierName" | "left" | "resetsAt" | "display">,
-  now = Date.now(),
+  line: Pick<
+    QuotaLine,
+    "key" | "tierName" | "left" | "resetsAt" | "display" | "paceDisabled"
+  >,
+  options: number | { now?: number; queriedAt?: number | null } = Date.now(),
 ): QuotaPace | null {
-  if (!line.resetsAt) return null;
+  if (line.paceDisabled || !line.resetsAt) return null;
   const resetMs = Date.parse(line.resetsAt);
   if (!Number.isFinite(resetMs)) return null;
+  const now =
+    typeof options === "number" ? options : (options.now ?? Date.now());
+  const queriedAt = typeof options === "number" ? undefined : options.queriedAt;
   const windowMs = tierWindowMs(
     line.tierName ?? line.key,
     resetMs,
@@ -204,6 +226,7 @@ export function quotaLinePace(
     resetsAt: line.resetsAt,
     windowMs,
     now,
+    queriedAt,
     display: line.display ?? "left",
   });
 }

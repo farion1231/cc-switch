@@ -1299,4 +1299,80 @@ describe("TrayPanel compact quota presentation", () => {
     ).toBeInTheDocument();
     expect(container.querySelector('[title*="over pace"]')).toBeInTheDocument();
   });
+
+  it("anchors tray pace marker to queriedAt and hides it after passing resetsAt while open", async () => {
+    vi.useFakeTimers();
+    const baseNow = Date.parse("2026-12-08T10:00:00Z");
+    vi.setSystemTime(baseNow);
+    try {
+      // 场景 1：2 小时前采集的旧快照（5h 窗口当时剩 4h → 已过 20%），已用 35% → 锚定为 ahead
+      // 场景 2：20 秒后到重置点，面板打开期间越过重置点应自动隐藏闸刀
+      const queriedAt = baseNow - 2 * 3600_000;
+      const staleResetsAt = new Date(queriedAt + 4 * 3600_000).toISOString();
+      const soonResetsAt = new Date(baseNow + 20_000).toISOString();
+
+      vi.mocked(trayPanelApi.layout).mockResolvedValue(undefined);
+      vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+      vi.mocked(trayPanelApi.state).mockResolvedValue({
+        ...state,
+        apps: [
+          {
+            ...state.apps[0],
+            app: "agy",
+            name: "Antigravity",
+            current: "default",
+            quota: {
+              lines: [
+                {
+                  text: "Gemini 5h used 35%",
+                  shortLabel: "Gemini 5h",
+                  left: 65,
+                  warn: false,
+                  resetsAt: staleResetsAt,
+                  windowSeconds: 5 * 3600,
+                  emphasis: null,
+                },
+                {
+                  text: "Claude 5h used 50%",
+                  shortLabel: "Claude 5h",
+                  left: 50,
+                  warn: false,
+                  resetsAt: soonResetsAt,
+                  windowSeconds: 5 * 3600,
+                  emphasis: null,
+                },
+              ],
+              note: null,
+              resetCredits: null,
+              showsUsed: true,
+              queriedAt,
+            },
+          },
+        ],
+      });
+
+      const { container } = renderPanel();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const markers =
+        container.querySelectorAll<HTMLElement>("[data-pace-marker]");
+      expect(markers).toHaveLength(2);
+      // 第一条旧快照锚定在 queriedAt（20%），已用 35% → ahead 而非漂成 behind
+      expect(markers[0]).toHaveAttribute("data-pace-marker", "ahead");
+      expect(markers[0].style.left).toBe("20%");
+
+      // 面板一直开着推进 35 秒，越过第二条的重置点（20 秒后）→ 第二条闸刀自动消失，第一条保留
+      await act(async () => {
+        vi.advanceTimersByTime(35_000);
+      });
+      const remainingMarkers =
+        container.querySelectorAll<HTMLElement>("[data-pace-marker]");
+      expect(remainingMarkers).toHaveLength(1);
+      expect(remainingMarkers[0]).toHaveAttribute("data-pace-marker", "ahead");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -7,7 +7,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { TONE_TEXT } from "./QuotaLines";
+import { TONE_TEXT, useNow } from "./QuotaLines";
 import { QuotaPaceBadge } from "./QuotaPaceBadge";
 import { formatQuotaPaceHint } from "./quotaPace";
 import type {
@@ -98,7 +98,16 @@ function BreakdownItems({
   className?: string;
 }) {
   const { t } = useTranslation();
-  const hasPace = items.some((item) => Boolean(item.pace));
+  const now = useNow(items.some((item) => Boolean(item.pace && item.resetsAt)));
+  const activePace = (item: QuotaBreakdownItem) => {
+    if (!item.pace) return null;
+    if (item.resetsAt) {
+      const resetMs = Date.parse(item.resetsAt);
+      if (Number.isFinite(resetMs) && resetMs <= now) return null;
+    }
+    return item.pace;
+  };
+  const hasPace = items.some((item) => Boolean(activePace(item)));
   return (
     <ul
       className={cn(
@@ -109,36 +118,39 @@ function BreakdownItems({
         className,
       )}
     >
-      {items.map((item) => (
-        <li
-          key={item.key}
-          title={formatQuotaPaceHint(t, item.pace ?? null) ?? undefined}
-          className={cn(
-            "grid grid-cols-subgrid items-center",
-            hasPace ? "col-span-4" : "col-span-3",
-          )}
-        >
-          <span
+      {items.map((item) => {
+        const pace = activePace(item);
+        return (
+          <li
+            key={item.key}
+            title={formatQuotaPaceHint(t, pace) ?? undefined}
             className={cn(
-              "whitespace-nowrap",
-              item.tone === "normal" ? "text-fg-1" : TONE_TEXT[item.tone],
+              "grid grid-cols-subgrid items-center",
+              hasPace ? "col-span-4" : "col-span-3",
             )}
           >
-            {item.label}
-          </span>
-          <span className="min-w-0 truncate whitespace-nowrap text-end font-mono tabular-nums text-fg-3">
-            {item.hint}
-          </span>
-          <span className="whitespace-nowrap text-end tabular-nums text-fg-2">
-            {item.value}
-          </span>
-          {hasPace && (
-            <span className="flex justify-end">
-              <QuotaPaceBadge pace={item.pace} showTarget />
+            <span
+              className={cn(
+                "whitespace-nowrap",
+                item.tone === "normal" ? "text-fg-1" : TONE_TEXT[item.tone],
+              )}
+            >
+              {item.label}
             </span>
-          )}
-        </li>
-      ))}
+            <span className="min-w-0 truncate whitespace-nowrap text-end font-mono tabular-nums text-fg-3">
+              {item.hint}
+            </span>
+            <span className="whitespace-nowrap text-end tabular-nums text-fg-2">
+              {item.value}
+            </span>
+            {hasPace && (
+              <span className="flex justify-end">
+                <QuotaPaceBadge pace={pace} showTarget />
+              </span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

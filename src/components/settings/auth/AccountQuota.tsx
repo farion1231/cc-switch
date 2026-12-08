@@ -131,7 +131,7 @@ export function AccountQuotaColumn({
       >
         {state.kind === "rows" &&
           state.rows.map(({ label, line }) => {
-            const pace = quotaLinePace(line, now);
+            const pace = quotaLinePace(line, { now, queriedAt });
             const paceHint = formatQuotaPaceHint(t, pace);
             const rowTitle = [lineHint(t, line, now), paceHint]
               .filter(Boolean)

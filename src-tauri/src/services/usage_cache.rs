@@ -5,10 +5,18 @@
 
 use std::collections::HashMap;
 use std::sync::RwLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::app_config::AppType;
 use crate::provider::UsageResult;
 use crate::services::subscription::SubscriptionQuota;
+
+fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 #[derive(Default)]
 pub struct UsageCache {
@@ -20,7 +28,8 @@ pub struct UsageCache {
     xai_account: RwLock<HashMap<String, SubscriptionQuota>>,
     /// 授权中心的 Antigravity 账号，按账号 id 存（托盘逐个账号显示额度）
     agy_account: RwLock<HashMap<String, SubscriptionQuota>>,
-    script: RwLock<HashMap<(AppType, String), UsageResult>>,
+    /// 脚本型用量结果与写入时间戳（Unix 毫秒），供托盘面板固定时间进度基点
+    script: RwLock<HashMap<(AppType, String), (UsageResult, i64)>>,
 }
 
 impl UsageCache {
@@ -105,7 +114,7 @@ impl UsageCache {
 
     pub fn put_script(&self, app_type: AppType, provider_id: String, result: UsageResult) {
         if let Ok(mut w) = self.script.write() {
-            w.insert((app_type, provider_id), result);
+            w.insert((app_type, provider_id), (result, now_millis()));
         }
     }
 
@@ -128,10 +137,18 @@ impl UsageCache {
         provider_id: &str,
         f: impl FnOnce(&UsageResult) -> R,
     ) -> Option<R> {
-        self.script
-            .read()
-            .ok()
-            .and_then(|r| r.get(&(app_type.clone(), provider_id.to_string())).map(f))
+        self.script.read().ok().and_then(|r| {
+            r.get(&(app_type.clone(), provider_id.to_string()))
+                .map(|(res, _)| f(res))
+        })
+    }
+
+    /// 读取脚本型用量结果的写入时间戳（Unix 毫秒）。
+    pub fn script_queried_at(&self, app_type: &AppType, provider_id: &str) -> Option<i64> {
+        self.script.read().ok().and_then(|r| {
+            r.get(&(app_type.clone(), provider_id.to_string()))
+                .map(|(_, ts)| *ts)
+        })
     }
 
     pub fn invalidate_script(&self, app_type: &AppType, provider_id: &str) {
@@ -233,14 +250,19 @@ mod tests {
         assert!(cache
             .with_script(&AppType::Codex, "pid", |r| r.success)
             .is_none());
+        assert!(cache.script_queried_at(&AppType::Codex, "pid").is_none());
         cache.put_script(AppType::Codex, "pid".to_string(), fake_result());
         assert!(cache
             .with_script(&AppType::Codex, "pid", |r| r.success)
             .is_some());
+        assert!(cache
+            .script_queried_at(&AppType::Codex, "pid")
+            .is_some_and(|ts| ts > 0));
         cache.invalidate_script(&AppType::Codex, "pid");
         assert!(cache
             .with_script(&AppType::Codex, "pid", |r| r.success)
             .is_none());
+        assert!(cache.script_queried_at(&AppType::Codex, "pid").is_none());
     }
 
     #[test]

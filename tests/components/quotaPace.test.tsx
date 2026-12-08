@@ -105,18 +105,86 @@ describe("quotaPace", () => {
     );
   });
 
-  it("reports on_pace when usage matches elapsed time", () => {
+  it("treats differences within ±2% as on_pace and classifies ±3% as ahead or behind", () => {
+    // 5 小时已过 1 小时（20%）
     const resetsAt = new Date(now + 4 * 3600_000).toISOString();
-    const pace = computeQuotaPace({
-      left: 80,
+    const atUsed = (used: number) =>
+      computeQuotaPace({
+        left: 100 - used,
+        resetsAt,
+        windowMs: 5 * 3600_000,
+        now,
+        display: "used",
+      })!;
+
+    expect(atUsed(20).status).toBe("on_pace");
+    expect(atUsed(20).deltaPercent).toBe(0);
+    expect(formatQuotaPaceHint(t, atUsed(20))).toBe(
+      "时间进度 20%（与进度持平）",
+    );
+    expect(atUsed(21).status).toBe("on_pace");
+    expect(atUsed(22).status).toBe("on_pace");
+    expect(atUsed(19).status).toBe("on_pace");
+    expect(atUsed(18).status).toBe("on_pace");
+    expect(atUsed(23).status).toBe("ahead");
+    expect(atUsed(17).status).toBe("behind");
+  });
+
+  it("anchors elapsed time to queriedAt for stale snapshots while still hiding past resetsAt", () => {
+    // 5 小时窗口已过 1 小时（20%）时查到已用 30% → 超出进度 10%（ahead）
+    const queriedAt = now;
+    const resetsAt = new Date(queriedAt + 4 * 3600_000).toISOString();
+    // 2 小时后仍展示这份旧快照：不能按 now=60% 把旧数据误算成低于进度
+    const twoHoursLater = queriedAt + 2 * 3600_000;
+    const stale = computeQuotaPace({
+      left: 70,
       resetsAt,
       windowMs: 5 * 3600_000,
-      now,
+      now: twoHoursLater,
+      queriedAt,
       display: "used",
     })!;
-    expect(pace.status).toBe("on_pace");
-    expect(pace.deltaPercent).toBe(0);
-    expect(formatQuotaPaceHint(t, pace)).toBe("时间进度 20%（与进度持平）");
+    expect(stale).not.toBeNull();
+    expect(stale.elapsedRounded).toBe(20);
+    expect(stale.markerRounded).toBe(20);
+    expect(stale.deltaPercent).toBe(10);
+    expect(stale.status).toBe("ahead");
+
+    // 越过重置点后仍按 now 隐藏
+    const afterReset = Date.parse(resetsAt) + 1000;
+    expect(
+      computeQuotaPace({
+        left: 70,
+        resetsAt,
+        windowMs: 5 * 3600_000,
+        now: afterReset,
+        queriedAt,
+        display: "used",
+      }),
+    ).toBeNull();
+
+    // queriedAt 为 0 或无效时回退到 now
+    const fallback = computeQuotaPace({
+      left: 70,
+      resetsAt,
+      windowMs: 5 * 3600_000,
+      now: twoHoursLater,
+      queriedAt: 0,
+      display: "used",
+    })!;
+    expect(fallback.elapsedRounded).toBe(60);
+    expect(fallback.status).toBe("behind");
+  });
+
+  it("returns null from quotaLinePace when paceDisabled is set", () => {
+    const resetsAt = new Date(now + 4 * 3600_000).toISOString();
+    const disabled = tierLine(
+      t,
+      { name: "weekly_limit", utilization: 20, resetsAt },
+      "每周",
+      { display: "used", paceDisabled: true },
+    );
+    expect(quotaLinePace(disabled, { now, queriedAt: now })).toBeNull();
   });
 
   it("computes calendar month windows accurately including month-end clamping", () => {

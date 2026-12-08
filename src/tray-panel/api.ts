@@ -57,6 +57,8 @@ export interface PanelQuota {
   resetCredits: number | null;
   /** 百分比是否按「已用」展示 */
   showsUsed?: boolean;
+  /** 本份额度数据的查询时间戳（Unix 毫秒），用于把时间进度锚定到查询时刻 */
+  queriedAt?: number | null;
 }
 
 export interface PanelProvider {

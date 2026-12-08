@@ -1036,7 +1036,8 @@ fn grok_bound_card_tray_quota_comes_from_the_account_cache_only() {
         &texts,
         &AppType::GrokBuild,
         "grok-bound",
-        Some(&source)
+        Some(&source),
+        false,
     )
     .is_none());
 }
@@ -1084,7 +1085,16 @@ fn xai_oauth_card_tray_quota_reads_its_account_cache() {
 
     let cache = UsageCache::new();
     let source = tray_usage_source(&AppType::Codex, &xai_oauth_provider(Some("xai-1"), None));
-    let view = || cached_usage_view(&cache, &en(), &AppType::Codex, "codex-xai", source.as_ref());
+    let view = || {
+        cached_usage_view(
+            &cache,
+            &en(),
+            &AppType::Codex,
+            "codex-xai",
+            source.as_ref(),
+            false,
+        )
+    };
     assert_eq!(view(), None);
     cache.put_xai_account(
         "xai-1".to_string(),
@@ -3181,7 +3191,7 @@ fn panel_quota_emits_short_labels_and_distinguishes_monthly_and_kimi_tiers() {
     );
 
     let en_view = format_subscription_quota(&en(), &monthly_quota).expect("en lines");
-    let en_panel = panel_quota(&en(), &en_view, now, Some(2));
+    let en_panel = panel_quota(&en(), &en_view, now, Some(2), None);
     let en_labels: Vec<_> = en_panel
         .lines
         .iter()
@@ -3208,6 +3218,7 @@ fn panel_quota_emits_short_labels_and_distinguishes_monthly_and_kimi_tiers() {
         &format_subscription_quota(&en(), &thirty_day_quota).expect("30d en"),
         now,
         None,
+        None,
     );
     assert_eq!(thirty_en.lines[0].short_label.as_deref(), Some("30d"));
 
@@ -3230,6 +3241,7 @@ fn panel_quota_emits_short_labels_and_distinguishes_monthly_and_kimi_tiers() {
         &zh(),
         &format_subscription_quota(&zh(), &model_quota).expect("models"),
         now,
+        None,
         None,
     );
     let model_labels: Vec<_> = model_panel
@@ -3266,7 +3278,7 @@ fn panel_quota_emits_short_labels_and_distinguishes_monthly_and_kimi_tiers() {
         },
     )
     .expect("balance");
-    let balance_panel = panel_quota(&zh(), &QuotaView::Lines(vec![balance]), now, None);
+    let balance_panel = panel_quota(&zh(), &QuotaView::Lines(vec![balance]), now, None, None);
     assert_eq!(balance_panel.lines[0].short_label, None);
 }
 
@@ -3279,8 +3291,10 @@ fn panel_quota_serializes_shows_used_only_when_enabled() {
 
     let left_texts = en();
     let left_view = format_subscription_quota(&left_texts, &quota).expect("left");
-    let left_json = serde_json::to_value(panel_quota(&left_texts, &left_view, now, None)).unwrap();
+    let left_json =
+        serde_json::to_value(panel_quota(&left_texts, &left_view, now, None, None)).unwrap();
     assert!(left_json.get("showsUsed").is_none());
+    assert!(left_json.get("queriedAt").is_none());
     assert_eq!(left_json["lines"][0]["shortLabel"], "5h");
 
     let used_texts = TrayTexts {
@@ -3288,8 +3302,19 @@ fn panel_quota_serializes_shows_used_only_when_enabled() {
         ..en()
     };
     let used_view = format_subscription_quota(&used_texts, &quota).expect("used");
-    let used_json = serde_json::to_value(panel_quota(&used_texts, &used_view, now, None)).unwrap();
+    let used_json = serde_json::to_value(panel_quota(
+        &used_texts,
+        &used_view,
+        now,
+        None,
+        Some(1_700_000_000_000),
+    ))
+    .unwrap();
     assert_eq!(used_json["showsUsed"], serde_json::json!(true));
+    assert_eq!(
+        used_json["queriedAt"],
+        serde_json::json!(1_700_000_000_000_i64)
+    );
     assert_eq!(used_json["lines"][0]["shortLabel"], "5h");
     assert_eq!(
         used_json["lines"][0]["windowSeconds"],
@@ -3316,7 +3341,7 @@ fn panel_quota_emits_window_seconds_for_periodic_tiers_only() {
     );
 
     let view = format_subscription_quota(&en(), &quota).expect("lines");
-    let panel = panel_quota(&en(), &view, now, None);
+    let panel = panel_quota(&en(), &view, now, None, None);
     let windows: Vec<_> = panel
         .lines
         .iter()
@@ -3341,6 +3366,7 @@ fn panel_quota_emits_window_seconds_for_periodic_tiers_only() {
         &format_subscription_quota(&en(), &dec_quota).expect("monthly"),
         now,
         None,
+        None,
     );
     assert_eq!(dec_panel.lines[0].window_seconds, Some(31 * 86_400));
 
@@ -3353,6 +3379,7 @@ fn panel_quota_emits_window_seconds_for_periodic_tiers_only() {
         &format_subscription_quota(&en(), &tz_quota).expect("tz monthly"),
         now,
         None,
+        None,
     );
     assert_eq!(tz_panel.lines[0].window_seconds, Some(28 * 86_400));
 
@@ -3363,7 +3390,48 @@ fn panel_quota_emits_window_seconds_for_periodic_tiers_only() {
         &format_subscription_quota(&en(), &no_reset_monthly).expect("monthly no reset"),
         now,
         None,
+        None,
     ))
     .unwrap();
     assert!(no_reset_json["lines"][0].get("windowSeconds").is_none());
+}
+
+#[test]
+fn panel_quota_omits_window_seconds_for_grok_inferred_windows_without_affecting_others() {
+    use crate::services::subscription as s;
+
+    let now = chrono::Local::now();
+    let mut weekly = tier(s::TIER_WEEKLY_LIMIT, 20.0);
+    weekly.resets_at = Some("2027-01-01T00:00:00Z".to_string());
+    let mut monthly = tier(s::TIER_MONTHLY, 30.0);
+    monthly.resets_at = Some("2027-01-01T00:00:00Z".to_string());
+
+    // Grok 的 weekly_limit / monthly 是靠离重置天数推断的，托盘不下发 window_seconds
+    for tool in ["grokbuild", "xai_oauth"] {
+        let grok_quota = make_quota(tool, true, vec![weekly.clone(), monthly.clone()]);
+        let view = format_subscription_quota(&en(), &grok_quota).expect("grok lines");
+        let panel = panel_quota(&en(), &view, now, None, None);
+        assert_eq!(panel.lines.len(), 2);
+        assert!(
+            panel.lines.iter().all(|line| line.window_seconds.is_none()),
+            "expected no window_seconds for inferred Grok tool {tool}"
+        );
+    }
+
+    // 其他来源（如 coding_plan）同样叫 weekly_limit / monthly，必须照常下发 window_seconds
+    let other_quota = make_quota("coding_plan", true, vec![weekly, monthly]);
+    let other_view = format_subscription_quota(&en(), &other_quota).expect("coding_plan lines");
+    let other_panel = panel_quota(&en(), &other_view, now, None, None);
+    let windows: Vec<_> = other_panel
+        .lines
+        .iter()
+        .map(|line| (line.short_label.as_deref(), line.window_seconds))
+        .collect();
+    assert_eq!(
+        windows,
+        vec![
+            (Some("7d"), Some(7 * 86_400)),
+            (Some("Mo"), Some(31 * 86_400)),
+        ]
+    );
 }
