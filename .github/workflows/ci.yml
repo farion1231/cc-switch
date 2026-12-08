@@ -114,6 +114,7 @@ jobs:
               - "src-tauri/src/services/provider/mod.rs"
               - "src-tauri/src/services/skill_repo_tokens.rs"
               - "src-tauri/src/services/subscription.rs"
+              - "src-tauri/src/services/widget_snapshot/**"
               - "src-tauri/src/session_manager/terminal/**"
               - "src-tauri/src/tray*.rs"
               - "src-tauri/src/tray/**"

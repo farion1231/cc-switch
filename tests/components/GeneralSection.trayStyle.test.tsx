@@ -22,6 +22,10 @@ vi.mock("@/lib/platform", async (importOriginal) => ({
   isLinux: () => platform.linux,
 }));
 
+vi.mock("@/lib/query/settings", () => ({
+  useMacosWidgetAvailableQuery: () => ({ data: false }),
+}));
+
 const baseSettings = {
   showInTray: true,
   minimizeToTrayOnClose: true,

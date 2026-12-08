@@ -108,6 +108,8 @@ pub async fn save_settings(
             != existing.codex_stack_subagent_reasoning_effort
         || merged.codex_stack_auto_review_model != existing.codex_stack_auto_review_model;
     let tray_style_changed = merged.native_tray_menu != existing.native_tray_menu;
+    let widget_changed = merged.macos_widget_enabled != existing.macos_widget_enabled;
+    let widget_enabled = merged.macos_widget_enabled;
     let visible_apps_changed = merged.visible_apps.clone().unwrap_or_default()
         != existing.visible_apps.clone().unwrap_or_default();
     let auto_update_disabled = existing.auto_update_enabled && !merged.auto_update_enabled;
@@ -284,6 +286,11 @@ pub async fn save_settings(
             }
         }
     }
+
+    // 放在所有可能回滚设置的分支之后：保存整体失败时不该已经清掉或开始刷新小组件
+    if widget_changed {
+        crate::services::widget_snapshot::on_setting_changed(&app, widget_enabled);
+    }
     Ok(true)
 }
 
@@ -295,6 +302,12 @@ pub struct CodexUnifyHistoryRestoreResult {
     /// 还原被跳过的原因（如当前目录没有账本），前端据此提示而非报"成功 0 项"。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped_reason: Option<String>,
+}
+
+/// 这个安装包有没有嵌入桌面小组件扩展（没嵌入时设置页不显示小组件开关）。
+#[tauri::command]
+pub async fn is_macos_widget_available() -> Result<bool, String> {
+    Ok(crate::services::widget_snapshot::app_group().is_some())
 }
 
 /// 是否存在统一会话开关的迁移备份（决定关闭弹窗里是否显示"恢复备份"勾选）。
