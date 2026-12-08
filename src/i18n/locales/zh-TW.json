@@ -2371,7 +2371,7 @@
     "tierEnabled": "開啟",
     "tierDisabled": "關閉",
     "catalogToolModeLabel": "工具模式",
-    "catalogToolModeHint": "Codex 怎麼把工具交給這個模型。預設：GPT 模型跟隨 Codex 自帶的設定，其他模型直接呼叫。直接呼叫：每個工具單獨發給上游；上游不認得 Code Mode 的 exec 工具時選它。Code Mode：只發 exec 等少數幾個工具，其餘工具由模型寫程式碼呼叫；MCP 工具太多、超過上游的數量上限時選它。Code Mode 要求上游支援自訂（custom）工具，DeepSeek、xAI 的官方介面不支援。聚合模式下也生效。改完需要重新啟動 Codex，並開新對話。",
+    "catalogToolModeHint": "MCP 工具太多、超過上游上限時選 Code Mode：只發少數幾個工具，其餘由模型寫程式碼呼叫。上游不支援自訂工具時選直接呼叫。",
     "toolModeDefault": "預設",
     "toolModeDirect": "直接呼叫",
     "toolModeCode": "Code Mode",

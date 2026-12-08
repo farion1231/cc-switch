@@ -2372,7 +2372,7 @@
     "tierEnabled": "Enabled",
     "tierDisabled": "Disabled",
     "catalogToolModeLabel": "Tool mode",
-    "catalogToolModeHint": "How Codex gives tools to this model. Default: GPT models follow Codex's built-in setting, other models use direct calls. Direct: every tool is sent to the upstream separately; pick it when the upstream doesn't accept Code Mode's exec tool. Code Mode: only exec and a few other tools are sent, and the model calls the rest by writing code; pick it when you have so many MCP tools that the upstream's limit is exceeded. Code Mode needs an upstream that supports custom tools; DeepSeek's and xAI's own endpoints don't. Also applies in aggregation mode. After changing it, restart Codex and start a new conversation.",
+    "catalogToolModeHint": "Pick Code Mode when you have more MCP tools than the upstream allows: only a few tools are sent, and the model calls the rest by writing code. Pick Direct when the upstream doesn't support custom tools.",
     "toolModeDefault": "Default",
     "toolModeDirect": "Direct",
     "toolModeCode": "Code Mode",

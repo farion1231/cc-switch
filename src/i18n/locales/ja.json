@@ -2372,7 +2372,7 @@
     "tierEnabled": "有効",
     "tierDisabled": "無効",
     "catalogToolModeLabel": "ツールモード",
-    "catalogToolModeHint": "Codex がこのモデルにツールを渡す方法です。既定：GPT モデルは Codex 内蔵の設定に従い、それ以外のモデルは直接呼び出します。直接呼び出し：すべてのツールを個別に上流へ送ります。上流が Code Mode の exec ツールを受け付けない場合に選びます。Code Mode：exec など少数のツールだけを送り、残りはモデルがコードを書いて呼び出します。MCP ツールが多すぎて上流の上限を超える場合に選びます。Code Mode にはカスタム（custom）ツールに対応した上流が必要で、DeepSeek と xAI の公式エンドポイントは対応していません。集約モードでも有効です。変更後は Codex を再起動し、新しい会話を始めてください。",
+    "catalogToolModeHint": "MCP ツールが多すぎて上流の上限を超える場合は Code Mode を選びます。少数のツールだけを送り、残りはモデルがコードを書いて呼び出します。上流がカスタムツールに対応していない場合は直接呼び出しを選びます。",
     "toolModeDefault": "既定",
     "toolModeDirect": "直接呼び出し",
     "toolModeCode": "Code Mode",

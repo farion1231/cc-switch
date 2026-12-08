@@ -2372,7 +2372,7 @@
     "tierEnabled": "Aktiviert",
     "tierDisabled": "Deaktiviert",
     "catalogToolModeLabel": "Tool-Modus",
-    "catalogToolModeHint": "Wie Codex diesem Modell Tools bereitstellt. Standard: GPT-Modelle folgen der in Codex eingebauten Einstellung, andere Modelle rufen Tools direkt auf. Direkt: Jedes Tool wird einzeln an den Upstream gesendet; wählen Sie dies, wenn der Upstream das exec-Tool von Code Mode nicht akzeptiert. Code Mode: Nur exec und wenige weitere Tools werden gesendet, die übrigen ruft das Modell per Code auf; wählen Sie dies, wenn so viele MCP-Tools vorhanden sind, dass das Limit des Upstreams überschritten wird. Code Mode setzt einen Upstream voraus, der benutzerdefinierte Tools (custom) unterstützt; die eigenen Endpunkte von DeepSeek und xAI tun das nicht. Gilt auch im Aggregationsmodus. Starten Sie Codex nach der Änderung neu und beginnen Sie eine neue Unterhaltung.",
+    "catalogToolModeHint": "Wählen Sie Code Mode, wenn mehr MCP-Tools vorhanden sind, als der Upstream zulässt: Nur wenige Tools werden gesendet, die übrigen ruft das Modell per Code auf. Wählen Sie Direkt, wenn der Upstream keine benutzerdefinierten Tools unterstützt.",
     "toolModeDefault": "Standard",
     "toolModeDirect": "Direkt",
     "toolModeCode": "Code Mode",
