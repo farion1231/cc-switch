@@ -21,6 +21,7 @@ import {
   type Density,
   type ZoomLevel,
 } from "@/lib/interfacePrefs";
+import { useMacosWidgetAvailableQuery } from "@/lib/query/settings";
 import { TerminalSelect } from "@/components/settings/TerminalSettings";
 import {
   SettingsBlock,
@@ -43,6 +44,7 @@ export function GeneralSection({
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
   const { density, zoom } = useInterfacePrefs();
+  const { data: macosWidgetAvailable } = useMacosWidgetAvailableQuery();
 
   return (
     <>
@@ -292,7 +294,8 @@ export function GeneralSection({
               }
             />
           )}
-          {isMac() && (
+          {/* 只在安装包嵌入了小组件扩展时显示，否则打开也不会生效 */}
+          {isMac() && macosWidgetAvailable && (
             <SettingsSwitchRow
               label={t("settings.general.macosWidget")}
               help={{

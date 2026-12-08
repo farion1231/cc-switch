@@ -304,6 +304,12 @@ pub struct CodexUnifyHistoryRestoreResult {
     pub skipped_reason: Option<String>,
 }
 
+/// 这个安装包有没有嵌入桌面小组件扩展（没嵌入时设置页不显示小组件开关）。
+#[tauri::command]
+pub async fn is_macos_widget_available() -> Result<bool, String> {
+    Ok(crate::services::widget_snapshot::app_group().is_some())
+}
+
 /// 是否存在统一会话开关的迁移备份（决定关闭弹窗里是否显示"恢复备份"勾选）。
 #[tauri::command]
 pub async fn has_codex_unify_history_backup() -> Result<bool, String> {

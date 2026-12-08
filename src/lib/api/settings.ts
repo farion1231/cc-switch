@@ -105,6 +105,10 @@ export const settingsApi = {
     await invoke("open_portable_update_download", { version });
   },
 
+  async isMacosWidgetAvailable(): Promise<boolean> {
+    return await invoke("is_macos_widget_available");
+  },
+
   async isPortable(): Promise<boolean> {
     return await invoke("is_portable_mode");
   },
