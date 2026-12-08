@@ -57,7 +57,7 @@ fn is_executable_file(path: &std::path::Path) -> bool {
 
 /// 获取用户默认 shell 的完整路径；异常或被污染的 SHELL 回退到平台默认值。
 #[cfg_attr(windows, allow(dead_code))]
-fn get_user_shell() -> String {
+pub(crate) fn get_user_shell() -> String {
     std::env::var("SHELL")
         .ok()
         .filter(|shell| valid_user_shell_path(shell))
@@ -150,7 +150,7 @@ fn bash_provider_flag(home: Option<&Path>, is_macos: bool) -> &'static str {
 /// 选择用户 shell 的启动参数。bash 会读取 `$HOME` 下的配置文件；这里的主目录
 /// 探测只用于 `is_file` 判断，不写入启动脚本。
 #[cfg_attr(windows, allow(dead_code))]
-fn provider_command_flag_for_shell(shell: &str) -> &'static str {
+pub(crate) fn provider_command_flag_for_shell(shell: &str) -> &'static str {
     provider_command_flag_for_shell_with_home(
         shell,
         dirs::home_dir().as_deref(),
@@ -1370,6 +1370,7 @@ fn launch_macos_terminal(script_file: &std::path::Path) -> Result<(), String> {
         "kitty" => launch_macos_open_app("kitty", &script_file, false),
         "ghostty" => launch_macos_ghostty(&script_file),
         "otty" => launch_macos_otty(&script_file),
+        "oxideterm" => launch_macos_oxideterm(&script_file),
         "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
         "kaku" => launch_macos_open_app("Kaku", &script_file, true),
         _ => launch_macos_terminal_app(&script_file),
@@ -1503,6 +1504,15 @@ fn launch_macos_otty(script_file: &std::path::Path) -> Result<(), String> {
             decode_command_output(&window_result.stderr)
         ))
     }
+}
+
+/// macOS: OxideTerm。工作目录由启动脚本自己切换。
+#[cfg(target_os = "macos")]
+fn launch_macos_oxideterm(script_file: &std::path::Path) -> Result<(), String> {
+    crate::session_manager::terminal::open_oxideterm_tab(
+        &["/bin/sh", &script_file.to_string_lossy()],
+        None,
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -2582,6 +2592,7 @@ fn launch_terminal_with_script(
             "kitty" => launch_macos_open_app("kitty", &script_file, false),
             "ghostty" => launch_macos_ghostty(&script_file),
             "otty" => launch_macos_otty(&script_file),
+            "oxideterm" => launch_macos_oxideterm(&script_file),
             "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
             "kaku" => launch_macos_open_app("Kaku", &script_file, true),
             _ => launch_macos_terminal_app(&script_file),
