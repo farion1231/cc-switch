@@ -1265,7 +1265,11 @@
       "about": "關於"
     },
     "appConfig": {
-      "configDir": "設定目錄"
+      "configDir": "設定目錄",
+      "quickJump": "快速跳轉",
+      "unsavedChanges": "有未儲存的修改",
+      "scrollUp": "向上捲動應用列表",
+      "scrollDown": "向下捲動應用列表"
     },
     "routing": {
       "service": "服務"
