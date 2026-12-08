@@ -8,7 +8,7 @@
 use super::codex_chat_common::requires_gemini_thought_signature;
 use super::codex_compaction;
 use super::gemini_schema::build_gemini_function_declaration;
-use super::gemini_shadow::{GeminiAssistantTurn, GeminiShadowStore};
+use super::gemini_shadow::{GeminiAssistantTurn, GeminiShadowStore, GeminiToolCallMeta};
 use super::transform_codex_chat::{
     build_codex_tool_context_from_request, chat_reasoning_item_id, response_id_from_chat_id,
     response_message_item_id_indexed, response_tool_call_item_from_chat_name, CodexToolContext,
@@ -83,22 +83,55 @@ pub(crate) fn gemini_usage_to_responses_usage(usage: Option<&Value>) -> Value {
     })
 }
 
-/// Map Gemini `finishReason` (plus prompt block flag) to Responses
-/// `(status, incomplete_details.reason)`.
-pub(crate) fn map_gemini_finish_reason_to_responses_status(
+/// Map Gemini's terminal state to a Responses status and reason or error code.
+pub(crate) fn gemini_response_status(
     finish_reason: Option<&str>,
     blocked: bool,
-) -> (&'static str, Option<&'static str>) {
+) -> (&'static str, Option<&str>) {
     if blocked {
         return ("incomplete", Some("content_filter"));
     }
-    match finish_reason {
-        Some("MAX_TOKENS") => ("incomplete", Some("max_output_tokens")),
-        Some("SAFETY" | "RECITATION" | "SPII" | "BLOCKLIST" | "PROHIBITED_CONTENT") => {
-            ("incomplete", Some("content_filter"))
-        }
-        _ => ("completed", None),
+    match finish_reason.filter(|reason| !reason.is_empty()) {
+        Some("STOP") => ("completed", None),
+        Some("MAX_TOKENS" | "CONTINUATION") => ("incomplete", Some("max_output_tokens")),
+        Some(
+            "SAFETY"
+            | "RECITATION"
+            | "SPII"
+            | "BLOCKLIST"
+            | "PROHIBITED_CONTENT"
+            | "IMAGE_SAFETY"
+            | "IMAGE_PROHIBITED_CONTENT",
+        ) => ("incomplete", Some("content_filter")),
+        None | Some("FINISH_REASON_UNSPECIFIED") => ("failed", Some("stream_truncated")),
+        Some(reason) => ("failed", Some(reason)),
     }
+}
+
+/// The standalone endpoint always returns JSON and requests compaction by
+/// path. Internally use the same trigger as the Responses streaming variant.
+pub(crate) fn prepare_standalone_compaction(body: &mut Value) -> Result<(), ProxyError> {
+    let mut input = match body.get_mut("input").map(Value::take) {
+        Some(Value::Array(items)) => items,
+        Some(Value::String(text)) if !text.trim().is_empty() => {
+            vec![codex_compaction::user_message_item(&text)]
+        }
+        _ => Vec::new(),
+    };
+    if input.is_empty() {
+        return Err(ProxyError::InvalidRequest(
+            "Gemini compaction requires conversation input".to_string(),
+        ));
+    }
+    if !input
+        .last()
+        .is_some_and(codex_compaction::is_compaction_trigger)
+    {
+        input.push(json!({ "type": "compaction_trigger" }));
+    }
+    body["input"] = Value::Array(input);
+    body["stream"] = Value::Bool(false);
+    Ok(())
 }
 
 /// Convert an OpenAI Responses request body into a Gemini Native
@@ -235,6 +268,15 @@ pub fn responses_request_to_gemini_with_shadow(
     Ok(result)
 }
 
+pub(crate) fn gemini_response_error(error: &Value) -> Value {
+    let mut error =
+        super::transform_codex_chat::chat_error_to_response_error(Some(error))["error"].take();
+    if let Some(code) = error["code"].as_i64() {
+        error["code"] = json!(code.to_string());
+    }
+    error
+}
+
 /// Convert a non-streaming Gemini `GenerateContentResponse` into an OpenAI
 /// Responses JSON object and record the assistant turn in `shadow_store`.
 pub fn gemini_response_to_responses_with_shadow(
@@ -258,6 +300,13 @@ pub fn gemini_response_to_responses_with_shadow(
         .unwrap_or("")
         .to_string();
     let usage = gemini_usage_to_responses_usage(body.get("usageMetadata"));
+
+    if let Some(error) = body.get("error").filter(|error| !error.is_null()) {
+        let mut response =
+            build_responses_envelope(&response_id, &model, "failed", None, Vec::new(), usage);
+        response["error"] = gemini_response_error(error);
+        return Ok(response);
+    }
 
     if let Some(block_reason) = body
         .pointer("/promptFeedback/blockReason")
@@ -312,8 +361,17 @@ pub fn gemini_response_to_responses_with_shadow(
     }
 
     let finish_reason = candidate.get("finishReason").and_then(Value::as_str);
-    let (status, incomplete_reason) =
-        map_gemini_finish_reason_to_responses_status(finish_reason, false);
+    let (status, reason) = gemini_response_status(finish_reason, false);
+    if status == "failed" {
+        return Ok(build_responses_envelope(
+            &response_id,
+            &model,
+            status,
+            reason,
+            Vec::new(),
+            usage,
+        ));
+    }
 
     let mut output = Vec::new();
     let mut output_index: u32 = 0;
@@ -347,7 +405,7 @@ pub fn gemini_response_to_responses_with_shadow(
             continue;
         }
 
-        if let Some(fc) = part.get("functionCall") {
+        if let Some(fc) = part.get("functionCall").filter(|_| status == "completed") {
             let call_id = fc
                 .get("id")
                 .and_then(Value::as_str)
@@ -377,7 +435,7 @@ pub fn gemini_response_to_responses_with_shadow(
     }
 
     if let (Some(store), Some(pid), Some(sid), Some(content)) = (
-        shadow_store,
+        shadow_store.filter(|_| status == "completed" && !tool_context.is_compaction_request()),
         provider_id,
         session_id,
         candidate.get("content"),
@@ -391,31 +449,25 @@ pub fn gemini_response_to_responses_with_shadow(
 
     if tool_context.is_compaction_request() {
         let summary = visible_text_parts.join("\n");
-        let (compact_status, compact_reason) = if finish_reason == Some("MAX_TOKENS") {
-            ("incomplete", Some("max_output_tokens"))
-        } else {
-            (status, incomplete_reason)
-        };
-        let compact_output = if summary.trim().is_empty() {
-            output
-        } else {
-            vec![codex_compaction::compaction_output_item(&summary)]
-        };
-        return Ok(build_responses_envelope(
-            &response_id,
-            &model,
-            compact_status,
-            compact_reason,
-            compact_output,
-            usage,
-        ));
+        if status == "completed" && !summary.trim().is_empty() {
+            output = vec![codex_compaction::compaction_output_item(&summary)];
+        } else if status == "completed" {
+            return Ok(build_responses_envelope(
+                &response_id,
+                &model,
+                "failed",
+                Some("empty_compaction"),
+                Vec::new(),
+                usage,
+            ));
+        }
     }
 
     Ok(build_responses_envelope(
         &response_id,
         &model,
         status,
-        incomplete_reason,
+        reason,
         output,
         usage,
     ))
@@ -429,6 +481,7 @@ pub fn gemini_sse_to_response_value(body_str: &str) -> Result<Value, ProxyError>
     let mut latest_usage: Option<Value> = None;
     let mut latest_finish_reason: Option<String> = None;
     let mut prompt_feedback: Option<Value> = None;
+    let mut upstream_error: Option<Value> = None;
     let mut accumulated_thought = String::new();
     let mut accumulated_text = String::new();
     let mut text_thought_signature: Option<String> = None;
@@ -453,7 +506,6 @@ pub fn gemini_sse_to_response_value(body_str: &str) -> Result<Value, ProxyError>
             continue;
         };
         saw_any_chunk = true;
-
         if response_id.is_none() {
             response_id = chunk
                 .get("responseId")
@@ -469,6 +521,10 @@ pub fn gemini_sse_to_response_value(body_str: &str) -> Result<Value, ProxyError>
         if let Some(usage) = chunk.get("usageMetadata").filter(|v| v.is_object()) {
             latest_usage = Some(usage.clone());
         }
+        if let Some(error) = chunk.get("error").filter(|error| !error.is_null()) {
+            upstream_error = Some(error.clone());
+            break;
+        }
         if let Some(feedback) = chunk.get("promptFeedback").filter(|v| v.is_object()) {
             if feedback.get("blockReason").is_some() {
                 prompt_feedback = Some(feedback.clone());
@@ -479,28 +535,23 @@ pub fn gemini_sse_to_response_value(body_str: &str) -> Result<Value, ProxyError>
             .and_then(Value::as_array)
             .and_then(|arr| arr.first())
         {
-            if let Some(reason) = candidate.get("finishReason").and_then(Value::as_str) {
+            if let Some(reason) = candidate
+                .get("finishReason")
+                .and_then(Value::as_str)
+                .filter(|reason| !reason.is_empty() && *reason != "FINISH_REASON_UNSPECIFIED")
+            {
                 latest_finish_reason = Some(reason.to_string());
             }
             if let Some(parts) = candidate
                 .pointer("/content/parts")
                 .and_then(Value::as_array)
             {
-                let thought = extract_thought_text(parts);
-                if !thought.is_empty() {
-                    merge_stream_text(&mut accumulated_thought, &thought);
-                }
-                let visible = super::streaming_gemini::extract_visible_text(parts);
-                if !visible.is_empty() {
-                    merge_stream_text(&mut accumulated_text, &visible);
-                }
+                accumulated_thought.push_str(&extract_thought_text(parts));
+                accumulated_text.push_str(&super::streaming_gemini::extract_visible_text(parts));
                 if let Some(sig) = super::streaming_gemini::extract_text_thought_signature(parts) {
                     text_thought_signature = Some(sig);
                 }
-                super::streaming_gemini::merge_tool_call_snapshots(
-                    &mut tool_calls,
-                    super::streaming_gemini::extract_tool_calls(parts, None),
-                );
+                append_stream_tool_calls(&mut tool_calls, parts);
             }
         }
     }
@@ -520,6 +571,10 @@ pub fn gemini_sse_to_response_value(body_str: &str) -> Result<Value, ProxyError>
     }
     if let Some(usage) = latest_usage {
         result["usageMetadata"] = usage;
+    }
+    if let Some(error) = upstream_error {
+        result["error"] = error;
+        return Ok(result);
     }
     if let Some(feedback) = prompt_feedback {
         result["promptFeedback"] = feedback;
@@ -557,18 +612,25 @@ pub(crate) fn extract_thought_text(parts: &[Value]) -> String {
         .collect::<String>()
 }
 
-pub(crate) fn merge_stream_text(accumulated: &mut String, incoming: &str) -> String {
-    if incoming.is_empty() {
-        return String::new();
-    }
-    if incoming.starts_with(accumulated.as_str()) {
-        let delta = incoming[accumulated.len()..].to_string();
-        accumulated.clear();
-        accumulated.push_str(incoming);
-        delta
-    } else {
-        accumulated.push_str(incoming);
-        incoming.to_string()
+/// Native SSE delivers new parts. Only an explicit upstream ID identifies
+/// another update to a call across frames.
+pub(crate) fn append_stream_tool_calls(calls: &mut Vec<GeminiToolCallMeta>, parts: &[Value]) {
+    for mut call in super::streaming_gemini::extract_tool_calls(parts, None) {
+        if let Some(id) = &call.id {
+            if let Some(previous) = calls
+                .iter_mut()
+                .find(|previous| previous.id.as_ref() == Some(id))
+            {
+                call.thought_signature = call
+                    .thought_signature
+                    .or_else(|| previous.thought_signature.take());
+                *previous = call;
+                continue;
+            }
+        } else {
+            call.id = Some(synthesize_tool_call_id());
+        }
+        calls.push(call);
     }
 }
 
@@ -576,7 +638,7 @@ pub(crate) fn build_responses_envelope(
     response_id: &str,
     model: &str,
     status: &str,
-    incomplete_reason: Option<&str>,
+    reason: Option<&str>,
     output: Vec<Value>,
     usage: Value,
 ) -> Value {
@@ -589,9 +651,17 @@ pub(crate) fn build_responses_envelope(
         "usage": usage
     });
     if status == "incomplete" {
-        if let Some(reason) = incomplete_reason {
-            envelope["incomplete_details"] = json!({ "reason": reason });
-        }
+        envelope["incomplete_details"] = json!({ "reason": reason });
+    } else if status == "failed" {
+        let code = reason.unwrap_or("upstream_error");
+        let message = match code {
+            "stream_truncated" => {
+                "Gemini response ended without a terminal finish reason".to_string()
+            }
+            "empty_compaction" => "Gemini returned an empty compaction summary".to_string(),
+            _ => format!("Gemini generation failed: {code}"),
+        };
+        envelope["error"] = json!({ "code": code, "message": message });
     }
     envelope
 }

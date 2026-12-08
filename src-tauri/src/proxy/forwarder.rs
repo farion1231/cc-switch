@@ -1944,8 +1944,15 @@ impl RequestForwarder {
                 == Some(true);
         // Gemini Native embeds the model id in the request URL, so resolve the
         // provider's upstream model before building `effective_endpoint` and `url`.
-        if codex_responses_to_gemini_native && !self.keeps_resolved_model() {
-            super::providers::apply_codex_upstream_model(provider, &mut mapped_body);
+        if codex_responses_to_gemini_native {
+            if !self.keeps_resolved_model() {
+                super::providers::apply_codex_upstream_model(provider, &mut mapped_body);
+            }
+            if split_endpoint_and_query(endpoint).0.ends_with("/compact") {
+                super::providers::transform_codex_gemini::prepare_standalone_compaction(
+                    &mut mapped_body,
+                )?;
+            }
         }
 
         let (effective_endpoint, passthrough_query) =

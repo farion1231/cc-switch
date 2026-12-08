@@ -1342,6 +1342,7 @@ async fn handle_responses_for_app(
             is_stream,
             connection_guard,
             codex_tool_context,
+            responses_endpoint,
         )
         .await;
     }
@@ -2198,13 +2199,14 @@ async fn handle_codex_anthropic_to_responses_transform(
         let sse_stream =
             create_responses_sse_stream_from_anthropic_with_context(stream, codex_tool_context);
         let sse_stream = stamp_sequence_numbers(sse_stream);
-        return build_codex_anthropic_sse_response(
+        return build_codex_converted_sse_response(
             sse_stream,
             ctx,
             state,
             status,
             connection_guard,
             terminal_hook,
+            CodexStreamTiming::Anthropic,
         );
     }
 
@@ -2248,13 +2250,14 @@ async fn handle_codex_anthropic_to_responses_transform(
             responses_sse_events_from_anthropic_message(&anthropic_response, codex_tool_context);
         let sse_stream = futures::stream::iter(events.into_iter().map(Ok::<Bytes, std::io::Error>));
         let sse_stream = stamp_sequence_numbers(sse_stream);
-        return build_codex_anthropic_sse_response(
+        return build_codex_converted_sse_response(
             sse_stream,
             ctx,
             state,
             status,
             connection_guard,
             terminal_hook,
+            CodexStreamTiming::Anthropic,
         );
     }
 
@@ -2353,8 +2356,14 @@ async fn handle_codex_gemini_to_responses_transform(
     state: &ProxyState,
     is_stream: bool,
     connection_guard: Option<ActiveConnectionGuard>,
-    codex_tool_context: transform_codex_chat::CodexToolContext,
+    mut codex_tool_context: transform_codex_chat::CodexToolContext,
+    responses_endpoint: ResponsesEndpoint,
 ) -> Result<axum::response::Response, ProxyError> {
+    let standalone_compaction = responses_endpoint == ResponsesEndpoint::Compact;
+    let is_stream = is_stream && !standalone_compaction;
+    if standalone_compaction {
+        codex_tool_context.mark_compaction_request();
+    }
     let (response, mut terminal_hook) = response.take_success_terminal_hook();
     let status = response.status();
 
@@ -2368,7 +2377,8 @@ async fn handle_codex_gemini_to_responses_transform(
         .or_else(|| (!ctx.request_model.is_empty()).then(|| ctx.request_model.clone()));
     let shadow_session_id = ctx.session_client_provided.then(|| ctx.session_id.clone());
 
-    if response.is_sse() || (is_stream && !response.is_json()) {
+    let upstream_is_sse = response.is_sse();
+    if is_stream && (upstream_is_sse || !response.is_json()) {
         let stream = response.bytes_stream();
         let sse_stream = create_responses_sse_stream_from_gemini(
             stream,
@@ -2378,13 +2388,14 @@ async fn handle_codex_gemini_to_responses_transform(
             shadow_session_id,
             fallback_model,
         );
-        return build_codex_anthropic_sse_response(
+        return build_codex_converted_sse_response(
             sse_stream,
             ctx,
             state,
             status,
             connection_guard,
             terminal_hook,
+            CodexStreamTiming::Gemini,
         );
     }
 
@@ -2399,10 +2410,12 @@ async fn handle_codex_gemini_to_responses_transform(
     let body_str = String::from_utf8_lossy(&body_bytes);
     let gemini_response: Value = match serde_json::from_slice(&body_bytes) {
         Ok(value) => value,
-        Err(_) if body_looks_like_sse(&body_str) => {
-            log::warn!(
-                "[Codex] Upstream returned an unmarked Gemini SSE body, falling back to aggregation"
-            );
+        Err(_) if upstream_is_sse || body_looks_like_sse(&body_str) => {
+            if !upstream_is_sse {
+                log::warn!(
+                    "[Codex] Upstream returned an unmarked Gemini SSE body, falling back to aggregation"
+                );
+            }
             transform_codex_gemini::gemini_sse_to_response_value(&body_str).map_err(|e| {
                 log::error!("[Codex] Failed to aggregate Gemini SSE body: {e}");
                 e
@@ -2432,20 +2445,19 @@ async fn handle_codex_gemini_to_responses_transform(
             fallback_model.as_deref(),
         )?;
         let sse_stream = futures::stream::iter(events.into_iter().map(Ok::<Bytes, std::io::Error>));
-        return build_codex_anthropic_sse_response(
+        return build_codex_converted_sse_response(
             sse_stream,
             ctx,
             state,
             status,
             connection_guard,
             terminal_hook,
+            CodexStreamTiming::BufferedGemini,
         );
     }
 
     let _connection_guard = connection_guard;
-    let successful_terminal =
-        terminal_hook.is_some() && terminal_value_response_succeeded(&gemini_response);
-    let responses_response = transform_codex_gemini::gemini_response_to_responses_with_shadow(
+    let mut responses_response = transform_codex_gemini::gemini_response_to_responses_with_shadow(
         gemini_response,
         &codex_tool_context,
         Some(state.gemini_shadow.as_ref()),
@@ -2458,7 +2470,16 @@ async fn handle_codex_gemini_to_responses_transform(
         e
     })?;
 
-    if successful_terminal {
+    if standalone_compaction {
+        if !terminal_value_response_succeeded(&responses_response) {
+            return Err(ProxyError::TransformError(
+                "Gemini did not complete the compaction summary".to_string(),
+            ));
+        }
+        responses_response["object"] = json!("response.compaction");
+        responses_response["created_at"] = json!(chrono::Utc::now().timestamp());
+    }
+    if terminal_hook.is_some() && terminal_value_response_succeeded(&responses_response) {
         if let Some(hook) = terminal_hook.take() {
             hook().await;
         }
@@ -2533,13 +2554,54 @@ async fn handle_codex_gemini_to_responses_transform(
         })
 }
 
-fn build_codex_anthropic_sse_response(
+#[derive(Clone, Copy)]
+enum CodexStreamTiming {
+    Anthropic,
+    Gemini,
+    BufferedGemini,
+}
+
+impl CodexStreamTiming {
+    fn first_token_ms(self, events: &[Value], measured_ms: Option<u64>) -> Option<u64> {
+        match self {
+            Self::Anthropic => measured_ms,
+            Self::BufferedGemini => None,
+            // The converted stream measures visible output. Hidden thinking is
+            // charged, and tool items are emitted together at stream end.
+            // Keep billing for both, but only time plain text generation.
+            Self::Gemini => measured_ms.filter(|_| {
+                events.iter().any(|event| {
+                    let Some(response) = event.get("response") else {
+                        return false;
+                    };
+                    response.get("status").and_then(Value::as_str) == Some("completed")
+                        && response
+                            .pointer("/usage/output_tokens_details/reasoning_tokens")
+                            .and_then(Value::as_u64)
+                            == Some(0)
+                        && response
+                            .get("output")
+                            .and_then(Value::as_array)
+                            .is_some_and(|items| {
+                                !items.is_empty()
+                                    && items.iter().all(|item| {
+                                        item.get("type").and_then(Value::as_str) == Some("message")
+                                    })
+                            })
+                })
+            }),
+        }
+    }
+}
+
+fn build_codex_converted_sse_response(
     sse_stream: impl futures::Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
     ctx: &RequestContext,
     state: &ProxyState,
     status: StatusCode,
     connection_guard: Option<ActiveConnectionGuard>,
     terminal_hook: Option<super::hyper_client::SuccessTerminalHook>,
+    timing: CodexStreamTiming,
 ) -> Result<axum::response::Response, ProxyError> {
     let usage_collector = if usage_logging_enabled(state) {
         let state = state.clone();
@@ -2558,9 +2620,10 @@ fn build_codex_anthropic_sse_response(
             start_time,
             Some(codex_stream_usage_event_filter),
             move |events, first_token_ms| {
+                let first_token_ms = timing.first_token_ms(&events, first_token_ms);
                 let usage = TokenUsage::from_codex_stream_events_auto(&events).unwrap_or_default();
                 if !usage.has_billable_tokens() {
-                    log::debug!("[Codex] Anthropic streaming response usage is all-zero or missing, skipping usage recording");
+                    log::debug!("[Codex] Converted streaming response usage is all-zero or missing, skipping usage recording");
                     return;
                 }
                 let model = usage
@@ -7045,6 +7108,46 @@ mod stack_tests {
         assert_eq!(err.into_response().status(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
+    #[test]
+    fn codex_gemini_usage_keeps_billing_when_generation_timing_is_unavailable() {
+        let event = |output_type, reasoning_tokens| {
+            json!({
+                "type": "response.completed",
+                "response": {
+                    "status": "completed",
+                    "output": [{ "type": output_type }],
+                    "usage": {
+                        "input_tokens": 120000,
+                        "input_tokens_details": { "cached_tokens": 100000 },
+                        "output_tokens": 250,
+                        "output_tokens_details": { "reasoning_tokens": reasoning_tokens }
+                    }
+                }
+            })
+        };
+        let plain_text = [event("message", 0)];
+        let hidden_thinking = [event("message", 230)];
+        let tool_only = [event("function_call", 0)];
+        assert_eq!(
+            CodexStreamTiming::Gemini.first_token_ms(&plain_text, Some(250)),
+            Some(250)
+        );
+        assert_eq!(
+            CodexStreamTiming::BufferedGemini.first_token_ms(&plain_text, Some(250)),
+            None
+        );
+        for events in [hidden_thinking, tool_only] {
+            assert_eq!(
+                CodexStreamTiming::Gemini.first_token_ms(&events, Some(250)),
+                None
+            );
+            let usage = TokenUsage::from_codex_stream_events_auto(&events).unwrap();
+            assert_eq!(usage.input_tokens, 120000);
+            assert_eq!(usage.cache_read_tokens, 100000);
+            assert_eq!(usage.output_tokens, 250);
+        }
+    }
+
     /// Real end-to-end HTTP test across `handle_codex_responses` -> `RequestForwarder`
     /// -> local TCP mock Gemini Native server:
     /// - verifies `/v1beta/models/{model}:streamGenerateContent?alt=sse` URL & `x-goog-api-key`
@@ -7053,7 +7156,7 @@ mod stack_tests {
     /// - verifies mid-conversation `developer` message stays in place (prefix-cache byte stability)
     /// - verifies `usageMetadata.cachedContentTokenCount` -> `usage.input_tokens_details.cached_tokens`
     #[tokio::test]
-    async fn e2e_codex_gemini_native_streaming_two_turn_tool_replay_and_cache_prefix() {
+    async fn e2e_codex_gemini_native_streaming_replay_and_buffered_responses() {
         use axum::{extract::State as AxumState, routing::post, Router};
         use std::sync::{Arc, Mutex};
 
@@ -7152,10 +7255,10 @@ mod stack_tests {
         };
 
         let session_id = "01950000-0000-7000-8000-000000000001";
-        let make_req = |body: Value| {
+        let make_req = |path: &str, body: Value| {
             axum::http::Request::builder()
                 .method(axum::http::Method::POST)
-                .uri("/v1/responses")
+                .uri(path)
                 .header("content-type", "application/json")
                 .header("accept", "text/event-stream")
                 .header("authorization", "Bearer PROXY_MANAGED")
@@ -7186,7 +7289,7 @@ mod stack_tests {
                 { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "Read README" }] }
             ]
         });
-        let resp1 = handle_responses(State(state.clone()), make_req(turn1_body))
+        let resp1 = handle_responses(State(state.clone()), make_req("/v1/responses", turn1_body))
             .await
             .expect("turn 1 response");
         assert_eq!(resp1.status(), StatusCode::OK);
@@ -7227,7 +7330,7 @@ mod stack_tests {
                 { "type": "message", "role": "developer", "content": [{ "type": "input_text", "text": "<turn_budget>5000</turn_budget>" }] }
             ]
         });
-        let resp2 = handle_responses(State(state.clone()), make_req(turn2_body))
+        let resp2 = handle_responses(State(state.clone()), make_req("/v1/responses", turn2_body))
             .await
             .expect("turn 2 response");
         assert_eq!(resp2.status(), StatusCode::OK);
@@ -7281,6 +7384,69 @@ mod stack_tests {
         assert_eq!(
             captured[1].2["contents"][3]["parts"][0]["text"],
             "<turn_budget>5000</turn_budget>"
+        );
+
+        let response = handle_responses(
+            State(state.clone()),
+            make_req(
+                "/v1/responses",
+                json!({ "model": "gpt-5.4", "input": "Say hello" }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            response.headers()[axum::http::header::CONTENT_TYPE],
+            "application/json"
+        );
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let response: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(response["output"][0]["content"][0]["text"], "All done.");
+        assert_eq!(
+            response["usage"]["input_tokens_details"]["cached_tokens"],
+            201000
+        );
+
+        let compact = handle_responses_compact(
+            State(state),
+            make_req(
+                "/v1/responses/compact",
+                json!({
+                    "model": "gpt-5.4",
+                    "input": "Work in progress",
+                    "tools": [{ "type": "function", "name": "read_file" }]
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            compact.headers()[axum::http::header::CONTENT_TYPE],
+            "application/json"
+        );
+        let bytes = compact.into_body().collect().await.unwrap().to_bytes();
+        let compact: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(compact["object"], "response.compaction");
+        assert_eq!(compact["output"].as_array().unwrap().len(), 1);
+        assert_eq!(compact["output"][0]["type"], "compaction");
+        assert_eq!(
+            crate::proxy::providers::codex_compaction::decode_compaction_summary(
+                compact["output"][0]["encrypted_content"].as_str().unwrap()
+            )
+            .as_deref(),
+            Some("All done.")
+        );
+
+        let captured = recorded.requests.lock().unwrap();
+        assert_eq!(captured[2].0, "/v1beta/models/gemini-4-pro:generateContent");
+        assert_eq!(captured[3].0, "/v1beta/models/gemini-4-pro:generateContent");
+        assert_eq!(
+            captured[3].2["toolConfig"]["functionCallingConfig"]["mode"],
+            "NONE"
+        );
+        assert_eq!(
+            captured[3].2["contents"][1]["parts"][0]["text"],
+            crate::proxy::providers::codex_compaction::COMPACT_PROMPT
         );
 
         server_task.abort();
