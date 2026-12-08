@@ -4,6 +4,7 @@ use serde_json::json;
 use serial_test::serial;
 
 mod reasoning_overrides;
+mod tool_overrides;
 
 #[test]
 fn official_proxy_route_is_recognized_by_its_address() {
@@ -661,6 +662,8 @@ fn proxy_chat_catalog_entries_carry_reasoning_summaries_flag() {
         display_name: Some("Kimi K3".to_string()),
         context_window: Some(262_144),
         supports_parallel_tool_calls: None,
+        tool_mode: None,
+        multi_agent_tools_in_code_mode: None,
         input_modalities: None,
         base_instructions: None,
         reasoning_levels: None,
@@ -1271,6 +1274,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("GPT 5.4".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
+            multi_agent_tools_in_code_mode: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1283,6 +1288,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("Qwen3 Coder Plus".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
+            multi_agent_tools_in_code_mode: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1295,6 +1302,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("DeepSeek V4 Flash 0731".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
+            multi_agent_tools_in_code_mode: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1307,6 +1316,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("GLM 5.2V".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
+            multi_agent_tools_in_code_mode: None,
             input_modalities: None,
             base_instructions: None,
             reasoning_levels: None,
@@ -1319,6 +1330,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("Explicit Visual Override".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
+            multi_agent_tools_in_code_mode: None,
             input_modalities: Some(vec!["text".to_string(), "image".to_string()]),
             base_instructions: None,
             reasoning_levels: None,
@@ -1331,6 +1344,8 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             display_name: Some("Explicit Text Override".to_string()),
             context_window: Some(128_000),
             supports_parallel_tool_calls: None,
+            tool_mode: None,
+            multi_agent_tools_in_code_mode: None,
             input_modalities: Some(vec!["text".to_string()]),
             base_instructions: None,
             reasoning_levels: None,
@@ -1683,6 +1698,8 @@ fn proxy_catalog_profiles_keep_apply_patch_and_disable_original_image_detail() {
         display_name: Some("x".to_string()),
         context_window: Some(128_000),
         supports_parallel_tool_calls: None,
+        tool_mode: None,
+        multi_agent_tools_in_code_mode: None,
         input_modalities: None,
         base_instructions: None,
         reasoning_levels: None,

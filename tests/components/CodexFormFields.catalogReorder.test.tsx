@@ -76,6 +76,69 @@ describe("per-model capabilities", () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
+  it("edits tool overrides, preserves them on reload, and resets to model defaults", async () => {
+    const user = userEvent.setup();
+    const onCatalogModelsChange = vi.fn();
+    const props = makeProps({
+      catalogModels: [{ model: "model-1" }],
+      onCatalogModelsChange,
+    });
+    const view = render(<Harness {...props} />);
+    const toolMode = () =>
+      screen.getByRole("combobox", { name: "codexConfig.catalogToolMode" });
+    const subagentTools = () =>
+      screen.getByRole("combobox", {
+        name: "codexConfig.catalogMultiAgentTools",
+      });
+    expect(toolMode()).toHaveTextContent("codexConfig.catalogToolDefault");
+    await user.click(toolMode());
+    await user.click(
+      await screen.findByRole("option", {
+        name: "codexConfig.catalogToolCodeMode",
+      }),
+    );
+    await user.click(subagentTools());
+    await user.click(
+      await screen.findByRole("option", {
+        name: "codexConfig.catalogToolCodeMode",
+      }),
+    );
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        toolMode: "code_mode_only",
+        multiAgentToolsInCodeMode: true,
+      }),
+    ]);
+    view.rerender(
+      <Harness
+        {...props}
+        catalogModels={[
+          {
+            model: "model-1",
+            toolMode: "direct",
+            multiAgentToolsInCodeMode: false,
+          },
+        ]}
+      />,
+    );
+    await waitFor(() =>
+      expect(toolMode()).toHaveTextContent("codexConfig.catalogToolDirect"),
+    );
+    expect(subagentTools()).toHaveTextContent("codexConfig.catalogToolDirect");
+    await user.click(toolMode());
+    await user.click(
+      await screen.findByRole("option", {
+        name: "codexConfig.catalogToolDefault",
+      }),
+    );
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        toolMode: undefined,
+        multiAgentToolsInCodeMode: false,
+      }),
+    ]);
+  });
+
   it.each(["auto", "openai_chat", "openai_responses"] as const)(
     "hides unsupported Fast and Lite for Copilot %s",
     (copilotApiFormat) => {

@@ -6,6 +6,45 @@ import {
 } from "@/components/providers/forms/hooks/useCodexConfigState";
 
 describe("ProviderForm Codex catalog helpers", () => {
+  it("round-trips explicit tool overrides and ignores invalid values", () => {
+    const stored = [
+      {
+        model: "copilot/gemini-4-neon",
+        toolMode: "code_mode_only",
+        multiAgentToolsInCodeMode: true,
+      },
+      {
+        model: "copilot/gpt-6.1-sol",
+        tool_mode: "direct",
+        multi_agent_tools_in_code_mode: false,
+      },
+      { model: "default" },
+      {
+        model: "invalid",
+        toolMode: "unknown",
+        multiAgentToolsInCodeMode: "true",
+      },
+    ];
+    expect(
+      normalizeCodexCatalogModelsForSave(
+        stored.map(mapCodexCatalogModelForForm),
+      ),
+    ).toEqual([
+      {
+        model: "copilot/gemini-4-neon",
+        toolMode: "code_mode_only",
+        multiAgentToolsInCodeMode: true,
+      },
+      {
+        model: "copilot/gpt-6.1-sol",
+        toolMode: "direct",
+        multiAgentToolsInCodeMode: false,
+      },
+      { model: "default" },
+      { model: "invalid" },
+    ]);
+  });
+
   it("normalizes catalog rows and removes empty or duplicate models", () => {
     expect(
       normalizeCodexCatalogModelsForSave([

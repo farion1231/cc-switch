@@ -1511,6 +1511,9 @@ struct CodexCatalogModelSpec {
     /// Per-row override for `supports_parallel_tool_calls` on native and
     /// Anthropic profiles, and Copilot's conservative false default.
     supports_parallel_tool_calls: Option<bool>,
+    /// Explicit tool overrides; absent values keep the model/template defaults.
+    tool_mode: Option<String>,
+    multi_agent_tools_in_code_mode: Option<bool>,
     /// Hidden per-row capability declaration from built-in provider metadata.
     /// When omitted, all catalog profiles consult the shared text-only model
     /// registry and otherwise default to `["text", "image"]`.
@@ -1579,6 +1582,17 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             .get("supportsParallelToolCalls")
             .or_else(|| model_config.get("supports_parallel_tool_calls"))
             .and_then(|value| value.as_bool());
+        let tool_mode = model_config
+            .get("toolMode")
+            .or_else(|| model_config.get("tool_mode"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|mode| matches!(*mode, "direct" | "code_mode_only"))
+            .map(str::to_string);
+        let multi_agent_tools_in_code_mode = model_config
+            .get("multiAgentToolsInCodeMode")
+            .or_else(|| model_config.get("multi_agent_tools_in_code_mode"))
+            .and_then(Value::as_bool);
         let input_modalities = model_config
             .get("inputModalities")
             .or_else(|| model_config.get("input_modalities"))
@@ -1627,6 +1641,8 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             display_name,
             context_window,
             supports_parallel_tool_calls,
+            tool_mode,
+            multi_agent_tools_in_code_mode,
             input_modalities,
             base_instructions,
             reasoning_levels,
@@ -3015,7 +3031,7 @@ fn codex_catalog_from_specs_for_row(
     // reasoning levels are load-bearing (the harness tells the model to use
     // apply_patch, so catalog and harness must stay consistent).
     if let Some(vendor_models) = codex_official_vendor_catalog_models(config_text, profile) {
-        let entries: Vec<Value> = specs
+        let mut entries: Vec<Value> = specs
             .iter()
             .enumerate()
             .map(|(index, spec)| {
@@ -3029,6 +3045,7 @@ fn codex_catalog_from_specs_for_row(
                 entry
             })
             .collect();
+        apply_catalog_tool_overrides(&mut entries, specs);
         return Ok(json!({ "models": entries }));
     }
 
@@ -3056,7 +3073,7 @@ fn codex_catalog_from_specs_for_row(
             codex_openai_official_models()
         }
     };
-    let entries: Vec<Value> = specs
+    let mut entries: Vec<Value> = specs
         .iter()
         .enumerate()
         .map(|(index, spec)| {
@@ -3118,7 +3135,19 @@ fn codex_catalog_from_specs_for_row(
             entry
         })
         .collect();
+    apply_catalog_tool_overrides(&mut entries, specs);
     Ok(json!({ "models": entries }))
+}
+
+fn apply_catalog_tool_overrides(entries: &mut [Value], specs: &[CodexCatalogModelSpec]) {
+    for (entry, spec) in entries.iter_mut().zip(specs) {
+        if let Some(mode) = spec.tool_mode.as_deref() {
+            entry["tool_mode"] = json!(mode);
+        }
+        if let Some(enabled) = spec.multi_agent_tools_in_code_mode {
+            entry["multi_agent_tools_in_code_mode"] = json!(enabled);
+        }
+    }
 }
 
 /// 一个供应商的模型目录：没有配置模型时为 `None`，不生成、也不指向目录文件。
@@ -3724,6 +3753,19 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                 if let Some(fast) = entry.get("cc_switch_fast").and_then(Value::as_bool) {
                     restored["fast"] = json!(fast);
                 }
+                for (catalog_key, settings_key) in [
+                    ("tool_mode", "toolMode"),
+                    (
+                        "multi_agent_tools_in_code_mode",
+                        "multiAgentToolsInCodeMode",
+                    ),
+                ] {
+                    if let Some(value) = entry.get(catalog_key) {
+                        if Some(value) != found.get(catalog_key) {
+                            restored[settings_key] = value.clone();
+                        }
+                    }
+                }
                 entries.push(restored);
                 continue;
             }
@@ -3762,6 +3804,15 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
             .and_then(|v| v.as_bool())
         {
             obj.insert("supportsParallelToolCalls".to_string(), json!(parallel));
+        }
+        if let Some(mode) = entry.get("tool_mode").and_then(Value::as_str) {
+            obj.insert("toolMode".to_string(), json!(mode));
+        }
+        if let Some(enabled) = entry
+            .get("multi_agent_tools_in_code_mode")
+            .and_then(Value::as_bool)
+        {
+            obj.insert("multiAgentToolsInCodeMode".to_string(), json!(enabled));
         }
         if let Some(modalities) = entry.get("input_modalities").and_then(|v| v.as_array()) {
             let mods: Vec<String> = modalities

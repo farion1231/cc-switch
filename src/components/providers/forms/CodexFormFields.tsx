@@ -273,6 +273,10 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
     contextWindow: seed?.contextWindow ?? "",
     ...(typeof seed?.fast === "boolean" ? { fast: seed.fast } : {}),
     ...(typeof seed?.lite === "boolean" ? { lite: seed.lite } : {}),
+    ...(seed?.toolMode ? { toolMode: seed.toolMode } : {}),
+    ...(typeof seed?.multiAgentToolsInCodeMode === "boolean"
+      ? { multiAgentToolsInCodeMode: seed.multiAgentToolsInCodeMode }
+      : {}),
     // Carry native-profile overrides verbatim (not user-editable in the row UI,
     // but must survive load->save so the official catalog fidelity is kept).
     ...(seed?.supportsParallelToolCalls !== undefined
@@ -396,6 +400,9 @@ function catalogRowsMatchModels(
         String(incoming.contextWindow ?? "") &&
       (row.fast ?? null) === (incoming.fast ?? null) &&
       (row.lite ?? null) === (incoming.lite ?? null) &&
+      (row.toolMode ?? null) === (incoming.toolMode ?? null) &&
+      (row.multiAgentToolsInCodeMode ?? null) ===
+        (incoming.multiAgentToolsInCodeMode ?? null) &&
       (row.supportsParallelToolCalls ?? null) ===
         (incoming.supportsParallelToolCalls ?? null) &&
       (row.baseInstructions ?? "") === (incoming.baseInstructions ?? "") &&
@@ -1736,6 +1743,76 @@ export function CodexFormFields({
                   {!isCopilotPreset &&
                     effectiveApiFormat === "openai_responses" && (
                       <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-2">
+                        <label className="flex items-center gap-2">
+                          <span>{t("codexConfig.catalogToolMode")}</span>
+                          <Select
+                            value={row.toolMode ?? "default"}
+                            onValueChange={(value) =>
+                              handleUpdateCatalogRow(index, {
+                                toolMode:
+                                  value === "default"
+                                    ? undefined
+                                    : (value as CodexCatalogModel["toolMode"]),
+                              })
+                            }
+                          >
+                            <SelectTrigger
+                              className="h-8 w-40"
+                              aria-label={t("codexConfig.catalogToolMode")}
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="default">
+                                {t("codexConfig.catalogToolDefault")}
+                              </SelectItem>
+                              <SelectItem value="direct">
+                                {t("codexConfig.catalogToolDirect")}
+                              </SelectItem>
+                              <SelectItem value="code_mode_only">
+                                {t("codexConfig.catalogToolCodeMode")}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </label>
+                        <label className="flex items-center gap-2">
+                          <span>{t("codexConfig.catalogMultiAgentTools")}</span>
+                          <Select
+                            value={
+                              row.multiAgentToolsInCodeMode === undefined
+                                ? "default"
+                                : String(row.multiAgentToolsInCodeMode)
+                            }
+                            onValueChange={(value) =>
+                              handleUpdateCatalogRow(index, {
+                                multiAgentToolsInCodeMode:
+                                  value === "default"
+                                    ? undefined
+                                    : value === "true",
+                              })
+                            }
+                          >
+                            <SelectTrigger
+                              className="h-8 w-40"
+                              aria-label={t(
+                                "codexConfig.catalogMultiAgentTools",
+                              )}
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="default">
+                                {t("codexConfig.catalogToolDefault")}
+                              </SelectItem>
+                              <SelectItem value="true">
+                                {t("codexConfig.catalogToolCodeMode")}
+                              </SelectItem>
+                              <SelectItem value="false">
+                                {t("codexConfig.catalogToolDirect")}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </label>
                         {CATALOG_TIERS.map((tier) =>
                           renderCatalogTierSelect(row, index, tier),
                         )}

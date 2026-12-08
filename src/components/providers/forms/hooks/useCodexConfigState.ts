@@ -40,6 +40,17 @@ function pickCodexApiKey(
 // 任一侧丢字段都会静默清空供应商的逐模型声明（reasoningLevels、
 // baseInstructions 等），且 UI 无可察觉。
 export const mapCodexCatalogModelForForm = (item: any): CodexCatalogModel => {
+  const rawToolMode = item?.toolMode ?? item?.tool_mode;
+  const toolMode =
+    rawToolMode === "direct" || rawToolMode === "code_mode_only"
+      ? rawToolMode
+      : undefined;
+  const multiAgentToolsInCodeMode =
+    typeof item?.multiAgentToolsInCodeMode === "boolean"
+      ? item.multiAgentToolsInCodeMode
+      : typeof item?.multi_agent_tools_in_code_mode === "boolean"
+        ? item.multi_agent_tools_in_code_mode
+        : undefined;
   // 隐藏字段（原生 Responses profile 用）不在行 UI 暴露，但必须 load→save
   // 原样保留，否则编辑保存 MiMo/MiniMax 等会丢官方 base_instructions、
   // 并行工具、图像模态。DB SSOT 为 camelCase、live 反解兜底可能为 snake_case，
@@ -90,6 +101,10 @@ export const mapCodexCatalogModelForForm = (item: any): CodexCatalogModel => {
           : "",
     ...(typeof item?.fast === "boolean" ? { fast: item.fast } : {}),
     ...(typeof item?.lite === "boolean" ? { lite: item.lite } : {}),
+    ...(toolMode ? { toolMode } : {}),
+    ...(multiAgentToolsInCodeMode !== undefined
+      ? { multiAgentToolsInCodeMode }
+      : {}),
     ...(supportsParallelToolCalls !== undefined
       ? { supportsParallelToolCalls }
       : {}),

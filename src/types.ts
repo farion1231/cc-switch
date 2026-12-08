@@ -295,6 +295,9 @@ export interface CodexCatalogModel {
   contextWindow?: string | number;
   fast?: boolean;
   lite?: boolean;
+  // Explicit tool overrides. Omit to keep the model's inherited defaults.
+  toolMode?: "direct" | "code_mode_only";
+  multiAgentToolsInCodeMode?: boolean;
   // Hidden provider capability metadata for the generated model catalog.
   // supportsParallelToolCalls is native-profile-only; inputModalities wins over
   // automatic text-only model detection for every profile.
