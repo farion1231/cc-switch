@@ -12,9 +12,9 @@
 
 use super::codex_compaction;
 use super::transform_codex_chat::{
-    build_codex_tool_context_from_request, response_message_item_id_indexed,
-    response_tool_call_item_from_chat_name, response_tool_call_item_id_from_chat_name,
-    CodexToolContext,
+    build_codex_tool_context_from_request, is_command_sessions_snapshot,
+    response_message_item_id_indexed, response_tool_call_item_from_chat_name,
+    response_tool_call_item_id_from_chat_name, CodexToolContext,
 };
 use super::transform_responses::{sanitize_anthropic_tool_use_input, TOOL_RESULT_ERROR_MARKER};
 use crate::proxy::error::ProxyError;
@@ -258,36 +258,29 @@ pub fn responses_request_to_anthropic(
 
     // instructions and historical system/developer messages → Anthropic system.
     // Anthropic messages only accept user/assistant roles; degrading these items to
-    // user silently changes instruction precedence.
+    // user silently changes instruction precedence. Command session snapshots are the
+    // exception: they stay in the history (see `place_command_sessions_snapshot`).
     let mut system_parts = Vec::new();
     if let Some(instructions) = body.get("instructions").and_then(|v| v.as_str()) {
         if is_meaningful_text(instructions) {
             system_parts.push(instructions.trim().to_string());
         }
     }
-    if let Some(items) = body.get("input").and_then(Value::as_array) {
-        for item in items {
-            if matches!(
-                item.get("role").and_then(Value::as_str),
-                Some("system" | "developer")
-            ) {
-                system_parts.extend(responses_system_text(item));
-            }
-        }
-    }
-    if !system_parts.is_empty() {
-        result["system"] = json!(system_parts.join("\n\n"));
-    }
 
     // input → messages
     let mut messages = match body.get("input") {
-        Some(Value::Array(items)) => convert_input_to_messages(items, &tool_context)?,
+        Some(Value::Array(items)) => {
+            convert_input_to_messages(items, &tool_context, &mut system_parts)?
+        }
         Some(Value::String(text)) if is_meaningful_text(text) => vec![json!({
             "role": "user",
             "content": [{ "type": "text", "text": text }]
         })],
         _ => Vec::new(),
     };
+    if !system_parts.is_empty() {
+        result["system"] = json!(system_parts.join("\n\n"));
+    }
     // Anthropic /v1/messages requires messages to be non-empty and the first to be user.
     // Normalize the history (compacted/resumed sessions may start with
     // assistant/function_call, or input may be entirely reasoning and thus empty after being dropped).
@@ -533,13 +526,25 @@ fn map_tool_choice_to_anthropic(tool_choice: &Value, tool_context: &CodexToolCon
 /// - function_call → assistant's tool_use block (merged with the preceding assistant text into the same message)
 /// - function_call_output → user's tool_result block (consecutive ones merged into the same user message)
 /// - Anthropic-origin reasoning.encrypted_content → restored signed thinking block
+/// - system/developer message → appended to `system_parts`, except command session snapshots
 fn convert_input_to_messages(
     items: &[Value],
     tool_context: &CodexToolContext,
+    system_parts: &mut Vec<String>,
 ) -> Result<Vec<Value>, ProxyError> {
     let mut messages: Vec<Value> = Vec::new();
 
     for item in items {
+        if matches!(
+            item.get("role").and_then(Value::as_str),
+            Some("system" | "developer")
+        ) {
+            let texts = responses_system_text(item);
+            if !place_command_sessions_snapshot(&mut messages, &texts) {
+                system_parts.extend(texts);
+            }
+        }
+
         let item_type = item.get("type").and_then(|t| t.as_str());
         if matches!(
             item_type,
@@ -1205,6 +1210,48 @@ fn push_tool_result_block(messages: &mut Vec<Value>, block: Value) {
     }));
 }
 
+/// Keeps a Codex command session snapshot where it appeared and reports whether it
+/// was placed. Codex appends one every time a background command starts or ends;
+/// hoisting it into `system` rewrites the request head and invalidates the cached
+/// history behind it (#10394).
+///
+/// After a tool result it goes inside that result, not next to it: both are first
+/// sent in the same request, and the turn keeps its plain tool-result shape.
+/// Otherwise it becomes user text. A snapshot before any message, or between a tool
+/// call and its result, is left to the caller.
+fn place_command_sessions_snapshot(messages: &mut Vec<Value>, texts: &[String]) -> bool {
+    let [text] = texts else {
+        return false;
+    };
+    if !is_command_sessions_snapshot(text) {
+        return false;
+    }
+    let Some(last) = messages.last_mut() else {
+        return false;
+    };
+    if !message_block_ids(last, "tool_use", "id").is_empty() {
+        return false;
+    }
+    let last_tool_result = last
+        .get_mut("content")
+        .and_then(Value::as_array_mut)
+        .and_then(|blocks| blocks.last_mut())
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"));
+    if let Some(block) = last_tool_result {
+        match block.get_mut("content") {
+            Some(Value::String(content)) => {
+                content.push_str("\n\n");
+                content.push_str(text);
+            }
+            Some(Value::Array(content)) => content.push(json!({ "type": "text", "text": text })),
+            _ => return false,
+        }
+        return true;
+    }
+    push_block(messages, "user", json!({ "type": "text", "text": text }));
+    true
+}
+
 fn push_assistant_thinking_block(messages: &mut Vec<Value>, block: Value) {
     if let Some(last) = messages.last_mut() {
         if last.get("role").and_then(Value::as_str) == Some("assistant") {
@@ -1724,6 +1771,98 @@ mod tests {
         );
         assert_eq!(result["messages"].as_array().unwrap().len(), 1);
         assert_eq!(result["messages"][0]["role"], "user");
+    }
+
+    #[test]
+    fn test_request_command_sessions_snapshots_keep_the_sent_prefix() {
+        // #10394: each entry is what one request adds to the history.
+        const RUNNING: &str = "<command_sessions>\n12345: running\n</command_sessions>";
+        const NONE: &str = "<command_sessions>\nNone.\n</command_sessions>";
+        let message = |role: &str, text: &str| json!({"type":"message","role":role,"content":[{"type":"input_text","text":text}]});
+        let call = |id: &str| json!({"type":"function_call","call_id":id,"name":"exec_command","arguments":"{}"});
+        let output = |id: &str, output: Value| json!({"type":"function_call_output","call_id":id,"output":output});
+        let steps = [
+            vec![
+                message("developer", "Permissions"),
+                message("user", "build"),
+            ],
+            vec![
+                call("c1"),
+                output("c1", json!("ok")),
+                message("developer", RUNNING),
+            ],
+            vec![
+                call("c2"),
+                output("c2", json!([{"type":"input_text","text":"ok"}])),
+                message("developer", NONE),
+            ],
+            vec![
+                call("c3"),
+                output("c3", json!("ok")),
+                message("user", "hurry"),
+                message("developer", RUNNING),
+            ],
+        ];
+
+        let mut input = Vec::new();
+        let mut previous: Vec<Value> = Vec::new();
+        for step in &steps {
+            input.extend(step.iter().cloned());
+            let body = json!({"model":"claude","instructions":"base","input":input});
+            let result = responses_request_to_anthropic(body, 4096).unwrap();
+            assert_eq!(result["system"], "base\n\nPermissions");
+            let messages = result["messages"].as_array().unwrap().clone();
+            assert_eq!(&messages[..previous.len()], &previous[..]);
+            previous = messages;
+        }
+
+        assert_eq!(
+            previous[2]["content"],
+            json!([{"type":"tool_result","tool_use_id":"c1","content":format!("ok\n\n{RUNNING}")}])
+        );
+        assert_eq!(
+            previous[4]["content"],
+            json!([{"type":"tool_result","tool_use_id":"c2","content":[
+                {"type":"text","text":"ok"},
+                {"type":"text","text":NONE}
+            ]}])
+        );
+        assert_eq!(
+            previous[6]["content"],
+            json!([
+                {"type":"tool_result","tool_use_id":"c3","content":"ok"},
+                {"type":"text","text":"hurry"},
+                {"type":"text","text":RUNNING}
+            ])
+        );
+    }
+
+    #[test]
+    fn test_request_command_sessions_merged_with_instructions_stays_in_system() {
+        const RUNNING: &str = "<command_sessions>\n12345: running\n</command_sessions>";
+        let result = responses_request_to_anthropic(
+            json!({"model":"claude","instructions":"base","input":[
+                {"type":"message","role":"user","content":[{"type":"input_text","text":"build"}]},
+                {"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{}"},
+                // Between a call and its result: must not split the pair.
+                {"type":"message","role":"developer","content":[{"type":"input_text","text":RUNNING}]},
+                {"type":"function_call_output","call_id":"c1","output":"ok"},
+                {"type":"message","role":"developer","content":[
+                    {"type":"input_text","text":RUNNING},
+                    {"type":"input_text","text":"Permissions: read-only"}
+                ]}
+            ]}),
+            4096,
+        )
+        .unwrap();
+        assert_eq!(
+            result["system"],
+            format!("base\n\n{RUNNING}\n\n{RUNNING}\n\nPermissions: read-only")
+        );
+        assert_eq!(
+            result["messages"][2]["content"],
+            json!([{"type":"tool_result","tool_use_id":"c1","content":"ok"}])
+        );
     }
 
     #[test]

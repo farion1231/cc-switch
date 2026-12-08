@@ -175,8 +175,9 @@ type DragHandle = {
 const DragHandleContext = createContext<DragHandle | null>(null);
 
 // 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值，最后一列是行尾的「⋯」菜单。
+// 版本列按内容取宽、最多 168px：它靠右对齐、右边各列等宽，各行仍然对得齐，省下的宽度留给应用名称。
 const APP_ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_168px_var(--apps-actions-width,0px)_56px_28px] items-center gap-x-4";
+  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_56px_28px] items-center gap-x-4";
 
 function formatCheckedAt(timestamp: number, locale: string): string {
   const date = new Date(timestamp);
@@ -455,7 +456,7 @@ export function AppsPage() {
               t("appsPage.desktopConnected")
             )
           ) : (
-            t("common.notInstalled")
+            t("appsPage.notDetected")
           )}
           <HelpTip title="Antigravity Desktop" align="end">
             {t("appsPage.agyDesktopHelp")}
@@ -1157,15 +1158,18 @@ function ToolRow({
       action={
         <>
           {!info?.version && !isBusy && (
-            <Button
-              variant="neutral"
-              size="compact"
-              onClick={() => void tools.retryToolDetection(tool)}
-              disabled={isVersionLoading}
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              {t("common.retry")}
-            </Button>
+            // 只放图标：整列都要给它留宽，带文字时窄窗口里应用名称只剩一个字母
+            <HoverTip content={t("common.retry")}>
+              <Button
+                variant="neutral"
+                size="icon-compact"
+                onClick={() => void tools.retryToolDetection(tool)}
+                disabled={isVersionLoading}
+                aria-label={t("common.retry")}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            </HoverTip>
           )}
           {actionButton}
         </>

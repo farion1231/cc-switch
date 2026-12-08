@@ -1620,7 +1620,6 @@ pub fn run() {
             commands::get_config_status,
             commands::is_desktop_app_installed,
             commands::get_config_dir,
-            commands::open_config_folder,
             commands::pick_directory,
             commands::open_external,
             commands::get_init_error,
@@ -1698,6 +1697,7 @@ pub fn run() {
             commands::import_prompt_from_file,
             commands::get_current_prompt_file_content,
             commands::get_prompt_file_location,
+            commands::open_prompt_folder,
             commands::get_pi_prompt_file,
             commands::replace_pi_prompt_file,
             commands::delete_pi_prompt_file,
@@ -2070,7 +2070,7 @@ pub fn run() {
                 // 进程直接退出时 Tauri 运行时不走正常 Drop 流程，
                 // 不会向 Windows Shell 发送 NIM_DELETE，导致已退出的进程
                 // 注册的图标仍残留在系统托盘（鼠标悬停 Shell 才会重绘发现进程已死）。
-                // macOS 上不移除（会删掉菜单栏位置），见函数注释。
+                // 只在 Windows 上移除，见函数注释。
                 remove_tray_icon_before_exit(&app_handle);
                 log::info!("清理完成，退出应用");
 
@@ -2177,19 +2177,24 @@ fn cleanup_before_system_exit(app_handle: &tauri::AppHandle) {
 ///
 /// 通过 `set_visible(false)` 走 `WM_USER_HIDE_TRAYICON` 消息路径，
 /// 触发 tray-icon 内部的 `remove_tray_icon` → `Shell_NotifyIconW(NIM_DELETE)`，
-/// 在进程结束前干净地把图标摘掉。Linux 上 `set_visible(false)` 也是
-/// 正常的隐藏/移除语义，作为兜底也安全。
+/// 在进程结束前干净地把图标摘掉。
 ///
-/// macOS 上什么都不做：`set_visible(false)` 在那里是 `removeStatusItem`，系统会连带删掉
+/// 只有 Windows 需要这样做，macOS 和 Linux 上什么都不做，进程结束后系统会自己收掉图标。
+///
+/// macOS：`set_visible(false)` 在那里是 `removeStatusItem`，系统会连带删掉
 /// 用户⌘拖好的菜单栏位置（应用 defaults 里的 `NSStatusItem Preferred Position Item-0`），
 /// 下次启动图标回到默认位置，Hidden Bar 这类整理工具的分组也跟着失效。不移除直接结束进程，
 /// 系统随进程一起收掉图标，位置留着（macOS 27 实测）。⌘Q 那条路本来就不丢位置。
+///
+/// Linux：`set_visible(false)` 只是发一个 `NewStatus` 信号，图标在 D-Bus 连接断开时由托盘宿主
+/// 移除。收到信号的宿主会回头读属性，而重启时进程紧接着就退出：Mint 22 的 xapp-sn-watcher
+/// 读到一半对方掉线会访问已释放的内存而崩溃，所有应用的托盘图标一起消失（#10367）。
 pub(crate) fn remove_tray_icon_before_exit(app_handle: &tauri::AppHandle) {
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "windows"))]
     {
         let _ = app_handle;
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     if let Some(tray) = app_handle.tray_by_id(tray::TRAY_ID) {
         if let Err(e) = tray.set_visible(false) {
             log::warn!("退出时移除托盘图标失败: {e}");
@@ -2517,7 +2522,7 @@ fn checkpoint_before_restart(app_handle: &tauri::AppHandle) {
 /// 有意不调 `AppHandle::cleanup_before_exit()`：它会在调用线程上 Drop 托盘
 /// 图标，而 macOS 的 NSStatusItem 操作要求主线程；`set_visible(false)` 走
 /// `run_item_main_thread` 代理，跨线程安全（见 `remove_tray_icon_before_exit`，
-/// macOS 上它不移除图标，免得重启后菜单栏位置丢失）。
+/// 它只在 Windows 上移除图标）。
 pub fn restart_process(app_handle: &tauri::AppHandle) -> ! {
     checkpoint_before_restart(app_handle);
     remove_tray_icon_before_exit(app_handle);

@@ -1653,4 +1653,72 @@ mod tests {
             )
         );
     }
+
+    /// Orca moves a conversation into the chat's own slot when it is resumed there.
+    #[test]
+    #[serial_test::serial]
+    fn sync_agy_usage_counts_a_conversation_moved_into_an_orca_slot_once() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let home = crate::test_support::TestHome::new();
+        let app_data = match std::env::consts::OS {
+            "macos" => "Library/Application Support",
+            "windows" => "AppData/Roaming",
+            _ => ".config",
+        };
+        let cli = home.path().join(".gemini/antigravity-cli");
+        let slot = home
+            .path()
+            .join(app_data)
+            .join("orca/agy-sessions/0123456789abcdef0123456789abcdef");
+        let write = |app: &Path, steps: u64| {
+            let logs = app.join("brain/moved/.system_generated/logs");
+            std::fs::create_dir_all(&logs).unwrap();
+            let rows: String = (1..=steps)
+                .map(|step| {
+                    let row = json!({
+                        "step_index": step, "type": "PLANNER_RESPONSE", "status": "DONE",
+                        "created_at": "2026-12-07T10:00:00Z", "model": "gemini-4-neon",
+                        "input_tokens": 100, "output_tokens": 10
+                    });
+                    format!("{row}\n")
+                })
+                .collect();
+            std::fs::write(logs.join("transcript_full.jsonl"), rows).unwrap();
+            // Step 9 exists only in the conversation database.
+            let conversations = app.join("conversations");
+            std::fs::create_dir_all(&conversations).unwrap();
+            let path = conversations.join("moved.db");
+            if !path.exists() {
+                let native = native_models::write_test_database(&path, &[(9, 0, "gemini-4-neon")]);
+                native_models::set_test_step_usage(&native, 9, 0, 3, "");
+            }
+        };
+        let db = Database::memory().unwrap();
+        let sync = || {
+            let result = sync_agy_usage(&db).unwrap();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(result.files_scanned, 1);
+            result.imported
+        };
+
+        write(&cli, 2);
+        assert_eq!(sync(), 3);
+        // The staged copy next to the original, then new steps while the original is still there.
+        write(&slot, 2);
+        assert_eq!(sync(), 0);
+        write(&slot, 3);
+        assert_eq!(sync(), 1);
+        std::fs::remove_dir_all(&cli).unwrap();
+        assert_eq!(sync(), 0);
+
+        let rows: i64 = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 4);
+    }
 }

@@ -57,7 +57,7 @@ fn is_executable_file(path: &std::path::Path) -> bool {
 
 /// 获取用户默认 shell 的完整路径；异常或被污染的 SHELL 回退到平台默认值。
 #[cfg_attr(windows, allow(dead_code))]
-fn get_user_shell() -> String {
+pub(crate) fn get_user_shell() -> String {
     std::env::var("SHELL")
         .ok()
         .filter(|shell| valid_user_shell_path(shell))
@@ -150,7 +150,7 @@ fn bash_provider_flag(home: Option<&Path>, is_macos: bool) -> &'static str {
 /// 选择用户 shell 的启动参数。bash 会读取 `$HOME` 下的配置文件；这里的主目录
 /// 探测只用于 `is_file` 判断，不写入启动脚本。
 #[cfg_attr(windows, allow(dead_code))]
-fn provider_command_flag_for_shell(shell: &str) -> &'static str {
+pub(crate) fn provider_command_flag_for_shell(shell: &str) -> &'static str {
     provider_command_flag_for_shell_with_home(
         shell,
         dirs::home_dir().as_deref(),
@@ -250,14 +250,8 @@ pub async fn open_provider_terminal(
 
     let mut launch = match app_type {
         AppType::Agy => {
-            if !(cfg!(target_os = "linux") && agyUseCurrentLogin == Some(true)) {
-                crate::services::provider::agy_direct::switch_to_bound_account(
-                    &agy_accounts.0,
-                    provider,
-                )
-                .await?;
-            }
-            agy_terminal_launch(provider)?
+            let keep_login = cfg!(target_os = "linux") && agyUseCurrentLogin == Some(true);
+            agy_launch_with_login(&agy_accounts.0, provider, keep_login).await?
         }
         AppType::Copilot => {
             let account = copilot_bound_account(&copilot_auth, provider).await?;
@@ -782,6 +776,20 @@ fn agy_terminal_launch(provider: &crate::provider::Provider) -> Result<ProviderL
         cleanup: Vec::new(),
         proxy_env: Vec::new(),
     })
+}
+
+/// 「打开终端」用：先生成启动参数，再把 agy 的全局登录换成卡上绑定的账号。网关在用时
+/// 前一步就报错，登录保持原样。`keep_login` 为真时不换登录。
+async fn agy_launch_with_login(
+    accounts: &crate::services::agy_account::AgyAccountManager,
+    provider: &crate::provider::Provider,
+    keep_login: bool,
+) -> Result<ProviderLaunch, String> {
+    let launch = agy_terminal_launch(provider)?;
+    if !keep_login {
+        crate::services::provider::agy_direct::switch_to_bound_account(accounts, provider).await?;
+    }
+    Ok(launch)
 }
 
 /// 把设置里的全局代理交给终端里启动的这一个客户端（#10119）。
@@ -1362,6 +1370,7 @@ fn launch_macos_terminal(script_file: &std::path::Path) -> Result<(), String> {
         "kitty" => launch_macos_open_app("kitty", &script_file, false),
         "ghostty" => launch_macos_ghostty(&script_file),
         "otty" => launch_macos_otty(&script_file),
+        "oxideterm" => launch_macos_oxideterm(&script_file),
         "pebrel" => launch_unix_pebrel(&script_file),
         "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
         "kaku" => launch_macos_open_app("Kaku", &script_file, true),
@@ -1496,6 +1505,15 @@ fn launch_macos_otty(script_file: &std::path::Path) -> Result<(), String> {
             decode_command_output(&window_result.stderr)
         ))
     }
+}
+
+/// macOS: OxideTerm。工作目录由启动脚本自己切换。
+#[cfg(target_os = "macos")]
+fn launch_macos_oxideterm(script_file: &std::path::Path) -> Result<(), String> {
+    crate::session_manager::terminal::open_oxideterm_tab(
+        &["/bin/sh", &script_file.to_string_lossy()],
+        None,
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -3265,6 +3283,7 @@ fn launch_terminal_with_script(
             "kitty" => launch_macos_open_app("kitty", &script_file, false),
             "ghostty" => launch_macos_ghostty(&script_file),
             "otty" => launch_macos_otty(&script_file),
+            "oxideterm" => launch_macos_oxideterm(&script_file),
             "pebrel" => launch_unix_pebrel(&script_file),
             "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
             "kaku" => launch_macos_open_app("Kaku", &script_file, true),
@@ -5191,5 +5210,97 @@ mod tests {
             r"C:\Users\momo\AppData\Local\Programs\Pebrel\pebrel.exe"
         )));
         assert!(candidates.contains(&PathBuf::from(r"C:\Program Files\Pebrel\pebrel.exe")));
+    }
+
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn agy_terminal_keeps_the_login_when_the_gateway_is_active() {
+        use crate::error::AppError;
+        use crate::provider::{AuthBinding, AuthBindingSource, ProviderMeta};
+        use crate::services::agy_account::{
+            keychain::{encode, AgyLoginStore},
+            AgyAccountManager,
+        };
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        use std::sync::{Arc, Mutex};
+
+        struct StubLogin(Mutex<Option<String>>);
+        impl AgyLoginStore for StubLogin {
+            fn read(&self) -> Result<Option<String>, AppError> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn write(&self, value: &str) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = Some(value.to_string());
+                Ok(())
+            }
+            fn delete(&self) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = None;
+                Ok(())
+            }
+        }
+        let credential = |sub: &str| {
+            let claims = serde_json::json!({"sub": sub, "email": format!("{sub}@example.com")});
+            let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+            encode(&serde_json::json!({
+                "token": {
+                    "access_token": format!("access-{sub}"),
+                    "token_type": "Bearer",
+                    "refresh_token": format!("refresh-{sub}"),
+                    "expiry": "2099-01-01T00:00:00Z",
+                    "expires_in": 3599
+                },
+                "auth_method": "consumer",
+                "id_token": format!("e30.{payload}.sig")
+            }))
+            .unwrap()
+        };
+
+        let _home = crate::test_support::TestHome::new();
+        let store_dir = tempfile::tempdir().unwrap();
+        let login = Arc::new(StubLogin(Mutex::new(Some(credential("bob")))));
+        let accounts =
+            AgyAccountManager::with_login_store(store_dir.path().to_path_buf(), login.clone());
+        let bob = accounts.import_current().await.unwrap().id;
+        login.write(&credential("alice")).unwrap();
+        let alice = accounts.import_current().await.unwrap().id;
+        let before = login.read().unwrap();
+
+        let mut card = crate::provider::Provider::with_id(
+            "login".into(),
+            "Google".into(),
+            serde_json::json!({"env":{},"config":{}}),
+            None,
+        );
+        card.category = Some("official".into());
+        card.meta = Some(ProviderMeta {
+            auth_binding: Some(AuthBinding {
+                source: AuthBindingSource::ManagedAccount,
+                auth_provider: Some("agy_oauth".into()),
+                account_id: Some(bob.clone()),
+            }),
+            ..Default::default()
+        });
+
+        let gateway = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(gateway.parent().unwrap()).unwrap();
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":true}}"#).unwrap();
+        let expected: String = crate::services::provider::agy_direct::terminal_launch(&card)
+            .unwrap_err()
+            .into();
+        let error = agy_launch_with_login(&accounts, &card, false)
+            .await
+            .err()
+            .expect("an active gateway must block the official card");
+        assert_eq!(error, expected);
+        assert_eq!(login.read().unwrap(), before);
+        assert_eq!(accounts.current_account_id().await, Some(alice.clone()));
+
+        // 网关关掉后照常换登录；选了沿用当前登录则不换。
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":false}}"#).unwrap();
+        assert!(agy_launch_with_login(&accounts, &card, true).await.is_ok());
+        assert_eq!(accounts.current_account_id().await, Some(alice));
+        assert!(agy_launch_with_login(&accounts, &card, false).await.is_ok());
+        assert_eq!(accounts.current_account_id().await, Some(bob));
     }
 }

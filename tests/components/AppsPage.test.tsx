@@ -933,7 +933,9 @@ describe("AppsPage visibility column", () => {
       '[data-tool-row="agy"] [data-agy-desktop-subrow]',
     ) as HTMLElement;
     expect(subRow).not.toBeNull();
-    expect(within(subRow).getByText("common.notInstalled")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
 
     const callsBefore = mocks.getAgyDesktopStatus.mock.calls.length;
     await userEvent.click(

@@ -62,6 +62,12 @@ pub enum AuthStrategy {
     /// - Header: `x-goog-api-key: <api_key>`
     Google,
 
+    /// Gemini 中转认证方式（仅 Antigravity 路由用）
+    ///
+    /// - Header: `Authorization: Bearer <api_key>`
+    /// - Header: `x-goog-api-key: <api_key>`
+    GoogleWithBearer,
+
     /// Google OAuth 认证方式
     ///
     /// - Header: `Authorization: Bearer <access_token>`
@@ -147,6 +153,7 @@ mod tests {
             AuthStrategy::ClaudeAuth,
             AuthStrategy::Bearer,
             AuthStrategy::Google,
+            AuthStrategy::GoogleWithBearer,
             AuthStrategy::GoogleOAuth,
             AuthStrategy::GitHubCopilot,
             AuthStrategy::CodexOAuth,

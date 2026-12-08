@@ -116,6 +116,49 @@ describe("per-model capabilities", () => {
     );
   });
 
+  it("sets and resets the tool mode of a row", async () => {
+    const user = userEvent.setup();
+    const onCatalogModelsChange = vi.fn();
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [{ model: "model-1" }],
+          onCatalogModelsChange,
+        })}
+      />,
+    );
+    const box = screen.getByRole("combobox", { name: "工具模式" });
+    expect(box).toHaveTextContent("默认");
+    await user.click(box);
+    await user.click(await screen.findByRole("option", { name: "Code Mode" }));
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ model: "model-1", toolMode: "code_mode_only" }),
+    ]);
+    await user.click(box);
+    await user.click(await screen.findByRole("option", { name: "默认" }));
+    expect(onCatalogModelsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ model: "model-1", toolMode: undefined }),
+    ]);
+  });
+
+  // 转换协议、Copilot 不认它；xAI 登录经路由会丢掉 Code Mode 用的自定义工具。
+  it.each([
+    { apiFormat: "openai_chat" },
+    { apiFormat: "anthropic" },
+    { isCopilotPreset: true },
+    { isXaiOauthPreset: true },
+  ] as Partial<Props>[])("hides the tool mode for %o", (overrides) => {
+    render(
+      <Harness
+        {...makeProps({
+          catalogModels: [{ model: "model-1", toolMode: "code_mode_only" }],
+          ...overrides,
+        })}
+      />,
+    );
+    expect(screen.queryByRole("combobox", { name: "工具模式" })).toBeNull();
+  });
+
   it("says the default is off and resets overrides", async () => {
     const user = userEvent.setup();
     const onCatalogModelsChange = vi.fn();
