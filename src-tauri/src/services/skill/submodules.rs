@@ -1016,6 +1016,59 @@ mod tests {
             fs::read_to_string(installed_dir.join("version.txt")).unwrap(),
             "parent content"
         );
+
+        SkillService::uninstall(&db, &installed.id).unwrap();
+        let search_result = DiscoverableSkill {
+            key: "example/catalog/catalog".into(),
+            readme_url: Some("https://github.com/example/catalog".into()),
+            ..skill.clone()
+        };
+        let installed = service
+            .install(&db, &search_result, &AppType::Claude)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(installed_dir.join("version.txt")).unwrap(),
+            "parent content"
+        );
+        assert_eq!(installed.readme_url, skill.readme_url);
+    }
+
+    #[test]
+    fn skills_sh_homepage_preserves_the_selected_child_and_explicit_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let child = root.path().join("catalog");
+        fs::create_dir(&child).unwrap();
+        let root_doc = root.path().join("SKILL.md");
+        fs::write(&root_doc, "---\nname: catalog\n---\n").unwrap();
+        fs::write(child.join("SKILL.md"), "---\nname: child\n---\n").unwrap();
+        let mut skill = DiscoverableSkill {
+            key: "example/catalog/catalog".into(),
+            name: "child".into(),
+            description: String::new(),
+            directory: "catalog".into(),
+            readme_url: Some("https://github.com/example/catalog".into()),
+            repo_owner: "example".into(),
+            repo_name: "catalog".into(),
+            repo_branch: "main".into(),
+            repo_host: GITHUB_HOST.into(),
+        };
+        let resolve = |skill: &DiscoverableSkill| {
+            SkillService::resolve_discoverable_skill_source_dir(root.path(), skill).unwrap()
+        };
+        assert_eq!(resolve(&skill), child);
+        skill.name = "Catalog Skill".into();
+        assert_eq!(resolve(&skill), root.path());
+        skill.name = "catalog".into();
+        assert_eq!(resolve(&skill), root.path());
+        fs::write(child.join("SKILL.md"), "---\nname: catalog\n---\n").unwrap();
+        assert_eq!(resolve(&skill), child);
+        fs::write(child.join("SKILL.md"), "---\nname: child\n---\n").unwrap();
+        skill.directory = "skills/nested".into();
+        let nested = root.path().join(&skill.directory);
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("SKILL.md"), "---\nname: nested\n---\n").unwrap();
+        assert_eq!(resolve(&skill), nested);
     }
 
     #[test]
