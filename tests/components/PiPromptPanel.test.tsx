@@ -1,9 +1,12 @@
 import { QueryClientProvider, useMutation } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import PromptPanel from "@/components/prompts/PromptPanel";
 import { promptsApi, type Prompt } from "@/lib/api";
+import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
@@ -197,5 +200,32 @@ describe("Pi prompts page", () => {
         }),
       ),
     );
+  });
+
+  it("invokes open_prompt_folder with { app: 'pi' }", async () => {
+    const payloads: unknown[] = [];
+    server.use(
+      http.post(
+        "http://tauri.local/open_prompt_folder",
+        async ({ request }) => {
+          payloads.push(await request.json());
+          return HttpResponse.json(true);
+        },
+      ),
+    );
+    renderWithClient(
+      <PromptPanel appId="pi" apps={["pi"]} onAppChange={vi.fn()} />,
+    );
+    await screen.findByRole("button", { name: "prompts.add" });
+    const user = userEvent.setup();
+
+    await user.click(
+      screen.getByRole("button", { name: "prompts.moreActions" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "prompts.openFolder" }),
+    );
+
+    await waitFor(() => expect(payloads).toEqual([{ app: "pi" }]));
   });
 });

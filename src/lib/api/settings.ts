@@ -139,10 +139,6 @@ export const settingsApi = {
     return await invoke("get_agy_admin_gateway_path");
   },
 
-  async openConfigFolder(appId: AppId): Promise<void> {
-    await invoke("open_config_folder", { app: appId });
-  },
-
   async pickDirectory(defaultPath?: string): Promise<string | null> {
     return await invoke("pick_directory", { defaultPath });
   },
