@@ -4880,6 +4880,11 @@
     "windows": {
       "title": "Alle Limits",
       "showAll": "Alle Limits anzeigen"
+    },
+    "pace": {
+      "behind": "{{elapsed}}% der Zeit vergangen ({{diff}}% unter Tempo)",
+      "ahead": "{{elapsed}}% der Zeit vergangen ({{diff}}% über Tempo)",
+      "onPace": "{{elapsed}}% der Zeit vergangen (im Tempo)"
     }
   },
   "appMatrix": {

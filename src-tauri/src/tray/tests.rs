@@ -2075,6 +2075,7 @@ fn service_down_shows_the_problem_row_and_needs_attention_instead_of_quota() {
         "7d",
         20.0,
         None,
+        Some(SEVEN_DAY_SECS),
     )]));
     let mut apps = [desktop];
     let problems = [TrayProblem::ServiceDown { port: 15721 }];
@@ -3290,4 +3291,67 @@ fn panel_quota_serializes_shows_used_only_when_enabled() {
     let used_json = serde_json::to_value(panel_quota(&used_texts, &used_view, now, None)).unwrap();
     assert_eq!(used_json["showsUsed"], serde_json::json!(true));
     assert_eq!(used_json["lines"][0]["shortLabel"], "5h");
+    assert_eq!(
+        used_json["lines"][0]["windowSeconds"],
+        serde_json::json!(18000)
+    );
+}
+
+#[test]
+fn panel_quota_emits_window_seconds_for_periodic_tiers_only() {
+    use crate::services::subscription as s;
+    use crate::services::subscription_agy as agy;
+
+    let now = chrono::Local::now();
+
+    let quota = make_quota(
+        "test",
+        true,
+        vec![
+            tier(agy::TIER_AGY_GEMINI_FIVE_HOUR, 5.0),
+            tier(agy::TIER_AGY_GEMINI_WEEKLY, 24.0),
+            tier(s::TIER_THIRTY_DAY, 10.0),
+            tier(s::TIER_CREDITS, 40.0),
+        ],
+    );
+
+    let view = format_subscription_quota(&en(), &quota).expect("lines");
+    let panel = panel_quota(&en(), &view, now, None);
+    let windows: Vec<_> = panel
+        .lines
+        .iter()
+        .map(|line| (line.short_label.as_deref(), line.window_seconds))
+        .collect();
+    assert_eq!(
+        windows,
+        vec![
+            (Some("30d"), Some(30 * 86_400)),
+            (Some("Credits"), None),
+            (Some("Gemini 5h"), Some(5 * 3600)),
+            (Some("Gemini 7d"), Some(7 * 86_400)),
+        ]
+    );
+
+    // 自然月周期按当月实际天数换算（12 月 31 天）
+    let mut dec_monthly = tier(s::TIER_MONTHLY, 25.0);
+    dec_monthly.resets_at = Some("2027-01-01T00:00:00Z".to_string());
+    let dec_quota = make_quota("test", true, vec![dec_monthly]);
+    let dec_panel = panel_quota(
+        &en(),
+        &format_subscription_quota(&en(), &dec_quota).expect("monthly"),
+        now,
+        None,
+    );
+    assert_eq!(dec_panel.lines[0].window_seconds, Some(31 * 86_400));
+
+    // 无重置时间时自然月不推算 window_seconds，序列化时省略字段
+    let no_reset_monthly = make_quota("test", true, vec![tier(s::TIER_MONTHLY, 10.0)]);
+    let no_reset_json = serde_json::to_value(panel_quota(
+        &en(),
+        &format_subscription_quota(&en(), &no_reset_monthly).expect("monthly no reset"),
+        now,
+        None,
+    ))
+    .unwrap();
+    assert!(no_reset_json["lines"][0].get("windowSeconds").is_none());
 }

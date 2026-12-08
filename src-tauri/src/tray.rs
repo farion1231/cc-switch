@@ -932,6 +932,46 @@ fn tier_short_label(texts: &TrayTexts, group: TierGroup, tier_name: &str) -> &'s
     }
 }
 
+const FIVE_HOUR_SECS: u64 = 5 * 3600;
+const DAY_SECS: u64 = 24 * 3600;
+const SEVEN_DAY_SECS: u64 = 7 * DAY_SECS;
+const THIRTY_DAY_SECS: u64 = 30 * DAY_SECS;
+
+/// 根据重置时间倒推上月同日，得到该自然月周期的总秒数（兼容 28–31 天及月末对齐）。
+fn calendar_month_window_seconds(resets_at: &str) -> Option<u64> {
+    let reset = chrono::DateTime::parse_from_rfc3339(resets_at)
+        .ok()?
+        .with_timezone(&chrono::Utc);
+    let start = reset.checked_sub_months(chrono::Months::new(1))?;
+    let secs = (reset - start).num_seconds();
+    (secs > 0).then_some(secs as u64)
+}
+
+/// 托盘额度档位的周期总秒数（供托盘面板绘制时间进度闸刀）；非周期档位返回 `None`。
+fn tier_window_seconds(group: TierGroup, tier_name: &str, resets_at: Option<&str>) -> Option<u64> {
+    match group {
+        TierGroup::FiveHour | TierGroup::AgyGeminiFiveHour | TierGroup::AgyThirdPartyFiveHour => {
+            Some(FIVE_HOUR_SECS)
+        }
+        TierGroup::Weekly
+        | TierGroup::Fable
+        | TierGroup::AgyGeminiWeekly
+        | TierGroup::AgyThirdPartyWeekly
+        | TierGroup::AgyArgon => Some(SEVEN_DAY_SECS),
+        TierGroup::GeminiPro | TierGroup::GeminiFlash | TierGroup::GeminiFlashLite => {
+            Some(DAY_SECS)
+        }
+        TierGroup::Monthly if tier_name == crate::services::subscription::TIER_THIRTY_DAY => {
+            Some(THIRTY_DAY_SECS)
+        }
+        TierGroup::Monthly
+        | TierGroup::KimiMonthlyTotal
+        | TierGroup::KimiMonthlyCode
+        | TierGroup::Premium => resets_at.and_then(calendar_month_window_seconds),
+        TierGroup::Credits => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct QuotaLine {
     text: String,
@@ -942,6 +982,8 @@ struct QuotaLine {
     /// 托盘面板用的紧凑短档名（`5h`、`7d`、`30d`、`Gemini`、`Claude` 等）。
     short_label: Option<&'static str>,
     resets_at: Option<String>,
+    /// 这一档的周期总秒数（用于绘制时间进度闸刀）；非周期档位为空。
+    window_seconds: Option<u64>,
     /// 要上色的那段数值（还有余额时的金额，照卡片 `balanceLine` 的 `emphasis`）；其余为空。
     emphasis: Option<String>,
 }
@@ -973,6 +1015,7 @@ fn tier_line(
     short_label: &'static str,
     utilization: f64,
     resets_at: Option<String>,
+    window_seconds: Option<u64>,
 ) -> QuotaLine {
     let left = (100.0 - utilization).round().max(0.0);
     let text = if left <= 0.0 {
@@ -990,6 +1033,7 @@ fn tier_line(
         label: Some(label),
         short_label: Some(short_label),
         resets_at,
+        window_seconds,
         emphasis: None,
     }
 }
@@ -1007,12 +1051,14 @@ fn grouped_tier_lines(texts: &TrayTexts, entries: &[TierEntry<'_>]) -> Vec<Quota
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
         if let Some(entry) = worst {
+            let window_seconds = tier_window_seconds(group, entry.name, entry.resets_at.as_deref());
             lines.push(tier_line(
                 texts,
                 tier_label(texts, group, entry.name),
                 tier_short_label(texts, group, entry.name),
                 entry.utilization,
                 entry.resets_at.clone(),
+                window_seconds,
             ));
         }
     }
@@ -1093,6 +1139,7 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
             label: None,
             short_label: None,
             resets_at: None,
+            window_seconds: None,
             emphasis: None,
         });
     }
@@ -1113,6 +1160,7 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
             tier_short_label(texts, TierGroup::Premium, ""),
             utilization,
             None,
+            None,
         ));
     }
     if let Some(remaining) = data.remaining {
@@ -1128,6 +1176,7 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
             label: None,
             short_label: None,
             resets_at: None,
+            window_seconds: None,
             emphasis,
         });
     }
@@ -1137,6 +1186,7 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
         label: None,
         short_label: None,
         resets_at: None,
+        window_seconds: None,
         emphasis: None,
     })
 }
@@ -2906,6 +2956,9 @@ pub struct PanelQuotaLine {
     pub warn: bool,
     /// 这一档什么时候重置（ISO 8601），前端按本地时间写。
     pub resets_at: Option<String>,
+    /// 这一档的周期总秒数（供前端绘制时间进度闸刀）；非周期档位为空。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_seconds: Option<u64>,
     /// `text` 里要上绿色的那段数值（还有余额时的金额）；其余为空。
     pub emphasis: Option<String>,
 }
@@ -2948,6 +3001,7 @@ fn panel_quota(
                     left: line.left.is_finite().then(|| line.left.clamp(0.0, 100.0)),
                     warn: line.left < WARN_BELOW_PERCENT,
                     resets_at: line.resets_at.clone(),
+                    window_seconds: line.window_seconds,
                     emphasis: line.emphasis.clone(),
                 })
                 .collect(),

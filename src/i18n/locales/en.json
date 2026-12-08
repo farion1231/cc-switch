@@ -4880,6 +4880,11 @@
     "windows": {
       "title": "All limits",
       "showAll": "Show all limits"
+    },
+    "pace": {
+      "behind": "{{elapsed}}% elapsed ({{diff}}% under pace)",
+      "ahead": "{{elapsed}}% elapsed ({{diff}}% over pace)",
+      "onPace": "{{elapsed}}% elapsed (on pace)"
     }
   },
   "appMatrix": {

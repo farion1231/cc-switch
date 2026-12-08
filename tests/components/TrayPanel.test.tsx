@@ -55,6 +55,9 @@ const texts: PanelTexts = {
   durationMinutes: "{n}m",
   durationSep: " ",
   resetCredits: "{count} resets",
+  paceBehind: "{elapsed}% elapsed ({diff}% under pace)",
+  paceAhead: "{elapsed}% elapsed ({diff}% over pace)",
+  paceOnPace: "{elapsed}% elapsed (on pace)",
 };
 
 const state: TrayPanelState = {
@@ -1228,5 +1231,72 @@ describe("TrayPanel compact quota presentation", () => {
     const bars = grid.querySelectorAll<HTMLElement>(".rounded-full > span");
     expect(bars[0].style.width).toBe("9%");
     expect(bars[3].style.width).toBe("100%");
+  });
+
+  it("renders pace markers in tray quota bars when windowSeconds is provided", async () => {
+    vi.mocked(trayPanelApi.layout).mockResolvedValue(undefined);
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          app: "agy",
+          name: "Antigravity",
+          current: "default",
+          quota: {
+            lines: [
+              {
+                text: "Gemini 5h used 5%",
+                shortLabel: "Gemini 5h",
+                left: 95,
+                warn: false,
+                // 5 小时已过 1 小时（20%），已用 5% → 低于进度
+                resetsAt: new Date(Date.now() + 4 * 3600_000).toISOString(),
+                windowSeconds: 5 * 3600,
+                emphasis: null,
+              },
+              {
+                text: "Gemini 7d used 50%",
+                shortLabel: "Gemini 7d",
+                left: 50,
+                warn: false,
+                // 7 天已过 2 天（≈29%），已用 50% → 超出进度
+                resetsAt: new Date(
+                  Date.now() + 5 * 24 * 3600_000,
+                ).toISOString(),
+                windowSeconds: 7 * 24 * 3600,
+                emphasis: null,
+              },
+              {
+                text: "Claude 5h used 0%",
+                shortLabel: "Claude 5h",
+                left: 100,
+                warn: false,
+                resetsAt: null,
+                windowSeconds: 5 * 3600,
+                emphasis: null,
+              },
+            ],
+            note: null,
+            resetCredits: null,
+            showsUsed: true,
+          },
+        },
+      ],
+    });
+
+    const { container } = renderPanel();
+    expect(await screen.findByText("Gemini 5h")).toBeVisible();
+
+    const markers =
+      container.querySelectorAll<HTMLElement>("[data-pace-marker]");
+    expect(markers).toHaveLength(2);
+    expect(markers[0]).toHaveAttribute("data-pace-marker", "behind");
+    expect(markers[1]).toHaveAttribute("data-pace-marker", "ahead");
+    expect(
+      container.querySelector('[title*="under pace"]'),
+    ).toBeInTheDocument();
+    expect(container.querySelector('[title*="over pace"]')).toBeInTheDocument();
   });
 });

@@ -16,6 +16,8 @@ import {
   type QuotaTone,
 } from "./quotaRules";
 import { QuotaBreakdownChevron, QuotaBreakdownRow } from "./QuotaBreakdown";
+import { QuotaMeter } from "./QuotaMeter";
+import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
 
 /** 沿用 v3 的绿 / 橙 / 红：全灰时几档额度看不出差别（用户反馈） */
 export const TONE_TEXT: Record<QuotaTone, string> = {
@@ -679,6 +681,10 @@ export function QuotaBars({
       <div className="flex flex-col gap-1">
         {rows.map(({ label, line, note }) => {
           const width = barPercent(line);
+          const pace = quotaLinePace(line, now);
+          const paceHint = formatQuotaPaceHint(t, pace);
+          const rowTitle =
+            [line.detail, paceHint].filter(Boolean).join(" · ") || undefined;
           // 展开时地方够，重置时间直接写在数值后面（卡片上只在悬停说明里）
           const trailing = [resetText(t, line, now), note]
             .filter(Boolean)
@@ -694,22 +700,15 @@ export function QuotaBars({
                   {line.breakdown && <QuotaBreakdownChevron />}
                 </span>
               ) : (
-                <span
-                  role="meter"
-                  aria-label={`${label}: ${line.value ?? line.text}`}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(width)}
-                  className="relative h-1 w-[120px] shrink-0 overflow-hidden rounded-full bg-chart-grid"
-                >
-                  <span
-                    className={cn(
-                      "absolute inset-y-0 start-0 rounded-full",
-                      TONE_FILL[line.tone],
-                    )}
-                    style={{ width: `${width}%` }}
-                  />
-                </span>
+                <QuotaMeter
+                  percent={width}
+                  fillClassName={TONE_FILL[line.tone]}
+                  className="w-[120px] shrink-0"
+                  pace={pace}
+                  display={line.display ?? "left"}
+                  tone={line.tone}
+                  ariaLabel={`${label}: ${line.value ?? line.text}`}
+                />
               )}
               {/* 旁边已有额度条，正常时数值不上色 */}
               <span className="shrink-0 text-end tabular-nums whitespace-nowrap text-fg-1">
@@ -734,7 +733,7 @@ export function QuotaBars({
               {cells}
             </QuotaBreakdownRow>
           ) : (
-            <div key={line.key} className={BAR_ROW_CLASS} title={line.detail}>
+            <div key={line.key} className={BAR_ROW_CLASS} title={rowTitle}>
               {cells}
             </div>
           );

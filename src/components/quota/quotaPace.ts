@@ -1,0 +1,195 @@
+import type { TFunction } from "i18next";
+import type { QuotaDisplay, QuotaLine } from "./quotaRules";
+
+export type QuotaPaceStatus = "behind" | "on_pace" | "ahead";
+
+export interface QuotaPace {
+  /** 进度条上时间基准线（闸刀）的位置（0–100）：已用模式为已过时间比例，剩余模式为剩余时间比例 */
+  markerPercent: number;
+  /** 周期时间已过比例（0–100，浮点数） */
+  elapsedPercent: number;
+  /** 周期时间已过整数百分比（0–100），用于提示文案 */
+  elapsedRounded: number;
+  /** 已用整数百分比减去已过时间整数百分比：>0 超出进度，<0 低于进度，0 持平 */
+  deltaPercent: number;
+  /** 消耗节奏状态：低于进度（有余量）/ 持平 / 超出进度（偏快） */
+  status: QuotaPaceStatus;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const FIVE_HOUR_MS = 5 * HOUR_MS;
+const SEVEN_DAY_MS = 7 * DAY_MS;
+const THIRTY_DAY_MS = 30 * DAY_MS;
+
+/** 固定周期的档位时长（毫秒） */
+const FIXED_TIER_WINDOW_MS: Record<string, number> = {
+  five_hour: FIVE_HOUR_MS,
+  agy_gemini_five_hour: FIVE_HOUR_MS,
+  agy_third_party_five_hour: FIVE_HOUR_MS,
+  gemini_pro: DAY_MS,
+  gemini_flash: DAY_MS,
+  gemini_flash_lite: DAY_MS,
+  seven_day: SEVEN_DAY_MS,
+  seven_day_fable: SEVEN_DAY_MS,
+  seven_day_opus: SEVEN_DAY_MS,
+  seven_day_sonnet: SEVEN_DAY_MS,
+  weekly_limit: SEVEN_DAY_MS,
+  agy_gemini_weekly: SEVEN_DAY_MS,
+  agy_gemini_argon_weekly: SEVEN_DAY_MS,
+  agy_third_party_weekly: SEVEN_DAY_MS,
+  "30_day": THIRTY_DAY_MS,
+};
+
+/** 按自然月重置的档位：由重置时间倒推上月同日，得到当月准确天数（28–31 天） */
+const CALENDAR_MONTH_TIERS = new Set([
+  "monthly",
+  "kimi_monthly_total",
+  "kimi_monthly_code",
+  "premium",
+  "completions",
+  "chat",
+]);
+
+/** 根据重置时间戳计算所属自然月周期的长度（毫秒） */
+export function calendarMonthWindowMs(resetMs: number): number | null {
+  if (!Number.isFinite(resetMs)) return null;
+  const reset = new Date(resetMs);
+  const year = reset.getUTCFullYear();
+  const month = reset.getUTCMonth();
+  const day = reset.getUTCDate();
+  const prevMonthLastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const startMs = Date.UTC(
+    year,
+    month - 1,
+    Math.min(day, prevMonthLastDay),
+    reset.getUTCHours(),
+    reset.getUTCMinutes(),
+    reset.getUTCSeconds(),
+    reset.getUTCMilliseconds(),
+  );
+  const diff = resetMs - startMs;
+  return Number.isFinite(diff) && diff > 0 ? diff : null;
+}
+
+/** 根据档位标识推导周期总时长（毫秒）；非周期或未知档位返回 null */
+export function tierWindowMs(tierKey: string, resetMs: number): number | null {
+  if (tierKey in FIXED_TIER_WINDOW_MS) {
+    return FIXED_TIER_WINDOW_MS[tierKey];
+  }
+  if (CALENDAR_MONTH_TIERS.has(tierKey)) {
+    return calendarMonthWindowMs(resetMs);
+  }
+  const hourMatch = /^(\d+)_hour$/.exec(tierKey);
+  if (hourMatch) {
+    const hours = Number(hourMatch[1]);
+    return hours > 0 ? hours * HOUR_MS : null;
+  }
+  const dayMatch = /^(\d+)_day$/.exec(tierKey);
+  if (dayMatch) {
+    const days = Number(dayMatch[1]);
+    return days > 0 ? days * DAY_MS : null;
+  }
+  return null;
+}
+
+/**
+ * 计算当前用量相对周期时间进度的基准线（闸刀）：
+ * - 周期未开始（无 resetsAt）、已过期或剩余时间超出周期总长时不显示（返回 null）；
+ * - 「已用」模式下闸刀位于已过时间比例，「剩余」模式下位于剩余时间比例；
+ * - 两种模式下 `status` 一致反映真实消耗速度（ahead=消耗超前，behind=低于进度/有余量）。
+ */
+export function computeQuotaPace({
+  left,
+  resetsAt,
+  windowMs,
+  now = Date.now(),
+  display = "left",
+}: {
+  left: number | null | undefined;
+  resetsAt: string | null | undefined;
+  windowMs: number | null | undefined;
+  now?: number;
+  display?: QuotaDisplay;
+}): QuotaPace | null {
+  if (
+    typeof left !== "number" ||
+    !Number.isFinite(left) ||
+    left < 0 ||
+    left > 100
+  ) {
+    return null;
+  }
+  if (!resetsAt || !windowMs || !Number.isFinite(windowMs) || windowMs <= 0) {
+    return null;
+  }
+  const resetMs = Date.parse(resetsAt);
+  if (!Number.isFinite(resetMs)) return null;
+
+  const remainingMs = resetMs - now;
+  if (remainingMs <= 0 || remainingMs >= windowMs) return null;
+
+  const elapsedPercent = ((windowMs - remainingMs) / windowMs) * 100;
+  if (
+    !Number.isFinite(elapsedPercent) ||
+    elapsedPercent <= 0 ||
+    elapsedPercent >= 100
+  ) {
+    return null;
+  }
+
+  const usedRounded = Math.max(0, Math.min(100, Math.round(100 - left)));
+  const elapsedRounded = Math.max(0, Math.min(100, Math.round(elapsedPercent)));
+  const deltaPercent = usedRounded - elapsedRounded;
+  const status: QuotaPaceStatus =
+    deltaPercent > 0 ? "ahead" : deltaPercent < 0 ? "behind" : "on_pace";
+  const markerPercent =
+    display === "used" ? elapsedPercent : 100 - elapsedPercent;
+
+  return {
+    markerPercent,
+    elapsedPercent,
+    elapsedRounded,
+    deltaPercent,
+    status,
+  };
+}
+
+/** 从 QuotaLine 直接推算时间进度基准线 */
+export function quotaLinePace(
+  line: Pick<QuotaLine, "key" | "left" | "resetsAt" | "display">,
+  now = Date.now(),
+): QuotaPace | null {
+  if (!line.resetsAt) return null;
+  const resetMs = Date.parse(line.resetsAt);
+  if (!Number.isFinite(resetMs)) return null;
+  const windowMs = tierWindowMs(line.key, resetMs);
+  return computeQuotaPace({
+    left: line.left,
+    resetsAt: line.resetsAt,
+    windowMs,
+    now,
+    display: line.display ?? "left",
+  });
+}
+
+/** 生成主界面悬停提示中的时间进度说明 */
+export function formatQuotaPaceHint(
+  t: TFunction,
+  pace: QuotaPace | null,
+): string | null {
+  if (!pace) return null;
+  if (pace.status === "ahead") {
+    return t("quota.pace.ahead", {
+      elapsed: pace.elapsedRounded,
+      diff: pace.deltaPercent,
+    });
+  }
+  if (pace.status === "behind") {
+    return t("quota.pace.behind", {
+      elapsed: pace.elapsedRounded,
+      diff: Math.abs(pace.deltaPercent),
+    });
+  }
+  return t("quota.pace.onPace", { elapsed: pace.elapsedRounded });
+}

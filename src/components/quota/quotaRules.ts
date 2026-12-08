@@ -25,6 +25,8 @@ export interface QuotaLine {
   left: number;
   /** 额度条画多长（0–100）；不给时按剩余画（见 barPercent） */
   bar?: number;
+  /** 额度条和数值的展示口径（剩余或已用），供时间进度闸刀对齐方向 */
+  display?: QuotaDisplay;
   /** 悬停时补充的一句（套餐名、失败原因）；重置时间不写这里，见 resetsAt */
   detail?: string;
   /** 档名（「5 小时」），悬停说明里接在重置倒计时前面 */
@@ -138,6 +140,7 @@ export function tierLine(
     key: tier.name,
     left,
     bar: shown,
+    display,
     tone: toneForLeft(left),
     emphasis: left <= 0 ? undefined : `${shown}%`,
     text:

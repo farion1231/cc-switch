@@ -1,0 +1,234 @@
+import { render } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { TFunction } from "i18next";
+import { QuotaMeter } from "@/components/quota/QuotaMeter";
+import {
+  calendarMonthWindowMs,
+  computeQuotaPace,
+  formatQuotaPaceHint,
+  quotaLinePace,
+  tierWindowMs,
+} from "@/components/quota/quotaPace";
+import { tierLine } from "@/components/quota/quotaRules";
+
+const t = ((key: string, options?: Record<string, unknown>) => {
+  const templates: Record<string, string> = {
+    "quota.tierLeft": "{{labelSp}}剩余 {{value}}%",
+    "quota.tierUsedUp": "{{labelSp}}已用完",
+    "quota.left": "剩余 {{value}}%",
+    "quota.tierUsed": "{{labelSp}}已用 {{value}}%",
+    "quota.used": "已用 {{value}}%",
+    "quota.pace.behind": "时间进度 {{elapsed}}%（低于进度 {{diff}}%）",
+    "quota.pace.ahead": "时间进度 {{elapsed}}%（超出进度 {{diff}}%）",
+    "quota.pace.onPace": "时间进度 {{elapsed}}%（与进度持平）",
+  };
+  const template = templates[key] ?? key;
+  return template.replace(/\{\{(\w+)\}\}/g, (_, name) =>
+    String(options?.[name] ?? ""),
+  );
+}) as unknown as TFunction;
+
+describe("quotaPace", () => {
+  const now = Date.parse("2026-12-08T07:23:00Z");
+
+  it("computes pace for 5-hour and weekly windows in used mode", () => {
+    // 5 小时窗口还剩 4h02m（已过 58 分钟 ≈ 19.33%），已用 5% → 低于进度 14%
+    const fiveHour = tierLine(
+      t,
+      {
+        name: "agy_gemini_five_hour",
+        utilization: 5,
+        resetsAt: new Date(now + (4 * 60 + 2) * 60_000).toISOString(),
+      },
+      "Gemini 5 小时",
+      { display: "used" },
+    );
+    const fiveHourPace = quotaLinePace(fiveHour, now)!;
+    expect(fiveHourPace).not.toBeNull();
+    expect(fiveHourPace.elapsedPercent).toBeCloseTo((58 / 300) * 100, 2);
+    expect(fiveHourPace.markerPercent).toBeCloseTo((58 / 300) * 100, 2);
+    expect(fiveHourPace.elapsedRounded).toBe(19);
+    expect(fiveHourPace.deltaPercent).toBe(-14);
+    expect(fiveHourPace.status).toBe("behind");
+    expect(formatQuotaPaceHint(t, fiveHourPace)).toBe(
+      "时间进度 19%（低于进度 14%）",
+    );
+
+    // 每周窗口还剩 4d20h（116h，已过 52h ≈ 30.95%），已用 24% → 低于进度 7%
+    const weekly = tierLine(
+      t,
+      {
+        name: "agy_gemini_weekly",
+        utilization: 24,
+        resetsAt: new Date(now + 116 * 3600_000).toISOString(),
+      },
+      "Gemini 每周",
+      { display: "used" },
+    );
+    const weeklyPace = quotaLinePace(weekly, now)!;
+    expect(weeklyPace.elapsedRounded).toBe(31);
+    expect(weeklyPace.deltaPercent).toBe(-7);
+    expect(weeklyPace.status).toBe("behind");
+  });
+
+  it("mirrors marker position in left mode while keeping status consistent", () => {
+    // 5 小时已过 1 小时（20%），剩余时间 80%；实际已用 45%（剩余 55%）→ 超出进度 25%
+    const resetsAt = new Date(now + 4 * 3600_000).toISOString();
+    const leftLine = tierLine(
+      t,
+      { name: "five_hour", utilization: 45, resetsAt },
+      "5 小时",
+      { display: "left" },
+    );
+    const usedLine = tierLine(
+      t,
+      { name: "five_hour", utilization: 45, resetsAt },
+      "5 小时",
+      { display: "used" },
+    );
+
+    const leftPace = quotaLinePace(leftLine, now)!;
+    const usedPace = quotaLinePace(usedLine, now)!;
+
+    expect(leftPace.markerPercent).toBeCloseTo(80, 5);
+    expect(usedPace.markerPercent).toBeCloseTo(20, 5);
+    expect(leftPace.status).toBe("ahead");
+    expect(usedPace.status).toBe("ahead");
+    expect(leftPace.deltaPercent).toBe(25);
+    expect(formatQuotaPaceHint(t, leftPace)).toBe(
+      "时间进度 20%（超出进度 25%）",
+    );
+  });
+
+  it("reports on_pace when usage matches elapsed time", () => {
+    const resetsAt = new Date(now + 4 * 3600_000).toISOString();
+    const pace = computeQuotaPace({
+      left: 80,
+      resetsAt,
+      windowMs: 5 * 3600_000,
+      now,
+      display: "used",
+    })!;
+    expect(pace.status).toBe("on_pace");
+    expect(pace.deltaPercent).toBe(0);
+    expect(formatQuotaPaceHint(t, pace)).toBe("时间进度 20%（与进度持平）");
+  });
+
+  it("computes calendar month windows accurately including month-end clamping", () => {
+    // 12 月有 31 天
+    expect(calendarMonthWindowMs(Date.parse("2027-01-01T00:00:00Z"))).toBe(
+      31 * 24 * 3600_000,
+    );
+    // 非闰年 2 月有 28 天
+    expect(calendarMonthWindowMs(Date.parse("2026-03-01T00:00:00Z"))).toBe(
+      28 * 24 * 3600_000,
+    );
+    // 3 月 31 日倒推一个月对齐 2 月 28 日（31 天）
+    expect(calendarMonthWindowMs(Date.parse("2026-03-31T00:00:00Z"))).toBe(
+      31 * 24 * 3600_000,
+    );
+    // Copilot 补全与月度窗口都使用自然月
+    expect(
+      tierWindowMs("completions", Date.parse("2027-01-01T00:00:00Z")),
+    ).toBe(31 * 24 * 3600_000);
+    expect(tierWindowMs("12_hour", now)).toBe(12 * 3600_000);
+    expect(tierWindowMs("14_day", now)).toBe(14 * 24 * 3600_000);
+    expect(tierWindowMs("balance", now)).toBeNull();
+  });
+
+  it("hides pace when reset time is missing, expired, or exceeds window length", () => {
+    expect(
+      computeQuotaPace({
+        left: 95,
+        resetsAt: null,
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    ).toBeNull();
+    // 已过期
+    expect(
+      computeQuotaPace({
+        left: 50,
+        resetsAt: new Date(now - 1000).toISOString(),
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    ).toBeNull();
+    // 剩余时间 >= 周期总长（窗口未启动或实际窗口更长）
+    expect(
+      computeQuotaPace({
+        left: 100,
+        resetsAt: new Date(now + 5 * 3600_000).toISOString(),
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    ).toBeNull();
+    expect(
+      computeQuotaPace({
+        left: 80,
+        resetsAt: new Date(now + 10 * 24 * 3600_000).toISOString(),
+        windowMs: 7 * 24 * 3600_000,
+        now,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("QuotaMeter", () => {
+  it("renders a pace marker and over-pace styling without breaking track child structure", () => {
+    const { container, rerender } = render(
+      <QuotaMeter
+        percent={5}
+        fillClassName="bg-chart-1"
+        display="used"
+        pace={{
+          markerPercent: 20,
+          elapsedPercent: 20,
+          elapsedRounded: 20,
+          deltaPercent: -15,
+          status: "behind",
+        }}
+      />,
+    );
+    const marker = container.querySelector<HTMLElement>("[data-pace-marker]");
+    expect(marker).toHaveAttribute("data-pace-marker", "behind");
+    expect(marker?.style.left).toBe("20%");
+    // 保持 .rounded-full > span 唯一子元素结构
+    const fills = container.querySelectorAll<HTMLElement>(
+      ".rounded-full > span",
+    );
+    expect(fills).toHaveLength(1);
+    expect(fills[0].style.width).toBe("5%");
+
+    // 切换为已用超速状态
+    rerender(
+      <QuotaMeter
+        percent={50}
+        fillClassName="bg-chart-1"
+        display="used"
+        pace={{
+          markerPercent: 20,
+          elapsedPercent: 20,
+          elapsedRounded: 20,
+          deltaPercent: 30,
+          status: "ahead",
+        }}
+      />,
+    );
+    const aheadMarker =
+      container.querySelector<HTMLElement>("[data-pace-marker]");
+    expect(aheadMarker).toHaveAttribute("data-pace-marker", "ahead");
+    const aheadFill = container.querySelector<HTMLElement>(
+      ".rounded-full > span",
+    );
+    expect(aheadFill?.style.backgroundImage).toContain(
+      "var(--quota-pace-over)",
+    );
+
+    // pace 为 null 时不渲染闸刀
+    rerender(
+      <QuotaMeter percent={50} fillClassName="bg-chart-1" pace={null} />,
+    );
+    expect(container.querySelector("[data-pace-marker]")).toBeNull();
+  });
+});

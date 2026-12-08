@@ -4880,6 +4880,11 @@
     "windows": {
       "title": "各档额度",
       "showAll": "查看各档额度"
+    },
+    "pace": {
+      "behind": "时间进度 {{elapsed}}%（低于进度 {{diff}}%）",
+      "ahead": "时间进度 {{elapsed}}%（超出进度 {{diff}}%）",
+      "onPace": "时间进度 {{elapsed}}%（与进度持平）"
     }
   },
   "appMatrix": {

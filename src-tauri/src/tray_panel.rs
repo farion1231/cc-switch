@@ -103,6 +103,10 @@ pub struct PanelTexts {
     pub duration_sep: &'static str,
     /// 可用的额度重置次数：`{count}`
     pub reset_credits: &'static str,
+    /// 额度时间进度对比提示：`{elapsed}` 时间已过百分比，`{diff}` 差值百分点
+    pub pace_behind: &'static str,
+    pub pace_ahead: &'static str,
+    pub pace_on_pace: &'static str,
 }
 
 impl PanelTexts {
@@ -126,6 +130,9 @@ impl PanelTexts {
                 duration_minutes: "{n}m",
                 duration_sep: " ",
                 reset_credits: "{count} resets available",
+                pace_behind: "{elapsed}% elapsed ({diff}% under pace)",
+                pace_ahead: "{elapsed}% elapsed ({diff}% over pace)",
+                pace_on_pace: "{elapsed}% elapsed (on pace)",
             },
             "tr" => Self {
                 switch_provider: "Sağlayıcı değiştir",
@@ -145,6 +152,9 @@ impl PanelTexts {
                 duration_minutes: "{n} dk",
                 duration_sep: " ",
                 reset_credits: "{count} sıfırlama hakkı var",
+                pace_behind: "Sürenin %{elapsed}'i geçti (temponun %{diff} altında)",
+                pace_ahead: "Sürenin %{elapsed}'i geçti (temponun %{diff} üstünde)",
+                pace_on_pace: "Sürenin %{elapsed}'i geçti (tempoda)",
             },
             "de" => Self {
                 switch_provider: "Anbieter wechseln",
@@ -164,6 +174,9 @@ impl PanelTexts {
                 duration_minutes: "{n} Min.",
                 duration_sep: " ",
                 reset_credits: "{count} Zurücksetzungen verfügbar",
+                pace_behind: "{elapsed}% der Zeit vergangen ({diff}% unter Tempo)",
+                pace_ahead: "{elapsed}% der Zeit vergangen ({diff}% über Tempo)",
+                pace_on_pace: "{elapsed}% der Zeit vergangen (im Tempo)",
             },
             "ru" => Self {
                 switch_provider: "Сменить провайдера",
@@ -183,6 +196,9 @@ impl PanelTexts {
                 duration_minutes: "{n} мин",
                 duration_sep: " ",
                 reset_credits: "Доступно сбросов: {count}",
+                pace_behind: "Прошло {elapsed}% времени (ниже темпа на {diff}%)",
+                pace_ahead: "Прошло {elapsed}% времени (выше темпа на {diff}%)",
+                pace_on_pace: "Прошло {elapsed}% времени (в темпе)",
             },
             "ko" => Self {
                 switch_provider: "공급자 전환",
@@ -202,6 +218,9 @@ impl PanelTexts {
                 duration_minutes: "{n}분",
                 duration_sep: " ",
                 reset_credits: "초기화 {count}회 가능",
+                pace_behind: "시간 경과 {elapsed}% (페이스보다 {diff}% 여유)",
+                pace_ahead: "시간 경과 {elapsed}% (페이스보다 {diff}% 초과)",
+                pace_on_pace: "시간 경과 {elapsed}% (페이스와 일치)",
             },
             "ja" => Self {
                 switch_provider: "プロバイダーを切り替え",
@@ -221,6 +240,9 @@ impl PanelTexts {
                 duration_minutes: "{n}分",
                 duration_sep: "",
                 reset_credits: "リセット可能 {count} 回",
+                pace_behind: "時間経過 {elapsed}%（ペースより {diff}% 余裕）",
+                pace_ahead: "時間経過 {elapsed}%（ペースより {diff}% 超過）",
+                pace_on_pace: "時間経過 {elapsed}%（ペース通り）",
             },
             "zh-TW" => Self {
                 switch_provider: "切換供應商",
@@ -240,6 +262,9 @@ impl PanelTexts {
                 duration_minutes: "{n}分",
                 duration_sep: "",
                 reset_credits: "可重置 {count} 次",
+                pace_behind: "時間進度 {elapsed}%（低於進度 {diff}%）",
+                pace_ahead: "時間進度 {elapsed}%（超出進度 {diff}%）",
+                pace_on_pace: "時間進度 {elapsed}%（與進度持平）",
             },
             _ => Self {
                 switch_provider: "切换供应商",
@@ -259,6 +284,9 @@ impl PanelTexts {
                 duration_minutes: "{n}分",
                 duration_sep: "",
                 reset_credits: "可重置 {count} 次",
+                pace_behind: "时间进度 {elapsed}%（低于进度 {diff}%）",
+                pace_ahead: "时间进度 {elapsed}%（超出进度 {diff}%）",
+                pace_on_pace: "时间进度 {elapsed}%（与进度持平）",
             },
         }
     }

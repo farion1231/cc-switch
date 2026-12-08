@@ -4809,6 +4809,11 @@
     "windows": {
       "title": "Tüm sınırlar",
       "showAll": "Tüm sınırları göster"
+    },
+    "pace": {
+      "behind": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} altında)",
+      "ahead": "Sürenin %{{elapsed}}'i geçti (temponun %{{diff}} üstünde)",
+      "onPace": "Sürenin %{{elapsed}}'i geçti (tempoda)"
     }
   },
   "appMatrix": {

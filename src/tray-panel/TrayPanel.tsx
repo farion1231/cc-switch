@@ -27,6 +27,8 @@ import {
 } from "lucide-react";
 import { AppGlyph } from "@/components/shell/AppGlyph";
 import { ProviderIcon } from "@/components/ProviderIcon";
+import { QuotaMeter } from "@/components/quota/QuotaMeter";
+import { computeQuotaPace, type QuotaPace } from "@/components/quota/quotaPace";
 import {
   isLanguage,
   languageFromLocale,
@@ -206,6 +208,24 @@ function barPercent(left: number, showsUsed: boolean | undefined): number {
   return Math.max(showsUsed ? 100 - left : left, 2);
 }
 
+/** 托盘面板悬停提示里的进度对比说明 */
+function formatTrayPaceHint(
+  texts: PanelTexts,
+  pace: QuotaPace | null,
+): string | null {
+  if (!pace) return null;
+  const template =
+    pace.status === "ahead"
+      ? texts.paceAhead
+      : pace.status === "behind"
+        ? texts.paceBehind
+        : texts.paceOnPace;
+  if (!template) return null;
+  return template
+    .replace("{elapsed}", String(pace.elapsedRounded))
+    .replace("{diff}", String(Math.abs(pace.deltaPercent)));
+}
+
 /** 单行正余额时收进标题行右侧纵向居中展示，省去一整行高度。 */
 function singleInlineBalance(quota: PanelQuota | null) {
   if (!quota || quota.note || (quota.resetCredits ?? 0) > 0) return null;
@@ -276,12 +296,35 @@ function QuotaBlock({
     return null;
   }
   const now = new Date();
+  const nowMs = now.getTime();
+  const display = quota.showsUsed ? "used" : "left";
   // 每档都显示，同主界面卡片（Antigravity 有 4–5 档，截断会丢掉周限）；面板超高时滚动
-  const lines = quota.lines.map((line) => ({
-    ...line,
-    when: line.resetsAt ? formatResetIn(line.resetsAt, now, texts) : null,
-    whenCompact: line.resetsAt ? formatResetCompact(line.resetsAt, now) : null,
-  }));
+  const lines = quota.lines.map((line) => {
+    const pace = computeQuotaPace({
+      left: line.left,
+      resetsAt: line.resetsAt,
+      windowMs:
+        line.windowSeconds != null && line.windowSeconds > 0
+          ? line.windowSeconds * 1000
+          : null,
+      now: nowMs,
+      display,
+    });
+    const when = line.resetsAt
+      ? formatResetIn(line.resetsAt, now, texts)
+      : null;
+    const paceHint = formatTrayPaceHint(texts, pace);
+    const barTitle = [when, paceHint].filter(Boolean).join(" · ") || undefined;
+    return {
+      ...line,
+      pace,
+      barTitle,
+      when,
+      whenCompact: line.resetsAt
+        ? formatResetCompact(line.resetsAt, now)
+        : null,
+    };
+  });
   const allCompactTiers =
     lines.length > 0 &&
     lines.every((line) => line.shortLabel && line.left != null);
@@ -317,19 +360,22 @@ function QuotaBlock({
               >
                 {line.shortLabel}
               </span>
-              <span className="h-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
-                <span
-                  className={cn(
-                    "block h-full rounded-full",
-                    left <= 0
-                      ? "bg-red-500"
-                      : line.warn
-                        ? "bg-amber-500"
-                        : "bg-blue-500",
-                  )}
-                  style={{ width: `${barPercent(left, quota.showsUsed)}%` }}
-                />
-              </span>
+              <QuotaMeter
+                percent={barPercent(left, quota.showsUsed)}
+                fillClassName={
+                  left <= 0
+                    ? "bg-red-500"
+                    : line.warn
+                      ? "bg-amber-500"
+                      : "bg-blue-500"
+                }
+                trackClassName="bg-black/10 dark:bg-white/10"
+                pace={line.pace}
+                display={display}
+                tone={left <= 0 ? "danger" : line.warn ? "warning" : "normal"}
+                variant="tray"
+                title={line.barTitle}
+              />
               <span
                 className={cn(
                   "text-right text-[11.5px] font-medium tabular-nums",
@@ -340,7 +386,7 @@ function QuotaBlock({
               </span>
               {showResetCol && (
                 <span
-                  title={line.when ?? undefined}
+                  title={line.barTitle ?? line.when ?? undefined}
                   className="justify-self-end whitespace-nowrap font-mono text-[12px] tabular-nums text-muted-foreground"
                 >
                   {line.whenCompact ? `↻${line.whenCompact}` : ""}
@@ -388,25 +434,28 @@ function QuotaBlock({
             {line.left == null ? (
               <span />
             ) : (
-              <span className="h-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
-                <span
-                  className={cn(
-                    "block h-full rounded-full",
-                    line.left <= 0
-                      ? "bg-red-500"
-                      : line.warn
-                        ? "bg-amber-500"
-                        : "bg-blue-500",
-                  )}
-                  style={{
-                    width: `${barPercent(line.left, quota.showsUsed)}%`,
-                  }}
-                />
-              </span>
+              <QuotaMeter
+                percent={barPercent(line.left, quota.showsUsed)}
+                fillClassName={
+                  line.left <= 0
+                    ? "bg-red-500"
+                    : line.warn
+                      ? "bg-amber-500"
+                      : "bg-blue-500"
+                }
+                trackClassName="bg-black/10 dark:bg-white/10"
+                pace={line.pace}
+                display={display}
+                tone={
+                  line.left <= 0 ? "danger" : line.warn ? "warning" : "normal"
+                }
+                variant="tray"
+                title={line.barTitle}
+              />
             )}
             {hasWhen && (
               <span
-                title={line.when ?? undefined}
+                title={line.barTitle ?? line.when ?? undefined}
                 className="justify-self-end whitespace-nowrap font-mono text-[12px] tabular-nums text-muted-foreground"
               >
                 {line.whenCompact ? `↻${line.whenCompact}` : line.when}

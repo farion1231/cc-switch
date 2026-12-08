@@ -4880,6 +4880,11 @@
     "windows": {
       "title": "모든 한도",
       "showAll": "모든 한도 표시"
+    },
+    "pace": {
+      "behind": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 여유)",
+      "ahead": "시간 경과 {{elapsed}}% (페이스보다 {{diff}}% 초과)",
+      "onPace": "시간 경과 {{elapsed}}% (페이스와 일치)"
     }
   },
   "appMatrix": {

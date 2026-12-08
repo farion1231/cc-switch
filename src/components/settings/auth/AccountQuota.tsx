@@ -16,6 +16,12 @@ import {
   QuotaBreakdownChevron,
   QuotaBreakdownRow,
 } from "@/components/quota/QuotaBreakdown";
+import { QuotaMeter } from "@/components/quota/QuotaMeter";
+import {
+  formatQuotaPaceHint,
+  quotaLinePace,
+  type QuotaPace,
+} from "@/components/quota/quotaPace";
 import {
   barPercent,
   countdownStr,
@@ -124,8 +130,13 @@ export function AccountQuotaColumn({
         )}
       >
         {state.kind === "rows" &&
-          state.rows.map(({ label, line }) =>
-            line.breakdown ? (
+          state.rows.map(({ label, line }) => {
+            const pace = quotaLinePace(line, now);
+            const paceHint = formatQuotaPaceHint(t, pace);
+            const rowTitle = [lineHint(t, line, now), paceHint]
+              .filter(Boolean)
+              .join(" · ");
+            return line.breakdown ? (
               <QuotaBreakdownRow
                 key={line.key}
                 line={line}
@@ -135,21 +146,18 @@ export function AccountQuotaColumn({
                 <QuotaRowCells
                   label={label}
                   line={line}
+                  pace={pace}
                   trailing={<QuotaBreakdownChevron />}
                 />
                 {resetCell(line)}
               </QuotaBreakdownRow>
             ) : (
-              <div
-                key={line.key}
-                title={lineHint(t, line, now)}
-                className={ROW_CLASS}
-              >
-                <QuotaRowCells label={label} line={line} />
+              <div key={line.key} title={rowTitle} className={ROW_CLASS}>
+                <QuotaRowCells label={label} line={line} pace={pace} />
                 {resetCell(line)}
               </div>
-            ),
-          )}
+            );
+          })}
         {state.kind === "failed" && (
           <>
             <span className="h-[18px] text-caption font-medium text-danger-text">
@@ -265,10 +273,12 @@ const ROW_CLASS =
 function QuotaRowCells({
   label,
   line,
+  pace,
   trailing,
 }: {
   label: string;
   line: QuotaLine;
+  pace?: QuotaPace | null;
   /** 跟在说明文字后面的小图标（可点开的行用） */
   trailing?: ReactNode;
 }) {
@@ -293,22 +303,15 @@ function QuotaRowCells({
           {trailing}
         </span>
       ) : (
-        <span
-          role="meter"
-          aria-label={`${label}: ${value}`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(width)}
-          className="relative h-1 w-[var(--auth-quota-bar)] shrink-0 overflow-hidden rounded-full bg-chart-grid"
-        >
-          <span
-            className={cn(
-              "absolute inset-y-0 start-0 rounded-full",
-              TONE_FILL[line.tone],
-            )}
-            style={{ width: `${width}%` }}
-          />
-        </span>
+        <QuotaMeter
+          percent={width}
+          fillClassName={TONE_FILL[line.tone]}
+          className="w-[var(--auth-quota-bar)] shrink-0"
+          pace={pace}
+          display={line.display ?? "left"}
+          tone={line.tone}
+          ariaLabel={`${label}: ${value}`}
+        />
       )}
       {/* 旁边已有额度条，正常时数值不上色 */}
       {/* 至少占 --auth-quota-value 宽以对齐常规文案；长译文不截断，直接撑宽该格 */}
