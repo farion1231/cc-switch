@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::session_manager::model::ContentRef;
 use crate::session_manager::SessionMeta;
+use crate::sync_utils::MutexExt;
 
 /// Completeness belongs to one scan, never to the cached result of a previous scan.
 /// Missing paths are a successful empty scan; other I/O errors must not authorize pruning.
@@ -66,16 +67,9 @@ impl ScanStatus {
 
 /// [`FileParseCache`] 解析函数的一种错误：结果不缓存、下轮重试，但它不是读取失败
 /// （文件内容暂时无效），不让本轮扫描变成不完整。
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
 struct RetryWithoutCache(String);
-
-impl std::fmt::Display for RetryWithoutCache {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for RetryWithoutCache {}
 
 pub(crate) fn retry_without_cache(message: String) -> io::Error {
     io::Error::other(RetryWithoutCache(message))
@@ -100,9 +94,7 @@ struct ScanSlot {
 
 impl ScanSlot {
     fn acquire(limit: usize) -> Self {
-        let mut in_flight = SCAN_IN_FLIGHT
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut in_flight = SCAN_IN_FLIGHT.lock_recover();
         while *in_flight >= limit {
             in_flight = SCAN_SLOT_FREED
                 .wait(in_flight)
@@ -115,9 +107,7 @@ impl ScanSlot {
 
 impl Drop for ScanSlot {
     fn drop(&mut self) {
-        let mut in_flight = SCAN_IN_FLIGHT
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut in_flight = SCAN_IN_FLIGHT.lock_recover();
         *in_flight -= 1;
         // 各轮扫描的上限可能不同，唤醒全部，由各自重新判断
         SCAN_SLOT_FREED.notify_all();
@@ -223,34 +213,19 @@ struct CachedParse {
 /// 磁盘缓存的版本：应用版本 + 存储格式。任何一项不同，整份缓存作废。
 const STORE_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/1");
 
-#[derive(Deserialize)]
-struct StoredCache {
-    version: String,
-    entries: Vec<StoredEntry>,
+#[derive(Serialize, Deserialize)]
+struct StoredCache<Text, Meta> {
+    version: Text,
+    entries: Vec<StoredEntry<Text, Meta>>,
 }
 
-#[derive(Deserialize)]
-struct StoredEntry {
-    path: String,
+#[derive(Serialize, Deserialize)]
+struct StoredEntry<Text, Meta> {
+    path: Text,
     /// 修改时间：UNIX 纪元以来的 (秒, 纳秒)
     modified: Option<(u64, u32)>,
     len: u64,
-    meta: Option<SessionMeta>,
-}
-
-/// 写盘用的借用版本，字段与 [`StoredCache`] / [`StoredEntry`] 一致
-#[derive(Serialize)]
-struct StoredCacheRef<'a> {
-    version: &'a str,
-    entries: Vec<StoredEntryRef<'a>>,
-}
-
-#[derive(Serialize)]
-struct StoredEntryRef<'a> {
-    path: &'a str,
-    modified: Option<(u64, u32)>,
-    len: u64,
-    meta: Option<&'a SessionMeta>,
+    meta: Option<Meta>,
 }
 
 /// 交给后台写盘的一份缓存快照
@@ -267,7 +242,7 @@ impl Snapshot {
     }
 
     fn encode(&self) -> serde_json::Result<Vec<u8>> {
-        let stored = StoredCacheRef {
+        let stored = StoredCache {
             version: STORE_VERSION,
             entries: self
                 .0
@@ -277,7 +252,7 @@ impl Snapshot {
                         Some(time) => Some(encode_time(time)?),
                         None => None,
                     };
-                    Some(StoredEntryRef {
+                    Some(StoredEntry {
                         // 非 UTF-8 路径存不进 JSON，只留在内存里
                         path: path.to_str()?,
                         modified,
@@ -320,13 +295,9 @@ impl StoreWriter {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, WriterState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// 提交最新快照；没有写线程在跑时启动一个
     fn submit(self: &Arc<Self>, snapshot: Snapshot) {
-        let mut state = self.lock();
+        let mut state = self.state.lock_recover();
         state.pending = Some(snapshot);
         if state.writing {
             return;
@@ -344,29 +315,26 @@ impl StoreWriter {
 
     fn drain(&self) {
         /// 写线程 panic 时也要清掉 `writing`，否则之后再也不会落盘
-        struct Finish<'a>(&'a StoreWriter, bool);
-        impl Drop for Finish<'_> {
+        struct ResetOnPanic<'a>(&'a StoreWriter);
+        impl Drop for ResetOnPanic<'_> {
             fn drop(&mut self) {
-                if self.1 {
+                if !std::thread::panicking() {
                     return;
                 }
-                let mut state = self.0.lock();
+                let mut state = self.0.state.lock_recover();
                 state.writing = false;
-                if std::thread::panicking() {
-                    state.pending = None;
-                }
+                state.pending = None;
                 self.0.idle.notify_all();
             }
         }
-        let mut finish = Finish(self, false);
+        let _reset = ResetOnPanic(self);
         loop {
             let snapshot = {
-                let mut state = self.lock();
+                let mut state = self.state.lock_recover();
                 match state.pending.take() {
                     Some(snapshot) => snapshot,
                     None => {
                         state.writing = false;
-                        finish.1 = true;
                         self.idle.notify_all();
                         return;
                     }
@@ -396,14 +364,14 @@ impl StoreWriter {
     /// 等到所有已提交的快照都写完
     #[cfg(test)]
     fn flush(&self) {
-        let mut state = self.lock();
+        let mut state = self.state.lock_recover();
         while state.writing || state.pending.is_some() {
             if !state.writing {
                 // 写线程没起来（启动失败），就地写掉
                 let snapshot = state.pending.take().expect("pending snapshot");
                 drop(state);
                 self.write(&snapshot);
-                state = self.lock();
+                state = self.state.lock_recover();
                 continue;
             }
             state = self
@@ -459,7 +427,7 @@ impl FileParseCache {
         let Ok(bytes) = std::fs::read(store) else {
             return HashMap::new();
         };
-        let stored = match serde_json::from_slice::<StoredCache>(&bytes) {
+        let stored = match serde_json::from_slice::<StoredCache<String, SessionMeta>>(&bytes) {
             Ok(stored) if stored.version == STORE_VERSION => stored,
             Ok(_) => return HashMap::new(),
             Err(err) => {
@@ -1114,14 +1082,14 @@ mod tests {
         for round in 0..40 {
             writer.submit(snapshot_for(round * 2));
             while {
-                let s = writer.lock();
+                let s = writer.state.lock_recover();
                 s.writing && s.pending.is_some()
             } {
                 std::thread::yield_now();
             }
             writer.submit(snapshot_for(round * 2 + 1));
 
-            let mut state = writer.lock();
+            let mut state = writer.state.lock_recover();
             while state.writing {
                 state = writer
                     .idle

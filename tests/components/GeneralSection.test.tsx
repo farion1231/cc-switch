@@ -38,45 +38,26 @@ const renderSection = (settings: Partial<SettingsFormState> = {}) => {
 const concurrencySelect = () => screen.getByRole("combobox", { name: LABEL });
 
 describe("GeneralSection session scan concurrency", () => {
-  it("shows auto when nothing is configured", () => {
-    renderSection();
-
-    expect(concurrencySelect()).toHaveTextContent(`${LABEL}Auto`);
+  it.each([
+    [undefined, `${LABEL}Auto`],
+    [4, "4"],
+    [5, "5"], // a manually configured value outside the preset list
+  ] as const)("displays %s as %s", (saved, expected) => {
+    renderSection({ sessionScanConcurrency: saved });
+    expect(concurrencySelect()).toHaveTextContent(expected);
   });
 
-  it("shows the saved value", () => {
-    renderSection({ sessionScanConcurrency: 4 });
-
-    expect(concurrencySelect()).toHaveTextContent("4");
-  });
-
-  it("shows a value edited by hand that is not one of the options", () => {
-    renderSection({ sessionScanConcurrency: 5 });
-
-    expect(concurrencySelect()).toHaveTextContent("5");
-  });
-
-  it("saves the picked value immediately", async () => {
-    const { onAutoSave } = renderSection();
-
+  it.each([
+    [undefined, "16", 16],
+    [4, `${LABEL}Auto`, 0],
+  ] as const)("switches from %s to %s", async (saved, name, expected) => {
+    const { onAutoSave } = renderSection({ sessionScanConcurrency: saved });
     await userEvent.click(concurrencySelect());
-    await userEvent.click(await screen.findByRole("option", { name: "16" }));
-
+    await userEvent.click(await screen.findByRole("option", { name }));
     await waitFor(() =>
-      expect(onAutoSave).toHaveBeenCalledWith({ sessionScanConcurrency: 16 }),
-    );
-  });
-
-  it("saves 0 when switching back to auto", async () => {
-    const { onAutoSave } = renderSection({ sessionScanConcurrency: 4 });
-
-    await userEvent.click(concurrencySelect());
-    await userEvent.click(
-      await screen.findByRole("option", { name: `${LABEL}Auto` }),
-    );
-
-    await waitFor(() =>
-      expect(onAutoSave).toHaveBeenCalledWith({ sessionScanConcurrency: 0 }),
+      expect(onAutoSave).toHaveBeenCalledWith({
+        sessionScanConcurrency: expected,
+      }),
     );
   });
 });
