@@ -2,7 +2,7 @@
 //!
 //! 提供 MCP 服务器的 CRUD 操作。
 
-use super::{flag_column_list, mcp_flag_columns, placeholders, Rows, UnreadableEntry};
+use super::{flag_column_list, mcp_flag_columns, upsert_sql, Rows, UnreadableEntry};
 use crate::app_config::{AppType, McpApps, McpServer};
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
@@ -173,17 +173,11 @@ impl Database {
         Ok(server)
     }
 
-    /// 保存 MCP 服务器
+    /// 保存 MCP 服务器（UPSERT，本版本不认识的开关列保持原值，见 [`upsert_sql`]）
     pub fn save_mcp_server(&self, server: &McpServer) -> Result<(), AppError> {
         static SQL: OnceLock<String> = OnceLock::new();
-        let sql = SQL.get_or_init(|| {
-            let columns = mcp_flag_columns();
-            format!(
-                "INSERT OR REPLACE INTO mcp_servers ({MCP_SERVER_BASE_COLUMNS}, {}) VALUES ({})",
-                flag_column_list(columns),
-                placeholders(MCP_SERVER_BASE_COLUMN_COUNT + columns.len())
-            )
-        });
+        let sql = SQL
+            .get_or_init(|| upsert_sql("mcp_servers", MCP_SERVER_BASE_COLUMNS, mcp_flag_columns()));
 
         let server_config = serde_json::to_string(&server.server)
             .map_err(|e| AppError::Database(format!("Failed to serialize server config: {e}")))?;

@@ -173,11 +173,34 @@ pub(crate) fn flag_column_list(columns: &FlagColumns) -> String {
 }
 
 /// `?1, ?2, …, ?n`
-pub(crate) fn placeholders(count: usize) -> String {
+fn placeholders(count: usize) -> String {
     (1..=count)
         .map(|i| format!("?{i}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// 整行保存用的 UPSERT：`INSERT … ON CONFLICT(id) DO UPDATE SET <列> = excluded.<列>`。
+///
+/// 不用 `INSERT OR REPLACE`：REPLACE 会先删掉旧行，本版本不认识的列（例如更新的版本加的
+/// `enabled_<新应用>`）就被清回默认值。这里只更新列出的列，其余列保持原值。
+pub(crate) fn upsert_sql(table: &str, base_columns: &str, flags: &FlagColumns) -> String {
+    let columns: Vec<&str> = base_columns
+        .split(',')
+        .map(str::trim)
+        .chain(flags.iter().map(|(_, column)| column.as_str()))
+        .collect();
+    let updates = columns
+        .iter()
+        .filter(|column| **column != "id")
+        .map(|column| format!("{column} = excluded.{column}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "INSERT INTO {table} ({}) VALUES ({}) ON CONFLICT(id) DO UPDATE SET {updates}",
+        columns.join(", "),
+        placeholders(columns.len())
+    )
 }
 
 #[cfg(test)]
@@ -277,6 +300,84 @@ mod flag_column_tests {
             assert_eq!(enabled_columns("skills", &skill.id), vec![column.clone()]);
             let loaded = db.get_installed_skill(&skill.id).unwrap().unwrap();
             assert_eq!(loaded.apps, SkillApps::only(app), "{app} 读回不一致");
+        }
+    }
+
+    fn sample_server(
+        id: &str,
+        name: &str,
+        apps: crate::app_config::McpApps,
+    ) -> crate::app_config::McpServer {
+        crate::app_config::McpServer {
+            id: id.into(),
+            name: name.into(),
+            server: serde_json::json!({ "command": "echo" }),
+            apps,
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        }
+    }
+
+    /// 更新的版本加的开关列（这里用 `enabled_future` 模拟），本版本保存同一行时不能清零。
+    #[test]
+    fn saving_keeps_flag_columns_this_version_does_not_know() {
+        use crate::app_config::{InstalledSkill, McpApps, SkillApps};
+        let db = crate::database::Database::memory().unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "ALTER TABLE mcp_servers ADD COLUMN enabled_future BOOLEAN NOT NULL DEFAULT 0;
+                 ALTER TABLE skills ADD COLUMN enabled_future BOOLEAN NOT NULL DEFAULT 0;",
+            )
+            .unwrap();
+        }
+
+        db.save_mcp_server(&sample_server("m", "old", McpApps::only(&AppType::Claude)))
+            .unwrap();
+        let mut skill = InstalledSkill {
+            id: "s".into(),
+            name: "old".into(),
+            description: None,
+            directory: "s".into(),
+            repo_host: None,
+            repo_owner: None,
+            repo_name: None,
+            repo_branch: None,
+            readme_url: None,
+            apps: SkillApps::only(&AppType::Claude),
+            installed_at: 1,
+            content_hash: None,
+            updated_at: 0,
+        };
+        db.save_skill(&skill).unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "UPDATE mcp_servers SET enabled_future = 1; UPDATE skills SET enabled_future = 1;",
+            )
+            .unwrap();
+
+        db.save_mcp_server(&sample_server("m", "new", McpApps::only(&AppType::Codex)))
+            .unwrap();
+        skill.name = "new".into();
+        skill.apps = SkillApps::only(&AppType::Codex);
+        db.save_skill(&skill).unwrap();
+
+        let conn = db.conn.lock().unwrap();
+        for table in ["mcp_servers", "skills"] {
+            let row: (String, bool, bool, bool) = conn
+                .query_row(
+                    &format!(
+                        "SELECT name, enabled_claude, enabled_codex, enabled_future FROM {table}"
+                    ),
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!(row, ("new".to_string(), false, true, true), "{table}");
         }
     }
 

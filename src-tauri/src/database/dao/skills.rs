@@ -6,7 +6,7 @@
 //! - Skills 使用统一的 id 主键，支持四应用启用标志
 //! - 实际文件存储在 ~/.cc-switch/skills/，同步到各应用目录
 
-use super::{flag_column_list, placeholders, skill_flag_columns};
+use super::{flag_column_list, skill_flag_columns, upsert_sql};
 use crate::app_config::{InstalledSkill, SkillApps};
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
@@ -95,17 +95,11 @@ impl Database {
         }
     }
 
-    /// 保存 Skill（添加或更新）
+    /// 保存 Skill（添加或更新；UPSERT，本版本不认识的开关列保持原值，见 [`upsert_sql`]）
     pub fn save_skill(&self, skill: &InstalledSkill) -> Result<(), AppError> {
         static SQL: OnceLock<String> = OnceLock::new();
-        let sql = SQL.get_or_init(|| {
-            let columns = skill_flag_columns();
-            format!(
-                "INSERT OR REPLACE INTO skills ({SKILL_BASE_COLUMNS}, {}) VALUES ({})",
-                flag_column_list(columns),
-                placeholders(SKILL_BASE_COLUMN_COUNT + columns.len())
-            )
-        });
+        let sql =
+            SQL.get_or_init(|| upsert_sql("skills", SKILL_BASE_COLUMNS, skill_flag_columns()));
 
         let flags: Vec<bool> = skill_flag_columns()
             .iter()
