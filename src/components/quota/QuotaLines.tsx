@@ -295,27 +295,12 @@ export function QuotaLines({
     );
   });
 
-  // 文字占 --w-quota-text（紧凑 136 / 舒适 148），节奏徽标（--w-quota-pace）、
-  // 倒计时那格（--w-quota-reset + 6px）与整列下拉的 ⌄（14px）按需另加
-  const widthClass = breakdown
-    ? showReset
-      ? showPace
-        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px)+var(--w-quota-reset,52px)+20px)]"
-        : "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+20px)]"
-      : showPace
-        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px)+14px)]"
-        : "w-[calc(var(--w-quota-text,136px)+14px)]"
-    : showReset
-      ? showPace
-        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px)+var(--w-quota-reset,52px)+6px)]"
-        : "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+6px)]"
-      : showPace
-        ? "w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px))]"
-        : "w-[var(--w-quota-text,136px)]";
-
   const className = cn(
     "flex shrink-0 flex-col items-end text-caption leading-[18px] tabular-nums whitespace-nowrap",
-    widthClass,
+    "w-[calc(var(--w-quota-text)+var(--pace-slot,0px)+var(--reset-slot,0px)+var(--chevron-slot,0px))]",
+    showPace && "[--pace-slot:var(--w-quota-pace)]",
+    showReset && "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+    breakdown && "[--chevron-slot:14px]",
     loading && !spinning && "opacity-60",
   );
 

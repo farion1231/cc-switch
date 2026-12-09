@@ -23,7 +23,7 @@ use tauri::{Emitter, Manager};
 
 use crate::app_config::AppType;
 use crate::error::AppError;
-use crate::provider::Provider;
+use crate::provider::{PaceWindow, Provider};
 use crate::provider_kind::ProviderKind;
 use crate::services::usage_cache::UsageCache;
 use crate::store::AppState;
@@ -939,8 +939,13 @@ const THIRTY_DAY_SECS: u64 = 30 * DAY_SECS;
 
 /// 根据重置时间倒推上月同日，得到该自然月周期的总秒数（保留原 RFC3339 时区偏移，兼容 28–31 天及月末对齐）。
 fn calendar_month_window_seconds(resets_at: &str) -> Option<u64> {
+    use chrono::Datelike;
     let reset = chrono::DateTime::parse_from_rfc3339(resets_at).ok()?;
     let start = reset.checked_sub_months(chrono::Months::new(1))?;
+    // 短月月末可能是上个月多个账单日顺延后的结果。
+    if reset.date_naive().succ_opt()?.day() == 1 && start.date_naive().succ_opt()?.day() != 1 {
+        return None;
+    }
     let secs = (reset - start).num_seconds();
     (secs > 0).then_some(secs as u64)
 }
@@ -997,11 +1002,16 @@ enum QuotaFailure {
 
 #[derive(Debug, Clone, PartialEq)]
 enum QuotaView {
-    Lines(Vec<QuotaLine>),
+    Lines {
+        lines: Vec<QuotaLine>,
+        queried_at: Option<i64>,
+        reset_credits: Option<usize>,
+    },
     Failed(QuotaFailure),
 }
 
 struct TierEntry<'a> {
+    pace_window: PaceWindow,
     name: &'a str,
     utilization: f64,
     resets_at: Option<String>,
@@ -1043,11 +1053,7 @@ fn is_inferred_window_tool(tool: &str) -> bool {
 }
 
 /// 已知档位按组合并成额度行（每组取利用率最高的那档）。
-fn grouped_tier_lines(
-    texts: &TrayTexts,
-    entries: &[TierEntry<'_>],
-    allow_window: bool,
-) -> Vec<QuotaLine> {
+fn grouped_tier_lines(texts: &TrayTexts, entries: &[TierEntry<'_>]) -> Vec<QuotaLine> {
     let mut lines = Vec::new();
     for &(group, names) in TIER_GROUPS {
         let worst = entries
@@ -1059,9 +1065,13 @@ fn grouped_tier_lines(
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
         if let Some(entry) = worst {
-            let window_seconds = allow_window
-                .then(|| tier_window_seconds(group, entry.name, entry.resets_at.as_deref()))
-                .flatten();
+            let window_seconds = match entry.pace_window {
+                PaceWindow::ByTier => {
+                    tier_window_seconds(group, entry.name, entry.resets_at.as_deref())
+                }
+                PaceWindow::Unknown => None,
+                PaceWindow::Seconds(seconds) => Some(seconds),
+            };
             lines.push(tier_line(
                 texts,
                 tier_label(texts, group, entry.name),
@@ -1099,13 +1109,22 @@ fn format_subscription_quota(
         .tiers
         .iter()
         .map(|tier| TierEntry {
+            pace_window: if is_inferred_window_tool(&quota.tool) {
+                PaceWindow::Unknown
+            } else {
+                tier.pace_window
+            },
             name: tier.name.as_str(),
             utilization: tier.utilization,
             resets_at: tier.resets_at.clone(),
         })
         .collect();
-    let lines = grouped_tier_lines(texts, &entries, !is_inferred_window_tool(&quota.tool));
-    (!lines.is_empty()).then_some(QuotaView::Lines(lines))
+    let lines = grouped_tier_lines(texts, &entries);
+    (!lines.is_empty()).then_some(QuotaView::Lines {
+        lines,
+        queried_at: quota.queried_at,
+        reset_credits: quota.reset_credits.as_ref().map(|c| c.expires_at.len()),
+    })
 }
 
 fn tier_pct(data: &crate::provider::UsageData) -> Option<f64> {
@@ -1164,13 +1183,29 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
             return None;
         }
         let utilization = (total - remaining) / total * 100.0;
+        let reset = data
+            .extra
+            .as_deref()
+            .and_then(|s| s.strip_prefix("Reset: "))
+            .and_then(|s| {
+                chrono::DateTime::parse_from_rfc3339(s)
+                    .ok()
+                    .map(|dt| dt.to_rfc3339())
+                    .or_else(|| {
+                        chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                            .ok()?
+                            .and_hms_opt(0, 0, 0)
+                            .map(|dt| dt.and_utc().to_rfc3339())
+                    })
+            });
+        let window = reset.as_deref().and_then(calendar_month_window_seconds);
         return Some(tier_line(
             texts,
             texts.tier_premium,
             tier_short_label(texts, TierGroup::Premium, ""),
             utilization,
-            None,
-            None,
+            reset,
+            window,
         ));
     }
     if let Some(remaining) = data.remaining {
@@ -1201,10 +1236,10 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
     })
 }
 
-fn format_script_result_with_window(
+fn format_script_result(
     texts: &TrayTexts,
     result: &crate::provider::UsageResult,
-    allow_window: bool,
+    queried_at: i64,
 ) -> Option<QuotaView> {
     if !result.success {
         return Some(QuotaView::Failed(QuotaFailure::Other));
@@ -1221,26 +1256,23 @@ fn format_script_result_with_window(
             }
             Some(TierEntry {
                 name,
+                pace_window: d.pace_window,
                 utilization: tier_pct(d)?,
                 resets_at: resets_at_from_extra(d.extra.as_deref()),
             })
         })
         .collect();
-    let mut lines = grouped_tier_lines(texts, &entries, allow_window);
+    let mut lines = grouped_tier_lines(texts, &entries);
     lines.extend(
         data.iter()
             .filter(|d| !d.plan_name.as_deref().is_some_and(is_known_tier))
             .filter_map(|d| plan_line(texts, d)),
     );
-    (!lines.is_empty()).then_some(QuotaView::Lines(lines))
-}
-
-#[cfg(test)]
-fn format_script_result(
-    texts: &TrayTexts,
-    result: &crate::provider::UsageResult,
-) -> Option<QuotaView> {
-    format_script_result_with_window(texts, result, true)
+    (!lines.is_empty()).then_some(QuotaView::Lines {
+        lines,
+        queried_at: Some(queried_at),
+        reset_credits: None,
+    })
 }
 
 fn worst_left(lines: &[QuotaLine]) -> f64 {
@@ -1253,7 +1285,7 @@ fn worst_left(lines: &[QuotaLine]) -> f64 {
 /// 应用行标题里的额度：`(文字, 快用完)`。每档都写（#8011：只留剩余最少的两档时，
 /// 5 小时 / 周 / 月三档的 5 小时几乎总被挤掉）。查询失败时标题不写额度，原因写在子菜单里。
 fn quota_title(view: &QuotaView) -> Option<(String, bool)> {
-    let QuotaView::Lines(lines) = view else {
+    let QuotaView::Lines { lines, .. } = view else {
         return None;
     };
     let text = lines
@@ -1283,7 +1315,7 @@ fn quota_note(
                 .to_string(),
             )
         }
-        QuotaView::Lines(lines) => lines,
+        QuotaView::Lines { lines, .. } => lines,
     };
     let worst = lines
         .iter()
@@ -1470,15 +1502,7 @@ fn usage_view(
         usage_cache.invalidate_script(app_type, provider_id);
         return None;
     }
-    let allow_script_window = !matches!(app_type, AppType::GrokBuild) && !provider.is_xai_oauth();
-    cached_usage_view(
-        usage_cache,
-        texts,
-        app_type,
-        provider_id,
-        source.as_ref(),
-        allow_script_window,
-    )
+    cached_usage_view(usage_cache, texts, app_type, provider_id, source.as_ref())
 }
 
 /// 只读缓存的额度（不清缓存）：托盘面板给子面板里每一家写额度时用，
@@ -1489,46 +1513,21 @@ fn cached_usage_view(
     app_type: &AppType,
     provider_id: &str,
     source: Option<&TrayUsageSource>,
-    allow_script_window: bool,
 ) -> Option<QuotaView> {
-    if let Some(TrayUsageSource::ManagedCodex(account_id)) = source {
-        // No fallback: a missing account snapshot must not display another
-        // account's quota from a provider cache or the CLI subscription cache.
-        return usage_cache
-            .with_codex_oauth(account_id, |quota| format_subscription_quota(texts, quota))
-            .flatten();
+    let subscription = |quota: &_| format_subscription_quota(texts, quota);
+    match source? {
+        TrayUsageSource::ManagedCodex(id) => usage_cache.with_codex_oauth(id, subscription),
+        TrayUsageSource::ClaudeAccount(id) => usage_cache.with_claude_account(id, subscription),
+        TrayUsageSource::XaiAccount(id) => usage_cache.with_xai_account(id, subscription),
+        TrayUsageSource::AgyAccount(id) => usage_cache.with_agy_account(id, subscription),
+        TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, subscription),
+        TrayUsageSource::Script => {
+            usage_cache.with_script(app_type, provider_id, |result, queried_at| {
+                format_script_result(texts, result, queried_at)
+            })
+        }
     }
-    if let Some(TrayUsageSource::ClaudeAccount(account_id)) = source {
-        // 同上：没查到这个号就不显示，不回落到默认登录的应用级缓存。
-        return usage_cache
-            .with_claude_account(account_id, |quota| format_subscription_quota(texts, quota))
-            .flatten();
-    }
-    if let Some(TrayUsageSource::XaiAccount(account_id)) = source {
-        // 同上：没查到这个号就不显示，不回落到 Grok CLI 登录的应用级缓存。
-        return usage_cache
-            .with_xai_account(account_id, |quota| format_subscription_quota(texts, quota))
-            .flatten();
-    }
-    if let Some(TrayUsageSource::AgyAccount(account_id)) = source {
-        // 同上：这个号不是 agy 现在登着的号时，是切走前最后一次查到的
-        return usage_cache
-            .with_agy_account(account_id, |quota| format_subscription_quota(texts, quota))
-            .flatten();
-    }
-    if source == Some(&TrayUsageSource::Subscription) {
-        // 只读订阅缓存：卡片查到的和托盘悬停查到的都写在这里，两边不会各说各的。
-        return usage_cache
-            .with_subscription(app_type, |quota| format_subscription_quota(texts, quota))
-            .flatten();
-    }
-    source?;
-    // 脚本缓存（Copilot/coding_plan/balance/自定义脚本），借用访问避免克隆整条 UsageResult。
-    usage_cache
-        .with_script(app_type, provider_id, |result| {
-            format_script_result_with_window(texts, result, allow_script_window)
-        })
-        .flatten()
+    .flatten()
 }
 
 // ─── 「需要路由」判定（镜像前端 `providerNeedsRouting`）──────────────────────────────
@@ -3020,11 +3019,13 @@ fn panel_quota(
     texts: &TrayTexts,
     view: &QuotaView,
     now: chrono::DateTime<chrono::Local>,
-    reset_credits: Option<usize>,
-    queried_at: Option<i64>,
 ) -> PanelQuota {
     match view {
-        QuotaView::Lines(lines) => PanelQuota {
+        QuotaView::Lines {
+            lines,
+            queried_at,
+            reset_credits,
+        } => PanelQuota {
             lines: lines
                 .iter()
                 .map(|line| PanelQuotaLine {
@@ -3038,9 +3039,9 @@ fn panel_quota(
                 })
                 .collect(),
             note: None,
-            reset_credits,
+            reset_credits: *reset_credits,
             shows_used: texts.quota_used,
-            queried_at,
+            queried_at: *queried_at,
         },
         QuotaView::Failed(_) => PanelQuota {
             lines: Vec::new(),
@@ -3049,56 +3050,6 @@ fn panel_quota(
             shows_used: texts.quota_used,
             queried_at: None,
         },
-    }
-}
-
-/// 缓存里这份额度快照的查询时间戳（Unix 毫秒），用于把时间进度固定到查询那一刻。
-fn cached_queried_at(
-    usage_cache: &UsageCache,
-    app_type: &AppType,
-    provider_id: &str,
-    source: Option<&TrayUsageSource>,
-) -> Option<i64> {
-    let ts = |quota: &crate::services::subscription::SubscriptionQuota| quota.queried_at;
-    match source? {
-        TrayUsageSource::ManagedCodex(account_id) => {
-            usage_cache.with_codex_oauth(account_id, ts).flatten()
-        }
-        TrayUsageSource::ClaudeAccount(account_id) => {
-            usage_cache.with_claude_account(account_id, ts).flatten()
-        }
-        TrayUsageSource::XaiAccount(account_id) => {
-            usage_cache.with_xai_account(account_id, ts).flatten()
-        }
-        TrayUsageSource::AgyAccount(account_id) => {
-            usage_cache.with_agy_account(account_id, ts).flatten()
-        }
-        TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, ts).flatten(),
-        TrayUsageSource::Script => usage_cache.script_queried_at(app_type, provider_id),
-    }
-}
-
-/// 缓存里 ChatGPT 订阅（客户端登录或托管 Codex 账号）还能用几次额度重置。
-fn cached_reset_credits(
-    usage_cache: &UsageCache,
-    app_type: &AppType,
-    source: Option<&TrayUsageSource>,
-) -> Option<usize> {
-    let count = |quota: &crate::services::subscription::SubscriptionQuota| {
-        quota
-            .reset_credits
-            .as_ref()
-            .map(|credits| credits.expires_at.len())
-    };
-    match source? {
-        TrayUsageSource::ManagedCodex(account_id) => {
-            usage_cache.with_codex_oauth(account_id, count).flatten()
-        }
-        TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, count).flatten(),
-        TrayUsageSource::ClaudeAccount(_)
-        | TrayUsageSource::XaiAccount(_)
-        | TrayUsageSource::AgyAccount(_)
-        | TrayUsageSource::Script => None,
     }
 }
 
@@ -3168,19 +3119,8 @@ fn panel_rows(
                         &snapshot.app,
                         provider_id,
                         source.as_ref(),
-                        !matches!(snapshot.app, AppType::GrokBuild) && !provider.is_xai_oauth(),
                     )
-                    .map(|view| {
-                        let credits =
-                            cached_reset_credits(usage_cache, &snapshot.app, source.as_ref());
-                        let queried_at = cached_queried_at(
-                            usage_cache,
-                            &snapshot.app,
-                            provider_id,
-                            source.as_ref(),
-                        );
-                        panel_quota(texts, &view, now, credits, queried_at)
-                    }),
+                    .map(|view| panel_quota(texts, &view, now)),
                 })
             });
             let kind = if provider.is_some() {
@@ -3215,22 +3155,10 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
         let app = snapshot.app.as_str();
         let providers = app_state.db.get_provider_rows(&snapshot.app)?.readable;
         let (header, rows) = panel_rows(&app_state.usage_cache, &texts, snapshot, &providers, now);
-        let (credits, queried_at) = snapshot
-            .current_id
-            .as_deref()
-            .and_then(|id| {
-                let provider = providers.get(id)?;
-                let source = tray_usage_source(&snapshot.app, provider);
-                Some((
-                    cached_reset_credits(&app_state.usage_cache, &snapshot.app, source.as_ref()),
-                    cached_queried_at(&app_state.usage_cache, &snapshot.app, id, source.as_ref()),
-                ))
-            })
-            .unwrap_or((None, None));
         let quota = snapshot
             .quota
             .as_ref()
-            .map(|view| panel_quota(&texts, view, now, credits, queried_at));
+            .map(|view| panel_quota(&texts, view, now));
         apps.push(PanelApp {
             app: app.to_string(),
             name: snapshot.app.display_name(),
@@ -4457,7 +4385,7 @@ pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
             let interval = std::time::Duration::from_secs(interval_minutes * 60);
             let cached = app_state
                 .usage_cache
-                .with_script(app_type, id, |_| ())
+                .with_script(app_type, id, |_, _| ())
                 .is_some();
             let key = (app_type.clone(), id.clone());
             let mut queried = PANEL_SCRIPT_QUERIES.lock_recover();

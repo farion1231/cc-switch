@@ -81,6 +81,7 @@ fn make_auth_error(status: reqwest::StatusCode) -> UsageResult {
             used: None,
             unit: None,
             is_valid: Some(false),
+            pace_window: Default::default(),
             invalid_message: Some(format!("Authentication failed (HTTP {status})")),
             extra: None,
         }]),
@@ -129,6 +130,7 @@ fn parse_deepseek_balance(body: &serde_json::Value) -> UsageResult {
                 used: None,
                 unit: Some(currency.to_string()),
                 is_valid: Some(true),
+                pace_window: Default::default(),
                 invalid_message: None,
                 extra: None,
             });
@@ -177,6 +179,7 @@ async fn query_stepfun(api_key: &str) -> Result<UsageResult, String> {
             used: None,
             unit: Some("CNY".to_string()),
             is_valid: Some(true),
+            pace_window: Default::default(),
             invalid_message: None,
             extra: None,
         }]),
@@ -232,6 +235,7 @@ async fn query_siliconflow(api_key: &str, is_cn: bool) -> Result<UsageResult, St
             used: None,
             unit: Some(unit.to_string()),
             is_valid: Some(true),
+            pace_window: Default::default(),
             invalid_message: None,
             extra: None,
         }]),
@@ -286,6 +290,7 @@ fn parse_openrouter_balance(body: &serde_json::Value) -> UsageResult {
             // account can have no credits and still use free models; let the
             // UI show the balance without marking the key as expired.
             is_valid: Some(true),
+            pace_window: Default::default(),
             invalid_message: None,
             extra: None,
         }]),
@@ -335,6 +340,7 @@ fn parse_novita_balance(body: &serde_json::Value) -> UsageResult {
             // 余额为 0 或负数不代表 key 失效：交给 UI 按余额红字显示，
             // 而不是标成套餐已过期（同 OpenRouter，#8175）
             is_valid: Some(true),
+            pace_window: Default::default(),
             invalid_message: None,
             extra: None,
         }]),
@@ -409,6 +415,7 @@ fn parse_zhipu_balance(body: &serde_json::Value, is_cn: bool) -> UsageResult {
             unit: Some(if is_cn { "CNY" } else { "USD" }.to_string()),
             // 余额为 0 不代表 Key 失效，交给 UI 按余额红字显示（同 OpenRouter，#8175）
             is_valid: Some(true),
+            pace_window: Default::default(),
             invalid_message: None,
             extra: None,
         }]),
@@ -460,6 +467,7 @@ fn parse_mimo_balance(body: &serde_json::Value) -> UsageResult {
                 used: None,
                 unit: Some(currency.to_string()),
                 is_valid: Some(true),
+                pace_window: Default::default(),
                 invalid_message: None,
                 extra: None,
             })

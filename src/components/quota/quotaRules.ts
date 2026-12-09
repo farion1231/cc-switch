@@ -18,6 +18,7 @@ export interface QuotaLine {
   key: string;
   /** 原始档位标识（调用方覆写 React `key` 时仍保留给时间进度计算使用） */
   tierName?: string;
+  paceWindow?: QuotaTier["paceWindow"];
   text: string;
   /** 不带档名的值（「剩余 62%」），额度条里档名单独一列 */
   value?: string;
@@ -133,7 +134,7 @@ const UNKNOWN_WINDOW = 9;
  */
 export function tierLine(
   t: TFunction,
-  tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt">,
+  tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt" | "paceWindow">,
   label: string,
   {
     short,
@@ -154,6 +155,7 @@ export function tierLine(
   return {
     key: tier.name,
     tierName: tier.name,
+    paceWindow: tier.paceWindow,
     left,
     bar: shown,
     display,

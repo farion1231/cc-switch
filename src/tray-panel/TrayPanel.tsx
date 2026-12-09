@@ -274,19 +274,19 @@ function EmphasizedText({
 }
 
 /** 托盘面板保持打开时每 30 秒刷新一次当前时刻，跨过重置点后自动隐藏过期倒计时与时间进度线 */
-function usePanelNow(active: boolean): number {
+function usePanelClock(active: boolean) {
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => setTick((n) => n + 1), 30_000);
     return () => clearInterval(timer);
   }, [active]);
-  return Date.now();
 }
 
 function QuotaBlock({
   quota,
   texts,
+  now,
   compact = false,
   inlineResetCredits = false,
   reserveResetCol = false,
@@ -294,6 +294,7 @@ function QuotaBlock({
 }: {
   quota: PanelQuota;
   texts: PanelTexts;
+  now: Date;
   /** 子面板里：间距更紧 */
   compact?: boolean;
   /** 重置次数已内联到标题行，不再单独占一行 */
@@ -303,14 +304,12 @@ function QuotaBlock({
   /** 短档名列宽（`shortLabelWidth`），同一面板共用 */
   labelWidth?: string;
 }) {
-  const hasAnyReset = quota.lines.some((line) => Boolean(line.resetsAt));
-  const nowMs = usePanelNow(hasAnyReset);
   const showResetCredits =
     !inlineResetCredits && quota.resetCredits != null && quota.resetCredits > 0;
   if (quota.lines.length === 0 && !quota.note && !showResetCredits) {
     return null;
   }
-  const now = new Date(nowMs);
+  const nowMs = now.getTime();
   const display = quota.showsUsed ? "used" : "left";
   // 每档都显示，同主界面卡片（Antigravity 有 4–5 档，截断会丢掉周限）；面板超高时滚动
   const lines = quota.lines.map((line) => {
@@ -505,6 +504,7 @@ const MODE_TEXT: Record<AppMode, string> = {
 function AppRow({
   app,
   texts,
+  now,
   active,
   side,
   reserveResetCol,
@@ -515,6 +515,7 @@ function AppRow({
 }: {
   app: PanelApp;
   texts: PanelTexts;
+  now: Date;
   active: boolean;
   side: "left" | "right";
   reserveResetCol: boolean;
@@ -602,6 +603,7 @@ function AppRow({
         <span className="col-span-2 col-start-2 min-w-0">
           <QuotaBlock
             quota={app.quota}
+            now={now}
             texts={texts}
             inlineResetCredits
             reserveResetCol={reserveResetCol}
@@ -626,6 +628,7 @@ function matches(row: PanelRow, query: string) {
 function SubRow({
   row,
   texts,
+  now,
   reserveResetCol,
   labelWidth,
   checkedText,
@@ -633,6 +636,7 @@ function SubRow({
 }: {
   row: PanelRow;
   texts: PanelTexts;
+  now: Date;
   reserveResetCol: boolean;
   labelWidth: string;
   checkedText: string | null;
@@ -725,6 +729,7 @@ function SubRow({
         <span className="min-w-0 [grid-column:2/-1]">
           <QuotaBlock
             quota={provider.quota}
+            now={now}
             texts={texts}
             compact
             inlineResetCredits
@@ -740,6 +745,7 @@ function SubRow({
 function SubPanel({
   app,
   texts,
+  now,
   query,
   onQuery,
   onAction,
@@ -747,6 +753,7 @@ function SubPanel({
 }: {
   app: PanelApp;
   texts: PanelTexts;
+  now: Date;
   query: string;
   onQuery: (value: string) => void;
   onAction: (id: string) => void;
@@ -759,7 +766,6 @@ function SubPanel({
     ? rows.filter((row) => row.kind === "provider" && matches(row, needle))
     : rows;
   const providerCount = rows.filter((row) => row.kind === "provider").length;
-  const now = new Date();
   const subHasReset = shown.some((row) =>
     quotaHasReset(row.provider?.quota, now),
   );
@@ -801,6 +807,7 @@ function SubPanel({
             <SubRow
               key={`${row.id}-${index}`}
               row={row}
+              now={now}
               texts={texts}
               reserveResetCol={subHasReset}
               labelWidth={subLabelWidth}
@@ -1043,6 +1050,19 @@ export function TrayPanel() {
     tab === "config"
       ? apps.find((app) => app.app === openApp && !app.addId)
       : undefined;
+  const now = new Date();
+  const mainLabelWidth = shortLabelWidth(apps.map((entry) => entry.quota));
+  const mainHasReset = apps.some((app) => quotaHasReset(app.quota, now));
+  usePanelClock(
+    panelVisible &&
+      tab === "config" &&
+      (mainHasReset ||
+        Boolean(
+          openEntry?.rows.some((row) =>
+            quotaHasReset(row.provider?.quota, now),
+          ),
+        )),
+  );
 
   /**
    * 量出两块卡片的高度，算好它们在窗口里的位置，回报给后端摆窗口和玻璃。
@@ -1480,33 +1500,25 @@ export function TrayPanel() {
                   {state.feedback}
                 </div>
               )}
-              {(() => {
-                const now = new Date();
-                const mainHasReset = apps.some((entry) =>
-                  quotaHasReset(entry.quota, now),
-                );
-                const mainLabelWidth = shortLabelWidth(
-                  apps.map((entry) => entry.quota),
-                );
-                return apps.map((app) => (
-                  <AppRow
-                    key={app.app}
-                    app={app}
-                    texts={texts}
-                    active={openEntry?.app === app.app}
-                    side={placement.side}
-                    reserveResetCol={mainHasReset}
-                    labelWidth={mainLabelWidth}
-                    onHover={() => hoverApp(app)}
-                    onLeave={leaveApp}
-                    onOpen={() =>
-                      app.addId
-                        ? action(app.addId)
-                        : openSub(openApp === app.app ? null : app)
-                    }
-                  />
-                ));
-              })()}
+              {apps.map((app) => (
+                <AppRow
+                  key={app.app}
+                  app={app}
+                  now={now}
+                  texts={texts}
+                  active={openEntry?.app === app.app}
+                  side={placement.side}
+                  reserveResetCol={mainHasReset}
+                  labelWidth={mainLabelWidth}
+                  onHover={() => hoverApp(app)}
+                  onLeave={leaveApp}
+                  onOpen={() =>
+                    app.addId
+                      ? action(app.addId)
+                      : openSub(openApp === app.app ? null : app)
+                  }
+                />
+              ))}
             </div>
           ) : (
             <Suspense
@@ -1595,6 +1607,7 @@ export function TrayPanel() {
           <SubPanel
             key={openEntry.app}
             app={openEntry}
+            now={now}
             texts={texts}
             query={query}
             onQuery={setQuery}

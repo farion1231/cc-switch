@@ -6,10 +6,13 @@ export type CredentialStatus =
   | "not_found"
   | "parse_error";
 
+export type PaceWindow = "byTier" | "unknown" | { seconds: number };
+
 export interface QuotaTier {
   name: string;
   utilization: number; // 0-100
   resetsAt: string | null;
+  paceWindow?: PaceWindow;
   usedValueUsd?: number | null;
   maxValueUsd?: number | null;
   planLabel?: string | null;

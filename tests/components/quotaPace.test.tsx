@@ -226,6 +226,26 @@ describe("quotaPace", () => {
     expect(tierWindowMs("balance", now)).toBeNull();
   });
 
+  it("uses the supplied billing period and skips ambiguous or inferred windows", () => {
+    const now = Date.parse("2027-02-01T00:00:00Z");
+    const line = { key: "monthly", left: 91, resetsAt: "2027-02-28T00:00:00Z" };
+    expect(quotaLinePace(line, now)).toBeNull();
+    expect(
+      quotaLinePace({ ...line, paceWindow: { seconds: 28 * 86400 } }, now),
+    ).toMatchObject({ elapsedRounded: 4, status: "ahead" });
+    expect(
+      quotaLinePace(
+        {
+          key: "five_hour",
+          left: 40,
+          resetsAt: "2027-02-01T04:00:00Z",
+          paceWindow: "unknown",
+        },
+        now,
+      ),
+    ).toBeNull();
+  });
+
   it("hides pace when reset time is missing, expired, or exceeds window length", () => {
     expect(
       computeQuotaPace({
@@ -396,7 +416,7 @@ describe("QuotaMeter", () => {
 });
 
 describe("QuotaPaceBadge", () => {
-  it("uses emerald styling for safe paces and amber/red speed labels for ahead/fast", () => {
+  it("uses semantic badge colors for each pace", () => {
     const behind = {
       markerPercent: 32,
       markerRounded: 32,
@@ -438,8 +458,7 @@ describe("QuotaPaceBadge", () => {
     const roomy = container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(roomy).toHaveAttribute("data-pace-badge", "behind");
     expect(roomy?.textContent).toBe("quota.pace.badgeRoomy");
-    expect(roomy?.className).toContain("bg-emerald-500/15");
-    expect(roomy?.className).not.toContain("bg-emerald-500/12");
+    expect(roomy).toHaveClass("bg-success-soft", "text-success-text");
 
     rerender(<QuotaPaceBadge pace={behind} showTarget />);
     expect(
@@ -450,20 +469,20 @@ describe("QuotaPaceBadge", () => {
     const normal = container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(normal).toHaveAttribute("data-pace-badge", "on_pace");
     expect(normal?.textContent).toBe("quota.pace.badgeNormal");
-    expect(normal?.className).toContain("bg-emerald-500/15");
+    expect(normal).toHaveClass("bg-success-soft", "text-success-text");
 
     rerender(<QuotaPaceBadge pace={ahead} showTarget />);
     const aheadBadge =
       container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(aheadBadge).toHaveAttribute("data-pace-badge", "ahead");
     expect(aheadBadge?.textContent).toBe("quota.pace.targetAhead");
-    expect(aheadBadge?.className).toContain("amber");
+    expect(aheadBadge).toHaveClass("bg-warning-soft", "text-warning-text");
 
     rerender(<QuotaPaceBadge pace={fast} showTarget />);
     const fastBadge = container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(fastBadge).toHaveAttribute("data-pace-badge", "fast");
     expect(fastBadge?.textContent).toBe("quota.pace.targetFast");
-    expect(fastBadge?.className).toContain("red");
+    expect(fastBadge).toHaveClass("bg-danger-soft", "text-danger-text");
 
     rerender(<QuotaPaceBadge pace={null} />);
     expect(container.querySelector("[data-pace-badge]")).toBeNull();

@@ -16,6 +16,7 @@ import {
 import {
   CHANGED_EVENT,
   GLASS_EVENT,
+  HIDE_EVENT,
   SHOW_EVENT,
   trayPanelApi,
   type PanelPlacement,
@@ -1388,6 +1389,17 @@ describe("TrayPanel compact quota presentation", () => {
         container.querySelectorAll<HTMLElement>("[data-pace-marker]");
       expect(remainingMarkers).toHaveLength(1);
       expect(remainingMarkers[0]).toHaveAttribute("data-pace-marker", "ahead");
+      await act(async () => emitTauriEvent(HIDE_EVENT, undefined));
+      await act(async () => {
+        vi.advanceTimersByTime(3 * 3600_000);
+      });
+      expect(container.querySelector("[data-pace-marker]")).toBe(
+        remainingMarkers[0],
+      );
+      await act(async () =>
+        emitTauriEvent(SHOW_EVENT, { ...windows, seq: windows.seq + 1 }),
+      );
+      expect(container.querySelector("[data-pace-marker]")).toBeNull();
     } finally {
       vi.useRealTimers();
     }

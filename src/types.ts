@@ -1,3 +1,5 @@
+import type { PaceWindow } from "./types/subscription";
+
 export type ProviderCategory =
   | "official" // 官方
   | "cn_official" // 开源官方（原"国产官方"）
@@ -100,6 +102,7 @@ export function createUsageScript(
 
 // 单个套餐用量数据
 export interface UsageData {
+  paceWindow?: PaceWindow;
   planName?: string; // 套餐名称（可选）
   extra?: string; // 扩展字段，可自由补充需要展示的文本（可选）
   isValid?: boolean; // 套餐是否有效（可选）

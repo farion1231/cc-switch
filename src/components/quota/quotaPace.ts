@@ -70,34 +70,15 @@ export function calendarMonthWindowMs(
 ): number | null {
   if (!Number.isFinite(resetMs)) return null;
   const matched = resetsAt ? ISO_DATE_PREFIX.exec(resetsAt.trim()) : null;
-  if (matched) {
-    const year = Number(matched[1]);
-    const monthIndex = Number(matched[2]) - 1;
-    const day = Number(matched[3]);
-    const prevMonthLastDay = new Date(
-      Date.UTC(year, monthIndex, 0),
-    ).getUTCDate();
-    const diff =
-      Date.UTC(year, monthIndex, day) -
-      Date.UTC(year, monthIndex - 1, Math.min(day, prevMonthLastDay));
-    return Number.isFinite(diff) && diff > 0 ? diff : null;
-  }
   const reset = new Date(resetMs);
-  const year = reset.getUTCFullYear();
-  const month = reset.getUTCMonth();
-  const day = reset.getUTCDate();
-  const prevMonthLastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const startMs = Date.UTC(
-    year,
-    month - 1,
-    Math.min(day, prevMonthLastDay),
-    reset.getUTCHours(),
-    reset.getUTCMinutes(),
-    reset.getUTCSeconds(),
-    reset.getUTCMilliseconds(),
-  );
-  const diff = resetMs - startMs;
-  return Number.isFinite(diff) && diff > 0 ? diff : null;
+  const year = matched ? Number(matched[1]) : reset.getUTCFullYear();
+  const month = matched ? Number(matched[2]) - 1 : reset.getUTCMonth();
+  const day = matched ? Number(matched[3]) : reset.getUTCDate();
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const daysInPrevMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  // 2 月 28 日续期，可能从 1 月 28–31 日的任一天开始。
+  if (day === daysInMonth && day < daysInPrevMonth) return null;
+  return Math.max(daysInPrevMonth, day) * DAY_MS;
 }
 
 /** 根据档位标识推导周期总时长（毫秒）；非周期或未知档位返回 null */
@@ -215,21 +196,27 @@ export function computeQuotaPace({
 export function quotaLinePace(
   line: Pick<
     QuotaLine,
-    "key" | "tierName" | "left" | "resetsAt" | "display" | "paceDisabled"
+    | "key"
+    | "tierName"
+    | "left"
+    | "resetsAt"
+    | "display"
+    | "paceDisabled"
+    | "paceWindow"
   >,
   options: number | { now?: number; queriedAt?: number | null } = Date.now(),
 ): QuotaPace | null {
-  if (line.paceDisabled || !line.resetsAt) return null;
+  if (line.paceDisabled || line.paceWindow === "unknown" || !line.resetsAt)
+    return null;
   const resetMs = Date.parse(line.resetsAt);
   if (!Number.isFinite(resetMs)) return null;
   const now =
     typeof options === "number" ? options : (options.now ?? Date.now());
   const queriedAt = typeof options === "number" ? undefined : options.queriedAt;
-  const windowMs = tierWindowMs(
-    line.tierName ?? line.key,
-    resetMs,
-    line.resetsAt,
-  );
+  const windowMs =
+    typeof line.paceWindow === "object" && line.paceWindow !== null
+      ? line.paceWindow.seconds * 1000
+      : tierWindowMs(line.tierName ?? line.key, resetMs, line.resetsAt);
   return computeQuotaPace({
     left: line.left,
     resetsAt: line.resetsAt,

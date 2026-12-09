@@ -39,6 +39,7 @@ function toQuotaTier(data: UsageData): QuotaTier {
         name: data.planName || "",
         utilization: data.used || 0,
         resetsAt: parsed.resetsAt || null,
+        paceWindow: data.paceWindow,
         usedValueUsd: parsed.usedValueUsd ?? null,
         maxValueUsd: parsed.maxValueUsd ?? null,
         planLabel: parsed.planLabel ?? null,
@@ -51,6 +52,7 @@ function toQuotaTier(data: UsageData): QuotaTier {
     name: data.planName || "",
     utilization: data.used || 0,
     resetsAt: extra || null,
+    paceWindow: data.paceWindow,
   };
 }
 
@@ -166,8 +168,6 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   // Token Plan：按档写剩余（或已用）百分比。智谱按量账户没有套餐时后端回落成
   // 账户余额（单位是币种不是 %），走下面的余额样式。
   if (isTokenPlan && usageDataList.every((d) => d.unit === "%")) {
-    const paceDisabled =
-      appId === "grokbuild" || provider.meta?.providerType === "xai_oauth";
     const tiers = usageDataList.map((d) => toQuotaTier(d));
     const planLabel = tiers[0]?.planLabel;
     const visibleTiers = inline ? collapseInlineGroups(tiers) : tiers;
@@ -176,7 +176,6 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
       const line = tierLine(t, tier, label, {
         short: tierShortLabel(t, tier.name, inline),
         display,
-        paceDisabled,
       });
       return {
         label,
@@ -196,7 +195,6 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
         breakdown={
           tierBreakdown(t, tiers, display, {
             queriedAt: lastQueriedAt,
-            paceDisabled,
           }) ?? undefined
         }
       />

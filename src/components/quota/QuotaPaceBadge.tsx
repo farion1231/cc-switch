@@ -22,13 +22,10 @@ const TARGET_KEY: Record<QuotaPaceStatus, string> = {
 
 const BADGE_TONE: Record<QuotaPaceStatus, string> = {
   // 三色节奏信号：宽裕/正常柔和绿、偏快琥珀橙、极快警戒红
-  behind:
-    "bg-emerald-500/15 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-400",
-  on_pace:
-    "bg-emerald-500/15 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-400",
-  ahead:
-    "bg-amber-500/15 text-amber-600 dark:bg-amber-400/15 dark:text-amber-400",
-  fast: "bg-red-500/15 text-red-600 dark:bg-red-400/15 dark:text-red-400",
+  behind: "bg-success-soft text-success-text",
+  on_pace: "bg-success-soft text-success-text",
+  ahead: "bg-warning-soft text-warning-text",
+  fast: "bg-danger-soft text-danger-text",
 };
 
 /**

@@ -228,8 +228,11 @@ describe("reset countdown on the card", () => {
   it("only widens the column when some tier has a reset time or pace badge", () => {
     vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
     const { container, rerender } = render(<QuotaLines lines={lines} />);
-    expect(container.firstElementChild).toHaveClass(
-      "w-[var(--w-quota-text,136px)]",
+    expect(container.firstElementChild).not.toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+    );
+    expect(container.firstElementChild).not.toHaveClass(
+      "[--pace-slot:var(--w-quota-pace)]",
     );
     expect(container.querySelector("svg")).toBeNull();
 
@@ -246,7 +249,7 @@ describe("reset countdown on the card", () => {
       />,
     );
     expect(container.firstElementChild).toHaveClass(
-      "w-[calc(var(--w-quota-text,136px)+var(--w-quota-reset,52px)+6px)]",
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
     );
     expect(screen.getByText("2h30m")).toBeInTheDocument();
 
@@ -257,7 +260,8 @@ describe("reset countdown on the card", () => {
       />,
     );
     expect(container.firstElementChild).toHaveClass(
-      "w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px)+var(--w-quota-reset,52px)+6px)]",
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+      "[--pace-slot:var(--w-quota-pace)]",
     );
     expect(
       container.querySelector('[data-pace-badge="behind"]'),
@@ -278,7 +282,9 @@ describe("reset countdown on the card", () => {
       />,
     );
     expect(container.firstElementChild).toHaveClass(
-      "w-[calc(var(--w-quota-text,136px)+var(--w-quota-pace,56px)+var(--w-quota-reset,52px)+20px)]",
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+      "[--pace-slot:var(--w-quota-pace)]",
+      "[--chevron-slot:14px]",
     );
     const refreshButton = screen.getByRole("button", {
       name: "quota.clickToRefresh",

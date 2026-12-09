@@ -5,18 +5,10 @@
 
 use std::collections::HashMap;
 use std::sync::RwLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::app_config::AppType;
 use crate::provider::UsageResult;
 use crate::services::subscription::SubscriptionQuota;
-
-fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 #[derive(Default)]
 pub struct UsageCache {
@@ -114,7 +106,10 @@ impl UsageCache {
 
     pub fn put_script(&self, app_type: AppType, provider_id: String, result: UsageResult) {
         if let Ok(mut w) = self.script.write() {
-            w.insert((app_type, provider_id), (result, now_millis()));
+            w.insert(
+                (app_type, provider_id),
+                (result, chrono::Utc::now().timestamp_millis()),
+            );
         }
     }
 
@@ -135,19 +130,11 @@ impl UsageCache {
         &self,
         app_type: &AppType,
         provider_id: &str,
-        f: impl FnOnce(&UsageResult) -> R,
+        f: impl FnOnce(&UsageResult, i64) -> R,
     ) -> Option<R> {
         self.script.read().ok().and_then(|r| {
             r.get(&(app_type.clone(), provider_id.to_string()))
-                .map(|(res, _)| f(res))
-        })
-    }
-
-    /// 读取脚本型用量结果的写入时间戳（Unix 毫秒）。
-    pub fn script_queried_at(&self, app_type: &AppType, provider_id: &str) -> Option<i64> {
-        self.script.read().ok().and_then(|r| {
-            r.get(&(app_type.clone(), provider_id.to_string()))
-                .map(|(_, ts)| *ts)
+                .map(|(result, ts)| f(result, *ts))
         })
     }
 
@@ -248,21 +235,19 @@ mod tests {
     fn script_round_trip_and_invalidate() {
         let cache = UsageCache::new();
         assert!(cache
-            .with_script(&AppType::Codex, "pid", |r| r.success)
+            .with_script(&AppType::Codex, "pid", |r, _| r.success)
             .is_none());
-        assert!(cache.script_queried_at(&AppType::Codex, "pid").is_none());
         cache.put_script(AppType::Codex, "pid".to_string(), fake_result());
         assert!(cache
-            .with_script(&AppType::Codex, "pid", |r| r.success)
+            .with_script(&AppType::Codex, "pid", |r, _| r.success)
             .is_some());
         assert!(cache
-            .script_queried_at(&AppType::Codex, "pid")
+            .with_script(&AppType::Codex, "pid", |_, ts| ts)
             .is_some_and(|ts| ts > 0));
         cache.invalidate_script(&AppType::Codex, "pid");
         assert!(cache
-            .with_script(&AppType::Codex, "pid", |r| r.success)
+            .with_script(&AppType::Codex, "pid", |r, _| r.success)
             .is_none());
-        assert!(cache.script_queried_at(&AppType::Codex, "pid").is_none());
     }
 
     #[test]
@@ -270,10 +255,10 @@ mod tests {
         let cache = UsageCache::new();
         cache.put_script(AppType::Claude, "same".to_string(), fake_result());
         assert!(cache
-            .with_script(&AppType::Claude, "same", |r| r.success)
+            .with_script(&AppType::Claude, "same", |r, _| r.success)
             .is_some());
         assert!(cache
-            .with_script(&AppType::Codex, "same", |r| r.success)
+            .with_script(&AppType::Codex, "same", |r, _| r.success)
             .is_none());
     }
 
@@ -290,7 +275,7 @@ mod tests {
             .with_subscription(&AppType::Claude, |quota| quota.success)
             .is_none());
         assert!(cache
-            .with_script(&AppType::Codex, "provider", |usage| usage.success)
+            .with_script(&AppType::Codex, "provider", |usage, _| usage.success)
             .is_none());
         assert!(cache
             .with_codex_oauth("account-1", |quota| quota.success)
