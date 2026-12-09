@@ -625,7 +625,10 @@ fn read_existing_plaintext_byok(byok_path: &Path) -> Option<GrokDesktopByokConfi
         .map(|cfg| cfg.normalized())
 }
 
-fn read_backup_item_table(db_path: &Path, timeout: Duration) -> Result<Map<String, Value>, AppError> {
+fn read_backup_item_table(
+    db_path: &Path,
+    timeout: Duration,
+) -> Result<Map<String, Value>, AppError> {
     let mut item_table = Map::new();
     let conn = Connection::open_with_flags(
         db_path,
@@ -902,11 +905,7 @@ fn write_live_byok_inner(
     Ok(())
 }
 
-fn disable_all_byok_inner(
-    byok_path: &Path,
-    db_path: &Path,
-    running: bool,
-) -> Result<(), AppError> {
+fn disable_all_byok_inner(byok_path: &Path, db_path: &Path, running: bool) -> Result<(), AppError> {
     let can_disable_file = can_disable_byok_file_without_db(byok_path);
     if running && !can_disable_file {
         return Err(desktop_running_error());
@@ -1305,7 +1304,10 @@ mod tests {
         assert!(backup_path.is_file());
         let backup_json: Value =
             serde_json::from_str(&std::fs::read_to_string(&backup_path).unwrap()).unwrap();
-        assert!(backup_json["byokJson"].as_str().unwrap().contains("user-google-key"));
+        assert!(backup_json["byokJson"]
+            .as_str()
+            .unwrap()
+            .contains("user-google-key"));
         assert_eq!(
             backup_json["itemTable"]["secret://cursorAuth/openAIKey"],
             "old-encrypted-blob"
@@ -1668,14 +1670,17 @@ mod tests {
             );
             custom.category = Some("custom".into());
             if let Some(fmt) = api_format {
-                custom.meta.get_or_insert_with(Default::default).api_format =
-                    Some(fmt.to_string());
+                custom.meta.get_or_insert_with(Default::default).api_format = Some(fmt.to_string());
             }
             custom
         };
 
         for (model, base_url, api_format) in [
-            ("claude-sonnet-4-6", "https://relay.test/v1", Some("anthropic")),
+            (
+                "claude-sonnet-4-6",
+                "https://relay.test/v1",
+                Some("anthropic"),
+            ),
             ("gemini-2.5-pro", "https://relay.test/v1", None),
             ("anthropic/claude-sonnet-4-6", "https://relay.test/v1", None),
             ("google/gemini-2.5-pro", "https://relay.test/v1", None),

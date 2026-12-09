@@ -362,13 +362,11 @@ pub async fn switch_provider(
         let mut result =
             switch_provider_internal(state.inner(), app_type, &id).map_err(|e| e.to_string())?;
         if let Some(target) = desktop_target.as_ref() {
-            if let Err(err) =
-                crate::services::grokbuild_desktop_account::apply_provider_desktop_ex(
-                    target,
-                    &handle.state::<GrokBuildDesktopAccountState>().0,
-                    true,
-                )
-            {
+            if let Err(err) = crate::services::grokbuild_desktop_account::apply_provider_desktop_ex(
+                target,
+                &handle.state::<GrokBuildDesktopAccountState>().0,
+                true,
+            ) {
                 let code =
                     crate::services::grokbuild_desktop_account::desktop_sync_warning_code(&err);
                 log::warn!("切换供应商后同步 Grok Build Desktop 失败（CLI 已切换）: {err}");

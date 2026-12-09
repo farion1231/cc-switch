@@ -35,8 +35,8 @@ pub fn get_grok_config_path() -> PathBuf {
 /// Grok Build 配置状态：CLI `config.toml` 或 Desktop 数据目录任一存在即视为已配置。
 pub fn config_status() -> crate::config::ConfigStatus {
     let dir = get_grok_config_dir();
-    let exists = get_grok_config_path().exists()
-        || crate::grok_desktop::grok_build_desktop_dir().is_dir();
+    let exists =
+        get_grok_config_path().exists() || crate::grok_desktop::grok_build_desktop_dir().is_dir();
     crate::config::ConfigStatus {
         exists,
         path: dir.to_string_lossy().into_owned(),

@@ -3934,13 +3934,11 @@ fn handle_provider_click(
             !(crate::mode::current::is_proxy(app_type) && provider.has_official_category());
         crate::services::ProviderService::switch(state, app_type.clone(), provider_id)?;
         if should_apply_desktop {
-            if let Err(err) =
-                crate::services::grokbuild_desktop_account::apply_provider_desktop_ex(
-                    &provider,
-                    &desktop_accounts.0,
-                    true,
-                )
-            {
+            if let Err(err) = crate::services::grokbuild_desktop_account::apply_provider_desktop_ex(
+                &provider,
+                &desktop_accounts.0,
+                true,
+            ) {
                 log::warn!("托盘切换后同步 Grok Build Desktop 失败（CLI 已切换）: {err}");
             }
         }

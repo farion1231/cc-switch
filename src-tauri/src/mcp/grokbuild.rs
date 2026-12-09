@@ -301,15 +301,11 @@ fn read_managed_mcp_ids(registry_path: &Path) -> Result<BTreeSet<String>, AppErr
     if trimmed.is_empty() {
         return Ok(BTreeSet::new());
     }
-    serde_json::from_str::<BTreeSet<String>>(trimmed).map_err(|e| {
-        AppError::McpValidation(format!("解析 {} 失败: {e}", registry_path.display()))
-    })
+    serde_json::from_str::<BTreeSet<String>>(trimmed)
+        .map_err(|e| AppError::McpValidation(format!("解析 {} 失败: {e}", registry_path.display())))
 }
 
-fn write_managed_mcp_ids(
-    registry_path: &Path,
-    ids: &BTreeSet<String>,
-) -> Result<(), AppError> {
+fn write_managed_mcp_ids(registry_path: &Path, ids: &BTreeSet<String>) -> Result<(), AppError> {
     let mut bytes = serde_json::to_vec_pretty(ids).map_err(|e| {
         AppError::McpValidation(format!("序列化 {} 失败: {e}", registry_path.display()))
     })?;
@@ -633,10 +629,7 @@ http_headers = { Authorization = "Bearer token" }
         remove_server_from_cursor_mcp_with_registry(&path, &registry_path, "keep").unwrap();
         let after_unmanaged_rm: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(
-            after_unmanaged_rm["mcpServers"]["keep"]["command"],
-            "echo"
-        );
+        assert_eq!(after_unmanaged_rm["mcpServers"]["keep"]["command"], "echo");
 
         // Removing a managed server removes it from mcp.json and the managed registry
         remove_server_from_cursor_mcp_with_registry(&path, &registry_path, "my-stdio").unwrap();
