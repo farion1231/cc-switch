@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { MatrixSearch } from "@/components/mcp/AppMatrix";
 import { CHECKBOX_CLASS, V7Dialog } from "@/components/mcp/formBits";
 import { APP_IDS_WITH } from "@/config/appSpecs";
-import { useScanUnmanagedSkills } from "@/hooks/useSkills";
+import { useScanUnbundledSkills } from "@/hooks/useSkills";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
 /** Pi 与 Oh My Pi 的启用状态由各自原生 skills 目录里有没有这个目录决定，导入时不勾选 */
@@ -47,28 +47,24 @@ export function SkillImportDialog({
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(skills.map((skill) => skill.directory)),
   );
-  const filteredScan = useScanUnmanagedSkills({
-    enabled: excludeBundledHermes,
-    excludeBundledHermes: true,
-  });
-  const candidates = excludeBundledHermes ? (filteredScan.data ?? []) : skills;
+  const filteredScan = useScanUnbundledSkills(excludeBundledHermes);
+  const filterReady =
+    filteredScan.isSuccess && filteredScan.fetchStatus === "idle";
+  const candidates = excludeBundledHermes
+    ? filterReady
+      ? filteredScan.data
+      : []
+    : skills;
   const selectedSkills = candidates.filter((skill) =>
     selected.has(skill.directory),
   );
   const appChoices = IMPORT_APP_IDS.filter((app) =>
     visibleAppIds.includes(app),
   );
-  // 默认勾「发现于」里出现过的应用
-  const defaultApps = useMemo(() => {
-    const set = new Set<AppId>();
-    for (const skill of skills) {
-      for (const found of skill.foundIn) {
-        if (isAppId(found) && !NATIVE_DIR_APPS.includes(found)) set.add(found);
-      }
-    }
-    return set;
-  }, [skills]);
-  const [apps, setApps] = useState<Set<AppId>>(() => new Set(defaultApps));
+  const defaultApps = new Set(candidates.flatMap((skill) => skill.foundIn));
+  const [appOverrides, setAppOverrides] = useState<Map<AppId, boolean>>(
+    () => new Map(),
+  );
 
   const foundLabel = (found: string) => {
     if (isAppId(found)) return APP_DISPLAY_NAME[found];
@@ -95,14 +91,8 @@ export function SkillImportDialog({
     });
 
   const submit = () => {
-    // 默认勾的应用只给在那里发现过的 Skill；另外勾的应用给全部
-    const extra = [...apps].filter((app) => !defaultApps.has(app));
     onImport(
       selectedSkills.map((skill) => {
-        const chosen = new Set<AppId>(extra);
-        for (const found of skill.foundIn) {
-          if (isAppId(found) && apps.has(found)) chosen.add(found);
-        }
         return {
           directory: skill.directory,
           // 按导入清单逐个取，免得新应用漏写（ZCode 曾在这里被漏掉，勾了也不生效）
@@ -110,7 +100,11 @@ export function SkillImportDialog({
             openclaw: false,
             pi: false,
             ...Object.fromEntries(
-              IMPORT_APP_IDS.map((app) => [app, chosen.has(app)]),
+              // 手动选择应用于所有导入项，默认值按每个 Skill 的来源决定。
+              IMPORT_APP_IDS.map((app) => [
+                app,
+                appOverrides.get(app) ?? skill.foundIn.includes(app),
+              ]),
             ),
           } as ImportSkillSelection["apps"],
         };
@@ -194,9 +188,9 @@ export function SkillImportDialog({
           candidates.length === 0 &&
           !filteredScan.isError && (
             <li className="px-3.5 py-2 text-caption text-fg-2" role="status">
-              {filteredScan.isPending
-                ? t("common.loading")
-                : t("skillsPage.import.noUnbundledSkills")}
+              {filterReady
+                ? t("skillsPage.import.noUnbundledSkills")
+                : t("common.loading")}
             </li>
           )}
         {visible.map((skill, index) => {
@@ -265,15 +259,12 @@ export function SkillImportDialog({
               <input
                 type="checkbox"
                 className={CHECKBOX_CLASS}
-                checked={apps.has(app)}
-                onChange={(event) =>
-                  setApps((prev) => {
-                    const next = new Set(prev);
-                    if (event.target.checked) next.add(app);
-                    else next.delete(app);
-                    return next;
-                  })
-                }
+                checked={appOverrides.get(app) ?? defaultApps.has(app)}
+                disabled={isImporting || (excludeBundledHermes && !filterReady)}
+                onChange={(event) => {
+                  const { checked } = event.currentTarget;
+                  setAppOverrides((prev) => new Map(prev).set(app, checked));
+                }}
               />
               <AppGlyph app={app} size={16} badgeClassName="bg-surface" />
               <span className="truncate">{APP_DISPLAY_NAME[app]}</span>
@@ -296,11 +287,7 @@ export function SkillImportDialog({
           type="button"
           variant="solid"
           size="regular"
-          disabled={
-            selectedSkills.length === 0 ||
-            isImporting ||
-            (excludeBundledHermes && filteredScan.isError)
-          }
+          disabled={selectedSkills.length === 0 || isImporting}
           onClick={submit}
         >
           {t("skillsPage.import.submit", { count: selectedSkills.length })}

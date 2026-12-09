@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import i18n from "i18next";
 import en from "@/i18n/locales/en.json";
@@ -20,7 +21,6 @@ const m = vi.hoisted(() => ({
   reposMounted: vi.fn(),
   scanUnmanaged: vi.fn(),
   unmanaged: [] as UnmanagedSkill[],
-  filteredUnmanaged: [] as UnmanagedSkill[],
   toggle: vi.fn(),
   bulkToggle: vi.fn(),
   uninstall: vi.fn(),
@@ -63,7 +63,7 @@ vi.mock("@/components/skills/SkillsStorageSheet", () => ({
     open ? <div data-testid="storage-sheet" /> : null,
 }));
 
-vi.mock("@/hooks/useSkills", () => ({
+vi.mock("@/hooks/useSkills", async (importOriginal) => ({
   useInstalledSkills: () => ({
     data: m.installed,
     isLoading: false,
@@ -90,10 +90,13 @@ vi.mock("@/hooks/useSkills", () => ({
     isPending: false,
   }),
   useUninstallSkill: () => ({ mutateAsync: m.uninstall, isPending: false }),
-  useScanUnmanagedSkills: (options?: { excludeBundledHermes?: boolean }) => ({
-    data: options?.excludeBundledHermes ? m.filteredUnmanaged : m.unmanaged,
+  useScanUnmanagedSkills: () => ({
+    data: m.unmanaged,
     refetch: m.scanUnmanaged,
   }),
+  useScanUnbundledSkills: (
+    await importOriginal<typeof import("@/hooks/useSkills")>()
+  ).useScanUnbundledSkills,
   useImportSkillsFromApps: () => ({
     mutateAsync: m.importSkills,
     isPending: false,
@@ -170,7 +173,16 @@ const makeSkill = (overrides: Overrides = {}): InstalledSkill => {
 
 const renderPanel = (
   props: React.ComponentProps<typeof UnifiedSkillsPanel> = {},
-) => render(<UnifiedSkillsPanel {...props} />);
+) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <UnifiedSkillsPanel {...props} />
+    </QueryClientProvider>,
+  );
+};
 
 const columns = () =>
   screen.getAllByRole("button", { name: /appMatrix.columnAria/ });
@@ -182,6 +194,8 @@ async function openMenu(trigger: string, item: string) {
 }
 
 describe("UnifiedSkillsPanel", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(() => {
     m.discoverableMounted.mockReset();
     m.reposMounted.mockReset();
@@ -199,7 +213,6 @@ describe("UnifiedSkillsPanel", () => {
         path: "/tmp/shared-skill",
       },
     ];
-    m.filteredUnmanaged = [];
     m.scanUnmanaged
       .mockReset()
       .mockImplementation(async () => ({ data: m.unmanaged }));
@@ -1023,7 +1036,8 @@ describe("UnifiedSkillsPanel", () => {
 
   it("excludes bundled Hermes skills from select all and import, and can show them again", async () => {
     m.installed = [makeSkill()];
-    m.filteredUnmanaged = [...m.unmanaged];
+    m.visibleApps.push("hermes");
+    vi.spyOn(skillsApi, "scanUnmanaged").mockResolvedValue([...m.unmanaged]);
     m.unmanaged.push({
       directory: "bundled",
       name: "Bundled Hermes skill",
@@ -1038,9 +1052,14 @@ describe("UnifiedSkillsPanel", () => {
     const filter = dialog.getByRole("checkbox", {
       name: "skillsPage.import.excludeBundledHermes",
     });
+    const hermes = dialog.getByRole("checkbox", { name: "Hermes" });
     expect(dialog.getByText("Bundled Hermes skill")).toBeInTheDocument();
+    expect(hermes).toBeChecked();
     await userEvent.click(filter);
+    await dialog.findByText("Shared Skill");
     expect(dialog.queryByText("Bundled Hermes skill")).not.toBeInTheDocument();
+    expect(hermes).not.toBeChecked();
+    await userEvent.click(hermes);
     await userEvent.click(filter);
     expect(dialog.getByText("Bundled Hermes skill")).toBeInTheDocument();
     await userEvent.click(filter);
@@ -1057,7 +1076,80 @@ describe("UnifiedSkillsPanel", () => {
       dialog.getByRole("button", { name: "skillsPage.import.submit" }),
     );
     expect(m.importSkills).toHaveBeenCalledWith([
-      expect.objectContaining({ directory: "shared-skill" }),
+      expect.objectContaining({
+        directory: "shared-skill",
+        apps: expect.objectContaining({ claude: true, hermes: true }),
+      }),
+    ]);
+  });
+
+  it("rescans filtered candidates on reopen and blocks import until the scan completes", async () => {
+    m.installed = [makeSkill()];
+    const bundled = {
+      directory: "bundled",
+      name: "Bundled Hermes skill",
+      foundIn: ["hermes"],
+      path: "/tmp/hermes/skills/creative/bundled",
+    };
+    const [previous] = m.unmanaged;
+    const current = {
+      ...previous,
+      directory: "current-skill",
+      name: "Current Skill",
+      path: "/tmp/current-skill",
+    };
+    let finishScan!: (skills: UnmanagedSkill[]) => void;
+    const scan = vi
+      .spyOn(skillsApi, "scanUnmanaged")
+      .mockResolvedValueOnce([previous])
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishScan = resolve;
+          }),
+      );
+    m.unmanaged = [bundled, previous];
+    renderPanel();
+
+    const openImport = async () => {
+      await userEvent.click(
+        screen.getByRole("button", { name: "skillsPage.banner.reviewImport" }),
+      );
+      return within(await screen.findByRole("dialog"));
+    };
+    const enableFilter = (dialog: ReturnType<typeof within>) =>
+      userEvent.click(
+        dialog.getByRole("checkbox", {
+          name: "skillsPage.import.excludeBundledHermes",
+        }),
+      );
+    let dialog = await openImport();
+    await enableFilter(dialog);
+    await dialog.findByText("Shared Skill");
+    expect(scan).toHaveBeenCalledTimes(1);
+    await userEvent.click(
+      dialog.getByRole("button", { name: "common.cancel" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    m.unmanaged = [bundled, current];
+    dialog = await openImport();
+    expect(dialog.getByText("Current Skill")).toBeInTheDocument();
+    await enableFilter(dialog);
+    expect(scan).toHaveBeenCalledTimes(2);
+    const submit = dialog.getByRole("button", {
+      name: "skillsPage.import.submit",
+    });
+    expect(submit).toBeDisabled();
+    expect(dialog.queryByText("Shared Skill")).not.toBeInTheDocument();
+    await act(async () => finishScan([current]));
+    await dialog.findByText("Current Skill");
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+    expect(m.importSkills).toHaveBeenCalledWith([
+      expect.objectContaining({ directory: "current-skill" }),
     ]);
   });
 

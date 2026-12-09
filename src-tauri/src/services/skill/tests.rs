@@ -1589,9 +1589,9 @@ fn hermes_bundled_filter_uses_manifest_names_and_imports_other_sources() {
     let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
     let db = Arc::new(Database::memory().unwrap());
     let hermes = SkillService::get_app_skills_dir(&AppType::Hermes).unwrap();
-    write_skill(&hermes.join("legacy-dir"), "legacy");
-    write_skill(&hermes.join("shared-dir"), "shipped");
-    write_skill(&hermes.join("personal"), "personal");
+    write_skill(&hermes.join("creative/legacy-dir"), "legacy");
+    write_skill(&hermes.join("software-development/shared-dir"), "shipped");
+    write_skill(&hermes.join("research/custom/personal"), "personal");
     write_skill(&temp.path().join(".agents/skills/shared-dir"), "user-copy");
     let scan = || SkillService::scan_unmanaged_for_import(&db, true).unwrap();
     assert!(scan().iter().any(|skill| skill.name == "legacy"));
@@ -1615,17 +1615,63 @@ fn hermes_bundled_filter_uses_manifest_names_and_imports_other_sources() {
     assert_eq!(shared.name, "user-copy");
     assert_eq!(shared.found_in, ["agents"]);
 
-    let imports = ["legacy-dir", "shared-dir"].map(|directory| ImportSkillSelection {
+    let imports = ["legacy-dir", "shared-dir", "personal"].map(|directory| ImportSkillSelection {
         directory: directory.into(),
         apps: SkillApps::only(&AppType::Claude),
     });
     let imported = SkillService::import_from_apps_filtered(&db, imports.into(), true).unwrap();
-    assert_eq!(imported.len(), 1);
+    assert_eq!(imported.len(), 2);
     assert_eq!(imported[0].name, "user-copy");
+    assert_eq!(imported[1].name, "personal");
+    assert!(SkillService::get_installed_skill_dir("personal")
+        .unwrap()
+        .join("SKILL.md")
+        .is_file());
     assert!(!SkillService::get_ssot_dir()
         .unwrap()
         .join("legacy-dir")
         .exists());
+}
+
+#[test]
+#[serial_test::serial]
+fn hermes_categorized_skill_links_can_be_imported_without_a_flat_duplicate() {
+    let temp = tempdir().unwrap();
+    let home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&home, SkillStorageLocation::CcSwitch);
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let hermes = SkillService::get_app_skills_dir(&AppType::Hermes).unwrap();
+    let linked = hermes.join("research/linked-skill");
+    let source = temp.path().join("source");
+    write_skill(&source, "linked-skill");
+    fs::create_dir_all(linked.parent().unwrap()).unwrap();
+    SkillService::create_symlink(&source, &linked).unwrap();
+
+    let scanned = SkillService::scan_unmanaged(&db).unwrap();
+    let skill = scanned
+        .iter()
+        .find(|skill| skill.directory == "linked-skill")
+        .unwrap();
+    assert_eq!(skill.found_in, ["hermes"]);
+    assert_eq!(Path::new(&skill.path), linked);
+
+    let imported = SkillService::import_from_apps(
+        &db,
+        vec![ImportSkillSelection {
+            directory: skill.directory.clone(),
+            apps: SkillApps::only(&AppType::Hermes),
+        }],
+    )
+    .unwrap();
+    assert!(imported[0].apps.hermes);
+    let managed = SkillService::get_installed_skill_dir("linked-skill").unwrap();
+    assert_eq!(
+        fs::read(managed.join("SKILL.md")).unwrap(),
+        fs::read(source.join("SKILL.md")).unwrap()
+    );
+    assert!(!hermes.join("linked-skill").exists());
+    assert!(SkillService::paths_alias(&linked, &source));
 }
 
 #[test]

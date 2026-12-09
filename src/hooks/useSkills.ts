@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useId } from "react";
 import {
   useIsFetching,
   useIsMutating,
@@ -414,19 +414,25 @@ export function useBulkToggleSkillApp() {
  * - 默认 enabled: false：仅订阅共享缓存（如顶栏「导入」按钮的绿点提示），
  *   不主动触发扫描。两者共用同一 queryKey，面板扫描完成后绿点会自动亮起。
  */
-export function useScanUnmanagedSkills(options?: {
-  enabled?: boolean;
-  excludeBundledHermes?: boolean;
-}) {
-  const excludeBundledHermes = options?.excludeBundledHermes ?? false;
+export function useScanUnmanagedSkills(options?: { enabled?: boolean }) {
   return useQuery({
-    queryKey: excludeBundledHermes
-      ? ["skills", "unmanaged", "exclude-bundled-hermes"]
-      : ["skills", "unmanaged"],
-    queryFn: () => skillsApi.scanUnmanaged(excludeBundledHermes),
+    queryKey: ["skills", "unmanaged"],
+    queryFn: () => skillsApi.scanUnmanaged(false),
     enabled: options?.enabled ?? false,
     staleTime: 30 * 1000,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useScanUnbundledSkills(enabled: boolean) {
+  const dialogId = useId();
+  // Each opening starts with a new disk scan when the filter is first enabled.
+  return useQuery({
+    queryKey: ["skills", "unmanaged", "exclude-bundled-hermes", dialogId],
+    queryFn: () => skillsApi.scanUnmanaged(true),
+    enabled,
+    staleTime: 30 * 1000,
+    gcTime: 0,
   });
 }
 
