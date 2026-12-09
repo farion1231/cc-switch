@@ -305,7 +305,7 @@
         "maxOutputTokens": "Max output",
         "limitsHelp": "agy only knows the context window of Gemini, GPT and Claude models. Other models (such as DeepSeek, Kimi or Qwen) need a context window, or every agy turn fails; with a context window alone they get 4096 output tokens. Set the context window together with the output limit, at least twice as large. Picking a model from the list fills these from models.dev.",
         "effortVariants": "Reasoning Levels",
-        "effortVariantsHelp": "The levels you pick become thinking options you can switch between in agy's model menu. They only take effect in Routing or Aggregation mode, not yet when connecting directly. Picking a model from the list fills them in.",
+        "effortVariantsHelp": "The levels you pick become thinking options you can switch between in agy's model menu. They take effect in Routing and Aggregation mode. When connecting directly, only Gemini 4 (Argon, Carbon, Hydrogen, Neon) supports them: xhigh only for Hydrogen and Neon on the Gemini native protocol, and max not at all. Picking a model from the list fills them in.",
         "imageInput": "Supports image input",
         "imageInputHelp": "agy only lets models whose ID contains gemini, claude or gpt read images; other models fail with \"not supported by the current model\". Turn this on if the upstream model can see images. It is turned on from models.dev when you pick a model from the list.",
         "imageInputGenaiOnly": "With the OpenAI-compatible protocol agy does not send images upstream, so this switch only works with the Gemini native protocol.",
@@ -1031,7 +1031,7 @@
     "codexAuth": "Codex App Enhancements",
     "codexQuotaProtection": {
       "title": "Official quota protection",
-      "help": "Pause new official requests when either usage threshold is reached; third-party models remain available. Covers Codex official requests through CC Switch local routing only. Usage is read from the quota information official responses already carry, so normal use adds no extra requests; only the first request, or one after about 5 idle minutes, triggers a separate quota lookup. When usage can't be determined (network problems, expired login, and so on) requests go through as usual instead of being blocked. Requests already admitted and other apps can still push usage past a threshold; while paused, ordinary-quota exhaustion won't activate Luna Reserve.",
+      "help": "Pause new official requests when either usage threshold is reached; third-party models remain available. Covers Codex official requests through CC Switch local routing only. Usage is read from the quota information official responses already carry, so normal use adds no extra requests; only the first request, or one after about 5 idle minutes, triggers a separate quota lookup. If a lookup fails (network problems, for example) and the last known usage had already reached a threshold, requests stay paused until the window resets or a lookup succeeds; with no known usage or an expired login, requests go through as usual. Requests already admitted and other apps can still push usage past a threshold; while paused, ordinary-quota exhaustion won't activate Luna Reserve.",
       "thresholds": "Usage cutoffs for official requests",
       "fiveHour": "5-hour usage (%)",
       "weekly": "Weekly usage (%)",
@@ -1099,6 +1099,7 @@
           "kitty": "Kitty",
           "ghostty": "Ghostty",
           "otty": "Otty",
+          "oxideterm": "OxideTerm",
           "wezterm": "WezTerm",
           "kaku": "Kaku",
           "warp": "Warp"
@@ -1290,7 +1291,11 @@
       "about": "About"
     },
     "appConfig": {
-      "configDir": "Config directory"
+      "configDir": "Config directory",
+      "quickJump": "Quick jump",
+      "unsavedChanges": "Unsaved changes",
+      "scrollUp": "Scroll apps up",
+      "scrollDown": "Scroll apps down"
     },
     "routing": {
       "service": "Service"
@@ -2391,6 +2396,11 @@
     "tierDefaultOff": "Default (off)",
     "tierEnabled": "Enabled",
     "tierDisabled": "Disabled",
+    "catalogToolModeLabel": "Tool mode",
+    "catalogToolModeHint": "Pick Code Mode when you have more MCP tools than the upstream allows: only a few tools are sent, and the model calls the rest by writing code. Pick Direct when the upstream doesn't support custom tools.",
+    "toolModeDefault": "Default",
+    "toolModeDirect": "Direct",
+    "toolModeCode": "Code Mode",
     "modelListHint": "Restart Codex after changes.",
     "modelListDefaultHelp": "These models appear in Codex's /model menu; the first row is the default model. Rows named after an official GPT model use the official entry, so their display name, window and reasoning levels are ignored.",
     "addCatalogModel": "Add manually",
@@ -4587,7 +4597,7 @@
     "visibleHelp": "When off, the app no longer appears in the sidebar, the tray menu, the MCP / Skills app columns, or the app pickers on Prompts and Sessions. It is only hidden: its providers, MCP servers and other settings stay, and its own config files are left untouched.",
     "desktopHelp": "Claude Desktop is a desktop app and can't be installed or upgraded here; CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.workbuddy/models.json).",
-    "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar.",
+    "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity CLI row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Not supported on this system",
     "desktopConnected": "Connected",
@@ -4683,7 +4693,9 @@
       "officialLoginPaused": "Codex official login is paused",
       "officialLoginPausedBody": "Official models can't be used, and your existing threads under Projects in the Codex sidebar are hidden for now. Once the official quota is back, click “Resume official login”, then fully quit and reopen Codex.",
       "resumeOfficialLogin": "Resume official login",
-      "attachFailed": "{{mode}} couldn't reconnect last time, so {{app}} went back to direct."
+      "attachFailed": "{{mode}} couldn't reconnect last time, so {{app}} went back to direct.",
+      "agyAdminGateway": "A system-wide Antigravity config overrides CC Switch's settings.",
+      "agyAdminGatewayBody": "{{path}} has a gateway turned on. Antigravity uses the URL, key, models and other settings in that file first, so switching providers here or going back to Google sign-in may have no effect. CC Switch won't change the file. If your company deployed it, contact your administrator. If you added it yourself, rename or delete it (requires administrator rights), then restart Antigravity."
     },
     "toast": {
       "enteredRoute": "{{app}} is now routing → {{provider}}.",
@@ -5393,7 +5405,7 @@
       "copilotHelp": "Used by GitHub Copilot presets in Claude Code, Claude Desktop and Codex, and by Copilot CLI's official-login binding. Providers without a chosen account use the Default one.",
       "chatgptHelp": "Used by ChatGPT presets in Claude Code and Claude Desktop, and by Codex's official-login binding. Providers without a chosen account use the Default one.",
       "xaiHelp": "Used by xAI presets in Claude Code, Claude Desktop and Codex, and by Grok Build's official-login binding. Providers without a chosen account use the Default one.",
-      "agyHelp": "The shared official sign-in for Antigravity Desktop and CLI (agy). Only one account can be signed in at a time. Switch writes the selected account and clears stale desktop scope state so reopening Antigravity uses it. Add account fetches a sign-in link via agy for you to authorize in your browser (older agy versions fall back to a terminal; if agy isn't installed but the Desktop app is, it opens the Desktop for you to sign in there). Quota is queried via agy's own /usage only when manually refreshed, so only the currently signed-in account can be checked; other accounts show the last cached quota.",
+      "agyHelp": "The shared official sign-in for Antigravity Desktop and CLI (agy). Only one account can be signed in at a time. Switch writes the selected account and clears stale desktop scope state so reopening Antigravity uses it. Add account fetches a sign-in link via agy for you to authorize in your browser (older agy versions fall back to a terminal; if agy isn't installed but the Desktop app is, it opens the Desktop for you to sign in there). Quota is queried via agy's own /usage, so only the currently signed-in account can be checked; other accounts show the last cached quota.",
       "codebuddyHelp": "The official sign-in for CodeBuddy (both the China and international sites). To switch accounts, choose \"Switch CodeBuddy to this account\" in the account's … menu, or add the \"CodeBuddy Official Sign-in\" card linked to it in the provider list. \"Add account\" opens a terminal running codebuddy and adds the account here once you finish; if CodeBuddy is already signed in, it's signed out for now and can be restored if you give up. CodeBuddy refreshes its own tokens.",
       "workbuddyHelp": "The official sign-in of the WorkBuddy desktop app. CC Switch can't sign in to WorkBuddy for you; it can only save the account WorkBuddy is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch WorkBuddy to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",

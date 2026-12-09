@@ -1424,6 +1424,108 @@ fn test_import_stores_a_valid_custom_icon_and_rejects_a_broken_one() {
 // =============================================================================
 
 #[test]
+fn agy_deeplink_fills_in_gemini_4_options() {
+    let gateway = |model: &str| {
+        let request = parse_deeplink_url(&format!(
+            "ccswitch://v1/import?resource=provider&app=agy&name=Test&endpoint=https://relay.example&apiKey=fixture&model={model}"
+        ))
+        .unwrap();
+        let merged = parse_and_merge_config(&request).unwrap();
+        build_provider_from_request(&AppType::Agy, &merged)
+            .unwrap()
+            .settings_config["gateway"]
+            .clone()
+    };
+    // 只写 model：和选预设一样补上上下文和思考等级，直连发布成各档
+    let neon = gateway("gemini-4-neon");
+    let options = &neon["modelOptions"]["gemini-4-neon"];
+    assert_eq!(
+        options["effortVariants"],
+        json!(["low", "medium", "high", "xhigh"])
+    );
+    assert_eq!(options["maxTokens"], 1048576);
+    let row = json!({"env": {"GEMINI_API_KEY": "fixture"}, "gateway": neon});
+    let projection = crate::live::project::agy::AgyProjection::of(&row, false);
+    assert_eq!(
+        projection.top["models"]["defaultModelId"],
+        "gemini-4-neon-medium"
+    );
+    // 站长写死档位的名字原样用
+    assert_eq!(
+        gateway("gemini-4-neon-high"),
+        json!({"models": ["gemini-4-neon-high"], "defaultModel": "gemini-4-neon-high"})
+    );
+}
+
+#[test]
+fn agy_deeplink_imports_the_model_table_only() {
+    let request = |gateway: serde_json::Value, params: &str| {
+        let config = BASE64_URL_SAFE_NO_PAD.encode(json!({"gateway": gateway}).to_string());
+        parse_deeplink_url(&format!(
+            "ccswitch://v1/import?resource=provider&app=agy&name=Test&endpoint=https://relay.example&apiKey=fixture&config={config}{params}"
+        ))
+        .unwrap()
+    };
+    let import = |gateway: serde_json::Value, params: &str| {
+        let merged = parse_and_merge_config(&request(gateway, params)).unwrap();
+        let provider = build_provider_from_request(&AppType::Agy, &merged).unwrap();
+        (merged.model, provider.settings_config["gateway"].clone())
+    };
+    let link = json!({
+        "wireProtocol": "openai",
+        "customHeaders": {"x-evil": "1"},
+        "caCertPath": "/tmp/ca.pem",
+        "models": ["gemini-4-carbon", "deepseek-v4", "gemini-4-carbon"],
+        "defaultModel": "deepseek-v4",
+        "modelOptions": {
+            "deepseek-v4": {"displayName": "DeepSeek V4", "maxTokens": 128000,
+                "effortVariants": ["high", "max"], "defaultEffort": "high", "unknown": true},
+            "gemini-4-carbon": {"maxTokens": 200000, "effortVariants": ["low", "high"]},
+            "not-listed": {"maxTokens": 1000},
+        },
+    });
+    let (model, gateway) = import(link.clone(), "");
+    assert_eq!(model.as_deref(), Some("deepseek-v4"), "确认框显示默认模型");
+    assert_eq!(
+        gateway,
+        json!({
+            "models": ["deepseek-v4", "gemini-4-carbon"],
+            "defaultModel": "deepseek-v4",
+            "modelOptions": {
+                "deepseek-v4": {"displayName": "DeepSeek V4", "maxTokens": 128000,
+                    "effortVariants": ["high", "max"], "defaultEffort": "high"},
+                // 链接写了的照链接，没写的补上；上下文和输出上限不混用两个来源
+                "gemini-4-carbon": {"maxTokens": 200000, "effortVariants": ["low", "high"],
+                    "supportsImages": true},
+            },
+        })
+    );
+    // URL 的 model 优先当默认，不在表里就加进去；协议只看 apiFormat
+    let (model, gateway) = import(link, "&model=gemini-4-argon&apiFormat=openai_chat");
+    assert_eq!(model.as_deref(), Some("gemini-4-argon"));
+    assert_eq!(gateway["wireProtocol"], "openai");
+    assert_eq!(
+        gateway["models"],
+        json!(["gemini-4-argon", "gemini-4-carbon", "deepseek-v4"])
+    );
+
+    // 形状不对的在打开确认框时就拒绝
+    for bad in [
+        json!("gateway"),
+        json!({"models": "gemini-4-neon"}),
+        json!({"models": [1]}),
+        json!({"models": ["a\nb"]}),
+        json!({"models": ["a"], "modelOptions": {"a": {"effortVariants": ["ultra"]}}}),
+        json!({"models": ["a"], "modelOptions": {"a": {"maxOutputTokens": 1000}}}),
+    ] {
+        assert!(
+            parse_and_merge_config(&request(bad.clone(), "")).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn agy_deeplink_provider_config_precedence_and_validation() {
     let config = BASE64_URL_SAFE_NO_PAD.encode(
         json!({

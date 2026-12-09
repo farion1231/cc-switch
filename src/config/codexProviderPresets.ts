@@ -517,7 +517,7 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     config: generateThirdPartyConfig(
       "packycode",
       "https://www.packyapi.ai/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://www.packyapi.ai/v1",
@@ -536,8 +536,8 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     category: "third_party",
     auth: generateThirdPartyAuth(""),
     config: `model_provider = "custom"
-model = "gpt-6.1-sol"
-review_model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
+review_model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 
 [model_providers.custom]
@@ -559,7 +559,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "aicodemirror",
       "https://api.aicodemirror.ai/api/codex/backend-api/codex",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://api.aicodemirror.ai/api/codex/backend-api/codex",
@@ -578,7 +578,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "patewayai",
       "https://api.pateway.ai/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.pateway.ai/v1"],
     isPartner: true,
@@ -594,11 +594,11 @@ requires_openai_auth = true`,
     auth: generateThirdPartyAuth(""),
     // 官方 Codex 文档（docs.modelflare.dev/guides/clients/codex，2026-10-15
     // 核对）：base 为 /v1、wire_api = "responses"、默认 gpt-5.6-sol；
-    // 目录（modelflare.dev/api/pricing，2026-10-24）已有 gpt-6.1-sol，默认随之上调
+    // 目录（modelflare.dev/api/pricing，2026-12-07）已有 gpt-6.2-sol，默认随之上调
     config: generateThirdPartyConfig(
       "modelflare",
       "https://modelflare.dev/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://modelflare.dev/v1",
@@ -619,7 +619,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "hao_ai",
       "https://api.hao.ai/v1",
-      "openai/gpt-5.6-sol",
+      "openai/gpt-6.2-sol",
     ),
     isPartner: true,
     partnerPromotionKey: "haoai",
@@ -634,7 +634,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "stringai",
       "https://www.string.ink/v1",
-      "gpt-6-astra",
+      "gpt-6.2-sol",
     ),
     isPartner: true,
     partnerPromotionKey: "stringai",
@@ -650,7 +650,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "fenno",
       "https://api.fenno.ai",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.fenno.ai"],
     isPartner: true,
@@ -666,7 +666,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "runapi",
       "https://runapi.host/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://runapi.host/v1", "https://runapi.co/v1"],
     isPartner: true,
@@ -682,7 +682,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "openmodel",
       "https://api.openmodel.ai/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     isPartner: true,
     partnerPromotionKey: "openmodel",
@@ -697,7 +697,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "grooroute_pro",
       "https://grooroute.pro/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://grooroute.pro/v1",
@@ -717,7 +717,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "buytoken",
       "https://api.buytoken.work/v1",
-      "gpt-5.6-sol",
+      "gpt-6.2-sol",
     ),
     isPartner: true,
     partnerPromotionKey: "buytoken",
@@ -881,8 +881,8 @@ requires_openai_auth = true`,
     category: "third_party",
     auth: generateThirdPartyAuth(""),
     config: `model_provider = "custom"
-model = "gpt-6.1-sol"
-review_model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
+review_model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 
 [model_providers.custom]
@@ -907,8 +907,8 @@ requires_openai_auth = true`,
     category: "third_party",
     auth: generateThirdPartyAuth(""),
     config: `model_provider = "custom"
-model = "gpt-6.1-sol"
-review_model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
+review_model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 model_verbosity = "high"
 
@@ -931,7 +931,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "aigocode",
       "https://api.aigocode.dev",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://api.aigocode.dev",
@@ -952,7 +952,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "qiniu",
       "https://api.qnaigc.com/bypass/openai/v1",
-      "gpt-6-astra",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://api.qnaigc.com/bypass/openai/v1",
@@ -970,7 +970,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "aicoding",
       "https://api.aicoding.inc",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.aicoding.inc"],
     isPartner: true,
@@ -987,7 +987,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "subrouter",
       "https://subrouter.ai/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://subrouter.ai/v1"],
     isPartner: true,
@@ -1000,12 +1000,12 @@ requires_openai_auth = true`,
     apiKeyUrl: "https://open.ospreyai.cn",
     category: "aggregator",
     auth: generateThirdPartyAuth(""),
-    // 目录（open.ospreyai.cn/api/pricing，2026-10-30）有 gpt-6.1-sol，令牌选 GPT 分组；
+    // 目录（open.ospreyai.cn/api/pricing，2026-12-07）有 gpt-6.2-sol，令牌选 GPT 分组；
     // /v1/responses 假 Key 探测 401，未用真 Key 验证
     config: generateThirdPartyConfig(
       "ospreyai",
       "https://open.ospreyai.cn/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     isPartner: true,
     partnerPromotionKey: "ospreyai",
@@ -1020,7 +1020,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "shengsuanyun",
       "https://router.shengsuanyun.com/api/v1",
-      "openai/gpt-6.1-sol",
+      "openai/gpt-6.2-sol",
     ),
     category: "aggregator",
     isPartner: true,
@@ -1036,7 +1036,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "88api",
       "https://api.88api.net/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.88api.net/v1", "https://88api.net/v1"],
     isPartner: true,
@@ -1050,8 +1050,8 @@ requires_openai_auth = true`,
     category: "third_party",
     auth: generateThirdPartyAuth(""),
     config: `model_provider = "custom"
-model = "gpt-6.1-sol"
-review_model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
+review_model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 
 [model_providers.custom]
@@ -1078,7 +1078,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "9527code",
       "https://9527.codes/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://9527.codes/v1",
@@ -1098,7 +1098,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "code0",
       "https://code0.ai/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://code0.ai/v1"],
     icon: "code0",
@@ -1113,7 +1113,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "teamorouter",
       "https://api.teamorouter.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.teamorouter.com/v1"],
     isPartner: true,
@@ -1162,7 +1162,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "claudecn",
       "https://claudecn.top/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     isPartner: true,
     partnerPromotionKey: "claudecn",
@@ -1400,7 +1400,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "a6api",
       "https://api.a6api.vip/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.a6api.vip/v1"],
     isPartner: true,
@@ -1419,7 +1419,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "compshare",
       "https://api.modelverse.cn/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.modelverse.cn/v1"],
     category: "aggregator",
@@ -1440,7 +1440,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "compshare_coding",
       "https://cp.compshare.cn/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://cp.compshare.cn/v1"],
     category: "aggregator",
@@ -1458,7 +1458,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "ccsub",
       "https://www.ccsub.net/v1",
-      "gpt-6-astra",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://www.ccsub.net/v1"],
     isPartner: true,
@@ -1472,7 +1472,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "sssaicode",
       "https://node-hk.sssaicodeapi.com/api/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://node-hk.sssaicodeapi.com/api/v1",
@@ -1494,7 +1494,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "soleapi",
       "https://soleapi.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://soleapi.com/v1"],
     isPartner: true,
@@ -1509,7 +1509,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "micu",
       "https://www.micuapi.ai/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://www.micuapi.ai/v1"],
     category: "third_party",
@@ -1526,7 +1526,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "rightcode",
       "https://www.rightapi.ai/codex/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     category: "third_party",
     isPartner: true,
@@ -1542,7 +1542,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "cubence",
       "https://api.cubence.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://api.cubence.com/v1",
@@ -1564,7 +1564,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "crazyrouter",
       "https://cn.crazyrouter.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://cn.crazyrouter.com/v1"],
     isPartner: true,
@@ -1580,7 +1580,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "dmxapi",
       "https://www.dmxapi.cn/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://www.dmxapi.cn/v1"],
     isPartner: true, // 合作伙伴
@@ -1596,7 +1596,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "xycai",
       "https://apicdn.xycai.us/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://apicdn.xycai.us/v1",
@@ -1617,7 +1617,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "alltokens",
       "https://alltokens.cc/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     isPartner: true,
     partnerPromotionKey: "alltokens",
@@ -1635,7 +1635,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "alltokens_si",
       "https://alltokens.si/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     isPartner: true,
     partnerPromotionKey: "alltokens_si",
@@ -1665,12 +1665,12 @@ requires_openai_auth = true`,
     apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
     category: "aggregator",
     // Sub2API 网关：Key 绑定分组，GPT 要用 OpenAI 分组的 Key（docs.fastaitoken.com/docs/api-manual）；
-    // 模型列表要登录才能看，模型 ID 取自官方文档示例 gpt-6.1-sol，未用真 Key 验证
+    // gpt-6.2-sol 见模型广场接口 /api/v1/model-plaza（2026-12-07），未用真 Key 验证
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
       "fastaitoken",
       "https://www.fastaitoken.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     apiFormat: "openai_responses",
     isPartner: true,
@@ -1688,7 +1688,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "tuzi",
       "https://api.tu-zi.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://api.tu-zi.com/v1",
@@ -1707,7 +1707,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "amux",
       "https://api.amux.ai/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.amux.ai/v1"],
     icon: "amux",
@@ -1761,7 +1761,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "soshow",
       "https://maas.so-show.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     icon: "soshow",
   },
@@ -4001,13 +4001,13 @@ requires_openai_auth = true`,
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
     auth: generateThirdPartyAuth(""),
     // 官方 Codex 接入文档（vercel.com/docs/ai-gateway/coding-agents/openai-codex，
-    // 2026-10-14 核对）：base 为 /codex/v1、wire_api 只能是 responses，默认模型
-    // openai/gpt-6-astra。/codex/v1/models 按 Codex ModelsResponse 返回，其余
+    // 2026-10-14 核对）：base 为 /codex/v1、wire_api 只能是 responses，文档默认
+    // openai/gpt-6-astra，这里和其他中转站统一用 gpt-6.2-sol。/codex/v1/models 按 Codex ModelsResponse 返回，其余
     // 路径落回标准 /v1
     config: generateThirdPartyConfig(
       "vercel",
       "https://ai-gateway.vercel.sh/codex/v1",
-      "openai/gpt-6-astra",
+      "openai/gpt-6.2-sol",
     ),
     endpointCandidates: ["https://ai-gateway.vercel.sh/codex/v1"],
     // 平台目录对全部模型声明 apply_patch_tool_type = freeform（含 Claude），
@@ -4015,23 +4015,24 @@ requires_openai_auth = true`,
     apiFormat: "openai_responses",
     // 窗口、模态、并行工具与档位取 GET https://ai-gateway.vercel.sh/codex/v1/models
     // 同日公开快照：GPT-6 系 272000（/v1/models 写 1050000，但 Codex 面给
-    // 272000，且 272K 以上计费翻倍），Claude 5.5 系 1000000。档位按 Codex 面的
-    // supported_reasoning_levels，GPT-6 Astra / 6.1 Sol 另声明的 ultra（自动
+    // 272000，且 272K 以上计费翻倍；6.2 Sol 的 Codex 面 2026-12-07 给 500000，
+    // 同样因计费取 272000），Claude 5.5 系 1000000。档位按 Codex 面的
+    // supported_reasoning_levels，GPT-6 Astra / 6.2 Sol 另声明的 ultra（自动
     // 分派任务）不放。每档都含 high，与 config 的 model_reasoning_effort =
     // "high" 一致，无需 defaultReasoningLevel。首行 = 默认模型，须与 config 的
     // model 一致
     modelCatalog: modelCatalog([
       {
-        model: "openai/gpt-6-astra",
-        displayName: "GPT-6 Astra",
+        model: "openai/gpt-6.2-sol",
+        displayName: "GPT-6.2 Sol",
         contextWindow: 272000,
         inputModalities: ["text", "image"],
         supportsParallelToolCalls: true,
         reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
       },
       {
-        model: "openai/gpt-6.1-sol",
-        displayName: "GPT-6.1 Sol",
+        model: "openai/gpt-6-astra",
+        displayName: "GPT-6 Astra",
         contextWindow: 272000,
         inputModalities: ["text", "image"],
         supportsParallelToolCalls: true,
@@ -4681,7 +4682,8 @@ requires_openai_auth = true`,
     // Zen 按量网关：GPT 模型原生走 /v1/responses，直连不需要路由；
     // 免费模型只能在 OpenCode 里用（外部调用 403 FreeTierError），默认不用。
     // 默认不用全仓通用的 gpt-5.6-sol：Zen 上游对它返回 403「Model access is
-    // disabled」（2026-10-06 真 Key 实测），gpt-6-sol 经 Codex 跑通工具调用。
+    // disabled」（2026-10-06 真 Key 实测，同日 gpt-6-sol 经 Codex 跑通工具调用）。
+    // gpt-6.2-sol 在 /v1/models 里（2026-12-07），未用真 Key 验证。
     name: "OpenCode Zen",
     family: "opencode",
     planKey: "payg",
@@ -4691,7 +4693,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "opencode_zen",
       "https://opencode.ai/zen/v1",
-      "gpt-6-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://opencode.ai/zen/v1"],
     category: "aggregator",
@@ -4706,7 +4708,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "aihubmix",
       "https://aihubmix.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://aihubmix.com/v1",
@@ -4741,7 +4743,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "cherryin",
       "https://open.cherryin.net/v1",
-      "openai/gpt-6.1-sol",
+      "openai/gpt-6.2-sol",
     ),
     endpointCandidates: ["https://open.cherryin.net/v1"],
     category: "aggregator",
@@ -4756,7 +4758,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "relaxycode",
       "https://www.relaxycode.com/v1",
-      "gpt-6-astra",
+      "gpt-6.2-sol",
     ),
     icon: "relaxcode",
   },
@@ -4768,7 +4770,7 @@ requires_openai_auth = true`,
       OPENAI_API_KEY: "",
     },
     config: `model_provider = "custom"
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 
 [model_providers.custom]
@@ -4791,7 +4793,7 @@ model_auto_compact_token_limit = 9000000`,
       OPENAI_API_KEY: "",
     },
     config: `model_provider = "custom"
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 
 [model_providers.custom]
@@ -4811,7 +4813,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "openrouter",
       "https://openrouter.ai/api/v1",
-      "openai/gpt-6.1-sol",
+      "openai/gpt-6.2-sol",
     ),
     category: "aggregator",
     icon: "openrouter",
@@ -4825,7 +4827,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "therouter",
       "https://api.therouter.ai/v1",
-      "openai/gpt-6.1-sol",
+      "openai/gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.therouter.ai/v1"],
     category: "aggregator",
@@ -4864,7 +4866,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "aicodewith",
       "https://api.aicodewith.ai/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.aicodewith.ai/v1"],
     category: "aggregator",
@@ -5004,7 +5006,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "soruxgpt",
       "https://ai.soruxgpt.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://ai.soruxgpt.com/v1",
@@ -5025,7 +5027,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "soruxgpt_coding",
       "https://app.soruxgpt.com/api/codex",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://app.soruxgpt.com/api/codex",
@@ -5043,7 +5045,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "ikuncode",
       "https://api.ikuncode.ai/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://api.ikuncode.ai/v1",
@@ -5060,7 +5062,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "runtoken",
       "https://www.runtoken.ai/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://www.runtoken.ai/v1",
@@ -5077,7 +5079,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "botcf",
       "https://botcf.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     icon: "botcf",
   },
@@ -5091,7 +5093,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "yylx",
       "https://app.yylx.io/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://app.yylx.io/v1",
@@ -5109,7 +5111,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "tokenflux",
       "https://tokenflux.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: [
       "https://tokenflux.com/v1",
@@ -5126,7 +5128,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "nekocode",
       "https://nekoapi.ai/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     icon: "nekocode",
   },
@@ -5139,7 +5141,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     config: generateThirdPartyConfig(
       "aicoming",
       "https://api.aicoming.top/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     icon: "aicoming",
   },

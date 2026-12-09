@@ -1534,7 +1534,14 @@ struct CodexCatalogModelSpec {
     default_reasoning_level: Option<String>,
     fast: Option<bool>,
     lite: Option<bool>,
+    /// Per-row override for `tool_mode`, one of [`CODEX_CATALOG_TOOL_MODES`].
+    /// Only written for `NativeResponses`, see [`apply_codex_per_model_tiers`].
+    tool_mode: Option<String>,
 }
+
+/// 逐行能选的工具模式。Codex 还认 `code_mode`（直接调用和 Code Mode 都给），工具一个不少，
+/// 用不上；值不认识时 Codex 当没写。
+const CODEX_CATALOG_TOOL_MODES: &[&str] = &["direct", "code_mode_only"];
 
 fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
     let Some(models) = settings
@@ -1633,6 +1640,12 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             default_reasoning_level,
             fast: model_config.get("fast").and_then(Value::as_bool),
             lite: model_config.get("lite").and_then(Value::as_bool),
+            tool_mode: model_config
+                .get("toolMode")
+                .or_else(|| model_config.get("tool_mode"))
+                .and_then(Value::as_str)
+                .filter(|mode| CODEX_CATALOG_TOOL_MODES.contains(mode))
+                .map(str::to_string),
         });
     }
 
@@ -2696,8 +2709,9 @@ fn codex_model_catalog_from_settings(
     Ok(Some(catalog))
 }
 
-/// 模型列表里逐行设的 Fast / Lite（`modelCatalog.models[].fast` / `.lite`），覆盖旧版卡上的
-/// 「保留官方 Fast 档」和 Lite 的默认值（显式目录行默认不用 Lite），聚合下也生效。只在原生 Responses 下写进
+/// 模型列表里逐行设的 Fast / Lite / 工具模式（`modelCatalog.models[].fast` / `.lite` /
+/// `.toolMode`），覆盖旧版卡上的「保留官方 Fast 档」、Lite 的默认值（显式目录行默认不用 Lite）和
+/// 模板或官方条目的 `tool_mode`，聚合下也生效。只在原生 Responses 下写进
 /// 目录：Chat / Anthropic 转换不认识这些字段。不论哪种格式都留 `cc_switch_*` 标记，编辑当前卡时
 /// 从 live 目录反向解析才还原得出用户的选择。
 fn apply_codex_per_model_tiers(
@@ -2721,6 +2735,9 @@ fn apply_codex_per_model_tiers(
         if let Some(lite) = spec.lite {
             obj.insert("cc_switch_lite".into(), json!(lite));
         }
+        if let Some(mode) = &spec.tool_mode {
+            obj.insert("cc_switch_tool_mode".into(), json!(mode));
+        }
         if !native {
             continue;
         }
@@ -2735,6 +2752,9 @@ fn apply_codex_per_model_tiers(
         }
         if let Some(lite) = spec.lite {
             obj.insert("use_responses_lite".into(), json!(lite));
+        }
+        if let Some(mode) = &spec.tool_mode {
+            obj.insert("tool_mode".into(), json!(mode));
         }
     }
 }
@@ -3254,11 +3274,11 @@ const CODEX_STACK_COMP_HASH: &str = "cc-switch";
 /// （#8676）。所以协议不同就分开：跨组切换先用上一家压缩，把对方协议的调用收进摘要；
 /// 组内切换照旧不压缩（#8485）。代价是跨组切换时上一家若不可用，压缩会失败，#8485 在这条
 /// 路径上回来；组内换一家或新开会话都能绕开。direct 行沿用 [`CODEX_STACK_COMP_HASH`]，
-/// 老会话记下的值不变。
+/// 老会话记下的值不变；逐行选了直接调用的行写着 `tool_mode: "direct"`，和没写的是同一组。
 fn join_stack_history(obj: &mut serde_json::Map<String, Value>) {
     let comp_hash = match obj.get("tool_mode").and_then(Value::as_str) {
-        Some(mode) => format!("{CODEX_STACK_COMP_HASH}-{mode}"),
-        None => CODEX_STACK_COMP_HASH.to_string(),
+        Some(mode) if mode != "direct" => format!("{CODEX_STACK_COMP_HASH}-{mode}"),
+        _ => CODEX_STACK_COMP_HASH.to_string(),
     };
     obj.insert("comp_hash".to_string(), json!(comp_hash));
 }
@@ -3724,6 +3744,9 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                 if let Some(fast) = entry.get("cc_switch_fast").and_then(Value::as_bool) {
                     restored["fast"] = json!(fast);
                 }
+                if let Some(mode) = entry.get("cc_switch_tool_mode").and_then(Value::as_str) {
+                    restored["toolMode"] = json!(mode);
+                }
                 entries.push(restored);
                 continue;
             }
@@ -3736,6 +3759,9 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
         }
         if let Some(fast) = entry.get("cc_switch_fast").and_then(Value::as_bool) {
             obj.insert("fast".into(), json!(fast));
+        }
+        if let Some(mode) = entry.get("cc_switch_tool_mode").and_then(Value::as_str) {
+            obj.insert("toolMode".into(), json!(mode));
         }
 
         if let Some(display_name) = entry

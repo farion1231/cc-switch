@@ -92,7 +92,7 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 | `claude` | Claude Code | `anthropic` | 4 種類すべて | `{"env": {...}}`。`env` 内の変数はすべて保持 |
 | `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | `config.toml` の全体または一部。後述 |
 | `gemini` | Gemini CLI | `gemini_native` | `gemini_native` のみ | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL` の 3 キー。ほかは無視 |
-| `agy` | Antigravity CLI | `gemini_native` | `gemini_native`、`openai_chat`（エンドポイント必須） | Gemini のフラットな環境キー、または `{env, config:{model:{name}}}`。URL パラメーターが優先され、モデルは `GEMINI_MODEL` より `config.model.name` が優先。ほかのネイティブ設定は無視 |
+| `agy` | Antigravity CLI | `gemini_native` | `gemini_native`、`openai_chat`（エンドポイント必須） | Gemini のフラットな環境キー、または `{env, config:{model:{name}}}`。URL パラメーターが優先され、モデルは `GEMINI_MODEL` より `config.model.name` が優先。`gateway` のモデル一覧も受け取る（下の「Antigravity：モデル一覧と思考レベルを同梱する」を参照）。ほかのネイティブ設定は無視 |
 | `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | `[model."<名前>"]` テーブル 1 つ。後述 |
 | `opencode` | OpenCode | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
 | `openclaw` | OpenClaw | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
@@ -105,7 +105,7 @@ Claude Desktop、MiniMax Code のプロバイダーは現在ディープリン�
 
 - **Claude Code、Codex、Grok Build**：この 3 つのクライアントは自分のネイティブ形式しか話しません（Claude Code は Anthropic、残りの 2 つは Responses）。ネイティブでない形式を書くと、インポートされたカードに「ルーティングが必要」マークが付き、ユーザーが切り替えるときにはローカルルーティングを有効にして、CC Switch にリクエスト形式を変換させる必要があります。
 - **OpenCode、OpenClaw、Hermes、Pi**：これらのクライアントは自身で複数の形式に対応しているため、CC Switch は `apiFormat` を各クライアントの設定のプロトコル欄（OpenCode の `npm`、OpenClaw / Pi の `api`、Hermes の `api_mode`）に換算します。クライアントはその形式で直接あなたの API にリクエストし、ローカルルーティングは経由しません。
-- **Antigravity CLI**：`apiFormat` は Enterprise Gateway のプロトコルを決めます。`gemini_native` は Gemini ネイティブ API、`openai_chat` は Chat Completions で、agy はその形式で直接あなたの API にリクエストします。`model` はゲートウェイのモデル一覧に書き込まれ、agy の既定モデルになります。エンドポイントに `/v1`・`/v1beta` を付けても付けなくても構いません（CC Switch が書き込み時に取り除きます）。
+- **Antigravity CLI**：`apiFormat` は Enterprise Gateway のプロトコルを決めます。`gemini_native` は Gemini ネイティブ API、`openai_chat` は Chat Completions で、agy はその形式で直接あなたの API にリクエストします。`model` はゲートウェイのモデル一覧に書き込まれ、agy の既定モデルになります。Gemini 4 のモデルを書くと、思考レベルは自動で入力されます。エンドポイントに `/v1`・`/v1beta` を付けても付けなくても構いません（CC Switch が書き込み時に取り除きます）。
 
 エンドポイントは選んだ形式の慣例に従って書きます。Anthropic 形式は Claude Code では `/v1` を付けず（例：`https://api.example.com`）、OpenAI の 2 形式は通常 `/v1` を付けます。OpenCode、OpenClaw、Hermes、Pi のエンドポイントはそれぞれの SDK の base URL で、パスの組み立て方は統一されていません。同じ Anthropic 形式でも、CC Switch の内蔵プリセットでは OpenCode のエンドポイントに `/v1` が付き、Hermes と Pi には付きません。アプリごとに別々のリンクを生成し、エンドポイントはそのアプリで実際に通ることを確かめた書き方にしてください。
 
@@ -223,6 +223,51 @@ stream_idle_timeout_ms = 300000
 テーブルからは表示名、`description`、`api_backend`、`context_window`、`max_completion_tokens`、サンプリングとリトライのパラメーター、推論レベル関連のフィールドなどを保持します。エンドポイント、Key、モデル名にはリンクのパラメーターを使います（URL パラメーターが優先）。テーブルに `api_backend`、`context_window` がない場合はデフォルト値を補います。
 
 テーブルに `auth_provider`、`env_http_headers`、`mtls_cert_dir` を含むリンクは拒否されます。`env_key` の扱いは Codex と同じです。
+
+</details>
+
+### Antigravity：モデル一覧と思考レベルを同梱する
+
+v4.0.50 以降が必要です。
+
+Gemini 4 のモデルを 1 つだけ提供する場合、`config` は不要です。`model` に `gemini-4-hydrogen`、`gemini-4-neon`、`gemini-4-carbon`、`gemini-4-argon` のいずれかを書くと、CC Switch がコンテキストウィンドウ、出力上限、思考レベルを自動で入力し、ユーザーはインポート後すぐにレベルを切り替えられます。
+
+<details>
+<summary>複数のモデルをまとめてインポートしたい場合や、ほかのモデルに思考レベルを設定したい場合は展開してください</summary>
+
+`config` は Base64 エンコードした JSON で、モデル一覧は `gateway` に入れます。
+
+```json
+{
+  "gateway": {
+    "models": ["gemini-4-neon", "gemini-4-carbon", "example-chat"],
+    "defaultModel": "gemini-4-neon",
+    "modelOptions": {
+      "example-chat": {
+        "displayName": "Example Chat",
+        "maxTokens": 200000,
+        "maxOutputTokens": 65536,
+        "effortVariants": ["low", "high", "max"],
+        "defaultEffort": "high"
+      }
+    }
+  }
+}
+```
+
+| フィールド | 説明 |
+|------|------|
+| `models` | モデル ID の一覧。書くと、agy は一覧のモデルだけを表示し、あなたの API からは一覧を取得しなくなります |
+| `defaultModel` | デフォルトモデル。省略すると一覧の先頭になります。URL パラメーターの `model` が優先されます |
+| `modelOptions.<モデル ID>` | モデルごとのオプション。すべて省略できます：`displayName`（表示名）、`maxTokens`（コンテキストウィンドウ）、`maxOutputTokens`（出力上限）、`effortVariants`（思考レベル）、`defaultEffort`（デフォルトのレベル）、`supportsImages`（画像を読める） |
+
+- `effortVariants` には `low`、`medium`、`high`、`xhigh`、`max` を書けます。直接接続で切り替えられるのは上の 4 つの Gemini 4 モデルだけで、ほかのモデルにはルーティングモードか集約モードが必要です。
+- 4 つの Gemini 4 モデルでは、書かなかったオプションは自動で入力され、書いたものはリンクの値が使われます。
+- モデル ID に `gemini`、`gpt`、`claude` が含まれない場合は、必ず `maxTokens` を書いてください。書かないと agy は会話のたびにエラーになります。`maxTokens` は `maxOutputTokens` の 2 倍以上にしてください。
+- プロトコルは `apiFormat` だけで決まります。`gateway` のほかの設定（ヘッダー、証明書など）はインポートされません。
+- オプションに誤りがあるリンク（存在しないレベルなど）は拒否されます。
+
+それより前のバージョンは `gateway` を無視し、URL パラメーターの `model` だけをインポートします。デフォルトモデルは `model` にも書いておくのがおすすめです。
 
 </details>
 

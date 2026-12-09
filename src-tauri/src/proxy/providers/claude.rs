@@ -958,7 +958,7 @@ impl ProviderAdapter for ClaudeAdapter {
             AuthStrategy::ClaudeAuth | AuthStrategy::Bearer => {
                 vec![(HeaderName::from_static("authorization"), hv(&bearer)?)]
             }
-            AuthStrategy::Google => vec![(
+            AuthStrategy::Google | AuthStrategy::GoogleWithBearer => vec![(
                 HeaderName::from_static("x-goog-api-key"),
                 hv(&auth.api_key)?,
             )],

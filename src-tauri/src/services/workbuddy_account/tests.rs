@@ -213,6 +213,19 @@ fn detects_workbuddy_processes_but_not_look_alikes() {
 }
 
 #[test]
+fn detects_workbuddy_in_tasklist_rows_under_both_names() {
+    let row = |name: &str| format!("\"{name}\",\"4321\",\"Console\",\"1\",\"182,340 K\"");
+    assert!(is_workbuddy_tasklist_row(&row("WorkBuddy.exe")));
+    assert!(is_workbuddy_tasklist_row(&row("WorkBuddy-app.exe")));
+    assert!(is_workbuddy_tasklist_row(&row("workbuddy-app.exe")));
+    // 国际版是另一个客户端，用另一套目录
+    assert!(!is_workbuddy_tasklist_row(&row("WorkBuddyAI.exe")));
+    assert!(!is_workbuddy_tasklist_row(&row("Uninstall WorkBuddy.exe")));
+    assert!(!is_workbuddy_tasklist_row(&row("CodeBuddy.exe")));
+    assert!(!is_workbuddy_tasklist_row(""));
+}
+
+#[test]
 fn import_requires_a_signed_in_workbuddy() {
     let fixture = Fixture::new();
     let manager = fixture.manager();
