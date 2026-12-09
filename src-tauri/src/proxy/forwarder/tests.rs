@@ -2108,32 +2108,48 @@ fn copilot_transport_selects_protocol_by_vendor_and_endpoints() {
     let messages = vec!["/v1/messages".to_string(), "/chat/completions".to_string()];
     let chat_only = vec!["/chat/completions".to_string()];
     assert_eq!(
-        copilot_api_format_for_model(Some("OpenAI"), &chat_only),
+        copilot_api_format_for_model(None, Some("OpenAI"), &chat_only),
         "openai_responses"
     );
     assert_eq!(
-        copilot_api_format_for_model(Some("Anthropic"), &messages),
+        copilot_api_format_for_model(None, Some("Anthropic"), &messages),
         "anthropic"
     );
     assert_eq!(
-        copilot_api_format_for_model(Some("Anthropic"), &chat_only),
+        copilot_api_format_for_model(None, Some("Anthropic"), &chat_only),
         "openai_chat"
     );
     assert_eq!(
-        copilot_api_format_for_model(Some("Anthropic"), &[]),
+        copilot_api_format_for_model(None, Some("Anthropic"), &[]),
         "openai_chat"
     );
-    assert_eq!(copilot_api_format_for_model(None, &messages), "openai_chat");
+    assert_eq!(
+        copilot_api_format_for_model(None, None, &messages),
+        "openai_chat"
+    );
     for responses_only in [["/responses"], ["/v1/responses"]] {
         let endpoints = responses_only.map(String::from);
         assert_eq!(
-            copilot_api_format_for_model(Some("xAI"), &endpoints),
+            copilot_api_format_for_model(None, Some("xAI"), &endpoints),
             "openai_responses"
         );
     }
     let both = ["/v1/chat/completions", "/responses"].map(String::from);
     assert_eq!(
-        copilot_api_format_for_model(Some("xAI"), &both),
+        copilot_api_format_for_model(Some("grok-code-fast-1"), Some("xAI"), &both),
+        "openai_chat"
+    );
+    // MAI Code lists chat completions too, but Copilot only serves it on /responses.
+    let both = ["/chat/completions", "/responses"].map(String::from);
+    for model in ["mai-code-2", "MAI-Code-2-Flash"] {
+        assert_eq!(
+            copilot_api_format_for_model(Some(model), Some("Microsoft"), &both),
+            "openai_responses"
+        );
+    }
+    let chat_only = ["/chat/completions"].map(String::from);
+    assert_eq!(
+        copilot_api_format_for_model(Some("mai-code-2"), Some("Microsoft"), &chat_only),
         "openai_chat"
     );
 }
