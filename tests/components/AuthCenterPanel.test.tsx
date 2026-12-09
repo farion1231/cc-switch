@@ -54,6 +54,9 @@ vi.mock("@/components/settings/auth/WorkBuddyAccountSection", () => ({
 vi.mock("@/components/settings/auth/AutoQuotaToggle", () => ({
   AutoQuotaToggle: () => null,
 }));
+vi.mock("@/components/settings/auth/QuotaIntervalSetting", () => ({
+  QuotaIntervalSetting: () => null,
+}));
 vi.mock("@/components/providers/forms/CodebuddyAccountSection", () => ({
   CodebuddyAccountSection: ({ helpSide }: { helpSide?: string }) => (
     <div data-testid="codebuddy" data-help-side={helpSide} />

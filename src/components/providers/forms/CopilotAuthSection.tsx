@@ -32,10 +32,9 @@ import {
   useAvatarImage,
   type GroupAccountRow,
 } from "@/components/settings/auth/ManagedAccountsGroup";
-import { CopilotAccountQuota } from "@/components/settings/auth/AccountQuota";
+import { AccountQuota } from "@/components/settings/auth/AccountQuota";
 import { signedInDate } from "@/components/settings/auth/accountDetails";
-import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
-import type { CopilotQuota } from "@/lib/query/copilot";
+import { useAccountQuotaPlans } from "@/components/quota/quotaRegistry";
 
 interface CopilotAuthSectionProps {
   className?: string;
@@ -181,7 +180,6 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
   const plans = useAccountQuotaPlans(
     "copilot",
     accounts.map((account) => account.id),
-    (data) => (data as CopilotQuota).plan,
   );
 
   if (mode === "select") {
@@ -302,7 +300,11 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
       needsReauth: false,
       users: accountUsers([account.id]),
       quota: (
-        <CopilotAccountQuota accountId={account.id} login={account.login} />
+        <AccountQuota
+          service="copilot"
+          accountId={account.id}
+          login={account.login}
+        />
       ),
     };
   });

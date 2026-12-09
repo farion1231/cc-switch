@@ -5,6 +5,10 @@ import { ProviderCard } from "@/components/providers/ProviderCard";
 import type { ManagedAuthStatus } from "@/lib/api";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import {
+  seedResolvedCard,
+  type QuotaFixtureRuntime,
+} from "../utils/quotaSource";
 
 const authGetStatus = vi.hoisted(() => vi.fn());
 
@@ -25,22 +29,18 @@ vi.mock("@/components/ProviderIcon", () => ({
 }));
 
 vi.mock("@/components/UsageFooter", () => ({ default: () => null }));
-vi.mock("@/components/SubscriptionQuotaFooter", () => ({
-  default: () => null,
+vi.mock("@/components/quota/ProviderQuotaFooter", () => ({
+  ProviderQuotaFooter: () => null,
 }));
-vi.mock("@/components/CopilotQuotaFooter", () => ({ default: () => null }));
-vi.mock("@/components/CopilotCliQuotaFooter", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/CodexOauthQuotaFooter", () => ({ default: () => null }));
-vi.mock("@/components/XaiOauthQuotaFooter", () => ({ default: () => null }));
 
 vi.mock("@/lib/query/failover", () => ({
   useProviderHealth: () => ({ data: undefined }),
 }));
 
-vi.mock("@/lib/query/queries", () => ({
-  useUsageQuery: () => ({ data: undefined }),
+// 卡片自己那条按卡片查的额度（多套餐展开用）：这里不查
+vi.mock("@/lib/query/quotaView", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/query/quotaView")>()),
+  useCardQuotaView: () => ({ data: undefined }),
 }));
 
 const COPILOT_URL = "https://api.githubcopilot.com";
@@ -94,8 +94,13 @@ const status = (
   accounts,
 });
 
-function renderCard(provider: Provider) {
+function renderCard(
+  provider: Provider,
+  runtime: QuotaFixtureRuntime = "signedOut",
+) {
   const queryClient = createTestQueryClient();
+  // 这张卡是不是 Copilot 反代卡、用哪个 GitHub 账号，都取后端对它算出的身份（夹具）
+  seedResolvedCard(queryClient, "claude-desktop", provider, runtime);
   return render(
     <QueryClientProvider client={queryClient}>
       <ProviderCard
@@ -129,15 +134,19 @@ describe("ProviderCard Copilot account subtitle", () => {
     expect(screen.queryByText(COPILOT_URL)).not.toBeInTheDocument();
   });
 
-  it("falls back to the default account when the provider is unbound", async () => {
+  // 没绑的卡跟授权中心的默认账号：是哪个号由后端随卡片身份给出（夹具里是 gh-default）
+  it("shows the default account the backend resolved when the provider is unbound", async () => {
     authGetStatus.mockResolvedValue(
       status(
-        [account("acc-1", "abc@test.com"), account("acc-2", "abc@test.com-b")],
-        "acc-1",
+        [
+          account("gh-default", "abc@test.com"),
+          account("acc-2", "abc@test.com-b"),
+        ],
+        "gh-default",
       ),
     );
 
-    renderCard(copilotProvider(null));
+    renderCard(copilotProvider(null), "signedIn");
 
     expect(await screen.findByText("abc@test.com")).toBeInTheDocument();
     expect(screen.queryByText("abc@test.com-b")).not.toBeInTheDocument();

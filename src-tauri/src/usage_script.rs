@@ -5,6 +5,9 @@ use url::{Host, Url};
 
 use crate::error::AppError;
 
+/// 上游回了 5xx / 429 时的错误 key：稍后重试就好，调用方按瞬时失败归类。
+pub(crate) const HTTP_UNAVAILABLE_ERROR_KEY: &str = "usage_script.http_unavailable";
+
 /// 执行用量查询脚本
 pub async fn execute_usage_script(
     script_code: &str,
@@ -354,8 +357,17 @@ async fn send_http_request(config: &RequestConfig, timeout_secs: u64) -> Result<
         } else {
             text.clone()
         };
+        // 5xx / 429 稍后重试就好，用单独的 key 让调用方按瞬时失败归类
+        let key = if matches!(
+            crate::services::quota::QuotaFailureKind::from_http_status(status.as_u16()),
+            crate::services::quota::QuotaFailureKind::Transient
+        ) {
+            HTTP_UNAVAILABLE_ERROR_KEY
+        } else {
+            "usage_script.http_error"
+        };
         return Err(AppError::localized(
-            "usage_script.http_error",
+            key,
             format!("HTTP {status} : {preview}"),
             format!("HTTP {status} : {preview}"),
         ));

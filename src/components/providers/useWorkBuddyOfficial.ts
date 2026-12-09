@@ -12,7 +12,9 @@ import {
   boundWorkBuddyAccountId,
   type WorkBuddyOfficialState,
 } from "./workbuddyOfficial";
-import { WORKBUDDY_QUOTA_KEY } from "./workbuddyQuota";
+import { ACCOUNT_QUOTA_KEY_PREFIX } from "@/lib/query/quotaView";
+
+const WORKBUDDY_QUOTA_KEY = ACCOUNT_QUOTA_KEY_PREFIX.workbuddy;
 
 export const openWorkBuddyApp = () =>
   authApi.workbuddyAccountOpenApp().catch((error) => {

@@ -2,6 +2,7 @@ import {
   QueryClient,
   QueryClientProvider,
   focusManager,
+  useQuery,
 } from "@tanstack/react-query";
 import {
   act,
@@ -15,44 +16,47 @@ import type { ReactNode } from "react";
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { invalidateManagedAuthQuotaCaches } from "@/lib/query/subscription";
+import { refreshQuotaManually } from "@/lib/query/quotaPolicy";
 import {
-  invalidateManagedAuthQuotaCaches,
-  useClaudeAccountQuota,
-  useCodebuddyAccountQuota,
-  useCodexOauthQuota,
-} from "@/lib/query/subscription";
+  useSourceQuotaView,
+  type UseQuotaViewOptions,
+} from "@/lib/query/quotaView";
 import { useQuotaPlan } from "@/lib/query/accountPlans";
-import { useWorkBuddyAccountQuota } from "@/components/providers/workbuddyQuota";
 import { useDshAccountStatus } from "@/components/providers/DshAccount";
-import KimiAccountQuotaFooter from "@/components/KimiAccountQuotaFooter";
-import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
+import { providersQueryOptions } from "@/lib/query/queries";
+import { useProviderCardInfo } from "@/lib/query/quotaSource";
+import { providersApi } from "@/lib/api/providers";
+import { PLAIN_IDENTITY, quotaSource } from "../utils/quotaSource";
+import type { QuotaAccountService } from "@/lib/api/subscription";
+import { SubscriptionQuotaView } from "../utils/SubscriptionQuotaView";
+import { ProviderQuotaFooter } from "@/components/quota/ProviderQuotaFooter";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
+import {
+  parseQuotaIntervalInput,
+  QuotaIntervalSetting,
+} from "@/components/settings/auth/QuotaIntervalSetting";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
 import zh from "@/i18n/locales/zh.json";
+import { quotaViewOfRaw } from "../utils/quotaRawCases";
+import { quotaViewScenario } from "../utils/quotaView";
 
 const mocks = vi.hoisted(() => ({
-  getClaudeAccountQuota: vi.fn(),
-  getCodexOauthQuota: vi.fn(),
-  workbuddyAccountQuota: vi.fn(),
-  codebuddyAccountQuota: vi.fn(),
+  getSourceQuotaView: vi.fn(),
   getSettings: vi.fn(),
   saveSettings: vi.fn(),
   dshAccountStatus: vi.fn(),
   kimiStatus: vi.fn(),
-  kimiQuota: vi.fn(),
 }));
 vi.mock("@/lib/api/dsh", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/dsh")>()),
   dshApi: { accountStatus: mocks.dshAccountStatus },
 }));
 vi.mock("@/lib/api/kimiOAuth", () => ({
-  kimiOAuthApi: { status: mocks.kimiStatus, quota: mocks.kimiQuota },
+  kimiOAuthApi: { status: mocks.kimiStatus },
 }));
 vi.mock("@/lib/api/subscription", () => ({
-  subscriptionApi: {
-    getClaudeAccountQuota: mocks.getClaudeAccountQuota,
-    getCodexOauthQuota: mocks.getCodexOauthQuota,
-  },
+  subscriptionApi: { getSourceQuotaView: mocks.getSourceQuotaView },
 }));
 vi.mock("@/lib/api/settings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/settings")>()),
@@ -60,12 +64,29 @@ vi.mock("@/lib/api/settings", async (importOriginal) => ({
 }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  authApi: {
-    workbuddyAccountQuota: mocks.workbuddyAccountQuota,
-    codebuddyAccountQuota: mocks.codebuddyAccountQuota,
-  },
   settingsApi: { get: mocks.getSettings, save: mocks.saveSettings },
 }));
+
+/** 授权中心一个账号的来源键 */
+const account = (service: QuotaAccountService, accountId: string) =>
+  ({ kind: "account", service, accountId }) as const;
+
+/** 账号额度的查询（卡片、账号行用的都是它） */
+const useAccountQuota = (
+  service: QuotaAccountService,
+  accountId: string,
+  options?: UseQuotaViewOptions,
+) => useSourceQuotaView(account(service, accountId), options);
+const useClaudeAccountQuota = (
+  accountId: string,
+  options?: UseQuotaViewOptions,
+) => useAccountQuota("claude", accountId, options);
+
+/** 这个账号的额度命令最后一次是谁发起的 */
+const lastTrigger = (service: QuotaAccountService, accountId: string) =>
+  mocks.getSourceQuotaView.mock.calls
+    .filter(([key]) => key.service === service && key.accountId === accountId)
+    .at(-1)?.[1];
 
 const i18n = createInstance();
 beforeAll(async () => {
@@ -81,11 +102,24 @@ const quota = {
   credentialStatus: "valid",
   credentialMessage: null,
   success: true,
-  tiers: [],
+  tiers: [{ name: "five_hour", utilization: 12, resetsAt: null }],
   extraUsage: null,
   error: null,
   queriedAt: 1,
 };
+/** 后端替上面这份结果算出的展示模型 */
+const view = () => quotaViewOfRaw("subscription", quota);
+const reply = (model = view()) => ({ view: model, plan: null });
+
+/** Kimi 官方账号卡的额度区（登记表里 `kimi` 这一条）：它顺带查账号状态拿昵称 */
+const KimiCard = () => (
+  <ProviderQuotaFooter
+    appId="kimi"
+    provider={{ id: "kimi-a", name: "Kimi", settingsConfig: {} }}
+    source={quotaSource({ kind: "kimi", accountId: "kimi-a" }, 5)}
+    isCurrent
+  />
+);
 
 function wrapperFor(client: QueryClient) {
   return ({ children }: { children: ReactNode }) => (
@@ -100,16 +134,18 @@ const newClient = () =>
 
 describe("manual-only official quota (#8990)", () => {
   beforeEach(() => {
-    mocks.getClaudeAccountQuota.mockReset().mockResolvedValue(quota);
-    mocks.getCodexOauthQuota.mockReset().mockResolvedValue(quota);
-    mocks.workbuddyAccountQuota.mockReset().mockResolvedValue({
-      snapshot: null,
-      current: false,
-      unavailable: "not_running",
-    });
-    mocks.codebuddyAccountQuota.mockReset().mockResolvedValue({
-      queriedAt: 1,
-    });
+    mocks.getSourceQuotaView
+      .mockReset()
+      .mockImplementation(async ({ service }: { service: string }) =>
+        // WorkBuddy 没在运行、这个号也没查到过
+        reply(
+          service === "workbuddy"
+            ? quotaViewScenario("workbuddyNotRunningOther")
+            : service === "codebuddy"
+              ? quotaViewScenario("codebuddyPaid")
+              : view(),
+        ),
+      );
     mocks.getSettings.mockReset();
     mocks.dshAccountStatus.mockReset().mockResolvedValue({
       signedIn: true,
@@ -122,7 +158,6 @@ describe("manual-only official quota (#8990)", () => {
       currentAccountId: null,
       primaryHidden: false,
     });
-    mocks.kimiQuota.mockReset().mockResolvedValue(quota);
     mocks.saveSettings.mockReset().mockResolvedValue(true);
   });
 
@@ -132,7 +167,7 @@ describe("manual-only official quota (#8990)", () => {
       wrapper: wrapperFor(newClient()),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(mocks.getClaudeAccountQuota).toHaveBeenCalledTimes(1);
+    expect(mocks.getSourceQuotaView).toHaveBeenCalledTimes(1);
     expect(result.current.manualIdle).toBe(false);
   });
 
@@ -143,13 +178,13 @@ describe("manual-only official quota (#8990)", () => {
       { wrapper: wrapperFor(newClient()) },
     );
     await waitFor(() => expect(result.current.manualIdle).toBe(true));
-    expect(mocks.getClaudeAccountQuota).not.toHaveBeenCalled();
+    expect(mocks.getSourceQuotaView).not.toHaveBeenCalled();
 
     await act(async () => {
       await result.current.refetch();
     });
-    expect(mocks.getClaudeAccountQuota).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(result.current.data?.success).toBe(true));
+    expect(mocks.getSourceQuotaView).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(result.current.data?.status).toBe("lines"));
     expect(result.current.manualIdle).toBe(false);
   });
 
@@ -164,11 +199,11 @@ describe("manual-only official quota (#8990)", () => {
       wrapper: wrapperFor(newClient()),
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(mocks.getClaudeAccountQuota).not.toHaveBeenCalled();
+    expect(mocks.getSourceQuotaView).not.toHaveBeenCalled();
     expect(result.current.manualIdle).toBe(false);
     await act(async () => resolveSettings({ officialQuotaManualOnly: true }));
     await waitFor(() => expect(result.current.manualIdle).toBe(true));
-    expect(mocks.getClaudeAccountQuota).not.toHaveBeenCalled();
+    expect(mocks.getSourceQuotaView).not.toHaveBeenCalled();
   });
 
   it("lets Refresh all query rows that wait for a manual refresh", async () => {
@@ -177,7 +212,11 @@ describe("manual-only official quota (#8990)", () => {
       const { manualIdle, data } = useClaudeAccountQuota("acc");
       return (
         <span>
-          {manualIdle ? "idle" : data?.success ? "loaded" : "pending"}
+          {manualIdle
+            ? "idle"
+            : data?.status === "lines"
+              ? "loaded"
+              : "pending"}
         </span>
       );
     }
@@ -189,13 +228,98 @@ describe("manual-only official quota (#8990)", () => {
       { wrapper: wrapperFor(newClient()) },
     );
     await screen.findByText("idle");
-    expect(mocks.getClaudeAccountQuota).not.toHaveBeenCalled();
+    expect(mocks.getSourceQuotaView).not.toHaveBeenCalled();
 
     fireEvent.click(
       screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
     );
     await screen.findByText("loaded");
-    expect(mocks.getClaudeAccountQuota).toHaveBeenCalledTimes(1);
+    expect(mocks.getSourceQuotaView).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks only the refreshed query as manual while its refresh is in flight", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    let release: () => void = () => {};
+    let hold = false;
+    mocks.getSourceQuotaView.mockImplementation(
+      ({ accountId }: { accountId: string }) =>
+        accountId === "slow" && hold
+          ? new Promise((resolve) => {
+              release = () => resolve(reply());
+            })
+          : Promise.resolve(reply()),
+    );
+    const client = newClient();
+    const wrapper = wrapperFor(client);
+    const slow = renderHook(() => useClaudeAccountQuota("slow"), { wrapper });
+    await waitFor(() => expect(slow.result.current.isSuccess).toBe(true));
+    expect(lastTrigger("claude", "slow")).toBe("auto");
+
+    // 用户点了这一行的刷新，请求还没回来
+    hold = true;
+    let refreshing: Promise<unknown> = Promise.resolve();
+    act(() => {
+      refreshing = slow.result.current.refetch();
+    });
+    await waitFor(() => expect(lastTrigger("claude", "slow")).toBe("manual"));
+
+    // 这期间另一行自己发起的查询不是用户点的
+    const other = renderHook(() => useClaudeAccountQuota("other"), { wrapper });
+    await waitFor(() => expect(other.result.current.isSuccess).toBe(true));
+    expect(lastTrigger("claude", "other")).toBe("auto");
+
+    await act(async () => {
+      release();
+      await refreshing;
+    });
+    // 刷新结束后，这一行自己再发的请求也回到 auto
+    hold = false;
+    await act(async () => {
+      await client.refetchQueries({
+        queryKey: ["claude_official", "quota", "slow"],
+      });
+    });
+    expect(lastTrigger("claude", "slow")).toBe("auto");
+  });
+
+  it("clears the manual mark when the refresh throws or is cancelled", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    const client = newClient();
+    const queryKey = ["claude_official", "quota", "acc"];
+    const { result } = renderHook(() => useClaudeAccountQuota("acc"), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    await expect(
+      refreshQuotaManually([queryKey], () => Promise.reject(new Error("boom"))),
+    ).rejects.toThrow("boom");
+    // 请求发出去之后被取消（卸载、再次刷新）
+    await refreshQuotaManually([queryKey], async () => {
+      const fetching = client.refetchQueries({ queryKey });
+      await client.cancelQueries({ queryKey });
+      await fetching;
+    });
+    // 同一个键同时被两处刷新：先结束的那个不把另一个的标记带走
+    let releaseOuter: () => void = () => {};
+    const outer = refreshQuotaManually(
+      [queryKey],
+      () => new Promise<void>((resolve) => (releaseOuter = resolve)),
+    );
+    await refreshQuotaManually([queryKey], async () => {});
+    mocks.getSourceQuotaView.mockClear();
+    await act(async () => {
+      await client.refetchQueries({ queryKey });
+    });
+    expect(lastTrigger("claude", "acc")).toBe("manual");
+    releaseOuter();
+    await outer;
+
+    mocks.getSourceQuotaView.mockClear();
+    await act(async () => {
+      await client.refetchQueries({ queryKey });
+    });
+    expect(lastTrigger("claude", "acc")).toBe("auto");
   });
 
   it("shows a refresh hint instead of nothing while idle", () => {
@@ -253,35 +377,44 @@ describe("manual-only official quota (#8990)", () => {
   it("gates WorkBuddy account quota queries behind the manual-only policy", async () => {
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
     const { result } = renderHook(
-      () => useWorkBuddyAccountQuota("wb-1", { autoRefresh: true }),
+      () =>
+        useAccountQuota("workbuddy", "wb-1", {
+          autoQuery: true,
+          autoQueryIntervalMinutes: 5,
+          retries: 0,
+        }),
       { wrapper: wrapperFor(newClient()) },
     );
     await waitFor(() => expect(result.current.manualIdle).toBe(true));
-    expect(mocks.workbuddyAccountQuota).not.toHaveBeenCalled();
+    expect(mocks.getSourceQuotaView).not.toHaveBeenCalled();
 
     await act(async () => {
-      await result.current.refresh();
+      await result.current.refetch();
     });
-    expect(mocks.workbuddyAccountQuota).toHaveBeenCalledWith("wb-1", true);
+    expect(mocks.getSourceQuotaView).toHaveBeenCalledWith(
+      account("workbuddy", "wb-1"),
+      "manual",
+      { lang: undefined },
+    );
     await waitFor(() => expect(result.current.manualIdle).toBe(false));
   });
 
   it("gates CodeBuddy account quota queries behind the manual-only policy", async () => {
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
     const { result } = renderHook(
-      () => useCodebuddyAccountQuota("cb-1", "zh"),
+      () => useAccountQuota("codebuddy", "cb-1", { lang: "zh" }),
       { wrapper: wrapperFor(newClient()) },
     );
     await waitFor(() => expect(result.current.manualIdle).toBe(true));
-    expect(mocks.codebuddyAccountQuota).not.toHaveBeenCalled();
+    expect(mocks.getSourceQuotaView).not.toHaveBeenCalled();
 
     await act(async () => {
-      await result.current.refresh();
+      await result.current.refetch();
     });
-    expect(mocks.codebuddyAccountQuota).toHaveBeenCalledWith(
-      "cb-1",
-      "zh",
-      true,
+    expect(mocks.getSourceQuotaView).toHaveBeenCalledWith(
+      account("codebuddy", "cb-1"),
+      "manual",
+      { lang: "zh" },
     );
     await waitFor(() => expect(result.current.manualIdle).toBe(false));
   });
@@ -289,8 +422,8 @@ describe("manual-only official quota (#8990)", () => {
   it("makes Refresh all skip the WorkBuddy and CodeBuddy backend caches", async () => {
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
     function Rows() {
-      const workbuddy = useWorkBuddyAccountQuota("wb-1");
-      const codebuddy = useCodebuddyAccountQuota("cb-1", "zh");
+      const workbuddy = useAccountQuota("workbuddy", "wb-1", { retries: 0 });
+      const codebuddy = useAccountQuota("codebuddy", "cb-1", { lang: "zh" });
       return (
         <span>
           {workbuddy.manualIdle || codebuddy.manualIdle ? "idle" : "loaded"}
@@ -310,11 +443,12 @@ describe("manual-only official quota (#8990)", () => {
       screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
     );
     await screen.findByText("loaded");
-    expect(mocks.workbuddyAccountQuota).toHaveBeenCalledWith("wb-1", true);
-    expect(mocks.codebuddyAccountQuota).toHaveBeenCalledWith(
-      "cb-1",
-      "zh",
-      true,
+    expect(lastTrigger("workbuddy", "wb-1")).toBe("manual");
+    expect(lastTrigger("codebuddy", "cb-1")).toBe("manual");
+    expect(mocks.getSourceQuotaView).toHaveBeenCalledWith(
+      account("codebuddy", "cb-1"),
+      "manual",
+      { lang: "zh" },
     );
   });
 
@@ -384,14 +518,11 @@ describe("manual-only official quota (#8990)", () => {
 
   it("does not ask Kimi for account identities from a card while automatic queries are off", async () => {
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
-    render(
-      <KimiAccountQuotaFooter accountId="kimi-a" name="Kimi" isCurrent />,
-      {
-        wrapper: wrapperFor(newClient()),
-      },
-    );
+    render(<KimiCard />, {
+      wrapper: wrapperFor(newClient()),
+    });
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(mocks.kimiQuota).not.toHaveBeenCalled();
+    expect(mocks.getSourceQuotaView).not.toHaveBeenCalled();
     for (const call of mocks.kimiStatus.mock.calls)
       expect(call).toEqual([false]);
   });
@@ -424,13 +555,10 @@ describe("manual-only official quota (#8990)", () => {
   it("asks Kimi for account identities when automatic queries are turned back on", async () => {
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
     const client = newClient();
-    render(
-      <KimiAccountQuotaFooter accountId="kimi-a" name="Kimi" isCurrent />,
-      { wrapper: wrapperFor(client) },
-    );
+    render(<KimiCard />, { wrapper: wrapperFor(client) });
     await waitFor(() => expect(mocks.kimiStatus).toHaveBeenCalled());
     expect(mocks.kimiStatus.mock.calls).toEqual([[false]]);
-    expect(mocks.kimiQuota).not.toHaveBeenCalled();
+    expect(mocks.getSourceQuotaView).not.toHaveBeenCalled();
 
     mocks.getSettings.mockResolvedValue({});
     await act(async () => {
@@ -575,55 +703,205 @@ describe("manual-only official quota (#8990)", () => {
     }
   });
 
-  it("clears the default Codex quota snapshot on account switch without auto-refetching in manual-only mode", async () => {
+  // 全局默认间隔和「自动查询额度」存在同一份设置里：读出来显示、改了存回去（留空＝不设，
+  // 跟随各来源的默认）；存完让卡片列表重新解析，新的间隔马上生效
+  it("reads and saves the global quota interval in settings", async () => {
+    let stored: Record<string, unknown> = {
+      language: "zh",
+      officialQuotaManualOnly: true,
+      quotaAutoQueryMinutes: 12,
+    };
+    mocks.getSettings.mockImplementation(async () => stored);
+    mocks.saveSettings.mockReset().mockImplementation(async (next) => {
+      stored = next;
+    });
+    const client = newClient();
+    client.setQueryData(["providers", "claude"], { cards: {} });
+    // 缓存着的一份额度模型：带着旧间隔
+    const cachedView = ["codex_oauth", "quota", "acct-1"];
+    client.setQueryData(cachedView, { ...view(), refreshMinutes: 12 });
+    render(<QuotaIntervalSetting />, { wrapper: wrapperFor(client) });
+    const input = await screen.findByRole("textbox", {
+      name: zh.authCenter.quotaInterval.title,
+    });
+    await waitFor(() => expect(input).toHaveValue("12"));
+
+    fireEvent.change(input, { target: { value: "3" } });
+    fireEvent.blur(input);
+    await waitFor(() =>
+      expect(mocks.saveSettings).toHaveBeenLastCalledWith({
+        language: "zh",
+        officialQuotaManualOnly: true,
+        quotaAutoQueryMinutes: 3,
+      }),
+    );
+    await waitFor(() => expect(input).toHaveValue("3"));
+    // 卡片的间隔是后端解析来源时算的：列表重新解析
+    await waitFor(() =>
+      expect(client.getQueryState(["providers", "claude"])?.isInvalidated).toBe(
+        true,
+      ),
+    );
+
+    // 缓存着的额度模型里带的还是旧间隔：重新问一次后端，调小的间隔马上生效
+    await waitFor(() =>
+      expect(client.getQueryState(cachedView)?.isInvalidated).toBe(true),
+    );
+
+    // 不是 1 以上的整数：不存，改回原来的
+    for (const bad of ["0", "abc", "1.5", "-2"]) {
+      fireEvent.change(input, { target: { value: bad } });
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      fireEvent.blur(input);
+      await waitFor(() => expect(input).toHaveValue("3"));
+    }
+    expect(mocks.saveSettings).toHaveBeenCalledTimes(1);
+
+    // 留空：不设
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(mocks.saveSettings).toHaveBeenCalledTimes(2));
+    expect(mocks.saveSettings.mock.calls[1][0].quotaAutoQueryMinutes).toBe(
+      undefined,
+    );
+    await waitFor(() => expect(input).toHaveValue(""));
+
+    expect(parseQuotaIntervalInput(" 15 ")).toEqual({ ok: true, minutes: 15 });
+    expect(parseQuotaIntervalInput("")).toEqual({
+      ok: true,
+      minutes: undefined,
+    });
+    expect(parseQuotaIntervalInput("1441")).toEqual({ ok: false });
+  });
+
+  // 账号的额度按账号 id 缓存：账号被移除 / 登出后清掉它的快照；开着「只手动查询额度」时
+  // 不因此自己重查
+  it("clears a removed Codex account's quota snapshot without auto-refetching in manual-only mode", async () => {
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
-    mocks.getCodexOauthQuota
-      .mockResolvedValueOnce({
-        ...quota,
-        tool: "codex",
-        planName: "Plus",
-      })
-      .mockResolvedValueOnce({
-        ...quota,
-        tool: "codex",
-        success: false,
-        error: "API error (HTTP 500)",
-        planName: null,
-      });
+    mocks.getSourceQuotaView
+      .mockReset()
+      .mockResolvedValueOnce(
+        reply(quotaViewOfRaw("subscription", { ...quota, planName: "Plus" })),
+      )
+      .mockResolvedValueOnce(
+        reply(
+          quotaViewOfRaw("subscription", {
+            ...quota,
+            tiers: [],
+            success: false,
+            error: "API error (HTTP 500)",
+          }),
+        ),
+      );
 
     const client = newClient();
     const { result } = renderHook(
       () => ({
-        quota: useCodexOauthQuota(undefined),
-        plan: useQuotaPlan(["codex_oauth", "quota", "default"]),
+        quota: useAccountQuota("codex", "acct-1"),
+        plan: useQuotaPlan(["codex_oauth", "quota", "acct-1"]),
       }),
       { wrapper: wrapperFor(client) },
     );
 
     await waitFor(() => expect(result.current.quota.manualIdle).toBe(true));
-    expect(mocks.getCodexOauthQuota).not.toHaveBeenCalled();
+    expect(mocks.getSourceQuotaView).not.toHaveBeenCalled();
 
     await act(async () => {
       await result.current.quota.refetch();
     });
-    await waitFor(() => expect(result.current.quota.data?.success).toBe(true));
+    await waitFor(() =>
+      expect(result.current.quota.data?.status).toBe("lines"),
+    );
     expect(result.current.plan).toBe("Plus");
     expect(result.current.quota.manualIdle).toBe(false);
 
     await act(async () => {
-      await invalidateManagedAuthQuotaCaches(client, "codex_oauth");
+      await invalidateManagedAuthQuotaCaches(client, "codex_oauth", {
+        accountId: "acct-1",
+      });
     });
 
     expect(result.current.quota.data).toBeUndefined();
     expect(result.current.quota.manualIdle).toBe(true);
     expect(result.current.plan).toBeNull();
-    expect(mocks.getCodexOauthQuota).toHaveBeenCalledTimes(1);
+    expect(mocks.getSourceQuotaView).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       await result.current.quota.refetch();
     });
-    await waitFor(() => expect(result.current.quota.data?.success).toBe(false));
-    expect(result.current.quota.data?.error).toBe("API error (HTTP 500)");
+    await waitFor(() =>
+      expect(result.current.quota.data?.status).toBe("failed"),
+    );
+    expect(result.current.quota.data?.failure?.message).toBe(
+      "API error (HTTP 500)",
+    );
     expect(result.current.plan).toBeNull();
+  });
+
+  // 没绑号的卡跟授权中心的默认账号走：换了默认账号，卡片的来源重新解析，读的是新默认
+  // 账号那条缓存——不再显示旧账号的额度；开着「只手动查询额度」时也不因此自己去查
+  it("an unbound Codex card stops showing the old default account's quota after the default changes", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    let backendDefault = "acct-1";
+    const provider = { id: "card", name: "Codex", settingsConfig: {} };
+    const getCards = vi
+      .spyOn(providersApi, "getCards")
+      .mockImplementation(async () => ({
+        card: {
+          provider,
+          identity: PLAIN_IDENTITY,
+          quotaSource: quotaSource(
+            { kind: "codexAccount", accountId: null },
+            0,
+            account("codex", backendDefault),
+          ),
+          quotaTestSource: null,
+        },
+      }));
+    vi.spyOn(providersApi, "getCurrent").mockResolvedValue("card");
+
+    const client = newClient();
+    const { result } = renderHook(
+      () => {
+        // 应用里列表由 `useProvidersQuery` 取，卡片只读这条缓存
+        useQuery(providersQueryOptions("codex"));
+        const key = useProviderCardInfo("codex", "card").quotaSource?.key;
+        return {
+          accountId: key?.kind === "account" ? key.accountId : null,
+          quota: useSourceQuotaView(key?.kind === "account" ? key : null),
+        };
+      },
+      { wrapper: wrapperFor(client) },
+    );
+    try {
+      await waitFor(() => expect(result.current.accountId).toBe("acct-1"));
+      await waitFor(() => expect(result.current.quota.manualIdle).toBe(true));
+      await act(async () => {
+        await result.current.quota.refetch();
+      });
+      await waitFor(() =>
+        expect(result.current.quota.data?.status).toBe("lines"),
+      );
+      expect(lastTrigger("codex", "acct-1")).toBe("manual");
+      const queries = mocks.getSourceQuotaView.mock.calls.length;
+
+      // 授权中心把默认账号换成了另一个号
+      backendDefault = "acct-2";
+      await act(async () => {
+        await invalidateManagedAuthQuotaCaches(client, "codex_oauth");
+      });
+
+      await waitFor(() => expect(result.current.accountId).toBe("acct-2"));
+      expect(result.current.quota.data).toBeUndefined();
+      expect(result.current.quota.manualIdle).toBe(true);
+      expect(mocks.getSourceQuotaView.mock.calls.length).toBe(queries);
+      // 旧账号那条缓存还在（它的账号行、绑了它的卡照常读），只是这张卡不再读它
+      expect(
+        client.getQueryData(["codex_oauth", "quota", "acct-1"]),
+      ).toBeDefined();
+    } finally {
+      getCards.mockRestore();
+      vi.mocked(providersApi.getCurrent).mockRestore();
+    }
   });
 });

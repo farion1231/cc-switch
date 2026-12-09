@@ -16,7 +16,8 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 describe("providers query freshness", () => {
   beforeEach(() => {
     focusManager.setFocused(true);
-    vi.spyOn(providersApi, "getAll").mockResolvedValue({});
+    // 供应商列表连同卡片身份、额度来源一次读回（`get_provider_cards`）
+    vi.spyOn(providersApi, "getCards").mockResolvedValue({});
     vi.spyOn(providersApi, "getCurrent").mockResolvedValue("");
   });
   afterEach(() => {
@@ -31,8 +32,9 @@ describe("providers query freshness", () => {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
     const piCalls = () =>
-      vi.mocked(providersApi.getAll).mock.calls.filter(([app]) => app === "pi")
-        .length;
+      vi
+        .mocked(providersApi.getCards)
+        .mock.calls.filter(([app]) => app === "pi").length;
     return { client, wrapper, piCalls };
   };
 
@@ -55,16 +57,16 @@ describe("providers query freshness", () => {
       wrapper,
     });
     await waitFor(() =>
-      expect(providersApi.getAll).toHaveBeenCalledWith("codebuddy"),
+      expect(providersApi.getCards).toHaveBeenCalledWith("codebuddy"),
     );
-    const before = vi.mocked(providersApi.getAll).mock.calls.length;
+    const before = vi.mocked(providersApi.getCards).mock.calls.length;
 
     renderHook(() => useManagedAccountUsers("codebuddy_oauth", null), {
       wrapper,
     });
     await act(async () => {});
 
-    expect(vi.mocked(providersApi.getAll).mock.calls.length).toBe(before);
+    expect(vi.mocked(providersApi.getCards).mock.calls.length).toBe(before);
     client.clear();
   });
 });

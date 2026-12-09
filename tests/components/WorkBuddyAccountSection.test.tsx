@@ -42,10 +42,20 @@ vi.mock("@/lib/api", async (importOriginal) => {
       workbuddyAccountPrepareNewLogin: mocks.prepareNewLogin,
       workbuddyAccountOpenApp: mocks.openApp,
       authSetDefaultAccount: mocks.setDefault,
-      workbuddyAccountQuota: mocks.quota,
     },
   };
 });
+// `mocks.quota` 站在后端取数处的位置（给 WorkBuddy 的原始结果）；界面经额度命令拿到的是
+// 后端替它算出的展示模型
+vi.mock("@/lib/api/subscription", async () => ({
+  subscriptionApi: {
+    getSourceQuotaView: (
+      await import("../utils/quotaBackend")
+    ).sourceViewFromRaw("workbuddy", (key, trigger) =>
+      mocks.quota(key.accountId, trigger),
+    ),
+  },
+}));
 
 const renderWithClient = (ui: ReactElement) =>
   render(
@@ -146,15 +156,17 @@ describe("WorkBuddyAccountSection", () => {
     );
     // 没查到过的非当前账号不显示额度
     expect(screen.getAllByRole("meter")).toHaveLength(1);
-    expect(mocks.quota).toHaveBeenCalledWith("u-1", false);
-    expect(mocks.quota).toHaveBeenCalledWith("u-2", false);
+    expect(mocks.quota).toHaveBeenCalledWith("u-1", "auto");
+    expect(mocks.quota).toHaveBeenCalledWith("u-2", "auto");
 
     // ↻ 跳过缓存；WorkBuddy 没在运行、只拿回上次结果时说明原因，不然看着像点了没反应
     expect(mocks.toastInfo).not.toHaveBeenCalled();
     await userEvent.click(
       screen.getByRole("button", { name: "刷新 u-1 的额度" }),
     );
-    await waitFor(() => expect(mocks.quota).toHaveBeenCalledWith("u-1", true));
+    await waitFor(() =>
+      expect(mocks.quota).toHaveBeenCalledWith("u-1", "manual"),
+    );
     await waitFor(() =>
       expect(mocks.toastInfo).toHaveBeenCalledWith(
         "workbuddy.quota.staleNotRunning",

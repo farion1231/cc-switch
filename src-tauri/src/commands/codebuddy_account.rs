@@ -7,9 +7,7 @@ use std::sync::Arc;
 use crate::app_config::AppType;
 use crate::commands::auth::{map_codebuddy_account, ManagedAuthAccount};
 use crate::error::AppError;
-use crate::services::codebuddy_account::{
-    CodebuddyAccountManager, CodebuddyLiveSummary, CodebuddyQuota,
-};
+use crate::services::codebuddy_account::{CodebuddyAccountManager, CodebuddyLiveSummary};
 use crate::store::AppState;
 
 pub struct CodebuddyAccountState(pub Arc<CodebuddyAccountManager>);
@@ -141,24 +139,4 @@ pub async fn codebuddy_account_switch_provider(
         .await
         .map_err(|e| e.to_string())?;
     Ok(account_id)
-}
-
-/// 授权中心账号行的套餐与积分：用这个账号副本里的令牌只读查询，不切号、不续期。
-/// 5 分钟内重复查询走缓存，`force` 为 true（手动刷新）时跳过缓存。
-#[tauri::command(rename_all = "camelCase")]
-pub async fn codebuddy_account_quota(
-    account_id: String,
-    lang: Option<String>,
-    force: Option<bool>,
-    state: tauri::State<'_, CodebuddyAccountState>,
-) -> Result<CodebuddyQuota, String> {
-    state
-        .0
-        .quota(
-            &account_id,
-            lang.as_deref().unwrap_or("zh"),
-            force.unwrap_or(false),
-        )
-        .await
-        .map_err(|e| e.to_string())
 }

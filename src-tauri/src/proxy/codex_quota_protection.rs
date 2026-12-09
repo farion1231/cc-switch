@@ -517,7 +517,11 @@ pub(crate) async fn admit(
             request_model,
             &config,
             now_unix(),
-            || query_codex_usage(token, account_id, "codex", "ChatGPT login needs refreshing"),
+            || async {
+                query_codex_usage(token, account_id, "codex", "ChatGPT login needs refreshing")
+                    .await
+                    .map_err(String::from)
+            },
         )
         .await
 }

@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::services::quota::QuotaFetchError;
 use crate::services::subscription::{
     CredentialStatus, QuotaTier, SubscriptionQuota, TIER_CREDITS, TIER_MONTHLY, TIER_WEEKLY_LIMIT,
 };
@@ -494,21 +495,21 @@ fn is_transient_grpc_status(status: i64, message: &str) -> bool {
 
 /// 将非 0 的 gRPC 状态映射为失败。
 ///
-/// 瞬时状态（超时/不可用）→ `Err`：前端 react-query retry + keep-last-good
-/// 保留上次成功值，托盘保留旧快照；折叠成 `Ok(success:false)` 会因错误文案
-/// 匹配不到前端 `isTransientUsageError` 的任何瞬时模式而被当确定性失败，
-/// 一次服务端抖动就清掉展示值与 lastGood 快照。其余状态 → 确定性失败快照。
+/// 瞬时状态（超时/不可用）→ `Err`，类别标成瞬时：前端 react-query retry +
+/// keep-last-good 保留上次成功值，仓库里也留着旧快照；折叠成没标类别的
+/// `Ok(success:false)` 会按确定性失败算（凭据有效却没查到），一次服务端抖动就清掉
+/// 展示值与 lastGood 快照。其余状态 → 确定性失败快照。
 /// header（trailers-only 响应）与 body trailer 两条路径都必须走这里。
 fn grpc_status_failure(
     status: i64,
     message: &str,
     tool_label: &str,
     relogin_hint: &str,
-) -> Result<SubscriptionQuota, String> {
+) -> Result<SubscriptionQuota, QuotaFetchError> {
     if is_transient_grpc_status(status, message) {
-        return Err(format!(
+        return Err(QuotaFetchError::transient(format!(
             "Transient gRPC failure (grpc-status {status}): {message}"
-        ));
+        )));
     }
     Ok(grpc_status_error(status, message, tool_label, relogin_hint))
 }
@@ -621,7 +622,7 @@ pub(crate) async fn query_grok_quota(
     access_token: &str,
     tool_label: &str,
     relogin_hint: &str,
-) -> Result<SubscriptionQuota, String> {
+) -> Result<SubscriptionQuota, QuotaFetchError> {
     let client = crate::proxy::http_client::get();
 
     // 空 gRPC-web 帧：1 字节 flags + 4 字节大端长度 0
@@ -642,7 +643,7 @@ pub(crate) async fn query_grok_quota(
 
     let resp = match resp {
         Ok(r) => r,
-        Err(e) => return Err(format!("Network error: {e}")),
+        Err(e) => return Err(QuotaFetchError::transient(format!("Network error: {e}"))),
     };
 
     let status = resp.status();
@@ -655,12 +656,14 @@ pub(crate) async fn query_grok_quota(
         ));
     }
 
-    // HTTP 408 与 grpc-status 4 同为服务端超时，以 Err 传播（前端 retry +
-    // keep-last-good）；折叠进下方通用分支会因前端 isTransientUsageError 只认
-    // 5xx/429 为瞬时而清掉 lastGood。CodexBar 的 shouldRetry 同样重试 408，
-    // 其余的 502/503/504 前端已按 5xx 识别为瞬时，维持 Ok(success:false)。
+    // HTTP 408 与 grpc-status 4 同为服务端超时，以 Err 传播、类别标成瞬时（前端 retry +
+    // keep-last-good）。CodexBar 的 shouldRetry 同样重试 408。其余的 502/503/504 走下方
+    // 通用分支：维持 Ok(success:false)，失败类别按状态码归成瞬时
+    // （`QuotaFailureKind::from_http_status`）。
     if status == reqwest::StatusCode::REQUEST_TIMEOUT {
-        return Err(format!("Transient HTTP failure (HTTP {status})"));
+        return Err(QuotaFetchError::transient(format!(
+            "Transient HTTP failure (HTTP {status})"
+        )));
     }
 
     // gRPC 错误可能在 HTTP 头里携带（trailers-only 响应），先于响应体检查
@@ -683,7 +686,8 @@ pub(crate) async fn query_grok_quota(
             tool_label,
             CredentialStatus::Valid,
             format!("API error (HTTP {status}): {body}"),
-        ));
+        )
+        .with_http_status(status));
     }
 
     if let Some(code) = header_status {
@@ -694,7 +698,11 @@ pub(crate) async fn query_grok_quota(
 
     let raw = match resp.bytes().await {
         Ok(b) => b,
-        Err(e) => return Err(format!("Failed to read API response: {e}")),
+        Err(e) => {
+            return Err(QuotaFetchError::transient(format!(
+                "Failed to read API response: {e}"
+            )))
+        }
     };
 
     let trailers = grpc_web_trailer_fields(&raw);
@@ -735,6 +743,7 @@ pub(crate) async fn query_grok_quota(
     };
 
     Ok(SubscriptionQuota {
+        failure_kind: None,
         tool: tool_label.to_string(),
         credential_status: CredentialStatus::Valid,
         credential_message: None,
@@ -756,7 +765,7 @@ pub(crate) async fn query_grok_quota_with_plan(
     tool_label: &str,
     relogin_hint: &str,
     with_plan: bool,
-) -> Result<SubscriptionQuota, String> {
+) -> Result<SubscriptionQuota, QuotaFetchError> {
     // 套餐（SuperGrok / Heavy）另问 Grok CLI 的设置接口，和额度并行；问不到只是不显示
     let (quota, plan) = tokio::join!(
         query_grok_quota(access_token, tool_label, relogin_hint),
@@ -776,14 +785,14 @@ pub(crate) async fn query_grok_quota_with_plan(
 }
 
 /// grokbuild 的订阅额度入口（由 `subscription::get_subscription_quota` 分发）
-pub(crate) async fn get_grok_subscription_quota() -> Result<SubscriptionQuota, String> {
+pub(crate) async fn get_grok_subscription_quota() -> Result<SubscriptionQuota, QuotaFetchError> {
     get_grok_subscription_quota_with_plan(false).await
 }
 
 /// grokbuild 的订阅额度入口，`with_plan` 为 true 时顺带查询套餐显示名
 pub(crate) async fn get_grok_subscription_quota_with_plan(
     with_plan: bool,
-) -> Result<SubscriptionQuota, String> {
+) -> Result<SubscriptionQuota, QuotaFetchError> {
     let (token, status, message) = read_grok_credentials();
 
     match status {

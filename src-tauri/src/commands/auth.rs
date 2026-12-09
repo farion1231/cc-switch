@@ -18,6 +18,7 @@ use crate::services::agy_account::AgyAccount;
 use crate::services::claude_account::ClaudeAccount;
 use crate::services::codebuddy_account::CodebuddyAccount;
 use crate::services::provider::agy_direct;
+use crate::services::quota::{self, QuotaAccountService};
 use crate::services::workbuddy_account::WorkBuddyAccount;
 use crate::store::AppState;
 
@@ -28,6 +29,51 @@ const AUTH_PROVIDER_AGY_OAUTH: &str = "agy_oauth";
 const AUTH_PROVIDER_WORKBUDDY_ACCOUNT: &str = "workbuddy_account";
 const AUTH_PROVIDER_CODEBUDDY_OAUTH: &str = "codebuddy_oauth";
 const AUTH_PROVIDER_CLAUDE_OFFICIAL: &str = "claude_official";
+
+/// 授权中心的每个服务，和它的账号在额度仓库里对应的账号服务。删号、登出时按这张表清
+/// 快照；`ensure_auth_provider` 认的服务都要在这里（见 `tests`）。
+const QUOTA_SERVICES: [(&str, QuotaAccountService); 7] = [
+    (AUTH_PROVIDER_GITHUB_COPILOT, QuotaAccountService::Copilot),
+    (AUTH_PROVIDER_CODEX_OAUTH, QuotaAccountService::Codex),
+    (AUTH_PROVIDER_XAI_OAUTH, QuotaAccountService::Xai),
+    (AUTH_PROVIDER_AGY_OAUTH, QuotaAccountService::Agy),
+    (
+        AUTH_PROVIDER_WORKBUDDY_ACCOUNT,
+        QuotaAccountService::Workbuddy,
+    ),
+    (
+        AUTH_PROVIDER_CODEBUDDY_OAUTH,
+        QuotaAccountService::Codebuddy,
+    ),
+    (AUTH_PROVIDER_CLAUDE_OFFICIAL, QuotaAccountService::Claude),
+];
+
+/// 授权中心这个服务的账号变了（登录、移除、登出、换默认）之后，哪个客户端自己的登录可能
+/// 跟着被 CC Switch 换掉：那个客户端登录键下的额度不知道还是不是现在这个号的，清掉重查。
+/// Antigravity 另记着归属、自己清；别的服务不动客户端的登录。
+fn client_login_app(auth_provider: &str) -> Option<AppType> {
+    match auth_provider {
+        AUTH_PROVIDER_CODEX_OAUTH => Some(AppType::Codex),
+        AUTH_PROVIDER_CLAUDE_OFFICIAL => Some(AppType::Claude),
+        AUTH_PROVIDER_XAI_OAUTH => Some(AppType::GrokBuild),
+        _ => None,
+    }
+}
+
+/// 见 [`client_login_app`]。
+fn forget_client_login_of(app_state: &AppState, auth_provider: &str) {
+    if let Some(app) = client_login_app(auth_provider) {
+        quota::forget_client_login(&app_state.quota_store, &app);
+    }
+}
+
+/// 授权中心的服务在额度仓库里对应的账号服务。
+fn quota_service(auth_provider: &str) -> Option<QuotaAccountService> {
+    QUOTA_SERVICES
+        .iter()
+        .find(|(name, _)| *name == auth_provider)
+        .map(|(_, service)| *service)
+}
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ManagedAuthAccount {
@@ -548,7 +594,13 @@ pub async fn auth_poll_for_account(
         }
         _ => unreachable!(),
     };
-    if matches!(&result, Ok(Some(_))) {
+    if let Ok(Some(account)) = &result {
+        // 登录 / 重新授权成功：这个号之前查到的（多半是「登录过期」那样的失败，还在失败
+        // 复用窗口里）不再算数，清掉，账号行下一次问就是新结果
+        if let Some(service) = quota_service(auth_provider) {
+            quota::forget_account(&app_state.quota_store, service, &account.id);
+        }
+        forget_client_login_of(&app_state, auth_provider);
         crate::tray::schedule_tray_status_check(&app);
     }
     result
@@ -732,6 +784,7 @@ pub async fn auth_remove_account(
     claude_state: State<'_, ClaudeAccountState>,
 ) -> Result<(), String> {
     let auth_provider = ensure_auth_provider(&auth_provider)?;
+    let removed_id = account_id.clone();
     let result = match auth_provider {
         AUTH_PROVIDER_GITHUB_COPILOT => {
             let auth_manager = copilot_state.0.write().await;
@@ -782,7 +835,11 @@ pub async fn auth_remove_account(
         }
         _ => unreachable!(),
     };
-    // 删除账号可能已成功、后续解绑失败，仍检查落盘后的账号标签。
+    // 删除账号可能已成功、后续解绑失败：快照照清，仍检查落盘后的账号标签。
+    if let Some(service) = quota_service(auth_provider) {
+        quota::forget_account(&app_state.quota_store, service, &removed_id);
+    }
+    forget_client_login_of(&app_state, auth_provider);
     crate::tray::schedule_tray_status_check(&app);
     result
 }
@@ -850,6 +907,7 @@ pub async fn auth_set_default_account(
                 .await
                 .map_err(|e| e.to_string())
         }
+        // 切 agy 的全局登录（写钥匙串）；当前直连官方卡绑了另一个号时改为启用目标账号的那张卡
         AUTH_PROVIDER_AGY_OAUTH => {
             let state = app_state.inner().clone();
             let accounts = agy_state.0.clone();
@@ -857,6 +915,8 @@ pub async fn auth_set_default_account(
             tauri::async_runtime::spawn_blocking(move || {
                 let provider_changed = agy_direct::switch_account(&state, &accounts, &account_id)
                     .map_err(|e| e.to_string())?;
+                // 客户端登录键下那份额度是上一个号的
+                quota::forget_client_login(&state.quota_store, &AppType::Agy);
                 if provider_changed {
                     crate::tray::refresh_tray_menu(&handle);
                 }
@@ -930,6 +990,16 @@ pub async fn auth_logout(
         }
         _ => unreachable!(),
     };
+    // 登出可能已成功、后续解绑失败：这个服务下各账号的快照照清。只能逐个删除的服务上面
+    // 直接报错，账号都还在，不清。
+    let per_account_only = matches!(
+        auth_provider,
+        AUTH_PROVIDER_WORKBUDDY_ACCOUNT | AUTH_PROVIDER_CODEBUDDY_OAUTH
+    );
+    if let Some(service) = quota_service(auth_provider).filter(|_| !per_account_only) {
+        quota::forget_service_accounts(&app_state.quota_store, service);
+    }
+    forget_client_login_of(&app_state, auth_provider);
     crate::tray::schedule_tray_status_check(&app);
     result
 }
@@ -961,4 +1031,110 @@ pub(crate) async fn logout_codex_oauth_with_switch_lock(
             format!("托管账号已登出，但 Codex 供应商解绑失败；请编辑供应商重新选择账号或切换供应商: {error}")
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 账号变了（登录 / 重新授权成功、移除、登出）之后，CC Switch 可能跟着换掉的那个客户端
+    /// 登录键下的额度清掉；别的服务不动客户端登录，别的应用的也不动。
+    #[test]
+    fn account_changes_forget_the_client_login_they_may_have_replaced() {
+        use crate::services::quota::QuotaSourceKey;
+        use crate::services::subscription::SubscriptionQuota;
+
+        assert_eq!(
+            client_login_app(AUTH_PROVIDER_CODEX_OAUTH),
+            Some(AppType::Codex)
+        );
+        assert_eq!(
+            client_login_app(AUTH_PROVIDER_CLAUDE_OFFICIAL),
+            Some(AppType::Claude)
+        );
+        assert_eq!(
+            client_login_app(AUTH_PROVIDER_XAI_OAUTH),
+            Some(AppType::GrokBuild)
+        );
+        for other in [
+            AUTH_PROVIDER_GITHUB_COPILOT,
+            AUTH_PROVIDER_AGY_OAUTH,
+            AUTH_PROVIDER_WORKBUDDY_ACCOUNT,
+            AUTH_PROVIDER_CODEBUDDY_OAUTH,
+        ] {
+            assert_eq!(client_login_app(other), None, "{other}");
+        }
+
+        let state = AppState::new(std::sync::Arc::new(
+            crate::database::Database::memory().expect("memory db"),
+        ));
+        let codex = QuotaSourceKey::client_login(AppType::Codex);
+        let claude = QuotaSourceKey::client_login(AppType::Claude);
+        for key in [&codex, &claude] {
+            state
+                .quota_store
+                .seed(key.clone(), SubscriptionQuota::not_found("codex"));
+        }
+        forget_client_login_of(&state, AUTH_PROVIDER_GITHUB_COPILOT);
+        assert!(state.quota_store.contains(&codex) && state.quota_store.contains(&claude));
+        forget_client_login_of(&state, AUTH_PROVIDER_CODEX_OAUTH);
+        assert!(!state.quota_store.contains(&codex));
+        assert!(state.quota_store.contains(&claude));
+    }
+
+    /// 这个账号服务的账号是不是经授权中心的通用命令（`auth_remove_account` / `auth_logout`）
+    /// 删除、登出。不写 `_ =>`：加了账号服务要在这里表态，走这条路的还得进 `QUOTA_SERVICES`。
+    fn removed_through_auth_center(service: QuotaAccountService) -> bool {
+        match service {
+            QuotaAccountService::Codex
+            | QuotaAccountService::Claude
+            | QuotaAccountService::Xai
+            | QuotaAccountService::Agy
+            | QuotaAccountService::Copilot
+            | QuotaAccountService::Codebuddy
+            | QuotaAccountService::Workbuddy => true,
+            // 有自己的删除命令（`kimi_oauth_remove`），在那里清快照
+            QuotaAccountService::Kimi => false,
+        }
+    }
+
+    /// 删号 / 登出时要找得到账号在额度仓库里的服务，不然快照清不掉：授权中心认的每个服务
+    /// 都有映射，经授权中心删号的每个账号服务都被映射到，一一对应。
+    #[test]
+    fn auth_providers_and_quota_account_services_map_one_to_one() {
+        for (auth_provider, service) in QUOTA_SERVICES {
+            assert_eq!(
+                ensure_auth_provider(auth_provider).ok(),
+                Some(auth_provider),
+                "{auth_provider} is not an auth center provider"
+            );
+            assert_eq!(quota_service(auth_provider), Some(service));
+            assert!(removed_through_auth_center(service), "{service:?}");
+        }
+        for service in QuotaAccountService::ALL {
+            let mapped = QUOTA_SERVICES
+                .iter()
+                .filter(|(_, mapped)| *mapped == service)
+                .count();
+            assert_eq!(
+                mapped,
+                usize::from(removed_through_auth_center(service)),
+                "{service:?}: accounts removed through the auth center need exactly one \
+                 QUOTA_SERVICES row, or their snapshots outlive them"
+            );
+        }
+        // `ensure_auth_provider` 认的服务都在表里：它的报错文案之外没有别的清单，按源码数
+        let source = include_str!("auth.rs");
+        let accepted = source
+            .split("fn ensure_auth_provider")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("ensure_auth_provider body");
+        assert_eq!(
+            accepted.matches("=> Ok(AUTH_PROVIDER_").count(),
+            QUOTA_SERVICES.len(),
+            "ensure_auth_provider accepts a provider that has no QUOTA_SERVICES row"
+        );
+        assert_eq!(quota_service("unknown"), None);
+    }
 }

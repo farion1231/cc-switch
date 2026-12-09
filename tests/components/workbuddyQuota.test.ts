@@ -1,13 +1,79 @@
-import { describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { TFunction } from "i18next";
-import type { WorkBuddyQuota } from "@/lib/api/auth";
-import { workbuddyCardLines } from "@/components/providers/workbuddyQuota";
-import { workbuddyQuotaState } from "@/components/settings/auth/AccountQuota";
+import { workbuddyPresentationView } from "@/components/quota/creditsViews";
+import type { QuotaDisplay, QuotaLine } from "@/components/quota/quotaRules";
+import type { QuotaView } from "@/components/quota/quotaView";
+import { quotaViewOfRaw } from "../utils/quotaRawCases";
+
+// WorkBuddy 给的结果（上一次查到的套餐积分、这次为什么没查成）怎么读成积分行和到期明细是
+// 后端算的（`view.rs` 的 `Credits::lines`）；这里照旧写 WorkBuddy 回了什么，看界面拿着后端
+// 给的模型画成什么。
 
 const t = ((key: string, options?: Record<string, unknown>) =>
   options && Object.keys(options).length
     ? `${key}:${JSON.stringify(options)}`
     : key) as unknown as TFunction;
+
+/** WorkBuddy 账号额度的原始结果（同后端 `WorkBuddyQuota`） */
+interface WorkBuddyQuota {
+  snapshot: {
+    planName?: string | null;
+    isPaid: boolean;
+    total: number;
+    remaining: number;
+    used: number;
+    unlimited?: boolean;
+    queriedAt: number;
+    expiries?: { credits: number; expiresAt: number | null }[] | null;
+  } | null;
+  current: boolean;
+  unavailable:
+    | "not_running"
+    | "not_current"
+    | "not_signed_in"
+    | "failed"
+    | null;
+  error: string | null;
+}
+
+/** 卡片右侧画成的各行；不显示为 null */
+function workbuddyCardLines(
+  _t: TFunction,
+  quota: WorkBuddyQuota,
+  locale: string,
+  display: QuotaDisplay = "left",
+  now = Date.now(),
+): QuotaLine[] | null {
+  const view = workbuddyPresentationView(
+    { t, locale, display, surface: "card" },
+    quotaViewOfRaw("workbuddy", quota),
+    now,
+  );
+  return view?.kind === "rows" ? view.rows.map((row) => row.line) : null;
+}
+
+/** 授权中心账号行画成什么 */
+function workbuddyAccountView(
+  _t: TFunction,
+  quota: WorkBuddyQuota,
+  locale: string,
+  now = Date.now(),
+): QuotaView {
+  return workbuddyPresentationView(
+    { t, locale, display: "left", surface: "account" },
+    quotaViewOfRaw("workbuddy", quota),
+    now,
+  );
+}
 
 const snapshot = {
   planName: "体验版",
@@ -117,9 +183,9 @@ describe("workbuddyCardLines", () => {
   });
 });
 
-describe("workbuddyQuotaState", () => {
+describe("workbuddyAccountView", () => {
   it("labels the row with the plan name", () => {
-    const state = workbuddyQuotaState(t, quota(), false, "en");
+    const state = workbuddyAccountView(t, quota(), "en");
     expect(state).toMatchObject({
       kind: "rows",
       rows: [{ label: "体验版", line: { value: "300" } }],
@@ -127,10 +193,9 @@ describe("workbuddyQuotaState", () => {
   });
 
   it("says used up when no credits are left", () => {
-    const state = workbuddyQuotaState(
+    const state = workbuddyAccountView(
       t,
       quota({ snapshot: { ...snapshot, remaining: 0, used: 1500 } }),
-      false,
       "en",
     );
     expect(state).toMatchObject({
@@ -141,23 +206,35 @@ describe("workbuddyQuotaState", () => {
 
   it("reports a failed query without a previous result", () => {
     expect(
-      workbuddyQuotaState(
+      workbuddyAccountView(
         t,
         quota({ snapshot: null, unavailable: "failed", error: "boom" }),
-        false,
         "en",
       ),
     ).toEqual({ kind: "failed", reason: "boom" });
-    expect(workbuddyQuotaState(t, undefined, true, "en")).toEqual({
-      kind: "loading",
-    });
   });
 });
 
 describe("workbuddyExpiryLine", () => {
   const DAY = 24 * 3600_000;
-  // 本地时间中午：显示日期按本机时区算，测试不随时区变
-  const now = new Date(2026, 10, 12, 12).getTime();
+  // 到期时间用很远的将来（积分到没到期，后端生成夹具时就筛过一遍）；日期写成本地日期，
+  // 所以固定时区，并把「现在」停在这一刻（同一年的日期不写年份）
+  const now = Date.UTC(2098, 10, 12, 12);
+  const timezone = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = "UTC";
+  });
+  afterAll(() => {
+    if (timezone === undefined) delete process.env.TZ;
+    else process.env.TZ = timezone;
+  });
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   // 后端按到期先后排好；同一天的合并，过期的（缓存里留下的）不算
   const expiries = [
     { credits: 50, expiresAt: now - DAY },
@@ -233,7 +310,7 @@ describe("workbuddyExpiryLine", () => {
   });
 
   it("adds an expiry row in the auth center", () => {
-    const state = workbuddyQuotaState(t, withExpiries(expiries), false, "en");
+    const state = workbuddyAccountView(t, withExpiries(expiries), "en", now);
     expect(
       state?.kind === "rows" && state.rows.map((row) => row.label),
     ).toEqual(["体验版", "workbuddy.quota.expiry"]);

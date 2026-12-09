@@ -287,8 +287,23 @@ async fn route_switch_results_follow_the_applied_mode_not_the_viewed_tab() {
         }
     );
     exit(&state, &AppType::Claude).await.unwrap();
+    // 换卡可能把客户端的登录换成卡上绑的号：客户端登录键下那份额度清掉（下一次问就重查，
+    // 不在间隔内接着给上一个号的）；账号自己的额度、别的应用的不动
+    use crate::services::quota::{QuotaAccountService, QuotaSourceKey};
+    use crate::services::subscription::SubscriptionQuota;
+    let login = QuotaSourceKey::client_login(AppType::Claude);
+    let other_app = QuotaSourceKey::client_login(AppType::Codex);
+    let account = QuotaSourceKey::account(QuotaAccountService::Claude, "acct");
+    for key in [&login, &other_app, &account] {
+        state
+            .quota_store
+            .seed(key.clone(), SubscriptionQuota::not_found("claude"));
+    }
     let result = ProviderService::switch(&state, AppType::Claude, "b").unwrap();
     assert!(result.route.is_none());
+    assert!(!state.quota_store.contains(&login));
+    assert!(state.quota_store.contains(&other_app));
+    assert!(state.quota_store.contains(&account));
 }
 
 #[tokio::test]

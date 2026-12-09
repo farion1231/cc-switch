@@ -18,7 +18,6 @@ vi.mock("@/lib/api/kimiOAuth", () => ({
     poll: vi.fn(),
     cancel: vi.fn(),
     remove: vi.fn(),
-    quota: vi.fn(),
     useAccount: vi.fn(),
   },
 }));

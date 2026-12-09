@@ -35,11 +35,21 @@ vi.mock("@/lib/api", async (importOriginal) => {
       codebuddyAccountLive: mocks.live,
       codebuddyAccountImportCurrent: mocks.importCurrent,
       codebuddyAccountOpenLoginTerminal: mocks.openTerminal,
-      codebuddyAccountQuota: mocks.quota,
       authSetDefaultAccount: mocks.setDefault,
     },
   };
 });
+// `mocks.quota` 站在后端取数处的位置（给 CodeBuddy 计费接口归一出来的原始结果）；界面经额度
+// 命令拿到的是后端替它算出的展示模型
+vi.mock("@/lib/api/subscription", async () => ({
+  subscriptionApi: {
+    getSourceQuotaView: (
+      await import("../utils/quotaBackend")
+    ).sourceViewFromRaw("codebuddy", (key, trigger, lang) =>
+      mocks.quota(key.accountId, lang, trigger),
+    ),
+  },
+}));
 
 const render = (ui: ReactElement) =>
   rtlRender(
@@ -88,6 +98,9 @@ const liveState = (state: string, extra = {}) => ({
   domain: null,
   ...extra,
 });
+
+/** 2099-01-01 正午（UTC） */
+const FAR = Date.UTC(2099, 0, 1, 12);
 
 const quotaResult = (extra = {}) => ({
   credentialStatus: "valid",
@@ -375,9 +388,10 @@ describe("CodebuddyAccountSection", () => {
             planName: null,
           })
         : quotaResult({
+            // 很远的将来：积分到没到期，后端生成夹具时就筛过一遍
             expiries: [
-              { credits: 120, expiresAt: Date.now() + 6 * 86_400_000 },
-              { credits: 30, expiresAt: Date.now() + 20 * 86_400_000 },
+              { credits: 120, expiresAt: FAR },
+              { credits: 30, expiresAt: FAR + 14 * 86_400_000 },
             ],
           }),
     );
@@ -400,7 +414,7 @@ describe("CodebuddyAccountSection", () => {
     expect(mocks.quota).toHaveBeenCalledWith(
       "100@www.codebuddy.cn",
       "zh",
-      false,
+      "auto",
     );
 
     await userEvent.click(
@@ -410,7 +424,7 @@ describe("CodebuddyAccountSection", () => {
       expect(mocks.quota).toHaveBeenCalledWith(
         "100@www.codebuddy.cn",
         "zh",
-        true,
+        "manual",
       ),
     );
   });
@@ -471,7 +485,7 @@ describe("CodebuddyAccountSection", () => {
     expect(mocks.quota).toHaveBeenCalledWith(
       "100@www.codebuddy.cn",
       "zh",
-      false,
+      "auto",
     );
 
     await userEvent.click(screen.getByRole("button", { name: "全部刷新" }));
@@ -479,7 +493,7 @@ describe("CodebuddyAccountSection", () => {
       expect(mocks.quota).toHaveBeenCalledWith(
         "100@www.codebuddy.cn",
         "zh",
-        true,
+        "manual",
       ),
     );
   });

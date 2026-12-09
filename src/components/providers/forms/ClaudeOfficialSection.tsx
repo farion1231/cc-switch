@@ -21,7 +21,7 @@ import {
   type GroupAccountRow,
 } from "@/components/settings/auth/ManagedAccountsGroup";
 import { signedInDate } from "@/components/settings/auth/accountDetails";
-import { ClaudeAccountQuota } from "@/components/settings/auth/AccountQuota";
+import { AccountQuota } from "@/components/settings/auth/AccountQuota";
 import { claudePlanLabel } from "@/lib/claudePlan";
 
 /** 不在默认登录里的账号，过期前多久开始提示 */
@@ -237,7 +237,11 @@ export const ClaudeOfficialSection: React.FC<ClaudeOfficialSectionProps> = ({
       needsReauth,
       users: accountUsers([account.id]),
       quota: needsReauth ? undefined : (
-        <ClaudeAccountQuota accountId={account.id} login={account.login} />
+        <AccountQuota
+          service="claude"
+          accountId={account.id}
+          login={account.login}
+        />
       ),
     };
   });

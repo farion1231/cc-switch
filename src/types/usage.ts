@@ -1,5 +1,7 @@
 // 使用统计相关类型定义
 
+import { APP_IDS_WITH, type AppIdWith } from "@/config/appSpecs";
+
 export interface RequestLog {
   requestId: string;
   providerId: string;
@@ -207,44 +209,13 @@ export interface UsageRangeSelection {
  * dashboard through session importers. `openclaw` / `hermes` appear only as
  * managed apps elsewhere.
  */
-export type AppType =
-  | "claude"
-  | "codex"
-  | "gemini"
-  | "grokbuild"
-  | "opencode"
-  | "pi"
-  | "mcode"
-  | "kimi"
-  | "dsh"
-  | "agy"
-  | "omp"
-  | "copilot"
-  | "workbuddy"
-  | "codebuddy"
-  | "zcode"
-  | "qoder";
+export type AppType = AppIdWith<"sessionUsage">;
 
 export type AppTypeFilter = "all" | AppType;
 
-export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
-  "claude",
-  "codex",
-  "gemini",
-  "grokbuild",
-  "opencode",
-  "pi",
-  "mcode",
-  "kimi",
-  "dsh",
-  "agy",
-  "omp",
-  "copilot",
-  "workbuddy",
-  "codebuddy",
-  "zcode",
-  "qoder",
-];
+/** 从应用表派生（`APP_SPECS` 的 `sessionUsage`），按应用的默认顺序；不要在这里手写清单。 */
+export const KNOWN_APP_TYPES: ReadonlyArray<AppType> =
+  APP_IDS_WITH.sessionUsage;
 
 const NO_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
   "gemini",

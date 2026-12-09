@@ -32,8 +32,8 @@ import {
   type GroupAccountRow,
 } from "@/components/settings/auth/ManagedAccountsGroup";
 import { signedInDate } from "@/components/settings/auth/accountDetails";
-import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
-import { AgyAccountQuota } from "@/components/settings/auth/AccountQuota";
+import { useAccountQuotaPlans } from "@/components/quota/quotaRegistry";
+import { AccountQuota } from "@/components/settings/auth/AccountQuota";
 import { useAgyAccountSwitch } from "@/components/providers/useAgyOfficial";
 
 /**
@@ -228,7 +228,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
 
   // 第二行的套餐（额度查到才有）
   const plans = useAccountQuotaPlans(
-    "agy_oauth",
+    "agy",
     accounts.map((account) => account.id),
   );
   const rows: GroupAccountRow[] = accounts.map((account) => {
@@ -255,7 +255,8 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
       needsReauth: account.requires_reauth,
       users: accountUsers([account.id]),
       quota: account.requires_reauth ? undefined : (
-        <AgyAccountQuota
+        <AccountQuota
+          service="agy"
           accountId={account.id}
           login={account.login}
           isCurrent={defaultAccountId === account.id}

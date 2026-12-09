@@ -1,13 +1,30 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import KimiAccountQuotaFooter from "@/components/KimiAccountQuotaFooter";
+import { ProviderQuotaFooter } from "@/components/quota/ProviderQuotaFooter";
 import { kimiOAuthApi } from "@/lib/api/kimiOAuth";
+import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { quotaSource } from "../utils/quotaSource";
+import {
+  quotaViewScenario,
+  sourceViewHandler,
+  type QuotaViewScenarioName,
+  type SourceViewCall,
+} from "../utils/quotaView";
 
 vi.mock("@/lib/api/kimiOAuth", () => ({
-  kimiOAuthApi: { status: vi.fn(), quota: vi.fn() },
+  kimiOAuthApi: { status: vi.fn() },
 }));
+
+/** 这个账号的额度查出来是哪份后端样本；返回对额度命令的调用 */
+function quotaIs(scenario: QuotaViewScenarioName): SourceViewCall[] {
+  const { handler, calls } = sourceViewHandler(() =>
+    quotaViewScenario(scenario),
+  );
+  server.use(handler);
+  return calls;
+}
 
 const account = {
   id: "kimi-official-b",
@@ -21,33 +38,27 @@ const account = {
   primary: false,
 };
 
-function renderFooter(name: string, inline = false) {
+/** Kimi 官方卡的额度区：登记表里 `kimi` 这一条经通用额度区画出来。 */
+function renderFooter(name: string) {
   const client = createTestQueryClient();
   const invalidate = vi.spyOn(client, "invalidateQueries");
   render(
     <QueryClientProvider client={client}>
-      <KimiAccountQuotaFooter
-        accountId={account.id}
-        name={name}
-        inline={inline}
+      <ProviderQuotaFooter
+        appId="kimi"
+        provider={{ id: account.id, name, settingsConfig: {} }}
+        source={quotaSource({ kind: "kimi", accountId: account.id })}
       />
     </QueryClientProvider>,
   );
   return invalidate;
 }
 
-describe("KimiAccountQuotaFooter", () => {
+describe("Kimi official card quota", () => {
+  let quotaCalls: SourceViewCall[] = [];
   beforeEach(() => {
-    vi.mocked(kimiOAuthApi.quota).mockResolvedValue({
-      tool: "kimi",
-      credentialStatus: "not_found",
-      credentialMessage: null,
-      success: false,
-      tiers: [],
-      extraUsage: null,
-      error: null,
-      queriedAt: null,
-    });
+    // 这个号在本机没有登录
+    quotaCalls = quotaIs("notSignedIn");
     vi.mocked(kimiOAuthApi.status).mockResolvedValue({
       accounts: [account],
       currentAccountId: null,
@@ -73,25 +84,25 @@ describe("KimiAccountQuotaFooter", () => {
   });
 
   it("says the account has no subscription when the quota comes back empty", async () => {
-    vi.mocked(kimiOAuthApi.quota).mockResolvedValue({
-      tool: "kimi_oauth",
-      credentialStatus: "valid",
-      credentialMessage: null,
-      success: true,
-      tiers: [],
-      extraUsage: null,
-      error: null,
-      queriedAt: 0,
-    });
-    renderFooter(account.name, true);
+    // 没订阅 Kimi Code 的号：额度接口返回空对象，查成功但一档都没有
+    quotaIs("noTiers");
+    renderFooter(account.name);
     expect(
       await screen.findByText("kimi.oauth.noSubscription"),
     ).toBeInTheDocument();
   });
 
   it("stays silent when the account has no login on this device", async () => {
-    renderFooter(account.name, true);
-    await waitFor(() => expect(kimiOAuthApi.quota).toHaveBeenCalled());
+    renderFooter(account.name);
+    await waitFor(() =>
+      expect(quotaCalls).toEqual([
+        {
+          key: { kind: "account", service: "kimi", accountId: account.id },
+          trigger: "auto",
+          readOnly: false,
+        },
+      ]),
+    );
     expect(
       screen.queryByText("kimi.oauth.noSubscription"),
     ).not.toBeInTheDocument();

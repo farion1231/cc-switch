@@ -8,6 +8,7 @@
 //! ~/.claude/projects/*/*.jsonl → 增量解析 → 去重 → 费用计算 → proxy_request_logs 表
 //! ```
 
+use crate::app_config::AppType;
 use crate::config::get_claude_config_dir;
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
@@ -136,83 +137,105 @@ fn merge_sync_step(
     }
 }
 
-type SyncStep = (
-    &'static str,
-    fn(&Database, &SyncCursors) -> Result<SessionSyncResult, AppError>,
-);
+type SyncFn = fn(&Database, &SyncCursors) -> Result<SessionSyncResult, AppError>;
+
+type SyncStep = (&'static str, SyncFn);
+
+/// 一个应用的会话日志导入器。
+pub(crate) struct SessionImporter {
+    /// 导入的记录认不出真实供应商时写进 `provider_id` 的占位值。它是已存数据里的取值，
+    /// 不能改；各导入器自己写入同样的字面量，这里只用来把它映射成可读的供应商名。
+    pub provider_placeholder: &'static str,
+    sync: SyncFn,
+    /// 同一个应用的其它本地数据来源（例如 CodeBuddy 的 IDE 插件，和 CLI 分开存）。
+    /// 它们的记录归到同一个应用、同一个占位供应商名下，只是各自一个导入步骤；
+    /// 名字只出现在同步失败的报错里。
+    extra: &'static [SyncStep],
+}
+
+/// 每个应用的会话日志导入器，没有的是 `None`。不要加 `_ =>` 分支：新增应用必须在这里
+/// 表态，并把 [`AppType::spec`] 的 `session_usage` 写成同样的结果（测试会比对）。
+/// 导入调度（[`sync_all_unlocked`]）和统计里的占位供应商名都从这里派生，不要另建清单。
+pub(crate) fn session_importer(app: &AppType) -> Option<SessionImporter> {
+    use crate::services as s;
+    let extra: &'static [SyncStep] = match app {
+        AppType::Codebuddy => &[(
+            "CodeBuddy IDE",
+            s::session_usage_codebuddy_ide::sync_codebuddy_ide_usage,
+        )],
+        _ => &[],
+    };
+    let (provider_placeholder, sync): (&'static str, SyncFn) = match app {
+        AppType::Claude => ("_session", sync_claude_session_logs),
+        AppType::Codex => (
+            "_codex_session",
+            s::session_usage_codex::sync_codex_usage_with_cursors,
+        ),
+        AppType::Gemini => (
+            "_gemini_session",
+            s::session_usage_gemini::sync_gemini_usage,
+        ),
+        AppType::GrokBuild => (
+            "_grok_session",
+            s::session_usage_grokbuild::sync_grokbuild_usage,
+        ),
+        AppType::OpenCode => (
+            "_opencode_session",
+            s::session_usage_opencode::sync_opencode_usage,
+        ),
+        AppType::Pi => (
+            "_pi_session",
+            s::session_usage_pi::sync_pi_usage_with_cursors,
+        ),
+        AppType::Mcode => ("_mcode_session", |db, _cursors| {
+            s::session_usage_mcode::sync_mcode_usage(db)
+        }),
+        AppType::Kimi => ("_kimi_session", s::session_usage_kimi::sync_kimi_usage),
+        AppType::Dsh => ("_dsh_session", s::session_usage_dsh::sync_dsh_usage),
+        AppType::Agy => (
+            "_agy_session",
+            s::session_usage_agy::sync_agy_usage_with_cursors,
+        ),
+        AppType::Omp => ("_omp_session", s::session_usage_omp::sync_omp_usage),
+        AppType::Copilot => (
+            "_copilot_session",
+            s::session_usage_copilot::sync_copilot_usage,
+        ),
+        AppType::WorkBuddy => (
+            "_workbuddy_session",
+            s::session_usage_workbuddy::sync_workbuddy_usage,
+        ),
+        AppType::Codebuddy => (
+            "_codebuddy_session",
+            s::session_usage_codebuddy::sync_codebuddy_usage,
+        ),
+        AppType::ZCode => (
+            "_zcode_session",
+            s::session_usage_zcode::sync_zcode_usage_with_cursors,
+        ),
+        // 中国版的记录写另一个占位值（`_qoder_cn_session`），统计里单独列出
+        AppType::Qoder => ("_qoder_session", s::session_usage_qoder::sync_qoder_usage),
+        // Claude Desktop 的会话就是 Claude Code 的；OpenClaw、Hermes 只在别处作为托管应用出现
+        AppType::ClaudeDesktop | AppType::OpenClaw | AppType::Hermes => return None,
+    };
+    Some(SessionImporter {
+        provider_placeholder,
+        sync,
+        extra,
+    })
+}
 
 /// 调用方必须持有 [`session_sync_mutex`]。此函数是同步内核，供后台任务、
 /// 手动同步和 Codex 重建共享，避免 tokio Mutex 重入。
 pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
-    let result = run_sync_steps(
-        db,
-        &[
-            ("Claude", sync_claude_session_logs),
-            (
-                "Codex",
-                crate::services::session_usage_codex::sync_codex_usage_with_cursors,
-            ),
-            (
-                "Gemini",
-                crate::services::session_usage_gemini::sync_gemini_usage,
-            ),
-            (
-                "OpenCode",
-                crate::services::session_usage_opencode::sync_opencode_usage,
-            ),
-            (
-                "Grok Build",
-                crate::services::session_usage_grokbuild::sync_grokbuild_usage,
-            ),
-            (
-                "Pi",
-                crate::services::session_usage_pi::sync_pi_usage_with_cursors,
-            ),
-            (
-                "Oh My Pi",
-                crate::services::session_usage_omp::sync_omp_usage,
-            ),
-            ("MCode", |db, _cursors| {
-                crate::services::session_usage_mcode::sync_mcode_usage(db)
-            }),
-            (
-                "Antigravity",
-                crate::services::session_usage_agy::sync_agy_usage_with_cursors,
-            ),
-            (
-                "Kimi Code",
-                crate::services::session_usage_kimi::sync_kimi_usage,
-            ),
-            (
-                "ZCode",
-                crate::services::session_usage_zcode::sync_zcode_usage_with_cursors,
-            ),
-            (
-                "Qoder CLI",
-                crate::services::session_usage_qoder::sync_qoder_usage,
-            ),
-            (
-                "GitHub Copilot CLI",
-                crate::services::session_usage_copilot::sync_copilot_usage,
-            ),
-            (
-                "WorkBuddy",
-                crate::services::session_usage_workbuddy::sync_workbuddy_usage,
-            ),
-            (
-                "CodeBuddy",
-                crate::services::session_usage_codebuddy::sync_codebuddy_usage,
-            ),
-            (
-                "CodeBuddy IDE",
-                crate::services::session_usage_codebuddy_ide::sync_codebuddy_ide_usage,
-            ),
-            (
-                "DeepSeek Harness",
-                crate::services::session_usage_dsh::sync_dsh_usage,
-            ),
-        ],
-    );
+    // 导入步骤按应用表的默认顺序排；各步并行跑，顺序只决定错误信息的先后
+    let steps: Vec<SyncStep> = AppType::all()
+        .filter_map(|app| Some((app.display_name(), session_importer(&app)?)))
+        .flat_map(|(name, importer)| {
+            std::iter::once((name, importer.sync)).chain(importer.extra.iter().copied())
+        })
+        .collect();
+    let result = run_sync_steps(db, &steps);
     notify_sync_result(&result);
     record_sync_completed(chrono::Utc::now().timestamp_millis());
     result
@@ -1634,6 +1657,27 @@ mod tests {
         assert_eq!(result.files_scanned, 2);
         assert_eq!(result.errors.len(), 1);
         assert!(result.errors[0].contains("broken"));
+    }
+
+    /// 应用表的 `session_usage` 和导入器登记必须一致：前端的用量清单从前者派生，
+    /// 导入调度从后者派生，只改一边会让某个应用有用量却不显示（或反过来）。
+    #[test]
+    fn session_importers_match_app_specs() {
+        let mut placeholders = std::collections::HashSet::new();
+        for app in AppType::all() {
+            let importer = session_importer(&app);
+            assert_eq!(
+                app.spec().session_usage,
+                importer.is_some(),
+                "{app}: AppType::spec 的 session_usage 和 session_importer 不一致"
+            );
+            if let Some(importer) = importer {
+                assert!(
+                    placeholders.insert(importer.provider_placeholder),
+                    "{app}: 占位 provider_id 重复"
+                );
+            }
+        }
     }
 
     #[test]

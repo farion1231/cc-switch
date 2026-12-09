@@ -636,6 +636,10 @@
         "enabledDescription": "Steuert cc-switch.log; Nutzungsdaten von Anfragen und crash.log sind nicht betroffen",
         "openLog": "Protokoll öffnen",
         "openLogFailed": "Der Speicherort des Protokolls konnte nicht geöffnet werden: {{error}}",
+        "copyQuotaDiagnostics": "Kontingent-Diagnose kopieren",
+        "quotaDiagnosticsCopied": "Kontingent-Diagnose kopiert ({{count}} Snapshots)",
+        "quotaDiagnosticsFailed": "Kontingent-Diagnose konnte nicht kopiert werden: {{error}}",
+        "quotaDiagnosticsHint": "Für die Entwickler kopieren, wenn Tray und Hauptfenster unterschiedliche Kontingente anzeigen. Enthält nur Quelle, Zeitstempel und Fehlerart jedes Kontingent-Snapshots; Konto- und Anbieter-IDs sind maskiert",
         "level": "Protokollstufe",
         "levelDescription": "Die niedrigste auszugebende Protokollstufe festlegen",
         "levels": {
@@ -5543,6 +5547,12 @@
     "autoQuota": {
       "title": "Kontingent automatisch abfragen",
       "description": "Wenn deaktiviert, werden offizielle Kontokontingente nur beim Klicken auf Aktualisieren abgefragt: Das Öffnen des Auth-Centers, geplante Kartenaktualisierungen und das Überfahren des Tray-Symbols fragen sie nicht ab."
+    },
+    "quotaInterval": {
+      "title": "Intervall für automatische Kontingentabfrage",
+      "description": "Wie oft Kontingente ohne eigenes Intervall auf der Karte automatisch abgefragt werden. Leer lassen, um den jeweiligen Standard zu verwenden (in der Regel 5 Minuten). Karten, Auth-Center und Tray verwenden dasselbe Intervall; manuelles Aktualisieren ist nicht begrenzt.",
+      "placeholder": "Standard",
+      "unit": "Min."
     }
   },
   "kimi": {

@@ -24,14 +24,14 @@ use tauri::{Emitter, Manager};
 use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::provider::Provider;
+use crate::provider_identity::{self, CardAccount, CardKind};
 use crate::provider_kind::ProviderKind;
-use crate::services::usage_cache::UsageCache;
+use crate::services::quota::{
+    self, CopilotItem, QuotaAccountService, QuotaFailureKind, QuotaLineSubject, QuotaLineValue,
+    QuotaPresentation, QuotaRuntime, QuotaShape, QuotaSource, QuotaSourceKey, QuotaStore,
+    QuotaTrigger, QuotaViewLine, QuotaViewStatus, TierGroup, WARN_BELOW_PERCENT,
+};
 use crate::store::AppState;
-
-const TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION: &str = "official_subscription";
-const TEMPLATE_TYPE_GITHUB_COPILOT: &str = "github_copilot";
-/// Copilot 用量结果的单位（`commands::provider` 的 `COPILOT_UNIT_PREMIUM`）：Credits（接口里仍叫 premium_interactions）。
-const COPILOT_UNIT_PREMIUM: &str = "requests";
 
 pub const TRAY_ID: &str = "cc-switch";
 
@@ -56,8 +56,6 @@ const MAX_PROBLEM_ROWS: usize = 2;
 const MAX_NAME_CHARS: usize = 32;
 /// 问题区里切换失败的原因最多几个字。
 const MAX_REASON_CHARS: usize = 60;
-/// 额度剩余不到这个百分比算「快用完」（和前端 `quotaRules.WARN_BELOW_PERCENT` 一致）。
-pub(crate) const WARN_BELOW_PERCENT: f64 = 20.0;
 
 /// 每个应用行的子菜单句柄，额度更新时就地改标题而不是整菜单重建（整建会关掉 macOS 上
 /// 正开着的菜单）。`create_tray_menu` 每次重建都整表覆盖写入。
@@ -815,75 +813,7 @@ fn truncate_chars(text: &str, max: usize) -> String {
 
 // ─── 额度文字（和供应商卡片同一套：按设置写剩余或已用，快用完 / 已用完才多说一句）────────────
 
-/// 托盘里合并的档：周限额的几个别名取最高利用率，Fable 单列；月窗口里 Codex 免费版的 30 天
-/// 窗口也算（#3651）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TierGroup {
-    FiveHour,
-    Weekly,
-    Fable,
-    Monthly,
-    KimiMonthlyTotal,
-    KimiMonthlyCode,
-    Credits,
-    GeminiPro,
-    GeminiFlash,
-    GeminiFlashLite,
-    Premium,
-    /// Antigravity：Gemini、Claude/GPT（共用额度）各有 5 小时和每周两档，Pro 档另有 Argon 每周。
-    /// 每档各一行，同主界面卡片（曾按模型合成一行只留用得多的那档，周限就看不到了）。
-    AgyGeminiFiveHour,
-    AgyGeminiWeekly,
-    AgyThirdPartyFiveHour,
-    AgyThirdPartyWeekly,
-    AgyArgon,
-}
-
-const TIER_GROUPS: &[(TierGroup, &[&str])] = {
-    use crate::services::subscription as s;
-    &[
-        (TierGroup::FiveHour, &[s::TIER_FIVE_HOUR]),
-        (
-            TierGroup::Weekly,
-            &[
-                s::TIER_WEEKLY_LIMIT,
-                s::TIER_SEVEN_DAY,
-                s::TIER_SEVEN_DAY_OPUS,
-                s::TIER_SEVEN_DAY_SONNET,
-            ],
-        ),
-        (TierGroup::Fable, &[s::TIER_SEVEN_DAY_FABLE]),
-        (TierGroup::Monthly, &[s::TIER_MONTHLY, s::TIER_THIRTY_DAY]),
-        (TierGroup::KimiMonthlyTotal, &[s::TIER_KIMI_MONTHLY_TOTAL]),
-        (TierGroup::KimiMonthlyCode, &[s::TIER_KIMI_MONTHLY_CODE]),
-        (TierGroup::Credits, &[s::TIER_CREDITS]),
-        (TierGroup::GeminiPro, &[s::TIER_GEMINI_PRO]),
-        (TierGroup::GeminiFlash, &[s::TIER_GEMINI_FLASH]),
-        (TierGroup::GeminiFlashLite, &[s::TIER_GEMINI_FLASH_LITE]),
-        (TierGroup::Premium, &["premium"]),
-        (
-            TierGroup::AgyGeminiFiveHour,
-            &[crate::services::subscription_agy::TIER_AGY_GEMINI_FIVE_HOUR],
-        ),
-        (
-            TierGroup::AgyGeminiWeekly,
-            &[crate::services::subscription_agy::TIER_AGY_GEMINI_WEEKLY],
-        ),
-        (
-            TierGroup::AgyThirdPartyFiveHour,
-            &[crate::services::subscription_agy::TIER_AGY_THIRD_PARTY_FIVE_HOUR],
-        ),
-        (
-            TierGroup::AgyThirdPartyWeekly,
-            &[crate::services::subscription_agy::TIER_AGY_THIRD_PARTY_WEEKLY],
-        ),
-        (
-            TierGroup::AgyArgon,
-            &[crate::services::subscription_agy::TIER_AGY_GEMINI_ARGON_WEEKLY],
-        ),
-    ]
-};
-
+/// 档名在托盘上怎么写。
 fn tier_label(texts: &TrayTexts, group: TierGroup, tier_name: &str) -> &'static str {
     match group {
         TierGroup::FiveHour => texts.tier_five_hour,
@@ -932,10 +862,12 @@ fn tier_short_label(texts: &TrayTexts, group: TierGroup, tier_name: &str) -> &'s
     }
 }
 
+/// 托盘上的一行额度：展示模型的一行（`quota::QuotaViewLine`）写成当前语言的文字。
 #[derive(Debug, Clone, PartialEq)]
 struct QuotaLine {
     text: String,
-    /// 剩余百分比；余额没有总额时是 `INFINITY`，套餐过期是负数。
+    /// 比较谁剩得少用的剩余量（`QuotaViewLine::left_rank`）：按比例的行是剩余百分比；余额
+    /// 没有总额时是 `INFINITY`，套餐过期是负数。
     left: f64,
     /// 档名（重置说明用；余额等没有档名）。
     label: Option<&'static str>,
@@ -948,7 +880,7 @@ struct QuotaLine {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum QuotaFailure {
-    /// 没有更具体的原因（脚本结果只有成功 / 失败）。
+    /// 没有更具体的原因。
     Other,
     LoginExpired,
     /// 访问令牌过期、刷新令牌还在：客户端下次运行时自己会换新的。
@@ -961,20 +893,14 @@ enum QuotaView {
     Failed(QuotaFailure),
 }
 
-struct TierEntry<'a> {
-    name: &'a str,
-    utilization: f64,
-    resets_at: Option<String>,
-}
-
-fn tier_line(
+/// 按比例的一行：`left` 是取整后的剩余百分比。
+fn percent_line(
     texts: &TrayTexts,
     label: &'static str,
     short_label: &'static str,
-    utilization: f64,
+    left: f64,
     resets_at: Option<String>,
 ) -> QuotaLine {
-    let left = (100.0 - utilization).round().max(0.0);
     let text = if left <= 0.0 {
         fill_label(texts.tier_used_up, label, &[])
     } else if texts.quota_used {
@@ -994,86 +920,6 @@ fn tier_line(
     }
 }
 
-/// 已知档位按组合并成额度行（每组取利用率最高的那档）。
-fn grouped_tier_lines(texts: &TrayTexts, entries: &[TierEntry<'_>]) -> Vec<QuotaLine> {
-    let mut lines = Vec::new();
-    for &(group, names) in TIER_GROUPS {
-        let worst = entries
-            .iter()
-            .filter(|entry| names.contains(&entry.name) && entry.utilization.is_finite())
-            .max_by(|a, b| {
-                a.utilization
-                    .partial_cmp(&b.utilization)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-        if let Some(entry) = worst {
-            lines.push(tier_line(
-                texts,
-                tier_label(texts, group, entry.name),
-                tier_short_label(texts, group, entry.name),
-                entry.utilization,
-                entry.resets_at.clone(),
-            ));
-        }
-    }
-    lines
-}
-
-fn is_known_tier(name: &str) -> bool {
-    TIER_GROUPS.iter().any(|(_, names)| names.contains(&name))
-}
-
-fn format_subscription_quota(
-    texts: &TrayTexts,
-    quota: &crate::services::subscription::SubscriptionQuota,
-) -> Option<QuotaView> {
-    use crate::services::subscription::CredentialStatus;
-    if !quota.success {
-        // 没有凭据 / 凭据读不懂时不说话（和卡片一致）。
-        return match quota.credential_status {
-            CredentialStatus::NotFound | CredentialStatus::ParseError => None,
-            CredentialStatus::Expired => Some(QuotaView::Failed(QuotaFailure::LoginExpired)),
-            CredentialStatus::RefreshPending => {
-                Some(QuotaView::Failed(QuotaFailure::TokenRefreshPending))
-            }
-            CredentialStatus::Valid => Some(QuotaView::Failed(QuotaFailure::Other)),
-        };
-    }
-    let entries: Vec<TierEntry<'_>> = quota
-        .tiers
-        .iter()
-        .map(|tier| TierEntry {
-            name: tier.name.as_str(),
-            utilization: tier.utilization,
-            resets_at: tier.resets_at.clone(),
-        })
-        .collect();
-    let lines = grouped_tier_lines(texts, &entries);
-    (!lines.is_empty()).then_some(QuotaView::Lines(lines))
-}
-
-fn tier_pct(data: &crate::provider::UsageData) -> Option<f64> {
-    match (data.used, data.total) {
-        (Some(used), Some(total)) if total > 0.0 => Some(used / total * 100.0),
-        _ => None,
-    }
-}
-
-/// 脚本结果里 `extra` 带的重置时间：Token Plan 是 JSON 的 `resetsAt`，官方订阅是原样的时间串。
-fn resets_at_from_extra(extra: Option<&str>) -> Option<String> {
-    let extra = extra?.trim();
-    if extra.starts_with('{') {
-        return serde_json::from_str::<serde_json::Value>(extra)
-            .ok()?
-            .get("resetsAt")?
-            .as_str()
-            .map(str::to_string);
-    }
-    chrono::DateTime::parse_from_rfc3339(extra)
-        .ok()
-        .map(|_| extra.to_string())
-}
-
 fn amount(value: f64, unit: Option<&str>) -> String {
     // `{:.2}` 会把 -0.0 和舍入到 0 的小负数写成 -0.00（DeepSeek 欠费归零时就回 "-0.00"）
     let rounded = (value * 100.0).round() / 100.0;
@@ -1084,101 +930,94 @@ fn amount(value: f64, unit: Option<&str>) -> String {
     }
 }
 
-/// 不认识档名的一条脚本结果（余额、Copilot、自定义脚本），照卡片 `UsageFooter.planLine`。
-fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<QuotaLine> {
-    if data.is_valid == Some(false) {
-        return Some(QuotaLine {
-            text: texts.plan_expired.to_string(),
-            left: -1.0,
-            label: None,
-            short_label: None,
-            resets_at: None,
-            emphasis: None,
-        });
-    }
-    let unit = data.unit.as_deref();
-    let total = data.total.filter(|total| *total != -1.0);
-    if unit == Some(COPILOT_UNIT_PREMIUM) {
-        // Free 计划不含 Credits（总额 0）：不显示，别落到下面的余额分支写成「余额 0」
-        let (Some(remaining), Some(total)) = (data.remaining, total) else {
-            return None;
-        };
-        if total <= 0.0 {
-            return None;
-        }
-        let utilization = (total - remaining) / total * 100.0;
-        return Some(tier_line(
-            texts,
-            texts.tier_premium,
-            tier_short_label(texts, TierGroup::Premium, ""),
-            utilization,
-            None,
-        ));
-    }
-    if let Some(remaining) = data.remaining {
-        // 余额不提示「快用完」，只有用完才算（和卡片 `quotaRules.balanceLine` 一致）；
-        // 用完也照写金额（欠费就是负数，#8812），整行变色、金额不另上绿色
-        let left = if remaining <= 0.0 { 0.0 } else { f64::INFINITY };
-        let value = amount(remaining, unit);
-        let text = fill(texts.balance, &[("value", &value)]);
-        let emphasis = (remaining > 0.0).then_some(value);
-        return Some(QuotaLine {
-            text,
-            left,
-            label: None,
-            short_label: None,
-            resets_at: None,
-            emphasis,
-        });
-    }
-    data.used.map(|used| QuotaLine {
-        text: fill(texts.used_amount, &[("value", &amount(used, unit))]),
-        left: f64::INFINITY,
+/// 展示模型的一行在托盘上怎么写；托盘不画的行（同组里不是用得最多的那档、Copilot 的补全
+/// 和聊天、积分、Credits 余额、额外用量）为 `None`。
+fn localized_line(texts: &TrayTexts, line: &QuotaViewLine) -> Option<QuotaLine> {
+    let left = line.left_rank();
+    let plain = |text: String, emphasis: Option<String>| QuotaLine {
+        text,
+        left,
         label: None,
         short_label: None,
         resets_at: None,
-        emphasis: None,
-    })
+        emphasis,
+    };
+    match (&line.subject, &line.value) {
+        (QuotaLineSubject::Tier { group, tier, .. }, QuotaLineValue::Percent { .. }) => {
+            line.group_worst.then(|| {
+                percent_line(
+                    texts,
+                    tier_label(texts, *group, tier),
+                    tier_short_label(texts, *group, tier),
+                    left,
+                    line.resets_at.clone(),
+                )
+            })
+        }
+        // Copilot 在托盘上只画 Credits 一行（和卡片第一行同一个百分比），不写重置日期
+        (
+            QuotaLineSubject::Copilot {
+                item: CopilotItem::Premium,
+            },
+            QuotaLineValue::Percent { .. },
+        ) => Some(percent_line(
+            texts,
+            texts.tier_premium,
+            tier_short_label(texts, TierGroup::Premium, ""),
+            left,
+            None,
+        )),
+        (QuotaLineSubject::Plan { .. }, QuotaLineValue::Expired) => {
+            Some(plain(texts.plan_expired.to_string(), None))
+        }
+        (QuotaLineSubject::Plan { .. }, QuotaLineValue::Balance { remaining, unit }) => {
+            // 用完也照写金额（欠费就是负数，#8812），整行变色、金额不另上绿色
+            let value = amount(*remaining, unit.as_deref());
+            let text = fill(texts.balance, &[("value", &value)]);
+            Some(plain(text, (*remaining > 0.0).then_some(value)))
+        }
+        (QuotaLineSubject::Plan { .. }, QuotaLineValue::Used { used, unit, .. }) => {
+            let value = amount(*used, unit.as_deref());
+            Some(plain(fill(texts.used_amount, &[("value", &value)]), None))
+        }
+        _ => None,
+    }
 }
 
-fn format_script_result(
-    texts: &TrayTexts,
-    result: &crate::provider::UsageResult,
-) -> Option<QuotaView> {
-    if !result.success {
+/// 展示模型在托盘上怎么写：没查到按类别写原因，没登录 / 读不到凭据 / 授权中心里没有这个号
+/// 时不说话（和卡片一致）；查到了逐行写成文字，一行都不画时不显示。
+fn localized_view(texts: &TrayTexts, presentation: &QuotaPresentation) -> Option<QuotaView> {
+    let failure = presentation.failure.as_ref().map(|failure| failure.kind);
+    let failed = presentation.status == QuotaViewStatus::Failed;
+    // 这两种形状托盘不画：CodeBuddy / WorkBuddy 是累加式应用，托盘里它们的官方登录卡只是
+    // 跳到应用页的入口，不写额度。查到了不画，没查到也就不写「额度查询失败」——先于下面
+    // 的失败分支判断
+    if matches!(
+        presentation.shape,
+        QuotaShape::Codebuddy | QuotaShape::Workbuddy
+    ) {
+        return None;
+    }
+    // 瞬时失败、上一次成功的结果已经不可信（或从没成功过）：和卡片一样按失败显示
+    if failed && failure == Some(QuotaFailureKind::Transient) {
         return Some(QuotaView::Failed(QuotaFailure::Other));
     }
-    let data = result.data.as_ref()?;
-    // commands::provider 的 token_plan / official_subscription 分支把每档扁平化成一条
-    // UsageData（plan_name 是档名），按档名恢复成档位；其余（余额、Copilot、自定义脚本）一条一行。
-    let entries: Vec<TierEntry<'_>> = data
-        .iter()
-        .filter_map(|d| {
-            let name = d.plan_name.as_deref()?;
-            if !is_known_tier(name) {
-                return None;
-            }
-            Some(TierEntry {
-                name,
-                utilization: tier_pct(d)?,
-                resets_at: resets_at_from_extra(d.extra.as_deref()),
-            })
-        })
-        .collect();
-    let mut lines = grouped_tier_lines(texts, &entries);
-    lines.extend(
-        data.iter()
-            .filter(|d| !d.plan_name.as_deref().is_some_and(is_known_tier))
-            .filter_map(|d| plan_line(texts, d)),
-    );
-    (!lines.is_empty()).then_some(QuotaView::Lines(lines))
-}
-
-fn worst_left(lines: &[QuotaLine]) -> f64 {
-    lines
-        .iter()
-        .map(|line| line.left)
-        .fold(f64::INFINITY, f64::min)
+    match presentation.status {
+        QuotaViewStatus::Hidden => None,
+        QuotaViewStatus::Failed => Some(QuotaView::Failed(match failure {
+            Some(QuotaFailureKind::LoginExpired) => QuotaFailure::LoginExpired,
+            Some(QuotaFailureKind::TokenRefreshPending) => QuotaFailure::TokenRefreshPending,
+            _ => QuotaFailure::Other,
+        })),
+        QuotaViewStatus::Lines => {
+            let lines: Vec<QuotaLine> = presentation
+                .lines
+                .iter()
+                .filter_map(|line| localized_line(texts, line))
+                .collect();
+            (!lines.is_empty()).then_some(QuotaView::Lines(lines))
+        }
+    }
 }
 
 /// 应用行标题里的额度：`(文字, 快用完)`。每档都写（#8011：只留剩余最少的两档时，
@@ -1192,9 +1031,9 @@ fn quota_title(view: &QuotaView) -> Option<(String, bool)> {
         .map(|line| line.text.as_str())
         .collect::<Vec<_>>()
         .join(" · ");
-    let worst = worst_left(lines);
+    let worst = quota::worst_left(lines.iter().map(|line| line.left));
     // 用完时额度本身写「已用完」，不再加「快用完」。
-    Some((text, worst > 0.0 && worst < WARN_BELOW_PERCENT))
+    Some((text, quota::is_almost_out(worst)))
 }
 
 /// 子菜单里的额度说明行：没查到写原因；快用完 / 已用完且知道重置时间时写什么时候重置。
@@ -1240,233 +1079,71 @@ fn quota_note(
     }
 }
 
-fn managed_codex_account_id(provider: &Provider) -> Option<String> {
-    if crate::proxy::providers::is_codex_official_provider(provider) {
-        return provider
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.managed_account_id_for("codex_oauth"))
-            .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty());
-    }
-    None
-}
-
-/// xAI OAuth 卡（Claude Code、Codex 等经路由用授权中心 xAI 账号的卡）的额度属于哪个账号：
-/// 绑定的账号，没绑时同卡片（`XaiOauthQuotaFooter`）用授权中心的默认账号。卡片查到的额度由
-/// `get_xai_oauth_quota` 按解析出的账号写进托盘缓存。
-fn xai_oauth_account_id(provider: &Provider) -> Option<String> {
-    if !provider.is_xai_oauth() {
-        return None;
-    }
-    provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.managed_account_id_for("xai_oauth"))
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
-        .or_else(|| {
-            crate::proxy::providers::xai_oauth_auth::labels_on_disk(
-                &crate::config::get_app_config_dir(),
-            )
-            .1
-        })
-}
-
-/// Claude 官方卡绑了授权中心的账号（同前端 ProviderCard 的 `claudeBoundAccountId`）。
-fn claude_bound_account_id(app_type: &AppType, provider: &Provider) -> Option<String> {
-    if *app_type != AppType::Claude || !is_official_account(app_type, provider) {
-        return None;
-    }
-    provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.managed_account_id_for("claude_official"))
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
-}
-
-fn provider_uses_official_subscription(provider: &Provider) -> bool {
-    // Managed Codex uses the account-scoped path in tray_usage_source instead
-    // of the CLI's app-wide subscription cache.
-    if managed_codex_account_id(provider).is_some() {
-        return false;
-    }
-
-    provider
-        .meta
-        .as_ref()
-        .and_then(|m| m.usage_script.as_ref())
-        .map(|script| {
-            script.enabled
-                && script.template_type.as_deref() == Some(TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION)
-        })
-        .unwrap_or(false)
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum TrayUsageSource {
-    ManagedCodex(String),
-    /// 绑了账号的 Claude 官方卡：按绑定的账号取，不读客户端默认登录的应用级缓存。
-    ClaudeAccount(String),
-    /// 授权中心的 xAI 账号（绑了账号的 Grok 官方卡、xAI OAuth 卡）：按账号取，不读应用级订阅缓存。
-    XaiAccount(String),
-    /// 绑了授权中心账号的 Antigravity 官方卡：按账号取（同前端 `AgyAccountQuotaFooter`）。
-    AgyAccount(String),
-    /// 客户端自己登录的官方订阅：和供应商卡片读写同一份应用级订阅缓存。
-    Subscription,
-    Script,
-}
-
-/// Keep the tray's refresh and display paths on the same credentials and toggle.
-fn tray_usage_source(app_type: &AppType, provider: &Provider) -> Option<TrayUsageSource> {
-    // Antigravity 官方卡（同卡片）：没存过用量配置时默认查官方额度，和 4.0.44 托盘默认实时查
-    // agy 当前登录的号一致；用户关掉了就不查。绑了号的按账号取，没绑的跟随 agy 当前登录，
-    // 读应用级订阅缓存。
-    if *app_type == AppType::Agy && crate::services::provider::agy_direct::is_official(provider) {
-        let enabled = match provider
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.usage_script.as_ref())
-        {
-            None => true,
-            Some(_) => provider_uses_official_subscription(provider),
-        };
-        if !enabled {
-            return None;
-        }
-        return Some(match agy_bound_account_id(provider) {
-            Some(account_id) => TrayUsageSource::AgyAccount(account_id),
-            None => TrayUsageSource::Subscription,
-        });
-    }
-    // Copilot 反代卡（任意应用下，含聚合成员）：卡片底部恒显示 Copilot 额度，这类卡的
-    // 「配置用量查询」入口也已隐藏、存不下开关（#10106），托盘同口径按 Copilot 路径查。
-    if is_copilot_proxy(app_type, provider) {
-        return Some(TrayUsageSource::Script);
-    }
-    // 绑了托管账号的卡（Codex、Claude 官方、Grok 官方、xAI OAuth）按账号取额度
-    let bound = match app_type {
-        // xAI OAuth 卡在哪个应用下都按 xAI 账号取（同卡片），聚合成员也一样（#9899）
-        _ if provider.is_xai_oauth() => {
-            xai_oauth_account_id(provider).map(TrayUsageSource::XaiAccount)
-        }
-        AppType::Codex => managed_codex_account_id(provider).map(TrayUsageSource::ManagedCodex),
-        // Grok 官方卡绑了授权中心的 xAI 账号（同前端 ProviderCard 的 `grokBoundAccountId`）
-        AppType::GrokBuild => crate::services::provider::grok_direct::bound_account(provider)
-            .map(TrayUsageSource::XaiAccount),
-        _ => claude_bound_account_id(app_type, provider).map(TrayUsageSource::ClaudeAccount),
-    };
-    if let Some(source) = bound {
-        // Match ProviderCard: bound accounts query by default until the user
-        // explicitly disables usage, including older saved providers.
-        let enabled = provider
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.usage_script.as_ref())
-            .map(|script| script.enabled)
-            .unwrap_or(true);
-        return enabled.then_some(source);
-    }
-    // xAI OAuth 的额度属于 SuperGrok 账号，不是所在应用的客户端登录：授权中心里一个账号都
-    // 没有时退回脚本路径，不读应用级订阅缓存。
-    if provider_uses_official_subscription(provider) && !provider.is_xai_oauth() {
-        return Some(TrayUsageSource::Subscription);
-    }
-    (provider.has_usage_script_enabled()
-        && (!provider.has_official_category() || provider_uses_official_subscription(provider)))
-    .then_some(TrayUsageSource::Script)
+/// 托盘上这张卡的额度快照在仓库里的键：来源由 `quota::resolve` 解析（和供应商卡片同一份），
+/// 托盘只认仓库里有键的；`None` 表示不显示、不查。
+fn tray_usage_key(
+    app_type: &AppType,
+    provider: &Provider,
+    runtime: &QuotaRuntime,
+) -> Option<QuotaSourceKey> {
+    crate::services::quota::resolve(app_type, provider, runtime)?.key
 }
 
 /// 在用的那家的额度。🔴 #7267：托管 Codex 账号卡按账号取，缓存缺失时**不能**回落到应用级
 /// 订阅缓存或供应商级脚本缓存。
 fn usage_view(
-    usage_cache: &UsageCache,
+    quota_store: &QuotaStore,
     texts: &TrayTexts,
     app_type: &AppType,
     provider: &Provider,
     provider_id: &str,
+    runtime: &QuotaRuntime,
 ) -> Option<QuotaView> {
-    // 当前脚本是否启用：禁用/删除时不再沿用旧 UsageCache 结果，
+    // 当前脚本是否启用：禁用/删除时不再沿用仓库里的旧结果，
     // 并顺手 invalidate，防止后续重建继续命中过期数据。
-    let source = tray_usage_source(app_type, provider);
+    let key = tray_usage_key(app_type, provider, runtime);
     if !matches!(
-        source,
-        Some(TrayUsageSource::ManagedCodex(_) | TrayUsageSource::Subscription)
+        key,
+        Some(
+            QuotaSourceKey::Account {
+                // agy 登着的号实时查到的那份同时写在客户端登录的键下（是同一份，归属另有
+                // 记录），清掉只会让没绑号的官方卡再起一次 agy
+                service: QuotaAccountService::Codex | QuotaAccountService::Agy,
+                ..
+            } | QuotaSourceKey::ClientLogin { .. }
+        )
     ) {
         // 在用的不是客户端自己的订阅：应用级订阅缓存是别家留下的，不能沿用。
-        usage_cache.invalidate_subscription(app_type);
+        quota_store.invalidate(&QuotaSourceKey::client_login(app_type.clone()));
     }
-    if source.is_none() {
-        usage_cache.invalidate_script(app_type, provider_id);
+    if key.is_none() {
+        quota_store.invalidate(&QuotaSourceKey::provider(app_type.clone(), provider_id));
         return None;
     }
-    cached_usage_view(usage_cache, texts, app_type, provider_id, source.as_ref())
+    cached_usage_view(quota_store, texts, key.as_ref())
 }
 
 /// 只读缓存的额度（不清缓存）：托盘面板给子面板里每一家写额度时用，
 /// 不在用的那家也只看主界面卡片查过、留在缓存里的结果，不另发请求。
 fn cached_usage_view(
-    usage_cache: &UsageCache,
+    quota_store: &QuotaStore,
     texts: &TrayTexts,
-    app_type: &AppType,
-    provider_id: &str,
-    source: Option<&TrayUsageSource>,
+    key: Option<&QuotaSourceKey>,
 ) -> Option<QuotaView> {
-    if let Some(TrayUsageSource::ManagedCodex(account_id)) = source {
-        // No fallback: a missing account snapshot must not display another
-        // account's quota from a provider cache or the CLI subscription cache.
-        return usage_cache
-            .with_codex_oauth(account_id, |quota| format_subscription_quota(texts, quota))
-            .flatten();
-    }
-    if let Some(TrayUsageSource::ClaudeAccount(account_id)) = source {
-        // 同上：没查到这个号就不显示，不回落到默认登录的应用级缓存。
-        return usage_cache
-            .with_claude_account(account_id, |quota| format_subscription_quota(texts, quota))
-            .flatten();
-    }
-    if let Some(TrayUsageSource::XaiAccount(account_id)) = source {
-        // 同上：没查到这个号就不显示，不回落到 Grok CLI 登录的应用级缓存。
-        return usage_cache
-            .with_xai_account(account_id, |quota| format_subscription_quota(texts, quota))
-            .flatten();
-    }
-    if let Some(TrayUsageSource::AgyAccount(account_id)) = source {
-        // 同上：这个号不是 agy 现在登着的号时，是切走前最后一次查到的
-        return usage_cache
-            .with_agy_account(account_id, |quota| format_subscription_quota(texts, quota))
-            .flatten();
-    }
-    if source == Some(&TrayUsageSource::Subscription) {
-        // 只读订阅缓存：卡片查到的和托盘悬停查到的都写在这里，两边不会各说各的。
-        return usage_cache
-            .with_subscription(app_type, |quota| format_subscription_quota(texts, quota))
-            .flatten();
-    }
-    source?;
-    // 脚本缓存（Copilot/coding_plan/balance/自定义脚本），借用访问避免克隆整条 UsageResult。
-    usage_cache
-        .with_script(app_type, provider_id, |result| {
-            format_script_result(texts, result)
-        })
-        .flatten()
+    // 只按这个来源自己的键读，没有就不显示：绑号卡不拿别的号、客户端登录或供应商脚本
+    // 留下的快照顶替；卡片查到的和托盘悬停查到的写在同一个键下，两边不会各说各的。
+    // 原始结果怎么读成额度行由展示模型（`quota::view_for_key`）定，这里只写成文字。
+    localized_view(texts, &quota::view_for_key(quota_store, key?)?)
 }
 
 // ─── 「需要路由」判定（镜像前端 `providerNeedsRouting`）──────────────────────────────
-
-/// 官方账号卡（同前端 `isOfficialAccount`）：Codex 早期绑定托管账号的官方卡没有 category，按身份认。
-fn is_official_account(app: &AppType, provider: &Provider) -> bool {
-    provider.has_official_category()
-        || (*app == AppType::Codex && crate::proxy::providers::is_codex_official_provider(provider))
-}
 
 /// 官方订阅不经过路由（Codex 官方卡除外）：路由 / 聚合下不能选。
 fn blocked_from_routing(app: &AppType, provider: &Provider) -> bool {
     if *app == AppType::Agy {
         return !crate::services::provider::agy_direct::can_route(provider);
     }
-    is_official_account(app, provider)
+    provider_identity::is_official_account(app, provider)
         && !crate::services::provider::official_provider_supports_proxy_takeover(app, provider)
 }
 
@@ -1491,7 +1168,7 @@ fn codex_wire_api(config_text: &str) -> Option<String> {
 /// 这家在这个应用下必须经过路由服务才能用（直连写进去也用不了）。和前端
 /// `providerNeedsRouting`（`src/utils/providerCapabilities.ts`）是同一条规则，改一边要改另一边。
 pub(crate) fn provider_needs_routing(app: &AppType, provider: &Provider) -> bool {
-    if is_official_account(app, provider) {
+    if provider_identity::is_official_account(app, provider) {
         return false;
     }
     let meta = provider.meta.as_ref();
@@ -1632,56 +1309,26 @@ fn sort_providers(providers: &indexmap::IndexMap<String, Provider>) -> Vec<(&Str
     sorted
 }
 
-#[derive(Debug, Default)]
-struct ManagedAccountLabels {
-    labels: HashMap<String, String>,
-    default_id: Option<String>,
-}
-
-impl ManagedAccountLabels {
-    fn from_parts((labels, default_id): (HashMap<String, String>, Option<String>)) -> Self {
-        Self { labels, default_id }
-    }
-
-    /// 查显式绑定的账号；未显式绑定且允许回落时用默认账号。
-    /// 显式绑定的账号不存在时不回落默认账号，避免错标成别人的账号。
-    fn resolve(&self, bound_id: Option<&str>, allow_default: bool) -> Option<&str> {
-        let target = match bound_id {
-            Some(id) => Some(id),
-            None if allow_default => self.default_id.as_deref(),
-            None => None,
-        }?;
-        self.labels
-            .get(target)
-            .map(String::as_str)
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-    }
-}
-
+/// 授权中心各服务的账号显示名（账号 id → 名字），连同解析卡片身份要用的运行时状态。
 #[derive(Debug, Default)]
 struct TrayAccountLabels {
     claude: HashMap<String, String>,
-    codex: ManagedAccountLabels,
-    copilot: ManagedAccountLabels,
-    xai: ManagedAccountLabels,
+    codex: HashMap<String, String>,
+    copilot: HashMap<String, String>,
+    xai: HashMap<String, String>,
     /// 授权中心的 Antigravity 账号（内存里最后一次读到的账号表，不碰钥匙串）
     agy: HashMap<String, String>,
+    /// 解析卡片身份、额度来源要用的运行时状态（各家默认账号、Copilot CLI 和 agy 当前登录）
+    quota: QuotaRuntime,
 }
 
 impl TrayAccountLabels {
     fn load_from_disk(data_dir: &std::path::Path) -> Self {
         Self {
             claude: crate::services::claude_account::labels_on_disk(data_dir),
-            codex: ManagedAccountLabels::from_parts(
-                crate::proxy::providers::codex_oauth_auth::labels_on_disk(data_dir),
-            ),
-            copilot: ManagedAccountLabels::from_parts(
-                crate::proxy::providers::copilot_auth::labels_on_disk(data_dir),
-            ),
-            xai: ManagedAccountLabels::from_parts(
-                crate::proxy::providers::xai_oauth_auth::labels_on_disk(data_dir),
-            ),
+            codex: crate::proxy::providers::codex_oauth_auth::labels_on_disk(data_dir).0,
+            copilot: crate::proxy::providers::copilot_auth::labels_on_disk(data_dir).0,
+            xai: crate::proxy::providers::xai_oauth_auth::labels_on_disk(data_dir).0,
             agy: crate::services::agy_account::last_known_status()
                 .map(|status| {
                     status
@@ -1691,95 +1338,58 @@ impl TrayAccountLabels {
                         .collect()
                 })
                 .unwrap_or_default(),
+            quota: QuotaRuntime::load_from(data_dir),
         }
     }
-}
 
-/// Antigravity 官方卡绑定的授权中心账号；不能切号的平台上没有（同前端 `canSwitchAgyAccount`）。
-fn agy_bound_account_id(provider: &Provider) -> Option<String> {
-    crate::services::provider::agy_direct::bound_account_id(provider)
-        .map(|id| id.trim().to_string())
-        .filter(|_| crate::services::agy_account::keychain::supported())
-}
-
-fn trimmed_managed_account_id(provider: &Provider, auth_provider: &str) -> Option<String> {
-    provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.managed_account_id_for(auth_provider))
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
-}
-
-fn is_copilot_proxy(app: &AppType, provider: &Provider) -> bool {
-    if *app == AppType::Copilot {
-        return false;
+    /// 这个账号的显示名；账号没定下来、或不在这台电脑的账号表里时为 `None`。
+    fn label(&self, account: &CardAccount) -> Option<String> {
+        let labels = match account.service {
+            QuotaAccountService::Claude => &self.claude,
+            QuotaAccountService::Codex => &self.codex,
+            QuotaAccountService::Copilot => &self.copilot,
+            QuotaAccountService::Xai => &self.xai,
+            QuotaAccountService::Agy => &self.agy,
+            // 这几种卡的副标题不写账号（`CardKind::shows_account`），托盘也不给它们写账号名：
+            // Kimi 官方卡的卡名就是账号，CodeBuddy / WorkBuddy 的官方登录卡在托盘里只是跳到
+            // 应用页的入口
+            QuotaAccountService::Kimi
+            | QuotaAccountService::Codebuddy
+            | QuotaAccountService::Workbuddy => return None,
+        };
+        labels
+            .get(account.account_id.as_deref()?)
+            .map(|label| label.trim())
+            .filter(|label| !label.is_empty())
+            .map(str::to_string)
     }
-    provider.is_github_copilot()
-        || provider
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.usage_script.as_ref())
-            .and_then(|script| script.template_type.as_deref())
-            == Some(TEMPLATE_TYPE_GITHUB_COPILOT)
 }
 
-/// 绑定或默认使用的官方托管账号显示名（同主界面卡片副标题口径）。
+/// 这张卡用的授权中心账号的显示名，和主界面卡片副标题同一口径：是谁的号由
+/// `provider_identity::identify` 定，这里只查名字。卡上绑的号不在了不换成别的号。
 fn provider_account_label(
     app: &AppType,
     provider: &Provider,
     accounts: &TrayAccountLabels,
 ) -> Option<String> {
-    if let Some(id) = claude_bound_account_id(app, provider) {
-        return accounts
-            .claude
-            .get(&id)
-            .map(String::as_str)
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .map(str::to_string);
+    let identity = provider_identity::identify(app, provider, &accounts.quota);
+    if !identity.kind.shows_account() {
+        return None;
     }
-    if *app == AppType::Codex {
-        // Codex 官方卡仅在显式绑定托管账号时显示该账号；未绑定的是 Codex CLI 原生登录，
-        // 不能回落到授权中心默认账号（预设里 providerType 同样带 codex_oauth）。
-        if let Some(id) = managed_codex_account_id(provider) {
-            return accounts.codex.resolve(Some(&id), false).map(str::to_string);
-        }
-    } else if provider.is_codex_oauth() {
-        let bound = trimmed_managed_account_id(provider, "codex_oauth");
-        return accounts
-            .codex
-            .resolve(bound.as_deref(), true)
-            .map(str::to_string);
-    }
-    if *app == AppType::GrokBuild {
-        // Grok 官方卡只在绑了授权中心 xAI 账号时显示该账号；未绑定的跟随 Grok CLI 自己的登录，
-        // 不回落授权中心默认账号（同前端 GrokBoundAccountLine）。
-        if let Some(id) = crate::services::provider::grok_direct::bound_account(provider) {
-            return accounts.xai.resolve(Some(&id), false).map(str::to_string);
-        }
-    }
-    if *app == AppType::Agy {
-        // 只在绑了号时显示该号；没绑的跟随 agy 当前登录，不猜是哪个号
-        if let Some(id) = agy_bound_account_id(provider) {
-            return accounts.agy.get(&id).cloned();
-        }
-    }
-    if is_copilot_proxy(app, provider) {
-        let bound = trimmed_managed_account_id(provider, "github_copilot");
-        return accounts
-            .copilot
-            .resolve(bound.as_deref(), true)
-            .map(str::to_string);
-    }
-    if provider.is_xai_oauth() {
-        let bound = trimmed_managed_account_id(provider, "xai_oauth");
-        return accounts
-            .xai
-            .resolve(bound.as_deref(), true)
-            .map(str::to_string);
-    }
-    None
+    let account = identity.account.as_ref()?;
+    // 没绑号的 Antigravity 官方卡跟 agy 当前登录：托盘不写它（用户在终端里换号后，这里
+    // 手头只有上一次读到的登录，会一直写旧号）
+    let own = if identity.kind == CardKind::AgyOfficial && !account.is_explicit() {
+        None
+    } else {
+        accounts.label(account)
+    };
+    own.or_else(|| {
+        let fallback = identity.subtitle_fallback.as_ref()?;
+        (!account.is_explicit())
+            .then(|| accounts.label(fallback))
+            .flatten()
+    })
 }
 
 /// 副标题：备注 > 托管官方账号（同主界面卡片） > 官网域名。
@@ -1820,23 +1430,9 @@ fn provider_entry(
         name: provider.name.clone(),
         hint: provider_hint(app, provider, accounts),
         needs_routing: provider_needs_routing(app, provider),
-        official: is_official_account(app, provider),
+        official: provider_identity::is_official_account(app, provider),
         blocked_from_routing: blocked_from_routing(app, provider),
-        opens_app: provider_opens_app(app, provider),
-    }
-}
-
-fn provider_opens_app(app: &AppType, provider: &Provider) -> bool {
-    match app {
-        AppType::Copilot => {
-            provider.has_official_category()
-                || !crate::copilot_config::is_byok_settings(&provider.settings_config)
-        }
-        AppType::WorkBuddy => crate::workbuddy_config::is_official_provider(provider),
-        AppType::Codebuddy => crate::codebuddy_config::is_official_provider(provider),
-        // Qoder 官方账号卡：换号要经授权中心，点了跳到应用页
-        AppType::Qoder => crate::services::provider::qoder::is_official(provider),
-        _ => false,
+        opens_app: provider_identity::opens_app_page(app, provider),
     }
 }
 
@@ -1901,7 +1497,7 @@ fn added_provider_ids(
             ids.into_iter()
                 .filter(|id| {
                     rows.get(id)
-                        .is_some_and(|row| !provider_opens_app(app, row))
+                        .is_some_and(|row| !provider_identity::opens_app_page(app, row))
                 })
                 .collect(),
         ),
@@ -2002,7 +1598,14 @@ fn collect_app_snapshot(
 
     let quota = current_id.as_deref().and_then(|id| {
         let provider = rows.get(id)?;
-        usage_view(&app_state.usage_cache, texts, app, provider, id)
+        usage_view(
+            &app_state.quota_store,
+            texts,
+            app,
+            provider,
+            id,
+            &accounts.quota,
+        )
     });
 
     let profiles = crate::services::profile::ProfileScope::for_app(app)
@@ -2965,27 +2568,17 @@ fn panel_quota(
 }
 
 /// 缓存里 ChatGPT 订阅（客户端登录或托管 Codex 账号）还能用几次额度重置。
-fn cached_reset_credits(
-    usage_cache: &UsageCache,
-    app_type: &AppType,
-    source: Option<&TrayUsageSource>,
-) -> Option<usize> {
-    let count = |quota: &crate::services::subscription::SubscriptionQuota| {
-        quota
-            .reset_credits
-            .as_ref()
-            .map(|credits| credits.expires_at.len())
-    };
-    match source? {
-        TrayUsageSource::ManagedCodex(account_id) => {
-            usage_cache.with_codex_oauth(account_id, count).flatten()
-        }
-        TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, count).flatten(),
-        TrayUsageSource::ClaudeAccount(_)
-        | TrayUsageSource::XaiAccount(_)
-        | TrayUsageSource::AgyAccount(_)
-        | TrayUsageSource::Script => None,
-    }
+fn cached_reset_credits(quota_store: &QuotaStore, key: Option<&QuotaSourceKey>) -> Option<usize> {
+    let key = key.filter(|key| {
+        matches!(
+            key,
+            QuotaSourceKey::Account {
+                service: QuotaAccountService::Codex,
+                ..
+            } | QuotaSourceKey::ClientLogin { .. }
+        )
+    })?;
+    quota::view_for_key(quota_store, key)?.reset_credits
 }
 
 /// 菜单 id 里带的供应商 id：`prov:<应用>:<id>`、`nav:needs:<应用>:<id>`、`info:<应用>:blocked:<id>`、
@@ -2999,11 +2592,12 @@ fn row_provider_id<'a>(id: &'a str, app: &str) -> Option<&'a str> {
 }
 
 fn panel_rows(
-    usage_cache: &UsageCache,
+    quota_store: &QuotaStore,
     texts: &TrayTexts,
     snapshot: &AppSnapshot,
     rows: &indexmap::IndexMap<String, Provider>,
     now: chrono::DateTime<chrono::Local>,
+    runtime: &QuotaRuntime,
 ) -> (Option<String>, Vec<PanelRow>) {
     let app = snapshot.app.as_str();
     let header_id = format!("info:{app}:header");
@@ -3038,7 +2632,7 @@ fn panel_rows(
             }
             let provider = row_provider_id(&id, app).and_then(|provider_id| {
                 let provider = rows.get(provider_id)?;
-                let source = tray_usage_source(&snapshot.app, provider);
+                let key = tray_usage_key(&snapshot.app, provider, runtime);
                 Some(PanelProvider {
                     name: provider.name.clone(),
                     hint: snapshot
@@ -3048,16 +2642,8 @@ fn panel_rows(
                         .and_then(|entry| entry.hint.clone()),
                     icon: provider.icon.clone(),
                     icon_color: provider.icon_color.clone(),
-                    quota: cached_usage_view(
-                        usage_cache,
-                        texts,
-                        &snapshot.app,
-                        provider_id,
-                        source.as_ref(),
-                    )
-                    .map(|view| {
-                        let credits =
-                            cached_reset_credits(usage_cache, &snapshot.app, source.as_ref());
+                    quota: cached_usage_view(quota_store, texts, key.as_ref()).map(|view| {
+                        let credits = cached_reset_credits(quota_store, key.as_ref());
                         panel_quota(texts, &view, now, credits)
                     }),
                 })
@@ -3088,19 +2674,27 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
     let texts = TrayTexts::current();
     let (snapshots, status) = collect_status(app_state, &texts)?;
     let now = chrono::Local::now();
+    let runtime = QuotaRuntime::load();
 
     let mut apps = Vec::with_capacity(snapshots.len());
     for snapshot in &snapshots {
         let app = snapshot.app.as_str();
         let providers = app_state.db.get_provider_rows(&snapshot.app)?.readable;
-        let (header, rows) = panel_rows(&app_state.usage_cache, &texts, snapshot, &providers, now);
+        let (header, rows) = panel_rows(
+            &app_state.quota_store,
+            &texts,
+            snapshot,
+            &providers,
+            now,
+            &runtime,
+        );
         let credits = snapshot
             .current_id
             .as_deref()
             .and_then(|id| providers.get(id))
             .and_then(|provider| {
-                let source = tray_usage_source(&snapshot.app, provider);
-                cached_reset_credits(&app_state.usage_cache, &snapshot.app, source.as_ref())
+                let key = tray_usage_key(&snapshot.app, provider, &runtime);
+                cached_reset_credits(&app_state.quota_store, key.as_ref())
             });
         let quota = snapshot
             .quota
@@ -3533,7 +3127,7 @@ pub fn handle_tray_icon_event(tray: &TrayIcon, event: TrayIconEvent) {
         }
     }
     match &event {
-        // 鼠标悬停/点击到托盘图标时，后台异步刷新用量缓存，
+        // 鼠标悬停/点击到托盘图标时，后台异步刷新额度快照，
         // 让用户下一次（或快速打开菜单的那一刻）看到较新的数字。
         // refresh_all_usage_in_tray 内部有 10 秒防抖。
         TrayIconEvent::Enter { .. } | TrayIconEvent::Click { .. } => {
@@ -3949,7 +3543,7 @@ fn add_provider_from_tray(
     let provider = provider_rows
         .get(provider_id)?
         .ok_or_else(|| AppError::Message(format!("供应商 {provider_id} 不存在")))?;
-    if provider_opens_app(app_type, provider) {
+    if provider_identity::opens_app_page(app_type, provider) {
         return Ok(ClickOutcome::Unchanged);
     }
     let addable = added_provider_ids(&state.db, app_type, rows)
@@ -4070,8 +3664,8 @@ pub fn handle_tray_menu_event(app: &tauri::AppHandle, event_id: &str) {
 
 // ─── 额度刷新 ─────────────────────────────────────────────────────────────────
 
+/// 悬停事件的合并：上次处理的时间（多久之内只处理一次见 `quota::TRAY_HOVER_COALESCE`）。
 static LAST_TRAY_USAGE_REFRESH: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-const MIN_TRAY_USAGE_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// 合并多次快速触发的"usage 标题软更新"：批量刷新期间多个 usage 命令
 /// 同时成功时，只会产生一次就地 `set_text` 批量调用。走软更新而不是
@@ -4092,24 +3686,23 @@ pub fn schedule_tray_refresh(app: &tauri::AppHandle) {
     });
 }
 
-/// 并行刷新每个可见应用"在用的那家"的用量；成功 / 失败结果都通过各
-/// command 的 write-through 逻辑写入 `UsageCache`，单次标题更新由
-/// `schedule_tray_refresh` 做合并。内部 10 秒节流防止鼠标悬停反复进出时
-/// 雪崩请求；互斥锁被毒化时以上次状态为准继续推进，不会永久阻塞。
+/// 并行刷新每个可见应用"在用的那家"的用量：对解析出的来源键调统一刷新入口
+/// （`quota::refresh`），结果由它写入额度仓库，单次标题更新由 `schedule_tray_refresh`
+/// 做合并。内部 10 秒节流防止鼠标悬停反复进出时雪崩请求；互斥锁被毒化时以上次状态为准
+/// 继续推进，不会永久阻塞。
 ///
-/// 刷新面与 `usage_view` 的展示面严格对齐 —— 每次悬停最多发
-/// `TRAY_APPS.len()` 个用量查询；按供应商用量开关查询，Codex 托管账号
-/// 未保存开关时与卡片一致默认启用。Antigravity 绑号的官方卡按 `AGY_TRAY_QUOTA_REUSE`
-/// 问 agy（只有 agy 现在登着的号会真的查，别的号读最后一次查到的）。
+/// 刷新面与 `usage_view` 的展示面严格对齐 —— 每次悬停最多发 `TRAY_APPS.len()` 个用量
+/// 查询。要不要真的查由刷新入口决定：开了「只手动查询额度」时不替官方账号查（托盘照常
+/// 显示上次的缓存）；这个来源的间隔内查过的不重查（Antigravity 只有 agy 现在登着的号
+/// 会真的查，别的号读最后一次查到的）。
 pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
-    use crate::commands::CopilotAuthState;
     use futures::future::join_all;
 
     {
         let mut guard = LAST_TRAY_USAGE_REFRESH.lock_recover();
         let now = std::time::Instant::now();
         if let Some(last) = *guard {
-            if now.duration_since(last) < MIN_TRAY_USAGE_REFRESH_INTERVAL {
+            if now.duration_since(last) < quota::TRAY_HOVER_COALESCE {
                 return;
             }
         }
@@ -4123,7 +3716,9 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
     // 与 `create_tray_menu` 保持一致：用户隐藏的 app 不参与外部 API 查询，
     // 避免在未使用的 app 上浪费请求、撞 rate limit 或反复触发鉴权失败日志。
     let settings = crate::settings::get_settings();
-    let official_manual_only = settings.official_quota_manual_only;
+    let runtime = QuotaRuntime::load();
+    // 这一轮的请求共用一张间隔表：查不查由刷新入口按来源的间隔定，托盘没有自己的窗口
+    let intervals = std::sync::Arc::new(quota::SourceIntervals::load(&app_state.db, &runtime));
 
     let mut usage_futures = Vec::new();
 
@@ -4132,7 +3727,6 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
             continue;
         }
 
-        let app_type_str = app_type.as_str();
         let log_name = app_type.display_name();
 
         // 解析在用的那家；未设置 / 出错都静默跳过，与 create_tray_menu 的行为保持一致。
@@ -4159,86 +3753,16 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
             }
         };
 
-        if let Some(source) = tray_usage_source(app_type, &current)
-            .filter(|source| auto_refresh_allowed(source, &current, official_manual_only))
-        {
-            let app_clone = app.clone();
-            let state = app.state::<AppState>();
-            let copilot_state = app.state::<CopilotAuthState>();
-            let xai_state = app.state::<crate::commands::XaiOAuthState>();
-            let provider_id = current_id.clone();
-            let app_str = app_type_str.to_string();
+        let request = quota::resolve(app_type, &current, &runtime)
+            .as_ref()
+            .and_then(QuotaSource::request);
+        if let Some(request) = request {
+            // 托盘不显示套餐，不多问那一次
+            let request = request.with_intervals(std::sync::Arc::clone(&intervals));
             usage_futures.push(async move {
-                let result = match source {
-                    TrayUsageSource::ManagedCodex(account_id) => {
-                        let codex_state = app.state::<crate::commands::CodexOAuthState>();
-                        crate::commands::get_codex_oauth_quota(
-                            app_clone,
-                            state,
-                            Some(account_id),
-                            codex_state,
-                        )
-                        .await
-                        .map(|_| ())
-                    }
-                    TrayUsageSource::ClaudeAccount(account_id) => {
-                        crate::commands::get_claude_account_quota(app_clone, state, account_id)
-                            .await
-                            .map(|_| ())
-                    }
-                    TrayUsageSource::XaiAccount(account_id) => {
-                        // 托盘不显示套餐，不多问那一次
-                        crate::commands::query_and_cache_xai_account(
-                            &app_clone,
-                            &state,
-                            &xai_state,
-                            Some(account_id),
-                            false,
-                        )
-                        .await
-                        .map(|_| ())
-                    }
-                    TrayUsageSource::AgyAccount(account_id) => {
-                        // 只有 agy 现在登着的号会真的起 agy 查；别的号读切走前最后一次的
-                        let accounts = app.state::<crate::commands::AgyAccountState>();
-                        match crate::commands::agy_quota(
-                            &accounts.0,
-                            Some(&account_id),
-                            AGY_TRAY_QUOTA_REUSE,
-                            false,
-                        )
-                        .await
-                        {
-                            Ok(quota) => {
-                                crate::commands::remember_account_quota(
-                                    &app_clone,
-                                    state.inner(),
-                                    account_id,
-                                    &quota,
-                                );
-                                Ok(())
-                            }
-                            Err(e) => Err(e),
-                        }
-                    }
-                    TrayUsageSource::Subscription => {
-                        crate::commands::get_subscription_quota(app_clone, state, app_str)
-                            .await
-                            .map(|_| ())
-                    }
-                    TrayUsageSource::Script => crate::commands::queryProviderUsage(
-                        app_clone,
-                        state,
-                        copilot_state,
-                        xai_state,
-                        provider_id.clone(),
-                        app_str,
-                    )
-                    .await
-                    .map(|_| ()),
-                };
+                let result = quota::refresh(app, request, QuotaTrigger::Auto).await;
                 if let Err(e) = result {
-                    log::debug!("[Tray] 刷新{log_name}供应商 {provider_id} 用量失败: {e}");
+                    log::debug!("[Tray] 刷新{log_name}供应商 {current_id} 用量失败: {e}");
                 }
             });
         }
@@ -4247,59 +3771,20 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
     join_all(usage_futures).await;
 }
 
-/// 托盘替 agy 当前登录的号查额度时，这么久内查过就不再起 agy（`/usage` 要启动 agy，七八秒）。
-const AGY_TRAY_QUOTA_REUSE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
-
-/// 这一路额度查询打的是不是官方账号的接口。托管 Codex、Claude 账号、客户端订阅都是；
-/// 脚本路径里 GitHub Copilot 卡（查 Copilot 账号用量）和官方订阅模板（xAI OAuth 查
-/// SuperGrok 账号额度）也是，其余脚本是第三方余额 / 套餐查询。
-fn queries_official_account(source: &TrayUsageSource, provider: &Provider) -> bool {
-    match source {
-        // 没存用量配置的 Copilot 反代卡也查 Copilot 账号（tray_usage_source 只按卡认）
-        TrayUsageSource::Script if provider.is_github_copilot() => true,
-        TrayUsageSource::Script => provider
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.usage_script.as_ref())
-            .and_then(|script| script.template_type.as_deref())
-            .is_some_and(|template| {
-                template == TEMPLATE_TYPE_GITHUB_COPILOT
-                    || template == TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION
-            }),
-        _ => true,
-    }
-}
-
-/// 托盘自己发起的额度查询（悬停、面板弹出）能不能查这一家。「自动查询额度」关着时
-/// 不替官方账号查（托盘照常显示上次的缓存）；第三方余额脚本不是官方账号，照常刷新。
-fn auto_refresh_allowed(
-    source: &TrayUsageSource,
-    provider: &Provider,
-    official_manual_only: bool,
-) -> bool {
-    !official_manual_only || !queries_official_account(source, provider)
-}
-
-/// 没存用量配置的 Copilot 反代卡，面板替它补查的间隔（同卡片 `useCopilotQuota` 的轮询间隔）。
-const COPILOT_PANEL_QUERY_MINUTES: u64 = 5;
-
-/// 托盘面板发起过的脚本额度查询：(应用, 供应商 id) → 上次查询时间。
-static PANEL_SCRIPT_QUERIES: LazyLock<Mutex<HashMap<(AppType, String), std::time::Instant>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
 /// 托盘面板弹出时：子面板里每一家都写额度，不在用的那几家也要有数据。开了自动查询的脚本
-/// 供应商（余额、套餐），缓存里还没有、或距面板上次替它查已超过它自己的自动查询间隔，就在
-/// 后台补查一次——和主界面供应商卡片是同一个查询，结果写进 `UsageCache` 后面板跟着刷新。
+/// 供应商（余额、套餐），仓库里还没有、或上次查询已超过这个来源的间隔，就在后台
+/// 补查一次——和主界面供应商卡片是同一个刷新入口，结果写进额度仓库后面板跟着刷新。
 /// 自动查询间隔为 0（关掉了）的不查；在用的那家由 `refresh_all_usage_in_tray` 负责。
+/// 不论上次成败都按这张卡自己的间隔：一直失败的卡不会每次弹出面板都再查一遍。
 pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
-    use crate::commands::CopilotAuthState;
     use futures::future::join_all;
 
     let Some(app_state) = app.try_state::<AppState>() else {
         return;
     };
     let settings = crate::settings::get_settings();
-    let official_manual_only = settings.official_quota_manual_only;
+    let runtime = QuotaRuntime::load();
+    let intervals = std::sync::Arc::new(quota::SourceIntervals::load(&app_state.db, &runtime));
     let mut due = Vec::new();
     for app_type in &shown_tray_apps(&settings) {
         let rows = match app_state.db.get_provider_rows(app_type) {
@@ -4310,66 +3795,37 @@ pub(crate) async fn refresh_panel_provider_usage(app: &tauri::AppHandle) {
             }
         };
         for (id, provider) in &rows {
-            if !tray_usage_source(app_type, provider).is_some_and(|source| {
-                source == TrayUsageSource::Script
-                    && auto_refresh_allowed(&source, provider, official_manual_only)
-            }) {
+            let Some(source) = quota::resolve(app_type, provider, &runtime) else {
                 continue;
-            }
-            let interval_minutes = provider
-                .meta
-                .as_ref()
-                .and_then(|meta| meta.usage_script.as_ref())
-                .and_then(|script| script.auto_query_interval)
-                // Copilot 反代卡没有用量查询配置（入口已隐藏）：照卡片额度的 5 分钟间隔补查
-                .or_else(|| {
-                    is_copilot_proxy(app_type, provider).then_some(COPILOT_PANEL_QUERY_MINUTES)
-                })
-                .unwrap_or(0);
+            };
+            // 只补查按供应商存的来源（余额、套餐）和 Copilot 账号；间隔为 0 是关掉了自动查询
+            let (Some(request), Some(interval_minutes)) =
+                (source.request(), source.panel_refresh_minutes())
+            else {
+                continue;
+            };
             if interval_minutes == 0 {
                 continue;
             }
-            let interval = std::time::Duration::from_secs(interval_minutes * 60);
-            let cached = app_state
-                .usage_cache
-                .with_script(app_type, id, |_| ())
-                .is_some();
-            let key = (app_type.clone(), id.clone());
-            let mut queried = PANEL_SCRIPT_QUERIES.lock_recover();
-            let is_due = match queried.get(&key) {
-                Some(at) => at.elapsed() >= interval,
-                // 主界面已经查过（缓存里有）：从现在起算间隔
-                None => !cached,
-            };
-            if is_due || !queried.contains_key(&key) {
-                queried.insert(key, std::time::Instant::now());
-            }
-            if is_due {
-                due.push((app_type.clone(), id.clone()));
-            }
+            // 来源的间隔内查过（不论成败）就不再查，由刷新入口按间隔表定
+            let request = request
+                .with_intervals(std::sync::Arc::clone(&intervals))
+                .failures_wait_full_interval();
+            due.push((app_type.clone(), id.clone(), request));
         }
     }
 
-    let queries = due.into_iter().map(|(app_type, provider_id)| {
-        let app = app.clone();
-        async move {
-            let result = crate::commands::queryProviderUsage(
-                app.clone(),
-                app.state::<AppState>(),
-                app.state::<CopilotAuthState>(),
-                app.state::<crate::commands::XaiOAuthState>(),
-                provider_id.clone(),
-                app_type.as_str().to_string(),
-            )
-            .await;
+    let queries = due
+        .into_iter()
+        .map(|(app_type, provider_id, request)| async move {
+            let result = quota::refresh(app, request, QuotaTrigger::Auto).await;
             if let Err(e) = result {
                 log::debug!(
                     "[Tray] 刷新{}供应商 {provider_id} 用量失败: {e}",
                     app_type.display_name()
                 );
             }
-        }
-    });
+        });
     join_all(queries).await;
 }
 

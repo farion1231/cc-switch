@@ -5,6 +5,10 @@ import { ProviderCard } from "@/components/providers/ProviderCard";
 import type { ManagedAuthStatus } from "@/lib/api";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import {
+  seedResolvedCard,
+  type QuotaFixtureRuntime,
+} from "../utils/quotaSource";
 
 const authGetStatus = vi.hoisted(() => vi.fn());
 
@@ -25,22 +29,18 @@ vi.mock("@/components/ProviderIcon", () => ({
 }));
 
 vi.mock("@/components/UsageFooter", () => ({ default: () => null }));
-vi.mock("@/components/SubscriptionQuotaFooter", () => ({
-  default: () => null,
+vi.mock("@/components/quota/ProviderQuotaFooter", () => ({
+  ProviderQuotaFooter: () => null,
 }));
-vi.mock("@/components/CopilotQuotaFooter", () => ({ default: () => null }));
-vi.mock("@/components/CopilotCliQuotaFooter", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/CodexOauthQuotaFooter", () => ({ default: () => null }));
-vi.mock("@/components/XaiOauthQuotaFooter", () => ({ default: () => null }));
 
 vi.mock("@/lib/query/failover", () => ({
   useProviderHealth: () => ({ data: undefined }),
 }));
 
-vi.mock("@/lib/query/queries", () => ({
-  useUsageQuery: () => ({ data: undefined }),
+// 卡片自己那条按卡片查的额度（多套餐展开用）：这里不查
+vi.mock("@/lib/query/quotaView", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/query/quotaView")>()),
+  useCardQuotaView: () => ({ data: undefined }),
 }));
 
 const XAI_URL = "https://x.ai/grok";
@@ -95,8 +95,15 @@ const status = (
   accounts,
 });
 
-function renderCard(provider: Provider, planName?: string) {
+function renderCard(
+  provider: Provider,
+  planName?: string,
+  runtime: QuotaFixtureRuntime = "signedOut",
+) {
   const queryClient = createTestQueryClient();
+  // 额度来源取后端对这张卡解析出的那份：xAI OAuth 卡的额度属于它的 xAI 账号（没绑时为
+  // 授权中心的默认账号）；旧数据里用量模板是 github_copilot 的卡，后端先认成 Copilot 卡
+  seedResolvedCard(queryClient, "claude", provider, runtime);
   if (planName) {
     queryClient.setQueryData(
       [
@@ -160,15 +167,16 @@ describe("ProviderCard xAI OAuth account subtitle", () => {
     expect(await screen.findByText("grok@x.ai")).toBeInTheDocument();
   });
 
-  it("falls back to the default account when the provider is unbound", async () => {
+  // 没绑的卡跟授权中心的默认账号：是哪个号由后端随卡片身份给出（夹具里是 xai-default）
+  it("shows the default account the backend resolved when the provider is unbound", async () => {
     authGetStatus.mockResolvedValue(
       status(
-        [account("xai-1", "grok@x.ai"), account("xai-2", "work@x.ai")],
-        "xai-1",
+        [account("xai-default", "grok@x.ai"), account("xai-2", "work@x.ai")],
+        "xai-default",
       ),
     );
 
-    renderCard(xaiProvider(null));
+    renderCard(xaiProvider(null), undefined, "signedIn");
 
     expect(await screen.findByText("grok@x.ai")).toBeInTheDocument();
     expect(screen.queryByText("work@x.ai")).not.toBeInTheDocument();
@@ -186,20 +194,23 @@ describe("ProviderCard xAI OAuth account subtitle", () => {
     expect(screen.queryByText("grok@x.ai")).not.toBeInTheDocument();
   });
 
+  // 卡片写的是后端给的那个号。授权中心的默认账号换了之后，没绑的卡要等后端重新解析身份
+  // （`useQuotaSourceSync` 盯着账号状态，见 tests/lib/quotaSource.test.tsx），在那之前不
+  // 自己换成新的默认账号；状态轮询只更新这个号自己的登录状态
   it.each([
-    ["unbound", null],
-    ["bound", "xai-1"],
+    ["unbound", null, "xai-default", "signedIn"],
+    ["bound", "xai-1", "xai-1", "signedOut"],
   ] as const)(
-    "refreshes a %s card when the backend expires the default account",
-    async (_, accountId) => {
+    "keeps a %s card on the resolved account when the backend expires it",
+    async (_, boundId, resolvedId, runtime) => {
       authGetStatus.mockResolvedValue(
         status(
-          [account("xai-1", "grok@x.ai"), account("xai-2", "work@x.ai")],
-          "xai-1",
+          [account(resolvedId, "grok@x.ai"), account("xai-2", "work@x.ai")],
+          resolvedId,
         ),
       );
       vi.useFakeTimers();
-      const view = renderCard(xaiProvider(accountId));
+      const view = renderCard(xaiProvider(boundId), undefined, runtime);
       try {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(1);
@@ -209,7 +220,7 @@ describe("ProviderCard xAI OAuth account subtitle", () => {
         authGetStatus.mockResolvedValue(
           status(
             [
-              account("xai-1", "grok@x.ai", true),
+              account(resolvedId, "grok@x.ai", true),
               account("xai-2", "work@x.ai"),
             ],
             "xai-2",
@@ -218,16 +229,9 @@ describe("ProviderCard xAI OAuth account subtitle", () => {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(15_000);
         });
-        if (accountId) {
-          expect(screen.getByText("grok@x.ai")).toBeInTheDocument();
-          expect(
-            screen.getByText("xaiOauth.reauthRequired"),
-          ).toBeInTheDocument();
-          expect(screen.queryByText("work@x.ai")).not.toBeInTheDocument();
-        } else {
-          expect(screen.getByText("work@x.ai")).toBeInTheDocument();
-          expect(screen.queryByText("grok@x.ai")).not.toBeInTheDocument();
-        }
+        expect(screen.getByText("grok@x.ai")).toBeInTheDocument();
+        expect(screen.getByText("xaiOauth.reauthRequired")).toBeInTheDocument();
+        expect(screen.queryByText("work@x.ai")).not.toBeInTheDocument();
       } finally {
         view.unmount();
         vi.useRealTimers();

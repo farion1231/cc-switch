@@ -28,6 +28,7 @@ import {
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { appHas } from "@/config/appSpecs";
 import { qoderEdition } from "@/config/qoder";
+import { invalidateQuotaViews } from "@/lib/query/quotaView";
 
 export const useAddProviderMutation = (appId: AppId) => {
   const queryClient = useQueryClient();
@@ -557,21 +558,28 @@ export const useSaveSettingsMutation = () => {
       // 保存前的版本要在保存前从缓存里取：没选版本时改界面语言也会换版本
       const previous = queryClient.getQueryData<Settings>(["settings"]);
       await settingsApi.save(settings);
-      return (
-        qoderEdition(previous, i18n.language) !==
-        qoderEdition(settings, i18n.language)
-      );
+      const edition = qoderEdition(settings, i18n.language);
+      if (qoderEdition(previous, i18n.language) !== edition) return true;
+      // 选中的那个版本换了配置目录（和后端 `save_settings` 的判断一致）：读的是另一份
+      // settings.json 了。没读到过保存前的设置时不知道改没改，不当成改了
+      const dir = (value: Settings | undefined) =>
+        (edition === "cn" ? value?.qoderCnConfigDir : value?.qoderConfigDir) ??
+        "";
+      return previous !== undefined && dir(previous) !== dir(settings);
     },
-    onSuccess: async (qoderEditionChanged) => {
+    onSuccess: async (qoderSourceChanged) => {
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       await queryClient.invalidateQueries({
         queryKey: ["opencode", "runtime-models"],
       });
-      // 供应商列表的键不带版本：换了版本不重读，就还显示上一个版本的「已添加 / 默认」
-      if (qoderEditionChanged) {
+      if (qoderSourceChanged) {
+        // 供应商列表的键不带版本：换了版本 / 目录不重读，就还显示上一份的「已添加 / 默认」
         await queryClient.invalidateQueries({
           queryKey: ["providers", "qoder"],
         });
+        // 后端已经清掉了照上一份 settings.json 查的额度快照：缓存着的展示模型也要重新问，
+        // 不然间隔内卡片还写着上个版本的余额
+        await invalidateQuotaViews(queryClient);
       }
     },
   });

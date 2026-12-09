@@ -67,7 +67,8 @@ pub(crate) use live::{
 };
 
 use live::remove_provider_from_live;
-pub(crate) use usage::validate_usage_script;
+pub(crate) use usage::usage_fetch_error;
+use usage::validate_usage_script;
 
 /// Codex official providers are safe to select during takeover: Codex keeps
 /// ownership of the active ChatGPT login and the proxy only forwards the
@@ -7740,7 +7741,13 @@ impl ProviderService {
     ///   操作里提交；累加式应用按各自的规则写入。
     pub fn switch(state: &AppState, app_type: AppType, id: &str) -> Result<SwitchResult, AppError> {
         let app = app_type.as_str().to_string();
-        let result = Self::switch_inner(state, app_type, id);
+        let result = Self::switch_inner(state, app_type.clone(), id);
+        // 换卡可能把客户端的登录换成了卡上绑的那个号：客户端登录键下那份额度不知道还是
+        // 不是现在这个号的，清掉，下一次问就重查（不在间隔内接着给上一个号的）。
+        // Antigravity 另记着那份额度是替哪个号查的，自己管（`agy_direct`）。
+        if result.is_ok() && app_type != AppType::Agy {
+            crate::services::quota::forget_client_login(&state.quota_store, &app_type);
+        }
         match &result {
             Ok(result) if result.warnings.is_empty() => {
                 log::info!("[SWITCH] {app} 切到 {id} 完成");

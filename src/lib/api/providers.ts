@@ -9,6 +9,7 @@ import type {
 } from "@/types";
 import type { AppId } from "./types";
 import type { RouteSwitchResult } from "@/types/proxy";
+import type { ProviderQuotaSource, QuotaAccountService } from "./subscription";
 
 export interface ProviderSortUpdate {
   id: string;
@@ -100,9 +101,121 @@ export interface WorkBuddyModelOwner {
   owner: string | null;
 }
 
+/**
+ * 界面按哪种卡画（同后端 `CardKind`）。取值和后端的对不上时
+ * `tests/config/backendConstants.test.ts` 会失败。
+ */
+export const CARD_KINDS = [
+  "plain",
+  "copilotCliOfficial",
+  "copilotProxy",
+  "codexNativeLogin",
+  "codexAccount",
+  "codexOAuth",
+  "grokAccount",
+  "xaiOAuth",
+  "workbuddyOfficial",
+  "codebuddyOfficial",
+  "kimiOfficial",
+  "claudeAccount",
+  "agyOfficial",
+] as const;
+
+export type CardKind = (typeof CARD_KINDS)[number];
+
+/** 卡上的账号是怎么定的（同后端 `AccountBinding`）。 */
+export const ACCOUNT_BINDINGS = [
+  "explicit",
+  "followsDefault",
+  "followsClientLogin",
+] as const;
+
+export type AccountBinding = (typeof ACCOUNT_BINDINGS)[number];
+
+/** 定不出账号的原因（同后端 `AccountUnresolved`）。 */
+export const ACCOUNT_UNRESOLVED_REASONS = [
+  "notBound",
+  "noDefaultAccount",
+  "clientNotSignedIn",
+  "clientAccountNotInAuthCenter",
+  "clientLoginUnknown",
+] as const;
+
+export type AccountUnresolved =
+  | {
+      reason: Exclude<
+        (typeof ACCOUNT_UNRESOLVED_REASONS)[number],
+        "clientAccountNotInAuthCenter"
+      >;
+    }
+  /** 客户端登着的号不在授权中心；`login` 是它的用户名 */
+  | { reason: "clientAccountNotInAuthCenter"; login: string };
+
+/** 一张卡用的授权中心账号（同后端 `CardAccount`）。 */
+export interface CardAccount {
+  service: QuotaAccountService;
+  /** 定下来的账号：卡上绑的，或者它跟着的默认账号 / 客户端登录；定不出时为 null */
+  accountId: string | null;
+  binding: AccountBinding;
+  unresolved: AccountUnresolved | null;
+}
+
+/** 用量配置弹窗给这张卡哪些模板（同后端 `UsageTemplates`）。 */
+export const USAGE_TEMPLATE_SETS = [
+  "copilot",
+  "officialSubscription",
+  "script",
+] as const;
+
+export type UsageTemplateSet = (typeof USAGE_TEMPLATE_SETS)[number];
+
+/**
+ * 一张供应商卡的身份，由后端 `provider_identity::identify` 算出（同后端 `CardIdentity`）。
+ * 卡片副标题、「配置用量查询」入口、用量配置弹窗都读它，不读卡上的 meta / settingsConfig /
+ * category 自己判断。
+ */
+export interface CardIdentity {
+  /** 官方卡：直连官方、用客户端自己的登录或授权中心的官方账号 */
+  official: boolean;
+  kind: CardKind;
+  /** 这张卡用的授权中心账号；不用授权中心账号的卡为 null */
+  account: CardAccount | null;
+  /** 副标题上 `account` 读不到（且不是卡上绑的号）时改写的账号 */
+  subtitleFallback: CardAccount | null;
+  usage: {
+    /** 卡片上有没有「配置用量查询」入口 */
+    configurable: boolean;
+    /** 卡上没存过用量开关时默认查不查 */
+    defaultEnabled: boolean;
+    templates: UsageTemplateSet;
+  };
+}
+
+/** 后端对一张卡的判断：身份和额度来源出自同一次解析。 */
+export interface ProviderCardInfo {
+  identity: CardIdentity;
+  /** 额度来源；null 表示这张卡不查额度 */
+  quotaSource: ProviderQuotaSource | null;
+  /**
+   * 用量配置弹窗的「测试」查的来源：把额度查询打开后这张卡会查的那份；「测试」拿表单里的值
+   * 试查的卡为 null
+   */
+  quotaTestSource: ProviderQuotaSource | null;
+}
+
+/** 供应商列表里的一张卡：卡片本身连同后端对它的判断（同后端 `ProviderCard`）。 */
+export interface ProviderCardEntry extends ProviderCardInfo {
+  provider: Provider;
+}
+
 export const providersApi = {
   async getAll(appId: AppId): Promise<Record<string, Provider>> {
     return await invoke("get_providers", { app: appId });
+  },
+
+  /** 供应商列表，每张卡带着后端算好的身份和额度来源。 */
+  async getCards(appId: AppId): Promise<Record<string, ProviderCardEntry>> {
+    return await invoke("get_provider_cards", { app: appId });
   },
 
   async getCurrent(appId: AppId): Promise<string> {

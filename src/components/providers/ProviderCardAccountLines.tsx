@@ -3,35 +3,35 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Provider } from "@/types";
+import type { CardAccount } from "@/lib/api/providers";
 import {
   managedAuthStatusQuery,
   xaiAuthStatusQuery,
 } from "@/lib/query/managedAuth";
-import CodebuddyAccountQuotaFooter from "@/components/CodebuddyAccountQuotaFooter";
 import { codebuddyRegion } from "@/components/providers/forms/CodebuddyLogin";
 
-function useResolvedAgyAccount(boundAccountId: string | null) {
-  const { data } = useQuery(managedAuthStatusQuery("agy_oauth"));
-  const targetAccountId = boundAccountId ?? data?.default_account_id;
-  const account = targetAccountId
-    ? data?.accounts.find((item) => item.id === targetAccountId)
-    : undefined;
-  return { account };
-}
+/**
+ * 这些副标题写的是哪个账号都由后端随卡片身份给出（卡上绑的，或者它跟着的默认账号 / 客户端
+ * 登录）；这里只到授权中心的账号表里查它的名字和状态，不自己找默认账号。
+ */
 
 /** Antigravity 官方卡副标题（优先显示备注，否则账号邮箱，后接套餐），和 Claude / Codex 的绑号卡一样；未查到账号时回落默认副标题。 */
 export function AgyOfficialSubtitle({
-  boundAccountId,
+  accountId,
   manualNote,
   planSuffix,
   fallback,
 }: {
-  boundAccountId: string | null;
+  /** 这张卡用的号：绑定的，没绑时是 agy 当前登着的；定不出为 null */
+  accountId: string | null;
   manualNote?: string;
   planSuffix: ReactNode;
   fallback: ReactNode;
 }) {
-  const { account } = useResolvedAgyAccount(boundAccountId);
+  const { data } = useQuery(managedAuthStatusQuery("agy_oauth"));
+  const account = accountId
+    ? data?.accounts.find((item) => item.id === accountId)
+    : undefined;
 
   if (!account) {
     return fallback;
@@ -141,25 +141,7 @@ export function CodebuddyOfficialAccountLine({
   );
 }
 
-/** CodeBuddy 官方登录卡右侧额度列，与副标题共用同一份 React Query 缓存。 */
-export function CodebuddyOfficialQuota({
-  accountId,
-}: {
-  accountId: string | null;
-}) {
-  const { data } = useQuery(managedAuthStatusQuery("codebuddy_oauth"));
-  const account = accountId
-    ? data?.accounts.find((item) => item.id === accountId)
-    : undefined;
-
-  if (!account || account.requires_reauth) {
-    return null;
-  }
-
-  return <CodebuddyAccountQuotaFooter accountId={account.id} />;
-}
-
-/** 绑定托管 Codex OAuth 账号的卡片副标题。 */
+/** 用授权中心 ChatGPT 账号的卡片副标题（绑了号的 Codex 官方卡、别的应用下的 Codex OAuth 卡）。 */
 export function CodexOauthAccountLine({
   provider,
   accountId,
@@ -168,7 +150,8 @@ export function CodexOauthAccountLine({
   onEdit,
 }: {
   provider: Provider;
-  accountId?: string;
+  /** 这张卡用的号；定不出为 null */
+  accountId: string | null;
   manualNote?: string;
   planSuffix: ReactNode;
   onEdit: (provider: Provider) => void;
@@ -177,9 +160,9 @@ export function CodexOauthAccountLine({
   const { data, isSuccess, isError } = useQuery(
     managedAuthStatusQuery("codex_oauth"),
   );
-  const account = data?.accounts.find(
-    (item) => item.id === (accountId ?? data?.default_account_id),
-  );
+  const account = accountId
+    ? data?.accounts.find((item) => item.id === accountId)
+    : undefined;
   const providerNameIncludesAccountLogin = Boolean(
     account?.login &&
       (provider.name.trim() === account.login ||
@@ -252,13 +235,14 @@ export function CodexOauthAccountLine({
 /** Copilot 反代卡副标题：绑定或默认 GitHub 账号，读不到且未绑定时回落网址。 */
 export function CopilotAccountSubtitle({
   providerName,
-  accountId,
+  account: cardAccount,
   manualNote,
   planSuffix,
   fallback,
 }: {
   providerName: string;
-  accountId?: string;
+  /** 这张卡用的 GitHub 账号 */
+  account: CardAccount;
   manualNote?: string;
   planSuffix: ReactNode;
   fallback: ReactNode;
@@ -267,9 +251,10 @@ export function CopilotAccountSubtitle({
   const { data, isSuccess } = useQuery(
     managedAuthStatusQuery("github_copilot"),
   );
-  const account = data?.accounts.find(
-    (item) => item.id === (accountId ?? data?.default_account_id),
-  );
+  const { accountId } = cardAccount;
+  const account = accountId
+    ? data?.accounts.find((item) => item.id === accountId)
+    : undefined;
   const providerNameIncludesLogin = Boolean(
     account?.login && providerName.includes(account.login),
   );
@@ -290,7 +275,8 @@ export function CopilotAccountSubtitle({
     );
   }
 
-  if (accountId && isSuccess) {
+  // 卡上绑的号不在了：提示，不换成别的号
+  if (cardAccount.binding === "explicit" && isSuccess) {
     return (
       <div className="mt-0.5 flex min-w-0 items-center gap-1 text-caption text-warning-text">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -309,22 +295,24 @@ export function CopilotAccountSubtitle({
 /** xAI OAuth (SuperGrok 反代) 卡副标题，挂载期间按 15 秒轮询同步过期/默认号切换状态。 */
 export function XaiAccountSubtitle({
   providerName,
-  accountId,
+  account: cardAccount,
   manualNote,
   planSuffix,
   fallback,
 }: {
   providerName: string;
-  accountId?: string;
+  /** 这张卡用的 xAI 账号 */
+  account: CardAccount;
   manualNote?: string;
   planSuffix: ReactNode;
   fallback: ReactNode;
 }) {
   const { t } = useTranslation();
   const { data, isSuccess } = useQuery(xaiAuthStatusQuery);
-  const account = data?.accounts.find(
-    (item) => item.id === (accountId ?? data?.default_account_id),
-  );
+  const { accountId } = cardAccount;
+  const account = accountId
+    ? data?.accounts.find((item) => item.id === accountId)
+    : undefined;
   const providerNameIncludesLogin = Boolean(
     account?.login && providerName.includes(account.login),
   );
@@ -347,7 +335,8 @@ export function XaiAccountSubtitle({
     );
   }
 
-  if (accountId && isSuccess) {
+  // 卡上绑的号不在了：提示，不换成别的号
+  if (cardAccount.binding === "explicit" && isSuccess) {
     return (
       <div className="mt-0.5 flex min-w-0 items-center gap-1 text-caption text-warning-text">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />

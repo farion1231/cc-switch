@@ -19,6 +19,8 @@ import { fetchModelsForConfig } from "@/lib/api/model-fetch";
 import { server } from "../msw/server";
 import { setProviders } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { quotaViewOfRaw } from "../utils/quotaRawCases";
+import { sourceViewHandler } from "../utils/quotaView";
 
 vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/model-fetch")>()),
@@ -442,8 +444,9 @@ describe("CodebuddyProviderForm", () => {
             domain: null,
           }),
         ),
-        http.post("http://tauri.local/codebuddy_account_quota", () =>
-          HttpResponse.json({
+        // 界面经额度命令拿到的是后端替 CodeBuddy 的原始结果算出的展示模型
+        sourceViewHandler(() =>
+          quotaViewOfRaw("codebuddy", {
             credentialStatus: "valid",
             success: true,
             planName: "体验版",
@@ -456,7 +459,7 @@ describe("CodebuddyProviderForm", () => {
             error: null,
             queriedAt: Date.now(),
           }),
-        ),
+        ).handler,
       );
 
     it("binds a new card to the current account and names it after the account", async () => {

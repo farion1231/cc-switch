@@ -6,6 +6,7 @@ import {
   getUsageProviderLabel,
   usageProviderTitle,
 } from "@/components/usage/providerLabel";
+import backend from "../config/backendConstants.json";
 
 const t = ((key: string, options?: Record<string, unknown>) =>
   options?.app ? `${key}:${options.app}` : key) as unknown as TFunction;
@@ -26,13 +27,14 @@ describe("getUsageProviderLabel", () => {
   });
 
   it("translates every placeholder name the backend can return", () => {
-    // 后端 provider_name_coalesce 里的占位名，新增应用时漏了前端对照表就会原样显示英文全名
+    // 后端按应用表生成的占位名（backendConstants.json 由后端测试生成），前端的对照表也从
+    // 应用表派生；哪一边漏了，占位名就会原样显示英文全名
+    const names = Object.values(backend.sessionProviderLabelByApp).filter(
+      (name): name is string => name !== null,
+    );
     const rust = readFileSync(
       resolve(__dirname, "../../src-tauri/src/services/usage_stats.rs"),
       "utf8",
-    );
-    const names = [...rust.matchAll(/THEN '([^']+ \(Session\))'/g)].map(
-      (m) => m[1],
     );
     expect(names).toContain("Antigravity (Session)");
     expect(names).toContain("DeepSeek Harness (Session)");

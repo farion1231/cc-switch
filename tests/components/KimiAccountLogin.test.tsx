@@ -4,8 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
 import { kimiOAuthApi, type KimiOAuthStatus } from "@/lib/api/kimiOAuth";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { quotaViewScenario } from "../utils/quotaView";
 
-const mocks = vi.hoisted(() => ({ openExternal: vi.fn(), copy: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  openExternal: vi.fn(),
+  copy: vi.fn(),
+  /** 额度命令 `get_source_quota_view` */
+  quota: vi.fn(),
+}));
+vi.mock("@/lib/api/subscription", () => ({
+  subscriptionApi: { getSourceQuotaView: mocks.quota },
+}));
 vi.mock("@/lib/api/kimiOAuth", () => ({
   kimiOAuthApi: {
     status: vi.fn(),
@@ -13,7 +22,6 @@ vi.mock("@/lib/api/kimiOAuth", () => ({
     poll: vi.fn(),
     cancel: vi.fn(),
     remove: vi.fn(),
-    quota: vi.fn(),
     useAccount: vi.fn(),
   },
 }));
@@ -103,16 +111,11 @@ describe("Kimi official account login", () => {
     vi.mocked(kimiOAuthApi.cancel).mockResolvedValue(true);
     vi.mocked(kimiOAuthApi.useAccount).mockResolvedValue(undefined);
     vi.mocked(kimiOAuthApi.remove).mockResolvedValue(undefined);
-    vi.mocked(kimiOAuthApi.quota).mockResolvedValue({
-      tool: "kimi_oauth",
-      credentialStatus: "valid",
-      credentialMessage: null,
-      success: true,
-      tiers: [],
-      extraUsage: null,
-      error: null,
-      queriedAt: 0,
-    });
+    // 额度：查成功但一档都没有，即没订阅 Kimi Code 的号（后端替这种结果算出的模型）
+    mocks.quota.mockReset().mockImplementation(async () => ({
+      view: quotaViewScenario("noTiers"),
+      plan: null,
+    }));
     mocks.openExternal.mockResolvedValue(undefined);
     mocks.copy.mockResolvedValue(undefined);
   });
@@ -398,8 +401,13 @@ describe("Kimi official account login", () => {
       primaryHidden: false,
     });
     expect(screen.getByText("需要重新登录")).toBeInTheDocument();
-    expect(kimiOAuthApi.quota).toHaveBeenCalledWith(account.id);
-    expect(kimiOAuthApi.quota).not.toHaveBeenCalledWith(second.id);
+    const queried = mocks.quota.mock.calls.map(([key, trigger]) => [
+      key,
+      trigger,
+    ]);
+    expect(queried).toEqual([
+      [{ kind: "account", service: "kimi", accountId: account.id }, "auto"],
+    ]);
     // 默认 mock 查成功但一档都没有，即没订阅 Kimi Code 的号
     expect(screen.getByText("kimi.oauth.noSubscription")).toBeInTheDocument();
   });

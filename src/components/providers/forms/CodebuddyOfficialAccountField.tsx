@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
-import { CodebuddyAccountQuota } from "@/components/settings/auth/AccountQuota";
+import { AccountQuota } from "@/components/settings/auth/AccountQuota";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import {
   CODEBUDDY_LIVE_KEY,
@@ -228,7 +228,8 @@ export function CodebuddyOfficialAccountField({
                   </span>
                 </button>
                 {!account.requires_reauth && (
-                  <CodebuddyAccountQuota
+                  <AccountQuota
+                    service="codebuddy"
                     accountId={account.id}
                     login={account.login}
                   />

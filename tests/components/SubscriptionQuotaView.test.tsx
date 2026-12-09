@@ -10,8 +10,11 @@ import {
   it,
   vi,
 } from "vitest";
-import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
-import UsageFooter from "@/components/UsageFooter";
+import { SubscriptionQuotaView } from "../utils/SubscriptionQuotaView";
+import { ProviderQuotaFooter } from "@/components/quota/ProviderQuotaFooter";
+import { quotaSource } from "../utils/quotaSource";
+import { quotaViewOfRaw } from "../utils/quotaRawCases";
+import { justQueried } from "../utils/quotaView";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { usageKeys } from "@/lib/query/usage";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -252,35 +255,31 @@ describe("Kimi monthly quota", () => {
   it("also collapses monthly pools on the API-key provider card", () => {
     const providerId = "kimi-monthly-test";
     const queryClient = createTestQueryClient();
-    queryClient.setQueryData(usageKeys.script(providerId, "claude"), {
-      success: true,
-      data: tiers.map((tier) => ({
-        planName: tier.name,
-        used: tier.utilization,
-        unit: "%",
-      })),
-    });
+    // 缓存里是后端替这份脚本结果（Coding Plan 模板：每档一条）算出的展示模型
+    queryClient.setQueryData(
+      usageKeys.script(providerId, "claude"),
+      justQueried(
+        quotaViewOfRaw("script", {
+          success: true,
+          data: tiers.map((tier) => ({
+            planName: tier.name,
+            used: tier.utilization,
+            unit: "%",
+          })),
+        }),
+      ),
+    );
     render(
       <I18nextProvider i18n={i18n}>
         <QueryClientProvider client={queryClient}>
-          <UsageFooter
-            provider={{
-              id: providerId,
-              name: "Kimi",
-              settingsConfig: {},
-              meta: {
-                usage_script: {
-                  enabled: true,
-                  language: "javascript",
-                  code: "",
-                  templateType: "token_plan",
-                },
-              },
-            }}
-            providerId={providerId}
+          <ProviderQuotaFooter
             appId="claude"
-            usageEnabled
-            inline
+            provider={{ id: providerId, name: "Kimi", settingsConfig: {} }}
+            source={quotaSource(
+              { kind: "script", multiPlan: false, tiered: true },
+              0,
+              { kind: "provider", app: "claude", providerId },
+            )}
           />
         </QueryClientProvider>
       </I18nextProvider>,

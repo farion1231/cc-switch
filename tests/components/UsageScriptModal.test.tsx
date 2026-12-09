@@ -5,7 +5,27 @@ import { describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import UsageScriptModal from "@/components/UsageScriptModal";
 import type { Provider, UsageScript } from "@/types";
+import type { AppId } from "@/lib/api/types";
+import { toast } from "@/lib/toast";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import {
+  quotaPresentation,
+  quotaViewScenario,
+  tierViewLine,
+} from "../utils/quotaView";
+import { quotaViewOfRaw } from "../utils/quotaRawCases";
+import type { UsageResult } from "@/types";
+import type { QuotaPresentation } from "@/lib/api/subscription";
+
+/** 试跑 / 试查命令的结果：脚本形状的原始结果，连同后端替它算出的展示模型 */
+const tested = (result: UsageResult) => ({
+  ...result,
+  view: quotaViewOfRaw("script", result),
+});
+import {
+  seedResolvedCard,
+  type QuotaFixtureRuntime,
+} from "../utils/quotaSource";
 
 vi.mock("@/components/common/FullScreenPanel", () => ({
   FullScreenPanel: ({
@@ -48,6 +68,37 @@ const provider: Provider = {
     },
   },
 };
+
+/**
+ * 打开一张夹具卡的用量配置弹窗。这张卡给哪些模板、默认开不开、「测试」查哪份来源，都取后端
+ * 对它算出的那份（`tests/config/quotaSources.json`），和应用里随列表下发的一样。
+ */
+function renderCardModal(
+  appId: AppId,
+  card: Provider,
+  options: {
+    onSave?: (script: UsageScript) => void;
+    runtime?: QuotaFixtureRuntime;
+  } = {},
+) {
+  const client = createTestQueryClient();
+  seedResolvedCard(client, appId, card, options.runtime);
+  render(
+    <QueryClientProvider client={client}>
+      <UsageScriptModal
+        provider={card}
+        appId={appId}
+        isOpen
+        onClose={() => {}}
+        onSave={options.onSave ?? (() => {})}
+      />
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
+const testButton = () =>
+  screen.getByRole("button", { name: "usageScript.testScript" });
 
 function renderModal(
   onSave: (script: UsageScript) => void,
@@ -187,29 +238,22 @@ describe("UsageScriptModal Claude official card bound to an account", () => {
   // 卡片和托盘在没保存开关时默认查这个号的额度，配置页也要显示为已开
   it("shows usage enabled by default when nothing was saved", async () => {
     const onSave = vi.fn();
-    const client = createTestQueryClient();
-    render(
-      <QueryClientProvider client={client}>
-        <UsageScriptModal
-          provider={{
-            id: "claude-bound",
-            name: "Claude Official",
-            category: "official",
-            settingsConfig: { env: {} },
-            meta: {
-              authBinding: {
-                source: "managed_account",
-                authProvider: "claude_official",
-                accountId: "acct-1",
-              },
-            },
-          }}
-          appId="claude"
-          isOpen
-          onClose={() => {}}
-          onSave={onSave}
-        />
-      </QueryClientProvider>,
+    renderCardModal(
+      "claude",
+      {
+        id: "claude-bound",
+        name: "Claude Official",
+        category: "official",
+        settingsConfig: { env: {} },
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "claude_official",
+            accountId: "acct-1",
+          },
+        },
+      },
+      { onSave },
     );
 
     await userEvent.click(
@@ -242,18 +286,7 @@ describe("UsageScriptModal Grok official card bound to an xAI account", () => {
   // 卡片和托盘在没保存开关时默认查这个号的额度，配置页也要显示为已开
   it("shows usage enabled by default when nothing was saved", async () => {
     const onSave = vi.fn();
-    const client = createTestQueryClient();
-    render(
-      <QueryClientProvider client={client}>
-        <UsageScriptModal
-          provider={grokProvider}
-          appId="grokbuild"
-          isOpen
-          onClose={() => {}}
-          onSave={onSave}
-        />
-      </QueryClientProvider>,
-    );
+    renderCardModal("grokbuild", grokProvider, { onSave });
 
     await userEvent.click(
       screen.getByRole("button", { name: "usageScript.saveConfig" }),
@@ -269,54 +302,242 @@ describe("UsageScriptModal Grok official card bound to an xAI account", () => {
   // 测试要查绑定的 xAI 账号，不能去读 ~/.grok/auth.json 当前登录的号
   it("tests the bound xAI account's quota and caches it under that account", async () => {
     const { subscriptionApi } = await import("@/lib/api/subscription");
-    const quota = {
-      tool: "grokbuild",
-      credentialStatus: "valid",
-      credentialMessage: null,
-      success: true,
-      tiers: [{ name: "weekly", utilization: 42, resetsAt: null }],
-      extraUsage: null,
-      error: null,
-      queriedAt: 1,
-    } as unknown as Awaited<ReturnType<typeof subscriptionApi.getQuota>>;
-    const getXaiOauthQuota = vi
-      .spyOn(subscriptionApi, "getXaiOauthQuota")
-      .mockResolvedValue(quota);
+    const view = quotaViewScenario("claudeTiers");
     const getQuota = vi
-      .spyOn(subscriptionApi, "getQuota")
-      .mockResolvedValue(quota);
+      .spyOn(subscriptionApi, "getSourceQuotaView")
+      .mockResolvedValue({ view, plan: null });
 
     try {
-      const client = createTestQueryClient();
-      render(
-        <QueryClientProvider client={client}>
-          <UsageScriptModal
-            provider={grokProvider}
-            appId="grokbuild"
-            isOpen
-            onClose={() => {}}
-            onSave={() => {}}
-          />
-        </QueryClientProvider>,
-      );
+      const client = renderCardModal("grokbuild", grokProvider);
 
-      await userEvent.click(
-        screen.getByRole("button", { name: "usageScript.testScript" }),
-      );
+      await userEvent.click(testButton());
 
-      expect(getXaiOauthQuota).toHaveBeenCalledWith("xai-acct-1");
-      expect(getQuota).not.toHaveBeenCalled();
+      expect(getQuota).toHaveBeenCalledTimes(1);
+      expect(getQuota).toHaveBeenCalledWith(
+        { kind: "account", service: "xai", accountId: "xai-acct-1" },
+        "manual",
+        { lang: undefined },
+      );
       expect(client.getQueryData(["xai_oauth", "quota", "xai-acct-1"])).toBe(
-        quota,
+        view,
       );
       expect(
         client.getQueryData(["subscription", "quota", "grokbuild"]),
       ).toBeUndefined();
     } finally {
-      getXaiOauthQuota.mockRestore();
       getQuota.mockRestore();
     }
   });
+});
+
+// 「测试」查哪个账号由后端随卡片下发，发的是卡片上那条额度查询（同一个键、同一条命令），
+// 结果写进卡片读的缓存。弹窗不自己按卡上的绑定挑命令、拼键
+describe("UsageScriptModal tests the quota source the backend resolved", () => {
+  // 服务方给了一档不认识的（`weekly`）：卡片上画不出来，「测试」照样逐档报
+  const accountView = quotaPresentation([], {
+    reportedTiers: [{ tier: "weekly", usedPercent: 42 }],
+  });
+  // 客户端登录的额度查的是展示模型（后端把原始结果转好）
+  const clientLoginView = quotaPresentation([tierViewLine("seven_day", 42)]);
+  const official = (templateType: string) => ({
+    enabled: true,
+    language: "javascript" as const,
+    code: "",
+    templateType: templateType as "official_subscription",
+  });
+
+  it("queries the bound Antigravity account, not the client login", async () => {
+    const { subscriptionApi } = await import("@/lib/api/subscription");
+    const getQuota = vi
+      .spyOn(subscriptionApi, "getSourceQuotaView")
+      .mockResolvedValue({ view: accountView, plan: null });
+    const success = vi.spyOn(toast, "success").mockImplementation(() => "");
+    try {
+      const client = renderCardModal("agy", {
+        id: "official",
+        name: "Google Official",
+        category: "official",
+        settingsConfig: { config: {} },
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "agy_oauth",
+            accountId: "sub-b",
+          },
+          usage_script: official("official_subscription"),
+        },
+      });
+
+      await userEvent.click(testButton());
+
+      expect(getQuota).toHaveBeenCalledTimes(1);
+      expect(getQuota).toHaveBeenCalledWith(
+        { kind: "account", service: "agy", accountId: "sub-b" },
+        "manual",
+        { lang: undefined },
+      );
+      expect(client.getQueryData(["agy_oauth", "quota", "sub-b"])).toBe(
+        accountView,
+      );
+      expect(
+        client.getQueryData(["subscription", "quota", "agy"]),
+      ).toBeUndefined();
+      expect(success).toHaveBeenCalledWith(
+        "usageScript.testSuccessweekly: 42%",
+        expect.anything(),
+      );
+    } finally {
+      getQuota.mockRestore();
+      success.mockRestore();
+    }
+  });
+
+  it("queries the client login on an official card without an account", async () => {
+    const { subscriptionApi } = await import("@/lib/api/subscription");
+    const getQuota = vi
+      .spyOn(subscriptionApi, "getSourceQuotaView")
+      .mockResolvedValue({ view: clientLoginView, plan: null });
+    try {
+      const client = renderCardModal("claude", {
+        id: "claude-official",
+        name: "Claude Official",
+        category: "official",
+        settingsConfig: { env: {} },
+        meta: { usage_script: official("official_subscription") },
+      });
+
+      await userEvent.click(testButton());
+
+      expect(getQuota).toHaveBeenCalledWith(
+        { kind: "clientLogin", app: "claude" },
+        "manual",
+        { lang: undefined },
+      );
+      expect(client.getQueryData(["subscription", "quota", "claude"])).toBe(
+        clientLoginView,
+      );
+    } finally {
+      getQuota.mockRestore();
+    }
+  });
+
+  const copilotCliCard = (meta: Provider["meta"]): Provider => ({
+    id: meta?.authBinding ? "copilot-cli-bound" : "copilot-cli-unbound",
+    name: "GitHub Copilot",
+    category: "official",
+    settingsConfig: { env: { COPILOT_MODEL: "gpt-5" } },
+    meta,
+  });
+  // 没绑账号的 Copilot CLI 官方卡跟着 CLI 当前登录的号：是哪个号由后端解析好
+  it("queries the Copilot account the CLI is signed in with", async () => {
+    const { subscriptionApi } = await import("@/lib/api/subscription");
+    const view = quotaViewScenario("copilotAllCounted");
+    const getQuota = vi
+      .spyOn(subscriptionApi, "getSourceQuotaView")
+      .mockResolvedValue({ view, plan: null });
+    const success = vi.spyOn(toast, "success").mockImplementation(() => "");
+    try {
+      const client = renderCardModal(
+        "copilot",
+        copilotCliCard({ usage_script: official("custom") }),
+        { runtime: "signedIn" },
+      );
+
+      await userEvent.click(testButton());
+
+      expect(getQuota).toHaveBeenCalledWith(
+        { kind: "account", service: "copilot", accountId: "gh-cli" },
+        "manual",
+        { lang: undefined },
+      );
+      expect(client.getQueryData(["copilot", "quota", "gh-cli"])).toBe(view);
+      expect(success).toHaveBeenCalledWith(
+        "usageScript.testSuccess[Pro+] usage.remaining 1200/1500 (usageScript.resetDate: 2099-01-01)",
+        expect.anything(),
+      );
+    } finally {
+      getQuota.mockRestore();
+      success.mockRestore();
+    }
+  });
+
+  it("explains instead of querying when Copilot CLI is not signed in", async () => {
+    const { subscriptionApi } = await import("@/lib/api/subscription");
+    const getQuota = vi.spyOn(subscriptionApi, "getSourceQuotaView");
+    const error = vi.spyOn(toast, "error").mockImplementation(() => "");
+    try {
+      renderCardModal(
+        "copilot",
+        copilotCliCard({ usage_script: official("custom") }),
+      );
+
+      await userEvent.click(testButton());
+
+      expect(getQuota).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(
+        "usageScript.testFailed: copilot.quota.notSignedIn",
+        expect.anything(),
+      );
+    } finally {
+      getQuota.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  // 第三方卡上存着官方订阅模板：「测试」直接查这个应用的客户端登录，不看卡上存的开关
+  // （存的开关关着、在弹窗里刚打开还没保存时，测试照样能查）
+  it.each([true, false])(
+    "queries the client login for a third-party card saved with the official template (enabled=%s)",
+    async (enabled) => {
+      const { subscriptionApi } = await import("@/lib/api/subscription");
+      const getQuota = vi
+        .spyOn(subscriptionApi, "getSourceQuotaView")
+        .mockResolvedValue({ view: clientLoginView, plan: null });
+      // 按卡片查的脚本额度命令不该被调
+      const scriptQuery = vi.spyOn(subscriptionApi, "getQuotaView");
+      const success = vi.spyOn(toast, "success").mockImplementation(() => "");
+      try {
+        const client = renderCardModal("claude", {
+          id: "relay-official-template",
+          name: "Relay",
+          category: "third_party",
+          settingsConfig: {
+            env: { ANTHROPIC_BASE_URL: "https://relay.example" },
+          },
+          meta: {
+            usage_script: { ...official("official_subscription"), enabled },
+          },
+        });
+
+        if (!enabled) {
+          // 开关关着时「测试」不可点：先在弹窗里打开（还没保存），第一次打开要确认一次
+          await userEvent.click(screen.getByRole("switch"));
+          await userEvent.click(
+            screen.getByRole("button", { name: "confirm.usage.confirm" }),
+          );
+        }
+        await userEvent.click(testButton());
+
+        expect(getQuota).toHaveBeenCalledWith(
+          { kind: "clientLogin", app: "claude" },
+          "manual",
+          { lang: undefined },
+        );
+        expect(scriptQuery).not.toHaveBeenCalled();
+        expect(client.getQueryData(["subscription", "quota", "claude"])).toBe(
+          clientLoginView,
+        );
+        expect(success).toHaveBeenCalledWith(
+          "usageScript.testSuccessseven_day: 42%",
+          expect.anything(),
+        );
+      } finally {
+        getQuota.mockRestore();
+        scriptQuery.mockRestore();
+        success.mockRestore();
+      }
+    },
+  );
 });
 
 /**
@@ -404,6 +625,7 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
         />
       </QueryClientProvider>,
     );
+    return client;
   }
 
   it("detects the official balance template from the DSH provider endpoint", () => {
@@ -417,13 +639,15 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
     const { subscriptionApi } = await import("@/lib/api/subscription");
     const getBalance = vi
       .spyOn(subscriptionApi, "getBalance")
-      .mockResolvedValue({
-        success: true,
-        data: [{ isValid: true, remaining: 1, unit: "CNY" }],
-      });
+      .mockResolvedValue(
+        tested({
+          success: true,
+          data: [{ isValid: true, remaining: 1, unit: "CNY" }],
+        }),
+      );
 
     try {
-      renderDshModal();
+      const client = renderDshModal();
       await userEvent.click(
         screen.getByRole("button", { name: "usageScript.templateBalance" }),
       );
@@ -435,6 +659,16 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
         "https://api.deepseek.com/v1",
         "sk-test-dsh",
       );
+      // 测试成功后，这份结果画成什么（后端一并给的展示模型）写进这张卡的额度缓存
+      const cached = client.getQueryData<QuotaPresentation>([
+        "usage",
+        dshProvider.id,
+        "dsh",
+      ]);
+      expect(cached?.status).toBe("lines");
+      expect(cached?.plans).toEqual([
+        expect.objectContaining({ kind: "balance", remaining: 1, unit: "CNY" }),
+      ]);
     } finally {
       getBalance.mockRestore();
     }
@@ -480,10 +714,12 @@ describe("UsageScriptModal WorkBuddy credentials", () => {
     const { subscriptionApi } = await import("@/lib/api/subscription");
     const getBalance = vi
       .spyOn(subscriptionApi, "getBalance")
-      .mockResolvedValue({
-        success: true,
-        data: [{ isValid: true, remaining: 1, unit: "CNY" }],
-      });
+      .mockResolvedValue(
+        tested({
+          success: true,
+          data: [{ isValid: true, remaining: 1, unit: "CNY" }],
+        }),
+      );
 
     try {
       const client = createTestQueryClient();
@@ -540,10 +776,12 @@ describe("UsageScriptModal CodeBuddy credentials", () => {
     const { subscriptionApi } = await import("@/lib/api/subscription");
     const getBalance = vi
       .spyOn(subscriptionApi, "getBalance")
-      .mockResolvedValue({
-        success: true,
-        data: [{ isValid: true, remaining: 1, unit: "CNY" }],
-      });
+      .mockResolvedValue(
+        tested({
+          success: true,
+          data: [{ isValid: true, remaining: 1, unit: "CNY" }],
+        }),
+      );
 
     try {
       const client = createTestQueryClient();
@@ -634,10 +872,12 @@ describe.each([
       const { subscriptionApi } = await import("@/lib/api/subscription");
       const getBalance = vi
         .spyOn(subscriptionApi, "getBalance")
-        .mockResolvedValue({
-          success: true,
-          data: [{ isValid: true, remaining: 1, unit: "CNY" }],
-        });
+        .mockResolvedValue(
+          tested({
+            success: true,
+            data: [{ isValid: true, remaining: 1, unit: "CNY" }],
+          }),
+        );
 
       try {
         renderAppModal();

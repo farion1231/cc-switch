@@ -636,6 +636,10 @@
         "enabledDescription": "cc-switch.log を制御します。リクエスト使用量記録と crash.log には影響しません",
         "openLog": "ログを開く",
         "openLogFailed": "ログの場所を開けませんでした：{{error}}",
+        "copyQuotaDiagnostics": "クォータ診断情報をコピー",
+        "quotaDiagnosticsCopied": "クォータ診断情報をコピーしました（スナップショット {{count}} 件）",
+        "quotaDiagnosticsFailed": "クォータ診断情報のコピーに失敗しました：{{error}}",
+        "quotaDiagnosticsHint": "トレイとメインウィンドウでクォータの表示が食い違うときに、コピーして開発者に渡してください。各スナップショットの取得元・時刻・失敗の種類だけを含み、アカウント ID とプロバイダー ID は伏せてあります",
         "level": "ログレベル",
         "levelDescription": "出力する最小ログレベルを設定",
         "levels": {
@@ -5543,6 +5547,12 @@
     "autoQuota": {
       "title": "残量を自動で取得",
       "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたとき、カードの定期更新、トレイへのホバーでは取得しません。"
+    },
+    "quotaInterval": {
+      "title": "クォータ自動取得の間隔",
+      "description": "カードで個別に間隔を設定していないクォータを自動で取得する間隔です。空欄の場合はそれぞれの既定の間隔（通常 5 分）を使います。カード、認証センター、トレイで共通の間隔になり、手動更新は制限されません。",
+      "placeholder": "既定",
+      "unit": "分"
     }
   },
   "kimi": {

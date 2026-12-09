@@ -15,7 +15,7 @@
 
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::services::subscription::CredentialStatus;
@@ -23,8 +23,6 @@ use crate::services::workbuddy_account::quota::{
     enterprise_cycle_expiry, package_detail_requests, parse_package_expiries, WorkBuddyCreditExpiry,
 };
 
-/// 同一个账号查过之后这么久内直接用缓存（手动刷新除外）。
-pub(super) const QUOTA_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BODY: usize = 256 * 1024;
 
@@ -43,7 +41,7 @@ const ALLOWED_DOMAIN_SUFFIXES: &[&str] = &[
 ];
 
 /// 一个账号的套餐与积分。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodebuddyQuota {
     pub credential_status: CredentialStatus,
@@ -63,11 +61,19 @@ pub struct CodebuddyQuota {
     pub expiries: Option<Vec<WorkBuddyCreditExpiry>>,
     pub error: Option<String>,
     pub queried_at: Option<i64>,
+    /// 没查到的原因类别，取数处标明时才有（连不上、上游 5xx / 429）；没标明的按凭据状态归类
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_kind: Option<crate::services::quota::QuotaFailureKind>,
+    /// 套餐名是按哪种语言查的（界面换了语言要重查）
+    #[serde(skip)]
+    pub(crate) lang: &'static str,
 }
 
 impl CodebuddyQuota {
-    pub(super) fn failed(status: CredentialStatus, message: impl Into<String>) -> Self {
+    pub(crate) fn failed(status: CredentialStatus, message: impl Into<String>) -> Self {
         Self {
+            failure_kind: None,
+            lang: "",
             credential_status: status,
             success: false,
             plan_name: None,
@@ -83,8 +89,16 @@ impl CodebuddyQuota {
         }
     }
 
+    /// 连不上、超时、读不到响应：下次再试就好。
+    pub(crate) fn transient(mut self) -> Self {
+        self.failure_kind = Some(crate::services::quota::QuotaFailureKind::Transient);
+        self
+    }
+
     fn ok(credits: Credits) -> Self {
         Self {
+            failure_kind: None,
+            lang: "",
             credential_status: CredentialStatus::Valid,
             success: true,
             plan_name: credits.plan_name,
@@ -357,7 +371,8 @@ async fn post(
                 } else {
                     "连不上 CodeBuddy，没查到额度".to_string()
                 },
-            ));
+            )
+            .transient());
         }
     };
     let status = response.status();
@@ -375,10 +390,10 @@ async fn post(
         )),
         Err(error) => {
             log::warn!("[CodebuddyAccount] 读取额度响应失败: {error}");
-            Err(CodebuddyQuota::failed(
-                CredentialStatus::Valid,
-                "没读到 CodeBuddy 的响应",
-            ))
+            Err(
+                CodebuddyQuota::failed(CredentialStatus::Valid, "没读到 CodeBuddy 的响应")
+                    .transient(),
+            )
         }
     }
 }
@@ -447,7 +462,14 @@ pub(super) async fn fetch(creds: &QuotaCredentials, lang: &str) -> CodebuddyQuot
             CodebuddyQuota::ok(credits)
         }
         ParseOutcome::Ok(_) => {
-            CodebuddyQuota::failed(CredentialStatus::Valid, format!("HTTP {}", status.as_u16()))
+            let mut failed = CodebuddyQuota::failed(
+                CredentialStatus::Valid,
+                format!("HTTP {}", status.as_u16()),
+            );
+            failed.failure_kind = Some(crate::services::quota::QuotaFailureKind::from_http_status(
+                status.as_u16(),
+            ));
+            failed
         }
         ParseOutcome::Rejected(message) => {
             log::warn!(

@@ -714,16 +714,15 @@ async fn quota_does_not_query_with_expired_tokens() {
     let raw = serde_json::to_string(&value).unwrap();
     fx.set_live(&raw);
     let account = fx.manager.import_current().await.unwrap();
-    let quota = fx.manager.quota(&account.id, "zh-CN", false).await.unwrap();
+    let quota = fx.manager.quota(&account.id, "zh-CN").await.unwrap();
     assert!(!quota.success);
     assert!(matches!(
         quota.credential_status,
         crate::services::subscription::CredentialStatus::RefreshPending
     ));
-    // 没查到的不进缓存，文件没被动过
-    assert!(fx.manager.quota_cache.lock().await.is_empty());
+    // 文件没被动过
     assert_eq!(fx.live(), raw);
-    assert!(fx.manager.quota("nope@x", "en", false).await.is_err());
+    assert!(fx.manager.quota("nope@x", "en").await.is_err());
 }
 
 #[tokio::test]

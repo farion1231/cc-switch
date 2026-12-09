@@ -4,12 +4,9 @@ import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { useSwitchProviderMutation } from "@/lib/query/mutations";
-import {
-  agyAuthStatusQuery,
-  subscriptionKeys,
-  useAgyAccountQuota,
-  useSubscriptionQuota,
-} from "@/lib/query/subscription";
+import { agyAuthStatusQuery, subscriptionKeys } from "@/lib/query/subscription";
+import { useSourceQuotaView } from "@/lib/query/quotaView";
+import { quotaPresentation } from "../utils/quotaView";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -115,19 +112,10 @@ describe("provider switch result transport", () => {
       http.post("http://tauri.local/get_settings", () =>
         HttpResponse.json({ officialQuotaManualOnly: false }),
       ),
-      http.post("http://tauri.local/get_subscription_quota", () => {
+      http.post("http://tauri.local/get_source_quota_view", () => {
         quotaCalls += 1;
         if (quotaCalls === 1) {
-          return HttpResponse.json({
-            tool: "claude",
-            credentialStatus: "valid",
-            credentialMessage: null,
-            success: true,
-            tiers: [],
-            extraUsage: null,
-            error: null,
-            queriedAt: 1,
-          });
+          return HttpResponse.json({ view: quotaPresentation(), plan: null });
         }
         return new Promise(() => {});
       }),
@@ -152,7 +140,7 @@ describe("provider switch result transport", () => {
     );
     const { result } = renderHook(
       () => ({
-        quota: useSubscriptionQuota("claude", true),
+        quota: useSourceQuotaView({ kind: "clientLogin", app: "claude" }),
         switchMutation: useSwitchProviderMutation("claude"),
       }),
       { wrapper },
@@ -177,16 +165,6 @@ describe("provider switch result transport", () => {
     let subscriptionQuotaCalls = 0;
     let authStatusCalls = 0;
     let trayCalls = 0;
-    const validAgyQuota = {
-      tool: "agy",
-      credentialStatus: "valid",
-      credentialMessage: null,
-      success: true,
-      tiers: [],
-      extraUsage: null,
-      error: null,
-      queriedAt: 1,
-    };
     server.use(
       http.post("http://tauri.local/get_settings", () =>
         HttpResponse.json({ officialQuotaManualOnly: false }),
@@ -209,20 +187,21 @@ describe("provider switch result transport", () => {
           accounts: [],
         });
       }),
-      http.post("http://tauri.local/agy_account_quota", () => {
-        accountQuotaCalls += 1;
-        if (accountQuotaCalls === 1) {
-          return HttpResponse.json(validAgyQuota);
-        }
-        return new Promise(() => {});
-      }),
-      http.post("http://tauri.local/get_subscription_quota", () => {
-        subscriptionQuotaCalls += 1;
-        if (subscriptionQuotaCalls === 1) {
-          return HttpResponse.json(validAgyQuota);
-        }
-        return new Promise(() => {});
-      }),
+      // 账号的额度和客户端登录的额度现在是同一条命令，按来源键分开数
+      http.post(
+        "http://tauri.local/get_source_quota_view",
+        async ({ request }) => {
+          const { key } = (await request.json()) as { key: { kind: string } };
+          const calls =
+            key.kind === "account"
+              ? (accountQuotaCalls += 1)
+              : (subscriptionQuotaCalls += 1);
+          if (calls === 1) {
+            return HttpResponse.json({ view: quotaPresentation(), plan: null });
+          }
+          return new Promise(() => {});
+        },
+      ),
       http.post("http://tauri.local/switch_provider", () =>
         HttpResponse.json({ warnings: [] }),
       ),
@@ -244,8 +223,12 @@ describe("provider switch result transport", () => {
     const { result } = renderHook(
       () => ({
         authStatus: useQuery(agyAuthStatusQuery),
-        accountQuota: useAgyAccountQuota("b"),
-        subQuota: useSubscriptionQuota("agy", true),
+        accountQuota: useSourceQuotaView({
+          kind: "account",
+          service: "agy",
+          accountId: "b",
+        }),
+        subQuota: useSourceQuotaView({ kind: "clientLogin", app: "agy" }),
         switchMutation: useSwitchProviderMutation("agy"),
       }),
       { wrapper },

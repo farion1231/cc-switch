@@ -12,7 +12,10 @@ const mocks = vi.hoisted(() => ({
   useXaiOauth: vi.fn(),
 }));
 
-vi.mock("@/lib/query/accountPlans", () => ({
+vi.mock("@/components/quota/quotaRegistry", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/components/quota/quotaRegistry")
+  >()),
   useAccountQuotaPlans: () => ({}),
 }));
 
@@ -37,12 +40,13 @@ vi.mock("@/components/settings/auth/AccountQuota", async (importOriginal) => {
     >();
   return {
     ...actual,
-    CopilotAccountQuota: ({ accountId }: { accountId: string }) => (
-      <span data-testid="copilot-quota">{accountId}</span>
-    ),
-    XaiAccountQuota: ({ accountId }: { accountId: string }) => (
-      <span data-testid="xai-quota">{accountId}</span>
-    ),
+    AccountQuota: ({
+      service,
+      accountId,
+    }: {
+      service: string;
+      accountId: string;
+    }) => <span data-testid={`${service}-quota`}>{accountId}</span>,
   };
 });
 
@@ -444,17 +448,24 @@ describe("Auth Center account groups", () => {
   });
 });
 
-describe("subscriptionQuotaState", () => {
+describe("subscription quota on an account row", () => {
   const t = ((key: string, opts?: { defaultValue?: string }) =>
     opts?.defaultValue ?? key) as unknown as TFunction;
 
   it("writes remaining quota per tier and flags a failed query", async () => {
-    const { subscriptionQuotaState } = await import(
-      "@/components/settings/auth/AccountQuota"
+    const { subscriptionPresentationView } = await import(
+      "@/components/quota/presentationViews"
     );
-    const ok = subscriptionQuotaState(
+    const { quotaViewOfRaw } = await import("../utils/quotaRawCases");
+    const ctx = {
       t,
-      {
+      locale: "zh",
+      display: "left",
+      surface: "account",
+    } as const;
+    const ok = subscriptionPresentationView(
+      ctx,
+      quotaViewOfRaw("subscription", {
         tool: "codex",
         credentialStatus: "valid",
         credentialMessage: null,
@@ -466,9 +477,7 @@ describe("subscriptionQuotaState", () => {
         extraUsage: null,
         error: null,
         queriedAt: 1,
-      },
-      false,
-      "zh",
+      }),
     );
     expect(ok?.kind).toBe("rows");
     if (ok?.kind === "rows") {
@@ -479,9 +488,9 @@ describe("subscriptionQuotaState", () => {
     }
 
     expect(
-      subscriptionQuotaState(
-        t,
-        {
+      subscriptionPresentationView(
+        ctx,
+        quotaViewOfRaw("subscription", {
           tool: "codex",
           credentialStatus: "valid",
           credentialMessage: null,
@@ -490,14 +499,9 @@ describe("subscriptionQuotaState", () => {
           extraUsage: null,
           error: "HTTP 500",
           queriedAt: 1,
-        },
-        false,
-        "zh",
+        }),
       ),
     ).toEqual({ kind: "failed", reason: "HTTP 500" });
-    expect(subscriptionQuotaState(t, undefined, true, "zh")).toEqual({
-      kind: "loading",
-    });
   });
 });
 

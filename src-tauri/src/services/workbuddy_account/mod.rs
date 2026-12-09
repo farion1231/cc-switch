@@ -25,14 +25,12 @@
 //! - 从 CC Switch 删账号只删自己的副本，不替 WorkBuddy 登出。
 //! - 只管 `workbuddy-desktop`：不要和 WorkBuddy AI（`workbuddy-desktop-ai.info`、
 //!   `~/.workbuddy-ai`）或 CodeBuddy（`Tencent-Cloud.coding-copilot.info`）混淆。
-//! - 额度只能经运行中的 WorkBuddy 的本地 IPC 只读查当前登着的号，结果缓存进账号表（见 [`quota`]）。
+//! - 额度只能经运行中的 WorkBuddy 的本地 IPC 只读查当前登着的号，结果在额度仓库里（见 [`quota`]）。
 
 pub(crate) mod quota;
 
 use crate::sync_utils::MutexExt;
-#[cfg(test)]
-use quota::QuotaUnavailable;
-pub use quota::{account_quota, WorkBuddyQuota, WorkBuddyQuotaSnapshot};
+pub use quota::{account_quota, is_current_account, QuotaUnavailable, WorkBuddyQuota};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -163,9 +161,6 @@ struct AccountData {
     added_at: i64,
     /// 最近一次收回副本的时间（秒）
     captured_at: i64,
-    /// 最近一次经 WorkBuddy 查到的套餐与积分（不敏感）；WorkBuddy 没运行时照样显示它
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    quota: Option<WorkBuddyQuotaSnapshot>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -649,53 +644,35 @@ impl WorkBuddyAccountManager {
 
     // ---------- 额度 ----------
 
-    /// 查额度前要知道的：上次缓存、它是不是 WorkBuddy 当前登着的号、WorkBuddy 在不在运行。
+    /// 查额度前要知道的：它是不是 WorkBuddy 当前登着的号、WorkBuddy 在不在运行。
     /// 顺手把当前登录收录 / 更新进账号表（同 `status`）。
-    fn quota_context(&self, account_id: &str) -> Result<quota::QuotaContext, AppError> {
+    /// 账号表里没有这个号时为 `None`。
+    fn quota_context(&self, account_id: &str) -> Result<Option<quota::QuotaContext>, AppError> {
         let current = self.status()?.current_account_id;
-        let cached = {
-            let store = self.lock();
-            store
-                .accounts
-                .get(account_id)
-                .ok_or_else(|| account_not_found(account_id))?
-                .quota
-                .clone()
-        };
+        if !self.lock().accounts.contains_key(account_id) {
+            return Ok(None);
+        }
         let current = current.as_deref() == Some(account_id);
         // 企业号（`.info` 带 `enterpriseId`）的额度走企业接口（同 WorkBuddy `billing()`）
         let enterprise = current
             && live_account(&self.paths)
                 .is_some_and(|account| plain(account.get("enterpriseId")).is_some());
-        Ok(quota::QuotaContext {
-            cached,
+        Ok(Some(quota::QuotaContext {
             current,
             running: current && (self.running)(),
             enterprise,
             discovery: self.paths.wbipc_discovery.clone(),
-        })
+        }))
     }
 
-    /// 把查到的额度记进账号表。查询期间 WorkBuddy 换了号（当前登录已经不是它）就不记，返回 false。
-    fn save_quota(
-        &self,
-        account_id: &str,
-        snapshot: WorkBuddyQuotaSnapshot,
-    ) -> Result<bool, AppError> {
-        let mut store = self.lock();
-        let still_current = matches!(
-            self.read_live(),
-            Ok(LiveLogin::Known { ref identity, .. }) if identity.id == account_id
-        );
-        let Some(account) = store.accounts.get_mut(account_id) else {
-            return Ok(false);
-        };
-        if !still_current {
-            return Ok(false);
-        }
-        account.quota = Some(snapshot);
-        self.persist(&store)?;
-        Ok(true)
+    /// 这个号还在账号表里、且 WorkBuddy 现在登着的还是它（查询期间可能换了号）。
+    fn still_current(&self, account_id: &str) -> bool {
+        let store = self.lock();
+        store.accounts.contains_key(account_id)
+            && matches!(
+                self.read_live(),
+                Ok(LiveLogin::Known { ref identity, .. }) if identity.id == account_id
+            )
     }
 
     // ---------- 内部 ----------
@@ -990,7 +967,6 @@ fn upsert(store: &mut StoreFile, bundle: Bundle, identity: Identity) -> WorkBudd
             bundle: bundle.clone(),
             added_at: now,
             captured_at: now,
-            quota: None,
         });
     entry.bundle = bundle;
     entry.captured_at = now;

@@ -5388,3 +5388,39 @@ fn pricing_snapshot_matches_sql_and_refreshes_after_mutations() -> Result<(), Ap
     );
     Ok(())
 }
+
+/// 占位 provider_id 和它的可读名是已存数据与供应商筛选的取值，从应用表派生之后
+/// 必须和派生前手写的 CASE 逐字一致。
+#[test]
+fn test_provider_name_coalesce_keeps_session_placeholder_names() {
+    let sql = provider_name_coalesce("l", "p");
+    let expected = [
+        ("_session", "Claude (Session)"),
+        ("_codex_session", "Codex (Session)"),
+        ("_gemini_session", "Gemini (Session)"),
+        ("_opencode_session", "OpenCode (Session)"),
+        ("_grok_session", "Grok Build (Session)"),
+        ("_agy_session", "Antigravity (Session)"),
+        ("_kimi_session", "Kimi Code (Session)"),
+        ("_copilot_session", "Copilot CLI (Session)"),
+        ("_workbuddy_session", "WorkBuddy (Session)"),
+        ("_codebuddy_session", "CodeBuddy (Session)"),
+        ("_dsh_session", "DeepSeek Harness (Session)"),
+        ("_dsh_account_session", "DeepSeek Harness (OAuth)"),
+        ("_mcode_session", "MiniMax Code (Session)"),
+        ("_pi_session", "Pi (Session)"),
+        ("_zcode_session", "ZCode (Session)"),
+        ("_omp_session", "Oh My Pi (Session)"),
+        ("_qoder_session", "Qoder CLI (Session)"),
+        ("_qoder_cn_session", "Qoder CLI CN (Session)"),
+    ];
+    for (placeholder, name) in expected {
+        assert!(
+            sql.contains(&format!("WHEN '{placeholder}' THEN '{name}' ")),
+            "{placeholder} 应该显示为 {name}：{sql}"
+        );
+    }
+    assert_eq!(sql.matches("WHEN ").count(), expected.len(), "{sql}");
+    assert!(sql.starts_with("COALESCE(p.name, CASE l.provider_id WHEN "));
+    assert!(sql.ends_with(" ELSE l.provider_id END)"));
+}

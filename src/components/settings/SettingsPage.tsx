@@ -41,6 +41,7 @@ import { PrivacyFilterConfigPanel } from "@/components/settings/PrivacyFilterCon
 import { GlobalProxySettings } from "@/components/settings/GlobalProxySettings";
 import { IpDiagnostics } from "@/components/settings/IpDiagnostics";
 import { LogConfigPanel } from "@/components/settings/LogConfigPanel";
+import { CopyQuotaDiagnosticsButton } from "@/components/settings/CopyQuotaDiagnosticsButton";
 import { GeneralSection } from "@/components/settings/sections/GeneralSection";
 import {
   AppConfigSection,
@@ -671,14 +672,17 @@ export function SettingsPage({
                 body: t("settings.advanced.logConfig.description"),
               }}
               actions={
-                <Button
-                  variant="neutral"
-                  size="compact"
-                  onClick={() => void handleRevealLogFile()}
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  {t("settings.advanced.logConfig.openLog")}
-                </Button>
+                <>
+                  <CopyQuotaDiagnosticsButton />
+                  <Button
+                    variant="neutral"
+                    size="compact"
+                    onClick={() => void handleRevealLogFile()}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    {t("settings.advanced.logConfig.openLog")}
+                  </Button>
+                </>
               }
             >
               <div className="rounded-panel border border-border bg-surface p-5">

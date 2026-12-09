@@ -161,14 +161,6 @@ impl Provider {
             .unwrap_or(false)
     }
 
-    pub fn has_usage_script_enabled(&self) -> bool {
-        self.meta
-            .as_ref()
-            .and_then(|m| m.usage_script.as_ref())
-            .map(|s| s.enabled)
-            .unwrap_or(false)
-    }
-
     /// Resolve `(base_url, api_key)` for usage queries (native balance /
     /// coding-plan and the JS-script `{{apiKey}}`/`{{baseUrl}}` fallback)
     /// from the stored provider config.
@@ -367,6 +359,18 @@ pub struct ProviderManager {
     pub current: String,
 }
 
+/// 用量模板名（`UsageScript.template_type` 的取值）里后端要认的几种；其余的都是脚本模板。
+pub mod usage_template {
+    /// GitHub Copilot 的额度
+    pub const GITHUB_COPILOT: &str = "github_copilot";
+    /// Coding Plan 的档位
+    pub const TOKEN_PLAN: &str = "token_plan";
+    /// 官方余额接口
+    pub const BALANCE: &str = "balance";
+    /// 官方订阅额度（客户端自己的登录或授权中心的账号）
+    pub const OFFICIAL_SUBSCRIPTION: &str = "official_subscription";
+}
+
 /// 用量查询脚本配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageScript {
@@ -453,6 +457,15 @@ pub struct UsageResult {
     pub data: Option<Vec<UsageData>>, // 支持返回多个套餐
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// 没查到的原因类别，取数处标明时才有（上游 5xx / 429、API Key 无效…）；没标明的失败
+    /// 按确定性失败算（见 `services::quota::classify`）。界面按它决定要不要继续显示上一次
+    /// 成功的结果。
+    #[serde(
+        rename = "failureKind",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub failure_kind: Option<crate::services::quota::QuotaFailureKind>,
 }
 
 /// 认证绑定来源

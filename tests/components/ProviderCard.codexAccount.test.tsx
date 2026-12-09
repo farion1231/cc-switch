@@ -8,6 +8,12 @@ import type { AppId, ManagedAuthStatus } from "@/lib/api";
 import { server } from "../msw/server";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import {
+  resolvedCard,
+  seedResolvedCard,
+  type QuotaFixtureRuntime,
+} from "../utils/quotaSource";
+import { quotaPresentation, tierViewLine } from "../utils/quotaView";
 
 const codexQuotaFooterProps = vi.hoisted(() => vi.fn());
 
@@ -32,24 +38,25 @@ vi.mock("@/components/ProviderIcon", () => ({
 }));
 
 vi.mock("@/components/UsageFooter", () => ({ default: () => null }));
-vi.mock("@/components/SubscriptionQuotaFooter", () => ({
-  default: () => null,
+vi.mock("@/components/quota/ProviderQuotaFooter", async () => ({
+  ProviderQuotaFooter: (
+    await import("../utils/quotaFooterMock")
+  ).quotaFooterByKind({
+    codexAccount: (call) => {
+      codexQuotaFooterProps(call);
+      return <div>codex-oauth-quota</div>;
+    },
+  }),
 }));
-vi.mock("@/components/CopilotQuotaFooter", () => ({ default: () => null }));
-vi.mock("@/components/CodexOauthQuotaFooter", () => ({
-  default: (props: unknown) => {
-    codexQuotaFooterProps(props);
-    return <div>codex-oauth-quota</div>;
-  },
-}));
-vi.mock("@/components/XaiOauthQuotaFooter", () => ({ default: () => null }));
 
 vi.mock("@/lib/query/failover", () => ({
   useProviderHealth: () => ({ data: undefined }),
 }));
 
-vi.mock("@/lib/query/queries", () => ({
-  useUsageQuery: () => ({ data: undefined }),
+// 卡片自己那条按卡片查的额度（多套餐展开用）：这里不查
+vi.mock("@/lib/query/quotaView", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/query/quotaView")>()),
+  useCardQuotaView: () => ({ data: undefined }),
 }));
 
 const managedProvider = (
@@ -98,17 +105,23 @@ function renderCard(
     onEdit?: (provider: Provider) => void;
     onConfigureUsage?: (provider: Provider) => void;
     planName?: string;
+    runtime?: QuotaFixtureRuntime;
   } = {},
 ) {
   const queryClient = createTestQueryClient();
+  const appId = options.appId ?? "codex";
+  seedResolvedCard(queryClient, appId, provider, options.runtime);
   if (options.planName) {
+    // 卡片额度那条查询的缓存按账号存：卡上绑的号，没绑时是后端解析出的默认账号
+    const key = resolvedCard(appId, provider, options.runtime).quotaSource?.key;
+    const accountId =
+      provider.meta?.authBinding?.accountId ??
+      (key?.kind === "account" ? key.accountId : "unresolved");
     queryClient.setQueryData(
-      [
-        "codex_oauth",
-        "quota",
-        provider.meta?.authBinding?.accountId ?? "default",
-      ],
-      { success: true, tiers: [], planName: options.planName },
+      ["codex_oauth", "quota", accountId],
+      quotaPresentation([tierViewLine("five_hour", 10)], {
+        planName: options.planName,
+      }),
     );
   }
   if (options.status) {
@@ -122,7 +135,7 @@ function renderCard(
     <QueryClientProvider client={queryClient}>
       <ProviderCard
         provider={provider}
-        appId={options.appId ?? "codex"}
+        appId={appId}
         isCurrent={options.isCurrent ?? false}
         presentation={{ chips: [], buttons: [] }}
         onEdit={options.onEdit ?? vi.fn()}
@@ -163,21 +176,73 @@ describe("ProviderCard Codex Official account identity", () => {
     },
   );
 
+  // 没绑的卡跟授权中心的默认账号：是哪个号由后端随卡片身份给出（夹具里是 cx-default）
   it("shows the default Codex account when the proxy has no explicit binding", () => {
     const provider = proxyProvider();
     delete provider.meta!.authBinding;
     const status = authStatus("default@example.com");
+    status.default_account_id = "cx-default";
+    status.accounts[0].id = "cx-default";
     status.accounts.unshift({
       ...status.accounts[0],
       id: "another-account",
       login: "another@example.com",
       is_default: false,
     });
-    renderCard(provider, { appId: "claude", status, planName: "Plus" });
+    renderCard(provider, {
+      appId: "claude",
+      status,
+      planName: "Plus",
+      runtime: "signedIn",
+    });
 
     expect(screen.getByText("default@example.com")).toBeInTheDocument();
     expect(screen.getByText("· Plus")).toBeInTheDocument();
     expect(screen.queryByText("another@example.com")).not.toBeInTheDocument();
+  });
+
+  // 类型已经是 Codex OAuth、用量模板还留着 Copilot 的旧卡：副标题写它实际转发用的 ChatGPT
+  // 账号，不改写成 GitHub 账号；额度仍按 Copilot 反代卡查（后端解析的来源）
+  it("keeps the ChatGPT account on a Codex OAuth card that still carries a Copilot usage template", () => {
+    const provider: Provider = {
+      id: "stale-copilot-codex-oauth",
+      name: "Codex",
+      category: "third_party",
+      websiteUrl: "https://relay.example",
+      settingsConfig: { env: { ANTHROPIC_BASE_URL: "https://relay.example" } },
+      meta: {
+        providerType: "codex_oauth",
+        authBinding: {
+          source: "managed_account",
+          authProvider: "codex_oauth",
+          accountId: "cx-1",
+        },
+        usage_script: {
+          enabled: true,
+          language: "javascript",
+          code: "",
+          templateType: "github_copilot",
+        },
+      },
+    };
+    const status = authStatus("work@example.com");
+    status.default_account_id = "cx-1";
+    status.accounts[0].id = "cx-1";
+    const resolved = resolvedCard("claude", provider, "signedIn");
+    expect(resolved.identity).toMatchObject({
+      kind: "codexOAuth",
+      account: { service: "codex", accountId: "cx-1" },
+      usage: { configurable: false },
+    });
+    expect(resolved.quotaSource?.display).toEqual({
+      kind: "copilot",
+      accountId: null,
+    });
+
+    renderCard(provider, { appId: "claude", status, runtime: "signedIn" });
+
+    expect(screen.getByText("work@example.com")).toBeInTheDocument();
+    expect(screen.queryByText("https://relay.example")).not.toBeInTheDocument();
   });
 
   it("preserves manual notes on Codex proxy cards", () => {

@@ -2,6 +2,7 @@
 //!
 //! 提供使用量数据的聚合查询功能
 
+use crate::app_config::AppType;
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::proxy::usage::calculator::ModelPricing;
@@ -444,31 +445,41 @@ fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reques
     })
 }
 
+/// 会话日志导入的用量在认不出真实供应商时显示的占位供应商名，如 `Claude (Session)`。
+/// 这个名字同时是供应商筛选的取值（前端原样回传、精确匹配），不能改已有应用的结果：
+/// Claude、Gemini 沿用最初的短名，其余用 [`AppType::display_name`]。没有导入器的应用是 `None`。
+pub(crate) fn session_provider_label(app: &AppType) -> Option<String> {
+    crate::services::session_usage::session_importer(app)?;
+    let name = match app {
+        AppType::Claude => "Claude",
+        AppType::Gemini => "Gemini",
+        _ => app.display_name(),
+    };
+    Some(format!("{name} (Session)"))
+}
+
 /// SQL fragment: resolve provider_name with fallback for session-based entries.
 /// Session logs use placeholder provider_ids (e.g., `_session`, `_<app>_session`)
 /// that don't exist in the providers table — the CASE expression below is the
-/// authoritative mapping from placeholder to readable name.
+/// authoritative mapping from placeholder to readable name. 各应用的占位值和名字从
+/// `session_importer` 派生；DeepSeek Harness 的账号登录、
+/// Qoder CLI 中国版是同一个应用的第二个占位值，单独列出。
 fn provider_name_coalesce(log_alias: &str, provider_alias: &str) -> String {
+    let session_names: String = AppType::all()
+        .filter_map(|app| {
+            let importer = crate::services::session_usage::session_importer(&app)?;
+            let label = session_provider_label(&app)?;
+            Some(format!(
+                "WHEN '{}' THEN '{label}' ",
+                importer.provider_placeholder
+            ))
+        })
+        .collect();
     format!(
         "COALESCE({provider_alias}.name, CASE {log_alias}.provider_id \
-         WHEN '_session' THEN 'Claude (Session)' \
-         WHEN '_codex_session' THEN 'Codex (Session)' \
-         WHEN '_gemini_session' THEN 'Gemini (Session)' \
-         WHEN '_opencode_session' THEN 'OpenCode (Session)' \
-         WHEN '_grok_session' THEN 'Grok Build (Session)' \
-         WHEN '_agy_session' THEN 'Antigravity (Session)' \
-         WHEN '_kimi_session' THEN 'Kimi Code (Session)' \
-         WHEN '_copilot_session' THEN 'Copilot CLI (Session)' \
-         WHEN '_workbuddy_session' THEN 'WorkBuddy (Session)' \
-         WHEN '_codebuddy_session' THEN 'CodeBuddy (Session)' \
-         WHEN '_dsh_session' THEN 'DeepSeek Harness (Session)' \
+         {session_names}\
          WHEN '_dsh_account_session' THEN 'DeepSeek Harness (OAuth)' \
-         WHEN '_qoder_session' THEN 'Qoder CLI (Session)' \
          WHEN '_qoder_cn_session' THEN 'Qoder CLI CN (Session)' \
-         WHEN '_mcode_session' THEN 'MiniMax Code (Session)' \
-         WHEN '_pi_session' THEN 'Pi (Session)' \
-         WHEN '_zcode_session' THEN 'ZCode (Session)' \
-         WHEN '_omp_session' THEN 'Oh My Pi (Session)' \
          ELSE {log_alias}.provider_id END)"
     )
 }

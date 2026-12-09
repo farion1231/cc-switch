@@ -141,6 +141,8 @@ pub async fn save_settings(
     // Qoder 只写选中的那个版本：换了版本或目录就把 MCP、Skills、提示词重新写进目标目录。
     if qoder_edition_changed || qoder_dir_changed {
         reproject_qoder_edition(state.inner());
+        // 额度是照上一个版本 settings.json 里的地址 / Key 查的：对不上现在这份的快照清掉
+        super::provider::forget_unused_quota(state.inner(), &crate::app_config::AppType::Qoder);
     }
 
     // 原生托盘菜单 / 托盘面板当场切换，不用重启。

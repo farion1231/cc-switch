@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { CredentialStatus } from "@/types/subscription";
 
 export type ManagedAuthProvider =
   | "github_copilot"
@@ -226,59 +225,6 @@ export async function workbuddyAccountOpenApp(): Promise<void> {
   return invoke("workbuddy_account_open_app");
 }
 
-/** 一次经 WorkBuddy 查到的套餐与积分（缓存在 CC Switch 的账号表里）。 */
-export interface WorkBuddyQuotaSnapshot {
-  /** 套餐名（后端给的，如「体验版」）；没有时缺省 */
-  planName?: string | null;
-  isPaid: boolean;
-  /** 本周期积分：总量 / 剩余 / 已用 */
-  total: number;
-  remaining: number;
-  used: number;
-  /** 企业号限额为「不限」：这时 total / remaining 没有意义，只看 used */
-  unlimited?: boolean;
-  /** 查询时刻（毫秒） */
-  queriedAt: number;
-  /** 还有剩余的各个资源包各自什么时候到期，按到期先后排；缺省表示这次没查到明细 */
-  expiries?: WorkBuddyCreditExpiry[] | null;
-}
-
-export interface WorkBuddyCreditExpiry {
-  credits: number;
-  /** 到期时刻（毫秒）；不会过期时为 null */
-  expiresAt: number | null;
-}
-
-/** 这次没刷新成的原因：WorkBuddy 没运行 / 不是它当前登着的号 / 它没登录 / 其他失败 */
-export type WorkBuddyQuotaUnavailable =
-  | "not_running"
-  | "not_current"
-  | "not_signed_in"
-  | "failed";
-
-export interface WorkBuddyQuota {
-  /** 最近一次成功的结果（这次刚查的或上次缓存的） */
-  snapshot: WorkBuddyQuotaSnapshot | null;
-  /** 是 WorkBuddy 当前登着的号 */
-  current: boolean;
-  /** null 表示 snapshot 是新鲜的 */
-  unavailable: WorkBuddyQuotaUnavailable | null;
-  error: string | null;
-}
-
-/**
- * WorkBuddy 账号的套餐与积分。只有 WorkBuddy 正在运行、且就是它当前登着的号时才经它的本地接口
- * 只读查询（5 分钟内走缓存，`force` 跳过）；其余情况给上次缓存的结果和原因。
- */
-export async function workbuddyAccountQuota(
-  accountId: string,
-  force = false,
-): Promise<WorkBuddyQuota> {
-  return invoke<WorkBuddyQuota>("workbuddy_account_quota", {
-    accountId,
-    force,
-  });
-}
 /** CodeBuddy 凭据文件现在的状态（授权中心顶部的「收录当前账号」提示用）。 */
 export interface CodebuddyLiveSummary {
   state: "none" | "logged_out" | "collected" | "uncollected" | "unrecognized";
@@ -299,39 +245,6 @@ export async function codebuddyAccountImportCurrent(): Promise<ManagedAuthAccoun
 /** 登录等待中再开一个跑 `codebuddy` 的终端（不重置这次登录）。 */
 export async function codebuddyAccountOpenLoginTerminal(): Promise<void> {
   return invoke("codebuddy_account_open_login_terminal");
-}
-
-/** CodeBuddy 账号的套餐与积分（用该账号副本里的令牌只读查询，不切号、不续期）。 */
-export interface CodebuddyQuota {
-  credentialStatus: CredentialStatus;
-  success: boolean;
-  /** 套餐名（后端按语言给的）；企业账号为 null */
-  planName: string | null;
-  isPaid: boolean;
-  enterprise: boolean;
-  /** 企业额度不限量 */
-  unlimited: boolean;
-  /** 本周期积分：总量 / 剩余 / 已用 */
-  total: number;
-  remaining: number;
-  used: number;
-  /** 还有剩余的各资源包各自什么时候到期，按到期先后排；null 表示这次没查到套餐明细 */
-  expiries: WorkBuddyCreditExpiry[] | null;
-  error: string | null;
-  queriedAt: number | null;
-}
-
-/** 5 分钟内重复查询走后端缓存；`force` 跳过缓存（手动刷新）。 */
-export async function codebuddyAccountQuota(
-  accountId: string,
-  lang: string,
-  force = false,
-): Promise<CodebuddyQuota> {
-  return invoke<CodebuddyQuota>("codebuddy_account_quota", {
-    accountId,
-    lang,
-    force,
-  });
 }
 
 /** 供应商列表里 CodeBuddy 官方登录卡的「切换」：把 CodeBuddy 的登录换成卡片绑定的账号，返回账号 ID。 */

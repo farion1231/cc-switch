@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APP_IDS } from "@/config/appSpecs";
+import { APP_IDS, APP_SPECS } from "@/config/appSpecs";
 import {
   KNOWN_APP_TYPES,
   getCacheWriteAvailability,
@@ -7,11 +7,31 @@ import {
 } from "@/types/usage";
 
 describe("KNOWN_APP_TYPES", () => {
-  it("matches the default app order in APP_IDS", () => {
+  // 清单从应用表派生；这里钉住派生前手写的内容和顺序，用量页的筛选按钮按它排。
+  it("keeps the apps and order of the dashboard filter", () => {
+    expect(KNOWN_APP_TYPES).toEqual([
+      "claude",
+      "codex",
+      "gemini",
+      "grokbuild",
+      "opencode",
+      "pi",
+      "mcode",
+      "kimi",
+      "dsh",
+      "agy",
+      "omp",
+      "copilot",
+      "workbuddy",
+      "codebuddy",
+      "zcode",
+      "qoder",
+    ]);
+  });
+
+  it("is the apps with a session-log importer, in the default app order", () => {
     expect(KNOWN_APP_TYPES).toEqual(
-      APP_IDS.filter((app) =>
-        (KNOWN_APP_TYPES as readonly string[]).includes(app),
-      ),
+      APP_IDS.filter((app) => APP_SPECS[app].sessionUsage),
     );
   });
 });

@@ -636,6 +636,10 @@
         "enabledDescription": "Controls cc-switch.log; request usage records and crash.log are unaffected",
         "openLog": "Open log",
         "openLogFailed": "Failed to open the log location: {{error}}",
+        "copyQuotaDiagnostics": "Copy quota diagnostics",
+        "quotaDiagnosticsCopied": "Quota diagnostics copied ({{count}} snapshots)",
+        "quotaDiagnosticsFailed": "Failed to copy quota diagnostics: {{error}}",
+        "quotaDiagnosticsHint": "Copy this for the developers when the tray and the main window show different quotas. It only lists each quota snapshot's source, timestamps and failure kind; account and provider IDs are masked",
         "level": "Log Level",
         "levelDescription": "Set the minimum log level to output",
         "levels": {
@@ -5543,6 +5547,12 @@
     "autoQuota": {
       "title": "Query quota automatically",
       "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center, scheduled card refreshes and hovering the tray won't query them."
+    },
+    "quotaInterval": {
+      "title": "Quota auto-query interval",
+      "description": "How often quotas without their own interval on the card are queried automatically. Leave empty to use each source's default (usually 5 minutes). Cards, the Auth Center and the tray share this interval; manual refresh is not limited.",
+      "placeholder": "Default",
+      "unit": "min"
     }
   },
   "kimi": {

@@ -1,5 +1,4 @@
 import type { TFunction } from "i18next";
-import type { QuotaTier, ResetCredits } from "@/types/subscription";
 
 /**
  * 额度的文字和颜色（v7 QuotaSpec）：按档的百分比默认写「剩余」，设置里可改成「已用」（见 QuotaDisplay）；
@@ -93,49 +92,42 @@ export function countdownStr(
   return `${minutes}m`;
 }
 
-/** 档位窗口的长短：卡片第一行写最短的那档；不认识的档排最后 */
-const TIER_WINDOW_ORDER: Record<string, number> = {
-  five_hour: 0,
-  agy_gemini_five_hour: 0,
-  agy_third_party_five_hour: 0,
-  gemini_pro: 1,
-  gemini_flash: 1,
-  gemini_flash_lite: 1,
-  seven_day: 2,
-  seven_day_fable: 2,
-  seven_day_opus: 2,
-  seven_day_sonnet: 2,
-  agy_gemini_argon_weekly: 2,
-  weekly_limit: 2,
-  "30_day": 3,
-  monthly: 3,
-  kimi_monthly_total: 3,
-  kimi_monthly_code: 3,
-  credits: 3,
-  premium: 3,
-};
+/** 排不进窗口长短的档（同后端 `UNKNOWN_WINDOW`）：附加的几行排在所有档位之后 */
 const UNKNOWN_WINDOW = 9;
 
 /**
- * 一档额度 → 额度行。`short` 给了才能并进卡片的合并行（英日用短档名，放得下 136px 那一列）；
+ * 一档额度 → 额度行。`left` 是取整后的剩余百分比、`window` 是档位窗口的长短次序（都由后端
+ * 的展示模型给）。`short` 给了才能并进卡片的合并行（英日用短档名，放得下 136px 那一列）；
  * `display` 为 used 时数值和额度条都按已用写，颜色、挑哪几档仍按剩余
  */
-export function tierLine(
+export function percentLine(
   t: TFunction,
-  tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt">,
-  label: string,
   {
+    key,
+    left,
+    label,
+    resetsAt,
+    window,
     short,
     display = "left",
     compact = false,
-  }: { short?: string; display?: QuotaDisplay; compact?: boolean } = {},
+  }: {
+    key: string;
+    left: number;
+    label: string;
+    resetsAt?: string | null;
+    window: number;
+    short?: string;
+    display?: QuotaDisplay;
+    /** 标签本身已经写明窗口（Antigravity 卡片上的短档名）：省掉「剩余 / 已用」二字 */
+    compact?: boolean;
+  },
 ): QuotaLine {
-  const left = Math.max(0, Math.round(100 - (tier.utilization ?? 0)));
   const used = display === "used";
   const shown = used ? 100 - left : left;
   const params = labelParams(label);
   return {
-    key: tier.name,
+    key,
     left,
     bar: shown,
     tone: toneForLeft(left),
@@ -154,12 +146,12 @@ export function tierLine(
         ? t("quota.usedUp")
         : t(used ? "quota.used" : "quota.left", { value: shown }),
     label,
-    resetsAt: tier.resetsAt,
+    resetsAt,
     short:
       short === undefined
         ? undefined
         : t("quota.tierShort", { label: short, value: shown }),
-    window: TIER_WINDOW_ORDER[tier.name] ?? UNKNOWN_WINDOW,
+    window,
   };
 }
 
@@ -217,14 +209,15 @@ export function shortDate(iso: string, locale: string): string {
  */
 export function resetCreditsLine(
   t: TFunction,
-  credits: ResetCredits | null | undefined,
+  /** 存下的每一次重置的到期时间（先到期的在前，不过期的是 null） */
+  expiresAt: (string | null)[] | null | undefined,
   {
     now = Date.now(),
     locale,
     footer,
   }: { now?: number; locale: string; footer?: QuotaBreakdownItem[] },
 ): QuotaLine | null {
-  const expiries = (credits?.expiresAt ?? []).filter((at) => {
+  const expiries = (expiresAt ?? []).filter((at) => {
     if (!at) return true;
     const ms = Date.parse(at);
     return !Number.isFinite(ms) || ms > now;
@@ -268,28 +261,20 @@ export function resetCreditsLine(
   };
 }
 
-/**
- * Codex Credits 按 API 价计量：官方价目表每百万 token 的 Credits 数 = API 美元价 × 25
- * （GPT-6 Astra 输入 250 Credits ↔ $10，Sol、Luna 同比），即 1 Credit = $0.04。
- * 接口不给这个比例，OpenAI 改价时只改这里
- */
-export const CODEX_USD_PER_CREDIT = 0.04;
-
 /** 排在重置次数之后 */
 const CREDITS_WINDOW = RESET_CREDITS_WINDOW + 1;
 
 /**
- * ChatGPT 订阅买的 Codex Credits 余额 → 额度行；没有时不显示（null）。
- * 展开时额度条位置写 Credits 数、数值写约合美元（钱在最后）；卡片上只用美元（short / text）
+ * Credits 余额和它约合的美元数 → 额度行。两个数都由调用方给（展示模型里后端已经换算好），
+ * 这里只管写法。
  */
-export function creditsLine(
+export function creditsBalanceLine(
   t: TFunction,
-  balance: number | null | undefined,
-  { locale }: { locale: string },
-): QuotaLine | null {
-  if (typeof balance !== "number" || !Number.isFinite(balance) || balance <= 0)
-    return null;
-  const usd = Math.round(balance * CODEX_USD_PER_CREDIT);
+  balance: number,
+  approxUsd: number,
+  locale: string,
+): QuotaLine {
+  const usd = Math.round(approxUsd);
   // 美元取整、不加千位分隔（「约 $2500」）；不到 $1 时写「< $1」
   const dollars = usd >= 1 ? `$${usd}` : "<$1";
   let count: string;

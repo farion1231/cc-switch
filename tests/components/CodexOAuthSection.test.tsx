@@ -13,7 +13,10 @@ const mocks = vi.hoisted(() => ({
   accountUsers: vi.fn(),
 }));
 
-vi.mock("@/lib/query/accountPlans", () => ({
+vi.mock("@/components/quota/quotaRegistry", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/components/quota/quotaRegistry")
+  >()),
   useAccountQuotaPlans: () => ({}),
 }));
 
@@ -25,9 +28,15 @@ vi.mock("@/components/providers/forms/hooks/useCodexOauth", () => ({
   useCodexOauth: mocks.useCodexOauth,
 }));
 
-vi.mock("@/components/CodexOauthAccountQuota", () => ({
-  default: ({ accountId }: { accountId: string }) => {
-    mocks.renderAccountQuota(accountId);
+vi.mock("@/components/settings/auth/AccountQuota", () => ({
+  AccountQuota: ({
+    service,
+    accountId,
+  }: {
+    service: string;
+    accountId: string;
+  }) => {
+    mocks.renderAccountQuota(service, accountId);
     return <div data-testid="account-quota">{accountId}</div>;
   },
 }));
@@ -153,8 +162,8 @@ describe("CodexOAuthSection", () => {
       </QueryClientProvider>,
     );
 
-    expect(mocks.renderAccountQuota).toHaveBeenCalledWith("account-1");
-    expect(mocks.renderAccountQuota).toHaveBeenCalledWith("account-2");
+    expect(mocks.renderAccountQuota).toHaveBeenCalledWith("codex", "account-1");
+    expect(mocks.renderAccountQuota).toHaveBeenCalledWith("codex", "account-2");
     expect(
       screen.getAllByTestId("account-quota").map((quota) => quota.textContent),
     ).toEqual(["account-1", "account-2"]);

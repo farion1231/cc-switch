@@ -1,29 +1,24 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useClaudeAccountQuota } from "@/lib/query/subscription";
+import { render, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { AccountQuota } from "@/components/settings/auth/AccountQuota";
+import type { ClaudeAccountPlan } from "@/types/subscription";
+import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
-
-const mocks = vi.hoisted(() => ({ getClaudeAccountQuota: vi.fn() }));
-vi.mock("@/lib/api/subscription", () => ({
-  subscriptionApi: { getClaudeAccountQuota: mocks.getClaudeAccountQuota },
-}));
+import { quotaViewScenario, sourceViewHandler } from "../utils/quotaView";
 
 const statusKey = ["managed-auth-status", "claude_official"];
-const quota = (plan: unknown) => ({
-  tool: "claude",
-  credentialStatus: "valid",
-  credentialMessage: null,
-  success: true,
-  tiers: [],
-  extraUsage: null,
-  error: null,
-  queriedAt: 1,
-  plan,
-});
 
-function setup(stored: { plan?: string; rate_limit_tier?: string }) {
+/** 授权中心里这个 Claude 账号的额度行；`plan` 是这次额度查询顺带读到的套餐 */
+function setup(
+  stored: { plan?: string; rate_limit_tier?: string },
+  plan: ClaudeAccountPlan | null,
+) {
+  const { handler, calls } = sourceViewHandler(
+    () => quotaViewScenario("claudeTiers"),
+    () => plan,
+  );
+  server.use(handler);
   const client = createTestQueryClient();
   client.setQueryData(statusKey, {
     provider: "claude_official",
@@ -32,47 +27,47 @@ function setup(stored: { plan?: string; rate_limit_tier?: string }) {
     accounts: [{ id: "acc:org", login: "me@example.com", ...stored }],
   });
   const invalidate = vi.spyOn(client, "invalidateQueries");
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  render(
+    <QueryClientProvider client={client}>
+      <AccountQuota service="claude" accountId="acc:org" login="me" />
+    </QueryClientProvider>,
   );
-  const hook = renderHook(() => useClaudeAccountQuota("acc:org"), { wrapper });
-  return { hook, invalidate };
+  const queried = () =>
+    waitFor(() =>
+      expect(
+        client.getQueryData(["claude_official", "quota", "acc:org"]),
+      ).toEqual(quotaViewScenario("claudeTiers")),
+    );
+  return { invalidate, queried, calls };
 }
 
-describe("useClaudeAccountQuota", () => {
-  beforeEach(() => mocks.getClaudeAccountQuota.mockReset());
-
+// 查额度时后端顺手把凭据里的套餐记进了账号：和账号列表里的不一样（升级 / 降级过）时重新拉
+// 列表，卡片副标题和授权中心显示的套餐跟着变
+describe("a Claude account's quota query", () => {
   it("refreshes the account list when the plan changed", async () => {
-    mocks.getClaudeAccountQuota.mockResolvedValue(
-      quota({
-        subscriptionType: "max",
-        rateLimitTier: "default_claude_max_20x",
-      }),
+    const { invalidate, queried, calls } = setup(
+      { plan: "pro" },
+      { subscriptionType: "max", rateLimitTier: "default_claude_max_20x" },
     );
-    const { hook, invalidate } = setup({ plan: "pro" });
-    await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
+    await queried();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: statusKey });
+    expect(calls[0].key).toEqual({
+      kind: "account",
+      service: "claude",
+      accountId: "acc:org",
+    });
   });
 
   it("leaves the list alone when the plan is the same or unknown", async () => {
-    mocks.getClaudeAccountQuota.mockResolvedValue(
-      quota({
-        subscriptionType: "max",
-        rateLimitTier: "default_claude_max_20x",
-      }),
+    const same = setup(
+      { plan: "max", rate_limit_tier: "default_claude_max_20x" },
+      { subscriptionType: "max", rateLimitTier: "default_claude_max_20x" },
     );
-    const same = setup({
-      plan: "max",
-      rate_limit_tier: "default_claude_max_20x",
-    });
-    await waitFor(() => expect(same.hook.result.current.isSuccess).toBe(true));
+    await same.queried();
     expect(same.invalidate).not.toHaveBeenCalled();
 
-    mocks.getClaudeAccountQuota.mockResolvedValue(quota(undefined));
-    const unknown = setup({ plan: "pro" });
-    await waitFor(() =>
-      expect(unknown.hook.result.current.isSuccess).toBe(true),
-    );
+    const unknown = setup({ plan: "pro" }, null);
+    await unknown.queried();
     expect(unknown.invalidate).not.toHaveBeenCalled();
   });
 });

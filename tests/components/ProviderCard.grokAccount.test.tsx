@@ -6,6 +6,7 @@ import { ProviderCard } from "@/components/providers/ProviderCard";
 import type { ManagedAuthStatus } from "@/lib/api";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { seedResolvedCard } from "../utils/quotaSource";
 
 const authGetStatus = vi.hoisted(() => vi.fn());
 const xaiQuotaFooterProps = vi.hoisted(() => vi.fn());
@@ -31,30 +32,29 @@ vi.mock("@/components/ProviderIcon", () => ({
 }));
 
 vi.mock("@/components/UsageFooter", () => ({ default: () => null }));
-vi.mock("@/components/SubscriptionQuotaFooter", () => ({
-  default: (props: unknown) => {
-    subscriptionQuotaFooterProps(props);
-    return <div>grok-cli-quota</div>;
-  },
-}));
-vi.mock("@/components/CopilotQuotaFooter", () => ({ default: () => null }));
-vi.mock("@/components/CopilotCliQuotaFooter", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/CodexOauthQuotaFooter", () => ({ default: () => null }));
-vi.mock("@/components/XaiOauthQuotaFooter", () => ({
-  default: (props: unknown) => {
-    xaiQuotaFooterProps(props);
-    return <div>xai-oauth-quota</div>;
-  },
+vi.mock("@/components/quota/ProviderQuotaFooter", async () => ({
+  ProviderQuotaFooter: (
+    await import("../utils/quotaFooterMock")
+  ).quotaFooterByKind({
+    clientLogin: (call) => {
+      subscriptionQuotaFooterProps(call);
+      return <div>grok-cli-quota</div>;
+    },
+    xaiAccount: (call) => {
+      xaiQuotaFooterProps(call);
+      return <div>xai-oauth-quota</div>;
+    },
+  }),
 }));
 
 vi.mock("@/lib/query/failover", () => ({
   useProviderHealth: () => ({ data: undefined }),
 }));
 
-vi.mock("@/lib/query/queries", () => ({
-  useUsageQuery: () => ({ data: undefined }),
+// 卡片自己那条按卡片查的额度（多套餐展开用）：这里不查
+vi.mock("@/lib/query/quotaView", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/query/quotaView")>()),
+  useCardQuotaView: () => ({ data: undefined }),
 }));
 
 const GROK_URL = "https://x.ai/grok";
@@ -132,6 +132,7 @@ function renderGrokCard(
   } = {},
 ) {
   const queryClient = createTestQueryClient();
+  seedResolvedCard(queryClient, "grokbuild", provider);
   const boundId = provider.meta?.authBinding?.accountId;
   if (options.planName) {
     queryClient.setQueryData(

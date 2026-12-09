@@ -2,7 +2,7 @@ use crate::app_config::AppType;
 use crate::services::kimi_oauth::{
     KimiLoginPoll, KimiLoginStart, KimiOAuthManager, KimiOAuthStatus, KimiRegion,
 };
-use crate::services::subscription::SubscriptionQuota;
+use crate::services::quota::{self, QuotaAccountService};
 use crate::store::AppState;
 use tauri::State;
 
@@ -49,20 +49,20 @@ pub async fn kimi_oauth_remove(
 ) -> Result<(), String> {
     // Listing Kimi providers writes native entries back to the database too.
     let _guard = app_state.proxy_service.lock_switch_for_app("kimi").await;
-    state
+    let result = state
         .remove(&account_id, || {
             app_state.db.delete_provider(&AppType::Kimi, &account_id)?;
             Ok(())
         })
-        .await
-}
-
-#[tauri::command(rename_all = "camelCase")]
-pub async fn kimi_oauth_quota(
-    account_id: String,
-    state: State<'_, KimiOAuthManager>,
-) -> Result<SubscriptionQuota, String> {
-    state.quota(&account_id).await
+        .await;
+    if result.is_ok() {
+        quota::forget_account(
+            &app_state.quota_store,
+            QuotaAccountService::Kimi,
+            &account_id,
+        );
+    }
+    result
 }
 
 /// The account's current official model catalog, for editing its card.

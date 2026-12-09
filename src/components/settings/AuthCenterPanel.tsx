@@ -15,6 +15,7 @@ import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
 import { ToggleCard } from "@/components/settings/auth/ToggleCard";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
+import { QuotaIntervalSetting } from "@/components/settings/auth/QuotaIntervalSetting";
 import type { AppId } from "@/lib/api/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { useSettingsQuery } from "@/lib/query";
@@ -269,6 +270,7 @@ export function AuthCenterPanel({
       <div data-tour="auth-toggles" className="flex flex-col gap-3">
         <OpenBrowserToggle />
         <AutoQuotaToggle />
+        <QuotaIntervalSetting />
       </div>
       {cards.map((card, index) => {
         // 多张卡片时，最后一张贴近底部，说明卡向上弹；只有一张时贴近顶部，照常向下弹

@@ -4,15 +4,40 @@ import {
   balanceLine,
   barPercent,
   cardRows,
-  creditsLine,
+  creditsBalanceLine,
   expiredLine,
   failedLines,
   lineHint,
   pickLines,
+  percentLine,
   resetCreditsLine,
-  tierLine,
   toneForLeft,
+  type QuotaDisplay,
 } from "@/components/quota/quotaRules";
+import backend from "../config/backendConstants.json";
+
+/**
+ * 一档额度的额度行。行里的剩余百分比、窗口次序在产品里由后端的展示模型给；这里的用例只看
+ * 行怎么写、怎么排，所以按同样的取整拼一份（窗口次序取后端生成的档名表）。
+ */
+function tierLine(
+  t: TFunction,
+  tier: { name: string; utilization: number; resetsAt: string | null },
+  label: string,
+  options: { short?: string; display?: QuotaDisplay } = {},
+) {
+  const known = (backend.quotaTiers as Record<string, { window: number }>)[
+    tier.name
+  ];
+  return percentLine(t, {
+    key: tier.name,
+    left: Math.max(0, Math.round(100 - tier.utilization)),
+    label,
+    resetsAt: tier.resetsAt,
+    window: known?.window ?? 9,
+    ...options,
+  });
+}
 
 const t = ((key: string, options?: Record<string, unknown>) => {
   const templates: Record<string, string> = {
@@ -213,23 +238,17 @@ describe("saved limit resets", () => {
 
   it("is hidden when there is no usable reset", () => {
     expect(resetCreditsLine(t, undefined, { now, locale: "en" })).toBeNull();
-    expect(
-      resetCreditsLine(t, { expiresAt: [] }, { now, locale: "en" }),
-    ).toBeNull();
+    expect(resetCreditsLine(t, [], { now, locale: "en" })).toBeNull();
     // 查询之后才过期的也不算
     expect(
-      resetCreditsLine(
-        t,
-        { expiresAt: [at(now - 1000)] },
-        { now, locale: "en" },
-      ),
+      resetCreditsLine(t, [at(now - 1000)], { now, locale: "en" }),
     ).toBeNull();
   });
 
   it("counts what is left and writes the earliest expiry where the bar would be", () => {
     const line = resetCreditsLine(
       t,
-      { expiresAt: [at(now - day), at(now + 10 * day), null] },
+      [at(now - day), at(now + 10 * day), null],
       { now, locale: "en-US" },
     );
     expect(line).toMatchObject({
@@ -240,26 +259,24 @@ describe("saved limit resets", () => {
       left: Infinity,
     });
     expect(line?.caption).toMatch(/到期$/);
-    expect(
-      resetCreditsLine(t, { expiresAt: [null] }, { now, locale: "en" }),
-    ).toMatchObject({ caption: "不会过期", tone: "normal" });
+    expect(resetCreditsLine(t, [null], { now, locale: "en" })).toMatchObject({
+      caption: "不会过期",
+      tone: "normal",
+    });
   });
 
   it("lists every expiry once there is more than one, same day grouped", () => {
     // 只有一次：行里写全了，不给明细
     expect(
-      resetCreditsLine(
-        t,
-        { expiresAt: [at(now + 10 * day)] },
-        { now, locale: "en" },
-      )?.breakdown,
+      resetCreditsLine(t, [at(now + 10 * day)], { now, locale: "en" })
+        ?.breakdown,
     ).toBeUndefined();
 
     const soon = now + 2 * day;
     const later = now + 20 * day;
     const breakdown = resetCreditsLine(
       t,
-      { expiresAt: [at(soon), at(soon + 60_000), at(later), null] },
+      [at(soon), at(soon + 60_000), at(later), null],
       { now, locale: "en-US" },
     )?.breakdown;
     expect(breakdown?.title).toBe("存下的限额重置");
@@ -275,11 +292,7 @@ describe("saved limit resets", () => {
 
   it("stands out when the earliest one expires within three days", () => {
     expect(
-      resetCreditsLine(
-        t,
-        { expiresAt: [at(now + 2 * day)] },
-        { now, locale: "en" },
-      )?.tone,
+      resetCreditsLine(t, [at(now + 2 * day)], { now, locale: "en" })?.tone,
     ).toBe("warning");
   });
 
@@ -296,11 +309,7 @@ describe("saved limit resets", () => {
       "每周",
       { short: "每周" },
     );
-    const resets = resetCreditsLine(
-      t,
-      { expiresAt: [null] },
-      { now, locale: "en" },
-    )!;
+    const resets = resetCreditsLine(t, [null], { now, locale: "en" })!;
     const rows = cardRows([fiveHour, weekly, resets]);
     expect(rows.map((row) => row.map((line) => line.key))).toEqual([
       ["five_hour"],
@@ -346,25 +355,20 @@ describe("reset time in hints", () => {
 });
 
 describe("Codex Credits balance", () => {
-  it("is hidden without a positive balance", () => {
-    expect(creditsLine(t, undefined, { locale: "en" })).toBeNull();
-    expect(creditsLine(t, null, { locale: "en" })).toBeNull();
-    expect(creditsLine(t, 0, { locale: "en" })).toBeNull();
-    expect(creditsLine(t, Number.NaN, { locale: "en" })).toBeNull();
-  });
-
-  it("counts credits and converts to whole dollars at $0.04 each", () => {
-    const line = creditsLine(t, 62500, { locale: "en" })!;
+  // 有没有余额这一行、约合多少美元是后端算的（`view.rs` 的 `subscription_lines`）；
+  // 这里只管把两个数写成文字
+  it("counts credits and writes the dollars the backend converted, in whole dollars", () => {
+    const line = creditsBalanceLine(t, 62500, 2500, "en");
     expect(line.caption).toBe("62,500");
     expect(line.value).toBe("约 $2500");
     expect(line.short).toBe("$2500");
     expect(line.text).toBe("Credits 约 $2500");
     expect(line.left).toBe(Infinity);
     expect(line.tone).toBe("normal");
-    expect(creditsLine(t, 1234.5, { locale: "en" })!.short).toBe("$49");
+    expect(creditsBalanceLine(t, 1234.5, 49.38, "en").short).toBe("$49");
   });
 
   it("says under a dollar instead of rounding a small balance to zero", () => {
-    expect(creditsLine(t, 10, { locale: "en" })!.short).toBe("<$1");
+    expect(creditsBalanceLine(t, 10, 0.4, "en").short).toBe("<$1");
   });
 });

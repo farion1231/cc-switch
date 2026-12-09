@@ -18,8 +18,9 @@
 //!   去问 Google。加号是在 agy 里登录（`start_login` 打开终端运行 agy，钥匙串变了就收录）；
 //!   认账号只解本地的 id_token / 邮箱；令牌由 agy 自己续期（Google 不轮换 refresh token，
 //!   副本里过期的 access token 切过去后 agy 会自己换新）。
-//! - 额度只问 agy 自己的 `/usage`，所以只查得到 agy 当前登着的号；查到的按账号记下
-//!   （`last_quota`），切走的号显示切走前最后一次查到的。
+//! - 额度只问 agy 自己的 `/usage`，所以只查得到 agy 当前登着的号；切走的号显示切走前最后
+//!   一次查到的。那份数据在额度仓库里（`services::quota`，仓库自己落盘），账号表里不存
+//!   额度——早先版本存过（`last_quota`），仓库第一次落盘时导入过一次，之后没人读写。
 
 pub mod acp_login;
 pub mod identity;
@@ -36,7 +37,6 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::error::AppError;
-use crate::services::subscription::SubscriptionQuota;
 use crate::sync_utils::MutexExt;
 use keychain::AgyLoginStore;
 
@@ -85,9 +85,6 @@ struct AccountData {
     authenticated_at: i64,
     #[serde(default)]
     requires_reauth: bool,
-    /// agy 登着这个号时最后一次查到的额度（`/usage`），切走后照样显示
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    last_quota: Option<SubscriptionQuota>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -243,6 +240,16 @@ impl LiveLogin {
             Self::Unrecognized(raw) => Some(raw.clone()),
         }
     }
+}
+
+/// agy 现在的登录，见 [`AgyAccountManager::try_current_login`]。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CurrentLogin {
+    /// 登着的已收录账号；没登录、没收录、认不出时为 `None`
+    pub account_id: Option<String>,
+    /// 钥匙串里那份登录的记号（进程内的哈希，不落盘、不外传）：同一份登录记号不变，没登录
+    /// 为 `None`。只用来比较两次读到的是不是同一份登录
+    pub mark: Option<u64>,
 }
 
 pub struct AgyAccountManager {
@@ -961,17 +968,35 @@ impl AgyAccountManager {
     /// 号不会自己冒出来）。没登录、读不到、格式不认识、没收录、或用户在 CC Switch 里
     /// 删过这个号时为 `None`。
     pub async fn current_account_id(&self) -> Option<String> {
-        if !keychain::supported() {
-            return None;
-        }
-        let mut store = self.store.lock().await;
-        let live = match self.read_live(&store, false).await {
-            Ok(live) => live,
+        match self.try_current_account_id().await {
+            Ok(current) => current,
             Err(error) => {
                 log::warn!("[AgyAccount] 读取 agy 当前登录失败: {error}");
-                return None;
+                None
             }
-        };
+        }
+    }
+
+    /// 同 [`Self::current_account_id`]，但钥匙串读不出来时报错，不当成「没登录」：
+    /// 调用方要分清「换了号」和「这次没读到」。
+    pub async fn try_current_account_id(&self) -> Result<Option<String>, AppError> {
+        Ok(self.try_current_login().await?.account_id)
+    }
+
+    /// agy 现在的登录：登着的已收录账号，外加一个只用来比较「登录换没换」的记号。
+    /// 没收录的登录 `account_id` 也是 `None`，靠记号才分得清「没登录」和「登了个没收录的号」。
+    pub async fn try_current_login(&self) -> Result<CurrentLogin, AppError> {
+        if !keychain::supported() {
+            return Ok(CurrentLogin::default());
+        }
+        let mut store = self.store.lock().await;
+        let live = self.read_live(&store, false).await?;
+        let mark = live.fingerprint().map(|fingerprint| {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            fingerprint.hash(&mut hasher);
+            hasher.finish()
+        });
         let (id, changed) = absorb(&mut store, live, false, false);
         if changed {
             if let Err(error) = self.persist(&store) {
@@ -979,30 +1004,10 @@ impl AgyAccountManager {
             }
         }
         remember(&store, Some(id.clone()));
-        id
-    }
-
-    /// 记下 agy 登着这个号时查到的额度。
-    pub async fn record_quota(&self, account_id: &str, quota: &SubscriptionQuota) {
-        let mut store = self.store.lock().await;
-        let Some(account) = store.accounts.get_mut(account_id) else {
-            return;
-        };
-        account.last_quota = Some(quota.clone());
-        if let Err(error) = self.persist(&store) {
-            log::warn!("[AgyAccount] 保存账号文件失败: {error}");
-        }
-    }
-
-    /// 这个号最后一次查到的额度（可能是很久以前的，看 `queried_at`）。
-    pub async fn last_quota(&self, account_id: &str) -> Option<SubscriptionQuota> {
-        self.store
-            .lock()
-            .await
-            .accounts
-            .get(account_id)?
-            .last_quota
-            .clone()
+        Ok(CurrentLogin {
+            account_id: id,
+            mark,
+        })
     }
 
     // ---------- 内部 ----------
@@ -1231,7 +1236,6 @@ fn upsert(
             credential: Value::Null,
             authenticated_at: now,
             requires_reauth: false,
-            last_quota: None,
         });
     entry.credential = credential;
     entry.requires_reauth = false;
