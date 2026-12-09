@@ -573,7 +573,10 @@ impl SkillService {
                 ]
                 .iter()
                 .filter(|app| skill.apps.is_enabled_for(app))
-                .map(|app| Self::get_app_skills_dir(app).map(|dir| dir.join(&skill.directory)))
+                .map(|app| {
+                    Self::get_app_skills_dir(app)
+                        .map(|dir| (dir.join(&skill.directory), app.clone()))
+                })
                 .collect::<Result<Vec<_>>>()?,
                 || {
                     if !db.update_skill_metadata(&updated_metadata)? {
@@ -701,7 +704,10 @@ impl SkillService {
             ssot,
             directory,
             deployments,
-            &[Self::get_app_skills_dir(&AppType::Mcode)?.join(directory)],
+            &[(
+                Self::get_app_skills_dir(&AppType::Mcode)?.join(directory),
+                AppType::Mcode,
+            )],
             commit,
         )
     }
@@ -711,26 +717,33 @@ impl SkillService {
         ssot: &Path,
         directory: &str,
         deployments: &[(PathBuf, PiSkillDeployment, AppType)],
-        native_targets: &[PathBuf],
+        native_targets: &[(PathBuf, AppType)],
         commit: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         Self::validate_sync_source_dir(source, directory)?;
-        let mut targets = vec![(ssot.to_path_buf(), false)];
+        let mut targets = vec![(ssot.to_path_buf(), false, false)];
         for (destination, deployment, app) in deployments {
             Self::ensure_pi_skill_destination_matches(ssot, destination, directory, app)?;
-            targets.push((
-                destination.clone(),
-                matches!(deployment, PiSkillDeployment::Symlink { .. }),
-            ));
+            let use_symlink = matches!(deployment, PiSkillDeployment::Symlink { .. })
+                && !Self::app_requires_copy_sync(app);
+            let strict_symlink = use_symlink
+                && (Self::effective_sync_method(app, destination) == SyncMethod::Symlink
+                    || Self::is_symlink(destination));
+            targets.push((destination.clone(), use_symlink, strict_symlink));
         }
-        for native in native_targets {
+        for (native, app) in native_targets {
             if !native.exists() && !Self::is_symlink(native) {
-                targets.push((native.clone(), Self::get_sync_method() != SyncMethod::Copy));
+                let effective = Self::effective_sync_method(app, native);
+                targets.push((
+                    native.clone(),
+                    effective != SyncMethod::Copy,
+                    effective == SyncMethod::Symlink,
+                ));
             }
         }
 
         let mut staged = Vec::new();
-        for (destination, symlink) in targets {
+        for (destination, symlink, strict_symlink) in targets {
             let parent = destination
                 .parent()
                 .context("Skill destination has no parent")?;
@@ -741,9 +754,7 @@ impl SkillService {
             let replacement = staging.path().join("new");
             if symlink {
                 if let Err(error) = Self::create_symlink(ssot, &replacement) {
-                    if Self::get_sync_method() == SyncMethod::Symlink
-                        || Self::is_symlink(&destination)
-                    {
+                    if strict_symlink {
                         return Err(error);
                     }
                     Self::copy_dir_recursive(source, &replacement)?;
