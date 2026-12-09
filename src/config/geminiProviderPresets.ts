@@ -114,11 +114,11 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
     settingsConfig: {
       env: {
-        GOOGLE_GEMINI_BASE_URL: "https://api.aicodemirror.ai/api/gemini",
+        GOOGLE_GEMINI_BASE_URL: "https://api.aicodemirror.ai",
         GEMINI_MODEL: "gemini-3.8-flash",
       },
     },
-    baseURL: "https://api.aicodemirror.ai/api/gemini",
+    baseURL: "https://api.aicodemirror.ai",
     model: "gemini-3.8-flash",
     // 型号查不到公开列表，按多数中转都有的三个填，未用真 Key 验证（2026-12-07）
     agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
@@ -126,7 +126,10 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     category: "third_party",
     isPartner: true,
     partnerPromotionKey: "aicodemirror",
-    endpointCandidates: ["https://api.aicodemirror.ai/api/gemini"],
+    endpointCandidates: [
+      "https://api.aicodemirror.ai",
+      "https://api.claudecode.net.cn",
+    ],
     icon: "aicodemirror",
     iconColor: "#000000",
   },
