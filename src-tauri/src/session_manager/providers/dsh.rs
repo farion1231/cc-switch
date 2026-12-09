@@ -108,14 +108,14 @@ fn files(root: &Path) -> Vec<PathBuf> {
 
 static PARSE_CACHE: LazyLock<FileParseCache> = LazyLock::new(|| FileParseCache::persistent("dsh"));
 
-pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan(&session_roots()[0], &PARSE_CACHE)
+pub(crate) fn scan_sessions_with_status(status: &mut utils::ScanStatus) -> Vec<SessionMeta> {
+    scan(&session_roots()[0], &PARSE_CACHE, status)
 }
 
 /// A summary needs the whole (possibly compressed) transcript, so unchanged files reuse the
 /// previous parse and only new or modified ones are read again.
-fn scan(root: &Path, cache: &FileParseCache) -> Vec<SessionMeta> {
-    cache.scan_with_status(files(root), scan_file, &mut utils::ScanStatus::default())
+fn scan(root: &Path, cache: &FileParseCache, status: &mut utils::ScanStatus) -> Vec<SessionMeta> {
+    cache.scan_with_status(files(root), scan_file, status)
 }
 
 /// I/O failures are retried on the next scan; content that is not a session is cached as such.
@@ -298,7 +298,11 @@ mod tests {
         let path = root.join("session.v4.jsonl.zstd");
         fs::write(&path, compressed).unwrap();
         assert_eq!(read_session(&path).unwrap(), bytes);
-        let sessions = scan(temp.path(), &FileParseCache::new());
+        let sessions = scan(
+            temp.path(),
+            &FileParseCache::new(),
+            &mut utils::ScanStatus::default(),
+        );
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].title.as_deref(), Some("Fix this"));
         let messages = load_messages(&path).unwrap();
@@ -331,7 +335,7 @@ mod tests {
         fs::write(broken.join("session.v1.jsonl.zstd"), b"not zstd at all").unwrap();
 
         let cache = FileParseCache::new();
-        let sessions = scan(temp.path(), &cache);
+        let sessions = scan(temp.path(), &cache, &mut utils::ScanStatus::default());
         assert_eq!(sessions.len(), 1, "corrupt files are skipped, not errors");
         assert_eq!(sessions[0].last_active_at, Some(2001));
 
@@ -339,7 +343,7 @@ mod tests {
         let later = json!({"type":"user/message","seq":4,"surfaceOp":"append","time":3000,"data":{"id":"u2","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"Again"}]}});
         compressed.extend(zstd::encode_all(format!("{later}\n").as_bytes(), 1).unwrap());
         fs::write(&path, &compressed).unwrap();
-        let sessions = scan(temp.path(), &cache);
+        let sessions = scan(temp.path(), &cache, &mut utils::ScanStatus::default());
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].title.as_deref(), Some("Fix this"));
         assert_eq!(sessions[0].last_active_at, Some(3000));

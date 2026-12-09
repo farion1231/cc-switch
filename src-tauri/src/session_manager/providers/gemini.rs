@@ -21,10 +21,6 @@ const PROVIDER_ID: &str = "gemini";
 static PARSE_CACHE: LazyLock<FileParseCache> =
     LazyLock::new(|| FileParseCache::persistent("gemini"));
 
-pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan_sessions_with_status(&mut ScanStatus::default())
-}
-
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let tmp_dir = crate::gemini_config::get_gemini_dir().join("tmp");
     scan_tmp_dir(&tmp_dir, &PARSE_CACHE, status)
@@ -531,12 +527,16 @@ fn parse_session(path: &Path) -> Option<SessionMeta> {
 /// 列表扫描用：读不了的文件返回 `Err`，下轮重试；不是 UTF-8 或解析不出会话返回 `Ok(None)`，
 /// 文件不变就一直是这个结果，可以缓存。
 fn scan_session_file(path: &Path) -> io::Result<Option<SessionMeta>> {
-    let data = match std::fs::read_to_string(path) {
+    let bytes = std::fs::read(path)?;
+    let data = match std::str::from_utf8(&bytes) {
         Ok(data) => data,
-        Err(err) if err.kind() == io::ErrorKind::InvalidData => return Ok(None),
-        Err(err) => return Err(err),
+        // A writer can still be appending the final character. Keep the previous search index.
+        Err(err) if err.error_len().is_none() => {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, err))
+        }
+        Err(_) => return Ok(None),
     };
-    Ok(parse_session_document(&data).and_then(|value| session_meta(path, &value)))
+    Ok(parse_session_document(data).and_then(|value| session_meta(path, &value)))
 }
 
 fn session_meta(path: &Path, value: &Value) -> Option<SessionMeta> {
@@ -743,6 +743,37 @@ mod tests {
         std::fs::write(&path, session("second question")).expect("rewrite session");
         let sessions = scan_tmp_dir(temp.path(), &cache, &mut status);
         assert_eq!(sessions[0].title.as_deref(), Some("second question"));
+    }
+
+    #[test]
+    fn partial_utf8_append_keeps_existing_search_entries_until_the_next_scan() {
+        let root = tempdir().unwrap();
+        let chats = root.path().join("project/chats");
+        std::fs::create_dir_all(&chats).unwrap();
+        let path = chats.join("session.jsonl");
+        let document =
+            "{\"sessionId\":\"s\"}\n{\"id\":\"u\",\"type\":\"user\",\"content\":\"你好\"}\n";
+        let cache = FileParseCache::new();
+        std::fs::write(&path, r#"{"sessionId":"s"}"#).unwrap();
+        assert_eq!(
+            scan_tmp_dir(root.path(), &cache, &mut ScanStatus::default()).len(),
+            1
+        );
+
+        let partial = document.find('好').unwrap() + 1;
+        std::fs::write(&path, &document.as_bytes()[..partial]).unwrap();
+        let mut status = ScanStatus::default();
+        assert!(scan_tmp_dir(root.path(), &cache, &mut status).is_empty());
+        assert!(
+            status.incomplete,
+            "the index must retain the previous result"
+        );
+
+        std::fs::write(&path, document).unwrap();
+        let mut status = ScanStatus::default();
+        let sessions = scan_tmp_dir(root.path(), &cache, &mut status);
+        assert_eq!(sessions[0].title.as_deref(), Some("你好"));
+        assert!(!status.incomplete);
     }
 
     #[test]

@@ -55,10 +55,6 @@ struct SessionIndexEntry {
     thread_name: String,
 }
 
-pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan_sessions_with_status(&mut ScanStatus::default())
-}
-
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let roots = session_roots();
     scan_sessions_in_roots_with_titles_and_status(&roots, &load_thread_titles(), status)

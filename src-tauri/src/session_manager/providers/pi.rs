@@ -256,16 +256,8 @@ fn resolve_global_session_dir(value: &str, home: &Path) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
-pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan_sessions_with_status(&mut ScanStatus::default())
-}
-
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     scan_sessions_for_with_status(&PI, status)
-}
-
-pub(crate) fn scan_sessions_for(d: &Dialect) -> Vec<SessionMeta> {
-    scan_sessions_for_with_status(d, &mut ScanStatus::default())
 }
 
 pub(crate) fn scan_sessions_for_with_status(

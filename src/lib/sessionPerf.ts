@@ -41,6 +41,10 @@ export const markSessionTrace = (id: string, stage: string) => {
   trace.stages.push(`${stage}=${elapsed(trace)}ms`);
 };
 
+export const discardSessionTrace = (id: string) => {
+  traces.delete(id);
+};
+
 /** 结束打点并输出 */
 export const endSessionTrace = (id: string, stage = "done") => {
   const trace = traces.get(id);

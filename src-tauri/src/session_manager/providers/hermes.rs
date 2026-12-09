@@ -28,10 +28,6 @@ fn get_hermes_sessions_dir() -> PathBuf {
 
 /// Scan sessions from both SQLite database and JSONL transcript files,
 /// with SQLite taking precedence on ID conflicts.
-pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan_sessions_with_status(&mut ScanStatus::default())
-}
-
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let sqlite_sessions = scan_sessions_sqlite_at_with_status(&get_hermes_db_path(), status);
     let jsonl_sessions = scan_sessions_jsonl(status);

@@ -50,8 +50,9 @@ pub fn session_roots() -> Vec<PathBuf> {
     pi::session_roots_for(&OMP)
 }
 
+#[cfg(test)]
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    pi::scan_sessions_for(&OMP)
+    scan_sessions_with_status(&mut super::utils::ScanStatus::default())
 }
 
 pub(crate) fn scan_sessions_with_status(status: &mut super::utils::ScanStatus) -> Vec<SessionMeta> {

@@ -18,9 +18,17 @@ use crate::session_manager::SessionMeta;
 #[derive(Default)]
 pub(crate) struct ScanStatus {
     pub incomplete: bool,
+    slot: Option<ScanSlot>,
 }
 
 impl ScanStatus {
+    pub(crate) fn for_provider(limit: usize) -> Self {
+        Self {
+            incomplete: false,
+            slot: Some(ScanSlot::acquire(limit)),
+        }
+    }
+
     pub fn record<T, E: std::fmt::Display>(&mut self, result: Result<T, E>) -> Option<T> {
         match result {
             Ok(value) => Some(value),
@@ -86,7 +94,9 @@ static SCAN_SLOT_FREED: Condvar = Condvar::new();
 
 /// 一个读取会话文件的名额。各应用的扫描同时进行，这里按进程计数，
 /// 设置里的并行数才是真正的总上限，而不是每个应用各开那么多。
-struct ScanSlot;
+struct ScanSlot {
+    limit: usize,
+}
 
 impl ScanSlot {
     fn acquire(limit: usize) -> Self {
@@ -99,7 +109,7 @@ impl ScanSlot {
                 .unwrap_or_else(PoisonError::into_inner);
         }
         *in_flight += 1;
-        Self
+        Self { limit }
     }
 }
 
@@ -147,7 +157,11 @@ where
             .collect();
         workers
             .into_iter()
-            .map(|handle| handle.join().unwrap_or_default())
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
             .collect()
     });
     // 文件下标已经是稠密的 0..N，直接归位即可，不必再做 O(N log N) 排序。
@@ -493,12 +507,13 @@ impl FileParseCache {
     where
         F: Fn(&Path) -> io::Result<Option<SessionMeta>> + Sync,
     {
-        self.scan_with_limit_status(
-            files,
-            crate::settings::effective_session_scan_concurrency(),
-            parse,
-            status,
-        )
+        // Release the provider's slot before waiting for the cache lock or its file workers.
+        let provider_limit = status.slot.take().map(|slot| slot.limit);
+        let limit =
+            provider_limit.unwrap_or_else(crate::settings::effective_session_scan_concurrency);
+        let sessions = self.scan_with_limit_status(files, limit, parse, status);
+        status.slot = provider_limit.map(ScanSlot::acquire);
+        sessions
     }
 
     #[cfg(test)]
@@ -533,6 +548,7 @@ impl FileParseCache {
         };
         if let Some(writer) = &self.store {
             if !self.loaded.swap(true, Ordering::AcqRel) {
+                let _slot = ScanSlot::acquire(limit);
                 *guard = Self::load_store(&writer.path);
             }
         }
@@ -541,6 +557,7 @@ impl FileParseCache {
         // 并行解析时不能借用 `status`，读取失败先记在这里，结束后合并
         let failed = AtomicBool::new(false);
         let scanned = map_files_parallel(&files, limit, &|path: &Path| {
+            let _slot = ScanSlot::acquire(limit);
             let file_meta = match std::fs::metadata(path) {
                 Ok(file_meta) => file_meta,
                 Err(err) => {
@@ -556,7 +573,6 @@ impl FileParseCache {
                     return Some((path.to_path_buf(), None));
                 }
                 _ => {
-                    let _slot = ScanSlot::acquire(limit);
                     match parse(path) {
                         Ok(meta) => meta,
                         // 读不了（权限、被占用等）不缓存：否则恢复读取后文件没变，
@@ -1152,17 +1168,25 @@ mod tests {
         let running = AtomicUsize::new(0);
         let peak = AtomicUsize::new(0);
 
-        // 两个缓存同时扫描共用一个上限，模拟多个应用同时扫描
+        let visit = |path: &Path| {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            running.fetch_sub(1, Ordering::SeqCst);
+            Ok(meta_from_file(path))
+        };
         std::thread::scope(|scope| {
-            for _ in 0..2 {
-                scope.spawn(|| {
-                    FileParseCache::new().scan_with_limit(files.clone(), 2, |path: &Path| {
-                        let now = running.fetch_add(1, Ordering::SeqCst) + 1;
-                        peak.fetch_max(now, Ordering::SeqCst);
-                        std::thread::sleep(std::time::Duration::from_millis(2));
-                        running.fetch_sub(1, Ordering::SeqCst);
-                        Ok(meta_from_file(path))
-                    });
+            for cached in [true, true, false] {
+                let (visit, files) = (&visit, &files);
+                scope.spawn(move || {
+                    let mut status = ScanStatus::for_provider(2);
+                    if cached {
+                        FileParseCache::new().scan_with_status(files.clone(), visit, &mut status);
+                    } else {
+                        for path in files {
+                            visit(path).unwrap();
+                        }
+                    }
                 });
             }
         });
@@ -1212,26 +1236,30 @@ mod tests {
     }
 
     #[test]
-    fn cache_can_be_reused_after_a_serial_parser_panics() {
+    fn parser_panics_reach_the_provider_and_leave_the_cache_reusable() {
         let dir = tempfile::tempdir().unwrap();
-        let files = numbered_files(dir.path(), 1);
-        let cache = FileParseCache::new();
-        assert!(std::panic::catch_unwind(|| {
-            cache.scan_with_limit(files.clone(), 1, |_| panic!("parser failed"));
-        })
-        .is_err());
-        assert_eq!(
-            cache
-                .scan_with_limit(files.clone(), 1, |path| Ok(meta_from_file(path)))
-                .len(),
-            1
-        );
-        assert_eq!(
-            cache
-                .scan_with_limit(files, 1, |_| panic!("recovered entry should be cached"))
-                .len(),
-            1
-        );
+        let files = numbered_files(dir.path(), 4);
+        for limit in [1, 2] {
+            let cache = FileParseCache::new();
+            assert!(std::panic::catch_unwind(|| {
+                cache.scan_with_limit(files.clone(), limit, |_| panic!("parser failed"));
+            })
+            .is_err());
+            assert_eq!(
+                cache
+                    .scan_with_limit(files.clone(), limit, |path| Ok(meta_from_file(path)))
+                    .len(),
+                files.len()
+            );
+            assert_eq!(
+                cache
+                    .scan_with_limit(files.clone(), limit, |_| panic!(
+                        "recovered entry should be cached"
+                    ))
+                    .len(),
+                files.len()
+            );
+        }
     }
 
     #[test]

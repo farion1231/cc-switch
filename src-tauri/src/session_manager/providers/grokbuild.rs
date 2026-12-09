@@ -47,10 +47,6 @@ pub fn session_roots() -> Vec<PathBuf> {
 static PARSE_CACHE: LazyLock<FileParseCache> =
     LazyLock::new(|| FileParseCache::persistent("grokbuild"));
 
-pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan_sessions_with_status(&mut ScanStatus::default())
-}
-
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let mut summaries = Vec::new();
     for root in session_roots() {

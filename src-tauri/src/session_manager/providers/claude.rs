@@ -40,10 +40,6 @@ const EXTENDED_HEAD_BYTES: u64 = 512 * 1024;
 static PARSE_CACHE: LazyLock<FileParseCache> =
     LazyLock::new(|| FileParseCache::persistent("claude"));
 
-pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan_sessions_with_status(&mut ScanStatus::default())
-}
-
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let root = get_claude_config_dir().join("projects");
     scan_sessions_in_root(&root, status)

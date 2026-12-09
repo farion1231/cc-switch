@@ -27,10 +27,6 @@ fn strip_message_id_suffix(text: &str) -> &str {
     }
 }
 
-pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan_sessions_with_status(&mut ScanStatus::default())
-}
-
 pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let agents_dir = get_openclaw_dir().join("agents");
 

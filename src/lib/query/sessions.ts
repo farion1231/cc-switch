@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { sessionsApi } from "@/lib/api/sessions";
-import { markSessionTrace, startSessionTrace } from "@/lib/sessionPerf";
+import { markSessionTrace } from "@/lib/sessionPerf";
 import type {
   ContentRef,
   ImageRef,
@@ -185,7 +185,6 @@ export const useSessionTranscript = (
       const previous = queryClient.getQueryData<TranscriptState>(queryKey);
       const live = !previous?.done;
       const traceId = transcriptTraceId(sourcePath);
-      if (live) startSessionTrace(traceId);
       const loaded = await loadTranscript(providerId!, sourcePath!, (state) => {
         if (!live) return;
         queryClient.setQueryData(queryKey, state);
