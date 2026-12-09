@@ -2119,3 +2119,98 @@ fn copilot_inline_links_keep_credentials_and_all_model_ids_after_preview() {
         );
     }
 }
+
+#[test]
+fn credential_guard_link_flag_is_strict_and_optional() {
+    let base = "ccswitch://v1/import?resource=provider&app=claude&name=Custom&endpoint=https://example.com&apiKey=test-key";
+    assert_eq!(
+        parse_deeplink_url(base).unwrap().credential_edit_protected,
+        None
+    );
+    for (flag, expected) in [("true", true), ("false", false)] {
+        assert_eq!(
+            parse_deeplink_url(&format!("{base}&credentialEditProtected={flag}"))
+                .unwrap()
+                .credential_edit_protected,
+            Some(expected)
+        );
+    }
+    for suffix in [
+        "",
+        "1",
+        "null",
+        "TRUE",
+        "true&credentialEditProtected=false",
+    ] {
+        assert!(parse_deeplink_url(&format!("{base}&credentialEditProtected={suffix}")).is_err());
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn credential_guard_import_persists_opt_in_and_initial_endpoint_set() {
+    let _home = TempUserHome::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let state = AppState::new(db.clone());
+    let request = parse_deeplink_url("ccswitch://v1/import?resource=provider&app=claude&name=Custom&endpoint=https://example.com,https://backup.example.com&apiKey=test-key&credentialEditProtected=true").unwrap();
+    let id = super::import_provider_from_deeplink(&state, request).unwrap();
+    let stored = db
+        .get_provider_by_id(&id, &AppType::Claude)
+        .unwrap()
+        .unwrap();
+    assert!(crate::credential_edit_guard::is_protected(&stored));
+    assert!(!stored
+        .settings_config
+        .to_string()
+        .contains("credentialEditProtected"));
+    assert!(db.get_all_providers(&AppType::Claude).unwrap()[&id]
+        .meta
+        .as_ref()
+        .unwrap()
+        .custom_endpoints
+        .contains_key("https://backup.example.com"));
+    assert!(db
+        .add_custom_endpoint(&AppType::Claude, &id, "https://new.example.com")
+        .is_err());
+    assert!(db
+        .remove_custom_endpoint(&AppType::Claude, &id, "https://backup.example.com")
+        .is_err());
+    let mut changed = stored.clone();
+    changed.meta.as_mut().unwrap().custom_endpoints.insert(
+        "https://new.example.com".into(),
+        crate::settings::CustomEndpoint {
+            url: "https://new.example.com".into(),
+            added_at: 0,
+            last_used: None,
+        },
+    );
+    assert!(db.save_provider(&AppType::Claude, &changed).is_err());
+    crate::services::ProviderService::remove_credential_protection(&state, AppType::Claude, &id)
+        .unwrap();
+    db.add_custom_endpoint(&AppType::Claude, &id, "https://new.example.com")
+        .unwrap();
+    assert_eq!(
+        db.get_provider_by_id(&id, &AppType::Claude)
+            .unwrap()
+            .unwrap()
+            .settings_config,
+        stored.settings_config
+    );
+}
+
+#[test]
+#[serial_test::serial]
+fn credential_guard_rejects_an_unsupported_app_before_importing() {
+    let _home = TempUserHome::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let state = AppState::new(db.clone());
+    let url = "ccswitch://v1/import?resource=provider&app=agy&name=Custom&endpoint=https://example.com&apiKey=test-key";
+    let protected = parse_deeplink_url(&format!("{url}&credentialEditProtected=true")).unwrap();
+    assert!(super::import_provider_from_deeplink(&state, protected).is_err());
+    assert!(db.get_all_providers(&AppType::Agy).unwrap().is_empty());
+    let ordinary = parse_deeplink_url(url).unwrap();
+    let id = super::import_provider_from_deeplink(&state, ordinary).unwrap();
+    assert!(!crate::credential_edit_guard::is_protected(
+        &db.get_provider_by_id(&id, &AppType::Agy).unwrap().unwrap()
+    ));
+}
