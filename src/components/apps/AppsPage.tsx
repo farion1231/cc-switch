@@ -56,6 +56,7 @@ import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import {
   getDesktopAppStatus,
   isToolPresent,
+  resolveCliInstalledStatus,
   useAppDisplayOrder,
 } from "@/hooks/useAppDisplayOrder";
 import { useSettings } from "@/hooks/useSettings";
@@ -114,7 +115,6 @@ import {
   WSL_SHELL_OPTIONS,
   type ToolLifecycleAction,
   type ToolName,
-  type ToolVersion,
 } from "./useToolManagement";
 
 // WorkBuddy 是桌面应用、自己负责更新，这里和 Claude Desktop 一样只管侧栏显示
@@ -911,14 +911,23 @@ export function AppsPage() {
           officialWorkbuddy={Boolean(officialWorkbuddy)}
           isAppInstalled={(app) => {
             if (app === "zcode") return false;
-            const id = isDesktopInstallApp(app) ? app : TOOL_APP_IDS[app];
-            return (
-              rowInstalled(
-                isDesktopInstallApp(app)
-                  ? ROW_BY_APP[id]
-                  : { kind: "tool", tool: app },
-              ) === true
-            );
+            if (app === "claude-desktop") {
+              return Boolean(officialClaude || desktopStatus?.installed);
+            }
+            if (app === "workbuddy") {
+              return Boolean(officialWorkbuddy || workbuddyStatus?.installed);
+            }
+            const cliInstalled = resolveCliInstalledStatus(app, {
+              toolVersionByName: tools.toolVersionByName,
+              overviews: tools.overviews,
+              installReports: tools.installReports,
+            });
+            if (app === "agy" && cliInstalled !== true) {
+              return cliInstalled === null
+                ? false
+                : Boolean(agyDesktopStatus?.installed);
+            }
+            return cliInstalled === true;
           }}
           onInstall={installFromChannel}
           isInstallBusy={(app) =>

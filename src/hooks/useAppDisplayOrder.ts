@@ -131,7 +131,7 @@ export function writeInstalledAppsCache(
   installedAppsListeners.forEach((listener) => listener());
 }
 
-function resolveCliInstalledStatus(
+export function resolveCliInstalledStatus(
   tool: ToolName,
   ctx: {
     toolVersionByName: ReadonlyMap<string, ToolVersion>;
@@ -221,7 +221,8 @@ export function useAppDisplayOrder(
   language?: string,
 ): AppDisplayOrderResult {
   const inTauri = typeof isTauri === "function" && isTauri();
-  const { installReports, overviews, toolVersionsCache } = useToolInstallState();
+  const { installReports, overviews, toolVersionsCache } =
+    useToolInstallState();
 
   useEffect(() => {
     if (inTauri) {
@@ -258,8 +259,8 @@ export function useAppDisplayOrder(
     enabled: inTauri,
   });
 
-  const { data: officialClaude, isPending: isOfficialClaudePending } =
-    useQuery({
+  const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
+    {
       queryKey: ["official-claude-desktop-installation"],
       queryFn: () =>
         typeof settingsApi?.getOfficialClaudeDesktopInstallation === "function"
@@ -267,7 +268,8 @@ export function useAppDisplayOrder(
           : Promise.resolve(null),
       staleTime: 30_000,
       enabled: inTauri,
-    });
+    },
+  );
 
   const { data: officialWorkbuddy, isPending: isOfficialWorkbuddyPending } =
     useQuery({

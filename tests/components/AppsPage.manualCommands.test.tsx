@@ -399,10 +399,13 @@ describe("AppsPage install commands", () => {
 
   it("links to both official WorkBuddy downloads without running a CLI install", async () => {
     const user = userEvent.setup();
-    mocks.getConfigStatus.mockResolvedValueOnce({
-      exists: false,
+    mocks.isDesktopAppInstalled.mockImplementation(
+      async (app?: string) => app !== "workbuddy",
+    );
+    mocks.getConfigStatus.mockImplementation(async (app?: string) => ({
+      exists: app !== "workbuddy",
       path: "/home/me/.workbuddy",
-    });
+    }));
     await renderApps();
     await user.click(
       card("WorkBuddy").getByRole("button", { name: "settings.toolInstall" }),
