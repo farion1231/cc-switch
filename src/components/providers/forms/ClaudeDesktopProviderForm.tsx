@@ -3,11 +3,23 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Download, Loader2, Plus, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Loader2,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   Form,
   FormControl,
@@ -27,6 +39,8 @@ import {
 import { BasicFormFields } from "./BasicFormFields";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
+import { CustomUserAgentField } from "./CustomUserAgentField";
+import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
 import { XaiOAuthSection } from "./XaiOAuthSection";
 import { ApiKeySection } from "./shared/ApiKeySection";
 import { EndpointField } from "./shared/EndpointField";
@@ -53,6 +67,7 @@ import {
   claudeModelFetchApiFormat,
   fetchModelsForConfig,
   fetchXaiOauthModels,
+  modelFetchRequestHeaders,
   showFetchModelsError,
   type FetchedModel,
 } from "@/lib/api/model-fetch";
@@ -66,6 +81,10 @@ import {
   type ClaudeDesktopDefaultRoute,
 } from "@/lib/api/providers";
 import { resolveManagedAccountId } from "@/lib/authBinding";
+import {
+  buildLocalProxyRequestOverrides,
+  formatRequestOverrideObject,
+} from "@/lib/requestOverrides";
 import type { ManagedAuthProvider } from "@/lib/api";
 import { useCopilotAuth, useCodexOauth, useXaiOauth } from "./hooks";
 import { isOAuthProviderType } from "@/config/constants";
@@ -290,6 +309,23 @@ export function ClaudeDesktopProviderForm({
       ? "ANTHROPIC_API_KEY"
       : "ANTHROPIC_AUTH_TOKEN",
   );
+  const [customUserAgent, setCustomUserAgent] = useState(
+    initialData?.meta?.customUserAgent ?? "",
+  );
+  const [headersOverride, setHeadersOverride] = useState(() =>
+    formatRequestOverrideObject(
+      initialData?.meta?.localProxyRequestOverrides?.headers,
+    ),
+  );
+  const [bodyOverride, setBodyOverride] = useState(() =>
+    formatRequestOverrideObject(
+      initialData?.meta?.localProxyRequestOverrides?.body,
+    ),
+  );
+  // 已经填过才默认展开
+  const [advancedExpanded, setAdvancedExpanded] = useState(
+    Boolean(customUserAgent || headersOverride || bodyOverride),
+  );
   const [selectedGitHubAccountId, setSelectedGitHubAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "github_copilot"));
@@ -431,6 +467,8 @@ export function ClaudeDesktopProviderForm({
     isOAuthProviderType(activeProviderType);
   const effectiveMode: "direct" | "proxy" = usesManagedOAuth ? "proxy" : mode;
   const needsModelMapping = effectiveMode === "proxy";
+  // 直连卡也能当路由、进聚合，所以不看接入方式；Copilot 的转发会跳过 UA 和请求覆盖。
+  const supportsRequestOverrides = !isOfficial && !usesAutomaticCopilotFormat;
   const routes = needsModelMapping ? proxyRoutes : directRoutes;
   const setRoutes = needsModelMapping ? setProxyRoutes : setDirectRoutes;
 
@@ -504,6 +542,10 @@ export function ClaudeDesktopProviderForm({
 
   const handlePresetChange = (value: string) => {
     setSelectedPresetId(value);
+    // 预设不带这几项：换预设时清空，避免上一个供应商的请求头留给下一家。
+    setCustomUserAgent("");
+    setHeadersOverride("");
+    setBodyOverride("");
 
     if (value === "custom") {
       setActivePreset(null);
@@ -725,8 +767,13 @@ export function ClaudeDesktopProviderForm({
         apiKey.trim(),
         undefined,
         undefined,
-        undefined,
-        { apiFormat: claudeModelFetchApiFormat(apiFormat, apiKeyField) },
+        supportsRequestOverrides ? customUserAgent : undefined,
+        {
+          apiFormat: claudeModelFetchApiFormat(apiFormat, apiKeyField),
+          requestHeaders: supportsRequestOverrides
+            ? modelFetchRequestHeaders(headersOverride)
+            : undefined,
+        },
       );
       setFetchedModels(models);
       toast.success(
@@ -873,6 +920,19 @@ export function ClaudeDesktopProviderForm({
       return;
     }
 
+    const overridesResult = supportsRequestOverrides
+      ? buildLocalProxyRequestOverrides(headersOverride, bodyOverride)
+      : {};
+    if (overridesResult.error) {
+      toast.error(
+        t("providerForm.localProxyRequestOverridesInvalid", {
+          error: overridesResult.error,
+          defaultValue: "本地代理请求覆盖格式错误：{{error}}",
+        }),
+      );
+      return;
+    }
+
     let routeEntries = routes
       .map((route) => ({
         ...route,
@@ -973,6 +1033,10 @@ export function ClaudeDesktopProviderForm({
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
+    if (supportsRequestOverrides) {
+      meta.customUserAgent = customUserAgent.trim() || undefined;
+      meta.localProxyRequestOverrides = overridesResult.overrides;
+    }
     if (
       effectiveMode === "proxy" &&
       (meta.apiFormat === "openai_chat" ||
@@ -1520,6 +1584,56 @@ export function ClaudeDesktopProviderForm({
                 </div>
               )}
             </div>
+
+            {supportsRequestOverrides && (
+              <Collapsible
+                open={advancedExpanded}
+                onOpenChange={setAdvancedExpanded}
+                className="rounded-lg border border-border p-4"
+              >
+                <CollapsibleTrigger asChild>
+                  <Button
+                    type="button"
+                    variant={null}
+                    size="sm"
+                    className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+                  >
+                    {advancedExpanded ? (
+                      <ChevronDown className="h-4 w-4" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4" />
+                    )}
+                    {t("providerForm.advancedOptionsToggle")}
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="space-y-4 pt-2">
+                  <p className="text-xs leading-relaxed text-fg-2">
+                    {t("codexConfig.routeOnlySettingsHint", {
+                      defaultValue: "以下设置只在路由、聚合模式下生效。",
+                    })}
+                  </p>
+                  <CustomUserAgentField
+                    id="claude-desktop-custom-user-agent"
+                    value={customUserAgent}
+                    onChange={setCustomUserAgent}
+                    help={t("providerForm.customUserAgentHelp", {
+                      defaultValue: "替换转发到供应商的请求里的 User-Agent。",
+                    })}
+                  />
+                  <div className="border-t border-border pt-3">
+                    <LocalProxyRequestOverridesField
+                      headersJson={headersOverride}
+                      bodyJson={bodyOverride}
+                      onHeadersJsonChange={setHeadersOverride}
+                      onBodyJsonChange={setBodyOverride}
+                      help={t("providerForm.localProxyRequestOverridesHelp", {
+                        defaultValue: "作用于格式转换后发给上游的请求。",
+                      })}
+                    />
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
 
             <FormField
               control={form.control}

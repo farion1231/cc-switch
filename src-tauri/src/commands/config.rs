@@ -207,7 +207,7 @@ pub async fn get_config_dir(
     Ok(app_config_dir(&app)?.to_string_lossy().to_string())
 }
 
-/// 每个应用的配置目录：设置页显示的路径和「打开文件夹」打开的是同一个。
+/// 每个应用的配置目录（设置页显示的默认/生效路径）。
 fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
     let dir = match AppType::from_str(app)? {
         AppType::Claude => config::get_claude_config_dir(),
@@ -235,20 +235,6 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
     };
 
     Ok(dir)
-}
-
-#[tauri::command]
-pub async fn open_config_folder(handle: AppHandle, app: String) -> Result<bool, String> {
-    let config_dir = app_config_dir(&app)?;
-
-    if !config_dir.exists() {
-        std::fs::create_dir_all(&config_dir).map_err(|e| format!("创建目录失败: {e}"))?;
-    }
-
-    crate::host_open::open_path(&handle, &config_dir)
-        .map_err(|e| format!("打开文件夹失败: {e}"))?;
-
-    Ok(true)
 }
 
 #[tauri::command]

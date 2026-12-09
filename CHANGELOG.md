@@ -5,6 +5,54 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.51] - 2026-12-08
+
+Mostly a fix release. Codex command session snapshots no longer break the upstream prompt cache in format conversion, official quota protection stays engaged once a threshold is reached, and Antigravity works with Google's own Gemini API keys and keeps its aggregation models when the default provider's list fails. Codex models can choose their tool mode, Claude Desktop providers gain User-Agent and request overrides, usage tables sort by column, and Settings → App config has a quick-jump bar. Other fixes cover WSL plugin commands, app names cut off in narrow windows, the minimum window height on scaled Windows screens, tray icons on Linux Mint 22, shell aliases in provider terminals, and Antigravity usage from before October 10.
+
+**Stats**: 29 commits | 112 files changed | +7737 insertions | -853 deletions
+
+### Added
+
+- **Tool Mode per Codex Model** (ff0d1c434, f503a6e3d, refs #10378, #9280): Native Responses providers can set `toolMode` (`direct` or `code_mode_only`) on each model-list row, written to the generated catalog as `tool_mode` and also applied in aggregation. Unset rows produce the same catalog as before. With 520 MCP tools, Codex 0.174 sends 536 tools by default and 4 entries with `code_mode_only`. The select is hidden for Copilot, converted formats and xAI sign-in.
+- **Claude Desktop Request Overrides** (6eac13f70, refs #10358, #7478): The provider form has an "Advanced Options" section with a custom User-Agent and header / body overrides, which the proxy already applied in routing and aggregation. Fetching the model list sends the User-Agent and headers too. Official and Copilot cards do not show it.
+- **Sortable Usage Tables** (#10383, closes #7752): Every column of the model and provider statistics is a sortable header. Rows without a value stay last in both directions, and the choice is not persisted.
+- **App Config Quick Jump** (#10347): An icon bar on the right of Settings → App config scrolls to an app, follows the scroll position and marks apps with unsaved directory changes.
+- **Orca's Antigravity Sessions** (228deac67, refs #10363): Orca 1.4.295+ runs each Antigravity chat in its own app data directory (`agy-sessions/<hash>`, or `~/.gemini/sessions/<hash>`). These are scanned for sessions (read-only, no resume command) and usage; steps moved from the CLI directory are not counted twice.
+- **OxideTerm on macOS** (993c1c85a, refs #10389): Available as a preferred terminal for opening providers, running commands and resuming sessions, through the CLI bundled with OxideTerm 2.3.2+. Not tried against an installed OxideTerm.
+- **88API Balance** (#8773): The balance template supports `88api.ai` and `88api.net` and is enabled when an 88API provider is added (not in Antigravity or WorkBuddy, whose base URL is not detected). The key needs permission to read its account.
+- **More Antigravity Presets with Gemini 4 Models** (878c21bde): Qiniu, AICodeMirror, DMXAPI, PatewayAI, Compshare, hao.ai, SSSAiCode, StringAI and FennoAI fill in Gemini 4 models with thinking levels.
+
+### Changed
+
+- **One App Order** (#10347): The sidebar and Settings → App config follow the Apps page: installed apps first, then the rest, each in the order set by the user. The install state is cached so the order does not jump on a cold start.
+- **Korean Translation** (#10325): Refined UI and tray wording.
+- **Failover Route Writeback** (#10018): No longer depends on the app handle; no behavior change.
+- **macOS CI** (#10338): Unit and integration tests run as separate steps with incremental compilation.
+
+### Fixed
+
+- **Codex Command Session Snapshots and Prompt Caching** (dfc189fd8, refs #10394): Since 0.174.0 Codex appends a `<command_sessions>` developer message whenever a background command starts or ends. Responses to Chat / Anthropic conversion moved it into the system prompt, so the upstream cache missed the whole history. It now stays in place, at the end of the preceding tool result or as user text.
+- **Codex Official Quota Protection** (27d17b8cc, refs #10385): A failed lookup no longer clears the last reading, readings from response headers only go up within a window, and a limit for a single model is stored separately and pauses only that model. An expired login still goes through. Blocked requests and failed lookups are logged.
+- **Google Gemini API Keys in Antigravity** (722ecd566, 28eff4570, refs #10365): For genai cards on `generativelanguage.googleapis.com`, the key is sent only as `x-goog-api-key`, in direct, routing and aggregation modes. Google rejects an API key sent as a Bearer token with 401. Relays still get both headers.
+- **Antigravity Aggregation Models** (54b514a78, refs #10238): The default provider's upstream model list is decompressed before parsing, `/v1/models` is tried when `/v1beta/models` fails, and the members' models are returned alone when neither works within 10 seconds.
+- **Antigravity Usage before October 10** (#8914): Responses whose transcripts carry no token counts are recovered from Antigravity's own conversation database. The sync cursor is bumped, so existing history is scanned once more.
+- **Antigravity Quota in the Auth Center** (#10316, fixes #10315): The account in use shows its stored quota snapshot before and after a failed refresh.
+- **Notes on Antigravity Official Cards** (#10404): The card subtitle shows the user's note instead of the account email.
+- **Antigravity Terminal Switching Accounts** (ac7425070): Opening a terminal on an official card checks for an active third-party gateway before switching the login, not after.
+- **Universal Providers in Antigravity** (5e269389d): The add dialog offers them only for Claude Code, Codex and Gemini CLI, the apps they sync to.
+- **Apps Page in Narrow Windows** (84dfce7cf, refs #10369): Retry is an icon button and the version column is sized by its content, so app names stay readable.
+- **Antigravity Desktop Detection Text** (703d9d5b8, refs #10369): Reads "Not detected" instead of "Not installed", and its help explains which switch controls the sidebar entry.
+- **Minimum Window Height on Windows** (8a4fb544a, refs #10369): Lowered from 640 to 560 px, which fits a 1080p screen at 175% scaling.
+- **Tool CLIs inside WSL** (a62f95d31, refs #10371): The Plugins page, the OpenCode model list and the Codex daemon restart use `wsl.exe --exec`. With `--`, the distro's shell expanded the script's variables first and every call ended in exit code 127. `MINIMAX_DATA_DIR` is now translated to a Linux path.
+- **Tray Icons on Linux Mint 22** (b5d9c48b7, refs #10367): The tray icon is no longer hidden right before a restart, which could crash `xapp-sn-watcher` and remove every application's tray icon. Derived from the source code; not reproduced on Mint.
+- **Shell Aliases in Provider Terminals** (#9015, fixes #9013): bash starts with the flags that load the user's config file (`~/.bash_profile` first on macOS, `~/.bashrc` first on Linux), and provider variables are set with assignment prefixes instead of `env`, so aliases expand. fish keeps the `env` prefix.
+- **Open Prompt Folder** (#10376, fixes #10375): Opens the folder of the prompt file, which differs from the app's config folder for Antigravity and WorkBuddy.
+
+### Upgrade notes
+
+- No database migration. Preset changes apply to newly added providers only.
+- An Antigravity card that is in use in direct mode with a Google Gemini API key must be opened and saved once, followed by a restart of Antigravity.
+
 ## [4.0.50] - 2026-12-07
 
 Antigravity gets adjustable thinking levels in more places: Gemini 4 Argon, Carbon, Hydrogen and Neon keep their levels when connecting directly to a third-party gateway, the CLI's `/effort` switches levels in routing and aggregation, 34 presets fill in the Gemini 4 models with their levels, and deep links can carry a model table. WorkBuddy gains 73 provider presets. Fixes cover the renamed WorkBuddy process on Windows, failed tool detection cached as "not installed", model lists from New API relays on the Gemini protocol, forked Claude Code sessions without a project, DeepSeek Harness compaction usage, WebDAV uploads on closed connections, and more.

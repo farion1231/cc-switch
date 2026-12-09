@@ -111,6 +111,7 @@ import type {
   CodexCatalogModel,
   CodexChatReasoning,
   CodexChatThinkingParam,
+  CodexToolMode,
   PromptCacheRoutingMode,
   ProviderCategory,
 } from "@/types";
@@ -273,6 +274,7 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
     contextWindow: seed?.contextWindow ?? "",
     ...(typeof seed?.fast === "boolean" ? { fast: seed.fast } : {}),
     ...(typeof seed?.lite === "boolean" ? { lite: seed.lite } : {}),
+    ...(seed?.toolMode ? { toolMode: seed.toolMode } : {}),
     // Carry native-profile overrides verbatim (not user-editable in the row UI,
     // but must survive load->save so the official catalog fidelity is kept).
     ...(seed?.supportsParallelToolCalls !== undefined
@@ -396,6 +398,7 @@ function catalogRowsMatchModels(
         String(incoming.contextWindow ?? "") &&
       (row.fast ?? null) === (incoming.fast ?? null) &&
       (row.lite ?? null) === (incoming.lite ?? null) &&
+      (row.toolMode ?? null) === (incoming.toolMode ?? null) &&
       (row.supportsParallelToolCalls ?? null) ===
         (incoming.supportsParallelToolCalls ?? null) &&
       (row.baseInstructions ?? "") === (incoming.baseInstructions ?? "") &&
@@ -1739,6 +1742,7 @@ export function CodexFormFields({
                         {CATALOG_TIERS.map((tier) =>
                           renderCatalogTierSelect(row, index, tier),
                         )}
+                        {renderCatalogToolModeSelect(row, index)}
                       </div>
                     )}
                   <GptContextWindowHint
@@ -1955,6 +1959,55 @@ export function CodexFormFields({
             </SelectItem>
             <SelectItem value="false">
               {t("codexConfig.tierDisabled", { defaultValue: "关闭" })}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  };
+
+  // 模型列表每行的工具模式。xAI 登录的请求一律经路由，路由会去掉 xAI 不收的自定义工具，
+  // Code Mode 靠的正是它，所以不显示。
+  const renderCatalogToolModeSelect = (row: CodexCatalogRow, index: number) => {
+    if (isXaiOauthPreset) return null;
+    const label = t("codexConfig.catalogToolModeLabel", {
+      defaultValue: "工具模式",
+    });
+    return (
+      <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5">
+          <span>{label}</span>
+          <HelpTip title={label}>
+            {t("codexConfig.catalogToolModeHint", {
+              defaultValue:
+                "MCP 工具太多、超过上游上限时选 Code Mode：只发少数几个工具，其余由模型写代码调用。上游不支持自定义工具时选直接调用。",
+            })}
+          </HelpTip>
+        </div>
+        <Select
+          value={row.toolMode ?? TIER_DEFAULT}
+          onValueChange={(next) =>
+            handleUpdateCatalogRow(index, {
+              toolMode:
+                next === TIER_DEFAULT ? undefined : (next as CodexToolMode),
+            })
+          }
+        >
+          <SelectTrigger
+            aria-label={label}
+            className="h-7 w-auto gap-1.5 px-2 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={TIER_DEFAULT}>
+              {t("codexConfig.toolModeDefault", { defaultValue: "默认" })}
+            </SelectItem>
+            <SelectItem value="direct">
+              {t("codexConfig.toolModeDirect", { defaultValue: "直接调用" })}
+            </SelectItem>
+            <SelectItem value="code_mode_only">
+              {t("codexConfig.toolModeCode", { defaultValue: "Code Mode" })}
             </SelectItem>
           </SelectContent>
         </Select>
