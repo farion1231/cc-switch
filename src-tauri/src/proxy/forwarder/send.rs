@@ -54,8 +54,12 @@ impl RequestForwarder {
             .unwrap_or(timeout);
 
         // 获取全局代理候选列表（上游是本机地址时直连，不送进代理）。
-        let (upstream_proxy_urls, configured_client) =
+        let (proxy_clients, configured_client) =
             crate::proxy::http_client::upstream_candidates_for_url(url);
+        let upstream_proxy_urls = proxy_clients
+            .iter()
+            .map(|(proxy_url, _)| proxy_url.as_str())
+            .collect::<Vec<_>>();
         // SOCKS5 代理不支持 CONNECT 隧道，需要用 reqwest
         let is_socks_proxy = upstream_proxy_urls
             .iter()
@@ -70,21 +74,12 @@ impl RequestForwarder {
                 "[Forwarder] Using pooled reqwest client (preserve_exact_header_case={preserve_exact_header_case}, socks_proxy={is_socks_proxy})"
             );
             let body = bytes::Bytes::from(body_bytes);
-            // 最多发送两次。未配置显式代理时客户端按「跟随系统代理」构建，而系统代理只在
+            // 显式代理按配置顺序尝试。未配置显式代理时客户端按「跟随系统代理」构建，而系统代理只在
             // 构建时解析一次：系统代理在运行期退出或换端口后，全局客户端还往旧端口连、
             // 立刻被拒。连接被拒就换一个按当前系统代理状态新建的候选客户端再试一次，重试
             // 成功才替换全局客户端；重试也被拒说明与系统代理无关，别的上游的连接池不受影响。
             // 重试用的是候选客户端时，记下它新建时看到的全局代际，成功后据此判断能否替换全局客户端。
             let mut candidate_generation = None;
-            let proxy_candidates = if has_explicit_proxy_candidates {
-                upstream_proxy_urls
-                    .iter()
-                    .cloned()
-                    .map(Some)
-                    .collect::<Vec<_>>()
-            } else {
-                vec![None]
-            };
             let mut client = configured_client;
             let mut candidate_index = 0usize;
             let response = loop {
@@ -129,10 +124,13 @@ impl RequestForwarder {
                                 break Err(mapped_error);
                             }
                             candidate_index += 1;
-                            if let Some(Some(next_proxy)) = proxy_candidates.get(candidate_index) {
-                                client = crate::proxy::http_client::client_for_proxy(next_proxy)
-                                    .map_err(ProxyError::ForwardFailed)?;
-                                continue;
+                            let deadline_passed = effective_deadline
+                                .is_some_and(|at| at <= tokio::time::Instant::now());
+                            if !deadline_passed {
+                                if let Some((_, next_client)) = proxy_clients.get(candidate_index) {
+                                    client = next_client.clone();
+                                    continue;
+                                }
                             }
                             break Err(mapped_error);
                         }
@@ -208,6 +206,8 @@ impl RequestForwarder {
                     Err(error) => {
                         if is_retryable_proxy_connect_error(&error)
                             && candidate_index + 1 < candidates.len()
+                            && !effective_deadline
+                                .is_some_and(|at| at <= tokio::time::Instant::now())
                         {
                             candidate_index += 1;
                         } else {
@@ -223,6 +223,7 @@ impl RequestForwarder {
 
 fn is_retryable_proxy_connect_error(error: &ProxyError) -> bool {
     match error {
+        ProxyError::Timeout(message) => message == "Upstream proxy connection timed out",
         ProxyError::ForwardFailed(message) => {
             let message = message.to_ascii_lowercase();
             message.contains("proxy tcp connect failed")
@@ -284,10 +285,15 @@ mod proxy_connect_fallback_tests {
             ));
         }
 
+        assert!(is_retryable_proxy_connect_error(&ProxyError::Timeout(
+            "Upstream proxy connection timed out".into()
+        )));
+
         for error in [
             ProxyError::ForwardFailed("TLS handshake failed with upstream".into()),
             ProxyError::ForwardFailed("Failed to read response body".into()),
             ProxyError::Timeout("upstream request timed out".into()),
+            ProxyError::Timeout("流式响应首包超时".into()),
             ProxyError::AuthError("Proxy authentication required".into()),
         ] {
             assert!(!is_retryable_proxy_connect_error(&error));

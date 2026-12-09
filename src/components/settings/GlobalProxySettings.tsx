@@ -25,7 +25,42 @@ function extractAuth(url: string): {
   password: string;
 } {
   if (!url.trim()) return { baseUrl: "", username: "", password: "" };
-  if (url.includes(";")) {
+  const candidates = url
+    .split(";")
+    .map((candidate) => candidate.trim())
+    .filter(Boolean);
+  if (candidates.length > 1) {
+    const parsedCandidates = candidates.map((candidate) => {
+      try {
+        const parsed = new URL(candidate);
+        const credentials = {
+          username: decodeURIComponent(parsed.username || ""),
+          password: decodeURIComponent(parsed.password || ""),
+        };
+        parsed.username = "";
+        parsed.password = "";
+        return { baseUrl: parsed.toString(), ...credentials };
+      } catch {
+        return null;
+      }
+    });
+    const first = parsedCandidates[0];
+    if (
+      first &&
+      parsedCandidates.every(
+        (candidate) =>
+          candidate?.username === first.username &&
+          candidate.password === first.password,
+      )
+    ) {
+      return {
+        baseUrl: parsedCandidates
+          .map((candidate) => candidate!.baseUrl)
+          .join("; "),
+        username: first.username,
+        password: first.password,
+      };
+    }
     return { baseUrl: url, username: "", password: "" };
   }
 

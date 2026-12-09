@@ -143,6 +143,7 @@ pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
     let mut last_error = None;
 
     for proxy_url in proxy_urls {
+        let proxy_started = Instant::now();
         let proxy =
             reqwest::Proxy::all(&proxy_url).map_err(|e| format!("Invalid proxy URL: {e}"))?;
         let client = reqwest::Client::builder()
@@ -154,7 +155,7 @@ pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
         for test_url in test_urls {
             match client.head(test_url).send().await {
                 Ok(_response) => {
-                    let latency = start.elapsed().as_millis() as u64;
+                    let latency = proxy_started.elapsed().as_millis() as u64;
                     log::debug!(
                         "[GlobalProxy] Test successful: {} -> {} via {} ({}ms)",
                         http_client::mask_url(&url),

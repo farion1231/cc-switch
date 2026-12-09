@@ -14,6 +14,7 @@ struct ProxyHttpState {
     proxy_url: Option<String>,
     proxy_urls: Vec<String>,
     client: Option<Client>,
+    proxy_clients: Vec<Client>,
     generation: u64,
     no_redirect: Option<Client>,
     https_only: Option<Client>,
@@ -23,6 +24,7 @@ static PROXY_STATE: RwLock<ProxyHttpState> = RwLock::new(ProxyHttpState {
     proxy_url: None,
     proxy_urls: Vec::new(),
     client: None,
+    proxy_clients: Vec::new(),
     generation: 0,
     no_redirect: None,
     https_only: None,
@@ -130,7 +132,12 @@ pub fn init(proxy_url: Option<&str>) -> Result<(), String> {
 /// 验证成功返回 Ok(())，失败返回错误信息
 pub fn validate_proxy(proxy_url: Option<&str>) -> Result<(), String> {
     let candidates = parse_proxy_urls(proxy_url)?;
-    build_client(candidates.first().map(String::as_str))?;
+    for candidate in &candidates {
+        build_client(Some(candidate))?;
+    }
+    if candidates.is_empty() {
+        build_client(None)?;
+    }
     Ok(())
 }
 
@@ -144,7 +151,14 @@ pub fn validate_proxy(proxy_url: Option<&str>) -> Result<(), String> {
 pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
     let proxy_urls = parse_proxy_urls(proxy_url)?;
     let effective_url = proxy_url.filter(|s| !s.trim().is_empty());
-    let client = build_client(proxy_urls.first().map(String::as_str))?;
+    let proxy_clients = proxy_urls
+        .iter()
+        .map(|proxy_url| build_client(Some(proxy_url)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let client = match proxy_clients.first() {
+        Some(client) => client.clone(),
+        None => build_client(None)?,
+    };
     let mut state = PROXY_STATE.write().map_err(|e| {
         log::error!("[GlobalProxy] [GP-001] Failed to acquire write lock: {e}");
         "Failed to update proxy: lock poisoned".to_string()
@@ -153,6 +167,7 @@ pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
         proxy_url: effective_url.map(str::to_owned),
         proxy_urls,
         client: Some(client),
+        proxy_clients,
         generation: state.generation.wrapping_add(1),
         no_redirect: None,
         https_only: None,
@@ -249,14 +264,24 @@ pub fn get_for_url(url: &str) -> Client {
 }
 
 /// Return all configured explicit proxy candidates in their configured order.
-pub(crate) fn upstream_candidates_for_url(url: &str) -> (Vec<String>, Client) {
+pub(crate) fn upstream_candidates_for_url(url: &str) -> (Vec<(String, Client)>, Client) {
     if is_loopback_url(url) {
         return (Vec::new(), direct_client());
     }
     PROXY_STATE
         .read()
         .ok()
-        .and_then(|state| Some((state.proxy_urls.clone(), state.client.clone()?)))
+        .and_then(|state| {
+            Some((
+                state
+                    .proxy_urls
+                    .iter()
+                    .cloned()
+                    .zip(state.proxy_clients.iter().cloned())
+                    .collect(),
+                state.client.clone()?,
+            ))
+        })
         .unwrap_or_else(|| (Vec::new(), fallback_client()))
 }
 
@@ -312,10 +337,6 @@ pub fn get_current_proxy_url() -> Option<String> {
         .read()
         .ok()
         .and_then(|state| state.proxy_url.clone())
-}
-
-pub(crate) fn client_for_proxy(proxy_url: &str) -> Result<Client, String> {
-    build_client(Some(proxy_url))
 }
 
 /// Split a proxy setting into ordered candidates and validate each URL.
