@@ -96,7 +96,7 @@ const IMPORT_SOURCE_FILES: Record<
   claude: { file: "~/.claude.json", noteKey: "mcpPage.import.claudeNote" },
   codex: { file: "~/.codex/config.toml" },
   gemini: { file: "~/.gemini/settings.json" },
-  grokbuild: { file: "~/.grok/config.toml" },
+  grokbuild: { file: "~/.grok/config.toml · ~/.cursor/mcp.json" },
   opencode: { file: "~/.config/opencode/opencode.json" },
   hermes: { file: "~/.hermes/config.yaml" },
   pi: { file: "~/.pi/agent/mcp.json" },

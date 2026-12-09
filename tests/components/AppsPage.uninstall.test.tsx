@@ -37,6 +37,13 @@ const mocks = vi.hoisted(() => ({
     installPath: null as string | null,
     dataDirExists: false,
   })),
+  getGrokBuildDesktopStatus: vi.fn(async () => ({
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+    dataDirExists: false,
+  })),
   probeToolInstallations: vi.fn(),
   listToolInstallations: vi.fn(),
   runToolLifecycleAction: vi.fn(),
@@ -55,6 +62,13 @@ const mocks = vi.hoisted(() => ({
   dragEndHandlers: [] as ((event: DragEndEvent) => void)[],
   desktopStatus: { supported: true, installed: true, configured: true },
   agyDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+    dataDirExists: false,
+  },
+  grokBuildDesktopStatus: {
     supported: true,
     installed: false,
     version: null as string | null,

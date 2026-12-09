@@ -23,5 +23,9 @@ export function resolveManagedAccountId(
     return meta?.githubAccountId ?? null;
   }
 
+  if (authProvider === "grokbuild_desktop_account") {
+    return meta?.grokDesktopAccountId ?? null;
+  }
+
   return null;
 }

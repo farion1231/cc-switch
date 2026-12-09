@@ -287,12 +287,20 @@ export async function invalidateManagedAuthQuotaCaches(
  * 没绑号的 Grok 官方卡（查 CLI 当前登录的号）都要重读。
  */
 export async function invalidateGrokCliLoginCaches(queryClient: QueryClient) {
-  await queryClient.invalidateQueries({
-    queryKey: managedAuthStatusQueryKey("xai_oauth"),
-  });
-  await queryClient.invalidateQueries({
-    queryKey: subscriptionKeys.quota("grokbuild"),
-  });
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: managedAuthStatusQueryKey("xai_oauth"),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: managedAuthStatusQueryKey("grokbuild_desktop_account"),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: ["grokbuild-desktop-account", "live"],
+    }),
+    queryClient.invalidateQueries({
+      queryKey: subscriptionKeys.quota("grokbuild"),
+    }),
+  ]);
 }
 
 /**

@@ -36,6 +36,11 @@ vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
     <div data-testid="xai" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/settings/auth/GrokBuildDesktopAccountSection", () => ({
+  GrokBuildDesktopAccountSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="grokbuild-desktop" data-help-side={helpSide} />
+  ),
+}));
 vi.mock("@/components/providers/forms/AgyOAuthSection", () => ({
   AgyOAuthSection: ({ helpSide }: { helpSide?: string }) => (
     <div data-testid="agy" data-help-side={helpSide} />
@@ -181,7 +186,7 @@ describe("AuthCenterPanel scroll target", () => {
 });
 
 const CARD_TEST_ID =
-  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy|qoder)$/;
+  /^(claude|copilot|codex|xai|grokbuild-desktop|kimi|dsh|agy|workbuddy|codebuddy|qoder)$/;
 
 const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
 
@@ -212,6 +217,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "copilot",
       "codex",
       "xai",
+      "grokbuild-desktop",
       "kimi",
       "dsh",
       "agy",
@@ -240,6 +246,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "copilot",
       "codex",
       "xai",
+      "grokbuild-desktop",
       "kimi",
       "dsh",
       "codebuddy",
@@ -271,7 +278,7 @@ describe("AuthCenterPanel card order and visibility", () => {
     ]);
   });
 
-  it("keeps the xAI card visible when Grok Build is shown", () => {
+  it("keeps the xAI and Grok Build Desktop cards visible when Grok Build is shown", () => {
     mocks.settings = {
       visibleApps: {
         claude: false,
@@ -282,6 +289,7 @@ describe("AuthCenterPanel card order and visibility", () => {
     const { rerender } = render(<AuthCenterPanel />);
     expect(cardOrder()).toEqual([
       "xai",
+      "grokbuild-desktop",
       "kimi",
       "dsh",
       "agy",
@@ -291,12 +299,15 @@ describe("AuthCenterPanel card order and visibility", () => {
       "qoder",
     ]);
 
-    // 只保留 Grok Build 一个应用时，xAI 卡仍然可见且只有这一张
+    // 只保留 Grok Build 一个应用时，xAI 与 Grok Build Desktop 卡都可见
     mocks.settings = {
       visibleApps: onlyVisibleApps("grokbuild"),
     };
     rerender(<AuthCenterPanel />);
-    expect(cardHelpSides()).toEqual([["xai", "bottom"]]);
+    expect(cardHelpSides()).toEqual([
+      ["xai", "bottom"],
+      ["grokbuild-desktop", "top"],
+    ]);
   });
 
   it("moves the xAI card to the top when Grok Build is dragged first", () => {
@@ -314,6 +325,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["copilot", "bottom"],
       ["codex", "bottom"],
       ["xai", "bottom"],
+      ["grokbuild-desktop", "bottom"],
       ["kimi", "bottom"],
       ["dsh", "bottom"],
       ["agy", "bottom"],
@@ -362,6 +374,7 @@ describe("AuthCenterPanel card order and visibility", () => {
     expect(cardHelpSides()).toEqual([
       ["copilot", "bottom"],
       ["xai", "bottom"],
+      ["grokbuild-desktop", "bottom"],
       ["codex", "top"],
     ]);
 

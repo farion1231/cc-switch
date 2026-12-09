@@ -37,6 +37,13 @@ const mocks = vi.hoisted(() => ({
     installPath: null as string | null,
     dataDirExists: false,
   })),
+  getGrokBuildDesktopStatus: vi.fn(async () => ({
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+    dataDirExists: false,
+  })),
   probeToolInstallations: vi.fn(),
   listToolInstallations: vi.fn(),
   runToolLifecycleAction: vi.fn(),
@@ -55,6 +62,13 @@ const mocks = vi.hoisted(() => ({
   dragEndHandlers: [] as ((event: DragEndEvent) => void)[],
   desktopStatus: { supported: true, installed: true, configured: true },
   agyDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+    dataDirExists: false,
+  },
+  grokBuildDesktopStatus: {
     supported: true,
     installed: false,
     version: null as string | null,
@@ -943,6 +957,45 @@ describe("AppsPage visibility column", () => {
     );
     await waitFor(() =>
       expect(mocks.getAgyDesktopStatus.mock.calls.length).toBeGreaterThan(
+        callsBefore,
+      ),
+    );
+  });
+
+  it("shows Grok Build under installed when only Grok Build Desktop is detected and refreshes status on check", async () => {
+    vi.resetModules();
+    missing.clear();
+    missing.add("grok");
+    mocks.grokBuildDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "3.33.38",
+      installPath: "D:\\GrokBuild\\Cursor.exe",
+      dataDirExists: true,
+    };
+
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionInstalled")).toContain("grokbuild");
+    const subRow = document.querySelector(
+      '[data-tool-row="grokbuild"] [data-grokbuild-desktop-subrow]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
+    expect(within(subRow).getByText("Grok Build Desktop")).toBeInTheDocument();
+    expect(within(subRow).getByText("3.33.38")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("D:\\GrokBuild\\Cursor.exe"),
+    ).toBeInTheDocument();
+    expect(
+      within(subRow).getByRole("button", { name: "Grok Build Desktop" }),
+    ).toBeInTheDocument();
+
+    const callsBefore = mocks.getGrokBuildDesktopStatus.mock.calls.length;
+    await userEvent.click(
+      screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
+    );
+    await waitFor(() =>
+      expect(mocks.getGrokBuildDesktopStatus.mock.calls.length).toBeGreaterThan(
         callsBefore,
       ),
     );

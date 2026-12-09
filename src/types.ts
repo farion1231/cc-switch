@@ -212,6 +212,8 @@ export interface ProviderMeta {
   codexCopilotApiFormat?: string;
   // 通用认证绑定
   authBinding?: AuthBinding;
+  // Grok Build 官方卡可选联动的 Grok Build Desktop 账号 ID
+  grokDesktopAccountId?: string;
   // Claude 认证字段名
   apiKeyField?: ClaudeApiKeyField;
   // 是否将 base_url 视为完整 API 端点（代理直接使用此 URL，不拼接路径）

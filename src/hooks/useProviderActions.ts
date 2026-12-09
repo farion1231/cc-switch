@@ -264,6 +264,7 @@ export function useProviderActions(
         // Surface switch warnings by code — a generic "backfill failed"
         // message for an auth-cleanup warning would point the user at the
         // wrong problem entirely.
+        let hasGrokDesktopWarning = false;
         if (result?.warnings?.length) {
           const coded = [
             {
@@ -280,9 +281,29 @@ export function useProviderActions(
                   "切换成功，但未能删除另一个 OMO 变体（OMO / OMO Slim）的配置文件，OpenCode 可能同时加载两者；请在 OpenCode 配置目录中手动删除它",
               }),
             },
+            {
+              code: "grokbuild_desktop_running",
+              message: t("notifications.grokBuildDesktopRunning", {
+                defaultValue:
+                  "已切换 Grok CLI，但 Grok Build 桌面端正在运行，请手动关闭桌面端后重新切换以同步桌面端。",
+              }),
+            },
+            {
+              code: "grokbuild_desktop_sync_failed",
+              message: t("notifications.grokBuildDesktopSyncFailed", {
+                defaultValue:
+                  "已切换 Grok CLI，但同步 Grok Build 桌面端失败，请检查桌面端状态后重试。",
+              }),
+            },
           ];
           for (const { code, message } of coded) {
             if (result.warnings.some((warning) => warning.startsWith(code))) {
+              if (
+                code === "grokbuild_desktop_running" ||
+                code === "grokbuild_desktop_sync_failed"
+              ) {
+                hasGrokDesktopWarning = true;
+              }
               toast.warning(message, { duration: 6000 });
             }
           }
@@ -305,8 +326,8 @@ export function useProviderActions(
           ? codexHistorySplitToastExtras(result.codexHistorySplit, t)
           : undefined;
 
-        // 若已弹过 proxyRequired 警告则不再弹 success
-        if (!proxyRequiredReason) {
+        // 若已弹过 proxyRequired 警告或 Grok Desktop 同步警告，则不再弹冲突的「切换成功」提示
+        if (!proxyRequiredReason && !hasGrokDesktopWarning) {
           let messageKey = "notifications.switchSuccess";
           let defaultMessage = "切换成功！";
           if (activeApp === "codex") {

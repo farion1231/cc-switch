@@ -911,7 +911,30 @@ impl SkillService {
             let app_dir = Self::get_app_skills_dir(&app)?;
             Self::ensure_distinct_skill_roots(ssot_dir, &app_dir, &app)?;
         }
+        Self::ensure_distinct_skill_roots(
+            ssot_dir,
+            &crate::grok_desktop::cursor_skills_dir(),
+            &AppType::GrokBuild,
+        )?;
         Ok(())
+    }
+
+    /// Returns `~/.cursor/skills` as a secondary mirror root for `AppType::GrokBuild`
+    /// when Grok Build Desktop data exists locally and the path does not alias `ssot_dir`
+    /// or the primary Grok Build skills directory. Never touches `~/.cursor/skills-cursor`.
+    pub(super) fn grokbuild_desktop_skills_dir(
+        ssot_dir: &Path,
+        primary_dir: &Path,
+    ) -> Option<PathBuf> {
+        if !crate::grok_desktop::is_desktop_detected() {
+            return None;
+        }
+        let desktop_dir = crate::grok_desktop::cursor_skills_dir();
+        if Self::paths_alias(ssot_dir, &desktop_dir) || Self::paths_alias(primary_dir, &desktop_dir)
+        {
+            return None;
+        }
+        Some(desktop_dir)
     }
 
     // ========== 统一管理方法 ==========
@@ -1670,6 +1693,12 @@ impl SkillService {
         let mut scan_sources: Vec<(PathBuf, String)> = Vec::new();
         for app in AppType::all() {
             if let Ok(d) = Self::get_app_skills_dir(&app) {
+                if app == AppType::GrokBuild && crate::grok_desktop::is_desktop_detected() {
+                    let desktop_dir = crate::grok_desktop::cursor_skills_dir();
+                    if !Self::paths_alias(&d, &desktop_dir) {
+                        scan_sources.push((desktop_dir, app.as_str().to_string()));
+                    }
+                }
                 scan_sources.push((d, app.as_str().to_string()));
             }
         }
@@ -1705,7 +1734,11 @@ impl SkillService {
 
                 unmanaged
                     .entry(dir_name.clone())
-                    .and_modify(|s| s.found_in.push(label.clone()))
+                    .and_modify(|s| {
+                        if !s.found_in.contains(label) {
+                            s.found_in.push(label.clone());
+                        }
+                    })
                     .or_insert(UnmanagedSkill {
                         directory: dir_name,
                         name,
@@ -1744,6 +1777,12 @@ impl SkillService {
         let mut search_sources: Vec<(PathBuf, String)> = Vec::new();
         for app in AppType::all() {
             if let Ok(d) = Self::get_app_skills_dir(&app) {
+                if app == AppType::GrokBuild && crate::grok_desktop::is_desktop_detected() {
+                    let desktop_dir = crate::grok_desktop::cursor_skills_dir();
+                    if !Self::paths_alias(&d, &desktop_dir) {
+                        search_sources.push((desktop_dir, app.as_str().to_string()));
+                    }
+                }
                 search_sources.push((d, app.as_str().to_string()));
             }
         }
@@ -2077,12 +2116,21 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
     }
 
     // 扫描各应用目录
+    let mut scan_targets: Vec<(AppType, PathBuf)> = Vec::new();
     for app in AppType::all() {
-        let app_dir = match SkillService::get_app_skills_dir(&app) {
-            Ok(d) => d,
-            Err(_) => continue,
+        let Ok(app_dir) = SkillService::get_app_skills_dir(&app) else {
+            continue;
         };
+        if app == AppType::GrokBuild && crate::grok_desktop::is_desktop_detected() {
+            let desktop_dir = crate::grok_desktop::cursor_skills_dir();
+            if !SkillService::paths_alias(&app_dir, &desktop_dir) {
+                scan_targets.push((AppType::GrokBuild, desktop_dir));
+            }
+        }
+        scan_targets.push((app, app_dir));
+    }
 
+    for (app, app_dir) in scan_targets {
         let entries = match fs::read_dir(&app_dir) {
             Ok(e) => e,
             Err(_) => continue,

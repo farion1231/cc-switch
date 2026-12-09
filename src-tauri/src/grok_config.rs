@@ -32,6 +32,17 @@ pub fn get_grok_config_path() -> PathBuf {
     get_grok_config_dir().join("config.toml")
 }
 
+/// Grok Build 配置状态：CLI `config.toml` 或 Desktop 数据目录任一存在即视为已配置。
+pub fn config_status() -> crate::config::ConfigStatus {
+    let dir = get_grok_config_dir();
+    let exists =
+        get_grok_config_path().exists() || crate::grok_desktop::grok_build_desktop_dir().is_dir();
+    crate::config::ConfigStatus {
+        exists,
+        path: dir.to_string_lossy().into_owned(),
+    }
+}
+
 fn required_non_empty_string<'a>(
     table: &'a toml::value::Table,
     key: &str,
@@ -450,5 +461,43 @@ context_window = 500000
         assert!(!config.contains("mcp_servers"));
         assert!(config.contains("model = \"grok-4.5\""));
         validate_config_toml(config).expect("stripped config remains valid");
+    }
+
+    #[test]
+    #[serial]
+    fn config_status_detects_desktop_data_without_cli_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let grok_dir = dir.path().join("grok");
+        let cursor_user_data = dir.path().join("cursor-user-data");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set(
+                crate::grok_desktop::DESKTOP_USER_DATA_DIR_ENV,
+                &cursor_user_data,
+            );
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.grok_config_dir = Some(grok_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        let empty_status = config_status();
+        assert!(!empty_status.exists);
+        assert_eq!(empty_status.path, grok_dir.to_string_lossy());
+
+        fs::create_dir_all(grok_dir.join("build-desktop")).unwrap();
+        assert!(config_status().exists);
+
+        fs::remove_dir_all(grok_dir.join("build-desktop")).unwrap();
+        assert!(!config_status().exists);
+
+        let state_db = cursor_user_data
+            .join("User")
+            .join("globalStorage")
+            .join("state.vscdb");
+        fs::create_dir_all(state_db.parent().unwrap()).unwrap();
+        fs::write(&state_db, b"").unwrap();
+        assert!(!config_status().exists);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

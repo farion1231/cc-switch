@@ -481,6 +481,9 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["agy-desktop-status"]);
           invalidateSkillsAndSessions = true;
         }
+        if (dirChanged("grokConfigDir")) {
+          invalidate(["grokbuild-desktop-status"]);
+        }
         if (dirChanged("copilotConfigDir")) {
           invalidate(["providers", "copilot"]);
           invalidate(["copilot", "cli-signed-in-account"]);

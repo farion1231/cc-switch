@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { CopilotAuthSection } from "@/components/providers/forms/CopilotAuthSection";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
 import { XaiOAuthSection } from "@/components/providers/forms/XaiOAuthSection";
+import { GrokBuildDesktopAccountSection } from "@/components/settings/auth/GrokBuildDesktopAccountSection";
 import { AgyOAuthSection } from "@/components/providers/forms/AgyOAuthSection";
 import { ClaudeOfficialSection } from "@/components/providers/forms/ClaudeOfficialSection";
 import { CodebuddyAccountSection } from "@/components/providers/forms/CodebuddyAccountSection";
@@ -102,6 +103,13 @@ const AUTH_CARDS: readonly AuthCard[] = [
     target: "xai_oauth",
     apps: ["grokbuild", "claude", "claude-desktop", "codex"],
     render: (helpSide) => <XaiOAuthSection mode="manage" helpSide={helpSide} />,
+  },
+  {
+    target: "grokbuild_desktop_account",
+    apps: ["grokbuild"],
+    render: (helpSide) => (
+      <GrokBuildDesktopAccountSection helpSide={helpSide} />
+    ),
   },
   {
     target: "kimi_oauth",

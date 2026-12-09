@@ -19,6 +19,7 @@ export interface AppsPageMocks {
   getConfigStatus: Mock;
   isDesktopAppInstalled: Mock;
   getAgyDesktopStatus: Mock;
+  getGrokBuildDesktopStatus: Mock;
   probeToolInstallations: Mock;
   listToolInstallations: Mock;
   runToolLifecycleAction: Mock;
@@ -38,6 +39,13 @@ export interface AppsPageMocks {
     configured: boolean;
   };
   agyDesktopStatus: {
+    supported: boolean;
+    installed: boolean;
+    version: string | null;
+    installPath: string | null;
+    dataDirExists: boolean;
+  };
+  grokBuildDesktopStatus: {
     supported: boolean;
     installed: boolean;
     version: string | null;
@@ -209,6 +217,13 @@ export function resetAppsPageMocks(
     installPath: null,
     dataDirExists: false,
   };
+  mocks.grokBuildDesktopStatus = {
+    supported: true,
+    installed: false,
+    version: null,
+    installPath: null,
+    dataDirExists: false,
+  };
   mocks.getConfigStatus.mockReset().mockResolvedValue({
     exists: true,
     path: "/home/me/.workbuddy",
@@ -217,6 +232,9 @@ export function resetAppsPageMocks(
   mocks.getAgyDesktopStatus
     .mockReset()
     .mockImplementation(async () => mocks.agyDesktopStatus);
+  mocks.getGrokBuildDesktopStatus
+    .mockReset()
+    .mockImplementation(async () => mocks.grokBuildDesktopStatus);
   mocks.updateSettings.mockReset();
   mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
   mocks.copyText.mockReset().mockResolvedValue(undefined);

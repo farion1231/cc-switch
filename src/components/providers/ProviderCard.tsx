@@ -19,7 +19,10 @@ import CodexOauthQuotaFooter from "@/components/CodexOauthQuotaFooter";
 import XaiOauthQuotaFooter from "@/components/XaiOauthQuotaFooter";
 import AgyAccountQuotaFooter from "@/components/AgyAccountQuotaFooter";
 import { ClaudeBoundAccountLine } from "@/components/providers/forms/ClaudeOfficialSection";
-import { GrokBoundAccountLine } from "@/components/providers/forms/GrokOfficialAccount";
+import {
+  GrokBoundAccountLine,
+  GrokDesktopBoundAccountLine,
+} from "@/components/providers/forms/GrokOfficialAccount";
 import ClaudeAccountQuotaFooter from "@/components/ClaudeAccountQuotaFooter";
 import { claudePlanLabel } from "@/lib/claudePlan";
 import {
@@ -288,6 +291,10 @@ export function ProviderCard({
           provider.meta,
           PROVIDER_TYPES.XAI_OAUTH,
         )?.trim() || null
+      : null;
+  const grokDesktopAccountId =
+    appId === "grokbuild" && isOfficial
+      ? provider.meta?.grokDesktopAccountId?.trim() || null
       : null;
   // Antigravity 官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度（同托盘）
   const agyOfficialDefaultsOn =
@@ -601,6 +608,13 @@ export function ProviderCard({
               providerName={provider.name}
               note={manualNote}
               plan={subtitlePlan}
+              desktopAccountId={grokDesktopAccountId}
+            />
+          ) : grokDesktopAccountId ? (
+            <GrokDesktopBoundAccountLine
+              accountId={grokDesktopAccountId}
+              providerName={provider.name}
+              note={manualNote}
             />
           ) : claudeBoundAccountId ? (
             <ClaudeBoundAccountLine

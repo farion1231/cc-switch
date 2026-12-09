@@ -1786,4 +1786,48 @@ describe("PluginsPage", () => {
 
     await act(async () => installPending.resolve({ changed: true }));
   });
+
+  it("allows uninstalling non-toggleable Grok Build Desktop local plugins without showing Update", async () => {
+    const desktopLocal = plugin({
+      id: "desktop-local:my-local",
+      name: "my-local",
+      marketplace: "desktop-local",
+      scope: null,
+      manageable: false,
+      removable: true,
+      installable: false,
+    });
+    m.listInstalled.mockResolvedValue([desktopLocal]);
+    m.listCatalog.mockResolvedValue([]);
+    m.uninstall.mockResolvedValue({ changed: true });
+
+    renderPage({ initialApp: "grokbuild" });
+
+    const list = await screen.findByTestId("plugins-installed");
+    expect(await enableSwitch()).toBeDisabled();
+
+    const moreBtn = within(list).getByRole("button", {
+      name: "pluginsPage.moreActions",
+    });
+    expect(moreBtn).toBeEnabled();
+
+    await userEvent.click(moreBtn);
+    expect(
+      screen.queryByRole("menuitem", { name: "pluginsPage.update" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "pluginsPage.uninstall" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "pluginsPage.uninstall" }),
+    );
+
+    await waitFor(() =>
+      expect(m.uninstall).toHaveBeenCalledWith(
+        "grokbuild",
+        "desktop-local:my-local",
+      ),
+    );
+  });
 });

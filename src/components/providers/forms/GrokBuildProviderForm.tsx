@@ -56,7 +56,10 @@ import { resolveProviderIcon } from "@/utils/providerIcon";
 import { useDraftEditorProjection } from "./hooks/useDraftEditorProjection";
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { resolveManagedAccountId } from "@/lib/authBinding";
-import { GrokAccountSelect } from "./GrokOfficialAccount";
+import {
+  GrokAccountSelect,
+  GrokDesktopAccountSelect,
+} from "./GrokOfficialAccount";
 
 type GrokBuildProviderFormProps = Omit<ProviderFormProps, "appId">;
 
@@ -106,6 +109,10 @@ export function GrokBuildProviderForm({
   const [selectedXaiAccountId, setSelectedXaiAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
+  // 官方卡可选联动的 Grok Build Desktop 账号（null = 不联动桌面端）
+  const [selectedDesktopAccountId, setSelectedDesktopAccountId] = useState<
+    string | null
+  >(() => initialData?.meta?.grokDesktopAccountId ?? null);
   const [isPartner, setIsPartner] = useState(
     initialData?.meta?.isPartner ?? false,
   );
@@ -343,18 +350,30 @@ export function GrokBuildProviderForm({
     // 也不重建 config —— 新增走 ensure seed，编辑只允许改名称/图标等元信息。
     if (category === "official") {
       // 绑了账号的卡：切过来时 Grok CLI 的登录换成这个号；不绑就跟随 Grok CLI 自己的登录
-      const officialMeta: ProviderMeta | undefined = selectedXaiAccountId
-        ? {
-            ...(initialData?.meta ?? {}),
-            authBinding: {
-              source: "managed_account",
-              authProvider: "xai_oauth",
-              accountId: selectedXaiAccountId,
-            },
-          }
-        : initialData?.meta?.authBinding
-          ? { ...initialData.meta, authBinding: undefined }
-          : initialData?.meta;
+      const baseMetaRecord: Record<string, unknown> = {
+        ...(initialData?.meta ?? {}),
+      };
+      delete baseMetaRecord.grokDesktopByokSync;
+      delete baseMetaRecord.grokDesktopByok;
+      const baseMeta: ProviderMeta = {
+        ...(baseMetaRecord as ProviderMeta),
+        ...(selectedXaiAccountId
+          ? {
+              authBinding: {
+                source: "managed_account" as const,
+                authProvider: "xai_oauth" as const,
+                accountId: selectedXaiAccountId,
+              },
+            }
+          : { authBinding: undefined }),
+        grokDesktopAccountId: selectedDesktopAccountId ?? undefined,
+      };
+      const hasMetaValues = Object.values(baseMeta).some(
+        (v) => v !== undefined,
+      );
+      const officialMeta: ProviderMeta | undefined = hasMetaValues
+        ? baseMeta
+        : undefined;
       await onSubmit({
         ...values,
         name,
@@ -437,10 +456,14 @@ export function GrokBuildProviderForm({
       ]),
     );
     const parsedMaxOutputTokens = Number.parseInt(maxOutputTokens, 10);
-    const initialMeta = { ...(initialData?.meta ?? {}) };
+    const initialMeta: Record<string, unknown> = {
+      ...(initialData?.meta ?? {}),
+    };
     delete initialMeta.custom_endpoints;
+    delete initialMeta.grokDesktopByokSync;
+    delete initialMeta.grokDesktopByok;
     const meta: ProviderMeta = {
-      ...initialMeta,
+      ...(initialMeta as ProviderMeta),
       apiFormat,
       apiKeyField: anthropicAuthField,
       isFullUrl,
@@ -498,31 +521,57 @@ export function GrokBuildProviderForm({
         <BasicFormFields form={form} />
 
         {category === "official" && (
-          <GrokAccountSelect
-            value={selectedXaiAccountId}
-            onChange={(accountId, account) => {
-              setSelectedXaiAccountId(accountId);
-              // 新增时名字还是预设名：带上账号，几张官方卡一眼能分清
-              if (!initialData) {
-                const current = form.getValues("name").trim();
-                const presetName = grokBuildOfficialPreset.name;
-                if (
-                  current === presetName ||
-                  current.startsWith(`${presetName} (`)
-                ) {
-                  form.setValue(
-                    "name",
-                    account ? `${presetName} (${account.login})` : presetName,
-                  );
+          <div className="space-y-4">
+            <GrokAccountSelect
+              value={selectedXaiAccountId}
+              onChange={(accountId, account) => {
+                setSelectedXaiAccountId(accountId);
+                // 新增时名字还是预设名：带上账号，几张官方卡一眼能分清
+                if (!initialData) {
+                  const current = form.getValues("name").trim();
+                  const presetName = grokBuildOfficialPreset.name;
+                  if (
+                    current === presetName ||
+                    current.startsWith(`${presetName} (`)
+                  ) {
+                    form.setValue(
+                      "name",
+                      account ? `${presetName} (${account.login})` : presetName,
+                    );
+                  }
                 }
+              }}
+              onManageAccounts={
+                onManageAuthAccounts
+                  ? () => onManageAuthAccounts("xai_oauth")
+                  : undefined
               }
-            }}
-            onManageAccounts={
-              onManageAuthAccounts
-                ? () => onManageAuthAccounts("xai_oauth")
-                : undefined
-            }
-          />
+            />
+            <GrokDesktopAccountSelect
+              value={selectedDesktopAccountId}
+              onChange={(accountId, account) => {
+                setSelectedDesktopAccountId(accountId);
+                if (!initialData && !selectedXaiAccountId) {
+                  const current = form.getValues("name").trim();
+                  const presetName = grokBuildOfficialPreset.name;
+                  if (
+                    current === presetName ||
+                    current.startsWith(`${presetName} (`)
+                  ) {
+                    form.setValue(
+                      "name",
+                      account ? `${presetName} (${account.login})` : presetName,
+                    );
+                  }
+                }
+              }}
+              onManageAccounts={
+                onManageAuthAccounts
+                  ? () => onManageAuthAccounts("grokbuild_desktop_account")
+                  : undefined
+              }
+            />
+          </div>
         )}
 
         {category !== "official" && (

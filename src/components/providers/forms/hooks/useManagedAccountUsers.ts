@@ -18,6 +18,7 @@ const AUTH_PROVIDER_APPS: Record<
   codex_oauth: ["codex", "claude", "claude-desktop"],
   xai_oauth: ["grokbuild", "claude", "claude-desktop", "codex"],
   agy_oauth: ["agy"],
+  grokbuild_desktop_account: ["grokbuild"],
   workbuddy_account: ["workbuddy"],
   codebuddy_oauth: ["codebuddy"],
 };

@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   getConfigStatus: vi.fn(),
   isDesktopAppInstalled: vi.fn(),
   getAgyDesktopStatus: vi.fn(async () => ({ installed: false })),
+  getGrokBuildDesktopStatus: vi.fn(async () => ({ installed: false })),
 }));
 vi.mock("@/lib/api", () => ({ settingsApi: api }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
@@ -63,4 +64,20 @@ describe("desktop application display order", () => {
       });
     },
   );
+
+  it("marks grokbuild as installed when only Grok Build Desktop is detected", async () => {
+    api.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+    api.isDesktopAppInstalled.mockResolvedValue(false);
+    api.getGrokBuildDesktopStatus.mockResolvedValueOnce({ installed: true });
+    const client = createTestQueryClient();
+    const view = renderHook(() => useAppDisplayOrder(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(view.result.current.hasInstalledGrouping).toBe(true);
+      expect(view.result.current.installedApps).toEqual(["grokbuild"]);
+    });
+  });
 });

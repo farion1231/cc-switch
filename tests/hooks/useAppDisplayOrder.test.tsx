@@ -17,6 +17,10 @@ vi.mock("@/lib/api", () => ({
     getConfigStatus: async () => ({ exists: false, path: "" }),
     isDesktopAppInstalled: async () => false,
     getAgyDesktopStatus: async () => ({ supported: false, installed: false }),
+    getGrokBuildDesktopStatus: async () => ({
+      supported: false,
+      installed: false,
+    }),
   },
 }));
 vi.mock("@/lib/api/providers", () => ({

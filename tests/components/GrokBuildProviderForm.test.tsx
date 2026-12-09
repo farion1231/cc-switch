@@ -392,4 +392,102 @@ context_window = 500000
       screen.getByText("不要超过模型或网关的真实输出上限，否则会返回 400。"),
     ).toBeInTheDocument();
   });
+
+  it("preserves and submits grokDesktopAccountId on official cards", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        providerId="grokbuild-official"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Grok Official",
+          category: "official",
+          settingsConfig: { config: "" },
+          meta: {
+            grokDesktopAccountId: "grok|user_desktop_1",
+          },
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByLabelText("联动 Grok Build Desktop 账号"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presetCategory: "official",
+        meta: expect.objectContaining({
+          grokDesktopAccountId: "grok|user_desktop_1",
+        }),
+      }),
+    );
+  });
+
+  it("does not render standalone Desktop BYOK controls on custom or official cards and omits BYOK meta on submit", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const { container, unmount } = render(
+      <GrokBuildProviderForm
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("switch", {
+        name: "同步 Grok Build Desktop BYOK 配置",
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("switch", {
+        name: /自定义多厂商 BYOK/,
+      }),
+    ).toBeNull();
+
+    const nameInput =
+      container.querySelector<HTMLInputElement>('input[name="name"]')!;
+    const baseUrlInput =
+      container.querySelector<HTMLInputElement>("#codexBaseUrl")!;
+    fireEvent.change(nameInput, { target: { value: "Unified OpenAI Relay" } });
+    fireEvent.change(baseUrlInput, {
+      target: { value: "https://relay.example.com/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "secret-key" },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const submitted = onSubmit.mock.calls[0][0];
+    expect(submitted.name).toBe("Unified OpenAI Relay");
+    expect(submitted.meta).not.toHaveProperty("grokDesktopByokSync");
+    expect(submitted.meta).not.toHaveProperty("grokDesktopByok");
+
+    unmount();
+
+    render(
+      <GrokBuildProviderForm
+        providerId="grokbuild-official"
+        submitLabel="Save"
+        onSubmit={() => {}}
+        onCancel={() => {}}
+        initialData={{
+          name: "Grok Official",
+          category: "official",
+          settingsConfig: { config: "" },
+        }}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("switch", {
+        name: "同步 Grok Build Desktop BYOK 配置",
+      }),
+    ).toBeNull();
+  });
 });

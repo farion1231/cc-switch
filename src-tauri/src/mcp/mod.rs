@@ -30,7 +30,8 @@ pub use claude::{import_from_claude, remove_server_from_claude, sync_single_serv
 pub use codex::{import_from_codex, remove_server_from_codex, sync_single_server_to_codex};
 pub use gemini::{import_from_gemini, remove_server_from_gemini, sync_single_server_to_gemini};
 pub use grokbuild::{
-    import_from_grokbuild, remove_server_from_grokbuild, sync_single_server_to_grokbuild,
+    import_from_grokbuild, remove_server_from_grokbuild, remove_server_from_grokbuild_cli_only,
+    sync_single_server_to_grokbuild,
 };
 pub use hermes::{import_from_hermes, remove_server_from_hermes, sync_single_server_to_hermes};
 pub use omp::{remove_server_from_omp, sync_single_server_to_omp};
