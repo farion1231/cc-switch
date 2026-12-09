@@ -639,6 +639,35 @@ describe("Codex membership validity", () => {
     },
   );
 
+  it.each([
+    ["free", null],
+    ["Free", "invalid"],
+  ])(
+    "hides the membership line for a free plan without an expiry date (%s, %s)",
+    (planType, activeUntil) => {
+      renderQuota(baseTiers, true, {
+        tool: "codex_oauth",
+        planName: "Free",
+        membership: { planType, activeUntil },
+      });
+      expect(
+        screen.queryByText(/订阅有效至|订阅已于|订阅到期时间/),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText(sentence("5 小时剩余 88%"))).toBeInTheDocument();
+    },
+  );
+
+  it("keeps the line for a free plan that has an expiry date", () => {
+    renderQuota(baseTiers, true, {
+      tool: "codex_oauth",
+      planName: "Free",
+      membership: { planType: "free", activeUntil: "2026-10-29T12:00:00Z" },
+    });
+    expect(screen.getByText(/Free · 订阅有效至/)).toHaveTextContent(
+      "2026/10/29",
+    );
+  });
+
   it("shows membership even when no usage window is returned", () => {
     renderQuota([], true, {
       tool: "codex_oauth",

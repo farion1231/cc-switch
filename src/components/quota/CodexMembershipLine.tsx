@@ -3,13 +3,28 @@ import type { SubscriptionQuota } from "@/types/subscription";
 import { cn } from "@/lib/utils";
 import { useNow } from "./QuotaLines";
 
+/** Whether the membership line has anything to show for this quota. */
+export function hasCodexMembershipLine(quota: SubscriptionQuota): boolean {
+  if (quota.tool !== "codex" && quota.tool !== "codex_oauth") return false;
+  const membership = quota.membership;
+  if (!membership) return false;
+  if (
+    membership.activeUntil &&
+    Number.isFinite(Date.parse(membership.activeUntil))
+  )
+    return true;
+  // A free plan has no expiry to report, so "expiry unavailable" would be noise.
+  const plan =
+    quota.planName?.trim() || membership.planType?.trim() || "ChatGPT";
+  return plan.toLowerCase() !== "free";
+}
+
 /** Membership validity has its own line, separate from usage reset countdowns. */
 export function CodexMembershipLine({ quota }: { quota: SubscriptionQuota }) {
   const { t, i18n } = useTranslation();
   const now = useNow(Boolean(quota.membership?.activeUntil));
-  if (quota.tool !== "codex" && quota.tool !== "codex_oauth") return null;
-  if (!quota.membership) return null;
-  const { planType, activeUntil } = quota.membership;
+  if (!hasCodexMembershipLine(quota)) return null;
+  const { planType, activeUntil } = quota.membership!;
   const at = activeUntil ? Date.parse(activeUntil) : NaN;
   const hasDate = Number.isFinite(at);
   const expired = hasDate && at <= now;

@@ -1,5 +1,8 @@
 import React from "react";
-import { CodexMembershipLine } from "@/components/quota/CodexMembershipLine";
+import {
+  CodexMembershipLine,
+  hasCodexMembershipLine,
+} from "@/components/quota/CodexMembershipLine";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { AppId } from "@/lib/api";
@@ -385,7 +388,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
 
   const rows = quotaRows(t, quota, i18n.language, { inline, display });
   const withMembership = (content: React.ReactNode) =>
-    quota.membership ? (
+    hasCodexMembershipLine(quota) ? (
       <div className={inline ? "flex flex-col items-end gap-0.5" : undefined}>
         <CodexMembershipLine quota={quota} />
         {content}
