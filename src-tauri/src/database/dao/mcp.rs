@@ -2,15 +2,29 @@
 //!
 //! 提供 MCP 服务器的 CRUD 操作。
 
-use super::{Rows, UnreadableEntry};
+use super::{flag_column_list, mcp_flag_columns, placeholders, Rows, UnreadableEntry};
 use crate::app_config::{AppType, McpApps, McpServer};
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use indexmap::IndexMap;
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, params_from_iter, OptionalExtension, Row, ToSql};
+use std::sync::OnceLock;
 
-const MCP_SERVER_SELECT: &str =
-    "SELECT id, name, server_config, description, homepage, docs, tags, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, enabled_qoder FROM mcp_servers";
+/// 开关列之前的固定列；[`row_to_mcp_server`] 按这个顺序取下标（`read_row` 也要求 id、name 在最前）。
+const MCP_SERVER_BASE_COLUMNS: &str = "id, name, server_config, description, homepage, docs, tags";
+
+const MCP_SERVER_BASE_COLUMN_COUNT: usize = 7;
+
+/// `SELECT <固定列>, <开关列…> FROM mcp_servers`，开关列由 [`mcp_flag_columns`] 生成。
+fn mcp_server_select() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "SELECT {MCP_SERVER_BASE_COLUMNS}, {} FROM mcp_servers",
+            flag_column_list(mcp_flag_columns())
+        )
+    })
+}
 
 fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
     let id: String = row.get(0)?;
@@ -18,16 +32,16 @@ fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
     let description: Option<String> = row.get(3)?;
     let homepage: Option<String> = row.get(4)?;
     let docs: Option<String> = row.get(5)?;
-    let enabled_claude: bool = row.get(7)?;
-    let enabled_codex: bool = row.get(8)?;
-    let enabled_gemini: bool = row.get(9)?;
-    let enabled_grokbuild: bool = row.get(10)?;
-    let enabled_opencode: bool = row.get(11)?;
-    let enabled_hermes: bool = row.get(12)?;
 
     let entry = format!("MCP 服务器 {id}");
     let server = super::json_column(row, 2, &entry)?;
     let tags = super::json_column(row, 6, &entry)?;
+
+    // 开关列紧跟在固定列后面，顺序与 SELECT 一样都来自 `mcp_flag_columns`，按下标读即可（按列名查约慢 8 倍）
+    let mut apps = McpApps::default();
+    for (i, (app, _)) in mcp_flag_columns().iter().enumerate() {
+        apps.set_enabled_for(app, row.get::<_, bool>(MCP_SERVER_BASE_COLUMN_COUNT + i)?);
+    }
 
     Ok((
         id.clone(),
@@ -35,25 +49,7 @@ fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
             id,
             name,
             server,
-            apps: McpApps {
-                claude: enabled_claude,
-                codex: enabled_codex,
-                gemini: enabled_gemini,
-                grokbuild: enabled_grokbuild,
-                opencode: enabled_opencode,
-                hermes: enabled_hermes,
-                mcode: row.get(13)?,
-                pi: row.get(14)?,
-                agy: row.get(15)?,
-                kimi: row.get(16)?,
-                omp: row.get(17)?,
-                dsh: row.get(18)?,
-                copilot: row.get(19)?,
-                workbuddy: row.get(20)?,
-                codebuddy: row.get(21)?,
-                zcode: row.get(22)?,
-                qoder: row.get(23)?,
-            },
+            apps,
             description,
             homepage,
             docs,
@@ -62,28 +58,12 @@ fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
     ))
 }
 
-/// 应用对应的 `enabled_*` 列；Claude Desktop、OpenClaw 在库里没有 MCP 标志。
+/// 应用对应的 `enabled_*` 列；不管 MCP 的应用（Claude Desktop、OpenClaw）在库里没有这一列。
 fn mcp_flag_column(app: &AppType) -> Option<&'static str> {
-    match app {
-        AppType::Claude => Some("enabled_claude"),
-        AppType::Codex => Some("enabled_codex"),
-        AppType::Gemini => Some("enabled_gemini"),
-        AppType::GrokBuild => Some("enabled_grokbuild"),
-        AppType::OpenCode => Some("enabled_opencode"),
-        AppType::Hermes => Some("enabled_hermes"),
-        AppType::Mcode => Some("enabled_mcode"),
-        AppType::Kimi => Some("enabled_kimi"),
-        AppType::Dsh => Some("enabled_dsh"),
-        AppType::Copilot => Some("enabled_copilot"),
-        AppType::WorkBuddy => Some("enabled_workbuddy"),
-        AppType::Pi => Some("enabled_pi"),
-        AppType::Omp => Some("enabled_omp"),
-        AppType::Agy => Some("enabled_agy"),
-        AppType::Codebuddy => Some("enabled_codebuddy"),
-        AppType::ZCode => Some("enabled_zcode"),
-        AppType::Qoder => Some("enabled_qoder"),
-        AppType::ClaudeDesktop | AppType::OpenClaw => None,
-    }
+    mcp_flag_columns()
+        .iter()
+        .find(|(candidate, _)| candidate == app)
+        .map(|(_, column)| column.as_str())
 }
 
 impl Database {
@@ -97,7 +77,10 @@ impl Database {
     pub fn get_mcp_server_rows(&self) -> Result<Rows<McpServer>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
-            .prepare(&format!("{MCP_SERVER_SELECT} ORDER BY name ASC, id ASC"))
+            .prepare(&format!(
+                "{} ORDER BY name ASC, id ASC",
+                mcp_server_select()
+            ))
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         let server_iter = stmt
@@ -124,7 +107,7 @@ impl Database {
         let conn = lock_conn!(self.conn);
         let result = conn
             .query_row(
-                &format!("{MCP_SERVER_SELECT} WHERE id = ?1"),
+                &format!("{} WHERE id = ?1", mcp_server_select()),
                 params![id],
                 |row| super::read_row(row, row_to_mcp_server),
             )
@@ -139,7 +122,7 @@ impl Database {
             return Ok(Vec::new());
         };
         let conn = lock_conn!(self.conn);
-        // `column` comes exclusively from the fixed allow-list in `mcp_flag_column`.
+        // `column` 只来自 `mcp_flag_columns`，由应用 ID 拼成，见 `app_flag_column`。
         let mut stmt = conn
             .prepare(&format!("SELECT id FROM mcp_servers WHERE {column} <> 0"))
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -167,7 +150,7 @@ impl Database {
             .transaction()
             .map_err(|e| AppError::Database(e.to_string()))?;
         if let Some(column) = mcp_flag_column(app) {
-            // `column` comes exclusively from the fixed allow-list above.
+            // `column` 只来自 `mcp_flag_columns`，由应用 ID 拼成，见 `app_flag_column`。
             let sql = format!("UPDATE mcp_servers SET {column} = ?1 WHERE id = ?2");
             let affected = conn
                 .execute(&sql, params![enabled, id])
@@ -179,7 +162,7 @@ impl Database {
 
         let server = conn
             .query_row(
-                &format!("{MCP_SERVER_SELECT} WHERE id = ?1"),
+                &format!("{} WHERE id = ?1", mcp_server_select()),
                 params![id],
                 |row| row_to_mcp_server(row).map(|(_, server)| server),
             )
@@ -192,43 +175,39 @@ impl Database {
 
     /// 保存 MCP 服务器
     pub fn save_mcp_server(&self, server: &McpServer) -> Result<(), AppError> {
+        static SQL: OnceLock<String> = OnceLock::new();
+        let sql = SQL.get_or_init(|| {
+            let columns = mcp_flag_columns();
+            format!(
+                "INSERT OR REPLACE INTO mcp_servers ({MCP_SERVER_BASE_COLUMNS}, {}) VALUES ({})",
+                flag_column_list(columns),
+                placeholders(MCP_SERVER_BASE_COLUMN_COUNT + columns.len())
+            )
+        });
+
+        let server_config = serde_json::to_string(&server.server)
+            .map_err(|e| AppError::Database(format!("Failed to serialize server config: {e}")))?;
+        let tags = serde_json::to_string(&server.tags)
+            .map_err(|e| AppError::Database(format!("Failed to serialize tags: {e}")))?;
+        let flags: Vec<bool> = mcp_flag_columns()
+            .iter()
+            .map(|(app, _)| server.apps.is_enabled_for(app))
+            .collect();
+
+        let mut values: Vec<&dyn ToSql> = vec![
+            &server.id,
+            &server.name,
+            &server_config,
+            &server.description,
+            &server.homepage,
+            &server.docs,
+            &tags,
+        ];
+        values.extend(flags.iter().map(|flag| flag as &dyn ToSql));
+
         let conn = lock_conn!(self.conn);
-        conn.execute(
-            "INSERT OR REPLACE INTO mcp_servers (
-                id, name, server_config, description, homepage, docs, tags,
-                enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, enabled_qoder
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
-            params![
-                server.id,
-                server.name,
-                serde_json::to_string(&server.server).map_err(|e| AppError::Database(format!(
-                    "Failed to serialize server config: {e}"
-                )))?,
-                server.description,
-                server.homepage,
-                server.docs,
-                serde_json::to_string(&server.tags)
-                    .map_err(|e| AppError::Database(format!("Failed to serialize tags: {e}")))?,
-                server.apps.claude,
-                server.apps.codex,
-                server.apps.gemini,
-                server.apps.grokbuild,
-                server.apps.opencode,
-                server.apps.hermes,
-                server.apps.mcode,
-                server.apps.pi,
-                server.apps.agy,
-                server.apps.kimi,
-                server.apps.omp,
-                server.apps.dsh,
-                server.apps.copilot,
-                server.apps.workbuddy,
-                server.apps.codebuddy,
-                server.apps.zcode,
-                server.apps.qoder,
-            ],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
+        conn.execute(sql, params_from_iter(values))
+            .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
     }
 
@@ -396,5 +375,14 @@ mod tests {
             "{error}"
         );
         assert_eq!(read_raw(&db), stored);
+    }
+
+    /// 开关列按下标读，下标从固定列个数算起：常量和列清单必须对得上
+    #[test]
+    fn base_column_count_matches_column_list() {
+        assert_eq!(
+            super::MCP_SERVER_BASE_COLUMNS.split(',').count(),
+            super::MCP_SERVER_BASE_COLUMN_COUNT
+        );
     }
 }

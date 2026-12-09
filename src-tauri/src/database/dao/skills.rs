@@ -6,51 +6,54 @@
 //! - Skills 使用统一的 id 主键，支持四应用启用标志
 //! - 实际文件存储在 ~/.cc-switch/skills/，同步到各应用目录
 
+use super::{flag_column_list, placeholders, skill_flag_columns};
 use crate::app_config::{InstalledSkill, SkillApps};
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::services::skill::SkillRepo;
 use indexmap::IndexMap;
-use rusqlite::params;
+use rusqlite::{params, params_from_iter, ToSql};
+use std::sync::OnceLock;
 
-const INSTALLED_SKILL_SELECT: &str = "SELECT id, name, description, directory, repo_owner, repo_name, repo_branch,
-        readme_url, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild,
-        enabled_opencode, enabled_hermes, installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder
- FROM skills";
+/// 开关列之前的固定列；[`row_to_installed_skill`] 按这个顺序取下标。
+const SKILL_BASE_COLUMNS: &str =
+    "id, name, description, directory, repo_owner, repo_name, repo_branch, \
+     readme_url, installed_at, content_hash, updated_at, repo_host";
+const SKILL_BASE_COLUMN_COUNT: usize = 12;
+
+/// `SELECT <固定列>, <开关列…> FROM skills`，开关列由 [`skill_flag_columns`] 生成。
+fn installed_skill_select() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "SELECT {SKILL_BASE_COLUMNS}, {} FROM skills",
+            flag_column_list(skill_flag_columns())
+        )
+    })
+}
 
 fn row_to_installed_skill(row: &rusqlite::Row<'_>) -> rusqlite::Result<InstalledSkill> {
+    // 开关列紧跟在固定列后面，顺序与 SELECT 一样都来自 `skill_flag_columns`，按下标读即可（按列名查约慢 8 倍）。
+    // Pi 一族不在库里，保持 false，由 SkillService 按原生目录补上
+    let mut apps = SkillApps::default();
+    for (i, (app, _)) in skill_flag_columns().iter().enumerate() {
+        apps.set_enabled_for(app, row.get::<_, bool>(SKILL_BASE_COLUMN_COUNT + i)?);
+    }
+
     Ok(InstalledSkill {
         id: row.get(0)?,
         name: row.get(1)?,
         description: row.get(2)?,
         directory: row.get(3)?,
-        repo_host: row.get(23)?,
         repo_owner: row.get(4)?,
         repo_name: row.get(5)?,
         repo_branch: row.get(6)?,
         readme_url: row.get(7)?,
-        apps: SkillApps {
-            claude: row.get(8)?,
-            codex: row.get(9)?,
-            gemini: row.get(10)?,
-            grokbuild: row.get(11)?,
-            opencode: row.get(12)?,
-            hermes: row.get(13)?,
-            pi: false,
-            omp: false,
-            mcode: row.get(17)?,
-            agy: row.get(18)?,
-            kimi: row.get(19)?,
-            dsh: row.get(20)?,
-            copilot: row.get(21)?,
-            workbuddy: row.get(22)?,
-            codebuddy: row.get(24)?,
-            zcode: row.get(25)?,
-            qoder: row.get(26)?,
-        },
-        installed_at: row.get(14)?,
-        content_hash: row.get(15)?,
-        updated_at: row.get::<_, i64>(16).unwrap_or(0),
+        installed_at: row.get(8)?,
+        content_hash: row.get(9)?,
+        updated_at: row.get::<_, i64>(10).unwrap_or(0),
+        repo_host: row.get(11)?,
+        apps,
     })
 }
 
@@ -61,7 +64,7 @@ impl Database {
     pub fn get_all_installed_skills(&self) -> Result<IndexMap<String, InstalledSkill>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
-            .prepare(&format!("{INSTALLED_SKILL_SELECT} ORDER BY name ASC"))
+            .prepare(&format!("{} ORDER BY name ASC", installed_skill_select()))
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         let skill_iter = stmt
@@ -80,7 +83,7 @@ impl Database {
     pub fn get_installed_skill(&self, id: &str) -> Result<Option<InstalledSkill>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
-            .prepare(&format!("{INSTALLED_SKILL_SELECT} WHERE id = ?1"))
+            .prepare(&format!("{} WHERE id = ?1", installed_skill_select()))
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         let result = stmt.query_row([id], row_to_installed_skill);
@@ -94,44 +97,39 @@ impl Database {
 
     /// 保存 Skill（添加或更新）
     pub fn save_skill(&self, skill: &InstalledSkill) -> Result<(), AppError> {
+        static SQL: OnceLock<String> = OnceLock::new();
+        let sql = SQL.get_or_init(|| {
+            let columns = skill_flag_columns();
+            format!(
+                "INSERT OR REPLACE INTO skills ({SKILL_BASE_COLUMNS}, {}) VALUES ({})",
+                flag_column_list(columns),
+                placeholders(SKILL_BASE_COLUMN_COUNT + columns.len())
+            )
+        });
+
+        let flags: Vec<bool> = skill_flag_columns()
+            .iter()
+            .map(|(app, _)| skill.apps.is_enabled_for(app))
+            .collect();
+        let mut values: Vec<&dyn ToSql> = vec![
+            &skill.id,
+            &skill.name,
+            &skill.description,
+            &skill.directory,
+            &skill.repo_owner,
+            &skill.repo_name,
+            &skill.repo_branch,
+            &skill.readme_url,
+            &skill.installed_at,
+            &skill.content_hash,
+            &skill.updated_at,
+            &skill.repo_host,
+        ];
+        values.extend(flags.iter().map(|flag| flag as &dyn ToSql));
+
         let conn = lock_conn!(self.conn);
-        conn.execute(
-            "INSERT OR REPLACE INTO skills
-             (id, name, description, directory, repo_owner, repo_name, repo_branch,
-              readme_url, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes,
-              installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
-            params![
-                skill.id,
-                skill.name,
-                skill.description,
-                skill.directory,
-                skill.repo_owner,
-                skill.repo_name,
-                skill.repo_branch,
-                skill.readme_url,
-                skill.apps.claude,
-                skill.apps.codex,
-                skill.apps.gemini,
-                skill.apps.grokbuild,
-                skill.apps.opencode,
-                skill.apps.hermes,
-                skill.installed_at,
-                skill.content_hash,
-                skill.updated_at,
-                skill.apps.mcode,
-                skill.apps.agy,
-                skill.apps.kimi,
-                skill.apps.dsh,
-                skill.apps.copilot,
-                skill.apps.workbuddy,
-                skill.repo_host,
-                skill.apps.codebuddy,
-                skill.apps.zcode,
-                skill.apps.qoder,
-            ],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
+        conn.execute(sql, params_from_iter(values))
+            .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
     }
 
@@ -194,12 +192,27 @@ impl Database {
 
     /// 更新 Skill 的应用启用状态
     pub fn update_skill_apps(&self, id: &str, apps: &SkillApps) -> Result<bool, AppError> {
+        static SQL: OnceLock<String> = OnceLock::new();
+        let sql = SQL.get_or_init(|| {
+            let assignments = skill_flag_columns()
+                .iter()
+                .enumerate()
+                .map(|(i, (_, column))| format!("{column} = ?{}", i + 2))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("UPDATE skills SET {assignments} WHERE id = ?1")
+        });
+
+        let flags: Vec<bool> = skill_flag_columns()
+            .iter()
+            .map(|(app, _)| apps.is_enabled_for(app))
+            .collect();
+        let mut values: Vec<&dyn ToSql> = vec![&id];
+        values.extend(flags.iter().map(|flag| flag as &dyn ToSql));
+
         let conn = lock_conn!(self.conn);
         let affected = conn
-            .execute(
-                "UPDATE skills SET enabled_claude = ?1, enabled_codex = ?2, enabled_gemini = ?3, enabled_grokbuild = ?4, enabled_opencode = ?5, enabled_hermes = ?6, enabled_mcode = ?8, enabled_agy = ?9, enabled_kimi = ?10, enabled_dsh = ?11, enabled_copilot = ?12, enabled_workbuddy = ?13, enabled_codebuddy = ?14, enabled_zcode = ?15, enabled_qoder = ?16 WHERE id = ?7",
-                params![apps.claude, apps.codex, apps.gemini, apps.grokbuild, apps.opencode, apps.hermes, id, apps.mcode, apps.agy, apps.kimi, apps.dsh, apps.copilot, apps.workbuddy, apps.codebuddy, apps.zcode, apps.qoder],
-            )
+            .execute(sql, params_from_iter(values))
             .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(affected > 0)
     }
@@ -457,5 +470,14 @@ mod tests {
         assert_eq!(stored.name, reinstalled.name);
         assert_eq!(stored.installed_at, reinstalled.installed_at);
         assert_eq!(stored.apps, reinstalled.apps);
+    }
+
+    /// 开关列按下标读，下标从固定列个数算起：常量和列清单必须对得上
+    #[test]
+    fn base_column_count_matches_column_list() {
+        assert_eq!(
+            super::SKILL_BASE_COLUMNS.split(',').count(),
+            super::SKILL_BASE_COLUMN_COUNT
+        );
     }
 }
