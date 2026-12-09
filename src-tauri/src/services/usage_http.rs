@@ -17,10 +17,12 @@ pub(crate) enum JsonReply {
 /// `Err` means the request didn't complete (send failed or the body was cut off), which is
 /// transient and gets retried. Everything the server decided comes back as a [`JsonReply`].
 pub(crate) async fn send_for_json(request: RequestBuilder) -> Result<JsonReply, String> {
-    let resp = request
-        .send()
-        .await
-        .map_err(|e| format!("Network error: {e}"))?;
+    let resp = crate::proxy::http_client::send_with_proxy_fallback(
+        request,
+        crate::proxy::http_client::ProxyClientPolicy::Global,
+    )
+    .await
+    .map_err(|e| format!("Network error: {e}"))?;
 
     let status = resp.status();
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {

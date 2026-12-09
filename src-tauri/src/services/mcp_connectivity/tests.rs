@@ -163,6 +163,25 @@ async fn http_json_and_sse_responses_require_a_real_mcp_handshake() {
 }
 
 #[tokio::test]
+#[serial]
+async fn http_handshake_falls_back_to_the_next_proxy_with_configured_headers() {
+    use crate::proxy::http_client::{apply_proxy, test_support::SystemProxyEnv};
+
+    let _env = SystemProxyEnv::enter();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let unused = listener.local_addr().unwrap();
+    drop(listener);
+
+    let state = MockServer::default();
+    let (proxy, task) = mock_http(state.clone()).await;
+    apply_proxy(Some(&format!("http://{unused};{proxy}"))).unwrap();
+    let spec = http_spec("http://mcp.invalid/mcp", "http");
+    assert_eq!(check_server(spec, Duration::from_secs(3)).await, Connected);
+    assert_eq!(state.messages.lock().unwrap().len(), 2);
+    task.abort();
+}
+
+#[tokio::test]
 async fn legacy_sse_uses_configured_headers_and_closes_after_initialize() {
     let state = MockServer::default();
     let (url, task) = mock_http(state.clone()).await;

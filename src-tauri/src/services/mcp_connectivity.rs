@@ -213,18 +213,20 @@ async fn connect(
                     reqwest::header::HeaderValue::from_str(value)?,
                 );
             }
-            let client = crate::proxy::http_client::build_for_url(
-                reqwest::Client::builder()
-                    .default_headers(headers)
-                    .connect_timeout(CHECK_TIMEOUT)
-                    .timeout(CHECK_TIMEOUT)
-                    .redirect(reqwest::redirect::Policy::none()),
+            let clients = crate::proxy::http_client::build_candidates_for_url(
+                || {
+                    reqwest::Client::builder()
+                        .default_headers(headers.clone())
+                        .connect_timeout(CHECK_TIMEOUT)
+                        .timeout(CHECK_TIMEOUT)
+                        .redirect(reqwest::redirect::Policy::none())
+                },
                 url,
             )?;
             if transport == "sse" {
                 let transport = SseClientTransport::start_with_client(
                     SameOriginSseClient {
-                        client,
+                        clients,
                         origin: url.parse()?,
                         unauthorized,
                     },
@@ -239,7 +241,7 @@ async fn connect(
             } else {
                 let transport = StreamableHttpClientTransport::with_client(
                     UnauthorizedAwareClient {
-                        client,
+                        clients,
                         unauthorized,
                     },
                     StreamableHttpClientTransportConfig {
@@ -298,6 +300,31 @@ async fn handshake<T: Transport<RoleClient> + 'static>(
     Ok(())
 }
 
+// Keep rmcp's protocol handling and only retry failures before an HTTP
+// connection is established. The enclosing check bounds the entire handshake.
+async fn try_clients<T, E, F, Fut>(
+    clients: &[reqwest::Client],
+    send: F,
+    is_connect_error: impl Fn(&E) -> bool,
+) -> Result<T, E>
+where
+    F: Fn(reqwest::Client) -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>> + Send,
+{
+    let (last, earlier) = clients.split_last().expect("at least one MCP HTTP client");
+    for client in earlier {
+        match send(client.clone()).await {
+            Err(error) if is_connect_error(&error) => continue,
+            result => return result,
+        }
+    }
+    send(last.clone()).await
+}
+
+fn streamable_connect_error(error: &StreamableHttpError<reqwest::Error>) -> bool {
+    matches!(error, StreamableHttpError::Client(error) if error.is_connect())
+}
+
 fn is_unauthorized(error: &reqwest::Error) -> bool {
     error.status() == Some(reqwest::StatusCode::UNAUTHORIZED)
 }
@@ -306,7 +333,7 @@ fn is_unauthorized(error: &reqwest::Error) -> bool {
 /// "connection failed": the server answered, it just wants the client's login.
 #[derive(Clone)]
 struct UnauthorizedAwareClient {
-    client: reqwest::Client,
+    clients: Vec<reqwest::Client>,
     unauthorized: Arc<AtomicBool>,
 }
 
@@ -337,8 +364,27 @@ impl StreamableHttpClient for UnauthorizedAwareClient {
         auth_header: Option<String>,
     ) -> Result<StreamableHttpPostResponse, StreamableHttpError<Self::Error>> {
         self.note(
-            StreamableHttpClient::post_message(&self.client, uri, message, session_id, auth_header)
-                .await,
+            try_clients(
+                &self.clients,
+                |client| {
+                    let uri = uri.clone();
+                    let message = message.clone();
+                    let session_id = session_id.clone();
+                    let auth_header = auth_header.clone();
+                    async move {
+                        StreamableHttpClient::post_message(
+                            &client,
+                            uri,
+                            message,
+                            session_id,
+                            auth_header,
+                        )
+                        .await
+                    }
+                },
+                streamable_connect_error,
+            )
+            .await,
         )
     }
 
@@ -348,7 +394,20 @@ impl StreamableHttpClient for UnauthorizedAwareClient {
         session_id: Arc<str>,
         auth_header: Option<String>,
     ) -> Result<(), StreamableHttpError<Self::Error>> {
-        StreamableHttpClient::delete_session(&self.client, uri, session_id, auth_header).await
+        try_clients(
+            &self.clients,
+            |client| {
+                let uri = uri.clone();
+                let session_id = session_id.clone();
+                let auth_header = auth_header.clone();
+                async move {
+                    StreamableHttpClient::delete_session(&client, uri, session_id, auth_header)
+                        .await
+                }
+            },
+            streamable_connect_error,
+        )
+        .await
     }
 
     async fn get_stream(
@@ -359,12 +418,25 @@ impl StreamableHttpClient for UnauthorizedAwareClient {
         auth_header: Option<String>,
     ) -> Result<BoxedSseResponse, StreamableHttpError<Self::Error>> {
         self.note(
-            StreamableHttpClient::get_stream(
-                &self.client,
-                uri,
-                session_id,
-                last_event_id,
-                auth_header,
+            try_clients(
+                &self.clients,
+                |client| {
+                    let uri = uri.clone();
+                    let session_id = session_id.clone();
+                    let last_event_id = last_event_id.clone();
+                    let auth_header = auth_header.clone();
+                    async move {
+                        StreamableHttpClient::get_stream(
+                            &client,
+                            uri,
+                            session_id,
+                            last_event_id,
+                            auth_header,
+                        )
+                        .await
+                    }
+                },
+                streamable_connect_error,
             )
             .await,
         )
@@ -374,7 +446,7 @@ impl StreamableHttpClient for UnauthorizedAwareClient {
 /// A legacy SSE endpoint must not forward configured credentials to another host.
 #[derive(Clone)]
 struct SameOriginSseClient {
-    client: reqwest::Client,
+    clients: Vec<reqwest::Client>,
     origin: http::Uri,
     unauthorized: Arc<AtomicBool>,
 }
@@ -408,7 +480,19 @@ impl SseClient for SameOriginSseClient {
                 "Cross-origin MCP message endpoint",
             )));
         }
-        self.note(SseClient::post_message(&self.client, uri, message, auth_token).await)
+        self.note(
+            try_clients(
+                &self.clients,
+                |client| {
+                    let uri = uri.clone();
+                    let message = message.clone();
+                    let auth_token = auth_token.clone();
+                    async move { SseClient::post_message(&client, uri, message, auth_token).await }
+                },
+                |error| matches!(error, SseTransportError::Client(error) if error.is_connect()),
+            )
+            .await,
+        )
     }
 
     async fn get_stream(
@@ -417,7 +501,18 @@ impl SseClient for SameOriginSseClient {
         last_event_id: Option<String>,
         auth_token: Option<String>,
     ) -> Result<BoxedSseResponse, SseTransportError<Self::Error>> {
-        self.note(SseClient::get_stream(&self.client, uri, last_event_id, auth_token).await)
+        self.note(
+            try_clients(
+                &self.clients,
+                |client| {
+                    let uri = uri.clone();
+                    let last_event_id = last_event_id.clone();
+                    let auth_token = auth_token.clone();
+                    async move { SseClient::get_stream(&client, uri, last_event_id, auth_token).await }
+                },
+                |error| matches!(error, SseTransportError::Client(error) if error.is_connect()),
+            ).await,
+        )
     }
 }
 

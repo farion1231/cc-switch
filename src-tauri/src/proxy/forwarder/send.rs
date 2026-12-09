@@ -107,7 +107,11 @@ impl RequestForwarder {
                     None
                 };
                 let send = request.body(body.clone()).send();
-                match send_awaiting_headers(send, header_deadline).await {
+                let (result, redirected) = crate::proxy::http_client::track_redirects(
+                    send_awaiting_headers(send, header_deadline),
+                )
+                .await;
+                match result {
                     Ok(response) => break Ok(response),
                     Err(SendError::FirstByteTimeout) => {
                         break Err(ProxyError::Timeout(format!(
@@ -116,7 +120,7 @@ impl RequestForwarder {
                         )));
                     }
                     Err(SendError::Transport(error)) => {
-                        let retryable_proxy_failure = error.is_connect();
+                        let retryable_proxy_failure = error.is_connect() && !redirected;
                         let retry_system_proxy = is_stale_system_proxy_refusal(&error, url);
                         let mapped_error = map_reqwest_send_error(error);
                         if has_explicit_proxy_candidates {
@@ -169,11 +173,13 @@ impl RequestForwarder {
             let candidates = if has_explicit_proxy_candidates {
                 upstream_proxy_urls
                     .iter()
-                    .map(|url| Some(url.as_str()))
+                    .map(|url| Some(*url))
                     .collect::<Vec<_>>()
             } else {
                 vec![None]
             };
+            let proxy_connect_timeout =
+                crate::proxy::http_client::explicit_proxy_connect_timeout(candidates.len());
             let mut candidate_index = 0usize;
             let result = loop {
                 let Some(proxy_url) = candidates.get(candidate_index) else {
@@ -193,6 +199,7 @@ impl RequestForwarder {
                     body_bytes.clone(),
                     remaining,
                     *proxy_url,
+                    proxy_connect_timeout,
                 );
                 let result = if let Some(deadline) = effective_deadline {
                     tokio::time::timeout_at(deadline, send).await.map_err(|_| {
@@ -206,8 +213,7 @@ impl RequestForwarder {
                     Err(error) => {
                         if is_retryable_proxy_connect_error(&error)
                             && candidate_index + 1 < candidates.len()
-                            && !effective_deadline
-                                .is_some_and(|at| at <= tokio::time::Instant::now())
+                            && effective_deadline.is_none_or(|at| at > tokio::time::Instant::now())
                         {
                             candidate_index += 1;
                         } else {
