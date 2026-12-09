@@ -4062,6 +4062,36 @@ mod codex_stack {
         assert_eq!(upstream.seen.lock().await.len(), 2);
     }
 
+    /// 经 LiteLLM 转发的 Bedrock 验不了别家的推理密文（#10421）：同样去掉推理条目，只重试一次。
+    #[tokio::test]
+    async fn litellm_bedrock_invalid_encrypted_reasoning_is_retried_once() {
+        let rejection = (
+            400,
+            json!({ "error": {
+                "message": "litellm.BadRequestError: BedrockException - {\"error\":{\"message\":\"invalid encrypted reasoning\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"validation_error\"}}",
+                "type": null, "param": null, "code": "400"
+            } }),
+        );
+        let upstream = scripted_upstream(vec![rejection.clone(), response_ok()]).await;
+        forward_codex(&forwarder(true), provider(&upstream, "openai_responses"))
+            .await
+            .map_err(|error| error.error)
+            .expect("retried");
+        let seen = upstream.seen.lock().await;
+        assert_eq!(seen.len(), 2);
+        assert!(carries_reasoning(&seen[0]));
+        assert!(!carries_reasoning(&seen[1]));
+        drop(seen);
+
+        let upstream = scripted_upstream(vec![rejection.clone(), rejection]).await;
+        assert!(
+            forward_codex(&forwarder(true), provider(&upstream, "openai_responses"))
+                .await
+                .is_err()
+        );
+        assert_eq!(upstream.seen.lock().await.len(), 2);
+    }
+
     /// Stack 模式下官方压缩过、再切到别家原生 Responses 模型：官方的压缩密文原样发出，
     /// 那家网关不认识、报错措辞又不在清单里时，只换掉压缩条目对同一家重试一次，
     /// 这家自己的推理条目照旧发。
