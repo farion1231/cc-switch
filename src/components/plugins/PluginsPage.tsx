@@ -778,7 +778,7 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
                   entry={entry}
                   isLast={index === shown.length - 1}
                   busyAction={
-                    entry.installed && !entry.manageable
+                    entry.installed && !entry.manageable && !isRemovable(entry)
                       ? undefined
                       : busy[entry.id]
                   }
@@ -1170,9 +1170,10 @@ function PluginRow({
   const label = pluginLabel(entry);
   const projectPath = projectPathOf(entry);
   const busy = Boolean(busyAction);
+  const canRemove = isRemovable(entry);
   const readOnlyScope = entry.installed && !entry.manageable;
   // 随应用自带、只能开关的插件（OpenClaw 的 bundled）
-  const builtIn = entry.installed && entry.manageable && !isRemovable(entry);
+  const builtIn = entry.installed && entry.manageable && !canRemove;
   const showMenu = entry.installed && !builtIn;
 
   return (
@@ -1262,7 +1263,7 @@ function PluginRow({
                     type="button"
                     variant="quiet"
                     size="icon-compact"
-                    disabled={busy || readOnlyScope}
+                    disabled={busy || (!entry.manageable && !canRemove)}
                     aria-label={t("pluginsPage.moreActions", { name: label })}
                   >
                     <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
@@ -1270,17 +1271,19 @@ function PluginRow({
                 </DropdownMenuTrigger>
               </HoverTip>
               <DropdownMenuContent align="end" className="min-w-[180px]">
-                {canUpdate && (
+                {canUpdate && entry.manageable && (
                   <DropdownMenuItem onSelect={onUpdate}>
                     {t("pluginsPage.update")}
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem
-                  className="text-danger-text focus:text-danger-text"
-                  onSelect={onUninstall}
-                >
-                  {t("pluginsPage.uninstall")}
-                </DropdownMenuItem>
+                {canRemove && (
+                  <DropdownMenuItem
+                    className="text-danger-text focus:text-danger-text"
+                    onSelect={onUninstall}
+                  >
+                    {t("pluginsPage.uninstall")}
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (

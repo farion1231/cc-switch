@@ -41,6 +41,14 @@ export interface AgyDesktopStatus {
   dataDirExists: boolean;
 }
 
+export interface GrokBuildDesktopStatus {
+  supported: boolean;
+  installed: boolean;
+  version: string | null;
+  installPath: string | null;
+  dataDirExists: boolean;
+}
+
 export const settingsApi = {
   async get(): Promise<Settings> {
     return await invoke("get_settings");
@@ -132,6 +140,10 @@ export const settingsApi = {
 
   async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
     return await invoke("get_agy_desktop_status");
+  },
+
+  async getGrokBuildDesktopStatus(): Promise<GrokBuildDesktopStatus> {
+    return await invoke("get_grokbuild_desktop_status");
   },
 
   /** 开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为 null */

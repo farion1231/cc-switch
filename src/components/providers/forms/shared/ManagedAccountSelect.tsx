@@ -41,6 +41,8 @@ interface ManagedAccountSelectProps {
   /** 打开授权中心添加或管理账号 */
   onManageAccounts?: () => void;
   labels: ManagedAccountSelectLabels;
+  /** 选择框标签（默认为「登录方式」） */
+  label?: string;
   /** 选择框下面的说明 */
   help: React.ReactNode;
 }
@@ -55,6 +57,7 @@ export function ManagedAccountSelect({
   onChange,
   onManageAccounts,
   labels,
+  label: customLabel,
   help,
 }: ManagedAccountSelectProps) {
   const { t } = useTranslation();
@@ -66,9 +69,11 @@ export function ManagedAccountSelect({
   const missingLabel = t("provider.form.managedAccount.missing", {
     defaultValue: "不在这台电脑上的账号",
   });
-  const label = t("provider.form.managedAccount.label", {
-    defaultValue: "登录方式",
-  });
+  const label =
+    customLabel ??
+    t("provider.form.managedAccount.label", {
+      defaultValue: "登录方式",
+    });
   const itemClass =
     "min-w-0 overflow-hidden py-2 pl-6 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:overflow-hidden";
 

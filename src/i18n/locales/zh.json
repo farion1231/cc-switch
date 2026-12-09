@@ -355,6 +355,15 @@
         "manage": "添加或管理 xAI 账号",
         "help": "切到这张卡后，Grok CLI 的登录（~/.grok/auth.json）会换成选中的账号；原来登录的号会先收进授权中心，切回「跟随 Grok CLI 登录」的卡时还原。",
         "xaiAccount": "xAI 账号"
+      },
+      "grokDesktopAccount": {
+        "default": "不联动桌面端",
+        "defaultDescription": "切换此卡时保持桌面端当前登录不变",
+        "help": "绑定后，切换到此官方卡时会同步将 Grok Build Desktop 切换到选中的账号（需先手动关闭桌面端）。",
+        "label": "联动 Grok Build Desktop 账号",
+        "manage": "管理 Desktop 账号",
+        "noun": "Desktop 账号",
+        "badge": "Desktop"
       }
     },
     "duplicateLiveIdsLoadFailed": "读取配置中的供应商标识失败，请先修复配置后再试",
@@ -1579,7 +1588,33 @@
     "keyFieldsHint": "默认模型（models.default）和它指向的模型表随供应商切换；其余是 Grok Build 全局设置，保存后对所有供应商生效。",
     "inactiveFieldsHint": "这些是旧版存进卡里的设置，现在切换不会写出去。点一下复制 TOML，需要时粘贴到上方。",
     "inactiveFieldCopied": "已复制",
-    "routeOnlySettingsHint": "以下设置只在路由模式下生效。"
+    "routeOnlySettingsHint": "以下设置只在路由模式下生效。",
+    "desktopByok": {
+      "customHint": "开启后，保存并在列表启用此卡时会同步写入桌面端 BYOK 密钥与自定义模型（也可以点下方「立即写入 Desktop」；写前需先手动关闭桌面端）。",
+      "customModelsLabel": "Desktop 自定义模型列表（逗号分隔）",
+      "explicitLabel": "自定义多厂商 BYOK（OpenAI / Claude / Google / Azure / Bedrock）",
+      "explicitOffHint": "默认自动将上方的 API 地址、API Key 与模型映射为桌面端 OpenAI 兼容 BYOK。",
+      "explicitOnHint": "按下方填写的多厂商密钥与开关写入桌面端。",
+      "loadLive": "从本机 Desktop 读取",
+      "loaded": "已从本机 Grok Build Desktop 读取 BYOK 配置",
+      "officialHint": "开启后，切到此官方卡时会关闭桌面端的 BYOK 开关以使用官方订阅（需先手动关闭桌面端）。",
+      "saveLive": "立即写入 Desktop",
+      "saved": "已写入本机 Grok Build Desktop BYOK 配置",
+      "sealedHint": "已读取当前桌面端 BYOK 开关与自定义模型（本地密钥已由桌面端加密，需重新填入 API Key 后才能覆盖）。",
+      "syncLabel": "同步 Grok Build Desktop BYOK 配置",
+      "missingKeysError": "请先为已开启的 {{vendors}} 填入完整密钥（或关闭对应开关）后再写入 Desktop。",
+      "envKeyOnlyWarning": "当前仅配置了 env_key 环境变量名，无法自动提取明文密钥；请填写 API Key 或开启下方自定义多厂商 BYOK。",
+      "autoMapIncomplete": "请先完整填写上方的 API 地址、API Key 与模型后再写入 Desktop。",
+      "disabledNow": "已关闭本机 Grok Build Desktop BYOK 开关",
+      "disableNow": "立即关闭 Desktop BYOK",
+      "autoMapSummary": "将自动写入 {{slot}} 通道（模型 {{model}}，端点 {{baseUrl}}）",
+      "officialEndpoint": "官方默认端点",
+      "sealedMissingKeysWarning": "本地 {{vendors}} 密钥已由桌面端加密读取为空，请重新填入密钥（或关闭对应开关）再写入 Desktop。",
+      "missingKeysWarning": "已开启 {{vendors}} 但尚未填写完整密钥，写入 Desktop 前请先补全。",
+      "openaiLabel": "OpenAI / 兼容端点",
+      "openaiBaseUrlPlaceholder": "Base URL（留空使用官方）",
+      "customModelsPlaceholder": "例如: grok-4.7, claude-sonnet-4-6"
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "搜索标题、目录、首末消息或会话 ID",
@@ -4573,6 +4608,7 @@
     "desktopHelp": "Claude Desktop 是桌面应用，不能在这里安装或升级；CC Switch 通过它的配置文件接入。",
     "workbuddyHelp": "WorkBuddy 是桌面应用，不能在这里安装或升级，它会自己更新；CC Switch 通过它的配置文件（~/.workbuddy/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面应用会自行更新，不能在这里安装或卸载；它与 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 和提示词配置，并在侧栏共用同一个 Antigravity 入口，是否显示由上方 Antigravity CLI 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
+    "grokBuildDesktopHelp": "Grok Build 桌面应用会自行更新，不能在这里安装或卸载；它与 Grok Build CLI 统一纳管在同一个侧栏入口下（由上方 Grok Build 一行的开关控制），并支持账号管理、BYOK 模型配置以及 MCP、Skills 与插件同步。没有通过安装程序安装的版本可能显示「未检测到」，不影响配置。",
     "zcodeHelp": "ZCode 是桌面应用，不能在这里安装或升级，由它自己更新。CC Switch 通过配置文件（~/.zcode/v2/provider_config.json）与它对接。",
     "desktopUnsupported": "当前系统不支持",
     "desktopConnected": "已接入",
@@ -5385,7 +5421,8 @@
       "workbuddyHelp": "WorkBuddy 桌面端的官方登录。CC Switch 不能替 WorkBuddy 登录，只能收录它当前登着的账号（整组登录文件的快照）。要切换账号，在账号的「…」里选「切换 WorkBuddy 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy 官方登录」卡（同一时间只有一张在「已添加」）。快照只在这台电脑上有效，不会随云同步。",
       "claudeHelpTerminal": "Claude Code 的官方订阅账号（Pro / Max / Team）。设置里覆盖了 Claude 配置目录，切卡不会切换 Claude Code 的登录；在官方卡上选一个账号，再从卡片「打开终端」使用。",
       "claudeHelpWsl": "Claude Code 的官方订阅账号（Pro / Max / Team）。Claude 配置目录在 WSL 里时暂不支持，后续会跟进。",
-      "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。"
+      "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。",
+      "grokbuildDesktopHelp": "Grok Build 桌面端的官方登录快照（与 Grok CLI 的 xAI OAuth 各自独立）。收录后会按本机加密状态原样保存，切换时写入桌面端数据文件（需先手动关闭桌面端）；也可以在 Grok Build 官方卡上绑定联动。快照仅在本机有效，不同步云端。"
     },
     "addAccount": "添加账号",
     "accountMenu": "{{login}} 的更多操作",
@@ -5543,6 +5580,27 @@
     "autoQuota": {
       "title": "自动查询额度",
       "description": "关掉后，官方账号的额度只在你点刷新时查询，打开授权中心、卡片定时刷新和悬停托盘都不会自动去查。"
+    },
+    "grokbuildDesktop": {
+      "addedOn": "{{date}}收录",
+      "alreadyBody": "要添加另一个账号：先手动关闭 Grok Build Desktop，点「登录另一个账号」（仅清理本地登录槽、不会在服务端登出），在新打开的桌面端里登录后再回来点「添加账号」。",
+      "alreadyTitle": "当前登录的账号已在列表里（副本已更新）",
+      "empty": "还没有 Grok Build Desktop 账号。先在桌面端登录，再点「添加账号」收录当前登录。",
+      "importNow": "收录",
+      "localOnly": "快照只在这台电脑上有效（令牌受本机系统密钥保护），不会随云同步。",
+      "notImportedTitle": "桌面端当前登着 {{login}}，还没收录到这里。",
+      "openApp": "打开 Grok Build Desktop",
+      "prepareNewLogin": "登录另一个账号",
+      "preparedNewLogin": "已收录当前账号并清空桌面端登录槽。请打开 Grok Build Desktop 登录另一个账号后回到这里点「添加账号」。",
+      "removeNote": "只删除 CC Switch 里的快照，不会让 Grok Build Desktop 退出登录。",
+      "runningBody": "切换账号或登录另一个账号前，请先手动关闭 Grok Build Desktop 后再重试，否则桌面端退出时会写回旧登录。",
+      "runningTitle": "Grok Build 桌面端正在运行",
+      "signedOutBody": "在 Grok Build Desktop 里登录后，回到这里点「添加账号」收录。",
+      "signedOutTitle": "Grok Build 桌面端当前没有登录",
+      "statusLoadFailed": "无法读取 Grok Build Desktop 账号，请重试。",
+      "unrecognizedBody": "当前会话暂无法识别身份，切换账号前会自动将它原样暂存以免丢失。",
+      "unrecognizedTitle": "认不出 Grok Build 桌面端当前登录的账号",
+      "switched": "已切换 Grok Build Desktop 账号，重新打开桌面端后生效。"
     }
   },
   "kimi": {

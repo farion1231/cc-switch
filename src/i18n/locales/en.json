@@ -355,6 +355,15 @@
         "manage": "Add or manage xAI accounts",
         "help": "When you switch to this card, Grok CLI's sign-in (~/.grok/auth.json) changes to the selected account. The account signed in before is saved to the auth center first and comes back when you switch to the \"Follow Grok CLI sign-in\" card.",
         "xaiAccount": "xAI account"
+      },
+      "grokDesktopAccount": {
+        "default": "Do not sync Desktop",
+        "defaultDescription": "Keep the current Grok Build Desktop sign-in unchanged",
+        "help": "When linked, switching to this official card also switches Grok Build Desktop to the selected account (close Desktop manually first).",
+        "label": "Linked Grok Build Desktop account",
+        "manage": "Manage Desktop accounts",
+        "noun": "Desktop account",
+        "badge": "Desktop"
       }
     },
     "duplicateLiveIdsLoadFailed": "Failed to read provider identifiers from config, please fix the config and try again",
@@ -1579,7 +1588,33 @@
     "keyFieldsHint": "The default model (models.default) and the model table it points to follow the provider; everything else is Grok Build global settings and applies to every provider after saving.",
     "inactiveFieldsHint": "Saved in this provider by an older version; switching no longer applies them. Click one to copy its TOML and paste it above if you need it.",
     "inactiveFieldCopied": "Copied",
-    "routeOnlySettingsHint": "The settings below only apply in routing mode."
+    "routeOnlySettingsHint": "The settings below only apply in routing mode.",
+    "desktopByok": {
+      "customHint": "When enabled, saving and activating this card syncs BYOK keys and custom models to Grok Build Desktop (or click \"Write to Desktop now\" below; close Desktop manually first).",
+      "customModelsLabel": "Desktop custom models (comma-separated)",
+      "explicitLabel": "Custom multi-provider BYOK (OpenAI / Claude / Google / Azure / Bedrock)",
+      "explicitOffHint": "Automatically maps the API URL, API Key, and model above into Desktop's OpenAI-compatible BYOK.",
+      "explicitOnHint": "Writes the multi-provider keys and switches configured below to Desktop.",
+      "loadLive": "Load from local Desktop",
+      "loaded": "Loaded BYOK config from local Grok Build Desktop",
+      "officialHint": "When enabled, switching to this official card turns off Desktop BYOK to use your official subscription (close Desktop manually first).",
+      "saveLive": "Write to Desktop now",
+      "saved": "Saved local Grok Build Desktop BYOK config",
+      "sealedHint": "Loaded current Desktop BYOK switches and custom models (local keys are encrypted by Desktop; re-enter API keys to overwrite them).",
+      "syncLabel": "Sync Grok Build Desktop BYOK config",
+      "missingKeysError": "Please fill in all required keys for {{vendors}} (or turn off the toggle) before writing to Desktop.",
+      "envKeyOnlyWarning": "Only env_key is configured, so the plaintext key cannot be extracted automatically. Enter an API Key or enable custom multi-provider BYOK below.",
+      "autoMapIncomplete": "Fill in the API URL, API Key, and model above before writing to Desktop.",
+      "disabledNow": "Disabled local Grok Build Desktop BYOK switches",
+      "disableNow": "Disable Desktop BYOK now",
+      "autoMapSummary": "Will sync to {{slot}} slot (model {{model}}, endpoint {{baseUrl}})",
+      "officialEndpoint": "official default endpoint",
+      "sealedMissingKeysWarning": "Local {{vendors}} keys were encrypted by Desktop and read as empty. Re-enter the keys (or disable the toggle) before writing to Desktop.",
+      "missingKeysWarning": "{{vendors}} is enabled without complete keys. Fill them in before writing to Desktop.",
+      "openaiLabel": "OpenAI / Compatible Endpoint",
+      "openaiBaseUrlPlaceholder": "Base URL (blank for official)",
+      "customModelsPlaceholder": "e.g. grok-4.7, claude-sonnet-4-6"
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "Search titles, folders, first/last messages or session IDs",
@@ -4573,6 +4608,7 @@
     "desktopHelp": "Claude Desktop is a desktop app and can't be installed or upgraded here; CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.workbuddy/models.json).",
     "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity CLI row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
+    "grokBuildDesktopHelp": "Grok Build Desktop updates itself and can't be installed or uninstalled here. It is managed together with Grok Build CLI under the same sidebar entry (controlled by the switch on the Grok Build row above), supporting account switching, BYOK configuration, and MCP, Skills, and Plugin sync. Copies not set up with the installer may show \"Not detected\"; this doesn't affect configuration.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Not supported on this system",
     "desktopConnected": "Connected",
@@ -5385,7 +5421,8 @@
       "workbuddyHelp": "The official sign-in of the WorkBuddy desktop app. CC Switch can't sign in to WorkBuddy for you; it can only save the account WorkBuddy is signed in with (a snapshot of its sign-in files). To switch accounts, choose “Switch WorkBuddy to this account” in the account's … menu, or add the WorkBuddy Official Sign-in card linked to it in the provider list (only one official card is added at a time). Snapshots only work on this computer and are not synced.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
-      "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache."
+      "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache.",
+      "grokbuildDesktopHelp": "Official sign-in snapshots for Grok Build Desktop (separate from Grok CLI's xAI OAuth). Snapshots keep the machine-encrypted credentials verbatim and write back to Desktop's data store on switch (close Desktop manually first), or can be linked to an official Grok Build card. Snapshots are local to this machine and do not cloud sync."
     },
     "addAccount": "Add account",
     "accountMenu": "More actions for {{login}}",
@@ -5543,6 +5580,27 @@
     "autoQuota": {
       "title": "Query quota automatically",
       "description": "When off, official account quotas are only queried when you click refresh: opening the Auth Center, scheduled card refreshes and hovering the tray won't query them."
+    },
+    "grokbuildDesktop": {
+      "addedOn": "Saved {{date}}",
+      "alreadyBody": "To add another account: close Grok Build Desktop manually, click \"Sign in with another account\" (clears the local login slot only without signing out on the server), sign in inside the newly opened Desktop app, and return to click \"Add account\".",
+      "alreadyTitle": "Current signed-in account is already saved (snapshot updated)",
+      "empty": "No Grok Build Desktop accounts yet. Sign in inside the Desktop app first, then click \"Add account\" to save the current session.",
+      "importNow": "Import",
+      "localOnly": "Snapshots only work on this computer (tokens are protected by OS key storage) and do not cloud sync.",
+      "notImportedTitle": "Desktop is currently signed in as {{login}}, not saved here yet.",
+      "openApp": "Open Grok Build Desktop",
+      "prepareNewLogin": "Sign in with another account",
+      "preparedNewLogin": "Saved the current account and cleared the Desktop login slot. Sign in to another account in Grok Build Desktop, then return and click \"Add account\".",
+      "removeNote": "Only removes the snapshot stored in CC Switch; Grok Build Desktop stays signed in.",
+      "runningBody": "Please close Grok Build Desktop manually before switching accounts or signing in with another account; otherwise Desktop will overwrite the session on exit.",
+      "runningTitle": "Grok Build Desktop is running",
+      "signedOutBody": "Sign in inside Grok Build Desktop, then return and click \"Add account\" to save it.",
+      "signedOutTitle": "Grok Build Desktop is currently signed out",
+      "statusLoadFailed": "Unable to read Grok Build Desktop accounts. Please retry.",
+      "unrecognizedBody": "The current session cannot be identified yet and will be stashed verbatim before switching accounts so nothing is lost.",
+      "unrecognizedTitle": "Unrecognized active Grok Build Desktop session",
+      "switched": "Switched Grok Build Desktop account. Reopen the desktop app for it to take effect."
     }
   },
   "kimi": {

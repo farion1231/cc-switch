@@ -6,6 +6,9 @@ use crate::commands::claude_account::ClaudeAccountState;
 use crate::commands::codebuddy_account::CodebuddyAccountState;
 use crate::commands::codex_oauth::CodexOAuthState;
 use crate::commands::copilot::CopilotAuthState;
+use crate::commands::grokbuild_desktop_account::{
+    run_grokbuild_desktop, GrokBuildDesktopAccountState,
+};
 use crate::commands::workbuddy_account::{run_workbuddy, WorkBuddyAccountState};
 use crate::commands::xai_oauth::XaiOAuthState;
 use crate::error::AppError;
@@ -17,6 +20,7 @@ use crate::proxy::providers::xai_oauth_auth::{XaiOAuthAccount, XaiOAuthError};
 use crate::services::agy_account::AgyAccount;
 use crate::services::claude_account::ClaudeAccount;
 use crate::services::codebuddy_account::CodebuddyAccount;
+use crate::services::grokbuild_desktop_account::GrokBuildDesktopAccount;
 use crate::services::provider::agy_direct;
 use crate::services::workbuddy_account::WorkBuddyAccount;
 use crate::store::AppState;
@@ -25,6 +29,7 @@ const AUTH_PROVIDER_GITHUB_COPILOT: &str = "github_copilot";
 const AUTH_PROVIDER_CODEX_OAUTH: &str = "codex_oauth";
 const AUTH_PROVIDER_XAI_OAUTH: &str = "xai_oauth";
 const AUTH_PROVIDER_AGY_OAUTH: &str = "agy_oauth";
+const AUTH_PROVIDER_GROKBUILD_DESKTOP: &str = "grokbuild_desktop_account";
 const AUTH_PROVIDER_WORKBUDDY_ACCOUNT: &str = "workbuddy_account";
 const AUTH_PROVIDER_CODEBUDDY_OAUTH: &str = "codebuddy_oauth";
 const AUTH_PROVIDER_CLAUDE_OFFICIAL: &str = "claude_official";
@@ -92,6 +97,7 @@ fn ensure_auth_provider(auth_provider: &str) -> Result<&'static str, String> {
         AUTH_PROVIDER_CODEX_OAUTH => Ok(AUTH_PROVIDER_CODEX_OAUTH),
         AUTH_PROVIDER_XAI_OAUTH => Ok(AUTH_PROVIDER_XAI_OAUTH),
         AUTH_PROVIDER_AGY_OAUTH => Ok(AUTH_PROVIDER_AGY_OAUTH),
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => Ok(AUTH_PROVIDER_GROKBUILD_DESKTOP),
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Ok(AUTH_PROVIDER_WORKBUDDY_ACCOUNT),
         AUTH_PROVIDER_CODEBUDDY_OAUTH => Ok(AUTH_PROVIDER_CODEBUDDY_OAUTH),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => Ok(AUTH_PROVIDER_CLAUDE_OFFICIAL),
@@ -229,8 +235,33 @@ fn map_claude_account(account: ClaudeAccount) -> ManagedAuthAccount {
     }
 }
 
+pub(crate) fn map_grokbuild_desktop_account(
+    account: GrokBuildDesktopAccount,
+    current_account_id: Option<&str>,
+) -> ManagedAuthAccount {
+    ManagedAuthAccount {
+        is_default: current_account_id == Some(account.id.as_str()),
+        login: account.label(),
+        avatar_url: None,
+        authenticated_at: account.added_at,
+        github_domain: "grokbuild-desktop".to_string(),
+        reauth_required: false,
+        requires_reauth: false,
+        provider: AUTH_PROVIDER_GROKBUILD_DESKTOP.to_string(),
+        account_kind: account.sign_up_type,
+        login_expires_at: None,
+        plan: account.plan,
+        rate_limit_tier: None,
+        id: account.id,
+    }
+}
+
 fn workbuddy_login_unsupported() -> String {
     "WorkBuddy accounts are added from the desktop app's current sign-in".to_string()
+}
+
+fn grokbuild_desktop_login_unsupported() -> String {
+    "Grok Build Desktop accounts are imported from the desktop app's current sign-in".to_string()
 }
 
 fn map_device_code_response(
@@ -403,6 +434,7 @@ pub async fn auth_start_login(
             })
         }
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err(workbuddy_login_unsupported()),
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => Err(grokbuild_desktop_login_unsupported()),
         // 终端登录：打开终端跑 `codebuddy`，凭据文件变了就收录。已经登着号时先写登出标记，
         // CLI 才会直接进登录界面（见 `CodebuddyAccountManager::start_login`）。
         // 既没有用户码也没有授权页，device_code 放这次登录的 id。
@@ -517,6 +549,7 @@ pub async fn auth_poll_for_account(
             Ok(Some(map_agy_account(account, current.as_deref())))
         }
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err(workbuddy_login_unsupported()),
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => Err(grokbuild_desktop_login_unsupported()),
         AUTH_PROVIDER_CODEBUDDY_OAUTH => {
             let Some(account) = codebuddy_state
                 .0
@@ -586,6 +619,7 @@ pub async fn auth_get_status(
     codex_state: State<'_, CodexOAuthState>,
     xai_state: State<'_, XaiOAuthState>,
     agy_state: State<'_, AgyAccountState>,
+    grokbuild_desktop_state: State<'_, GrokBuildDesktopAccountState>,
     workbuddy_state: State<'_, WorkBuddyAccountState>,
     codebuddy_state: State<'_, CodebuddyAccountState>,
     claude_state: State<'_, ClaudeAccountState>,
@@ -681,6 +715,24 @@ pub async fn auth_get_status(
                 uncollected_login: None,
             })
         }
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => {
+            let status =
+                run_grokbuild_desktop(&grokbuild_desktop_state.0, |manager| manager.status())
+                    .await?;
+            let current = status.current_account_id;
+            Ok(ManagedAuthStatus {
+                provider: auth_provider.to_string(),
+                authenticated: !status.accounts.is_empty(),
+                default_account_id: current.clone(),
+                migration_error: None,
+                accounts: status
+                    .accounts
+                    .into_iter()
+                    .map(|account| map_grokbuild_desktop_account(account, current.as_deref()))
+                    .collect(),
+                uncollected_login: status.uncollected_login,
+            })
+        }
         // 「默认账号」在这里是 CodeBuddy 当前登录的那个号
         AUTH_PROVIDER_CODEBUDDY_OAUTH => {
             let status = codebuddy_state
@@ -727,6 +779,7 @@ pub async fn auth_remove_account(
     copilot_state: State<'_, CopilotAuthState>,
     xai_state: State<'_, XaiOAuthState>,
     agy_state: State<'_, AgyAccountState>,
+    grokbuild_desktop_state: State<'_, GrokBuildDesktopAccountState>,
     workbuddy_state: State<'_, WorkBuddyAccountState>,
     codebuddy_state: State<'_, CodebuddyAccountState>,
     claude_state: State<'_, ClaudeAccountState>,
@@ -761,6 +814,13 @@ pub async fn auth_remove_account(
         // 只删 CC Switch 里的副本，不替 WorkBuddy 登出
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
             run_workbuddy(&workbuddy_state.0, move |manager| {
+                manager.remove(&account_id)
+            })
+            .await
+        }
+        // 只删 CC Switch 里的副本，不替 Grok Build Desktop 登出
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => {
+            run_grokbuild_desktop(&grokbuild_desktop_state.0, move |manager| {
                 manager.remove(&account_id)
             })
             .await
@@ -823,6 +883,7 @@ pub async fn auth_set_default_account(
     codex_state: State<'_, CodexOAuthState>,
     xai_state: State<'_, XaiOAuthState>,
     agy_state: State<'_, AgyAccountState>,
+    grokbuild_desktop_state: State<'_, GrokBuildDesktopAccountState>,
     workbuddy_state: State<'_, WorkBuddyAccountState>,
     codebuddy_state: State<'_, CodebuddyAccountState>,
     _claude_state: State<'_, ClaudeAccountState>,
@@ -868,6 +929,13 @@ pub async fn auth_set_default_account(
         // 还原这个账号的那组凭据文件（要求 WorkBuddy 已退出）
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
             run_workbuddy(&workbuddy_state.0, move |manager| {
+                manager.switch_to(&account_id)
+            })
+            .await
+        }
+        // 切 Grok Build Desktop 登录快照（要求桌面端已手动关闭）
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => {
+            run_grokbuild_desktop(&grokbuild_desktop_state.0, move |manager| {
                 manager.switch_to(&account_id)
             })
             .await
@@ -918,6 +986,7 @@ pub async fn auth_logout(
             .map_err(|e| e.to_string()),
         // WorkBuddy 账号只能逐个删除，没有「删除全部」
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => Err("WorkBuddy 账号请逐个删除".to_string()),
+        AUTH_PROVIDER_GROKBUILD_DESKTOP => Err("Grok Build Desktop 账号请逐个删除".to_string()),
         // CodeBuddy 账号只能逐个删除，没有「删除全部」
         AUTH_PROVIDER_CODEBUDDY_OAUTH => Err("CodeBuddy 账号请逐个删除".to_string()),
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {

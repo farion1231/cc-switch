@@ -266,6 +266,15 @@ export function AppsPage() {
     queryFn: () => settingsApi.getAgyDesktopStatus(),
     staleTime: 30_000,
   });
+  const {
+    data: grokBuildDesktopStatus,
+    isPending: isGrokBuildDesktopStatusPending,
+    refetch: refetchGrokBuildDesktopStatus,
+  } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () => settingsApi.getGrokBuildDesktopStatus(),
+    staleTime: 30_000,
+  });
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
   const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
@@ -410,9 +419,30 @@ export function AppsPage() {
     );
   };
 
-  const agyDesktopSubRow = (
+  const renderDesktopSubRow = ({
+    app,
+    title,
+    helpText,
+    status,
+    isPending,
+    dataAttr,
+  }: {
+    app: "agy" | "grokbuild";
+    title: string;
+    helpText: string;
+    status:
+      | {
+          supported: boolean;
+          installed: boolean;
+          version: string | null;
+          installPath: string | null;
+        }
+      | undefined;
+    isPending: boolean;
+    dataAttr: Record<string, true>;
+  }) => (
     <div
-      data-agy-desktop-subrow
+      {...dataAttr}
       className={cn(
         APP_ROW_GRID,
         "mt-2.5 min-h-10 border-t border-border/60 pt-2.5",
@@ -420,22 +450,22 @@ export function AppsPage() {
     >
       <div className="flex min-w-0 items-center gap-4">
         <AppGlyph
-          app="agy"
+          app={app}
           size={20}
           badge="desktop"
           badgeClassName="bg-surface"
         />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
-            <span className="truncate">Antigravity Desktop</span>
+            <span className="truncate">{title}</span>
           </div>
-          {agyDesktopStatus?.installPath && (
+          {status?.installPath && (
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
               <span
                 className="min-w-0 truncate font-mono"
-                title={agyDesktopStatus.installPath}
+                title={status.installPath}
               >
-                {agyDesktopStatus.installPath}
+                {status.installPath}
               </span>
             </div>
           )}
@@ -443,14 +473,14 @@ export function AppsPage() {
       </div>
       <div className="text-end">
         <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-          {isAgyDesktopStatusPending ? (
+          {isPending ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
-          ) : agyDesktopStatus?.supported === false ? (
+          ) : status?.supported === false ? (
             t("appsPage.desktopUnsupported")
-          ) : agyDesktopStatus?.installed ? (
-            agyDesktopStatus.version ? (
+          ) : status?.installed ? (
+            status.version ? (
               <span className="font-mono text-body font-medium tabular-nums text-fg-1">
-                {agyDesktopStatus.version}
+                {status.version}
               </span>
             ) : (
               t("appsPage.desktopConnected")
@@ -458,8 +488,8 @@ export function AppsPage() {
           ) : (
             t("appsPage.notDetected")
           )}
-          <HelpTip title="Antigravity Desktop" align="end">
-            {t("appsPage.agyDesktopHelp")}
+          <HelpTip title={title} align="end">
+            {helpText}
           </HelpTip>
         </span>
       </div>
@@ -468,6 +498,24 @@ export function AppsPage() {
       <div />
     </div>
   );
+
+  const agyDesktopSubRow = renderDesktopSubRow({
+    app: "agy",
+    title: "Antigravity Desktop",
+    helpText: t("appsPage.agyDesktopHelp"),
+    status: agyDesktopStatus,
+    isPending: isAgyDesktopStatusPending,
+    dataAttr: { "data-agy-desktop-subrow": true },
+  });
+
+  const grokBuildDesktopSubRow = renderDesktopSubRow({
+    app: "grokbuild",
+    title: "Grok Build Desktop",
+    helpText: t("appsPage.grokBuildDesktopHelp"),
+    status: grokBuildDesktopStatus,
+    isPending: isGrokBuildDesktopStatusPending,
+    dataAttr: { "data-grokbuild-desktop-subrow": true },
+  });
 
   const renderRow = (row: Row, section: RowSection["key"]) =>
     row.kind === "zcode" ? (
@@ -545,7 +593,10 @@ export function AppsPage() {
             : row.tool === "agy" &&
                 (section !== "installed" || agyDesktopStatus?.installed)
               ? agyDesktopSubRow
-              : undefined
+              : row.tool === "grok" &&
+                  (section !== "installed" || grokBuildDesktopStatus?.installed)
+                ? grokBuildDesktopSubRow
+                : undefined
         }
       />
     );
@@ -594,6 +645,7 @@ export function AppsPage() {
               onClick={() => {
                 void tools.checkForUpdates();
                 void refetchAgyDesktopStatus();
+                void refetchGrokBuildDesktopStatus();
               }}
             >
               <RefreshCw

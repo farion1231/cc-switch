@@ -177,6 +177,26 @@ export interface LocalProxyRequestOverrides {
   body?: Record<string, unknown>;
 }
 
+export interface GrokDesktopByokConfig {
+  openAIKey: string;
+  claudeKey: string;
+  googleKey: string;
+  useOpenAIKey: boolean;
+  useClaudeKey: boolean;
+  useGoogleKey: boolean;
+  openAIBaseUrl: string | null;
+  useAzure: boolean;
+  azureBaseUrl: string;
+  azureDeployment: string;
+  azureApiKey: string;
+  useBedrock: boolean;
+  bedrockRegion: string;
+  bedrockAccessKey: string;
+  bedrockSecretKey: string;
+  teamBedrock: boolean;
+  customModels?: string[];
+}
+
 // 供应商元数据（字段名与后端一致，保持 snake_case）
 export interface ProviderMeta {
   /** Explicit multiplier for future local-proxy reference costs; absent means 1. */
@@ -212,6 +232,12 @@ export interface ProviderMeta {
   codexCopilotApiFormat?: string;
   // 通用认证绑定
   authBinding?: AuthBinding;
+  // Grok Build 官方卡可选联动的 Grok Build Desktop 账号 ID
+  grokDesktopAccountId?: string;
+  // 切到该 Grok Build 供应商时是否同步更新 Grok Build Desktop BYOK 配置
+  grokDesktopByokSync?: boolean;
+  // 显式指定的 Grok Build Desktop 多厂商 BYOK 配置
+  grokDesktopByok?: GrokDesktopByokConfig;
   // Claude 认证字段名
   apiKeyField?: ClaudeApiKeyField;
   // 是否将 base_url 视为完整 API 端点（代理直接使用此 URL，不拼接路径）

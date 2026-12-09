@@ -5,6 +5,7 @@ use super::run_db_task;
 use crate::app_config::AppType;
 use crate::commands::agy_account::AgyAccountState;
 use crate::commands::copilot::CopilotAuthState;
+use crate::commands::grokbuild_desktop_account::GrokBuildDesktopAccountState;
 use crate::commands::xai_oauth::XaiOAuthState;
 use crate::error::AppError;
 use crate::provider::{ClaudeDesktopMode, Provider, ProviderMeta};
@@ -90,8 +91,46 @@ pub async fn add_provider(
             )
             .map_err(|e| e.to_string());
         }
-        ProviderService::add_from_editor(state.inner(), app_type, provider, add_to_live, editorSave)
-            .map_err(|e| e.to_string())
+        let desktop_target = if app_type == AppType::GrokBuild && add_to_live {
+            let will_become_current = crate::mode::current::provider_for(
+                &state.db,
+                &AppType::GrokBuild,
+                crate::mode::current::Purpose::Direct,
+            )
+            .map_err(|e| e.to_string())?
+            .is_none();
+            (will_become_current
+                && !(crate::mode::current::is_proxy(&AppType::GrokBuild)
+                    && provider.has_official_category()))
+            .then(|| provider.clone())
+        } else {
+            None
+        };
+        if let Some(target) = desktop_target.as_ref() {
+            crate::services::grokbuild_desktop_account::preflight_provider_desktop(
+                target,
+                &app_handle.state::<GrokBuildDesktopAccountState>().0,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let added = ProviderService::add_from_editor(
+            state.inner(),
+            app_type,
+            provider,
+            add_to_live,
+            editorSave,
+        )
+        .map_err(|e| e.to_string())?;
+        if added {
+            if let Some(target) = desktop_target.as_ref() {
+                crate::services::grokbuild_desktop_account::apply_provider_desktop(
+                    target,
+                    &app_handle.state::<GrokBuildDesktopAccountState>().0,
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(added)
     })
     .await
     .map_err(|e| format!("供应商添加任务执行失败: {e}"))?
@@ -119,14 +158,48 @@ pub async fn update_provider(
             )
             .map_err(|e| e.to_string());
         }
-        ProviderService::update_from_editor(
+        let desktop_target = if app_type == AppType::GrokBuild {
+            let effective_id = originalId.as_deref().unwrap_or(provider.id.as_str());
+            let is_current = crate::mode::current::provider_for(
+                &state.db,
+                &AppType::GrokBuild,
+                crate::mode::current::Purpose::Direct,
+            )
+            .map_err(|e| e.to_string())?
+            .as_deref()
+                == Some(effective_id);
+            (is_current
+                && !(crate::mode::current::is_proxy(&AppType::GrokBuild)
+                    && provider.has_official_category()))
+            .then(|| provider.clone())
+        } else {
+            None
+        };
+        if let Some(target) = desktop_target.as_ref() {
+            crate::services::grokbuild_desktop_account::preflight_provider_desktop(
+                target,
+                &app_handle.state::<GrokBuildDesktopAccountState>().0,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let updated = ProviderService::update_from_editor(
             state.inner(),
             app_type,
             originalId.as_deref(),
             provider,
             editorSave,
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        if updated {
+            if let Some(target) = desktop_target.as_ref() {
+                crate::services::grokbuild_desktop_account::apply_provider_desktop(
+                    target,
+                    &app_handle.state::<GrokBuildDesktopAccountState>().0,
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(updated)
     })
     .await
     .map_err(|e| format!("供应商更新任务执行失败: {e}"))?
@@ -261,7 +334,35 @@ pub async fn switch_provider(
             )
             .map_err(|e| e.to_string());
         }
-        switch_provider_internal(state.inner(), app_type, &id).map_err(|e| e.to_string())
+        let desktop_target = if app_type == AppType::GrokBuild {
+            state
+                .db
+                .get_provider_by_id(&id, &app_type)
+                .map_err(|e| e.to_string())?
+                .filter(|target| {
+                    !(crate::mode::current::is_proxy(&AppType::GrokBuild)
+                        && target.has_official_category())
+                })
+        } else {
+            None
+        };
+        if let Some(target) = desktop_target.as_ref() {
+            crate::services::grokbuild_desktop_account::preflight_provider_desktop(
+                target,
+                &handle.state::<GrokBuildDesktopAccountState>().0,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let result =
+            switch_provider_internal(state.inner(), app_type, &id).map_err(|e| e.to_string())?;
+        if let Some(target) = desktop_target.as_ref() {
+            crate::services::grokbuild_desktop_account::apply_provider_desktop(
+                target,
+                &handle.state::<GrokBuildDesktopAccountState>().0,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(result)
     })
     .await
     .map_err(|e| format!("供应商切换任务执行失败: {e}"))??;

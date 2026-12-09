@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { settingsApi } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,6 +26,7 @@ import type {
   ClaudeApiKeyField,
   CodexApiFormat,
   CodexChatReasoning,
+  GrokDesktopByokConfig,
   PromptCacheRoutingMode,
   ProviderCategory,
   ProviderMeta,
@@ -56,7 +59,24 @@ import { resolveProviderIcon } from "@/utils/providerIcon";
 import { useDraftEditorProjection } from "./hooks/useDraftEditorProjection";
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { resolveManagedAccountId } from "@/lib/authBinding";
-import { GrokAccountSelect } from "./GrokOfficialAccount";
+import {
+  GrokAccountSelect,
+  GrokDesktopAccountSelect,
+} from "./GrokOfficialAccount";
+import {
+  EMPTY_GROK_DESKTOP_BYOK,
+  GrokDesktopByokSection,
+  parseCustomModelsList,
+} from "./GrokDesktopByokSection";
+
+function urlHost(raw: string): string {
+  const trimmed = raw.trim();
+  const afterScheme = trimmed.includes("://")
+    ? (trimmed.split("://")[1] ?? "")
+    : trimmed;
+  const authority = afterScheme.split(/[/?#]/)[0] ?? "";
+  return authority.split(":")[0]?.toLowerCase() ?? "";
+}
 
 type GrokBuildProviderFormProps = Omit<ProviderFormProps, "appId">;
 
@@ -106,6 +126,47 @@ export function GrokBuildProviderForm({
   const [selectedXaiAccountId, setSelectedXaiAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
+  // 官方卡可选联动的 Grok Build Desktop 账号（null = 不联动桌面端）
+  const [selectedDesktopAccountId, setSelectedDesktopAccountId] = useState<
+    string | null
+  >(() => initialData?.meta?.grokDesktopAccountId ?? null);
+  const [desktopByokSync, setDesktopByokSync] = useState<boolean>(
+    () => initialData?.meta?.grokDesktopByokSync ?? false,
+  );
+  const desktopByokTouchedRef = useRef(false);
+  const isTauriRuntime =
+    typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  const { data: desktopStatus } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () => settingsApi.getGrokBuildDesktopStatus(),
+    enabled: !initialData && isTauriRuntime,
+    staleTime: 30_000,
+  });
+
+  useEffect(() => {
+    if (
+      !initialData &&
+      !desktopByokTouchedRef.current &&
+      category !== "official" &&
+      (desktopStatus?.installed || desktopStatus?.dataDirExists)
+    ) {
+      setDesktopByokSync(true);
+    }
+  }, [
+    category,
+    desktopStatus?.dataDirExists,
+    desktopStatus?.installed,
+    initialData,
+  ]);
+  const [useExplicitDesktopByok, setUseExplicitDesktopByok] = useState<boolean>(
+    () => Boolean(initialData?.meta?.grokDesktopByok),
+  );
+  const [desktopByok, setDesktopByok] = useState<GrokDesktopByokConfig>(
+    () => initialData?.meta?.grokDesktopByok ?? EMPTY_GROK_DESKTOP_BYOK,
+  );
+  const [desktopByokModelsText, setDesktopByokModelsText] = useState<string>(
+    () => (initialData?.meta?.grokDesktopByok?.customModels ?? []).join(", "),
+  );
   const [isPartner, setIsPartner] = useState(
     initialData?.meta?.isPartner ?? false,
   );
@@ -275,6 +336,9 @@ export function GrokBuildProviderForm({
       form.setValue("icon", grokBuildOfficialPreset.icon ?? "");
       form.setValue("iconColor", grokBuildOfficialPreset.iconColor ?? "");
       setCategory("official");
+      if (!desktopByokTouchedRef.current) {
+        setDesktopByokSync(false);
+      }
       setIsPartner(false);
       setPartnerPromotionKey(undefined);
       setPresetEndpoints([]);
@@ -343,18 +407,27 @@ export function GrokBuildProviderForm({
     // 也不重建 config —— 新增走 ensure seed，编辑只允许改名称/图标等元信息。
     if (category === "official") {
       // 绑了账号的卡：切过来时 Grok CLI 的登录换成这个号；不绑就跟随 Grok CLI 自己的登录
-      const officialMeta: ProviderMeta | undefined = selectedXaiAccountId
-        ? {
-            ...(initialData?.meta ?? {}),
-            authBinding: {
-              source: "managed_account",
-              authProvider: "xai_oauth",
-              accountId: selectedXaiAccountId,
-            },
-          }
-        : initialData?.meta?.authBinding
-          ? { ...initialData.meta, authBinding: undefined }
-          : initialData?.meta;
+      const baseMeta: ProviderMeta = {
+        ...(initialData?.meta ?? {}),
+        ...(selectedXaiAccountId
+          ? {
+              authBinding: {
+                source: "managed_account" as const,
+                authProvider: "xai_oauth" as const,
+                accountId: selectedXaiAccountId,
+              },
+            }
+          : { authBinding: undefined }),
+        grokDesktopAccountId: selectedDesktopAccountId ?? undefined,
+        grokDesktopByokSync: desktopByokSync ? true : undefined,
+        grokDesktopByok: undefined,
+      };
+      const hasMetaValues = Object.values(baseMeta).some(
+        (v) => v !== undefined,
+      );
+      const officialMeta: ProviderMeta | undefined = hasMetaValues
+        ? baseMeta
+        : undefined;
       await onSubmit({
         ...values,
         name,
@@ -457,6 +530,15 @@ export function GrokBuildProviderForm({
         Number.isInteger(parsedMaxOutputTokens) && parsedMaxOutputTokens > 0
           ? parsedMaxOutputTokens
           : undefined,
+      grokDesktopByokSync: desktopByokSync ? true : undefined,
+      grokDesktopByok:
+        desktopByokSync && useExplicitDesktopByok
+          ? {
+              ...desktopByok,
+              openAIBaseUrl: desktopByok.openAIBaseUrl?.trim() || null,
+              customModels: parseCustomModelsList(desktopByokModelsText),
+            }
+          : undefined,
     };
     if (!providerId && Object.keys(customEndpoints).length > 0) {
       meta.custom_endpoints = customEndpoints;
@@ -478,6 +560,51 @@ export function GrokBuildProviderForm({
 
   const rawConfigError = validateGrokBuildConfig(rawConfig);
 
+  const hasEnvKeyOnly = useMemo(() => {
+    if (apiKey.trim()) return false;
+    return Boolean(parseGrokBuildConfig(rawConfig).envKey?.trim());
+  }, [apiKey, rawConfig]);
+
+  const autoMappedDesktopByok = useMemo<GrokDesktopByokConfig | null>(() => {
+    if (category === "official") return null;
+    const trimmedBaseUrl = baseUrl.trim().replace(/\/+$/, "");
+    const trimmedApiKey = apiKey.trim();
+    const targetModel = upstreamModel.trim() || profile.trim();
+    if (!trimmedBaseUrl || !trimmedApiKey || !targetModel) return null;
+
+    const modelLower = targetModel.toLowerCase();
+    const host = urlHost(trimmedBaseUrl);
+    if (modelLower.startsWith("claude-") || apiFormat === "anthropic") {
+      return {
+        ...EMPTY_GROK_DESKTOP_BYOK,
+        claudeKey: trimmedApiKey,
+        useClaudeKey: true,
+        openAIBaseUrl: host === "api.anthropic.com" ? null : trimmedBaseUrl,
+        customModels: [targetModel],
+      };
+    }
+    if (
+      modelLower.startsWith("gemini-") &&
+      modelLower !== "gemini-1.5-preview"
+    ) {
+      return {
+        ...EMPTY_GROK_DESKTOP_BYOK,
+        googleKey: trimmedApiKey,
+        useGoogleKey: true,
+        openAIBaseUrl:
+          host === "generativelanguage.googleapis.com" ? null : trimmedBaseUrl,
+        customModels: [targetModel],
+      };
+    }
+    return {
+      ...EMPTY_GROK_DESKTOP_BYOK,
+      openAIKey: trimmedApiKey,
+      useOpenAIKey: true,
+      openAIBaseUrl: trimmedBaseUrl,
+      customModels: [targetModel],
+    };
+  }, [apiFormat, apiKey, baseUrl, category, profile, upstreamModel]);
+
   return (
     <Form {...form}>
       <form
@@ -498,31 +625,71 @@ export function GrokBuildProviderForm({
         <BasicFormFields form={form} />
 
         {category === "official" && (
-          <GrokAccountSelect
-            value={selectedXaiAccountId}
-            onChange={(accountId, account) => {
-              setSelectedXaiAccountId(accountId);
-              // 新增时名字还是预设名：带上账号，几张官方卡一眼能分清
-              if (!initialData) {
-                const current = form.getValues("name").trim();
-                const presetName = grokBuildOfficialPreset.name;
-                if (
-                  current === presetName ||
-                  current.startsWith(`${presetName} (`)
-                ) {
-                  form.setValue(
-                    "name",
-                    account ? `${presetName} (${account.login})` : presetName,
-                  );
+          <div className="space-y-4">
+            <GrokAccountSelect
+              value={selectedXaiAccountId}
+              onChange={(accountId, account) => {
+                setSelectedXaiAccountId(accountId);
+                // 新增时名字还是预设名：带上账号，几张官方卡一眼能分清
+                if (!initialData) {
+                  const current = form.getValues("name").trim();
+                  const presetName = grokBuildOfficialPreset.name;
+                  if (
+                    current === presetName ||
+                    current.startsWith(`${presetName} (`)
+                  ) {
+                    form.setValue(
+                      "name",
+                      account ? `${presetName} (${account.login})` : presetName,
+                    );
+                  }
                 }
+              }}
+              onManageAccounts={
+                onManageAuthAccounts
+                  ? () => onManageAuthAccounts("xai_oauth")
+                  : undefined
               }
-            }}
-            onManageAccounts={
-              onManageAuthAccounts
-                ? () => onManageAuthAccounts("xai_oauth")
-                : undefined
-            }
-          />
+            />
+            <GrokDesktopAccountSelect
+              value={selectedDesktopAccountId}
+              onChange={(accountId, account) => {
+                setSelectedDesktopAccountId(accountId);
+                if (!initialData && !selectedXaiAccountId) {
+                  const current = form.getValues("name").trim();
+                  const presetName = grokBuildOfficialPreset.name;
+                  if (
+                    current === presetName ||
+                    current.startsWith(`${presetName} (`)
+                  ) {
+                    form.setValue(
+                      "name",
+                      account ? `${presetName} (${account.login})` : presetName,
+                    );
+                  }
+                }
+              }}
+              onManageAccounts={
+                onManageAuthAccounts
+                  ? () => onManageAuthAccounts("grokbuild_desktop_account")
+                  : undefined
+              }
+            />
+            <GrokDesktopByokSection
+              isOfficial
+              syncEnabled={desktopByokSync}
+              onSyncEnabledChange={(enabled) => {
+                desktopByokTouchedRef.current = true;
+                setDesktopByokSync(enabled);
+              }}
+              useExplicit={false}
+              onUseExplicitChange={() => {}}
+              config={desktopByok}
+              onConfigChange={setDesktopByok}
+              modelsText={desktopByokModelsText}
+              onModelsTextChange={setDesktopByokModelsText}
+            />
+          </div>
         )}
 
         {category !== "official" && (
@@ -603,6 +770,23 @@ export function GrokBuildProviderForm({
                 }}
               />
             </FormItem>
+
+            <GrokDesktopByokSection
+              isOfficial={false}
+              syncEnabled={desktopByokSync}
+              onSyncEnabledChange={(enabled) => {
+                desktopByokTouchedRef.current = true;
+                setDesktopByokSync(enabled);
+              }}
+              useExplicit={useExplicitDesktopByok}
+              onUseExplicitChange={setUseExplicitDesktopByok}
+              config={desktopByok}
+              onConfigChange={setDesktopByok}
+              modelsText={desktopByokModelsText}
+              onModelsTextChange={setDesktopByokModelsText}
+              autoMappedConfig={autoMappedDesktopByok}
+              hasEnvKeyOnly={hasEnvKeyOnly}
+            />
 
             <div className="space-y-2">
               <FormLabel htmlFor="grokbuild-config-toml">

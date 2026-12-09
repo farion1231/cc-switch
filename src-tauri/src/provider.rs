@@ -715,6 +715,21 @@ pub struct ProviderMeta {
     /// 用于多账号支持，关联到特定的 GitHub 账号
     #[serde(rename = "githubAccountId", skip_serializing_if = "Option::is_none")]
     pub github_account_id: Option<String>,
+    /// Grok Build 官方卡可选联动的 Grok Build Desktop 账号 ID
+    #[serde(
+        rename = "grokDesktopAccountId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub grok_desktop_account_id: Option<String>,
+    /// 切到该 Grok Build 供应商时是否同步更新 Grok Build Desktop BYOK 配置
+    #[serde(
+        rename = "grokDesktopByokSync",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub grok_desktop_byok_sync: Option<bool>,
+    /// 显式指定的 Grok Build Desktop 多厂商 BYOK 配置；缺省时由 CLI config.toml 自动映射
+    #[serde(rename = "grokDesktopByok", skip_serializing_if = "Option::is_none")]
+    pub grok_desktop_byok: Option<crate::grok_desktop_byok::GrokDesktopByokConfig>,
     /// Stack 模式下这家 Claude Code 供应商发布的模型（`mode::stack`）。`None` 是没配列表，
     /// 按模型映射（`ANTHROPIC_MODEL` 和各档）发布；空列表是用户清空了，什么都不发布。
     #[serde(
@@ -789,6 +804,9 @@ impl ProviderMeta {
 
         if auth_provider == "github_copilot" {
             return self.github_account_id.clone();
+        }
+        if auth_provider == "grokbuild_desktop_account" {
+            return self.grok_desktop_account_id.clone();
         }
 
         None

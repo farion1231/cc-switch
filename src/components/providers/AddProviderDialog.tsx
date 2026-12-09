@@ -333,12 +333,14 @@ export function AddProviderDialog({
       }
 
       if (appId === "grokbuild" && values.presetId) {
-        // 绑了 xAI 账号的官方卡是一张新卡（可以有多张）；不绑账号的就是那张固定的
-        // 「跟随 Grok CLI 登录」种子卡
+        // 绑了 xAI / Desktop 账号或开启 Desktop BYOK 同步的官方卡是一张新卡（可以有多张）；
+        // 均未设置时才是那张固定的「跟随 Grok CLI 登录」种子卡
         providerData.ensureGrokBuildOfficialSeed =
           values.presetCategory === "official" &&
           values.presetId === GROKBUILD_OFFICIAL_PROVIDER_ID &&
-          !values.meta?.authBinding?.accountId;
+          !values.meta?.authBinding?.accountId &&
+          !values.meta?.grokDesktopAccountId &&
+          !values.meta?.grokDesktopByokSync;
       }
 
       // Apps whose native catalog has a stable provider key use it as the

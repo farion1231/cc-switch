@@ -3928,6 +3928,23 @@ fn handle_provider_click(
         // 绑了号的官方卡先把 agy 的登录切过去（同主界面切换）
         let accounts = app.state::<crate::commands::AgyAccountState>();
         crate::services::provider::agy_direct::switch_with_login(state, &accounts.0, provider_id)?;
+    } else if *app_type == AppType::GrokBuild {
+        let desktop_accounts = app.state::<crate::commands::GrokBuildDesktopAccountState>();
+        let should_apply_desktop =
+            !(crate::mode::current::is_proxy(app_type) && provider.has_official_category());
+        if should_apply_desktop {
+            crate::services::grokbuild_desktop_account::preflight_provider_desktop(
+                &provider,
+                &desktop_accounts.0,
+            )?;
+        }
+        crate::services::ProviderService::switch(state, app_type.clone(), provider_id)?;
+        if should_apply_desktop {
+            crate::services::grokbuild_desktop_account::apply_provider_desktop(
+                &provider,
+                &desktop_accounts.0,
+            )?;
+        }
     } else {
         crate::services::ProviderService::switch(state, app_type.clone(), provider_id)?;
     }

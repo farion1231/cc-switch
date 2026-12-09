@@ -175,6 +175,16 @@ impl SkillService {
             {
                 return Ok(Some(candidate));
             }
+            if app == AppType::GrokBuild && crate::grok_desktop::has_desktop_data_dir() {
+                let desktop_candidate = crate::grok_desktop::cursor_skills_dir().join(&directory);
+                if desktop_candidate.is_dir()
+                    && !excluded_paths
+                        .iter()
+                        .any(|path| Self::paths_overlap(&desktop_candidate, path))
+                {
+                    return Ok(Some(desktop_candidate));
+                }
+            }
         }
 
         Ok(None)

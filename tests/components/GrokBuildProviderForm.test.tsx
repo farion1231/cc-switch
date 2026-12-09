@@ -1,8 +1,10 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import userEvent from "@testing-library/user-event";
 import { parse as parseToml } from "smol-toml";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { authApi, settingsApi } from "@/lib/api";
+import { toast } from "@/lib/toast";
 import { GrokBuildProviderForm } from "@/components/providers/forms/GrokBuildProviderForm";
 
 vi.mock("@/components/JsonEditor", () => ({
@@ -391,5 +393,338 @@ context_window = 500000
     expect(
       screen.getByText("不要超过模型或网关的真实输出上限，否则会返回 400。"),
     ).toBeInTheDocument();
+  });
+
+  it("preserves and submits grokDesktopAccountId on official cards", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        providerId="grokbuild-official"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Grok Official",
+          category: "official",
+          settingsConfig: { config: "" },
+          meta: {
+            grokDesktopAccountId: "grok|user_desktop_1",
+          },
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByLabelText("联动 Grok Build Desktop 账号"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presetCategory: "official",
+        meta: expect.objectContaining({
+          grokDesktopAccountId: "grok|user_desktop_1",
+        }),
+      }),
+    );
+  });
+
+  it("submits grokDesktopByokSync and explicit multi-provider BYOK settings on custom cards", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <GrokBuildProviderForm
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+      />,
+    );
+
+    const nameInput =
+      container.querySelector<HTMLInputElement>('input[name="name"]')!;
+    const baseUrlInput =
+      container.querySelector<HTMLInputElement>("#codexBaseUrl")!;
+    fireEvent.change(nameInput, { target: { value: "BYOK Relay" } });
+    fireEvent.change(baseUrlInput, {
+      target: { value: "https://relay.example.com/v1" },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "secret-key" },
+    });
+
+    await user.click(
+      screen.getByRole("switch", {
+        name: "同步 Grok Build Desktop BYOK 配置",
+      }),
+    );
+    await user.click(
+      screen.getByRole("switch", {
+        name: /自定义多厂商 BYOK/,
+      }),
+    );
+    await user.click(screen.getByRole("switch", { name: "Anthropic Claude" }));
+    fireEvent.change(screen.getByLabelText("Desktop Claude API Key"), {
+      target: { value: "sk-ant-desktop" },
+    });
+    fireEvent.change(screen.getByLabelText(/Desktop 自定义模型列表/), {
+      target: { value: "grok-4.7, claude-sonnet-4-6" },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        meta: expect.objectContaining({
+          grokDesktopByokSync: true,
+          grokDesktopByok: expect.objectContaining({
+            useClaudeKey: true,
+            claudeKey: "sk-ant-desktop",
+            customModels: ["grok-4.7", "claude-sonnet-4-6"],
+          }),
+        }),
+      }),
+    );
+  });
+
+  describe("Desktop BYOK quick actions and validation", () => {
+    afterEach(() => {
+      delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      vi.restoreAllMocks();
+    });
+
+    it("auto-enables Desktop BYOK sync on new custom cards when Desktop is detected", async () => {
+      const user = userEvent.setup();
+      const onSubmit = vi.fn();
+      (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+      vi.spyOn(settingsApi, "getGrokBuildDesktopStatus").mockResolvedValue({
+        supported: true,
+        installed: true,
+        version: "3.33.38",
+        installPath: "D:\\GrokBuild\\Cursor.exe",
+        dataDirExists: true,
+      });
+
+      const { container } = render(
+        <GrokBuildProviderForm
+          submitLabel="Save"
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+        />,
+      );
+
+      const syncSwitch = screen.getByRole("switch", {
+        name: "同步 Grok Build Desktop BYOK 配置",
+      });
+      await waitFor(() =>
+        expect(syncSwitch).toHaveAttribute("aria-checked", "true"),
+      );
+
+      const nameInput =
+        container.querySelector<HTMLInputElement>('input[name="name"]')!;
+      const baseUrlInput =
+        container.querySelector<HTMLInputElement>("#codexBaseUrl")!;
+      fireEvent.change(nameInput, { target: { value: "Auto BYOK Relay" } });
+      fireEvent.change(baseUrlInput, {
+        target: { value: "https://relay.example.com/v1" },
+      });
+      fireEvent.change(screen.getByLabelText("API Key"), {
+        target: { value: "sk-auto-byok" },
+      });
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          meta: expect.objectContaining({
+            grokDesktopByokSync: true,
+          }),
+        }),
+      );
+    });
+
+    it("supports auto-mapping summary and immediate write for Claude models", async () => {
+      const user = userEvent.setup();
+      const saveSpy = vi
+        .spyOn(authApi, "grokbuildDesktopSaveByok")
+        .mockResolvedValue(undefined);
+      const { container } = render(
+        <GrokBuildProviderForm
+          submitLabel="Save"
+          onSubmit={() => {}}
+          onCancel={() => {}}
+        />,
+      );
+
+      const baseUrlInput =
+        container.querySelector<HTMLInputElement>("#codexBaseUrl")!;
+      const modelInput =
+        container.querySelector<HTMLInputElement>("#codexDefaultModel")!;
+      fireEvent.change(baseUrlInput, {
+        target: { value: "https://relay.example.com/v1" },
+      });
+      fireEvent.change(screen.getByLabelText("API Key"), {
+        target: { value: "sk-claude-relay" },
+      });
+      fireEvent.change(modelInput, {
+        target: { value: "claude-sonnet-4-6" },
+      });
+
+      await user.click(
+        screen.getByRole("switch", {
+          name: "同步 Grok Build Desktop BYOK 配置",
+        }),
+      );
+
+      expect(
+        screen.getByText(/Claude 通道.*claude-sonnet-4-6/),
+      ).toBeInTheDocument();
+
+      await user.click(
+        screen.getByRole("button", { name: "立即写入 Desktop" }),
+      );
+
+      await waitFor(() =>
+        expect(saveSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            claudeKey: "sk-claude-relay",
+            useClaudeKey: true,
+            useOpenAIKey: false,
+            openAIBaseUrl: "https://relay.example.com/v1",
+            customModels: ["claude-sonnet-4-6"],
+          }),
+        ),
+      );
+    });
+
+    it("warns and blocks immediate write when explicit BYOK toggle is on after loading sealed config", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(authApi, "grokbuildDesktopGetByok").mockResolvedValue({
+        config: {
+          openAIKey: "",
+          claudeKey: "",
+          googleKey: "",
+          useOpenAIKey: true,
+          useClaudeKey: false,
+          useGoogleKey: false,
+          openAIBaseUrl: "https://relay.example.com/v1",
+          useAzure: false,
+          azureBaseUrl: "",
+          azureDeployment: "",
+          azureApiKey: "",
+          useBedrock: false,
+          bedrockRegion: "",
+          bedrockAccessKey: "",
+          bedrockSecretKey: "",
+          teamBedrock: false,
+          customModels: ["grok-4.7"],
+        },
+        sealed: true,
+        exists: true,
+        running: false,
+      });
+      const saveSpy = vi
+        .spyOn(authApi, "grokbuildDesktopSaveByok")
+        .mockResolvedValue(undefined);
+      const toastErrorSpy = vi
+        .spyOn(toast, "error")
+        .mockImplementation(() => "");
+
+      render(
+        <GrokBuildProviderForm
+          submitLabel="Save"
+          onSubmit={() => {}}
+          onCancel={() => {}}
+        />,
+      );
+
+      await user.click(
+        screen.getByRole("switch", {
+          name: "同步 Grok Build Desktop BYOK 配置",
+        }),
+      );
+      await user.click(
+        screen.getByRole("switch", {
+          name: /自定义多厂商 BYOK/,
+        }),
+      );
+
+      await user.click(
+        screen.getByRole("button", { name: "从本机 Desktop 读取" }),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.getByText(/本地 OpenAI 密钥已由桌面端加密读取为空/),
+        ).toBeInTheDocument(),
+      );
+
+      await user.click(
+        screen.getByRole("button", { name: "立即写入 Desktop" }),
+      );
+
+      expect(saveSpy).not.toHaveBeenCalled();
+      expect(toastErrorSpy).toHaveBeenCalled();
+    });
+
+    it("preserves plaintext keys while disabling BYOK switches on official cards", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(authApi, "grokbuildDesktopGetByok").mockResolvedValue({
+        config: {
+          openAIKey: "sk-keep-plaintext",
+          claudeKey: "",
+          googleKey: "",
+          useOpenAIKey: true,
+          useClaudeKey: false,
+          useGoogleKey: false,
+          openAIBaseUrl: "https://relay.example.com/v1",
+          useAzure: false,
+          azureBaseUrl: "",
+          azureDeployment: "",
+          azureApiKey: "",
+          useBedrock: false,
+          bedrockRegion: "",
+          bedrockAccessKey: "",
+          bedrockSecretKey: "",
+          teamBedrock: false,
+          customModels: ["grok-4.7"],
+        },
+        sealed: false,
+        exists: true,
+        running: false,
+      });
+      const saveSpy = vi
+        .spyOn(authApi, "grokbuildDesktopSaveByok")
+        .mockResolvedValue(undefined);
+
+      render(
+        <GrokBuildProviderForm
+          providerId="grokbuild-official"
+          submitLabel="Save"
+          onSubmit={() => {}}
+          onCancel={() => {}}
+          initialData={{
+            name: "Grok Official",
+            category: "official",
+            settingsConfig: { config: "" },
+            meta: { grokDesktopByokSync: true },
+          }}
+        />,
+      );
+
+      await user.click(
+        screen.getByRole("button", { name: "立即关闭 Desktop BYOK" }),
+      );
+
+      await waitFor(() =>
+        expect(saveSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            openAIKey: "sk-keep-plaintext",
+            useOpenAIKey: false,
+            useClaudeKey: false,
+            useGoogleKey: false,
+            useAzure: false,
+            useBedrock: false,
+          }),
+        ),
+      );
+    });
   });
 });

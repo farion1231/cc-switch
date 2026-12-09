@@ -28,6 +28,8 @@ mod gemini_config;
 mod gemini_mcp;
 mod grok_auth;
 mod grok_config;
+pub mod grok_desktop;
+pub mod grok_desktop_byok;
 pub mod hermes_config;
 mod host_open;
 mod init_status;
@@ -1365,6 +1367,13 @@ pub fn run() {
                 let manager = WorkBuddyAccountManager::new(crate::config::get_app_config_dir());
                 app.manage(commands::WorkBuddyAccountState(Arc::new(manager)));
             }
+            // Grok Build Desktop 官方账号（授权中心收录、切换 Desktop state.vscdb 登录快照）
+            {
+                use crate::services::grokbuild_desktop_account::GrokBuildDesktopAccountManager;
+                let manager =
+                    GrokBuildDesktopAccountManager::new(crate::config::get_app_config_dir());
+                app.manage(commands::GrokBuildDesktopAccountState(Arc::new(manager)));
+            }
             // CodeBuddy 官方账号（授权中心收录、切 CodeBuddy 的全局登录）
             {
                 use crate::services::codebuddy_account::CodebuddyAccountManager;
@@ -1612,6 +1621,7 @@ pub fn run() {
             commands::import_default_config,
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,
+            commands::get_grokbuild_desktop_status,
             commands::get_agy_admin_gateway_path,
             commands::get_claude_desktop_default_routes,
             commands::import_claude_desktop_providers_from_claude,
@@ -1966,6 +1976,12 @@ pub fn run() {
             commands::workbuddy_account_prepare_new_login,
             commands::workbuddy_account_open_app,
             commands::workbuddy_account_quota,
+            commands::grokbuild_desktop_account_live_state,
+            commands::grokbuild_desktop_account_import_current,
+            commands::grokbuild_desktop_account_prepare_new_login,
+            commands::grokbuild_desktop_account_open_app,
+            commands::grokbuild_desktop_get_byok,
+            commands::grokbuild_desktop_save_byok,
             commands::codebuddy_account_live,
             commands::codebuddy_account_import_current,
             commands::codebuddy_account_open_login_terminal,

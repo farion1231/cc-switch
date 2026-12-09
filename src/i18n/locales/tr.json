@@ -355,6 +355,15 @@
         "manage": "xAI hesaplarını ekle veya yönet",
         "help": "Bu karta geçtiğinizde Grok CLI'nin oturumu (~/.grok/auth.json) seçilen hesaba geçer. Önceden oturum açılmış hesap önce Kimlik Doğrulama Merkezi'ne kaydedilir ve \"Grok CLI oturumunu kullan\" kartına geri döndüğünüzde geri yüklenir.",
         "xaiAccount": "xAI hesabı"
+      },
+      "grokDesktopAccount": {
+        "default": "Desktop ile eşitleme",
+        "defaultDescription": "Geçerli Grok Build Desktop oturumunu olduğu gibi bırak",
+        "help": "Bağlandığında bu resmi karta geçmek Grok Build Desktop'ı da seçili hesaba geçirir (önce Desktop'ı manuel olarak kapatın).",
+        "label": "Bağlı Grok Build Desktop hesabı",
+        "manage": "Desktop hesaplarını yönet",
+        "noun": "Desktop hesabı",
+        "badge": "Desktop"
       }
     },
     "duplicateLiveIdsLoadFailed": "Sağlayıcı tanımlayıcıları yapılandırmadan okunamadı. Lütfen yapılandırmayı düzeltip tekrar deneyin.",
@@ -1508,7 +1517,33 @@
     "keyFieldsHint": "Sağlayıcıyı takip etmek için varsayılan model (models.default) ve işaret ettiği model tablosu; geri kalan her şey Grok Build genel ayarlarıdır ve kaydettikten sonra her sağlayıcı için geçerlidir.",
     "inactiveFieldsHint": "Bu sağlayıcıya daha eski bir sürümle kaydedilmiş; geçiş artık bunları uygulamamaktadır. TOML'yi kopyalamak ve ihtiyacınız varsa yukarıya yapıştırmak için birine tıklayın.",
     "inactiveFieldCopied": "Kopyalandı",
-    "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme modunda geçerlidir."
+    "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme modunda geçerlidir.",
+    "desktopByok": {
+      "customHint": "Etkinleştirildiğinde bu kartı kaydetmek ve etkinleştirmek BYOK anahtarlarını ve özel modelleri Grok Build Desktop’a eşitler (veya aşağıdan \"Şimdi Desktop’a yaz\"a tıklayın; önce Desktop’ı manuel kapatın).",
+      "customModelsLabel": "Desktop özel modelleri (virgülle ayrılmış)",
+      "explicitLabel": "Özel çoklu sağlayıcı BYOK (OpenAI / Claude / Google / Azure / Bedrock)",
+      "explicitOffHint": "Yukarıdaki API URL'si, API Anahtarı ve modeli otomatik olarak Desktop'ın OpenAI uyumlu BYOK yapısına eşler.",
+      "explicitOnHint": "Aşağıda yapılandırılan çoklu sağlayıcı anahtarlarını ve anahtarlarını Desktop'a yazar.",
+      "loadLive": "Yerel Desktop'tan yükle",
+      "loaded": "Yerel Grok Build Desktop'tan BYOK yapılandırması yüklendi",
+      "officialHint": "Etkinleştirildiğinde bu resmi karta geçmek, resmi aboneliğinizi kullanmak için Desktop BYOK'u kapatır (önce Desktop'ı manuel olarak kapatın).",
+      "saveLive": "Şimdi Desktop'a yaz",
+      "saved": "Yerel Grok Build Desktop BYOK yapılandırması kaydedildi",
+      "sealedHint": "Geçerli Desktop BYOK anahtarları ve özel modeller yüklendi (yerel anahtarlar Desktop tarafından şifrelenmiştir; üzerine yazmak için API anahtarlarını yeniden girin).",
+      "syncLabel": "Grok Build Desktop BYOK yapılandırmasını eşitle",
+      "missingKeysError": "Desktop’a yazmadan önce {{vendors}} için gereken tüm anahtarları girin (veya anahtarı kapatın).",
+      "envKeyOnlyWarning": "Yalnızca env_key tanımlandığı için düz metin anahtar otomatik alınamıyor. Yukarıya bir API Anahtarı girin veya aşağıdan özel çoklu sağlayıcı BYOK’u etkinleştirin.",
+      "autoMapIncomplete": "Desktop’a yazmadan önce yukarıdaki API URL’si, API Anahtarı ve modeli eksiksiz doldurun.",
+      "disabledNow": "Yerel Grok Build Desktop BYOK anahtarları devre dışı bırakıldı",
+      "disableNow": "Desktop BYOK’u şimdi devre dışı bırak",
+      "autoMapSummary": "{{slot}} kanalına eşitlenecek (model {{model}}, uç nokta {{baseUrl}})",
+      "officialEndpoint": "resmi varsayılan uç nokta",
+      "sealedMissingKeysWarning": "Yerel {{vendors}} anahtarları Desktop tarafından şifrelendiği için boş okundu. Yazmadan önce anahtarları yeniden girin (veya anahtarı kapatın).",
+      "missingKeysWarning": "{{vendors}} etkin ancak anahtarlar eksik. Desktop’a yazmadan önce tamamlayın.",
+      "openaiLabel": "OpenAI / Uyumlu Uç Nokta",
+      "openaiBaseUrlPlaceholder": "Base URL (resmi için boş bırakın)",
+      "customModelsPlaceholder": "örn: grok-4.7, claude-sonnet-4-6"
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "Başlıkları, klasörleri, ilk/son mesajları veya oturum kimliklerini arayın",
@@ -4528,6 +4563,7 @@
     },
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.workbuddy/models.json) üzerinden bağlanır.",
     "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır; bu girişi yukarıdaki Antigravity CLI satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
+    "grokBuildDesktopHelp": "Grok Build Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. Yukarıdaki Grok Build satırındaki anahtarla kontrol edilen aynı kenar çubuğu girişi altında Grok Build CLI ile birlikte yönetilir; hesap değiştirme, BYOK yapılandırması ve MCP, Skills ile eklenti eşitlemesini destekler. Yükleyiciyle kurulmamış kopyalar \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır."
   },
   "appPage": {
@@ -5314,7 +5350,8 @@
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",
       "claudeHelp": "Official Claude Code subscription accounts (Pro / Max / Team). Pick an account on a Claude official card: after switching to the card, Claude Code's sign-in changes to it right away. To use several accounts at once, use Open Terminal on the card. Sign-in tokens stay on this computer and are never uploaded, refreshed or signed out. The first switch saves the account Claude Code is signed in to now; switching ends Remote Control and rebuilds the prompt cache.",
-      "workbuddyHelp": "WorkBuddy masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize WorkBuddy'de oturum açamaz; yalnızca WorkBuddy'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “WorkBuddy için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez."
+      "workbuddyHelp": "WorkBuddy masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize WorkBuddy'de oturum açamaz; yalnızca WorkBuddy'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “WorkBuddy için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez.",
+      "grokbuildDesktopHelp": "Grok Build Desktop için resmi oturum anlık görüntüleri (Grok CLI'nın xAI OAuth'undan ayrıdır). Anlık görüntüler bu makinede şifrelenmiş kimlik bilgilerini olduğu gibi saklar ve geçişte Desktop veri dosyasına geri yazar (önce Desktop'ı manuel olarak kapatın) veya resmi bir Grok Build kartına bağlanabilir. Yalnızca bu cihazda geçerlidir ve bulutla eşzamanlanmaz."
     },
     "addAccount": "Hesap ekle",
     "accountMenu": "{{login}} için daha fazla eylem",
@@ -5472,6 +5509,27 @@
     "autoQuota": {
       "title": "Kotayı otomatik sorgula",
       "description": "Kapalıyken resmi hesap kotaları yalnızca yenile düğmesine tıkladığınızda sorgulanır: Yetkilendirme Merkezi’ni açmak, kartların zamanlanmış yenilemeleri ve tepsi simgesinin üzerine gelmek kotaları sorgulamaz."
+    },
+    "grokbuildDesktop": {
+      "addedOn": "{{date}} tarihinde kaydedildi",
+      "alreadyBody": "Başka bir hesap eklemek için: Grok Build Desktop'ı manuel olarak kapatın, \"Başka bir hesapla giriş yap\" seçeneğine tıklayın (sunucudan çıkış yapmadan yalnızca yerel giriş yuvasını temizler), yeni açılan Desktop uygulamasında giriş yapın ve geri dönüp \"Hesap ekle\"ye tıklayın.",
+      "alreadyTitle": "Geçerli giriş yapılan hesap zaten kayıtlı (anlık görüntü güncellendi)",
+      "empty": "Henüz Grok Build Desktop hesabı yok. Önce Desktop uygulamasında giriş yapın, ardından geçerli oturumu kaydetmek için \"Hesap ekle\"ye tıklayın.",
+      "importNow": "İçe aktar",
+      "localOnly": "Anlık görüntüler yalnızca bu bilgisayarda çalışır (belirteçler işletim sistemi anahtar deposuyla korunur) ve bulutla eşzamanlanmaz.",
+      "notImportedTitle": "Desktop şu anda {{login}} olarak giriş yapmış durumda ve henüz buraya kaydedilmedi.",
+      "openApp": "Grok Build Desktop'ı Aç",
+      "prepareNewLogin": "Başka bir hesapla giriş yap",
+      "preparedNewLogin": "Geçerli hesap kaydedildi ve Desktop giriş yuvası temizlendi. Grok Build Desktop'ta başka bir hesapla giriş yapıp geri dönün ve \"Hesap ekle\"ye tıklayın.",
+      "removeNote": "Yalnızca CC Switch içindeki anlık görüntüyü kaldırır; Grok Build Desktop oturumu açık kalır.",
+      "runningBody": "Hesap değiştirmeden veya başka bir hesapla giriş yapmadan önce lütfen Grok Build Desktop'ı manuel olarak kapatıp tekrar deneyin; aksi halde Desktop çıkarken eski oturumu üzerine yazar.",
+      "runningTitle": "Grok Build Desktop çalışıyor",
+      "signedOutBody": "Grok Build Desktop içinde giriş yaptıktan sonra geri dönüp \"Hesap ekle\"ye tıklayın.",
+      "signedOutTitle": "Grok Build Desktop şu anda çıkış yapmış durumda",
+      "statusLoadFailed": "Grok Build Desktop hesapları okunamadı. Lütfen tekrar deneyin.",
+      "unrecognizedBody": "Geçerli oturum henüz tanınamıyor; veri kaybını önlemek için hesap değiştirmeden önce olduğu gibi geçici olarak saklanacak.",
+      "unrecognizedTitle": "Etkin Grok Build Desktop oturumu tanınamadı",
+      "switched": "Grok Build Desktop hesabı değiştirildi. Etkili olması için masaüstü uygulamasını yeniden açın."
     }
   },
   "kimi": {

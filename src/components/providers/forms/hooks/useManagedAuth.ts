@@ -96,7 +96,8 @@ export function useManagedAuth(
             authProvider === "codebuddy_oauth" ||
             authProvider === "agy_oauth"
           ? 15_000
-          : authProvider === "workbuddy_account"
+          : authProvider === "workbuddy_account" ||
+              authProvider === "grokbuild_desktop_account"
             ? 5_000
             : false,
   });
@@ -396,6 +397,9 @@ export function useManagedAuth(
     onError: async (e) => {
       console.error("[ManagedAuth] Failed to remove account:", e);
       setError(e instanceof Error ? e.message : String(e));
+      if (authProvider === "grokbuild_desktop_account") {
+        toast.error(e instanceof Error ? e.message : String(e));
+      }
       // Account removal can succeed before provider unbinding fails.
       if (authProvider === "codex_oauth") await refetchStatus();
     },
@@ -403,6 +407,14 @@ export function useManagedAuth(
       if (authProvider === "codex_oauth") {
         await queryClient.invalidateQueries({
           queryKey: ["providers", "codex"],
+        });
+      }
+      if (authProvider === "grokbuild_desktop_account") {
+        await queryClient.invalidateQueries({
+          queryKey: ["grokbuild-desktop-account", "live"],
+        });
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", "grokbuild"],
         });
       }
       // 移除/登出的 xAI 账号若正是 Grok CLI 当前登录的号，后端会把 CLI 登录让出来：
@@ -430,13 +442,30 @@ export function useManagedAuth(
         );
         return;
       }
+      if (authProvider === "grokbuild_desktop_account") {
+        toast.success(
+          t("authCenter.grokbuildDesktop.switched", {
+            defaultValue:
+              "已切换 Grok Build Desktop 账号，重新打开桌面端后生效。",
+          }),
+        );
+        await queryClient.invalidateQueries({
+          queryKey: ["grokbuild-desktop-account", "live"],
+        });
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", "grokbuild"],
+        });
+      }
       await refetchStatus();
       await queryClient.invalidateQueries({ queryKey });
     },
     onError: (e) => {
       console.error("[ManagedAuth] Failed to set default account:", e);
       setError(e instanceof Error ? e.message : String(e));
-      if (authProvider === "agy_oauth") {
+      if (
+        authProvider === "agy_oauth" ||
+        authProvider === "grokbuild_desktop_account"
+      ) {
         toast.error(e instanceof Error ? e.message : String(e));
       }
     },

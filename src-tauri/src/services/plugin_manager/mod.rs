@@ -207,7 +207,7 @@ fn validate_app_plugin_id(app: PluginApp, id: &str) -> Result<(), String> {
         PluginApp::Claude | PluginApp::Codex | PluginApp::Mcode => {
             return validate_plugin_id(id);
         }
-        PluginApp::Grok => is_name_segment(id),
+        PluginApp::Grok => return grok::validate_installed_id(id),
         PluginApp::Openclaw => is_package_name(id),
         PluginApp::Pi => return pi::validate_source(id),
         PluginApp::Agy => return agy::validate_installed_id(id),
@@ -223,6 +223,13 @@ fn validate_app_plugin_id(app: PluginApp, id: &str) -> Result<(), String> {
 fn validate_install_plugin_id(app: PluginApp, id: &str) -> Result<(), String> {
     match app {
         PluginApp::Agy => agy::validate_install_id(id),
+        PluginApp::Grok => {
+            if is_name_segment(id) {
+                Ok(())
+            } else {
+                Err(format!("Invalid plugin id: {id}"))
+            }
+        }
         _ => validate_app_plugin_id(app, id),
     }
 }
@@ -943,6 +950,7 @@ pub fn list_installed(app: PluginApp) -> Result<Vec<PluginEntry>, String> {
         PluginApp::Openclaw => openclaw::list_installed(),
         PluginApp::Pi => pi::list_installed(),
         PluginApp::Agy => agy::list_installed(),
+        PluginApp::Grok => grok::list_installed(),
         _ => run_list(app, false).map(|listing| listing.installed),
     }
 }
@@ -954,6 +962,7 @@ pub fn list_catalog(app: PluginApp) -> Result<Vec<PluginEntry>, String> {
         PluginApp::Openclaw => openclaw::list_catalog(),
         PluginApp::Pi => pi::list_catalog(),
         PluginApp::Agy => agy::list_catalog(),
+        PluginApp::Grok => grok::list_catalog(),
         _ => run_list(app, true).map(catalog_from_listing),
     }
 }
@@ -993,6 +1002,9 @@ pub fn list_marketplaces(app: PluginApp) -> Result<Vec<PluginMarketplace>, Strin
     ) {
         return Err(unsupported(app, "marketplace management"));
     }
+    if app == PluginApp::Grok {
+        return grok::list_marketplaces();
+    }
     let value = run_json(
         app,
         &["plugin", "marketplace", "list", "--json"],
@@ -1004,8 +1016,11 @@ pub fn list_marketplaces(app: PluginApp) -> Result<Vec<PluginMarketplace>, Strin
             let config = crate::codex_config::read_codex_config_text().unwrap_or_default();
             parse_codex_marketplaces(&value, &config)
         }
-        PluginApp::Grok => grok::parse_marketplaces(&value),
-        PluginApp::Mcode | PluginApp::Openclaw | PluginApp::Pi | PluginApp::Agy => Vec::new(),
+        PluginApp::Grok
+        | PluginApp::Mcode
+        | PluginApp::Openclaw
+        | PluginApp::Pi
+        | PluginApp::Agy => Vec::new(),
     })
 }
 
@@ -1053,7 +1068,7 @@ pub fn install_plugin(app: PluginApp, id: &str) -> Result<PluginActionOutcome, S
                 .and_then(|out| codex_action_result(&out))
                 .map(|v| ok_outcome(&v))
         }
-        PluginApp::Grok => run_action(app, &["plugin", "install", id, "--trust"], NETWORK_TIMEOUT),
+        PluginApp::Grok => grok::install_plugin(id),
         PluginApp::Openclaw => {
             let spec = openclaw::install_spec(id);
             run_action(
@@ -1100,12 +1115,7 @@ pub fn uninstall_plugin(
                 .and_then(|out| codex_action_result(&out))
                 .map(|v| ok_outcome(&v))
         }
-        // 不加 `--confirm` / `--force` 时 CLI 会在终端里等确认；前端已经弹过确认框
-        PluginApp::Grok => run_action(
-            app,
-            &["plugin", "uninstall", id, "--confirm"],
-            TOGGLE_TIMEOUT,
-        ),
+        PluginApp::Grok => grok::uninstall_plugin(id),
         PluginApp::Openclaw => run_action(
             app,
             &["plugins", "uninstall", id, "--force"],
@@ -1151,7 +1161,7 @@ pub fn set_plugin_enabled(
         PluginApp::Mcode => run_cli(app, &["plugin", verb, id, "--json"], TOGGLE_TIMEOUT)
             .and_then(|out| codex_action_result(&out))
             .map(|v| ok_outcome(&v)),
-        PluginApp::Grok => run_action(app, &["plugin", verb, id], TOGGLE_TIMEOUT),
+        PluginApp::Grok => grok::set_plugin_enabled(id, enabled),
         // 不代传 `--accept-capabilities`：要权限确认的插件，CLI 会报错让用户去终端里确认
         PluginApp::Openclaw => run_action(app, &["plugins", verb, id], TOGGLE_TIMEOUT),
         // Pi 没有包级开关命令，改 settings.json 里的资源过滤
@@ -1295,16 +1305,7 @@ pub fn update_plugin(
             restore_codex_plugin_disabled_if_needed(db, id, was_disabled, epoch_before)?;
             Ok(outcome)
         }
-        PluginApp::Grok => {
-            let out = run_cli(app, &["plugin", "update", id], NETWORK_TIMEOUT)?;
-            if !out.success {
-                return Err(failure_detail(&out));
-            }
-            Ok(PluginActionOutcome {
-                changed: grok::update_changed(&out.stdout),
-                ..Default::default()
-            })
-        }
+        PluginApp::Grok => grok::update_plugin(id),
         PluginApp::Openclaw => {
             let out = run_cli(app, &["plugins", "update", id], NETWORK_TIMEOUT)?;
             if !out.success {
@@ -1381,11 +1382,7 @@ pub fn remove_marketplace(app: PluginApp, name: &str) -> Result<PluginActionOutc
             }
         }
         // 连带卸掉从这个市场装的插件（CLI 自己的行为，前端确认框里写明了）
-        PluginApp::Grok => run_action(
-            app,
-            &["plugin", "marketplace", "remove", name],
-            TOGGLE_TIMEOUT,
-        ),
+        PluginApp::Grok => grok::remove_marketplace(name),
         PluginApp::Mcode | PluginApp::Openclaw | PluginApp::Pi | PluginApp::Agy => {
             Err(unsupported(app, "marketplace management"))
         }
@@ -1430,14 +1427,7 @@ pub fn refresh_marketplaces(app: PluginApp) -> Result<PluginActionOutcome, Strin
             .map(|_| ())
         }),
         // 不点名时 Grok Build 只看 config.toml 里声明的来源，命令行加的不刷
-        PluginApp::Grok => refresh_each(app, |name| {
-            run_action(
-                app,
-                &["plugin", "marketplace", "update", name],
-                NETWORK_TIMEOUT,
-            )
-            .map(|_| ())
-        }),
+        PluginApp::Grok => grok::refresh_marketplaces(),
         PluginApp::Codex => run_cli(
             app,
             &["plugin", "marketplace", "upgrade", "--json"],

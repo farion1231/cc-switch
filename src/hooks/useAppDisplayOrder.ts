@@ -128,6 +128,7 @@ function resolveAppInstalledStatus(
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
+    grokBuildDesktopInstalled: boolean | null;
   },
 ): boolean | null {
   if (app === "claude-desktop") return ctx.desktopInstalled;
@@ -155,6 +156,12 @@ function resolveAppInstalledStatus(
     if (cliInstalled === true) return true;
     if (ctx.agyDesktopInstalled === null || cliInstalled === null) return null;
     return ctx.agyDesktopInstalled;
+  }
+  if (tool === "grok") {
+    if (cliInstalled === true) return true;
+    if (ctx.grokBuildDesktopInstalled === null || cliInstalled === null)
+      return null;
+    return ctx.grokBuildDesktopInstalled;
   }
   return cliInstalled;
 }
@@ -230,6 +237,25 @@ export function useAppDisplayOrder(
       enabled: inTauri,
     });
 
+  const {
+    data: grokBuildDesktopStatus,
+    isPending: isGrokBuildDesktopStatusPending,
+  } = useQuery({
+    queryKey: ["grokbuild-desktop-status"],
+    queryFn: () =>
+      typeof settingsApi?.getGrokBuildDesktopStatus === "function"
+        ? settingsApi.getGrokBuildDesktopStatus()
+        : Promise.resolve({
+            supported: false,
+            installed: false,
+            version: null,
+            installPath: null,
+            dataDirExists: false,
+          }),
+    staleTime: 30_000,
+    enabled: inTauri,
+  });
+
   const edition = qoderEdition(settings, language);
   const qoderTool = qoderToolId(edition);
   const appOrder = settings?.appOrder;
@@ -266,6 +292,12 @@ export function useAppDisplayOrder(
       : !inTauri || isAgyDesktopStatusPending
         ? null
         : false;
+  const grokBuildDesktopInstalled =
+    grokBuildDesktopStatus !== undefined
+      ? Boolean(grokBuildDesktopStatus.installed)
+      : !inTauri || isGrokBuildDesktopStatusPending
+        ? null
+        : false;
 
   const liveMap = useMemo(() => {
     const map: Partial<Record<AppId, boolean | null>> = {};
@@ -278,6 +310,7 @@ export function useAppDisplayOrder(
         workbuddyInstalled,
         zcodeInstalled,
         agyDesktopInstalled,
+        grokBuildDesktopInstalled,
       });
     }
     return map;
@@ -285,6 +318,7 @@ export function useAppDisplayOrder(
     agyDesktopInstalled,
     baseOrder,
     desktopInstalled,
+    grokBuildDesktopInstalled,
     installReports,
     qoderTool,
     toolVersionByName,

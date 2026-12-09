@@ -355,6 +355,15 @@
         "manage": "xAI アカウントを追加・管理",
         "help": "このカードに切り替えると、Grok CLI のログイン（~/.grok/auth.json）が選択したアカウントに替わります。それまでのアカウントは先に認証センターへ保存され、「Grok CLI のログインに従う」カードに戻すと元に戻ります。",
         "xaiAccount": "xAI アカウント"
+      },
+      "grokDesktopAccount": {
+        "default": "デスクトップと連携しない",
+        "defaultDescription": "切り替え時も Grok Build Desktop のログインをそのまま維持します",
+        "help": "連携すると、この公式カードに切り替えた際に Grok Build Desktop のアカウントも選択したものへ切り替わります（事前にデスクトップを手動で終了してください）。",
+        "label": "連携 Grok Build Desktop アカウント",
+        "manage": "Desktop アカウントを管理",
+        "noun": "Desktop アカウント",
+        "badge": "Desktop"
       }
     },
     "duplicateLiveIdsLoadFailed": "設定内のプロバイダー識別子を読み込めませんでした。設定を修正してから再度お試しください",
@@ -1579,7 +1588,33 @@
     "keyFieldsHint": "デフォルトモデル（models.default）とそれが指すモデルテーブルはプロバイダーに合わせて切り替わります。それ以外は Grok Build のグローバル設定で、保存するとすべてのプロバイダーに適用されます。",
     "inactiveFieldsHint": "旧バージョンがこのプロバイダーに保存した設定で、切り替えでは反映されなくなりました。クリックすると TOML をコピーできるので、必要なら上に貼り付けてください。",
     "inactiveFieldCopied": "コピーしました",
-    "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。"
+    "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。",
+    "desktopByok": {
+      "customHint": "有効にすると、このカードを保存して有効化する際に BYOK キーとカスタムモデルが Grok Build Desktop に同期されます（下の「今すぐ Desktop に書き込む」も利用可。先に Desktop を手動終了してください）。",
+      "customModelsLabel": "Desktop カスタムモデル（カンマ区切り）",
+      "explicitLabel": "カスタムマルチプロバイダー BYOK（OpenAI / Claude / Google / Azure / Bedrock）",
+      "explicitOffHint": "上記の API URL、API Key、モデルをデスクトップの OpenAI 互換 BYOK に自動マッピングします。",
+      "explicitOnHint": "下で設定した各プロバイダーのキーとスイッチをデスクトップに書き込みます。",
+      "loadLive": "ローカル Desktop から読み込む",
+      "loaded": "ローカルの Grok Build Desktop から BYOK 設定を読み込みました",
+      "officialHint": "有効にすると、この公式カードに切り替えた際にデスクトップの BYOK をオフにして公式サブスクリプションを使用します（事前にデスクトップを手動で終了してください）。",
+      "saveLive": "今すぐ Desktop に書き込む",
+      "saved": "ローカルの Grok Build Desktop BYOK 設定を保存しました",
+      "sealedHint": "現在のデスクトップ BYOK スイッチとカスタムモデルを読み込みました（ローカルキーはデスクトップにより暗号化されているため、上書きするには API Key を再入力してください）。",
+      "syncLabel": "Grok Build Desktop BYOK 設定を同期",
+      "missingKeysError": "Desktop に書き込む前に、有効な {{vendors}} の必須キーを入力してください（またはトグルをオフにしてください）。",
+      "envKeyOnlyWarning": "env_key のみが設定されているため、平文キーを自動取得できません。上で API Key を入力するか、下のカスタム複数プロバイダー BYOK を有効にしてください。",
+      "autoMapIncomplete": "Desktop に書き込む前に、上の API URL、API Key、モデルを入力してください。",
+      "disabledNow": "ローカル Grok Build Desktop の BYOK スイッチを無効化しました",
+      "disableNow": "今すぐ Desktop BYOK を無効化",
+      "autoMapSummary": "{{slot}} チャネルに自動同期されます（モデル {{model}}、エンドポイント {{baseUrl}}）",
+      "officialEndpoint": "公式デフォルトエンドポイント",
+      "sealedMissingKeysWarning": "ローカルの {{vendors}} キーはデスクトップ版により暗号化されており空として読み込まれました。書き込む前に再入力するかトグルをオフにしてください。",
+      "missingKeysWarning": "{{vendors}} が有効ですが必須キーが未入力です。Desktop に書き込む前に補完してください。",
+      "openaiLabel": "OpenAI / 互換エンドポイント",
+      "openaiBaseUrlPlaceholder": "Base URL（空欄で公式を使用）",
+      "customModelsPlaceholder": "例: grok-4.7, claude-sonnet-4-6"
+    }
   },
   "sessionManager": {
     "searchPlaceholder": "タイトル・ディレクトリ・最初と最後のメッセージ・セッション ID で検索",
@@ -4573,6 +4608,7 @@
     "desktopHelp": "Claude Desktop はデスクトップアプリのため、ここではインストールやアップグレードはできません。CC Switch は設定ファイル経由で接続します。",
     "workbuddyHelp": "WorkBuddy はデスクトップアプリのため、ここではインストールやアップグレードはできません（自動で更新されます）。CC Switch は設定ファイル（~/.workbuddy/models.json）を通じて連携します。",
     "agyDesktopHelp": "Antigravity デスクトップアプリは自動で更新されるため、ここではインストールやアンインストールはできません。~/.gemini/config 以下の MCP・Skills・プロンプト設定を Antigravity CLI と共有し、サイドバーの Antigravity 項目も共通です。この項目の表示は、上の Antigravity CLI の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
+    "grokBuildDesktopHelp": "Grok Build デスクトップアプリは自動で更新されるため、ここではインストールやアンインストールはできません。Grok Build CLI と同じサイドバー項目で統合管理され（上の Grok Build 行のスイッチで表示を切り替え）、アカウント切替、BYOK 設定、MCP・Skills・プラグイン同期に対応しています。インストーラーを使わずに導入した場合は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "zcodeHelp": "ZCode はデスクトップアプリのため、ここからインストールやアップグレードはできません。ZCode 自身が更新します。CC Switch は設定ファイル（~/.zcode/v2/provider_config.json）経由で接続します。",
     "desktopUnsupported": "このシステムには対応していません",
     "desktopConnected": "接続済み",
@@ -5385,7 +5421,8 @@
       "workbuddyHelp": "WorkBuddy デスクトップ版の公式ログインです。CC Switch は WorkBuddy に代わってログインできず、WorkBuddy が現在ログインしているアカウント（ログインファイル一式のスナップショット）を取り込むだけです。アカウントを切り替えるには、アカウントの「…」から「WorkBuddy をこのアカウントに切り替え」を選ぶか、プロバイダー一覧でそのアカウントを紐付けた「WorkBuddy 公式ログイン」カードを追加してください（追加済みにできる公式カードは同時に 1 枚だけです）。スナップショットはこのコンピューターでのみ有効で、クラウド同期されません。",
       "claudeHelpTerminal": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。設定で Claude の設定フォルダーが上書きされているため、カードを切り替えても Claude Code のログインは変わりません。公式カードでアカウントを選び、カードの「ターミナルを開く」から使ってください。",
       "claudeHelpWsl": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の設定フォルダーが WSL にある場合はまだ対応していません。",
-      "claudeHelp": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の公式カードでアカウントを選ぶと、そのカードに切り替えると Claude Code のログインがすぐにこのアカウントに変わります。複数のアカウントを同時に使うには、カードの「ターミナルを開く」を使ってください。ログイントークンはこのコンピューターから出ず、アップロード・更新・ログアウトは行いません。最初の切り替えで、Claude Code に今ログインしているアカウントを自動で保存します。切り替えると Remote Control は切断され、プロンプトキャッシュは作り直されます。"
+      "claudeHelp": "Claude Code の公式サブスクリプションアカウント（Pro / Max / Team）。Claude の公式カードでアカウントを選ぶと、そのカードに切り替えると Claude Code のログインがすぐにこのアカウントに変わります。複数のアカウントを同時に使うには、カードの「ターミナルを開く」を使ってください。ログイントークンはこのコンピューターから出ず、アップロード・更新・ログアウトは行いません。最初の切り替えで、Claude Code に今ログインしているアカウントを自動で保存します。切り替えると Remote Control は切断され、プロンプトキャッシュは作り直されます。",
+      "grokbuildDesktopHelp": "Grok Build デスクトップ版の公式サインインスナップショットです（Grok CLI の xAI OAuth とは独立しています）。このマシンで暗号化された資格情報をそのまま保存し、切り替え時にデスクトップのデータに書き戻します（事前にデスクトップを手動で終了してください）。公式 Grok Build カードに連携することもできます。スナップショットはローカル専用でクラウド同期されません。"
     },
     "addAccount": "アカウントを追加",
     "accountMenu": "{{login}} のその他の操作",
@@ -5543,6 +5580,27 @@
     "autoQuota": {
       "title": "残量を自動で取得",
       "description": "オフにすると、公式アカウントの残量は更新をクリックしたときだけ取得します。認証センターを開いたとき、カードの定期更新、トレイへのホバーでは取得しません。"
+    },
+    "grokbuildDesktop": {
+      "addedOn": "{{date}} 保存",
+      "alreadyBody": "別のアカウントを追加するには、まず Grok Build Desktop を手動で終了し、「別のアカウントでサインイン」（ローカルのサインイン状態のみクリアし、サーバー側からはサインアウトしません）をクリックして、新しく開いたデスクトップアプリでサインインしてから「アカウントを追加」をクリックしてください。",
+      "alreadyTitle": "現在サインイン中のアカウントはすでに保存されています（スナップショットを更新しました）",
+      "empty": "Grok Build Desktop アカウントがまだありません。先にデスクトップアプリでサインインしてから「アカウントを追加」をクリックしてください。",
+      "importNow": "取り込む",
+      "localOnly": "スナップショットはこの PC 上でのみ有効です（OS のキー保護を利用）ため、クラウド同期されません。",
+      "notImportedTitle": "デスクトップは現在 {{login}} でサインインしていますが、まだここに取り込まれていません。",
+      "openApp": "Grok Build Desktop を開く",
+      "prepareNewLogin": "別のアカウントでサインイン",
+      "preparedNewLogin": "現在のアカウントを保存し、デスクトップのサインイン枠をクリアしました。Grok Build Desktop で別のアカウントにサインインしてから戻って「アカウントを追加」をクリックしてください。",
+      "removeNote": "CC Switch 内のスナップショットのみ削除します。Grok Build Desktop からはサインアウトされません。",
+      "runningBody": "アカウントを切り替えるか別のアカウントでサインインする前に、Grok Build Desktop を手動で終了して再試行してください。起動中のままだと終了時に元のセッションが上書きされます。",
+      "runningTitle": "Grok Build Desktop が起動中です",
+      "signedOutBody": "Grok Build Desktop でサインインしてから戻って「アカウントを追加」をクリックしてください。",
+      "signedOutTitle": "Grok Build Desktop は現在サインアウトしています",
+      "statusLoadFailed": "Grok Build Desktop アカウントを読み込めませんでした。再試行してください。",
+      "unrecognizedBody": "現在のセッションのアカウントを識別できません。切り替え前に紛失防止のためそのまま一時退避されます。",
+      "unrecognizedTitle": "Grok Build Desktop のアクティブなセッションを識別できません",
+      "switched": "Grok Build Desktop アカウントを切り替えました。デスクトップアプリを再起動すると反映されます。"
     }
   },
   "kimi": {
