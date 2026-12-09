@@ -354,6 +354,128 @@ pub async fn handle_claude_desktop_models(
     Ok(Json(response))
 }
 
+/// 处理 `/v1/messages/count_tokens` 与 `/claude/v1/messages/count_tokens`（Claude API）
+///
+/// 纯透传到上游：仅做供应商选择 / Stack 聚合模型解析 / 模型映射 / 鉴权，
+/// 不做格式转换与请求体改写，也不碰熔断器、路由切换或用量日志。
+/// 上游若不支持该接口，会把上游错误原样返回给客户端。
+pub async fn handle_count_tokens(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_count_tokens_for_app(
+        state,
+        request,
+        AppType::Claude,
+        "Claude",
+        "claude",
+        Some("/claude"),
+    )
+    .await
+}
+
+/// 处理 Claude Desktop gateway 的 `/claude-desktop/v1/messages/count_tokens`
+pub async fn handle_claude_desktop_count_tokens(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    validate_claude_desktop_gateway_auth(&state, request.headers())?;
+    handle_count_tokens_for_app(
+        state,
+        request,
+        AppType::ClaudeDesktop,
+        "Claude Desktop",
+        "claude-desktop",
+        Some("/claude-desktop"),
+    )
+    .await
+}
+
+async fn handle_count_tokens_for_app(
+    state: ProxyState,
+    request: axum::extract::Request,
+    app_type: AppType,
+    tag: &'static str,
+    app_type_str: &'static str,
+    strip_prefix: Option<&'static str>,
+) -> Result<axum::response::Response, ProxyError> {
+    let (parts, body) = request.into_parts();
+    let method = parts.method.clone();
+    let uri = parts.uri;
+    let headers = parts.headers;
+    let extensions = parts.extensions;
+    let body_bytes = read_request_body_limited(body, MAX_REQUEST_BODY_BYTES).await?;
+    let mut body: Value = serde_json::from_slice(&body_bytes)
+        .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
+    let stack = match resolve_stack_target(&state, &app_type, &mut body) {
+        Ok(stack) => stack,
+        Err(rejected) => return Ok(*rejected),
+    };
+
+    let ctx = RequestContext::new(
+        &state,
+        &body,
+        &headers,
+        app_type.clone(),
+        tag,
+        app_type_str,
+        stack,
+    )
+    .await?;
+
+    let raw_endpoint = uri
+        .path_and_query()
+        .map(|path_and_query| path_and_query.as_str())
+        .unwrap_or(uri.path());
+    let endpoint = strip_prefix
+        .and_then(|prefix| raw_endpoint.strip_prefix(prefix))
+        .unwrap_or(raw_endpoint);
+
+    // count_tokens 是纯透传探测接口：
+    // 1. 禁用熔断器、健康度、路由切换与代理统计（避免不支持该接口的供应商被拖熔断）；
+    // 2. 只发给当前选中的目标供应商，不做故障转移换家。
+    let forwarder = ctx.create_forwarder(&state).disable_routing_state(true);
+    let target_providers = ctx
+        .get_providers()
+        .first()
+        .map(std::slice::from_ref)
+        .unwrap_or(&[]);
+    let result = forwarder
+        .forward_with_retry(
+            &app_type,
+            method,
+            endpoint,
+            super::forwarder::ForwardBody::from_parsed(body, body_bytes),
+            headers,
+            extensions,
+            target_providers,
+        )
+        .await
+        .map_err(|err| err.error)?;
+
+    // 直接解码并原样透传上游响应，不走 `process_response`，避免写入 0-token 用量日志。
+    let body_timeout =
+        if ctx.app_config.auto_failover_enabled && ctx.app_config.non_streaming_timeout > 0 {
+            std::time::Duration::from_secs(ctx.app_config.non_streaming_timeout as u64)
+        } else {
+            std::time::Duration::ZERO
+        };
+    let (mut response_headers, status, response_body) =
+        read_decoded_body(result.response, ctx.tag, body_timeout).await?;
+    strip_hop_by_hop_response_headers(&mut response_headers);
+
+    let mut builder = axum::response::Response::builder().status(status);
+    for (key, value) in response_headers.iter() {
+        builder = builder.header(key, value);
+    }
+    builder
+        .body(axum::body::Body::from(response_body))
+        .map_err(|e| {
+            log::error!("[{}] 构建 count_tokens 响应失败: {e}", ctx.tag);
+            ProxyError::Internal(format!("Failed to build response: {e}"))
+        })
+}
+
 async fn handle_messages_for_app(
     state: ProxyState,
     request: axum::extract::Request,
@@ -6799,5 +6921,247 @@ mod stack_tests {
                 .expect_err("decompression bomb must be rejected");
         assert!(matches!(err, ProxyError::RequestBodyTooLarge(65536)));
         assert_eq!(err.into_response().status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
+    async fn count_tokens_rejects_unresolvable_stacked_ids() {
+        let state = proxy_state();
+
+        let response = handle_count_tokens(
+            State(state),
+            post("/v1/messages/count_tokens", "ccs-claude-kimi--kimi-k3"),
+        )
+        .await
+        .expect("stacked rejection response");
+        let (status, body) = json_of(response).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["type"], "error");
+        assert_eq!(body["error"]["type"], "invalid_request_error");
+        assert!(body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("ccs-claude-kimi--kimi-k3"));
+    }
+
+    #[tokio::test]
+    async fn count_tokens_strips_claude_prefix_and_keeps_routing_state_and_logs_clean() {
+        use axum::routing::any;
+        use tokio::sync::Mutex;
+
+        // nextest 每个测试独立进程，需先安装 Rustls 默认 CryptoProvider。
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        let captured = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+        let captured_clone = captured.clone();
+        let app = axum::Router::new().fallback(any(move |uri: axum::http::Uri, body: Bytes| {
+            let captured = captured_clone.clone();
+            async move {
+                let path = uri
+                    .path_and_query()
+                    .map(|pq| pq.as_str().to_string())
+                    .unwrap_or_else(|| uri.path().to_string());
+                let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                captured.lock().await.push((path.clone(), parsed));
+                if path.starts_with("/v1/messages/count_tokens") {
+                    (
+                        StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        json!({ "input_tokens": 42 }).to_string(),
+                    )
+                } else {
+                    (
+                        StatusCode::NOT_FOUND,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        json!({ "error": "wrong path" }).to_string(),
+                    )
+                }
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let state = proxy_state();
+        let p1 = crate::provider::Provider::with_id(
+            "p1".to_string(),
+            "Primary".to_string(),
+            json!({
+                "env": {
+                    "ANTHROPIC_BASE_URL": format!("http://{addr}"),
+                    "ANTHROPIC_API_KEY": "sk-test"
+                }
+            }),
+            None,
+        );
+        state.db.save_provider(&AppType::Claude, &p1).unwrap();
+        state
+            .db
+            .set_current_provider(&AppType::Claude, "p1")
+            .unwrap();
+
+        let response = handle_count_tokens(
+            State(state.clone()),
+            post(
+                "/claude/v1/messages/count_tokens?beta=true",
+                "claude-sonnet-4-5",
+            ),
+        )
+        .await
+        .expect("count_tokens response");
+        let (status, body) = json_of(response).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "input_tokens": 42 }));
+
+        let calls = captured.lock().await;
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "/v1/messages/count_tokens?beta=true");
+        assert_eq!(state.status.read().await.total_requests, 0);
+        assert!(state
+            .provider_router
+            .get_circuit_breaker_stats("p1", &AppType::Claude)
+            .await
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn count_tokens_404_keeps_primary_available_for_messages_in_failover_queue() {
+        use axum::routing::any;
+        use tokio::sync::Mutex;
+
+        // nextest 每个测试独立进程，需先安装 Rustls 默认 CryptoProvider。
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        let p1_calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let p1_calls_clone = p1_calls.clone();
+        let p1_app = axum::Router::new().fallback(any(move |uri: axum::http::Uri| {
+            let calls = p1_calls_clone.clone();
+            async move {
+                let path = uri.path().to_string();
+                calls.lock().await.push(path.clone());
+                if path == "/v1/messages/count_tokens" {
+                    (
+                        StatusCode::NOT_FOUND,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        json!({ "type": "error", "error": { "type": "not_found_error", "message": "not found" } })
+                            .to_string(),
+                    )
+                } else {
+                    (
+                        StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        json!({
+                            "id": "msg_1",
+                            "type": "message",
+                            "role": "assistant",
+                            "model": "claude-sonnet-4-5",
+                            "content": [{ "type": "text", "text": "ok" }],
+                            "stop_reason": "end_turn",
+                            "usage": { "input_tokens": 10, "output_tokens": 2 }
+                        })
+                        .to_string(),
+                    )
+                }
+            }
+        }));
+        let p1_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let p1_addr = p1_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(p1_listener, p1_app).await.unwrap();
+        });
+
+        let p2_calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let p2_calls_clone = p2_calls.clone();
+        let p2_app = axum::Router::new().fallback(any(move |uri: axum::http::Uri| {
+            let calls = p2_calls_clone.clone();
+            async move {
+                calls.lock().await.push(uri.path().to_string());
+                (
+                    StatusCode::OK,
+                    [(axum::http::header::CONTENT_TYPE, "application/json")],
+                    json!({ "input_tokens": 99 }).to_string(),
+                )
+            }
+        }));
+        let p2_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let p2_addr = p2_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(p2_listener, p2_app).await.unwrap();
+        });
+
+        let state = proxy_state();
+        let mut config = state
+            .db
+            .get_proxy_config_for_app(&AppType::Claude)
+            .await
+            .unwrap();
+        config.auto_failover_enabled = true;
+        config.max_retries = 3;
+        state.db.update_proxy_config_for_app(config).await.unwrap();
+
+        let p1 = crate::provider::Provider::with_id(
+            "p1".to_string(),
+            "Primary".to_string(),
+            json!({
+                "env": {
+                    "ANTHROPIC_BASE_URL": format!("http://{p1_addr}"),
+                    "ANTHROPIC_API_KEY": "sk-p1"
+                }
+            }),
+            None,
+        );
+        let p2 = crate::provider::Provider::with_id(
+            "p2".to_string(),
+            "Backup".to_string(),
+            json!({
+                "env": {
+                    "ANTHROPIC_BASE_URL": format!("http://{p2_addr}"),
+                    "ANTHROPIC_API_KEY": "sk-p2"
+                }
+            }),
+            None,
+        );
+        state.db.save_provider(&AppType::Claude, &p1).unwrap();
+        state.db.save_provider(&AppType::Claude, &p2).unwrap();
+        state
+            .db
+            .set_current_provider(&AppType::Claude, "p1")
+            .unwrap();
+        state
+            .db
+            .add_to_failover_queue(&AppType::Claude, "p1")
+            .unwrap();
+        state
+            .db
+            .add_to_failover_queue(&AppType::Claude, "p2")
+            .unwrap();
+
+        // 连续 5 次 count_tokens 404（默认熔断阈值 4），不得熔断 p1 也不得切去 p2
+        for _ in 0..5 {
+            let err = handle_count_tokens(
+                State(state.clone()),
+                post("/v1/messages/count_tokens", "claude-sonnet-4-5"),
+            )
+            .await
+            .expect_err("upstream 404 should pass through");
+            assert!(matches!(err, ProxyError::UpstreamError { status: 404, .. }));
+        }
+        assert_eq!(p2_calls.lock().await.len(), 0);
+        assert_eq!(state.status.read().await.total_requests, 0);
+
+        // 随后的正常 /v1/messages 依然走 p1
+        let msg_response = handle_messages(
+            State(state.clone()),
+            post("/v1/messages", "claude-sonnet-4-5"),
+        )
+        .await
+        .expect("messages should still route to p1");
+        assert_eq!(msg_response.status(), StatusCode::OK);
+        assert_eq!(p2_calls.lock().await.len(), 0);
+        assert_eq!(
+            p1_calls.lock().await.last().map(String::as_str),
+            Some("/v1/messages")
+        );
     }
 }
