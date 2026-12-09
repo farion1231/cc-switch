@@ -242,7 +242,8 @@ mod tests {
             .set("LOCALAPPDATA", home.path().join("AppData").join("Local"))
             .set("XDG_DATA_HOME", home.path().join(".local").join("share"));
 
-        let auth_dir = crate::services::workbuddy_account::WorkBuddyPaths::system().auth_dir;
+        // WorkBuddy 5.12 及以前的旧位置（新位置在数据目录下，会随 WORKBUDDY_CONFIG_DIR 变）
+        let auth_dir = crate::services::workbuddy_account::WorkBuddyPaths::system().legacy_auth_dir;
         std::fs::create_dir_all(&auth_dir).unwrap();
         std::fs::write(
             auth_dir.join("workbuddy-desktop.info"),

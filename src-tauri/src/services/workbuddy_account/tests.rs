@@ -17,7 +17,8 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = dir.path().join("cc-switch");
         let paths = WorkBuddyPaths {
-            auth_dir: dir.path().join("CodeBuddyExtension/Data/Public/auth"),
+            auth_dir: dir.path().join(".workbuddy/auth"),
+            legacy_auth_dir: dir.path().join("CodeBuddyExtension/Data/Public/auth"),
             keyblob: dir.path().join(".workbuddy/keyblob"),
             profile_snapshot: dir
                 .path()
@@ -26,6 +27,8 @@ impl Fixture {
         };
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&paths.auth_dir).unwrap();
+        // 默认按 WorkBuddy 5.13 起的布局（凭据在 `~/.workbuddy/auth`）
+        std::fs::write(paths.auth_dir.join(MIGRATED_MARKER_FILENAME), "{}").unwrap();
         std::fs::create_dir_all(paths.keyblob.parent().unwrap()).unwrap();
         Self {
             _dir: dir,
@@ -411,6 +414,88 @@ fn switch_captures_current_then_restores_target_group() {
     manager.switch_to("u-2").unwrap();
     assert_eq!(fixture.info(), info_doc("u-2", 7));
     assert_eq!(fixture.keyblob(), "keyblob-u-2-7");
+}
+
+/// WorkBuddy 5.13 首启把凭据复制进 `~/.workbuddy/auth` 并留下迁移标记，旧目录剩下一份不再读的
+/// 旧登录（#10428）。切换要写新目录，旧目录不动；迁移标记和设备报告也不动。
+#[test]
+fn switch_writes_the_relocated_auth_dir_once_workbuddy_migrated() {
+    let fixture = Fixture::new();
+    let legacy = &fixture.paths.legacy_auth_dir;
+    let current = &fixture.paths.auth_dir;
+    std::fs::remove_file(current.join(MIGRATED_MARKER_FILENAME)).unwrap();
+    // 两边都还没有登录：认旧目录（写进新目录会一直遮住 5.12 之后在旧目录里的登录）
+    assert_eq!(&fixture.paths.active_auth_dir(), legacy);
+    std::fs::create_dir_all(legacy).unwrap();
+    std::fs::write(legacy.join(INFO_FILENAME), info_doc("u-old", 0)).unwrap();
+    // 新目录还没有任何东西时，认旧目录（没升级的 WorkBuddy）
+    assert_eq!(&fixture.paths.active_auth_dir(), legacy);
+
+    std::fs::write(current.join(MIGRATED_MARKER_FILENAME), "{}").unwrap();
+    std::fs::write(current.join("workbuddy-desktop.device-report"), "device").unwrap();
+    assert_eq!(&fixture.paths.active_auth_dir(), current);
+
+    let manager = fixture.manager();
+    fixture.sign_in("u-1", 0);
+    manager.import_current().unwrap();
+    fixture.sign_in("u-2", 0);
+    manager.import_current().unwrap();
+    assert_eq!(
+        manager.status().unwrap().current_account_id.as_deref(),
+        Some("u-2")
+    );
+
+    manager.switch_to("u-1").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(current.join(INFO_FILENAME)).unwrap(),
+        info_doc("u-1", 0)
+    );
+    assert!(fixture.observation().contains("u-1"));
+    assert_eq!(
+        std::fs::read_to_string(legacy.join(INFO_FILENAME)).unwrap(),
+        info_doc("u-old", 0)
+    );
+    assert!(current.join(MIGRATED_MARKER_FILENAME).exists());
+    assert_eq!(
+        std::fs::read_to_string(current.join("workbuddy-desktop.device-report")).unwrap(),
+        "device"
+    );
+    assert_eq!(
+        manager.status().unwrap().current_account_id.as_deref(),
+        Some("u-1")
+    );
+}
+
+/// WorkBuddy 5.12 及以前只用旧目录：照旧在那里收录、切换，不凭空建新目录。
+#[test]
+fn switch_keeps_using_the_legacy_auth_dir_before_the_migration() {
+    let fixture = Fixture::new();
+    let legacy = fixture.paths.legacy_auth_dir.clone();
+    std::fs::remove_dir_all(&fixture.paths.auth_dir).unwrap();
+    std::fs::create_dir_all(&legacy).unwrap();
+    let sign_in_legacy = |uid: &str| {
+        std::fs::write(legacy.join(INFO_FILENAME), info_doc(uid, 0)).unwrap();
+        std::fs::write(&fixture.paths.keyblob, format!("keyblob-{uid}")).unwrap();
+    };
+    let manager = fixture.manager();
+    sign_in_legacy("u-1");
+    manager.import_current().unwrap();
+    sign_in_legacy("u-2");
+    manager.import_current().unwrap();
+
+    manager.switch_to("u-1").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(legacy.join(INFO_FILENAME)).unwrap(),
+        info_doc("u-1", 0)
+    );
+    assert_eq!(fixture.keyblob(), "keyblob-u-1");
+    assert!(!fixture.paths.auth_dir.exists());
+
+    // 旧目录登出后也还认它（标记在旧目录里）
+    manager.prepare_new_login().unwrap();
+    assert!(legacy.join(LOGOUT_MARKER_FILENAME).exists());
+    assert_eq!(fixture.paths.active_auth_dir(), legacy);
+    assert!(!fixture.paths.auth_dir.exists());
 }
 
 #[test]

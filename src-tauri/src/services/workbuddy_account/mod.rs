@@ -10,6 +10,13 @@
 //! - `<auth 目录>/workbuddy-desktop.info.<hash>.observation.json`：WorkBuddy 的登录观测记录。
 //! - `~/.workbuddy/keyblob`：解密上面那些信封用的密钥包，可能会轮换，所以跟 `.info` 绑在一起。
 //!
+//! `<auth 目录>` 有新旧两处（#10428）：5.12 及以前是 `CodeBuddyExtension/Data/Public/auth`；
+//! 5.13 起挪到 WorkBuddy 自己的数据目录 `~/.workbuddy/auth`（文件名不变，首启时复制过去并留下
+//! `workbuddy-desktop.info.migrated`，旧目录不再读）。新目录里有登录、登出标记或迁移标记就用新的，
+//! 否则用旧的：没升级的 WorkBuddy 只认旧目录；全新装的 5.13 还没登录时写进旧目录，最多这一次
+//! 没切成（5.13 登录后新目录就有了），反过来写进新目录却会一直遮住 5.12 在旧目录里的真登录。
+//! 同目录的 `workbuddy-desktop.device-report`、`.migrated` 是设备 / 迁移记录，不算凭据，不动。
+//!
 //! 登出标记是 `workbuddy-desktop.info.logged-out`（WorkBuddy `main/file-authentication-storage.js`
 //! 的 `hasLogoutMarker` → `dev-env-override.js` 的 `getLogoutMarkerPath`：`${path}.logged-out`）。
 //! 标记在时 WorkBuddy 无视 `.info`、当作没登录；还原账号时要删掉它。
@@ -49,6 +56,8 @@ const STORE_FILENAME: &str = "workbuddy_accounts.json";
 const STASH_FILENAME: &str = "workbuddy-login-stash.json";
 const INFO_FILENAME: &str = "workbuddy-desktop.info";
 const LOGOUT_MARKER_FILENAME: &str = "workbuddy-desktop.info.logged-out";
+/// WorkBuddy 5.13 把凭据从旧目录迁进 `~/.workbuddy/auth` 后留下的标记。
+const MIGRATED_MARKER_FILENAME: &str = "workbuddy-desktop.info.migrated";
 /// WorkBuddy 写凭据时拿的锁（proper-lockfile 建的目录，`log-acl-guard.js` 的
 /// `resolveCredentialFileLockPath`：`.${basename}.workbuddy.lock`）。
 const LOCK_DIRNAME: &str = ".workbuddy-desktop.info.workbuddy.lock";
@@ -64,8 +73,10 @@ const REAUTH_NOTICE: Duration = Duration::from_secs(10 * 60);
 /// WorkBuddy 凭据所在的位置。测试用临时目录覆盖，绝不碰真实文件。
 #[derive(Debug, Clone)]
 pub struct WorkBuddyPaths {
-    /// `CodeBuddyExtension/Data/Public/auth`
+    /// `~/.workbuddy/auth`（WorkBuddy 5.13 起）
     pub auth_dir: PathBuf,
+    /// `CodeBuddyExtension/Data/Public/auth`（WorkBuddy 5.12 及以前）
+    pub legacy_auth_dir: PathBuf,
     /// `~/.workbuddy/keyblob`
     pub keyblob: PathBuf,
     /// `~/.workbuddy/storage/skeleton/account-snapshot.json`：WorkBuddy 自己维护的当前登录画像
@@ -77,27 +88,46 @@ pub struct WorkBuddyPaths {
 }
 
 impl WorkBuddyPaths {
-    /// 本机的真实位置。macOS 已确认；Windows / Linux 按 Electron 惯例推断，未实测。
+    /// 本机的真实位置。macOS、Windows 已确认（Windows 的新旧两处见 #10428）；Linux 按 Electron
+    /// 惯例推断，未实测。
     pub fn system() -> Self {
         let data_dir = crate::workbuddy_config::data_dir();
         Self {
-            auth_dir: system_shared_data_dir().join("auth"),
+            auth_dir: data_dir.join("auth"),
+            legacy_auth_dir: system_shared_data_dir().join("auth"),
             keyblob: data_dir.join("keyblob"),
             profile_snapshot: data_dir.join("storage/skeleton/account-snapshot.json"),
             wbipc_discovery: data_dir.join("wbipc/endpoint.json"),
         }
     }
 
+    /// WorkBuddy 现在读的那个 auth 目录（规则见模块说明）。每次现查：WorkBuddy 可能在
+    /// CC Switch 开着时升级。
+    fn active_auth_dir(&self) -> PathBuf {
+        let relocated = [
+            INFO_FILENAME,
+            LOGOUT_MARKER_FILENAME,
+            MIGRATED_MARKER_FILENAME,
+        ]
+        .iter()
+        .any(|name| self.auth_dir.join(name).exists());
+        if relocated {
+            self.auth_dir.clone()
+        } else {
+            self.legacy_auth_dir.clone()
+        }
+    }
+
     fn info(&self) -> PathBuf {
-        self.auth_dir.join(INFO_FILENAME)
+        self.active_auth_dir().join(INFO_FILENAME)
     }
 
     fn logout_marker(&self) -> PathBuf {
-        self.auth_dir.join(LOGOUT_MARKER_FILENAME)
+        self.active_auth_dir().join(LOGOUT_MARKER_FILENAME)
     }
 
     fn lock_dir(&self) -> PathBuf {
-        self.auth_dir.join(LOCK_DIRNAME)
+        self.active_auth_dir().join(LOCK_DIRNAME)
     }
 }
 
@@ -801,10 +831,11 @@ impl WorkBuddyAccountManager {
     }
 
     fn read_live(&self) -> Result<LiveLogin, AppError> {
-        if self.paths.logout_marker().exists() {
+        let auth_dir = self.paths.active_auth_dir();
+        if auth_dir.join(LOGOUT_MARKER_FILENAME).exists() {
             return Ok(LiveLogin::None);
         }
-        let info_path = self.paths.info();
+        let info_path = auth_dir.join(INFO_FILENAME);
         let info = match std::fs::read(&info_path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -830,7 +861,7 @@ impl WorkBuddyAccountManager {
             });
 
         let mut observations = BTreeMap::new();
-        if let Ok(entries) = std::fs::read_dir(&self.paths.auth_dir) {
+        if let Ok(entries) = std::fs::read_dir(&auth_dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if !is_observation_name(&name) {
@@ -874,11 +905,13 @@ impl WorkBuddyAccountManager {
             observations.push((name.as_str(), decode(content)?));
         }
 
+        // 先定下写哪个目录，写到一半也不会换地方
+        let auth_dir = self.paths.active_auth_dir();
         if let Some(keyblob) = keyblob {
             crate::config::atomic_write_private(&self.paths.keyblob, &keyblob)?;
         }
         // 上一个账号的观测文件已经收进它的副本，这里换成目标账号那一份
-        if let Ok(entries) = std::fs::read_dir(&self.paths.auth_dir) {
+        if let Ok(entries) = std::fs::read_dir(&auth_dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if is_observation_name(&name) && !bundle.observations.contains_key(&name) {
@@ -887,10 +920,10 @@ impl WorkBuddyAccountManager {
             }
         }
         for (name, content) in observations {
-            crate::config::atomic_write_private(&self.paths.auth_dir.join(name), &content)?;
+            crate::config::atomic_write_private(&auth_dir.join(name), &content)?;
         }
-        crate::config::atomic_write_private(&self.paths.info(), &info)?;
-        let marker = self.paths.logout_marker();
+        crate::config::atomic_write_private(&auth_dir.join(INFO_FILENAME), &info)?;
+        let marker = auth_dir.join(LOGOUT_MARKER_FILENAME);
         match std::fs::remove_file(&marker) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
