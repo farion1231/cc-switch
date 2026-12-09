@@ -4902,13 +4902,11 @@ fn update_skips_external_pi_symlink_instead_of_failing() {
     .is_err());
 }
 
-#[cfg(windows)]
 struct SyncMethodGuard<'a> {
     home: &'a TestHomeGuard,
     previous: crate::settings::AppSettings,
 }
 
-#[cfg(windows)]
 impl<'a> SyncMethodGuard<'a> {
     fn set(home: &'a TestHomeGuard, method: SyncMethod) -> Self {
         assert_settings_write_isolated(home);
@@ -4920,7 +4918,6 @@ impl<'a> SyncMethodGuard<'a> {
     }
 }
 
-#[cfg(windows)]
 impl Drop for SyncMethodGuard<'_> {
     fn drop(&mut self) {
         assert_settings_write_isolated(self.home);
@@ -5190,4 +5187,230 @@ fn windows_agy_import_replaces_existing_junction_with_copy() {
         fs::read(native_alias.join("SKILL.md")).unwrap(),
         fs::read(ssot_alias.join("SKILL.md")).unwrap()
     );
+}
+
+#[test]
+#[serial_test::serial]
+fn copy_deployment_tolerates_python_bytecode_cache_on_resync_update_and_disable() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Copy);
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+
+    let mut skill = poisoned_skill("local:py-skill", "py-skill");
+    skill.apps.agy = true;
+    db.save_skill(&skill).unwrap();
+
+    let ssot = SkillService::get_ssot_dir().unwrap().join("py-skill");
+    write_skill(&ssot, "py-v1");
+    fs::create_dir_all(ssot.join("scripts")).unwrap();
+    fs::write(
+        ssot.join("scripts").join("helper.py"),
+        "def run(): return 1\n",
+    )
+    .unwrap();
+
+    // 1. 启用并复制到 AGY 目录
+    SkillService::sync_to_app_dir("py-skill", &AppType::Agy).expect("initial copy sync");
+    let native = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("py-skill");
+    assert!(native.is_dir() && !SkillService::is_symlink(&native));
+
+    // 2. 模拟在 AGY 副本里运行 Python 模块后产生字节码缓存
+    let pycache = native.join("scripts").join("__pycache__");
+    fs::create_dir_all(&pycache).unwrap();
+    fs::write(
+        pycache.join("helper.cpython-311.pyc"),
+        b"\x00\x00\x00\x00 pycache \x00",
+    )
+    .unwrap();
+    fs::write(
+        native.join("scripts").join("helper.pyc"),
+        b"\x00\x00\x00\x00 standalone pyc \x00",
+    )
+    .unwrap();
+
+    // 更新前目标检查与重新同步都必须识别其为受管副本
+    let deployment =
+        SkillService::inspect_update_destination(&AppType::Agy, &ssot, &native, "py-skill")
+            .expect("inspect copy with pycache")
+            .expect("copy deployment");
+    assert!(matches!(deployment, PiSkillDeployment::Copy { .. }));
+
+    SkillService::sync_to_app(&db, &AppType::Agy).expect("resync with pycache must succeed");
+
+    // 3. 再次生成字节码缓存并执行受管更新
+    fs::create_dir_all(&pycache).unwrap();
+    fs::write(
+        pycache.join("helper.cpython-311.pyc"),
+        b"\x00\x00\x00\x00 pycache v2 \x00",
+    )
+    .unwrap();
+    let deployment_for_update =
+        SkillService::inspect_update_destination(&AppType::Agy, &ssot, &native, "py-skill")
+            .expect("inspect before update")
+            .expect("copy deployment");
+    let update_src = temp.path().join("download-py-v2");
+    write_skill(&update_src, "py-v2");
+    fs::create_dir_all(update_src.join("scripts")).unwrap();
+    fs::write(
+        update_src.join("scripts").join("helper.py"),
+        "def run(): return 2\n",
+    )
+    .unwrap();
+    SkillService::update_managed_skill_files(
+        &update_src,
+        &ssot,
+        "py-skill",
+        &[(native.clone(), deployment_for_update, AppType::Agy)],
+        &[],
+        || Ok(()),
+    )
+    .expect("update with pycache must succeed");
+    assert!(fs::read_to_string(native.join("SKILL.md"))
+        .unwrap()
+        .contains("name: py-v2"));
+    assert_eq!(
+        fs::read_to_string(native.join("scripts").join("helper.py")).unwrap(),
+        "def run(): return 2\n"
+    );
+
+    // 4. 更新后再次生成字节码缓存并禁用，应顺利删除副本且不动 SSOT
+    fs::create_dir_all(&pycache).unwrap();
+    fs::write(
+        pycache.join("helper.cpython-311.pyc"),
+        b"\x00\x00\x00\x00 pycache after update \x00",
+    )
+    .unwrap();
+    fs::write(
+        native.join("scripts").join("helper.pyc"),
+        b"\x00\x00\x00\x00 pyc after update \x00",
+    )
+    .unwrap();
+
+    SkillService::toggle_app(&db, &skill.id, &AppType::Agy, false)
+        .expect("disable with pycache must succeed");
+    assert!(!native.exists() && !SkillService::is_symlink(&native));
+    assert!(!db.get_installed_skill(&skill.id).unwrap().unwrap().apps.agy);
+    assert!(ssot.join("SKILL.md").is_file());
+}
+
+#[test]
+fn deployment_hash_protects_user_files_dirs_and_symlinks_around_pycache() {
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("source");
+    let dest = temp.path().join("dest");
+    write_skill(&source, "py");
+    fs::create_dir_all(source.join("scripts")).unwrap();
+    fs::write(source.join("scripts").join("helper.py"), "print('ok')\n").unwrap();
+    SkillService::copy_dir_recursive(&source, &dest).unwrap();
+
+    let scripts = dest.join("scripts");
+    let pycache = scripts.join("__pycache__");
+    fs::create_dir_all(&pycache).unwrap();
+    fs::write(pycache.join("helper.cpython-311.pyc"), b"pyc-bytes").unwrap();
+    fs::write(scripts.join("helper.pyc"), b"pyc-bytes").unwrap();
+
+    // 基线：纯字节码缓存被容忍
+    assert!(matches!(
+        SkillService::inspect_pi_skill_destination(&source, &dest, "py-skill", &AppType::Agy),
+        Ok(Some(PiSkillDeployment::Copy { .. }))
+    ));
+
+    // 1. `__pycache__` 里混入非 `.pyc` 用户文件 -> 必须拒绝覆盖
+    let user_note = pycache.join("notes.txt");
+    fs::write(&user_note, "user note").unwrap();
+    assert!(
+        SkillService::inspect_pi_skill_destination(&source, &dest, "py-skill", &AppType::Agy)
+            .is_err(),
+        "non-pyc file inside __pycache__ must be protected"
+    );
+    fs::remove_file(&user_note).unwrap();
+
+    // 2. `__pycache__` 里包含子目录 -> 必须拒绝覆盖
+    let nested_dir = pycache.join("nested");
+    fs::create_dir_all(&nested_dir).unwrap();
+    assert!(
+        SkillService::inspect_pi_skill_destination(&source, &dest, "py-skill", &AppType::Agy)
+            .is_err(),
+        "subdirectory inside __pycache__ must be protected"
+    );
+    fs::remove_dir_all(&nested_dir).unwrap();
+
+    // 3. 同名 `*.pyc` 其实是目录 -> 必须拒绝覆盖
+    let fake_pyc_dir = scripts.join("fake.pyc");
+    fs::create_dir_all(&fake_pyc_dir).unwrap();
+    assert!(
+        SkillService::inspect_pi_skill_destination(&source, &dest, "py-skill", &AppType::Agy)
+            .is_err(),
+        "directory named *.pyc must be protected"
+    );
+    fs::remove_dir_all(&fake_pyc_dir).unwrap();
+
+    // 4. 隐藏文件与空目录仍受保护
+    let hidden_file = dest.join(".local");
+    fs::write(&hidden_file, "secret").unwrap();
+    assert!(
+        SkillService::inspect_pi_skill_destination(&source, &dest, "py-skill", &AppType::Agy)
+            .is_err(),
+        "hidden file must still be protected"
+    );
+    fs::remove_file(&hidden_file).unwrap();
+
+    let empty_dir = dest.join("user-empty");
+    fs::create_dir_all(&empty_dir).unwrap();
+    assert!(
+        SkillService::inspect_pi_skill_destination(&source, &dest, "py-skill", &AppType::Agy)
+            .is_err(),
+        "empty user directory must still be protected"
+    );
+    fs::remove_dir_all(&empty_dir).unwrap();
+
+    // 5. 名为 `__pycache__` 或 `*.pyc` 的符号链接 / 目录联接必须受保护
+    let external = temp.path().join("external-target");
+    fs::create_dir_all(&external).unwrap();
+    fs::remove_dir_all(&pycache).unwrap();
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&external, &pycache).unwrap();
+        assert!(
+            SkillService::inspect_pi_skill_destination(&source, &dest, "py-skill", &AppType::Agy)
+                .is_err(),
+            "symlink named __pycache__ must be protected"
+        );
+        SkillService::remove_path(&pycache).unwrap();
+
+        let pyc_symlink = scripts.join("evil.pyc");
+        std::os::unix::fs::symlink(scripts.join("helper.py"), &pyc_symlink).unwrap();
+        assert!(
+            SkillService::inspect_pi_skill_destination(&source, &dest, "py-skill", &AppType::Agy)
+                .is_err(),
+            "symlink named *.pyc must be protected"
+        );
+        SkillService::remove_path(&pyc_symlink).unwrap();
+    }
+
+    #[cfg(windows)]
+    {
+        SkillService::create_junction(&external, &pycache).unwrap();
+        assert!(
+            SkillService::inspect_pi_skill_destination(&source, &dest, "py-skill", &AppType::Agy)
+                .is_err(),
+            "junction named __pycache__ must be protected"
+        );
+        SkillService::remove_path(&pycache).unwrap();
+
+        let pyc_junction = scripts.join("evil.pyc");
+        SkillService::create_junction(&external, &pyc_junction).unwrap();
+        assert!(
+            SkillService::inspect_pi_skill_destination(&source, &dest, "py-skill", &AppType::Agy)
+                .is_err(),
+            "junction named *.pyc must be protected"
+        );
+        SkillService::remove_path(&pyc_junction).unwrap();
+    }
 }
