@@ -17,7 +17,6 @@ const MACOS_TERMINALS = [
   { value: "ghostty", labelKey: "settings.terminal.options.macos.ghostty" },
   { value: "otty", labelKey: "settings.terminal.options.macos.otty" },
   { value: "oxideterm", labelKey: "settings.terminal.options.macos.oxideterm" },
-  { value: "pebrel", labelKey: "settings.terminal.options.macos.pebrel" },
   { value: "wezterm", labelKey: "settings.terminal.options.macos.wezterm" },
   { value: "kaku", labelKey: "settings.terminal.options.macos.kaku" },
   { value: "warp", labelKey: "settings.terminal.options.macos.warp" },
@@ -46,7 +45,6 @@ const LINUX_TERMINALS = [
   { value: "alacritty", labelKey: "settings.terminal.options.linux.alacritty" },
   { value: "kitty", labelKey: "settings.terminal.options.linux.kitty" },
   { value: "ghostty", labelKey: "settings.terminal.options.linux.ghostty" },
-  { value: "pebrel", labelKey: "settings.terminal.options.linux.pebrel" },
   { value: "ptyxis", labelKey: "settings.terminal.options.linux.ptyxis" },
   { value: "kgx", labelKey: "settings.terminal.options.linux.gnomeConsole" },
   {

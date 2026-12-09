@@ -1075,7 +1075,6 @@
           "ghostty": "Ghostty",
           "otty": "Otty",
           "oxideterm": "OxideTerm",
-          "pebrel": "Pebrel",
           "wezterm": "WezTerm",
           "kaku": "Kaku",
           "warp": "Warp"
@@ -1093,7 +1092,6 @@
           "alacritty": "Alacritty",
           "kitty": "Kitty",
           "ghostty": "Ghostty",
-          "pebrel": "Pebrel",
           "ptyxis": "Ptyxis",
           "gnomeConsole": "GNOME Console",
           "terminator": "Terminator",

@@ -23,8 +23,6 @@ pub fn launch_terminal(
         "otty" => launch_otty(command, cwd),
         #[cfg(target_os = "macos")]
         "oxideterm" => launch_oxideterm(command, cwd),
-        #[cfg(target_os = "macos")]
-        "pebrel" => launch_pebrel(command, cwd),
         "wezterm" => launch_wezterm(command, cwd),
         "kaku" => launch_kaku(command, cwd),
         "alacritty" => launch_alacritty(command, cwd),
@@ -146,15 +144,6 @@ fn otty_cli_candidates() -> Vec<std::path::PathBuf> {
     }
 
     candidates
-}
-
-#[cfg(target_os = "macos")]
-fn launch_pebrel(command: &str, cwd: Option<&str>) -> Result<(), String> {
-    let full_command = build_shell_command(command, cwd);
-    let cwd_path = cwd
-        .filter(|value| !value.trim().is_empty())
-        .map(std::path::Path::new);
-    crate::commands::launch_macos_pebrel_session(&full_command, cwd_path)
 }
 
 #[cfg(target_os = "macos")]

@@ -66,19 +66,15 @@ describe("TerminalSelect Pebrel option", () => {
     );
   });
 
-  it("includes Pebrel on macOS", () => {
+  it("does not include Pebrel on macOS", () => {
     platform.mac = true;
-    render(<TerminalSelect value="pebrel" onChange={vi.fn()} />);
-    expect(screen.getByTestId("option-pebrel")).toHaveTextContent(
-      "settings.terminal.options.macos.pebrel",
-    );
+    render(<TerminalSelect value="terminal" onChange={vi.fn()} />);
+    expect(screen.queryByTestId("option-pebrel")).not.toBeInTheDocument();
   });
 
-  it("includes Pebrel on Linux", () => {
+  it("does not include Pebrel on Linux", () => {
     platform.linux = true;
-    render(<TerminalSelect value="pebrel" onChange={vi.fn()} />);
-    expect(screen.getByTestId("option-pebrel")).toHaveTextContent(
-      "settings.terminal.options.linux.pebrel",
-    );
+    render(<TerminalSelect value="gnome-terminal" onChange={vi.fn()} />);
+    expect(screen.queryByTestId("option-pebrel")).not.toBeInTheDocument();
   });
 });
