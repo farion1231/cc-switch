@@ -1834,20 +1834,15 @@ fn pi_family_links_generate_slug_ids_and_write_native_configs() {
 
 #[test]
 fn test_dsh_link_imports_a_comma_separated_model_list_in_order() {
-    let url = provider_link("dsh", None).replace(
-        "model=example-model",
-        "model=first-model%2Csecond-model%2Cfirst-model",
-    );
+    let url = provider_link("dsh", None)
+        .replace("model=example-model", "model=z-model%2Ca-model%2Cz-model");
     let request = parse_deeplink_url(&url).expect("parse model list");
     let provider = super::provider::build_provider_from_request(&AppType::Dsh, &request)
         .expect("build DSH provider");
     let models = provider.settings_config["models"].as_object().unwrap();
 
-    assert_eq!(
-        models.keys().collect::<Vec<_>>(),
-        ["first-model", "second-model"]
-    );
-    assert_eq!(models["second-model"]["name"], "second-model");
+    assert_eq!(models.keys().collect::<Vec<_>>(), ["z-model", "a-model"]);
+    assert_eq!(models["a-model"]["name"], "a-model");
 }
 
 #[test]

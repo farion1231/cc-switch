@@ -75,7 +75,8 @@ fn has_link_model(model: Option<&str>) -> bool {
 }
 
 /// DSH 的 `model` 沿用逗号分隔：第一项是默认模型，其余写入同一供应商节点。
-/// 模型名里的逗号必须写成 `%2C`，URL 解码后才会出现在这里。
+/// `url.query_pairs()` 会先把 `%2C` 解码成逗号，所以 `,` 和 `%2C` 都是分隔符。
+/// 模型名本身带逗号时，深链接导入不支持。
 fn validate_dsh_model_list(model: Option<&str>) -> Result<(), String> {
     let Some(model) = model else {
         return Ok(());
