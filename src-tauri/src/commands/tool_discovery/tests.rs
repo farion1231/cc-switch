@@ -1357,7 +1357,10 @@ fn tern_bundle_is_distinguished_from_a_shared_bin_directory() {
         std::fs::write(file, "").unwrap();
     }
 
-    assert_eq!(windows_preferred_tool_executable("omp", &shared_omp), Some(shared_omp));
+    assert_eq!(
+        windows_preferred_tool_executable("omp", &shared_omp),
+        Some(shared_omp)
+    );
 
     let bundle = root.path().join("Tern");
     let resources = bundle.join("resources");
