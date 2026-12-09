@@ -3882,6 +3882,7 @@
     "haikuModel": "Модель Haiku",
     "sonnetModel": "Модель Sonnet",
     "opusModel": "Модель Opus",
+    "fableModel": "Модель Fable",
     "multiModel": "Мультимодальная модель",
     "notes": "Заметки",
     "import": "Импортировать",

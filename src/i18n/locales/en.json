@@ -3884,6 +3884,7 @@
     "haikuModel": "Haiku Model",
     "sonnetModel": "Sonnet Model",
     "opusModel": "Opus Model",
+    "fableModel": "Fable Model",
     "multiModel": "Multi-Modal Model",
     "notes": "Notes",
     "import": "Import",

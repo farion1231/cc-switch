@@ -3884,6 +3884,7 @@
     "haikuModel": "Haiku 모델",
     "sonnetModel": "Sonnet 모델",
     "opusModel": "Opus 모델",
+    "fableModel": "Fable 모델",
     "multiModel": "멀티모달 모델",
     "notes": "메모",
     "import": "가져오기",
