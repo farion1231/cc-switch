@@ -1,9 +1,11 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import {
+  isCancelledError,
   useQuery,
   useQueryClient,
   type QueryClient,
   type QueryKey,
+  type QueryObserverResult,
 } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -62,6 +64,7 @@ import {
 } from "./creditsViews";
 import {
   copilotPresentationView,
+  failureReason,
   isPastShownUntil,
   scriptPresentationView,
   subscriptionPresentationView,
@@ -417,17 +420,109 @@ function useAgyCardQuota(args: QuotaCardArgs<"agyAccount">): ViewState {
   };
 }
 
+/** 当前登着的 Antigravity 账号点了刷新却没查成的原因；查成了、或网关在用本来就查不了为 null。 */
+function agyRefreshFailureReason(
+  t: TFunction,
+  result: QueryObserverResult<QuotaViewData>,
+): string | null {
+  if (result.isError) {
+    // 被取消的（换号时清缓存）不是这次刷新的结果
+    if (isCancelledError(result.error)) return null;
+    return extractErrorMessage(result.error) || t("subscription.queryFailed");
+  }
+  const view = result.data;
+  if (isAgyQuotaNotFound(view)) {
+    return t("authCenter.agy.quotaNotFound", {
+      defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
+    });
+  }
+  if (!view?.failure || view.failure.kind === "unavailable") return null;
+  return failureReason(t, view.failure);
+}
+
 /**
- * 授权中心里 agy 当前登着的 Antigravity 账号。查到「没有凭据」（没找到 agy、查的那一刻登录
- * 变了）时这一列不能整块隐藏，否则 ↻ 也跟着没了：写成查询失败并留着重试；重试期间按加载中
- * 显示，不闪一下失败。
+ * 授权中心里 agy 当前登着的 Antigravity 账号（上游 #10316）。
+ *
+ * 这次没有查到额度行时（只手动查询还没点刷新、正在查、没查成），显示这个号最近一次查到的
+ * （只读仓库，不起 agy），↻ 照常可点。这时点刷新没查成，画着的还是旧数据，原因用提示条
+ * 说；从没查到过才在这一列里写原因：查到「没有凭据」（没找到 agy、查的那一刻登录变了）
+ * 时这一列不能整块隐藏，否则 ↻ 也跟着没了，写成查询失败并留着重试，重试期间按加载中显示，
+ * 不闪一下失败。
  */
 function useAgyActiveAccountQuota(accountId: string): ViewState {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const state = useAccountRowView("agy", accountId, AGY_QUERY);
-  if (!isAgyQuotaNotFound(state.data)) return state;
+  const { data: last, isPending: lastPending } =
+    useAgyAccountLastQuota(accountId);
+  const live = state.data?.status === "lines" ? state.data : undefined;
+  const snapshot = last?.status === "lines" ? last : undefined;
+
+  // 实时查到了新的：仓库里「最近一次查到的」也跟着变了，重读，之后没查成时回落到的才是它
+  const liveQueriedAt = live?.queriedAt ?? null;
+  useEffect(() => {
+    if (liveQueriedAt === null) return;
+    void queryClient.invalidateQueries({
+      queryKey: ["agy_oauth", "last_quota", accountId],
+    });
+  }, [queryClient, accountId, liveQueriedAt]);
+
+  // 这一行卸载、换成别的号之后才回来的刷新结果不再提示
+  const generation = useRef(0);
+  useEffect(() => {
+    generation.current += 1;
+    return () => {
+      generation.current += 1;
+    };
+  }, [accountId]);
+
+  const refetch = async () => {
+    const mine = ++generation.current;
+    const result =
+      (await state.refetch()) as QueryObserverResult<QuotaViewData>;
+    if (generation.current !== mine) return result;
+    const reason = agyRefreshFailureReason(t, result);
+    if (!reason) return result;
+    // 这一列还画着额度行（保留着的上一次结果，或仓库里最近一次查到的）时原因没处写
+    const stored = queryClient.getQueryData<QuotaPresentation | null>([
+      "agy_oauth",
+      "last_quota",
+      accountId,
+    ]);
+    if (result.data?.status === "lines" || stored?.status === "lines") {
+      toast.error(t("quota.failed", { defaultValue: "额度查询失败" }), {
+        description: reason,
+      });
+    }
+    return result;
+  };
+
+  if (live) return { ...state, refetch };
+  if (snapshot) {
+    return {
+      ...state,
+      data: snapshot,
+      queriedAt: snapshot.queriedAt ?? null,
+      failure: undefined,
+      manualIdle: false,
+      refetch,
+    };
+  }
+  // 还没读回最近一次查到的：先不写「点刷新查询额度」，免得闪一下
+  if (lastPending) {
+    return {
+      ...state,
+      data: undefined,
+      queriedAt: null,
+      failure: undefined,
+      manualIdle: false,
+      refetch,
+    };
+  }
+  if (!isAgyQuotaNotFound(state.data)) return { ...state, refetch };
   return {
     ...state,
+    refetch,
     data: undefined,
     queriedAt: null,
     failure: state.loading

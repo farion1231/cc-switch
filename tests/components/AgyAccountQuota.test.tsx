@@ -37,6 +37,11 @@ const mocks = vi.hoisted(() => ({
   getAgyAccountLastQuota: vi.fn(),
   getSettings: vi.fn(),
   authGetStatus: vi.fn(),
+  toastError: vi.fn(),
+}));
+
+vi.mock("@/lib/toast", () => ({
+  toast: { error: mocks.toastError, info: vi.fn(), success: vi.fn() },
 }));
 
 /** 后端替这份原始结果算出的展示模型 */
@@ -114,6 +119,17 @@ function makeQuota(
     ...overrides,
   };
 }
+
+const TIER10 = {
+  name: "agy_gemini_five_hour",
+  utilization: 10,
+  resetsAt: null,
+};
+const TIER15 = {
+  name: "agy_gemini_five_hour",
+  utilization: 15,
+  resetsAt: null,
+};
 
 const NOT_FOUND_QUOTA: SubscriptionQuota = {
   tool: "agy",
@@ -210,6 +226,7 @@ describe("AgyAccountQuota", () => {
     mocks.getAgyAccountLastQuota.mockReset();
     mocks.getSettings.mockReset();
     mocks.authGetStatus.mockReset();
+    mocks.toastError.mockReset();
   });
 
   it("shows stored local snapshot with a disabled refresh button for non-current accounts even in manual-only mode", async () => {
@@ -275,23 +292,21 @@ describe("AgyAccountQuota", () => {
     expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
   });
 
-  it("keeps current account in manual-idle state without auto-reading disk snapshot when manual-only is enabled", async () => {
+  // 上游 #10316：当前登着的号这次没查到额度行时，显示它最近一次查到的（只读仓库，不起 agy）
+  it("shows the stored snapshot with a clickable refresh button for the current account in manual-only mode without calling agy", async () => {
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
-    mocks.getAgyAccountQuota.mockResolvedValue(
-      makeQuota({
-        tiers: [
-          { name: "agy_gemini_five_hour", utilization: 10, resetsAt: null },
-        ],
-      }),
+    mocks.getAgyAccountLastQuota.mockResolvedValue(
+      makeQuota({ tiers: [TIER15] }),
     );
+    mocks.getAgyAccountQuota.mockResolvedValue(makeQuota({ tiers: [TIER10] }));
 
     render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
       wrapper: wrapperFor(newClient()),
     });
 
-    expect(await screen.findByText(zh.quota.manualIdle)).toBeInTheDocument();
+    expect(await screen.findByText("剩余 85%")).toBeInTheDocument();
+    expect(screen.queryByText(zh.quota.manualIdle)).not.toBeInTheDocument();
     expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
-    expect(mocks.getAgyAccountLastQuota).not.toHaveBeenCalled();
 
     const refreshButton = screen.getByRole("button", {
       name: "刷新 a@example.com 的额度",
@@ -301,6 +316,187 @@ describe("AgyAccountQuota", () => {
     fireEvent.click(refreshButton);
     expect(await screen.findByText("剩余 90%")).toBeInTheDocument();
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", "manual");
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["has never been queried", null],
+    ["only has an unsuccessful stored result", makeQuota({ success: false })],
+  ])(
+    "falls back to manual-idle in manual-only mode when the current account %s",
+    async (_case, stored) => {
+      mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+      mocks.getAgyAccountLastQuota.mockResolvedValue(stored);
+      mocks.getAgyAccountQuota.mockResolvedValue(
+        makeQuota({ tiers: [TIER10] }),
+      );
+
+      render(
+        <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />,
+        { wrapper: wrapperFor(newClient()) },
+      );
+
+      expect(await screen.findByText(zh.quota.manualIdle)).toBeInTheDocument();
+      expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+
+      const refreshButton = screen.getByRole("button", {
+        name: "刷新 a@example.com 的额度",
+      });
+      expect(refreshButton).toHaveAttribute("aria-disabled", "false");
+
+      fireEvent.click(refreshButton);
+      expect(await screen.findByText("剩余 90%")).toBeInTheDocument();
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", "manual");
+    },
+  );
+
+  it("shows the stored snapshot as a placeholder while the current account refreshes in auto mode", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountLastQuota.mockResolvedValue(
+      makeQuota({ tiers: [TIER15] }),
+    );
+    let resolveLive: (quota: SubscriptionQuota) => void = () => {};
+    mocks.getAgyAccountQuota.mockReturnValue(
+      new Promise<SubscriptionQuota>((resolve) => {
+        resolveLive = resolve;
+      }),
+    );
+
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    expect(await screen.findByText("剩余 85%")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", "auto"),
+    );
+
+    await act(async () => {
+      resolveLive(makeQuota({ tiers: [TIER10] }));
+    });
+    expect(await screen.findByText("剩余 90%")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["fails", () => Promise.reject(new Error("agy timed out"))],
+    ["finds no credentials", () => Promise.resolve(NOT_FOUND_QUOTA)],
+  ])(
+    "keeps the stored snapshot without a toast when an automatic refresh %s",
+    async (_case, live) => {
+      mocks.getSettings.mockResolvedValue({});
+      mocks.getAgyAccountLastQuota.mockResolvedValue(
+        makeQuota({ tiers: [TIER15] }),
+      );
+      mocks.getAgyAccountQuota.mockImplementation(live);
+
+      render(
+        <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />,
+        { wrapper: wrapperFor(newClient()) },
+      );
+
+      expect(await screen.findByText("剩余 85%")).toBeInTheDocument();
+      await waitFor(() =>
+        expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", "auto"),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByText("剩余 85%")).toBeInTheDocument();
+      expect(screen.queryByText(zh.quota.failed)).not.toBeInTheDocument();
+      expect(mocks.toastError).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [
+      "fails",
+      () => Promise.reject(new Error("agy timed out")),
+      "agy timed out",
+    ],
+    [
+      "finds no credentials",
+      () => Promise.resolve(NOT_FOUND_QUOTA),
+      zh.authCenter.agy.quotaNotFound,
+    ],
+  ])(
+    "keeps the stored snapshot and toasts the reason when a manual refresh %s",
+    async (_case, live, reason) => {
+      mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+      mocks.getAgyAccountLastQuota.mockResolvedValue(
+        makeQuota({ tiers: [TIER15] }),
+      );
+      mocks.getAgyAccountQuota.mockImplementation(live);
+
+      render(
+        <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />,
+        { wrapper: wrapperFor(newClient()) },
+      );
+
+      expect(await screen.findByText("剩余 85%")).toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+      );
+
+      await waitFor(() =>
+        expect(mocks.toastError).toHaveBeenCalledWith(zh.quota.failed, {
+          description: reason,
+        }),
+      );
+      expect(mocks.toastError).toHaveBeenCalledTimes(1);
+      // 画着的还是旧数据，这一列里不写失败
+      expect(screen.getByText("剩余 85%")).toBeInTheDocument();
+      expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    },
+  );
+
+  it("does not toast when the current account row unmounts before a manual refresh fails", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(
+      makeQuota({ tiers: [TIER15] }),
+    );
+    let rejectLive: (error: Error) => void = () => {};
+    mocks.getAgyAccountQuota.mockReturnValue(
+      new Promise<SubscriptionQuota>((_resolve, reject) => {
+        rejectLive = reject;
+      }),
+    );
+
+    const { unmount } = render(
+      <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />,
+      { wrapper: wrapperFor(newClient()) },
+    );
+
+    expect(await screen.findByText("剩余 85%")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+    );
+    await waitFor(() => expect(mocks.getAgyAccountQuota).toHaveBeenCalled());
+
+    unmount();
+    await act(async () => {
+      rejectLive(new Error("agy timed out"));
+      await Promise.resolve();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it("still writes the reason in the column, without a toast, when a manual refresh fails and nothing was ever queried", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+    mocks.getAgyAccountQuota.mockRejectedValue(new Error("agy timed out"));
+
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    expect(await screen.findByText(zh.quota.manualIdle)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+    );
+
+    expect(await screen.findByText("agy timed out")).toBeInTheDocument();
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
   it("recovers to manual-idle instead of hiding the column when a newly current account had cached not_found", async () => {
@@ -728,7 +924,10 @@ describe("AgyAccountQuota", () => {
       ],
     });
     mocks.getAgyAccountQuota.mockResolvedValue(snapshot);
-    mocks.getAgyAccountLastQuota.mockResolvedValue(snapshot);
+    // 查到之前仓库里没有这个号的额度；查到之后「最近一次查到的」就是它
+    mocks.getAgyAccountLastQuota
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(snapshot);
 
     const client = newClient();
     const { rerender } = render(
