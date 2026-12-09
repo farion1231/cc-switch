@@ -123,6 +123,20 @@ impl SkillService {
     ) -> Result<()> {
         let ssot_dir = Self::get_ssot_dir()?;
         let app_dir = Self::get_distinct_app_skills_dir(&ssot_dir, app)?;
+        if *app == AppType::GrokBuild {
+            if let Some(desktop_dir) = Self::grokbuild_desktop_skills_dir(&ssot_dir, &app_dir) {
+                let desktop_dest = desktop_dir.join(directory);
+                if desktop_dest.exists() || Self::is_symlink(&desktop_dest) {
+                    Self::ensure_pi_skill_destination_matches(
+                        source,
+                        &desktop_dest,
+                        directory,
+                        app,
+                    )?;
+                }
+            }
+            return Ok(());
+        }
         if !matches!(
             app,
             AppType::Pi
@@ -299,24 +313,13 @@ impl SkillService {
         app_dir: &Path,
         directory: &str,
         app: &AppType,
+        verify_existing: bool,
     ) -> Result<()> {
         fs::create_dir_all(app_dir)?;
 
         let dest = app_dir.join(directory);
 
-        if matches!(
-            app,
-            AppType::Pi
-                | AppType::Mcode
-                | AppType::Agy
-                | AppType::Kimi
-                | AppType::Dsh
-                | AppType::Omp
-                | AppType::Copilot
-                | AppType::WorkBuddy
-                | AppType::Codebuddy
-        ) && (dest.exists() || Self::is_symlink(&dest))
-        {
+        if verify_existing && (dest.exists() || Self::is_symlink(&dest)) {
             Self::ensure_pi_skill_destination_matches(source, &dest, directory, app)?;
         }
 
@@ -396,11 +399,23 @@ impl SkillService {
         Self::validate_sync_source_dir(&source, &directory)?;
 
         let app_dir = Self::get_distinct_app_skills_dir(&ssot_dir, app)?;
-        Self::sync_skill_to_target_dir(&source, &app_dir, &directory, app)?;
+        let verify_primary = matches!(
+            app,
+            AppType::Pi
+                | AppType::Mcode
+                | AppType::Agy
+                | AppType::Kimi
+                | AppType::Dsh
+                | AppType::Omp
+                | AppType::Copilot
+                | AppType::WorkBuddy
+                | AppType::Codebuddy
+        );
+        Self::sync_skill_to_target_dir(&source, &app_dir, &directory, app, verify_primary)?;
 
         if *app == AppType::GrokBuild {
             if let Some(desktop_dir) = Self::grokbuild_desktop_skills_dir(&ssot_dir, &app_dir) {
-                Self::sync_skill_to_target_dir(&source, &desktop_dir, &directory, app)?;
+                Self::sync_skill_to_target_dir(&source, &desktop_dir, &directory, app, true)?;
             }
         }
 
@@ -574,6 +589,15 @@ impl SkillService {
                         "Skill {directory} 的 GrokBuild Desktop 路径与保留的原生副本相同，跳过删除"
                     );
                 } else if desktop_skill_path.exists() || Self::is_symlink(&desktop_skill_path) {
+                    let source = ssot_dir.join(&directory);
+                    if source.exists() {
+                        Self::ensure_pi_skill_destination_matches(
+                            &source,
+                            &desktop_skill_path,
+                            &directory,
+                            app,
+                        )?;
+                    }
                     Self::remove_path(&desktop_skill_path)?;
                     log::debug!("Skill {directory} 已从 GrokBuild Desktop 删除");
                 }
@@ -653,6 +677,47 @@ impl SkillService {
         Ok(())
     }
 
+    fn cleanup_managed_unenabled_in_dir(
+        dir: &Path,
+        ssot_dir: &Path,
+        app: &AppType,
+        indexed_skills: &HashMap<String, &InstalledSkill>,
+    ) -> Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let dir_name = entry.file_name().to_string_lossy().to_string();
+
+            if dir_name.starts_with('.') {
+                continue;
+            }
+
+            if let Some(skill) = indexed_skills.get(&dir_name.to_lowercase()) {
+                if !skill.apps.is_enabled_for(app) {
+                    let is_managed = Self::is_symlink_to_ssot(&path, ssot_dir)
+                        || matches!(
+                            Self::inspect_pi_skill_destination(
+                                &ssot_dir.join(&skill.directory),
+                                &path,
+                                &skill.directory,
+                                app,
+                            ),
+                            Ok(Some(_))
+                        );
+                    if is_managed {
+                        Self::remove_path(&path)?;
+                    }
+                }
+                continue;
+            }
+
+            if Self::is_symlink_to_ssot(&path, ssot_dir) {
+                Self::remove_path(&path)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Caller must hold either the Skills state read or write guard.
     /// 返回同步失败、被跳过的 Skill（整个应用失败时返回 Err）。
     pub(super) fn sync_to_app_unlocked(
@@ -693,7 +758,12 @@ impl SkillService {
         if *app == AppType::GrokBuild {
             if let Some(desktop_dir) = Self::grokbuild_desktop_skills_dir(&ssot_dir, &app_dir) {
                 if desktop_dir.exists() {
-                    Self::cleanup_unenabled_in_dir(&desktop_dir, &ssot_dir, app, &indexed_skills)?;
+                    Self::cleanup_managed_unenabled_in_dir(
+                        &desktop_dir,
+                        &ssot_dir,
+                        app,
+                        &indexed_skills,
+                    )?;
                 }
             }
         }

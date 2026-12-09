@@ -494,7 +494,9 @@
       "migrationFinished": "Migrated {{count}} old sessions. Restart Codex to continue them.",
       "migrationFailed": "Failed to migrate old sessions: {{error}}. CC Switch will retry on next launch."
     },
-    "agyRestartRequired": "Switched. New agy sessions use it right away; restart the Antigravity desktop app for it to take effect there"
+    "agyRestartRequired": "Switched. New agy sessions use it right away; restart the Antigravity desktop app for it to take effect there",
+    "grokBuildDesktopRunning": "Switched Grok CLI, but Grok Build Desktop is running. Close it manually and switch again to sync Desktop.",
+    "grokBuildDesktopSyncFailed": "Switched Grok CLI, but syncing Grok Build Desktop failed. Check Desktop state and try again."
   },
   "confirm": {
     "deleteProvider": "Delete Provider",
@@ -1588,33 +1590,7 @@
     "keyFieldsHint": "The default model (models.default) and the model table it points to follow the provider; everything else is Grok Build global settings and applies to every provider after saving.",
     "inactiveFieldsHint": "Saved in this provider by an older version; switching no longer applies them. Click one to copy its TOML and paste it above if you need it.",
     "inactiveFieldCopied": "Copied",
-    "routeOnlySettingsHint": "The settings below only apply in routing mode.",
-    "desktopByok": {
-      "customHint": "When enabled, saving and activating this card syncs BYOK keys and custom models to Grok Build Desktop (or click \"Write to Desktop now\" below; close Desktop manually first).",
-      "customModelsLabel": "Desktop custom models (comma-separated)",
-      "explicitLabel": "Custom multi-provider BYOK (OpenAI / Claude / Google / Azure / Bedrock)",
-      "explicitOffHint": "Automatically maps the API URL, API Key, and model above into Desktop's OpenAI-compatible BYOK.",
-      "explicitOnHint": "Writes the multi-provider keys and switches configured below to Desktop.",
-      "loadLive": "Load from local Desktop",
-      "loaded": "Loaded BYOK config from local Grok Build Desktop",
-      "officialHint": "When enabled, switching to this official card turns off Desktop BYOK to use your official subscription (close Desktop manually first).",
-      "saveLive": "Write to Desktop now",
-      "saved": "Saved local Grok Build Desktop BYOK config",
-      "sealedHint": "Loaded current Desktop BYOK switches and custom models (local keys are encrypted by Desktop; re-enter API keys to overwrite them).",
-      "syncLabel": "Sync Grok Build Desktop BYOK config",
-      "missingKeysError": "Please fill in all required keys for {{vendors}} (or turn off the toggle) before writing to Desktop.",
-      "envKeyOnlyWarning": "Only env_key is configured, so the plaintext key cannot be extracted automatically. Enter an API Key or enable custom multi-provider BYOK below.",
-      "autoMapIncomplete": "Fill in the API URL, API Key, and model above before writing to Desktop.",
-      "disabledNow": "Disabled local Grok Build Desktop BYOK switches",
-      "disableNow": "Disable Desktop BYOK now",
-      "autoMapSummary": "Will sync to {{slot}} slot (model {{model}}, endpoint {{baseUrl}})",
-      "officialEndpoint": "official default endpoint",
-      "sealedMissingKeysWarning": "Local {{vendors}} keys were encrypted by Desktop and read as empty. Re-enter the keys (or disable the toggle) before writing to Desktop.",
-      "missingKeysWarning": "{{vendors}} is enabled without complete keys. Fill them in before writing to Desktop.",
-      "openaiLabel": "OpenAI / Compatible Endpoint",
-      "openaiBaseUrlPlaceholder": "Base URL (blank for official)",
-      "customModelsPlaceholder": "e.g. grok-4.7, claude-sonnet-4-6"
-    }
+    "routeOnlySettingsHint": "The settings below only apply in routing mode."
   },
   "sessionManager": {
     "searchPlaceholder": "Search titles, folders, first/last messages or session IDs",

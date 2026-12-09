@@ -663,6 +663,23 @@ export const handlers = [
       imported: false,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/grokbuild_desktop_account_live_state`, () =>
+    success({
+      running: false,
+      signedIn: false,
+      recognized: false,
+      imported: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_grokbuild_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+      dataDirExists: false,
+    }),
+  ),
   http.post(`${TAURI_ENDPOINT}/workbuddy_account_quota`, () =>
     success({
       snapshot: null,

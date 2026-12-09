@@ -753,28 +753,59 @@ fn desktop_account_id_for(provider: &crate::provider::Provider) -> Option<String
         .map(str::to_string)
 }
 
-pub(crate) fn preflight_provider_desktop(
+pub(crate) fn apply_provider_desktop_ex(
     target_provider: &crate::provider::Provider,
     desktop_accounts: &GrokBuildDesktopAccountManager,
+    sync_account: bool,
 ) -> Result<(), AppError> {
-    if let Some(desktop_id) = desktop_account_id_for(target_provider) {
-        desktop_accounts.preflight_switch(&desktop_id)?;
+    if sync_account {
+        if let Some(desktop_id) = desktop_account_id_for(target_provider) {
+            desktop_accounts.switch_to(&desktop_id)?;
+        }
     }
-    if let Some(plan) = crate::grok_desktop_byok::byok_plan_from_provider(target_provider) {
-        crate::grok_desktop_byok::preflight_byok_plan(&plan)?;
+    if crate::grok_desktop::is_desktop_detected() {
+        if let Some(plan) = crate::grok_desktop_byok::byok_plan_from_provider(target_provider) {
+            crate::grok_desktop_byok::apply_byok_plan(&plan)?;
+        }
     }
     Ok(())
 }
 
+pub(crate) fn desktop_sync_warning_code(err: &AppError) -> &'static str {
+    match err {
+        AppError::Localized {
+            key: "grokbuild.desktop.running",
+            ..
+        } => "grokbuild_desktop_running",
+        _ => "grokbuild_desktop_sync_failed",
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn apply_provider_desktop(
     target_provider: &crate::provider::Provider,
     desktop_accounts: &GrokBuildDesktopAccountManager,
 ) -> Result<(), AppError> {
-    if let Some(desktop_id) = desktop_account_id_for(target_provider) {
-        desktop_accounts.switch_to(&desktop_id)?;
-    }
-    if let Some(plan) = crate::grok_desktop_byok::byok_plan_from_provider(target_provider) {
-        crate::grok_desktop_byok::apply_byok_plan(&plan)?;
+    apply_provider_desktop_ex(target_provider, desktop_accounts, true)
+}
+
+#[cfg(test)]
+fn apply_provider_desktop_byok_with(
+    target_provider: &crate::provider::Provider,
+    is_running: fn() -> bool,
+) -> Result<(), AppError> {
+    if crate::grok_desktop::is_desktop_detected() {
+        if let Some(plan) = crate::grok_desktop_byok::byok_plan_from_provider(target_provider) {
+            crate::grok_desktop_byok::apply_byok_plan_at(
+                &plan,
+                &crate::grok_desktop::grok_build_desktop_byok_path(),
+                &crate::grok_desktop::grok_build_desktop_run_modes_path(),
+                &crate::grok_desktop::grok_build_desktop_prefs_path(),
+                &crate::grok_desktop::grok_build_desktop_model_catalog_path(),
+                &crate::grok_desktop::desktop_state_db_path(),
+                is_running,
+            )?;
+        }
     }
     Ok(())
 }
@@ -1032,5 +1063,111 @@ mod tests {
             None
         );
         assert_eq!(read_db_key(&db_path, "mcpService.userToolChoiceSync"), None);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn apply_provider_desktop_syncs_byok_only_when_desktop_is_detected() {
+        let test_home = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .remove(crate::grok_desktop::DESKTOP_USER_DATA_DIR_ENV)
+            .set("CC_SWITCH_TEST_HOME", test_home.path());
+
+        let mgr = GrokBuildDesktopAccountManager::with_hooks(
+            test_home.path().join(".cc-switch"),
+            Box::new(crate::grok_desktop::desktop_state_db_path),
+            Box::new(|| false),
+        );
+
+        let mut custom_claude = crate::provider::Provider::with_id(
+            "custom-claude-relay".into(),
+            "Relay".into(),
+            serde_json::json!({
+                "config": "[models]\ndefault = \"claude-sonnet-4-6\"\n\n[model.\"claude-sonnet-4-6\"]\nmodel = \"claude-sonnet-4-6\"\nbase_url = \"https://relay.test/v1\"\nname = \"Relay\"\napi_key = \"sk-relay\"\napi_backend = \"responses\"\ncontext_window = 500000\n"
+            }),
+            None,
+        );
+        custom_claude.category = Some("custom".into());
+
+        // Not detected -> must not create byok.json
+        let byok_path = crate::grok_desktop::grok_build_desktop_byok_path();
+        apply_provider_desktop(&custom_claude, &mgr).unwrap();
+        assert!(!byok_path.exists());
+
+        // Create ~/.grok/build-desktop + state.vscdb -> detected, writes OpenAI-compatible BYOK & appends selected models
+        std::fs::create_dir_all(crate::grok_desktop::grok_build_desktop_dir()).unwrap();
+        const APP_USER_KEY: &str = "src.vs.platform.reactivestorage.browser.reactiveStorageServiceImpl.persistentStorage.applicationUser";
+        let db_path = crate::grok_desktop::desktop_state_db_path();
+        create_test_db(
+            &db_path,
+            &[(
+                APP_USER_KEY,
+                r#"{"useOpenAIKey":false,"aiSettings":{"userAddedModels":[],"modelOverrideEnabled":[]}}"#,
+            )],
+        );
+        fn not_running() -> bool {
+            false
+        }
+        apply_provider_desktop_byok_with(&custom_claude, not_running).unwrap();
+        let raw_claude_byok = std::fs::read_to_string(&byok_path).unwrap();
+        let claude_byok_json: Value = serde_json::from_str(&raw_claude_byok).unwrap();
+        assert_eq!(claude_byok_json["useOpenAIKey"], true);
+        assert_eq!(claude_byok_json["openAIKey"], "sk-relay");
+        assert_eq!(claude_byok_json["useClaudeKey"], false);
+        assert_eq!(claude_byok_json["useGoogleKey"], false);
+        assert_eq!(claude_byok_json["openAIBaseUrl"], "https://relay.test/v1");
+        let app_user_after_claude: Value =
+            serde_json::from_str(&read_db_key(&db_path, APP_USER_KEY).unwrap()).unwrap();
+        assert_eq!(
+            app_user_after_claude["aiSettings"]["userAddedModels"],
+            serde_json::json!(["claude-sonnet-4-6"])
+        );
+        assert_eq!(
+            app_user_after_claude["aiSettings"]["modelOverrideEnabled"],
+            serde_json::json!(["claude-sonnet-4-6"])
+        );
+
+        // grok-4.7 -> also writes OpenAI-compatible BYOK + appends grok-4.7
+        let mut custom_grok = crate::provider::Provider::with_id(
+            "custom-grok-relay".into(),
+            "Relay".into(),
+            serde_json::json!({
+                "config": "[models]\ndefault = \"grok-4.7\"\n\n[model.\"grok-4.7\"]\nmodel = \"grok-4.7\"\nbase_url = \"https://relay.test/v1\"\nname = \"Relay\"\napi_key = \"sk-relay\"\napi_backend = \"responses\"\ncontext_window = 500000\n"
+            }),
+            None,
+        );
+        custom_grok.category = Some("custom".into());
+        apply_provider_desktop_byok_with(&custom_grok, not_running).unwrap();
+        let raw_byok = std::fs::read_to_string(&byok_path).unwrap();
+        let byok_json: Value = serde_json::from_str(&raw_byok).unwrap();
+        assert_eq!(byok_json["useOpenAIKey"], true);
+        assert_eq!(byok_json["openAIKey"], "sk-relay");
+        assert_eq!(byok_json["useClaudeKey"], false);
+        assert_eq!(byok_json["openAIBaseUrl"], "https://relay.test/v1");
+        let app_user_after_grok: Value =
+            serde_json::from_str(&read_db_key(&db_path, APP_USER_KEY).unwrap()).unwrap();
+        assert_eq!(
+            app_user_after_grok["aiSettings"]["userAddedModels"],
+            serde_json::json!(["claude-sonnet-4-6", "grok-4.7"])
+        );
+        assert_eq!(
+            app_user_after_grok["aiSettings"]["modelOverrideEnabled"],
+            serde_json::json!(["claude-sonnet-4-6", "grok-4.7"])
+        );
+
+        // Official card turns off BYOK switches
+        let mut official = crate::provider::Provider::with_id(
+            "grokbuild-official".into(),
+            "Grok Official".into(),
+            serde_json::json!({ "config": "" }),
+            None,
+        );
+        official.category = Some("official".into());
+        apply_provider_desktop_byok_with(&official, not_running).unwrap();
+        let raw_after = std::fs::read_to_string(&byok_path).unwrap();
+        let after_json: Value = serde_json::from_str(&raw_after).unwrap();
+        assert_eq!(after_json["useOpenAIKey"], false);
+        assert_eq!(after_json["useClaudeKey"], false);
+        assert_eq!(after_json["useGoogleKey"], false);
     }
 }

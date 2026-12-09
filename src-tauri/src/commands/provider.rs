@@ -106,13 +106,6 @@ pub async fn add_provider(
         } else {
             None
         };
-        if let Some(target) = desktop_target.as_ref() {
-            crate::services::grokbuild_desktop_account::preflight_provider_desktop(
-                target,
-                &app_handle.state::<GrokBuildDesktopAccountState>().0,
-            )
-            .map_err(|e| e.to_string())?;
-        }
         let added = ProviderService::add_from_editor(
             state.inner(),
             app_type,
@@ -123,11 +116,15 @@ pub async fn add_provider(
         .map_err(|e| e.to_string())?;
         if added {
             if let Some(target) = desktop_target.as_ref() {
-                crate::services::grokbuild_desktop_account::apply_provider_desktop(
-                    target,
-                    &app_handle.state::<GrokBuildDesktopAccountState>().0,
-                )
-                .map_err(|e| e.to_string())?;
+                if let Err(err) =
+                    crate::services::grokbuild_desktop_account::apply_provider_desktop_ex(
+                        target,
+                        &app_handle.state::<GrokBuildDesktopAccountState>().0,
+                        true,
+                    )
+                {
+                    log::warn!("新增供应商后同步 Grok Build Desktop 失败（CLI 已生效）: {err}");
+                }
             }
         }
         Ok(added)
@@ -163,25 +160,37 @@ pub async fn update_provider(
             let is_current = crate::mode::current::provider_for(
                 &state.db,
                 &AppType::GrokBuild,
-                crate::mode::current::Purpose::Direct,
+                crate::mode::current::Purpose::InUse,
             )
             .map_err(|e| e.to_string())?
             .as_deref()
                 == Some(effective_id);
-            (is_current
+            if is_current
                 && !(crate::mode::current::is_proxy(&AppType::GrokBuild)
-                    && provider.has_official_category()))
-            .then(|| provider.clone())
+                    && provider.has_official_category())
+            {
+                let prev_account_id = state
+                    .db
+                    .get_provider_by_id(effective_id, &AppType::GrokBuild)
+                    .map_err(|e| e.to_string())?
+                    .and_then(|p| p.meta)
+                    .and_then(|m| m.grok_desktop_account_id)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let next_account_id = provider
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.grok_desktop_account_id.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                Some((provider.clone(), prev_account_id != next_account_id))
+            } else {
+                None
+            }
         } else {
             None
         };
-        if let Some(target) = desktop_target.as_ref() {
-            crate::services::grokbuild_desktop_account::preflight_provider_desktop(
-                target,
-                &app_handle.state::<GrokBuildDesktopAccountState>().0,
-            )
-            .map_err(|e| e.to_string())?;
-        }
         let updated = ProviderService::update_from_editor(
             state.inner(),
             app_type,
@@ -191,12 +200,16 @@ pub async fn update_provider(
         )
         .map_err(|e| e.to_string())?;
         if updated {
-            if let Some(target) = desktop_target.as_ref() {
-                crate::services::grokbuild_desktop_account::apply_provider_desktop(
-                    target,
-                    &app_handle.state::<GrokBuildDesktopAccountState>().0,
-                )
-                .map_err(|e| e.to_string())?;
+            if let Some((target, account_changed)) = desktop_target.as_ref() {
+                if let Err(err) =
+                    crate::services::grokbuild_desktop_account::apply_provider_desktop_ex(
+                        target,
+                        &app_handle.state::<GrokBuildDesktopAccountState>().0,
+                        *account_changed,
+                    )
+                {
+                    log::warn!("更新供应商后同步 Grok Build Desktop 失败（CLI 已生效）: {err}");
+                }
             }
         }
         Ok(updated)
@@ -346,21 +359,21 @@ pub async fn switch_provider(
         } else {
             None
         };
-        if let Some(target) = desktop_target.as_ref() {
-            crate::services::grokbuild_desktop_account::preflight_provider_desktop(
-                target,
-                &handle.state::<GrokBuildDesktopAccountState>().0,
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        let result =
+        let mut result =
             switch_provider_internal(state.inner(), app_type, &id).map_err(|e| e.to_string())?;
         if let Some(target) = desktop_target.as_ref() {
-            crate::services::grokbuild_desktop_account::apply_provider_desktop(
-                target,
-                &handle.state::<GrokBuildDesktopAccountState>().0,
-            )
-            .map_err(|e| e.to_string())?;
+            if let Err(err) =
+                crate::services::grokbuild_desktop_account::apply_provider_desktop_ex(
+                    target,
+                    &handle.state::<GrokBuildDesktopAccountState>().0,
+                    true,
+                )
+            {
+                let code =
+                    crate::services::grokbuild_desktop_account::desktop_sync_warning_code(&err);
+                log::warn!("切换供应商后同步 Grok Build Desktop 失败（CLI 已切换）: {err}");
+                result.warnings.push(format!("{code}: {err}"));
+            }
         }
         Ok(result)
     })

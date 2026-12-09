@@ -926,7 +926,7 @@ impl SkillService {
         ssot_dir: &Path,
         primary_dir: &Path,
     ) -> Option<PathBuf> {
-        if !crate::grok_desktop::has_desktop_data_dir() {
+        if !crate::grok_desktop::is_desktop_detected() {
             return None;
         }
         let desktop_dir = crate::grok_desktop::cursor_skills_dir();
@@ -1693,7 +1693,7 @@ impl SkillService {
         let mut scan_sources: Vec<(PathBuf, String)> = Vec::new();
         for app in AppType::all() {
             if let Ok(d) = Self::get_app_skills_dir(&app) {
-                if app == AppType::GrokBuild {
+                if app == AppType::GrokBuild && crate::grok_desktop::is_desktop_detected() {
                     let desktop_dir = crate::grok_desktop::cursor_skills_dir();
                     if !Self::paths_alias(&d, &desktop_dir) {
                         scan_sources.push((desktop_dir, app.as_str().to_string()));
@@ -1777,7 +1777,7 @@ impl SkillService {
         let mut search_sources: Vec<(PathBuf, String)> = Vec::new();
         for app in AppType::all() {
             if let Ok(d) = Self::get_app_skills_dir(&app) {
-                if app == AppType::GrokBuild {
+                if app == AppType::GrokBuild && crate::grok_desktop::is_desktop_detected() {
                     let desktop_dir = crate::grok_desktop::cursor_skills_dir();
                     if !Self::paths_alias(&d, &desktop_dir) {
                         search_sources.push((desktop_dir, app.as_str().to_string()));
@@ -2121,7 +2121,7 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
         let Ok(app_dir) = SkillService::get_app_skills_dir(&app) else {
             continue;
         };
-        if app == AppType::GrokBuild {
+        if app == AppType::GrokBuild && crate::grok_desktop::is_desktop_detected() {
             let desktop_dir = crate::grok_desktop::cursor_skills_dir();
             if !SkillService::paths_alias(&app_dir, &desktop_dir) {
                 scan_targets.push((AppType::GrokBuild, desktop_dir));

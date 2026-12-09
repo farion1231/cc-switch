@@ -1980,8 +1980,6 @@ pub fn run() {
             commands::grokbuild_desktop_account_import_current,
             commands::grokbuild_desktop_account_prepare_new_login,
             commands::grokbuild_desktop_account_open_app,
-            commands::grokbuild_desktop_get_byok,
-            commands::grokbuild_desktop_save_byok,
             commands::codebuddy_account_live,
             commands::codebuddy_account_import_current,
             commands::codebuddy_account_open_login_terminal,

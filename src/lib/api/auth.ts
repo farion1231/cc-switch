@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CredentialStatus } from "@/types/subscription";
-import type { GrokDesktopByokConfig } from "@/types";
 
 export type ManagedAuthProvider =
   | "github_copilot"
@@ -263,23 +262,6 @@ export async function grokbuildDesktopAccountPrepareNewLogin(): Promise<ManagedA
 
 export async function grokbuildDesktopAccountOpenApp(): Promise<void> {
   return invoke("grokbuild_desktop_account_open_app");
-}
-
-export interface GrokDesktopByokLiveState {
-  config: GrokDesktopByokConfig;
-  sealed: boolean;
-  exists: boolean;
-  running: boolean;
-}
-
-export async function grokbuildDesktopGetByok(): Promise<GrokDesktopByokLiveState> {
-  return invoke<GrokDesktopByokLiveState>("grokbuild_desktop_get_byok");
-}
-
-export async function grokbuildDesktopSaveByok(
-  config: GrokDesktopByokConfig,
-): Promise<void> {
-  return invoke("grokbuild_desktop_save_byok", { config });
 }
 
 /** 一次经 WorkBuddy 查到的套餐与积分（缓存在 CC Switch 的账号表里）。 */

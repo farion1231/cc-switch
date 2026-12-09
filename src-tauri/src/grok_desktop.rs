@@ -64,11 +64,9 @@ pub fn cursor_plugins_dir() -> PathBuf {
     cursor_dot_dir().join("plugins")
 }
 
-/// Returns true when local Grok Build Desktop data directories or `state.vscdb` exist.
+/// Returns true when local Grok Build Desktop data directory (`~/.grok/build-desktop`) exists.
 pub fn has_desktop_data_dir() -> bool {
-    cursor_dot_dir().is_dir()
-        || grok_build_desktop_dir().is_dir()
-        || desktop_state_db_path().is_file()
+    grok_build_desktop_dir().is_dir()
 }
 
 /// Grok Build Desktop（Cursor 内核）的用户数据根目录：
@@ -132,7 +130,7 @@ pub struct GrokBuildDesktopStatus {
 }
 
 pub fn desktop_status() -> GrokBuildDesktopStatus {
-    let data_dir_exists = grok_build_desktop_dir().is_dir() || desktop_state_db_path().is_file();
+    let data_dir_exists = grok_build_desktop_dir().is_dir();
     if !cfg!(any(target_os = "macos", windows, target_os = "linux")) {
         return GrokBuildDesktopStatus {
             supported: false,
@@ -154,6 +152,19 @@ pub fn desktop_status() -> GrokBuildDesktopStatus {
         install_path,
         data_dir_exists,
     }
+}
+
+/// 本机是否检测到 Grok Build Desktop（避免仅有普通 Cursor 时误写其 `state.vscdb`）。
+pub fn is_desktop_detected() -> bool {
+    if grok_build_desktop_dir().is_dir() {
+        return true;
+    }
+    if std::env::var_os(DESKTOP_USER_DATA_DIR_ENV).is_some_and(|v| !v.is_empty())
+        || crate::config::test_home_override().is_some()
+    {
+        return false;
+    }
+    desktop_status().installed
 }
 
 /// Grok Build 桌面端可直接启动的入口（Windows/Linux 为可执行文件，macOS 为 `.app` bundle）。
@@ -785,5 +796,24 @@ mod tests {
             "cursor_user_data_dir ({}) must not leak into host APPDATA/XDG_CONFIG_HOME",
             resolved.display()
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn is_desktop_detected_checks_isolated_test_home() {
+        let test_home = tempfile::tempdir().expect("tempdir");
+        let _env = crate::test_support::EnvVars::new()
+            .remove(DESKTOP_USER_DATA_DIR_ENV)
+            .set("CC_SWITCH_TEST_HOME", test_home.path());
+
+        assert!(!is_desktop_detected());
+
+        let db_path = desktop_state_db_path();
+        fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        fs::write(&db_path, b"").unwrap();
+        assert!(!is_desktop_detected());
+
+        fs::create_dir_all(grok_build_desktop_dir()).unwrap();
+        assert!(is_desktop_detected());
     }
 }

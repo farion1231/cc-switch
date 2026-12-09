@@ -15,11 +15,14 @@
 //!    - `cursorAuth/{openAIKey,claudeKey,googleKey}`（清掉旧 `secret://cursorAuth/*Key` 后写入
 //!      明文键，Desktop 下次启动会自动 hydrate 进系统密钥库）。
 //!
-//! 安全规则：写 `state.vscdb` 前若检测到 Desktop 进程正在运行，直接拒绝并提示用户手动关闭后重试，
-//! 绝不主动结束 Desktop 进程。
+//! 安全规则：
+//! - `byok.json`、`run-modes.json`、`prefs.json` 属于 Molten 配置文件，即使桌面端正在运行也按原子写入
+//!   立即更新（下次重启桌面端即生效）；
+//! - `state.vscdb`（SQLite）仅在桌面端未运行时更新；检测到桌面端运行时绝不写入 `state.vscdb`，
+//!   也绝不主动结束桌面端进程。
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
@@ -147,12 +150,12 @@ impl GrokDesktopByokConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GrokDesktopByokLiveState {
+#[derive(Debug, Clone)]
+pub(crate) struct GrokDesktopByokLiveState {
     pub config: GrokDesktopByokConfig,
     pub sealed: bool,
     pub exists: bool,
+    #[allow(dead_code)]
     pub running: bool,
 }
 
@@ -164,17 +167,38 @@ fn sqlite_value_to_string(value: rusqlite::types::Value) -> Option<String> {
     }
 }
 
-fn read_application_user(db_path: &Path) -> Result<Option<Map<String, Value>>, AppError> {
+fn read_application_user(
+    db_path: &Path,
+    running: bool,
+) -> Result<Option<Map<String, Value>>, AppError> {
     if !db_path.is_file() {
         return Ok(None);
     }
-    let conn = Connection::open_with_flags(
+    let timeout = if running {
+        Duration::from_millis(200)
+    } else {
+        Duration::from_secs(2)
+    };
+    let conn = match Connection::open_with_flags(
         db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| AppError::Config(format!("打开 state.vscdb 失败: {e}")))?;
-    conn.busy_timeout(Duration::from_secs(2))
-        .map_err(|e| AppError::Config(format!("设置 state.vscdb busy_timeout 失败: {e}")))?;
+    ) {
+        Ok(conn) => conn,
+        Err(e) if running => {
+            log::warn!("桌面端运行中只读打开 state.vscdb 失败，已跳过: {e}");
+            return Ok(None);
+        }
+        Err(e) => return Err(AppError::Config(format!("打开 state.vscdb 失败: {e}"))),
+    };
+    if let Err(e) = conn.busy_timeout(timeout) {
+        if running {
+            log::warn!("桌面端运行中设置 state.vscdb busy_timeout 失败，已跳过: {e}");
+            return Ok(None);
+        }
+        return Err(AppError::Config(format!(
+            "设置 state.vscdb busy_timeout 失败: {e}"
+        )));
+    }
 
     let raw: Option<rusqlite::types::Value> = match conn.query_row(
         "SELECT value FROM ItemTable WHERE key = ?1",
@@ -183,12 +207,12 @@ fn read_application_user(db_path: &Path) -> Result<Option<Map<String, Value>>, A
     ) {
         Ok(val) => Some(val),
         Err(rusqlite::Error::QueryReturnedNoRows) => None,
-        Err(e) => {
-            if e.to_string().contains("no such table") {
-                return Ok(None);
-            }
-            return Err(AppError::Config(format!("查询 applicationUser 失败: {e}")));
+        Err(e) if e.to_string().contains("no such table") => return Ok(None),
+        Err(e) if running => {
+            log::warn!("桌面端运行中查询 applicationUser 失败，已跳过: {e}");
+            return Ok(None);
         }
+        Err(e) => return Err(AppError::Config(format!("查询 applicationUser 失败: {e}"))),
     };
 
     let Some(text) = raw.and_then(sqlite_value_to_string) else {
@@ -294,6 +318,7 @@ fn read_run_modes_custom_models(run_modes_path: &Path) -> Vec<String> {
 fn update_run_modes_custom_models(
     run_modes_path: &Path,
     additions: &[String],
+    sync_glass_seen: bool,
 ) -> Result<(), AppError> {
     if additions.is_empty() || !run_modes_path.is_file() {
         return Ok(());
@@ -307,8 +332,11 @@ fn update_run_modes_custom_models(
     if let Some(Value::Array(pending)) = obj.get_mut("importPending") {
         pending.retain(|item| item.as_str() != Some("userAddedModels"));
     }
-    if let Some(Value::Object(glass_seen)) = obj.get_mut("glassSeen") {
-        ensure_string_list_contains(glass_seen, "userAddedModels", additions);
+    // 仅在同步更新了 state.vscdb 时一并更新 glassSeen，避免 Molten 启动 3-way merge 误判 Glass 删除了新增模型
+    if sync_glass_seen {
+        if let Some(Value::Object(glass_seen)) = obj.get_mut("glassSeen") {
+            ensure_string_list_contains(glass_seen, "userAddedModels", additions);
+        }
     }
     let mut bytes = serde_json::to_vec_pretty(&Value::Object(obj))
         .map_err(|e| AppError::Config(format!("序列化 run-modes.json 失败: {e}")))?;
@@ -373,16 +401,6 @@ fn invalidate_model_catalog_cache(model_catalog_path: &Path) {
     }
 }
 
-/// 读取当前本机 Grok Build Desktop BYOK 配置。
-pub fn read_live_byok() -> Result<GrokDesktopByokLiveState, AppError> {
-    read_live_byok_at(
-        &crate::grok_desktop::grok_build_desktop_byok_path(),
-        &crate::grok_desktop::grok_build_desktop_run_modes_path(),
-        &crate::grok_desktop::desktop_state_db_path(),
-        crate::grok_desktop::is_desktop_running(),
-    )
-}
-
 pub(crate) fn read_live_byok_at(
     byok_path: &Path,
     run_modes_path: &Path,
@@ -410,8 +428,20 @@ pub(crate) fn read_live_byok_at(
         Err(e) => return Err(AppError::io(byok_path, e)),
     }
 
-    if let Some(app_user) = read_application_user(db_path)? {
-        hydrate_from_application_user(&app_user, &mut config, sealed || !exists);
+    let shadow = if sealed {
+        read_shadow_byok(byok_path)
+    } else {
+        None
+    };
+    let hydrate_flags = if let Some(shadow_cfg) = shadow {
+        config = shadow_cfg;
+        false
+    } else {
+        sealed || !exists
+    };
+
+    if let Some(app_user) = read_application_user(db_path, running)? {
+        hydrate_from_application_user(&app_user, &mut config, hydrate_flags);
     }
     let run_modes_models = read_run_modes_custom_models(run_modes_path);
     if !run_modes_models.is_empty() {
@@ -549,20 +579,202 @@ fn disable_application_user_toggles(app_user: &mut Map<String, Value>) {
     }
 }
 
-/// 将 BYOK 配置写入 `byok.json`、`molten/run-modes.json`、`molten/prefs.json` 与 `state.vscdb`。
-/// 若 Desktop 正在运行，先拒绝并返回提示（绝不杀进程）。
-pub fn write_live_byok(config: &GrokDesktopByokConfig) -> Result<(), AppError> {
-    write_live_byok_at(
-        config,
-        &crate::grok_desktop::grok_build_desktop_byok_path(),
-        &crate::grok_desktop::grok_build_desktop_run_modes_path(),
-        &crate::grok_desktop::grok_build_desktop_prefs_path(),
-        &crate::grok_desktop::grok_build_desktop_model_catalog_path(),
-        &crate::grok_desktop::desktop_state_db_path(),
-        crate::grok_desktop::is_desktop_running,
-    )
+const BYOK_BACKUP_FILENAME: &str = "cc-switch-byok-backup.json";
+const BYOK_SHADOW_FILENAME: &str = "cc-switch-byok-shadow.json";
+
+fn shadow_byok_path(byok_path: &Path) -> Option<PathBuf> {
+    byok_path.parent().map(|p| p.join(BYOK_SHADOW_FILENAME))
 }
 
+fn read_shadow_byok(byok_path: &Path) -> Option<GrokDesktopByokConfig> {
+    let shadow_path = shadow_byok_path(byok_path)?;
+    read_existing_plaintext_byok(&shadow_path)
+}
+
+fn write_shadow_byok(byok_path: &Path, cfg: &GrokDesktopByokConfig) -> Result<(), AppError> {
+    let Some(shadow_path) = shadow_byok_path(byok_path) else {
+        return Ok(());
+    };
+    let bytes = serialize_byok_json(cfg)?;
+    atomic_write_private(&shadow_path, &bytes)
+}
+
+fn can_disable_byok_file_without_db(byok_path: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(byok_path) else {
+        return false;
+    };
+    let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    if obj.get("sealed").and_then(Value::as_str).is_some() {
+        return read_shadow_byok(byok_path).is_some();
+    }
+    true
+}
+
+fn read_existing_plaintext_byok(byok_path: &Path) -> Option<GrokDesktopByokConfig> {
+    let raw = std::fs::read_to_string(byok_path).ok()?;
+    let Value::Object(obj) = serde_json::from_str::<Value>(&raw).ok()? else {
+        return None;
+    };
+    if obj.get("sealed").and_then(Value::as_str).is_some() {
+        return None;
+    }
+    serde_json::from_value::<GrokDesktopByokConfig>(Value::Object(obj))
+        .ok()
+        .map(|cfg| cfg.normalized())
+}
+
+fn read_backup_item_table(db_path: &Path, timeout: Duration) -> Result<Map<String, Value>, AppError> {
+    let mut item_table = Map::new();
+    let conn = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| AppError::Config(format!("打开 state.vscdb 失败: {e}")))?;
+    conn.busy_timeout(timeout)
+        .map_err(|e| AppError::Config(format!("设置 state.vscdb busy_timeout 失败: {e}")))?;
+
+    let mut keys = vec![APPLICATION_USER_KEY.to_string()];
+    for (db_key, _) in SECRET_KEY_MAPPINGS {
+        keys.push(db_key.to_string());
+    }
+    for slot in ALL_BYOK_SECRET_KEYS {
+        keys.push(format!("secret://cursorAuth/{slot}"));
+    }
+
+    for key in keys {
+        let val: Option<rusqlite::types::Value> = match conn.query_row(
+            "SELECT value FROM ItemTable WHERE key = ?1",
+            rusqlite::params![&key],
+            |row| row.get(0),
+        ) {
+            Ok(v) => Some(v),
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(e) if e.to_string().contains("no such table") => break,
+            Err(e) => return Err(AppError::Config(format!("读取备份键 {key} 失败: {e}"))),
+        };
+        if let Some(text) = val.and_then(sqlite_value_to_string) {
+            item_table.insert(key, Value::String(text));
+        }
+    }
+    Ok(item_table)
+}
+
+fn ensure_byok_backup(byok_path: &Path, db_path: &Path, running: bool) -> Result<(), AppError> {
+    let Some(parent) = byok_path.parent() else {
+        return Ok(());
+    };
+    let backup_path = parent.join(BYOK_BACKUP_FILENAME);
+    if backup_path.exists() {
+        return Ok(());
+    }
+
+    let raw_byok = match std::fs::read_to_string(byok_path) {
+        Ok(raw) => Some(raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(AppError::io(byok_path, e)),
+    };
+
+    let item_table = if db_path.is_file() {
+        let timeout = if running {
+            Duration::from_millis(200)
+        } else {
+            Duration::from_secs(2)
+        };
+        match read_backup_item_table(db_path, timeout) {
+            Ok(table) => table,
+            Err(e) if running => {
+                log::warn!("桌面端运行中读取 state.vscdb BYOK 备份失败，仅备份文件部分: {e}");
+                Map::new()
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        Map::new()
+    };
+
+    if raw_byok.is_none() && item_table.is_empty() {
+        return Ok(());
+    }
+
+    let payload = json!({
+        "byokJson": raw_byok,
+        "itemTable": Value::Object(item_table),
+    });
+    let mut bytes = serde_json::to_vec_pretty(&payload)
+        .map_err(|e| AppError::Config(format!("序列化 BYOK 备份失败: {e}")))?;
+    bytes.push(b'\n');
+    atomic_write_private(&backup_path, &bytes)
+}
+
+fn merge_byok_preserving_other_slots(
+    existing: Option<GrokDesktopByokConfig>,
+    target: &GrokDesktopByokConfig,
+) -> GrokDesktopByokConfig {
+    let base = existing.unwrap_or_default();
+    GrokDesktopByokConfig {
+        open_ai_key: if target.open_ai_key.is_empty() {
+            base.open_ai_key
+        } else {
+            target.open_ai_key.clone()
+        },
+        claude_key: if target.claude_key.is_empty() {
+            base.claude_key
+        } else {
+            target.claude_key.clone()
+        },
+        google_key: if target.google_key.is_empty() {
+            base.google_key
+        } else {
+            target.google_key.clone()
+        },
+        use_open_ai_key: target.use_open_ai_key,
+        use_claude_key: target.use_claude_key,
+        use_google_key: target.use_google_key,
+        open_ai_base_url: target.open_ai_base_url.clone(),
+        use_azure: target.use_azure,
+        azure_base_url: if target.use_azure {
+            target.azure_base_url.clone()
+        } else {
+            base.azure_base_url
+        },
+        azure_deployment: if target.use_azure {
+            target.azure_deployment.clone()
+        } else {
+            base.azure_deployment
+        },
+        azure_api_key: if target.use_azure {
+            target.azure_api_key.clone()
+        } else {
+            base.azure_api_key
+        },
+        use_bedrock: target.use_bedrock,
+        bedrock_region: if target.use_bedrock {
+            target.bedrock_region.clone()
+        } else {
+            base.bedrock_region
+        },
+        bedrock_access_key: if target.use_bedrock {
+            target.bedrock_access_key.clone()
+        } else {
+            base.bedrock_access_key
+        },
+        bedrock_secret_key: if target.use_bedrock {
+            target.bedrock_secret_key.clone()
+        } else {
+            base.bedrock_secret_key
+        },
+        team_bedrock: if target.use_bedrock {
+            target.team_bedrock
+        } else {
+            base.team_bedrock
+        },
+        custom_models: target.custom_models.clone(),
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn write_live_byok_at(
     config: &GrokDesktopByokConfig,
     byok_path: &Path,
@@ -572,20 +784,43 @@ pub(crate) fn write_live_byok_at(
     db_path: &Path,
     is_running: fn() -> bool,
 ) -> Result<(), AppError> {
-    if is_running() {
-        return Err(desktop_running_error());
-    }
+    write_live_byok_inner(
+        config,
+        byok_path,
+        run_modes_path,
+        prefs_path,
+        model_catalog_path,
+        db_path,
+        is_running(),
+    )
+}
+
+fn write_live_byok_inner(
+    config: &GrokDesktopByokConfig,
+    byok_path: &Path,
+    run_modes_path: &Path,
+    prefs_path: &Path,
+    model_catalog_path: &Path,
+    db_path: &Path,
+    running: bool,
+) -> Result<(), AppError> {
+    ensure_byok_backup(byok_path, db_path, running)?;
 
     let cfg = config.normalized();
-    let byok_bytes = serialize_byok_json(&cfg)?;
+    let existing = read_existing_plaintext_byok(byok_path).or_else(|| read_shadow_byok(byok_path));
+    let merged = merge_byok_preserving_other_slots(existing, &cfg);
+    let byok_bytes = serialize_byok_json(&merged)?;
     atomic_write_private(byok_path, &byok_bytes)?;
-    update_run_modes_custom_models(run_modes_path, &cfg.custom_models)?;
+    write_shadow_byok(byok_path, &merged)?;
+
+    let will_update_db = !running && db_path.is_file();
+    update_run_modes_custom_models(run_modes_path, &cfg.custom_models, will_update_db)?;
     update_prefs_model_toggles(prefs_path, &cfg.custom_models)?;
     if !cfg.custom_models.is_empty() {
         invalidate_model_catalog_cache(model_catalog_path);
     }
 
-    if !db_path.is_file() {
+    if !will_update_db {
         return Ok(());
     }
 
@@ -626,29 +861,38 @@ pub(crate) fn write_live_byok_at(
         }
     }
 
-    for slot in ALL_BYOK_SECRET_KEYS {
-        let secret_key = format!("secret://cursorAuth/{slot}");
-        tx.execute(
-            "DELETE FROM ItemTable WHERE key = ?1",
-            rusqlite::params![secret_key],
-        )
-        .map_err(|e| AppError::Config(format!("清理 {secret_key} 失败: {e}")))?;
-    }
-
+    // 外科式更新：仅对目标配置提供了明文密钥的槽位替换 secret:// 键与明文键，其它槽位原样保留。
     for (db_key, slot) in SECRET_KEY_MAPPINGS {
         let val = cfg.key_for_slot(slot);
-        if val.is_empty() {
+        if !val.is_empty() {
+            let secret_key = format!("secret://cursorAuth/{slot}");
             tx.execute(
                 "DELETE FROM ItemTable WHERE key = ?1",
-                rusqlite::params![db_key],
+                rusqlite::params![secret_key],
             )
-            .map_err(|e| AppError::Config(format!("删除 {db_key} 失败: {e}")))?;
-        } else {
+            .map_err(|e| AppError::Config(format!("清理 {secret_key} 失败: {e}")))?;
             tx.execute(
                 "INSERT OR REPLACE INTO ItemTable (key, value) VALUES (?1, ?2)",
                 rusqlite::params![db_key, val],
             )
             .map_err(|e| AppError::Config(format!("写入 {db_key} 失败: {e}")))?;
+        }
+    }
+    if cfg.use_azure {
+        tx.execute(
+            "DELETE FROM ItemTable WHERE key = ?1",
+            rusqlite::params!["secret://cursorAuth/azureApiKey"],
+        )
+        .map_err(|e| AppError::Config(format!("清理 secret://cursorAuth/azureApiKey 失败: {e}")))?;
+    }
+    if cfg.use_bedrock {
+        for slot in ["bedrockAccessKey", "bedrockSecretKey"] {
+            let secret_key = format!("secret://cursorAuth/{slot}");
+            tx.execute(
+                "DELETE FROM ItemTable WHERE key = ?1",
+                rusqlite::params![secret_key],
+            )
+            .map_err(|e| AppError::Config(format!("清理 {secret_key} 失败: {e}")))?;
         }
     }
 
@@ -658,16 +902,18 @@ pub(crate) fn write_live_byok_at(
     Ok(())
 }
 
-pub(crate) fn disable_all_byok_at(
+fn disable_all_byok_inner(
     byok_path: &Path,
     db_path: &Path,
-    is_running: fn() -> bool,
+    running: bool,
 ) -> Result<(), AppError> {
-    if is_running() {
+    let can_disable_file = can_disable_byok_file_without_db(byok_path);
+    if running && !can_disable_file {
         return Err(desktop_running_error());
     }
 
-    let mut wrote_from_existing = false;
+    ensure_byok_backup(byok_path, db_path, running)?;
+
     if let Ok(raw) = std::fs::read_to_string(byok_path) {
         if let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(&raw) {
             if obj.get("sealed").and_then(Value::as_str).is_none() {
@@ -677,20 +923,29 @@ pub(crate) fn disable_all_byok_at(
                 obj.insert("useAzure".to_string(), json!(false));
                 obj.insert("useBedrock".to_string(), json!(false));
                 obj.insert("secretsImported".to_string(), json!(true));
-                let mut bytes = serde_json::to_vec_pretty(&Value::Object(obj))
+                let val = Value::Object(obj);
+                let mut bytes = serde_json::to_vec_pretty(&val)
                     .map_err(|e| AppError::Config(format!("序列化 byok.json 失败: {e}")))?;
                 bytes.push(b'\n');
                 atomic_write_private(byok_path, &bytes)?;
-                wrote_from_existing = true;
+                if let Ok(parsed) = serde_json::from_value::<GrokDesktopByokConfig>(val) {
+                    write_shadow_byok(byok_path, &parsed.normalized())?;
+                }
+            } else if let Some(mut shadow) = read_shadow_byok(byok_path) {
+                shadow.use_open_ai_key = false;
+                shadow.use_claude_key = false;
+                shadow.use_google_key = false;
+                shadow.use_azure = false;
+                shadow.use_bedrock = false;
+                let normalized = shadow.normalized();
+                let bytes = serialize_byok_json(&normalized)?;
+                atomic_write_private(byok_path, &bytes)?;
+                write_shadow_byok(byok_path, &normalized)?;
             }
         }
     }
-    if !wrote_from_existing {
-        let bytes = serialize_byok_json(&GrokDesktopByokConfig::default())?;
-        atomic_write_private(byok_path, &bytes)?;
-    }
 
-    if !db_path.is_file() {
+    if running || !db_path.is_file() {
         return Ok(());
     }
 
@@ -743,22 +998,24 @@ fn byok_matches_live(target: &GrokDesktopByokConfig, live: &GrokDesktopByokLiveS
     }
     let a = target;
     let b = &live.config;
-    a.open_ai_key == b.open_ai_key
-        && a.claude_key == b.claude_key
-        && a.google_key == b.google_key
+    (a.open_ai_key.is_empty() || a.open_ai_key == b.open_ai_key)
+        && (a.claude_key.is_empty() || a.claude_key == b.claude_key)
+        && (a.google_key.is_empty() || a.google_key == b.google_key)
         && a.use_open_ai_key == b.use_open_ai_key
         && a.use_claude_key == b.use_claude_key
         && a.use_google_key == b.use_google_key
         && a.open_ai_base_url == b.open_ai_base_url
         && a.use_azure == b.use_azure
-        && a.azure_base_url == b.azure_base_url
-        && a.azure_deployment == b.azure_deployment
-        && a.azure_api_key == b.azure_api_key
+        && (!a.use_azure
+            || (a.azure_base_url == b.azure_base_url
+                && a.azure_deployment == b.azure_deployment
+                && a.azure_api_key == b.azure_api_key))
         && a.use_bedrock == b.use_bedrock
-        && a.bedrock_region == b.bedrock_region
-        && a.bedrock_access_key == b.bedrock_access_key
-        && a.bedrock_secret_key == b.bedrock_secret_key
-        && a.team_bedrock == b.team_bedrock
+        && (!a.use_bedrock
+            || (a.bedrock_region == b.bedrock_region
+                && a.bedrock_access_key == b.bedrock_access_key
+                && a.bedrock_secret_key == b.bedrock_secret_key
+                && a.team_bedrock == b.team_bedrock))
         && a.custom_models
             .iter()
             .all(|m| b.custom_models.iter().any(|live_m| live_m == m))
@@ -783,23 +1040,42 @@ pub(crate) fn preflight_byok_plan_at(
     db_path: &Path,
     is_running: fn() -> bool,
 ) -> Result<bool, AppError> {
-    let running = is_running();
+    preflight_byok_plan_inner(
+        plan,
+        byok_path,
+        run_modes_path,
+        prefs_path,
+        db_path,
+        is_running(),
+    )
+}
+
+fn preflight_byok_plan_inner(
+    plan: &ByokWritePlan,
+    byok_path: &Path,
+    run_modes_path: &Path,
+    prefs_path: &Path,
+    db_path: &Path,
+    running: bool,
+) -> Result<bool, AppError> {
     let live = read_live_byok_at(byok_path, run_modes_path, db_path, running)?;
-    let needs_write = match plan {
-        ByokWritePlan::DisableAll => live.sealed || live.config.any_enabled(),
+    match plan {
+        ByokWritePlan::DisableAll => {
+            if !live.config.any_enabled() {
+                return Ok(false);
+            }
+            if running && !can_disable_byok_file_without_db(byok_path) {
+                return Err(desktop_running_error());
+            }
+            Ok(true)
+        }
         ByokWritePlan::Apply(target) => {
             let normalized = target.normalized();
-            !byok_matches_live(&normalized, &live)
-                || !prefs_models_enabled(prefs_path, &normalized.custom_models)
+            let needs_write = !byok_matches_live(&normalized, &live)
+                || !prefs_models_enabled(prefs_path, &normalized.custom_models);
+            Ok(needs_write)
         }
-    };
-    if !needs_write {
-        return Ok(false);
     }
-    if running {
-        return Err(desktop_running_error());
-    }
-    Ok(true)
 }
 
 pub fn apply_byok_plan(plan: &ByokWritePlan) -> Result<(), AppError> {
@@ -823,56 +1099,37 @@ pub(crate) fn apply_byok_plan_at(
     db_path: &Path,
     is_running: fn() -> bool,
 ) -> Result<(), AppError> {
-    if !preflight_byok_plan_at(
+    let running = is_running();
+    if !preflight_byok_plan_inner(
         plan,
         byok_path,
         run_modes_path,
         prefs_path,
         db_path,
-        is_running,
+        running,
     )? {
         return Ok(());
     }
     match plan {
-        ByokWritePlan::DisableAll => disable_all_byok_at(byok_path, db_path, is_running),
-        ByokWritePlan::Apply(cfg) => write_live_byok_at(
+        ByokWritePlan::DisableAll => disable_all_byok_inner(byok_path, db_path, running),
+        ByokWritePlan::Apply(cfg) => write_live_byok_inner(
             cfg,
             byok_path,
             run_modes_path,
             prefs_path,
             model_catalog_path,
             db_path,
-            is_running,
+            running,
         ),
     }
 }
 
-fn url_host(raw: &str) -> &str {
-    let trimmed = raw.trim();
-    let after_scheme = trimmed.split("://").nth(1).unwrap_or(trimmed);
-    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
-    authority.split(':').next().unwrap_or("")
-}
-
-fn is_official_anthropic_url(base_url: &str) -> bool {
-    url_host(base_url).eq_ignore_ascii_case("api.anthropic.com")
-}
-
-fn is_official_google_url(base_url: &str) -> bool {
-    url_host(base_url).eq_ignore_ascii_case("generativelanguage.googleapis.com")
-}
-
-/// 若供应商卡片开启了 Desktop BYOK 同步，解析出写入计划（应用 BYOK 或仅关闭官方卡的 BYOK 开关）。
+/// 从 Grok Build 供应商解析应写入 Desktop 的 BYOK 写入计划：
+/// - 官方供应商卡：关闭 Desktop 的 BYOK 开关以使用官方订阅；
+/// - 自定义/第三方/聚合供应商：统一使用 OpenAI 兼容格式写入 Desktop，并补充用户选择的模型名称。
 pub fn byok_plan_from_provider(provider: &Provider) -> Option<ByokWritePlan> {
-    let meta = provider.meta.as_ref()?;
-    if meta.grok_desktop_byok_sync != Some(true) {
-        return None;
-    }
     if provider.has_official_category() {
         return Some(ByokWritePlan::DisableAll);
-    }
-    if let Some(explicit) = meta.grok_desktop_byok.as_ref() {
-        return Some(ByokWritePlan::Apply(Box::new(explicit.normalized())));
     }
     let config_toml = provider
         .settings_config
@@ -880,38 +1137,18 @@ pub fn byok_plan_from_provider(provider: &Provider) -> Option<ByokWritePlan> {
         .and_then(Value::as_str)?;
     let model_cfg = crate::grok_config::extract_model_config(config_toml)?;
     let (base_url, api_key) = crate::grok_config::extract_credentials(config_toml)?;
-    let model_lower = model_cfg.model.to_ascii_lowercase();
-    let api_format = meta.api_format.as_deref();
 
-    let cfg = if model_lower.starts_with("claude-") || api_format == Some("anthropic") {
-        GrokDesktopByokConfig {
-            claude_key: api_key,
-            use_claude_key: true,
-            open_ai_base_url: (!is_official_anthropic_url(&base_url)).then_some(base_url),
-            custom_models: vec![model_cfg.model],
-            ..Default::default()
-        }
-    } else if model_lower.starts_with("gemini-") && model_lower != "gemini-1.5-preview" {
-        GrokDesktopByokConfig {
-            google_key: api_key,
-            use_google_key: true,
-            open_ai_base_url: (!is_official_google_url(&base_url)).then_some(base_url),
-            custom_models: vec![model_cfg.model],
-            ..Default::default()
-        }
-    } else {
-        GrokDesktopByokConfig {
-            open_ai_key: api_key,
-            use_open_ai_key: true,
-            open_ai_base_url: Some(base_url),
-            custom_models: vec![model_cfg.model],
-            ..Default::default()
-        }
+    let cfg = GrokDesktopByokConfig {
+        open_ai_key: api_key,
+        use_open_ai_key: true,
+        open_ai_base_url: Some(base_url),
+        custom_models: vec![model_cfg.model],
+        ..Default::default()
     };
     Some(ByokWritePlan::Apply(Box::new(cfg.normalized())))
 }
 
-/// 若供应商卡片开启了 Desktop BYOK 同步，解析出应写入 Desktop 的 BYOK 配置。
+/// 从 Grok Build 供应商解析应写入 Desktop 的 BYOK 配置。
 pub fn byok_from_provider(provider: &Provider) -> Option<GrokDesktopByokConfig> {
     match byok_plan_from_provider(provider)? {
         ByokWritePlan::Apply(cfg) => Some(*cfg),
@@ -985,10 +1222,36 @@ mod tests {
             &[
                 (APPLICATION_USER_KEY, &app_user_initial),
                 ("secret://cursorAuth/openAIKey", "old-encrypted-blob"),
+                ("secret://cursorAuth/claudeKey", "old-claude-blob"),
                 ("secret://cursorAuth/azureApiKey", "old-azure-blob"),
                 ("secret://cursorAuth/bedrockAccessKey", "old-bedrock-blob"),
             ],
         );
+        std::fs::create_dir_all(byok_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &byok_path,
+            json!({
+                "openAIKey": "old-openai",
+                "claudeKey": "user-claude-key",
+                "googleKey": "user-google-key",
+                "useOpenAIKey": false,
+                "useClaudeKey": true,
+                "useGoogleKey": true,
+                "openAIBaseUrl": null,
+                "useAzure": false,
+                "azureBaseUrl": "https://user-azure.test",
+                "azureDeployment": "dep-1",
+                "azureApiKey": "user-azure-key",
+                "useBedrock": false,
+                "bedrockRegion": "us-east-1",
+                "bedrockAccessKey": "user-bedrock-ak",
+                "bedrockSecretKey": "user-bedrock-sk",
+                "teamBedrock": false,
+                "secretsImported": true
+            })
+            .to_string(),
+        )
+        .unwrap();
         std::fs::create_dir_all(run_modes_path.parent().unwrap()).unwrap();
         std::fs::write(
             &run_modes_path,
@@ -1019,9 +1282,7 @@ mod tests {
 
         let cfg = GrokDesktopByokConfig {
             open_ai_key: "sk-openai-test".to_string(),
-            claude_key: "sk-ant-test".to_string(),
             use_open_ai_key: true,
-            use_claude_key: true,
             open_ai_base_url: Some("https://relay.example.com/v1".to_string()),
             custom_models: vec!["grok-4.7".to_string(), "existing-model".to_string()],
             ..Default::default()
@@ -1039,32 +1300,48 @@ mod tests {
         .unwrap();
 
         assert!(!model_catalog_path.exists());
+        // First write created backup preserving original byok.json and ItemTable rows
+        let backup_path = byok_path.parent().unwrap().join(BYOK_BACKUP_FILENAME);
+        assert!(backup_path.is_file());
+        let backup_json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&backup_path).unwrap()).unwrap();
+        assert!(backup_json["byokJson"].as_str().unwrap().contains("user-google-key"));
+        assert_eq!(
+            backup_json["itemTable"]["secret://cursorAuth/openAIKey"],
+            "old-encrypted-blob"
+        );
+
         let raw_byok = std::fs::read_to_string(&byok_path).unwrap();
         let byok_json: Value = serde_json::from_str(&raw_byok).unwrap();
         assert_eq!(byok_json["openAIKey"], "sk-openai-test");
         assert_eq!(byok_json["useOpenAIKey"], true);
         assert_eq!(byok_json["openAIBaseUrl"], "https://relay.example.com/v1");
-        assert_eq!(byok_json["claudeKey"], "sk-ant-test");
-        assert_eq!(byok_json["useClaudeKey"], true);
+        // Other vendor keys in byok.json are preserved untouched
+        assert_eq!(byok_json["claudeKey"], "user-claude-key");
+        assert_eq!(byok_json["googleKey"], "user-google-key");
+        assert_eq!(byok_json["azureApiKey"], "user-azure-key");
+        assert_eq!(byok_json["bedrockAccessKey"], "user-bedrock-ak");
+        assert_eq!(byok_json["useClaudeKey"], false);
         assert_eq!(byok_json["secretsImported"], true);
         assert!(byok_json.get("customModels").is_none());
 
+        // Only the targeted slot's secret:// key was replaced; other vendor secrets remain intact
         assert_eq!(read_db_key(&db_path, "secret://cursorAuth/openAIKey"), None);
         assert_eq!(
-            read_db_key(&db_path, "secret://cursorAuth/azureApiKey"),
-            None
+            read_db_key(&db_path, "secret://cursorAuth/claudeKey").as_deref(),
+            Some("old-claude-blob")
         );
         assert_eq!(
-            read_db_key(&db_path, "secret://cursorAuth/bedrockAccessKey"),
-            None
+            read_db_key(&db_path, "secret://cursorAuth/azureApiKey").as_deref(),
+            Some("old-azure-blob")
+        );
+        assert_eq!(
+            read_db_key(&db_path, "secret://cursorAuth/bedrockAccessKey").as_deref(),
+            Some("old-bedrock-blob")
         );
         assert_eq!(
             read_db_key(&db_path, "cursorAuth/openAIKey").as_deref(),
             Some("sk-openai-test")
-        );
-        assert_eq!(
-            read_db_key(&db_path, "cursorAuth/claudeKey").as_deref(),
-            Some("sk-ant-test")
         );
 
         let updated_user: Value =
@@ -1075,7 +1352,7 @@ mod tests {
             updated_user["openAIBaseUrl"],
             "https://relay.example.com/v1"
         );
-        assert_eq!(updated_user["useClaudeKey"], true);
+        assert_eq!(updated_user["useClaudeKey"], false);
         assert_eq!(
             updated_user["aiSettings"]["userAddedModels"],
             json!(["existing-model", "grok-4.7"])
@@ -1105,6 +1382,7 @@ mod tests {
         assert!(!live.sealed);
         assert!(live.exists);
         assert_eq!(live.config.open_ai_key, "sk-openai-test");
+        assert_eq!(live.config.google_key, "user-google-key");
         assert_eq!(
             live.config.custom_models,
             vec!["existing-model", "grok-4.7", "run-mode-model"]
@@ -1180,17 +1458,58 @@ mod tests {
     }
 
     #[test]
-    fn blocks_write_when_desktop_is_running() {
+    fn writes_molten_files_when_desktop_is_running_without_touching_state_db_or_glass_seen() {
         let dir = tempfile::tempdir().unwrap();
         let byok_path = dir.path().join("build-desktop/byok.json");
         let run_modes_path = dir.path().join("Cursor/molten/run-modes.json");
         let prefs_path = dir.path().join("Cursor/molten/prefs.json");
         let model_catalog_path = dir.path().join("build-desktop/model-catalog.json");
         let db_path = dir.path().join("Cursor/User/globalStorage/state.vscdb");
-        create_test_db(&db_path, &[(APPLICATION_USER_KEY, "{}")]);
 
-        let err = write_live_byok_at(
-            &GrokDesktopByokConfig::default(),
+        let app_user_initial = json!({
+            "useOpenAIKey": false,
+            "openAIBaseUrl": null,
+            "aiSettings": {
+                "userAddedModels": ["existing-model"]
+            }
+        })
+        .to_string();
+        create_test_db(&db_path, &[(APPLICATION_USER_KEY, &app_user_initial)]);
+        std::fs::create_dir_all(run_modes_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &run_modes_path,
+            json!({
+                "mode": "ask_every_time",
+                "userAddedModels": ["existing-model"],
+                "importPending": ["userAddedModels", "other"],
+                "glassSeen": {
+                    "userAddedModels": ["existing-model"]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            &prefs_path,
+            json!({
+                "modelToggles": {}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(model_catalog_path.parent().unwrap()).unwrap();
+        std::fs::write(&model_catalog_path, r#"{"cached":true}"#).unwrap();
+
+        let cfg = GrokDesktopByokConfig {
+            open_ai_key: "sk-running-test".to_string(),
+            use_open_ai_key: true,
+            open_ai_base_url: Some("https://api.siliconflow.cn/v1".to_string()),
+            custom_models: vec!["Qwen/Qwen3.8-27B".to_string()],
+            ..Default::default()
+        };
+
+        write_live_byok_at(
+            &cfg,
             &byok_path,
             &run_modes_path,
             &prefs_path,
@@ -1198,13 +1517,144 @@ mod tests {
             &db_path,
             is_running,
         )
-        .unwrap_err();
-        assert!(err.to_string().contains("关闭") || err.to_string().contains("close"));
-        assert!(!byok_path.exists());
+        .unwrap();
+
+        let byok_json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&byok_path).unwrap()).unwrap();
+        assert_eq!(byok_json["openAIKey"], "sk-running-test");
+        assert_eq!(byok_json["useOpenAIKey"], true);
+        assert_eq!(byok_json["openAIBaseUrl"], "https://api.siliconflow.cn/v1");
+        assert_eq!(byok_json["secretsImported"], true);
+
+        let shadow_path = byok_path.parent().unwrap().join(BYOK_SHADOW_FILENAME);
+        let backup_path = byok_path.parent().unwrap().join(BYOK_BACKUP_FILENAME);
+        assert!(shadow_path.is_file());
+        assert!(backup_path.is_file());
+
+        let run_modes: Value =
+            serde_json::from_str(&std::fs::read_to_string(&run_modes_path).unwrap()).unwrap();
+        assert_eq!(
+            run_modes["userAddedModels"],
+            json!(["existing-model", "Qwen/Qwen3.8-27B"])
+        );
+        assert_eq!(run_modes["importPending"], json!(["other"]));
+        // state.vscdb 未同步时 glassSeen 不应被写入新模型，防止 Molten 启动误删
+        assert_eq!(
+            run_modes["glassSeen"]["userAddedModels"],
+            json!(["existing-model"])
+        );
+
+        let prefs: Value =
+            serde_json::from_str(&std::fs::read_to_string(&prefs_path).unwrap()).unwrap();
+        assert_eq!(prefs["modelToggles"]["Qwen/Qwen3.8-27B"], json!(true));
+        assert!(!model_catalog_path.exists());
+
+        // state.vscdb 完全未被改动
+        assert_eq!(
+            read_db_key(&db_path, APPLICATION_USER_KEY).as_deref(),
+            Some(app_user_initial.as_str())
+        );
     }
 
     #[test]
-    fn derives_byok_from_provider_modes_and_model_prefixes() {
+    fn disable_all_updates_shadowed_sealed_byok_while_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let byok_path = dir.path().join("build-desktop/byok.json");
+        let run_modes_path = dir.path().join("Cursor/molten/run-modes.json");
+        let prefs_path = dir.path().join("Cursor/molten/prefs.json");
+        let model_catalog_path = dir.path().join("build-desktop/model-catalog.json");
+        let db_path = dir.path().join("Cursor/User/globalStorage/state.vscdb");
+
+        let app_user_initial = json!({
+            "useOpenAIKey": false,
+            "aiSettings": { "userAddedModels": [] }
+        })
+        .to_string();
+        create_test_db(&db_path, &[(APPLICATION_USER_KEY, &app_user_initial)]);
+        std::fs::create_dir_all(byok_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &byok_path,
+            json!({
+                "claudeKey": "user-claude-key",
+                "useClaudeKey": false,
+                "secretsImported": true
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let cfg = GrokDesktopByokConfig {
+            open_ai_key: "sk-open".to_string(),
+            use_open_ai_key: true,
+            open_ai_base_url: Some("https://relay.example.com/v1".to_string()),
+            ..Default::default()
+        };
+        write_live_byok_at(
+            &cfg,
+            &byok_path,
+            &run_modes_path,
+            &prefs_path,
+            &model_catalog_path,
+            &db_path,
+            is_running,
+        )
+        .unwrap();
+
+        // 模拟 Molten 启动时将 byok.json 重新密封
+        std::fs::write(&byok_path, r#"{"sealed":"ciphertext"}"#).unwrap();
+
+        assert!(preflight_byok_plan_at(
+            &ByokWritePlan::DisableAll,
+            &byok_path,
+            &run_modes_path,
+            &prefs_path,
+            &db_path,
+            is_running,
+        )
+        .unwrap());
+
+        apply_byok_plan_at(
+            &ByokWritePlan::DisableAll,
+            &byok_path,
+            &run_modes_path,
+            &prefs_path,
+            &model_catalog_path,
+            &db_path,
+            is_running,
+        )
+        .unwrap();
+
+        let byok_json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&byok_path).unwrap()).unwrap();
+        assert_eq!(byok_json["useOpenAIKey"], false);
+        assert_eq!(byok_json["useClaudeKey"], false);
+        assert_eq!(byok_json["useGoogleKey"], false);
+        assert_eq!(byok_json["useAzure"], false);
+        assert_eq!(byok_json["useBedrock"], false);
+        assert_eq!(byok_json["openAIKey"], "sk-open");
+        assert_eq!(byok_json["claudeKey"], "user-claude-key");
+        assert_eq!(byok_json["openAIBaseUrl"], "https://relay.example.com/v1");
+        assert_eq!(byok_json["secretsImported"], true);
+        assert_eq!(
+            read_db_key(&db_path, APPLICATION_USER_KEY).as_deref(),
+            Some(app_user_initial.as_str())
+        );
+
+        // 模拟 Molten 再次密封 byok.json：基于 shadow 已确认关闭，不再触发写入
+        std::fs::write(&byok_path, r#"{"sealed":"ciphertext-2"}"#).unwrap();
+        assert!(!preflight_byok_plan_at(
+            &ByokWritePlan::DisableAll,
+            &byok_path,
+            &run_modes_path,
+            &prefs_path,
+            &db_path,
+            is_running,
+        )
+        .unwrap());
+    }
+
+    #[test]
+    fn derives_uniform_openai_compatible_byok_with_selected_model() {
         let make_custom = |model: &str, base_url: &str, api_format: Option<&str>| {
             let mut custom = Provider::with_id(
                 "p1".into(),
@@ -1217,60 +1667,45 @@ mod tests {
                 None,
             );
             custom.category = Some("custom".into());
-            let meta = custom.meta.get_or_insert_with(Default::default);
-            meta.grok_desktop_byok_sync = Some(true);
-            meta.api_format = api_format.map(str::to_string);
+            if let Some(fmt) = api_format {
+                custom.meta.get_or_insert_with(Default::default).api_format =
+                    Some(fmt.to_string());
+            }
             custom
         };
 
-        // Claude model routes to claudeKey + relay openAIBaseUrl
-        let claude_relay = make_custom("claude-sonnet-4-6", "https://relay.test/v1", None);
-        let mapped_claude = byok_from_provider(&claude_relay).unwrap();
-        assert!(mapped_claude.use_claude_key);
-        assert!(!mapped_claude.use_open_ai_key);
-        assert_eq!(mapped_claude.claude_key, "sk-relay");
-        assert_eq!(
-            mapped_claude.open_ai_base_url.as_deref(),
-            Some("https://relay.test/v1")
-        );
+        for (model, base_url, api_format) in [
+            ("claude-sonnet-4-6", "https://relay.test/v1", Some("anthropic")),
+            ("gemini-2.5-pro", "https://relay.test/v1", None),
+            ("anthropic/claude-sonnet-4-6", "https://relay.test/v1", None),
+            ("google/gemini-2.5-pro", "https://relay.test/v1", None),
+            ("grok-4.7", "https://relay.test/v1", None),
+        ] {
+            let custom = make_custom(model, base_url, api_format);
+            let mapped = byok_from_provider(&custom).expect("should map custom provider");
+            assert!(mapped.use_open_ai_key, "model={model}");
+            assert!(!mapped.use_claude_key, "model={model}");
+            assert!(!mapped.use_google_key, "model={model}");
+            assert!(!mapped.use_azure, "model={model}");
+            assert!(!mapped.use_bedrock, "model={model}");
+            assert_eq!(mapped.open_ai_key, "sk-relay");
+            assert_eq!(mapped.open_ai_base_url.as_deref(), Some(base_url));
+            assert_eq!(mapped.custom_models, vec![model.to_string()]);
+        }
 
-        // Official Anthropic base URL leaves openAIBaseUrl None
-        let claude_official_url = make_custom(
-            "claude-sonnet-4-6",
-            "https://api.anthropic.com",
-            Some("anthropic"),
-        );
-        let mapped_claude_off = byok_from_provider(&claude_official_url).unwrap();
-        assert!(mapped_claude_off.use_claude_key);
-        assert_eq!(mapped_claude_off.open_ai_base_url, None);
-
-        // Gemini model routes to googleKey (except gemini-1.5-preview)
-        let gemini_relay = make_custom(
-            "gemini-2.5-pro",
-            "https://generativelanguage.googleapis.com/v1beta",
+        // Unset env_key-only custom provider returns None
+        let mut env_only = Provider::with_id(
+            "p-env".into(),
+            "EnvRelay".into(),
+            json!({
+                "config": "[models]\ndefault = \"grok-4.7\"\n\n[model.\"grok-4.7\"]\nmodel = \"grok-4.7\"\nbase_url = \"https://relay.test/v1\"\nname = \"EnvRelay\"\nenv_key = \"MISSING_TEST_GROK_ENV_KEY_XYZ\"\napi_backend = \"responses\"\ncontext_window = 500000\n"
+            }),
             None,
         );
-        let mapped_gemini = byok_from_provider(&gemini_relay).unwrap();
-        assert!(mapped_gemini.use_google_key);
-        assert_eq!(mapped_gemini.google_key, "sk-relay");
-        assert_eq!(mapped_gemini.open_ai_base_url, None);
+        env_only.category = Some("custom".into());
+        assert_eq!(byok_plan_from_provider(&env_only), None);
 
-        let gemini_legacy = make_custom("gemini-1.5-preview", "https://relay.test/v1", None);
-        let mapped_legacy = byok_from_provider(&gemini_legacy).unwrap();
-        assert!(mapped_legacy.use_open_ai_key);
-        assert!(!mapped_legacy.use_google_key);
-
-        // Standard Grok model routes to openAIKey
-        let grok_relay = make_custom("grok-4.7", "https://relay.test/v1", None);
-        let mapped_grok = byok_from_provider(&grok_relay).unwrap();
-        assert!(mapped_grok.use_open_ai_key);
-        assert_eq!(mapped_grok.open_ai_key, "sk-relay");
-        assert_eq!(
-            mapped_grok.open_ai_base_url.as_deref(),
-            Some("https://relay.test/v1")
-        );
-
-        // Official card resolves to DisableAll plan
+        // Official card (even without meta) resolves to DisableAll plan
         let mut official = Provider::with_id(
             "grokbuild-official".into(),
             "Grok Official".into(),
@@ -1278,10 +1713,6 @@ mod tests {
             None,
         );
         official.category = Some("official".into());
-        official
-            .meta
-            .get_or_insert_with(Default::default)
-            .grok_desktop_byok_sync = Some(true);
         assert_eq!(
             byok_plan_from_provider(&official),
             Some(ByokWritePlan::DisableAll)
@@ -1328,7 +1759,7 @@ mod tests {
         )
         .unwrap();
 
-        // While enabled, DisableAll preflight fails if Desktop is running
+        // While plaintext & enabled, DisableAll preflight can update byok.json directly even when Desktop is running
         assert!(preflight_byok_plan_at(
             &ByokWritePlan::DisableAll,
             &byok_path,
@@ -1337,7 +1768,7 @@ mod tests {
             &db_path,
             is_running,
         )
-        .is_err());
+        .unwrap());
 
         // Apply DisableAll when stopped: turns off switches without erasing plaintext keys or baseUrl
         apply_byok_plan_at(
@@ -1365,6 +1796,66 @@ mod tests {
         );
 
         // Once already disabled, preflight returns Ok(false) even when Desktop is running
+        assert!(!preflight_byok_plan_at(
+            &ByokWritePlan::DisableAll,
+            &byok_path,
+            &run_modes_path,
+            &prefs_path,
+            &db_path,
+            is_running,
+        )
+        .unwrap());
+    }
+
+    #[test]
+    fn disable_all_does_not_overwrite_sealed_byok_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let byok_path = dir.path().join("build-desktop/byok.json");
+        let model_catalog_path = dir.path().join("build-desktop/model-catalog.json");
+        let run_modes_path = dir.path().join("Cursor/molten/run-modes.json");
+        let prefs_path = dir.path().join("Cursor/molten/prefs.json");
+        let db_path = dir.path().join("Cursor/User/globalStorage/state.vscdb");
+
+        std::fs::create_dir_all(byok_path.parent().unwrap()).unwrap();
+        let sealed_raw = r#"{"sealed":"ciphertext-payload"}"#;
+        std::fs::write(&byok_path, sealed_raw).unwrap();
+        create_test_db(
+            &db_path,
+            &[(
+                APPLICATION_USER_KEY,
+                r#"{"useOpenAIKey":true,"useClaudeKey":false,"openAIBaseUrl":"https://relay.test/v1"}"#,
+            )],
+        );
+
+        assert!(preflight_byok_plan_at(
+            &ByokWritePlan::DisableAll,
+            &byok_path,
+            &run_modes_path,
+            &prefs_path,
+            &db_path,
+            is_running,
+        )
+        .is_err());
+
+        apply_byok_plan_at(
+            &ByokWritePlan::DisableAll,
+            &byok_path,
+            &run_modes_path,
+            &prefs_path,
+            &model_catalog_path,
+            &db_path,
+            not_running,
+        )
+        .unwrap();
+
+        // Sealed byok.json stays untouched, backup is created, state.vscdb toggles are disabled
+        assert_eq!(std::fs::read_to_string(&byok_path).unwrap(), sealed_raw);
+        let backup_path = byok_path.parent().unwrap().join(BYOK_BACKUP_FILENAME);
+        assert!(backup_path.is_file());
+        let live = read_live_byok_at(&byok_path, &run_modes_path, &db_path, false).unwrap();
+        assert!(!live.config.any_enabled());
+
+        // Preflight skips once toggles in state.vscdb are off, even though byok.json is sealed
         assert!(!preflight_byok_plan_at(
             &ByokWritePlan::DisableAll,
             &byok_path,

@@ -621,6 +621,10 @@ impl McpService {
         for server in servers.values() {
             let result = if server.apps.is_enabled_for(app) {
                 Self::sync_server_to_app(server, app)
+            } else if *app == AppType::GrokBuild {
+                // `~/.cursor/mcp.json` may contain user-authored servers with the same id;
+                // only clear the CLI entry during bulk projection and never delete Desktop entries.
+                mcp::remove_server_from_grokbuild_cli_only(&server.id)
             } else if !commits_with_db(app) {
                 Self::remove_server_from_app(&server.id, app)
             } else {

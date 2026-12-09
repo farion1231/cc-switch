@@ -749,7 +749,7 @@ fn sync_desktop_mirrors_from_cli(force_refresh_id: Option<&str>) {
 }
 
 fn desktop_present() -> bool {
-    crate::grok_desktop::has_desktop_data_dir() || crate::grok_desktop::desktop_status().installed
+    crate::grok_desktop::is_desktop_detected()
 }
 
 fn merge_entries_by_id(primary: &mut Vec<PluginEntry>, extra: Vec<PluginEntry>) {
@@ -766,13 +766,6 @@ pub(super) fn list_installed() -> Result<Vec<PluginEntry>, String> {
     match super::run_list(PluginApp::Grok, false).map(|listing| listing.installed) {
         Ok(mut cli_entries) => {
             if desktop_present() {
-                let wsl_root = super::wsl_root_for_app(PluginApp::Grok);
-                reconcile_desktop_mirrors_in(
-                    &plugins_root,
-                    &cli_entries,
-                    wsl_root.as_deref(),
-                    None,
-                );
                 let cli_ids: HashSet<String> =
                     cli_entries.iter().map(|entry| entry.id.clone()).collect();
                 let desktop_plugins = scan_desktop_installed_excluding(&plugins_root, &cli_ids);

@@ -494,7 +494,9 @@
       "migrationFinished": "{{count}} eski oturum taşındı. Devam etmek için Codex'i yeniden başlatın.",
       "migrationFailed": "Eski oturumlar taşınamadı: {{error}}. CC Switch bir sonraki açılışta yeniden deneyecek."
     },
-    "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın"
+    "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın",
+    "grokBuildDesktopRunning": "Grok CLI değiştirildi ancak Grok Build Desktop çalışıyor. Desktop'ı manuel olarak kapatıp eşitlemek için yeniden değiştirin.",
+    "grokBuildDesktopSyncFailed": "Grok CLI değiştirildi ancak Grok Build Desktop eşitlemesi başarısız oldu. Desktop durumunu kontrol edip tekrar deneyin."
   },
   "confirm": {
     "deleteProvider": "Sağlayıcıyı Sil",
@@ -1517,33 +1519,7 @@
     "keyFieldsHint": "Sağlayıcıyı takip etmek için varsayılan model (models.default) ve işaret ettiği model tablosu; geri kalan her şey Grok Build genel ayarlarıdır ve kaydettikten sonra her sağlayıcı için geçerlidir.",
     "inactiveFieldsHint": "Bu sağlayıcıya daha eski bir sürümle kaydedilmiş; geçiş artık bunları uygulamamaktadır. TOML'yi kopyalamak ve ihtiyacınız varsa yukarıya yapıştırmak için birine tıklayın.",
     "inactiveFieldCopied": "Kopyalandı",
-    "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme modunda geçerlidir.",
-    "desktopByok": {
-      "customHint": "Etkinleştirildiğinde bu kartı kaydetmek ve etkinleştirmek BYOK anahtarlarını ve özel modelleri Grok Build Desktop’a eşitler (veya aşağıdan \"Şimdi Desktop’a yaz\"a tıklayın; önce Desktop’ı manuel kapatın).",
-      "customModelsLabel": "Desktop özel modelleri (virgülle ayrılmış)",
-      "explicitLabel": "Özel çoklu sağlayıcı BYOK (OpenAI / Claude / Google / Azure / Bedrock)",
-      "explicitOffHint": "Yukarıdaki API URL'si, API Anahtarı ve modeli otomatik olarak Desktop'ın OpenAI uyumlu BYOK yapısına eşler.",
-      "explicitOnHint": "Aşağıda yapılandırılan çoklu sağlayıcı anahtarlarını ve anahtarlarını Desktop'a yazar.",
-      "loadLive": "Yerel Desktop'tan yükle",
-      "loaded": "Yerel Grok Build Desktop'tan BYOK yapılandırması yüklendi",
-      "officialHint": "Etkinleştirildiğinde bu resmi karta geçmek, resmi aboneliğinizi kullanmak için Desktop BYOK'u kapatır (önce Desktop'ı manuel olarak kapatın).",
-      "saveLive": "Şimdi Desktop'a yaz",
-      "saved": "Yerel Grok Build Desktop BYOK yapılandırması kaydedildi",
-      "sealedHint": "Geçerli Desktop BYOK anahtarları ve özel modeller yüklendi (yerel anahtarlar Desktop tarafından şifrelenmiştir; üzerine yazmak için API anahtarlarını yeniden girin).",
-      "syncLabel": "Grok Build Desktop BYOK yapılandırmasını eşitle",
-      "missingKeysError": "Desktop’a yazmadan önce {{vendors}} için gereken tüm anahtarları girin (veya anahtarı kapatın).",
-      "envKeyOnlyWarning": "Yalnızca env_key tanımlandığı için düz metin anahtar otomatik alınamıyor. Yukarıya bir API Anahtarı girin veya aşağıdan özel çoklu sağlayıcı BYOK’u etkinleştirin.",
-      "autoMapIncomplete": "Desktop’a yazmadan önce yukarıdaki API URL’si, API Anahtarı ve modeli eksiksiz doldurun.",
-      "disabledNow": "Yerel Grok Build Desktop BYOK anahtarları devre dışı bırakıldı",
-      "disableNow": "Desktop BYOK’u şimdi devre dışı bırak",
-      "autoMapSummary": "{{slot}} kanalına eşitlenecek (model {{model}}, uç nokta {{baseUrl}})",
-      "officialEndpoint": "resmi varsayılan uç nokta",
-      "sealedMissingKeysWarning": "Yerel {{vendors}} anahtarları Desktop tarafından şifrelendiği için boş okundu. Yazmadan önce anahtarları yeniden girin (veya anahtarı kapatın).",
-      "missingKeysWarning": "{{vendors}} etkin ancak anahtarlar eksik. Desktop’a yazmadan önce tamamlayın.",
-      "openaiLabel": "OpenAI / Uyumlu Uç Nokta",
-      "openaiBaseUrlPlaceholder": "Base URL (resmi için boş bırakın)",
-      "customModelsPlaceholder": "örn: grok-4.7, claude-sonnet-4-6"
-    }
+    "routeOnlySettingsHint": "Aşağıdaki ayarlar yalnızca yönlendirme modunda geçerlidir."
   },
   "sessionManager": {
     "searchPlaceholder": "Başlıkları, klasörleri, ilk/son mesajları veya oturum kimliklerini arayın",

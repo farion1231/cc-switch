@@ -494,7 +494,9 @@
       "migrationFinished": "已遷入 {{count}} 個舊會話，重新啟動 Codex 後即可繼續",
       "migrationFailed": "遷入舊會話失敗：{{error}}。下次啟動 CC Switch 會自動重試"
     },
-    "agyRestartRequired": "切換成功。新開的 agy 立即生效，Antigravity 桌面版重新啟動後生效"
+    "agyRestartRequired": "切換成功。新開的 agy 立即生效，Antigravity 桌面版重新啟動後生效",
+    "grokBuildDesktopRunning": "已切換 Grok CLI，但 Grok Build 桌面端正在執行，請手動關閉桌面端後重新切換以同步桌面端。",
+    "grokBuildDesktopSyncFailed": "已切換 Grok CLI，但同步 Grok Build 桌面端失敗，請檢查桌面端狀態後重試。"
   },
   "confirm": {
     "deleteProvider": "刪除供應商",
@@ -1588,33 +1590,7 @@
     "keyFieldsHint": "預設模型（models.default）和它指向的模型表隨供應商切換；其餘是 Grok Build 全域設定，儲存後對所有供應商生效。",
     "inactiveFieldsHint": "這些是舊版存進卡裡的設定，現在切換不會寫出去。點一下複製 TOML，需要時貼到上方。",
     "inactiveFieldCopied": "已複製",
-    "routeOnlySettingsHint": "以下設定只在路由模式下生效。",
-    "desktopByok": {
-      "customHint": "開啟後，儲存並在清單啟用此卡時會同步寫入桌面端 BYOK 金鑰與自訂模型（也可以點下方「立即寫入 Desktop」；寫前需先手動關閉桌面端）。",
-      "customModelsLabel": "Desktop 自訂模型清單（逗號分隔）",
-      "explicitLabel": "自訂多廠商 BYOK（OpenAI / Claude / Google / Azure / Bedrock）",
-      "explicitOffHint": "預設自動將上方的 API 位址、API Key 與模型映射為桌面端 OpenAI 相容 BYOK。",
-      "explicitOnHint": "依下方填寫的多廠商金鑰與開關寫入桌面端。",
-      "loadLive": "從本機 Desktop 讀取",
-      "loaded": "已從本機 Grok Build Desktop 讀取 BYOK 設定",
-      "officialHint": "開啟後，切到此官方卡時會關閉桌面端的 BYOK 開關以使用官方訂閱（需先手動關閉桌面端）。",
-      "saveLive": "立即寫入 Desktop",
-      "saved": "已寫入本機 Grok Build Desktop BYOK 設定",
-      "sealedHint": "已讀取目前桌面端 BYOK 開關與自訂模型（本機金鑰已由桌面端加密，需重新填入 API Key 後才能覆寫）。",
-      "syncLabel": "同步 Grok Build Desktop BYOK 設定",
-      "missingKeysError": "請先為已開啟的 {{vendors}} 填入完整金鑰（或關閉對應開關）後再寫入 Desktop。",
-      "envKeyOnlyWarning": "目前僅設定了 env_key 環境變數名稱，無法自動擷取明文金鑰；請填寫 API Key 或開啟下方自訂多廠商 BYOK。",
-      "autoMapIncomplete": "請先完整填寫上方的 API 位址、API Key 與模型後再寫入 Desktop。",
-      "disabledNow": "已關閉本機 Grok Build Desktop BYOK 開關",
-      "disableNow": "立即關閉 Desktop BYOK",
-      "autoMapSummary": "將自動寫入 {{slot}} 通道（模型 {{model}}，端點 {{baseUrl}}）",
-      "officialEndpoint": "官方預設端點",
-      "sealedMissingKeysWarning": "本機 {{vendors}} 金鑰已由桌面端加密讀取為空，請重新填入金鑰（或關閉對應開關）再寫入 Desktop。",
-      "missingKeysWarning": "已開啟 {{vendors}} 但尚未填寫完整金鑰，寫入 Desktop 前請先補齊。",
-      "openaiLabel": "OpenAI / 相容端點",
-      "openaiBaseUrlPlaceholder": "Base URL（留空使用官方）",
-      "customModelsPlaceholder": "例如: grok-4.7, claude-sonnet-4-6"
-    }
+    "routeOnlySettingsHint": "以下設定只在路由模式下生效。"
   },
   "sessionManager": {
     "searchPlaceholder": "搜尋標題、目錄、首末訊息或工作階段 ID",

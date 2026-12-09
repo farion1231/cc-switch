@@ -494,7 +494,9 @@
       "migrationFinished": "古いセッションを {{count}} 件移行しました。Codex を再起動すると続けられます。",
       "migrationFailed": "古いセッションの移行に失敗しました：{{error}}。次回 CC Switch の起動時に自動で再試行します。"
     },
-    "agyRestartRequired": "切り替えました。新しく起動した agy にはすぐ反映されます。Antigravity デスクトップ版は再起動後に反映されます"
+    "agyRestartRequired": "切り替えました。新しく起動した agy にはすぐ反映されます。Antigravity デスクトップ版は再起動後に反映されます",
+    "grokBuildDesktopRunning": "Grok CLI を切り替えましたが、Grok Build デスクトップ版が起動中です。手動で終了してから再度切り替えて同期してください。",
+    "grokBuildDesktopSyncFailed": "Grok CLI を切り替えましたが、Grok Build デスクトップ版との同期に失敗しました。デスクトップ版の状態を確認して再試行してください。"
   },
   "confirm": {
     "deleteProvider": "プロバイダーを削除",
@@ -1588,33 +1590,7 @@
     "keyFieldsHint": "デフォルトモデル（models.default）とそれが指すモデルテーブルはプロバイダーに合わせて切り替わります。それ以外は Grok Build のグローバル設定で、保存するとすべてのプロバイダーに適用されます。",
     "inactiveFieldsHint": "旧バージョンがこのプロバイダーに保存した設定で、切り替えでは反映されなくなりました。クリックすると TOML をコピーできるので、必要なら上に貼り付けてください。",
     "inactiveFieldCopied": "コピーしました",
-    "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。",
-    "desktopByok": {
-      "customHint": "有効にすると、このカードを保存して有効化する際に BYOK キーとカスタムモデルが Grok Build Desktop に同期されます（下の「今すぐ Desktop に書き込む」も利用可。先に Desktop を手動終了してください）。",
-      "customModelsLabel": "Desktop カスタムモデル（カンマ区切り）",
-      "explicitLabel": "カスタムマルチプロバイダー BYOK（OpenAI / Claude / Google / Azure / Bedrock）",
-      "explicitOffHint": "上記の API URL、API Key、モデルをデスクトップの OpenAI 互換 BYOK に自動マッピングします。",
-      "explicitOnHint": "下で設定した各プロバイダーのキーとスイッチをデスクトップに書き込みます。",
-      "loadLive": "ローカル Desktop から読み込む",
-      "loaded": "ローカルの Grok Build Desktop から BYOK 設定を読み込みました",
-      "officialHint": "有効にすると、この公式カードに切り替えた際にデスクトップの BYOK をオフにして公式サブスクリプションを使用します（事前にデスクトップを手動で終了してください）。",
-      "saveLive": "今すぐ Desktop に書き込む",
-      "saved": "ローカルの Grok Build Desktop BYOK 設定を保存しました",
-      "sealedHint": "現在のデスクトップ BYOK スイッチとカスタムモデルを読み込みました（ローカルキーはデスクトップにより暗号化されているため、上書きするには API Key を再入力してください）。",
-      "syncLabel": "Grok Build Desktop BYOK 設定を同期",
-      "missingKeysError": "Desktop に書き込む前に、有効な {{vendors}} の必須キーを入力してください（またはトグルをオフにしてください）。",
-      "envKeyOnlyWarning": "env_key のみが設定されているため、平文キーを自動取得できません。上で API Key を入力するか、下のカスタム複数プロバイダー BYOK を有効にしてください。",
-      "autoMapIncomplete": "Desktop に書き込む前に、上の API URL、API Key、モデルを入力してください。",
-      "disabledNow": "ローカル Grok Build Desktop の BYOK スイッチを無効化しました",
-      "disableNow": "今すぐ Desktop BYOK を無効化",
-      "autoMapSummary": "{{slot}} チャネルに自動同期されます（モデル {{model}}、エンドポイント {{baseUrl}}）",
-      "officialEndpoint": "公式デフォルトエンドポイント",
-      "sealedMissingKeysWarning": "ローカルの {{vendors}} キーはデスクトップ版により暗号化されており空として読み込まれました。書き込む前に再入力するかトグルをオフにしてください。",
-      "missingKeysWarning": "{{vendors}} が有効ですが必須キーが未入力です。Desktop に書き込む前に補完してください。",
-      "openaiLabel": "OpenAI / 互換エンドポイント",
-      "openaiBaseUrlPlaceholder": "Base URL（空欄で公式を使用）",
-      "customModelsPlaceholder": "例: grok-4.7, claude-sonnet-4-6"
-    }
+    "routeOnlySettingsHint": "以下の設定はルーティングモードでのみ有効です。"
   },
   "sessionManager": {
     "searchPlaceholder": "タイトル・ディレクトリ・最初と最後のメッセージ・セッション ID で検索",

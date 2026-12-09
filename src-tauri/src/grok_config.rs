@@ -36,8 +36,7 @@ pub fn get_grok_config_path() -> PathBuf {
 pub fn config_status() -> crate::config::ConfigStatus {
     let dir = get_grok_config_dir();
     let exists = get_grok_config_path().exists()
-        || crate::grok_desktop::grok_build_desktop_dir().is_dir()
-        || crate::grok_desktop::desktop_state_db_path().is_file();
+        || crate::grok_desktop::grok_build_desktop_dir().is_dir();
     crate::config::ConfigStatus {
         exists,
         path: dir.to_string_lossy().into_owned(),
@@ -497,7 +496,7 @@ context_window = 500000
             .join("state.vscdb");
         fs::create_dir_all(state_db.parent().unwrap()).unwrap();
         fs::write(&state_db, b"").unwrap();
-        assert!(config_status().exists);
+        assert!(!config_status().exists);
 
         crate::settings::update_settings(prev).unwrap();
     }

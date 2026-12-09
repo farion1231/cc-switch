@@ -109,22 +109,3 @@ fn open_grokbuild_desktop() -> Result<(), String> {
     )
     .to_string())
 }
-
-#[tauri::command]
-pub async fn grokbuild_desktop_get_byok(
-) -> Result<crate::grok_desktop_byok::GrokDesktopByokLiveState, String> {
-    tokio::task::spawn_blocking(crate::grok_desktop_byok::read_live_byok)
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub async fn grokbuild_desktop_save_byok(
-    config: crate::grok_desktop_byok::GrokDesktopByokConfig,
-) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || crate::grok_desktop_byok::write_live_byok(&config))
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
-}

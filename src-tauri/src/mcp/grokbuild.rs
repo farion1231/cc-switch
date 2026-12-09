@@ -4,12 +4,14 @@
 //! Grok Build Desktop (Cursor core) reads `~/.cursor/mcp.json` (`{"mcpServers": {...}}`).
 //! Both targets are managed together under `AppType::GrokBuild`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
 use crate::app_config::{McpApps, McpServer, MultiAppConfig};
 use crate::error::AppError;
+use crate::jsonc_document::JsoncDocument;
 
 use super::codex::json_server_to_toml_table;
 use super::validation::{spec_transport_type, validate_server_spec};
@@ -19,11 +21,15 @@ fn should_sync_grokbuild_mcp() -> bool {
 }
 
 fn should_sync_desktop_mcp() -> bool {
-    crate::grok_desktop::has_desktop_data_dir()
+    crate::grok_desktop::is_desktop_detected()
 }
 
 fn cursor_mcp_path() -> PathBuf {
     crate::grok_desktop::cursor_mcp_path()
+}
+
+fn managed_mcp_registry_path() -> PathBuf {
+    crate::config::get_app_config_dir().join("grokbuild-desktop-managed-mcp.json")
 }
 
 fn read_config_text() -> Result<String, AppError> {
@@ -286,32 +292,70 @@ fn cursor_entry_to_json_spec(entry: &Map<String, Value>) -> Value {
     Value::Object(spec)
 }
 
-fn read_cursor_mcp_root(path: &Path) -> Result<Map<String, Value>, AppError> {
-    if !path.exists() {
-        return Ok(Map::new());
+fn read_managed_mcp_ids(registry_path: &Path) -> Result<BTreeSet<String>, AppError> {
+    if !registry_path.exists() {
+        return Ok(BTreeSet::new());
     }
-    let raw = std::fs::read_to_string(path).map_err(|e| AppError::io(path, e))?;
-    let trimmed = raw.trim_start_matches('\u{feff}').trim();
+    let raw = std::fs::read_to_string(registry_path).map_err(|e| AppError::io(registry_path, e))?;
+    let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Ok(Map::new());
+        return Ok(BTreeSet::new());
     }
-    let parsed: Value = serde_json::from_str(trimmed)
-        .or_else(|_| json5::from_str(trimmed))
-        .map_err(|e| AppError::McpValidation(format!("解析 {} 失败: {e}", path.display())))?;
-    parsed
-        .as_object()
-        .cloned()
-        .ok_or_else(|| AppError::McpValidation(format!("{} 顶层必须是 JSON 对象", path.display())))
+    serde_json::from_str::<BTreeSet<String>>(trimmed).map_err(|e| {
+        AppError::McpValidation(format!("解析 {} 失败: {e}", registry_path.display()))
+    })
 }
 
-fn write_cursor_mcp_root(path: &Path, root: Map<String, Value>) -> Result<(), AppError> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+fn write_managed_mcp_ids(
+    registry_path: &Path,
+    ids: &BTreeSet<String>,
+) -> Result<(), AppError> {
+    let mut bytes = serde_json::to_vec_pretty(ids).map_err(|e| {
+        AppError::McpValidation(format!("序列化 {} 失败: {e}", registry_path.display()))
+    })?;
+    bytes.push(b'\n');
+    crate::config::atomic_write_private(registry_path, &bytes)
+}
+
+fn read_cursor_mcp_doc(path: &Path) -> Result<JsoncDocument, AppError> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".to_string(),
+        Err(e) => return Err(AppError::io(path, e)),
+    };
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    let source = if trimmed.trim().is_empty() {
+        "{}"
+    } else {
+        trimmed
+    };
+    let doc = JsoncDocument::parse(source)?;
+    if doc.root_key_count("mcpServers")? > 1
+        || doc
+            .value()
+            .get("mcpServers")
+            .is_some_and(|v| !v.is_object())
+    {
+        return Err(AppError::McpValidation(format!(
+            "{} 的 mcpServers 必须是单个 JSON 对象",
+            path.display()
+        )));
     }
-    let mut text = serde_json::to_string_pretty(&Value::Object(root))
-        .map_err(|e| AppError::McpValidation(format!("序列化 {} 失败: {e}", path.display())))?;
-    text.push('\n');
-    crate::config::write_text_file_private(path, &text)
+    Ok(doc)
+}
+
+fn write_cursor_mcp_doc(
+    path: &Path,
+    doc: &mut JsoncDocument,
+    next: &mut Value,
+) -> Result<(), AppError> {
+    if doc.apply(next)? {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        }
+        crate::config::atomic_write_private(path, doc.validated_source()?.as_bytes())?;
+    }
+    Ok(())
 }
 
 pub(crate) fn import_from_cursor_mcp_at(
@@ -321,8 +365,8 @@ pub(crate) fn import_from_cursor_mcp_at(
     if !path.exists() {
         return Ok(0);
     }
-    let root = read_cursor_mcp_root(path)?;
-    let Some(entries) = root.get("mcpServers").and_then(Value::as_object) else {
+    let doc = read_cursor_mcp_doc(path)?;
+    let Some(entries) = doc.value().get("mcpServers").and_then(Value::as_object) else {
         return Ok(0);
     };
     let mut changed = 0;
@@ -342,39 +386,76 @@ pub(crate) fn import_from_cursor_mcp_at(
     Ok(changed)
 }
 
+pub(crate) fn sync_single_server_to_cursor_mcp_with_registry(
+    path: &Path,
+    registry_path: &Path,
+    id: &str,
+    server_spec: &Value,
+) -> Result<(), AppError> {
+    let entry = json_server_to_cursor_entry(server_spec)?;
+    let mut doc = read_cursor_mcp_doc(path)?;
+    let mut next = doc.value().clone();
+    if !next.get("mcpServers").is_some_and(Value::is_object) {
+        next["mcpServers"] = json!({});
+    }
+    if let Some(servers) = next.get_mut("mcpServers").and_then(Value::as_object_mut) {
+        servers.insert(id.to_string(), entry);
+    }
+    write_cursor_mcp_doc(path, &mut doc, &mut next)?;
+    let mut managed = read_managed_mcp_ids(registry_path)?;
+    if managed.insert(id.to_string()) {
+        write_managed_mcp_ids(registry_path, &managed)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn sync_single_server_to_cursor_mcp_at(
     path: &Path,
     id: &str,
     server_spec: &Value,
 ) -> Result<(), AppError> {
-    let mut root = read_cursor_mcp_root(path)?;
-    let entry = json_server_to_cursor_entry(server_spec)?;
-    if !root.get("mcpServers").is_some_and(Value::is_object) {
-        root.insert("mcpServers".to_string(), json!({}));
+    sync_single_server_to_cursor_mcp_with_registry(
+        path,
+        &managed_mcp_registry_path(),
+        id,
+        server_spec,
+    )
+}
+
+pub(crate) fn remove_server_from_cursor_mcp_with_registry(
+    path: &Path,
+    registry_path: &Path,
+    id: &str,
+) -> Result<(), AppError> {
+    let mut managed = read_managed_mcp_ids(registry_path)?;
+    if !managed.contains(id) {
+        return Ok(());
     }
-    if let Some(servers) = root.get_mut("mcpServers").and_then(Value::as_object_mut) {
-        servers.insert(id.to_string(), entry);
+    if path.exists() {
+        let mut doc = read_cursor_mcp_doc(path)?;
+        let mut next = doc.value().clone();
+        if let Some(servers) = next.get_mut("mcpServers").and_then(Value::as_object_mut) {
+            if servers.remove(id).is_some() {
+                write_cursor_mcp_doc(path, &mut doc, &mut next)?;
+            }
+        }
     }
-    write_cursor_mcp_root(path, root)
+    if managed.remove(id) {
+        write_managed_mcp_ids(registry_path, &managed)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn remove_server_from_cursor_mcp_at(path: &Path, id: &str) -> Result<(), AppError> {
-    if !path.exists() {
-        return Ok(());
-    }
-    let mut root = read_cursor_mcp_root(path)?;
-    if let Some(servers) = root.get_mut("mcpServers").and_then(Value::as_object_mut) {
-        if servers.remove(id).is_some() {
-            write_cursor_mcp_root(path, root)?;
-        }
-    }
-    Ok(())
+    remove_server_from_cursor_mcp_with_registry(path, &managed_mcp_registry_path(), id)
 }
 
 pub fn import_from_grokbuild(config: &mut MultiAppConfig) -> Result<usize, AppError> {
     let text = read_config_text()?;
     let mut changed = import_from_toml_text(&text, config)?;
-    changed += import_from_cursor_mcp_at(&cursor_mcp_path(), config)?;
+    if should_sync_desktop_mcp() {
+        changed += import_from_cursor_mcp_at(&cursor_mcp_path(), config)?;
+    }
     Ok(changed)
 }
 
@@ -424,7 +505,7 @@ pub fn sync_single_server_to_grokbuild(id: &str, server_spec: &Value) -> Result<
     Ok(())
 }
 
-pub fn remove_server_from_grokbuild(id: &str) -> Result<(), AppError> {
+pub fn remove_server_from_grokbuild_cli_only(id: &str) -> Result<(), AppError> {
     if should_sync_grokbuild_mcp() {
         let path = crate::grok_config::get_grok_config_path();
         if path.exists() {
@@ -457,6 +538,11 @@ pub fn remove_server_from_grokbuild(id: &str) -> Result<(), AppError> {
             }
         }
     }
+    Ok(())
+}
+
+pub fn remove_server_from_grokbuild(id: &str) -> Result<(), AppError> {
+    remove_server_from_grokbuild_cli_only(id)?;
 
     let desktop_mcp = cursor_mcp_path();
     if desktop_mcp.exists() {
@@ -508,6 +594,7 @@ http_headers = { Authorization = "Bearer token" }
     fn syncs_and_removes_cursor_mcp_json_preserving_unrelated_keys() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".cursor/mcp.json");
+        let registry_path = dir.path().join("managed.json");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             &path,
@@ -515,14 +602,16 @@ http_headers = { Authorization = "Bearer token" }
         )
         .unwrap();
 
-        sync_single_server_to_cursor_mcp_at(
+        sync_single_server_to_cursor_mcp_with_registry(
             &path,
+            &registry_path,
             "my-stdio",
             &json!({"type": "stdio", "command": "npx", "args": ["-y", "demo"], "env": {"FOO": "bar"}}),
         )
         .unwrap();
-        sync_single_server_to_cursor_mcp_at(
+        sync_single_server_to_cursor_mcp_with_registry(
             &path,
+            &registry_path,
             "my-http",
             &json!({"type": "http", "url": "https://mcp.example/sse", "headers": {"X-Key": "1"}}),
         )
@@ -540,7 +629,17 @@ http_headers = { Authorization = "Bearer token" }
         );
         assert_eq!(written["mcpServers"]["my-http"]["headers"]["X-Key"], "1");
 
-        remove_server_from_cursor_mcp_at(&path, "my-stdio").unwrap();
+        // Removing a user-authored unmanaged server must keep it untouched
+        remove_server_from_cursor_mcp_with_registry(&path, &registry_path, "keep").unwrap();
+        let after_unmanaged_rm: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            after_unmanaged_rm["mcpServers"]["keep"]["command"],
+            "echo"
+        );
+
+        // Removing a managed server removes it from mcp.json and the managed registry
+        remove_server_from_cursor_mcp_with_registry(&path, &registry_path, "my-stdio").unwrap();
         let after_rm: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(after_rm["mcpServers"].get("my-stdio").is_none());
@@ -585,9 +684,11 @@ command = "python"
     fn cursor_mcp_coerces_non_string_env_headers_args_and_preserves_desktop_fields() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".cursor/mcp.json");
+        let registry_path = dir.path().join("managed.json");
 
-        sync_single_server_to_cursor_mcp_at(
+        sync_single_server_to_cursor_mcp_with_registry(
             &path,
+            &registry_path,
             "coerced-stdio",
             &json!({
                 "type": "stdio",
@@ -602,8 +703,9 @@ command = "python"
         )
         .unwrap();
 
-        sync_single_server_to_cursor_mcp_at(
+        sync_single_server_to_cursor_mcp_with_registry(
             &path,
+            &registry_path,
             "coerced-remote",
             &json!({
                 "type": "http",
@@ -656,5 +758,35 @@ command = "python"
         assert!(server.apps.grokbuild);
         assert_eq!(server.server["type"], "http");
         assert_eq!(server.server["url"], "https://example.com/mcp");
+    }
+
+    #[test]
+    fn cursor_mcp_preserves_jsonc_comments_and_skips_write_when_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".cursor/mcp.json");
+        let registry_path = dir.path().join("managed.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let initial = "{\n  // Top comment\n  \"mcpServers\": {\n    // Keep user comment\n    \"userEntry\": {\n      \"command\": \"echo\",\n    },\n  },\n}\n";
+        std::fs::write(&path, initial).unwrap();
+
+        let spec = json!({"type": "stdio", "command": "npx", "args": ["-y", "demo"]});
+        sync_single_server_to_cursor_mcp_with_registry(&path, &registry_path, "cc-entry", &spec)
+            .unwrap();
+
+        let after_add = std::fs::read_to_string(&path).unwrap();
+        assert!(after_add.contains("// Top comment"));
+        assert!(after_add.contains("// Keep user comment"));
+        assert!(after_add.contains("\"userEntry\""));
+        assert!(after_add.contains("\"cc-entry\""));
+
+        // Overwrite with an equivalent write containing a custom sentinel formatting diff only if rewritten
+        // Re-syncing identical server should skip writing to disk entirely
+        let prev_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        sync_single_server_to_cursor_mcp_with_registry(&path, &registry_path, "cc-entry", &spec)
+            .unwrap();
+        let next_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), after_add);
+        assert_eq!(next_mtime, prev_mtime);
     }
 }

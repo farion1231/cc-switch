@@ -494,7 +494,9 @@
       "migrationFinished": "Перенесено старых сессий: {{count}}. Перезапустите Codex, чтобы продолжить их.",
       "migrationFailed": "Не удалось перенести старые сессии: {{error}}. CC Switch повторит попытку при следующем запуске."
     },
-    "agyRestartRequired": "Переключено. Новые сеансы agy используют его сразу; чтобы изменения вступили в силу в настольном приложении Antigravity, перезапустите его"
+    "agyRestartRequired": "Переключено. Новые сеансы agy используют его сразу; чтобы изменения вступили в силу в настольном приложении Antigravity, перезапустите его",
+    "grokBuildDesktopRunning": "Grok CLI переключён, но Grok Build Desktop запущен. Закройте Desktop вручную и повторите переключение для синхронизации.",
+    "grokBuildDesktopSyncFailed": "Grok CLI переключён, но синхронизация с Grok Build Desktop не удалась. Проверьте состояние Desktop и повторите попытку."
   },
   "confirm": {
     "deleteProvider": "Удалить провайдера",
@@ -1588,33 +1590,7 @@
     "keyFieldsHint": "Модель по умолчанию (models.default) и таблица моделей, на которую она указывает, зависят от провайдера; всё остальное — глобальные настройки Grok Build и применяется ко всем провайдерам после сохранения.",
     "inactiveFieldsHint": "Сохранено в этом провайдере старой версией; при переключении больше не применяется. Нажмите на поле, чтобы скопировать его TOML, и при необходимости вставьте выше.",
     "inactiveFieldCopied": "Скопировано",
-    "routeOnlySettingsHint": "Настройки ниже действуют только в режиме маршрутизации.",
-    "desktopByok": {
-      "customHint": "При включении сохранение и активация этой карточки синхронизирует ключи BYOK и пользовательские модели в Grok Build Desktop (или нажмите «Записать в Desktop сейчас» ниже; сначала вручную закройте Desktop).",
-      "customModelsLabel": "Пользовательские модели Desktop (через запятую)",
-      "explicitLabel": "Пользовательский мульти-провайдерный BYOK (OpenAI / Claude / Google / Azure / Bedrock)",
-      "explicitOffHint": "Автоматически сопоставляет URL API, API Key и модель выше в OpenAI-совместимый BYOK для Desktop.",
-      "explicitOnHint": "Записывает указанные ниже ключи и переключатели провайдеров в Desktop.",
-      "loadLive": "Загрузить из локального Desktop",
-      "loaded": "Конфигурация BYOK загружена из локального Grok Build Desktop",
-      "officialHint": "При включении переключение на эту официальную карточку отключает BYOK в Desktop для использования официальной подписки (предварительно закройте Desktop вручную).",
-      "saveLive": "Записать в Desktop сейчас",
-      "saved": "Локальная конфигурация BYOK Grok Build Desktop сохранена",
-      "sealedHint": "Загружены текущие переключатели BYOK и модели Desktop (локальные ключи зашифрованы Desktop; для перезаписи введите API Key заново).",
-      "syncLabel": "Синхронизировать BYOK-конфигурацию Grok Build Desktop",
-      "missingKeysError": "Заполните все обязательные ключи для {{vendors}} (или отключите переключатель) перед записью в Desktop.",
-      "envKeyOnlyWarning": "Указан только env_key, поэтому открытый ключ нельзя извлечь автоматически. Укажите API-ключ или включите настройку нескольких провайдеров BYOK ниже.",
-      "autoMapIncomplete": "Перед записью в Desktop заполните API URL, API-ключ и модель выше.",
-      "disabledNow": "Локальные переключатели Grok Build Desktop BYOK отключены",
-      "disableNow": "Отключить Desktop BYOK сейчас",
-      "autoMapSummary": "Будет синхронизировано с каналом {{slot}} (модель {{model}}, эндпоинт {{baseUrl}})",
-      "officialEndpoint": "официальный эндпоинт по умолчанию",
-      "sealedMissingKeysWarning": "Локальные ключи {{vendors}} зашифрованы приложением Desktop и прочитаны как пустые. Введите ключи заново (или отключите переключатель) перед записью.",
-      "missingKeysWarning": "Канал {{vendors}} включён без полных ключей. Заполните их перед записью в Desktop.",
-      "openaiLabel": "OpenAI / совместимый эндпоинт",
-      "openaiBaseUrlPlaceholder": "Base URL (пусто для официального)",
-      "customModelsPlaceholder": "например: grok-4.7, claude-sonnet-4-6"
-    }
+    "routeOnlySettingsHint": "Настройки ниже действуют только в режиме маршрутизации."
   },
   "sessionManager": {
     "searchPlaceholder": "Поиск по заголовкам, папкам, первому/последнему сообщению или ID сессии",

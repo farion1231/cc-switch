@@ -4915,6 +4915,7 @@ fn grokbuild_skills_sync_and_remove_mirror_to_desktop_when_present() {
     let ssot_dir = SkillService::get_ssot_dir().expect("ssot dir");
     write_skill(&ssot_dir.join("demo-skill"), "Demo Skill");
 
+    fs::create_dir_all(crate::grok_desktop::grok_build_desktop_dir()).unwrap();
     fs::create_dir_all(crate::grok_desktop::cursor_dot_dir()).unwrap();
     let builtin_skill_md = crate::grok_desktop::cursor_dot_dir()
         .join("skills-cursor")
@@ -4977,6 +4978,7 @@ fn grokbuild_skills_scan_unmanaged_and_import_includes_cursor_skills_and_exclude
     );
 
     write_skill(&home.path().join(".grok/skills/cli-only"), "CLI Only");
+    fs::create_dir_all(crate::grok_desktop::grok_build_desktop_dir()).unwrap();
     write_skill(
         &crate::grok_desktop::cursor_skills_dir().join("desktop-only"),
         "Desktop Only",
@@ -5041,6 +5043,7 @@ fn grokbuild_skill_uninstall_backs_up_from_cursor_skills_when_ssot_missing() {
     );
 
     let desktop_skill = crate::grok_desktop::cursor_skills_dir().join("desktop-backup-test");
+    fs::create_dir_all(crate::grok_desktop::grok_build_desktop_dir()).unwrap();
     write_skill(&desktop_skill, "Desktop Backup Test");
 
     let db = Arc::new(Database::memory().expect("memory db"));
@@ -5058,4 +5061,61 @@ fn grokbuild_skill_uninstall_backs_up_from_cursor_skills_when_ssot_missing() {
         .join("SKILL.md")
         .is_file());
     assert!(!desktop_skill.exists());
+}
+
+#[test]
+#[serial_test::serial]
+fn grokbuild_skills_sync_preserves_unmanaged_cursor_skill_with_same_name() {
+    let home = tempdir().expect("home");
+    let _home = TestHomeGuard::set(home.path());
+    let _desktop = EnvVars::new().set(
+        crate::grok_desktop::DESKTOP_USER_DATA_DIR_ENV,
+        home.path().join("appdata-cursor"),
+    );
+
+    fs::create_dir_all(crate::grok_desktop::grok_build_desktop_dir()).unwrap();
+    let ssot_dir = SkillService::get_ssot_dir().expect("ssot dir");
+    write_skill(&ssot_dir.join("shared-name"), "SSOT Version");
+
+    // User manually installed a divergent skill with the same directory name in ~/.cursor/skills
+    let desktop_skill = crate::grok_desktop::cursor_skills_dir().join("shared-name");
+    write_skill(&desktop_skill, "User Manual Desktop Version");
+
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let mut skill = poisoned_skill("local:shared-name", "shared-name");
+    skill.apps = SkillApps::only(&AppType::Claude); // NOT enabled for GrokBuild
+    db.save_skill(&skill).unwrap();
+
+    SkillService::sync_to_app(&db, &AppType::GrokBuild).unwrap();
+
+    // The user's manual directory in ~/.cursor/skills must remain intact
+    assert_eq!(
+        fs::read_to_string(desktop_skill.join("SKILL.md")).unwrap(),
+        "---\nname: User Manual Desktop Version\ndescription: Test skill\n---\n"
+    );
+}
+
+#[test]
+#[serial_test::serial]
+fn grokbuild_skills_refuses_to_overwrite_divergent_cursor_skill() {
+    let home = tempdir().expect("home");
+    let _home = TestHomeGuard::set(home.path());
+    let _desktop = EnvVars::new().set(
+        crate::grok_desktop::DESKTOP_USER_DATA_DIR_ENV,
+        home.path().join("appdata-cursor"),
+    );
+
+    fs::create_dir_all(crate::grok_desktop::grok_build_desktop_dir()).unwrap();
+    let ssot_dir = SkillService::get_ssot_dir().expect("ssot dir");
+    write_skill(&ssot_dir.join("conflict-skill"), "SSOT Version");
+
+    let desktop_skill = crate::grok_desktop::cursor_skills_dir().join("conflict-skill");
+    write_skill(&desktop_skill, "User Manual Desktop Version");
+
+    let err = SkillService::sync_to_app_dir("conflict-skill", &AppType::GrokBuild).unwrap_err();
+    assert!(err.to_string().contains("conflict-skill"));
+    assert_eq!(
+        fs::read_to_string(desktop_skill.join("SKILL.md")).unwrap(),
+        "---\nname: User Manual Desktop Version\ndescription: Test skill\n---\n"
+    );
 }

@@ -494,7 +494,9 @@
       "migrationFinished": "{{count}} alte Sitzungen migriert. Starten Sie Codex neu, um sie fortzusetzen.",
       "migrationFailed": "Alte Sitzungen konnten nicht migriert werden: {{error}}. CC Switch versucht es beim nächsten Start erneut."
     },
-    "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird"
+    "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird",
+    "grokBuildDesktopRunning": "Grok CLI wurde umgeschaltet, aber Grok Build Desktop läuft. Beenden Sie Desktop manuell und wechseln Sie erneut, um Desktop zu synchronisieren.",
+    "grokBuildDesktopSyncFailed": "Grok CLI wurde umgeschaltet, aber die Synchronisierung mit Grok Build Desktop ist fehlgeschlagen. Prüfen Sie den Desktop-Status und versuchen Sie es erneut."
   },
   "confirm": {
     "deleteProvider": "Anbieter löschen",
@@ -1588,33 +1590,7 @@
     "keyFieldsHint": "Das Standardmodell (models.default) und die Modelltabelle, auf die es verweist, folgen dem Anbieter; alles andere sind globale Grok-Build-Einstellungen und gilt nach dem Speichern für jeden Anbieter.",
     "inactiveFieldsHint": "Von einer älteren Version in diesem Anbieter gespeichert; beim Wechsel werden sie nicht mehr angewendet. Klicken Sie auf einen Eintrag, um sein TOML zu kopieren und oben einzufügen, falls Sie es benötigen.",
     "inactiveFieldCopied": "Kopiert",
-    "routeOnlySettingsHint": "Die folgenden Einstellungen gelten nur im Routing-Modus.",
-    "desktopByok": {
-      "customHint": "Wenn aktiviert, werden beim Speichern und Aktivieren dieser Karte BYOK-Schlüssel und benutzerdefinierte Modelle mit Grok Build Desktop synchronisiert (oder klicken Sie unten auf „Jetzt in Desktop schreiben“; Desktop zuvor manuell schließen).",
-      "customModelsLabel": "Benutzerdefinierte Desktop-Modelle (kommagetrennt)",
-      "explicitLabel": "Benutzerdefiniertes Multi-Provider-BYOK (OpenAI / Claude / Google / Azure / Bedrock)",
-      "explicitOffHint": "Ordnet API-URL, API-Key und Modell oben automatisch dem OpenAI-kompatiblen Desktop-BYOK zu.",
-      "explicitOnHint": "Schreibt die unten konfigurierten Multi-Provider-Schlüssel und Schalter in den Desktop.",
-      "loadLive": "Vom lokalen Desktop laden",
-      "loaded": "BYOK-Konfiguration vom lokalen Grok Build Desktop geladen",
-      "officialHint": "Wenn aktiviert, deaktiviert der Wechsel zu dieser offiziellen Karte das Desktop-BYOK für das offizielle Abonnement (Desktop vorher manuell schließen).",
-      "saveLive": "Jetzt in Desktop schreiben",
-      "saved": "Lokale Grok Build Desktop BYOK-Konfiguration gespeichert",
-      "sealedHint": "Aktuelle Desktop-BYOK-Schalter und benutzerdefinierte Modelle geladen (lokale Schlüssel sind vom Desktop verschlüsselt; API-Keys zum Überschreiben neu eingeben).",
-      "syncLabel": "Grok Build Desktop BYOK-Konfiguration synchronisieren",
-      "missingKeysError": "Bitte geben Sie vor dem Schreiben in Desktop alle erforderlichen Schlüssel für {{vendors}} ein (oder deaktivieren Sie den Schalter).",
-      "envKeyOnlyWarning": "Es ist nur env_key konfiguriert, sodass kein Klartext-Schlüssel extrahiert werden kann. Geben Sie einen API-Schlüssel ein oder aktivieren Sie unten benutzerdefiniertes Multi-Provider-BYOK.",
-      "autoMapIncomplete": "Bitte füllen Sie oben API-URL, API-Schlüssel und Modell vollständig aus, bevor Sie in Desktop schreiben.",
-      "disabledNow": "Lokale Grok Build Desktop BYOK-Schalter wurden deaktiviert",
-      "disableNow": "Desktop BYOK jetzt deaktivieren",
-      "autoMapSummary": "Wird mit {{slot}}-Kanal synchronisiert (Modell {{model}}, Endpunkt {{baseUrl}})",
-      "officialEndpoint": "offizieller Standardendpunkt",
-      "sealedMissingKeysWarning": "Lokale {{vendors}}-Schlüssel wurden von Desktop verschlüsselt und leer gelesen. Geben Sie die Schlüssel erneut ein (oder deaktivieren Sie den Schalter), bevor Sie schreiben.",
-      "missingKeysWarning": "{{vendors}} ist aktiviert, aber Schlüssel fehlen noch. Bitte vor dem Schreiben in Desktop ergänzen.",
-      "openaiLabel": "OpenAI / Kompatibler Endpunkt",
-      "openaiBaseUrlPlaceholder": "Base URL (leer für offiziellen Endpunkt)",
-      "customModelsPlaceholder": "z. B. grok-4.7, claude-sonnet-4-6"
-    }
+    "routeOnlySettingsHint": "Die folgenden Einstellungen gelten nur im Routing-Modus."
   },
   "sessionManager": {
     "searchPlaceholder": "Titel, Ordner, erste/letzte Nachrichten oder Sitzungs-IDs suchen",
