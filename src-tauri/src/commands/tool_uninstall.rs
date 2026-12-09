@@ -290,20 +290,21 @@ fn package_uninstall_command(
         // CLI remove its own installation; omitting --full retains config and data.
         return Ok(Some(format!("{} uninstall --yes", quote(&inst.path))));
     }
-    if tool == "omo-native" && inst.source == "bun" {
-        if omo_npm_installation(Path::new(&inst.path)).is_some() {
-            let bun = manager_next_to(&inst.path, "bun").ok_or_else(|| {
-                format!(
-                    "Cannot locate Bun beside the verified OmO Native package at {}.",
-                    inst.path
-                )
-            })?;
-            #[cfg(target_os = "windows")]
-            let command = format!("call {} remove -g omo-ai", quote(&bun));
-            #[cfg(not(target_os = "windows"))]
-            let command = format!("{} remove -g omo-ai", quote(&bun));
-            return Ok(Some(command));
-        }
+    if tool == "omo-native"
+        && inst.source == "bun"
+        && omo_npm_installation(Path::new(&inst.path)).is_some()
+    {
+        let bun = manager_next_to(&inst.path, "bun").ok_or_else(|| {
+            format!(
+                "Cannot locate Bun beside the verified OmO Native package at {}.",
+                inst.path
+            )
+        })?;
+        #[cfg(target_os = "windows")]
+        let command = format!("call {} remove -g omo-ai", quote(&bun));
+        #[cfg(not(target_os = "windows"))]
+        let command = format!("{} remove -g omo-ai", quote(&bun));
+        return Ok(Some(command));
     }
     Ok(node_package_uninstall_command(tool, inst))
 }

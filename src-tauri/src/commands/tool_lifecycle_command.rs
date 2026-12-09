@@ -969,7 +969,7 @@ pub(super) fn omo_npm_installation(entry: &Path) -> Option<()> {
     let normalized = real.to_string_lossy().replace('\\', "/");
     let package = "omo-ai";
     let marker = "/node_modules/omo-ai/";
-    let index = normalized.find(&marker)?;
+    let index = normalized.find(marker)?;
     let package_path = PathBuf::from(&normalized[..index]).join("node_modules/omo-ai");
     let metadata: serde_json::Value =
         serde_json::from_slice(&std::fs::read(package_path.join("package.json")).ok()?).ok()?;

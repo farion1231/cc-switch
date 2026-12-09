@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn prompt_dir_matches_prompt_file_parent_for_all_apps() {
+    fn prompt_dir_matches_prompt_file_parent_for_supported_apps() {
         let _home = crate::test_support::TestHome::new();
         let _env = crate::test_support::EnvVars::new()
             .remove("PI_CODING_AGENT_DIR")
@@ -197,7 +197,7 @@ mod tests {
             .remove("QODER_CONFIG_DIR")
             .remove("QODERCN_CONFIG_DIR");
         for app in AppType::all() {
-            if matches!(app, AppType::ClaudeDesktop) {
+            if matches!(app, AppType::ClaudeDesktop | AppType::OmoNative) {
                 assert!(prompt_dir(&app).is_err());
                 continue;
             }

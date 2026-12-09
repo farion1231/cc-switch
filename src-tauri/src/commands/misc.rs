@@ -386,6 +386,7 @@ pub(super) fn omo_desktop_status() -> OmoDesktopStatus {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn inspect_omo_desktop_bundle(bundle: &Path, runtime: &str) -> Option<Option<String>> {
     let plist = bundle.join("Contents/Info.plist");
     let runtime = bundle
