@@ -1247,10 +1247,12 @@ fn parse_command_code_quota(
 
     tiers.push(QuotaTier {
         name: TIER_MONTHLY.to_string(),
+        // 三类 credits 和本期花费都是 0（订阅到期、没有余额）时没有任何额度可用，
+        // 记作用完；记成 0 会被显示成「剩余 100%」（#10414）。
         utilization: if total_pool > 0.0 {
             total_spent / total_pool * 100.0
         } else {
-            0.0
+            100.0
         },
         pace_window: billing_window(period_start.as_deref(), period_end.as_deref()),
         resets_at: period_end,
@@ -2333,8 +2335,43 @@ mod tests {
         assert_eq!(quota.credential_message.as_deref(), Some("provider"));
         assert_eq!(quota.tiers.len(), 1);
         assert_eq!(quota.tiers[0].name, TIER_MONTHLY);
+        assert!((quota.tiers[0].utilization - 0.0).abs() < 1e-9);
         assert_eq!(quota.tiers[0].used_value_usd, None);
         assert_eq!(quota.tiers[0].max_value_usd, None);
+        assert!(quota.tiers[0].resets_at.is_none());
+    }
+
+    #[test]
+    fn command_code_expired_subscription_without_credits_is_used_up() {
+        // #10414：订阅到期、三类 credits 全为 0、本期没有花费时，月度档不能显示成剩余 100%。
+        let credits = json!({
+            "credits": {
+                "creditThreshold": 0,
+                "belowThreshold": false,
+                "monthlyCredits": 0,
+                "purchasedCredits": 0,
+                "freeCredits": 0
+            },
+            "windowLimits": {
+                "limited": false,
+                "exceeded": null,
+                "fiveHour": null,
+                "weekly": null
+            }
+        });
+        let subscription = json!({ "success": true, "data": null });
+        let summary = json!({
+            "totalCount": 0,
+            "totalCost": 0,
+            "periodBasis": "last-30-days"
+        });
+
+        let quota = parse_command_code_quota(&credits, Some(&subscription), &summary);
+
+        assert!(quota.success);
+        assert_eq!(quota.tiers.len(), 1);
+        assert_eq!(quota.tiers[0].name, TIER_MONTHLY);
+        assert!((quota.tiers[0].utilization - 100.0).abs() < 1e-9);
         assert!(quota.tiers[0].resets_at.is_none());
     }
 
