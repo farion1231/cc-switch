@@ -256,5 +256,19 @@ pub(super) fn merge_json_override_inner(
 }
 
 pub(super) fn prepare_upstream_request_body(request_body: Value) -> Value {
-    canonicalize_value(filter_private_params_with_whitelist(request_body, &[]))
+    let body = canonicalize_value(filter_private_params_with_whitelist(request_body, &[]));
+    let Value::Object(mut fields) = body else {
+        return body;
+    };
+    let Some(model) = fields.shift_remove("model") else {
+        return Value::Object(fields);
+    };
+
+    // Streaming gateways may need the model before they can route the body.
+    // Keep it ahead of large messages/input while retaining canonical order
+    // for all remaining fields and nested objects.
+    let mut ordered = serde_json::Map::with_capacity(fields.len() + 1);
+    ordered.insert("model".to_string(), model);
+    ordered.extend(fields);
+    Value::Object(ordered)
 }
