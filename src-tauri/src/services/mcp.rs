@@ -466,6 +466,10 @@ impl McpService {
             AppType::Codebuddy => mcp::codebuddy::sync(&server.id, Some(&server.server))?,
             AppType::ZCode => mcp::sync_single_server_to_zcode(&server.id, &server.server)?,
             AppType::Qoder => mcp::qoder::sync(&server.id, Some(&server.server))?,
+            // Vibe 没有 MCP 列，不走同步
+            AppType::Vibe => {
+                log::debug!("Mistral Vibe does not use CC Switch MCP sync, skipping");
+            }
         }
         Ok(())
     }
@@ -517,6 +521,9 @@ impl McpService {
             AppType::Codebuddy => mcp::codebuddy::sync(id, None)?,
             AppType::ZCode => mcp::remove_server_from_zcode(id)?,
             AppType::Qoder => mcp::qoder::sync(id, None)?,
+            AppType::Vibe => {
+                log::debug!("Mistral Vibe does not use CC Switch MCP sync, skipping remove");
+            }
         }
         Ok(())
     }
@@ -559,7 +566,12 @@ impl McpService {
     /// 由 CC Switch 管理 MCP 的应用（Claude Desktop、OpenClaw 不支持）
     pub fn live_sync_apps() -> Vec<AppType> {
         AppType::all()
-            .filter(|app| !matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop))
+            .filter(|app| {
+                !matches!(
+                    app,
+                    AppType::OpenClaw | AppType::ClaudeDesktop | AppType::Vibe
+                )
+            })
             .collect()
     }
 
@@ -610,7 +622,10 @@ impl McpService {
         servers: &IndexMap<String, McpServer>,
         app: &AppType,
     ) -> Result<(), AppError> {
-        if matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop) {
+        if matches!(
+            app,
+            AppType::OpenClaw | AppType::ClaudeDesktop | AppType::Vibe
+        ) {
             return Ok(());
         }
 
@@ -675,6 +690,8 @@ impl McpService {
             AppType::Codebuddy => return mcp::codebuddy::import(state),
             AppType::Qoder => return mcp::qoder::import(state),
             AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(0),
+            // Vibe 没有 MCP 列，永远没有可导入的
+            AppType::Vibe => return Ok(0),
         };
 
         let mut temp_config = MultiAppConfig::default();

@@ -1139,6 +1139,15 @@ pub fn get_opencode_live_provider_ids() -> Result<Vec<String>, AppError> {
     crate::opencode_config::get_providers().map(|providers| providers.keys().cloned().collect())
 }
 
+/// Mistral Vibe 的 live 状态：配置里有哪些供应商、默认模型、默认那家是谁。
+///
+/// 累加式应用都靠现读客户端配置文件（同 OpenCode / OpenClaw / Hermes），不看库里的
+/// `current_provider`：用户在 Vibe 里直接改过配置也要能反映到界面上。
+#[tauri::command]
+pub fn get_vibe_live_state() -> Result<serde_json::Value, AppError> {
+    ProviderService::vibe_live_state()
+}
+
 /// OpenCode 顶层 `model`（`<provider>/<model>`）
 #[tauri::command]
 pub fn get_opencode_default_model() -> Result<Option<String>, AppError> {

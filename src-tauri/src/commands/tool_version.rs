@@ -299,6 +299,9 @@ enum PrefetchedLatest {
 
 async fn prefetch_latest(client: &reqwest::Client, tool: &str) -> PrefetchedLatest {
     match (tool, tool_spec(tool).npm_package) {
+        ("vibe", _) => {
+            PrefetchedLatest::Resolved(fetch_pypi_latest_version(client, "mistral-vibe").await)
+        }
         ("hermes", _) => PrefetchedLatest::Hermes(
             fetch_github_latest_version(client, "NousResearch/hermes-agent").await,
         ),

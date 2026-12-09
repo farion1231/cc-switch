@@ -265,7 +265,7 @@ impl ToolSpec {
 static UNKNOWN_TOOL: ToolSpec = ToolSpec::not_on_npm("", "Unknown");
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 17] = [
+static TOOLS: [ToolSpec; 18] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -284,6 +284,7 @@ static TOOLS: [ToolSpec; 17] = [
         .official_update("upgrade"),
     ToolSpec::npm("openclaw", "OpenClaw", "openclaw").official_update("update --yes"),
     ToolSpec::not_on_npm("hermes", "Hermes").official_update("update"),
+    ToolSpec::not_on_npm("vibe", "Mistral Vibe"),
     ToolSpec::npm("pi", "Pi", "@earendil-works/pi-coding-agent").official_update("update"),
     ToolSpec::npm("mcode", "MiniMax Code", "@minimax-ai/code").npm_install_args(
         " --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\"",
@@ -1142,7 +1143,7 @@ pub(super) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
 /// 从 UNC 路径中提取 WSL 发行版名称
 /// 支持 `\\wsl$\Ubuntu\...` 和 `\\wsl.localhost\Ubuntu\...` 两种格式
 #[cfg(target_os = "windows")]
-fn wsl_distro_from_path(path: &Path) -> Option<String> {
+pub(super) fn wsl_distro_from_path(path: &Path) -> Option<String> {
     use std::path::{Component, Prefix};
     let Some(Component::Prefix(prefix)) = path.components().next() else {
         return None;

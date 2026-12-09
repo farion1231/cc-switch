@@ -181,11 +181,17 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       );
 
       if (cached) {
-        expect(pendingIds.slice(0, 3)).toEqual(["codex", "qoder", "claude"]);
+        expect(pendingIds.slice(0, 4)).toEqual([
+          "codex",
+          "qoder",
+          "vibe",
+          "claude",
+        ]);
         expect(pendingInstalledIds).toEqual(["codex"]);
       } else {
-        expect(pendingIds.slice(0, 4)).toEqual([
+        expect(pendingIds.slice(0, 5)).toEqual([
           "qoder",
+          "vibe",
           "claude",
           "claude-desktop",
           "codex",
@@ -414,7 +420,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(names[codebuddy - 1]).toContain("WorkBuddy");
     expect(names[codebuddy + 1]).toContain("ZCode");
     expect(names[codebuddy + 2]).toContain("Qoder");
-    expect(codebuddy + 2).toBe(names.length - 1);
+    expect(names[codebuddy + 3]).toContain("Mistral Vibe");
+    expect(codebuddy + 3).toBe(names.length - 1);
     expect(card("CodeBuddy").getByText("1.0.0")).toBeInTheDocument();
 
     fireEvent.click(updateButton("CodeBuddy"));
@@ -801,26 +808,7 @@ describe("AppsPage visibility column", () => {
     mocks.updateSettings.mockReset();
     mocks.settings = {
       visibleApps: Object.fromEntries(
-        [
-          "claude",
-          "claude-desktop",
-          "codex",
-          "gemini",
-          "grokbuild",
-          "opencode",
-          "openclaw",
-          "hermes",
-          "pi",
-          "mcode",
-          "kimi",
-          "dsh",
-          "agy",
-          "omp",
-          "copilot",
-          "workbuddy",
-          "zcode",
-          "qoder",
-        ].map((app) => [app, false]),
+        APP_IDS.filter((app) => app !== "codebuddy").map((app) => [app, false]),
       ),
     };
     try {

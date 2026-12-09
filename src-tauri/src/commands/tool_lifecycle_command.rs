@@ -407,6 +407,15 @@ fn tool_action_shell_command_for_shell(
     action: ToolLifecycleAction,
     shell: LifecycleCommandShell,
 ) -> Option<String> {
+    if tool == "vibe" {
+        return Some(
+            match action {
+                ToolLifecycleAction::Install => "uv tool install --python 3.14 mistral-vibe",
+                ToolLifecycleAction::Update => "uv tool upgrade mistral-vibe",
+            }
+            .to_owned(),
+        );
+    }
     if matches!(tool, "kimi" | "omp") {
         let install = match shell {
             LifecycleCommandShell::Posix if tool == "kimi" => KIMI_INSTALL_UNIX.to_string(),

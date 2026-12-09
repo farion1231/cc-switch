@@ -463,6 +463,13 @@ pub(crate) fn build_provider_from_request(
         }
         AppType::Agy => build_agy_settings(request, api_format)?,
         AppType::Omp => build_omp_settings(request, api_format)?,
+        // Vibe 的供应商是「provider 块 + models 表 + defaultModel」，与深链接的
+        // baseUrl/apiKey 形状不同：在应用自己的页面上添加，不猜一份配置出来。
+        AppType::Vibe => {
+            return Err(AppError::InvalidInput(
+                "Add Mistral Vibe providers from the Mistral Vibe page".into(),
+            ))
+        }
     };
 
     // Build usage script configuration if provided

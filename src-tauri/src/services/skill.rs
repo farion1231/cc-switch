@@ -785,6 +785,11 @@ impl SkillService {
         Ok(dir)
     }
 
+    /// 没有 Skill 列的应用（目前只有 Vibe）：目录归客户端自己管，发现和导入都不去读它。
+    fn skills_not_managed(app: &AppType) -> bool {
+        matches!(app, AppType::Vibe)
+    }
+
     /// 获取应用的 skills 目录
     pub fn get_app_skills_dir(app: &AppType) -> Result<PathBuf> {
         // 目录覆盖：优先使用用户在 settings.json 中配置的 override 目录
@@ -807,7 +812,9 @@ impl SkillService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy
-            | AppType::Qoder => {}
+            | AppType::Qoder
+            // Vibe 没有 Skill 列，这里只回答一个稳定的目录，不参与同步
+            | AppType::Vibe => {}
             AppType::ZCode => {}
             AppType::Pi => {
                 return Ok(crate::pi_config::get_pi_agent_dir()?.join("skills"));
@@ -836,6 +843,7 @@ impl SkillService {
             AppType::Qoder => {
                 crate::qoder_config::data_dir(crate::qoder_config::current_edition()).join("skills")
             }
+            AppType::Vibe => crate::vibe_config::config_dir().join("skills"),
             AppType::Claude => home.join(".claude").join("skills"),
             AppType::ClaudeDesktop => home.join(".claude-desktop").join("skills"),
             AppType::Codex => home.join(".codex").join("skills"),
@@ -1669,6 +1677,9 @@ impl SkillService {
         // 收集所有待扫描的目录及其来源标签
         let mut scan_sources: Vec<(PathBuf, String)> = Vec::new();
         for app in AppType::all() {
+            if Self::skills_not_managed(&app) {
+                continue;
+            }
             if let Ok(d) = Self::get_app_skills_dir(&app) {
                 scan_sources.push((d, app.as_str().to_string()));
             }
@@ -1743,6 +1754,9 @@ impl SkillService {
         // 收集所有候选搜索目录
         let mut search_sources: Vec<(PathBuf, String)> = Vec::new();
         for app in AppType::all() {
+            if Self::skills_not_managed(&app) {
+                continue;
+            }
             if let Ok(d) = Self::get_app_skills_dir(&app) {
                 search_sources.push((d, app.as_str().to_string()));
             }

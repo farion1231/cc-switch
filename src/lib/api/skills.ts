@@ -25,6 +25,7 @@ export type AppType =
 export interface SkillApps {
   claude: boolean;
   "claude-desktop"?: boolean;
+  vibe?: false;
   codex: boolean;
   gemini: boolean;
   grokbuild?: boolean;

@@ -22,6 +22,7 @@ import type { CodebuddyProviderPreset } from "@/config/codebuddyProviderPresets"
 import type { PiProviderPreset } from "@/config/piProviderPresets";
 import type { OmpProviderPreset } from "@/config/ompProviderPresets";
 import type { QoderProviderPreset } from "@/config/qoderProviderPresets";
+import type { VibeProviderPreset } from "@/config/vibeProviderPresets";
 import type { ProviderCategory } from "@/types";
 import type { AppId } from "@/lib/api";
 import {
@@ -83,7 +84,8 @@ export type AnyPreset =
   | CopilotProviderPreset
   | WorkBuddyProviderPreset
   | CodebuddyProviderPreset
-  | QoderProviderPreset;
+  | QoderProviderPreset
+  | VibeProviderPreset;
 
 export type PresetEntry = {
   id: string;

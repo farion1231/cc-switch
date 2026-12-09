@@ -66,6 +66,7 @@
     "next": "Next",
     "done": "Get started",
     "apps": {
+      "vibe": "Mistral Vibe",
       "title": "Pick an app",
       "body": "This sidebar list shows the apps CC Switch manages (Claude Code, Codex, Gemini CLI, and more). Select one to view its providers on the right. Use “Apps” at the bottom to install tools or choose which apps appear here."
     },
@@ -432,6 +433,7 @@
     }
   },
   "notifications": {
+    "vibeDefaultSet": "Set as default",
     "providerAdded": "Provider added",
     "officialProviderExists": "This official provider already exists — no need to add it again",
     "switchSuccess": "Switch successful!",
@@ -1130,6 +1132,7 @@
     "browsePlaceholderCodebuddy": "e.g., /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "e.g., /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "e.g., /home/<your-username>/.qoder",
+    "browsePlaceholderVibe": "e.g., /home/<your-username>/.vibe",
     "browseDirectory": "Browse Directory",
     "resetDefault": "Reset to default directory (takes effect after saving)",
     "checkForUpdates": "Check for Updates",
@@ -2513,6 +2516,7 @@
     "universalDetail": "Synced to Claude Code, Codex, Gemini CLI",
     "manageUniversal": "Manage existing universal providers ›",
     "loginWith": {
+      "vibe": "Vibe sign-in",
       "deepseek": "Sign in with a DeepSeek account",
       "workbuddy": "Sign in with a WorkBuddy account",
       "codebuddy": "Sign in with a CodeBuddy account",
@@ -4598,6 +4602,7 @@
       "mcode": "Installs with the official script, falls back to npm",
       "agy": "Installs with the official script",
       "copilot": "Installs with npm",
+      "vibe": "Installs with uv and Python 3.14",
       "omp": "Installs with the official script"
     }
   },
@@ -4782,6 +4787,7 @@
       "needsRoute": "Needs routing: {{reason}}; can't connect directly.",
       "defaultCannotRemove": "The default can't be removed. Make another provider the default first.",
       "inUseCannotDelete": "The provider in use can't be deleted. Switch to another one first.",
+      "officialBuiltin": "The built-in official card can't be deleted.",
       "directDefaultCannotDelete": "Leaving routing switches back to this provider, so it can't be deleted. On the direct page, choose \"Back to direct and use\" on another provider first.",
       "noFailover": "Official accounts can't join the failover queue: they use the client's own login and can't rotate with other providers.",
       "noFailoverProtocol": "Uses a different protocol than the provider being routed to, so it can't join the queue: an Antigravity gateway speaks only one protocol.",
@@ -5831,6 +5837,26 @@
       "collectFirst": "Qoder is signed in as {{name}}, which isn't saved yet. Switching would overwrite that sign-in, so save it in the Authorization Center first.",
       "removeHint": "Qoder can sign in to one account at a time. Add another official card to switch",
       "statusLoading": "Loading accounts…"
+    }
+  },
+  "vibe": {
+    "officialPreset": "Mistral Vibe Official Sign-in",
+    "form": {
+      "providerKeyHint": "The provider name in Vibe's config. It can't be changed after adding.",
+      "officialKeyHint": "Built-in provider ID mistral; it can't be changed.",
+      "officialHint": "This card uses Vibe's own sign-in: there's no endpoint or key to fill in here. Sign in inside Vibe.",
+      "apiKeyEnvVar": "Key environment variable",
+      "apiKeyEnvVarHint": "Environment variable Vibe reads the key from.",
+      "apiKeyEnvVarReserved": "MISTRAL_API_KEY belongs to Vibe's own sign-in. Use another name.",
+      "apiKeyHint": "Stores the key in Vibe’s .env file. Leave it blank to use the environment variable above.",
+      "defaultModel": "Default model",
+      "defaultModelEmpty": "No default model",
+      "defaultModelHint": "Must be the alias of one of the models above.",
+      "modelAlias": "Alias",
+      "modelsHint": "The model name is sent upstream; the alias is the short name used in Vibe.",
+      "officialDefaultModelHint": "A model alias built into Vibe. Requests still go through Vibe's own sign-in.",
+      "removeModel": "Remove model {{model}}",
+      "configJsonHint": "Edit the card’s JSON to configure additional Vibe fields."
     }
   }
 }

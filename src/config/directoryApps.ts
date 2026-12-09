@@ -141,6 +141,13 @@ export const DIRECTORY_APPS = [
     placeholderKey: "settings.browsePlaceholderQoder",
     syncsLive: false,
   },
+  {
+    app: "vibe",
+    field: "vibeConfigDir",
+    defaultFolder: ".vibe",
+    placeholderKey: "settings.browsePlaceholderVibe",
+    syncsLive: false,
+  },
 ] as const satisfies readonly {
   app: AppId;
   field: keyof Settings;

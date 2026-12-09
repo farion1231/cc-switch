@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tauri::State;
 
+mod vibe;
+
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
@@ -257,6 +259,7 @@ pub async fn open_provider_terminal(
             let account = copilot_bound_account(&copilot_auth, provider).await?;
             copilot_terminal_launch(provider, account)?
         }
+        AppType::Vibe => vibe::terminal_launch(provider)?,
         AppType::Codex => codex_terminal_launch(state.db.as_ref(), provider)?,
         AppType::GrokBuild => grok_terminal_launch(state.db.as_ref(), provider)?,
         AppType::Claude => {
@@ -298,7 +301,7 @@ pub async fn open_provider_terminal(
         card_env_keys(provider),
         crate::proxy::http_client::get_current_proxy_url().as_deref(),
     );
-    if skipPermissions == Some(true) {
+    if skipPermissions == Some(true) && app_type != AppType::Vibe {
         launch.skip_permissions();
     }
     if let Err(e) = launch.append_user_args(extra_args) {
@@ -398,7 +401,7 @@ struct ProviderLaunch {
     /// 说明下面打印的路径（只在 macOS / Linux 打印）
     #[cfg_attr(windows, allow(dead_code))]
     detail: Option<PathBuf>,
-    program: &'static str,
+    program: String,
     /// macOS / Linux 的参数，交给用户 shell 执行前逐个加引号
     #[cfg_attr(windows, allow(dead_code))]
     args: Vec<String>,
@@ -425,7 +428,7 @@ impl ProviderLaunch {
     fn skip_permissions(&mut self) {
         // Claude Code 和 agy 的参数同名；Codex 跳过确认的同时也关掉沙箱；Grok Build 用自己的；
         // Copilot CLI 的 `--allow-all` 放开工具、路径和 URL 三类确认。
-        let flag = match self.program {
+        let flag = match self.program.as_str() {
             "codex" => "--dangerously-bypass-approvals-and-sandbox",
             "grok" => "--always-approve",
             "copilot" => "--allow-all",
@@ -609,7 +612,7 @@ fn codex_launch(
             "Using this provider for Codex in this terminal only (config.toml is unchanged)"
         },
         detail: None,
-        program: "codex",
+        program: "codex".into(),
         args,
         batch_command,
         env,
@@ -655,7 +658,7 @@ fn grok_launch(grok_home: String) -> ProviderLaunch {
     ProviderLaunch {
         title: "Starting Grok Build with its current config",
         detail: None,
-        program: "grok",
+        program: "grok".into(),
         args: Vec::new(),
         // npm 装的是 grok.cmd：不加 `call` 跑完不回到启动 .bat，后面的清理就不执行了。
         batch_command: "call grok".to_string(),
@@ -684,7 +687,7 @@ fn claude_terminal_launch(
     Ok(ProviderLaunch {
         title: "Using provider-specific claude config:",
         detail: Some(config_file.clone()),
-        program: "claude",
+        program: "claude".into(),
         args: vec![
             "--settings".to_string(),
             config_file.to_string_lossy().into_owned(),
@@ -726,7 +729,7 @@ fn claude_account_terminal_launch(config_dir: Option<PathBuf>) -> ProviderLaunch
             "Using this Claude account via Claude Code's current sign-in."
         },
         detail: config_dir,
-        program: "claude",
+        program: "claude".into(),
         args: Vec::new(),
         batch_command: "claude".to_string(),
         env,
@@ -768,7 +771,7 @@ fn agy_terminal_launch(provider: &crate::provider::Provider) -> Result<ProviderL
     Ok(ProviderLaunch {
         title,
         detail,
-        program: "agy",
+        program: "agy".into(),
         args,
         batch_command: batch_parts.join(" "),
         env: launch.env,
@@ -971,7 +974,7 @@ fn copilot_launch_command(
             "Starting GitHub Copilot CLI with your GitHub sign-in"
         },
         detail: None,
-        program: "copilot",
+        program: "copilot".into(),
         args,
         batch_command,
         env,
@@ -1140,7 +1143,7 @@ fn unix_launch_command_in(launch: &ProviderLaunch, shell: &str) -> String {
         command.push_str(assignment);
         command.push(' ');
     }
-    command.push_str(launch.program);
+    command.push_str(&user_shell_word(shell, &launch.program));
     for arg in &launch.args {
         command.push(' ');
         command.push_str(&user_shell_word(shell, arg));
@@ -1151,7 +1154,7 @@ fn unix_launch_command_in(launch: &ProviderLaunch, shell: &str) -> String {
 
 #[cfg_attr(windows, allow(dead_code))]
 fn plain_launch_command(launch: &ProviderLaunch, shell: &str) -> String {
-    let mut words = vec![launch.program.to_string()];
+    let mut words = vec![user_shell_word(shell, &launch.program)];
     words.extend(launch.args.iter().map(|arg| user_shell_word(shell, arg)));
     words.join(" ")
 }
@@ -1172,7 +1175,7 @@ fn fish_launch_command(launch: &ProviderLaunch, shell: &str) -> String {
             words.push(format!("{name}=\"${LAUNCH_ENV_PREFIX}{index}\""));
         }
     }
-    words.push(launch.program.to_string());
+    words.push(user_shell_word(shell, &launch.program));
     words.extend(launch.args.iter().map(|arg| user_shell_word(shell, arg)));
     words.join(" ")
 }
@@ -3305,7 +3308,7 @@ mod tests {
         ProviderLaunch {
             title: "Using a private Antigravity profile for this provider:",
             detail: Some(PathBuf::from("/home/me/.cc-switch/agy/relay")),
-            program: "agy",
+            program: "agy".into(),
             args: vec!["--gemini_dir=/home/me/.cc-switch/agy/relay".to_string()],
             batch_command: format!("agy \"--gemini_dir=%{AGY_DIR_BATCH_VAR}%\""),
             env: vec![
@@ -3530,7 +3533,7 @@ mod tests {
         let launch = |env: Vec<(&'static str, Option<String>)>| ProviderLaunch {
             title: "",
             detail: None,
-            program: "claude",
+            program: "claude".into(),
             args: Vec::new(),
             batch_command: String::new(),
             env,

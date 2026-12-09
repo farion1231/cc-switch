@@ -66,6 +66,7 @@
     "next": "Weiter",
     "done": "Loslegen",
     "apps": {
+      "vibe": "Mistral Vibe",
       "title": "App auswählen",
       "body": "Diese Seitenleiste zeigt die von CC Switch verwalteten Apps (Claude Code, Codex, Gemini CLI usw.). Wählen Sie eine App aus, um rechts ihre Anbieter zu sehen. Über „Apps“ unten können Sie Tools installieren oder festlegen, welche Apps hier angezeigt werden."
     },
@@ -432,6 +433,7 @@
     }
   },
   "notifications": {
+    "vibeDefaultSet": "Als Standard festgelegt",
     "providerAdded": "Anbieter hinzugefügt",
     "officialProviderExists": "Dieser offizielle Anbieter ist bereits vorhanden – er muss nicht erneut hinzugefügt werden",
     "switchSuccess": "Wechsel erfolgreich!",
@@ -1130,6 +1132,7 @@
     "browsePlaceholderCodebuddy": "z. B. /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "z. B. /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "z. B. /home/<your-username>/.qoder",
+    "browsePlaceholderVibe": "z. B. /home/<your-username>/.vibe",
     "browseDirectory": "Verzeichnis auswählen",
     "resetDefault": "Auf Standardverzeichnis zurücksetzen (wirkt nach dem Speichern)",
     "checkForUpdates": "Nach Updates suchen",
@@ -2513,6 +2516,7 @@
     "universalDetail": "Synchronisiert mit Claude Code, Codex, Gemini CLI",
     "manageUniversal": "Vorhandene universelle Anbieter verwalten ›",
     "loginWith": {
+      "vibe": "Vibe-Anmeldung",
       "deepseek": "Mit einem DeepSeek-Konto anmelden",
       "workbuddy": "Mit einem WorkBuddy-Konto anmelden",
       "codebuddy": "Mit einem CodeBuddy-Konto anmelden",
@@ -4598,6 +4602,7 @@
       "mcode": "Installiert mit dem offiziellen Skript, mit npm als Fallback",
       "agy": "Installiert mit dem offiziellen Skript",
       "copilot": "Installiert mit npm",
+      "vibe": "Installiert mit uv und Python 3.14",
       "omp": "Installiert mit dem offiziellen Skript"
     }
   },
@@ -4782,6 +4787,7 @@
       "needsRoute": "Benötigt Routing: {{reason}}; eine Direktverbindung ist nicht möglich.",
       "defaultCannotRemove": "Der Standard kann nicht entfernt werden. Legen Sie zuerst einen anderen Anbieter als Standard fest.",
       "inUseCannotDelete": "Der verwendete Anbieter kann nicht gelöscht werden. Wechseln Sie zuerst zu einem anderen.",
+      "officialBuiltin": "Die eingebaute offizielle Karte kann nicht gelöscht werden.",
       "directDefaultCannotDelete": "Beim Verlassen des Routings wird zu diesem Anbieter zurückgewechselt, daher kann er nicht gelöscht werden. Wählen Sie auf der Direkt-Seite zuerst bei einem anderen Anbieter „Zurück zu Direkt und verwenden“.",
       "noFailover": "Offizielle Konten können nicht in die Failover-Warteschlange aufgenommen werden: Sie verwenden die eigene Anmeldung des Clients und können nicht mit anderen Anbietern rotieren.",
       "noFailoverProtocol": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, und kann daher nicht in die Warteschlange: Ein Antigravity-Gateway spricht nur ein Protokoll.",
@@ -5831,6 +5837,26 @@
       "collectFirst": "Qoder ist als {{name}} angemeldet, das noch nicht gespeichert ist. Ein Wechsel würde diese Anmeldung überschreiben – speichere sie zuerst im Autorisierungscenter.",
       "removeHint": "Qoder kann jeweils nur bei einem Konto angemeldet sein. Füge eine andere offizielle Karte hinzu, um zu wechseln",
       "statusLoading": "Konten werden geladen…"
+    }
+  },
+  "vibe": {
+    "officialPreset": "Mistral Vibe - offizielle Anmeldung",
+    "form": {
+      "providerKeyHint": "Der Anbietername in der Vibe-Konfiguration. Nach dem Hinzufügen nicht mehr änderbar.",
+      "officialKeyHint": "Eingebaute Anbieter-ID mistral, nicht änderbar.",
+      "officialHint": "Diese Karte nutzt die Anmeldung von Vibe selbst: Hier sind weder Endpunkt noch Schlüssel nötig. Melden Sie sich in Vibe an.",
+      "apiKeyEnvVar": "Umgebungsvariable für den Schlüssel",
+      "apiKeyEnvVarHint": "Umgebungsvariable, aus der Vibe den Schlüssel liest.",
+      "apiKeyEnvVarReserved": "MISTRAL_API_KEY gehört zur Anmeldung von Vibe selbst. Verwenden Sie einen anderen Namen.",
+      "apiKeyHint": "Der Schlüssel wird in der .env-Datei von Vibe gespeichert. Bei leerem Feld wird die obige Umgebungsvariable verwendet.",
+      "defaultModel": "Standardmodell",
+      "defaultModelEmpty": "Kein Standardmodell",
+      "defaultModelHint": "Muss der Alias eines der Modelle oben sein.",
+      "modelAlias": "Alias",
+      "modelsHint": "Der Modellname wird an den Anbieter gesendet; der Alias ist der kurze Name in Vibe.",
+      "officialDefaultModelHint": "Ein in Vibe eingebauter Modell-Alias. Anfragen laufen weiterhin über die Anmeldung von Vibe.",
+      "removeModel": "Modell {{model}} entfernen",
+      "configJsonHint": "Weitere Vibe-Felder lassen sich im JSON der Karte bearbeiten."
     }
   }
 }

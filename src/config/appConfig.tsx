@@ -49,6 +49,13 @@ export function usesGeminiStyleForm(appId: string): boolean {
 }
 
 export const APP_ICON_MAP: Record<AppId, AppConfig> = {
+  vibe: {
+    label: "Mistral Vibe",
+    icon: <ProviderIcon icon="mistral" name="Mistral Vibe" size={14} />,
+    activeClass: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
+    badgeClass:
+      "bg-orange-500/10 text-orange-700 dark:text-orange-300 border-0 gap-1.5",
+  },
   claude: {
     label: "Claude",
     icon: <ClaudeIcon size={14} />,

@@ -9,6 +9,8 @@ export { skillsApi } from "./skills";
 export { usageApi } from "./usage";
 export { vscodeApi } from "./vscode";
 export { openclawApi } from "./openclaw";
+export { vibeApi } from "./vibe";
+export type { VibeLiveState } from "./vibe";
 export { sessionsApi } from "./sessions";
 export * as authApi from "./auth";
 export * as copilotApi from "./copilot";

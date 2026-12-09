@@ -9,6 +9,7 @@ export const UNINSTALL_METHODS = {
   "brew-formula": "Homebrew (formula)",
   "brew-cask": "Homebrew (cask)",
   hermes: "Hermes",
+  uv: "uv",
 };
 
 export type UninstallMethod = keyof typeof UNINSTALL_METHODS;
@@ -130,6 +131,7 @@ const COMMANDS: Record<UninstallMethod, UninstallCommand[]> = {
     },
   ],
   hermes: [{ tool: "hermes", command: "hermes uninstall --yes" }],
+  uv: [{ tool: "vibe", command: "uv tool uninstall mistral-vibe" }],
 };
 
 export function uninstallCommandsFor(
