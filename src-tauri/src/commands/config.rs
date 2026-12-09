@@ -161,11 +161,35 @@ pub async fn get_config_status(
     }
 }
 
+/// 本机有没有装这个桌面应用（只查应用本体，不看配置文件）。
+#[tauri::command]
+pub async fn is_desktop_app_installed(app: String) -> Result<bool, String> {
+    let product_name = match AppType::from_str(&app)? {
+        AppType::WorkBuddy => "WorkBuddy",
+        AppType::ZCode => "ZCode",
+        other => return Err(format!("{} 不支持桌面应用检测", other.as_str())),
+    };
+    tokio::task::spawn_blocking(move || crate::desktop_app::is_installed(product_name))
+        .await
+        .map_err(|e| format!("检测 {product_name} 失败: {e}"))
+}
+
 #[tauri::command]
 pub async fn get_agy_desktop_status() -> Result<crate::agy_config::AgyDesktopStatus, String> {
     tokio::task::spawn_blocking(crate::agy_config::desktop_status)
         .await
         .map_err(|e| format!("检测 Antigravity 桌面应用失败: {e}"))
+}
+
+/// 开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为 `None`。
+/// 只返回路径，文件里的地址和 Key 不出后端。
+#[tauri::command]
+pub async fn get_agy_admin_gateway_path() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(|| {
+        crate::agy_config::admin_gateway_path().map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("检测 Antigravity 系统级配置失败: {e}"))
 }
 
 #[tauri::command]
@@ -183,7 +207,7 @@ pub async fn get_config_dir(
     Ok(app_config_dir(&app)?.to_string_lossy().to_string())
 }
 
-/// 每个应用的配置目录：设置页显示的路径和「打开文件夹」打开的是同一个。
+/// 每个应用的配置目录（设置页显示的默认/生效路径）。
 fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
     let dir = match AppType::from_str(app)? {
         AppType::Claude => config::get_claude_config_dir(),
@@ -211,20 +235,6 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
     };
 
     Ok(dir)
-}
-
-#[tauri::command]
-pub async fn open_config_folder(handle: AppHandle, app: String) -> Result<bool, String> {
-    let config_dir = app_config_dir(&app)?;
-
-    if !config_dir.exists() {
-        std::fs::create_dir_all(&config_dir).map_err(|e| format!("创建目录失败: {e}"))?;
-    }
-
-    crate::host_open::open_path(&handle, &config_dir)
-        .map_err(|e| format!("打开文件夹失败: {e}"))?;
-
-    Ok(true)
 }
 
 #[tauri::command]

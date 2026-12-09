@@ -92,7 +92,7 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 | `claude` | Claude Code | `anthropic` | 四种都可以 | `{"env": {...}}`，`env` 里的变量全部保留 |
 | `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | 整份或部分 `config.toml`，见下文 |
 | `gemini` | Gemini CLI | `gemini_native` | 只有 `gemini_native` | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL` 三个键，其他忽略 |
-| `agy` | Antigravity CLI | `gemini_native` | 只有 `gemini_native` | 扁平 Gemini 环境键或 `{env, config:{model:{name}}}`；URL 参数优先，模型优先取 `config.model.name`；其他原生选项忽略 |
+| `agy` | Antigravity CLI | `gemini_native` | `gemini_native`、`openai_chat`（必须带地址） | 扁平 Gemini 环境键或 `{env, config:{model:{name}}}`；URL 参数优先，模型优先取 `config.model.name`；另收 `gateway` 里的模型表（见下面「Antigravity：附带模型表和思考等级」）；其他原生选项忽略 |
 | `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | 一张 `[model."<名称>"]` 表，见下文 |
 | `opencode` | OpenCode | `openai_chat` | 四种都可以 | 只取地址和 Key |
 | `openclaw` | OpenClaw | `openai_chat` | 四种都可以 | 只取地址和 Key |
@@ -105,6 +105,7 @@ Claude Desktop、MiniMax Code 的供应商暂不支持深链接导入，链接�
 
 - **Claude Code、Codex、Grok Build**：这三个客户端只会说自己的原生格式（Claude Code 是 Anthropic，另两个是 Responses）。写了非原生格式，导入的卡片会带「需要路由」标记，用户切过去时要开启本地路由，由 CC Switch 转换请求格式。
 - **OpenCode、OpenClaw、Hermes、Pi**：这些客户端自己支持多种格式，CC Switch 把 `apiFormat` 换算成它们配置里的协议字段（OpenCode 的 `npm`、OpenClaw / Pi 的 `api`、Hermes 的 `api_mode`），客户端直接用这种格式请求你的接口，不经过本地路由。
+- **Antigravity CLI**：`apiFormat` 决定 Enterprise Gateway 的协议，`gemini_native` 是 Gemini 原生接口，`openai_chat` 是 Chat Completions，agy 直接用这种格式请求你的接口。`model` 写进网关的模型表，是 agy 的默认模型；写 Gemini 4 的型号时，思考等级会自动填好。地址带不带 `/v1`、`/v1beta` 都行，CC Switch 写入时会去掉。
 
 地址按所选格式的惯例写：Anthropic 格式在 Claude Code 里不带 `/v1`（如 `https://api.example.com`），OpenAI 两种格式一般带 `/v1`。OpenCode、OpenClaw、Hermes、Pi 的地址是各自 SDK 的 base URL，拼路径的方式不统一：同样是 Anthropic 格式，CC Switch 内置预设里 OpenCode 的地址带 `/v1`，Hermes 和 Pi 的不带。请为每个应用分别生成链接，地址以你在该应用里实测能通的写法为准。
 
@@ -222,6 +223,51 @@ stream_idle_timeout_ms = 300000
 表里保留显示名、`description`、`api_backend`、`context_window`、`max_completion_tokens`、采样和重试参数、推理强度相关字段等；地址、Key、模型名用链接参数（URL 参数优先）。表里没写 `api_backend`、`context_window` 时补默认值。
 
 表里带 `auth_provider`、`env_http_headers`、`mtls_cert_dir` 的链接会被拒绝；`env_key` 处理同 Codex。
+
+</details>
+
+### Antigravity：附带模型表和思考等级
+
+需要 v4.0.50 及以上。
+
+只提供一个 Gemini 4 型号时不用写 `config`：`model` 写 `gemini-4-hydrogen`、`gemini-4-neon`、`gemini-4-carbon` 或 `gemini-4-argon`，CC Switch 会自动填好上下文、输出上限和思考等级，用户导入后就能切换强度。
+
+<details>
+<summary>要一次导入多个模型，或给其他模型写思考等级时展开</summary>
+
+`config` 是 Base64 编码的 JSON，模型表放在 `gateway` 里：
+
+```json
+{
+  "gateway": {
+    "models": ["gemini-4-neon", "gemini-4-carbon", "example-chat"],
+    "defaultModel": "gemini-4-neon",
+    "modelOptions": {
+      "example-chat": {
+        "displayName": "Example Chat",
+        "maxTokens": 200000,
+        "maxOutputTokens": 65536,
+        "effortVariants": ["low", "high", "max"],
+        "defaultEffort": "high"
+      }
+    }
+  }
+}
+```
+
+| 字段 | 说明 |
+|------|------|
+| `models` | 模型 ID 列表。写了之后 agy 只显示列表里的模型，不再向你的接口取列表 |
+| `defaultModel` | 默认模型，不写就是列表里的第一个；URL 参数 `model` 优先 |
+| `modelOptions.<模型 ID>` | 每个模型的选项，都可以不写：`displayName`（显示名）、`maxTokens`（上下文窗口）、`maxOutputTokens`（输出上限）、`effortVariants`（思考等级）、`defaultEffort`（默认等级）、`supportsImages`（能读图片） |
+
+- `effortVariants` 可以写 `low`、`medium`、`high`、`xhigh`、`max`。直连时只有上面四个 Gemini 4 型号能切换，其他模型要用路由或聚合模式。
+- 四个 Gemini 4 型号没写的选项会自动填好，写了的以链接为准。
+- 模型 ID 里没有 `gemini`、`gpt`、`claude` 的，一定要写 `maxTokens`，否则 agy 一对话就报错。`maxTokens` 至少是 `maxOutputTokens` 的 2 倍。
+- 协议只看 `apiFormat`。`gateway` 里的其他设置（请求头、证书等）不导入。
+- 选项写错（比如不认识的等级）时，链接会被拒绝。
+
+更早的版本会忽略 `gateway`，只导入 URL 参数里的 `model`，所以默认模型最好也写进 `model`。
 
 </details>
 

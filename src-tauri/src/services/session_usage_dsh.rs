@@ -21,9 +21,19 @@
 //! 语义入库。耗时用 `step/start` 到 `assistant/message` 的时间差估算，首字时间
 //! 取 `stream` 里最早的一块时间戳。
 //!
+//! `/compact` 和自动压缩另发一次模型请求，不产生 `assistant/message`，用量挂在
+//! `compaction/summary` 上，口径相同，模型和路由直接写在 `data` 里：
+//!
+//! ```json
+//! {"type":"compaction/summary","time":1792746645334,"data":{
+//!   "compactionId":"...","provider":"deepseek-account","model":"deepseek-flash",
+//!   "usage":{"inputTokens":1895,"outputTokens":561,"cacheReadTokens":8704},
+//!   "summary":[...]}}
+//! ```
+//!
 //! 数据流：
 //! ```text
-//! ~/.dsh/sessions/*/*/session.v4.jsonl.zstd → 逐帧解压 → 解析 assistant/message
+//! ~/.dsh/sessions/*/*/session.v4.jsonl.zstd → 逐帧解压 → 解析 assistant/message、compaction/summary
 //!   → 去重 → 费用计算 → proxy_request_logs 表
 //! ```
 
@@ -497,7 +507,7 @@ fn scan_zstd_frames(buffer: &[u8]) -> (Vec<(usize, usize)>, Option<usize>) {
     (frames, None)
 }
 
-/// 逐行解析会话日志，收集所有带用量的 `assistant/message`。
+/// 逐行解析会话日志，收集所有带用量的 `assistant/message` 和 `compaction/summary`。
 fn collect_requests(
     text: &[u8],
     session_id: &str,
@@ -532,6 +542,9 @@ fn collect_requests(
                     ));
                 }
             }
+            Some("compaction/summary") => {
+                requests.extend(parse_compaction_summary(&value, session_id));
+            }
             _ => {}
         }
     }
@@ -544,18 +557,7 @@ fn parse_assistant_message(
     step_starts: &HashMap<(u64, u64), i64>,
 ) -> Option<PendingRequest> {
     let data = value.get("data")?;
-    let usage = data.get("usage")?;
-    let input_tokens = token_count(usage.get("inputTokens"));
-    let output_tokens = token_count(usage.get("outputTokens"));
-    let cache_read_tokens = token_count(usage.get("cacheReadTokens"));
-    let cache_creation_tokens = token_count(usage.get("cacheWriteTokens"));
-    if input_tokens == 0
-        && output_tokens == 0
-        && cache_read_tokens == 0
-        && cache_creation_tokens == 0
-    {
-        return None;
-    }
+    let usage = parse_usage(data)?;
     let created_at_ms = value.get("time").and_then(Value::as_i64)?;
     let message = data.get("message");
     let message_id = message
@@ -595,13 +597,9 @@ fn parse_assistant_message(
         request_id: format!("dsh:{message_id}"),
         model: model.to_owned(),
         usage: TokenUsage {
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_creation_tokens,
-            cache_creation_1h_tokens: 0,
             model: Some(model.to_owned()),
             message_id: Some(message_id),
+            ..usage
         },
         created_at_ms,
         latency_ms,
@@ -609,6 +607,53 @@ fn parse_assistant_message(
         session_id: session_id.to_owned(),
         via_account,
     })
+}
+
+/// 一次压缩（`/compact` 或自动压缩）的摘要请求。
+///
+/// `compactionId` 是 DSH 给每次压缩生成的 UUID，分叉会话会原样抄过去，所以和
+/// message id 一样跨文件去重。没有它的只有最早的 v0 日志，DSH 迁移时会补一个新 id，
+/// 按内容指纹去重会把迁移前后的两份各记一次，直接跳过。
+fn parse_compaction_summary(value: &Value, session_id: &str) -> Option<PendingRequest> {
+    let data = value.get("data")?;
+    let usage = parse_usage(data)?;
+    let text = |key: &str| {
+        data.get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+    };
+    let compaction_id = text("compactionId")?;
+    let model = text("model").unwrap_or("unknown");
+    Some(PendingRequest {
+        request_id: format!("dsh:compaction:{compaction_id}"),
+        model: model.to_owned(),
+        usage: TokenUsage {
+            model: Some(model.to_owned()),
+            ..usage
+        },
+        created_at_ms: value.get("time").and_then(Value::as_i64)?,
+        latency_ms: 0,
+        first_token_ms: None,
+        session_id: session_id.to_owned(),
+        via_account: text("provider") == Some(DSH_ACCOUNT_ROUTE),
+    })
+}
+
+/// 读事件 `data.usage` 里的四项 token；没有用量或全为 0 时返回 `None`。
+fn parse_usage(data: &Value) -> Option<TokenUsage> {
+    let usage = data.get("usage")?;
+    let usage = TokenUsage {
+        input_tokens: token_count(usage.get("inputTokens")),
+        output_tokens: token_count(usage.get("outputTokens")),
+        cache_read_tokens: token_count(usage.get("cacheReadTokens")),
+        cache_creation_tokens: token_count(usage.get("cacheWriteTokens")),
+        ..Default::default()
+    };
+    (usage.input_tokens != 0
+        || usage.output_tokens != 0
+        || usage.cache_read_tokens != 0
+        || usage.cache_creation_tokens != 0)
+        .then_some(usage)
 }
 
 /// `stream` 里最早一块的时间戳：`time` 是整块的发送时间，`time0` 是打包块的起始时间。
@@ -699,6 +744,25 @@ mod tests {
         })
     }
 
+    fn compaction_summary(id: &str, time: i64, provider: &str, usage: Option<Value>) -> Value {
+        let mut event = json!({
+            "type":"compaction/summary","seq":5,"time":time,
+            "data":{
+                "compactionId":id,
+                "summary":[{"type":"text","text":"summary"}],
+                "rawOutput":[{"type":"text","text":"summary"}],
+                "llmStreamCall":true,
+                "shadowedRange":{"start":1,"end":4},"shadowedSeqs":[1,2,3,4],
+                "shadowedTokenCount":5_000,
+                "provider":provider,"model":"deepseek-flash","maxTokens":8_192
+            }
+        });
+        if let Some(usage) = usage {
+            event["data"]["usage"] = usage;
+        }
+        event
+    }
+
     fn write_lines(path: &Path, events: &[Value]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
@@ -719,6 +783,104 @@ mod tests {
                 row.get(0)
             })
             .unwrap()
+    }
+
+    #[test]
+    fn dsh_usage_counts_each_compaction_request_once() {
+        let db = Database::memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("--proj--");
+        let path = project.join("session-test").join("session.v4.jsonl.zstd");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let time = 1_700_000_003_000;
+        let conversation = [
+            header(),
+            step_start(1, 1, time - 3_000),
+            assistant_message(1, 1, "m1", time, "deepseek-flash", 100, 50, 900, time),
+        ];
+        // 推理 token 已含在输出里，不另外相加。
+        let usage = json!({"inputTokens":30,"outputTokens":400,"cacheReadTokens":4_000,
+            "cacheWriteTokens":7,"reasoningTokens":120,"totalTokens":4_437});
+        let compactions = [
+            json!({"type":"compaction/start","seq":4,"time":time + 1_000,
+                   "data":{"compactionId":"c1","turn":null}}),
+            compaction_summary("c1", time + 9_000, DSH_ACCOUNT_ROUTE, Some(usage.clone())),
+            json!({"type":"compaction/end","seq":7,"time":time + 9_000,
+                   "data":{"compactionId":"c1","turn":null}}),
+            compaction_summary("c2", time + 20_000, "my-relay", Some(usage.clone())),
+            // 供应商没报用量、用量全 0、v0 日志没有 compactionId：都不入库。
+            compaction_summary("c3", time + 30_000, "my-relay", None),
+            compaction_summary(
+                "c4",
+                time + 40_000,
+                "my-relay",
+                Some(json!({"inputTokens":0,"outputTokens":0})),
+            ),
+            compaction_summary("", time + 50_000, "my-relay", Some(usage)),
+        ];
+
+        fs::write(&path, frame(&conversation)).unwrap();
+        assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 1);
+        // 压缩事件在已有游标之后追加，按增量读到。
+        let mut bytes = frame(&conversation);
+        bytes.extend(frame(&compactions));
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 2);
+
+        {
+            let conn = db.conn.lock().unwrap();
+            let rows = conn
+                .prepare(
+                    "SELECT request_id, provider_id, model, input_tokens, output_tokens,
+                            cache_read_tokens, cache_creation_tokens, created_at, session_id
+                     FROM proxy_request_logs WHERE request_id LIKE 'dsh:compaction:%'
+                     ORDER BY created_at",
+                )
+                .unwrap()
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        [row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?],
+                        row.get::<_, i64>(7)?,
+                        row.get::<_, String>(8)?,
+                    ))
+                })
+                .unwrap()
+                .collect::<Result<Vec<(String, String, String, [i64; 4], i64, String)>, _>>()
+                .unwrap();
+            let expected = |id: &str, provider: &str, at_ms: i64| {
+                (
+                    format!("dsh:compaction:{id}"),
+                    provider.to_string(),
+                    "deepseek-flash".to_string(),
+                    [30, 400, 4_000, 7],
+                    at_ms / 1000,
+                    "session-test".to_string(),
+                )
+            };
+            assert_eq!(
+                rows,
+                vec![
+                    expected("c1", DSH_ACCOUNT_PROVIDER_ID, time + 9_000),
+                    expected("c2", DSH_PROVIDER_ID, time + 20_000),
+                ]
+            );
+        }
+
+        // 游标丢失后整份重读、分叉会话抄走同一段日志，都不重复计数。
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM session_log_sync", [])
+            .unwrap();
+        let fork = project.join("session-fork").join("session.v4.jsonl.zstd");
+        fs::create_dir_all(fork.parent().unwrap()).unwrap();
+        fs::write(&fork, &bytes).unwrap();
+        let again = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!((again.imported, again.skipped), (0, 6));
+        assert_eq!(row_count(&db), 3);
     }
 
     #[test]

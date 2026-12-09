@@ -448,7 +448,9 @@ export function SessionManagerPage({
     if (isWindows()) {
       const preferred = settings?.preferredTerminal;
       const value =
-        preferred && ["cmd", "powershell", "wt"].includes(preferred) ? preferred : "cmd";
+        preferred && ["cmd", "powershell", "wt"].includes(preferred)
+          ? preferred
+          : "cmd";
       const key = `settings.terminal.options.windows.${value}`;
       const label = t(key);
       return label === key ? value : label;
