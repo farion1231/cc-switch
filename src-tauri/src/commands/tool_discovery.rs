@@ -799,8 +799,8 @@ fn is_vscode_copilot_shim_launcher(tool: &str, path: &Path) -> bool {
 #[cfg(windows)]
 fn is_tern_owned_omp(path: &Path) -> bool {
     let compatible = windows_shell_compatible_path(path);
-    let is_under = |root: PathBuf| {
-        let root = windows_shell_compatible_path(&root);
+    let is_under = |root: &Path| {
+        let root = windows_shell_compatible_path(root);
         compatible
             .ancestors()
             .any(|parent| parent.as_os_str().eq_ignore_ascii_case(root.as_os_str()))
@@ -809,7 +809,7 @@ fn is_tern_owned_omp(path: &Path) -> bool {
     [dirs::data_local_dir(), dirs::data_dir()]
         .into_iter()
         .flatten()
-        .any(|data| is_under(data.join("Tern")))
+        .any(|data| is_under(&data.join("Tern")))
         || compatible.ancestors().skip(1).any(|root| {
             std::fs::read(root.join("manager.json"))
                 .ok()
