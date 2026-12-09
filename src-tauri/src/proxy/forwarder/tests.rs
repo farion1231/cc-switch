@@ -5990,6 +5990,69 @@ mod bookkeeping {
         assert_eq!(requests[1]["model"], "kimi-k3");
     }
 
+    /// Claude Desktop 的路由和聚合请求都应用供应商的 body 覆写，直连卡也一样（#10358）。
+    #[tokio::test]
+    async fn claude_desktop_requests_apply_local_body_overrides() {
+        use crate::provider::{
+            ClaudeDesktopMode, ClaudeDesktopModelRoute, LocalProxyRequestOverrides, ProviderMeta,
+        };
+
+        for (mode, upstream_model) in [
+            (ClaudeDesktopMode::Proxy, "kimi-k2"),
+            (ClaudeDesktopMode::Direct, "claude-sonnet-5"),
+        ] {
+            let up = upstream(vec![ok(), ok()]).await;
+            let mut card = provider("kimi", &up);
+            card.meta = Some(ProviderMeta {
+                claude_desktop_mode: Some(mode),
+                claude_desktop_model_routes: [(
+                    "claude-sonnet-5".to_string(),
+                    ClaudeDesktopModelRoute {
+                        model: upstream_model.to_string(),
+                        label_override: None,
+                        supports_1m: None,
+                    },
+                )]
+                .into_iter()
+                .collect(),
+                local_proxy_request_overrides: Some(LocalProxyRequestOverrides {
+                    headers: Default::default(),
+                    body: Some(json!({ "temperature": 1, "top_p": 0.95 })),
+                }),
+                ..Default::default()
+            });
+
+            for (fwd, model) in [
+                (forwarder(1, "kimi"), "claude-sonnet-5"),
+                (stack_forwarder(), upstream_model),
+            ] {
+                let mut body = plain_body();
+                body["model"] = json!(model);
+                body["temperature"] = json!(0.3);
+                fwd.forward_with_retry(
+                    &AppType::ClaudeDesktop,
+                    http::Method::POST,
+                    "/v1/messages",
+                    wire_body(body),
+                    HeaderMap::new(),
+                    Extensions::new(),
+                    std::slice::from_ref(&card),
+                )
+                .await
+                .map_err(|e| e.error)
+                .expect("sent");
+            }
+
+            let requests = up.requests.lock().await;
+            assert_eq!(requests.len(), 2);
+            for sent in requests.iter() {
+                assert_eq!(sent["model"], upstream_model);
+                assert_eq!(sent["temperature"], 1);
+                assert_eq!(sent["top_p"], 0.95);
+            }
+        }
+    }
+
     #[tokio::test]
     async fn stacked_requests_stay_stacked_through_rectifier_retries() {
         let up = upstream(vec![error(400, SIGNATURE_ERROR), ok()]).await;

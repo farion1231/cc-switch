@@ -667,6 +667,7 @@ fn proxy_chat_catalog_entries_carry_reasoning_summaries_flag() {
         default_reasoning_level: None,
         fast: None,
         lite: None,
+        tool_mode: None,
     }];
     let catalog = codex_model_catalog_from_specs(
         &specs,
@@ -1277,6 +1278,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
         CodexCatalogModelSpec {
             model: "qwen/qwen3-coder-plus".to_string(),
@@ -1289,6 +1291,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
         CodexCatalogModelSpec {
             model: "deepseek/deepseek-v4-flash-0731".to_string(),
@@ -1301,6 +1304,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
         CodexCatalogModelSpec {
             model: "glm-5.2v".to_string(),
@@ -1313,6 +1317,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
         CodexCatalogModelSpec {
             model: "deepseek-v4-flash".to_string(),
@@ -1325,6 +1330,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
         CodexCatalogModelSpec {
             model: "custom-text-alias".to_string(),
@@ -1337,6 +1343,7 @@ fn catalog_infers_image_input_independently_of_tool_profile() {
             default_reasoning_level: None,
             fast: None,
             lite: None,
+            tool_mode: None,
         },
     ];
 
@@ -1689,6 +1696,7 @@ fn proxy_catalog_profiles_keep_apply_patch_and_disable_original_image_detail() {
         default_reasoning_level: None,
         fast: None,
         lite: None,
+        tool_mode: None,
     }];
     let mut proxy_template = template.clone();
     proxy_template["apply_patch_tool_type"] = json!("freeform");
@@ -2813,6 +2821,90 @@ fn recovered_catalog_preserves_enabled_per_model_tiers() {
         build_simplified_catalog_from_texts("", &json!({"models": models}).to_string()).unwrap();
     assert_eq!(restored["models"][0]["fast"], true);
     assert_eq!(restored["models"][0]["lite"], true);
+}
+
+/// 逐行的工具模式：不选时和原来一样（镜像的 GPT 行跟官方条目，其余行不写），选了就覆盖两边，
+/// 从 live 目录读回来还是用户选的那个。
+#[test]
+fn per_model_tool_mode_overrides_native_rows_and_round_trips() {
+    with_official_models(official_gpt_rows(), || {
+        let models = catalog_for(
+            json!([
+                { "model": "gemini-3-pro", "toolMode": "code_mode_only" },
+                { "model": "gpt-6-sol", "toolMode": "direct" },
+                { "model": "gemini-3-flash" },
+                { "model": "gpt-6-sol-high" },
+                { "model": "unknown-mode", "toolMode": "code_mode" }
+            ]),
+            "",
+            CodexCatalogToolProfile::NativeResponses,
+        );
+        assert_eq!(models[0]["tool_mode"], "code_mode_only");
+        assert_eq!(models[1]["tool_mode"], "direct");
+        assert_eq!(models[3]["tool_mode"], "code_mode_only");
+        for index in [2, 4] {
+            assert!(models[index].get("tool_mode").is_none());
+        }
+        for index in [2, 3, 4] {
+            assert!(models[index].get("cc_switch_tool_mode").is_none());
+        }
+
+        let restored =
+            build_simplified_catalog_from_texts("", &json!({ "models": models }).to_string())
+                .unwrap();
+        assert_eq!(restored["models"][0]["toolMode"], "code_mode_only");
+        assert_eq!(restored["models"][1]["toolMode"], "direct");
+        for index in [2, 3, 4] {
+            assert!(restored["models"][index].get("toolMode").is_none());
+        }
+    });
+}
+
+#[test]
+fn converted_profiles_keep_the_tool_mode_choice_without_applying_it() {
+    for profile in [
+        CodexCatalogToolProfile::ProxyChat,
+        CodexCatalogToolProfile::Anthropic,
+        CodexCatalogToolProfile::Copilot,
+    ] {
+        let models = catalog_for(
+            json!([{ "model": "gemini-3-pro", "toolMode": "code_mode_only" }]),
+            "",
+            profile,
+        );
+        assert!(models[0].get("tool_mode").is_none());
+        let restored =
+            build_simplified_catalog_from_texts("", &json!({ "models": models }).to_string())
+                .unwrap();
+        assert_eq!(restored["models"][0]["toolMode"], "code_mode_only");
+    }
+}
+
+/// 聚合里按实际生效的工具模式分组（#8676）：选了直接调用的 GPT 行归 direct 组，选了
+/// Code Mode 的其他模型归 code mode 组。
+#[test]
+fn stacked_rows_group_history_by_the_chosen_tool_mode() {
+    with_official_models(official_gpt_rows(), || {
+        let settings = json!({ "modelCatalog": { "models": [
+            { "model": "gpt-6-sol", "toolMode": "direct" },
+            { "model": "gemini-3-pro", "toolMode": "code_mode_only" }
+        ] } });
+        let catalog = plan_codex_stack_catalog(
+            CodexStackRoute::ThirdParty(CodexCatalogRow {
+                settings: &settings,
+                config_text: "",
+                profile: CodexCatalogToolProfile::NativeResponses,
+            }),
+            &[],
+            false,
+        )
+        .unwrap();
+        assert_eq!(catalog["models"][0]["comp_hash"], "cc-switch");
+        assert_eq!(
+            catalog["models"][1]["comp_hash"],
+            "cc-switch-code_mode_only"
+        );
+    });
 }
 
 #[test]

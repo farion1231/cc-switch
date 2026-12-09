@@ -251,8 +251,8 @@ impl ApiFormat {
     ///
     /// Claude Code、Codex、Grok Build 写进 `meta.apiFormat`（非原生格式由本地路由转换）；
     /// 其余应用写进各自配置里选择协议的字段：OpenCode 的 `npm`、OpenClaw / Pi 的 `api`、
-    /// Hermes 的 `api_mode`。Gemini CLI 只有原生接口。WorkBuddy 的自定义模型只走
-    /// Chat Completions，卡片不写协议字段，这里只用来放行这一种格式。
+    /// Hermes 的 `api_mode`、Antigravity 的 `gateway.wireProtocol`。Gemini CLI 只有原生接口。
+    /// WorkBuddy 的自定义模型只走 Chat Completions，卡片不写协议字段，这里只用来放行这一种格式。
     fn native_value(self, app_type: &AppType) -> Option<&'static str> {
         use ApiFormat::*;
         match (app_type, self) {
@@ -267,7 +267,9 @@ impl ApiFormat {
             ) => Some("openai_responses"),
             (AppType::Claude | AppType::ClaudeDesktop, GeminiNative) => Some("gemini_native"),
             (AppType::Codex | AppType::GrokBuild, Anthropic) => Some("anthropic"),
-            (AppType::Gemini | AppType::Agy, GeminiNative) => Some("gemini_native"),
+            (AppType::Gemini, GeminiNative) => Some("gemini_native"),
+            (AppType::Agy, GeminiNative) => Some(crate::live::project::agy::WIRE_GENAI),
+            (AppType::Agy, OpenAiChat) => Some(crate::live::project::agy::WIRE_OPENAI),
             (AppType::OpenCode, Anthropic) => Some("@ai-sdk/anthropic"),
             (AppType::OpenCode, OpenAiChat) => Some("@ai-sdk/openai-compatible"),
             (AppType::OpenCode, OpenAiResponses) => Some("@ai-sdk/openai"),
@@ -459,17 +461,7 @@ pub(crate) fn build_provider_from_request(
                 "Add CodeBuddy models from the CodeBuddy page".into(),
             ))
         }
-        AppType::Agy => {
-            let mut settings = build_gemini_settings(request);
-            settings["env"]
-                .as_object_mut()
-                .unwrap()
-                .remove("GEMINI_MODEL");
-            if let Some(model) = &request.model {
-                settings["config"] = json!({"model": {"name": model}});
-            }
-            settings
-        }
+        AppType::Agy => build_agy_settings(request, api_format)?,
         AppType::Omp => build_omp_settings(request, api_format)?,
     };
 
@@ -984,6 +976,138 @@ fn build_gemini_settings(request: &DeepLinkImportRequest) -> serde_json::Value {
     }
 
     json!({ "env": env })
+}
+
+/// 链接可以带进来的模型选项（`gateway.modelOptions.<模型>` 的键）。
+const AGY_MODEL_OPTION_KEYS: &[&str] = &[
+    "displayName",
+    "maxTokens",
+    "maxOutputTokens",
+    "effortVariants",
+    "defaultEffort",
+    "supportsImages",
+];
+
+/// Antigravity 卡的模型表（行 `gateway` 里的 `models`、`defaultModel`、`modelOptions`），一个模型
+/// 都没有时为空。
+///
+/// `link` 是链接 config 里的 `gateway`，只收模型表，协议看 `apiFormat`，请求头、CA 证书等忽略。
+/// 默认模型依次取 `default`（URL 的 `model`）、`gateway.defaultModel`、第一个模型，排到最前
+/// （表单里第一行就是默认）。Gemini 4 没写的上下文、思考等级等自动补上，和选预设一样，导入后
+/// 就能切强度。
+fn agy_model_table(
+    link: Option<&serde_json::Value>,
+    default: Option<&str>,
+) -> Result<serde_json::Map<String, serde_json::Value>, AppError> {
+    let mut table = serde_json::Map::new();
+    let link = link.filter(|value| !value.is_null());
+    if link.is_some_and(|link| !link.is_object()) {
+        return Err(AppError::InvalidInput(
+            "Antigravity config/gateway must be an object".into(),
+        ));
+    }
+    // 形状不对（模型不是字符串、档位不认识、输出上限太大……）在这里报错，确认框打开时就能看到
+    crate::services::provider::agy_direct::validate_gateway_options(
+        link.map(|link| {
+            json!({
+                "models": link.get("models"),
+                "defaultModel": link.get("defaultModel"),
+                "modelOptions": link.get("modelOptions"),
+            })
+        })
+        .as_ref(),
+        true,
+    )?;
+    let text = |value: &serde_json::Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    let field = |key: &str| link.and_then(|link| link.get(key));
+    let mut models: Vec<String> = Vec::new();
+    let listed = field("models").and_then(serde_json::Value::as_array);
+    for id in default
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .or_else(|| field("defaultModel").and_then(text))
+        .into_iter()
+        .chain(listed.into_iter().flatten().filter_map(text))
+    {
+        if !models.contains(&id) {
+            models.push(id);
+        }
+    }
+    let Some(first) = models.first().cloned() else {
+        return Ok(table);
+    };
+
+    let mut options = serde_json::Map::new();
+    for id in &models {
+        let given = field("modelOptions").and_then(|all| all.get(id));
+        let mut own: serde_json::Map<String, serde_json::Value> = AGY_MODEL_OPTION_KEYS
+            .iter()
+            .filter_map(|key| Some((key.to_string(), given?.get(key)?.clone())))
+            .filter(|(_, value)| !value.is_null())
+            .collect();
+        if let Some(serde_json::Value::Object(known)) =
+            crate::live::project::agy::gemini_4_model_options(id)
+        {
+            // 上下文和输出上限互相有约束，链接写了任何一个就都按链接的
+            let has_limits = own.contains_key("maxTokens") || own.contains_key("maxOutputTokens");
+            for (key, value) in known {
+                let limit = matches!(key.as_str(), "maxTokens" | "maxOutputTokens");
+                if !(own.contains_key(&key) || limit && has_limits) {
+                    own.insert(key, value);
+                }
+            }
+        }
+        if !own.is_empty() {
+            options.insert(id.clone(), serde_json::Value::Object(own));
+        }
+    }
+    table.insert("models".into(), json!(models));
+    table.insert("defaultModel".into(), json!(first));
+    if !options.is_empty() {
+        table.insert("modelOptions".into(), serde_json::Value::Object(options));
+    }
+    Ok(table)
+}
+
+/// Antigravity 第三方卡：地址和 Key 沿用 Gemini 的 env 形状，协议和模型写进行的 `gateway`
+/// 选项，和表单保存的形状一样（`live/project/agy.rs`）。模型不写 `config.model.name`：
+/// 那是官方登录卡的显示名，网关不投影它。
+fn build_agy_settings(
+    request: &DeepLinkImportRequest,
+    api_format: Option<ApiFormat>,
+) -> Result<serde_json::Value, AppError> {
+    use crate::live::project::agy::WIRE_OPENAI;
+
+    let mut settings = build_gemini_settings(request);
+    if let Some(env) = settings["env"].as_object_mut() {
+        env.remove("GEMINI_MODEL");
+    }
+    let mut gateway = serde_json::Map::new();
+    if api_format.and_then(|format| format.native_value(&AppType::Agy)) == Some(WIRE_OPENAI) {
+        // Google 的默认地址不是 Chat Completions，OpenAI 协议必须有地址
+        if get_primary_endpoint(request).is_empty() {
+            return Err(AppError::InvalidInput(
+                "Antigravity OpenAI-compatible gateways need an 'endpoint'".into(),
+            ));
+        }
+        gateway.insert("wireProtocol".into(), json!(WIRE_OPENAI));
+    }
+    let config = decode_link_config(request)?;
+    gateway.extend(agy_model_table(
+        config.as_ref().and_then(|config| config.get("gateway")),
+        request.model.as_deref(),
+    )?);
+    if !gateway.is_empty() {
+        settings["gateway"] = serde_json::Value::Object(gateway);
+    }
+    Ok(settings)
 }
 
 /// 链接附带了 `config.toml` 时，按白名单收下选中的那张模型表（[`grok_link`]）；没带时用
@@ -1547,7 +1671,8 @@ fn merge_codex_config(
     Ok(())
 }
 
-/// Import only credentials, endpoint and model; arbitrary native settings are not applied.
+/// Import only credentials, endpoint and the model table (see [`agy_model_table`]); arbitrary
+/// native settings are not applied.
 fn merge_agy_config(
     request: &mut DeepLinkImportRequest,
     config: &serde_json::Value,
@@ -1558,7 +1683,14 @@ fn merge_agy_config(
             "Antigravity config/env must be an object".into(),
         ));
     }
-    // Match the regular editor: URL model > config.model.name > GEMINI_MODEL.
+    // URL model > gateway.defaultModel / first listed model > config.model.name > GEMINI_MODEL.
+    let table = agy_model_table(config.get("gateway"), request.model.as_deref())?;
+    if request.model.is_none() {
+        request.model = table
+            .get("defaultModel")
+            .and_then(|value| value.as_str())
+            .map(str::to_string);
+    }
     if request.model.is_none() {
         request.model = config
             .pointer("/config/model/name")

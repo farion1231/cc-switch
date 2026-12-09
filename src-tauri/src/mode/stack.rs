@@ -43,8 +43,8 @@ const CODEX_SEPARATOR: char = '/';
 /// Desktop 给出 effort 选择器，内嵌的 Claude Code 不会因此把它当成真的 Fable。
 const DESKTOP_PREFIX: &str = "claude-fable-ccs-";
 /// Antigravity 的 Stack 模型 id：`ccs-<key>--<model>`。genai 的模型名在 URL 路径里，agy 不转义，
-/// Codex 的 `/` 会多出一段路径，所以用 `--`（实测原样出现在路径里）。推理强度变体的 `@<档位>`
-/// 叠在最后：`ccs-<key>--<model>@high`。
+/// Codex 的 `/` 会多出一段路径，所以用 `--`（实测原样出现在路径里）。推理强度变体的 `@effort-<档位>`
+/// 叠在最后：`ccs-<key>--<model>@effort-high`。
 const AGY_PREFIX: &str = "ccs-";
 const AGY_SEPARATOR: &str = "--";
 const DESKTOP_CODE_DIGITS: usize = 6;
@@ -426,7 +426,7 @@ fn agy_model_entries(provider: &Provider) -> Vec<Value> {
 }
 
 /// Antigravity 成员发布的模型：`config.json` 的 `models.list[]` 条目，id 换成带前缀的
-/// （变体是 `ccs-<key>--<模型>@<档位>`），显示名是 `<显示名>（<供应商名>）`，上下文、输出上限
+/// （变体是 `ccs-<key>--<模型>@effort-<档位>`），显示名是 `<显示名>（<供应商名>）`，上下文、输出上限
 /// 照这家自己的模型选项。发布不了的（[`agy_unpublished_reason`]）没有。
 pub fn agy_models(key: &str, provider: &Provider, route_protocol: Option<&str>) -> Vec<Value> {
     if agy_unpublished_reason(provider, route_protocol).is_some() {
@@ -2021,14 +2021,14 @@ mod tests {
         fn ids_use_a_double_dash_and_keep_the_effort_marker_on_the_model() {
             let app = AppType::Agy;
             assert_eq!(
-                encode(&app, "rc", "gemini-3.5-flash@high", false),
-                "ccs-rc--gemini-3.5-flash@high"
+                encode(&app, "rc", "gemini-3.5-flash@effort-high", false),
+                "ccs-rc--gemini-3.5-flash@effort-high"
             );
             assert_eq!(
-                decode(&app, "ccs-rc--gemini-3.5-flash@high"),
+                decode(&app, "ccs-rc--gemini-3.5-flash@effort-high"),
                 Decoded::Stack {
                     key: "rc",
-                    model: "gemini-3.5-flash@high",
+                    model: "gemini-3.5-flash@effort-high",
                     one_m: false
                 }
             );
@@ -2068,7 +2068,7 @@ mod tests {
                 .map(|entry| entry["modelId"].as_str().unwrap())
                 .collect();
             // 默认那家的模型不带前缀（就是路由模式的那张表）；有变体的只发变体
-            assert_eq!(ids, ["ccs-rc--gemini-3.5-flash@high"]);
+            assert_eq!(ids, ["ccs-rc--gemini-3.5-flash@effort-high"]);
             // 档位在供应商名后面，桌面版才收得成一行
             assert_eq!(
                 published[0]["displayName"],
@@ -2084,12 +2084,12 @@ mod tests {
                 hit(resolve_in(
                     &fx,
                     AppType::Agy,
-                    "ccs-rc--gemini-3.5-flash@high"
+                    "ccs-rc--gemini-3.5-flash@effort-high"
                 )),
                 (
                     "rc".to_string(),
-                    "gemini-3.5-flash@high".to_string(),
-                    "ccs-rc--gemini-3.5-flash@high".to_string()
+                    "gemini-3.5-flash@effort-high".to_string(),
+                    "ccs-rc--gemini-3.5-flash@effort-high".to_string()
                 )
             );
             assert_eq!(

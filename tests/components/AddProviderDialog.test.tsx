@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
 import type { ProviderFormValues } from "@/components/providers/forms/ProviderForm";
+import { APP_IDS } from "@/config/appSpecs";
 import { codexProviderPresets } from "@/config/codexProviderPresets";
 import { providersApi } from "@/lib/api";
 import type { ProviderEditorView } from "@/lib/api/providers";
@@ -619,33 +620,26 @@ context_window = 500000
   });
 
   // 统一供应商只能投影到 Claude Code / Codex / Gemini（后端 `UniversalProviderApps`），
-  // 所以对话框对 omp 不能把入口交给表单；Claude Code 作为对照必须照旧传。
-  it("只有能接收统一供应商的应用才拿到统一预设入口", async () => {
-    const { rerender } = render(
-      <AddProviderDialog
-        open
-        onOpenChange={vi.fn()}
-        appId="omp"
-        onSubmit={vi.fn()}
-      />,
-    );
-    await screen.findByRole("button", { name: "common.add" });
-    expect(universalProps.onUniversalPresetSelect).toBeUndefined();
-    expect(universalProps.onManageUniversalProviders).toBeUndefined();
-
-    rerender(
-      <AddProviderDialog
-        open
-        onOpenChange={vi.fn()}
-        appId="claude"
-        onSubmit={vi.fn()}
-      />,
-    );
-    await waitFor(() =>
-      expect(universalProps.onUniversalPresetSelect).toBeTypeOf("function"),
-    );
-    expect(universalProps.onManageUniversalProviders).toBeTypeOf("function");
-  });
+  // 其他应用（包括以后新增的）都不能把入口交给表单。
+  it.each(APP_IDS)(
+    "只有能接收统一供应商的应用才拿到统一预设入口：%s",
+    async (appId) => {
+      render(
+        <AddProviderDialog
+          open
+          onOpenChange={vi.fn()}
+          appId={appId}
+          onSubmit={vi.fn()}
+        />,
+      );
+      await screen.findByRole("button", { name: "common.add" });
+      const expected = ["claude", "codex", "gemini"].includes(appId)
+        ? "function"
+        : "undefined";
+      expect(universalProps.onUniversalPresetSelect).toBeTypeOf(expected);
+      expect(universalProps.onManageUniversalProviders).toBeTypeOf(expected);
+    },
+  );
 
   it("resets stackLayout and submitting state when switching appId or reopening", async () => {
     const props = {

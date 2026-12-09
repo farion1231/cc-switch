@@ -63,23 +63,9 @@ export function AddProviderDialog({
   modeView,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
-  // OpenCode and OpenClaw don't support universal providers
+  // 统一供应商只能同步到这三个应用（`UniversalProviderApps`）
   const showUniversalTab =
-    appId !== "opencode" &&
-    appId !== "openclaw" &&
-    appId !== "hermes" &&
-    appId !== "pi" &&
-    appId !== "omp" &&
-    appId !== "mcode" &&
-    appId !== "dsh" &&
-    appId !== "kimi" &&
-    appId !== "qoder" &&
-    appId !== "copilot" &&
-    appId !== "workbuddy" &&
-    appId !== "codebuddy" &&
-    appId !== "zcode" &&
-    appId !== "grokbuild" &&
-    appId !== "claude-desktop";
+    appId === "claude" || appId === "codex" || appId === "gemini";
   // 两步：先选预设，再填写（每次打开都从第 1 步开始）
   const [step, setStep] = useState<"pick" | "form">("pick");
   const [pickerHost, setPickerHost] = useState<HTMLDivElement | null>(null);

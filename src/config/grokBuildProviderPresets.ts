@@ -264,8 +264,7 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     name: "SudoCode.chat",
     family: "sudocode",
     websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
     auth: grokAuth(),
     config: grokPresetConfig("SudoCode.chat", "https://api.sudocode.chat/v1"),
     endpointCandidates: [
@@ -340,11 +339,11 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     auth: grokAuth(),
-    config: grokPresetConfig("88API", "https://api.88api.ai/v1"),
-    endpointCandidates: ["https://api.88api.ai/v1", "https://88api.ai/v1"],
+    config: grokPresetConfig("88API", "https://api.88api.net/v1"),
+    endpointCandidates: ["https://api.88api.net/v1", "https://88api.net/v1"],
     apiFormat: "openai_responses",
     category: "aggregator",
     isPartner: true,
