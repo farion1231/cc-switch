@@ -165,6 +165,8 @@ fn qoder_install_windows_command(tool: &str) -> String {
 const AGY_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://antigravity.google/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 
+const OMO_NATIVE_INSTALL_UNIX: &str = "bash -c 'tmp=$(mktemp) && curl -fsSL https://get.omo.dev/install.sh -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f \"$tmp\"; exit \"$status\"'";
+
 #[cfg(target_os = "windows")]
 const HERMES_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1 | iex";
@@ -175,6 +177,8 @@ const MCODE_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://filecdn.minimax.chat/public/install.ps1 | iex";
 #[cfg(target_os = "windows")]
 const AGY_INSTALL_WINDOWS_SCRIPT: &str = "irm https://antigravity.google/cli/install.ps1 | iex";
+#[cfg(target_os = "windows")]
+const OMO_NATIVE_INSTALL_WINDOWS_SCRIPT: &str = "irm https://get.omo.dev/install.ps1 | iex";
 #[cfg(target_os = "windows")]
 const CODEX_INSTALL_WINDOWS_SCRIPT: &str = "irm https://chatgpt.com/codex/install.ps1 | iex";
 
@@ -210,6 +214,14 @@ fn agy_install_windows_command() -> String {
     format!(
         "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
         powershell_encoded_command(AGY_INSTALL_WINDOWS_SCRIPT)
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn omo_native_install_windows_command() -> String {
+    format!(
+        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(OMO_NATIVE_INSTALL_WINDOWS_SCRIPT)
     )
 }
 
@@ -423,6 +435,28 @@ fn tool_action_shell_command_for_shell(
             ToolLifecycleAction::Update => {
                 chain_update_commands(bare_official_update_command(tool)?, install, shell)
             }
+        });
+    }
+    if tool == "omo-native" {
+        return Some(match (action, shell) {
+            (ToolLifecycleAction::Install, LifecycleCommandShell::Posix) => {
+                OMO_NATIVE_INSTALL_UNIX.to_string()
+            }
+            #[cfg(target_os = "windows")]
+            (ToolLifecycleAction::Install, LifecycleCommandShell::WindowsBatch) => {
+                omo_native_install_windows_command()
+            }
+            #[cfg(not(target_os = "windows"))]
+            (ToolLifecycleAction::Install, LifecycleCommandShell::WindowsBatch) => return None,
+            (ToolLifecycleAction::Update, LifecycleCommandShell::Posix) => {
+                format!("omo update || {OMO_NATIVE_INSTALL_UNIX}")
+            }
+            #[cfg(target_os = "windows")]
+            (ToolLifecycleAction::Update, LifecycleCommandShell::WindowsBatch) => {
+                "omo update".to_string()
+            }
+            #[cfg(not(target_os = "windows"))]
+            (ToolLifecycleAction::Update, LifecycleCommandShell::WindowsBatch) => return None,
         });
     }
     // xAI's and MiniMax's primary Windows distribution is the official PowerShell
@@ -903,6 +937,63 @@ pub(super) fn is_pi_managed_install(entry: &str) -> bool {
         .unwrap_or(false)
 }
 
+pub(super) fn omo_standalone_receipt(entry: &Path) -> Option<(PathBuf, PathBuf)> {
+    let receipt_path = entry.parent()?.join(".omo-install.json");
+    let bytes = std::fs::read(&receipt_path).ok()?;
+    let receipt: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if receipt.get("schema").and_then(serde_json::Value::as_u64) != Some(1)
+        || receipt.get("method").and_then(serde_json::Value::as_str) != Some("standalone")
+    {
+        return None;
+    }
+    let bin_path = receipt
+        .get("binPath")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)?;
+    if !bin_path.is_absolute()
+        || std::fs::canonicalize(&bin_path).ok()? != std::fs::canonicalize(entry).ok()?
+    {
+        return None;
+    }
+    let profile_edits = receipt
+        .get("profileEdits")
+        .and_then(serde_json::Value::as_array)?;
+    if !profile_edits.is_empty() {
+        return None;
+    }
+    Some((receipt_path, bin_path))
+}
+
+pub(super) fn omo_npm_installation(entry: &Path) -> Option<()> {
+    let real = std::fs::canonicalize(entry).unwrap_or_else(|_| entry.to_path_buf());
+    let normalized = real.to_string_lossy().replace('\\', "/");
+    let package = "omo-ai";
+    let marker = "/node_modules/omo-ai/";
+    let index = normalized.find(&marker)?;
+    let package_path = PathBuf::from(&normalized[..index]).join("node_modules/omo-ai");
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(package_path.join("package.json")).ok()?).ok()?;
+    (metadata.get("name").and_then(serde_json::Value::as_str) == Some(package)).then_some(())
+}
+
+pub(super) fn omo_standalone_removal_paths(entry: &Path) -> Option<Vec<PathBuf>> {
+    let (receipt, launcher) = omo_standalone_receipt(entry)?;
+    let mut paths = vec![receipt, launcher];
+    let home_receipt = crate::config::get_home_dir().join(".omo/install.json");
+    if home_receipt.is_file() {
+        let bytes = std::fs::read(&home_receipt).ok()?;
+        let home_record: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        if home_record
+            .get("binPath")
+            .and_then(serde_json::Value::as_str)
+            == Some(entry.to_string_lossy().as_ref())
+        {
+            paths.push(home_receipt);
+        }
+    }
+    Some(paths)
+}
+
 /// 含空格才用 POSIX 单引号包一层,否则保持裸路径——命令展示更干净。
 /// claude / brew / volta / bun / npm 五个锚定分支共用,避免"含空格"判定漂移。
 ///
@@ -1143,7 +1234,7 @@ fn prefers_official_update(tool: &str, shell: LifecycleCommandShell) -> bool {
         LifecycleCommandShell::Posix => {
             matches!(
                 tool,
-                "claude" | "opencode" | "openclaw" | "kimi" | "omp" | "codebuddy"
+                "claude" | "opencode" | "openclaw" | "kimi" | "omp" | "omo-native" | "codebuddy"
             )
         }
         LifecycleCommandShell::WindowsBatch => {
@@ -1153,7 +1244,7 @@ fn prefers_official_update(tool: &str, shell: LifecycleCommandShell) -> bool {
                 // 安装方式探测失败弹交互 prompt（spawn npm.cmd 没传 shell:true）；静默
                 // lifecycle 没有 stdin 会挂死，Windows 先锚到包管理器路径，等上游修了
                 // 再把 opencode 加回这里。
-                "claude" | "openclaw" | "kimi" | "omp" | "codebuddy"
+                "claude" | "openclaw" | "kimi" | "omp" | "omo-native" | "codebuddy"
             )
         }
     }
@@ -1680,6 +1771,7 @@ fn posix_install_command_for(tool: &str) -> String {
         "kimi" => KIMI_INSTALL_UNIX.to_string(),
         "omp" => OMP_INSTALL_UNIX.to_string(),
         "agy" => AGY_INSTALL_UNIX.to_string(),
+        "omo-native" => OMO_NATIVE_INSTALL_UNIX.to_string(),
         "qoder" | "qodercn" => qoder_install_unix(tool),
         _ => static_fallback_command_for(tool, ToolLifecycleAction::Install),
     }

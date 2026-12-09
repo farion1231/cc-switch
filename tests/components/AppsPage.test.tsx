@@ -25,10 +25,11 @@ import {
 
 const mocks = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
-  getConfigStatus: vi.fn(async () => ({
+  getConfigStatus: vi.fn(async (_app?: string) => ({
     exists: true,
     path: "/home/me/.workbuddy",
   })),
+  isDesktopAppInstalled: vi.fn(async () => true),
   getAgyDesktopStatus: vi.fn(async () => ({
     supported: true,
     installed: false,
@@ -36,6 +37,13 @@ const mocks = vi.hoisted(() => ({
     installPath: null as string | null,
     dataDirExists: false,
   })),
+  getOmoDesktopStatus: vi.fn(async () => ({
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+  })),
+  openExternal: vi.fn(),
   probeToolInstallations: vi.fn(),
   listToolInstallations: vi.fn(),
   runToolLifecycleAction: vi.fn(),
@@ -59,6 +67,12 @@ const mocks = vi.hoisted(() => ({
     version: null as string | null,
     installPath: null as string | null,
     dataDirExists: false,
+  },
+  omoDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
   },
 }));
 
@@ -109,6 +123,92 @@ beforeEach(() => {
 });
 
 describe("AppsPage layout, grouping and diagnostics", () => {
+  it.each([true, false])(
+    "uses the shared cold-start order while probes are pending (cached: %s)",
+    async (cached) => {
+      mocks.settings = { appOrder: ["qoder", "claude", "codex"] };
+      mocks.desktopStatus = {
+        supported: true,
+        installed: false,
+        configured: false,
+      };
+      mocks.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+      mocks.isDesktopAppInstalled.mockResolvedValue(false);
+      const gate = deferred<void>();
+      const [{ TOOL_NAMES }, { writeInstalledAppsCache }, { AppsPage }] =
+        await Promise.all([
+          import("@/components/apps/useToolManagement"),
+          import("@/hooks/useAppDisplayOrder"),
+          import("@/components/apps/AppsPage"),
+        ]);
+      for (const name of TOOL_NAMES) if (name !== "codex") missing.add(name);
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
+        await gate.promise;
+        return getVersions(tools);
+      });
+      mocks.listToolInstallations.mockImplementation(
+        async (tools: string[]) => {
+          await gate.promise;
+          return tools.map((tool) => ({
+            tool,
+            is_wsl: false,
+            installs:
+              tool === "codex"
+                ? [
+                    {
+                      path: "/bin/codex",
+                      source: "system",
+                      is_path_default: true,
+                    },
+                  ]
+                : [],
+          }));
+        },
+      );
+      if (cached)
+        writeInstalledAppsCache(
+          Object.fromEntries(APP_IDS.map((app) => [app, app === "codex"])),
+        );
+      const view = mountApps(AppsPage);
+      await act(async () => {});
+      const pendingIds = Array.from(
+        view.container.querySelectorAll<HTMLElement>("[data-tool-row]"),
+        (row) => row.dataset.toolRow,
+      );
+      const pendingInstalled = screen.queryByRole("region", {
+        name: "appsPage.sectionInstalled",
+      });
+      const pendingInstalledIds = pendingInstalled
+        ? Array.from(
+            pendingInstalled.querySelectorAll<HTMLElement>("[data-tool-row]"),
+            (row) => row.dataset.toolRow,
+          )
+        : null;
+      await act(async () => gate.resolve());
+      await waitFor(() =>
+        expect(screen.getByText("appsPage.checkUpdates")).toHaveAttribute(
+          "aria-hidden",
+          "false",
+        ),
+      );
+
+      if (cached) {
+        expect(pendingIds.slice(0, 3)).toEqual(["codex", "qoder", "claude"]);
+        expect(pendingInstalledIds).toEqual(["codex"]);
+      } else {
+        expect(pendingIds.slice(0, 4)).toEqual([
+          "qoder",
+          "claude",
+          "claude-desktop",
+          "codex",
+        ]);
+        expect(pendingInstalledIds).toBeNull();
+      }
+      expect(rowApps("appsPage.sectionInstalled")).toEqual(["codex"]);
+    },
+  );
+
   it("waits for Codex loading even while the check-updates label is hidden in the DOM", async () => {
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     const codexReady = deferred<void>();
@@ -196,6 +296,37 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     await renderApps();
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["claude-desktop"]);
   });
+
+  it.each([
+    ["zcode", "ZCode"],
+    ["workbuddy", "WorkBuddy"],
+  ])(
+    "groups %s as installed when the app is there but was never opened",
+    async (app, name) => {
+      mocks.getConfigStatus.mockImplementation(async (id?: string) => ({
+        exists: id !== app,
+        path: "",
+      }));
+      await renderApps();
+      expect(rowApps("appsPage.sectionInstalled")).toContain(app);
+      expect(
+        card(name).getByText("appsPage.desktopNotConnected"),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each(["zcode", "workbuddy"])(
+    "puts %s under not installed only when neither the app nor its config is found",
+    async (app) => {
+      mocks.isDesktopAppInstalled.mockResolvedValue(false);
+      mocks.getConfigStatus.mockImplementation(async (id?: string) => ({
+        exists: id !== app,
+        path: "",
+      }));
+      await renderApps();
+      expect(rowApps("appsPage.sectionNotInstalled")).toEqual([app]);
+    },
+  );
 
   it("orders rows by the saved app order within each section", async () => {
     missing.add("codex").add("hermes");
@@ -568,7 +699,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       expect(rowApps("appsPage.sectionInstalled")).toContain("claude");
       expect(rowApps("appsPage.sectionNotInstalled")).toContain("codex");
     });
-    expect(card("Codex").queryByText("common.notInstalled")).toBeNull();
+    expect(card("Codex").queryByText("appsPage.notDetected")).toBeNull();
     await act(async () => {
       pending.resolve();
     });
@@ -816,7 +947,9 @@ describe("AppsPage visibility column", () => {
       '[data-tool-row="agy"] [data-agy-desktop-subrow]',
     ) as HTMLElement;
     expect(subRow).not.toBeNull();
-    expect(within(subRow).getByText("common.notInstalled")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
 
     const callsBefore = mocks.getAgyDesktopStatus.mock.calls.length;
     await userEvent.click(
@@ -827,6 +960,114 @@ describe("AppsPage visibility column", () => {
         callsBefore,
       ),
     );
+  });
+
+  it("installs the missing OmO Native CLI through the shared lifecycle action", async () => {
+    missing.add("omo-native");
+    await renderApps();
+
+    const row = card("OmO Native CLI");
+    expect(rowApps("appsPage.sectionNotInstalled")).toContain("omo-native");
+    expect(
+      row.getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeEnabled();
+    await userEvent.click(
+      row.getByRole("button", { name: "settings.toolInstall" }),
+    );
+    await waitFor(() =>
+      expect(
+        mocks.runToolLifecycleAction.mock.calls.map(([names]) => names),
+      ).toContainEqual(["omo-native"]),
+    );
+  });
+
+  it("shows a separate Desktop download action when OmO Desktop is absent", async () => {
+    missing.add("omo-native");
+    await renderApps();
+
+    const subRow = document.querySelector(
+      '[data-tool-row="omo-native"] [data-omo-desktop-subrow]',
+    ) as HTMLElement;
+    expect(within(subRow).getByText("common.notInstalled")).toBeInTheDocument();
+    await userEvent.click(
+      within(subRow).getByRole("button", {
+        name: "appsPage.desktopInstall",
+      }),
+    );
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      "https://get.omo.dev/desktop/stable/",
+    );
+  });
+
+  it("shows OmO Desktop version and path independently from CLI state", async () => {
+    missing.add("omo-native");
+    mocks.omoDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "1.2.3",
+      installPath: "/Applications/OmO Desktop.app",
+    };
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionInstalled")).toContain("omo-native");
+    const subRow = document.querySelector(
+      '[data-tool-row="omo-native"] [data-omo-desktop-subrow]',
+    ) as HTMLElement;
+    expect(within(subRow).getByText("1.2.3")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("/Applications/OmO Desktop.app"),
+    ).toBeInTheDocument();
+    expect(
+      card("OmO Native CLI").getByRole("button", {
+        name: "settings.toolInstall",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps OmO grouping unknown until CLI and Desktop status settle", async () => {
+    missing.add("omo-native");
+    const desktop = deferred<{
+      supported: boolean;
+      installed: boolean;
+      version: string | null;
+      installPath: string | null;
+    }>();
+    mocks.getOmoDesktopStatus.mockReturnValue(desktop.promise);
+    const { AppsPage } = await import("@/components/apps/AppsPage");
+    const view = mountApps(AppsPage);
+
+    expect(rowApps("appsPage.columnApp")).toContain("omo-native");
+    expect(
+      screen.queryByRole("region", {
+        name: "appsPage.sectionNotInstalled",
+      }),
+    ).toBeNull();
+    await act(async () => desktop.resolve(mocks.omoDesktopStatus));
+    await waitFor(() =>
+      expect(rowApps("appsPage.sectionNotInstalled")).toContain("omo-native"),
+    );
+    view.unmount();
+  });
+
+  it("keeps OmO group unknown and offers retry when Desktop status fails", async () => {
+    missing.add("omo-native");
+    mocks.getOmoDesktopStatus.mockRejectedValue(new Error("IPC failed"));
+    await renderApps();
+
+    expect(
+      screen.queryByRole("region", {
+        name: "appsPage.sectionNotInstalled",
+      }),
+    ).toBeNull();
+    const subRow = document.querySelector(
+      '[data-tool-row="omo-native"] [data-omo-desktop-subrow]',
+    ) as HTMLElement;
+    expect(
+      within(subRow).getByRole("button", {
+        name: "appsPage.desktopStatusRetry",
+      }),
+    ).toBeInTheDocument();
+    expect(within(subRow).queryByText("common.notInstalled")).toBeNull();
   });
 });
 

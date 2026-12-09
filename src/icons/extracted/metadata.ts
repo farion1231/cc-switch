@@ -649,6 +649,19 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["omp", "oh my pi", "oh-my-pi", "pi"],
     defaultColor: "#9b4dff",
   },
+  omo: {
+    name: "omo",
+    displayName: "OmO",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: [
+      "omo",
+      "omO",
+      "oh my openagent",
+      "oh-my-openagent",
+      "oh-my-opencode",
+    ],
+  },
   ollama: {
     name: "ollama",
     displayName: "ollama",

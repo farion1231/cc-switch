@@ -43,7 +43,7 @@ const APP_ICON_NAME: Record<AppId, string> = {
   qoder: "qoder",
   agy: "antigravity",
   omp: "omp",
-  "omo-native": "opencode",
+  "omo-native": "omo",
   copilot: "githubcopilot",
   workbuddy: "workbuddy",
   codebuddy: "codebuddy",

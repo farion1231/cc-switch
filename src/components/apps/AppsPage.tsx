@@ -49,6 +49,11 @@ import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import type { ToolInstallationOverview } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import {
+  getDesktopAppStatus,
+  isToolPresent,
+  useAppDisplayOrder,
+} from "@/hooks/useAppDisplayOrder";
 import { useSettings } from "@/hooks/useSettings";
 import { qoderEdition, qoderToolId, type QoderEdition } from "@/config/qoder";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -122,14 +127,12 @@ type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "desktop" }
   | { kind: "workbuddy" }
-  | { kind: "zcode" }
-  | { kind: "omo-native" };
+  | { kind: "zcode" };
 
 const ROW_BY_APP = Object.fromEntries([
   ["claude-desktop", { kind: "desktop" }],
   ["workbuddy", { kind: "workbuddy" }],
   ["zcode", { kind: "zcode" }],
-  ["omo-native", { kind: "omo-native" }],
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
 
@@ -146,9 +149,7 @@ const rowKey = (row: Row): AppId =>
       ? "workbuddy"
       : row.kind === "zcode"
         ? "zcode"
-        : row.kind === "omo-native"
-          ? "omo-native"
-          : TOOL_APP_IDS[row.tool];
+        : TOOL_APP_IDS[row.tool];
 
 // 只上下拖，且停在本组的列表框里：列表框裁掉超出的部分，拖出去整行会看不见
 const verticalDragModifiers: Modifier[] = [
@@ -173,21 +174,10 @@ type DragHandle = {
 /** 可拖动的行把拖动把手交给里面的 `AppRow`（ToolRow 自己渲染 AppRow，不必逐层传参）。 */
 const DragHandleContext = createContext<DragHandle | null>(null);
 
-/** 本机有这个命令行应用：探到了版本、装了但跑不起来，或安装清单里有安装位置（和「卸载」出现的条件一致）。 */
-function isToolPresent(
-  info: { version?: string | null; installed_but_broken?: boolean } | undefined,
-  report: ToolInstallationOverview | undefined,
-): boolean {
-  return Boolean(
-    info?.version ||
-      info?.installed_but_broken ||
-      (report?.installs?.length ?? 0) > 0,
-  );
-}
-
 // 表头和应用行共用列宽；操作列宽取各行按钮和表头量宽按钮的最大值，最后一列是行尾的「⋯」菜单。
+// 版本列按内容取宽、最多 168px：它靠右对齐、右边各列等宽，各行仍然对得齐，省下的宽度留给应用名称。
 const APP_ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_168px_var(--apps-actions-width,0px)_56px_28px] items-center gap-x-4";
+  "grid grid-cols-[minmax(0,1fr)_fit-content(168px)_var(--apps-actions-width,0px)_56px_28px] items-center gap-x-4";
 
 function formatCheckedAt(timestamp: number, locale: string): string {
   const date = new Date(timestamp);
@@ -215,6 +205,7 @@ export function AppsPage() {
   const edition = qoderEdition(settings, i18n.language);
   const qoderTool = qoderToolId(edition);
   const tools = useToolManagement(qoderTool);
+  const omoNativeToolName: ToolName = "omo-native";
   const [savingEdition, setSavingEdition] = useState(false);
   const changeQoderEdition = async (next: QoderEdition) => {
     if (!settings || savingEdition || next === edition) return;
@@ -252,29 +243,31 @@ export function AppsPage() {
     </div>
   );
   const tableRef = useRef<HTMLDivElement>(null);
-  const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
+  const { data: desktopStatus } = useQuery({
     queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
     queryFn: () => providersApi.getClaudeDesktopStatus(),
     staleTime: 30_000,
   });
-  const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
-    useQuery({
-      queryKey: ["config-status", "workbuddy"],
-      queryFn: () => settingsApi.getConfigStatus("workbuddy"),
-      staleTime: 30_000,
-    });
-  // ZCode 是桌面应用，自己负责更新；用配置目录在不在判断「装没装」
-  const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
-    queryKey: ["config-status", "zcode"],
-    queryFn: () => settingsApi.getConfigStatus("zcode"),
+  const { data: workbuddyStatus } = useQuery({
+    queryKey: ["config-status", "workbuddy"],
+    queryFn: () => getDesktopAppStatus("workbuddy"),
     staleTime: 30_000,
   });
-  const { data: omoNativeStatus, isPending: isOmoNativeStatusPending } =
-    useQuery({
-      queryKey: ["config-status", "omo-native"],
-      queryFn: () => settingsApi.getConfigStatus("omo-native"),
-      staleTime: 30_000,
-    });
+  const { data: zcodeStatus } = useQuery({
+    queryKey: ["config-status", "zcode"],
+    queryFn: () => getDesktopAppStatus("zcode"),
+    staleTime: 30_000,
+  });
+  const {
+    data: omoDesktopStatus,
+    isPending: isOmoDesktopStatusPending,
+    isError: isOmoDesktopStatusError,
+    refetch: refetchOmoDesktopStatus,
+  } = useQuery({
+    queryKey: ["omo-desktop-status"],
+    queryFn: () => settingsApi.getOmoDesktopStatus(),
+    staleTime: 30_000,
+  });
   const {
     data: agyDesktopStatus,
     isPending: isAgyDesktopStatusPending,
@@ -285,78 +278,37 @@ export function AppsPage() {
     staleTime: 30_000,
   });
 
-  // 按「已安装 / 未安装」分两组。Claude Desktop 没有命令可探，用后端按数据目录 / 应用包推断的结果。
-  // 首次探测还没出结果时不分组，免得各行探完一个跳一个；之后重新检查时沿用上次结果，位置不动。
-  const rowInstalled = (row: Row): boolean | null => {
-    if (row.kind === "desktop") {
-      return isDesktopStatusPending ? null : Boolean(desktopStatus?.installed);
-    }
-    // WorkBuddy 同样没有命令可探，按配置目录（~/.workbuddy）在不在判断
-    if (row.kind === "workbuddy") {
-      return isWorkbuddyStatusPending ? null : Boolean(workbuddyStatus?.exists);
-    }
-    if (row.kind === "zcode") {
-      return isZcodeStatusPending ? null : Boolean(zcodeStatus?.exists);
-    }
-    if (row.kind === "omo-native") {
-      return isOmoNativeStatusPending ? null : Boolean(omoNativeStatus?.exists);
-    }
-    const info = tools.toolVersionByName.get(row.tool);
-    const report = tools.installReports?.[row.tool];
-    // 安装清单（本机定位、不跑命令，比版本探测快得多）先定分组：有安装 → 已安装；
-    // 清单为空 → 未安装（清单含登录 shell 解析到的默认入口，和版本探测看到的是同一处），
-    // 版本探到「装了但跑不起来」时再归回已安装。跑在 WSL 里的工具本机清单说明不了什么，
-    // 照旧等版本探测。
-    let cliInstalled: boolean | null;
-    if (report && !report.is_wsl) {
-      cliInstalled = report.installs.length > 0 || isToolPresent(info, report);
-    } else if (!info && tools.isLoadingTools) {
-      // 清单未回（或 WSL）：首次探测还没出结果时先不分组
-      cliInstalled = null;
-    } else {
-      cliInstalled = isToolPresent(info, report);
-    }
-    // Antigravity Desktop 挂在 Antigravity CLI 下方共用一行：只要任一端已安装就归入「已安装」
-    if (row.tool === "agy") {
-      if (cliInstalled === true) return true;
-      if (isAgyDesktopStatusPending || cliInstalled === null) return null;
-      return Boolean(agyDesktopStatus?.installed);
-    }
-    return cliInstalled;
-  };
-  // 两组共用一份顺序（拖动后写进设置，侧栏也按它排），每组只是按装没装过滤
+  // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
+  const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
+    useAppDisplayOrder(settings, i18n.language);
+  // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
-  const orderedRows = appOrder.map(
-    (app): Row =>
-      app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app],
-  );
-  const rowStates = orderedRows.map((row) => ({
-    row,
-    installed: rowInstalled(row),
-  }));
-  const sections: RowSection[] = rowStates.some((s) => s.installed === null)
-    ? [{ key: "all", title: t("appsPage.columnApp"), rows: orderedRows }]
+  const toRow = (app: AppId): Row =>
+    app === "qoder" ? { kind: "tool", tool: qoderTool } : ROW_BY_APP[app];
+  const sections: RowSection[] = !hasInstalledGrouping
+    ? [
+        {
+          key: "all",
+          title: t("appsPage.columnApp"),
+          rows: orderedApps.map(toRow),
+        },
+      ]
     : (
         [
-          { key: "installed", installed: true },
-          { key: "notInstalled", installed: false },
+          { key: "installed", apps: installedApps },
+          { key: "notInstalled", apps: notInstalledApps },
         ] as const
       )
-        .map(({ key, installed }) => {
-          const rows = rowStates
-            .filter((s) => s.installed === installed)
-            .map((s) => s.row);
-          return {
-            key,
-            title: t(
-              installed
-                ? "appsPage.sectionInstalled"
-                : "appsPage.sectionNotInstalled",
-              { count: rows.length },
-            ),
-            rows,
-          };
-        })
+        .map(({ key, apps }) => ({
+          key,
+          title: t(
+            key === "installed"
+              ? "appsPage.sectionInstalled"
+              : "appsPage.sectionNotInstalled",
+            { count: apps.length },
+          ),
+          rows: apps.map(toRow),
+        }))
         .filter((section) => section.rows.length > 0);
   // 行换组会重新挂载，操作列的量宽要跟着重新观察新节点
   const sectionLayoutKey = sections
@@ -515,7 +467,7 @@ export function AppsPage() {
               t("appsPage.desktopConnected")
             )
           ) : (
-            t("common.notInstalled")
+            t("appsPage.notDetected")
           )}
           <HelpTip title="Antigravity Desktop" align="end">
             {t("appsPage.agyDesktopHelp")}
@@ -523,6 +475,87 @@ export function AppsPage() {
         </span>
       </div>
       <div />
+      <div />
+      <div />
+    </div>
+  );
+  const omoDesktopSubRow = (
+    <div
+      data-omo-desktop-subrow
+      className={cn(
+        APP_ROW_GRID,
+        "mt-2.5 min-h-10 border-t border-border/60 pt-2.5",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-4">
+        <AppGlyph
+          app="omo-native"
+          size={20}
+          badge="desktop"
+          badgeClassName="bg-surface"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
+            <span className="truncate">OmO Desktop</span>
+          </div>
+          {omoDesktopStatus?.installed && omoDesktopStatus.installPath && (
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+              <span
+                className="min-w-0 truncate font-mono"
+                title={omoDesktopStatus.installPath}
+              >
+                {omoDesktopStatus.installPath}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="text-end">
+        <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+          {isOmoDesktopStatusPending ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
+          ) : isOmoDesktopStatusError ? (
+            <button
+              type="button"
+              onClick={() => void refetchOmoDesktopStatus()}
+              className="text-danger-text hover:underline"
+            >
+              {t("appsPage.desktopStatusRetry")}
+            </button>
+          ) : omoDesktopStatus?.supported === false ? (
+            t("appsPage.desktopUnsupported")
+          ) : omoDesktopStatus?.installed ? (
+            omoDesktopStatus.version ? (
+              <span className="font-mono text-body font-medium tabular-nums text-fg-1">
+                {omoDesktopStatus.version}
+              </span>
+            ) : (
+              t("appsPage.desktopInstalled")
+            )
+          ) : (
+            t("common.notInstalled")
+          )}
+        </span>
+      </div>
+      <div>
+        {!isOmoDesktopStatusPending &&
+          !isOmoDesktopStatusError &&
+          omoDesktopStatus?.supported !== false &&
+          !omoDesktopStatus?.installed && (
+            <Button
+              variant="neutral"
+              size="compact"
+              onClick={() =>
+                void settingsApi.openExternal(
+                  "https://get.omo.dev/desktop/stable/",
+                )
+              }
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t("appsPage.desktopInstall")}
+            </Button>
+          )}
+      </div>
       <div />
       <div />
     </div>
@@ -536,7 +569,7 @@ export function AppsPage() {
         name={<span className="truncate">{APP_DISPLAY_NAME.zcode}</span>}
         version={
           <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-            {zcodeStatus?.exists
+            {zcodeStatus?.connected
               ? t("appsPage.desktopConnected")
               : t("appsPage.desktopNotConnected")}
             <HelpTip title={APP_DISPLAY_NAME.zcode} align="end">
@@ -553,7 +586,7 @@ export function AppsPage() {
         name={<span className="truncate">{APP_DISPLAY_NAME.workbuddy}</span>}
         version={
           <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-            {workbuddyStatus?.exists
+            {workbuddyStatus?.connected
               ? t("appsPage.desktopConnected")
               : t("appsPage.desktopNotConnected")}
             <HelpTip title={APP_DISPLAY_NAME.workbuddy} align="end">
@@ -562,27 +595,6 @@ export function AppsPage() {
           </span>
         }
         visibility={visibilitySwitch("workbuddy")}
-      />
-    ) : row.kind === "omo-native" ? (
-      <AppRow
-        key="omo-native"
-        app="omo-native"
-        name={
-          <span className="truncate">{APP_DISPLAY_NAME["omo-native"]}</span>
-        }
-        version={
-          <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-            {isOmoNativeStatusPending
-              ? t("appsPage.checking")
-              : omoNativeStatus?.exists
-                ? t("appsPage.omoNativeConfigFound")
-                : t("appsPage.omoNativeConfigMissing")}
-            <HelpTip title={APP_DISPLAY_NAME["omo-native"]} align="end">
-              {t("appsPage.omoNativeHelp")}
-            </HelpTip>
-          </span>
-        }
-        visibility={visibilitySwitch("omo-native")}
       />
     ) : row.kind === "desktop" ? (
       <AppRow
@@ -622,10 +634,12 @@ export function AppsPage() {
         subRow={
           row.tool === qoderTool
             ? qoderEditionSubRow
-            : row.tool === "agy" &&
-                (section !== "installed" || agyDesktopStatus?.installed)
-              ? agyDesktopSubRow
-              : undefined
+            : row.tool === omoNativeToolName
+              ? omoDesktopSubRow
+              : row.tool === "agy" &&
+                  (section !== "installed" || agyDesktopStatus?.installed)
+                ? agyDesktopSubRow
+                : undefined
         }
       />
     );
@@ -674,6 +688,7 @@ export function AppsPage() {
               onClick={() => {
                 void tools.checkForUpdates();
                 void refetchAgyDesktopStatus();
+                void refetchOmoDesktopStatus();
               }}
             >
               <RefreshCw
@@ -1007,12 +1022,15 @@ function ToolRow({
   // OpenCode Desktop 自带的命令行随 Desktop 更新，这里不给升级，只说明一句
   const desktopManaged = isDesktopManagedTool(tool, tools.installReports);
   const broken = Boolean(info?.installed_but_broken);
+  const detectionFailed = !isVersionLoading && (!info || Boolean(info.error));
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
   const canUninstall = isToolPresent(info, report);
+  // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
+  const hasLocalInstall = Boolean(defaultInstall) && info?.env_type !== "wsl";
   const action: Exclude<ToolLifecycleAction, "uninstall"> | null =
     (busyAction !== "uninstall" ? busyAction : undefined) ??
-    (isVersionLoading || broken
+    (isVersionLoading || broken || (!info?.version && hasLocalInstall)
       ? null
       : !info?.version
         ? "install"
@@ -1051,6 +1069,8 @@ function ToolRow({
       <AlertTriangle className="h-3.5 w-3.5" />
       {t("appsPage.notRunnable")}
     </span>
+  ) : detectionFailed ? (
+    <span className="text-caption text-fg-2">{t("appsPage.notDetected")}</span>
   ) : (
     <span className="text-caption text-fg-2">{t("common.notInstalled")}</span>
   );
@@ -1233,7 +1253,25 @@ function ToolRow({
       }
       meta={meta}
       version={version}
-      action={actionButton}
+      action={
+        <>
+          {detectionFailed && !info?.version && !isBusy && (
+            // 只放图标：整列都要给它留宽，带文字时窄窗口里应用名称只剩一个字母
+            <HoverTip content={t("common.retry")}>
+              <Button
+                variant="neutral"
+                size="icon-compact"
+                onClick={() => void tools.retryToolDetection(tool)}
+                disabled={isVersionLoading}
+                aria-label={t("common.retry")}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            </HoverTip>
+          )}
+          {actionButton}
+        </>
+      }
       visibility={visibility}
       menu={
         (canUninstall || busyAction === "uninstall") && (

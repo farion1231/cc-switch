@@ -129,6 +129,18 @@ pub(crate) fn read_omo_native_providers() -> Result<IndexMap<String, Value>, App
         .collect())
 }
 
+pub(crate) fn install_targets(home: &Path) -> Vec<PathBuf> {
+    [
+        home.join(".local/bin/omo"),
+        home.join(".bun/bin/omo"),
+        home.join(".npm-global/bin/omo"),
+        home.join(".volta/bin/omo"),
+    ]
+    .into_iter()
+    .filter(|path| path.is_file())
+    .collect()
+}
+
 pub(crate) fn read_omo_native_provider(provider_id: &str) -> Result<Option<Value>, AppError> {
     Ok(read_omo_native_providers()?.shift_remove(provider_id))
 }
@@ -775,6 +787,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    #[serial_test::serial]
     fn provider_api_keys_are_split_and_other_auth_entries_are_preserved() {
         let _agent_dir = test_support::TestAgentDir::new();
         let models_path = get_omo_native_models_path().unwrap();
@@ -844,6 +857,7 @@ mod tests {
         assert_eq!(fs::read(&settings_path).unwrap().as_slice(), settings_bytes);
     }
     #[test]
+    #[serial_test::serial]
     fn legacy_models_api_key_is_ignored_when_oauth_owns_the_provider() {
         let _agent_dir = test_support::TestAgentDir::new();
         let models_path = get_omo_native_models_path().unwrap();
@@ -879,6 +893,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn removing_legacy_api_key_provider_keeps_its_oauth_auth_entry() {
         let _agent_dir = test_support::TestAgentDir::new();
         let models_path = get_omo_native_models_path().unwrap();
@@ -911,6 +926,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn omitting_api_key_from_an_edit_clears_api_key_auth_but_preserves_other_entries() {
         let _agent_dir = test_support::TestAgentDir::new();
         let models_path = get_omo_native_models_path().unwrap();

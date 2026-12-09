@@ -92,7 +92,7 @@ The only required items are `app`, `name`, the endpoint and the key (the last tw
 | `claude` | Claude Code | `anthropic` | All four | `{"env": {...}}`, all variables in `env` are kept |
 | `codex` | Codex | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic` | All or part of a `config.toml`, see below |
 | `gemini` | Gemini CLI | `gemini_native` | Only `gemini_native` | The three keys `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` and `GEMINI_MODEL`; anything else is ignored |
-| `agy` | Antigravity CLI | `gemini_native` | `gemini_native`, `openai_chat` (needs an endpoint) | Flat Gemini environment keys or `{env, config:{model:{name}}}`; URL parameters take precedence, then `config.model.name` over `GEMINI_MODEL`; other native options are ignored |
+| `agy` | Antigravity CLI | `gemini_native` | `gemini_native`, `openai_chat` (needs an endpoint) | Flat Gemini environment keys or `{env, config:{model:{name}}}`; URL parameters take precedence, then `config.model.name` over `GEMINI_MODEL`; the model list in `gateway` is also taken (see "Antigravity: embedded model list and reasoning levels" below); other native options are ignored |
 | `grokbuild` | Grok Build | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic` | One `[model."<name>"]` table, see below |
 | `opencode` | OpenCode | `openai_chat` | All four | Only the endpoint and key |
 | `openclaw` | OpenClaw | `openai_chat` | All four | Only the endpoint and key |
@@ -105,7 +105,7 @@ Deep link import of providers is not yet supported for Claude Desktop or MiniMax
 
 - **Claude Code, Codex, Grok Build**: these three clients only speak their own native format (Anthropic for Claude Code, Responses for the other two). With a non-native format, the imported card carries a "Needs routing" tag, and when the user switches to it, local routing has to be on so CC Switch can convert the request format.
 - **OpenCode, OpenClaw, Hermes, Pi**: these clients support several formats themselves. CC Switch maps `apiFormat` to the protocol field in their config (`npm` for OpenCode, `api` for OpenClaw / Pi, `api_mode` for Hermes), and the client calls your API in that format directly, without local routing.
-- **Antigravity CLI**: `apiFormat` sets the protocol of its Enterprise Gateway: `gemini_native` is the native Gemini API, `openai_chat` is Chat Completions, and agy calls your API in that format directly. `model` goes into the gateway's model list as agy's default model. The endpoint may include `/v1` or `/v1beta` or not; CC Switch strips it when writing.
+- **Antigravity CLI**: `apiFormat` sets the protocol of its Enterprise Gateway: `gemini_native` is the native Gemini API, `openai_chat` is Chat Completions, and agy calls your API in that format directly. `model` goes into the gateway's model list as agy's default model; for a Gemini 4 model, the reasoning levels are filled in automatically. The endpoint may include `/v1` or `/v1beta` or not; CC Switch strips it when writing.
 
 Write the endpoint following the convention of the chosen format: for the Anthropic format in Claude Code, leave out `/v1` (e.g. `https://api.example.com`); the two OpenAI formats usually include `/v1`. For OpenCode, OpenClaw, Hermes and Pi, the endpoint is the base URL of each one's SDK, and they don't build paths the same way: for the same Anthropic format, the OpenCode endpoint in CC Switch's built-in presets includes `/v1`, while Hermes and Pi don't. Generate a separate link for each app, and use the endpoint form you have actually tested to work in that app.
 
@@ -223,6 +223,51 @@ Only the `[model."<name>"]` table that `[models] default` points to is imported.
 The table keeps the display name, `description`, `api_backend`, `context_window`, `max_completion_tokens`, sampling and retry parameters, reasoning effort fields and so on. The endpoint, key and model name come from the link parameters (URL parameters first). If the table has no `api_backend` or `context_window`, defaults are filled in.
 
 Links whose table contains `auth_provider`, `env_http_headers` or `mtls_cert_dir` are rejected. `env_key` is handled the same way as in Codex.
+
+</details>
+
+### Antigravity: embedded model list and reasoning levels
+
+Requires v4.0.50 or later.
+
+If you offer a single Gemini 4 model, you don't need `config`: set `model` to `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon` or `gemini-4-argon`, and CC Switch fills in the context window, output limit and reasoning levels, so users can switch levels right after importing.
+
+<details>
+<summary>Expand to import several models at once, or to set reasoning levels for other models</summary>
+
+`config` is Base64-encoded JSON, with the model list under `gateway`:
+
+```json
+{
+  "gateway": {
+    "models": ["gemini-4-neon", "gemini-4-carbon", "example-chat"],
+    "defaultModel": "gemini-4-neon",
+    "modelOptions": {
+      "example-chat": {
+        "displayName": "Example Chat",
+        "maxTokens": 200000,
+        "maxOutputTokens": 65536,
+        "effortVariants": ["low", "high", "max"],
+        "defaultEffort": "high"
+      }
+    }
+  }
+}
+```
+
+| Field | Description |
+|------|------|
+| `models` | List of model IDs. Once set, agy shows only these models and no longer fetches the list from your API |
+| `defaultModel` | Default model; the first in the list if omitted. The `model` URL parameter takes precedence |
+| `modelOptions.<model ID>` | Options for each model, all optional: `displayName`, `maxTokens` (context window), `maxOutputTokens` (output limit), `effortVariants` (reasoning levels), `defaultEffort` (default level), `supportsImages` (can read images) |
+
+- `effortVariants` accepts `low`, `medium`, `high`, `xhigh` and `max`. When connecting directly, only the four Gemini 4 models above can switch levels; other models need Routing or Aggregation mode.
+- For the four Gemini 4 models, options you leave out are filled in, and the ones you set are kept.
+- If the model ID doesn't contain `gemini`, `gpt` or `claude`, you must set `maxTokens`, or agy fails on every conversation. `maxTokens` must be at least twice `maxOutputTokens`.
+- The protocol comes from `apiFormat` only. Other settings in `gateway` (headers, certificates and so on) are not imported.
+- Links with invalid options (an unknown level, for example) are rejected.
+
+Earlier versions ignore `gateway` and import only the `model` URL parameter, so it's best to put the default model in `model` as well.
 
 </details>
 

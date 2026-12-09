@@ -271,3 +271,9 @@ export function buildOmoProfilePreview(
 
   return result;
 }
+
+export interface OmoNativeAgentModels {
+  agents: Record<string, unknown>;
+  categories: Record<string, unknown>;
+  path: string;
+}

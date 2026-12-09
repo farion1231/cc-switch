@@ -747,6 +747,25 @@ html[data-density="comfortable"] .auth-quota-refresh {
   }
 }
 
+/* 设置 → 应用配置：右侧浮动图标圆角矩形导航；窄容器下留出右侧内距避免遮挡卡片操作按钮 */
+.app-config-shell {
+  container-type: inline-size;
+}
+
+@container (max-width: 896px) {
+  .app-config-body {
+    padding-inline-end: 64px;
+  }
+}
+
+.app-config-dock-edge-top {
+  background: linear-gradient(to bottom, var(--bg-card) 55%, transparent);
+}
+
+.app-config-dock-edge-bottom {
+  background: linear-gradient(to top, var(--bg-card) 55%, transparent);
+}
+
 /*
  * Desktop app convention: UI text is not selectable by default. Dragging on
  * cards, labels or buttons should not paint a selection, and the WebView's

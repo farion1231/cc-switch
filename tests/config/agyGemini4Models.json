@@ -1,0 +1,44 @@
+{
+  "gemini-4-argon": {
+    "maxTokens": 1048576,
+    "maxOutputTokens": 32768,
+    "effortVariants": [
+      "low",
+      "medium",
+      "high"
+    ],
+    "supportsImages": true
+  },
+  "gemini-4-carbon": {
+    "maxTokens": 1048576,
+    "maxOutputTokens": 32768,
+    "effortVariants": [
+      "low",
+      "medium",
+      "high"
+    ],
+    "supportsImages": true
+  },
+  "gemini-4-hydrogen": {
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65536,
+    "effortVariants": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "supportsImages": true
+  },
+  "gemini-4-neon": {
+    "maxTokens": 1048576,
+    "maxOutputTokens": 65536,
+    "effortVariants": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "supportsImages": true
+  }
+}

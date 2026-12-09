@@ -43,7 +43,10 @@ pub(super) async fn update_node_gap(
 
 /// 执行升级前的检查：目标是 `latest`（`npm i -g <pkg>@latest` 与各家 self-update 的稳定通道）。
 pub(super) async fn ensure_update_node(tool: &str) -> Result<(), String> {
-    let Some(package) = tool_spec(tool).npm_package else {
+    let Some(package) = tool_spec(tool)
+        .npm_package
+        .filter(|_| !tool_is_self_contained(tool))
+    else {
         return Ok(());
     };
     let client = crate::proxy::http_client::get();

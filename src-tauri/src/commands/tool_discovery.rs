@@ -209,6 +209,40 @@ fn mcode_extra_search_paths(
     paths.into_iter().collect()
 }
 
+fn omo_receipt_launcher(home: &Path) -> Option<PathBuf> {
+    let bytes = std::fs::read(home.join(".omo/install.json")).ok()?;
+    let receipt: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let standalone = receipt.get("schema").and_then(serde_json::Value::as_u64) == Some(1)
+        && receipt.get("method").and_then(serde_json::Value::as_str) == Some("standalone");
+    let launcher = receipt
+        .get("binPath")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)?;
+    (standalone && launcher.is_absolute() && launcher.is_file())
+        .then(|| launcher.parent().map(Path::to_path_buf))
+        .flatten()
+}
+
+/// 命令行上的 `omo` 不一定属于 OmO Native 独立版：旧版 `oh-my-opencode` 插件也提供同名
+/// 入口，指向插件自己的 JS 启动脚本。只有官方独立安装器写出的原生二进制，或 `omo-ai`
+/// npm 包里的入口，才算 OmO Native CLI；否则会把插件误报成独立版，并拿独立版的发布号
+/// 提示一次跨产品的「升级」。
+fn tool_entry_is_owned(tool: &str, launcher: &Path, real: &Path) -> bool {
+    if tool != "omo-native" {
+        return true;
+    }
+    if super::tool_lifecycle_command::omo_npm_installation(launcher).is_some()
+        || super::tool_lifecycle_command::omo_standalone_receipt(launcher).is_some()
+    {
+        return true;
+    }
+    super::tool_lifecycle_command::is_native_executable(real)
+        && !real
+            .to_string_lossy()
+            .replace('\\', "/")
+            .contains("/node_modules/")
+}
+
 /// PATHEXT 里 `.CMD` 是否排在 `.EXE` 之前。未设置或两者都不在时按 Windows 默认
 /// （`.EXE` 在前）处理。
 #[cfg(any(target_os = "windows", test))]
@@ -528,6 +562,18 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         // prebuilt binary (`~/.local/bin`) and Homebrew are covered below.
         if !home.as_os_str().is_empty() {
             push_unique_path(&mut search_paths, home.join(".bun").join("bin"));
+        }
+    }
+    if tool == "omo-native" {
+        if !home.as_os_str().is_empty() {
+            for target in crate::omo_native_config::install_targets(&home) {
+                if let Some(dir) = target.parent() {
+                    push_unique_path(&mut search_paths, dir.to_path_buf());
+                }
+            }
+        }
+        if let Some(dir) = omo_receipt_launcher(&home) {
+            push_unique_path(&mut search_paths, dir);
         }
     }
     if tool == "pi" {
@@ -995,6 +1041,12 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &[std::path::PathBuf
             // 只认文件：与工具同名的目录不是安装，否则启动失败会被当成「装了跑不起来」
             if !tool_path.is_file() {
                 continue;
+            }
+            if tool == "omo-native" {
+                let real = std::fs::canonicalize(&tool_path).unwrap_or_else(|_| tool_path.clone());
+                if !tool_entry_is_owned(tool, &tool_path, &real) {
+                    continue;
+                }
             }
 
             #[cfg(target_os = "windows")]
@@ -1564,6 +1616,9 @@ pub(super) fn locate_tool_installations(
                 &mut path_default,
                 CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
             );
+            if !tool_entry_is_owned(tool, &tool_path, &real) {
+                continue;
+            }
             if !seen.insert(real.clone()) {
                 continue;
             }
@@ -1670,6 +1725,7 @@ pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation
     let mut locations: Vec<ToolInstallLocation> = Vec::with_capacity(located.len() + 1);
     if let Some(default) = path_default
         .filter(|path| path.is_file() && !located.iter().any(|install| &install.real == path))
+        .filter(|path| tool_entry_is_owned(tool, path, path))
     {
         // 默认入口是 canonicalize 过的真身，Windows 上带 `\\?\` 前缀，展示时去掉。
         #[cfg(target_os = "windows")]

@@ -77,6 +77,13 @@ fn grok_updater_uses_npm() -> bool {
 }
 
 fn plan_for_install(tool: &str, inst: &ToolInstallation) -> Result<ToolUninstallPlan, String> {
+    if tool == "omo-native" && inst.source.starts_with("desktop:") {
+        return Err(format!(
+            "{} at {} is the OmO Desktop app; uninstall it from Finder or its original disk image.",
+            tool_spec(tool).display_name,
+            inst.path
+        ));
+    }
     plan_and_removals(tool, inst).map(|(plan, _)| plan)
 }
 
@@ -86,7 +93,33 @@ fn plan_and_removals(
     inst: &ToolInstallation,
 ) -> Result<(ToolUninstallPlan, Vec<PathBuf>), String> {
     let mut removals = Vec::new();
-    let (command, native) = if let Some(command) = package_uninstall_command(tool, inst)? {
+    let standalone_removals = if tool == "omo-native" {
+        omo_standalone_removal_paths(Path::new(&inst.path))
+    } else {
+        None
+    };
+    let (command, native) = if let Some(paths) = standalone_removals {
+        removals = paths;
+        #[cfg(target_os = "windows")]
+        let command = format!(
+            "Remove-Item -LiteralPath {}",
+            removals
+                .iter()
+                .map(|path| format!("'{}'", path.to_string_lossy().replace('\'', "''")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        #[cfg(not(target_os = "windows"))]
+        let command = format!(
+            "rm -- {}",
+            removals
+                .iter()
+                .map(|path| quote(&path.to_string_lossy()))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        (command, true)
+    } else if let Some(command) = package_uninstall_command(tool, inst)? {
         (command, false)
     } else if known_native_install(tool, inst) {
         removals = native_removal_paths(tool, inst);
@@ -256,6 +289,21 @@ fn package_uninstall_command(
         // The official installer uses a uv venv, often without pip. Let the selected
         // CLI remove its own installation; omitting --full retains config and data.
         return Ok(Some(format!("{} uninstall --yes", quote(&inst.path))));
+    }
+    if tool == "omo-native" && inst.source == "bun" {
+        if omo_npm_installation(Path::new(&inst.path)).is_some() {
+            let bun = manager_next_to(&inst.path, "bun").ok_or_else(|| {
+                format!(
+                    "Cannot locate Bun beside the verified OmO Native package at {}.",
+                    inst.path
+                )
+            })?;
+            #[cfg(target_os = "windows")]
+            let command = format!("call {} remove -g omo-ai", quote(&bun));
+            #[cfg(not(target_os = "windows"))]
+            let command = format!("{} remove -g omo-ai", quote(&bun));
+            return Ok(Some(command));
+        }
     }
     Ok(node_package_uninstall_command(tool, inst))
 }
@@ -434,6 +482,9 @@ fn qoder_native_bin_dir(tool: &str, real: &Path) -> Option<PathBuf> {
 }
 
 fn known_native_install(tool: &str, inst: &ToolInstallation) -> bool {
+    if tool == "omo-native" {
+        return false;
+    }
     if inst.source != "system" {
         return false;
     }

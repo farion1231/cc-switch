@@ -1149,17 +1149,28 @@ pub fn workbuddy_running() -> bool {
         else {
             return false;
         };
-        String::from_utf8_lossy(&output.stdout).lines().any(|line| {
-            line.trim_start_matches('"')
-                .split('"')
-                .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case("WorkBuddy.exe"))
-        })
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(is_workbuddy_tasklist_row)
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         ps_lines().iter().any(|line| is_workbuddy_process(line))
     }
+}
+
+/// `tasklist /FO CSV` 的一行是不是 WorkBuddy 的进程：第一列是映像名。5.12.1 起主进程从
+/// `WorkBuddy.exe` 改名为 `WorkBuddy-app.exe`，两个都认。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_workbuddy_tasklist_row(row: &str) -> bool {
+    row.trim_start_matches('"')
+        .split('"')
+        .next()
+        .is_some_and(|name| {
+            ["WorkBuddy.exe", "WorkBuddy-app.exe"]
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known))
+        })
 }
 
 #[cfg(unix)]
