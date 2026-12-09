@@ -66,7 +66,6 @@
     "next": "Weiter",
     "done": "Loslegen",
     "apps": {
-      "vibe": "Mistral Vibe",
       "title": "App auswählen",
       "body": "Diese Seitenleiste zeigt die von CC Switch verwalteten Apps (Claude Code, Codex, Gemini CLI usw.). Wählen Sie eine App aus, um rechts ihre Anbieter zu sehen. Über „Apps“ unten können Sie Tools installieren oder festlegen, welche Apps hier angezeigt werden."
     },
@@ -1323,6 +1322,7 @@
     }
   },
   "apps": {
+    "vibe": "Mistral Vibe",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",

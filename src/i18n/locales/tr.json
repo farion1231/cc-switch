@@ -66,7 +66,6 @@
     "next": "İleri",
     "done": "Başla",
     "apps": {
-      "vibe": "Mistral Vibe",
       "title": "Bir uygulama seçin",
       "body": "Bu kenar çubuğu listesi CC Switch'in yönettiği uygulamaları gösterir (Claude Code, Codex, Gemini CLI ve daha fazlası). Sağda sağlayıcılarını görmek için birini seçin. Araç yüklemek veya hangi uygulamaların görüneceğini seçmek için alttaki “Uygulamalar”ı kullanın."
     },
@@ -1323,6 +1322,7 @@
     }
   },
   "apps": {
+    "vibe": "Mistral Vibe",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",

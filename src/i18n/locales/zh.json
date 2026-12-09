@@ -66,7 +66,6 @@
     "next": "下一步",
     "done": "开始使用",
     "apps": {
-      "vibe": "Mistral Vibe",
       "title": "选择应用",
       "body": "侧栏这一列是 CC Switch 管理的应用（Claude Code、Codex、Gemini CLI 等），点选后右侧就会显示它的供应商。想安装应用或调整侧栏显示哪些应用，可点底部的「应用」。"
     },
@@ -1323,6 +1322,7 @@
     }
   },
   "apps": {
+    "vibe": "Mistral Vibe",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",
