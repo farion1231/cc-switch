@@ -7504,11 +7504,18 @@ impl ProviderService {
 
         // Stack 名单里的先移出（和客户端文件同一个操作提交，key 留在登记簿里），成功了再删行。
         // 删行失败时它已经不在名单里，重新加入即可。
+        // Antigravity 这时已经拿着原生锁，也就是它的切换锁（不可重入），只能走持锁版（#10426）。
         if crate::mode::stack::is_member(&app_type, id)? {
-            futures::executor::block_on(crate::mode::controller::set_stack_member(
-                state, &app_type, id, false,
-            ))
-            .map_err(|error| AppError::Message(error.message))?;
+            let removed = if uses_native_lock(&app_type) {
+                futures::executor::block_on(crate::mode::controller::set_stack_member_holding_lock(
+                    state, &app_type, id, false,
+                ))
+            } else {
+                futures::executor::block_on(crate::mode::controller::set_stack_member(
+                    state, &app_type, id, false,
+                ))
+            };
+            removed.map_err(|error| AppError::Message(error.message))?;
         }
 
         state.db.delete_provider(&app_type, id)?;
