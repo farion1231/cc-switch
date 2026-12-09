@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import { describe, expect, it, vi } from "vitest";
 import { ProviderStatsTable } from "@/components/usage/ProviderStatsTable";
@@ -41,6 +41,49 @@ const speedCell = (row: HTMLElement) => row.children[row.children.length - 2];
 const firstTokenCell = (row: HTMLElement) => row.lastElementChild;
 
 describe("ProviderStatsTable", () => {
+  it("resets pagination for sorting and project scope changes", () => {
+    useProviderStatsMock.mockReturnValue({
+      isLoading: false,
+      data: Array.from({ length: 25 }, (_, i) =>
+        stat({
+          providerId: `p-${i}`,
+          providerName: `Provider ${i + 1}`,
+          requestCount: 100 - i,
+        }),
+      ),
+    });
+    const { rerender } = render(
+      <ProviderStatsTable
+        range={{ preset: "7d" }}
+        projectKeys={["first"]}
+        refreshIntervalMs={0}
+      />,
+    );
+    const first = () =>
+      screen.getAllByRole("row")[1].firstElementChild?.textContent;
+    fireEvent.click(screen.getByRole("button", { name: "usage.nextPage" }));
+    expect(first()).toBe("Provider 21");
+    fireEvent.click(
+      within(
+        screen.getByRole("columnheader", { name: "usage.requests" }),
+      ).getByRole("button", { name: "usage.requests" }),
+    );
+    expect(first()).toBe("Provider 25");
+    fireEvent.click(screen.getByRole("button", { name: "usage.nextPage" }));
+    expect(first()).toBe("Provider 5");
+    rerender(
+      <ProviderStatsTable
+        range={{ preset: "7d" }}
+        projectKeys={["second"]}
+        refreshIntervalMs={0}
+      />,
+    );
+    expect(first()).toBe("Provider 25");
+    expect(useProviderStatsMock.mock.calls.at(-1)?.[1].projectKeys).toEqual([
+      "second",
+    ]);
+  });
+
   it("computes speed as total output over total generation time", () => {
     expect(
       getStatsSpeed(
@@ -127,6 +170,64 @@ describe("ProviderStatsTable", () => {
     expect(speedCell(rows[0])).toHaveTextContent("92tok/s");
     expect(rows[1]).toHaveTextContent("Kimi For Coding");
     expect(speedCell(rows[1])).toHaveTextContent("—");
+  });
+
+  it("sorts by a clicked header like the model table, keeping — rows last", () => {
+    useProviderStatsMock.mockReturnValue({
+      isLoading: false,
+      data: [
+        stat({
+          providerId: "a",
+          providerName: "Kimi For Coding",
+          requestCount: 30,
+        }),
+        stat({
+          providerId: "b",
+          providerName: "DeepSeek",
+          requestCount: 2,
+          speedOutputTokens: 9_200,
+          speedGenerationMs: 100_000,
+        }),
+        stat({
+          providerId: "c",
+          providerName: "anyrouter",
+          requestCount: 9,
+          speedOutputTokens: 1_000,
+          speedGenerationMs: 100_000,
+        }),
+      ],
+    });
+
+    render(
+      <ProviderStatsTable range={{ preset: "7d" }} refreshIntervalMs={0} />,
+    );
+
+    const header = (label: string) =>
+      screen.getByRole("columnheader", { name: new RegExp(label) });
+    const click = (label: string) =>
+      fireEvent.click(
+        within(header(label)).getByRole("button", { name: label }),
+      );
+    const order = () =>
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.firstElementChild?.textContent);
+
+    expect(header("usage.requests")).toHaveAttribute("aria-sort", "descending");
+    expect(order()).toEqual(["Kimi For Coding", "anyrouter", "DeepSeek"]);
+
+    click("usage.speed");
+    expect(order()).toEqual(["DeepSeek", "anyrouter", "Kimi For Coding"]);
+    click("usage.speed");
+    expect(order()).toEqual(["anyrouter", "DeepSeek", "Kimi For Coding"]);
+    expect(header("usage.speed")).toHaveAttribute("aria-sort", "ascending");
+
+    // 名称不分大小写
+    click("usage.provider");
+    expect(order()).toEqual(["anyrouter", "DeepSeek", "Kimi For Coding"]);
+    click("usage.provider");
+    expect(order()).toEqual(["Kimi For Coding", "DeepSeek", "anyrouter"]);
   });
 
   it("shows the cache hit rate from summed counts, or — without cacheable input", () => {

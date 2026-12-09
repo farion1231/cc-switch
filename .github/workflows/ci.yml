@@ -32,6 +32,8 @@ jobs:
       backend: ${{ steps.scope.outputs.backend }}
       wsl: ${{ steps.scope.outputs.wsl }}
       macos_full: ${{ steps.scope.outputs.macos_full }}
+      macos_clippy: ${{ steps.scope.outputs.macos_clippy }}
+      macos_integration: ${{ steps.scope.outputs.macos_integration }}
       readme: ${{ steps.filter.outputs.readme || 'false' }}
       frontend_contracts: ${{ steps.filter.outputs.frontend_contracts || 'false' }}
     steps:
@@ -74,6 +76,7 @@ jobs:
               - "rust-toolchain.toml"
               - ".github/workflows/ci.yml"
             wsl:
+              - "src-tauri/src/commands/tool_process.rs"
               - "src-tauri/src/config.rs"
               - "src-tauri/src/error.rs"
               - "src-tauri/src/hermes_config.rs"
@@ -85,9 +88,11 @@ jobs:
               - "src-tauri/build.rs"
               - "rust-toolchain.toml"
               - ".github/workflows/ci.yml"
-            # 命中 macOS 专属实现、集成测试或构建/依赖变更时，PR 自动升级为 macOS 全量 Clippy + nextest；
+            # 命中 macOS 专属实现、集成测试或构建/依赖变更时，PR 自动升级为 macOS 单元测试（--lib）；
             # 同时下面还会扫描 PR diff 中新增/修改的 target_os = "macos" / objc2，兜底新文件。
-            # 未命中时，普通 PR 在 macOS 上仅跑 cargo check --all-targets 守住编译，main/定时/手动或打 full-ci/test:macos 标签时跑全量。
+            # 集成测试（tests/integration）仅在命中 macos_integration、打 full-ci 或 push/定时/手动时在 macOS 补跑；
+            # macOS Clippy 仅在 push/定时/手动或打 full-ci 时运行（Linux/Windows PR 已全量运行 clippy --all-targets）。
+            # 未命中时，普通 PR 在 macOS 上仅跑 cargo check --all-targets 守住编译。
             macos_full:
               - "src-tauri/src/agy_config.rs"
               - "src-tauri/src/auto_launch.rs"
@@ -98,6 +103,7 @@ jobs:
               - "src-tauri/src/commands/tool_*.rs"
               - "src-tauri/src/commands/tool_discovery/**"
               - "src-tauri/src/commands/workbuddy_account.rs"
+              - "src-tauri/src/desktop_app.rs"
               - "src-tauri/src/host_open.rs"
               - "src-tauri/src/lib.rs"
               - "src-tauri/src/lightweight.rs"
@@ -119,6 +125,13 @@ jobs:
               - "src-tauri/Cargo.lock"
               - "src-tauri/build.rs"
               - "rust-toolchain.toml"
+              - ".github/workflows/ci.yml"
+            # PR 改动集成测试、测试夹具或 CI/nextest 配置时，在 macOS 上补跑 tests/integration；
+            # 其余 macOS PR 只跑 --lib 单元测试（避免重复编第二遍 52 万行 rlib），Linux/Windows PR 与 push: main 仍全量跑集成测试。
+            macos_integration:
+              - "src-tauri/tests/**"
+              - "tests/fixtures/**"
+              - "src-tauri/.config/nextest.toml"
               - ".github/workflows/ci.yml"
 
       # 实时拉取 PR 标签与 diff 中的 macOS 条件编译痕迹：
@@ -175,6 +188,8 @@ jobs:
           const scope = {
             backend: matches('backend') || macos || windows,
             macos_full: nonPr || matches('macos_full') || macos || process.env.PATCH_TOUCHES_MACOS === 'true',
+            macos_clippy: nonPr || full,
+            macos_integration: nonPr || full || matches('macos_integration'),
             wsl: nonPr || matches('wsl') || windows,
           };
           fs.appendFileSync(process.env.GITHUB_OUTPUT,
@@ -362,9 +377,13 @@ jobs:
         env:
           RUNNER_OS: ${{ runner.os }}
           MACOS_FULL: ${{ needs.changes.outputs.macos_full }}
+          MACOS_CLIPPY: ${{ needs.changes.outputs.macos_clippy }}
+          MACOS_INTEGRATION: ${{ needs.changes.outputs.macos_integration }}
         run: |
           run_clippy=false
           run_tests=false
+          run_lib_tests=false
+          run_integration_tests=false
           run_check_only=false
 
           if [ "$RUNNER_OS" = "Linux" ] || [ "$RUNNER_OS" = "Windows" ]; then
@@ -372,8 +391,9 @@ jobs:
             run_tests=true
           elif [ "$RUNNER_OS" = "macOS" ]; then
             if [ "$MACOS_FULL" = "true" ]; then
-              run_clippy=true
-              run_tests=true
+              run_clippy="$MACOS_CLIPPY"
+              run_lib_tests=true
+              run_integration_tests="$MACOS_INTEGRATION"
             else
               run_check_only=true
             fi
@@ -382,9 +402,11 @@ jobs:
           {
             echo "run_clippy=$run_clippy"
             echo "run_tests=$run_tests"
+            echo "run_lib_tests=$run_lib_tests"
+            echo "run_integration_tests=$run_integration_tests"
             echo "run_check_only=$run_check_only"
           } >> "$GITHUB_OUTPUT"
-          echo "Backend check scope ($RUNNER_OS): clippy=$run_clippy tests=$run_tests check_only=$run_check_only"
+          echo "Backend check scope ($RUNNER_OS): clippy=$run_clippy tests=$run_tests lib_tests=$run_lib_tests integration_tests=$run_integration_tests check_only=$run_check_only"
 
       - name: Checkout
         uses: actions/checkout@v6
@@ -446,7 +468,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-nextest
-        if: steps.scope.outputs.run_tests == 'true'
+        if: steps.scope.outputs.run_tests == 'true' || steps.scope.outputs.run_lib_tests == 'true'
         uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
         with:
           tool: cargo-nextest
@@ -464,18 +486,29 @@ jobs:
         if: steps.scope.outputs.run_check_only == 'true'
         run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
 
-      # macOS runner 仅 3 vCPU / 7 GB RAM；先单独编 --lib 测试二进制再跑全量，
-      # 避免 cc_switch_lib (rlib) 与 cc_switch_lib (--test) 两个 ~400k LOC rustc 进程并发争抢内存触发 swap，
-      # 同时在冷缓存时仍保留外部依赖的并发编译能力。
-      - name: Prebuild lib tests on macOS (avoid 7 GB RAM swap)
-        if: runner.os == 'macOS' && steps.scope.outputs.run_tests == 'true'
-        run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci --lib --no-run
-
       # 每个测试一个进程，单测超时见 src-tauri/.config/nextest.toml。doctest 目前只有两个
       # ignored，nextest 不跑 doctest 也不漏。
       - name: Run tests
         if: steps.scope.outputs.run_tests == 'true'
         run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci
+
+      # macOS runner 仅 3 vCPU / 7 GB RAM：
+      # 1. 开启 CARGO_INCREMENTAL=1（Cargo 自动将 dev/test codegen-units 从 16 放开到 256），
+      #    在实测 macos-15 暖依赖缓存下冷编 --lib 从 4m24s 降至 3m42s 且 vm.swapusage=0；
+      # 2. 按 --lib 与 --test '*' 两段拆分执行，取代旧的 Prebuild --lib --no-run + 全量 nextest，
+      #    既严格串行化 cc_switch_lib (--test) 与 cc_switch_lib (rlib) 防 7 GB swap，
+      #    又消除 --no-run 后二次调用触发的重复编译，并让常规 macOS PR 跳过重复的 rlib + 集成测试编译。
+      - name: Run macOS lib tests
+        if: steps.scope.outputs.run_lib_tests == 'true'
+        env:
+          CARGO_INCREMENTAL: 1
+        run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci --lib
+
+      - name: Run macOS integration tests
+        if: steps.scope.outputs.run_integration_tests == 'true'
+        env:
+          CARGO_INCREMENTAL: 1
+        run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci --test '*'
 
       # WSL2 契约测试并入 Windows backend，直接复用 nextest 刚编好的 cc_switch_lib 测试二进制，
       # PR 命中 wsl 路径或 full-ci/test:windows 标签时触发，push/定时/手动必跑。
@@ -551,6 +584,19 @@ jobs:
           $testList = & $env:CC_SWITCH_TEST_EXE --list --ignored
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($testList -notcontains "${testName}: test") { throw "Hermes WSL test not discovered" }
+          & $env:CC_SWITCH_TEST_EXE $testName --ignored --exact --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run tool CLIs inside WSL2
+        if: runner.os == 'Windows' && needs.changes.outputs.wsl == 'true'
+        env:
+          CC_SWITCH_WSL_DISTRO: Ubuntu-24.04
+        shell: pwsh
+        run: |
+          $testName = "commands::misc::tool_process::tests::wsl2_runs_tool_through_login_shell"
+          $testList = & $env:CC_SWITCH_TEST_EXE --list --ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($testList -notcontains "${testName}: test") { throw "Tool CLI WSL test not discovered" }
           & $env:CC_SWITCH_TEST_EXE $testName --ignored --exact --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

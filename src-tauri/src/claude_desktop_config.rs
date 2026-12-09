@@ -1669,6 +1669,79 @@ fn pick_windows_claude_dir(local_app_data: &Path, threep: bool) -> Option<PathBu
     candidates.into_iter().next()
 }
 
+/// 桌面版「Code」用的 Claude Code，由桌面版自己下载、更新、删旧版，没有时为 `None`。
+/// 每次现找、不缓存：桌面版更新后旧的版本目录会被删掉。
+#[cfg(windows)]
+pub(crate) fn bundled_claude_code_cli() -> Option<PathBuf> {
+    let local_app_data = windows_local_app_data_dir();
+    let mut data_dirs = Vec::new();
+    // 设置里覆盖的是配置目录，CLI 仍可能在默认位置，两处都找
+    for paths in [
+        current_platform_paths().ok(),
+        Some(windows_paths_from_local_app_data(&local_app_data)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for config in [&paths.threep_config_path, &paths.normal_config_path] {
+            data_dirs.extend(config.parent().map(Path::to_path_buf));
+        }
+    }
+    // 标准模式的数据目录在 Roaming；MSIX 安装包可能把它们重定向到包目录里
+    if let Some(app_data) = std::env::var_os("APPDATA") {
+        data_dirs.push(PathBuf::from(app_data).join("Claude"));
+    }
+    let package_cache = local_app_data.join(r"Packages\Claude_pzs8sxrjxfjjc\LocalCache");
+    for dir in [r"Local\Claude-3p", r"Roaming\Claude-3p", r"Roaming\Claude"] {
+        data_dirs.push(package_cache.join(dir));
+    }
+    newest_claude_code_in(&data_dirs)
+}
+
+/// 各数据目录的 `claude-code\<版本>\<哈希>\claude.exe`（较早的桌面版没有哈希这层）里版本号
+/// 最大的一个，同版本取最近修改的。名字不是纯版本号的目录（如 `2.1.260.bak`）不算。
+#[cfg(any(windows, test))]
+fn newest_claude_code_in(data_dirs: &[PathBuf]) -> Option<PathBuf> {
+    fn subdirs(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect()
+    }
+
+    let mut found = Vec::new();
+    for version_dir in data_dirs
+        .iter()
+        .flat_map(|dir| subdirs(&dir.join("claude-code")))
+    {
+        let Some(version) = version_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| {
+                name.split('.')
+                    .map(|part| part.parse::<u64>().ok())
+                    .collect::<Option<Vec<_>>>()
+            })
+        else {
+            continue;
+        };
+        let nested = subdirs(&version_dir);
+        for dir in std::iter::once(version_dir).chain(nested) {
+            let exe = dir.join("claude.exe");
+            if let Some(modified) = std::fs::metadata(&exe)
+                .ok()
+                .filter(std::fs::Metadata::is_file)
+                .and_then(|metadata| metadata.modified().ok())
+            {
+                found.push((version.clone(), modified, exe));
+            }
+        }
+    }
+    found.into_iter().max().map(|(_, _, exe)| exe)
+}
+
 #[cfg(any(target_os = "macos", windows, target_os = "linux", test))]
 fn paths_from_dirs(normal_dir: PathBuf, threep_dir: PathBuf) -> ClaudeDesktopPaths {
     let config_library_path = threep_dir.join(CONFIG_LIBRARY_DIR);
@@ -2026,6 +2099,34 @@ mod tests {
 
         fs::create_dir_all(&bundles[1]).unwrap();
         assert!(detect_installed(&paths, Some(&bundles)));
+    }
+
+    #[test]
+    fn newest_claude_code_picks_the_highest_version_across_layouts() {
+        let temp = TempDir::new().expect("tempdir");
+        let threep = temp.path().join("Claude-3p");
+        let normal = temp.path().join("Claude");
+        let data_dirs = [threep.clone(), normal.clone()];
+        assert_eq!(newest_claude_code_in(&data_dirs), None);
+
+        let add = |data_dir: &Path, dir: &str| {
+            let dir = data_dir.join("claude-code").join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            let exe = dir.join("claude.exe");
+            fs::write(&exe, "").unwrap();
+            exe
+        };
+        let newest = add(&threep, "2.1.330/9424831ad51c");
+        // 后写入但更旧的版本（按字符串比 2.1.99 更大）、没有哈希层的旧布局、改名留下的备份
+        add(&threep, "2.1.99/0a1b2c3d4e5f");
+        add(&normal, "2.1.284");
+        add(&normal, "2.1.400.bak");
+        // 下载失败留下的空版本目录
+        fs::create_dir_all(threep.join("claude-code").join("2.1.331")).unwrap();
+        assert_eq!(newest_claude_code_in(&data_dirs), Some(newest));
+
+        let newer = add(&normal, "2.1.332");
+        assert_eq!(newest_claude_code_in(&data_dirs), Some(newer));
     }
 
     #[test]

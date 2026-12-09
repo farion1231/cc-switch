@@ -289,12 +289,17 @@ export type CodexApiFormat = "openai_responses" | "openai_chat" | "anthropic";
 
 export type CodexCopilotApiFormat = "auto" | "openai_responses" | "openai_chat";
 
+// Codex 用工具的方式（目录行的 `tool_mode`）：直接调用每个工具，或只给一个 exec 工具、
+// 由模型写代码调用其余工具。不选就跟随生成目录的默认值。
+export type CodexToolMode = "direct" | "code_mode_only";
+
 export interface CodexCatalogModel {
   model: string;
   displayName?: string;
   contextWindow?: string | number;
   fast?: boolean;
   lite?: boolean;
+  toolMode?: CodexToolMode;
   // Hidden provider capability metadata for the generated model catalog.
   // supportsParallelToolCalls is native-profile-only; inputModalities wins over
   // automatic text-only model detection for every profile.
@@ -589,7 +594,7 @@ export interface Settings {
 
   // ===== 终端设置 =====
   // 首选终端应用（可选，默认使用系统默认终端）
-  // macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "wezterm" | "kaku"
+  // macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "oxideterm" | "wezterm" | "kaku"
   // Windows: "cmd" | "powershell" | "wt"
   // Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty" | "ptyxis" | "kgx" | "terminator" | "wezterm" | "foot"
   preferredTerminal?: string;

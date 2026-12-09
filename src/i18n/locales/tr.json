@@ -305,7 +305,7 @@
         "maxOutputTokens": "Azami çıktı",
         "limitsHelp": "agy yalnızca Gemini, GPT ve Claude modellerinin bağlam penceresini bilir. Diğer modeller (DeepSeek, Kimi veya Qwen gibi) bir bağlam penceresi ister, yoksa her agy turu hata verir; yalnızca bağlam penceresiyle 4096 çıktı token'ı alırlar. Çıktı sınırını bağlam penceresiyle birlikte, en az iki katı büyüklükte ayarlayın. Listeden model seçince değerler models.dev'den doldurulur.",
         "effortVariants": "Muhakeme Seviyeleri",
-        "effortVariantsHelp": "Seçtiğiniz seviyeler, agy'nin model menüsünde geçiş yapabileceğiniz muhakeme seçenekleri olur. Yalnızca Yönlendirme veya Birleştirme modunda etkilidir, doğrudan bağlantıda henüz etkili değildir. Listeden model seçince otomatik doldurulur.",
+        "effortVariantsHelp": "Seçtiğiniz seviyeler, agy'nin model menüsünde geçiş yapabileceğiniz muhakeme seçenekleri olur. Yönlendirme ve Birleştirme modlarında etkilidir. Doğrudan bağlantıda yalnızca Gemini 4 (Argon, Carbon, Hydrogen, Neon) için geçerlidir: xhigh yalnızca yerel Gemini protokolünde Hydrogen ve Neon için kullanılabilir, max kullanılamaz. Listeden model seçince otomatik doldurulur.",
         "imageInput": "Görüntü girişini destekler",
         "imageInputHelp": "agy yalnızca kimliğinde gemini, claude veya gpt geçen modellerin görüntü okumasına izin verir; diğer modeller \"not supported by the current model\" hatası verir. Üst akış modeli görüntü görebiliyorsa bunu açın. Listeden model seçtiğinizde models.dev'e göre otomatik açılır.",
         "imageInputGenaiOnly": "OpenAI uyumlu protokolde agy görüntüleri üst akışa göndermez; bu anahtar yalnızca Gemini yerel protokolünde çalışır.",
@@ -1023,7 +1023,7 @@
     "codexAuth": "Codex Uygulama Geliştirmeleri",
     "codexQuotaProtection": {
       "title": "Resmî kota koruması",
-      "help": "Kullanım eşiklerinden birine ulaşıldığında yeni resmî istekleri durdurur; üçüncü taraf modeller kullanılabilir kalır. Yalnızca CC Switch yerel yönlendirmesinden geçen Codex resmî isteklerini kapsar. Kullanım, resmî yanıtların zaten taşıdığı kota bilgisinden okunur; normal kullanımda ek istek gönderilmez. Yalnızca ilk istekte veya yaklaşık 5 dakikalık boşta kalmanın ardından ayrı bir kota sorgusu yapılır. Kullanım belirlenemezse (ağ sorunu, oturumun süresinin dolması vb.) istekler engellenmez, normal şekilde geçer. Önceden kabul edilmiş istekler ve diğer uygulamalar kullanımı eşiğin üzerine çıkarabilir; duraklatma sırasında normal kotanın tükenmesi Luna Reserve'i etkinleştirmez.",
+      "help": "Kullanım eşiklerinden birine ulaşıldığında yeni resmî istekleri durdurur; üçüncü taraf modeller kullanılabilir kalır. Yalnızca CC Switch yerel yönlendirmesinden geçen Codex resmî isteklerini kapsar. Kullanım, resmî yanıtların zaten taşıdığı kota bilgisinden okunur; normal kullanımda ek istek gönderilmez. Yalnızca ilk istekte veya yaklaşık 5 dakikalık boşta kalmanın ardından ayrı bir kota sorgusu yapılır. Sorgu başarısız olursa (örneğin ağ sorunu nedeniyle) ve bilinen son kullanım zaten bir eşiğe ulaşmışsa, istekler pencere sıfırlanana veya sorgu yeniden başarılı olana kadar duraklatılmış kalır; bilinen kullanım yoksa veya oturumun süresi dolmuşsa istekler normal şekilde geçer. Önceden kabul edilmiş istekler ve diğer uygulamalar kullanımı eşiğin üzerine çıkarabilir; duraklatma sırasında normal kotanın tükenmesi Luna Reserve'i etkinleştirmez.",
       "thresholds": "Resmî istekler için kullanım eşikleri",
       "fiveHour": "5 saatlik kullanım (%)",
       "weekly": "Haftalık kullanım (%)",
@@ -1074,6 +1074,7 @@
           "kitty": "Kitty",
           "ghostty": "Ghostty",
           "otty": "Otty",
+          "oxideterm": "OxideTerm",
           "wezterm": "WezTerm",
           "kaku": "kaku",
           "warp": "Warp"
@@ -1265,7 +1266,11 @@
       "about": "Hakkında"
     },
     "appConfig": {
-      "configDir": "Yapılandırma dizini"
+      "configDir": "Yapılandırma dizini",
+      "quickJump": "Hızlı geçiş",
+      "unsavedChanges": "Kaydedilmemiş değişiklikler",
+      "scrollUp": "Uygulama listesini yukarı kaydır",
+      "scrollDown": "Uygulama listesini aşağı kaydır"
     },
     "routing": {
       "service": "Hizmet"
@@ -2295,6 +2300,11 @@
     "tierDefaultOff": "Varsayılan (kapalı)",
     "tierEnabled": "Açık",
     "tierDisabled": "Kapalı",
+    "catalogToolModeLabel": "Araç modu",
+    "catalogToolModeHint": "MCP araçları yukarı akışın sınırını aşıyorsa Code Mode'u seçin: yalnızca birkaç araç gönderilir, geri kalanları model kod yazarak çağırır. Yukarı akış özel araçları desteklemiyorsa Doğrudan'ı seçin.",
+    "toolModeDefault": "Varsayılan",
+    "toolModeDirect": "Doğrudan",
+    "toolModeCode": "Code Mode",
     "modelListHint": "Değişikliklerden sonra Codex uygulamasını yeniden başlatın.",
     "modelListDefaultHelp": "Bu modeller Codex'nin /model menüsünde görünür; ilk satır varsayılan modeldir. Adını resmi bir GPT modelinden alan satırlar resmi girişi kullanır, dolayısıyla görünen adları, pencereleri ve akıl yürütme düzeyleri göz ardı edilir.",
     "addCatalogModel": "Manuel olarak ekle",
@@ -4592,7 +4602,7 @@
       "copilot": "npm ile kurulur"
     },
     "workbuddyHelp": "WorkBuddy bir masaüstü uygulamasıdır; buradan kurulamaz veya yükseltilemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.workbuddy/models.json) üzerinden bağlanır.",
-    "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır.",
+    "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır; bu girişi yukarıdaki Antigravity CLI satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır."
   },
   "appPage": {
@@ -4662,7 +4672,9 @@
       "officialLoginPaused": "Codex resmî girişi duraklatıldı",
       "officialLoginPausedBody": "Resmî modeller kullanılamaz ve Codex kenar çubuğundaki Projeler altında bulunan mevcut oturumlarınız şimdilik gizlenir. Resmî kota geri geldiğinde “Resmî girişi sürdür” düğmesine tıklayın, ardından Codex'ten tamamen çıkıp yeniden açın.",
       "resumeOfficialLogin": "Resmî girişi sürdür",
-      "attachFailed": "{{mode}} önceki başlangıçta yeniden bağlanamadığı için {{app}} doğrudan bağlantıya döndü."
+      "attachFailed": "{{mode}} önceki başlangıçta yeniden bağlanamadığı için {{app}} doğrudan bağlantıya döndü.",
+      "agyAdminGateway": "Sistem genelindeki bir Antigravity yapılandırması, CC Switch ayarlarını geçersiz kılıyor.",
+      "agyAdminGatewayBody": "{{path}} dosyasında bir ağ geçidi etkin. Antigravity öncelikle bu dosyadaki URL, anahtar, model ve diğer ayarları kullanır; bu nedenle burada sağlayıcı değiştirmek veya Google girişine dönmek etkili olmayabilir. CC Switch bu dosyayı değiştirmez. Dosyayı şirketiniz dağıttıysa yöneticinize başvurun. Kendiniz eklediyseniz dosyayı yeniden adlandırın veya silin (yönetici yetkisi gerekir), ardından Antigravity'yi yeniden başlatın."
     },
     "toast": {
       "enteredRoute": "{{app}} artık yönlendirme yapıyor → {{provider}}.",
@@ -5372,7 +5384,7 @@
       "copilotHelp": "Claude Code, Claude Desktop ve Codex'deki GitHub Copilot ön ayarları ve Copilot CLI'nin resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "chatgptHelp": "Claude Code ve Claude Desktop'deki ChatGPT ön ayarları ve Codex'nin resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
       "xaiHelp": "Claude Code, Claude Desktop ve Codex'deki xAI ön ayarları ve Grok Build'in resmi oturum açma bağlaması tarafından kullanılır. Seçilmiş bir hesaba sahip olmayan sağlayıcılar Varsayılan hesabı kullanır.",
-      "agyHelp": "Antigravity Desktop ve CLI (agy) için ortak resmî oturum açma. Aynı anda yalnızca bir hesap oturum açabilir. Değiştir, seçilen hesabı yazar ve masaüstü uygulaması durumunu temizler; Antigravity yeniden açıldığında geçerli olur. Hesap ekle, tarayıcınızda yetkilendirmeniz için agy üzerinden bir oturum açma bağlantısı alır (eski agy sürümleri bir terminal açar; agy yüklü değilse ama masaüstü uygulaması varsa, orada oturum açmanız için masaüstü uygulaması açılır). Kota yalnızca elle yenilendiğinde agy'nin kendi /usage komutuyla sorgulanır; diğer hesaplar önbellekteki son kotayı gösterir.",
+      "agyHelp": "Antigravity Desktop ve CLI (agy) için ortak resmî oturum açma. Aynı anda yalnızca bir hesap oturum açabilir. Değiştir, seçilen hesabı yazar ve masaüstü uygulaması durumunu temizler; Antigravity yeniden açıldığında geçerli olur. Hesap ekle, tarayıcınızda yetkilendirmeniz için agy üzerinden bir oturum açma bağlantısı alır (eski agy sürümleri bir terminal açar; agy yüklü değilse ama masaüstü uygulaması varsa, orada oturum açmanız için masaüstü uygulaması açılır). Kota agy'nin kendi /usage komutuyla sorgulanır, bu yüzden yalnızca şu anda oturum açmış hesap kontrol edilebilir; diğer hesaplar önbellekteki son kotayı gösterir.",
       "codebuddyHelp": "CodeBuddy'un resmi oturumu (Çin ve uluslararası siteler). Hesap değiştirmek için hesabın … menüsünden \"CodeBuddy için bu hesaba geç\" seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı \"CodeBuddy Resmi Oturum\" kartını ekleyin. \"Hesap ekle\" codebuddy'yi bir terminalde açar ve bitince hesabı buraya ekler; CodeBuddy zaten oturum açmışsa oturum geçici olarak kapatılır, vazgeçerseniz geri yüklenebilir. Belirteçleri CodeBuddy kendisi yeniler.",
       "claudeHelpTerminal": "Official Claude Code subscription accounts (Pro / Max / Team). The Claude config folder is overridden in Settings, so switching cards doesn't change Claude Code's sign-in. Pick an account on an official card and use Open Terminal on the card.",
       "claudeHelpWsl": "Official Claude Code subscription accounts (Pro / Max / Team). Not supported yet while the Claude config folder is in WSL.",

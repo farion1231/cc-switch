@@ -57,7 +57,7 @@ fn is_executable_file(path: &std::path::Path) -> bool {
 
 /// 获取用户默认 shell 的完整路径；异常或被污染的 SHELL 回退到平台默认值。
 #[cfg_attr(windows, allow(dead_code))]
-fn get_user_shell() -> String {
+pub(crate) fn get_user_shell() -> String {
     std::env::var("SHELL")
         .ok()
         .filter(|shell| valid_user_shell_path(shell))
@@ -86,7 +86,12 @@ fn build_exec_line(shell: &str, cwd: Option<&Path>) -> String {
 
 /// 构建 provider 命令行：通过用户 shell 的交互模式执行，确保 GUI 启动的终端也加载用户 PATH。
 #[cfg_attr(windows, allow(dead_code))]
-fn build_provider_command_line(shell: &str, launch_command: &str, cwd: Option<&Path>) -> String {
+fn build_provider_command_line(
+    shell: &str,
+    flag: &'static str,
+    launch_command: &str,
+    cwd: Option<&Path>,
+) -> String {
     let mut command = cwd
         .map(|dir| {
             format!(
@@ -106,16 +111,65 @@ fn build_provider_command_line(shell: &str, launch_command: &str, cwd: Option<&P
     format!(
         "{} {} {}",
         shell_single_quote(shell),
-        provider_command_flag_for_shell(shell),
+        flag,
         shell_single_quote(&command)
     )
 }
 
+/// 选择 bash 的启动参数：优先加载用户终端会读的配置。
+///
+/// macOS 终端默认启动登录 shell，先看登录文件；Linux 终端默认启动非登录交互
+/// shell，先看 `.bashrc`。首选文件不存在时回退到另一类。两类都不存在时用平台
+/// 默认（macOS `-lic`，其它 `-ic`）。
 #[cfg_attr(windows, allow(dead_code))]
-fn provider_command_flag_for_shell(shell: &str) -> &'static str {
+fn bash_provider_flag(home: Option<&Path>, is_macos: bool) -> &'static str {
+    let Some(home) = home else {
+        return if is_macos { "-lic" } else { "-ic" };
+    };
+    let login_file = [".bash_profile", ".bash_login", ".profile"]
+        .iter()
+        .any(|name| home.join(name).is_file());
+    let bashrc = home.join(".bashrc").is_file();
+    if is_macos {
+        if login_file {
+            "-lic"
+        } else if bashrc {
+            "-ic"
+        } else {
+            "-lic"
+        }
+    } else if bashrc {
+        "-ic"
+    } else if login_file {
+        "-lic"
+    } else {
+        "-ic"
+    }
+}
+
+/// 选择用户 shell 的启动参数。bash 会读取 `$HOME` 下的配置文件；这里的主目录
+/// 探测只用于 `is_file` 判断，不写入启动脚本。
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn provider_command_flag_for_shell(shell: &str) -> &'static str {
+    provider_command_flag_for_shell_with_home(
+        shell,
+        dirs::home_dir().as_deref(),
+        cfg!(target_os = "macos"),
+    )
+}
+
+/// 和 [`provider_command_flag_for_shell`] 相同，但主目录与平台由调用方给出。
+/// 测试用它避免依赖运行测试的机器。
+#[cfg_attr(windows, allow(dead_code))]
+fn provider_command_flag_for_shell_with_home(
+    shell: &str,
+    home: Option<&Path>,
+    is_macos: bool,
+) -> &'static str {
     match shell.rsplit('/').next().unwrap_or(shell) {
         "dash" | "sh" => "-c",
         "zsh" => "-lic",
+        "bash" => bash_provider_flag(home, is_macos),
         _ => "-ic",
     }
 }
@@ -196,14 +250,8 @@ pub async fn open_provider_terminal(
 
     let mut launch = match app_type {
         AppType::Agy => {
-            if !(cfg!(target_os = "linux") && agyUseCurrentLogin == Some(true)) {
-                crate::services::provider::agy_direct::switch_to_bound_account(
-                    &agy_accounts.0,
-                    provider,
-                )
-                .await?;
-            }
-            agy_terminal_launch(provider)?
+            let keep_login = cfg!(target_os = "linux") && agyUseCurrentLogin == Some(true);
+            agy_launch_with_login(&agy_accounts.0, provider, keep_login).await?
         }
         AppType::Copilot => {
             let account = copilot_bound_account(&copilot_auth, provider).await?;
@@ -730,6 +778,20 @@ fn agy_terminal_launch(provider: &crate::provider::Provider) -> Result<ProviderL
     })
 }
 
+/// 「打开终端」用：先生成启动参数，再把 agy 的全局登录换成卡上绑定的账号。网关在用时
+/// 前一步就报错，登录保持原样。`keep_login` 为真时不换登录。
+async fn agy_launch_with_login(
+    accounts: &crate::services::agy_account::AgyAccountManager,
+    provider: &crate::provider::Provider,
+    keep_login: bool,
+) -> Result<ProviderLaunch, String> {
+    let launch = agy_terminal_launch(provider)?;
+    if !keep_login {
+        crate::services::provider::agy_direct::switch_to_bound_account(accounts, provider).await?;
+    }
+    Ok(launch)
+}
+
 /// 把设置里的全局代理交给终端里启动的这一个客户端（#10119）。
 ///
 /// 全局代理只作用于 CC Switch 进程内的请求；终端里的 CLI 只认 `HTTPS_PROXY` 这类变量、
@@ -927,8 +989,9 @@ const AGY_DIR_BATCH_VAR: &str = "CC_SWITCH_AGY_DIR";
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const AGY_MODEL_BATCH_VAR: &str = "CC_SWITCH_AGY_MODEL";
 
-/// macOS / Linux 的启动脚本里，环境变量先以这个前缀的名字读进来，再由 `env` 改名交给
-/// 程序：用户 shell 的 rc 文件在中间执行，直接用原名会被 rc 里的 export 覆盖。
+/// macOS / Linux 的启动脚本里，环境变量先以这个前缀的名字读进来。POSIX shell 再把
+/// 值复制到未导出的临时变量，程序名用赋值前缀拿到原值；fish 仍用 `env`。rc 文件在
+/// 中间执行，直接用原名会被 rc 里的 export 覆盖。
 #[cfg_attr(windows, allow(dead_code))]
 const LAUNCH_ENV_PREFIX: &str = "CC_SWITCH_LAUNCH_ENV_";
 
@@ -1024,8 +1087,15 @@ fn shell_word(value: &str) -> String {
     }
 }
 
-/// 交给用户 shell 执行的启动命令。有环境变量时经 `env` 设置或清除，值从启动脚本读进来的
-/// `CC_SWITCH_LAUNCH_ENV_<n>` 取，不出现在命令行里。
+/// 交给用户 shell 执行的启动命令。
+///
+/// POSIX shell 用赋值前缀传环境变量。程序名仍在命令位，alias 与 function 才会展开。
+/// 值从启动脚本读进来的 `CC_SWITCH_LAUNCH_ENV_<n>` 取，不出现在命令行里。命令前先
+/// `set +a`，防止 rc 打开 allexport 后把搬运变量导出给程序。读完立即清掉中转变量。
+/// fish 不支持这种前缀，保留 `env`。
+///
+/// 已知限制：rc 把目标变量设为 readonly 时 `unset` 会失败。zsh 会中止整条命令，
+/// bash 在 `set -e` 下也会中止。此时供应商命令不运行。
 #[cfg_attr(windows, allow(dead_code))]
 #[cfg(test)]
 fn unix_launch_command(launch: &ProviderLaunch) -> String {
@@ -1036,20 +1106,70 @@ fn unix_launch_command(launch: &ProviderLaunch) -> String {
 /// `build_provider_command_line`），附加参数又是用户随手填的文本。
 #[cfg_attr(windows, allow(dead_code))]
 fn unix_launch_command_in(launch: &ProviderLaunch, shell: &str) -> String {
-    let mut words = Vec::new();
-    if !launch.env.is_empty() {
-        words.push("env".to_string());
-        for (index, (name, value)) in launch.env.iter().enumerate() {
-            // 中转用的变量也不留给程序。
-            words.push(format!("-u {LAUNCH_ENV_PREFIX}{index}"));
-            if value.is_none() {
-                words.push(format!("-u {name}"));
+    if launch.env.is_empty() {
+        return plain_launch_command(launch, shell);
+    }
+    if is_fish_shell(shell) {
+        return fish_launch_command(launch, shell);
+    }
+
+    let mut prelude: Vec<String> = Vec::new();
+    let mut unset_names: Vec<String> = Vec::new();
+    let mut assignments: Vec<String> = Vec::new();
+    for (index, (name, value)) in launch.env.iter().enumerate() {
+        match value {
+            Some(_) => {
+                let transfer = format!("{LAUNCH_ENV_PREFIX}{index}");
+                prelude.push(format!("_cc_switch_launch_{index}=\"${transfer}\""));
+                unset_names.push(transfer);
+                assignments.push(format!("{name}=\"$_cc_switch_launch_{index}\""));
             }
+            None => unset_names.push((*name).to_string()),
         }
-        for (index, (name, value)) in launch.env.iter().enumerate() {
-            if value.is_some() {
-                words.push(format!("{name}=\"${LAUNCH_ENV_PREFIX}{index}\""));
-            }
+    }
+    if !unset_names.is_empty() {
+        prelude.push(format!("unset {}", unset_names.join(" ")));
+    }
+
+    let mut command = String::from("{ set +a; ");
+    for statement in &prelude {
+        command.push_str(statement);
+        command.push_str("; ");
+    }
+    for assignment in &assignments {
+        command.push_str(assignment);
+        command.push(' ');
+    }
+    command.push_str(launch.program);
+    for arg in &launch.args {
+        command.push(' ');
+        command.push_str(&user_shell_word(shell, arg));
+    }
+    command.push_str("; }");
+    command
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn plain_launch_command(launch: &ProviderLaunch, shell: &str) -> String {
+    let mut words = vec![launch.program.to_string()];
+    words.extend(launch.args.iter().map(|arg| user_shell_word(shell, arg)));
+    words.join(" ")
+}
+
+/// fish 没有赋值前缀。保留 `env`，程序名不在命令位，fish 的函数不会展开。
+#[cfg_attr(windows, allow(dead_code))]
+fn fish_launch_command(launch: &ProviderLaunch, shell: &str) -> String {
+    let mut words = vec!["env".to_string()];
+    for (index, (name, value)) in launch.env.iter().enumerate() {
+        // 中转用的变量也不留给程序。
+        words.push(format!("-u {LAUNCH_ENV_PREFIX}{index}"));
+        if value.is_none() {
+            words.push(format!("-u {name}"));
+        }
+    }
+    for (index, (name, value)) in launch.env.iter().enumerate() {
+        if value.is_some() {
+            words.push(format!("{name}=\"${LAUNCH_ENV_PREFIX}{index}\""));
         }
     }
     words.push(launch.program.to_string());
@@ -1087,6 +1207,27 @@ fn build_unix_launcher_script(
     script_file: &Path,
     env_file: Option<&Path>,
 ) -> String {
+    build_unix_launcher_script_with_flag(
+        launch,
+        shell,
+        provider_command_flag_for_shell(shell),
+        cwd,
+        script_file,
+        env_file,
+    )
+}
+
+/// 和 [`build_unix_launcher_script`] 相同，但允许调用方注入 shell 参数，
+/// 让测试不依赖运行测试的机器的 home 目录。
+#[cfg_attr(windows, allow(dead_code))]
+fn build_unix_launcher_script_with_flag(
+    launch: &ProviderLaunch,
+    shell: &str,
+    flag: &'static str,
+    cwd: Option<&Path>,
+    script_file: &Path,
+    env_file: Option<&Path>,
+) -> String {
     let mut temp_files: Vec<String> = launch
         .cleanup
         .iter()
@@ -1115,6 +1256,7 @@ fn build_unix_launcher_script(
     }
     script.push_str(&build_provider_command_line(
         shell,
+        flag,
         &unix_launch_command_in(launch, shell),
         cwd,
     ));
@@ -1228,6 +1370,7 @@ fn launch_macos_terminal(script_file: &std::path::Path) -> Result<(), String> {
         "kitty" => launch_macos_open_app("kitty", &script_file, false),
         "ghostty" => launch_macos_ghostty(&script_file),
         "otty" => launch_macos_otty(&script_file),
+        "oxideterm" => launch_macos_oxideterm(&script_file),
         "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
         "kaku" => launch_macos_open_app("Kaku", &script_file, true),
         _ => launch_macos_terminal_app(&script_file),
@@ -1361,6 +1504,15 @@ fn launch_macos_otty(script_file: &std::path::Path) -> Result<(), String> {
             decode_command_output(&window_result.stderr)
         ))
     }
+}
+
+/// macOS: OxideTerm。工作目录由启动脚本自己切换。
+#[cfg(target_os = "macos")]
+fn launch_macos_oxideterm(script_file: &std::path::Path) -> Result<(), String> {
+    crate::session_manager::terminal::open_oxideterm_tab(
+        &["/bin/sh", &script_file.to_string_lossy()],
+        None,
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -2440,6 +2592,7 @@ fn launch_terminal_with_script(
             "kitty" => launch_macos_open_app("kitty", &script_file, false),
             "ghostty" => launch_macos_ghostty(&script_file),
             "otty" => launch_macos_otty(&script_file),
+            "oxideterm" => launch_macos_oxideterm(&script_file),
             "wezterm" => launch_macos_open_app("WezTerm", &script_file, true),
             "kaku" => launch_macos_open_app("Kaku", &script_file, true),
             _ => launch_macos_terminal_app(&script_file),
@@ -2991,16 +3144,22 @@ mod tests {
             shell_word("/tmp/claude config.json")
         );
         assert_eq!(
-            build_provider_command_line("/bin/zsh", &claude, None),
+            build_provider_command_line("/bin/zsh", "-lic", &claude, None),
             "'/bin/zsh' -lic 'claude --settings '\"'\"'/tmp/claude config.json'\"'\"''"
         );
         assert_eq!(
-            build_provider_command_line("/bin/bash", &claude, Some(Path::new("/tmp/project"))),
-            r#"'/bin/bash' -ic 'cd '"'"'/tmp/project'"'"' && claude --settings '"'"'/tmp/claude config.json'"'"'; exit $?'"#
+            build_provider_command_line(
+                "/bin/bash",
+                "-lic",
+                &claude,
+                Some(Path::new("/tmp/project"))
+            ),
+            r#"'/bin/bash' -lic 'cd '"'"'/tmp/project'"'"' && claude --settings '"'"'/tmp/claude config.json'"'"'; exit $?'"#
         );
         assert_eq!(
             build_provider_command_line(
                 "/bin/sh",
+                "-c",
                 &claude,
                 Some(Path::new("/tmp/project O'Brien"))
             ),
@@ -3061,6 +3220,87 @@ mod tests {
             .any(|(name, _)| name == "xdg-terminal-exec"));
     }
 
+    #[test]
+    fn bash_provider_flag_prefers_the_config_file_the_terminal_reads() {
+        let profile_only = tempfile::tempdir().unwrap();
+        std::fs::write(profile_only.path().join(".bash_profile"), "").unwrap();
+        assert_eq!(bash_provider_flag(Some(profile_only.path()), true), "-lic");
+        assert_eq!(bash_provider_flag(Some(profile_only.path()), false), "-lic");
+
+        for name in [".bash_login", ".profile"] {
+            let login_only = tempfile::tempdir().unwrap();
+            std::fs::write(login_only.path().join(name), "").unwrap();
+            assert_eq!(
+                bash_provider_flag(Some(login_only.path()), true),
+                "-lic",
+                "{name}"
+            );
+            assert_eq!(
+                bash_provider_flag(Some(login_only.path()), false),
+                "-lic",
+                "{name}"
+            );
+        }
+
+        let bashrc_only = tempfile::tempdir().unwrap();
+        std::fs::write(bashrc_only.path().join(".bashrc"), "").unwrap();
+        assert_eq!(bash_provider_flag(Some(bashrc_only.path()), true), "-ic");
+        assert_eq!(bash_provider_flag(Some(bashrc_only.path()), false), "-ic");
+
+        let both = tempfile::tempdir().unwrap();
+        std::fs::write(both.path().join(".bash_profile"), "").unwrap();
+        std::fs::write(both.path().join(".bashrc"), "").unwrap();
+        assert_eq!(bash_provider_flag(Some(both.path()), true), "-lic");
+        assert_eq!(bash_provider_flag(Some(both.path()), false), "-ic");
+
+        let neither = tempfile::tempdir().unwrap();
+        assert_eq!(bash_provider_flag(Some(neither.path()), true), "-lic");
+        assert_eq!(bash_provider_flag(Some(neither.path()), false), "-ic");
+
+        assert_eq!(bash_provider_flag(None, true), "-lic");
+        assert_eq!(bash_provider_flag(None, false), "-ic");
+    }
+
+    #[test]
+    fn bash_dispatch_uses_the_selected_flag() {
+        let profile_only = tempfile::tempdir().unwrap();
+        std::fs::write(profile_only.path().join(".bash_profile"), "").unwrap();
+        assert_eq!(
+            provider_command_flag_for_shell_with_home("/bin/bash", Some(profile_only.path()), true),
+            "-lic"
+        );
+        assert_eq!(
+            provider_command_flag_for_shell_with_home(
+                "/bin/bash",
+                Some(profile_only.path()),
+                false
+            ),
+            "-lic"
+        );
+
+        let bashrc_only = tempfile::tempdir().unwrap();
+        std::fs::write(bashrc_only.path().join(".bashrc"), "").unwrap();
+        assert_eq!(
+            provider_command_flag_for_shell_with_home("/bin/bash", Some(bashrc_only.path()), true),
+            "-ic"
+        );
+        assert_eq!(
+            provider_command_flag_for_shell_with_home("/bin/bash", Some(bashrc_only.path()), false),
+            "-ic"
+        );
+    }
+
+    #[test]
+    fn non_bash_shell_flags_stay_fixed() {
+        assert_eq!(provider_command_flag_for_shell("/bin/zsh"), "-lic");
+        assert_eq!(provider_command_flag_for_shell("/bin/sh"), "-c");
+        assert_eq!(provider_command_flag_for_shell("/bin/dash"), "-c");
+        assert_eq!(
+            provider_command_flag_for_shell("/usr/local/bin/fish"),
+            "-ic"
+        );
+    }
+
     fn agy_key_launch() -> ProviderLaunch {
         ProviderLaunch {
             title: "Using a private Antigravity profile for this provider:",
@@ -3085,7 +3325,11 @@ mod tests {
     fn launch_command_keeps_secrets_out_of_the_command_line() {
         let launch = agy_key_launch();
         assert_eq!(
-            unix_launch_command(&launch),
+            unix_launch_command_in(&launch, "/bin/bash"),
+            "{ set +a; _cc_switch_launch_0=\"$CC_SWITCH_LAUNCH_ENV_0\"; unset CC_SWITCH_LAUNCH_ENV_0 GOOGLE_GEMINI_BASE_URL; GEMINI_API_KEY=\"$_cc_switch_launch_0\" agy --gemini_dir=/home/me/.cc-switch/agy/relay; }"
+        );
+        assert_eq!(
+            unix_launch_command_in(&launch, "/opt/homebrew/bin/fish"),
             "env -u CC_SWITCH_LAUNCH_ENV_0 -u CC_SWITCH_LAUNCH_ENV_1 -u GOOGLE_GEMINI_BASE_URL GEMINI_API_KEY=\"$CC_SWITCH_LAUNCH_ENV_0\" agy --gemini_dir=/home/me/.cc-switch/agy/relay"
         );
         assert_eq!(
@@ -3101,6 +3345,20 @@ mod tests {
             "agy --gemini_dir=/home/me/.cc-switch/agy/relay"
         );
         assert_eq!(unix_launch_env_file(&plain), "");
+    }
+
+    #[test]
+    fn provider_command_line_keeps_the_cd_guard_around_the_env_prelude() {
+        let launch = agy_key_launch();
+        let command = unix_launch_command_in(&launch, "/bin/bash");
+        let line = build_provider_command_line(
+            "/bin/bash",
+            "-lic",
+            &command,
+            Some(Path::new("/tmp/project")),
+        );
+        assert!(line.contains("&& { "), "{line}");
+        assert!(line.contains("; }"), "{line}");
     }
 
     #[test]
@@ -3148,7 +3406,12 @@ mod tests {
         assert_eq!(launch.batch_vars[1].1, "C:\\work\\\\");
         assert_eq!(launch.args[1], "C:\\work\\");
         assert_eq!(
-            build_provider_command_line("/usr/bin/fish", "claude", Some(Path::new("/tmp/a\\'b"))),
+            build_provider_command_line(
+                "/usr/bin/fish",
+                "-ic",
+                "claude",
+                Some(Path::new("/tmp/a\\'b"))
+            ),
             "'/usr/bin/fish' -ic 'cd '\"'\"'/tmp/a\\\\\\'\"'\"'b'\"'\"' && claude'"
         );
         let mut launch = claude_account_terminal_launch(None);
@@ -3184,7 +3447,7 @@ mod tests {
         let mut agy = agy_key_launch();
         agy.skip_permissions();
         assert!(unix_launch_command(&agy).ends_with(
-            "agy --gemini_dir=/home/me/.cc-switch/agy/relay --dangerously-skip-permissions"
+            "agy --gemini_dir=/home/me/.cc-switch/agy/relay --dangerously-skip-permissions; }"
         ));
         assert_eq!(
             agy.batch_command,
@@ -3206,7 +3469,7 @@ mod tests {
             "call grok --always-approve \"%CC_SWITCH_ARG0%\" \"%CC_SWITCH_ARG1%\""
         );
         assert!(unix_launch_command(&grok).starts_with(
-            "env -u CC_SWITCH_LAUNCH_ENV_0 GROK_HOME=\"$CC_SWITCH_LAUNCH_ENV_0\" grok "
+            "{ set +a; _cc_switch_launch_0=\"$CC_SWITCH_LAUNCH_ENV_0\"; unset CC_SWITCH_LAUNCH_ENV_0; GROK_HOME=\"$_cc_switch_launch_0\" grok "
         ));
 
         // Codex: separate `-c` overrides + API key kept out of command line
@@ -3357,9 +3620,11 @@ mod tests {
         assert_eq!(unix_launch_command(&proxied), "claude");
         let env_file = unix_launch_env_file(&proxied);
         assert!(env_file.starts_with("HTTPS_PROXY='http://user:pa'\"'\"'ss@127.0.0.1:7890'\n"));
-        let script = build_unix_launcher_script(
+        // 注入显式 flag：真实 flag 按运行机器的 home 配置文件选择，不能进断言。
+        let script = build_unix_launcher_script_with_flag(
             &proxied,
             "/bin/bash",
+            "-ic",
             None,
             Path::new("/tmp/launcher.sh"),
             Some(Path::new("/tmp/env.sh")),
@@ -3392,12 +3657,18 @@ mod tests {
         )
         .unwrap();
         let cmd = unix_launch_command(&byok);
-        assert!(cmd.ends_with(" copilot --model=relay/deepseek-v4-flash --reasoning-effort=none"));
+        assert!(
+            cmd.ends_with(" copilot --model=relay/deepseek-v4-flash --reasoning-effort=none; }")
+        );
         assert!(!cmd.contains("fixture-key") && !cmd.contains("gho_x"));
+        // 被清除的变量只出现在 unset 语句里：后面跟着下一个名字或语句结尾。
+        let cleared_from_env = |command: &str, key: &str| {
+            command.contains(&format!("{key} ")) || command.contains(&format!("{key};"))
+        };
         for key in crate::copilot_config::BYOK_ENV_KEYS {
-            assert!(cmd.contains(&format!("-u {key}")), "{key}: {cmd}");
+            assert!(cleared_from_env(&cmd, key), "{key}: {cmd}");
         }
-        assert!(cmd.contains("-u COPILOT_MODEL"), "{cmd}");
+        assert!(cleared_from_env(&cmd, "COPILOT_MODEL"), "{cmd}");
         let env_file = unix_launch_env_file(&byok);
         assert!(!env_file.contains("fixture-key") && !env_file.contains("gho_x"));
 
@@ -3405,7 +3676,7 @@ mod tests {
         byok.append_user_args(vec!["--add-dir".into(), "/tmp/a b".into()])
             .unwrap();
         assert!(unix_launch_command(&byok)
-            .ends_with(" --reasoning-effort=none --allow-all --add-dir '/tmp/a b'"));
+            .ends_with(" --reasoning-effort=none --allow-all --add-dir '/tmp/a b'; }"));
         assert!(byok.batch_command.ends_with(
             " --reasoning-effort=none --allow-all \"%CC_SWITCH_ARG0%\" \"%CC_SWITCH_ARG1%\""
         ));
@@ -3424,32 +3695,40 @@ mod tests {
         )
         .unwrap();
         let login_cmd = unix_launch_command(&login);
-        assert!(login_cmd.ends_with(" copilot --model=claude-sonnet-4.6"));
-        assert!(login_cmd.contains("-u COPILOT_PROVIDER_BASE_URL"));
+        assert!(login_cmd.ends_with(" copilot --model=claude-sonnet-4.6; }"));
+        assert!(
+            login_cmd.contains("COPILOT_PROVIDER_BASE_URL ")
+                || login_cmd.contains("COPILOT_PROVIDER_BASE_URL;")
+        );
         assert!(!login_cmd.contains("gho_fixture"));
         let login_env = unix_launch_env_file(&login);
         assert!(login_env.contains("gho_fixture") && login_env.contains("github.example.com"));
     }
 
     #[cfg(unix)]
-    #[test]
-    fn unix_launcher_script_passes_env_past_rc_files_and_cleans_up() {
+    fn unix_launcher_env_case(flag: &'static str, rc_name: &str) {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let bin = tmp.path().join("bin");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
+        let rc_marker = tmp.path().join("rc-ran");
+        // A user rc that exports its own Gemini variables must not win.
+        // The marker proves the rc file actually ran.
         std::fs::write(
-            home.join(".bashrc"),
-            "export GEMINI_API_KEY=from-rc\nexport GOOGLE_GEMINI_BASE_URL=https://rc.test\n",
+            home.join(rc_name),
+            format!(
+                "set -a\nexport GEMINI_API_KEY=from-rc\nexport GOOGLE_GEMINI_BASE_URL=https://rc.test\ntouch '{}'\n",
+                rc_marker.display()
+            ),
         )
         .unwrap();
         let out = tmp.path().join("out");
         std::fs::write(
             bin.join("agy"),
             format!(
-                "#!/bin/sh\nprintf '%s\\n' \"${{GEMINI_API_KEY-unset}}\" \"${{GOOGLE_GEMINI_BASE_URL-unset}}\" \"${{CC_SWITCH_LAUNCH_ENV_0-unset}}\" \"$@\" > '{}'\n",
+                "#!/bin/sh\nprintf '%s\\n' \"${{GEMINI_API_KEY-unset}}\" \"${{GOOGLE_GEMINI_BASE_URL-unset}}\" \"${{CC_SWITCH_LAUNCH_ENV_0-unset}}\" \"${{_cc_switch_launch_0-unset}}\" \"$@\" > '{}'\n",
                 out.display()
             ),
         )
@@ -3460,9 +3739,16 @@ mod tests {
         let script = tmp.path().join("launcher.sh");
         let env_file = tmp.path().join("env.sh");
         std::fs::write(&env_file, unix_launch_env_file(&launch)).unwrap();
-        let content =
-            build_unix_launcher_script(&launch, "/bin/bash", None, &script, Some(&env_file))
-                .replace("exec '/bin/bash'", "exit 0 #");
+        // Replace the final interactive shell with a no-op so the test returns.
+        let content = build_unix_launcher_script_with_flag(
+            &launch,
+            "/bin/bash",
+            flag,
+            None,
+            &script,
+            Some(&env_file),
+        )
+        .replace("exec '/bin/bash'", "exit 0 #");
         std::fs::write(&script, content).unwrap();
         let status = std::process::Command::new("sh")
             .arg(&script)
@@ -3474,13 +3760,119 @@ mod tests {
         assert!(status.success());
         assert_eq!(
             std::fs::read_to_string(&out).unwrap(),
-            "k'$(echo no)`x`%PATH%\nunset\nunset\n--gemini_dir=/home/me/.cc-switch/agy/relay\n"
+            "k'$(echo no)`x`%PATH%\nunset\nunset\nunset\n--gemini_dir=/home/me/.cc-switch/agy/relay\n"
         );
+        assert!(rc_marker.exists(), "{rc_name} must run");
         assert!(
             !env_file.exists(),
             "env file is removed right after reading"
         );
         assert!(!script.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_launcher_script_passes_env_past_login_rc_and_cleans_up() {
+        unix_launcher_env_case("-lic", ".bash_profile");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_launcher_script_passes_env_past_bashrc_and_cleans_up() {
+        unix_launcher_env_case("-ic", ".bashrc");
+    }
+
+    #[cfg(unix)]
+    fn unix_launcher_alias_case(
+        shell: &str,
+        flag: &'static str,
+        rc_name: &str,
+        missing_cwd: bool,
+        expect_output: bool,
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let out = tmp.path().join("alias-out");
+        let probe = bin.join("probe");
+        std::fs::write(
+            &probe,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"${{GEMINI_API_KEY-unset}}\" \"${{CC_SWITCH_LAUNCH_ENV_0-unset}}\" \"$1\" > '{}'\n",
+                out.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            home.join(rc_name),
+            format!("alias agy='sh \"{}\"'\n", probe.display()),
+        )
+        .unwrap();
+
+        let launch = agy_key_launch();
+        let script = tmp.path().join("launcher.sh");
+        let env_file = tmp.path().join("env.sh");
+        std::fs::write(&env_file, unix_launch_env_file(&launch)).unwrap();
+        let cwd = missing_cwd.then(|| tmp.path().join("missing"));
+        let content = build_unix_launcher_script_with_flag(
+            &launch,
+            shell,
+            flag,
+            cwd.as_deref(),
+            &script,
+            Some(&env_file),
+        )
+        .replace(&format!("exec {}", shell_single_quote(shell)), "exit 0 #");
+        std::fs::write(&script, content).unwrap();
+        let status = std::process::Command::new("sh")
+            .arg(&script)
+            .env("HOME", &home)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .status()
+            .unwrap();
+        if !expect_output {
+            assert!(!out.exists(), "the provider command must not run");
+            return;
+        }
+        assert!(status.success());
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap(),
+            "k'$(echo no)`x`%PATH%\nunset\n--gemini_dir=/home/me/.cc-switch/agy/relay\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_launcher_expands_user_alias_with_env_on_bash() {
+        unix_launcher_alias_case("/bin/bash", "-lic", ".bash_profile", false, true);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_launcher_expands_user_alias_with_env_on_zsh() {
+        if !std::path::Path::new("/bin/zsh").exists() {
+            return;
+        }
+        unix_launcher_alias_case("/bin/zsh", "-lic", ".zshrc", false, true);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_launcher_expands_user_alias_with_env_on_zsh_profile() {
+        if !std::path::Path::new("/bin/zsh").exists() {
+            return;
+        }
+        unix_launcher_alias_case("/bin/zsh", "-lic", ".zprofile", false, true);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_launcher_skips_the_provider_command_when_cwd_is_missing() {
+        unix_launcher_alias_case("/bin/bash", "-lic", ".bash_profile", true, false);
     }
 
     #[test]
@@ -3958,5 +4350,97 @@ mod tests {
         assert!(key_launch.detail.is_some());
 
         crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn agy_terminal_keeps_the_login_when_the_gateway_is_active() {
+        use crate::error::AppError;
+        use crate::provider::{AuthBinding, AuthBindingSource, ProviderMeta};
+        use crate::services::agy_account::{
+            keychain::{encode, AgyLoginStore},
+            AgyAccountManager,
+        };
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        use std::sync::{Arc, Mutex};
+
+        struct StubLogin(Mutex<Option<String>>);
+        impl AgyLoginStore for StubLogin {
+            fn read(&self) -> Result<Option<String>, AppError> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn write(&self, value: &str) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = Some(value.to_string());
+                Ok(())
+            }
+            fn delete(&self) -> Result<(), AppError> {
+                *self.0.lock().unwrap() = None;
+                Ok(())
+            }
+        }
+        let credential = |sub: &str| {
+            let claims = serde_json::json!({"sub": sub, "email": format!("{sub}@example.com")});
+            let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+            encode(&serde_json::json!({
+                "token": {
+                    "access_token": format!("access-{sub}"),
+                    "token_type": "Bearer",
+                    "refresh_token": format!("refresh-{sub}"),
+                    "expiry": "2099-01-01T00:00:00Z",
+                    "expires_in": 3599
+                },
+                "auth_method": "consumer",
+                "id_token": format!("e30.{payload}.sig")
+            }))
+            .unwrap()
+        };
+
+        let _home = crate::test_support::TestHome::new();
+        let store_dir = tempfile::tempdir().unwrap();
+        let login = Arc::new(StubLogin(Mutex::new(Some(credential("bob")))));
+        let accounts =
+            AgyAccountManager::with_login_store(store_dir.path().to_path_buf(), login.clone());
+        let bob = accounts.import_current().await.unwrap().id;
+        login.write(&credential("alice")).unwrap();
+        let alice = accounts.import_current().await.unwrap().id;
+        let before = login.read().unwrap();
+
+        let mut card = crate::provider::Provider::with_id(
+            "login".into(),
+            "Google".into(),
+            serde_json::json!({"env":{},"config":{}}),
+            None,
+        );
+        card.category = Some("official".into());
+        card.meta = Some(ProviderMeta {
+            auth_binding: Some(AuthBinding {
+                source: AuthBindingSource::ManagedAccount,
+                auth_provider: Some("agy_oauth".into()),
+                account_id: Some(bob.clone()),
+            }),
+            ..Default::default()
+        });
+
+        let gateway = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(gateway.parent().unwrap()).unwrap();
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":true}}"#).unwrap();
+        let expected: String = crate::services::provider::agy_direct::terminal_launch(&card)
+            .unwrap_err()
+            .into();
+        let error = agy_launch_with_login(&accounts, &card, false)
+            .await
+            .err()
+            .expect("an active gateway must block the official card");
+        assert_eq!(error, expected);
+        assert_eq!(login.read().unwrap(), before);
+        assert_eq!(accounts.current_account_id().await, Some(alice.clone()));
+
+        // 网关关掉后照常换登录；选了沿用当前登录则不换。
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":false}}"#).unwrap();
+        assert!(agy_launch_with_login(&accounts, &card, true).await.is_ok());
+        assert_eq!(accounts.current_account_id().await, Some(alice));
+        assert!(agy_launch_with_login(&accounts, &card, false).await.is_ok());
+        assert_eq!(accounts.current_account_id().await, Some(bob));
     }
 }

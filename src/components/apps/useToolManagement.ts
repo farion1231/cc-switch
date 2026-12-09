@@ -654,6 +654,23 @@ async function runBackgroundToolCheck(): Promise<void> {
   }
 }
 
+/** 只读模块缓存里的安装分布与版本探测结果（不触发版本命令检查）。 */
+export function useToolInstallState() {
+  const { installReports, toolVersionsCache } = useSyncExternalStore(
+    subscribeToolManagement,
+    getToolManagementState,
+  );
+  return { installReports, toolVersionsCache };
+}
+
+/** 仅在本机定位 CLI 安装分布（不跑命令、不联网），供侧栏与应用配置页复用。 */
+export function ensureInstallReportsLoaded(): Promise<void> {
+  if (typeof settingsApi.listToolInstallations !== "function") {
+    return Promise.resolve();
+  }
+  return loadInstallReports();
+}
+
 /** 已检查过的命令行应用里有没有可升级的（不触发检查，只读缓存）。 */
 export function useToolUpdatesAvailable(): boolean {
   const { toolVersionsCache, installReports } = useSyncExternalStore(

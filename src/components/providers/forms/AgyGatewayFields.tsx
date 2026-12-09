@@ -70,12 +70,12 @@ export interface AgyModelRow {
   /** `maxOutputTokens`：输出上限；agy 不认识的模型族不填只有 4096 */
   maxOutputTokens?: string;
   /**
-   * `effortVariants`：路由模式下发布成 `<模型>@<档位>` 的档位（有档位时不再发布原模型），
-   * 代理去掉标记、覆盖强度。
+   * `effortVariants`：路由模式下发布成 `<模型>@effort-<档位>` 的档位（有档位时不再发布原模型），
+   * 代理去掉标记、覆盖强度。直连只有 Gemini 4 生效，后端写成 `<模型>-<档位>`。
    * 换成 genai 后用不到的 max 照旧保留（后端发布时跳过），换回 openai 还在。
    */
   effortVariants?: EffortLevel[];
-  /** `defaultEffort`：这个模型是默认模型时，路由下默认选的档位；没选后端按 medium、high、第一个取 */
+  /** `defaultEffort`：这个模型是默认模型时，默认选的档位；没选后端按 medium、high、第一个取 */
   defaultEffort?: EffortLevel;
   /**
    * `supportsImages`：agy 才让 ID 里不含 gemini / claude / gpt 的模型读图片（#10219）。
