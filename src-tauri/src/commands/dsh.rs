@@ -62,7 +62,7 @@ pub async fn dsh_codex_bind(
                 .as_object()
                 .unwrap()
                 .keys()
-                .any(|key| !matches!(key.as_str(), "name" | "models"))
+                .any(|key| !matches!(key.as_str(), "name" | "models" | "reasoning"))
         {
             return Err("Codex configuration only supports model overrides".into());
         }

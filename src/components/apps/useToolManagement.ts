@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -305,17 +306,21 @@ export const TOOL_APP_IDS: Record<ToolName, AppId> = {
 
 // 工具版本探测代价高：每个工具一次 `--version` 子进程 + 一次 npm/github/pypi 网络请求。
 // 「应用」页离开就卸载，每次回来都重挂，若都全量重查纯属浪费。用「模块级」缓存（生命周期 = JS 模块 = 应用会话，不随组件卸载销毁）
-// 跨重挂存活：重挂时若缓存仍新鲜（距上次全量加载 < TTL）直接复用、跳过探测；超期或用户
-// 手动「刷新」才强制重查。at = 最近一次「全量加载」完成时刻；单工具刷新（切 shell / 升级
-// 后）只更新数据、不重置 at，避免一次局部刷新把整体 TTL 续命。
+// 成功结果保留 10 分钟；没拿到本地版本的结果单独计时，30 秒后可在重挂/聚焦时重查。
+// at 仍是最近一次全量加载完成时刻，单工具恢复不能延长其它工具的成功缓存。
 const TOOL_VERSIONS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 分钟
+const FAILED_TOOL_PROBE_TTL_MS = 30_000;
+const TOOL_PROBE_RETRY_DELAY_MS = 2_000;
 const EMPTY_TOOL_VERSIONS: ToolVersion[] = [];
 let toolVersionRequestSequence = 0;
-// 安装清单（list_tool_installations）的在途请求与最新一次加载的序号：快速重挂共用一次，
-// 强制重查另起一次，只有最新的那次可以写入。
+// 全量安装清单扫描的在途请求：快速重挂与启动后台检查共用一次，强制重查另起一次。
+// 单工具重扫由 appliedToolInstallationRequests 按工具排序，迟到的旧报告不能覆盖新报告。
 let inflightInstallations: Promise<void> | null = null;
-let installationLoadSequence = 0;
+// 是否已写入过一次覆盖全部工具的全量清单：单工具重扫只补一条，不能当成「已加载」。
+let installReportsComplete = false;
 const latestToolVersionRequests = new Map<string, number>();
+let toolInstallationRequestSequence = 0;
+const appliedToolInstallationRequests = new Map<string, number>();
 
 /**
  * 安装 / 升级 / 卸载的进度（后端 `tool-lifecycle-progress` 事件）。所有写入在后端
@@ -333,6 +338,8 @@ interface ToolLifecycleProgressEvent {
 
 interface ToolManagementState {
   toolVersionsCache: { data: ToolVersion[]; at: number } | null;
+  failedToolProbes: ReadonlyMap<string, { at: number; retried: boolean }>;
+  pendingToolVersionRequests: ReadonlyMap<string, number>;
   busyTools: ReadonlyMap<ToolName, ToolLifecycleAction>;
   toolProgress: ReadonlyMap<ToolName, ToolProgress>;
   pendingUpgrades: readonly PendingUpgrade[];
@@ -345,6 +352,8 @@ interface ToolManagementState {
 // 让新挂载的页面立即恢复进度，并收到原任务的完成结果。
 let toolManagementState: ToolManagementState = {
   toolVersionsCache: null,
+  failedToolProbes: new Map(),
+  pendingToolVersionRequests: new Map(),
   busyTools: new Map(),
   toolProgress: new Map(),
   pendingUpgrades: [],
@@ -362,6 +371,31 @@ function subscribeToolManagement(listener: () => void) {
 function updateToolManagementState(update: Partial<ToolManagementState>) {
   toolManagementState = { ...toolManagementState, ...update };
   toolManagementListeners.forEach((listener) => listener());
+}
+
+function beginToolVersionRequests(names: string[]): number {
+  const requestId = ++toolVersionRequestSequence;
+  const pending = new Map(toolManagementState.pendingToolVersionRequests);
+  for (const name of names) {
+    latestToolVersionRequests.set(name, requestId);
+    pending.set(name, requestId);
+  }
+  updateToolManagementState({ pendingToolVersionRequests: pending });
+  return requestId;
+}
+
+function finishToolVersionRequests(names: string[], requestId: number) {
+  const pending = new Map(toolManagementState.pendingToolVersionRequests);
+  let changed = false;
+  for (const name of names) {
+    if (pending.get(name) === requestId) {
+      pending.delete(name);
+      changed = true;
+    }
+  }
+  // 后台请求没有页面局部 loading 更新，必须通知重试逻辑重新检查资格。
+  if (changed)
+    updateToolManagementState({ pendingToolVersionRequests: pending });
 }
 
 // 进度只记给仍在忙的工具：任务结束后迟到的输出不会让卡片重新出现进度。
@@ -418,50 +452,118 @@ function mergeToolVersions(
   return merged;
 }
 
+function staleToolNames(force = false): ToolName[] {
+  const {
+    toolVersionsCache: cache,
+    failedToolProbes,
+    busyTools,
+  } = toolManagementState;
+  const now = Date.now();
+  return TOOL_NAMES.filter((name) => {
+    if (busyTools.has(name)) return false;
+    if (force || !cache || !cache.data.some((tool) => tool.name === name)) {
+      return true;
+    }
+    const failure = failedToolProbes.get(name);
+    return failure
+      ? now - failure.at >= FAILED_TOOL_PROBE_TTL_MS
+      : now - cache.at >= TOOL_VERSIONS_CACHE_TTL_MS;
+  });
+}
+
+function commitInstallReports(
+  reports: ToolInstallationOverview[],
+  requestId: number,
+) {
+  const next = { ...toolManagementState.installReports };
+  let changed = false;
+  for (const report of reports) {
+    // 独立排序且仅在提交时登记，避免迟到扫描覆盖新报告或失败请求阻断有效旧报告。
+    if (requestId > (appliedToolInstallationRequests.get(report.tool) ?? 0)) {
+      appliedToolInstallationRequests.set(report.tool, requestId);
+      next[report.tool as ToolName] = report;
+      changed = true;
+    }
+  }
+  if (changed) updateToolManagementState({ installReports: next });
+}
+
+async function refreshToolInstallations(names: string[]) {
+  if (names.length === 0) return;
+  const requestId = ++toolInstallationRequestSequence;
+  try {
+    const reports = await settingsApi.listToolInstallations([
+      ...new Set(names),
+    ]);
+    commitInstallReports(reports, requestId);
+  } catch (error) {
+    console.error("[useToolManagement] Installation check failed", error);
+  }
+}
+
 function commitToolVersionResults(
   results: ToolVersion[],
   requestId: number,
-): ToolVersion[] {
+): { committed: ToolVersion[]; installationsToRefresh: string[] } {
   const current = results.filter(
     (tool) => latestToolVersionRequests.get(tool.name) === requestId,
   );
-  if (current.length === 0) return [];
+  if (current.length === 0)
+    return { committed: [], installationsToRefresh: [] };
+  const {
+    toolVersionsCache: cache,
+    failedToolProbes,
+    installReports,
+  } = toolManagementState;
+  const failures = new Map(failedToolProbes);
+  const installationsToRefresh: string[] = [];
+  for (const tool of current) {
+    const previous = failures.get(tool.name);
+    if (tool.version) {
+      // 上一轮失败过、这次恢复了：安装信息可能也变了，顺手重扫。
+      if (previous) installationsToRefresh.push(tool.name);
+      failures.delete(tool.name);
+    } else {
+      // 版本消失时重验缓存路径，外部卸载后不能一直用旧路径挡住安装入口。
+      if (installReports?.[tool.name as ToolName]?.installs.length) {
+        installationsToRefresh.push(tool.name);
+      }
+      failures.set(tool.name, {
+        at: Date.now(),
+        retried: previous?.retried ?? false,
+      });
+    }
+  }
   // 同步进模块缓存，供切 Tab 重挂时复用。时间戳沿用上次「全量加载」的（单工具
   // 刷新与进行中的并发探测不算全量完成、不重置 TTL）；缓存为空时以 at=0 起步——
   // 0 是「尚未完成全量加载」的过期哨兵，确保探测中途切走/切回时，残缺缓存被判
   // 过期而触发重查，而非把半套数据当成完整结果复用。真实时间戳只由全量结束时盖上。
-  const cache = toolManagementState.toolVersionsCache;
   updateToolManagementState({
     toolVersionsCache: {
       data: mergeToolVersions(cache?.data ?? [], current),
       at: cache?.at ?? 0,
     },
+    failedToolProbes: failures,
   });
-  return current;
+  return { committed: current, installationsToRefresh };
 }
 
 // 安装分布：路径、来源（npm / 原生 / Homebrew…）、有没有多处安装。只在本机定位，不跑命令、
-// 不联网。快速重挂、启动时的后台检查和页面共用在途请求；「检查更新」强制重查，且只有
-// 最新一次的结果可写入，免得慢的旧响应盖掉刚写入的新数据。
+// 不联网。快速重挂、启动时的后台检查和页面共用在途请求；「检查更新」强制重查。
 function loadInstallReports(options?: { force?: boolean }): Promise<void> {
-  if (!options?.force && toolManagementState.installReports) {
-    return Promise.resolve();
-  }
+  if (!options?.force && installReportsComplete) return Promise.resolve();
   if (!options?.force && inflightInstallations) return inflightInstallations;
-  const requestId = ++installationLoadSequence;
-  const load = (async () => {
+  const requestId = ++toolInstallationRequestSequence;
+  let load!: Promise<void>;
+  load = (async () => {
     try {
       const reports = await settingsApi.listToolInstallations([...TOOL_NAMES]);
-      if (requestId !== installationLoadSequence) return;
-      const next: Partial<Record<ToolName, ToolInstallationOverview>> = {};
-      for (const report of reports) {
-        next[report.tool as ToolName] = report;
-      }
-      updateToolManagementState({ installReports: next });
+      commitInstallReports(reports, requestId);
+      installReportsComplete = true;
     } catch (error) {
       console.error("[useToolManagement] listToolInstallations failed", error);
     } finally {
-      if (requestId === installationLoadSequence) {
+      if (inflightInstallations === load) {
         inflightInstallations = null;
       }
     }
@@ -488,7 +590,6 @@ export function isDesktopManagedTool(
 // 进行中的后台检查或全量探测：同时或快速重挂打开「应用」页直接复用，不再重复起全量探测。
 let backgroundToolCheck: Promise<void> | null = null;
 let inflightToolVersionsLoad: Promise<void> | null = null;
-
 /**
  * 设置里打开了「启动时检查应用更新」时，启动后在后台查一次（结果进同一个模块缓存）。
  * 不弹任何提示，只让侧栏「应用」上出现圆点。
@@ -502,38 +603,48 @@ export function checkToolUpdatesInBackground(): Promise<void> {
 
 async function runBackgroundToolCheck(): Promise<void> {
   const cache = toolManagementState.toolVersionsCache;
-  if (cache && Date.now() - cache.at < TOOL_VERSIONS_CACHE_TTL_MS) return;
-  const requestId = ++toolVersionRequestSequence;
-  TOOL_NAMES.forEach((name) => latestToolVersionRequests.set(name, requestId));
+  const refreshCacheTime =
+    !cache || Date.now() - cache.at >= TOOL_VERSIONS_CACHE_TTL_MS;
+  const names = staleToolNames();
+  if (names.length === 0) return;
+  const requestId = beginToolVersionRequests(names);
   let anyCommitted = false;
-  // 与 loadAllToolVersions 一致按工具并发探测：先完成的卡片立即写入缓存并呈现，
-  // 不因单个远端源超时（如 Cloud Run / GitHub+PyPI）阻塞其余工具与侧栏更新红点。
-  await Promise.all(
-    TOOL_NAMES.map(async (toolName) => {
-      try {
-        const updated = await settingsApi.getToolVersions([toolName]);
-        const committed = commitToolVersionResults(updated, requestId);
-        if (committed.length > 0) anyCommitted = true;
-        // OpenCode 有新版时先弄清它是不是 Desktop 自带的，免得侧栏为一个这里升不了的
-        // 版本亮圆点。只定位、不跑命令，结果页面打开时直接复用。
-        if (
-          committed.some(
-            (tool) =>
-              tool.name === "opencode" &&
-              isUpdateAvailable(tool.version, tool.latest_version),
-          )
-        ) {
-          await loadInstallReports();
+  try {
+    // 与 loadAllToolVersions 一致按工具并发探测：先完成的卡片立即写入缓存并呈现，
+    // 不因单个远端源超时（如 Cloud Run / GitHub+PyPI）阻塞其余工具与侧栏更新红点。
+    await Promise.all(
+      names.map(async (toolName) => {
+        try {
+          const updated = await settingsApi.getToolVersions([toolName]);
+          const { committed, installationsToRefresh } =
+            commitToolVersionResults(updated, requestId);
+          if (committed.length === 0) return;
+          anyCommitted = true;
+          // OpenCode 有新版时先弄清它是不是 Desktop 自带的，免得侧栏为一个这里升不了的
+          // 版本亮圆点。只定位、不跑命令，结果页面打开时直接复用。
+          if (
+            committed.some(
+              (tool) =>
+                tool.name === "opencode" &&
+                isUpdateAvailable(tool.version, tool.latest_version),
+            )
+          ) {
+            installationsToRefresh.push("opencode");
+          }
+          await refreshToolInstallations(installationsToRefresh);
+        } catch (error) {
+          console.error(
+            `[useToolManagement] Background update check failed for ${toolName}`,
+            error,
+          );
         }
-      } catch (error) {
-        console.error(
-          `[useToolManagement] Background update check failed for ${toolName}`,
-          error,
-        );
-      }
-    }),
-  );
-  if (anyCommitted) {
+      }),
+    );
+  } finally {
+    finishToolVersionRequests(names, requestId);
+  }
+  // 只有这次后台检查覆盖了整个过期缓存时才重置 TTL：失败项恢复不延长其它工具的缓存。
+  if (anyCommitted && refreshCacheTime) {
     const latest = toolManagementState.toolVersionsCache;
     if (latest) {
       updateToolManagementState({
@@ -541,6 +652,23 @@ async function runBackgroundToolCheck(): Promise<void> {
       });
     }
   }
+}
+
+/** 只读模块缓存里的安装分布与版本探测结果（不触发版本命令检查）。 */
+export function useToolInstallState() {
+  const { installReports, toolVersionsCache } = useSyncExternalStore(
+    subscribeToolManagement,
+    getToolManagementState,
+  );
+  return { installReports, toolVersionsCache };
+}
+
+/** 仅在本机定位 CLI 安装分布（不跑命令、不联网），供侧栏与应用配置页复用。 */
+export function ensureInstallReportsLoaded(): Promise<void> {
+  if (typeof settingsApi.listToolInstallations !== "function") {
+    return Promise.resolve();
+  }
+  return loadInstallReports();
 }
 
 /** 已检查过的命令行应用里有没有可升级的（不触发检查，只读缓存）。 */
@@ -566,6 +694,8 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
   const { t } = useTranslation();
   const {
     toolVersionsCache,
+    failedToolProbes,
+    pendingToolVersionRequests,
     busyTools,
     toolProgress,
     pendingUpgrades,
@@ -580,6 +710,7 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
   const [isLoadingTools, setIsLoadingTools] = useState(
     () => toolVersionsCache === null,
   );
+  const pendingVersionLoads = useRef(0);
 
   const [wslShellByTool, setWslShellByTool] = useState<
     Record<string, WslShellPreference>
@@ -628,14 +759,12 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
     async (
       toolNames: ToolName[],
       wslOverrides?: Record<string, WslShellPreference>,
+      options?: { refreshInstallations?: boolean },
     ): Promise<ToolVersion[]> => {
       if (toolNames.length === 0) return [];
 
       // 请求顺序跨组件挂载保留，旧页面的迟到响应不能覆盖后续刷新或升级结果。
-      const requestId = ++toolVersionRequestSequence;
-      toolNames.forEach((name) =>
-        latestToolVersionRequests.set(name, requestId),
-      );
+      const requestId = beginToolVersionRequests(toolNames);
 
       // 单工具刷新使用统一后端入口（get_tool_versions）并带工具过滤。
       setLoadingTools((prev) => {
@@ -649,12 +778,23 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
           toolNames,
           wslOverrides,
         );
+        const { committed, installationsToRefresh } = commitToolVersionResults(
+          updated,
+          requestId,
+        );
+        if (committed.length === 0) return [];
+        // 手动重试也校验尚未返回的初始报告，避免它迟到后写回过期路径。
+        if (options?.refreshInstallations) {
+          for (const tool of committed) installationsToRefresh.push(tool.name);
+        }
+        await refreshToolInstallations(installationsToRefresh);
         // 返回刷新结果，调用方可据此判断版本是否真的探到（避免读 state 撞 stale closure）。
-        return commitToolVersionResults(updated, requestId);
+        return committed;
       } catch (error) {
         console.error("[useToolManagement] Failed to refresh tools", error);
         return [];
       } finally {
+        finishToolVersionRequests(toolNames, requestId);
         setLoadingTools((prev) => {
           const next = { ...prev };
           for (const name of toolNames) {
@@ -672,57 +812,72 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
   const loadAllToolVersions = useCallback(
     async (options?: { force?: boolean }) => {
       const force = options?.force ?? false;
-      if (!force && backgroundToolCheck) {
+      const runTracked = async (work: () => Promise<void>) => {
+        pendingVersionLoads.current += 1;
         setIsLoadingTools(true);
-        await backgroundToolCheck;
-      }
-      const cache = toolManagementState.toolVersionsCache;
-      // 命中新鲜缓存：切回「应用」Tab 触发的重挂直接复用上次结果，跳过版本探测。
-      // 手动「刷新」传 force 绕过缓存强制重查。
-      if (
-        !force &&
-        cache &&
-        Date.now() - cache.at < TOOL_VERSIONS_CACHE_TTL_MS
-      ) {
-        setIsLoadingTools(false);
-        return;
-      }
-      if (!force && inflightToolVersionsLoad) {
-        setIsLoadingTools(true);
-        await inflightToolVersionsLoad;
-        setIsLoadingTools(false);
-        return;
-      }
-      setIsLoadingTools(true);
-      let load!: Promise<void>;
-      load = (async () => {
         try {
-          // 逐工具并发探测：每个工具一完成就合并进 toolVersions（并写模块缓存）、清掉自己
-          // 的 loadingTools 标志，对应卡片随即独立刷新——而非等全部探测完才一次性显示。
-          // 切页后即使缓存已过期，也跳过忙碌工具，由原任务在执行结束后刷新版本。
-          await Promise.all(
-            TOOL_NAMES.filter(
-              (toolName) => !toolManagementState.busyTools.has(toolName),
-            ).map((toolName) =>
-              refreshToolVersions([toolName], wslShellByTool),
-            ),
-          );
+          await work();
         } finally {
-          // 全量探测结束：把缓存时间戳刷新为现在，标记「刚完成一次全量加载」、重置 TTL。
-          const latestCache = toolManagementState.toolVersionsCache;
-          if (latestCache) {
-            updateToolManagementState({
-              toolVersionsCache: { ...latestCache, at: Date.now() },
-            });
+          pendingVersionLoads.current -= 1;
+          setIsLoadingTools(pendingVersionLoads.current > 0);
+        }
+      };
+
+      if (!force && backgroundToolCheck) {
+        await runTracked(() => backgroundToolCheck!);
+      }
+
+      const cache = toolManagementState.toolVersionsCache;
+      const refreshCacheTime =
+        force || !cache || Date.now() - cache.at >= TOOL_VERSIONS_CACHE_TTL_MS;
+      const stale = staleToolNames(force);
+      if (stale.length === 0) {
+        if (pendingVersionLoads.current === 0) setIsLoadingTools(false);
+        return;
+      }
+
+      const names = force
+        ? stale
+        : stale.filter(
+            (name) => !toolManagementState.pendingToolVersionRequests.has(name),
+          );
+      if (names.length === 0) {
+        // 快速重挂（含 StrictMode）复用已在途的全量探测，避免重复触发。
+        if (!force && inflightToolVersionsLoad) {
+          await runTracked(() => inflightToolVersionsLoad!);
+        } else if (pendingVersionLoads.current === 0) {
+          setIsLoadingTools(false);
+        }
+        return;
+      }
+
+      await runTracked(async () => {
+        let load!: Promise<void>;
+        load = (async () => {
+          try {
+            await Promise.all(
+              names.map((toolName) =>
+                refreshToolVersions([toolName], wslShellByTool),
+              ),
+            );
+          } finally {
+            const latestCache = toolManagementState.toolVersionsCache;
+            if (latestCache && refreshCacheTime) {
+              updateToolManagementState({
+                toolVersionsCache: { ...latestCache, at: Date.now() },
+              });
+            }
           }
+        })();
+        inflightToolVersionsLoad ??= load;
+        try {
+          await load;
+        } finally {
           if (inflightToolVersionsLoad === load) {
             inflightToolVersionsLoad = null;
           }
-          setIsLoadingTools(false);
         }
-      })();
-      inflightToolVersionsLoad = load;
-      await load;
+      });
     },
     [wslShellByTool, refreshToolVersions],
   );
@@ -764,6 +919,80 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    const recheck = () => {
+      if (!document.hidden) void loadAllToolVersions();
+    };
+    window.addEventListener("focus", recheck);
+    document.addEventListener("visibilitychange", recheck);
+    return () => {
+      window.removeEventListener("focus", recheck);
+      document.removeEventListener("visibilitychange", recheck);
+    };
+  }, [loadAllToolVersions]);
+
+  useEffect(() => {
+    // 每次失败只做一次短延迟重试，避免对真正未安装的工具持续轮询。
+    const names = TOOL_NAMES.filter((name) => {
+      const failure = failedToolProbes.get(name);
+      return (
+        failure &&
+        !failure.retried &&
+        !busyTools.has(name) &&
+        !pendingToolVersionRequests.has(name)
+      );
+    });
+    if (names.length === 0) return;
+    const due = Math.min(
+      ...names.map(
+        (name) => failedToolProbes.get(name)!.at + TOOL_PROBE_RETRY_DELAY_MS,
+      ),
+    );
+    let timer: number | undefined;
+    const scheduleRetry = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      timer = window.setTimeout(
+        () => {
+          if (document.hidden) return;
+          const failures = new Map(toolManagementState.failedToolProbes);
+          const retry = names.filter((name) => {
+            const failure = failures.get(name);
+            if (
+              !failure ||
+              failure.retried ||
+              toolManagementState.pendingToolVersionRequests.has(name) ||
+              toolManagementState.busyTools.has(name) ||
+              Date.now() - failure.at < TOOL_PROBE_RETRY_DELAY_MS
+            ) {
+              return false;
+            }
+            failures.set(name, { ...failure, retried: true });
+            return true;
+          });
+          if (retry.length === 0) return;
+          updateToolManagementState({ failedToolProbes: failures });
+          void Promise.all(
+            retry.map((name) => refreshToolVersions([name], wslShellByTool)),
+          );
+        },
+        Math.max(0, due - Date.now()),
+      );
+    };
+    scheduleRetry();
+    document.addEventListener("visibilitychange", scheduleRetry);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", scheduleRetry);
+    };
+  }, [
+    failedToolProbes,
+    pendingToolVersionRequests,
+    busyTools,
+    refreshToolVersions,
+    wslShellByTool,
+  ]);
+
   const checkForUpdates = useCallback(async () => {
     await Promise.all([
       loadAllToolVersions({ force: true }),
@@ -788,18 +1017,14 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
   // 的过期冲突展示（外部卸载/修复后冲突可能已消失，不清会一直显示旧列表）。不弹 toast、
   // 不报错打扰——与用户主动点的全量诊断区别对待。
   const diagnoseToolSilently = useCallback(async (toolName: ToolName) => {
+    const requestId = ++toolInstallationRequestSequence;
     try {
       const [report] = await settingsApi.probeToolInstallations([toolName]);
       // 没拿到报告代表状态未知，不能把它当成「没有其他安装」。
       if (!report) return false;
       // 同一份报告也是行上的路径 / 来源 / 「另有 N 处安装」：装完、升级完就刷新，
       // 不用等手动「检查更新」
-      updateToolManagementState({
-        installReports: {
-          ...(toolManagementState.installReports ?? {}),
-          [toolName]: report,
-        },
-      });
+      commitInstallReports([report], requestId);
       setToolDiagnostics((prev) => {
         if (report.is_conflict) {
           return { ...prev, [toolName]: report.installs };
@@ -824,20 +1049,18 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
   // 全部无冲突时给一条 info toast。后端逐工具枚举所有安装并判定分歧。
   const handleDiagnoseAll = useCallback(async () => {
     setIsDiagnosingAll(true);
+    const requestId = ++toolInstallationRequestSequence;
     try {
       const reports = await settingsApi.probeToolInstallations([...TOOL_NAMES]);
       const next: Partial<Record<ToolName, ToolInstallation[]>> = {};
-      const installReports: Partial<Record<ToolName, ToolInstallationReport>> =
-        {};
       let conflicts = 0;
       for (const report of reports) {
-        installReports[report.tool as ToolName] = report;
         if (report.is_conflict) {
           next[report.tool as ToolName] = report.installs;
           conflicts += 1;
         }
       }
-      updateToolManagementState({ installReports });
+      commitInstallReports(reports, requestId);
       setToolDiagnostics(next);
       if (conflicts === 0) {
         toast.info(t("settings.toolDiagnoseNoConflict"), { closeButton: true });
@@ -904,6 +1127,10 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
               );
             }
             if (action === "uninstall") {
+              appliedToolInstallationRequests.set(
+                toolName,
+                ++toolInstallationRequestSequence,
+              );
               const nextReports = { ...toolManagementState.installReports };
               delete nextReports[toolName];
               updateToolManagementState({ installReports: nextReports });
@@ -1276,6 +1503,10 @@ export function useToolManagement(qoderTool: QoderTool = "qoder") {
     lastCheckedAt,
     wslShellByTool,
     checkForUpdates,
+    retryToolDetection: (toolName: ToolName) =>
+      refreshToolVersions([toolName], wslShellByTool, {
+        refreshInstallations: true,
+      }),
     handleToolShellChange,
     handleToolShellFlagChange,
     handleDiagnoseAll,

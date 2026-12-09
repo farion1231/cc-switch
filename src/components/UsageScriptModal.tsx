@@ -12,7 +12,10 @@ import {
 } from "@/lib/api/copilot";
 import { isCopilotByok } from "@/config/copilotConfig";
 import { useSettingsQuery } from "@/lib/query";
-import { codexOauthQuotaKey } from "@/lib/query/subscription";
+import {
+  codexOauthQuotaKey,
+  dshCodexQuotaQuery,
+} from "@/lib/query/subscription";
 import {
   resolveManagedAccountId,
   resolveDshCodexAccountId,
@@ -641,7 +644,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             ) ?? null)
           : null;
         const quota = dshCodexAccountId
-          ? await subscriptionApi.getDshCodexQuota(dshCodexAccountId)
+          ? await queryClient.fetchQuery({
+              ...dshCodexQuotaQuery(dshCodexAccountId),
+              staleTime: 0,
+              retry: false,
+            })
           : usesManagedCodexQuota
             ? await subscriptionApi.getCodexOauthQuota(accountId)
             : claudeBoundAccountId
@@ -651,13 +658,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               : grokBoundAccountId
                 ? await subscriptionApi.getXaiOauthQuota(grokBoundAccountId)
                 : await subscriptionApi.getQuota(appId);
-        if (dshCodexAccountId) {
-          queryClient.setQueryData(
-            codexOauthQuotaKey(dshCodexAccountId, true),
-            quota,
-          );
-        }
-        if (quota.success && quota.tiers.length > 0) {
+        if (
+          quota.success &&
+          (Boolean(dshCodexAccountId) || quota.tiers.length > 0)
+        ) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
             .join(",");

@@ -1160,8 +1160,8 @@ fn get_providers_from(
                 let mut model = model.clone();
                 let mut limits = serde_json::Map::new();
                 for (native, editor) in [("contextWindow", "context"), ("maxTokens", "output")] {
-                    if let Some(value) = model.get(native) {
-                        limits.insert(editor.into(), value.clone());
+                    if let Some(value) = model.as_object_mut().unwrap().remove(native) {
+                        limits.insert(editor.into(), value);
                     }
                 }
                 model["limit"] = Value::Object(limits);
@@ -1198,10 +1198,20 @@ pub(crate) fn validate_codex_binding(config: &Value) -> Result<(), AppError> {
     if config.as_object().is_none_or(|fields| {
         fields
             .keys()
-            .any(|key| !matches!(key.as_str(), "name" | "models"))
+            .any(|key| !matches!(key.as_str(), "name" | "models" | "reasoning"))
     }) {
         return Err(AppError::InvalidInput(
             "Codex configuration only supports model overrides".into(),
+        ));
+    }
+    if config.get("reasoning").is_some_and(|value| {
+        !matches!(
+            value.as_str(),
+            Some("off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")
+        )
+    }) {
+        return Err(AppError::InvalidInput(
+            "Invalid Codex reasoning effort".into(),
         ));
     }
     // Synced/restored provider rows do not pass the IPC command's allowlist.
@@ -1225,7 +1235,59 @@ pub(crate) fn validate_codex_binding(config: &Value) -> Result<(), AppError> {
             "Codex model overrides cannot change native connection settings".into(),
         ));
     }
-    validate_provider_config("openai-codex", config, true)
+    validate_provider_config("openai-codex", config, true)?;
+    for model in config["models"]
+        .as_object()
+        .into_iter()
+        .flat_map(|models| models.values())
+    {
+        let disabled = model.get("reasoning") == Some(&Value::Bool(false))
+            || model.get("reasoningEfforts") == Some(&Value::Bool(false));
+        let fallback = json!({"off":null,"low":"low","medium":"medium","high":"high"});
+        let efforts = if disabled {
+            None
+        } else {
+            model.get("reasoningEfforts").or_else(|| {
+                (model.get("reasoning") == Some(&Value::Bool(true))).then_some(&fallback)
+            })
+        };
+        if let Some(efforts) = efforts {
+            let valid = efforts.as_object().is_some_and(|map| {
+                map.keys().any(|level| level != "off")
+                    && map.iter().all(|(level, value)| {
+                        DSH_REASONING_EFFORT_LEVELS.contains(&level.as_str())
+                            && (value.is_null()
+                                || matches!(
+                                    value.as_str(),
+                                    Some(
+                                        "none"
+                                            | "minimal"
+                                            | "low"
+                                            | "medium"
+                                            | "high"
+                                            | "xhigh"
+                                            | "max"
+                                            | "ultra"
+                                    )
+                                ))
+                    })
+            });
+            if !valid {
+                return Err(AppError::InvalidInput("Invalid Codex model reasoning mapping; declare a supported thinking level or disable reasoning".into()));
+            }
+        }
+        if let Some(level) = config.get("reasoning").and_then(Value::as_str) {
+            if !efforts
+                .and_then(Value::as_object)
+                .is_some_and(|map| map.contains_key(level))
+            {
+                return Err(AppError::InvalidInput(
+                    "Codex reasoning effort is not declared by every configured model".into(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_provider_config(
@@ -1305,9 +1367,12 @@ fn validate_provider_config(
                 "Invalid DeepSeek Harness model".into(),
             ));
         }
-        for field in ["context", "output"] {
-            if model
+        for (field, native) in [("context", "contextWindow"), ("output", "maxTokens")] {
+            let effective = model
                 .pointer(&format!("/limit/{field}"))
+                .filter(|value| !value.is_null())
+                .or_else(|| model.get(native));
+            if effective
                 .is_some_and(|value| !value.is_null() && value.as_u64().is_none_or(|n| n == 0))
             {
                 return Err(AppError::InvalidInput(
@@ -1574,10 +1639,13 @@ fn initialize_profiles_and_commit<T>(
                             {
                                 // Native readback adds editor/display fields. Rebuild only
                                 // the OAuth model projection, never imported connection fields.
-                                let oauth = json!({
+                                let mut oauth = json!({
                                     "name": config.get("name").cloned().unwrap_or(json!(id)),
                                     "models": config.get("models").cloned().unwrap_or(json!({}))
                                 });
+                                if let Some(reasoning) = config.get("reasoning") {
+                                    oauth["reasoning"] = reasoning.clone();
+                                }
                                 validate_codex_binding(&oauth)?;
                                 build_native_provider(id, &oauth, &next[0])?.1
                             }
@@ -1879,6 +1947,9 @@ fn build_native_provider(
             let mut model = model.clone();
             model["id"] = json!(model_id);
             for (from, to) in [("context", "contextWindow"), ("output", "maxTokens")] {
+                if model.get(to).is_some_and(Value::is_null) {
+                    model.as_object_mut().unwrap().remove(to);
+                }
                 if let Some(value) = model
                     .pointer(&format!("/limit/{from}"))
                     .filter(|value| !value.is_null())
@@ -2345,6 +2416,103 @@ mod tests {
     }
 
     #[test]
+    fn codex_reasoning_is_validated_and_projected_without_connection_overrides() {
+        for level in ["off", "minimal", "low", "medium", "high", "xhigh", "max"] {
+            let config = json!({"name":"Codex", "models":{}, "reasoning":level});
+            validate_codex_binding(&config).unwrap();
+            let (_, native) = build_native_provider("openai-codex", &config, "").unwrap();
+            assert_eq!(native["reasoning"], level);
+            assert!(native.get("api").is_none());
+            assert!(native.get("baseURL").is_none());
+            assert!(native.get("apiKeyEnv").is_none());
+        }
+        for invalid in [
+            json!("none"),
+            json!("unknown"),
+            json!(true),
+            json!(null),
+            json!({"low":true}),
+        ] {
+            assert!(validate_codex_binding(
+                &json!({"name":"Codex", "models":{}, "reasoning":invalid})
+            )
+            .is_err());
+        }
+        assert!(validate_codex_binding(
+            &json!({"reasoning":"low", "baseURL":"https://example.com"})
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn codex_validates_effective_native_model_capacities() {
+        for native in ["contextWindow", "maxTokens"] {
+            for invalid in [json!("1000"), json!(0), json!(-1), json!(0.5), json!({})] {
+                let mut model = json!({"name":"Restored"});
+                model[native] = invalid;
+                assert!(validate_codex_binding(&json!({"models":{"example":model}})).is_err());
+            }
+        }
+        assert!(validate_codex_binding(
+            &json!({"models":{"example":{"contextWindow":8192,"maxTokens":256}}})
+        )
+        .is_ok());
+        let overridden = json!({"models":{"example":{"contextWindow":"ignored","maxTokens":0,"limit":{"context":8192,"output":256}}}});
+        validate_codex_binding(&overridden).unwrap();
+        let (_, native) = build_native_provider("openai-codex", &overridden, "").unwrap();
+        assert_eq!(native["models"][0]["contextWindow"], json!(8192));
+        assert_eq!(native["models"][0]["maxTokens"], json!(256));
+        let (_, native) = build_native_provider(
+            "openai-codex",
+            &json!({"models":{"example":{"contextWindow":null,"maxTokens":null}}}),
+            "",
+        )
+        .unwrap();
+        assert!(native["models"][0].get("contextWindow").is_none());
+        assert!(native["models"][0].get("maxTokens").is_none());
+    }
+
+    #[test]
+    fn codex_rejects_unexecutable_reasoning_before_native_writes() {
+        for model in [
+            json!({"reasoningEfforts": {"off": null}}),
+            json!({"reasoningEfforts": {}}),
+            json!({"reasoningEfforts": {"ultra": "ultra"}}),
+            json!({"reasoningEfforts": {"low": "not-supported"}}),
+            json!({"reasoningEfforts": {"low": true}}),
+        ] {
+            assert!(validate_codex_binding(&json!({"models":{"example":model}})).is_err());
+        }
+        for model in [
+            json!({"name":"No map"}),
+            json!({"reasoningEfforts":false}),
+            json!({"reasoningEfforts":{"high":"high"}}),
+        ] {
+            assert!(
+                validate_codex_binding(&json!({"reasoning":"low","models":{"example":model}}))
+                    .is_err()
+            );
+        }
+        for model in [
+            json!({"reasoningEfforts":{"low":"low"}}),
+            json!({"reasoning":true}),
+        ] {
+            assert!(
+                validate_codex_binding(&json!({"reasoning":"low","models":{"example":model}}))
+                    .is_ok()
+            );
+        }
+        assert!(validate_codex_binding(
+            &json!({"reasoning":"max","models":{"example":{"reasoningEfforts":{"max":"ultra"}}}})
+        )
+        .is_ok());
+        assert!(
+            validate_codex_binding(&json!({"models":{"example":{"reasoningEfforts":false}}}))
+                .is_ok()
+        );
+    }
+
+    #[test]
     fn provider_reasoning_efforts_normalizes_false_key_and_filters_unknown_entries() {
         let mut config = editor_config();
         config["models"]["false-alias"] = json!({
@@ -2411,13 +2579,16 @@ mod tests {
         let credentials = temp.path().join(".credentials.yaml");
         fs::write(
             &path,
-            "- id: llm-pi-ai\n  config:\n    providers:\n      volcengine:\n        api: openai-completions\n        baseURL: https://ark.example/v1\n        models:\n          - id: m1\n            name: Model 1\n            reasoningEfforts:\n              false: null\n              low: low\n              max: max\n              bogus: nope\n          - id: m2\n            name: Model 2\n            reasoningEfforts: false\n",
+            "- id: llm-pi-ai\n  config:\n    providers:\n      volcengine:\n        api: openai-completions\n        baseURL: https://ark.example/v1\n        models:\n          - id: m1\n            name: Model 1\n            contextWindow: 8192\n            maxTokens: 256\n            reasoningEfforts:\n              false: null\n              low: low\n              max: max\n              bogus: nope\n          - id: m2\n            name: Model 2\n            reasoningEfforts: false\n",
         )
         .unwrap();
 
         let providers = get_providers_from(&path, &credentials).unwrap();
         let m1 = &providers["volcengine"]["models"]["m1"];
         assert_eq!(m1["reasoning"], json!(true));
+        assert_eq!(m1["limit"], json!({"context":8192,"output":256}));
+        assert!(m1.get("contextWindow").is_none());
+        assert!(m1.get("maxTokens").is_none());
         assert_eq!(
             m1["reasoningEfforts"],
             json!({"off": null, "low": "low", "max": "max"})

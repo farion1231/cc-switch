@@ -1,0 +1,33 @@
+{
+  "version": "4.0.50",
+  "items": [
+    {
+      "type": "new",
+      "zh": "Antigravity 直连时也能调 Gemini 4 的思考等级",
+      "zh-TW": "Antigravity 直連時也能調整 Gemini 4 的思考等級",
+      "en": "Antigravity can adjust Gemini 4 reasoning levels when connecting directly",
+      "ja": "Antigravity の直接接続でも Gemini 4 の思考レベルを調整可能に"
+    },
+    {
+      "type": "new",
+      "zh": "Antigravity 路由和聚合模式下可用 /effort 切换思考等级",
+      "zh-TW": "Antigravity 路由和聚合模式下可用 /effort 切換思考等級",
+      "en": "Switch Antigravity reasoning levels with /effort in routing and aggregation",
+      "ja": "Antigravity のルーティングと集約で /effort による思考レベル切替に対応"
+    },
+    {
+      "type": "new",
+      "zh": "WorkBuddy 新增 73 个供应商预设",
+      "zh-TW": "WorkBuddy 新增 73 個供應商預設",
+      "en": "73 more provider presets for WorkBuddy",
+      "ja": "WorkBuddy に 73 件のプロバイダープリセットを追加"
+    },
+    {
+      "type": "fix",
+      "zh": "Windows 上新版 WorkBuddy 运行时，积分恢复刷新",
+      "zh-TW": "Windows 上新版 WorkBuddy 執行時，積分恢復重新整理",
+      "en": "Credits refresh again while the latest WorkBuddy is running on Windows",
+      "ja": "Windows で新しい WorkBuddy の実行中にクレジットが更新されない問題を修正"
+    }
+  ]
+}

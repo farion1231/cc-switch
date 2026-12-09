@@ -6,7 +6,6 @@
 //! 此处定义 State wrapper 以及 Codex OAuth 专属的订阅额度和模型列表查询命令。
 
 use crate::proxy::providers::codex_oauth_auth::{CodexOAuthError, CodexOAuthManager};
-use crate::services::model_fetch::FetchedModel;
 use crate::services::subscription::{query_codex_quota, CredentialStatus, SubscriptionQuota};
 use std::sync::Arc;
 use tauri::State;
@@ -120,7 +119,7 @@ fn is_transient_token_error(error: &CodexOAuthError) -> bool {
 pub async fn get_codex_oauth_models(
     account_id: Option<String>,
     state: State<'_, CodexOAuthState>,
-) -> Result<Vec<FetchedModel>, String> {
+) -> Result<Vec<crate::services::codex_oauth_models::CodexFetchedModel>, String> {
     let manager = &state.0;
     let resolved = match account_id
         .as_deref()

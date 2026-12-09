@@ -536,6 +536,9 @@ export function OpenCodeFormFields({
     }
 
     const nextModel = { ...model };
+    if (modelDialect === "dsh") {
+      delete nextModel[limitKey === "context" ? "contextWindow" : "maxTokens"];
+    }
     if (Object.keys(nextLimit).length > 0) {
       nextModel.limit = nextLimit;
     } else {

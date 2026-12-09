@@ -100,6 +100,9 @@ pub enum CodexOAuthError {
     )]
     DshGenerationAmbiguous,
 
+    #[error("DSH credential destination changed during a pending write; restore the original directory or explicitly rebind")]
+    DshDestinationChanged,
+
     #[error("网络错误: {0}")]
     NetworkError(String),
 
@@ -991,6 +994,18 @@ impl CodexOAuthManager {
         &self,
         account_id: &str,
     ) -> Result<CachedAccessToken, CodexOAuthError> {
+        // Snapshot trusted ownership before considering mutable CLI hints.
+        let expected = self
+            .accounts
+            .read()
+            .await
+            .get(account_id)
+            .and_then(CodexAccountData::dsh_grant_owner)
+            .ok_or_else(|| {
+                CodexOAuthError::ParseError(
+                    "Cannot verify refreshed account identity; sign in again".into(),
+                )
+            })?;
         // Codex CLI may have advanced the shared refresh-token generation since
         // this manager last used the account. Reload it under the same per-account
         // lock before deciding whether a network refresh is necessary.
@@ -1062,6 +1077,32 @@ impl CodexOAuthManager {
             result => result?,
         };
 
+        // Live CLI metadata is only a routing hint. The issuer response must
+        // confirm the selected account before changing managed or native state.
+        let claims = parse_jwt_claims(&new_tokens.access_token)
+            .ok_or_else(|| CodexOAuthError::ParseError("Invalid refreshed account token".into()))?;
+        let workspace = claims
+            .openai_auth
+            .as_ref()
+            .and_then(|auth| auth.chatgpt_account_id.as_deref())
+            .or(claims.chatgpt_account_id.as_deref());
+        if workspace != Some(expected.workspace.as_str())
+            || crate::codex_config::extract_codex_id_token_user_identity(&new_tokens.access_token)
+                .as_deref()
+                != Some(expected.identity.as_str())
+            || new_tokens
+                .id_token
+                .as_deref()
+                .filter(|token| !token.trim().is_empty())
+                .is_some_and(|token| {
+                    crate::codex_config::extract_codex_id_token_user_identity(token).as_deref()
+                        != Some(expected.identity.as_str())
+                })
+        {
+            return Err(CodexOAuthError::ParseError(
+                "Refreshed account identity changed; sign in again".into(),
+            ));
+        }
         let obtained_at_ms = chrono::Utc::now().timestamp_millis();
 
         // 如果服务端返回了新的 refresh_token 或 id_token，更新存储
@@ -1312,6 +1353,9 @@ impl CodexOAuthManager {
                 // An explicit switch to a different login can replace this
                 // snapshot without importing the disputed previous generation.
                 Err(CodexOAuthError::DshGenerationAmbiguous) if allow_ambiguous_replacement => {}
+                // Only an explicit bind may replace a destination-conflicted
+                // snapshot. Other I/O failures must still abort the transaction.
+                Err(CodexOAuthError::DshDestinationChanged) => {}
                 Err(error) => return Err(error),
             }
         }
@@ -1367,6 +1411,22 @@ impl CodexOAuthManager {
         let mut refresh = string("refresh")
             .ok_or_else(|| CodexOAuthError::ParseError("Missing DSH refresh token".into()))?;
         let native_refresh = refresh.clone();
+        if self
+            .dsh_pending_sync
+            .read()
+            .await
+            .get(account_id)
+            .is_some_and(|pending| {
+                pending.retry_native
+                    && !pending.expected_native_refresh.as_ref().is_some_and(
+                        |(path, predecessor)| {
+                            path == guard.path() && predecessor == &native_refresh
+                        },
+                    )
+            })
+        {
+            return Err(CodexOAuthError::DshDestinationChanged);
+        }
         let workspace = string("accountId")
             .ok_or_else(|| CodexOAuthError::ParseError("Missing DSH account identity".into()))?;
         let expires = payload["expires"]
@@ -1866,7 +1926,13 @@ impl CodexOAuthManager {
             _ => CodexOAuthError::IoError(
                 "DSH configuration changed or could not be written; retry".into(),
             ),
-        })
+        })?;
+        let mut pending = self.dsh_pending_sync.write().await;
+        if let Some(old) = old.as_deref() {
+            pending.remove(old);
+        }
+        pending.remove(account_id);
+        Ok(())
     }
 
     /// 采纳（读回）Codex CLI 轮换后的 refresh_token / id_token。
@@ -3736,6 +3802,169 @@ mod tests {
         let accounts = manager.list_accounts().await;
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0].id, second.id);
+    }
+
+    fn synthetic_dsh_access(subject: &str, workspace: &str, issued: i64) -> String {
+        format!(
+            "{}.{}.fixture",
+            URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256"}"#),
+            URL_SAFE_NO_PAD.encode(
+                serde_json::json!({
+                    "sub":subject,"iat":issued,"exp":issued+3600,"chatgpt_account_id":workspace
+                })
+                .to_string()
+            )
+        )
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn refreshed_managed_identity_is_verified_before_persistence() {
+        let home = crate::test_support::TestHome::new();
+        let now = chrono::Utc::now().timestamp();
+        for (index, subject, workspace) in [
+            (0, "other-user", "fixture-workspace"),
+            (1, "fixture-user", "other-workspace"),
+            (2, "fixture-user", "fixture-workspace"),
+        ] {
+            let manager = CodexOAuthManager::new(home.path().join(format!("manager-{index}")));
+            manager
+                .add_test_account_with_workspace_and_access_token(
+                    "fixture-account",
+                    "fixture-workspace",
+                    &synthetic_dsh_access("fixture-user", "fixture-workspace", now - 2),
+                    Some(&crate::codex_config::test_codex_id_token("fixture-user")),
+                )
+                .await
+                .unwrap();
+            manager
+                .access_tokens
+                .write()
+                .await
+                .remove("fixture-account");
+            let before = std::fs::read(&manager.storage_path).unwrap();
+            let issued = synthetic_dsh_access(subject, workspace, now);
+            *manager.test_refresh_reply.lock().await = Some((
+                "test-refresh-token".into(),
+                Ok(OAuthTokenResponse {
+                    access_token: issued.clone(),
+                    refresh_token: Some("fixture-rotated".into()),
+                    id_token: None,
+                    expires_in: Some(3600),
+                }),
+            ));
+            let result = manager
+                .resolve_managed_token_under_lock("fixture-account")
+                .await;
+            if index < 2 {
+                assert!(matches!(result, Err(CodexOAuthError::ParseError(_))));
+                assert_eq!(std::fs::read(&manager.storage_path).unwrap(), before);
+                assert_eq!(
+                    manager.accounts.read().await["fixture-account"].refresh_token,
+                    "test-refresh-token"
+                );
+                assert!(!manager
+                    .access_tokens
+                    .read()
+                    .await
+                    .contains_key("fixture-account"));
+            } else {
+                assert_eq!(result.unwrap().token, issued);
+                assert_eq!(
+                    manager.accounts.read().await["fixture-account"].refresh_token,
+                    "fixture-rotated"
+                );
+            }
+            assert!(manager.test_refresh_reply.lock().await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn same_generation_native_retry_stays_bound_to_its_original_path() {
+        let home = crate::test_support::TestHome::new();
+        let dsh = home.path().join("second-home");
+        let _env = crate::test_support::EnvVars::new().set("DSH_HOME", &dsh);
+        std::fs::create_dir_all(&dsh).unwrap();
+        let manager = CodexOAuthManager::new(home.path().join("manager"));
+        let now = chrono::Utc::now().timestamp();
+        manager
+            .add_test_account_with_workspace_and_access_token(
+                "fixture-account",
+                "fixture-workspace",
+                &synthetic_dsh_access("fixture-user", "fixture-workspace", now - 1),
+                Some(&crate::codex_config::test_codex_id_token("fixture-user")),
+            )
+            .await
+            .unwrap();
+        std::fs::write(dsh.join(".cc-switch-codex-account"), "fixture-account").unwrap();
+        let path = dsh.join(".credentials.yaml");
+        let text = serde_json::json!({"version":1,"records":{
+            "cc-switch/dsh-codex":{"kind":"grant","payload":{"accountId":"fixture-account"}},
+            "llm-pi-ai/openai-codex":{"kind":"grant","payload":{"type":"oauth",
+                "access":synthetic_dsh_access("fixture-user","fixture-workspace",now-2),
+                "refresh":"test-refresh-token","accountId":"fixture-workspace","expires":(now+3600)*1000}}
+        }}).to_string();
+        std::fs::write(&path, &text).unwrap();
+        let original = home.path().join("first-home/.credentials.yaml");
+        std::fs::create_dir_all(original.parent().unwrap()).unwrap();
+        std::fs::write(&original, &text).unwrap();
+        let expected_path = original.canonicalize().unwrap();
+        manager.dsh_pending_sync.write().await.insert(
+            "fixture-account".into(),
+            DshPendingSync {
+                expected_cli_refresh: "test-refresh-token".into(),
+                retry_native: true,
+                expected_native_refresh: Some((expected_path.clone(), "test-refresh-token".into())),
+            },
+        );
+        *manager.test_refresh_reply.lock().await =
+            Some(("unused".into(), Err(CodexOAuthError::RefreshTokenInvalid)));
+        assert!(matches!(
+            manager
+                .get_valid_dsh_token_for_account("fixture-account")
+                .await,
+            Err(CodexOAuthError::DshDestinationChanged)
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), text);
+        assert_eq!(
+            manager.dsh_pending_sync.read().await["fixture-account"]
+                .expected_native_refresh
+                .as_ref()
+                .unwrap()
+                .0,
+            expected_path
+        );
+        assert!(manager.test_refresh_reply.lock().await.is_some());
+        let cached = manager
+            .access_tokens
+            .write()
+            .await
+            .remove("fixture-account")
+            .unwrap();
+        assert!(matches!(
+            manager
+                .get_valid_dsh_token_for_account("fixture-account")
+                .await,
+            Err(CodexOAuthError::DshDestinationChanged)
+        ));
+        manager
+            .access_tokens
+            .write()
+            .await
+            .insert("fixture-account".into(), cached);
+        manager
+            .bind_dsh_account("fixture-account", None, || Ok(()))
+            .await
+            .unwrap();
+        assert!(!manager
+            .dsh_pending_sync
+            .read()
+            .await
+            .contains_key("fixture-account"));
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), text);
+        assert!(manager.test_refresh_reply.lock().await.is_some());
     }
 
     #[tokio::test]

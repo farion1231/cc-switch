@@ -24,7 +24,11 @@ import {
   managedAuthStatusQuery,
   managedAuthStatusQueryKey,
 } from "./managedAuth";
-import { resolveDisplayUsage, type LastGoodSnapshot } from "./queries";
+import {
+  isTransientUsageError,
+  resolveDisplayUsage,
+  type LastGoodSnapshot,
+} from "./queries";
 import { isManualIdle, useQuotaPolicy, type QuotaPolicy } from "./quotaPolicy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
@@ -41,6 +45,25 @@ export const codexOauthQuotaKey = (accountId: string | null, useDsh = false) =>
     "quota",
     accountId ?? "default",
   ] as const;
+
+/** Shared manual/automatic DSH quota query. Reject transient failures so Query
+ * preserves both the last successful data and its original timestamp. */
+export function dshCodexQuotaQuery(accountId: string) {
+  return queryOptions({
+    queryKey: codexOauthQuotaKey(accountId, true),
+    queryFn: async () => {
+      const quota = await subscriptionApi.getDshCodexQuota(accountId);
+      if (
+        !quota.success &&
+        ["valid", "refresh_pending"].includes(quota.credentialStatus) &&
+        isTransientUsageError(quota)
+      ) {
+        throw new Error(quota.error || "No quota data returned");
+      }
+      return quota;
+    },
+  });
+}
 
 /**
  * Antigravity 的登录状态。agy 的登录可能在外部终端被 `/logout`、`/login` 换掉，
@@ -447,11 +470,12 @@ export function useCodexOauthQuotaByAccountId(
   const autoAllowed = policy.autoAllowed;
   const queryKey = codexOauthQuotaKey(accountId, useDsh);
   const query = useQuery({
-    queryKey,
-    queryFn: () =>
-      useDsh
-        ? subscriptionApi.getDshCodexQuota(accountId ?? "")
-        : subscriptionApi.getCodexOauthQuota(accountId),
+    ...(useDsh
+      ? dshCodexQuotaQuery(accountId ?? "")
+      : {
+          queryKey,
+          queryFn: () => subscriptionApi.getCodexOauthQuota(accountId),
+        }),
     enabled: autoAllowed && enabled && (!useDsh || Boolean(accountId)),
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
     staleTime:
@@ -549,14 +573,50 @@ export function useAgyAccountQuota(
   const seenForceEpoch = useRef(agyForceRefreshEpoch);
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
+  const queryClient = useQueryClient();
   const query = useQuery<AgyAccountQuota>({
     queryKey: ["agy_oauth", "quota", accountId],
-    queryFn: () => {
+    queryFn: async ({ signal }) => {
       const skipCache =
         force.current || seenForceEpoch.current !== agyForceRefreshEpoch;
       force.current = false;
       seenForceEpoch.current = agyForceRefreshEpoch;
-      return subscriptionApi.getAgyAccountQuota(accountId, skipCache);
+      const quota = await subscriptionApi.getAgyAccountQuota(
+        accountId,
+        skipCache,
+      );
+      if (quota.success && quota.tiers.length > 0 && !signal.aborted) {
+        const { gatewayInUse: _gatewayInUse, ...snapshot } = quota;
+        const isNewerSnapshot = (
+          previous: SubscriptionQuota | null | undefined,
+        ) =>
+          Boolean(
+            previous?.success &&
+              previous.tiers.length > 0 &&
+              previous.queriedAt != null &&
+              snapshot.queriedAt != null &&
+              previous.queriedAt > snapshot.queriedAt,
+          );
+        const currentStored =
+          queryClient.getQueryData<SubscriptionQuota | null>([
+            "agy_oauth",
+            "last_quota",
+            accountId,
+          ]);
+        if (!isNewerSnapshot(currentStored)) {
+          await queryClient.cancelQueries({
+            queryKey: ["agy_oauth", "last_quota", accountId],
+          });
+          if (!signal.aborted) {
+            queryClient.setQueryData<SubscriptionQuota | null>(
+              ["agy_oauth", "last_quota", accountId],
+              (previous) =>
+                previous && isNewerSnapshot(previous) ? previous : snapshot,
+            );
+          }
+        }
+      }
+      return quota;
     },
     enabled: autoAllowed && enabled,
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
@@ -583,7 +643,7 @@ export function useAgyAccountQuota(
 
 /**
  * 只读 Antigravity 账号本地保存的上次额度快照（不读钥匙串、不启动 `agy`），
- * 供授权中心非当前账号展示切走前的历史额度，不受手动查询开关限制。
+ * 供授权中心回显历史额度（当前号占位/兜底、非当前号只读展示），不受手动查询开关限制。
  */
 export function useAgyAccountLastQuota(accountId: string, enabled = true) {
   return useQuery({

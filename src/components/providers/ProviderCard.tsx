@@ -620,6 +620,7 @@ export function ProviderCard({
           ) : canShowAgyAccount ? (
             <AgyOfficialSubtitle
               boundAccountId={agyBoundAccountId}
+              manualNote={manualNote}
               planSuffix={planSuffix("-ms-0.5")}
               fallback={oauthSubtitle}
             />

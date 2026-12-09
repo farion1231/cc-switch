@@ -3,6 +3,21 @@ import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  constrainDshCodexReasoningModels,
+  dshCodexReasoningChoices,
+  dshCodexReasoningModelsValid,
+  mergeDshCodexModelEdits,
+} from "./forms/helpers/dshCodexReasoning";
+import type { PiThinkingLevel } from "@/config/piThinkingProfiles";
 import { Button } from "@/components/ui/button";
 import { Form } from "@/components/ui/form";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -18,7 +33,10 @@ import type { ProviderFormProps } from "./forms/ProviderForm";
 import { CodexOAuthSection } from "./forms/CodexOAuthSection";
 
 const noop = () => {};
-type ModelConfig = { models: Record<string, OpenCodeModel> };
+type ModelConfig = {
+  models: Record<string, OpenCodeModel>;
+  reasoning?: PiThinkingLevel;
+};
 
 type DshCodexAccountProps = {
   initialData?: ProviderFormProps["initialData"];
@@ -111,21 +129,48 @@ function DshCodexAccountForm({
     },
   });
   const [config, setConfig] = useState<ModelConfig>(() => ({
+    ...(initialData?.settingsConfig?.reasoning
+      ? { reasoning: initialData.settingsConfig.reasoning as PiThinkingLevel }
+      : {}),
     models: (initialData?.settingsConfig?.models ??
       {}) as ModelConfig["models"],
   }));
   const [selected, setSelected] = useState<string | null | undefined>();
   const accountId = selected === undefined ? status.data : selected;
+  const capabilities = useQuery({
+    queryKey: ["dsh-codex-model-capabilities", accountId],
+    queryFn: () => fetchCodexOauthModels(accountId),
+    enabled: Boolean(accountId),
+    staleTime: 60_000,
+  });
   const fetchModels = useCallback(async () => {
     if (!accountId) throw new Error(t("dsh.codex.selectAccount"));
-    return fetchCodexOauthModels(accountId);
-  }, [accountId, t]);
+    const result = await capabilities.refetch();
+    if (result.error) throw result.error;
+    return result.data ?? [];
+  }, [accountId, capabilities.refetch, t]);
+  const catalog = capabilities.data ?? [];
+  const preparedModels = constrainDshCodexReasoningModels(
+    config.models,
+    catalog,
+  );
+  const modelsValid = dshCodexReasoningModelsValid(preparedModels);
+  const reasoningChoices = dshCodexReasoningChoices(config.models, catalog);
+  const reasoningValid =
+    !config.reasoning || reasoningChoices.includes(config.reasoning);
+  const reasoningId = useId();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const name = form.watch("name");
   const ready = Boolean(
-    accountId && name.trim() && !status.error && !savingDisabled,
+    accountId &&
+      name.trim() &&
+      !status.error &&
+      !savingDisabled &&
+      reasoningValid &&
+      modelsValid &&
+      !capabilities.isFetching,
   );
   const apply = async () => {
     if (!ready || busy) return;
@@ -140,10 +185,23 @@ function DshCodexAccountForm({
           id: "openai-codex",
           name: identity.name.trim(),
           category: "official",
-          settingsConfig: { ...config, name: identity.name.trim() },
+          settingsConfig: {
+            ...config,
+            models: preparedModels,
+            name: identity.name.trim(),
+          },
         },
       });
-      await client.invalidateQueries();
+      await Promise.all(
+        [
+          ["providers", "dsh"],
+          ["dsh-codex-account"],
+          ["dsh-codex-editor-provider"],
+          ["dsh_codex_oauth", "quota", accountId],
+          ["subscription", "quota", "dsh"],
+          ["managed-auth-status", "codex_oauth"],
+        ].map((queryKey) => client.invalidateQueries({ queryKey })),
+      );
       onApplied();
     } catch (e) {
       setError(extractErrorMessage(e));
@@ -167,13 +225,85 @@ function DshCodexAccountForm({
           <BasicFormFields form={form} />
           <p className="text-body text-fg-2">{t("dsh.codex.help")}</p>
           <CodexOAuthSection
+            className="w-full max-w-lg"
             mode="select"
             selectedAccountId={accountId}
             onAccountSelect={setSelected}
             allowUnboundSelection={false}
-            requireExplicitSelection
             onManageAccounts={onManageAccounts}
           />
+          <div className="space-y-2" aria-busy={capabilities.isFetching}>
+            <Label htmlFor={reasoningId}>{t("dsh.codex.reasoningLabel")}</Label>
+            <Select
+              value={config.reasoning ?? "inherit"}
+              disabled={capabilities.isFetching}
+              onValueChange={(value) => {
+                setModelsEdited(true);
+                setConfig((current) => {
+                  const next = { ...current };
+                  if (value === "inherit") delete next.reasoning;
+                  else next.reasoning = value as PiThinkingLevel;
+                  return next;
+                });
+              }}
+            >
+              <SelectTrigger
+                id={reasoningId}
+                className="w-full max-w-xs"
+                aria-describedby={`${reasoningId}-hint`}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="inherit">
+                  {t("dsh.codex.reasoningInherit")}
+                </SelectItem>
+                {config.reasoning && !reasoningValid && (
+                  <SelectItem value={config.reasoning} disabled>
+                    {t(`pi.form.thinkingLevels.${config.reasoning}`)}
+                  </SelectItem>
+                )}
+                {reasoningChoices.map((level) => (
+                  <SelectItem key={level} value={level}>
+                    {t(`pi.form.thinkingLevels.${level}`)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p
+              id={`${reasoningId}-hint`}
+              className="max-w-prose text-sm leading-relaxed text-fg-2"
+            >
+              {t("dsh.codex.reasoningHint")}
+            </p>
+            {capabilities.isFetching && (
+              <p role="status" className="text-sm text-fg-2">
+                {t("common.loading")}
+              </p>
+            )}
+            {capabilities.isError && (
+              <p role="status" className="text-sm text-fg-2">
+                {t("dsh.codex.reasoningCapabilitiesUnavailable")}
+              </p>
+            )}
+            {(!reasoningValid || !modelsValid) && (
+              <p role="alert" className="text-sm text-danger-text">
+                {t(
+                  modelsValid
+                    ? "dsh.codex.reasoningUnavailable"
+                    : "dsh.codex.reasoningMappingInvalid",
+                )}
+              </p>
+            )}
+          </div>
+          {modelsValid &&
+            Object.entries(preparedModels).some(
+              ([id, model]) => model !== config.models[id],
+            ) && (
+              <p className="max-w-prose text-sm leading-relaxed text-fg-2">
+                {t("dsh.codex.reasoningMappingPreview")}
+              </p>
+            )}
           <OpenCodeFormFields
             modelsOnly
             allowBuiltinDefaults
@@ -191,10 +321,18 @@ function DshCodexAccountForm({
             extraOptions={{}}
             onExtraOptionsChange={noop}
             fetchModels={fetchModels}
-            models={config.models}
+            models={preparedModels}
             onModelsChange={(models) => {
               setModelsEdited(true);
-              setConfig({ models });
+              setConfig((current) => ({
+                ...current,
+                models: mergeDshCodexModelEdits(
+                  current.models,
+                  preparedModels,
+                  models,
+                  catalog,
+                ),
+              }));
             }}
           />
         </fieldset>
