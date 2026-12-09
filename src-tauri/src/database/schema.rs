@@ -114,6 +114,8 @@ impl Database {
             [],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
+        // 新应用的开关列不用再加到上面，迁移后由 `ensure_app_flag_columns` 按 AppSpec 补齐。
+        // 已有的 enabled_* 列也不要删：旧迁移（如 v2→v3 判断 skills.enabled_claude）依赖它们。
 
         // 4. Prompts 表
         conn.execute("CREATE TABLE IF NOT EXISTS prompts (
@@ -156,6 +158,7 @@ impl Database {
             [],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
+        // 同 mcp_servers：新应用的开关列由 `ensure_app_flag_columns` 补齐，已有的列不要删。
 
         // 6. Skill Repos 表
         conn.execute(
@@ -796,7 +799,7 @@ impl Database {
                 }
                 version = Self::get_user_version(conn)?;
             }
-            Ok(())
+            Self::ensure_app_flag_columns(conn)
         })();
 
         match result {
@@ -811,6 +814,44 @@ impl Database {
                 Err(e)
             }
         }
+    }
+
+    /// 按 `AppSpec` 补齐 `mcp_servers` / `skills` 的应用开关列，在版本迁移之后执行。
+    ///
+    /// 只允许 `ADD COLUMN … BOOLEAN NOT NULL DEFAULT 0`：缺了才加，不删列、不改数据，可以重复执行。
+    /// 新列默认 0，与「这个应用之前没开过」一致。与版本迁移不同，这里故意跟随当前代码的
+    /// `AppType`、不冻结：接入新应用时不用再写迁移、不升 `SCHEMA_VERSION`。删掉某个应用后，
+    /// 表里留下的旧列无害，也不清理。
+    ///
+    /// 和版本迁移在同一个 SAVEPOINT 里，失败一起回滚。启动、SQL 导入和从备份恢复都经过
+    /// [`Self::apply_schema_migrations_on_conn`]，所以三条路径都会补列。
+    pub(crate) fn ensure_app_flag_columns(conn: &Connection) -> Result<(), AppError> {
+        use super::dao::{mcp_flag_columns, skill_flag_columns};
+
+        for (table, flags) in [
+            ("mcp_servers", mcp_flag_columns()),
+            ("skills", skill_flag_columns()),
+        ] {
+            if !Self::table_exists(conn, table)? {
+                continue;
+            }
+            let existing: Vec<String> = conn
+                .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+                .and_then(|mut stmt| {
+                    stmt.query_map([], |row| row.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<_>>()
+                })
+                .map_err(|e| AppError::Database(format!("读取表 {table} 的结构失败: {e}")))?;
+            for (_, column) in flags {
+                if !existing
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(column))
+                {
+                    Self::add_column_if_missing(conn, table, column, "BOOLEAN NOT NULL DEFAULT 0")?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// v27 -> v28 迁移：CodeBuddy 的 MCP 与 Skills 开关。
