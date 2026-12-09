@@ -329,7 +329,9 @@ pub async fn set_auto_failover_enabled(
         }
     }
 
-    state.db.set_auto_failover_enabled_sync(&app_enum, enabled)?;
+    state
+        .db
+        .set_auto_failover_enabled_sync(&app_enum, enabled)?;
     drop(guard);
 
     if enabled {
