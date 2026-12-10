@@ -392,7 +392,6 @@
     "officialRouting": "Routing über offizielles Konto",
     "nativeLogin": "Codex-Anmeldung",
     "followCodexLogin": "Codex-Anmeldung folgen",
-    "followCodexLoginDescription": "Das Konto ändert sich mit der aktuellen Codex-CLI-Anmeldung",
     "openAiAccount": "OpenAI-Konto",
     "accountNotSelected": "Kein Konto ausgewählt",
     "chooseAccount": "Konto auswählen",

@@ -392,7 +392,6 @@
     "officialRouting": "공식 계정 라우팅",
     "nativeLogin": "Codex 로그인",
     "followCodexLogin": "Codex에 로그인된 계정 사용",
-    "followCodexLoginDescription": "Codex CLI에 로그인된 계정이 바뀌면 사용하는 계정도 함께 바뀝니다.",
     "openAiAccount": "OpenAI 계정",
     "accountNotSelected": "선택한 계정이 없습니다.",
     "chooseAccount": "계정 선택",

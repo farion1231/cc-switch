@@ -31,13 +31,16 @@ pub async fn get_providers<R: tauri::Runtime>(
 ) -> Result<IndexMap<String, Provider>, String> {
     let app_type = AppType::from_str(&app)?;
     // 启动会话同步也使用同一个数据库连接，等待它的锁不能占住 UI 线程。
-    let accounts =
-        super::official_cards_sync::collect_saved_official_accounts(&app_handle, &app_type).await;
+    let (accounts, _) =
+        super::official_cards_sync::sync_saved_accounts(&app_handle, &state, &app_type, None)
+            .await?;
     run_db_task(&state, move |state| {
         use crate::services::provider::official_account_cards;
-        official_account_cards::sync_app_cards_locked(state, &app_type, &accounts)?;
         let mut providers = ProviderService::list(state, app_type.clone())?;
-        official_account_cards::retain_local_accounts(&mut providers, &app_type, &accounts);
+        let local: std::collections::HashSet<_> = accounts.iter().map(|a| a.id.trim()).collect();
+        official_account_cards::retain_local_accounts(&mut providers, &app_type, |id| {
+            local.contains(id)
+        });
         Ok::<_, AppError>(providers)
     })
     .await
@@ -1450,7 +1453,7 @@ mod delete_official_account_tests {
             app.handle(),
             state_ref.inner(),
             &AppType::Claude,
-            &accounts,
+            None,
             false,
         ));
         assert_eq!(db.get_all_providers(&AppType::Claude).unwrap().len(), 3);

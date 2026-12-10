@@ -47,7 +47,7 @@ fn row_to_provider(row: &rusqlite::Row<'_>) -> rusqlite::Result<Provider> {
 
 impl Database {
     /// Detach non-official Codex providers bound to deleted local accounts, atomically.
-    /// Official account cards retain their identity and are hidden while the account is absent.
+    /// Logout keeps official cards bound. Explicit removal deletes them separately.
     /// Only this device's account IDs are passed in: provider rows sync across
     /// devices, and a row bound to another device's account must stay bound.
     /// Keep raw JSON so unrelated and future metadata survives the update.
@@ -102,7 +102,7 @@ impl Database {
             let mut provider = Provider::with_id(id.clone(), String::new(), settings.clone(), None);
             provider.category = category;
             provider.meta = Some(serde_json::from_value(meta.clone()).map_err(parse_error)?);
-            // Official account cards keep their binding across account removal and cloud sync.
+            // Official account cards are never converted to unbound cards.
             // Otherwise they would become native-login cards and appear on every device.
             if crate::services::provider::codex_direct::is_official(&provider) {
                 continue;
@@ -538,6 +538,23 @@ impl Database {
         }
 
         tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Delete all cards for one removed account in a single statement, including their endpoints.
+    pub(crate) fn delete_provider_rows(
+        &self,
+        app_type: &AppType,
+        ids: &[String],
+    ) -> Result<(), AppError> {
+        if !ids.is_empty() {
+            let ids =
+                serde_json::to_string(ids).map_err(|source| AppError::JsonSerialize { source })?;
+            lock_conn!(self.conn).execute(
+                "DELETE FROM providers WHERE app_type = ?1 AND id IN (SELECT value FROM json_each(?2))",
+                params![app_type, ids],
+            )?;
+        }
         Ok(())
     }
 

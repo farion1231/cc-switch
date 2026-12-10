@@ -126,8 +126,10 @@ pub(crate) fn ensure_official_binding_unchanged(
     let existing_bound = bound_official_account_id(app_type, existing);
     let incoming_bound = bound_official_account_id(app_type, incoming);
     if existing_bound.is_some() && existing_bound != incoming_bound {
-        return Err(AppError::InvalidInput(
-            "官方登录卡片不支持切换账号，请在授权中心管理账号".to_string(),
+        return Err(AppError::localized(
+            "provider.official.bindingImmutable",
+            "官方登录卡片不支持切换账号，请在授权中心管理账号",
+            "To switch accounts, select another official account card or manage accounts in the Authorization Center",
         ));
     }
     Ok(())
@@ -135,7 +137,7 @@ pub(crate) fn ensure_official_binding_unchanged(
 
 fn seed_card_defaults(
     seed_app: &AppType,
-    display_login: &str,
+    suffix: &str,
 ) -> (
     String,
     Value,
@@ -147,7 +149,7 @@ fn seed_card_defaults(
     let settings_config: Value =
         serde_json::from_str(seed.settings_config_json).expect("valid official seed JSON");
     (
-        format!("{} ({display_login})", seed.name),
+        format!("{}{suffix}", seed.name),
         settings_config,
         Some(seed.website_url.to_string()),
         Some(seed.icon.to_string()),
@@ -157,24 +159,30 @@ fn seed_card_defaults(
 
 fn build_official_card(
     app_type: &AppType,
-    auth_provider: &str,
     card_id: String,
-    account_id: &str,
-    login: &str,
+    account: Option<&OfficialAccountEntry>,
     sort_index: usize,
     created_at: i64,
 ) -> Provider {
-    let display_login = if login.trim().is_empty() {
-        account_id
-    } else {
-        login.trim()
-    };
+    let display_login = account
+        .map(|account| {
+            let login = account.login.trim();
+            if login.is_empty() {
+                account.id.trim()
+            } else {
+                login
+            }
+        })
+        .unwrap_or_default();
+    let suffix = account
+        .map(|_| format!(" ({display_login})"))
+        .unwrap_or_default();
 
     let (name, settings_config, website_url, icon, icon_color, common_config_enabled, usage_script) =
         match app_type {
             AppType::Claude | AppType::Codex => {
                 let (name, settings_config, website_url, icon, icon_color) =
-                    seed_card_defaults(app_type, display_login);
+                    seed_card_defaults(app_type, &suffix);
                 (
                     name,
                     settings_config,
@@ -187,7 +195,7 @@ fn build_official_card(
             }
             AppType::GrokBuild => {
                 let (name, settings_config, website_url, icon, icon_color) =
-                    seed_card_defaults(app_type, display_login);
+                    seed_card_defaults(app_type, &suffix);
                 (
                     name,
                     settings_config,
@@ -200,9 +208,9 @@ fn build_official_card(
             }
             AppType::Agy => {
                 let (_, settings_config, website_url, icon, icon_color) =
-                    seed_card_defaults(&AppType::Gemini, display_login);
+                    seed_card_defaults(&AppType::Gemini, &suffix);
                 (
-                    format!("Antigravity ({display_login})"),
+                    format!("Antigravity{suffix}"),
                     settings_config,
                     website_url,
                     icon,
@@ -228,7 +236,7 @@ fn build_official_card(
                 )
             }
             AppType::Copilot => (
-                format!("GitHub Copilot ({display_login})"),
+                format!("GitHub Copilot{suffix}"),
                 json!({ "env": {} }),
                 Some("https://github.com/features/copilot/cli".to_string()),
                 Some("githubcopilot".to_string()),
@@ -273,10 +281,10 @@ fn build_official_card(
         common_config_enabled,
         usage_script,
         live_config_managed,
-        auth_binding: Some(AuthBinding {
+        auth_binding: account.map(|account| AuthBinding {
             source: AuthBindingSource::ManagedAccount,
-            auth_provider: Some(auth_provider.to_string()),
-            account_id: Some(account_id.to_string()),
+            auth_provider: auth_provider_for_app(app_type).map(str::to_owned),
+            account_id: Some(account.id.trim().to_string()),
         }),
         ..Default::default()
     });
@@ -285,7 +293,7 @@ fn build_official_card(
 
 /// Adds missing cards without rewriting existing metadata, bindings, or endpoint rows.
 /// Cards for unavailable local accounts stay in the database and cloud sync.
-/// Callers serialize creation with the per-app switch lock via [`sync_app_cards_locked`].
+/// Callers hold the per-app switch lock from account discovery through creation.
 pub(crate) fn sync_app_cards(
     db: &Database,
     app_type: &AppType,
@@ -294,9 +302,9 @@ pub(crate) fn sync_app_cards(
     if accounts.is_empty() {
         return Ok(0);
     }
-    let Some(auth_provider) = auth_provider_for_app(app_type) else {
+    if auth_provider_for_app(app_type).is_none() {
         return Ok(0);
-    };
+    }
 
     let rows = db.get_provider_rows(app_type)?;
     let mut covered_accounts: HashSet<String> = rows
@@ -322,15 +330,8 @@ pub(crate) fn sync_app_cards(
         if taken_ids.contains(&card_id) {
             continue;
         }
-        let provider = build_official_card(
-            app_type,
-            auth_provider,
-            card_id.clone(),
-            account_id,
-            &account.login,
-            next_sort,
-            now_ms,
-        );
+        let provider =
+            build_official_card(app_type, card_id.clone(), Some(account), next_sort, now_ms);
         db.save_provider(app_type, &provider)?;
         covered_accounts.insert(account_id.to_string());
         taken_ids.insert(card_id);
@@ -341,18 +342,100 @@ pub(crate) fn sync_app_cards(
     Ok(created)
 }
 
-/// Serialize creation for every supported app, including Claude, Codex and Grok.
-pub(crate) fn sync_app_cards_locked(
+/// Caller holds the app switch lock through credential removal and deletion of the returned rows.
+pub(crate) fn prepare_account_card_removal(
     state: &AppState,
-    app_type: &AppType,
-    accounts: &[OfficialAccountEntry],
-) -> Result<usize, AppError> {
-    if accounts.is_empty() || auth_provider_for_app(app_type).is_none() {
-        return Ok(0);
+    app: &AppType,
+    account_id: &str,
+) -> Result<Vec<String>, AppError> {
+    let db = &state.db;
+    let mut providers = db.get_provider_rows(app)?.readable;
+    let removed: Vec<_> = providers
+        .values()
+        .filter(|card| bound_official_account_id(app, card).as_deref() == Some(account_id))
+        .map(|card| card.id.clone())
+        .collect();
+    if removed.is_empty() || app.spec().additive {
+        return Ok(removed);
     }
-    let _guard =
-        futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
-    sync_app_cards(&state.db, app_type, accounts)
+
+    use crate::mode::{current, operation, state as mode};
+    let store = crate::live::engine::DeviceStore::for_device();
+    let direct = current::provider_for(db, app, current::Purpose::Direct)?;
+    let mode = mode::mode_state(&store, app.as_str())?;
+    let replace_direct = direct.as_ref().is_some_and(|id| removed.contains(id));
+    let replace_route = mode
+        .proxy_route
+        .as_ref()
+        .is_some_and(|id| removed.contains(id));
+    if replace_direct || replace_route {
+        let seed_id = official_seed_for_app(app)
+            .map(|seed| seed.id)
+            .unwrap_or("agy-official");
+        let native = match providers
+            .get(seed_id)
+            .into_iter()
+            .chain(providers.values())
+            .find(|card| {
+                is_official_for_app(app, card)
+                    && bound_official_account_id(app, card).is_none()
+                    && (*app != AppType::Codex
+                        || crate::proxy::providers::is_codex_official_provider(card))
+            }) {
+            Some(card) => card.clone(),
+            None => {
+                let id = if db.provider_exists(seed_id, app)? {
+                    uuid::Uuid::new_v4().to_string()
+                } else {
+                    seed_id.to_owned()
+                };
+                let card = build_official_card(
+                    app,
+                    id,
+                    None,
+                    db.next_sort_index_for_app(app)?,
+                    chrono::Utc::now().timestamp_millis(),
+                );
+                db.save_provider(app, &card)?;
+                providers.insert(card.id.clone(), card.clone());
+                card
+            }
+        };
+        if replace_direct {
+            if mode.is_proxy() && mode.attached {
+                // The client still belongs to the proxy. Only change its return-to-direct pointer.
+                operation::commit_target(
+                    db,
+                    &store,
+                    app.as_str(),
+                    &mode::PendingTarget::pointer(Some(native.id.clone())),
+                )?;
+            } else if *app == AppType::Agy {
+                agy_direct::switch_to(
+                    db,
+                    direct.as_ref().and_then(|id| providers.get(id)),
+                    &native,
+                )?;
+            } else {
+                super::ProviderService::switch_normal(state, app.clone(), &native.id, &providers)?;
+            }
+        }
+        if replace_route {
+            tauri::async_runtime::block_on(
+                crate::mode::controller::replace_removed_account_route_locked(state, app, &native),
+            )
+            .map_err(AppError::Message)?;
+        }
+    }
+    for id in &removed {
+        if crate::mode::stack::is_member(app, id)? {
+            tauri::async_runtime::block_on(crate::mode::controller::set_stack_member_holding_lock(
+                state, app, id, false,
+            ))
+            .map_err(|error| AppError::Message(error.message))?;
+        }
+    }
+    Ok(removed)
 }
 
 /// Hide bound cards whose credentials are not available on this device/current edition.
@@ -360,11 +443,10 @@ pub(crate) fn sync_app_cards_locked(
 pub(crate) fn retain_local_accounts(
     providers: &mut indexmap::IndexMap<String, Provider>,
     app_type: &AppType,
-    accounts: &[OfficialAccountEntry],
+    is_local: impl Fn(&str) -> bool,
 ) {
-    let local: HashSet<&str> = accounts.iter().map(|account| account.id.trim()).collect();
     providers.retain(|_, provider| {
-        bound_official_account_id(app_type, provider).is_none_or(|id| local.contains(id.as_str()))
+        bound_official_account_id(app_type, provider).is_none_or(|id| is_local(&id))
     });
 }
 
@@ -516,7 +598,7 @@ mod tests {
     fn account_cards_cannot_be_deleted_through_provider_service() {
         let (_home, _env, state) = test_state();
         for (app, _) in OFFICIAL_CARD_APPS {
-            sync_app_cards_locked(&state, app, &[entry("local", "Local")]).unwrap();
+            sync_app_cards(&state.db, app, &[entry("local", "Local")]).unwrap();
             let id = official_account_card_id(app, "local");
             let error = ProviderService::delete(&state, app.clone(), &id).unwrap_err();
             assert!(error.to_string().contains("授权中心"), "{app:?}: {error}");
@@ -526,11 +608,42 @@ mod tests {
 
     #[test]
     #[serial]
+    fn explicit_agy_removal_moves_current_to_native_and_keeps_other_accounts() {
+        let _home = crate::test_support::TestHome::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let app = AppType::Agy;
+        sync_app_cards(
+            &state.db,
+            &app,
+            &[entry("alice", "Alice"), entry("bob", "Bob")],
+        )
+        .unwrap();
+        let alice = official_account_card_id(&app, "alice");
+        state.db.set_current_provider(&app, &alice).unwrap();
+        crate::settings::set_current_provider(&app, Some(&alice)).unwrap();
+        let removed = prepare_account_card_removal(&state, &app, "alice").unwrap();
+        assert_eq!(removed, [alice.as_str()]);
+        let native = crate::mode::current::direct_provider(&state.db, &app)
+            .unwrap()
+            .unwrap();
+        assert!(agy_direct::is_official(&native));
+        assert_eq!(bound_official_account_id(&app, &native), None);
+        state.db.delete_provider_rows(&app, &removed).unwrap();
+        assert!(state.db.provider_exists(&native.id, &app).unwrap());
+        assert!(state
+            .db
+            .provider_exists(&official_account_card_id(&app, "bob"), &app)
+            .unwrap());
+        assert!(!state.db.provider_exists(&alice, &app).unwrap());
+    }
+
+    #[test]
+    #[serial]
     fn removing_local_availability_hides_cards_without_changing_current_or_metadata() {
         let (_home, _env, state) = test_state();
         for (app, _) in OFFICIAL_CARD_APPS {
             let accounts = [entry("local", "Local"), entry("remote", "Remote")];
-            sync_app_cards_locked(&state, app, &accounts).unwrap();
+            sync_app_cards(&state.db, app, &accounts).unwrap();
             let id = official_account_card_id(app, "local");
             let mut card = state.db.get_provider_by_id(&id, app).unwrap().unwrap();
             card.name = "My account".into();
@@ -538,20 +651,17 @@ mod tests {
             state.db.save_provider(app, &card).unwrap();
             state.db.set_current_provider(app, &id).unwrap();
             let mut visible = state.db.get_all_providers(app).unwrap();
-            retain_local_accounts(&mut visible, app, &accounts[..1]);
+            retain_local_accounts(&mut visible, app, |id| id == accounts[0].id);
             assert_eq!(visible.len(), 1);
-            retain_local_accounts(&mut visible, app, &[]);
+            retain_local_accounts(&mut visible, app, |_| false);
             assert!(visible.is_empty());
             assert_eq!(
                 state.db.get_current_provider(app).unwrap().as_deref(),
                 Some(id.as_str())
             );
-            assert_eq!(
-                sync_app_cards_locked(&state, app, &accounts[..1]).unwrap(),
-                0
-            );
+            assert_eq!(sync_app_cards(&state.db, app, &accounts[..1]).unwrap(), 0);
             let mut restored = state.db.get_all_providers(app).unwrap();
-            retain_local_accounts(&mut restored, app, &accounts[..1]);
+            retain_local_accounts(&mut restored, app, |id| id == accounts[0].id);
             assert_eq!(restored[&id].name, card.name);
             assert_eq!(restored[&id].notes, card.notes);
         }
@@ -564,10 +674,10 @@ mod tests {
         let app = AppType::WorkBuddy;
         let cn = entry("user", "Domestic");
         let global = entry("ai:user", "International");
-        sync_app_cards_locked(&state, &app, &[cn.clone(), global.clone()]).unwrap();
+        sync_app_cards(&state.db, &app, &[cn.clone(), global.clone()]).unwrap();
         for selected in [cn, global] {
             let mut visible = state.db.get_all_providers(&app).unwrap();
-            retain_local_accounts(&mut visible, &app, std::slice::from_ref(&selected));
+            retain_local_accounts(&mut visible, &app, |id| id == selected.id);
             assert_eq!(visible.len(), 1);
             assert!(visible.contains_key(&official_account_card_id(&app, &selected.id)));
             assert_eq!(state.db.get_all_providers(&app).unwrap().len(), 2);
@@ -580,7 +690,7 @@ mod tests {
         let (_home, _env, state) = test_state();
         let app = AppType::Codex;
         let accounts = [entry("account", "Account")];
-        sync_app_cards_locked(&state, &app, &accounts).unwrap();
+        sync_app_cards(&state.db, &app, &accounts).unwrap();
         let id = official_account_card_id(&app, "account");
         let mut card = state.db.get_provider_by_id(&id, &app).unwrap().unwrap();
         card.name = "Personal mirror".into();
@@ -611,7 +721,7 @@ mod tests {
             .custom_endpoints
             .contains_key("https://mirror.example/v1"));
         let mut visible = remote.get_all_providers(&app).unwrap();
-        retain_local_accounts(&mut visible, &app, &[]);
+        retain_local_accounts(&mut visible, &app, |_| false);
         assert!(
             visible.is_empty(),
             "foreign account cards stay stored but invisible"
@@ -620,60 +730,13 @@ mod tests {
             .db
             .import_sql_string_for_sync(&remote.export_sql_string_for_sync().unwrap())
             .unwrap();
-        assert_eq!(sync_app_cards_locked(&state, &app, &accounts).unwrap(), 0);
+        assert_eq!(sync_app_cards(&state.db, &app, &accounts).unwrap(), 0);
         let mut visible = state.db.get_all_providers(&app).unwrap();
-        retain_local_accounts(&mut visible, &app, &accounts);
+        retain_local_accounts(&mut visible, &app, |id| id == accounts[0].id);
         assert_eq!(visible[&id].name, card.name);
         assert_eq!(
             visible[&id].meta.as_ref().unwrap().custom_endpoints.len(),
             1
         );
-    }
-
-    #[test]
-    #[serial]
-    fn classic_app_card_sync_waits_for_provider_operations_and_preserves_their_edits() {
-        let (_home, _env, state) = test_state();
-        for app in [AppType::Claude, AppType::Codex, AppType::GrokBuild] {
-            let guard =
-                futures::executor::block_on(state.proxy_service.lock_switch_for_app(app.as_str()));
-            let accounts = [entry("account", "Account")];
-            let (started_tx, started_rx) = std::sync::mpsc::channel();
-            let (done_tx, done_rx) = std::sync::mpsc::channel();
-            std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    started_tx.send(()).unwrap();
-                    done_tx
-                        .send(sync_app_cards_locked(&state, &app, &accounts))
-                        .unwrap();
-                });
-                started_rx.recv().unwrap();
-                assert!(done_rx
-                    .recv_timeout(std::time::Duration::from_millis(100))
-                    .is_err());
-                sync_app_cards(&state.db, &app, &accounts).unwrap();
-                let id = official_account_card_id(&app, "account");
-                let mut card = state.db.get_provider_by_id(&id, &app).unwrap().unwrap();
-                card.name = "Edited while sync was waiting".into();
-                state.db.save_provider(&app, &card).unwrap();
-                drop(guard);
-                assert_eq!(
-                    done_rx
-                        .recv_timeout(std::time::Duration::from_secs(5))
-                        .unwrap()
-                        .unwrap(),
-                    0
-                );
-                assert_eq!(
-                    state
-                        .db
-                        .get_provider_by_id(&id, &app)
-                        .unwrap()
-                        .unwrap()
-                        .name,
-                    card.name
-                );
-            });
-        }
     }
 }

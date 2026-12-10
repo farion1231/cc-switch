@@ -547,20 +547,16 @@ pub async fn auth_poll_for_account(
         }
         _ => unreachable!(),
     };
-    if let Ok(Some(ref account)) = result {
+    if matches!(result, Ok(Some(_))) {
         crate::tray::schedule_tray_status_check(&app);
         if let Some(app_type) =
             crate::services::provider::official_account_cards::app_for_auth_provider(auth_provider)
         {
-            let entry = crate::services::provider::official_account_cards::OfficialAccountEntry {
-                id: account.id.clone(),
-                login: account.login.clone(),
-            };
             crate::commands::official_cards_sync::sync_official_cards_and_emit(
                 &app,
                 app_state.inner(),
                 &app_type,
-                &[entry],
+                None,
                 true,
             )
             .await;
@@ -678,21 +674,11 @@ pub async fn auth_get_status(
         // 「默认账号」在这里是 agy 当前登录的那个号；status() 会顺手收录本机新登录的号，被动补建卡片
         AUTH_PROVIDER_AGY_OAUTH => {
             let status = agy_state.0.status().await?;
-            let entries: Vec<_> = status
-                .accounts
-                .iter()
-                .map(|account| {
-                    crate::services::provider::official_account_cards::OfficialAccountEntry {
-                        id: account.id.clone(),
-                        login: account.label(),
-                    }
-                })
-                .collect();
             crate::commands::official_cards_sync::sync_official_cards_and_emit(
                 &app,
                 app_state.inner(),
                 &AppType::Agy,
-                &entries,
+                None,
                 false,
             )
             .await;
@@ -717,21 +703,11 @@ pub async fn auth_get_status(
                 manager.status_for(edition)
             })
             .await?;
-            let entries: Vec<_> = status
-                .accounts
-                .iter()
-                .map(|account| {
-                    crate::services::provider::official_account_cards::OfficialAccountEntry {
-                        id: account.id.clone(),
-                        login: account.label(),
-                    }
-                })
-                .collect();
             crate::commands::official_cards_sync::sync_official_cards_and_emit(
                 &app,
                 app_state.inner(),
                 &AppType::WorkBuddy,
-                &entries,
+                Some(edition),
                 false,
             )
             .await;
@@ -756,21 +732,11 @@ pub async fn auth_get_status(
                 .status()
                 .await
                 .map_err(|e| e.to_string())?;
-            let entries: Vec<_> = status
-                .accounts
-                .iter()
-                .map(|account| {
-                    crate::services::provider::official_account_cards::OfficialAccountEntry {
-                        id: account.id.clone(),
-                        login: account.label(),
-                    }
-                })
-                .collect();
             crate::commands::official_cards_sync::sync_official_cards_and_emit(
                 &app,
                 app_state.inner(),
                 &AppType::Codebuddy,
-                &entries,
+                None,
                 false,
             )
             .await;
@@ -803,105 +769,121 @@ pub async fn auth_get_status(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[tauri::command(rename_all = "camelCase")]
 pub async fn auth_remove_account(
     app: tauri::AppHandle,
     auth_provider: String,
     account_id: String,
     app_state: State<'_, AppState>,
-    copilot_state: State<'_, CopilotAuthState>,
-    xai_state: State<'_, XaiOAuthState>,
-    agy_state: State<'_, AgyAccountState>,
-    workbuddy_state: State<'_, WorkBuddyAccountState>,
-    codebuddy_state: State<'_, CodebuddyAccountState>,
-    claude_state: State<'_, ClaudeAccountState>,
 ) -> Result<(), String> {
-    let auth_provider = ensure_auth_provider(&auth_provider)?;
-    let result = match auth_provider {
-        AUTH_PROVIDER_GITHUB_COPILOT => {
-            let auth_manager = copilot_state.0.write().await;
-            auth_manager
-                .remove_account(&account_id)
-                .await
-                .map_err(|e| e.to_string())
-        }
-        AUTH_PROVIDER_CODEX_OAUTH => {
-            remove_codex_oauth_account_with_switch_lock(app_state.inner(), &account_id).await
-        }
-        AUTH_PROVIDER_XAI_OAUTH => {
-            // 方法只要 `&self`（内部有 mutation_lock 等细粒度锁）：拿读锁，让出 Grok CLI 登录时
-            // 的联网刷新不挡住代理和额度查询
-            let auth_manager = xai_state.0.read().await;
-            auth_manager
-                .remove_account(&account_id)
-                .await
-                .map_err(|e| e.to_string())
-        }
-        // 只删 CC Switch 里的副本，不替 agy 登出
-        AUTH_PROVIDER_AGY_OAUTH => agy_state
-            .0
-            .remove(&account_id)
-            .await
-            .map_err(|e| e.to_string()),
-        // 只删 CC Switch 里的副本，不替 WorkBuddy 登出
-        AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {
-            let target_id = account_id.clone();
-            run_workbuddy(&workbuddy_state.0, move |manager| {
-                manager.remove(&target_id)
-            })
-            .await
-        }
-        // 只删 CC Switch 里的副本，不替 CodeBuddy 登出
-        AUTH_PROVIDER_CODEBUDDY_OAUTH => codebuddy_state
-            .0
-            .remove(&account_id)
-            .await
-            .map_err(|e| e.to_string()),
-        // 删目录和钥匙串条目（不吊销、不登出）；正在用它的官方卡退回默认登录
-        AUTH_PROVIDER_CLAUDE_OFFICIAL => {
-            claude_state.0.remove(&account_id).await?;
-            crate::services::provider::claude_official::refresh_live_after_account_change(
-                app_state.inner(),
-                &claude_state.0,
-            )
-            .await
-        }
-        _ => unreachable!(),
-    };
-    // 删除账号可能已成功、后续解绑失败，仍检查落盘后的账号标签。
+    let app_type =
+        crate::services::provider::official_account_cards::app_for_auth_provider(&auth_provider)
+            .ok_or_else(|| format!("Unsupported auth provider: {auth_provider}"))?;
+    let result = remove_account_and_cards(&app, &app_state, &app_type, &account_id).await;
     crate::tray::schedule_tray_status_check(&app);
-    // Credentials may already be removed even if refreshing the live client failed.
-    if let Some(app_type) =
-        crate::services::provider::official_account_cards::app_for_auth_provider(auth_provider)
-    {
-        crate::commands::official_cards_sync::emit_official_cards_updated(&app, &app_type);
-    }
+    super::official_cards_sync::emit_official_cards_updated(&app, &app_type);
     result
 }
 
-pub(crate) async fn remove_codex_oauth_account_with_switch_lock(
-    app_state: &AppState,
+pub(crate) async fn remove_account_and_cards<R: tauri::Runtime>(
+    handle: &tauri::AppHandle<R>,
+    state: &AppState,
+    app: &AppType,
     account_id: &str,
 ) -> Result<(), String> {
-    // Serialize Auth Center credential deletion with managed provider
-    // add/update/switch/hot-switch. Otherwise a switch that already preflighted
-    // a bundle could recreate auth.json after removal.
-    let _switch_guard = app_state
-        .proxy_service
-        .lock_switch_for_app(AppType::Codex.as_str())
-        .await;
-    app_state
-        .codex_oauth_manager
-        .remove_account(account_id)
-        .await
-        .map_err(|error| error.to_string())?;
-    app_state
+    use tauri::Manager;
+    let _guard = state.proxy_service.lock_switch_for_app(app.as_str()).await;
+    // An additive card has no pointers to move. Its manager checks the ID on removal.
+    if !app.spec().additive
+        && !super::official_cards_sync::collect_saved_official_accounts(handle, app, None)
+            .await
+            .iter()
+            .any(|account| account.id == account_id)
+    {
+        return Err(AppError::localized(
+            "auth.account.notFound",
+            "这个账号不在这台电脑上",
+            "This account isn't on this computer",
+        )
+        .to_string());
+    }
+    let prepare_state = state.clone();
+    let target_app = app.clone();
+    let target_id = account_id.to_owned();
+    let cards = tauri::async_runtime::spawn_blocking(move || {
+        if target_app.spec().route_mode {
+            crate::mode::controller::settle_locked(&prepare_state, &target_app)?;
+        }
+        crate::services::provider::official_account_cards::prepare_account_card_removal(
+            &prepare_state,
+            &target_app,
+            &target_id,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    match app {
+        AppType::Copilot => handle
+            .state::<CopilotAuthState>()
+            .0
+            .write()
+            .await
+            .remove_account(account_id)
+            .await
+            .map_err(|e| e.to_string())?,
+        AppType::Codex => state
+            .codex_oauth_manager
+            .remove_account(account_id)
+            .await
+            .map_err(|e| e.to_string())?,
+        AppType::GrokBuild => handle
+            .state::<XaiOAuthState>()
+            .0
+            .read()
+            .await
+            .remove_account(account_id)
+            .await
+            .map_err(|e| e.to_string())?,
+        AppType::Agy => {
+            handle
+                .state::<AgyAccountState>()
+                .0
+                .remove(account_id)
+                .await?
+        }
+        AppType::WorkBuddy => {
+            let id = account_id.to_owned();
+            run_workbuddy(&handle.state::<WorkBuddyAccountState>().0, move |manager| {
+                manager.remove(&id)
+            })
+            .await?;
+        }
+        AppType::Codebuddy => {
+            handle
+                .state::<CodebuddyAccountState>()
+                .0
+                .remove(account_id)
+                .await?
+        }
+        AppType::Claude => {
+            handle
+                .state::<ClaudeAccountState>()
+                .0
+                .remove(account_id)
+                .await?
+        }
+        _ => unreachable!("official account app"),
+    }
+    state
         .db
-        .unbind_codex_managed_accounts(&[account_id.to_string()])
-        .map_err(|error| {
+        .delete_provider_rows(app, &cards)
+        .map_err(|e| format!("账号已删除，但清理官方账号卡片失败: {e}"))?;
+    if *app == AppType::Codex {
+        state.db.unbind_codex_managed_accounts(&[account_id.to_owned()]).map_err(|error| {
             format!("账号已删除，但 Codex 供应商解绑失败；请切换其他账号卡片或前往授权中心重新登录: {error}")
         })?;
+    }
     Ok(())
 }
 

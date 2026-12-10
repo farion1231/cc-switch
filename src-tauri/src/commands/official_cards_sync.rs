@@ -9,7 +9,7 @@ use crate::commands::copilot::CopilotAuthState;
 use crate::commands::workbuddy_account::{run_workbuddy, WorkBuddyAccountState};
 use crate::commands::xai_oauth::XaiOAuthState;
 use crate::services::provider::official_account_cards::{
-    sync_app_cards_locked, OfficialAccountEntry, OFFICIAL_CARD_APPS,
+    sync_app_cards, OfficialAccountEntry, OFFICIAL_CARD_APPS,
 };
 use crate::store::AppState;
 
@@ -23,50 +23,59 @@ pub(crate) fn emit_official_cards_updated<R: tauri::Runtime>(
     );
 }
 
-/// Syncs official account cards for `app_type` against `entries` and notifies the frontend when
-/// cards were created or an account operation requires refreshing local visibility.
+/// Read the account list under the same lock as explicit removal so an older snapshot
+/// cannot recreate a card after its account has been deleted.
+pub(super) async fn sync_saved_accounts<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    state: &AppState,
+    app_type: &AppType,
+    edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
+) -> Result<(Vec<OfficialAccountEntry>, usize), String> {
+    if crate::services::provider::official_account_cards::auth_provider_for_app(app_type).is_none()
+    {
+        return Ok((Vec::new(), 0));
+    }
+    let guard = state
+        .proxy_service
+        .lock_switch_for_app(app_type.as_str())
+        .await;
+    let accounts = collect_saved_official_accounts(app, app_type, edition).await;
+    if accounts.is_empty() {
+        return Ok((accounts, 0));
+    }
+    let db = state.db.clone();
+    let app_type = app_type.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let created = sync_app_cards(&db, &app_type, &accounts)?;
+        Ok((accounts, created))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 pub(crate) async fn sync_official_cards_and_emit<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
-    app_state: &AppState,
+    state: &AppState,
     app_type: &AppType,
-    entries: &[OfficialAccountEntry],
+    edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
     notify_account_change: bool,
 ) {
-    if !entries.is_empty() {
-        let state = app_state.clone();
-        let sync_app = app_type.clone();
-        let entries_owned = entries.to_vec();
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            sync_app_cards_locked(&state, &sync_app, &entries_owned)
-        })
-        .await;
-        match result {
-            Ok(Ok(created)) => {
-                if notify_account_change || created > 0 {
-                    emit_official_cards_updated(app, app_type);
-                }
-            }
-            Ok(Err(error)) => {
-                log::warn!(
-                    "[OfficialAccountCards] 同步 {} 官方账号卡片失败: {error}",
-                    app_type.as_str()
-                );
-            }
-            Err(error) => {
-                log::warn!(
-                    "[OfficialAccountCards] 同步 {} 官方账号卡片任务失败: {error}",
-                    app_type.as_str()
-                );
-            }
+    match sync_saved_accounts(app, state, app_type, edition).await {
+        Ok((_, created)) if created > 0 || notify_account_change => {
+            emit_official_cards_updated(app, app_type)
         }
-    } else if notify_account_change {
-        emit_official_cards_updated(app, app_type);
+        Err(error) => {
+            log::warn!("[OfficialAccountCards] 同步 {app_type} 官方账号卡片失败: {error}")
+        }
+        _ => {}
     }
 }
 
 pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
     app_handle: &tauri::AppHandle<R>,
     app_type: &AppType,
+    edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
 ) -> Vec<OfficialAccountEntry> {
     match app_type {
         AppType::Claude => {
@@ -118,15 +127,10 @@ pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
             let Some(state) = app_handle.try_state::<AgyAccountState>() else {
                 return Vec::new();
             };
-            let accounts = if crate::services::agy_account::keychain::supported() {
-                match state.0.status().await {
-                    Ok(status) => status.accounts,
-                    Err(_) => state.0.list().await,
-                }
-            } else {
-                state.0.list().await
-            };
-            accounts
+            state
+                .0
+                .list()
+                .await
                 .into_iter()
                 .map(|account| OfficialAccountEntry {
                     login: account.label(),
@@ -153,12 +157,11 @@ pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
             let Some(state) = app_handle.try_state::<WorkBuddyAccountState>() else {
                 return Vec::new();
             };
-            let edition = crate::workbuddy_config::current_edition();
-            run_workbuddy(&state.0, move |manager| manager.status_for(edition))
+            let edition = edition.unwrap_or_else(crate::workbuddy_config::current_edition);
+            run_workbuddy(&state.0, move |manager| Ok(manager.list_for(edition)))
                 .await
-                .map(|status| {
-                    status
-                        .accounts
+                .map(|accounts| {
+                    accounts
                         .into_iter()
                         .map(|account| OfficialAccountEntry {
                             login: account.label(),
@@ -174,19 +177,14 @@ pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
             };
             state
                 .0
-                .status()
+                .list()
                 .await
-                .map(|status| {
-                    status
-                        .accounts
-                        .into_iter()
-                        .map(|account| OfficialAccountEntry {
-                            login: account.label(),
-                            id: account.id,
-                        })
-                        .collect()
+                .into_iter()
+                .map(|account| OfficialAccountEntry {
+                    login: account.label(),
+                    id: account.id,
                 })
-                .unwrap_or_default()
+                .collect()
         }
         _ => Vec::new(),
     }
@@ -200,10 +198,50 @@ pub(crate) async fn sync_all_official_account_cards_on_startup<R: tauri::Runtime
         return;
     };
     for (app_type, _) in OFFICIAL_CARD_APPS {
-        let entries = collect_saved_official_accounts(app_handle, app_type).await;
-        if !entries.is_empty() {
-            sync_official_cards_and_emit(app_handle, app_state.inner(), app_type, &entries, false)
-                .await;
-        }
+        sync_official_cards_and_emit(app_handle, app_state.inner(), app_type, None, false).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::Database;
+    use crate::test_support::TestHome;
+    use std::sync::Arc;
+
+    #[test]
+    #[serial_test::serial]
+    fn pending_sync_reads_accounts_after_removal_releases_the_switch_lock() {
+        let _home = TestHome::new();
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let app = tauri::test::mock_builder()
+            .manage(CodexOAuthState(state.codex_oauth_manager.clone()))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        tauri::async_runtime::block_on(async {
+            state
+                .codex_oauth_manager
+                .add_test_account_with_user_identity("gone", "token", "user")
+                .await
+                .unwrap();
+            let guard = state.proxy_service.lock_switch_for_app("codex").await;
+            let sync = sync_saved_accounts(app.handle(), &state, &AppType::Codex, None);
+            futures::pin_mut!(sync);
+            assert!(futures::poll!(sync.as_mut()).is_pending());
+            state
+                .codex_oauth_manager
+                .remove_account("gone")
+                .await
+                .unwrap();
+            drop(guard);
+            let (accounts, created) = sync.await.unwrap();
+            assert!(accounts.is_empty());
+            assert_eq!(created, 0);
+            assert!(state
+                .db
+                .get_all_providers(&AppType::Codex)
+                .unwrap()
+                .is_empty());
+        });
     }
 }

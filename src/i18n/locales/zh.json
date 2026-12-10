@@ -392,7 +392,6 @@
     "officialRouting": "官方账号路由",
     "nativeLogin": "Codex 登录",
     "followCodexLogin": "跟随 Codex 登录",
-    "followCodexLoginDescription": "账号会随 Codex CLI 当前登录变化",
     "openAiAccount": "OpenAI 账号",
     "accountNotSelected": "尚未选择账号",
     "chooseAccount": "选择账号",

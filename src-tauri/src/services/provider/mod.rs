@@ -3897,6 +3897,16 @@ wire_api = "responses"
             .map_err(|error| error.to_string())
     }
 
+    async fn remove_codex_account(state: &AppState, id: &str) -> Result<(), String> {
+        let app = tauri::test::mock_builder()
+            .manage(crate::commands::CodexOAuthState(
+                state.codex_oauth_manager.clone(),
+            ))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        crate::commands::remove_account_and_cards(app.handle(), state, &AppType::Codex, id).await
+    }
+
     fn seed_codex_recovery_accounts(state: &AppState) {
         tauri::async_runtime::block_on(async {
             for (id, user) in [("acct-old", "old-user"), ("acct-new", "new-user")] {
@@ -3911,7 +3921,7 @@ wire_api = "responses"
 
     #[test]
     #[serial]
-    fn codex_account_removal_and_logout_preserve_current_and_inactive_account_cards() {
+    fn codex_account_removal_deletes_local_cards_while_logout_preserves_them() {
         for logout_all in [false, true] {
             with_test_home(|state, _| {
                 crate::settings::reload_settings().unwrap();
@@ -3957,36 +3967,33 @@ wire_api = "responses"
                     )
                     .unwrap();
                 } else {
-                    tauri::async_runtime::block_on(
-                        crate::commands::remove_codex_oauth_account_with_switch_lock(
-                            state, "acct-old",
-                        ),
-                    )
-                    .unwrap();
+                    tauri::async_runtime::block_on(remove_codex_account(state, "acct-old"))
+                        .unwrap();
                 }
-                for id in ["current", "legacy"] {
-                    let saved = state
+                if logout_all {
+                    for id in ["current", "legacy"] {
+                        let saved = state
+                            .db
+                            .get_provider_by_id(id, &AppType::Codex)
+                            .unwrap()
+                            .unwrap();
+                        assert_eq!(
+                            saved
+                                .meta
+                                .unwrap()
+                                .managed_account_id_for("codex_oauth")
+                                .as_deref(),
+                            Some("acct-old")
+                        );
+                    }
+                    let saved_legacy = state
                         .db
-                        .get_provider_by_id(id, &AppType::Codex)
+                        .get_provider_by_id("legacy", &AppType::Codex)
                         .unwrap()
                         .unwrap();
-                    assert_eq!(
-                        saved
-                            .meta
-                            .unwrap()
-                            .managed_account_id_for("codex_oauth")
-                            .as_deref(),
-                        Some("acct-old")
-                    );
-                }
-                let saved_legacy = state
-                    .db
-                    .get_provider_by_id("legacy", &AppType::Codex)
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(saved_legacy.notes, legacy.notes);
-                assert_eq!(saved_legacy.settings_config["model"], "keep-model");
-                let future: String = state
+                    assert_eq!(saved_legacy.notes, legacy.notes);
+                    assert_eq!(saved_legacy.settings_config["model"], "keep-model");
+                    let future: String = state
                     .db
                     .conn
                     .lock()
@@ -3997,7 +4004,12 @@ wire_api = "responses"
                         |row| row.get(0),
                     )
                     .unwrap();
-                assert_eq!(future, "keep");
+                    assert_eq!(future, "keep");
+                } else {
+                    for id in ["current", "legacy"] {
+                        assert!(!state.db.provider_exists(id, &AppType::Codex).unwrap());
+                    }
+                }
                 let bound_to = |id: &str, app: AppType| {
                     state
                         .db
@@ -4034,10 +4046,18 @@ wire_api = "responses"
                     .unwrap()
                     .auth_binding
                     .is_some());
-                assert_eq!(
-                    crate::settings::get_current_provider(&AppType::Codex).as_deref(),
-                    Some("current")
-                );
+                let active = crate::mode::current::direct_provider(&state.db, &AppType::Codex)
+                    .unwrap()
+                    .unwrap();
+                if logout_all {
+                    assert_eq!(active.id, "current");
+                } else {
+                    assert!(codex_direct::is_official(&active));
+                    assert_eq!(
+                        official_account_cards::bound_official_account_id(&AppType::Codex, &active),
+                        None
+                    );
+                }
                 assert!(!crate::codex_config::get_codex_auth_path().exists());
                 assert!(!crate::codex_config::codex_managed_oauth_live_auth_marker_exists());
                 assert!(ProviderService::switch(state, AppType::Codex, "legacy").is_err());
@@ -4056,7 +4076,7 @@ wire_api = "responses"
 
     #[test]
     #[serial]
-    fn codex_account_removal_does_not_rewrite_official_cards_and_allows_switching() {
+    fn codex_account_removal_moves_direct_and_remembered_route_before_deleting_cards() {
         with_test_home(|state, _| {
             crate::settings::reload_settings().unwrap();
             seed_codex_recovery_accounts(state);
@@ -4067,49 +4087,30 @@ wire_api = "responses"
                 state.db.save_provider(&AppType::Codex, provider).unwrap();
             }
             ProviderService::switch(state, AppType::Codex, &current.id).unwrap();
-            state
-                .db
-                .conn
-                .lock()
-                .unwrap()
-                .execute_batch(
-                    "CREATE TRIGGER reject_unbind BEFORE UPDATE OF meta ON providers
-                 WHEN OLD.id = 'z-second' AND json_extract(NEW.meta, '$.authBinding') IS NULL
-                 BEGIN SELECT RAISE(FAIL, 'injected unbind failure'); END;",
-                )
-                .unwrap();
-            tauri::async_runtime::block_on(
-                crate::commands::remove_codex_oauth_account_with_switch_lock(state, "acct-old"),
-            )
+            tauri::async_runtime::block_on(crate::mode::controller::set_route(
+                state,
+                &AppType::Codex,
+                &second.id,
+            ))
             .unwrap();
+            tauri::async_runtime::block_on(remove_codex_account(state, "acct-old")).unwrap();
             for id in [&current.id, &second.id] {
-                assert_eq!(
-                    state
-                        .db
-                        .get_provider_by_id(id, &AppType::Codex)
-                        .unwrap()
-                        .unwrap()
-                        .meta
-                        .unwrap()
-                        .managed_account_id_for("codex_oauth")
-                        .as_deref(),
-                    Some("acct-old")
-                );
+                assert!(!state.db.provider_exists(id, &AppType::Codex).unwrap());
             }
+            let fallback = crate::mode::current::direct_provider(&state.db, &AppType::Codex)
+                .unwrap()
+                .unwrap();
+            assert_eq!(fallback.id, crate::database::CODEX_OFFICIAL_PROVIDER_ID);
+            assert_eq!(
+                crate::mode::current::mode_state(&AppType::Codex)
+                    .proxy_route
+                    .as_deref(),
+                Some(fallback.id.as_str())
+            );
             assert!(
                 !tauri::async_runtime::block_on(state.codex_oauth_manager.list_accounts())
                     .iter()
                     .any(|account| account.id == "acct-old")
-            );
-            assert!(
-                ProviderService::update(
-                    state,
-                    AppType::Codex,
-                    None,
-                    managed_codex_provider(&current.id, "acct-new"),
-                )
-                .is_err(),
-                "bound card cannot rebind directly after failed unbind"
             );
             ProviderService::switch(state, AppType::Codex, &target.id).unwrap();
             let auth: Value = read_json_file(&crate::codex_config::get_codex_auth_path()).unwrap();
@@ -4320,12 +4321,8 @@ wire_api = "responses"
             std::thread::scope(|scope| {
                 scope.spawn(|| {
                     started_tx.send(()).expect("signal removal start");
-                    let result = tauri::async_runtime::block_on(
-                        crate::commands::remove_codex_oauth_account_with_switch_lock(
-                            state,
-                            "acct-managed",
-                        ),
-                    );
+                    let result =
+                        tauri::async_runtime::block_on(remove_codex_account(state, "acct-managed"));
                     done_tx.send(result).expect("send removal result");
                 });
                 started_rx.recv().expect("wait for removal task");

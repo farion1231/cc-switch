@@ -392,7 +392,6 @@
     "officialRouting": "Official Account Routing",
     "nativeLogin": "Codex Sign-in",
     "followCodexLogin": "Follow Codex login",
-    "followCodexLoginDescription": "The account changes with the current Codex CLI login",
     "openAiAccount": "OpenAI account",
     "accountNotSelected": "No account selected",
     "chooseAccount": "Choose account",

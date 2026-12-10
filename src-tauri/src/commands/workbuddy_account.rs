@@ -68,15 +68,11 @@ pub async fn workbuddy_account_import_current(
         })
     })
     .await?;
-    let entry = crate::services::provider::official_account_cards::OfficialAccountEntry {
-        id: imported.account.id.clone(),
-        login: imported.account.login.clone(),
-    };
     crate::commands::official_cards_sync::sync_official_cards_and_emit(
         &app,
         app_state.inner(),
         &crate::app_config::AppType::WorkBuddy,
-        &[entry],
+        Some(edition),
         true,
     )
     .await;
@@ -96,28 +92,23 @@ pub async fn workbuddy_account_prepare_new_login(
 ) -> Result<Option<ManagedAuthAccount>, String> {
     let fallback_edition = crate::workbuddy_config::current_edition();
     let captured = run_workbuddy(&state.0, move |manager| {
-        let captured = match reauth_account_id.as_deref() {
-            Some(account_id) => manager.prepare_reauth(account_id)?,
-            None => manager.prepare_new_login_edition(edition.unwrap_or(fallback_edition))?,
-        };
-        Ok(captured.map(|account| map_workbuddy_account(account, None)))
+        match reauth_account_id.as_deref() {
+            Some(account_id) => manager.prepare_reauth(account_id),
+            None => manager.prepare_new_login_edition(edition.unwrap_or(fallback_edition)),
+        }
     })
     .await?;
-    if let Some(ref account) = captured {
-        let entry = crate::services::provider::official_account_cards::OfficialAccountEntry {
-            id: account.id.clone(),
-            login: account.login.clone(),
-        };
+    if let Some(account) = &captured {
         crate::commands::official_cards_sync::sync_official_cards_and_emit(
             &app,
             app_state.inner(),
             &crate::app_config::AppType::WorkBuddy,
-            &[entry],
+            Some(account.edition),
             true,
         )
         .await;
     }
-    Ok(captured)
+    Ok(captured.map(|account| map_workbuddy_account(account, None)))
 }
 
 /// 打开当前选中版本的 WorkBuddy / WorkBuddy AI 桌面端（让用户在里面登录）。

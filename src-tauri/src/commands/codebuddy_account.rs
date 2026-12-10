@@ -96,15 +96,11 @@ pub async fn codebuddy_account_import_current(
     // 刚收录的就是 CodeBuddy 现在登着的号
     let current = Some(account.id.clone());
     let mapped = map_codebuddy_account(account, current.as_deref());
-    let entry = crate::services::provider::official_account_cards::OfficialAccountEntry {
-        id: mapped.id.clone(),
-        login: mapped.login.clone(),
-    };
     crate::commands::official_cards_sync::sync_official_cards_and_emit(
         &app,
         app_state.inner(),
         &AppType::Codebuddy,
-        &[entry],
+        None,
         true,
     )
     .await;

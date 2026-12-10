@@ -392,7 +392,6 @@
     "officialRouting": "Маршрутизация официального аккаунта",
     "nativeLogin": "Вход в Codex",
     "followCodexLogin": "Следовать входу Codex",
-    "followCodexLoginDescription": "Аккаунт меняется вместе с текущим входом Codex CLI",
     "openAiAccount": "Аккаунт OpenAI",
     "accountNotSelected": "Аккаунт не выбран",
     "chooseAccount": "Выбрать аккаунт",
