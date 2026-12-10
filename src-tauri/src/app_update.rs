@@ -272,17 +272,16 @@ async fn try_auto_install(app: &AppHandle) -> bool {
     if DOWNLOADING.load(Ordering::SeqCst) || !ready().is_some_and(|pending| pending.automatic) {
         return false;
     }
-    let Some(state) = app.try_state::<crate::store::AppState>() else {
-        return true;
-    };
-    if !matches!(state.proxy_service.get_status().await, Ok(status) if status.active_connections == 0)
-    {
+    if app.try_state::<crate::store::AppState>().is_none() {
         return true;
     }
-    let Some(_installing) = begin_install() else {
+    let Some(installing) = begin_install() else {
         return true;
     };
-    // 上面的路由检查有 await，期间用户可能关掉开关，或更新包发生变化。
+    let Some(proxy_pause) = crate::proxy::server::try_pause_proxy_requests() else {
+        return true;
+    };
+    // 拿到安装权后再确认设置和缓存的安装包。
     let candidate = pending_guard().as_ref().and_then(|pending| {
         (automatic_install_enabled(&crate::settings::get_settings())
             && !pending.auto_install_failed)
@@ -301,7 +300,10 @@ async fn try_auto_install(app: &AppHandle) -> bool {
         {
             pending.auto_install_failed = true;
         }
+        drop(proxy_pause);
+        drop(installing);
         let _ = app.emit(UPDATE_READY_EVENT, ready());
+        crate::tray::show_update_recovery(app);
     }
     false
 }
