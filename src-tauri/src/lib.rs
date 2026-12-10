@@ -1930,6 +1930,8 @@ pub fn run() {
             commands::get_opencode_live_provider_ids,
             // Mistral Vibe specific
             commands::get_vibe_live_state,
+            commands::get_vibe_account_status,
+            commands::open_vibe_setup,
             commands::get_opencode_default_model,
             commands::set_opencode_default_model,
             // OpenClaw specific

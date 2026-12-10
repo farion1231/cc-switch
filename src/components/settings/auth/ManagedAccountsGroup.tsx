@@ -1,3 +1,4 @@
+import { AccountGroupPanel } from "./AccountGroupPanel";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
@@ -12,7 +13,6 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Notice } from "@/components/ui/notice";
 import {
@@ -31,7 +31,6 @@ import { copyText } from "@/lib/clipboard";
 import { settingsApi } from "@/lib/api";
 import { readAuthOpenBrowser } from "@/lib/authLoginLink";
 import { cn } from "@/lib/utils";
-import { ProviderIcon } from "@/components/ProviderIcon";
 
 export interface GroupAccountRow {
   id: string;
@@ -300,51 +299,34 @@ export function ManagedAccountsGroup({
   const showEmpty = ready && accounts.length === 0 && !busy && !chooser;
 
   return (
-    <section
-      aria-label={name}
-      className="auth-group shrink-0 rounded-panel border border-border bg-surface"
+    <AccountGroupPanel
+      name={name}
+      iconName={iconName}
+      help={help}
+      helpSide={helpSide}
+      actions={
+        <>
+          {ready && loginControl}
+          {ready && (
+            <Button
+              type="button"
+              id={`auth-add-${slug}`}
+              variant="neutral"
+              size="compact"
+              className="gap-1.5 pe-3 ps-2.5"
+              aria-disabled={busy || loginBlocked || undefined}
+              aria-describedby={
+                busy ? pendingId : loginBlocked ? blockedId : undefined
+              }
+              onClick={add}
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              {t("authCenter.addAccount", { defaultValue: "添加账号" })}
+            </Button>
+          )}
+        </>
+      }
     >
-      <div className="flex h-[52px] items-center gap-3 pe-2.5 ps-4">
-        <span
-          aria-hidden="true"
-          className="flex h-7 w-7 shrink-0 items-center justify-center text-fg-1"
-        >
-          <ProviderIcon icon={iconName} name={name} size={20} />
-        </span>
-        <div className="flex min-w-0 flex-1 items-center gap-0.5">
-          <h2 className="m-0 truncate text-strong font-semibold text-fg-1">
-            {name}
-          </h2>
-          <HelpTip
-            title={t("authCenter.group.helpTitle", {
-              defaultValue: "{{service}} 账号怎么用",
-              service: name,
-            })}
-            side={helpSide}
-          >
-            {help}
-          </HelpTip>
-        </div>
-        {ready && loginControl}
-        {ready && (
-          <Button
-            type="button"
-            id={`auth-add-${slug}`}
-            variant="neutral"
-            size="compact"
-            className="gap-1.5 pe-3 ps-2.5"
-            aria-disabled={busy || loginBlocked || undefined}
-            aria-describedby={
-              busy ? pendingId : loginBlocked ? blockedId : undefined
-            }
-            onClick={add}
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-            {t("authCenter.addAccount", { defaultValue: "添加账号" })}
-          </Button>
-        )}
-      </div>
-
       {notice && <div className="px-3 pb-3">{notice}</div>}
       {loginDisabledReason && (
         <div id={blockedId} className="px-3 pb-3">
@@ -601,7 +583,7 @@ export function ManagedAccountsGroup({
       </div>
 
       {children}
-    </section>
+    </AccountGroupPanel>
   );
 }
 

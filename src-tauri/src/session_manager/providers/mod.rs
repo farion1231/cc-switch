@@ -22,3 +22,5 @@ pub mod mcode;
 pub mod qoder;
 pub mod workbuddy;
 pub mod zcode;
+
+pub mod vibe;

@@ -1,3 +1,4 @@
+import { SESSION_APP_IDS } from "@/components/sessions/utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   fireEvent,
@@ -607,8 +608,11 @@ describe("SessionManagerPage", () => {
     await openAppMenu();
     const menu = await screen.findByRole("menu");
     const items = within(menu).getAllByRole("menuitemradio");
-    // 全部应用 + 18 个来源，按会话数从多到少
-    expect(items).toHaveLength(19);
+    // 全部应用加所有可浏览会话的来源，按会话数从多到少
+    expect(items).toHaveLength(1 + SESSION_APP_IDS.length);
+    expect(
+      items.some((item) => item.textContent?.includes("Mistral Vibe")),
+    ).toBe(true);
     expect(items[0]).toHaveTextContent("全部应用5");
     expect(items[1]).toHaveTextContent("Codex3");
     expect(items[items.length - 1]).toHaveTextContent("无会话");

@@ -238,7 +238,12 @@ pub async fn open_provider_terminal(
     #[allow(non_snake_case)] agyUseCurrentLogin: Option<bool>,
 ) -> Result<bool, String> {
     let app_type = AppType::from_str(&app)?;
-    let launch_cwd = resolve_launch_cwd(cwd)?;
+    let mut cwd = cwd;
+    let mut launch_cwd = if app_type == AppType::Vibe {
+        None
+    } else {
+        resolve_launch_cwd(cwd.take())?
+    };
     // 先拆参数：填错了直接报错，不必等到切完 agy 登录、写完临时文件。
     let extra_args = split_launch_args(extraArgs.as_deref().unwrap_or_default())?;
 
@@ -259,7 +264,11 @@ pub async fn open_provider_terminal(
             let account = copilot_bound_account(&copilot_auth, provider).await?;
             copilot_terminal_launch(provider, account)?
         }
-        AppType::Vibe => vibe::terminal_launch(provider)?,
+        AppType::Vibe => {
+            let (launch, host_cwd) = vibe::terminal_launch(provider, cwd)?;
+            launch_cwd = host_cwd;
+            launch
+        }
         AppType::Codex => codex_terminal_launch(state.db.as_ref(), provider)?,
         AppType::GrokBuild => grok_terminal_launch(state.db.as_ref(), provider)?,
         AppType::Claude => {
@@ -834,6 +843,10 @@ fn add_global_proxy_env<'a>(
         if !card_has(key) {
             launch.proxy_env.push((key, value));
         }
+    }
+    #[cfg(windows)]
+    if *app_type == AppType::Vibe && launch.program == "wsl.exe" && !launch.proxy_env.is_empty() {
+        vibe::forward_wsl_proxy(launch);
     }
 }
 
@@ -4446,4 +4459,31 @@ mod tests {
         assert!(agy_launch_with_login(&accounts, &card, false).await.is_ok());
         assert_eq!(accounts.current_account_id().await, Some(bob));
     }
+}
+
+async fn open_vibe_action(
+    action: vibe::Action<'static>,
+    cwd: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (mut launch, host_cwd) = vibe::launch(action, cwd)?;
+        add_global_proxy_env(
+            &mut launch,
+            &AppType::Vibe,
+            std::iter::empty(),
+            crate::proxy::http_client::get_current_proxy_url().as_deref(),
+        );
+        launch_provider_terminal(&launch, host_cwd.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_vibe_setup() -> Result<(), String> {
+    open_vibe_action(vibe::Action::Setup, None).await
+}
+
+pub(crate) async fn open_vibe_resume(id: uuid::Uuid, cwd: Option<String>) -> Result<(), String> {
+    open_vibe_action(vibe::Action::Resume(id), cwd).await
 }

@@ -6,7 +6,7 @@ import type { SessionMeta, SessionTextRange } from "@/types";
 
 export const UNKNOWN_PROJECT_DIR_KEY = "__unknown_project_dir__";
 
-/** 会话来源：18 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
+/** 会话来源（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
 export const SESSION_APP_IDS = [
   "claude",
   "codex",
@@ -26,6 +26,7 @@ export const SESSION_APP_IDS = [
   "workbuddy",
   "zcode",
   "qoder",
+  "vibe",
 ] as const satisfies readonly AppId[];
 
 export type SessionAppId = (typeof SESSION_APP_IDS)[number];
@@ -51,6 +52,7 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   workbuddy: ["~/.workbuddy/projects"],
   zcode: ["~/.zcode/cli/db/db.sqlite"],
   // 国际版和国内版的会话都列出来
+  vibe: ["~/.vibe/logs/session/unified"],
   qoder: ["~/.qoder/projects", "~/.qoder-cn/projects"],
   agy: [
     "~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs",
@@ -72,6 +74,7 @@ const NATIVE_DELETE_HINT_KEYS: Record<string, string> = {
   codebuddy: "sessionManager.codebuddyDeleteHint",
   zcode: "sessionManager.zcodeDeleteHint",
   qoder: "qoder.deleteSessionHint",
+  vibe: "vibe.support.archive",
 };
 
 /** Antigravity 只有 CLI 的会话（`antigravity-cli/brain`）能在这里删（后端连索引一起清）；

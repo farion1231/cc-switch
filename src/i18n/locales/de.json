@@ -5840,6 +5840,22 @@
     }
   },
   "vibe": {
+    "support": {
+      "manageAuth": "Anmeldung verwalten",
+      "archive": "Diese Sitzung in Vibe verwalten oder archivieren, damit Journal und Unteragenten erhalten bleiben.",
+      "authUnchecked": "Prüfe, welche Mistral-Anmeldedaten Vibe verwendet.",
+      "authHint": "Vibe verwaltet Anmeldung und Zugangsdaten. Der offizielle Anbieter wird auch bei einem anderen aktiven Modell geprüft. Abonnement und Guthaben werden dabei nicht geprüft.",
+      "source": "Quelle der Zugangsdaten",
+      "browserAvailable": "Die Anmeldung im Browser ist verfügbar.",
+      "browserUnavailable": "Die Anmeldung im Browser ist nicht verfügbar.",
+      "noCredential": "Keine aktiven Zugangsdaten gemeldet",
+      "checkAuth": "Status prüfen",
+      "setup": "Vibe-Anmeldung öffnen",
+      "process_env": "Prozessumgebung",
+      "vibe_home_env_file": "Vibe-.env-Datei",
+      "os_keyring": "Systemschlüsselbund",
+      "cli_oidc": "Vibe-Browseranmeldung (OIDC)"
+    },
     "officialPreset": "Mistral Vibe - offizielle Anmeldung",
     "form": {
       "providerKeyHint": "Der Anbietername in der Vibe-Konfiguration. Nach dem Hinzufügen nicht mehr änderbar.",

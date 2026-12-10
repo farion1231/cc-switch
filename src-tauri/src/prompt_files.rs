@@ -19,8 +19,7 @@ pub(crate) fn validate_prompt_content(app: &AppType, content: &str) -> Result<()
 
 /// 返回指定应用所使用的提示词文件路径。
 pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
-    // Vibe 的全局指令不由 CC Switch 管（Prompt 行只落在库里，不投影）。
-    if matches!(app, AppType::ClaudeDesktop | AppType::Vibe) {
+    if matches!(app, AppType::ClaudeDesktop) {
         return Err(AppError::localized(
             "app.prompts_unsupported",
             "当前应用暂不支持 Prompts",
@@ -55,8 +54,9 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         // ZCode 的全局指令是 `$ZCODE_HOME/AGENTS.md`（cli/ 上一级）。
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         // Qoder CLI 读数据目录下的 AGENTS.md，国际版 / 国内版各一个，按设置里选的版本。
+        AppType::Vibe => crate::vibe_config::config_dir(),
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
-        AppType::ClaudeDesktop | AppType::Vibe => unreachable!("handled above"),
+        AppType::ClaudeDesktop => unreachable!("handled above"),
     };
 
     let filename = match app {
@@ -74,8 +74,8 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         | AppType::Omp => "AGENTS.md",
         AppType::Copilot => "copilot-instructions.md",
         AppType::WorkBuddy => "MEMORY.md",
-        AppType::ZCode | AppType::Qoder => "AGENTS.md",
-        AppType::ClaudeDesktop | AppType::Vibe => unreachable!("handled above"),
+        AppType::ZCode | AppType::Qoder | AppType::Vibe => "AGENTS.md",
+        AppType::ClaudeDesktop => unreachable!("handled above"),
     };
 
     Ok(base_dir.join(filename))
@@ -198,7 +198,7 @@ mod tests {
             .remove("QODER_CONFIG_DIR")
             .remove("QODERCN_CONFIG_DIR");
         for app in AppType::all() {
-            if matches!(app, AppType::ClaudeDesktop | AppType::Vibe) {
+            if matches!(app, AppType::ClaudeDesktop) {
                 assert!(prompt_dir(&app).is_err());
                 continue;
             }

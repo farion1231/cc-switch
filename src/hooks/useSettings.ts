@@ -11,6 +11,7 @@ import {
 } from "@/lib/query";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { pluginKeys } from "@/hooks/usePlugins";
+import { invalidateVibeDirectoryCaches } from "@/hooks/useVibe";
 import { qoderKeys } from "@/lib/api/qoder";
 import type { Settings } from "@/types";
 import {
@@ -494,6 +495,9 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
         if (dirChanged("codebuddyConfigDir")) {
           invalidate(["providers", "codebuddy"]);
           invalidateSkillsAndSessions = true;
+        }
+        if (dirChanged("vibeConfigDir")) {
+          invalidations.push(invalidateVibeDirectoryCaches(queryClient));
         }
         if (dirChanged("qoderConfigDir") || dirChanged("qoderCnConfigDir")) {
           invalidate(["providers", "qoder"]);

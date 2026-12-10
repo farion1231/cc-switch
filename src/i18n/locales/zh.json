@@ -5840,6 +5840,22 @@
     }
   },
   "vibe": {
+    "support": {
+      "manageAuth": "管理官方登录",
+      "archive": "请在 Vibe 中管理或归档会话，以保留关联日志和子代理。",
+      "authUnchecked": "检查当前 Vibe 使用的 Mistral 官方凭据。",
+      "authHint": "Vibe 负责登录并保存凭据。即使选用了自定义模型，也可单独检查 Mistral 官方凭据。此检查不验证订阅有效性或余额。",
+      "source": "凭据来源",
+      "browserAvailable": "支持浏览器登录。",
+      "browserUnavailable": "当前不支持浏览器登录。",
+      "noCredential": "Vibe 未报告已启用的凭据",
+      "checkAuth": "检查状态",
+      "setup": "打开 Vibe 登录",
+      "process_env": "进程环境变量",
+      "vibe_home_env_file": "Vibe .env 文件",
+      "os_keyring": "系统钥匙串",
+      "cli_oidc": "Vibe 浏览器登录（OIDC）"
+    },
     "officialPreset": "Mistral Vibe 官方登录",
     "form": {
       "providerKeyHint": "Vibe 配置里的供应商名字，添加后不能再改",

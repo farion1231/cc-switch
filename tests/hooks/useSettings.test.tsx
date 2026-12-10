@@ -14,6 +14,7 @@ const updateTrayMenuMock = vi.fn();
 const getCurrentMock = vi.fn();
 const getAllMock = vi.fn();
 const getQueryDataMock = vi.fn();
+const resetQueriesMock = vi.fn(async (_arg?: unknown) => {});
 const invalidateQueriesMock = vi.fn(async (_arg?: unknown) => {});
 const invalidatePiDirectoryCachesMock = vi.fn();
 const toastErrorMock = vi.fn();
@@ -61,6 +62,7 @@ vi.mock("@tanstack/react-query", async () => {
     ...actual,
     useQueryClient: () => ({
       getQueryData: (...args: unknown[]) => getQueryDataMock(...args),
+      resetQueries: (arg: unknown) => resetQueriesMock(arg),
       invalidateQueries: (arg: unknown) => invalidateQueriesMock(arg),
     }),
   };
@@ -418,6 +420,7 @@ describe("useSettings hook", () => {
         workbuddyConfigDir: "/custom/workbuddy",
         codebuddyConfigDir: "/custom/codebuddy",
         qoderConfigDir: "/custom/qoder",
+        vibeConfigDir: "/custom/vibe",
       },
     });
 
@@ -445,12 +448,20 @@ describe("useSettings hook", () => {
         ["providers", "workbuddy"],
         ["config-status", "workbuddy"],
         ["providers", "codebuddy"],
+        ["providers", "vibe"],
+        ["vibe", "liveState"],
+        ["usage"],
+        ["skills", "unmanaged"],
+        ["prompts", "location", "vibe"],
         ["providers", "qoder"],
         ["qoder"],
         ["skills", "installed"],
         ["sessions"],
       ]),
     );
+    expect(resetQueriesMock).toHaveBeenCalledWith({
+      queryKey: ["vibe", "officialAccount"],
+    });
   });
 
   it("invalidates Qoder caches when qoderCnConfigDir changes", async () => {

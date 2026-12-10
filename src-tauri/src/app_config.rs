@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use crate::services::skill::SkillStore;
 
-/// 「启用到了哪些应用」的一组开关（Claude Desktop、OpenClaw、Vibe 不参与）。
+/// 「启用到了哪些应用」的一组开关（Claude Desktop、OpenClaw 不参与）。
 ///
 /// MCP 和 Skill 各生成一个同样的结构体；分成两个具名类型只是为了让 serde 的
 /// 报错（`expected struct McpApps`）保持原样。
@@ -32,6 +32,8 @@ macro_rules! app_flags {
             #[serde(default)]
             pub qoder: bool,
             #[serde(default)]
+            pub vibe: bool,
+            #[serde(default)]
             pub claude: bool,
             #[serde(default)]
             pub codex: bool,
@@ -51,7 +53,7 @@ macro_rules! app_flags {
 
         impl $name {
             /// [`Self::enabled_apps`] 的顺序：同步、移除都按它走，不要随意调整
-            const ORDER: [AppType; 17] = [
+            const ORDER: [AppType; 18] = [
                 AppType::Claude,
                 AppType::Codex,
                 AppType::Gemini,
@@ -69,6 +71,7 @@ macro_rules! app_flags {
                 AppType::Omp,
                 AppType::ZCode,
                 AppType::Qoder,
+                AppType::Vibe,
             ];
 
             fn slot(&mut self, app: &AppType) -> Option<&mut bool> {
@@ -90,8 +93,8 @@ macro_rules! app_flags {
                     AppType::Codebuddy => Some(&mut self.codebuddy),
                     AppType::ZCode => Some(&mut self.zcode),
                     AppType::Qoder => Some(&mut self.qoder),
-                    // Vibe 没有 MCP / Skill 列，和 Claude Desktop、OpenClaw 一样不参与
-                    AppType::OpenClaw | AppType::ClaudeDesktop | AppType::Vibe => None,
+                    AppType::Vibe => Some(&mut self.vibe),
+                    AppType::OpenClaw | AppType::ClaudeDesktop => None,
                 }
             }
 
@@ -101,7 +104,7 @@ macro_rules! app_flags {
                 self.clone().slot(app).is_some_and(|enabled| *enabled)
             }
 
-            /// 设置指定应用的启用状态（Claude Desktop、OpenClaw、Vibe 忽略）
+            /// 设置指定应用的启用状态（Claude Desktop、OpenClaw 忽略）
             pub fn set_enabled_for(&mut self, app: &AppType, enabled: bool) {
                 if let Some(slot) = self.slot(app) {
                     *slot = enabled;
@@ -1239,8 +1242,8 @@ mod tests {
         assert!(!McpApps::default().is_enabled_for(&AppType::Vibe));
         let mut apps = McpApps::default();
         apps.set_enabled_for(&AppType::Vibe, true);
-        assert!(!apps.is_enabled_for(&AppType::Vibe));
-        assert!(!apps.enabled_apps().contains(&AppType::Vibe));
+        assert!(apps.is_enabled_for(&AppType::Vibe));
+        assert!(apps.enabled_apps().contains(&AppType::Vibe));
     }
 
     fn write_prompt_file(app: AppType, content: &str) {

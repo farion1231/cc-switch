@@ -190,6 +190,25 @@ describe("ProviderList for Vibe", () => {
     expect(screen.getByTestId("add-pending")).toBeInTheDocument();
   });
 
+  it.each([
+    [official, "setDefault-mistral"],
+    [relay, "menu-setDefault-relay"],
+  ] as const)("can reapply a changed alias on the active card", (p, key) => {
+    vibeLiveState.mockReturnValue({
+      data: {
+        providerIds: ["mistral", "relay"],
+        activeProviderId: p.id,
+        activeModel: "previous-alias",
+      },
+      isPending: false,
+      error: null,
+    });
+    renderWithClient(
+      <ProviderList {...baseProps} appId="vibe" providers={{ [p.id]: p }} />,
+    );
+    fireEvent.click(screen.getByTestId(key));
+    expect(baseProps.onSetAsDefault).toHaveBeenCalledWith(p, undefined);
+  });
   it("adds a provider to the Vibe config and sets one as default through the card actions", () => {
     vibeLiveState.mockReturnValue({
       data: {

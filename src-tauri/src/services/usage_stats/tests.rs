@@ -5388,3 +5388,82 @@ fn pricing_snapshot_matches_sql_and_refreshes_after_mutations() -> Result<(), Ap
     );
     Ok(())
 }
+
+#[test]
+fn test_vibe_model_pricing_aliases_and_provider_label() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+
+        assert_eq!(
+            find_model_pricing_row(&conn, "deepseek-v4-1-flash-1017")?,
+            find_model_pricing_row(&conn, "deepseek-v4.1-flash")?
+        );
+        assert_eq!(
+            find_model_pricing_row(&conn, "zai-glm-5-3")?,
+            find_model_pricing_row(&conn, "glm-5.3")?
+        );
+        assert_eq!(
+            find_model_pricing_row(&conn, "zai-glm-5-3-flash")?,
+            find_model_pricing_row(&conn, "glm-5.3-flash")?
+        );
+        assert!(find_model_pricing_row(&conn, "zai-glm-5-3-flash-vibe-free")?.is_none());
+
+        assert_eq!(
+            find_model_pricing_row(&conn, "mistral-medium-latest")?,
+            find_model_pricing_row(&conn, "mistral-medium-3.5")?
+        );
+        assert_eq!(
+            find_model_pricing_row(&conn, "mistral-small-latest")?,
+            find_model_pricing_row(&conn, "mistral-small-4")?
+        );
+        assert_eq!(
+            find_model_pricing_row(&conn, "mistral-large-latest")?,
+            find_model_pricing_row(&conn, "mistral-large-3-2512")?
+        );
+        assert_eq!(
+            find_model_pricing_row(&conn, "devstral-latest")?,
+            find_model_pricing_row(&conn, "devstral-2-2512")?
+        );
+        assert_eq!(
+            find_model_pricing_row(&conn, "codestral-latest")?,
+            find_model_pricing_row(&conn, "codestral-2508")?
+        );
+        assert!(find_model_pricing_row(&conn, "devstral-2-2512")?.is_some());
+        assert!(find_model_pricing_row(&conn, "codestral-2508")?.is_some());
+
+        // Exact custom pricing row overrides fallback normalization.
+        conn.execute(
+            "INSERT INTO model_pricing (
+                model_id, display_name, input_cost_per_million, output_cost_per_million,
+                cache_read_cost_per_million, cache_creation_cost_per_million
+             ) VALUES ('deepseek-v4-1-flash-1017', 'Custom DS', '9', '18', '1', '0')",
+            [],
+        )?;
+        let custom = find_model_pricing_row(&conn, "deepseek-v4-1-flash-1017")?.unwrap();
+        assert_eq!(custom.0, "9");
+
+        insert_usage_log(
+            &conn,
+            "vibe-session",
+            "vibe",
+            "_vibe_session",
+            "mistral-medium-latest",
+            "vibe_session",
+            1000,
+            100,
+            50,
+            0,
+            0,
+            200,
+            "0.01",
+        )?;
+    }
+
+    let stats = db.get_provider_stats(None, None, Some("vibe"), None, None)?;
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].provider_id, "_vibe_session");
+    assert_eq!(stats[0].provider_name, "Mistral Vibe (Session)");
+
+    Ok(())
+}

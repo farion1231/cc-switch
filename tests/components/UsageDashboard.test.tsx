@@ -747,6 +747,22 @@ describe("UsageDashboard", () => {
     );
   });
 
+  it("syncs Vibe usage through the unified session sync button", async () => {
+    const user = userEvent.setup();
+    renderDashboard({ initialAppType: "vibe" });
+
+    await waitFor(() =>
+      expect(usageApiMock.syncSessionUsage).toHaveBeenCalledTimes(1),
+    );
+    expect(
+      screen.getByRole("tab", { name: /usage.requestLogs/ }),
+    ).toBeVisible();
+    await user.click(syncButton());
+    await waitFor(() =>
+      expect(usageApiMock.syncSessionUsage).toHaveBeenCalledTimes(2),
+    );
+  });
+
   it("shows when the background scan last finished", async () => {
     usageApiMock.getSessionUsageLastSync.mockResolvedValue(
       Date.now() - 5 * 60_000 - 1_000,

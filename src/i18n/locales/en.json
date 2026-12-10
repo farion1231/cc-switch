@@ -5840,6 +5840,22 @@
     }
   },
   "vibe": {
+    "support": {
+      "manageAuth": "Manage sign-in",
+      "archive": "Manage or archive this session in Vibe to keep its journal and subagents together.",
+      "authUnchecked": "Check which Mistral credential Vibe is using.",
+      "authHint": "Vibe manages sign-in and stores credentials. Check the official provider even when a custom model is selected. A configured credential does not verify subscription or balance.",
+      "source": "Credential source",
+      "browserAvailable": "Browser sign-in is available.",
+      "browserUnavailable": "Browser sign-in is unavailable.",
+      "noCredential": "No active credential reported",
+      "checkAuth": "Check status",
+      "setup": "Open Vibe sign-in",
+      "process_env": "Process environment",
+      "vibe_home_env_file": "Vibe .env",
+      "os_keyring": "System keyring",
+      "cli_oidc": "Vibe browser sign-in (OIDC)"
+    },
     "officialPreset": "Mistral Vibe Official Sign-in",
     "form": {
       "providerKeyHint": "The provider name in Vibe's config. It can't be changed after adding.",

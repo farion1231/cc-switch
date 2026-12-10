@@ -5840,6 +5840,22 @@
     }
   },
   "vibe": {
+    "support": {
+      "manageAuth": "ログインを管理",
+      "archive": "ジャーナルとサブエージェントを保つため、セッションの管理やアーカイブは Vibe で行ってください。",
+      "authUnchecked": "Vibe が使用する Mistral の認証情報を確認できます。",
+      "authHint": "ログインと認証情報は Vibe が管理します。カスタムモデル使用中も公式プロバイダーを確認できます。契約や残高は確認しません。",
+      "source": "認証情報の取得元",
+      "browserAvailable": "ブラウザーでログインできます。",
+      "browserUnavailable": "ブラウザーでのログインは利用できません。",
+      "noCredential": "有効な認証情報の報告なし",
+      "checkAuth": "状態を確認",
+      "setup": "Vibe ログインを開く",
+      "process_env": "プロセス環境変数",
+      "vibe_home_env_file": "Vibe の .env",
+      "os_keyring": "システムキーリング",
+      "cli_oidc": "Vibe ブラウザーログイン（OIDC）"
+    },
     "officialPreset": "Mistral Vibe 公式ログイン",
     "form": {
       "providerKeyHint": "Vibe の設定におけるプロバイダー名です。追加後は変更できません。",

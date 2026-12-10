@@ -15,7 +15,10 @@ import {
   supportsOfficialProxyTakeover,
 } from "@/utils/providerCapabilities";
 import { appHas } from "@/config/appSpecs";
-import { VIBE_OFFICIAL_PROVIDER_ID } from "@/config/vibeProviderPresets";
+import {
+  VIBE_OFFICIAL_DEFAULT_MODEL,
+  VIBE_OFFICIAL_PROVIDER_ID,
+} from "@/config/vibeProviderPresets";
 
 /**
  * 供应商卡片怎么画（v7）：当前那张的模式色、状态文字或按钮、徽标。由列表按应用和正在查看的
@@ -1342,6 +1345,14 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
         p.id ===
         (input.vibeDefault?.providerId ??
           (isVibeOfficial ? VIBE_OFFICIAL_PROVIDER_ID : null));
+      const selectedModel =
+        input.vibeDefault?.model ||
+        (isVibeOfficial ? VIBE_OFFICIAL_DEFAULT_MODEL : undefined);
+      const desiredModel = (
+        p.settingsConfig as { defaultModel?: string } | undefined
+      )?.defaultModel;
+      const canSetDefault =
+        !current || (Boolean(desiredModel) && desiredModel !== selectedModel);
       if (isVibeOfficial) {
         chips.push({
           key: "official",
@@ -1362,7 +1373,7 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
       const menuItems: CardMenuItem[] = [];
       if (isVibeOfficial) {
         // 官方卡没有添加 / 移除，主操作位留给「设为默认」
-        if (!current) {
+        if (canSetDefault) {
           buttons.push({
             key: "setDefault",
             label: t("providerCard.action.setDefault"),
@@ -1376,7 +1387,7 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
           onClick: () => actions.add(p),
         });
       } else {
-        if (!current) {
+        if (canSetDefault) {
           menuItems.push({
             key: "setDefault",
             label: t("providerCard.action.setDefault"),

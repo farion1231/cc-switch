@@ -60,6 +60,120 @@ fn official_settings() -> Value {
     json!({ "defaultModel": "mistral-medium-3.5" })
 }
 
+#[test]
+#[serial]
+fn vibe_refresh_sees_the_committed_config_after_a_failed_switch() {
+    use std::{sync::mpsc, thread, time::Duration};
+    let home = Home::new();
+    home.write_config("active_model = 'original'\n");
+    let (started, ready) = mpsc::channel();
+    let (send, recv) = mpsc::channel();
+    thread::scope(|scope| {
+        let result = apply(
+            "mistral",
+            &official_settings(),
+            None,
+            Operation::SetDefault,
+            || {
+                scope.spawn(move || {
+                    started.send(()).unwrap();
+                    send.send(live_state().unwrap()).unwrap();
+                });
+                ready.recv().unwrap();
+                assert!(matches!(
+                    recv.recv_timeout(Duration::from_millis(40)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ));
+                Err(AppError::Config("simulated commit failure".into()))
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            recv.recv_timeout(Duration::from_secs(3)).unwrap()["activeModel"],
+            "original"
+        );
+    });
+}
+
+#[cfg(windows)]
+#[test]
+#[serial]
+fn vibe_reads_config_after_a_brief_native_sharing_violation() {
+    use std::{os::windows::fs::OpenOptionsExt, thread, time::Duration};
+    let home = Home::new();
+    home.write_config("active_model = 'ready'\n");
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(config_path())
+        .unwrap();
+    assert_eq!(
+        fs::read(config_path()).unwrap_err().raw_os_error(),
+        Some(32)
+    );
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            drop(locked);
+        });
+        assert_eq!(live_state().unwrap()["activeModel"], "ready");
+    });
+}
+
+#[test]
+fn vibe_rollback_reports_read_errors_and_preserves_external_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = Write {
+        path: dir.path().join("config.toml"),
+        before: Some(b"original".to_vec()),
+        after: b"managed".to_vec(),
+        private: false,
+    };
+
+    fs::create_dir(&write.path).unwrap();
+    assert!(matches!(
+        write.try_restore(),
+        Err(AppError::Io { path, .. }) if path == write.path.display().to_string()
+    ));
+    assert!(write.path.is_dir());
+    fs::remove_dir(&write.path).unwrap();
+
+    // A file removed or edited by another writer must stay that way.
+    write.try_restore().unwrap();
+    assert!(!write.path.exists());
+    fs::write(&write.path, b"external edit").unwrap();
+    write.try_restore().unwrap();
+    assert_eq!(fs::read(&write.path).unwrap(), b"external edit");
+}
+
+#[cfg(windows)]
+#[test]
+fn vibe_rollback_keeps_the_sharing_error_when_the_file_remains_locked() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let write = Write {
+        path: dir.path().join("config.toml"),
+        before: Some(b"original".to_vec()),
+        after: b"managed".to_vec(),
+        private: false,
+    };
+    fs::write(&write.path, &write.after).unwrap();
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&write.path)
+        .unwrap();
+    assert!(matches!(
+        write.try_restore(),
+        Err(AppError::Io { source, .. }) if matches!(source.raw_os_error(), Some(32 | 33))
+    ));
+    drop(lock);
+    assert_eq!(fs::read(&write.path).unwrap(), write.after);
+    write.try_restore().unwrap();
+    assert_eq!(fs::read(&write.path).unwrap(), b"original");
+}
+
 fn providers_of(doc: &toml::Value) -> Vec<toml::Value> {
     doc.get("providers")
         .and_then(toml::Value::as_array)
@@ -928,4 +1042,41 @@ fn removing_a_reference_only_card_preserves_user_credentials() {
     apply("relay", &card, None, Operation::Add, || Ok(())).unwrap();
     apply("relay", &card, Some(&card), Operation::Remove, || Ok(())).unwrap();
     assert_eq!(home.env_text(), "VIBE_RELAY_API_KEY=manual\n");
+}
+
+#[test]
+#[serial]
+fn vibe_occupied_table_key_preserves_manual_model_and_env() {
+    let home = Home::new();
+    let original =
+        "[models.relay-fast]\nname='other'\nalias='personal-fast'\nprovider='personal'\n";
+    home.write_config(original);
+    home.write_env("KEEP=yes\n");
+    assert!(apply("relay", &relay_settings(), None, Operation::Add, || Ok(())).is_err());
+    assert_eq!(home.config_text(), original);
+    assert_eq!(home.env_text(), "KEEP=yes\n");
+}
+
+#[test]
+#[serial]
+fn vibe_usage_config_snapshot_preserves_case_namespaces_and_provider_endpoints() {
+    let home = Home::new();
+    home.write_config(
+        "[[providers]]\nname='relay'\napi_base='HTTPS://Relay.Example/v1/'\n\
+         [models.short]\nname='org/Case-Sensitive:V2'\nprovider='relay'\n",
+    );
+    let snap = usage_config_snapshot().unwrap();
+    assert_eq!(
+        snap.models.get("short"),
+        Some(&ConfiguredModelInfo {
+            name: Some("org/Case-Sensitive:V2".to_string()),
+            provider: Some("relay".to_string()),
+        })
+    );
+    assert_eq!(
+        snap.provider_endpoints
+            .get("https://relay.example/v1")
+            .map(String::as_str),
+        Some("relay")
+    );
 }

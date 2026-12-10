@@ -266,12 +266,7 @@ fn parse_mcp_deeplink_and_apps_stay_in_sync_for_all_mcp_clients() {
         checked += 1;
     }
     let expected_mcp_count = AppType::all()
-        .filter(|app| {
-            !matches!(
-                app,
-                AppType::OpenClaw | AppType::ClaudeDesktop | AppType::Vibe
-            )
-        })
+        .filter(|app| !matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop))
         .count();
     assert_eq!(checked, expected_mcp_count);
 

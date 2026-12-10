@@ -34,14 +34,17 @@
 //! - `.env`、`config.toml` 和数据库回调要么全成、要么全退：[`apply`] 记下写前内容，
 //!   回调失败就恢复。
 
-use crate::config::{atomic_write, atomic_write_private, get_home_dir};
+use crate::config::{
+    atomic_write, atomic_write_private, get_home_dir, read_optional_bytes as read_bytes,
+    read_optional_bytes_once, retry_windows_file_lock,
+};
 use crate::error::AppError;
 use crate::live::patch::dotenv::DotenvPatch;
 use crate::live::patch::LivePatch;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike, Value as TomlValue};
 
 /// 官方卡：Vibe 内置的 Mistral 供应商。
@@ -101,40 +104,47 @@ struct Write {
 
 impl Write {
     fn write(&self) -> Result<(), AppError> {
-        if read_bytes(&self.path)? != self.before {
-            return Err(AppError::Config(format!(
-                "{} changed during the Vibe update. Retry the operation.",
-                self.path.display()
-            )));
-        }
-        if self.private {
-            atomic_write_private(&self.path, &self.after)
-        } else {
-            atomic_write(&self.path, &self.after)
-        }
+        retry_windows_file_lock(|| {
+            if read_bytes(&self.path)? != self.before {
+                return Err(AppError::Config(format!(
+                    "{} changed during the Vibe update. Retry the operation.",
+                    self.path.display()
+                )));
+            }
+            if self.private {
+                atomic_write_private(&self.path, &self.after)
+            } else {
+                atomic_write(&self.path, &self.after)
+            }
+        })
     }
 
     /// 写前没有这个文件就删掉我们建的那份，有就写回原内容。
     fn restore(&self) {
-        if !matches!(read_bytes(&self.path), Ok(Some(current)) if current == self.after) {
-            log::warn!("Vibe file changed during rollback: {}", self.path.display());
-            return;
-        }
-        let result = match &self.before {
-            Some(bytes) if self.private => atomic_write_private(&self.path, bytes),
-            Some(bytes) => atomic_write(&self.path, bytes),
-            None => match fs::remove_file(&self.path) {
-                Ok(()) => Ok(()),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(AppError::io(&self.path, error)),
-            },
-        };
-        if let Err(error) = result {
+        if let Err(error) = self.try_restore() {
             log::error!(
                 "回滚 Vibe 配置文件 {} 失败，文件可能停在中间状态: {error}",
                 self.path.display()
             );
         }
+    }
+
+    fn try_restore(&self) -> Result<(), AppError> {
+        retry_windows_file_lock(|| {
+            if read_optional_bytes_once(&self.path)?.as_deref() != Some(self.after.as_slice()) {
+                log::warn!("Vibe file changed during rollback: {}", self.path.display());
+                return Ok(());
+            }
+            match &self.before {
+                Some(bytes) if self.private => atomic_write_private(&self.path, bytes),
+                Some(bytes) => atomic_write(&self.path, bytes),
+                None => match fs::remove_file(&self.path) {
+                    Ok(()) => Ok(()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(error) => Err(AppError::io(&self.path, error)),
+                },
+            }
+        })
     }
 }
 
@@ -191,6 +201,14 @@ pub(crate) enum Operation {
     Remove,
 }
 
+static CONFIG_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn config_write_guard() -> Result<std::sync::MutexGuard<'static, ()>, AppError> {
+    CONFIG_WRITE_LOCK
+        .lock()
+        .map_err(|_| AppError::Config("Vibe configuration write lock poisoned".into()))
+}
+
 /// 把一张卡落到 `config.toml` 和 `.env`，再跑数据库回调。
 ///
 /// 三件事要么全成、要么全退：两个文件都记下写前内容，任何一步失败（包括 `commit`）就
@@ -203,6 +221,7 @@ pub(crate) fn apply(
     operation: Operation,
     commit: impl FnOnce() -> Result<(), AppError>,
 ) -> Result<(), AppError> {
+    let _guard = config_write_guard()?;
     let card = Card::from_settings(id, settings)?;
     // 旧设置坏了不该挡住这次操作：清理是尽力而为，解析不了就当没有上一次。
     let previous = previous.and_then(|value| match Card::from_settings(id, value) {
@@ -303,16 +322,11 @@ pub(crate) fn launch_model(id: &str, settings: &Value) -> Result<String, AppErro
     Ok(alias)
 }
 
-fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(AppError::io(path, error)),
-    }
-}
-
 /// 读 `config.toml`；没有文件就是 `None`（读操作因此不会建文件）。
-fn read_config() -> Result<Option<DocumentMut>, AppError> {
+pub(crate) fn read_config() -> Result<Option<DocumentMut>, AppError> {
+    // Readers must see the completed update, including a possible database rollback.
+    // Callers already holding this guard use read_bytes directly.
+    let _guard = config_write_guard()?;
     let path = config_path();
     let Some(bytes) = read_bytes(&path)? else {
         return Ok(None);
@@ -352,6 +366,7 @@ fn active_provider_of(doc: &DocumentMut, active_model: &str) -> Result<Option<St
 
 /// 文件里已有的模型条目，`[[models]]` 和 `[models.<别名>]` 两种写法都算。
 struct ExistingModel {
+    name: Option<String>,
     /// 别名；`[models.<别名>]` 的键就是别名，条目里再写一个以条目里的为准。
     alias: Option<String>,
     provider: Option<String>,
@@ -381,6 +396,96 @@ fn models_in(doc: &DocumentMut) -> Result<Vec<ExistingModel>, AppError> {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ConfiguredModelInfo {
+    pub name: Option<String>,
+    pub provider: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct UsageConfigSnapshot {
+    /// Non-ambiguous alias -> upstream model name and explicit provider id.
+    pub models: std::collections::BTreeMap<String, ConfiguredModelInfo>,
+    /// Normalized provider api_base -> custom provider id.
+    pub provider_endpoints: std::collections::BTreeMap<String, String>,
+}
+
+/// Normalize a Vibe provider `api_base` URL for endpoint matching:
+/// trim whitespace, lowercase `scheme://host`, and strip trailing `/`.
+pub(crate) fn normalize_api_base(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let mut normalized = format!(
+            "{}://{}",
+            scheme.to_ascii_lowercase(),
+            host.to_ascii_lowercase()
+        );
+        if !path.is_empty() {
+            normalized.push('/');
+            normalized.push_str(path);
+        }
+        Some(normalized)
+    } else {
+        Some(trimmed.to_ascii_lowercase())
+    }
+}
+
+/// Read-only snapshot of configured model aliases and custom provider endpoints
+/// from `$VIBE_HOME/config.toml`. Used by usage sync without mutating disk.
+pub(crate) fn usage_config_snapshot() -> Result<UsageConfigSnapshot, AppError> {
+    let mut snapshot = UsageConfigSnapshot::default();
+    let Some(doc) = read_config()? else {
+        return Ok(snapshot);
+    };
+
+    let mut ambiguous = std::collections::HashSet::new();
+    for m in models_in(&doc)? {
+        if let Some(alias) = m.alias {
+            let info = ConfiguredModelInfo {
+                name: m.name,
+                provider: m.provider,
+            };
+            if snapshot.models.insert(alias.clone(), info).is_some() {
+                ambiguous.insert(alias);
+            }
+        }
+    }
+    snapshot
+        .models
+        .retain(|alias, _| !ambiguous.contains(alias));
+
+    if let Some(item) = doc.as_table().get("providers") {
+        let mut record_provider = |table: &dyn TableLike| {
+            if let (Some(name), Some(api_base)) = (
+                text_of(table, "name"),
+                text_of(table, "api_base").and_then(|v| normalize_api_base(&v)),
+            ) {
+                snapshot.provider_endpoints.entry(api_base).or_insert(name);
+            }
+        };
+        if let Some(array) = item.as_array() {
+            for row in array.iter() {
+                let table = row
+                    .as_inline_table()
+                    .ok_or_else(|| shape_error("providers"))?;
+                record_provider(table);
+            }
+        } else if let Item::ArrayOfTables(array) = item {
+            for table in array.iter() {
+                record_provider(table);
+            }
+        } else {
+            return Err(shape_error("providers"));
+        }
+    }
+
+    Ok(snapshot)
+}
+
 fn model_entries(models: &dyn TableLike) -> Vec<ExistingModel> {
     models
         .iter()
@@ -390,6 +495,7 @@ fn model_entries(models: &dyn TableLike) -> Vec<ExistingModel> {
 
 fn model_of(entry: &dyn TableLike, alias_key: Option<&str>) -> ExistingModel {
     ExistingModel {
+        name: text_of(entry, "name"),
         alias: text_of(entry, "alias").or_else(|| alias_key.map(str::to_string)),
         provider: text_of(entry, "provider"),
     }
@@ -1106,6 +1212,9 @@ fn upsert_table_models(
                 }
             }
             None => {
+                if rebuilt.contains_key(&desired.alias) {
+                    return Err(AppError::Config(format!("Vibe model table [{}] is already occupied; the existing entry was preserved", desired.alias)));
+                }
                 rebuilt.insert(
                     &desired.alias,
                     Item::Table(table_from_fields(&desired.fields)?),

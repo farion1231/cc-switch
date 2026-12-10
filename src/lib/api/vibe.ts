@@ -15,7 +15,20 @@ export interface VibeLiveState {
   activeProviderId: string | null;
 }
 
+export interface VibeAccountStatus {
+  credentialSource:
+    | "process_env"
+    | "vibe_home_env_file"
+    | "os_keyring"
+    | "cli_oidc"
+    | null;
+  supportsBrowserSignIn: boolean;
+}
+
 export const vibeApi = {
+  getOfficialAccount: () =>
+    invoke<VibeAccountStatus>("get_vibe_account_status"),
+  openSetup: () => invoke<void>("open_vibe_setup"),
   /** 后端 `get_vibe_live_state`：无参数，现读 Vibe 的配置 */
   async getLiveState(): Promise<VibeLiveState> {
     return await invoke("get_vibe_live_state");

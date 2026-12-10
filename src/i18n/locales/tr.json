@@ -5840,6 +5840,22 @@
     }
   },
   "vibe": {
+    "support": {
+      "manageAuth": "Oturum açmayı yönet",
+      "archive": "Günlüğü ve alt aracı bağlantılarını korumak için oturumu Vibe içinde yönetin veya arşivleyin.",
+      "authUnchecked": "Vibe’ın hangi Mistral kimlik bilgisini kullandığını kontrol edin.",
+      "authHint": "Oturum açma ve kimlik bilgileri Vibe tarafından yönetilir. Özel model seçiliyken de resmî sağlayıcı denetlenebilir. Abonelik ve bakiye doğrulanmaz.",
+      "source": "Kimlik bilgisi kaynağı",
+      "browserAvailable": "Tarayıcıdan oturum açılabilir.",
+      "browserUnavailable": "Tarayıcıdan oturum açılamıyor.",
+      "noCredential": "Etkin kimlik bilgisi bildirilmedi",
+      "checkAuth": "Durumu denetle",
+      "setup": "Vibe oturum açma ekranını aç",
+      "process_env": "İşlem ortamı",
+      "vibe_home_env_file": "Vibe .env dosyası",
+      "os_keyring": "Sistem anahtarlığı",
+      "cli_oidc": "Vibe tarayıcı oturumu (OIDC)"
+    },
     "officialPreset": "Mistral Vibe Resmi Oturum",
     "form": {
       "providerKeyHint": "Vibe yapılandırmasındaki sağlayıcı adı. Eklendikten sonra değiştirilemez.",

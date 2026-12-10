@@ -35,6 +35,7 @@ fn commits_with_db(app: &AppType) -> bool {
             | AppType::WorkBuddy
             | AppType::ZCode
             | AppType::Qoder
+            | AppType::Vibe
     )
 }
 
@@ -186,14 +187,26 @@ impl McpService {
                 save_with_zcode()
             }
         };
+        let save_with_vibe = || {
+            if server.apps.vibe || prev_apps.vibe {
+                mcp::vibe::sync_and_commit(
+                    &server.id,
+                    server.apps.vibe.then_some(&server.server),
+                    prev_apps.vibe,
+                    save_with_qoder,
+                )
+            } else {
+                save_with_qoder()
+            }
+        };
         if server.apps.mcode || prev_apps.mcode {
             mcp::mcode::sync_and_commit(
                 &server.id,
                 server.apps.mcode.then_some(&server.server),
-                save_with_qoder,
+                save_with_vibe,
             )?;
         } else {
-            save_with_qoder()?;
+            save_with_vibe()?;
         }
 
         // 处理禁用：若旧版本启用但新版本取消，则需要从该应用的 live 配置移除
@@ -298,10 +311,17 @@ impl McpService {
                     delete_with_zcode()
                 }
             };
+            let delete_with_vibe = || {
+                if server.apps.vibe {
+                    mcp::vibe::sync_and_commit(id, None, true, delete_with_qoder)
+                } else {
+                    delete_with_qoder()
+                }
+            };
             if server.apps.mcode {
-                mcp::mcode::sync_and_commit(id, None, delete_with_qoder)?;
+                mcp::mcode::sync_and_commit(id, None, delete_with_vibe)?;
             } else {
-                delete_with_qoder()?;
+                delete_with_vibe()?;
             }
             // A false agy flag carries no ownership history. Even an identical disabled
             // native entry may belong to the user; leave it intact without proof of ownership.
@@ -375,6 +395,8 @@ impl McpService {
                     mcp::mcode::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::ZCode {
                     mcp::zcode::sync_and_commit(server_id, spec, commit)?;
+                } else if app == AppType::Vibe {
+                    mcp::vibe::sync_and_commit(server_id, spec, server.apps.vibe, commit)?;
                 } else if app == AppType::Qoder {
                     mcp::qoder::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Omp {
@@ -466,10 +488,7 @@ impl McpService {
             AppType::Codebuddy => mcp::codebuddy::sync(&server.id, Some(&server.server))?,
             AppType::ZCode => mcp::sync_single_server_to_zcode(&server.id, &server.server)?,
             AppType::Qoder => mcp::qoder::sync(&server.id, Some(&server.server))?,
-            // Vibe 没有 MCP 列，不走同步
-            AppType::Vibe => {
-                log::debug!("Mistral Vibe does not use CC Switch MCP sync, skipping");
-            }
+            AppType::Vibe => mcp::vibe::sync(&server.id, Some(&server.server))?,
         }
         Ok(())
     }
@@ -521,9 +540,7 @@ impl McpService {
             AppType::Codebuddy => mcp::codebuddy::sync(id, None)?,
             AppType::ZCode => mcp::remove_server_from_zcode(id)?,
             AppType::Qoder => mcp::qoder::sync(id, None)?,
-            AppType::Vibe => {
-                log::debug!("Mistral Vibe does not use CC Switch MCP sync, skipping remove");
-            }
+            AppType::Vibe => mcp::vibe::sync(id, None)?,
         }
         Ok(())
     }
@@ -566,12 +583,7 @@ impl McpService {
     /// 由 CC Switch 管理 MCP 的应用（Claude Desktop、OpenClaw 不支持）
     pub fn live_sync_apps() -> Vec<AppType> {
         AppType::all()
-            .filter(|app| {
-                !matches!(
-                    app,
-                    AppType::OpenClaw | AppType::ClaudeDesktop | AppType::Vibe
-                )
-            })
+            .filter(|app| !matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop))
             .collect()
     }
 
@@ -622,10 +634,7 @@ impl McpService {
         servers: &IndexMap<String, McpServer>,
         app: &AppType,
     ) -> Result<(), AppError> {
-        if matches!(
-            app,
-            AppType::OpenClaw | AppType::ClaudeDesktop | AppType::Vibe
-        ) {
+        if matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop) {
             return Ok(());
         }
 
@@ -690,8 +699,7 @@ impl McpService {
             AppType::Codebuddy => return mcp::codebuddy::import(state),
             AppType::Qoder => return mcp::qoder::import(state),
             AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(0),
-            // Vibe 没有 MCP 列，永远没有可导入的
-            AppType::Vibe => return Ok(0),
+            AppType::Vibe => return mcp::vibe::import(state),
         };
 
         let mut temp_config = MultiAppConfig::default();
@@ -757,6 +765,7 @@ impl McpService {
             AppType::Copilot,
             AppType::ZCode,
             AppType::Qoder,
+            AppType::Vibe,
         ] {
             match Self::import_from_app(state, &app) {
                 Ok(count) => total += count,

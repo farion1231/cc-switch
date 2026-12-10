@@ -884,6 +884,7 @@ command = "say"
                 codebuddy: false,
                 zcode: false,
                 qoder: false,
+                vibe: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,

@@ -5840,6 +5840,22 @@
     }
   },
   "vibe": {
+    "support": {
+      "manageAuth": "로그인 관리",
+      "archive": "저널과 하위 에이전트 연결을 유지하려면 Vibe에서 세션을 관리하거나 보관하세요.",
+      "authUnchecked": "Vibe가 사용하는 Mistral 인증 정보를 확인하세요.",
+      "authHint": "로그인과 자격 증명 보관은 Vibe가 담당합니다. 사용자 지정 모델을 사용 중이어도 공식 공급자를 확인합니다. 구독이나 잔액은 검증하지 않습니다.",
+      "source": "자격 증명 출처",
+      "browserAvailable": "브라우저 로그인을 사용할 수 있습니다.",
+      "browserUnavailable": "브라우저 로그인을 사용할 수 없습니다.",
+      "noCredential": "활성 자격 증명이 보고되지 않음",
+      "checkAuth": "상태 확인",
+      "setup": "Vibe 로그인 열기",
+      "process_env": "프로세스 환경 변수",
+      "vibe_home_env_file": "Vibe .env 파일",
+      "os_keyring": "시스템 키링",
+      "cli_oidc": "Vibe 브라우저 로그인(OIDC)"
+    },
     "officialPreset": "Mistral Vibe 공식 로그인",
     "form": {
       "providerKeyHint": "Vibe 설정의 공급자 이름입니다. 추가 후에는 변경할 수 없습니다.",

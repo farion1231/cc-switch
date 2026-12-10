@@ -69,6 +69,7 @@ export function VibeProviderForm({
   onCancel,
   submitLabel,
   showButtons = true,
+  onManageAuthAccounts,
   onSubmittingChange,
   onSubmitReadyChange,
 }: ProviderFormProps) {
@@ -282,7 +283,18 @@ export function VibeProviderForm({
           <BasicFormFields form={form} beforeNameSlot={identifierField} />
 
           {official ? (
-            <p className="text-xs text-fg-2">{t("vibe.form.officialHint")}</p>
+            <div className="space-y-2">
+              <p className="text-xs text-fg-2">{t("vibe.form.officialHint")}</p>
+              {onManageAuthAccounts && (
+                <Button
+                  type="button"
+                  variant="neutral"
+                  onClick={() => onManageAuthAccounts("vibe_account")}
+                >
+                  {t("vibe.support.manageAuth")}
+                </Button>
+              )}
+            </div>
           ) : (
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
