@@ -563,7 +563,7 @@ export function DeepLinkImportDialog() {
                   {request.app === "claude" ||
                   request.app === "claude-desktop" ? (
                     <>
-                      {/* Claude 四种模型字段 */}
+                      {/* Claude 五种模型字段 */}
                       {request.haikuModel && (
                         <div className="grid grid-cols-3 items-center gap-4">
                           <div className="font-medium text-sm text-fg-2">
@@ -591,6 +591,16 @@ export function DeepLinkImportDialog() {
                           </div>
                           <div className="col-span-2 text-sm font-mono">
                             {request.opusModel}
+                          </div>
+                        </div>
+                      )}
+                      {request.fableModel && (
+                        <div className="grid grid-cols-3 items-center gap-4">
+                          <div className="font-medium text-sm text-fg-2">
+                            {t("deeplink.fableModel")}
+                          </div>
+                          <div className="col-span-2 text-sm font-mono">
+                            {request.fableModel}
                           </div>
                         </div>
                       )}

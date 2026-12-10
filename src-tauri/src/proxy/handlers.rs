@@ -3029,8 +3029,15 @@ fn append_genai_models(list: &mut Value, models: Vec<Value>) {
     }
 }
 
-/// 路由那家没限定模型、聚合模式又有成员时：照常向上游取模型列表（单页，agy 一次要 1000 个），
-/// 把成员的模型接在后面。上游失败或回的不是列表时原样返回，不吞掉错误。
+/// 聚合模式下向默认那家取模型列表的总时限。agy 1.5.25 总共只等 15 秒，留出余量把成员的模型
+/// 返回给它。
+const AGY_MODEL_LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// 路由那家没限定模型、聚合模式又有成员时：向上游取模型列表，把成员的模型接在后面。
+///
+/// 取法和 agy 直连时一样：先问 `/v1beta/models`，失败、为空或读不懂再问 `/v1/models`，两种
+/// 返回形状都认。都取不到时只返回成员的模型：成员和这家的上游无关，不该跟着一起消失（agy
+/// 拿不到列表会退回自带的 Gemini 3，#10238）。
 async fn agy_upstream_model_list_with(
     state: &ProxyState,
     ctx: RequestContext,
@@ -3039,44 +3046,66 @@ async fn agy_upstream_model_list_with(
     extensions: http::Extensions,
     stack_models: Vec<Value>,
 ) -> Result<axum::response::Response, ProxyError> {
-    let forwarder = ctx.create_forwarder(state);
-    let result = match forwarder
-        .forward_with_retry(
-            &AppType::Agy,
-            http::Method::GET,
-            endpoint,
-            super::forwarder::ForwardBody::from_parsed(Value::Null, Bytes::new()),
-            headers,
-            extensions,
-            ctx.get_providers(),
-        )
-        .await
-    {
-        Ok(result) => result,
-        Err(err) => {
-            log_forward_error(state, &ctx, false, &err.error).await;
-            return Err(err.error);
-        }
-    };
-    let response = result.response;
-    let status = response.status();
-    let response_headers = response.headers().clone();
-    let bytes = response.bytes_with_limit(MAX_REQUEST_BODY_BYTES).await?;
-    if status.is_success() {
-        if let Ok(mut list) = serde_json::from_slice::<Value>(&bytes) {
-            if list.get("models").is_some_and(Value::is_array) {
-                append_genai_models(&mut list, stack_models);
-                return Ok(Json(list).into_response());
+    let fetch = async {
+        for endpoint in [endpoint, "/v1/models"] {
+            let result = ctx
+                .create_forwarder(state)
+                .forward_with_retry(
+                    &AppType::Agy,
+                    http::Method::GET,
+                    endpoint,
+                    super::forwarder::ForwardBody::from_parsed(Value::Null, Bytes::new()),
+                    headers.clone(),
+                    extensions.clone(),
+                    ctx.get_providers(),
+                )
+                .await;
+            let decoded = match result {
+                Ok(result) => {
+                    read_decoded_body(result.response, ctx.tag, std::time::Duration::ZERO).await
+                }
+                Err(err) => {
+                    log_forward_error(state, &ctx, false, &err.error).await;
+                    Err(err.error)
+                }
+            };
+            match decoded {
+                Ok((_, _, bytes)) => {
+                    if let Some(list) = genai_list_from_upstream(&bytes) {
+                        return Some(list);
+                    }
+                    log::warn!("[agy] {endpoint} 返回的不是模型列表");
+                }
+                Err(error) => log::warn!("[agy] 取默认供应商的模型列表失败: {error}"),
             }
         }
+        None
+    };
+    let mut list = tokio::time::timeout(AGY_MODEL_LIST_TIMEOUT, fetch)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            log::warn!("[agy] 默认供应商的模型列表取不到，只返回聚合成员的模型");
+            json!({ "models": [] })
+        });
+    append_genai_models(&mut list, stack_models);
+    Ok(Json(list).into_response())
+}
+
+/// 上游的模型列表：Gemini 的 `models` 原样用，OpenAI 的 `data[].id` 换成 Gemini 的形状。
+/// 空列表和别的形状返回 `None`。
+fn genai_list_from_upstream(bytes: &[u8]) -> Option<Value> {
+    let list: Value = serde_json::from_slice(bytes).ok()?;
+    let non_empty = |key| list.get(key)?.as_array().filter(|items| !items.is_empty());
+    if non_empty("models").is_some() {
+        return Some(list);
     }
-    let mut builder = axum::response::Response::builder().status(status);
-    if let Some(content_type) = response_headers.get(http::header::CONTENT_TYPE) {
-        builder = builder.header(http::header::CONTENT_TYPE, content_type);
-    }
-    builder
-        .body(axum::body::Body::from(bytes))
-        .map_err(|error| ProxyError::Internal(format!("Failed to build response: {error}")))
+    let models: Vec<Value> = non_empty("data")?
+        .iter()
+        .filter_map(|entry| Some(json!({"name": format!("models/{}", entry.get("id")?.as_str()?)})))
+        .collect();
+    (!models.is_empty()).then(|| json!({ "models": models }))
 }
 
 fn should_use_claude_transform_streaming(
@@ -6302,6 +6331,177 @@ mod copilot_grok_responses_tests {
         let output: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(output["output"][0]["content"][0]["annotations"], json!([]));
         assert_eq!(output["output"][1]["arguments"], "{\"count\":2.0}");
+    }
+}
+
+#[cfg(test)]
+mod agy_model_list_tests {
+    use super::*;
+    use crate::database::Database;
+    use crate::provider::Provider;
+    use http_body_util::BodyExt;
+    use std::sync::{Arc, Mutex};
+
+    const GEMINI: &str = r#"{"models":[{"name":"gemini-a","displayName":"gemini-a","supportedGenerationMethods":null}],"nextPageToken":null}"#;
+    const OPENAI: &str = r#"{"object":"list","data":[{"id":"gemini-a"},{"object":"model"}]}"#;
+    const ERROR: &str = r#"{"error":{"message":"The model '' does not exist"}}"#;
+
+    /// 默认那家的上游对一个地址的回答。
+    #[derive(Clone, Copy)]
+    enum Answer {
+        Plain(u16, &'static str),
+        Gzip(&'static str),
+        Hang,
+    }
+
+    impl Answer {
+        async fn respond(self) -> axum::response::Response {
+            match self {
+                Answer::Plain(status, body) => {
+                    (StatusCode::from_u16(status).unwrap(), body).into_response()
+                }
+                Answer::Gzip(body) => {
+                    let mut encoder =
+                        flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                    std::io::Write::write_all(&mut encoder, body.as_bytes()).unwrap();
+                    (
+                        [(http::header::CONTENT_ENCODING, "gzip")],
+                        encoder.finish().unwrap(),
+                    )
+                        .into_response()
+                }
+                Answer::Hang => std::future::pending().await,
+            }
+        }
+    }
+
+    /// 取一次列表（成员只有 `ccs-b--m`），返回模型名和上游收到的请求。
+    async fn list(v1beta: Answer, v1: Answer) -> (Vec<String>, Vec<String>) {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            log.lock().unwrap().push(uri.to_string());
+            async move {
+                match uri.path() {
+                    "/v1beta/models" => v1beta.respond().await,
+                    "/v1/models" => v1.respond().await,
+                    _ => StatusCode::NOT_FOUND.into_response(),
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let state = ProxyState::for_test(Arc::new(Database::memory().unwrap()));
+        let provider = Provider::with_id(
+            "a".into(),
+            "A".into(),
+            json!({"env": {"GEMINI_API_KEY": "k", "GOOGLE_GEMINI_BASE_URL": format!("http://{addr}")}}),
+            None,
+        );
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("accept-encoding", "gzip".parse().unwrap());
+        // 直接指定默认那家，不用搭聚合模式的设备状态
+        let target = crate::mode::stack::StackTarget {
+            provider,
+            upstream_model: String::new(),
+            original_model: String::new(),
+        };
+        let ctx = RequestContext::new(
+            &state,
+            &Value::Null,
+            &headers,
+            AppType::Agy,
+            "Antigravity",
+            "agy",
+            Some(target),
+        )
+        .await
+        .unwrap();
+        let response = agy_upstream_model_list_with(
+            &state,
+            ctx,
+            "/v1beta/models?pageSize=1000",
+            headers,
+            http::Extensions::new(),
+            vec![json!({"name": "models/ccs-b--m"})],
+        )
+        .await
+        .unwrap();
+        server.abort();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response
+            .headers()
+            .contains_key(http::header::CONTENT_ENCODING));
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body: Value = serde_json::from_slice(&body).expect("agy gets plain JSON");
+        let names = body["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| model["name"].as_str().unwrap().to_string())
+            .collect();
+        let seen = seen.lock().unwrap().clone();
+        (names, seen)
+    }
+
+    const V1BETA: &str = "/v1beta/models?pageSize=1000";
+
+    #[tokio::test]
+    async fn a_gzipped_upstream_list_is_decoded_before_members_are_appended() {
+        for answer in [Answer::Plain(200, GEMINI), Answer::Gzip(GEMINI)] {
+            let (names, seen) = list(answer, Answer::Plain(200, ERROR)).await;
+            assert_eq!(names, ["gemini-a", "models/ccs-b--m"]);
+            assert_eq!(seen, [V1BETA]);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_openai_list_is_used_when_the_gemini_one_is_not_available() {
+        // 和 agy 直连时一样：404、空列表、读不懂都再问 /v1/models
+        for v1beta in [
+            Answer::Plain(404, ERROR),
+            Answer::Plain(200, r#"{"models":[]}"#),
+            Answer::Plain(200, "<html></html>"),
+        ] {
+            let (names, seen) = list(v1beta, Answer::Gzip(OPENAI)).await;
+            assert_eq!(names, ["models/gemini-a", "models/ccs-b--m"]);
+            assert_eq!(seen, [V1BETA, "/v1/models"]);
+        }
+        // /v1beta/models 直接回 OpenAI 的形状也认，不用再问
+        let (names, seen) = list(Answer::Plain(200, OPENAI), Answer::Plain(404, ERROR)).await;
+        assert_eq!(names, ["models/gemini-a", "models/ccs-b--m"]);
+        assert_eq!(seen, [V1BETA]);
+    }
+
+    #[tokio::test]
+    async fn members_stay_listed_when_the_default_provider_has_no_usable_list() {
+        for answer in [
+            Answer::Plain(401, ERROR),
+            Answer::Plain(502, ERROR),
+            Answer::Plain(200, ERROR),
+            Answer::Plain(200, "<html></html>"),
+        ] {
+            let (names, seen) = list(answer, answer).await;
+            assert_eq!(names, ["models/ccs-b--m"]);
+            assert_eq!(seen, [V1BETA, "/v1/models"]);
+        }
+    }
+
+    /// 时钟暂停：空等时自动快进，不真等 10 秒。
+    #[tokio::test(start_paused = true)]
+    async fn members_are_returned_before_agy_gives_up_on_a_hanging_upstream() {
+        let started = tokio::time::Instant::now();
+        let (names, _) = list(Answer::Hang, Answer::Hang).await;
+        assert_eq!(names, ["models/ccs-b--m"]);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(15),
+            "agy waits 15 seconds in total, took {:?}",
+            started.elapsed()
+        );
     }
 }
 

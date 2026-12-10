@@ -111,6 +111,7 @@ import type {
   CodexCatalogModel,
   CodexChatReasoning,
   CodexChatThinkingParam,
+  CodexToolMode,
   PromptCacheRoutingMode,
   ProviderCategory,
 } from "@/types";
@@ -273,6 +274,7 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
     contextWindow: seed?.contextWindow ?? "",
     ...(typeof seed?.fast === "boolean" ? { fast: seed.fast } : {}),
     ...(typeof seed?.lite === "boolean" ? { lite: seed.lite } : {}),
+    ...(seed?.toolMode ? { toolMode: seed.toolMode } : {}),
     // Carry native-profile overrides verbatim (not user-editable in the row UI,
     // but must survive load->save so the official catalog fidelity is kept).
     ...(seed?.supportsParallelToolCalls !== undefined
@@ -289,6 +291,18 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
       ? { defaultReasoningLevel: seed.defaultReasoningLevel }
       : {}),
   };
+}
+
+// 行换了模型 ID：上一个模型的图片输入声明（界面上看不到也改不了）不再算数。去掉后由后端
+// 按纯文本注册表判断，认不出的按支持图片处理；从拉取列表选的模型随后还会按查到的资料补。
+// 留着的话，glm-5.3 行改成 glm-5.3-flash 会沿用 ["text"]，Codex 就拦下图片（#7688）。
+function withCatalogRowModel<T extends CodexCatalogModel>(
+  row: T,
+  model: string,
+): T {
+  if (model.trim() === row.model.trim()) return { ...row, model };
+  const { inputModalities: _previousModel, ...rest } = row;
+  return { ...rest, model } as T;
 }
 
 // 有模型列表时第一行就是默认模型（`model`）。旧数据里默认模型可以是列表的任意一行，
@@ -396,6 +410,7 @@ function catalogRowsMatchModels(
         String(incoming.contextWindow ?? "") &&
       (row.fast ?? null) === (incoming.fast ?? null) &&
       (row.lite ?? null) === (incoming.lite ?? null) &&
+      (row.toolMode ?? null) === (incoming.toolMode ?? null) &&
       (row.supportsParallelToolCalls ?? null) ===
         (incoming.supportsParallelToolCalls ?? null) &&
       (row.baseInstructions ?? "") === (incoming.baseInstructions ?? "") &&
@@ -974,7 +989,16 @@ export function CodexFormFields({
         onModelChange?.(patch.model);
       }
       setCatalogRows((current) =>
-        current.map((row, i) => (i === index ? { ...row, ...patch } : row)),
+        current.map((row, i) =>
+          i === index
+            ? {
+                ...(patch.model === undefined
+                  ? row
+                  : withCatalogRowModel(row, patch.model)),
+                ...patch,
+              }
+            : row,
+        ),
       );
     },
     [linkedDefaultIndex, onModelChange],
@@ -990,8 +1014,7 @@ export function CodexFormFields({
         rows.map((row) =>
           row.rowId === rowId
             ? {
-                ...row,
-                model: modelId,
+                ...withCatalogRowModel(row, modelId),
                 displayName: row.displayName?.trim()
                   ? row.displayName
                   : modelId,
@@ -1739,6 +1762,7 @@ export function CodexFormFields({
                         {CATALOG_TIERS.map((tier) =>
                           renderCatalogTierSelect(row, index, tier),
                         )}
+                        {renderCatalogToolModeSelect(row, index)}
                       </div>
                     )}
                   <GptContextWindowHint
@@ -1955,6 +1979,55 @@ export function CodexFormFields({
             </SelectItem>
             <SelectItem value="false">
               {t("codexConfig.tierDisabled", { defaultValue: "关闭" })}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  };
+
+  // 模型列表每行的工具模式。xAI 登录的请求一律经路由，路由会去掉 xAI 不收的自定义工具，
+  // Code Mode 靠的正是它，所以不显示。
+  const renderCatalogToolModeSelect = (row: CodexCatalogRow, index: number) => {
+    if (isXaiOauthPreset) return null;
+    const label = t("codexConfig.catalogToolModeLabel", {
+      defaultValue: "工具模式",
+    });
+    return (
+      <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5">
+          <span>{label}</span>
+          <HelpTip title={label}>
+            {t("codexConfig.catalogToolModeHint", {
+              defaultValue:
+                "MCP 工具太多、超过上游上限时选 Code Mode：只发少数几个工具，其余由模型写代码调用。上游不支持自定义工具时选直接调用。",
+            })}
+          </HelpTip>
+        </div>
+        <Select
+          value={row.toolMode ?? TIER_DEFAULT}
+          onValueChange={(next) =>
+            handleUpdateCatalogRow(index, {
+              toolMode:
+                next === TIER_DEFAULT ? undefined : (next as CodexToolMode),
+            })
+          }
+        >
+          <SelectTrigger
+            aria-label={label}
+            className="h-7 w-auto gap-1.5 px-2 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={TIER_DEFAULT}>
+              {t("codexConfig.toolModeDefault", { defaultValue: "默认" })}
+            </SelectItem>
+            <SelectItem value="direct">
+              {t("codexConfig.toolModeDirect", { defaultValue: "直接调用" })}
+            </SelectItem>
+            <SelectItem value="code_mode_only">
+              {t("codexConfig.toolModeCode", { defaultValue: "Code Mode" })}
             </SelectItem>
           </SelectContent>
         </Select>

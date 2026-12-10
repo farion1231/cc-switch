@@ -18,19 +18,35 @@ impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = dir.path().join("cc-switch");
-        let auth_dir = dir.path().join("CodeBuddyExtension/Data/Public/auth");
+        let legacy_auth_dir = dir.path().join("CodeBuddyExtension/Data/Public/auth");
         let paths = WorkBuddyEditionPaths::in_dirs(
             WorkBuddyEdition::Cn,
-            auth_dir.clone(),
+            legacy_auth_dir.clone(),
             dir.path().join(".workbuddy"),
         );
         let ai_paths = WorkBuddyEditionPaths::in_dirs(
             WorkBuddyEdition::Global,
-            auth_dir,
+            legacy_auth_dir,
             dir.path().join(".workbuddy-ai"),
         );
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&paths.auth_dir).unwrap();
+        std::fs::create_dir_all(&ai_paths.auth_dir).unwrap();
+        // 默认按 WorkBuddy 5.13 起的布局（凭据在 `<data_dir>/auth`）
+        std::fs::write(
+            paths
+                .auth_dir
+                .join(WorkBuddyEdition::Cn.migrated_marker_filename()),
+            "{}",
+        )
+        .unwrap();
+        std::fs::write(
+            ai_paths
+                .auth_dir
+                .join(WorkBuddyEdition::Global.migrated_marker_filename()),
+            "{}",
+        )
+        .unwrap();
         std::fs::create_dir_all(paths.keyblob.parent().unwrap()).unwrap();
         Self {
             _dir: dir,
@@ -65,8 +81,14 @@ impl Fixture {
 
     /// 模拟 WorkBuddy（国内版）登着 `uid`：写 `.info`、观测文件和 keyblob。
     fn sign_in(&self, uid: &str, generation: u32) {
-        std::fs::write(self.paths.info(), info_doc(uid, generation)).unwrap();
-        for entry in std::fs::read_dir(&self.paths.auth_dir).unwrap().flatten() {
+        let auth_dir = self.paths.active_auth_dir();
+        std::fs::create_dir_all(&auth_dir).unwrap();
+        std::fs::write(
+            auth_dir.join(WorkBuddyEdition::Cn.info_filename()),
+            info_doc(uid, generation),
+        )
+        .unwrap();
+        for entry in std::fs::read_dir(&auth_dir).unwrap().flatten() {
             if self
                 .paths
                 .is_observation_name(&entry.file_name().to_string_lossy())
@@ -75,24 +97,25 @@ impl Fixture {
             }
         }
         std::fs::write(
-            self.paths
-                .auth_dir
-                .join("workbuddy-desktop.info.abcdef0123456789.observation.json"),
+            auth_dir.join("workbuddy-desktop.info.abcdef0123456789.observation.json"),
             format!("{{\"owner\":\"{uid}\",\"generation\":{generation}}}"),
         )
         .unwrap();
         std::fs::write(&self.paths.keyblob, format!("keyblob-{uid}-{generation}")).unwrap();
-        let _ = std::fs::remove_file(self.paths.logout_marker());
+        let _ = std::fs::remove_file(auth_dir.join(WorkBuddyEdition::Cn.logout_marker_filename()));
     }
 
     /// 模拟 WorkBuddy AI（国际版）登着 `uid`：写 `workbuddy-desktop-ai.info`、观测文件和 `~/.workbuddy-ai/keyblob`。
     fn sign_in_ai(&self, uid: &str, generation: u32) {
+        let auth_dir = self.ai_paths.active_auth_dir();
+        std::fs::create_dir_all(&auth_dir).unwrap();
         std::fs::create_dir_all(self.ai_paths.keyblob.parent().unwrap()).unwrap();
-        std::fs::write(self.ai_paths.info(), info_doc(uid, generation)).unwrap();
-        for entry in std::fs::read_dir(&self.ai_paths.auth_dir)
-            .unwrap()
-            .flatten()
-        {
+        std::fs::write(
+            auth_dir.join(WorkBuddyEdition::Global.info_filename()),
+            info_doc(uid, generation),
+        )
+        .unwrap();
+        for entry in std::fs::read_dir(&auth_dir).unwrap().flatten() {
             if self
                 .ai_paths
                 .is_observation_name(&entry.file_name().to_string_lossy())
@@ -101,9 +124,7 @@ impl Fixture {
             }
         }
         std::fs::write(
-            self.ai_paths
-                .auth_dir
-                .join("workbuddy-desktop-ai.info.1234567890abcdef.observation.json"),
+            auth_dir.join("workbuddy-desktop-ai.info.1234567890abcdef.observation.json"),
             format!("{{\"owner\":\"{uid}\",\"edition\":\"ai\",\"generation\":{generation}}}"),
         )
         .unwrap();
@@ -112,7 +133,8 @@ impl Fixture {
             format!("ai-keyblob-{uid}-{generation}"),
         )
         .unwrap();
-        let _ = std::fs::remove_file(self.ai_paths.logout_marker());
+        let _ =
+            std::fs::remove_file(auth_dir.join(WorkBuddyEdition::Global.logout_marker_filename()));
     }
 
     /// 模拟 WorkBuddy（国内版）写的明文登录画像（`account-snapshot.json`）。
@@ -164,7 +186,7 @@ impl Fixture {
     fn observation(&self) -> String {
         std::fs::read_to_string(
             self.paths
-                .auth_dir
+                .active_auth_dir()
                 .join("workbuddy-desktop.info.abcdef0123456789.observation.json"),
         )
         .unwrap()
@@ -181,7 +203,7 @@ impl Fixture {
     fn ai_observation(&self) -> String {
         std::fs::read_to_string(
             self.ai_paths
-                .auth_dir
+                .active_auth_dir()
                 .join("workbuddy-desktop-ai.info.1234567890abcdef.observation.json"),
         )
         .unwrap()
@@ -577,6 +599,206 @@ fn switch_captures_current_then_restores_target_group() {
     manager.switch_to("u-2").unwrap();
     assert_eq!(fixture.info(), info_doc("u-2", 7));
     assert_eq!(fixture.keyblob(), "keyblob-u-2-7");
+}
+
+/// WorkBuddy 5.13 首启把凭据复制进 `~/.workbuddy/auth` 并留下迁移标记，旧目录剩下一份不再读的
+/// 旧登录（#10428）。切换要写新目录，旧目录不动；迁移标记和设备报告也不动。
+#[test]
+fn switch_writes_the_relocated_auth_dir_once_workbuddy_migrated() {
+    let fixture = Fixture::new();
+    let legacy = &fixture.paths.legacy_auth_dir;
+    let current = &fixture.paths.auth_dir;
+    let info_name = WorkBuddyEdition::Cn.info_filename();
+    let migrated_name = WorkBuddyEdition::Cn.migrated_marker_filename();
+    std::fs::remove_file(current.join(migrated_name)).unwrap();
+    // 两边都还没有登录：认旧目录（写进新目录会一直遮住 5.12 之后在旧目录里的登录）
+    assert_eq!(&fixture.paths.active_auth_dir(), legacy);
+    std::fs::create_dir_all(legacy).unwrap();
+    std::fs::write(legacy.join(info_name), info_doc("u-old", 0)).unwrap();
+    // 新目录还没有任何东西时，认旧目录（没升级的 WorkBuddy）
+    assert_eq!(&fixture.paths.active_auth_dir(), legacy);
+
+    std::fs::write(current.join(migrated_name), "{}").unwrap();
+    std::fs::write(current.join("workbuddy-desktop.device-report"), "device").unwrap();
+    assert_eq!(&fixture.paths.active_auth_dir(), current);
+
+    let manager = fixture.manager();
+    fixture.sign_in("u-1", 0);
+    manager
+        .import_current_edition(WorkBuddyEdition::Cn)
+        .unwrap();
+    fixture.sign_in("u-2", 0);
+    manager
+        .import_current_edition(WorkBuddyEdition::Cn)
+        .unwrap();
+    assert_eq!(
+        manager
+            .status_for(WorkBuddyEdition::Cn)
+            .unwrap()
+            .current_account_id
+            .as_deref(),
+        Some("u-2")
+    );
+
+    manager.switch_to("u-1").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(current.join(info_name)).unwrap(),
+        info_doc("u-1", 0)
+    );
+    assert!(fixture.observation().contains("u-1"));
+    assert_eq!(
+        std::fs::read_to_string(legacy.join(info_name)).unwrap(),
+        info_doc("u-old", 0)
+    );
+    assert!(current.join(migrated_name).exists());
+    assert_eq!(
+        std::fs::read_to_string(current.join("workbuddy-desktop.device-report")).unwrap(),
+        "device"
+    );
+    assert_eq!(
+        manager
+            .status_for(WorkBuddyEdition::Cn)
+            .unwrap()
+            .current_account_id
+            .as_deref(),
+        Some("u-1")
+    );
+}
+
+/// WorkBuddy 5.12 及以前只用旧目录：照旧在那里收录、切换，不凭空建新目录。
+#[test]
+fn switch_keeps_using_the_legacy_auth_dir_before_the_migration() {
+    let fixture = Fixture::new();
+    let legacy = fixture.paths.legacy_auth_dir.clone();
+    let info_name = WorkBuddyEdition::Cn.info_filename();
+    let logout_name = WorkBuddyEdition::Cn.logout_marker_filename();
+    std::fs::remove_dir_all(&fixture.paths.auth_dir).unwrap();
+    std::fs::create_dir_all(&legacy).unwrap();
+    let sign_in_legacy = |uid: &str| {
+        std::fs::write(legacy.join(info_name), info_doc(uid, 0)).unwrap();
+        std::fs::write(&fixture.paths.keyblob, format!("keyblob-{uid}")).unwrap();
+    };
+    let manager = fixture.manager();
+    sign_in_legacy("u-1");
+    manager
+        .import_current_edition(WorkBuddyEdition::Cn)
+        .unwrap();
+    sign_in_legacy("u-2");
+    manager
+        .import_current_edition(WorkBuddyEdition::Cn)
+        .unwrap();
+
+    manager.switch_to("u-1").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(legacy.join(info_name)).unwrap(),
+        info_doc("u-1", 0)
+    );
+    assert_eq!(fixture.keyblob(), "keyblob-u-1");
+    assert!(!fixture.paths.auth_dir.exists());
+
+    // 旧目录登出后也还认它（标记在旧目录里）
+    manager
+        .prepare_new_login_edition(WorkBuddyEdition::Cn)
+        .unwrap();
+    assert!(legacy.join(logout_name).exists());
+    assert_eq!(fixture.paths.active_auth_dir(), legacy);
+    assert!(!fixture.paths.auth_dir.exists());
+}
+
+/// 国内版已迁到 5.13 新目录而国际版仍在 5.12 旧目录时，各自独立读写且互不串目录。
+#[test]
+fn cn_migrated_and_ai_legacy_auth_dirs_stay_isolated() {
+    let fx = Fixture::new();
+    let legacy = fx.paths.legacy_auth_dir.clone();
+    // 国际版尚未迁移：删掉 `~/.workbuddy-ai/auth`
+    std::fs::remove_dir_all(&fx.ai_paths.auth_dir).unwrap();
+    assert_eq!(fx.paths.active_auth_dir(), fx.paths.auth_dir);
+    assert_eq!(fx.ai_paths.active_auth_dir(), legacy);
+
+    let manager = fx.manager();
+    fx.sign_in("cn-1", 0);
+    manager
+        .import_current_edition(WorkBuddyEdition::Cn)
+        .unwrap();
+    fx.sign_in("cn-2", 0);
+    manager
+        .import_current_edition(WorkBuddyEdition::Cn)
+        .unwrap();
+
+    fx.sign_in_ai("ai-1", 0);
+    manager
+        .import_current_edition(WorkBuddyEdition::Global)
+        .unwrap();
+    fx.sign_in_ai("ai-2", 0);
+    manager
+        .import_current_edition(WorkBuddyEdition::Global)
+        .unwrap();
+
+    // 国内版切号只写 `~/.workbuddy/auth`，不动旧目录里的国际版凭据，也不凭空建国际版新目录
+    manager
+        .switch_to_in_edition("cn-1", WorkBuddyEdition::Cn)
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(fx.paths.auth_dir.join(WorkBuddyEdition::Cn.info_filename()))
+            .unwrap(),
+        info_doc("cn-1", 0)
+    );
+    assert_eq!(
+        std::fs::read_to_string(legacy.join(WorkBuddyEdition::Global.info_filename())).unwrap(),
+        info_doc("ai-2", 0)
+    );
+    assert!(!fx.ai_paths.auth_dir.exists());
+
+    // 国际版切号只写旧目录里的 `workbuddy-desktop-ai.info`，不动国内版新目录，也不凭空建国际版新目录
+    manager
+        .switch_to_in_edition("ai:ai-1", WorkBuddyEdition::Global)
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(legacy.join(WorkBuddyEdition::Global.info_filename())).unwrap(),
+        info_doc("ai-1", 0)
+    );
+    assert_eq!(
+        std::fs::read_to_string(fx.paths.auth_dir.join(WorkBuddyEdition::Cn.info_filename()))
+            .unwrap(),
+        info_doc("cn-1", 0)
+    );
+    assert!(!fx.ai_paths.auth_dir.exists());
+
+    // 国际版出现迁移标记后，`active_auth_dir` 切到 `~/.workbuddy-ai/auth` 且保留旧目录不动
+    std::fs::write(
+        legacy.join(WorkBuddyEdition::Global.info_filename()),
+        info_doc("ai-old", 0),
+    )
+    .unwrap();
+    std::fs::create_dir_all(&fx.ai_paths.auth_dir).unwrap();
+    std::fs::write(
+        fx.ai_paths
+            .auth_dir
+            .join(WorkBuddyEdition::Global.migrated_marker_filename()),
+        "{}",
+    )
+    .unwrap();
+    assert_eq!(fx.ai_paths.active_auth_dir(), fx.ai_paths.auth_dir);
+    fx.sign_in_ai("ai-3", 0);
+    manager
+        .import_current_edition(WorkBuddyEdition::Global)
+        .unwrap();
+    manager
+        .switch_to_in_edition("ai:ai-1", WorkBuddyEdition::Global)
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(
+            fx.ai_paths
+                .auth_dir
+                .join(WorkBuddyEdition::Global.info_filename())
+        )
+        .unwrap(),
+        info_doc("ai-1", 0)
+    );
+    assert_eq!(
+        std::fs::read_to_string(legacy.join(WorkBuddyEdition::Global.info_filename())).unwrap(),
+        info_doc("ai-old", 0)
+    );
 }
 
 #[test]
@@ -2070,7 +2292,7 @@ fn credential_isolation_resolves_directory_and_file_symlinks() {
         cn: fx.paths.clone(),
         ai: WorkBuddyEditionPaths::in_dirs(
             WorkBuddyEdition::Global,
-            fx.ai_paths.auth_dir.clone(),
+            fx.ai_paths.legacy_auth_dir.clone(),
             alias,
         ),
     };
@@ -2111,6 +2333,7 @@ fn shared_auth_file_path_blocks_access_without_modifying_credentials() {
     // 同一个 auth 文件名同时被 cn 与 ai 使用时必须被拦截
     let mut cn_paths = fx.paths.clone();
     cn_paths.edition = WorkBuddyEdition::Global;
+    cn_paths.auth_dir = fx.ai_paths.auth_dir.clone();
     let paths = WorkBuddyPaths {
         cn: cn_paths,
         ai: fx.ai_paths.clone(),

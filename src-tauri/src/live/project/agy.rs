@@ -32,8 +32,9 @@ pub const GOOGLE_GEMINI_API_URL: &str = "https://generativelanguage.googleapis.c
 pub const WIRE_GENAI: &str = "genai";
 pub const WIRE_OPENAI: &str = "openai";
 
-/// agy 在网关模式下一律发 `Authorization: Bearer`；只认 `x-goog-api-key` 的 Gemini 中转
-/// （包括 Google 自己的 API）靠这个头兜底。实测 agy 原样转发，不当作保留头丢掉。
+/// agy 在网关模式下把 `apiKey` 发成 `Authorization: Bearer`；只认 `x-goog-api-key` 的 Gemini
+/// 中转靠这个头兜底。实测 agy 原样转发，不当作保留头丢掉。Google 自己的 API 只能发这个头，见
+/// [`key_only_in_goog_header`]。
 pub const GOOG_API_KEY_HEADER: &str = "x-goog-api-key";
 
 /// 本地路由上 agy 的入口前缀：网关地址写成 `<代理地址>/agy`，agy 在后面拼 `/v1beta/...` 或
@@ -124,7 +125,12 @@ impl AgyProjection {
         let mut gateway = Map::new();
         gateway.insert("enabled".into(), json!(true));
         gateway.insert("url".into(), json!(url));
-        gateway.insert("apiKey".into(), json!(key));
+        let api_key = if key_only_in_goog_header(protocol, &url) {
+            ""
+        } else {
+            key.as_str()
+        };
+        gateway.insert("apiKey".into(), json!(api_key));
         gateway.insert("wireProtocol".into(), json!(protocol));
         let headers = custom_headers(options, protocol, &key);
         if !headers.is_empty() {
@@ -266,6 +272,15 @@ pub fn gateway_url(raw: &str) -> String {
         }
     }
     url
+}
+
+/// Google 自己的 Gemini API 走 genai 时，Key 只能放在 `x-goog-api-key` 里，`apiKey` 写空串：它把
+/// `Authorization: Bearer` 当 OAuth 令牌校验，同时带着正确的 `x-goog-api-key` 也照样 401
+/// （#10365）。`apiKey` 为空时 agy 不发 `Authorization`，网关照常启用。第三方中转两个头都发，不变。
+pub fn key_only_in_goog_header(protocol: &str, url: &str) -> bool {
+    protocol == WIRE_GENAI
+        && url::Url::parse(url)
+            .is_ok_and(|url| url.host_str() == Some("generativelanguage.googleapis.com"))
 }
 
 fn custom_headers(
@@ -673,6 +688,53 @@ mod tests {
         let gateway = &AgyProjection::of(&settings, false).top["gateway"];
         assert_eq!(gateway["url"], GOOGLE_GEMINI_API_URL);
         assert_eq!(gateway["customHeaders"], json!({"X-Goog-Api-Key": "other"}));
+        assert_eq!(gateway["apiKey"], "");
+    }
+
+    /// #10365：Google 的 Gemini API 收到 `Authorization: Bearer <Key>` 一律 401。
+    #[test]
+    fn google_genai_sends_the_key_only_as_the_goog_header() {
+        let gateway = |url: &str, protocol: &str| {
+            AgyProjection::of(
+                &json!({
+                    "env": {"GEMINI_API_KEY": "fixture", "GOOGLE_GEMINI_BASE_URL": url},
+                    "gateway": {"wireProtocol": protocol},
+                }),
+                false,
+            )
+            .top["gateway"]
+                .clone()
+        };
+        for url in [
+            "",
+            GOOGLE_GEMINI_API_URL,
+            "https://GenerativeLanguage.googleapis.com/v1beta/",
+        ] {
+            let gateway = gateway(url, "genai");
+            assert_eq!(gateway["apiKey"], "", "{url}");
+            assert_eq!(
+                gateway["customHeaders"],
+                json!({"x-goog-api-key": "fixture"}),
+                "{url}"
+            );
+        }
+        // 中转（包括路径里带着 Google 域名的）和 openai 协议照旧发 Bearer。
+        for (url, protocol) in [
+            (
+                "https://relay.test/generativelanguage.googleapis.com",
+                "genai",
+            ),
+            (
+                "https://generativelanguage.googleapis.com.relay.test",
+                "genai",
+            ),
+            (
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+                "openai",
+            ),
+        ] {
+            assert_eq!(gateway(url, protocol)["apiKey"], "fixture", "{url}");
+        }
     }
 
     #[test]

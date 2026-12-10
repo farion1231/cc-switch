@@ -484,6 +484,7 @@ describe("CodebuddyProviderForm", () => {
       await waitFor(() =>
         expect(alice).toHaveAttribute("aria-checked", "true"),
       );
+      // 名字框（ImeSafeInput）在 effect 里同步外部值，比选中状态晚一次渲染
       await waitFor(() =>
         expect(screen.getByLabelText("provider.name")).toHaveValue("alice"),
       );

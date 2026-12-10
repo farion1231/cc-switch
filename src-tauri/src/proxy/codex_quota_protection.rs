@@ -6,9 +6,11 @@
 //! against them. `wham/usage` is queried only when no recent reading exists
 //! (first request, after an idle period, or once a window has reset).
 //!
-//! Protection is best effort and never fails closed: when usage is unknown
-//! (lookup failure, expired login, no 5-hour or weekly window) the request goes
-//! upstream unchanged. It cannot reserve quota for requests already admitted.
+//! Protection is best effort: when usage is unknown (no reading yet, expired
+//! login, no 5-hour or weekly window) the request goes upstream unchanged. A
+//! failed lookup does not erase what is already known, though: usage only grows
+//! within a window, so the last reading stands until that window resets. It
+//! cannot reserve quota for requests already admitted.
 
 use crate::sync_utils::MutexExt;
 use std::{
@@ -28,7 +30,8 @@ use sha2::{Digest, Sha256};
 use super::ProxyError;
 use crate::{
     services::subscription::{
-        query_codex_usage, SubscriptionQuota, TIER_FIVE_HOUR, TIER_SEVEN_DAY, TIER_WEEKLY_LIMIT,
+        query_codex_usage, CredentialStatus, SubscriptionQuota, TIER_FIVE_HOUR, TIER_SEVEN_DAY,
+        TIER_WEEKLY_LIMIT,
     },
     settings::CodexQuotaProtection,
 };
@@ -38,6 +41,9 @@ const SNAPSHOT_TTL_SECS: i64 = 300;
 /// Bounds the extra latency of a cold-cache lookup; a slow lookup admits.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_ACCOUNTS: usize = 256;
+/// Reset times of one window may differ by rounding; a later one than this is a
+/// new window.
+const RESET_JITTER_SECS: i64 = 60;
 const FIVE_HOUR_MINUTES: i64 = 300;
 const WEEKLY_MINUTES: i64 = 10_080;
 
@@ -50,11 +56,25 @@ struct Window {
     resets_at: Option<i64>,
 }
 
+impl Window {
+    /// Whether this reading still stands against one that arrived later. Response
+    /// headers of concurrent requests arrive out of order, so within one window
+    /// the higher usage is the more recent one.
+    fn outranks(&self, incoming: &Window) -> bool {
+        let same_window = match (self.resets_at, incoming.resets_at) {
+            (Some(current), Some(next)) => next <= current + RESET_JITTER_SECS,
+            _ => true,
+        };
+        same_window && self.used_percent > incoming.used_percent
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Snapshot {
     five_hour: Option<Window>,
     weekly: Option<Window>,
     observed_at: i64,
+    /// Read from a limit of its own that only the requested model draws on.
     model_scoped: bool,
 }
 
@@ -77,6 +97,54 @@ impl Snapshot {
             && self
                 .windows()
                 .all(|window| window.resets_at.is_none_or(|reset| reset > now))
+    }
+
+    /// Folds the cached reading into one just taken from response headers. A
+    /// missing window says nothing about its usage, so the last value stays; a
+    /// reported one is replaced unless the cached value is fresh and higher.
+    fn merge_previous(&mut self, previous: &Snapshot) {
+        let fresh = previous.is_fresh(self.observed_at);
+        let unreset = previous.unreset(self.observed_at);
+        let previous = if fresh {
+            previous
+        } else {
+            &Self {
+                observed_at: previous.observed_at,
+                ..unreset
+            }
+        };
+        let mut kept = false;
+        for (window, earlier) in [
+            (&mut self.five_hour, &previous.five_hour),
+            (&mut self.weekly, &previous.weekly),
+        ] {
+            let Some(earlier) = earlier else { continue };
+            if window
+                .as_ref()
+                .is_none_or(|next| fresh && earlier.outranks(next))
+            {
+                *window = Some(earlier.clone());
+                kept = true;
+            }
+        }
+        if kept {
+            // A kept value must not outlive its own recheck, which can lift a block.
+            self.observed_at = self.observed_at.min(previous.observed_at);
+        }
+    }
+
+    /// What is still known when the recheck fails: windows that have not reset.
+    fn unreset(&self, now: i64) -> Self {
+        let keep = |window: &Option<Window>| {
+            window
+                .clone()
+                .filter(|window| window.resets_at.is_some_and(|reset| reset > now))
+        };
+        Self {
+            five_hour: keep(&self.five_hour),
+            weekly: keep(&self.weekly),
+            ..Self::empty(now)
+        }
     }
 
     fn check(&self, config: &CodexQuotaProtection) -> Result<(), ProxyError> {
@@ -176,6 +244,13 @@ impl Snapshot {
     }
 }
 
+/// Outcome of a `wham/usage` lookup.
+enum Lookup {
+    Usage(Snapshot),
+    LoginExpired,
+    Failed,
+}
+
 struct CachedSnapshot {
     snapshot: Snapshot,
     revision: u64,
@@ -211,27 +286,55 @@ impl QuotaCache {
             .cloned()
     }
 
-    fn store(&self, key: String, snapshot: Snapshot) {
+    /// Records the usage headers of one response. A model with its own limit gets
+    /// its own entry, so its reading never replaces the shared one.
+    fn store_response(&self, key: &str, model: Option<&str>, snapshot: Snapshot) {
+        if !snapshot.model_scoped {
+            self.store(key.to_string(), snapshot);
+        } else if let Some(model) = model.filter(|_| snapshot.windows().next().is_some()) {
+            self.store(model_key(key, model), snapshot);
+        }
+    }
+
+    fn store(&self, key: String, mut snapshot: Snapshot) {
         let mut accounts = self.accounts.lock_recover();
+        if let Some(previous) = accounts.get(&key) {
+            snapshot.merge_previous(&previous.snapshot);
+        }
         self.insert(&mut accounts, key, snapshot);
     }
 
     /// Stores a lookup result unless a fresh reading arrived while it was in
     /// flight (response headers or a concurrent lookup); the newer one wins.
-    fn store_lookup(&self, key: String, snapshot: Snapshot, now: i64) -> Snapshot {
+    fn store_lookup(
+        &self,
+        key: String,
+        lookup: Lookup,
+        config: &CodexQuotaProtection,
+        now: i64,
+    ) -> Snapshot {
         let mut accounts = self.accounts.lock_recover();
-        if let Some(newer) = accounts
-            .get(&key)
-            .map(|cached| &cached.snapshot)
-            .filter(|snapshot| snapshot.is_fresh(now))
-        {
+        let previous = accounts.get(&key).map(|cached| &cached.snapshot);
+        if let Some(newer) = previous.filter(|snapshot| snapshot.is_fresh(now)) {
             return newer.clone();
         }
+        let known = previous.map_or_else(|| Snapshot::empty(now), |last| last.unreset(now));
+        let snapshot = match lookup {
+            Lookup::Usage(snapshot) => snapshot,
+            // Codex refreshes its login only after upstream answers 401, so this
+            // request must pass. Keep the old reading: the refreshed login is then
+            // looked up instead of being let through as unknown.
+            Lookup::LoginExpired if known.check(config).is_err() => return Snapshot::empty(now),
+            // Remember the failure too, so an outage costs one lookup per TTL
+            // rather than one per request.
+            Lookup::LoginExpired => Snapshot::empty(now),
+            Lookup::Failed => known,
+        };
         self.insert(&mut accounts, key, snapshot.clone());
         snapshot
     }
 
-    /// Updates the shared quota without replacing newer or model-specific readings.
+    /// Updates the shared quota without replacing newer readings.
     fn store_quota_observation(&self, key: String, mut snapshot: Snapshot, start_revision: u64) {
         if snapshot.five_hour.is_none() && snapshot.weekly.is_none() {
             return;
@@ -242,18 +345,14 @@ impl QuotaCache {
                 return;
             }
             let previous = &cached.snapshot;
-            if previous.is_fresh(snapshot.observed_at) {
-                if previous.model_scoped {
-                    return;
-                }
-                if (snapshot.five_hour.is_none() && previous.five_hour.is_some())
-                    || (snapshot.weekly.is_none() && previous.weekly.is_some())
-                {
-                    snapshot.five_hour = snapshot.five_hour.or_else(|| previous.five_hour.clone());
-                    snapshot.weekly = snapshot.weekly.or_else(|| previous.weekly.clone());
-                    // A partial refresh must not extend the lifetime of an older window.
-                    snapshot.observed_at = previous.observed_at.min(snapshot.observed_at);
-                }
+            if previous.is_fresh(snapshot.observed_at)
+                && ((snapshot.five_hour.is_none() && previous.five_hour.is_some())
+                    || (snapshot.weekly.is_none() && previous.weekly.is_some()))
+            {
+                snapshot.five_hour = snapshot.five_hour.or_else(|| previous.five_hour.clone());
+                snapshot.weekly = snapshot.weekly.or_else(|| previous.weekly.clone());
+                // A partial refresh must not extend the lifetime of an older window.
+                snapshot.observed_at = previous.observed_at.min(snapshot.observed_at);
             }
         }
         self.insert(&mut accounts, key, snapshot);
@@ -281,6 +380,7 @@ impl QuotaCache {
     async fn admit_with<F, Q>(
         &self,
         key: String,
+        model: Option<&str>,
         config: &CodexQuotaProtection,
         now: i64,
         query: Q,
@@ -292,19 +392,54 @@ impl QuotaCache {
         if !config.enabled || config.validate().is_err() {
             return Ok(());
         }
-        let snapshot = match self.fresh(&key, now) {
+        // A model with its own limit is judged by that limit while it is known.
+        let known = model
+            .and_then(|model| self.fresh(&model_key(&key, model), now))
+            .or_else(|| self.fresh(&key, now));
+        let snapshot = match known {
             Some(snapshot) => snapshot,
             None => {
-                // Unknown usage admits. Remember the failure too, so an outage
-                // costs one lookup per TTL rather than one per request.
-                let snapshot = match tokio::time::timeout(self.lookup_timeout, query()).await {
-                    Ok(Ok(quota)) if quota.success => Snapshot::from_quota(&quota, now),
-                    _ => Snapshot::empty(now),
+                let lookup = match tokio::time::timeout(self.lookup_timeout, query()).await {
+                    Ok(Ok(quota)) if quota.success => {
+                        Lookup::Usage(Snapshot::from_quota(&quota, now))
+                    }
+                    Ok(Ok(quota))
+                        if matches!(quota.credential_status, CredentialStatus::Expired) =>
+                    {
+                        Lookup::LoginExpired
+                    }
+                    _ => Lookup::Failed,
                 };
-                self.store_lookup(key, snapshot, now)
+                // The error text may carry an upstream body, so only its kind is logged.
+                match &lookup {
+                    Lookup::Usage(_) => {}
+                    Lookup::LoginExpired => {
+                        log::warn!("[CodexQuota] 额度查询被拒绝（HTTP 401/403），本次请求放行")
+                    }
+                    Lookup::Failed => {
+                        log::warn!("[CodexQuota] 额度查询失败或超时，沿用上次读数（没有或窗口已重置则放行）")
+                    }
+                }
+                self.store_lookup(key, lookup, config, now)
             }
         };
-        snapshot.check(config)
+        let result = snapshot.check(config);
+        if result.is_err() {
+            let used = |window: &Option<Window>| {
+                window
+                    .as_ref()
+                    .map_or_else(|| "-".to_string(), |w| format!("{:.2}%", w.used_percent))
+            };
+            log::warn!(
+                "[CodexQuota] 已达阈值，暂停官方请求: model={}, 5h={} (阈值 {}%), weekly={} (阈值 {}%)",
+                model.unwrap_or("-"),
+                used(&snapshot.five_hour),
+                config.five_hour_threshold,
+                used(&snapshot.weekly),
+                config.weekly_threshold
+            );
+        }
+        result
     }
 }
 
@@ -325,6 +460,11 @@ fn account_key(token: &str, account_id: Option<&str>) -> String {
     hash.update([0]);
     hash.update(account_id.unwrap_or("").as_bytes());
     format!("{:x}", hash.finalize())
+}
+
+/// Cache entry of a model that reports a limit of its own.
+fn model_key(account_key: &str, model: &str) -> String {
+    format!("{account_key}/{}", model.to_ascii_lowercase())
 }
 
 fn request_account_key(token: &str, request_headers: &HeaderMap) -> String {
@@ -372,14 +512,23 @@ pub(crate) async fn admit(
         .get("chatgpt-account-id")
         .and_then(|value| value.to_str().ok());
     cache()
-        .admit_with(account_key(token, account_id), &config, now_unix(), || {
-            query_codex_usage(token, account_id, "codex", "ChatGPT login needs refreshing")
-        })
+        .admit_with(
+            account_key(token, account_id),
+            request_model,
+            &config,
+            now_unix(),
+            || query_codex_usage(token, account_id, "codex", "ChatGPT login needs refreshing"),
+        )
         .await
 }
 
 /// Records the usage headers of an official response (success or error).
-pub(crate) fn observe_response(token: &str, request_headers: &HeaderMap, response: &HeaderMap) {
+pub(crate) fn observe_response(
+    token: &str,
+    request_headers: &HeaderMap,
+    request_model: Option<&str>,
+    response: &HeaderMap,
+) {
     if !crate::settings::get_settings()
         .codex_quota_protection
         .enabled
@@ -387,7 +536,11 @@ pub(crate) fn observe_response(token: &str, request_headers: &HeaderMap, respons
         return;
     }
     if let Some(snapshot) = Snapshot::from_headers(response, now_unix()) {
-        cache().store(request_account_key(token, request_headers), snapshot);
+        cache().store_response(
+            &request_account_key(token, request_headers),
+            request_model,
+            snapshot,
+        );
     }
 }
 
@@ -417,7 +570,7 @@ pub(crate) fn observe_quota(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::subscription::{CredentialStatus, QuotaTier};
+    use crate::services::subscription::QuotaTier;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const NOW: i64 = 1_793_617_110;
@@ -441,6 +594,7 @@ mod tests {
                     utilization,
                     resets_at: Some("2026-11-05T09:28:09Z".to_string()),
                     used_value_usd: None,
+                    pace_window: Default::default(),
                     max_value_usd: None,
                 })
             })
@@ -613,7 +767,7 @@ mod tests {
             ..CodexQuotaProtection::default()
         };
         assert!(cache
-            .admit_with("a".into(), &disabled, NOW, || async {
+            .admit_with("a".into(), None, &disabled, NOW, || async {
                 panic!("must not query")
             })
             .await
@@ -633,7 +787,7 @@ mod tests {
             },
         );
         assert!(cache
-            .admit_with("a".into(), &config, NOW + 10, no_query)
+            .admit_with("a".into(), None, &config, NOW + 10, no_query)
             .await
             .is_ok());
         cache.store(
@@ -645,7 +799,7 @@ mod tests {
         );
         assert!(matches!(
             cache
-                .admit_with("a".into(), &config, NOW + 10, no_query)
+                .admit_with("a".into(), None, &config, NOW + 10, no_query)
                 .await,
             Err(ProxyError::CodexQuotaProtection(_))
         ));
@@ -655,7 +809,7 @@ mod tests {
             ..enabled()
         };
         assert!(cache
-            .admit_with("a".into(), &raised, NOW + 10, no_query)
+            .admit_with("a".into(), None, &raised, NOW + 10, no_query)
             .await
             .is_ok());
     }
@@ -674,7 +828,7 @@ mod tests {
         );
         for _ in 0..3 {
             assert!(cache
-                .admit_with("a".into(), &config, NOW, || async {
+                .admit_with("a".into(), None, &config, NOW, || async {
                     queries.fetch_add(1, Ordering::SeqCst);
                     Ok(quota(Some(10.0), Some(10.0)))
                 })
@@ -683,7 +837,7 @@ mod tests {
         }
         assert_eq!(queries.load(Ordering::SeqCst), 1);
         assert!(cache
-            .admit_with("b".into(), &config, NOW, || async {
+            .admit_with("b".into(), None, &config, NOW, || async {
                 Ok(quota(None, Some(98.0)))
             })
             .await
@@ -706,6 +860,7 @@ mod tests {
             utilization: 99.0,
             resets_at: None,
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         });
         let outcomes: Vec<Result<SubscriptionQuota, String>> = vec![
@@ -719,7 +874,7 @@ mod tests {
             for _ in 0..2 {
                 let outcome = outcome.clone();
                 assert!(cache
-                    .admit_with(key.clone(), &config, NOW, || async {
+                    .admit_with(key.clone(), None, &config, NOW, || async {
                         queries.fetch_add(1, Ordering::SeqCst);
                         outcome
                     })
@@ -740,14 +895,14 @@ mod tests {
         };
         // Another request's response headers land before this lookup fails.
         let result = cache
-            .admit_with("a".into(), &config, NOW, || async {
+            .admit_with("a".into(), None, &config, NOW, || async {
                 cache.store("a".into(), blocked.clone());
                 Err("timeout".to_string())
             })
             .await;
         assert!(matches!(result, Err(ProxyError::CodexQuotaProtection(_))));
         assert!(cache
-            .admit_with("a".into(), &config, NOW + 2, || async {
+            .admit_with("a".into(), None, &config, NOW + 2, || async {
                 panic!("must not query")
             })
             .await
@@ -761,7 +916,7 @@ mod tests {
             ..Default::default()
         };
         assert!(cache
-            .admit_with("a".into(), &enabled(), NOW, || async {
+            .admit_with("a".into(), None, &enabled(), NOW, || async {
                 std::future::pending::<Result<SubscriptionQuota, String>>().await
             })
             .await
@@ -822,7 +977,7 @@ mod tests {
         );
         assert!(matches!(
             cache
-                .admit_with("a".into(), &config, NOW + 5, no_query)
+                .admit_with("a".into(), None, &config, NOW + 5, no_query)
                 .await,
             Err(ProxyError::CodexQuotaProtection(_))
         ));
@@ -833,7 +988,7 @@ mod tests {
         cache.store_quota_observation("a".into(), refreshed, start_revision);
 
         assert!(cache
-            .admit_with("a".into(), &config, NOW + 12, no_query)
+            .admit_with("a".into(), None, &config, NOW + 12, no_query)
             .await
             .is_ok());
     }
@@ -857,7 +1012,7 @@ mod tests {
         cache.store_quota_observation("a".into(), stale_refresh, start_revision);
         assert!(matches!(
             cache
-                .admit_with("a".into(), &config, NOW + 3, no_query)
+                .admit_with("a".into(), None, &config, NOW + 3, no_query)
                 .await,
             Err(ProxyError::CodexQuotaProtection(_))
         ));
@@ -875,7 +1030,7 @@ mod tests {
         cache.store_quota_observation("b".into(), over_limit, start_revision);
         assert!(matches!(
             cache
-                .admit_with("b".into(), &config, NOW + 7, no_query)
+                .admit_with("b".into(), None, &config, NOW + 7, no_query)
                 .await,
             Err(ProxyError::CodexQuotaProtection(_))
         ));
@@ -903,22 +1058,171 @@ mod tests {
         assert!(cache.fresh("a", NOW + SNAPSHOT_TTL_SECS).is_none());
     }
 
-    #[test]
-    fn shared_quota_refresh_preserves_a_fresh_model_specific_limit() {
+    async fn admitted(cache: &QuotaCache, model: &str, now: i64) -> bool {
+        cache
+            .admit_with("a".into(), Some(model), &enabled(), now, || async {
+                panic!("must not query")
+            })
+            .await
+            .is_ok()
+    }
+
+    fn reading(five_hour: Option<Window>, weekly: Option<Window>, now: i64) -> Snapshot {
+        Snapshot {
+            five_hour,
+            weekly,
+            ..Snapshot::empty(now)
+        }
+    }
+
+    /// Reading of a model that reports a limit of its own.
+    fn model_reading(used: &str, window_minutes: &str, now: i64) -> Snapshot {
+        Snapshot::from_headers(
+            &headers(&[
+                ("x-codex-active-limit", "codex-bengalfox"),
+                ("x-codex-bengalfox-primary-used-percent", used),
+                ("x-codex-bengalfox-primary-window-minutes", window_minutes),
+            ]),
+            now,
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn late_lower_response_readings_neither_lift_nor_prolong_a_block() {
         let cache = QuotaCache::default();
-        let headers = headers(&[
-            ("x-codex-active-limit", "codex-bengalfox"),
-            ("x-codex-bengalfox-primary-used-percent", "95"),
-            ("x-codex-bengalfox-primary-window-minutes", "300"),
-        ]);
-        let blocked = Snapshot::from_headers(&headers, NOW).unwrap();
-        cache.store("a".into(), blocked.clone());
+        let reset = Some(NOW + 3_600);
+        cache.store_response("a", None, reading(window(98.0, reset), None, NOW));
+        // Requests sent before the threshold was reached answer late; one omits the window.
+        for (at, five_hour) in [
+            (NOW + 10, window(97.0, Some(NOW + 3_601))),
+            (NOW + 200, window(96.0, reset)),
+            (NOW + 210, None),
+        ] {
+            cache.store_response("a", None, reading(five_hour, None, at));
+            assert!(!admitted(&cache, "gpt-6.2-sol", at).await);
+        }
+        // The recheck stays due five minutes after the reading that was kept, and
+        // a lower lookup result (a reset card, say) is accepted.
+        assert!(cache.fresh("a", NOW + SNAPSHOT_TTL_SECS).is_none());
+        assert!(cache
+            .admit_with(
+                "a".into(),
+                None,
+                &enabled(),
+                NOW + SNAPSHOT_TTL_SECS,
+                || async { Ok(quota(Some(3.0), None)) }
+            )
+            .await
+            .is_ok());
+    }
 
+    #[tokio::test]
+    async fn a_response_from_a_new_window_replaces_the_old_reading() {
+        let cache = QuotaCache::default();
+        cache.store_response("a", None, reading(window(98.0, Some(NOW + 60)), None, NOW));
+        let next = window(1.0, Some(NOW + 18_000));
+        cache.store_response("a", None, reading(next.clone(), None, NOW + 5));
+        assert_eq!(cache.fresh("a", NOW + 5).unwrap().five_hour, next);
+        assert!(admitted(&cache, "gpt-6.2-sol", NOW + 5).await);
+    }
+
+    #[tokio::test]
+    async fn a_response_without_windows_does_not_replace_an_expired_block() {
+        let cache = QuotaCache::default();
+        let blocked = window(98.0, Some(NOW + 3_600));
+        cache.store_response("a", None, reading(blocked, None, NOW));
+        let later = NOW + SNAPSHOT_TTL_SECS + 10;
+        cache.store_response("a", None, Snapshot::empty(later));
+        // Still unconfirmed, so the next request looks usage up.
+        assert!(cache.fresh("a", later).is_none());
+        assert!(cache
+            .admit_with("a".into(), None, &enabled(), later, || async {
+                Ok(quota(Some(98.0), None))
+            })
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn failed_rechecks_keep_a_block_until_the_window_resets() {
+        let cache = QuotaCache {
+            lookup_timeout: Duration::from_millis(10),
+            ..Default::default()
+        };
+        let config = enabled();
+        let reset = NOW + 3 * SNAPSHOT_TTL_SECS;
+        cache.store_response("a", None, reading(window(98.0, Some(reset)), None, NOW));
+
+        let first = NOW + SNAPSHOT_TTL_SECS;
+        assert!(cache
+            .admit_with("a".into(), None, &config, first, || async {
+                Err("network".to_string())
+            })
+            .await
+            .is_err());
+        // The failure is remembered for one TTL.
+        assert!(!admitted(&cache, "gpt-6.2-sol", first + 10).await);
+        let second = first + SNAPSHOT_TTL_SECS;
+        assert!(cache
+            .admit_with("a".into(), None, &config, second, || async {
+                std::future::pending::<Result<SubscriptionQuota, String>>().await
+            })
+            .await
+            .is_err());
+        assert!(cache
+            .admit_with("a".into(), None, &config, reset, || async {
+                Err("network".to_string())
+            })
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_expired_login_passes_but_the_refreshed_one_is_checked_again() {
+        let cache = QuotaCache::default();
+        let config = enabled();
+        let blocked = window(98.0, Some(NOW + 3_600));
+        cache.store_response("a", None, reading(blocked, None, NOW));
+        let later = NOW + SNAPSHOT_TTL_SECS;
+        assert!(cache
+            .admit_with("a".into(), None, &config, later, || async {
+                Ok(SubscriptionQuota::error(
+                    "codex",
+                    CredentialStatus::Expired,
+                    "expired".to_string(),
+                ))
+            })
+            .await
+            .is_ok());
+        assert!(cache
+            .admit_with("a".into(), None, &config, later + 1, || async {
+                Ok(quota(Some(98.0), None))
+            })
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_model_specific_limit_only_decides_for_that_model() {
+        let cache = QuotaCache::default();
+        let shared = reading(window(98.0, Some(NOW + 3_600)), None, NOW);
+        cache.store_response("a", Some("gpt-6.2-sol"), shared.clone());
+        cache.store_response("a", Some("GPT-Spark"), model_reading("10", "300", NOW + 1));
+        assert_eq!(cache.fresh("a", NOW + 1), Some(shared));
+        assert!(!admitted(&cache, "gpt-6.2-sol", NOW + 1).await);
+        assert!(admitted(&cache, "gpt-spark", NOW + 1).await);
+
+        // Without a protected window the model's own limit decides nothing.
+        cache.store_response("a", Some("other"), model_reading("10", "43200", NOW + 1));
+        assert!(!admitted(&cache, "other", NOW + 1).await);
+
+        // A shared refresh leaves the model's own limit in force.
+        cache.store_response("a", Some("gpt-spark"), model_reading("95", "300", NOW + 2));
         let start_revision = cache.next_revision();
-        let refreshed = Snapshot::from_quota(&quota(None, Some(1.0)), NOW + 10);
+        let refreshed = Snapshot::from_quota(&quota(Some(0.0), Some(1.0)), NOW + 10);
         cache.store_quota_observation("a".into(), refreshed, start_revision);
-
-        assert!(blocked.check(&enabled()).is_err());
-        assert_eq!(cache.fresh("a", NOW + 10), Some(blocked));
+        assert!(admitted(&cache, "gpt-6.2-sol", NOW + 10).await);
+        assert!(!admitted(&cache, "gpt-spark", NOW + 10).await);
     }
 }

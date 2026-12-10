@@ -15,6 +15,15 @@
 //!   - `<auth 目录>/workbuddy-desktop-ai.info.logged-out`
 //!   - `~/.workbuddy-ai/keyblob`
 //!
+//! `<auth 目录>` 有新旧两处（#10428）：5.12 及以前是两个版本共用的
+//! `CodeBuddyExtension/Data/Public/auth`（靠文件名区分）；5.13 起各自挪到自己的数据目录
+//! `<data_dir>/auth`（`~/.workbuddy/auth` / `~/.workbuddy-ai/auth`，文件名不变，首启时复制过去
+//! 并留下 `<info>.migrated`，旧目录不再读）。某个版本的新目录里有该版本的登录、登出标记或迁移标记
+//! 就用新的，否则用旧的：没升级的 WorkBuddy 只认旧目录；全新装的 5.13 还没登录时写进旧目录，
+//! 最多这一次没切成（5.13 登录后新目录就有了），反过来写进新目录却会一直遮住 5.12 在旧目录里
+//! 的真登录。同目录的 `workbuddy-desktop*.device-report`、`.migrated` 是设备 / 迁移记录，
+//! 不算凭据，不动。
+//!
 //! 敏感字段是 WorkBuddy 的字段级加密信封 `{"$wbEncrypted":1,"envelope":"…"}`，CC Switch
 //! 不解密，只读明文字段做展示（uid、类型、到期时间）；整份按字节原样保存。
 //!
@@ -66,8 +75,10 @@ const REAUTH_NOTICE: Duration = Duration::from_secs(10 * 60);
 #[derive(Debug, Clone)]
 pub struct WorkBuddyEditionPaths {
     pub edition: WorkBuddyEdition,
-    /// `CodeBuddyExtension/Data/Public/auth`
+    /// `<data_dir>/auth`（WorkBuddy 5.13 起：`~/.workbuddy/auth` 或 `~/.workbuddy-ai/auth`）
     pub auth_dir: PathBuf,
+    /// `CodeBuddyExtension/Data/Public/auth`（WorkBuddy 5.12 及以前）
+    pub legacy_auth_dir: PathBuf,
     /// `~/.workbuddy/keyblob` 或 `~/.workbuddy-ai/keyblob`
     pub keyblob: PathBuf,
     /// `<data_dir>/storage/skeleton/account-snapshot.json`：客户端自己维护的当前登录画像
@@ -79,26 +90,45 @@ pub struct WorkBuddyEditionPaths {
 }
 
 impl WorkBuddyEditionPaths {
-    pub fn in_dirs(edition: WorkBuddyEdition, auth_dir: PathBuf, data_dir: PathBuf) -> Self {
+    pub fn in_dirs(edition: WorkBuddyEdition, legacy_auth_dir: PathBuf, data_dir: PathBuf) -> Self {
         Self {
             edition,
-            auth_dir,
+            auth_dir: data_dir.join("auth"),
+            legacy_auth_dir,
             keyblob: data_dir.join("keyblob"),
             profile_snapshot: data_dir.join("storage/skeleton/account-snapshot.json"),
             wbipc_discovery: data_dir.join("wbipc/endpoint.json"),
         }
     }
 
+    /// 该版本 WorkBuddy 现在读的那个 auth 目录（规则见模块说明）。每次现查：WorkBuddy 可能在
+    /// CC Switch 开着时升级。
+    pub(crate) fn active_auth_dir(&self) -> PathBuf {
+        let relocated = [
+            self.edition.info_filename(),
+            self.edition.logout_marker_filename(),
+            self.edition.migrated_marker_filename(),
+        ]
+        .iter()
+        .any(|name| self.auth_dir.join(name).exists());
+        if relocated {
+            self.auth_dir.clone()
+        } else {
+            self.legacy_auth_dir.clone()
+        }
+    }
+
     fn info(&self) -> PathBuf {
-        self.auth_dir.join(self.edition.info_filename())
+        self.active_auth_dir().join(self.edition.info_filename())
     }
 
     fn logout_marker(&self) -> PathBuf {
-        self.auth_dir.join(self.edition.logout_marker_filename())
+        self.active_auth_dir()
+            .join(self.edition.logout_marker_filename())
     }
 
     fn lock_dir(&self) -> PathBuf {
-        self.auth_dir.join(self.edition.lock_dirname())
+        self.active_auth_dir().join(self.edition.lock_dirname())
     }
 
     fn is_observation_name(&self, name: &str) -> bool {
@@ -1063,10 +1093,11 @@ impl WorkBuddyAccountManager {
         let paths_set = self.paths.resolve();
         paths_set.ensure_isolated()?;
         let paths = paths_set.for_edition(edition);
-        if paths.logout_marker().exists() {
+        let auth_dir = paths.active_auth_dir();
+        if auth_dir.join(edition.logout_marker_filename()).exists() {
             return Ok(LiveLogin::None);
         }
-        let info_path = paths.info();
+        let info_path = auth_dir.join(edition.info_filename());
         let info = match std::fs::read(&info_path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1093,7 +1124,7 @@ impl WorkBuddyAccountManager {
             });
 
         let mut observations = BTreeMap::new();
-        if let Ok(entries) = std::fs::read_dir(&paths.auth_dir) {
+        if let Ok(entries) = std::fs::read_dir(&auth_dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if !paths.is_observation_name(&name) {
@@ -1140,11 +1171,13 @@ impl WorkBuddyAccountManager {
             observations.push((name.as_str(), decode(content)?));
         }
 
+        // 先定下写哪个目录，写到一半也不会换地方
+        let auth_dir = paths.active_auth_dir();
         if let Some(keyblob) = keyblob {
             crate::config::atomic_write_private(&paths.keyblob, &keyblob)?;
         }
         // 上一个账号的观测文件已经收进它的副本，这里只替换同一版本的观测文件
-        if let Ok(entries) = std::fs::read_dir(&paths.auth_dir) {
+        if let Ok(entries) = std::fs::read_dir(&auth_dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if paths.is_observation_name(&name) && !bundle.observations.contains_key(&name) {
@@ -1153,10 +1186,10 @@ impl WorkBuddyAccountManager {
             }
         }
         for (name, content) in observations {
-            crate::config::atomic_write_private(&paths.auth_dir.join(name), &content)?;
+            crate::config::atomic_write_private(&auth_dir.join(name), &content)?;
         }
-        crate::config::atomic_write_private(&paths.info(), &info)?;
-        let marker = paths.logout_marker();
+        crate::config::atomic_write_private(&auth_dir.join(edition.info_filename()), &info)?;
+        let marker = auth_dir.join(edition.logout_marker_filename());
         match std::fs::remove_file(&marker) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1168,10 +1201,11 @@ impl WorkBuddyAccountManager {
     fn verify_for(&self, edition: WorkBuddyEdition, bundle: &Bundle) -> Result<bool, AppError> {
         let paths_set = self.paths.resolve();
         let paths = paths_set.for_edition(edition);
-        if paths.logout_marker().exists() {
+        let auth_dir = paths.active_auth_dir();
+        if auth_dir.join(edition.logout_marker_filename()).exists() {
             return Ok(false);
         }
-        let info = std::fs::read(paths.info()).ok();
+        let info = std::fs::read(auth_dir.join(edition.info_filename())).ok();
         if info.as_deref() != Some(decode(&bundle.info)?.as_slice()) {
             return Ok(false);
         }
@@ -1374,10 +1408,14 @@ fn user_data_dir_in(paths: &WorkBuddyEditionPaths, root: &Path) -> PathBuf {
 
 /// `.info` 里明文的 `account`（uid、版型、`enterpriseId` 等，不含 token）；没登录或读不出时为 `None`。
 fn live_account(paths: &WorkBuddyEditionPaths) -> Option<Value> {
-    if paths.logout_marker().exists() {
+    let auth_dir = paths.active_auth_dir();
+    if auth_dir
+        .join(paths.edition.logout_marker_filename())
+        .exists()
+    {
         return None;
     }
-    std::fs::read(paths.info())
+    std::fs::read(auth_dir.join(paths.edition.info_filename()))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|mut doc| doc.get_mut("account").map(Value::take))
