@@ -3822,7 +3822,7 @@ wire_api = "responses"
                             false,
                         ))
                         .unwrap_err();
-                    assert!(error.contains("选择账号"), "{error}");
+                    assert!(error.contains("切换到其他账号卡片"), "{error}");
                     assert!(!crate::mode::current::is_proxy(&AppType::Codex));
                     assert!(!state
                         .proxy_service
