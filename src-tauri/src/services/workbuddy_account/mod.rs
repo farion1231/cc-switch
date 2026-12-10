@@ -1420,7 +1420,7 @@ pub(crate) fn mac_bundle_id(edition: WorkBuddyEdition) -> &'static str {
     }
 }
 
-#[cfg(windows)]
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 fn exe_names_for(edition: WorkBuddyEdition) -> &'static [&'static str] {
     match edition {
         WorkBuddyEdition::Cn => &["WorkBuddy.exe", "WorkBuddy-app.exe"],
