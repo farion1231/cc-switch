@@ -536,3 +536,73 @@ fn workbuddy_list_computes_added_state_per_edition_and_delete_cleans_both_editio
     assert!(cn_doc["models"].as_array().unwrap().is_empty());
     assert!(ai_doc["models"].as_array().unwrap().is_empty());
 }
+
+/// models.json 里属于某张卡的条目（按 CC Switch 的归属标记）。文件不存在时为空。
+fn entries_owned_by(path: &std::path::Path, id: &str) -> Vec<Value> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let doc: Value = serde_json::from_str(&text).unwrap();
+    doc["models"]
+        .as_array()
+        .map(|models| {
+            models
+                .iter()
+                .filter(|entry| entry["ccSwitchProviderId"] == id)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn workbuddy_full_sync_only_refreshes_cards_added_to_the_selected_edition() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let state = create_test_state().unwrap();
+    let home = ensure_test_home();
+    let cn_models = home.join(".workbuddy/models.json");
+    let ai_models = home.join(".workbuddy-ai/models.json");
+
+    // 只在国内版添加；库里的「已添加」标记两版共用，此后一直是 true
+    select_edition(WorkBuddyEdition::Cn);
+    ProviderService::add(
+        &state,
+        AppType::WorkBuddy,
+        provider("ds-cn", "deepseek-chat"),
+        true,
+    )
+    .unwrap();
+    assert_eq!(entries_owned_by(&cn_models, "ds-cn").len(), 1);
+
+    // 切到国际版后跑全量同步（云同步下载、导入配置等都会触发）：不能把这张卡连 Key 写进国际版
+    select_edition(WorkBuddyEdition::Global);
+    ProviderService::sync_current_to_live(&state).unwrap();
+    assert!(entries_owned_by(&ai_models, "ds-cn").is_empty());
+    let ai_list = ProviderService::list(&state, AppType::WorkBuddy).unwrap();
+    assert_eq!(
+        ai_list["ds-cn"]
+            .meta
+            .as_ref()
+            .and_then(|m| m.live_config_managed),
+        Some(false)
+    );
+
+    // 切回国内版：全量同步仍把库里的新内容（如云同步带来的新 Key）刷进国内版已有的条目
+    select_edition(WorkBuddyEdition::Cn);
+    let mut updated = state
+        .db
+        .get_provider_by_id("ds-cn", &AppType::WorkBuddy)
+        .unwrap()
+        .unwrap();
+    updated.settings_config["apiKey"] = json!("rotated-key");
+    state
+        .db
+        .save_provider(&AppType::WorkBuddy, &updated)
+        .unwrap();
+    ProviderService::sync_current_to_live(&state).unwrap();
+    let cn_entries = entries_owned_by(&cn_models, "ds-cn");
+    assert_eq!(cn_entries.len(), 1);
+    assert_eq!(cn_entries[0]["apiKey"], "rotated-key");
+    assert!(entries_owned_by(&ai_models, "ds-cn").is_empty());
+}
