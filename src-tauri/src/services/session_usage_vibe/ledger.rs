@@ -34,6 +34,8 @@ impl SummaryTokens {
 pub(super) struct SessionLedger {
     pub(super) directory: String,
     pub(super) confirmed_initial: InitialProjection,
+    #[serde(default)]
+    pub(super) missing_attribution: Option<MissingAttribution>,
     detail: SummaryTokens,
     summary: SummaryTokens,
     confirmed_summary: bool,

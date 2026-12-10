@@ -1312,19 +1312,15 @@ fn remove_card(doc: &mut DocumentMut, card: &Card) -> Result<Vec<String>, AppErr
         }
         Some(Item::Table(table)) => {
             let mut kept = table.clone();
-            let mut vanished = Vec::new();
-            for (alias, item) in table.iter() {
+            for (key, item) in table.iter() {
                 let Some(entry) = item.as_table_like() else {
                     continue;
                 };
-                let existing = model_of(entry, Some(alias));
+                let existing = model_of(entry, Some(key));
                 if existing.provider.as_deref() == Some(card.id.as_str()) {
-                    vanished.push(alias.to_string());
+                    kept.remove(key);
+                    removed.extend(existing.alias);
                 }
-            }
-            for alias in vanished {
-                kept.remove(&alias);
-                removed.push(alias);
             }
             replace_item(doc, "models", Item::Table(kept));
         }

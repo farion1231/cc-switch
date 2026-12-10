@@ -39,6 +39,7 @@ use ledger::SessionLedger;
 pub(crate) const VIBE_DATA_SOURCE: &str = "vibe_session";
 pub(crate) const VIBE_APP_TYPE: &str = "vibe";
 pub(crate) const VIBE_PROVIDER_PLACEHOLDER: &str = "_vibe_session";
+const UNKNOWN_MODEL: &str = "unknown";
 const VIBE_OFFICIAL_PROVIDER_ID: &str = "mistral";
 
 const JOURNAL_CURSOR_PREFIX: &str = "vibe:journal:v2:";
@@ -106,13 +107,14 @@ struct SessionDescriptor {
     oldest_gen_updated_at_ms: Option<i64>,
     resolved_model: Option<String>,
     resolved_provider: Option<String>,
+    legacy_endpoint_provider: Option<String>,
     stale_projected_model: Option<String>,
     stale_projected_provider: Option<String>,
 }
 
 impl SessionDescriptor {
     fn default_model(&self) -> &str {
-        self.resolved_model.as_deref().unwrap_or("unknown")
+        self.resolved_model.as_deref().unwrap_or(UNKNOWN_MODEL)
     }
 
     fn default_provider(&self) -> &str {
@@ -295,12 +297,13 @@ fn sync_session_dir(
     let summary_unchanged = summary_stat.is_none_or(|(modified, size)| {
         summary_cursor.is_some_and(|c| c.last_modified == modified && c.last_line_offset == size)
     });
-    if same_directory
+    let unchanged = same_directory
         && summary_unchanged
         && journal_metas
             .iter()
-            .all(|m| is_journal_unchanged(m, cursors.get(&m.cursor_key)))
-    {
+            .all(|m| is_journal_unchanged(m, cursors.get(&m.cursor_key)));
+    let missing = previous.as_ref().and_then(|l| l.missing_attribution);
+    if unchanged && missing == Some(MissingAttribution::default()) {
         return Ok(SessionSyncResult::default());
     }
 
@@ -312,13 +315,21 @@ fn sync_session_dir(
         parent_cache,
         &mut HashSet::new(),
     )?;
+    if unchanged && missing.is_some_and(|m| !m.can_resolve(&descriptor)) {
+        return Ok(SessionSyncResult::default());
+    }
+    // Cursors written before endpoint matching was corrected may contain the
+    // parent relay. Replay retained events once to preserve explicit providers.
+    if missing.is_some() {
+        descriptor.legacy_endpoint_provider = None;
+    }
     let mut confirmed = previous.map(|l| l.confirmed_initial).unwrap_or_default();
     confirmed.apply(&mut descriptor);
     let mut batch = scan_journals(
         &journal_metas,
         dir_session_id,
         cursors,
-        same_directory,
+        same_directory && descriptor.legacy_endpoint_provider.is_none(),
         &descriptor,
     )?;
     // If a later explicit switch reaches the catalogue model, the earlier,
@@ -366,6 +377,13 @@ fn sync_session_dir(
         &mut pricing,
         &mut result,
     )?;
+    ledger.missing_attribution = Some(backfill_missing_attribution(
+        &tx,
+        dir_session_id,
+        &descriptor,
+        &mut pricing,
+        &mut result,
+    )?);
     for (meta, end, json) in updates {
         update_vibe_cursor(
             &tx,
@@ -526,6 +544,101 @@ fn scan_journals<'a>(
 
 type PricingCache = HashMap<String, Option<ModelPricing>>;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct MissingAttribution {
+    model: bool,
+    provider: bool,
+}
+
+impl MissingAttribution {
+    fn can_resolve(self, descriptor: &SessionDescriptor) -> bool {
+        (self.model && descriptor.default_model() != UNKNOWN_MODEL)
+            || (self.provider && descriptor.default_provider() != VIBE_PROVIDER_PLACEHOLDER)
+    }
+}
+
+/// Summary, generation, configuration or parent metadata can arrive after a
+/// journal checkpoint. Repair retained rows using their own billed tokens,
+/// even when the journal has since rotated. Never replace an identified field.
+fn backfill_missing_attribution(
+    conn: &rusqlite::Connection,
+    sid: &str,
+    descriptor: &SessionDescriptor,
+    pricing: &mut PricingCache,
+    result: &mut SessionSyncResult,
+) -> Result<MissingAttribution, AppError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT request_id, model, provider_id FROM proxy_request_logs
+         WHERE request_id GLOB ?1 AND data_source=?2 AND (model=?3 OR provider_id=?4)",
+    )?;
+    let pending = stmt
+        .query_map(
+            rusqlite::params![
+                format!("vibe:{sid}:*"),
+                VIBE_DATA_SOURCE,
+                UNKNOWN_MODEL,
+                VIBE_PROVIDER_PLACEHOLDER
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut missing = MissingAttribution::default();
+    for (id, old_model, old_provider) in pending {
+        let model = if old_model == UNKNOWN_MODEL {
+            descriptor.default_model()
+        } else {
+            &old_model
+        };
+        let provider = if old_provider == VIBE_PROVIDER_PLACEHOLDER {
+            descriptor.default_provider()
+        } else {
+            &old_provider
+        };
+        if model != old_model || provider != old_provider {
+            update_log_attribution(conn, &id, &old_model, model, provider, pricing)?;
+            result.revised_usage = true;
+        }
+        missing.model |= model == UNKNOWN_MODEL;
+        missing.provider |= provider == VIBE_PROVIDER_PLACEHOLDER;
+    }
+    Ok(missing)
+}
+
+fn update_log_attribution(
+    conn: &rusqlite::Connection,
+    id: &str,
+    old_model: &str,
+    model: &str,
+    provider: &str,
+    pricing: &mut PricingCache,
+) -> Result<(), AppError> {
+    if model == old_model {
+        conn.execute(
+            "UPDATE proxy_request_logs SET provider_id=?2 WHERE request_id=?1",
+            rusqlite::params![id, provider],
+        )?;
+        return Ok(());
+    }
+    let (input, output, cache_read, cache_write) = conn.query_row(
+        "SELECT input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens FROM proxy_request_logs WHERE request_id=?1",
+        [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    let costs = calculate_vibe_costs(conn, model, input, output, cache_read, cache_write, pricing);
+    conn.execute(
+        "UPDATE proxy_request_logs SET model=?2, request_model=?2, provider_id=?3,
+            input_cost_usd=?4,output_cost_usd=?5,cache_read_cost_usd=?6,cache_creation_cost_usd=?7,total_cost_usd=?8
+         WHERE request_id=?1",
+        rusqlite::params![id, model, provider, costs[0], costs[1], costs[2], costs[3], costs[4]],
+    )?;
+    Ok(())
+}
+
 fn import_event(
     tx: &rusqlite::Transaction<'_>,
     req: &ParsedRequest,
@@ -578,29 +691,17 @@ fn import_event(
             } else {
                 &old_model
             };
-            let provider =
-                if req.provider.is_some() || descriptor.stale_projected_provider.is_some() {
-                    provider
-                } else {
-                    &old_provider
-                };
+            let provider = if req.provider.is_some()
+                || descriptor.stale_projected_provider.is_some()
+                || descriptor.legacy_endpoint_provider.as_deref() == Some(old_provider.as_str())
+            {
+                provider
+            } else {
+                &old_provider
+            };
             let attribution_changed = model != old_model || provider != old_provider;
             if attribution_changed {
-                let costs = calculate_vibe_costs(
-                    tx,
-                    model,
-                    req.fresh_input,
-                    req.output,
-                    req.cache_read,
-                    req.cache_write,
-                    pricing,
-                );
-                tx.execute(
-                    "UPDATE proxy_request_logs SET model=?2, request_model=?2, provider_id=?3,
-                            input_cost_usd=?4,output_cost_usd=?5,cache_read_cost_usd=?6,cache_creation_cost_usd=?7,total_cost_usd=?8
-                            WHERE request_id=?1",
-                    rusqlite::params![req.request_id, model, provider, costs[0], costs[1], costs[2], costs[3], costs[4]],
-                )?;
+                update_log_attribution(tx, &req.request_id, &old_model, model, provider, pricing)?;
             }
             if latency == 0 && req.latency_ms > 0 {
                 tx.execute(
@@ -908,12 +1009,27 @@ fn parse_catalogue_fields(raw: Option<&Value>) -> (Option<String>, Option<String
     (model, endpoint)
 }
 
-fn match_provider_from_endpoint(endpoint: &str, config: &UsageConfigSnapshot) -> Option<String> {
+struct EndpointProvider<'a> {
+    name: &'a str,
+    legacy_shorter_match: Option<&'a str>,
+}
+
+fn match_provider_from_endpoint<'a>(
+    endpoint: &str,
+    config: &'a UsageConfigSnapshot,
+) -> Option<EndpointProvider<'a>> {
     let norm = normalize_api_base(endpoint)?;
-    for (configured_base, provider_name) in &config.provider_endpoints {
-        if norm == *configured_base || norm.starts_with(&format!("{configured_base}/")) {
-            return Some(provider_name.clone());
-        }
+    let mut matches = config.provider_endpoints.iter().filter(|(base, _)| {
+        norm.strip_prefix(base.as_str())
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/'))
+    });
+    if let Some(first) = matches.next() {
+        // Older cursors used the first BTreeMap match, which can be a parent path.
+        let (_, best) = matches.max_by_key(|(base, _)| base.len()).unwrap_or(first);
+        return Some(EndpointProvider {
+            name: best,
+            legacy_shorter_match: (best != first.1).then_some(first.1.as_str()),
+        });
     }
     let host_part = norm
         .split_once("://")
@@ -924,7 +1040,10 @@ fn match_provider_from_endpoint(endpoint: &str, config: &UsageConfigSnapshot) ->
         .unwrap_or("");
     let host = host_part.split(':').next().unwrap_or(host_part);
     if host == "api.mistral.ai" || host.ends_with(".mistral.ai") {
-        return Some(VIBE_OFFICIAL_PROVIDER_ID.to_string());
+        return Some(EndpointProvider {
+            name: VIBE_OFFICIAL_PROVIDER_ID,
+            legacy_shorter_match: None,
+        });
     }
     None
 }
@@ -967,6 +1086,7 @@ fn load_session_descriptor(
             oldest_gen_updated_at_ms: None,
             resolved_model: None,
             resolved_provider: None,
+            legacy_endpoint_provider: None,
             stale_projected_model: None,
             stale_projected_provider: None,
         });
@@ -1081,13 +1201,17 @@ fn load_session_descriptor(
         .or(proj_model)
         .or_else(|| active_model.clone());
 
-    let mut resolved_provider = configured_info
-        .and_then(|info| info.provider.clone())
-        .or_else(|| {
-            catalogue_endpoint
-                .as_deref()
-                .and_then(|ep| match_provider_from_endpoint(ep, config))
-        })
+    let configured_provider = configured_info.and_then(|info| info.provider.clone());
+    let endpoint_provider = catalogue_endpoint
+        .as_deref()
+        .filter(|_| configured_provider.is_none())
+        .and_then(|ep| match_provider_from_endpoint(ep, config));
+    let legacy_endpoint_provider = endpoint_provider
+        .as_ref()
+        .and_then(|p| p.legacy_shorter_match)
+        .map(str::to_owned);
+    let mut resolved_provider = configured_provider
+        .or_else(|| endpoint_provider.map(|p| p.name.to_owned()))
         .or_else(|| proj_provider.clone())
         .or_else(|| configured_info.map(|_| VIBE_OFFICIAL_PROVIDER_ID.to_string()));
     let stale_projected_provider =
@@ -1153,6 +1277,7 @@ fn load_session_descriptor(
         oldest_gen_updated_at_ms,
         resolved_model,
         resolved_provider,
+        legacy_endpoint_provider,
         stale_projected_model,
         stale_projected_provider,
     })

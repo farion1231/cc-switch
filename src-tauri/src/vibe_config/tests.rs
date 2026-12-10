@@ -618,6 +618,33 @@ alias = "relay-fast"
 
 #[test]
 #[serial]
+fn vibe_table_removal_uses_the_effective_alias_for_the_active_model() {
+    let home = Home::new();
+    for (active, expected) in [
+        ("relay-fast", NATIVE_DEFAULT_MODEL),
+        ("internal", "internal"),
+    ] {
+        home.write_config(&format!(
+            "active_model='{active}'\n\
+             [models.internal]\nname='fast'\nalias='relay-fast'\nprovider='relay'\n\
+             [models.personal]\nname='keep'\nalias='internal'\nprovider='other'\n"
+        ));
+        apply("relay", &relay_settings(), None, Operation::Remove, || {
+            Ok(())
+        })
+        .unwrap();
+        let doc = home.parsed();
+        assert!(doc["models"].get("internal").is_none());
+        assert_eq!(
+            doc["models"]["personal"]["alias"].as_str(),
+            Some("internal")
+        );
+        assert_eq!(doc["active_model"].as_str(), Some(expected));
+    }
+}
+
+#[test]
+#[serial]
 fn an_external_env_reference_is_only_cleared_while_the_value_is_still_ours() {
     let home = Home::new();
     home.write_env("MY_SHARED_KEY=rotated\nOTHER=1\n");

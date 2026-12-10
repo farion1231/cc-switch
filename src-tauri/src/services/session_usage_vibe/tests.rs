@@ -205,6 +205,160 @@ fn vibe_log_filters() -> crate::services::usage_stats::LogFilters {
 }
 
 #[test]
+fn vibe_endpoint_attribution_uses_the_most_specific_complete_path() {
+    let mut config = UsageConfigSnapshot::default();
+    for (path, provider) in [
+        ("v1", "relay"),
+        ("v1/team", "team"),
+        ("v1/team/v2", "team-v2"),
+    ] {
+        config
+            .provider_endpoints
+            .insert(format!("https://relay.example/{path}"), provider.into());
+    }
+    for (endpoint, expected) in [
+        ("HTTPS://RELAY.EXAMPLE/v1/team/", Some("team")),
+        (
+            "https://relay.example/v1/team/v2/chat/completions",
+            Some("team-v2"),
+        ),
+        ("https://relay.example/v1/teams/chat", Some("relay")),
+        ("https://relay.example/v10", None),
+        ("https://api.mistral.ai/v1", Some("mistral")),
+    ] {
+        assert_eq!(
+            match_provider_from_endpoint(endpoint, &config).map(|p| p.name),
+            expected,
+            "{endpoint}"
+        );
+    }
+}
+
+#[test]
+fn vibe_upgrades_short_endpoint_attribution_without_changing_explicit_providers(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let tmp = tempfile::tempdir().unwrap();
+    let sid = "nested-relays";
+    let dir = tmp.path().join(sid);
+    let t = 1_796_800_000_000;
+    let mut config = UsageConfigSnapshot::default();
+    config
+        .provider_endpoints
+        .insert("https://relay.example/v1".into(), "default-relay".into());
+    write_listing_summary(
+        &dir,
+        sid,
+        None,
+        None,
+        t,
+        t + 2000,
+        None,
+        Some(
+            json!({"model":"deepseek-v4-1-flash-1017","endpoint":"https://relay.example/v1/team"}),
+        ),
+        (2000, 200, 0),
+    );
+    append_jsonl(
+        &dir.join("journal/01.jsonl"),
+        &[
+            completion_succeeded("fallback", t, 1000, 100, 0, 0),
+            projection_completion(None, Some("default-relay")),
+            completion_succeeded("explicit", t + 2000, 1000, 100, 0, 0),
+        ],
+    );
+    assert_eq!(sync_vibe_root(&db, tmp.path(), &config)?.imported, 2);
+    db.conn.lock().unwrap().execute(
+        "UPDATE session_log_sync SET parser_state=json_remove(parser_state,'$.missing_attribution') WHERE file_path=?1",
+        [format!("{SESSION_CURSOR_PREFIX}{sid}")],
+    )?;
+    config
+        .provider_endpoints
+        .insert("https://relay.example/v1/team".into(), "team".into());
+    let upgraded = sync_vibe_root(&db, tmp.path(), &config)?;
+    assert!(upgraded.errors.is_empty() && upgraded.revised_usage);
+    assert_eq!(upgraded.imported, 0);
+    let rows = db.get_request_logs(&vibe_log_filters(), 0, 5)?;
+    assert_eq!(rows.total, 2);
+    assert_eq!(rows.data[0].provider_id, "default-relay");
+    assert_eq!(rows.data[1].provider_id, "team");
+    assert_eq!(sync_vibe_root(&db, tmp.path(), &config)?.files_scanned, 0);
+    Ok(())
+}
+
+#[test]
+fn vibe_backfills_missing_attribution_as_metadata_arrives_without_new_events(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = UsageConfigSnapshot::default();
+    let sid = "journal-first";
+    let dir = tmp.path().join(sid);
+    let t = 1_796_800_000_000;
+    append_jsonl(
+        &dir.join("journal/01.jsonl"),
+        &[
+            completion_succeeded("unattributed", t, 10_000, 500, 6_000, 0),
+            projection_completion(Some("explicit"), Some("other-provider")),
+            completion_succeeded("explicit", t + 2000, 1000, 100, 0, 0),
+        ],
+    );
+
+    let first = sync_vibe_root(&db, tmp.path(), &cfg)?;
+    assert!(first.errors.is_empty());
+    assert_eq!(first.imported, 2);
+    let before = db.get_request_logs(&vibe_log_filters(), 0, 10)?;
+    assert_eq!(before.data[1].model, "unknown");
+    assert_eq!(before.data[1].provider_id, VIBE_PROVIDER_PLACEHOLDER);
+    assert_eq!(total_cost_for_vibe(&db), Decimal::ZERO);
+
+    // Older versions wrote journal cursors without tracking unresolved fields.
+    db.conn.lock().unwrap().execute(
+        "UPDATE session_log_sync SET parser_state=json_remove(parser_state,'$.missing_attribution') WHERE file_path=?1",
+        [format!("{SESSION_CURSOR_PREFIX}{sid}")],
+    )?;
+    write_json(
+        &dir.join("meta.json"),
+        &json!({"config":{"model_name":"deepseek-v4-1-flash-1017"}}),
+    );
+    let priced = sync_vibe_root(&db, tmp.path(), &cfg)?;
+    assert!(priced.errors.is_empty() && priced.revised_usage);
+    assert_eq!(priced.imported, 0);
+    let cost = total_cost_for_vibe(&db);
+    assert!(cost > Decimal::ZERO);
+    assert!(!sync_vibe_root(&db, tmp.path(), &cfg)?.revised_usage);
+
+    // The projection can arrive without a change to either the journal or the summary.
+    write_generation_projection(
+        &dir,
+        "0000000000000001",
+        t + 2000,
+        None,
+        Some("relay"),
+        true,
+    );
+    let attributed = sync_vibe_root(&db, tmp.path(), &cfg)?;
+    assert!(attributed.errors.is_empty() && attributed.revised_usage);
+    assert_eq!(attributed.imported, 0);
+    let after = db.get_request_logs(&vibe_log_filters(), 0, 10)?;
+    assert_eq!(after.total, 2);
+    assert_eq!(after.data[0].model, "explicit");
+    assert_eq!(after.data[0].provider_id, "other-provider");
+    assert_eq!(after.data[1].model, "deepseek-v4-1-flash-1017");
+    assert_eq!(after.data[1].provider_id, "relay");
+    assert_eq!(after.data[1].created_at, before.data[1].created_at);
+    assert_eq!(total_cost_for_vibe(&db), cost);
+    assert_eq!(
+        db.get_session_usage_summary("vibe", sid)?.real_total_tokens,
+        11_600
+    );
+    let unchanged = sync_vibe_root(&db, tmp.path(), &cfg)?;
+    assert!(!unchanged.revised_usage);
+    assert_eq!(unchanged.files_scanned, 0);
+    Ok(())
+}
+
+#[test]
 fn vibe_uncompacted_session_imports_calls_pricing_and_latency_end_to_end() -> Result<(), AppError> {
     let db = Database::memory()?;
     let tmp = tempfile::tempdir().unwrap();
