@@ -1057,30 +1057,59 @@ pub(crate) async fn query_codex_quota(
     tool_label: &str,
     expired_message: &str,
 ) -> Result<SubscriptionQuota, String> {
+    query_codex_quota_with_auth_status(access_token, account_id, tool_label, expired_message)
+        .await
+        .map(|(quota, _)| quota)
+}
+
+/// 与 [`query_codex_quota`] 相同，但额外返回上游是否返回 HTTP 401（仅 401 为 true，403 为 false）。
+pub(crate) async fn query_codex_quota_with_auth_status(
+    access_token: &str,
+    account_id: Option<&str>,
+    tool_label: &str,
+    expired_message: &str,
+) -> Result<(SubscriptionQuota, bool), String> {
     use crate::proxy::codex_quota_protection::{begin_quota_refresh, observe_quota};
 
     let usage = async {
         let start_revision = begin_quota_refresh();
-        let quota =
-            query_codex_usage(access_token, account_id, tool_label, expired_message).await?;
+        let (quota, unauthorized) = query_codex_usage_with_auth_status(
+            access_token,
+            account_id,
+            tool_label,
+            expired_message,
+        )
+        .await?;
         observe_quota(access_token, account_id, &quota, start_revision);
-        Ok::<_, String>(quota)
+        Ok::<_, String>((quota, unauthorized))
     };
-    let (quota, reset_credits) =
+    let (usage_res, reset_credits) =
         tokio::join!(usage, query_codex_reset_credits(access_token, account_id));
-    let mut quota = quota?;
+    let (mut quota, unauthorized) = usage_res?;
     if quota.success {
         quota.reset_credits = reset_credits;
     }
-    Ok(quota)
+    Ok((quota, unauthorized))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn query_codex_usage(
     access_token: &str,
     account_id: Option<&str>,
     tool_label: &str,
     expired_message: &str,
 ) -> Result<SubscriptionQuota, String> {
+    query_codex_usage_with_auth_status(access_token, account_id, tool_label, expired_message)
+        .await
+        .map(|(quota, _)| quota)
+}
+
+async fn query_codex_usage_with_auth_status(
+    access_token: &str,
+    account_id: Option<&str>,
+    tool_label: &str,
+    expired_message: &str,
+) -> Result<(SubscriptionQuota, bool), String> {
     let client = crate::proxy::http_client::get();
 
     let mut req = client
@@ -1101,19 +1130,25 @@ pub(crate) async fn query_codex_usage(
     let status = resp.status();
 
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Ok(SubscriptionQuota::error(
-            tool_label,
-            CredentialStatus::Expired,
-            format!("{expired_message} (HTTP {status})"),
+        return Ok((
+            SubscriptionQuota::error(
+                tool_label,
+                CredentialStatus::Expired,
+                format!("{expired_message} (HTTP {status})"),
+            ),
+            status == reqwest::StatusCode::UNAUTHORIZED,
         ));
     }
 
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        return Ok(SubscriptionQuota::error(
-            tool_label,
-            CredentialStatus::Valid,
-            format!("API error (HTTP {status}): {body}"),
+        return Ok((
+            SubscriptionQuota::error(
+                tool_label,
+                CredentialStatus::Valid,
+                format!("API error (HTTP {status}): {body}"),
+            ),
+            false,
         ));
     }
 
@@ -1124,10 +1159,13 @@ pub(crate) async fn query_codex_usage(
     let body: CodexUsageResponse = match serde_json::from_slice(&raw) {
         Ok(v) => v,
         Err(e) => {
-            return Ok(SubscriptionQuota::error(
-                tool_label,
-                CredentialStatus::Valid,
-                format!("Failed to parse API response: {e}"),
+            return Ok((
+                SubscriptionQuota::error(
+                    tool_label,
+                    CredentialStatus::Valid,
+                    format!("Failed to parse API response: {e}"),
+                ),
+                false,
             ));
         }
     };
@@ -1161,19 +1199,22 @@ pub(crate) async fn query_codex_usage(
         }
     }
 
-    Ok(SubscriptionQuota {
-        tool: tool_label.to_string(),
-        credential_status: CredentialStatus::Valid,
-        credential_message: None,
-        success: true,
-        tiers,
-        extra_usage: None,
-        reset_credits: None,
-        credits_balance: body.credits.as_ref().and_then(parse_codex_credits_balance),
-        plan_name: body.plan_type.as_deref().and_then(codex_plan_label),
-        error: None,
-        queried_at: Some(now_millis()),
-    })
+    Ok((
+        SubscriptionQuota {
+            tool: tool_label.to_string(),
+            credential_status: CredentialStatus::Valid,
+            credential_message: None,
+            success: true,
+            tiers,
+            extra_usage: None,
+            reset_credits: None,
+            credits_balance: body.credits.as_ref().and_then(parse_codex_credits_balance),
+            plan_name: body.plan_type.as_deref().and_then(codex_plan_label),
+            error: None,
+            queried_at: Some(now_millis()),
+        },
+        false,
+    ))
 }
 
 // ── Gemini 凭据读取 ──────────────────────────────────────

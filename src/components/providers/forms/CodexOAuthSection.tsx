@@ -1,5 +1,4 @@
 import React from "react";
-import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -31,51 +30,6 @@ import {
   signedInDate,
   withMonoToken,
 } from "@/components/settings/auth/accountDetails";
-import { authApi } from "@/lib/api";
-import { toast } from "@/lib/toast";
-
-const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
-
-function formatTokenRemaining(
-  expiresAtMs: number | null | undefined,
-  nowMs: number,
-  t: TFunction,
-): { label: string; tone: "normal" | "warning" | "danger" } | null {
-  if (expiresAtMs == null || expiresAtMs <= 0) return null;
-  const remainingMs = expiresAtMs - nowMs;
-  if (remainingMs <= 0) {
-    return {
-      tone: "danger",
-      label: t("codexOauth.tokenExpired", { defaultValue: "Token 已过期" }),
-    };
-  }
-  if (remainingMs < DAY_MS) {
-    const hours = Math.floor(remainingMs / HOUR_MS);
-    return hours >= 1
-      ? {
-          tone: "warning",
-          label: t("codexOauth.tokenExpiresInHours", {
-            defaultValue: "Token 约 {{hours}} 小时后过期",
-            hours,
-          }),
-        }
-      : {
-          tone: "warning",
-          label: t("codexOauth.tokenExpiresSoon", {
-            defaultValue: "Token 即将过期",
-          }),
-        };
-  }
-  const days = Math.floor(remainingMs / DAY_MS);
-  return {
-    tone: "normal",
-    label: t("codexOauth.tokenExpiresInDays", {
-      defaultValue: "Token 约 {{days}} 天后过期",
-      days,
-    }),
-  };
-}
 
 interface CodexOAuthSectionProps {
   className?: string;
@@ -169,160 +123,6 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   const accountUsers = useManagedAccountUsers("codex_oauth", defaultAccountId);
   const [removeTarget, setRemoveTarget] =
     React.useState<ManagedAccountRemoveTarget | null>(null);
-  const [refreshingAccountId, setRefreshingAccountId] = React.useState<
-    string | null
-  >(null);
-  const [isBatchRefreshing, setIsBatchRefreshing] = React.useState(false);
-  const refreshPendingRef = React.useRef(false);
-
-  const handleRefreshAccountToken = async (
-    accountId: string,
-    login: string,
-    force: boolean,
-  ) => {
-    if (refreshPendingRef.current || refreshingAccountId || isBatchRefreshing) {
-      return;
-    }
-    refreshPendingRef.current = true;
-    setRefreshingAccountId(accountId);
-    try {
-      const outcome = await authApi.refreshCodexOauthToken(accountId, {
-        force,
-      });
-      switch (outcome.status) {
-        case "refreshed":
-          toast.success(
-            t("codexOauth.tokenRefreshedToast", {
-              defaultValue: "{{login}} 的 Token 已刷新（RT 已轮换）。",
-              login,
-            }),
-          );
-          break;
-        case "adoptedFromCli":
-          toast.success(
-            t("codexOauth.tokenAdoptedCliToast", {
-              defaultValue:
-                "已从本机 Codex 同步 {{login}} 的新登录并刷新 Token。",
-              login,
-            }),
-          );
-          break;
-        case "skippedCooldown":
-          toast.info(
-            t("codexOauth.tokenSkippedCooldownToast", {
-              defaultValue:
-                "{{login}} 刚刚刷新过，请约 {{seconds}} 秒后再强制刷新。",
-              login,
-              seconds: outcome.cooldownRemainingSecs ?? 60,
-            }),
-          );
-          break;
-        case "skippedFresh":
-          toast.info(
-            t("codexOauth.tokenSkippedFreshToast", {
-              defaultValue: "{{login}} 的 Token 仍在有效期内，无需刷新。",
-              login,
-            }),
-          );
-          break;
-        default:
-          toast.error(
-            outcome.requiresReauth
-              ? t("codexOauth.tokenReauthRequiredToast", {
-                  defaultValue: "{{login}} 的登录凭据已失效，请重新登录。",
-                  login,
-                })
-              : t("codexOauth.tokenRefreshFailedToast", {
-                  defaultValue: "刷新 {{login}} Token 失败：{{error}}",
-                  login,
-                  error: outcome.error ?? "",
-                }),
-          );
-      }
-    } catch (err) {
-      toast.error(
-        t("codexOauth.tokenRefreshFailedToast", {
-          defaultValue: "刷新 {{login}} Token 失败：{{error}}",
-          login,
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      );
-    } finally {
-      refreshPendingRef.current = false;
-      setRefreshingAccountId(null);
-      void refetchStatus();
-    }
-  };
-
-  const handleBatchRefreshTokens = async () => {
-    if (refreshPendingRef.current || isBatchRefreshing || refreshingAccountId) {
-      return;
-    }
-    refreshPendingRef.current = true;
-    setIsBatchRefreshing(true);
-    try {
-      const summary = await authApi.refreshAllCodexOauthTokens({
-        force: false,
-      });
-      const counts = {
-        refreshed: summary.refreshed,
-        skipped: summary.skipped,
-        failed: summary.failed,
-      };
-      if (summary.failed === 0 && summary.refreshed === 0) {
-        toast.info(
-          t("codexOauth.batchRefreshAllFreshToast", {
-            defaultValue:
-              "全部 {{total}} 个账号的 Token 均在有效期内，无需续期。",
-            total: summary.total,
-          }),
-        );
-      } else if (summary.failed > 0) {
-        if (summary.rateLimited) {
-          toast.warning(
-            t("codexOauth.batchRefreshRateLimitedToast", {
-              defaultValue:
-                "触发限流（429），已中止其余账号：成功 {{refreshed}} 个，跳过 {{skipped}} 个，失败 {{failed}} 个。",
-              ...counts,
-            }),
-          );
-        } else {
-          const firstFailed = summary.results.find(
-            (r) => r.status === "failed",
-          );
-          toast.warning(
-            firstFailed?.error
-              ? t("codexOauth.batchRefreshFailedDetailToast", {
-                  defaultValue:
-                    "续期完成：成功 {{refreshed}} 个，跳过 {{skipped}} 个，失败 {{failed}} 个（{{login}}：{{error}}）。",
-                  ...counts,
-                  login: firstFailed.login,
-                  error: firstFailed.error,
-                })
-              : t("codexOauth.batchRefreshSummaryToast", {
-                  defaultValue:
-                    "续期完成：成功 {{refreshed}} 个，跳过 {{skipped}} 个，失败 {{failed}} 个。",
-                  ...counts,
-                }),
-          );
-        }
-      } else {
-        toast.success(
-          t("codexOauth.batchRefreshSummaryToast", {
-            defaultValue:
-              "续期完成：成功 {{refreshed}} 个，跳过 {{skipped}} 个，失败 {{failed}} 个。",
-            ...counts,
-          }),
-        );
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
-    } finally {
-      refreshPendingRef.current = false;
-      setIsBatchRefreshing(false);
-      void refetchStatus();
-    }
-  };
 
   const handleAccountSelect = (value: string) => {
     if (value === "__manage_accounts__") {
@@ -617,50 +417,9 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
 
   // ── 授权中心（manage） ──
 
-  const nowMs = Date.now();
-  const refreshBusy =
-    Boolean(refreshingAccountId) ||
-    isBatchRefreshing ||
-    isAddingAccount ||
-    isPolling ||
-    isRemovingAccount;
   const rows: GroupAccountRow[] = accounts.map((account) => {
     const date = signedInDate(account.authenticated_at, i18n.language);
     const needsReauth = !!account.reauth_required;
-    const isRefreshingThisAccount = refreshingAccountId === account.id;
-    const tokenRemaining =
-      !needsReauth && !isRefreshingThisAccount
-        ? formatTokenRemaining(account.token_expires_at, nowMs, t)
-        : null;
-    const tokenNode = isRefreshingThisAccount ? (
-      <span
-        key="token-refreshing"
-        className="inline-flex items-center gap-1 text-fg-2"
-      >
-        <Loader2 className="h-3 w-3 motion-safe:animate-spin" />
-        {t("codexOauth.tokenRefreshing", {
-          defaultValue: "正在刷新 Token…",
-        })}
-      </span>
-    ) : tokenRemaining ? (
-      <span
-        key="token-remaining"
-        title={
-          account.token_expires_at
-            ? new Date(account.token_expires_at).toLocaleString(i18n.language)
-            : undefined
-        }
-        className={
-          tokenRemaining.tone === "danger"
-            ? "text-danger-text"
-            : tokenRemaining.tone === "warning"
-              ? "text-warning-text"
-              : undefined
-        }
-      >
-        {tokenRemaining.label}
-      </span>
-    ) : null;
     return {
       id: account.id,
       login: account.login,
@@ -682,39 +441,10 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
                   date,
                 })
               : null,
-            tokenNode,
           ].filter(Boolean),
       isDefault: defaultAccountId === account.id,
       needsReauth,
       users: accountUsers([account.id]),
-      extraMenuItems: !needsReauth
-        ? [
-            {
-              id: "check-refresh-token",
-              label: t("codexOauth.checkRefreshToken", {
-                defaultValue: "检查并续期 Token",
-              }),
-              disabled: refreshBusy,
-              onSelect: () => {
-                void handleRefreshAccountToken(
-                  account.id,
-                  account.login,
-                  false,
-                );
-              },
-            },
-            {
-              id: "force-refresh-token",
-              label: t("codexOauth.forceRefreshToken", {
-                defaultValue: "强制刷新 RT",
-              }),
-              disabled: refreshBusy,
-              onSelect: () => {
-                void handleRefreshAccountToken(account.id, account.login, true);
-              },
-            },
-          ]
-        : undefined,
       quota:
         showAccountQuota && !needsReauth ? (
           <CodexOauthAccountQuota
@@ -747,49 +477,26 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
       })}
       onAdd={addAccount}
       loginControl={
-        <>
-          {accounts.some((account) => !account.reauth_required) && (
-            <Button
-              type="button"
-              variant="quiet"
-              size="compact"
-              className="gap-1.5"
-              disabled={refreshBusy}
-              onClick={() => void handleBatchRefreshTokens()}
-            >
-              <RefreshCw
-                className={cn(
-                  "h-3.5 w-3.5",
-                  isBatchRefreshing && "motion-safe:animate-spin",
-                )}
-                strokeWidth={1.5}
-              />
-              {t("codexOauth.refreshAllTokens", {
-                defaultValue: "续期 Token",
-              })}
-            </Button>
-          )}
-          <Select
-            value={loginMethod}
-            onValueChange={(value) => setLoginMethod(value as CodexLoginMethod)}
-            disabled={isAddingAccount}
+        <Select
+          value={loginMethod}
+          onValueChange={(value) => setLoginMethod(value as CodexLoginMethod)}
+          disabled={isAddingAccount}
+        >
+          <SelectTrigger
+            aria-label={t("codexOauth.loginMethod")}
+            className="h-7 w-[136px]"
           >
-            <SelectTrigger
-              aria-label={t("codexOauth.loginMethod")}
-              className="h-7 w-[136px]"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              <SelectItem value="browser">
-                {t("codexOauth.browserLogin")}
-              </SelectItem>
-              <SelectItem value="device_code">
-                {t("codexOauth.deviceCodeLogin")}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end">
+            <SelectItem value="browser">
+              {t("codexOauth.browserLogin")}
+            </SelectItem>
+            <SelectItem value="device_code">
+              {t("codexOauth.deviceCodeLogin")}
+            </SelectItem>
+          </SelectContent>
+        </Select>
       }
       canReauth
       onReauth={reauthAccount}
