@@ -1,4 +1,25 @@
 {
+  "codexTakeover": {
+    "title": "Codex のログイン状態がプレースホルダー API Key で上書きされています",
+    "titleDeclared": "Codex はカードで宣言された API Key を使用しています",
+    "titleCandidate": "Codex は API Key でログインしています",
+    "recoverable": "この端末には復元できる ChatGPT ログインがあります（ログイン退避 {{stash}} 件 / 管理アカウント {{managed}} 件）。復元すると Codex に書き戻されます。復元しない場合、現在の API Key でのリクエストは失敗し続ける可能性があります。",
+    "signInAgain": "自動で復元できるログインがありません。Codex で再度サインインするか、公式アカウントで一度サインインしてから切り替えてください。"
+  },
+  "codexRestore": {
+    "open": "保存済みの ChatGPT ログインを復元",
+    "title": "保存済みの ChatGPT ログインを復元",
+    "description": "保存済みのアカウントを選択してください。復元すると現在の API Key ログインが置き換わり、そのキーはこの端末に保存されます。",
+    "managedWarning": "管理アカウントは認証サービスに接続し、復元が完了しなくても refresh token を更新する場合があります。",
+    "loading": "処理中…",
+    "success": "ログインを復元しました。アカウントが期限切れの場合、Codex が再度サインインを求めることがあります。",
+    "empty": "保存済みの ChatGPT ログインがありません。",
+    "unavailable": "期限切れ、または有効期限を判定できません。再度サインインしてください",
+    "managedSource": "CC Switch アカウント",
+    "reauth": "このアカウントを使うには再度サインインしてください",
+    "close": "閉じる",
+    "confirm": "選択したログインを復元"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code・Codex・Gemini CLI のためのオールインワンアシスタント"

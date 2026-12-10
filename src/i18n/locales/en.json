@@ -1,4 +1,25 @@
 {
+  "codexTakeover": {
+    "title": "Codex is signed in with a placeholder API key",
+    "titleDeclared": "Codex is using the API key declared by the current card",
+    "titleCandidate": "Codex is signed in with an API key",
+    "recoverable": "This device holds a ChatGPT login that can be restored ({{stash}} in the login stash, {{managed}} managed accounts). Restoring writes it back to Codex; without it, Codex will likely keep failing while signed in with the current API key.",
+    "signInAgain": "This device has no login that can be restored automatically. Sign in again in Codex, or sign in with an official account and switch back."
+  },
+  "codexRestore": {
+    "open": "Restore a saved ChatGPT login",
+    "title": "Restore a saved ChatGPT login",
+    "description": "Choose a saved account. Restoring replaces the current API key login and saves that key on this device.",
+    "managedWarning": "A managed account may contact the authentication service and update its refresh token, even if recovery cannot finish.",
+    "loading": "Working…",
+    "success": "Login restored. Codex may still ask you to sign in if the account has expired.",
+    "empty": "No saved ChatGPT logins are available.",
+    "unavailable": "Expired or expiry unknown; sign in again",
+    "managedSource": "CC Switch account",
+    "reauth": "Sign in again to use this account",
+    "close": "Close",
+    "confirm": "Restore selected login"
+  },
   "app": {
     "title": "CC Switch",
     "description": "All-in-One Assistant for Claude Code, Codex & Gemini CLI"

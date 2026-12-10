@@ -227,6 +227,7 @@ impl CodexLiveStateSnapshot {
             get_codex_config_path(),
             get_codex_model_catalog_path(),
             get_codex_managed_oauth_live_auth_marker_path(),
+            get_codex_auth_takeover_record_path(),
         ];
         let mut files = Vec::with_capacity(paths.len());
         for path in paths {
@@ -316,6 +317,14 @@ pub fn get_codex_auth_path() -> PathBuf {
 
 pub(crate) fn get_codex_managed_oauth_live_auth_marker_path() -> PathBuf {
     crate::config::get_app_config_dir().join(CODEX_MANAGED_OAUTH_LIVE_AUTH_MARKER_FILENAME)
+}
+
+/// CC Switch 把纯 Key 写进 `auth.json` 时留下的归属证明（#8390）。和登录暂存一样是这台
+/// 设备的事实（不同步）：证明的是「这份文件是 CC Switch 写的」。
+const CODEX_AUTH_TAKEOVER_RECORD_FILENAME: &str = "codex-auth-takeover.json";
+
+pub(crate) fn get_codex_auth_takeover_record_path() -> PathBuf {
+    crate::live::engine::DeviceStore::for_device().file(CODEX_AUTH_TAKEOVER_RECORD_FILENAME)
 }
 
 #[cfg(test)]
