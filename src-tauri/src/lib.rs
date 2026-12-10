@@ -601,9 +601,15 @@ pub fn run() {
         .setup(|app| {
             let _ = rustls::crypto::ring::default_provider().install_default();
 
+            #[cfg(unix)]
+            crate::config::ensure_private_default_app_config_dir(
+                &crate::config::get_default_app_config_dir(),
+            )?;
+
             // 预先刷新 Store 覆盖配置，确保后续路径读取正确（日志/数据库等）
             app_store::refresh_app_config_dir_override(app.handle());
-            panic_hook::init_app_config_dir(crate::config::get_app_config_dir());
+            let app_config_dir = crate::config::get_app_config_dir();
+            panic_hook::init_app_config_dir(app_config_dir);
 
             // 初始化日志（输出到 <app_config_dir>/logs/cc-switch.log）
             {
